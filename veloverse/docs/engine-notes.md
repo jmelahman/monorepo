@@ -140,6 +140,11 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
   queuing looks behind it.
+- A grass material that fails to compile draws as the default and grows no grass, and the next
+  still can hang on it (g5i, 24 Nov: "0 grass instances", then 11 min with no log). The reason
+  is in the editor log under the "Failed to compile" line ("Missing Normalize input"). Steps
+  that rebuild the ground grep for that line and stop, and pass `--no-stills` to
+  `rebuild-ground`, which otherwise shoots the default views.
 - `oc.py wait JOB` prints a failed job's traceback. The log loses it after a restart.
 - **C++:** compile with `scripts/build_editor.sh`, which runs `Build.sh` as ue4 with `-NoUBA`
   under a hard limit. On 23 Nov, Unreal Build Accelerator's local executor segfaulted every
