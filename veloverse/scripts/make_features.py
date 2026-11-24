@@ -3108,6 +3108,7 @@ DEADFALL_REACH = 90.0  # m from the road: past it the floor is the far forest's,
 DEADFALL_WOOD = 3  # other stems within 10 m for a tree to count as in a wood
 DEADFALL_SHARE = 0.18  # of the stems in reach that get one
 LOG_FLOOR = 3.0  # m of litter round a fallen trunk past its half length (log_floor)
+DEADFALL_SKEW = 35.0  # degrees a log lies off parallel to the nearest road
 DEADFALL_OPEN = 0.8  # a broadleaf log lies past this share of every broadleaf crown's radius
 
 
@@ -3169,6 +3170,13 @@ def deadfall(out, g, road, rng, taken):
         yaw, scale = rng.uniform(0, 360), rng.uniform(*scales)
         pitch = 0.0
         if log:
+            # Side-on to the road, within DEADFALL_SKEW: end-on, feat_deadfall_pine's 3 m pine
+            # log read as a mossy rock (v135). The same draw sets the skew and which end leads.
+            _d, i = road.tree.query((px, py))
+            rx, ry = road.tree.data[i]
+            along = math.degrees(math.atan2(ry - py, rx - px)) + 90.0
+            skew = (yaw % 180.0) / 180.0 * 2 * DEADFALL_SKEW - DEADFALL_SKEW
+            yaw = (along + skew + (180.0 if yaw >= 180.0 else 0.0)) % 360.0
             # Lie along the ground, seated 8 cm in: the scans are 16-48 cm thick (0.3-0.8 m
             # scaled), so the old level log sunk by slope went under on one side, and 0.4 m of
             # bilinear error buried both views' logs (g6l, g6q). +X is each scan's length.
