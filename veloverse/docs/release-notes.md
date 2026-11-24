@@ -88,6 +88,12 @@ render scale, a frame-rate cap, VSync and the window.
   - Half of Harbour Isle's shore is sea cliff, with the coast road along the top and sea stacks
     standing off it.
   - Denser, more varied ground: wildflowers, woodland floor, verge turf, scree and shore debris.
+  - Meadows of knee-high grass run right up to the road, with a deep green floor beneath that
+    no longer shows through, and no green grass on the desert or the beaches.
+  - Dirt and gravel paths sit flush in the ground with soft, wandering edges; across the dunes
+    they're a packed track in the sand.
+- **Morning and evening light.** Pick a morning for a low, pale sun, cool blue shadows and mist
+  over the sea, or an evening for a warm, low sun, haze and stronger light shafts.
 - **Roads that age.** Near the harbour the road is smooth and freshly lined. Toward the wilds it
   wears to cracks, patches and soil at the edges.
 - **Harbour Town and the bike trail.** Out of the harbour and back in, the route rides a
