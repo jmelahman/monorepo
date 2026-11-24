@@ -214,7 +214,9 @@ CANOPY_NEAR = {}
 # their density, so the meadow keeps its colour, and the props (culled at 90 m or more) their reach.
 # 23 Nov (g1j, out/qa/g1/density): back to full density; at 0.5 the deep floor showed between
 # the near blades, and x2 read as one carpet to the path.
-GRASS_THIN = 1.0
+# 24 Nov (g3r, g3s; out/qa/g3/dense2_review): x2 fills the bare pools on the gate's and the coast
+# road's verges, which x1.6 only thinned; the flowers and herbs stay as they were.
+GRASS_THIN = 2.0
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
 # blades' fade (_distance_fade) and the canopy colour with grass.CullDistanceScale.
