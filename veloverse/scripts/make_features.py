@@ -527,8 +527,15 @@ def _stems():
     if _STEMS is None:
         with open(f"{SRC}/trees.json") as f:
             t = np.array([row[1:6] for row in json.load(f)], dtype=float)
-        # A crown about 4 m round, from 2 m up to about 18 m times the stem's scale.
-        _STEMS = (cKDTree(t[:, :2] / 100), t[:, 2] / 100, t[:, 2] / 100 + 18 * t[:, 4])
+        # A crown 6 m round times the stem's scale, from 1 m up to about 18 m times it: at 4 m
+        # from 2 m up, a beech's drooping branch filled feat_deadfall_pine's eye (v127).
+        _STEMS = (
+            cKDTree(t[:, :2] / 100),
+            t[:, 2] / 100,
+            t[:, 2] / 100 + 18 * t[:, 4],
+            6.0 * t[:, 4],
+            t[:, :2] / 100,
+        )
     return _STEMS
 
 
@@ -563,7 +570,7 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
     if len(pts) > 300:  # its own generator, so the world's dressing draws stay as they were
         keep = np.random.default_rng(len(pts)).choice(len(pts), 300, replace=False)
         pts, deck, d = pts[keep], deck[keep], d[keep]
-    tree, low, top = _stems()
+    tree, low, top, crown, stem = _stems()
     # Each rock as a column of its mesh's own size times its scale, as wide as half that and as
     # tall as all of it. 6 + 12 * scale (a67de560) left a 1.5-scale granite cliff 44 m tall at
     # 24 m, and feat_tower's eye rose to 150 m into a wall of them (g3d_trace, v99).
@@ -585,11 +592,14 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
         # From 2 m out, every ~5 m: at 40 samples from 4% the first was 24 m away, past the
         # rock beside the eye.
         t = np.linspace(
-            min(0.5, 2 / dist), max(0.05, 1 - 12 / dist), int(np.clip(dist / 5, 40, 200))
+            min(0.5, 1 / dist), max(0.05, 1 - 12 / dist), int(np.clip(dist / 5, 40, 200))
         )
         sx, sy = ex + (tx - ex) * t, ey + (ty - ey) * t
         ground = g.z(sx, sy)
-        near_trees = tree.query_ball_point(np.column_stack([sx, sy]), 4.0)
+        near_trees = [
+            [j for j in h if np.hypot(*(stem[j] - (sx[k], sy[k]))) < crown[j]]
+            for k, h in enumerate(tree.query_ball_point(np.column_stack([sx, sy]), 9.0))
+        ]
         near_cliffs = None
         if cliffs is not None:
             near_cliffs = cliffs.query_ball_point(np.column_stack([sx, sy]), reach_r)
@@ -604,7 +614,7 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
             sz = ez + (tz - ez) * t
             blocked = int(np.sum(ground > sz - 0.6))
             for k, near in enumerate(near_trees):
-                blocked += any(low[j] + 2 < sz[k] < top[j] for j in near)
+                blocked += any(low[j] + 1 < sz[k] < top[j] for j in near)
             if near_cliffs is not None:
                 blocked += sum(
                     1 for k, h in enumerate(near_cliffs) if any(sz[k] < rock_top[j] for j in h)
