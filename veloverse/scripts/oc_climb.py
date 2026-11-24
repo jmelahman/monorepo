@@ -217,7 +217,7 @@ CANOPY_NEAR = {}
 # 24 Nov (g3r, g3s; out/qa/g3/dense2_review): x2 fills the bare pools on the gate's and the coast
 # road's verges, which x1.6 only thinned; the flowers and herbs stay as they were.
 GRASS_THIN = 2.0
-# The dry layers: other layers' grass doesn't grow where these hold half the weight or more.
+# The dry layers: other layers' grass thins out where these outweigh the layer by 0.25 or more.
 DRY_LAYERS = ("Desert", "Sand", "Verge")
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
@@ -659,15 +659,15 @@ class Ground:
             # green blades stood on brown litter and nothing was ever bare.
             layer = name.removesuffix(" floor")
             weight = g.node(unreal.MaterialExpressionLandscapeLayerSample, parameter_name=layer)
+            layer_weight = weight
             if name != layer:
                 gap = g.link(self.patch[layer], g.node(unreal.MaterialExpressionOneMinus))
                 weight = g.mul(weight, gap)
             elif f"{layer} floor" in grass_types:
                 weight = g.mul(weight, self.patch[layer])
             if layer not in DRY_LAYERS:
-                # None where the dry layers hold half the weight or more: a sample's few
-                # percent of Grass on the dunes grew lone green tufts, doubled at GRASS_THIN 2
-                # (v101's ride_05 and roundabout).
+                # A sample's few percent of Grass on the dunes grew lone green tufts, doubled
+                # at GRASS_THIN 2 (v101's ride_05 and roundabout).
                 dry = [
                     g.node(unreal.MaterialExpressionLandscapeLayerSample, parameter_name=d)
                     for d in DRY_LAYERS
@@ -677,7 +677,12 @@ class Ground:
                     share = dry[0]
                     for d in dry[1:]:
                         share = g.add(share, d)
-                    weight = g.mul(weight, g.saturate(g.add(g.mul(share, -2.0), 1.0)))
+                    # Full while the layer holds within 0.25 of the dry share, none once the
+                    # dry share leads by 0.75: the dunes' few percent of Grass goes, while the
+                    # coast's verges, green to the eye over half their weight in sand, keep theirs
+                    # (a flat 0.5 cut-off bared road_kept's and ride_03's, v102).
+                    lead = g.op(unreal.MaterialExpressionSubtract, share, layer_weight)
+                    weight = g.mul(weight, g.saturate(g.add(g.mul(lead, -2.0), 1.5)))
             g.link(weight, out, name)
         return g.finish()
 
