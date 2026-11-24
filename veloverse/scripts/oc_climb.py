@@ -2311,8 +2311,10 @@ def op_stills(shots=None, out=None):
     return {"files": files}
 
 
-def _set_params(mi, params):
-    """Sets {name: value} on a material instance: a number is a scalar, a list a colour."""
+def _set_params(mi, params, save=True):
+    """Sets {name: value} on a material instance: a number is a scalar, a list a colour. A
+    sweep's variants pass save=False: saving ~60 plant MIs twice a variant took 3.5 min a change,
+    and a save's thumbnail render crashed the editor (Vulkan Handle.IsValid, g4l_white, 24 Nov)."""
     edit = unreal.MaterialEditingLibrary
     changed = False
     # Only what differs: each look resets every plant, prop and blade instance to its baked
@@ -2332,7 +2334,8 @@ def _set_params(mi, params):
         changed = True
     if changed:
         edit.update_material_instance(mi)
-        assets.save_loaded_asset(mi, False)
+        if save:
+            assets.save_loaded_asset(mi, False)
     return changed
 
 
@@ -2385,7 +2388,7 @@ def _tree_look(look=None):
         log(f"tree look {kind}: {slots}")
 
 
-def _plant_params(params):
+def _plant_params(params, save=True):
     """Sets the same parameters on every plant's MI (see _plant_master for the names), or, given
     {slug: params} (PLANT_SLUG_LOOK), each named plant's own."""
     with open(f"{PREP}/index.json") as f:
@@ -2395,7 +2398,7 @@ def _plant_params(params):
         own = params.get(r["slug"]) if by_slug else params
         path = f"{MS}/{r['biome']}/{r['slug']}/MI_{r['slug']}"
         if own and assets.does_asset_exist(path):
-            _set_params(unreal.load_asset(path), own)
+            _set_params(unreal.load_asset(path), own, save)
 
 
 def _prop_params(look):
@@ -2541,9 +2544,9 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
             parts = _variant_split(params)
             _set_params(mi, {**before, **parts["ground"]})
             _blade_instances(params={**(blade_params or {}), **parts["blade"]})
-            _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})})
+            _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})}, False)
             if parts["plant"]:
-                _plant_params(parts["plant"])
+                _plant_params(parts["plant"], False)
             # Each variant's post on the look's own, not on the variant before it (g2c's
             # exposure sweep stacked on a saved -0.5, 24 Nov).
             _post_reset()
@@ -2559,6 +2562,7 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
             files += yield from _stills(shots, f"{out or STILLS}/{name}")
     finally:
         _blade_instances(params=blade_params)
+        _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})}, False)
         _set_params(mi, before)
         unreal.SystemLibrary.execute_console_command(None, "r.VT.Flush")
     return files
