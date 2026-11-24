@@ -90,9 +90,10 @@ COVER_FAR, COVER_GAP = 6.0, 200
 # at a junction the first's tarmac shows, not a flicker of both.
 UNDER = 3.0
 # The dirt path sits this far (cm) lower than the tarmac would, near flush with its bed (15 cm
-# under the line), with its bank skirt laid at about 15 degrees: standing proud on a 30 degree
-# skirt it drew a ruled crease where it met the sand (roundabout, Red Sands, v115/v116).
-PATH_SINK, PATH_SPREAD = 10.0, 3.7
+# under the line). Its bank skirt stays at about 30 degrees: laid at 15 (3.7) it barely softened
+# the sand's crease and its 3 m of skirt covered the grass's roots, a bare strip beside the
+# path (road_kept, v118).
+PATH_SINK, PATH_SPREAD = 10.0, 1.7
 # The road's surface by stretch: asphalt near people, a compacted dirt path in the remote
 # country (the user, 11 Nov: "it should stay a path in the more remote regions").
 REMOTE = {"Mountain", "Heath", "Desert"}
