@@ -336,7 +336,8 @@ GRASS = {
         ("forest", "lingonberry", 1.5, 2500, 4000),
         ("shared", "lesser_periwinkle", 1.0, 2500, 4000),
         ("shared", "blackberry", 0.25, 4000, 6000),
-        ("forest", "icelandic_moss_clusters", 0.3, 6000, 8000),
+        # No icelandic_moss_clusters: on the open litter (v131) they stood as pale yellow lumps a
+        # metre across, read as sponges, and took the eye from the deadfall (g7m false colour).
         ("forest", "nordic_forest_ledge_moss_small_02", 0.1, 6000, 8000),
         ("forest", "bolete_mushrooms", 0.4, 1500, 2500),
         ("forest", "puffball_mushrooms", 0.4, 1500, 2500),
