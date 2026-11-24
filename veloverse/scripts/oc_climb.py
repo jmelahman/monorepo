@@ -1906,7 +1906,10 @@ def _level_actors(cls):
 
 # The sun (lux) and sky light every look starts from. Sky 1.6 lifts the crushed shadows (g3e);
 # sun 4-5 against sky 2-2.5 cut the clip by only a point, all of it sky (g3o_light, 24 Nov).
-LIGHT_LOOK = {"sun": 6.0, "sky": 1.6}
+# Exposure -0.5 EV under auto exposure: at 0 the sunlit dirt path sat on the tonemapper's shoulder
+# and read chalky cream, and the sky clipped; -0.5 brings back the clouds and a tan path, while
+# -1.0 muddied the shade (g4e_ev, 24 Nov).
+LIGHT_LOOK = {"sun": 6.0, "sky": 1.6, "exposure": -0.5}
 
 
 def _post_reset():
