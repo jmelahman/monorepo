@@ -975,10 +975,11 @@ def road_material():
 # The path's compacted earth, a little greyed so it sits on sand, turf and granite alike.
 # 0.6 read brighter than the rock beside it (wc_55000, v59); the grey (0.5, 0.48, 0.46) read chalky
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
-PATH_TINT = (0.47, 0.42, 0.35)
+PATH_TINT = (0.39, 0.33, 0.26)  # (0.47, 0.42, 0.35) read chalky on the coast (v106)
 # How much of the path's relief it keeps, the gravel's too: at 1 it printed a grid of blobs
 # down road_kept's and the Moor's paths (v102).
 PATH_RELIEF = 0.6
+PATH_EDGE_RELIEF = 0.3  # the loose edge's gravel relief: 1.0 printed coarse bumpy shoulders (v106)
 PATH_GRAVEL = 0.3  # the gravel patches' share of colour and relief
 PATH_GROUND_SHARE = 0.45  # the share of the path's colour that's the ground's beside it
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
@@ -1031,7 +1032,7 @@ def path_material():
     # Packed and shaded by its ruts, darker than the open ground (0.82 glowed on the Moor).
     # 0.65 of it made the coast's paths the pale sand beside them, so the tint hardly showed
     # (v104): less, and darker.
-    ground = g.mul(_rvt_colour(g), 0.55)
+    ground = g.mul(_rvt_colour(g), 0.45)
     colour = g.lerp(colour, ground, g.param("ground share", PATH_GROUND_SHARE))
     rough = g.lerp(g.const(0.95), g.const(0.88), worn)
     # The last 20-50 cm, raggedly: loose gravel, darker, rougher, so the edge isn't a clean line.
@@ -1040,7 +1041,8 @@ def path_material():
     edge = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.35), -4.0))
     loose = g.mul(g.mask(g.sample(gd, guv), "rgb"), g.const(PATH_EDGE))
     colour = g.lerp(colour, loose, g.mul(edge, 0.8))
-    normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), edge)
+    edge_relief = g.mul(edge, g.param("edge relief", PATH_EDGE_RELIEF))
+    normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), edge_relief)
     rough = g.lerp(rough, g.const(1.0), edge)
     # The outer 15-30 cm is the ground's own colour, from the world's ground RVT.
     rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.22), -6.0))
