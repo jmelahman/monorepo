@@ -3192,26 +3192,84 @@ def deadfall(out, g, road, rng, taken):
         out.add("Deadfall", mesh, px, py, z, yaw, scale, pitch)
         placed += 1
         if log:
-            logs.append((road.dist(px, py), "pine" in kind, px, py))
+            hero = "fallen_tree" in mesh or "fallen_pine_tree" in mesh
+            logs.append((road.dist(px, py), "pine" in kind, hero, px, py, yaw, scale))
             floors.append((px, py, 0.7 * scale))
-    # A still each of a fallen trunk 8-25 m off the road, under broadleaf and under pine, so
+    # A still each of a fallen trunk 8-22 m off the road, under broadleaf and under pine, so
     # the review sees the wood floor (the ride views' crops are the verges).
-    # From a rider's height or a little above: with no clear sight the view rose to its 40 m
-    # lift and looked down on the crowns (feat_deadfall, g7s).
+    # Prefer hero trunks (fallen_tree / fallen_pine_tree), flat-ish ground, broadside to the
+    # camera, looking slightly down over grass, with no roadside fence/prop on the sight line,
+    # and in a pine-majority stand for feat_deadfall_pine (v138/v139 showed no log).
     LOW = (1.7, 3.0)
+    roadside = np.array(
+        [[it[2] / 100, it[3] / 100] for it in out.items if it[0] in ("Roadside", "PCHCoast")],
+        dtype=float,
+    ).reshape(-1, 2)
+    rs_tree = cKDTree(roadside) if len(roadside) else None
+    tree_kdt, _low, _top, _crown, _stem = _stems()
+    kinds = _stem_kinds()
+
+    def _clear_log_view(px, py, yaw, want_pine):
+        if float(g.at(g.slope, px, py)) > 0.35:
+            return None
+        if want_pine:
+            near_stems = tree_kdt.query_ball_point((px, py), 18.0)
+            pines = sum(1 for i in near_stems if "pine" in kinds[i])
+            if pines < max(3, len(near_stems) // 2):
+                return None
+        tgt = (px, py, float(g.surface(px, py)) + 0.35)
+        v = road_view(out, g, road, tgt, (8.0, 22.0), 12.0, LOW, strict=True, own=1.5)
+        if not v:
+            return None
+        eye, tpt = v
+        if eye[2] < tpt[2] + 0.4:
+            return None
+        dx, dy = tpt[0] - eye[0], tpt[1] - eye[1]
+        dist = math.hypot(dx, dy)
+        if dist < 1e-3:
+            return None
+        # Broadside to the camera (not just the nearest road point): |sin(angle)| >= 0.5.
+        ux, uy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        if abs(dx * uy - dy * ux) / dist < 0.5:
+            return None
+        if rs_tree is not None:
+            ts = np.linspace(0.15, 0.9, 16)
+            pts = np.column_stack([eye[0] + dx * ts, eye[1] + dy * ts])
+            if any(rs_tree.query_ball_point(pts, 2.0)):
+                return None
+        return v
+
     for pine, name in ((False, "feat_deadfall"), (True, "feat_deadfall_pine")):
-        near = sorted(r for r in logs if r[1] == pine and 8 < r[0] < 25)
-        # The first clear sight of one, else the least blocked of the nearest: road_view's best
-        # was always the first trunk's, and feat_deadfall_pine looked into a beech (v127, v128).
-        tries = [(px, py, float(g.z(px, py)) + 0.5) for _d, _p, px, py in near[:20]]
+        near = sorted(
+            (r for r in logs if r[1] == pine and 8 < r[0] < 22),
+            key=lambda r: (not r[2], r[0]),
+        )
         view = next(
             (
                 v
-                for t in tries
-                if (v := road_view(out, g, road, t, (6.0, 40.0), 14.0, LOW, strict=True, own=2.0))
+                for _d, _p, _h, px, py, yaw, _sc in near[:80]
+                if (v := _clear_log_view(px, py, yaw, pine))
             ),
             None,
-        ) or (road_view(out, g, road, tries[0], (6.0, 40.0), 14.0, LOW, own=2.0) if tries else None)
+        )
+        if not view and near:
+            # Relaxed fallback: any clear strict sight of a nearby log.
+            tries = [
+                (px, py, float(g.surface(px, py)) + 0.35)
+                for _d, _p, _h, px, py, _y, _s in near[:20]
+            ]
+            view = next(
+                (
+                    v
+                    for t in tries
+                    if (
+                        v := road_view(
+                            out, g, road, t, (6.0, 30.0), 14.0, LOW, strict=True, own=2.0
+                        )
+                    )
+                ),
+                None,
+            ) or road_view(out, g, road, tries[0], (6.0, 40.0), 14.0, LOW, own=2.0)
         if view:
             out.views.append([name, *view])
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
