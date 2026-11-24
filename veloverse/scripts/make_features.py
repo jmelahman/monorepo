@@ -3120,6 +3120,31 @@ def deadfall(out, g, road, rng, taken):
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
 
 
+# A root patch at each trunk's foot near the road (G3): the beech and pine bakes end in a flat
+# cylinder with no flare, and the grass meeting it in a line read as trunks set on the lawn
+# (road_kept, Gemini v121-v123). The patch is 1.47 m across, so scaled by the tree's size it
+# spreads 2-3 m of roots and soil around the stem.
+FEET_REACH = 70.0  # m from the road
+
+
+def tree_feet(out, g, road, rng):
+    """A root patch under each stem within FEET_REACH of the road."""
+    out.group("TreeFeet", cull=9000)
+    roots = ms("forest", "nordic_forest_ground_patch_root")
+    with open(f"{SRC}/trees.json") as f:
+        stems = json.load(f)
+    placed = 0
+    for _kind, x, y, _z, _yaw, size in stems:
+        x, y = x / 100, y / 100
+        if road.dist(x, y) > FEET_REACH:
+            continue
+        slope = float(g.at(g.slope, x, y))
+        z = float(g.z(x, y)) - 0.05 - 0.3 * slope
+        out.add("TreeFeet", roots, x, y, z, rng.uniform(0, 360), rng.uniform(1.6, 2.2) * size)
+        placed += 1
+    print(f"tree_feet: {placed} pieces")
+
+
 def main():
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
@@ -3148,6 +3173,7 @@ def main():
     world_landmarks(out, g, bio, road, np.random.default_rng(SEED + 16), taken)
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
+    tree_feet(out, g, road, np.random.default_rng(SEED + 20))
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
         json.dump(

@@ -634,6 +634,11 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
     )
     sink = (0.75 + 1.35 * slope[rows, cols][keep]) * np.maximum(sizes, 0.85)
     zz = z_foot - sink
+    # A conifer's lowest boughs reach 4-5 m at full size since v121 lowered them: one by the
+    # verge hung into the lane (ride_01_the_coast, Gemini v121-v123). Stand them back by size.
+    conifer = np.char.find(kinds.astype(str), "pine") >= 0
+    clear = ~conifer | (dd > mi.ROAD_HALF + 2.0 + 3.5 * sizes)
+    px, py, zz, kinds, sizes = px[clear], py[clear], zz[clear], kinds[clear], sizes[clear]
     out = []
     for xm, ym, zm, kind, sc in zip(px, py, zz, kinds, sizes, strict=True):
         out.append(
