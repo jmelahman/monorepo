@@ -3107,6 +3107,7 @@ DEADFALL = {
 DEADFALL_REACH = 90.0  # m from the road: past it the floor is the far forest's, unseen
 DEADFALL_WOOD = 3  # other stems within 10 m for a tree to count as in a wood
 DEADFALL_SHARE = 0.18  # of the stems in reach that get one
+LOG_FLOOR = 3.0  # m of litter round a fallen trunk past its half length (log_floor)
 DEADFALL_OPEN = 0.8  # a broadleaf log lies past this share of every broadleaf crown's radius
 
 
@@ -3142,7 +3143,7 @@ def deadfall(out, g, road, rng, taken):
     out.group("Deadfall", cull=12000)
     with open(f"{SRC}/trees.json") as f:
         stems = [r for r in json.load(f) if r[0] != "snag"]
-    placed, logs = 0, []
+    placed, logs, floors = 0, [], []
     # Only in a wood: around a lone tree the logs lay in knee-high lawn and the grass hid every
     # one (feat_deadfall, v128b). The rng is drawn for every stem, so the rest stays put.
     xy = np.array([[r[1] / 100, r[2] / 100] for r in stems])
@@ -3184,6 +3185,7 @@ def deadfall(out, g, road, rng, taken):
         placed += 1
         if log:
             logs.append((road.dist(px, py), "pine" in kind, px, py))
+            floors.append((px, py, 0.7 * scale))
     # A still each of a fallen trunk 8-25 m off the road, under broadleaf and under pine, so
     # the review sees the wood floor (the ride views' crops are the verges).
     # From a rider's height or a little above: with no clear sight the view rose to its 40 m
@@ -3205,6 +3207,37 @@ def deadfall(out, g, road, rng, taken):
         if view:
             out.views.append([name, *view])
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
+    log_floor(g, floors)
+
+
+def log_floor(g, floors):
+    """Turns the Grass and Forest weight around each fallen trunk to Litter, in SRC's written .r8
+    layers: laid in the gaps between crowns, the logs lay in a knee-high meadow that hid all but
+    their ends (feat_deadfall and feat_deadfall_pine, v134). A disk LOG_FLOOR m past the log's
+    half length, feathered over one 7 m sample. Idempotent: a rerun finds no weight left to move."""
+    n, sp = g.n, g.spacing
+    share = np.zeros((n, n), np.float32)
+    for x, y, half in floors:
+        reach = half + LOG_FLOOR
+        c0, r0 = x / sp + (n - 1) / 2, y / sp + (n - 1) / 2
+        k = math.ceil((reach + sp) / sp)
+        cs = np.arange(max(0, int(c0) - k), min(n, int(c0) + k + 2))
+        rs = np.arange(max(0, int(r0) - k), min(n, int(r0) + k + 2))
+        d = np.hypot((cs[None, :] - c0) * sp, (rs[:, None] - r0) * sp)
+        w = np.clip((reach + sp - d) / sp, 0.0, 1.0)
+        sub = share[rs[0] : rs[-1] + 1, cs[0] : cs[-1] + 1]
+        np.maximum(sub, w, out=sub)
+    litter = np.memmap(f"{SRC}/Litter.r8", np.uint8, "r+", shape=(n, n))
+    total = litter.astype(np.uint16)
+    for name in ("Grass", "Forest"):
+        layer = np.memmap(f"{SRC}/{name}.r8", np.uint8, "r+", shape=(n, n))
+        moved = np.round(layer * share).astype(np.uint8)
+        layer[:] = layer - moved
+        layer.flush()
+        total += moved
+    litter[:] = np.minimum(total, 255)
+    litter.flush()
+    print(f"log floor: {int((share > 0.5).sum())} samples under {len(floors)} logs")
 
 
 def birch_view(out, g, road):
