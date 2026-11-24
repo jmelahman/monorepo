@@ -1898,9 +1898,10 @@ def _level_actors(cls):
     return [a for a in unreal.EditorActorSubsystem().get_all_level_actors() if isinstance(a, cls)]
 
 
-# The sun (lux) and sky light every look starts from. Sky 1.6 lifts the crushed shadows (g3e);
-# sun 4-5 against sky 2-2.5 cut the clip by only a point, all of it sky (g3o_light, 24 Nov).
-LIGHT_LOOK = {"sun": 6.0, "sky": 1.6}
+# Exposure +0.6 EV: any exposure key overrides the template's own bias (about +1). 0 to -0.5 took
+# road_kept's shade to 6-7% crushed (g4j_ev2, v113); +0.6 keeps it open (2.5%) while the path
+# reads less cream and the coast clips 4.3% against the template's 5.9% (g4m_ev3, 24 Nov).
+LIGHT_LOOK = {"sun": 6.0, "sky": 1.6, "exposure": 0.6}
 
 
 def _post_reset():
