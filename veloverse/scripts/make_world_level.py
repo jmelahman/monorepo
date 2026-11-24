@@ -82,6 +82,8 @@ WOODS = 160.0  # m from the ring: trees stand this far out
 # shadow and is only seen from a distance, so the hills to the horizon aren't bare.
 FAR_WOODS, FAR_STEP, FAR_MAX = 3500.0, 42.0, 150000
 TREE_STEP = 7.0  # m between candidate stems
+STAND_GAP = 0.05  # the wood left in the gaps between stands (trees_band)
+EDGE_WANDER = 16.0  # m the wood's edge steps back from the road along open stretches
 PIECE = 1000  # road points (1 m apart) per road mesh
 MIN_STRETCH = 3000.0  # m: a biome's run shorter than this joins its neighbour
 # A route adds to the carved and meshed road if more than COVER_GAP of its metres lie over
@@ -654,11 +656,21 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
     # grid alone the woods read as planted.
     stand = mi.smoothstep(0.3, 0.55, mi.fbm(px, py, 28, 2, SEED + 75))
     wood = ww * np.clip(0.15 + 1.1 * clump, 0, 1) * (1 - desert[rows, cols])
-    wood = np.clip(wood * (0.3 + 0.9 * stand), 0, 1)
+    # Glades between the stands (G3 "stands, not rows"): at 0.3-1.2 of the wood the stems lay at
+    # one even spread on the 7 m grid and read as planted (g8 plan_pine, plan_deadfall), so a
+    # stand's gap now falls to STAND_GAP of it.
+    wood = np.clip(wood * (STAND_GAP + (1.25 - STAND_GAP) * stand), 0, 1)
     far = np.where(dd < 50, 1.0, 0.3)
+    # The wood's edge wanders back from the road along it, so some stretches look into a glade
+    # rather than along one wall of trunks at the same setback.
+    setback = (
+        mi.ROAD_HALF
+        + 2.5
+        + EDGE_WANDER * mi.smoothstep(0.45, 0.7, mi.fbm(px, py, 90, 2, SEED + 77))
+    )
     keep = (
-        (dd > mi.ROAD_HALF + 2.5)
-        & (rng.random(len(dd)) < mi.smoothstep(mi.ROAD_HALF + 2.5, mi.ROAD_HALF + 9, dd))
+        (dd > setback)
+        & (rng.random(len(dd)) < mi.smoothstep(setback, setback + 6.5, dd))
         & (slope[rows, cols] < 1.3)
         & (rng.random(len(dd)) < wood * 0.9 * far)
         & (rng.random(len(dd)) < mi.smoothstep(TREELINE + 45, TREELINE - 20, zz))
