@@ -975,17 +975,19 @@ def road_material():
 # The path's compacted earth, a little greyed so it sits on sand, turf and granite alike.
 # 0.6 read brighter than the rock beside it (wc_55000, v59); the grey (0.5, 0.48, 0.46) read chalky
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
-PATH_TINT = (0.39, 0.33, 0.26)  # (0.47, 0.42, 0.35) read chalky on the coast (v106)
+# (0.47, 0.42, 0.35) read chalky on the coast (v106), and 17% darker moved the sunlit path's
+# pixels only 2-4% (v108): it sits in the tonemapper's shoulder, so steps must be big.
+PATH_TINT = (0.3, 0.24, 0.16)
 # How much of the path's relief it keeps, the gravel's too: at 1 it printed a grid of blobs
 # down road_kept's and the Moor's paths (v102).
 PATH_RELIEF = 0.6
 PATH_EDGE_RELIEF = 0.3  # the loose edge's gravel relief: 1.0 printed coarse bumpy shoulders (v106)
 PATH_GRAVEL = 0.3  # the gravel patches' share of colour and relief
-PATH_GROUND_SHARE = 0.45  # the share of the path's colour that's the ground's beside it
+PATH_GROUND_SHARE = 0.35  # the share of the path's colour that's the ground's beside it
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
-PATH_BANK_SHADE = 0.5
+PATH_BANK_SHADE = 0.7  # 0.5 drew a dark band along the dunes' and the roundabout's tracks (v108)
 # Its loose edge: the gravel, darker.
 PATH_EDGE = (0.54, 0.52, 0.49)
 
@@ -1032,7 +1034,7 @@ def path_material():
     # Packed and shaded by its ruts, darker than the open ground (0.82 glowed on the Moor).
     # 0.65 of it made the coast's paths the pale sand beside them, so the tint hardly showed
     # (v104): less, and darker.
-    ground = g.mul(_rvt_colour(g), 0.45)
+    ground = g.mul(_rvt_colour(g), 0.38)
     colour = g.lerp(colour, ground, g.param("ground share", PATH_GROUND_SHARE))
     rough = g.lerp(g.const(0.95), g.const(0.88), worn)
     # The last 20-50 cm, raggedly: loose gravel, darker, rougher, so the edge isn't a clean line.
@@ -1045,7 +1047,8 @@ def path_material():
     normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), edge_relief)
     rough = g.lerp(rough, g.const(1.0), edge)
     # The outer 15-30 cm is the ground's own colour, from the world's ground RVT.
-    rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.22), -6.0))
+    # 15-30 cm was a ruled line on the dunes (v108): 20-55 cm, softer.
+    rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.2), -3.0))
     colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 1.0)))
     # Past the edge, the road mesh's bank skirt runs down to the coarse ground: the ground's
     # colour with no blades on it, tilted to the sun, read as a bright lime lip on the Moor
