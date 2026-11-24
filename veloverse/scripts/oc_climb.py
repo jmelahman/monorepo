@@ -459,6 +459,39 @@ def _graph(name, folder):
     return g
 
 
+# A path on sand has no mesh (make_world_level.sandy_points): the ground draws it, packed flat,
+# a little darker and with two faint wheel ruts, so the dunes run into it with no edge. Every
+# mesh strip drew a ruled crease there however it was sunk, skirted or blended (v115 to v118).
+TRACK_HALF = 1.2  # m: make_world_level.PATH_HALF
+TRACK_DARK, TRACK_RUT, TRACK_FLAT = 0.84, 0.9, 0.75
+TRACK_RUT_AT = 0.55  # m each side of the centre
+
+
+def _sand_track(g, tex, colour, normal, rough):
+    """The ground's colour, normal and roughness with the sand paths' track drawn in, where the
+    road map's alpha marks one (A 255: make_world_level.road_distance)."""
+    world = g.node(unreal.MaterialExpressionWorldPosition)
+    metres, sample, _uv = _road_metres(g, tex, g.mask(world, "rg"))
+    with open(f"{SRC}/info.json") as f:
+        road_half = json.load(f)["road_half"]
+    # The map stretches a path's offsets by road_half / PATH_HALF: back to metres across.
+    across = g.mul(metres, TRACK_HALF / road_half)
+    ragged = g.add(g.world_noise(0.003, -0.25, 0.25, 2), g.world_noise(0.03, -0.08, 0.08, 2))
+    edge = g.add(g.add(g.param("Track half", TRACK_HALF), ragged), g.mul(across, -1.0))
+    inside = g.saturate(g.mul(g.add(edge, 0.3), 1.6))  # fades over the outer ~60 cm
+    on = g.mul(inside, g.mask(sample, "a"))
+    rut = g.op(unreal.MaterialExpressionAbs, g.add(across, -TRACK_RUT_AT))
+    rut = g.saturate(g.add(g.mul(rut, -5.0), 1.0))  # 0.2 m each side of the rut's line
+    rut = g.mul(rut, g.world_noise(0.01, 0.4, 1.0, 2))
+    shade = g.lerp(g.const(1.0), g.param("Track dark", TRACK_DARK), on)
+    shade = g.mul(shade, g.lerp(g.const(1.0), g.param("Track rut", TRACK_RUT), g.mul(rut, on)))
+    colour = g.mul(colour, shade)
+    up = g.const((0.0, 0.0, 1.0))
+    normal = g.lerp(normal, up, g.mul(on, g.param("Track flat", TRACK_FLAT)))
+    rough = g.lerp(rough, g.const(0.9), on)
+    return colour, normal, rough
+
+
 class Ground:
     """The landscape material: each layer's surfaces height-blended, sampled near and far, and
     varied in brightness over tens of metres, so the ground doesn't show its tiles. Every
@@ -642,7 +675,11 @@ class Ground:
                 g.link(edges.get(name, parts["height"]), blend, f"Height {name}")
             outputs[prop] = blend
         colour = g.mul(outputs["colour"], self.macro)
-        g.output(colour, outputs["normal"], outputs["rough"], specular=0.3)
+        normal, rough = outputs["normal"], outputs["rough"]
+        tex = _road_texture()
+        if tex is not None:
+            colour, normal, rough = _sand_track(g, tex, colour, normal, rough)
+        g.output(colour, normal, rough, specular=0.3)
         # Its colour into the ground RVT too (written only where a level's volume covers it: the
         # world's), for the road's and path's edges to fade into.
         rvt = g.node(unreal.MaterialExpressionRuntimeVirtualTextureOutput)
@@ -838,20 +875,10 @@ def _distance_fade(g, base):
     )
 
 
-def _road_fold(g, kind, offset=None):
-    """The world position offset for `kind`'s master ("blade", "plant" or "prop"): `offset` (or
-    none), turned into a fold to the plant's base where its base is on a road, and for grass and
-    plants, toward their cull distance (_distance_fade)."""
-    tex = _road_texture()
-    base = _instance_base(g)
-    fold = g.op(
-        unreal.MaterialExpressionSubtract, base, g.node(unreal.MaterialExpressionWorldPosition)
-    )
-    shrink = _distance_fade(g, base) if kind in ("blade", "plant") else None
-    if tex is None:
-        if shrink is None:
-            return offset
-        return g.mul(fold, shrink) if offset is None else g.lerp(offset, fold, shrink)
+def _road_metres(g, tex, xy):
+    """(metres to the nearest road centre at world `xy` (cm), the road map's sample, its uv),
+    decoded as make_world_level.road_distance writes them: a path's offsets are stretched, so
+    its edge is at the road's half width too; 100 m or more past the map's reach."""
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
     spacing, half = info["spacing"], (info["size"] - 1) / 2
@@ -860,7 +887,7 @@ def _road_fold(g, kind, offset=None):
     # Divide, not multiply by the reciprocal: HLSL constants are written with 8 decimals, so
     # 1 / (700 * 4096) became 3.5e-7, 0.35% out, which moved the road 17 m at x = 4.7 km.
     size = g.const(float(spacing * ROAD_DIST_SIZE))
-    uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(base, "rg"), size), shift)
+    uv = g.add(g.op(unreal.MaterialExpressionDivide, xy, size), shift)
     sample = g.sample(tex, uv, "linear")
     sample.set_editor_property(
         "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
@@ -883,6 +910,33 @@ def _road_fold(g, kind, offset=None):
         g.link(g.saturate(g.mul(near, 4.0)), g.node(unreal.MaterialExpressionOneMinus)), 100.0
     )
     metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
+    return metres, sample, uv
+
+
+def _road_fold(g, kind, offset=None):
+    """The world position offset for `kind`'s master ("blade", "plant" or "prop"): `offset` (or
+    none), turned into a fold to the plant's base where its base is on a road, and for grass and
+    plants, toward their cull distance (_distance_fade)."""
+    tex = _road_texture()
+    base = _instance_base(g)
+    fold = g.op(
+        unreal.MaterialExpressionSubtract, base, g.node(unreal.MaterialExpressionWorldPosition)
+    )
+    shrink = _distance_fade(g, base) if kind in ("blade", "plant") else None
+    if tex is None:
+        if shrink is None:
+            return offset
+        return g.mul(fold, shrink) if offset is None else g.lerp(offset, fold, shrink)
+    with open(f"{SRC}/info.json") as f:
+        info = json.load(f)
+    metres, sample, uv = _road_metres(g, tex, g.mask(base, "rg"))
+    near = g.mask(sample, "b")
+    pre = g.add(g.mul(g.mask(sample, "rg"), 2.0), -1.0)
+    v = g.op(
+        unreal.MaterialExpressionDivide,
+        pre,
+        g.op(unreal.MaterialExpressionMax, near, g.const(0.02)),
+    )
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
     hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 4.0))
     g.road_metres, g.road_sample, g.road_uv = metres, sample, uv  # for the "Road debug" colours

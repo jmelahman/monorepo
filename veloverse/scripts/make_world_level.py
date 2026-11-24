@@ -403,13 +403,13 @@ DIST_NEAR = 16.0
 DIST_SIZE = 4096  # the texture, RES padded to a power of two; the padding is far
 
 
-def road_distance(lines, narrow=None):
+def road_distance(lines, narrow=None, sandy=None):
     """Writes OUT/road_dist.png from every route's centre line. `narrow`, a mask per route key,
     marks the gravel path's points: their offsets are stretched by ROAD_HALF / PATH_HALF, so the
     fold's one "Road clear" (the road's half width plus a reach) stops at the path's own edge.
     Until 23 Nov it cleared 0.9 m of the ground beside each path, where only the road mesh's
     earth bank showed, a smooth green lip (Vael, the Moor)."""
-    pts, scale = [], []
+    pts, scale, sand = [], [], []
     for key, (line, _bridge) in lines.items():
         p = line[:, :2]
         seg = np.roll(p, -1, axis=0) - p
@@ -418,7 +418,9 @@ def road_distance(lines, narrow=None):
         if narrow is not None and key in narrow:
             s[narrow[key]] = mi.ROAD_HALF / PATH_HALF
         scale += [s] * 4
-    pts, scale = np.vstack(pts), np.concatenate(scale)
+        on = np.zeros(len(p), bool) if sandy is None or key not in sandy else sandy[key]
+        sand += [on] * 4
+    pts, scale, sand = np.vstack(pts), np.concatenate(scale), np.concatenate(sand)
     # Where a path meets or runs on a wider road, the road's width wins: never a blade on tarmac.
     wide = cKDTree(pts[scale == 1.0])
     if wide.n:
@@ -427,7 +429,7 @@ def road_distance(lines, narrow=None):
         s[np.isfinite(gap)] = 1.0
         scale[scale > 1.0] = s
     tree = cKDTree(pts)
-    out = np.zeros((DIST_SIZE, DIST_SIZE, 3), np.uint8)
+    out = np.zeros((DIST_SIZE, DIST_SIZE, 4), np.uint8)
     out[..., :2] = 128
     cols = coords(np.arange(RES))
     near = 0
@@ -445,8 +447,12 @@ def road_distance(lines, narrow=None):
         block[..., 0] = enc[:, 0].reshape(x.shape)
         block[..., 1] = enc[:, 1].reshape(x.shape)
         block[..., 2] = np.where(hit, 255, 0).reshape(x.shape)
+        # A: the nearest centre is a path's on sand, which has no mesh: the ground draws it.
+        track = np.zeros(len(here), bool)
+        track[hit] = sand[idx[hit]]
+        block[..., 3] = np.where(track, 255, 0).reshape(x.shape)
         near += int(hit.sum())
-    Image.fromarray(out, "RGB").save(f"{OUT}/road_dist.png")
+    Image.fromarray(out, "RGBA").save(f"{OUT}/road_dist.png")
     print(f"road distance: {near} samples within {DIST_NEAR:.0f} m", flush=True)
 
 
@@ -1338,9 +1344,42 @@ def road_wear(plan, line, bridge=None):
     return np.clip(1.0 - kept, 0.0, 1.0).astype(np.float32)
 
 
-def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None):
-    """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower."""
+# A path on sand is drawn by the ground (the track in oc_climb.Ground), not a mesh: a mesh strip
+# on the dunes drew a ruled crease at its edge however it was sunk, skirted or blended (v115 to
+# v118). Sand is these layers' share at the centre line; runs shorter than SAND_RUN points (1 m
+# each) take their neighbours' surface, so the mesh doesn't flicker on and off at a border.
+SAND_LAYERS, SAND_SHARE, SAND_RUN = ("Desert", "Sand", "Verge"), 0.5, 40
+
+
+def sandy_points(line):
+    """Per point of `line` (m), whether it's a path point's ground is sand (after the layers are
+    written)."""
+    share = np.zeros(len(line), np.float32)
+    col = np.clip(np.round(line[:, 0] / SPACING + HALF).astype(int), 0, RES - 1)
+    row = np.clip(np.round(line[:, 1] / SPACING + HALF).astype(int), 0, RES - 1)
+    for name in SAND_LAYERS:
+        layer = np.memmap(f"{OUT}/{name}.r8", np.uint8, "r", shape=(RES, RES))
+        share += layer[row, col] / 255.0
+    sand = ndimage.median_filter((share > SAND_SHARE).astype(np.uint8), SAND_RUN, mode="wrap")
+    return sand.astype(bool)
+
+
+def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None, sand=None):
+    """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A path
+    has none where `sand` (a mask per point) is set: the ground draws it there."""
     n = len(centre)
+    if surface == "path" and sand is not None:
+        k = np.arange(a, b + 1)
+        bare = sand[k % n]
+        start = None
+        for i, s in enumerate(np.append(bare, True)):
+            if not s and start is None:
+                start = i
+            elif s and start is not None:
+                if i - 1 > start:
+                    mesh_run(centre, a + start, a + i - 1, surface, spans, count, sink, wear)
+                start = None
+        return
     for kind, c, d in split_at_bridges(a, b, spans, n):
         here = "bridge" if kind else surface
         run = [(x, y, z - sink) for x, y, z in (centre[k % n] for k in range(c, d + 1))]
@@ -1404,7 +1443,9 @@ def main():
         )
         for r in rides
     }
-    road_distance({**lines, **rings}, narrow)
+    sandy = {k: sandy_points(lines[k][0]) & narrow[k] for k in narrow}
+    print(f"paths on sand: {sum(int(v.sum()) for v in sandy.values())} m", flush=True)
+    road_distance({**lines, **rings}, narrow, sandy)
     first = routes[0]["key"]
     line, bridge = lines[first]
     info = {
@@ -1458,7 +1499,7 @@ def main():
         trail = trail_mask(plan, here)
         if done is None:
             for surface, a, b in surfaces(ride["stretches"], len(centre), trail, here[:, 2]):
-                mesh_run(centre, a, b, surface, spans, count, wear=wear)
+                mesh_run(centre, a, b, surface, spans, count, wear=wear, sand=sandy.get(key))
             with open(f"{OUT}/trail.json", "w") as f:
                 json.dump(trail_dressing(here, trail, spans), f)
             done = here
@@ -1467,7 +1508,7 @@ def main():
         for a, b in extra_runs(here, done):
             # Its surface where the run starts; the coast road's is asphalt all round.
             surface = next(s for s, c, d in kinds if c <= a % len(centre) < d)
-            mesh_run(centre, a, b, surface, spans, count, sink=UNDER, wear=wear)
+            mesh_run(centre, a, b, surface, spans, count, UNDER, wear, sandy.get(key))
             extra.append(here[np.arange(a, b + 1) % len(here)].round(2).tolist())
         done = np.vstack([done, here])
     for ring_line, _ in rings.values():
