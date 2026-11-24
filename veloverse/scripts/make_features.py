@@ -3107,6 +3107,33 @@ DEADFALL = {
 DEADFALL_REACH = 90.0  # m from the road: past it the floor is the far forest's, unseen
 DEADFALL_WOOD = 3  # other stems within 10 m for a tree to count as in a wood
 DEADFALL_SHARE = 0.18  # of the stems in reach that get one
+DEADFALL_OPEN = 0.8  # a broadleaf log lies past this share of every broadleaf crown's radius
+
+
+def _under_broadleaf(x, y):
+    """Whether (x, y) is under a broadleaf crown (DEADFALL_OPEN of _stems' crown radius). A beech's
+    branches droop to the ground, so a log 2.5-6 m from its own stem lay hidden under its crown
+    (feat_deadfall's under a bush, v131); pines' crowns are high, so the floor under them shows."""
+    tree, _low, _top, crown, _stem = _stems()
+    kinds = _stem_kinds()
+    near = tree.query_ball_point((x, y), float(crown.max()))
+    pos = tree.data
+    return any(
+        "pine" not in kinds[i]
+        and math.hypot(pos[i][0] - x, pos[i][1] - y) < DEADFALL_OPEN * crown[i]
+        for i in near
+    )
+
+
+def _stem_kinds():
+    global _KINDS
+    if _KINDS is None:
+        with open(f"{SRC}/trees.json") as f:
+            _KINDS = [row[0] for row in json.load(f)]
+    return _KINDS
+
+
+_KINDS = None
 
 
 def deadfall(out, g, road, rng, taken):
@@ -3133,6 +3160,7 @@ def deadfall(out, g, road, rng, taken):
         log = "fallen" in mesh or "log" in mesh
         if (
             road.dist(px, py) < (9.0 if log else 5.0)  # a log reaches 3.5 m from its middle
+            or (log and "pine" not in kind and _under_broadleaf(px, py))
             or float(g.at(g.slope, px, py)) > 0.7
             or any(math.hypot(px - tx, py - ty) < tr + 1.0 for tx, ty, tr in taken)
         ):
@@ -3158,6 +3186,9 @@ def deadfall(out, g, road, rng, taken):
             logs.append((road.dist(px, py), "pine" in kind, px, py))
     # A still each of a fallen trunk 8-25 m off the road, under broadleaf and under pine, so
     # the review sees the wood floor (the ride views' crops are the verges).
+    # From a rider's height or a little above: with no clear sight the view rose to its 40 m
+    # lift and looked down on the crowns (feat_deadfall, g7s).
+    LOW = (1.7, 3.0)
     for pine, name in ((False, "feat_deadfall"), (True, "feat_deadfall_pine")):
         near = sorted(r for r in logs if r[1] == pine and 8 < r[0] < 25)
         # The first clear sight of one, else the least blocked of the nearest: road_view's best
@@ -3167,10 +3198,10 @@ def deadfall(out, g, road, rng, taken):
             (
                 v
                 for t in tries
-                if (v := road_view(out, g, road, t, (6.0, 40.0), 14.0, strict=True, own=2.0))
+                if (v := road_view(out, g, road, t, (6.0, 40.0), 14.0, LOW, strict=True, own=2.0))
             ),
             None,
-        ) or (road_view(out, g, road, tries[0], (6.0, 40.0), 14.0, own=2.0) if tries else None)
+        ) or (road_view(out, g, road, tries[0], (6.0, 40.0), 14.0, LOW, own=2.0) if tries else None)
         if view:
             out.views.append([name, *view])
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
