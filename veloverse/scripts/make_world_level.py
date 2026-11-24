@@ -551,11 +551,14 @@ def at_stem(grid, px, py):
 
 
 def species(rng, px, py, zz, snags):
-    """Each stem's kind: pine above a wandering line and beech below it, as before 14 Nov, now
-    with birch in stands among the beech, windswept pine toward the treeline, and about `snags` of
+    """Each stem's kind: pine above a wandering line and in stands below it, beech elsewhere, with
+    birch in stands among the beech, windswept pine toward the treeline, and about `snags` of
     them dead (more near the treeline, where the weather kills them)."""
     line = 260 + 120 * (mi.fbm(px, py, 900, 3, SEED + 60) - 0.5)
-    conifer = rng.random(len(zz)) < mi.smoothstep(line - 80, line + 80, zz)
+    # Pine woods below the line too, in stands a few hundred metres across (G3: the woods were
+    # all broadleaf under 260 m, where the direction wants red-brown pine trunks).
+    pines = 0.85 * mi.smoothstep(0.5, 0.62, mi.fbm(px, py, 350, 2, SEED + 90))
+    conifer = rng.random(len(zz)) < np.maximum(mi.smoothstep(line - 80, line + 80, zz), pines)
     wind = rng.random(len(zz)) < 0.1 + 0.7 * mi.smoothstep(TREELINE - 220, TREELINE - 40, zz)
     stand = mi.smoothstep(0.52, 0.6, mi.fbm(px, py, 180, 2, SEED + 80))
     birch = rng.random(len(zz)) < 0.1 + 0.75 * stand
