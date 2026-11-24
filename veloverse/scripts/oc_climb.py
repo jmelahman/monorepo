@@ -56,6 +56,8 @@ STILL_SETTLE = 480
 STILL_SETTLE_MIN = 240
 STILL_SETTLE_MAX = 1500
 GRASS_STEADY = 4
+# Fewer grass instances than this isn't a view's grass yet (see _settle).
+GRASS_SETTLE_FLOOR = 50
 # grass.CullDistanceScale: DefaultEngine.ini starts it at 0.01 (the frame-0 guard, f94131bf) and
 # only the ride's pawn lifts it, so from 23 Nov the editor's stills had almost no grass (v86).
 STILL_CVARS = (
@@ -2165,7 +2167,10 @@ def _settle(name, before=None):
         if n == 0 and frames >= STILL_SETTLE:
             break
         moved = moved or n != before or frames >= STILL_SETTLE_MAX // 2
-        steady = steady + 1 if n == last and n > 0 and moved else 0
+        # A handful is the components' shells, not grass: v103's first view after a restart
+        # went "steady" at 2 and shot ride_03 with no blades. Wait on, up to half the limit.
+        some = n >= GRASS_SETTLE_FLOOR or frames >= STILL_SETTLE_MAX // 2
+        steady = steady + 1 if n == last and n > 0 and moved and some else 0
         if steady >= GRASS_STEADY:
             break
         last = n
