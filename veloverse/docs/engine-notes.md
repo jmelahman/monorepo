@@ -38,6 +38,9 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
 
 - Stills wait at least 240 frames, then until the grass instance count holds steady (the log
   says `OC settled <shot>`). Missing grass is more often timing than density.
+  A count under 50 (`GRASS_SETTLE_FLOOR`) never counts as steady before half the limit: the
+  first view after a restart once settled at 2 instances and shot ride_03 bare (v103, 24 Nov).
+  Check the count on the `OC settled` line before blaming a material.
 - The first view of a session renders brighter and hazier. For an A/B, use the same shot list
   in the same order.
 - `cloud_wind=0` freezes the clouds, so the sky matches between shots.
