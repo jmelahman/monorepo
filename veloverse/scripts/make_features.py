@@ -134,6 +134,22 @@ class Ground:
     def z(self, x, y):
         return self.at(self.h, x, y)
 
+    def surface(self, x, y):
+        """The landscape's own height at (x, y) m, a float: Unreal splits each 7 m quad into two
+        triangles along its (0,0)-(1,1) diagonal, which differs from `z`'s bilinear blend by up
+        to 0.55 m on rough ground (g6q: 40 points, all within 8 mm of the editor's trace).
+        Seat anything shallow on this: the deadfall's logs, at most 0.8 m tall, went under it."""
+        c = x / self.spacing + (self.n - 1) / 2
+        r = y / self.spacing + (self.n - 1) / 2
+        c0 = min(max(math.floor(c), 0), self.n - 2)
+        r0 = min(max(math.floor(r), 0), self.n - 2)
+        u, v = c - c0, r - r0
+        a, b = float(self.h[r0, c0]), float(self.h[r0, c0 + 1])
+        cc, d = float(self.h[r0 + 1, c0]), float(self.h[r0 + 1, c0 + 1])
+        if u >= v:
+            return a + (b - a) * u + (d - b) * v
+        return a + (d - cc) * u + (cc - a) * v
+
 
 class Biomes:
     def __init__(self):
@@ -3101,16 +3117,22 @@ def deadfall(out, g, road, rng, taken):
             or any(math.hypot(px - tx, py - ty) < tr + 1.0 for tx, ty, tr in taken)
         ):
             continue
-        sink = 0.1 + 0.4 * float(g.at(g.slope, px, py))
-        out.add(
-            "Deadfall",
-            mesh,
-            px,
-            py,
-            float(g.z(px, py)) - sink,
-            rng.uniform(0, 360),
-            rng.uniform(*scales),
-        )
+        yaw, scale = rng.uniform(0, 360), rng.uniform(*scales)
+        pitch = 0.0
+        if log:
+            # Lie along the ground, seated 8 cm in: the scans are 16-48 cm thick (0.3-0.8 m
+            # scaled), so the old level log sunk by slope went under on one side, and 0.4 m of
+            # bilinear error buried both views' logs (g6l, g6q). +X is each scan's length.
+            reach = 0.7 * scale
+            ux, uy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+            rise = g.surface(px + ux * reach, py + uy * reach) - g.surface(
+                px - ux * reach, py - uy * reach
+            )
+            pitch = math.degrees(math.atan2(rise, 2 * reach))
+            z = g.surface(px, py) - 0.08
+        else:
+            z = g.surface(px, py) - 0.1 - 0.4 * float(g.at(g.slope, px, py))
+        out.add("Deadfall", mesh, px, py, z, yaw, scale, pitch)
         placed += 1
         if log:
             logs.append((road.dist(px, py), "pine" in kind, px, py))
@@ -3163,8 +3185,16 @@ def tree_feet(out, g, road, rng):
         if road.dist(x, y) > FEET_REACH:
             continue
         slope = float(g.at(g.slope, x, y))
-        z = float(g.z(x, y)) - 0.05 - 0.3 * slope
-        out.add("TreeFeet", roots, x, y, z, rng.uniform(0, 360), rng.uniform(1.6, 2.2) * size)
+        # The patch is 14 cm thick: seat it on the landscape's own triangles (g6q), not `z`.
+        z = g.surface(x, y) - 0.05 - 0.1 * slope
+        rng.uniform(0, 360)  # the old random yaw's draw, so the rest of the dressing holds
+        # Facing down the fall line and pitched down it, like the scree: laid level, a 3 m
+        # disc on a 0.3 slope stood 0.45 m proud on its downhill side.
+        gx = g.surface(x + 1.5, y) - g.surface(x - 1.5, y)
+        gy = g.surface(x, y + 1.5) - g.surface(x, y - 1.5)
+        down = math.degrees(math.atan2(-gy, -gx))
+        lie = math.degrees(math.atan(math.hypot(gx, gy) / 3.0))
+        out.add("TreeFeet", roots, x, y, z, down, rng.uniform(1.6, 2.2) * size, -lie)
         placed += 1
     print(f"tree_feet: {placed} pieces")
 
