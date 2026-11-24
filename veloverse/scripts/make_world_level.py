@@ -1404,13 +1404,15 @@ def main():
         "road_half": mi.ROAD_HALF,  # m: the road material's edge (climb_world.road_instance)
         # The world's asphalt: lighter and greyer than the woods' dark climb, with a dashed line
         # down the middle (climb_world.road_instance); the path's tarmac-free look is its own.
-        # "ground blend" 0: the rim faded into the ground RVT's colour, a lime strip along both
-        # edges where the RVT lagged the ground's look (12 Nov). The soil fray edges it alone.
+        # "ground blend" 1: the rim fades into the ground RVT's colour. It was 0 from 12 Nov, when
+        # the RVT lagged the ground's look in a lime strip; with the olive floor (v95) the soil
+        # rim alone read as a brown bank down the coast roads (ride_03, ride_05), and blend 1
+        # turns it into the floor with no regression elsewhere (g3m_blend, 24 Nov).
         "road_look": {
             "darken": 0.34,
             "warm": [1.0, 1.0, 0.97],
             "line": 1.0,
-            "ground blend": 0.0,
+            "ground blend": 1.0,
             # The kept road by the harbour (road_wear 0): blacker, with solid edge lines.
             "fresh": 0.78,
             "edge line": 1.0,
