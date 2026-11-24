@@ -134,6 +134,10 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 - **"Local" space is the primitive's, not the instance's,** for instanced meshes (landscape grass
   included): TransformPosition Local→World of (0,0,0) is one point per grass component. Use
   "Instance & Particle" space (`TRANSFORMPOSSOURCE_INSTANCE`) for a per-instance origin.
+- **No texture in the landscape grass weights.** A map texture sampled at WorldPosition is fine
+  in the ground's colour (road_dist's sand track), but feeding one into a LandscapeGrassOutput's
+  weight (the canopy map, g7f) left every view at 0 grass instances, then hung the game thread.
+  Bake such masks into a painted layer instead (`make_world_level.paint_litter`).
 
 ## Builds and the editor
 
