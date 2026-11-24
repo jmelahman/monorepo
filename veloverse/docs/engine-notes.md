@@ -136,6 +136,10 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 
 - `rebuild-ground --rebuild-grass` builds the 1M-triangle prop meshes one at a time (all at
   once crashed Vulkan). Give it `--timeout 2400`.
+- `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
+  error in `Ground.build` leaves none, and every later `look` fails with "no
+  /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
+  queuing looks behind it.
 - `oc.py wait JOB` prints a failed job's traceback. The log loses it after a restart.
 - **C++:** compile with `scripts/build_editor.sh`, which runs `Build.sh` as ue4 with `-NoUBA`
   under a hard limit. On 23 Nov, Unreal Build Accelerator's local executor segfaulted every
