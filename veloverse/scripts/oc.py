@@ -16,7 +16,7 @@ Exit status: 0 done, 1 failed (traceback printed), 2 crashed (log tail printed),
 job is NOT cancelled: `oc.py wait JOB` resumes), 4 no usable editor.
 
 --timeout is the limit in seconds for waiting on the job (default 360), --boot-timeout for the
-editor to start (default 300). rebuild-ground is two jobs, each with its own limit: the rebuild,
+editor to start (default 600). rebuild-ground is two jobs, each with its own limit: the rebuild,
 on an editor restarted onto the empty map, then stills (the first opening of the level after a
 rebuild compiles the landscape's shaders, which can take minutes).
 """
@@ -553,7 +553,7 @@ def main(argv=None):
         s = sub.add_parser(name, help=kw.pop("help", None))
         s.set_defaults(fn=fn)
         s.add_argument("--timeout", type=float, default=360.0)
-        s.add_argument("--boot-timeout", type=float, default=300.0)
+        s.add_argument("--boot-timeout", type=float, default=600.0)
         return s
 
     add("status", cmd_status, help="what is running; starts nothing")

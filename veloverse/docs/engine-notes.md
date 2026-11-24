@@ -49,6 +49,11 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
 - A look lost the GPU once (`VK_ERROR_DEVICE_LOST`, g3f_views, 24 Nov), on an editor that had
   run several looks back to back (frame ~40k). Back-to-back looks are still fine; restart
   first if the editor has run four or more.
+- After that crash, one start stalled 5 min 14 s between loading the texture formats and the
+  Android target platform (normally 16 ms), so g3g's restart hit the 300 s boot limit ("NO
+  EDITOR") just before the editor arrived. The limit is 600 s now. A start whose log hasn't
+  moved for minutes may still be booting: read the log's latest timestamp before calling it
+  hung (one was stopped seconds after it moved on).
 - Review from a contact sheet, then full-resolution crops of what changed. Keep the sheet
   scripts in `out/qa`.
 
