@@ -219,6 +219,7 @@ CANOPY_NEAR = {}
 # 24 Nov (g3r, g3s; out/qa/g3/dense2_review): x2 fills the bare pools on the gate's and the coast
 # road's verges, which x1.6 only thinned; the flowers and herbs stay as they were.
 GRASS_THIN = 2.0
+GRASS_DENSE = 1.5  # every row's density: x1.5 filled road_kept's and the gate's thin verges (g5)
 # The dry layers: other layers' grass thins out where these outweigh the layer by 0.25 or more.
 DRY_LAYERS = ("Desert", "Sand", "Verge")
 GRASS_REACH = 1.4
@@ -232,6 +233,7 @@ def _grass_row(row):
     biome, slug, density, start, end, *scale = row
     if density >= 10.0:
         density *= GRASS_THIN
+    density *= GRASS_DENSE
     if end < 9000:
         start, end = int(start * GRASS_REACH), int(end * GRASS_REACH)
     return (biome, slug, density, start, end, *scale)
@@ -463,7 +465,7 @@ def _graph(name, folder):
 # a little darker and with two faint wheel ruts, so the dunes run into it with no edge. Every
 # mesh strip drew a ruled crease there however it was sunk, skirted or blended (v115 to v118).
 TRACK_HALF = 1.2  # m: make_world_level.PATH_HALF
-TRACK_DARK, TRACK_RUT, TRACK_FLAT = 0.84, 0.9, 0.75
+TRACK_DARK, TRACK_RUT, TRACK_FLAT = 0.58, 0.72, 1.0  # 0.84/0.9/0.75 barely read (v119, g5m)
 TRACK_RUT_AT = 0.55  # m each side of the centre
 
 
