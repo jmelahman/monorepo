@@ -85,8 +85,10 @@ run)
 	while step=$(steps "$Q" | head -1) && [ -n "$step" ]; do
 		# A build started by hand finishes first: only one Unreal at a time.
 		# The oc server's own editor (ue_run.sh oc_server.py) stays up between jobs: not a build.
-		while pgrep -af "scripts/oc.py |scripts/ue_run.sh|UnrealEditor-Cmd" | grep -v oc_server.py |
-			grep -q .; do
+		# Nor is a shell whose line queues a step (`oc_queue.sh add` with its heredoc): one that
+		# then ran the queue blocked its own runner for 20 minutes (g6s, 24 Nov).
+		while pgrep -af "scripts/oc.py |scripts/ue_run.sh|UnrealEditor-Cmd" |
+			grep -v -e oc_server.py -e "oc_queue.sh add" | grep -q .; do
 			sleep 20 &
 			wait $!
 		done
