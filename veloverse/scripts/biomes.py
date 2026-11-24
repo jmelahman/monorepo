@@ -196,6 +196,9 @@ PRESETS["world"] = {
         # The Moor's heath (make_world_level.py): a dull moss floor under the heather, as the
         # alpine preset's "Desert" is, with gravel and bare soil through it.
         "Heath": ("forest", "mossy_forest_floor", (1.0, 1.0, 1.0)),
+        # The woods' floor under the crowns (make_world_level.paint_litter): Forest's litter with
+        # no grass patches, so the deadfall and the trunks' feet show (v129: a lawn hid them).
+        "Litter": ("forest", "forest_floor", (0.5, 0.46, 0.44)),
     },
     "MIXES": {
         "Heath": ("shared", "gravel_on_soil", "patches", 6.0, (-2.6, 1.6)),
@@ -214,6 +217,8 @@ PRESETS["world"] = {
         # Heath: the alpine heath's floor, a little browner, and its grey-brown gravel.
         "Heath": (0.20, 0.18, 0.085),
         "Heath mix": (0.24, 0.21, 0.16),
+        # Darker and warmer than Forest's open floor, as shaded litter is (Gemini, g7).
+        "Litter": (0.26, 0.18, 0.085),
         # Warm natural coastal beach sand instead of dark mud; wet waterline darker.
         "Sand": (0.40, 0.34, 0.23),
         "Sand mix": (0.24, 0.21, 0.17),
@@ -228,6 +233,7 @@ PRESETS["world"] = {
         "Dirt mix": 0.0,
         "Heath": 0.2,
         "Heath mix": 0.3,
+        "Litter": 0.25,
     },
     # Past the heather's cull the heath takes its colour (MI_Heath's olive and rust, a little
     # straw), as the meadow takes its blades'.

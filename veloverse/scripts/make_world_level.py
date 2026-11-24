@@ -65,7 +65,8 @@ FLAT = max(mi.SHOULDER, SPACING * 1.1)
 # The island's layers and Verge, the bare sand beside the road in the desert and on the beaches:
 # a layer of its own because Desert and Sand grow plants (paint_band). Heath is the Moor's open
 # ground, heather and sedge rather than the meadows' turf (gap 8: the Moor read as a lawn).
-LAYERS = {**mi.LAYERS, "Verge": (215, 180, 130), "Heath": (125, 95, 90)}
+# Litter is the woods' floor under the near trees' crowns (paint_litter), with no grass patches.
+LAYERS = {**mi.LAYERS, "Verge": (215, 180, 130), "Heath": (125, 95, 90), "Litter": (95, 65, 35)}
 # The road's earth bank, cm down (road_mesh.section): clear_road sinks whole 14 m cells, so
 # beside the road the ground can sit tens of cm low, and a bare slab edge cast a dark band.
 BANK = 80.0
@@ -465,8 +466,9 @@ CANOPY_GAIN = 1.6  # stems per smoothed sample for e^-1 open sky: a lone tree sh
 
 
 def canopy_map(stems):
-    """Writes OUT/canopy.png, 8-bit grey at road_dist.png's size and texels, from the near trees'
-    stems ([kind, x, y, z, yaw, scale] in cm). Snags have no crown."""
+    """The near trees' crown cover, 0..1 per sample (RES x RES, rows north), from their stems
+    ([kind, x, y, z, yaw, scale] in cm); also written as OUT/canopy.png, 8-bit grey at
+    road_dist.png's size and texels, to look at. Snags have no crown."""
     grid = np.zeros((RES, RES), np.float32)
     for kind, x, y, _z, _yaw, scale in stems:
         if kind == "snag":
@@ -480,6 +482,26 @@ def canopy_map(stems):
     out[:RES, :RES] = np.round(cover * 255)
     Image.fromarray(out, "L").save(f"{OUT}/canopy.png")
     print(f"canopy: {float((cover > 0.5).mean()) * 100:.1f}% of the map under crowns", flush=True)
+    return cover
+
+
+# The woods' floor turns from Forest (grass patches and their blades) to Litter as the crowns
+# close: none in a gap, all of it under a closed canopy. The canopy fade was a texture in the
+# ground material until it hung the editor's grass build (g7f): the layer carries it instead.
+LITTER_COVER = (0.3, 0.8)
+
+
+def paint_litter(cover):
+    """Moves the Forest weight under the crowns to Litter, in the written .r8 layers."""
+    forest = np.memmap(f"{OUT}/Forest.r8", np.uint8, "r+", shape=(RES, RES))
+    litter = np.memmap(f"{OUT}/Litter.r8", np.uint8, "r+", shape=(RES, RES))
+    share = mi.smoothstep(*LITTER_COVER, cover)
+    moved = np.round(forest * share).astype(np.uint8)
+    litter[:] = moved
+    forest[:] = forest - moved
+    forest.flush()
+    litter.flush()
+    print(f"litter: {float((moved > 127).mean()) * 100:.2f}% of the map", flush=True)
 
 
 # The cut banks' bare ground: fully bare where the cut is CUT_BARE m deep, within CUT_REACH m.
@@ -560,6 +582,7 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     out["Snow"] = snow
     out["Dirt"] = face * (1 - rock)
     out["Verge"] = shoulder * dry
+    out["Litter"] = np.zeros_like(out["Forest"])  # paint_litter, once the trees stand
     return {k: out[k].astype(np.float32) for k in LAYERS}
 
 
@@ -1570,7 +1593,7 @@ def main():
         )
     with open(f"{OUT}/trees.json", "w") as f:
         json.dump(stems, f)
-    canopy_map(stems)
+    paint_litter(canopy_map(stems))
     with open(f"{OUT}/rails.json", "w") as f:
         json.dump(fences, f)
     with open(f"{OUT}/props.json", "w") as f:

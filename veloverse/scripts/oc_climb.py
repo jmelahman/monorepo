@@ -596,12 +596,6 @@ class Ground:
             if how == "patches":
                 low, high = span[0] if span else (-1.5, 2.0)
                 alpha = g.world_noise(1.0 / (size * 100), low, high, 3)
-                cover = _canopy(g) if name == "Forest" else None
-                if cover is not None:
-                    # Litter under the crowns: the grass patches, and so the blades, keep to the
-                    # light between the trunks (v129: a lawn hid every log).
-                    keep = g.add(g.mul(cover, g.mul(g.param("Forest canopy", CANOPY_SHARE), -1)), 1)
-                    alpha = g.mul(g.saturate(alpha), g.saturate(keep))
                 self.patch[name] = g.saturate(alpha)
             else:  # wet below a height
                 alpha = g.mul(g.add(g.mul(self.height, -1.0), size), 1 / 60)
@@ -841,32 +835,6 @@ def _map_texture(path):
 def _road_texture():
     """The source's road distance map (None without one)."""
     return _map_texture(ROAD_DIST)
-
-
-# The near trees' canopy map (make_world_level.canopy_map), 0 to 1 at road_dist's texels: the
-# woods' floor turns from its grass patches to litter under the crowns, by "Forest canopy".
-CANOPY_MAP = f"{SRC}/canopy.png"
-CANOPY_SHARE = 1.0
-
-
-def _canopy(g):
-    """The canopy map's cover at the pixel's world position, or None without a map."""
-    tex = _map_texture(CANOPY_MAP)
-    if tex is None:
-        return None
-    with open(f"{SRC}/info.json") as f:
-        info = json.load(f)
-    spacing, half = info["spacing"], (info["size"] - 1) / 2
-    texel = (half + 0.5) / ROAD_DIST_SIZE
-    shift = g.node(unreal.MaterialExpressionConstant2Vector, r=texel, g=texel)
-    size = g.const(float(spacing * ROAD_DIST_SIZE))  # divide: see _road_metres
-    world = g.node(unreal.MaterialExpressionWorldPosition)
-    uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(world, "rg"), size), shift)
-    sample = g.sample(tex, uv, "linear")
-    sample.set_editor_property(
-        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
-    )
-    return g.mask(sample, "r")
 
 
 def _road_look(kind):
@@ -1229,6 +1197,11 @@ def _biome():
 
 
 BIOME = _biome()
+# The woods' floor under the crowns (the world's "Litter" layer, painted from the near trees'
+# cover by make_world_level.paint_litter) grows the litter's low plants, not the patches' blades.
+# A canopy texture sampled in the ground material for this hung the grass build (g7f, v130).
+if "Litter" in SURFACES and "Forest floor" in GRASS:
+    GRASS["Litter"] = GRASS["Forest floor"]
 
 
 def _blade_instances(material=None, params=None):
