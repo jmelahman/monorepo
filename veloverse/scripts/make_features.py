@@ -554,13 +554,18 @@ def _mesh_size(mesh):
 _MESH_SIZE = {}
 
 
-def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
+def road_view(
+    out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0), strict=False, own=12.0
+):
     """[eye, target] for a landmark's still, from the road point with a clear sight of `target`
     (x, y, z m) between reach[0] and reach[1] m off, nearest `want` m, at the lowest eye height
     in `lifts` that sees it. The nearest road point looked into a cliff (feat_tower,
     feat_turbines) or a wood (feat_hamlet_vael) (G8): this one checks the ground, the trees and
     the cliff faces along the line. A tower on a knoll 400 m above every road is seen from no
-    rider's eye, so the view rises like a drone's until it clears."""
+    rider's eye, so the view rises like a drone's until it clears. strict: None rather than the
+    least blocked view, so a caller with other targets tries the next. own: the last metres
+    before the target that aren't checked, a landmark's own ground (12 m left a deadfall view
+    15 m off with 3 m of its line checked, and a beech in feat_deadfall_pine's eye, v128)."""
     tx, ty, tz = (float(v) for v in target)
     ids = road.tree.query_ball_point([tx, ty], reach[1])
     pts = road.tree.data[ids] if ids else np.zeros((0, 2))
@@ -588,11 +593,11 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
     reach_r = float(rock_r.max()) if len(rock) else 0.0
     best = None
     for (ex, ey), dz, dist in zip(pts, deck, d, strict=True):
-        # The last 12 m are the landmark's own ground, garden or stones.
+        # The last `own` m are the landmark's own ground, garden or stones.
         # From 2 m out, every ~5 m: at 40 samples from 4% the first was 24 m away, past the
         # rock beside the eye.
         t = np.linspace(
-            min(0.5, 1 / dist), max(0.05, 1 - 12 / dist), int(np.clip(dist / 5, 40, 200))
+            min(0.5, 1 / dist), max(0.05, 1 - own / dist), int(np.clip(dist / 5, 40, 200))
         )
         sx, sy = ex + (tx - ex) * t, ey + (ty - ey) * t
         ground = g.z(sx, sy)
@@ -624,7 +629,7 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
                 best = (score, [float(ex), float(ey), float(ez)])
             if not blocked:
                 break
-    if best is None:
+    if best is None or (strict and best[0][0]):
         return None
     if best[0][0]:
         print(f"view: no clear sight of ({tx:.0f}, {ty:.0f}), {best[0][0]} blocked", flush=True)
@@ -3150,11 +3155,19 @@ def deadfall(out, g, road, rng, taken):
     # the review sees the wood floor (the ride views' crops are the verges).
     for pine, name in ((False, "feat_deadfall"), (True, "feat_deadfall_pine")):
         near = sorted(r for r in logs if r[1] == pine and 8 < r[0] < 25)
-        for _d, _p, px, py in near[:20]:
-            view = road_view(out, g, road, (px, py, float(g.z(px, py)) + 0.5), (6.0, 40.0), 14.0)
-            if view:
-                out.views.append([name, *view])
-                break
+        # The first clear sight of one, else the least blocked of the nearest: road_view's best
+        # was always the first trunk's, and feat_deadfall_pine looked into a beech (v127, v128).
+        tries = [(px, py, float(g.z(px, py)) + 0.5) for _d, _p, px, py in near[:20]]
+        view = next(
+            (
+                v
+                for t in tries
+                if (v := road_view(out, g, road, t, (6.0, 40.0), 14.0, strict=True, own=2.0))
+            ),
+            None,
+        ) or (road_view(out, g, road, tries[0], (6.0, 40.0), 14.0, own=2.0) if tries else None)
+        if view:
+            out.views.append([name, *view])
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
 
 
