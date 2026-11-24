@@ -2296,17 +2296,19 @@ def _stills(shots, out):
         unreal.SystemLibrary.execute_console_command(None, command)
     yield 60  # let the level's streaming, Nanite and lighting settle
     files = []
-    before = None
     for name, where, target in plan:
         path = f"{out}/{name}.png"
         if os.path.exists(path):
             os.remove(path)
+        # The grass where the camera was, every view: a look's first view used to settle on it
+        # at once, and shot feat_deadfall with a bare lawn and no boulder three times running
+        # (v126, v127, g6t: "settled 360 frames"; 1200 frames when the count had to move, g6s).
+        before = _grass_instances()
         eye = unreal.Vector(*where)
         editor.set_level_viewport_camera_info(
             eye, unreal.MathLibrary.find_look_at_rotation(eye, unreal.Vector(*target))
         )
         yield from _settle(name, before)  # grass, textures and shadows stream in around the view
-        before = _grass_instances()
         unreal.AutomationLibrary.take_high_res_screenshot(*STILL_SIZE, path)
         for _ in range(30):
             yield 30  # the shot is written a few frames later
