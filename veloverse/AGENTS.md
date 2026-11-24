@@ -71,9 +71,8 @@ history, not instructions; don't work from them.
 - **Gemini is your teammate** (the user, 24 Nov: "you and Gemini are teammates on this
   project"). Consult it whenever it might help, not only for step reviews: when a cause has
   you stuck, before a big change, or for a fresh read of stills. `scripts/gemini_review.sh`
-  takes any question with its images (24 Nov: it named backlit subsurface as the likely cause
-  of road_kept's white ferns after four tests of ours had missed it). Weigh its answer as a
-  colleague's: test its ideas, and say where you disagree.
+  takes any question with its images, and ranks causes and names the test that splits them.
+  Weigh its answer as a colleague's: test its ideas, and say where you disagree.
 
 ## Building the world
 
