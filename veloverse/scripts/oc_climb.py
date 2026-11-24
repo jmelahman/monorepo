@@ -775,7 +775,7 @@ PROP_LOOK = {
     # Named so a false-colour look (`--prop-param`) is undone by the next look or build.
     "mossy_rocks": {"Tint": (1.0, 1.0, 1.0)},
     "nordic_forest_ground_patch_root": {"Tint": (1.0, 1.0, 1.0)},
-    # The woods' floor (G3): the pale lumps on the Litter in v131 (moss clusters or logs?).
+    # The woods' floor scans (G3), so a --prop-param trial on one is reset by the next look.
     "icelandic_moss_clusters": {"Tint": (1.0, 1.0, 1.0)},
     "fallen_log": {"Tint": (1.0, 1.0, 1.0)},
     "fallen_tree": {"Tint": (1.0, 1.0, 1.0)},
