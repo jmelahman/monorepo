@@ -1985,7 +1985,14 @@ def _level_actors(cls):
 # Exposure +0.6 EV: any exposure key overrides the template's own bias (about +1). 0 to -0.5 took
 # road_kept's shade to 6-7% crushed (g4j_ev2, v113); +0.6 keeps it open (2.5%) while the path
 # reads less cream and the coast clips 4.3% against the template's 5.9% (g4m_ev3, 24 Nov).
-LIGHT_LOOK = {"sun": 6.0, "sky": 1.6, "exposure": 0.6}
+LIGHT_LOOK = {"sun": 6.0, "sky": 1.6, "exposure": 0.6, "fog_start": 0, "volumetric": 1}
+
+# The game's midday fog (RidePawn Weather 1: density 0.008 above 18 deg sun, falloff 0.02,
+# volumetric, start 0), which RidePawn sets at runtime whatever the level holds. The level had
+# kept 0.0436 at falloff 0.2 from an old look: ~5x the game's, and ride_cliffs' blue haze
+# (g6h4_fog). Volumetric cut Vael's milk (shade-L 69.5 -> 47.1, g6k_gamefog). Each look sets it,
+# so stills show what's ridden and a `--fog` trial lasts one look.
+FOG_LOOK = (0.008, 0.02)
 
 
 def _post_reset():
@@ -2590,6 +2597,7 @@ def op_look(
         # The light as settled, under the look's own: the sun and sky persist in the level, so
         # without this a variant's sun or sky lasted into every later look.
         post = {**LIGHT_LOOK, **(post or {})}
+        fog = FOG_LOOK if fog is None else fog
     if fog is not None:
         yield from _ensure_level()
         _fog(fog)
