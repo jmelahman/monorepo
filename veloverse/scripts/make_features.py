@@ -515,6 +515,21 @@ def _stems():
     return _STEMS
 
 
+def _mesh_size(mesh):
+    """A rock mesh's size in m (its longest side) from the ROCKS, CLIFFS and sea tables; 6 m for
+    one not in them."""
+    if not _MESH_SIZE:
+        rows = [r for kinds in ROCKS.values() for r in kinds]
+        for _share, _most, faces, foot in CLIFFS.values():
+            rows += faces + foot
+        rows += STACKS + STACK_FOOT + SEA_FACES
+        _MESH_SIZE.update({r[0]: float(r[1]) for r in rows})
+    return _MESH_SIZE.get(mesh, 6.0)
+
+
+_MESH_SIZE = {}
+
+
 def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
     """[eye, target] for a landmark's still, from the road point with a clear sight of `target`
     (x, y, z m) between reach[0] and reach[1] m off, nearest `want` m, at the lowest eye height
@@ -531,18 +546,19 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
         keep = np.random.default_rng(len(pts)).choice(len(pts), 300, replace=False)
         pts, d = pts[keep], d[keep]
     tree, low, top = _stems()
-    # Each rock as a column sized by its scale: a fixed 10 m and 30 m let scale-3 limestone
-    # walls fill feat_tower's frame (v97).
+    # Each rock as a column of its mesh's own size times its scale, as wide as half that and as
+    # tall as all of it. 6 + 12 * scale (a67de560) left a 1.5-scale granite cliff 44 m tall at
+    # 24 m, and feat_tower's eye rose to 150 m into a wall of them (g3d_trace, v99).
     rock = np.array(
         [
-            [it[2] / 100, it[3] / 100, it[4] / 100, it[6]]
+            [it[2] / 100, it[3] / 100, it[4] / 100, it[6] * _mesh_size(it[1])]
             for it in out.items
             if it[0] in ("Cliffs", "Stacks", "Rocks")
         ],
         dtype=float,
     ).reshape(-1, 4)
-    rock_r = 3 + 5 * rock[:, 3]
-    rock_top = rock[:, 2] + 6 + 12 * rock[:, 3]
+    rock_r = rock[:, 3] / 2
+    rock_top = rock[:, 2] + rock[:, 3]
     cliffs = cKDTree(rock[:, :2]) if len(rock) else None
     reach_r = float(rock_r.max()) if len(rock) else 0.0
     best = None
@@ -2142,7 +2158,13 @@ def tower(out, g, bio, road, rng, taken):
             (size, size * rng.uniform(0.8, 1.2), size * rng.uniform(0.5, 0.8)),
         )
     view = road_view(
-        out, g, road, (x, y, z + 8), (40.0, 600.0), 200.0, lifts=(1.7, 6.0, 15.0, 40.0, 80.0, 150.0)
+        out,
+        g,
+        road,
+        (x, y, z + 8),
+        (40.0, 1500.0),
+        400.0,
+        lifts=(1.7, 6.0, 15.0, 40.0, 80.0, 150.0),
     )
     if view:
         out.views.append(["feat_tower", *view])
