@@ -456,6 +456,32 @@ def road_distance(lines, narrow=None, sandy=None):
     print(f"road distance: {near} samples within {DIST_NEAR:.0f} m", flush=True)
 
 
+# The canopy map (canopy.png, read by oc_climb's ground): how much each sample lies under the
+# near trees' crowns, 0 to 1. The woods' floor grows its grass patches only where it is low, so
+# under the trunks it is litter and the deadfall reads, and the grass keeps to the light between
+# them: at one share everywhere, knee-high blades buried every log (v129, g7c; Gemini, g7).
+CANOPY_SIGMA = 0.8  # samples (7 m): a crown's spread, smoothed
+CANOPY_GAIN = 1.6  # stems per smoothed sample for e^-1 open sky: a lone tree shades about half
+
+
+def canopy_map(stems):
+    """Writes OUT/canopy.png, 8-bit grey at road_dist.png's size and texels, from the near trees'
+    stems ([kind, x, y, z, yaw, scale] in cm). Snags have no crown."""
+    grid = np.zeros((RES, RES), np.float32)
+    for kind, x, y, _z, _yaw, scale in stems:
+        if kind == "snag":
+            continue
+        c, r = round(x / 100 / SPACING + HALF), round(y / 100 / SPACING + HALF)
+        if 0 <= r < RES and 0 <= c < RES:
+            grid[r, c] += max(float(scale), 0.5)
+    dense = ndimage.gaussian_filter(grid, CANOPY_SIGMA) * (2 * math.pi * CANOPY_SIGMA**2)
+    cover = 1.0 - np.exp(-dense / CANOPY_GAIN)
+    out = np.zeros((DIST_SIZE, DIST_SIZE), np.uint8)
+    out[:RES, :RES] = np.round(cover * 255)
+    Image.fromarray(out, "L").save(f"{OUT}/canopy.png")
+    print(f"canopy: {float((cover > 0.5).mean()) * 100:.1f}% of the map under crowns", flush=True)
+
+
 # The cut banks' bare ground: fully bare where the cut is CUT_BARE m deep, within CUT_REACH m.
 CUT_BARE, CUT_REACH = 2.0, 45.0
 
@@ -1544,6 +1570,7 @@ def main():
         )
     with open(f"{OUT}/trees.json", "w") as f:
         json.dump(stems, f)
+    canopy_map(stems)
     with open(f"{OUT}/rails.json", "w") as f:
         json.dump(fences, f)
     with open(f"{OUT}/props.json", "w") as f:

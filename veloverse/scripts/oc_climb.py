@@ -596,6 +596,12 @@ class Ground:
             if how == "patches":
                 low, high = span[0] if span else (-1.5, 2.0)
                 alpha = g.world_noise(1.0 / (size * 100), low, high, 3)
+                cover = _canopy(g) if name == "Forest" else None
+                if cover is not None:
+                    # Litter under the crowns: the grass patches, and so the blades, keep to the
+                    # light between the trunks (v129: a lawn hid every log).
+                    keep = g.add(g.mul(cover, g.mul(g.param("Forest canopy", CANOPY_SHARE), -1)), 1)
+                    alpha = g.mul(g.saturate(alpha), g.saturate(keep))
                 self.patch[name] = g.saturate(alpha)
             else:  # wet below a height
                 alpha = g.mul(g.add(g.mul(self.height, -1.0), size), 1 / 60)
@@ -809,15 +815,17 @@ ROAD_DIST_NEAR, ROAD_DIST_SIZE = 16.0, 4096  # m, texels: as make_world_level.py
 ROAD_REACH = {"blade": 0.05, "plant": 0.6, "prop": 1.5}
 
 
-def _road_texture():
-    """The source's road distance map, imported afresh (None without one): linear 8-bit RGB, no
-    mips and never streamed, as the vertex shader reads its top mip."""
-    if not os.path.exists(ROAD_DIST):
+def _map_texture(path):
+    """A source map (road_dist.png, canopy.png) imported afresh into /Game/Climb/Road (None
+    without one): linear 8-bit, no mips and never streamed, as a vertex shader reads its top
+    mip. Once per editor session: each master reads the same one."""
+    if not os.path.exists(path):
         return None
-    folder = f"{FOLDER}/Road"
-    tex = unreal.load_asset(f"{folder}/road_dist")
-    if tex is None or not getattr(unreal, "_oc_road_dist", False):
-        tex = next(a for a in lib.import_file(ROAD_DIST, folder) if isinstance(a, unreal.Texture))
+    folder, name = f"{FOLDER}/Road", os.path.splitext(os.path.basename(path))[0]
+    tex = unreal.load_asset(f"{folder}/{name}")
+    done = getattr(unreal, "_oc_maps", set())
+    if tex is None or name not in done:
+        tex = next(a for a in lib.import_file(path, folder) if isinstance(a, unreal.Texture))
         tex.set_editor_property(
             "compression_settings", unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP
         )
@@ -826,8 +834,39 @@ def _road_texture():
         tex.set_editor_property("never_stream", True)
         tex.set_editor_property("filter", unreal.TextureFilter.TF_BILINEAR)
         assets.save_loaded_asset(tex, False)
-        unreal._oc_road_dist = True  # once per editor session: each master reads the same one
+        unreal._oc_maps = done | {name}
     return tex
+
+
+def _road_texture():
+    """The source's road distance map (None without one)."""
+    return _map_texture(ROAD_DIST)
+
+
+# The near trees' canopy map (make_world_level.canopy_map), 0 to 1 at road_dist's texels: the
+# woods' floor turns from its grass patches to litter under the crowns, by "Forest canopy".
+CANOPY = f"{SRC}/canopy.png"
+CANOPY_SHARE = 1.0
+
+
+def _canopy(g):
+    """The canopy map's cover at the pixel's world position, or None without a map."""
+    tex = _map_texture(CANOPY)
+    if tex is None:
+        return None
+    with open(f"{SRC}/info.json") as f:
+        info = json.load(f)
+    spacing, half = info["spacing"], (info["size"] - 1) / 2
+    texel = (half + 0.5) / ROAD_DIST_SIZE
+    shift = g.node(unreal.MaterialExpressionConstant2Vector, r=texel, g=texel)
+    size = g.const(float(spacing * ROAD_DIST_SIZE))  # divide: see _road_metres
+    world = g.node(unreal.MaterialExpressionWorldPosition)
+    uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(world, "rg"), size), shift)
+    sample = g.sample(tex, uv, "linear")
+    sample.set_editor_property(
+        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+    )
+    return g.mask(sample, "r")
 
 
 def _road_look(kind):
