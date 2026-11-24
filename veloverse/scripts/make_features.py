@@ -3126,6 +3126,24 @@ def deadfall(out, g, road, rng, taken):
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
 
 
+def birch_view(out, g, road):
+    """feat_birch: a still of the birch stand with the most birches 15-35 m from the road, so
+    the leaves' tint is judged on a stand (the ride views hold one or two at most)."""
+    with open(f"{SRC}/trees.json") as f:
+        birch = np.array([[r[1] / 100, r[2] / 100] for r in json.load(f) if r[0] == "birch"])
+    if not len(birch):
+        return
+    d = road.dist(birch[:, 0], birch[:, 1])
+    count = np.array([len(h) for h in cKDTree(birch).query_ball_point(birch, 20.0)])
+    for k in np.argsort(-np.where((d > 15) & (d < 35), count, -1))[:20]:
+        x, y = birch[k]
+        view = road_view(out, g, road, (x, y, float(g.z(x, y)) + 6.0), (10.0, 60.0), 25.0)
+        if view:
+            out.views.append(["feat_birch", *view])
+            print(f"feat_birch: {count[k]} birches within 20 m", flush=True)
+            return
+
+
 # A root patch at each trunk's foot near the road (G3): the beech and pine bakes end in a flat
 # cylinder with no flare, and the grass meeting it in a line read as trunks set on the lawn
 # (road_kept, Gemini v121-v123). The patch is 1.47 m across, so scaled by the tree's size it
@@ -3180,6 +3198,7 @@ def main():
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
+    birch_view(out, g, road)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
         json.dump(
