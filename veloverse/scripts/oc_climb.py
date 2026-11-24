@@ -929,7 +929,19 @@ def _road_fold(g, kind, offset=None):
         return g.mul(fold, shrink) if offset is None else g.lerp(offset, fold, shrink)
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
-    metres, sample, uv = _road_metres(g, tex, g.mask(base, "rg"))
+    spacing, half = info["spacing"], (info["size"] - 1) / 2
+    texel = (half + 0.5) / ROAD_DIST_SIZE
+    shift = g.node(unreal.MaterialExpressionConstant2Vector, r=texel, g=texel)
+    # Divide, not multiply by the reciprocal: HLSL constants are written with 8 decimals, so
+    # 1 / (700 * 4096) became 3.5e-7, 0.35% out, which moved the road 17 m at x = 4.7 km.
+    size = g.const(float(spacing * ROAD_DIST_SIZE))
+    uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(base, "rg"), size), shift)
+    sample = g.sample(tex, uv, "linear")
+    sample.set_editor_property(
+        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+    )
+    sample.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
+    sample.set_editor_property("const_mip_value", 0)
     near = g.mask(sample, "b")
     pre = g.add(g.mul(g.mask(sample, "rg"), 2.0), -1.0)
     v = g.op(
@@ -937,6 +949,15 @@ def _road_fold(g, kind, offset=None):
         pre,
         g.op(unreal.MaterialExpressionMax, near, g.const(0.02)),
     )
+    length = g.link(
+        g.op(unreal.MaterialExpressionDotProduct, v, v),
+        g.node(unreal.MaterialExpressionSquareRoot),
+    )
+    # Past the map's reach (B 0) a plant is far from any road.
+    far = g.mul(
+        g.link(g.saturate(g.mul(near, 4.0)), g.node(unreal.MaterialExpressionOneMinus)), 100.0
+    )
+    metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
     hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 4.0))
     g.road_metres, g.road_sample, g.road_uv = metres, sample, uv  # for the "Road debug" colours
