@@ -53,7 +53,10 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
   Android target platform (normally 16 ms), so g3g's restart hit the 300 s boot limit ("NO
   EDITOR") just before the editor arrived. The limit is 600 s now. A start whose log hasn't
   moved for minutes may still be booting: read the log's latest timestamp before calling it
-  hung (one was stopped seconds after it moved on).
+  hung: one was stopped seconds after its heartbeat appeared, which failed g3h.
+- The likely cause of the stall: a link `Binaries/Linux/out -> /workspace/ue/out` (18 GB), added
+  to rescue g3e's relative-path stills. The editor scans Binaries/Linux for platform modules at
+  start. It's removed; never link anything big into the engine's folders.
 - Review from a contact sheet, then full-resolution crops of what changed. Keep the sheet
   scripts in `out/qa`.
 
