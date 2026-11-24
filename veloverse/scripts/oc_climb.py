@@ -480,7 +480,7 @@ def _sand_track(g, tex, colour, normal, rough):
     edge = g.add(g.add(g.param("Track half", TRACK_HALF), ragged), g.mul(across, -1.0))
     inside = g.saturate(g.mul(g.add(edge, 0.3), 1.6))  # fades over the outer ~60 cm
     on = g.mul(inside, g.mask(sample, "a"))
-    rut = g.op(unreal.MaterialExpressionAbs, g.add(across, -TRACK_RUT_AT))
+    rut = g.link(g.add(across, -TRACK_RUT_AT), g.node(unreal.MaterialExpressionAbs))
     rut = g.saturate(g.add(g.mul(rut, -5.0), 1.0))  # 0.2 m each side of the rut's line
     rut = g.mul(rut, g.world_noise(0.01, 0.4, 1.0, 2))
     shade = g.lerp(g.const(1.0), g.param("Track dark", TRACK_DARK), on)
