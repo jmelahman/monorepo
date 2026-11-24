@@ -1990,6 +1990,8 @@ POST_KEYS = {
     "cloud_bottom": "volumetric clouds: layer bottom altitude in km",
     "cloud_wind": "volumetric clouds: wind scale, 1 the template's; 0 freezes them",
     "fog_inscatter": "height fog: directional inscattering (sun glow) intensity scale, 0 off",
+    "gi": "post volume: indirect (Lumen bounce) lighting intensity, 1 neutral",
+    "ao": "post volume: ambient occlusion intensity (0.5 default), 0 off",
 }
 CLOUDS = f"{FOLDER}/MI_ClimbClouds"
 POST_LABEL = "OC Post"
@@ -2044,7 +2046,18 @@ def _post(post):
     bad = [k for k in post if k not in POST_KEYS]
     if bad:
         raise RuntimeError(f"unknown --post {bad}; use {sorted(POST_KEYS)}")
-    keys = ("exposure", "ev", "contrast", "saturation", "vignette", "temp", "bloom", "flare")
+    keys = (
+        "exposure",
+        "ev",
+        "contrast",
+        "saturation",
+        "vignette",
+        "temp",
+        "bloom",
+        "flare",
+        "gi",
+        "ao",
+    )
     grade = {k: post[k] for k in keys if k in post}
     if grade:
         found = [
@@ -2080,7 +2093,13 @@ def _post(post):
             st.set_editor_property("override_vignette_intensity", True)
             st.set_editor_property("vignette_intensity", float(grade["vignette"]))
         # The shaded floor read cold blue-grey under the sky (v15): a warmer balance.
-        for key, prop in (("bloom", "bloom_intensity"), ("flare", "lens_flare_intensity")):
+        # The woods' interiors stayed dark whatever the sky fill (g8b): try the bounce and the AO.
+        for key, prop in (
+            ("bloom", "bloom_intensity"),
+            ("flare", "lens_flare_intensity"),
+            ("gi", "indirect_lighting_intensity"),
+            ("ao", "ambient_occlusion_intensity"),
+        ):
             if key in post:
                 st.set_editor_property(f"override_{prop}", True)
                 st.set_editor_property(prop, float(post[key]))
