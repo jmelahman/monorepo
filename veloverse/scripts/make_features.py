@@ -3078,7 +3078,7 @@ def deadfall(out, g, road, rng, taken):
     out.group("Deadfall", cull=12000)
     with open(f"{SRC}/trees.json") as f:
         stems = [r for r in json.load(f) if r[0] != "snag"]
-    placed = 0
+    placed, logs = 0, []
     for kind, x, y, _z, _yaw, size in stems:
         x, y = x / 100, y / 100
         if rng.random() >= DEADFALL_SHARE or road.dist(x, y) > DEADFALL_REACH:
@@ -3106,6 +3106,17 @@ def deadfall(out, g, road, rng, taken):
             rng.uniform(*scales),
         )
         placed += 1
+        if "fallen" in mesh or "log" in mesh:
+            logs.append((road.dist(px, py), "pine" in kind, px, py))
+    # A still each of a fallen trunk 8-25 m off the road, under broadleaf and under pine, so
+    # the review sees the wood floor (the ride views' crops are the verges).
+    for pine, name in ((False, "feat_deadfall"), (True, "feat_deadfall_pine")):
+        near = sorted(r for r in logs if r[1] == pine and 8 < r[0] < 25)
+        for _d, _p, px, py in near[:20]:
+            view = road_view(out, g, road, (px, py, float(g.z(px, py)) + 0.5), (6.0, 40.0), 14.0)
+            if view:
+                out.views.append([name, *view])
+                break
     print(f"deadfall: {placed} pieces under {len(stems)} stems")
 
 
