@@ -988,8 +988,9 @@ PATH_GROUND_SHARE = 0.35  # the share of the path's colour that's the ground's b
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
 PATH_BANK_SHADE = 0.7  # 0.5 drew a dark band along the dunes' and the roundabout's tracks (v108)
-# Its loose edge: the gravel, darker.
-PATH_EDGE = (0.54, 0.52, 0.49)
+# Its loose edge: the gravel, darker. (0.54, 0.52, 0.49) read as a pale cream rim once the path
+# itself was darker (v109, the Moor).
+PATH_EDGE = (0.36, 0.31, 0.24)
 
 
 def path_material():
