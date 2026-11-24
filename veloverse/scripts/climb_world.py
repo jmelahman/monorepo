@@ -993,6 +993,27 @@ PATH_BANK_SHADE = 0.7  # 0.5 drew a dark band along the dunes' and the roundabou
 PATH_EDGE = (0.36, 0.31, 0.24)
 
 
+PATH_INSTANCE = "MI_ClimbPath"
+
+
+def path_instance(parent):
+    """MI_ClimbPath on M_ClimbPath: the path pieces wear it, so look's "path." variants try its
+    values (the edge, the bank's shade, the ground's share) with no compile."""
+    path = f"{FOLDER}/Road/{PATH_INSTANCE}"
+    mi = unreal.load_asset(path)
+    if mi is None:
+        mi = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            PATH_INSTANCE,
+            f"{FOLDER}/Road",
+            unreal.MaterialInstanceConstant,
+            unreal.MaterialInstanceConstantFactoryNew(),
+        )
+    if mi.get_editor_property("parent") != parent:
+        unreal.MaterialEditingLibrary.set_material_instance_parent(mi, parent)
+    unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
+    return mi
+
+
 def path_material():
     """The remote country's path: compacted dirt with patches of gravel, worn smoother in the
     middle, its edges loose and darker. Opaque: a masked Nanite material's rasteriser shader
@@ -1876,7 +1897,7 @@ def main():
         road = path = trail = rounds = water = horizon = dressing = paints = None
         if _want("roads"):  # the materials before the level loads: no compile with them in view
             road = road_material()
-            path = path_material() if _has_paths() else None
+            path = path_instance(path_material()) if _has_paths() else None
             if os.environ.get("OC_PATH") == "road":  # bisecting: the path pieces as road
                 path = None
             trail = trail_materials() if _has_trail() else None
@@ -1890,7 +1911,7 @@ def main():
         world = undress()
     else:
         ground, road = materials()
-        path = path_material() if _has_paths() else None
+        path = path_instance(path_material()) if _has_paths() else None
         trail = trail_materials() if _has_trail() else None
         rounds = roundabout_materials() if _has_roundabouts() else None
         water = sea_material()

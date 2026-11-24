@@ -2512,7 +2512,7 @@ def op_look(
     return result
 
 
-VARIANT_KINDS = ("ground", "blade", "plant", "post")
+VARIANT_KINDS = ("ground", "blade", "plant", "post", "path")
 
 
 def _variant_split(params):
@@ -2530,7 +2530,8 @@ def _variant_split(params):
 def _ground_variants(variants, shots, out, blade_params=None, plant_params=None, post=None):
     """{name: params}: each set in turn and shot into <stills>/<name>, in the one editor, then put
     back as the look had them. A param is the ground instance's, or "blade.", "plant." or "post."
-    then a name for MI_Blade, every plant's MI or the post volume (`--post` keys). A 3-way A/B
+    then a name for MI_Blade, every plant's MI or the post volume (`--post` keys), or "path."
+    for the dirt path's MI_ClimbPath. A 3-way A/B
     costs one restart and one look's setup, not three (23 Nov: a look was ~6 min, 4 of them
     setup); Gemini's grid sweeps (23 Nov) are a variant per cell. Each variant's post goes on
     the look's own; the next look resets it (`_post_reset`)."""
@@ -2545,11 +2546,24 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
                 before[k] = list(_rgba(edit.get_material_instance_vector_parameter_value(mi, k)))
             else:
                 before[k] = edit.get_material_instance_scalar_parameter_value(mi, k)
+    path_mi = unreal.load_asset(f"{FOLDER}/Road/MI_ClimbPath")
+    path_before = {}
+    for params in variants.values():
+        for k, v in _variant_split(params)["path"].items():
+            if path_mi is None:
+                raise RuntimeError("path. variants: no MI_ClimbPath (build the roads first)")
+            if isinstance(v, (list, tuple)) and len(v) > 1:
+                now = edit.get_material_instance_vector_parameter_value(path_mi, k)
+                path_before[k] = list(_rgba(now))
+            else:
+                path_before[k] = edit.get_material_instance_scalar_parameter_value(path_mi, k)
     files = []
     try:
         for name, params in variants.items():
             parts = _variant_split(params)
             _set_params(mi, {**before, **parts["ground"]})
+            if path_before:
+                _set_params(path_mi, {**path_before, **parts["path"]}, False)
             _blade_instances(params={**(blade_params or {}), **parts["blade"]})
             _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})}, False)
             if parts["plant"]:
@@ -2571,5 +2585,7 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
         _blade_instances(params=blade_params)
         _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})}, False)
         _set_params(mi, before)
+        if path_before:
+            _set_params(path_mi, path_before, False)
         unreal.SystemLibrary.execute_console_command(None, "r.VT.Flush")
     return files
