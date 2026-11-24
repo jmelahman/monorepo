@@ -1039,7 +1039,10 @@ def path_material():
     colour = g.lerp(colour, ground, g.param("ground share", PATH_GROUND_SHARE))
     rough = g.lerp(g.const(0.95), g.const(0.88), worn)
     # The last 20-50 cm, raggedly: loose gravel, darker, rougher, so the edge isn't a clean line.
+    # A slow wander of +-35 cm over a few metres too: without it the edge ran ruler-straight
+    # where the path crosses sand (roundabout, Red Sands, v115).
     ragged = g.add(g.world_noise(0.02, -0.15, 0.15, 2), g.world_noise(0.15, -0.08, 0.08, 2))
+    ragged = g.add(ragged, g.world_noise(0.002, -0.35, 0.35, 2))
     inside = g.add(g.param("path half", PATH_HALF), g.mul(across, -1.0))
     edge = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.35), -4.0))
     loose = g.mul(g.mask(g.sample(gd, guv), "rgb"), g.const(PATH_EDGE))
@@ -1048,8 +1051,9 @@ def path_material():
     normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), edge_relief)
     rough = g.lerp(rough, g.const(1.0), edge)
     # The outer 15-30 cm is the ground's own colour, from the world's ground RVT.
-    # 15-30 cm was a ruled line on the dunes (v108): 20-55 cm, softer.
-    rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.2), -3.0))
+    # 15-30 cm was a ruled line on the dunes (v108); 20-55 cm still read as a hard line on the
+    # sand (v115): a fade over about 70 cm.
+    rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.3), -1.4))
     colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 1.0)))
     # Past the edge, the road mesh's bank skirt runs down to the coarse ground: the ground's
     # colour with no blades on it, tilted to the sun, read as a bright lime lip on the Moor
