@@ -156,6 +156,11 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 - Chains: `set -o pipefail`, and `&&` between every step, including any step that reads the
   stills. Piping a step into `| tail` or joining with `;` has let a chain go on after a failure.
 - **The landscape:** 4065² at 7 m builds its grid in minutes. 8129² lost the GPU.
+- **Its surface is triangles, not a bilinear blend.** Unreal splits each 7 m quad along its
+  (0,0)-(1,1) diagonal: 40 traced points matched that within 8 mm, while `Ground.z`'s bilinear
+  sample was off by up to 0.55 m on rough ground (g6q, 24 Nov). Seat anything shallow (logs,
+  root patches) with `Ground.surface`. A trace for the ground must ignore the trees, or it
+  stops at the canopy (`out/qa/g6/probe_ground.py`).
 - **Riding:** `DefaultEngine.ini` sets `landscape.RenderNanite=0`. With it on, the first game
   frame grew to 57 GB. `play.sh` widens World Partition's loading range (`OC_RANGE`, in cm),
   or the landscape is cut at 256 m.
