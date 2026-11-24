@@ -1873,6 +1873,11 @@ def _level_actors(cls):
     return [a for a in unreal.EditorActorSubsystem().get_all_level_actors() if isinstance(a, cls)]
 
 
+# The sun (lux) and sky light every look starts from. Sky 1.6 lifts the crushed shadows (g3e);
+# sun 4-5 against sky 2-2.5 cut the clip by only a point, all of it sky (g3o_light, 24 Nov).
+LIGHT_LOOK = {"sun": 6.0, "sky": 1.6}
+
+
 def _post_reset():
     """Removes the grade volume (POST_LABEL), so the level is back on the template's grade.
     `_post` saves into the level, and a dress-only build keeps it: g2a2's one `--post
@@ -2445,6 +2450,9 @@ def op_look(
     if stills or post or variants:
         yield from _ensure_level()
         _post_reset()
+        # The light as settled, under the look's own: the sun and sky persist in the level, so
+        # without this a variant's sun or sky lasted into every later look.
+        post = {**LIGHT_LOOK, **(post or {})}
     if fog is not None:
         yield from _ensure_level()
         _fog(fog)
