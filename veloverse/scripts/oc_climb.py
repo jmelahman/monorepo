@@ -845,13 +845,13 @@ def _road_texture():
 
 # The near trees' canopy map (make_world_level.canopy_map), 0 to 1 at road_dist's texels: the
 # woods' floor turns from its grass patches to litter under the crowns, by "Forest canopy".
-CANOPY = f"{SRC}/canopy.png"
+CANOPY_MAP = f"{SRC}/canopy.png"
 CANOPY_SHARE = 1.0
 
 
 def _canopy(g):
     """The canopy map's cover at the pixel's world position, or None without a map."""
-    tex = _map_texture(CANOPY)
+    tex = _map_texture(CANOPY_MAP)
     if tex is None:
         return None
     with open(f"{SRC}/info.json") as f:
