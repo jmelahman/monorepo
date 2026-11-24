@@ -83,7 +83,9 @@ WOODS = 160.0  # m from the ring: trees stand this far out
 FAR_WOODS, FAR_STEP, FAR_MAX = 3500.0, 42.0, 150000
 TREE_STEP = 7.0  # m between candidate stems
 STAND_GAP = 0.05  # the wood left in the gaps between stands (trees_band)
-EDGE_WANDER = 16.0  # m the wood's edge steps back from the road along open stretches
+# m the wood's edge steps back from the road along open stretches. 0: at 16 (v138) it took
+# road_kept's shade trees off the path; the glades between stands already break the wall.
+EDGE_WANDER = 0.0
 PIECE = 1000  # road points (1 m apart) per road mesh
 MIN_STRETCH = 3000.0  # m: a biome's run shorter than this joins its neighbour
 # A route adds to the carved and meshed road if more than COVER_GAP of its metres lie over
