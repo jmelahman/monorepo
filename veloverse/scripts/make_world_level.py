@@ -89,6 +89,10 @@ COVER_FAR, COVER_GAP = 6.0, 200
 # The road only a later route covers sits this far (cm) under the first's, so where the two meet
 # at a junction the first's tarmac shows, not a flicker of both.
 UNDER = 3.0
+# The dirt path sits this far (cm) lower than the tarmac would, near flush with its bed (15 cm
+# under the line), with its bank skirt laid at about 15 degrees: standing proud on a 30 degree
+# skirt it drew a ruled crease where it met the sand (roundabout, Red Sands, v115/v116).
+PATH_SINK, PATH_SPREAD = 10.0, 3.7
 # The road's surface by stretch: asphalt near people, a compacted dirt path in the remote
 # country (the user, 11 Nov: "it should stay a path in the more remote regions").
 REMOTE = {"Mountain", "Heath", "Desert"}
@@ -1337,9 +1341,13 @@ def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None):
         here = "bridge" if kind else surface
         run = [(x, y, z - sink) for x, y, z in (centre[k % n] for k in range(c, d + 1))]
         worn = None if wear is None else [wear[k % n] for k in range(c, d + 1)]
-        half = (PATH_HALF if here == "path" else mi.ROAD_HALF) * 100
+        path = here == "path"
+        if path:
+            run = [(x, y, z - PATH_SINK) for x, y, z in run]
+        half = (PATH_HALF if path else mi.ROAD_HALF) * 100
         bank = 0.0 if kind else BANK
-        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn):
+        spread = PATH_SPREAD if path else 1.7
+        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
 
