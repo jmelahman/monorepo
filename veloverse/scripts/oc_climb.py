@@ -2195,7 +2195,19 @@ def cameras(only=None):
     from above the hairpin back down the lower traverse; or info.json's views."""
     views = _views()
     if views:
-        return [v for v in views if not only or v[0] in only]
+        if not only:
+            return views
+
+        # View names may hold spaces ("ride_01_the coast"); a shot list can spell them with "_".
+        # An unknown name raises: v125's ride_01_the_coast was skipped without a word.
+        def key(name):
+            return name.replace(" ", "_")
+
+        want = {key(s) for s in only}
+        missing = want - {key(v[0]) for v in views}
+        if missing:
+            raise ValueError(f"no such view: {', '.join(sorted(missing))}")
+        return [v for v in views if key(v[0]) in want]
     with open(f"{SRC}/routes.json") as f:
         ride = json.load(f)["island"]
     up = ride[: len(ride) // 2 + 1]
