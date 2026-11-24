@@ -492,10 +492,11 @@ class Road:
         self.spans = r.get("bridges", [])
         hub = r.get("routes", {}).get("harbour")
         self.hub = np.array(hub, dtype=float) if hub else None
-        every = [self.line[::5, :2]] + [
-            np.array(e, dtype=float)[::5, :2] for e in r.get("extra", [])
-        ]
-        self.tree = cKDTree(np.vstack(every))
+        every = np.vstack(
+            [self.line[::5, :3]] + [np.array(e, dtype=float)[::5, :3] for e in r.get("extra", [])]
+        )
+        self.tree = cKDTree(every[:, :2])
+        self.z = every[:, 2]  # the deck's height at each point, above the ground where raised
 
     def dist(self, x, y):
         d, _ = self.tree.query(np.column_stack([np.ravel(x), np.ravel(y)]))
@@ -540,11 +541,12 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
     tx, ty, tz = (float(v) for v in target)
     ids = road.tree.query_ball_point([tx, ty], reach[1])
     pts = road.tree.data[ids] if ids else np.zeros((0, 2))
+    deck = road.z[ids] if ids else np.zeros(0)
     d = np.hypot(pts[:, 0] - tx, pts[:, 1] - ty)
-    pts, d = pts[d >= reach[0]], d[d >= reach[0]]
+    pts, deck, d = pts[d >= reach[0]], deck[d >= reach[0]], d[d >= reach[0]]
     if len(pts) > 300:  # its own generator, so the world's dressing draws stay as they were
         keep = np.random.default_rng(len(pts)).choice(len(pts), 300, replace=False)
-        pts, d = pts[keep], d[keep]
+        pts, deck, d = pts[keep], deck[keep], d[keep]
     tree, low, top = _stems()
     # Each rock as a column of its mesh's own size times its scale, as wide as half that and as
     # tall as all of it. 6 + 12 * scale (a67de560) left a 1.5-scale granite cliff 44 m tall at
@@ -562,7 +564,7 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
     cliffs = cKDTree(rock[:, :2]) if len(rock) else None
     reach_r = float(rock_r.max()) if len(rock) else 0.0
     best = None
-    for (ex, ey), dist in zip(pts, d, strict=True):
+    for (ex, ey), dz, dist in zip(pts, deck, d, strict=True):
         # The last 12 m are the landmark's own ground, garden or stones.
         # From 2 m out, every ~5 m: at 40 samples from 4% the first was 24 m away, past the
         # rock beside the eye.
@@ -580,7 +582,9 @@ def road_view(out, g, road, target, reach, want, lifts=(1.7, 6.0, 15.0, 40.0)):
                 for k, h in enumerate(near_cliffs)
             ]
         for rung, lift in enumerate(lifts):
-            ez = g.z(ex, ey) + lift
+            # From the deck where the road is raised: from the ground, feat_deadfall's eye
+            # stood under a causeway 2 m up (g6h3).
+            ez = max(float(g.z(ex, ey)), float(dz)) + lift
             sz = ez + (tz - ez) * t
             blocked = int(np.sum(ground > sz - 0.6))
             for k, near in enumerate(near_trees):
@@ -3054,18 +3058,19 @@ def road_markings(out, g, bio, road):
 
 
 # Deadfall under the trees (G3: lawn between the trunks): (mesh, scale range, weight), by the
-# stem's kind. Logs lie at any heading; stumps stand.
+# stem's kind. Logs lie at any heading; stumps stand. The log scans are 1.3-1.8 m long
+# (fab_prep max_size), branches the grass hid at scale 1 (g6h3): scaled to 4-7 m trunks.
 DEADFALL = {
     "pine": [
         (ms("forest", "pine_tree_stump"), (0.8, 1.3), 3),
-        (ms("forest", "fallen_pine_tree"), (0.7, 1.1), 1),
-        (ms("coast", "eroded_pine_log"), (0.8, 1.2), 2),
+        (ms("forest", "fallen_pine_tree"), (3.5, 4.5), 1),
+        (ms("coast", "eroded_pine_log"), (3.0, 4.0), 2),
     ],
     "broadleaf": [
         (ms("forest", "mossy_wood_stump"), (0.8, 1.4), 3),
         (ms("forest", "lichen_stump"), (0.8, 1.3), 2),
-        (ms("forest", "fallen_log"), (0.8, 1.3), 2),
-        (ms("forest", "fallen_tree"), (0.7, 1.1), 1),
+        (ms("forest", "fallen_log"), (2.5, 3.5), 2),
+        (ms("forest", "fallen_tree"), (2.2, 3.0), 1),
     ],
 }
 DEADFALL_REACH = 90.0  # m from the road: past it the floor is the far forest's, unseen
@@ -3089,8 +3094,9 @@ def deadfall(out, g, road, rng, taken):
         ]
         a, r = rng.uniform(0, 2 * math.pi), rng.uniform(2.5, 6.0) * max(size, 0.7)
         px, py = x + r * math.cos(a), y + r * math.sin(a)
+        log = "fallen" in mesh or "log" in mesh
         if (
-            road.dist(px, py) < 5.0
+            road.dist(px, py) < (9.0 if log else 5.0)  # a log reaches 3.5 m from its middle
             or float(g.at(g.slope, px, py)) > 0.7
             or any(math.hypot(px - tx, py - ty) < tr + 1.0 for tx, ty, tr in taken)
         ):
@@ -3106,7 +3112,7 @@ def deadfall(out, g, road, rng, taken):
             rng.uniform(*scales),
         )
         placed += 1
-        if "fallen" in mesh or "log" in mesh:
+        if log:
             logs.append((road.dist(px, py), "pine" in kind, px, py))
     # A still each of a fallen trunk 8-25 m off the road, under broadleaf and under pine, so
     # the review sees the wood floor (the ride views' crops are the verges).
