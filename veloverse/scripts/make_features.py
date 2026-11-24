@@ -3053,6 +3053,62 @@ def road_markings(out, g, bio, road):
     )
 
 
+# Deadfall under the trees (G3: lawn between the trunks): (mesh, scale range, weight), by the
+# stem's kind. Logs lie at any heading; stumps stand.
+DEADFALL = {
+    "pine": [
+        (ms("forest", "pine_tree_stump"), (0.8, 1.3), 3),
+        (ms("forest", "fallen_pine_tree"), (0.7, 1.1), 1),
+        (ms("coast", "eroded_pine_log"), (0.8, 1.2), 2),
+    ],
+    "broadleaf": [
+        (ms("forest", "mossy_wood_stump"), (0.8, 1.4), 3),
+        (ms("forest", "lichen_stump"), (0.8, 1.3), 2),
+        (ms("forest", "fallen_log"), (0.8, 1.3), 2),
+        (ms("forest", "fallen_tree"), (0.7, 1.1), 1),
+    ],
+}
+DEADFALL_REACH = 90.0  # m from the road: past it the floor is the far forest's, unseen
+DEADFALL_SHARE = 0.18  # of the stems in reach that get one
+
+
+def deadfall(out, g, road, rng, taken):
+    """Stumps and fallen trunks a few metres from the woods' stems near the road, pine under
+    pine and mossy broadleaf wood under the rest, so the floor between trunks isn't lawn."""
+    out.group("Deadfall", cull=12000)
+    with open(f"{SRC}/trees.json") as f:
+        stems = [r for r in json.load(f) if r[0] != "snag"]
+    placed = 0
+    for kind, x, y, _z, _yaw, size in stems:
+        x, y = x / 100, y / 100
+        if rng.random() >= DEADFALL_SHARE or road.dist(x, y) > DEADFALL_REACH:
+            continue
+        table = DEADFALL["pine" if "pine" in kind else "broadleaf"]
+        mesh, scales, _w = table[
+            rng.choice(len(table), p=np.array([r[2] for r in table]) / sum(r[2] for r in table))
+        ]
+        a, r = rng.uniform(0, 2 * math.pi), rng.uniform(2.5, 6.0) * max(size, 0.7)
+        px, py = x + r * math.cos(a), y + r * math.sin(a)
+        if (
+            road.dist(px, py) < 5.0
+            or float(g.at(g.slope, px, py)) > 0.7
+            or any(math.hypot(px - tx, py - ty) < tr + 1.0 for tx, ty, tr in taken)
+        ):
+            continue
+        sink = 0.1 + 0.4 * float(g.at(g.slope, px, py))
+        out.add(
+            "Deadfall",
+            mesh,
+            px,
+            py,
+            float(g.z(px, py)) - sink,
+            rng.uniform(0, 360),
+            rng.uniform(*scales),
+        )
+        placed += 1
+    print(f"deadfall: {placed} pieces under {len(stems)} stems")
+
+
 def main():
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
@@ -3080,6 +3136,7 @@ def main():
     tower(out, g, bio, road, np.random.default_rng(SEED + 14), taken)
     world_landmarks(out, g, bio, road, np.random.default_rng(SEED + 16), taken)
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
+    deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
         json.dump(
