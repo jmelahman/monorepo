@@ -31,6 +31,7 @@ class USceneComponent;
 class USceneCaptureComponent2D;
 class UTextureRenderTarget2D;
 class ULocalLightComponent;
+class USpotLightComponent;
 class URideAudio;
 class FExposureWatch;
 
@@ -65,6 +66,9 @@ public:
 	// fixed to the camera. Each is loaded from its path if it's there (/Game/Rider).
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Bike;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Cockpit;
+	// Auto-headlight under the out-front mount: fades on during Evening rides and in Greenwood.
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Headlight;
+	float HeadlightAlpha = 0.f;
 	static constexpr const TCHAR* BikeMesh = TEXT("/Game/Rider/SM_Bike.SM_Bike");
 	static constexpr const TCHAR* CockpitMesh = TEXT("/Game/Rider/SM_Cockpit.SM_Cockpit");
 	static constexpr const TCHAR* RiderMesh = TEXT("/Game/Rider/Body/SK_Rider.SK_Rider");

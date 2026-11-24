@@ -306,6 +306,24 @@ ARidePawn::ARidePawn()
 	Cockpit->SetMobility(EComponentMobility::Movable);
 	Cockpit->SetVisibility(false);
 
+	// Auto-headlight under the out-front computer mount: fades on during Evening rides and in
+	// Greenwood's darker canopy.
+	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
+	Headlight->SetupAttachment(Bike);
+	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
+	Headlight->SetRelativeRotation(FRotator(-7.f, 0.f, 0.f));
+	Headlight->SetMobility(EComponentMobility::Movable);
+	Headlight->SetIntensityUnits(ELightUnits::Candelas);
+	Headlight->SetIntensity(0.f);
+	Headlight->SetLightColor(FLinearColor(1.0f, 0.97f, 0.92f));
+	Headlight->SetInnerConeAngle(14.f);
+	Headlight->SetOuterConeAngle(36.f);
+	Headlight->SetAttenuationRadius(3500.f);
+	Headlight->SetSourceRadius(2.5f);
+	Headlight->SetVolumetricScatteringIntensity(0.25f);
+	Headlight->SetCastShadows(false);
+	Headlight->SetVisibility(false);
+
 }
 
 void ARidePawn::BeginPlay()
@@ -1384,6 +1402,18 @@ void ARidePawn::Place()
 			AState.Rain = CurrentRain;
 			AState.Wet = CurrentWet;
 			Audio->Update(Dt, AState);
+
+			if (Headlight)
+			{
+				const bool bWantLight = !bOnBackdrop &&
+					(Profile.TimeOfDay == 3 || StretchName.Contains(TEXT("Greenwood")));
+				const float TargetAlpha = bWantLight ? 1.f : 0.f;
+				HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.6f));
+				const bool bDimWeather = Profile.Weather == 2 || Profile.Weather == 3;
+				const float PeakCandelas = bDimWeather ? 8000.f : 55000.f;
+				Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
+				Headlight->SetVisibility(HeadlightAlpha > 0.01f);
+			}
 		}
 		if (RouteLoadTimer > 0.f)
 		{
@@ -1520,6 +1550,10 @@ void ARidePawn::Place()
 	if (BikeScreen)
 	{
 		BikeScreen->SetVisibility(bShowComputer && Seen == ERideView::Cockpit);
+	}
+	if (Headlight)
+	{
+		Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	}
 	if (RiderBody)
 	{
