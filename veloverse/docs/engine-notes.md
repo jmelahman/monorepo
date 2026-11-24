@@ -60,6 +60,10 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
 - The editor runs as `ue4` and can't read Claude's scratchpad (/tmp/claude-0). A trial's
   `OC_SRC` goes under `out/qa/...`: links to every ride_hub file but the changed one (road-look
   lists the folder for road_path_*.gltf), made readable with `chmod -R a+rX` (g3i).
+- A step that restarts onto a trial `OC_SRC` and then fails leaves the editor on that source,
+  and the next step's look reads it (g3k). Put the restore in a trap:
+  `trap 'OC_SRC=/workspace/ue/world_gen/ride_hub scripts/oc.py restart' EXIT`, or start the
+  next step with a restart.
 - Review from a contact sheet, then full-resolution crops of what changed. Keep the sheet
   scripts in `out/qa`.
 
