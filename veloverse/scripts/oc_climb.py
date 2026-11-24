@@ -685,6 +685,12 @@ class Ground:
                     # (a flat 0.5 cut-off bared road_kept's and ride_03's, v102).
                     lead = g.op(unreal.MaterialExpressionSubtract, share, layer_weight)
                     weight = g.mul(weight, g.saturate(g.add(g.mul(lead, -2.0), 1.5)))
+            else:
+                # And the dry layers' plants only where that layer is more than a trace: the
+                # coast's 5% of Desert grew the pale straw dry_grass (albedo ~0.8) as white
+                # fern-like clumps on road_kept's green verge (v105-v110). None under 0.25, full
+                # from 0.5.
+                weight = g.mul(weight, g.saturate(g.mul(g.add(layer_weight, -0.25), 4.0)))
             g.link(weight, out, name)
         return g.finish()
 
