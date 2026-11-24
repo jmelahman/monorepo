@@ -55,3 +55,21 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("ok")
+
+
+def test_biome_tables_are_tables():
+    # biomes.apply lays each preset's tables over oc_climb's globals with .update(): a global
+    # of the same name that isn't a dict failed every op on load (CANOPY, g7e).
+    import ast
+
+    here = os.path.dirname(__file__)
+    spec = importlib.util.spec_from_file_location("biomes", os.path.join(here, "biomes.py"))
+    biomes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(biomes)
+    with open(os.path.join(here, "oc_climb.py")) as f:
+        tree = ast.parse(f.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in biomes.LAID_OVER:
+                    assert isinstance(node.value, ast.Dict), target.id
