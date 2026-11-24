@@ -2489,6 +2489,13 @@ def _prop_params(look):
     with open(f"{PREP}/index.json") as f:
         props = {r["slug"]: r for r in json.load(f) if r["kind"] in ("prop", "plant")}
     for slug, params in look.items():
+        # A tree's part by kind and part, e.g. `--prop-param birch_leaf:Tint=0.8,0.8,0.8`
+        # (import_trees.assign_one's MI_<kind>_<part>).
+        kind, _, part = slug.rpartition("_")
+        tree = f"/Game/Trees/{kind}/MI_{slug}"
+        if slug not in props and part in ("leaf", "bark") and assets.does_asset_exist(tree):
+            _set_params(unreal.load_asset(tree), params)
+            continue
         r = props[slug]
         path = f"{MS}/{r['biome']}/{slug}/MI_{slug}"
         if assets.does_asset_exist(path):
