@@ -1051,9 +1051,10 @@ def path_material():
     normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), edge_relief)
     rough = g.lerp(rough, g.const(1.0), edge)
     # The outer 15-30 cm is the ground's own colour, from the world's ground RVT.
-    # 15-30 cm was a ruled line on the dunes (v108); 20-55 cm still read as a hard line on the
-    # sand (v115): a fade over about 70 cm.
-    rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.3), -1.4))
+    # 15-30 cm was a ruled line on the dunes (v108): 20-55 cm, softer. 70 cm smeared a
+    # green-brown band along the green islands' paths and didn't hide the sand's line (v116):
+    # that line is the path bed's crease (make_world_level.PATH_SINK).
+    rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.2), -3.0))
     colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 1.0)))
     # Past the edge, the road mesh's bank skirt runs down to the coarse ground: the ground's
     # colour with no blades on it, tilted to the sun, read as a bright lime lip on the Moor

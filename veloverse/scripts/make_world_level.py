@@ -487,7 +487,10 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     # Harbour Isle (Chicago Lakefront & Big Sur Coast route): keep the entire coastal route lush
     # green grass/bluffs with zero desert or wide sand flats (only a thin shoreline edge < 10 m).
     harbour_coast = np.clip(w["town"] + w["meadow"], 0.0, 1.0)
-    lakefront_park = harbour_coast * mi.smoothstep(6.0, 12.0, inland) * (h > 0.6)
+    # Full park wherever the town or meadow has any real share: at their blend's ~0.75 a quarter
+    # of the beach's sand stayed under road_kept's verge, pale through the grass (v116).
+    park = mi.smoothstep(0.1, 0.4, harbour_coast)
+    lakefront_park = park * mi.smoothstep(6.0, 12.0, inland) * (h > 0.6)
     beach = beach * (1.0 - lakefront_park)
     desert = w["desert"] * (1.0 - harbour_coast)
     # The shoulder is bare sand (Verge) only in the desert and on the beaches. In the green
