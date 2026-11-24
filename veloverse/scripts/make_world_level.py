@@ -488,19 +488,39 @@ def canopy_map(stems):
 # The woods' floor turns from Forest (grass patches and their blades) to Litter as the crowns
 # close: none in a gap, all of it under a closed canopy. The canopy fade was a texture in the
 # ground material until it hung the editor's grass build (g7f): the layer carries it instead.
-LITTER_COVER = (0.3, 0.8)
+# Fully litter from cover 0.45: at (0.3, 0.8) a 0.65 crown left 20% of its Forest and Grass weight,
+# and at 160-240 blades a square metre per unit weight that is still a meadow over the logs (v130).
+LITTER_COVER = (0.15, 0.45)
+# The road's wooded margin is the Grass layer (paint_band), and it ran under the crowns to the
+# deadfall 10-20 m off, hiding it (v130): under the crowns it turns to Litter too, from
+# LITTER_VERGE m off the road's centre (fully by the second), so a sunny verge stays at the edge.
+LITTER_VERGE = (7.0, 10.0)
+
+
+def written_road_distance():
+    """Each sample's distance to a road's centre (m) from OUT/road_dist.png, DIST_NEAR and over
+    where none is near."""
+    rg = np.asarray(Image.open(f"{OUT}/road_dist.png"))[:RES, :RES]
+    off = (rg[..., :2].astype(np.float32) / 255 * 2 - 1) * DIST_NEAR
+    return np.where(rg[..., 2] > 0, np.hypot(off[..., 0], off[..., 1]), DIST_NEAR)
 
 
 def paint_litter(cover):
-    """Moves the Forest weight under the crowns to Litter, in the written .r8 layers."""
-    forest = np.memmap(f"{OUT}/Forest.r8", np.uint8, "r+", shape=(RES, RES))
-    litter = np.memmap(f"{OUT}/Litter.r8", np.uint8, "r+", shape=(RES, RES))
+    """Moves the Forest weight under the crowns, and the Grass weight there past the verge, to
+    Litter, in the written .r8 layers."""
+    dist = written_road_distance()
     share = mi.smoothstep(*LITTER_COVER, cover)
-    moved = np.round(forest * share).astype(np.uint8)
-    litter[:] = moved
-    forest[:] = forest - moved
-    forest.flush()
+    litter = np.memmap(f"{OUT}/Litter.r8", np.uint8, "r+", shape=(RES, RES))
+    total = np.zeros((RES, RES), np.uint16)
+    for name, part in (("Forest", share), ("Grass", share * mi.smoothstep(*LITTER_VERGE, dist))):
+        layer = np.memmap(f"{OUT}/{name}.r8", np.uint8, "r+", shape=(RES, RES))
+        moved = np.round(layer * part).astype(np.uint8)
+        layer[:] = layer - moved
+        layer.flush()
+        total += moved
+    litter[:] = np.minimum(total, 255)
     litter.flush()
+    moved = litter
     print(f"litter: {float((moved > 127).mean()) * 100:.2f}% of the map", flush=True)
 
 
