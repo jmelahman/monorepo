@@ -68,6 +68,12 @@ history, not instructions; don't work from them.
 - **Assets:** ask the user and another agent fetches them from fab.com. Say what you need, in
   priority order. Never buy anything on Fab yourself.
 - **What the user values:** fast iteration, real frames and **no crashes**.
+- **Gemini is your teammate** (the user, 24 Nov: "you and Gemini are teammates on this
+  project"). Consult it whenever it might help, not only for step reviews: when a cause has
+  you stuck, before a big change, or for a fresh read of stills. `scripts/gemini_review.sh`
+  takes any question with its images (24 Nov: it named backlit subsurface as the likely cause
+  of road_kept's white ferns after four tests of ours had missed it). Weigh its answer as a
+  colleague's: test its ideas, and say where you disagree.
 
 ## Building the world
 
@@ -181,7 +187,7 @@ New Fab downloads: `docs/engine-notes.md`, "Importing Fab assets".
 - **Gemini's second opinion** (the user, 23 Nov: `agy`, logged in to their account): after
   each step, `scripts/gemini_review.sh out/qa/<trial>/gemini.md "<what the crops are>" <crops>`
   asks these questions of the crop stacks, read-only, in about 40 s. Read it beside your own
-  review: it's a second pair of eyes, not the decision.
+  review, as a teammate's (see "The user's direction").
 - A Sonnet QA subagent's score is only a regression check, and only when the user asks for
   subagents. Sky banding seen through Read is a downscale artifact.
 
