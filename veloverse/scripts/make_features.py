@@ -3105,6 +3105,7 @@ DEADFALL = {
     ],
 }
 DEADFALL_REACH = 90.0  # m from the road: past it the floor is the far forest's, unseen
+DEADFALL_WOOD = 3  # other stems within 10 m for a tree to count as in a wood
 DEADFALL_SHARE = 0.18  # of the stems in reach that get one
 
 
@@ -3115,9 +3116,13 @@ def deadfall(out, g, road, rng, taken):
     with open(f"{SRC}/trees.json") as f:
         stems = [r for r in json.load(f) if r[0] != "snag"]
     placed, logs = 0, []
-    for kind, x, y, _z, _yaw, size in stems:
+    # Only in a wood: around a lone tree the logs lay in knee-high lawn and the grass hid every
+    # one (feat_deadfall, v128b). The rng is drawn for every stem, so the rest stays put.
+    xy = np.array([[r[1] / 100, r[2] / 100] for r in stems])
+    wood = np.array([len(h) > DEADFALL_WOOD for h in cKDTree(xy).query_ball_point(xy, 10.0)])
+    for (kind, x, y, _z, _yaw, size), in_wood in zip(stems, wood, strict=True):
         x, y = x / 100, y / 100
-        if rng.random() >= DEADFALL_SHARE or road.dist(x, y) > DEADFALL_REACH:
+        if rng.random() >= DEADFALL_SHARE or road.dist(x, y) > DEADFALL_REACH or not in_wood:
             continue
         table = DEADFALL["pine" if "pine" in kind else "broadleaf"]
         mesh, scales, _w = table[
