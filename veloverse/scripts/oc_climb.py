@@ -217,6 +217,8 @@ CANOPY_NEAR = {}
 # 24 Nov (g3r, g3s; out/qa/g3/dense2_review): x2 fills the bare pools on the gate's and the coast
 # road's verges, which x1.6 only thinned; the flowers and herbs stay as they were.
 GRASS_THIN = 2.0
+# The dry layers: other layers' grass doesn't grow where these hold half the weight or more.
+DRY_LAYERS = ("Desert", "Sand", "Verge")
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
 # blades' fade (_distance_fade) and the canopy colour with grass.CullDistanceScale.
@@ -662,6 +664,20 @@ class Ground:
                 weight = g.mul(weight, gap)
             elif f"{layer} floor" in grass_types:
                 weight = g.mul(weight, self.patch[layer])
+            if layer not in DRY_LAYERS:
+                # None where the dry layers hold half the weight or more: a sample's few
+                # percent of Grass on the dunes grew lone green tufts, doubled at GRASS_THIN 2
+                # (v101's ride_05 and roundabout).
+                dry = [
+                    g.node(unreal.MaterialExpressionLandscapeLayerSample, parameter_name=d)
+                    for d in DRY_LAYERS
+                    if d in SURFACES
+                ]
+                if dry:
+                    share = dry[0]
+                    for d in dry[1:]:
+                        share = g.add(share, d)
+                    weight = g.mul(weight, g.saturate(g.add(g.mul(share, -2.0), 1.0)))
             g.link(weight, out, name)
         return g.finish()
 
