@@ -410,6 +410,7 @@ def cmd_look(ns):
         "tint": tints,
         "grey": greys,
         "grass": ns.grass,
+        "grass_layers": ns.grass_layer,
         "fog": ns.fog,
         "post": dict(parse_post(t) for t in ns.post or []),
         "plants": [float(v) for v in ns.plants.split(",")] if ns.plants else None,
@@ -562,6 +563,13 @@ def main(argv=None):
     s.add_argument("--grey", action="append", metavar="NAME=F", help="0 keeps the hue, 1 is grey")
     s.add_argument(
         "--grass", nargs=2, type=float, metavar=("DENSITY", "CULL"), help="factors on the table"
+    )
+    s.add_argument(
+        "--grass-layer",
+        action="append",
+        metavar="LAYER",
+        help="apply --grass to this layer only (repeatable), e.g. '--grass 0 1 --grass-layer "
+        "Grass' to see what one layer grows",
     )
     s.add_argument(
         "--fog",

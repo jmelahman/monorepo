@@ -1808,9 +1808,10 @@ def op_build_level(stage, stills=True, only=None):
     return {"notes": [f"built stage {stage}"], "files": files}
 
 
-def _grass(density, cull):
-    """Sets the saved grass types' densities and cull distances to GRASS's times these factors.
-    Grass is regenerated, nothing compiles."""
+def _grass(density, cull, layers=None):
+    """Sets the saved grass types' densities and cull distances to GRASS's times these factors,
+    on the named layers only if given (the rest at the table's own). Grass is regenerated,
+    nothing compiles."""
     rows = {}
     for layer, table in GRASS.items():
         for _biome, slug, base, start, end, *_ in map(_grass_row, table):
@@ -1827,18 +1828,17 @@ def _grass(density, cull):
             if row is None:
                 continue
             _, base, start, end = row
-            v.set_editor_property("grass_density", unreal.PerPlatformFloat(default=base * density))
+            d, c = (density, cull) if not layers or layer in layers else (1.0, 1.0)
+            v.set_editor_property("grass_density", unreal.PerPlatformFloat(default=base * d))
             v.set_editor_property(
-                "start_cull_distance", unreal.PerPlatformInt(default=int(start * cull))
+                "start_cull_distance", unreal.PerPlatformInt(default=int(start * c))
             )
-            v.set_editor_property(
-                "end_cull_distance", unreal.PerPlatformInt(default=int(end * cull))
-            )
+            v.set_editor_property("end_cull_distance", unreal.PerPlatformInt(default=int(end * c)))
             changed += 1
         gt.set_editor_property("grass_varieties", varieties)
         assets.save_loaded_asset(gt, False)
     unreal.SystemLibrary.execute_console_command(None, "grass.FlushCache")
-    log(f"grass x{density} density, x{cull} cull: {changed} varieties")
+    log(f"grass x{density} density, x{cull} cull on {layers or 'every layer'}: {changed} varieties")
 
 
 def _fog(fog):
@@ -2435,6 +2435,7 @@ def op_look(
     tint=None,
     grey=None,
     grass=None,
+    grass_layers=None,
     fog=None,
     post=None,
     plants=None,
@@ -2464,7 +2465,7 @@ def op_look(
     )
     # The grass too: `--grass` saves the grass types, so g1a's `--grass 0 0` (false colour, 23 Nov)
     # left every later look and build with no grass (v92). Each look starts from GRASS as baked.
-    _grass(*(grass or (1.0, 1.0)))
+    _grass(*(grass or (1.0, 1.0)), layers=grass_layers)
     if plants:
         _plant_tint(plants)
     if plant_params:
