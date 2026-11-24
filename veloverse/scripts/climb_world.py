@@ -983,7 +983,7 @@ PATH_TINT = (0.3, 0.24, 0.16)
 PATH_RELIEF = 0.6
 PATH_EDGE_RELIEF = 0.3  # the loose edge's gravel relief: 1.0 printed coarse bumpy shoulders (v106)
 PATH_GRAVEL = 0.3  # the gravel patches' share of colour and relief
-PATH_GROUND_SHARE = 0.35  # the share of the path's colour that's the ground's beside it
+PATH_GROUND_SHARE = 0.55  # the share of the path's colour from the ground beside it (g5l)
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
