@@ -43,6 +43,12 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
 - `cloud_wind=0` freezes the clouds, so the sky matches between shots.
 - The editor reads `OC_STILLS` when it starts: export it before `restart`, or the stills land
   in `out/climb_stills` and the next look overwrites them.
+- The editor runs from `Engine/Binaries/Linux`, so a relative `OC_STILLS` put g3e_expo's
+  stills there and its look failed "reported but missing". `oc.py` now makes `OC_STILLS` and
+  `OC_SRC` absolute, and `Engine/Binaries/Linux/out` links to `/workspace/ue/out` as a backstop.
+- A look lost the GPU once (`VK_ERROR_DEVICE_LOST`, g3f_views, 24 Nov), on an editor that had
+  run several looks back to back (frame ~40k). Back-to-back looks are still fine; restart
+  first if the editor has run four or more.
 - Review from a contact sheet, then full-resolution crops of what changed. Keep the sheet
   scripts in `out/qa`.
 

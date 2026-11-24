@@ -155,7 +155,10 @@ def write_level_env():
     with open(f"{DIR}/level.env", "w") as f:
         for k in LEVEL_ENV:
             if os.environ.get(k):
-                f.write(f"{k}={shlex.quote(os.environ[k])}\n")
+                v = os.environ[k]
+                # Paths absolute: the editor runs from Engine/Binaries/Linux (g3e_expo, 24 Nov).
+                v = os.path.abspath(v) if k in ("OC_SRC", "OC_STILLS") else v
+                f.write(f"{k}={shlex.quote(v)}\n")
     os.chmod(f"{DIR}/level.env", 0o666)
     # Said at every start: a stale or empty env silently builds the hero instead of the world.
     level = os.environ.get("OC_LEVEL") or "L_Hero (default)"
@@ -419,7 +422,9 @@ def cmd_look(ns):
         "variants": parse_variants(ns.variant or []),
         # Per look: the editor read OC_STILLS only at its restart, so a look with its own
         # OC_STILLS after a restart without it shot into climb_stills (g2a_lean, 24 Nov).
-        "out": os.environ.get("OC_STILLS"),
+        # Absolute: the editor's cwd is Engine/Binaries/Linux, so a relative OC_STILLS landed
+        # there and the look failed "reported but missing" (g3e_expo, 24 Nov).
+        "out": os.path.abspath(os.environ["OC_STILLS"]) if os.environ.get("OC_STILLS") else None,
     }
     return run("look", args, ns)
 
