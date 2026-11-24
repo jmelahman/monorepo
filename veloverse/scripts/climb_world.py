@@ -973,7 +973,12 @@ def road_material():
 
 
 # The path's compacted earth, a little greyed so it sits on sand, turf and granite alike.
-PATH_TINT = (0.5, 0.48, 0.46)  # 0.6 read brighter than the rock beside it (wc_55000, v59)
+# 0.6 read brighter than the rock beside it (wc_55000, v59); the grey (0.5, 0.48, 0.46) read chalky
+# and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
+PATH_TINT = (0.47, 0.42, 0.35)
+# How much of the dirt scan's relief the path keeps: at 1 its 0.87 m clods printed a grid of
+# blobs down road_kept's and the Moor's paths (v102).
+PATH_RELIEF = 0.6
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
@@ -995,7 +1000,13 @@ def path_material():
     colour = g.lerp(
         g.mask(g.sample(d, uv), "rgb"), g.mask(g.sample(d, uv2), "rgb"), g.mul(mix, 0.5)
     )
-    normal = g.mask(g.sample(n, uv, "normal"), "rgb")
+    # The relief from both scales too, then flattened toward straight up.
+    normal = g.lerp(
+        g.mask(g.sample(n, uv, "normal"), "rgb"),
+        g.mask(g.sample(n, uv2, "normal"), "rgb"),
+        g.mul(mix, 0.5),
+    )
+    normal = g.lerp(g.const((0.0, 0.0, 1.0)), normal, g.param("relief", PATH_RELIEF))
     masks = g.sample(m, uv, "masks")
     gravel = g.saturate(g.mul(g.add(g.world_noise(0.006, 0.0, 1.0, 3), -0.55), 3.0))
     guv = g.world_uv(150.0, (0.21, 0.63))
