@@ -455,7 +455,9 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     shoulder = mi.smoothstep(mi.ROAD_HALF + 0.9, mi.ROAD_HALF + 0.2, d)
     rock = mi.smoothstep(0.75, 1.05, slope) * mi.smoothstep(10.0, 25.0, d)
     high = w["mountain"] + w["heath"]
-    rock = np.maximum(rock, high * mi.smoothstep(0.45, 0.7, slope) * mi.smoothstep(15, 30, d))
+    # Alpine turf holds to about 40 degrees: from 0.45 the mountain's open slopes behind the
+    # verges were bare grey rock with a few clumps (ride_02's bank, v115).
+    rock = np.maximum(rock, high * mi.smoothstep(0.65, 0.95, slope) * mi.smoothstep(15, 30, d))
     # The sea cliffs: their faces read as turf at 0.75 (v45 stills), so rock from 0.35 near water.
     sea = mi.smoothstep(80.0, 30.0, inland) * (h > 6)
     rock = np.maximum(rock, sea * mi.smoothstep(0.35, 0.6, slope) * mi.smoothstep(10, 25, d))
