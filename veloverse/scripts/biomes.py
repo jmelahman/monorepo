@@ -313,7 +313,8 @@ PRESETS["world"] = {
             ("coast", "eroded_pine_log", 0.02, 9000, 12000),
             ("shared", "sea_campion", 0.55, 2500, 4000),
             ("mountain", "crowberry", 0.45, 3000, 4500),
-            ("shared", "three_cornered_garlic", 0.25, 2500, 4000),
+            # No three-cornered garlic: its pale scan (albedo ~0.45, 11% near white) read as
+            # clipped white ferns on road_kept's verge (v105-v108).
             ("coast", "scattered_beach_rocks", 0.12, 9000, 12000),
             ("coast", "driftwood_branch_02", 0.03, 9000, 12000),
             ("coast", "coast_african_debris_driftwood_01", 0.02, 9000, 12000),
