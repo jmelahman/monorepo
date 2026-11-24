@@ -774,8 +774,9 @@ PROP_LOOK = {
     # Named so a false-colour look (`--prop-param`) is undone by the next look or build.
     "mossy_rocks": {"Tint": (1.0, 1.0, 1.0)},
     "nordic_forest_ground_patch_root": {"Tint": (1.0, 1.0, 1.0)},
-    # The birch's leaves read neon lime against the beech (G3); this sits them among it (g6b).
-    "birch_leaf": {"Tint": (0.8, 0.68, 0.7), "TranslucencyTint": (0.3, 0.35, 0.18)},
+    # The birch's leaves read neon lime against the beech (G3): green over red sits them among it
+    # (g6b, g6j: R/G 0.80 -> 0.73 on feat_birch).
+    "birch_leaf": {"Tint": (0.5, 0.6, 0.48), "TranslucencyTint": (0.3, 0.35, 0.18)},
 }
 
 
