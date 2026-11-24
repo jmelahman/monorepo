@@ -595,20 +595,22 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
         & (rng.random(len(dd)) < mi.smoothstep(TREELINE + 45, TREELINE - 20, zz))
         & (zz > 1.6)
     )
-    px, py, zz = px[keep], py[keep], zz[keep]
+    px, py, zz, dd, thin = px[keep], py[keep], zz[keep], dd[keep], 1 - wood[keep]
     kinds = species(rng, px, py, zz, 0.04)
     stunt = 1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
+    # Age by stand (G3): old stands with veterans in their cores, young growth and saplings at
+    # the wood's edge and by the road, where light gets in. The same draws as before, so no
+    # stem moves; only the odds of each size class change.
+    old = mi.smoothstep(0.42, 0.62, mi.fbm(px, py, 220, 2, SEED + 95))
+    edge = np.maximum(1 - mi.smoothstep(mi.ROAD_HALF + 8, mi.ROAD_HALF + 30, dd), thin)
     rolls = rng.random(len(zz))
+    big_p = (0.02 + 0.22 * old) * (1 - 0.7 * edge)
+    small_p = big_p + 0.12 + 0.45 * np.maximum(1 - old, edge) * (1 - 0.5 * old)
+    big, small, mid = (rng.uniform(*r, len(zz)) for r in ((1.25, 1.5), (0.55, 0.8), (0.85, 1.2)))
+    sapling = (rolls >= big_p) & (rolls < big_p + 0.3 * edge * (small_p - big_p))
     sizes = (
-        np.where(
-            rolls < 0.08,
-            rng.uniform(1.25, 1.5, len(zz)),
-            np.where(
-                rolls < 0.35,
-                rng.uniform(0.55, 0.8, len(zz)),
-                rng.uniform(0.85, 1.2, len(zz)),
-            ),
-        )
+        np.where(rolls < big_p, big, np.where(rolls < small_p, small, mid))
+        * np.where(sapling, 0.65, 1.0)
         * stunt
     )
     # Root every trunk solidly into steep slopes and 7 m landscape quads, scaling footprint &
