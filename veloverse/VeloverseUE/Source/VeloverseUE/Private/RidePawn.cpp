@@ -1495,6 +1495,13 @@ void ARidePawn::Place()
 		    : 0.f;
 		const float PostureWant = bCockpitActive ? (-4.f * Tuck * (1.f - ClimbUp) + 2.f * ClimbUp) : 0.f;
 		PostureZ = FMath::Lerp(PostureZ, PostureWant, 1.f - FMath::Exp(-Dt / 1.2f));
+		// Auto-lift head gaze when climbing in Over the bars (Cockpit) and Eyes views so the rider
+		// looks up the grade instead of down at the tarmac (+0 deg at <=2% to +6.5 deg at >=14%).
+		const bool bClimbGazeView = Seen == ERideView::Cockpit || Seen == ERideView::Eyes;
+		const float ClimbPitchWant = (bClimbGazeView && Grade > 0.02f)
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.02f, 0.14f), FVector2f(0.f, 6.5f), Grade)
+		    : 0.f;
+		ClimbPitch = FMath::Lerp(ClimbPitch, ClimbPitchWant, 1.f - FMath::Exp(-Dt / 0.8f));
 		// Speed-responsive FOV widening (+0 at <=7 m/s to +6.5 deg at >=18 m/s, tau = 0.8s) in Cockpit & Chase.
 		const float FovWant = (bMoves && (Seen == ERideView::Cockpit || Seen == ERideView::Chase))
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(7.f, 18.f), FVector2f(0.f, 6.5f), Speed)
@@ -1571,6 +1578,7 @@ void ARidePawn::Place()
 		// and zero BikeSway, pedal rock, cornering roll, road judder, pedal bob, or surge.
 		const FRotator SteadyRot(FMath::Clamp(Head.Pitch + LookPitch, -89.f, 89.f), Head.Yaw + LookYaw, 0.f);
 		SetActorLocationAndRotation(Eye, SteadyRot);
+		Bike->SetWorldLocationAndRotation(RoadPos, Head.Quaternion());
 		return;
 	}
 	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), decoupled from head stabilization.
@@ -1598,7 +1606,7 @@ void ARidePawn::Place()
 		const float FreeScale = bFreeLook ? 0.f : 1.f;
 		const float ViewGaze = (Seen == ERideView::Cockpit && !bFreeLook) ? GazeLead : 0.f;
 		const FQuat HeadQuat =
-		    FRotator(Head.Pitch + FreeScale * (HeadSurgePitch + HeadJudder),
+		    FRotator(Head.Pitch + FreeScale * (ClimbPitch + HeadSurgePitch + HeadJudder),
 		             Head.Yaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
 		        .Quaternion();
 		const FQuat CamQuat = HeadQuat * FRotator(LookPitch + CockpitTilt, LookYaw, 0.f).Quaternion();
@@ -1631,6 +1639,7 @@ void ARidePawn::Place()
 		// First-person eyes without bike geometry, looking CockpitTilt below road grade.
 		const FVector CamPos = Eye + FVector(0.f, 0.f, HeadLiftZ) + ForwardRoad * HeadSurgeOffset;
 		SetActorLocationAndRotation(CamPos, CamQuat.Rotator());
+		Bike->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, BikeLiftZ), BikeQuat);
 		return;
 	}
 	// Behind: the bike on the road under the rider, leaning into the bend and tipped with the grade,

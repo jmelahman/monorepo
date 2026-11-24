@@ -69,6 +69,8 @@ public:
 	// Auto-headlight under the out-front mount: fades on during Evening rides and in Greenwood.
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Headlight;
 	float HeadlightAlpha = 0.f;
+	// Auto head-lift pitch (deg) when climbing in Cockpit / Eyes views.
+	float ClimbPitch = 0.f;
 	static constexpr const TCHAR* BikeMesh = TEXT("/Game/Rider/SM_Bike.SM_Bike");
 	static constexpr const TCHAR* CockpitMesh = TEXT("/Game/Rider/SM_Cockpit.SM_Cockpit");
 	static constexpr const TCHAR* RiderMesh = TEXT("/Game/Rider/Body/SK_Rider.SK_Rider");
