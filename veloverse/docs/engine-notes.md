@@ -52,6 +52,9 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
 - A look lost the GPU once (`VK_ERROR_DEVICE_LOST`, g3f_views, 24 Nov), on an editor that had
   run several looks back to back (frame ~40k). Back-to-back looks are still fine; restart
   first if the editor has run four or more.
+- **Restart after a `--grass 0 ...` look.** Bringing all 472 grass varieties back on the open
+  level in the next look lost the GPU (`TerminateOnGPUCrash`, g6l_logs, 24 Nov: the look
+  after `--grass 0 1` crashed 14 s in). Put `scripts/oc.py restart` straight after it in a step.
 - After that crash, one start stalled 5 min 14 s between loading the texture formats and the
   Android target platform (normally 16 ms), so g3g's restart hit the 300 s boot limit ("NO
   EDITOR") just before the editor arrived. The limit is 600 s now. A start whose log hasn't
