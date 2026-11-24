@@ -2300,14 +2300,16 @@ def _stills(shots, out):
         path = f"{out}/{name}.png"
         if os.path.exists(path):
             os.remove(path)
-        # The grass where the camera was, every view: a look's first view used to settle on it
-        # at once, and shot feat_deadfall with a bare lawn and no boulder three times running
-        # (v126, v127, g6t: "settled 360 frames"; 1200 frames when the count had to move, g6s).
         before = _grass_instances()
         eye = unreal.Vector(*where)
         editor.set_level_viewport_camera_info(
             eye, unreal.MathLibrary.find_look_at_rotation(eye, unreal.Vector(*target))
         )
+        # Rebuild the grass for this view. The cache kept the last view's, and the settle can't
+        # see blades (get_instance_count is 0 on every grass component, g6w), so feat_deadfall
+        # was shot with a bare lawn and no boulder four times at "settled 360 frames" (v126,
+        # v127, g6t, v127b). Flushed, it settles at 1200 with both (g6x1_flush).
+        unreal.SystemLibrary.execute_console_command(None, "grass.FlushCache")
         yield from _settle(name, before)  # grass, textures and shadows stream in around the view
         unreal.AutomationLibrary.take_high_res_screenshot(*STILL_SIZE, path)
         for _ in range(30):
