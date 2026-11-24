@@ -976,9 +976,11 @@ def road_material():
 # 0.6 read brighter than the rock beside it (wc_55000, v59); the grey (0.5, 0.48, 0.46) read chalky
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
 PATH_TINT = (0.47, 0.42, 0.35)
-# How much of the dirt scan's relief the path keeps: at 1 its 0.87 m clods printed a grid of
-# blobs down road_kept's and the Moor's paths (v102).
+# How much of the path's relief it keeps, the gravel's too: at 1 it printed a grid of blobs
+# down road_kept's and the Moor's paths (v102).
 PATH_RELIEF = 0.6
+PATH_GRAVEL = 0.3  # the gravel patches' share of colour and relief
+PATH_GROUND_SHARE = 0.45  # the share of the path's colour that's the ground's beside it
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
@@ -1006,12 +1008,14 @@ def path_material():
         g.mask(g.sample(n, uv2, "normal"), "rgb"),
         g.mul(mix, 0.5),
     )
-    normal = g.lerp(g.const((0.0, 0.0, 1.0)), normal, g.param("relief", PATH_RELIEF))
     masks = g.sample(m, uv, "masks")
     gravel = g.saturate(g.mul(g.add(g.world_noise(0.006, 0.0, 1.0, 3), -0.55), 3.0))
     guv = g.world_uv(150.0, (0.21, 0.63))
-    colour = g.lerp(colour, g.mask(g.sample(gd, guv), "rgb"), g.mul(gravel, 0.7))
-    normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), g.mul(gravel, 0.7))
+    # The gravel patches at 0.7 printed as round embossed blobs down the path (v104): a trace.
+    share = g.param("gravel share", PATH_GRAVEL)
+    colour = g.lerp(colour, g.mask(g.sample(gd, guv), "rgb"), g.mul(gravel, share))
+    normal = g.lerp(normal, g.mask(g.sample(gn, guv, "normal"), "rgb"), g.mul(gravel, share))
+    normal = g.lerp(g.const((0.0, 0.0, 1.0)), normal, g.param("relief", PATH_RELIEF))
     colour = g.mul(colour, g.world_noise(0.0015, 0.88, 1.1, 3))
     across = g.link(
         g.mask(g.node(unreal.MaterialExpressionTextureCoordinate), "r"),
@@ -1025,7 +1029,10 @@ def path_material():
     # A dirt path is the country's own earth: part of its colour is the ground's here, from the
     # world's ground RVT, so it's grey on the heath and tan in the desert, not one bright sand.
     # Packed and shaded by its ruts, darker than the open ground (0.82 glowed on the Moor).
-    colour = g.lerp(colour, g.mul(_rvt_colour(g), 0.66), g.param("ground share", 0.65))
+    # 0.65 of it made the coast's paths the pale sand beside them, so the tint hardly showed
+    # (v104): less, and darker.
+    ground = g.mul(_rvt_colour(g), 0.55)
+    colour = g.lerp(colour, ground, g.param("ground share", PATH_GROUND_SHARE))
     rough = g.lerp(g.const(0.95), g.const(0.88), worn)
     # The last 20-50 cm, raggedly: loose gravel, darker, rougher, so the edge isn't a clean line.
     ragged = g.add(g.world_noise(0.02, -0.15, 0.15, 2), g.world_noise(0.15, -0.08, 0.08, 2))
