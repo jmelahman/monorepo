@@ -1808,14 +1808,16 @@ def op_build_level(stage, stills=True, only=None):
     return {"notes": [f"built stage {stage}"], "files": files}
 
 
-def _grass(density, cull, layers=None):
+def _grass(density, cull, layers=None, slugs=None):
     """Sets the saved grass types' densities and cull distances to GRASS's times these factors,
-    on the named layers only if given (the rest at the table's own). Grass is regenerated,
-    nothing compiles."""
+    on the named layers and scans only if given (the rest at the table's own). Grass is
+    regenerated, nothing compiles. Removing a scan (`--grass 0 1 --grass-slug fern`) shows what it
+    grows when material edits don't: Tint and translucency on six suspects never moved road_kept's
+    white fronds (g4t, g4u, 24 Nov)."""
     rows = {}
     for layer, table in GRASS.items():
         for _biome, slug, base, start, end, *_ in map(_grass_row, table):
-            rows.setdefault(layer, []).append((f"/{slug}/", base, start, end))
+            rows.setdefault(layer, []).append((f"/{slug}/", base, start, end, slug))
     changed = 0
     for layer, table in rows.items():
         gt = unreal.load_asset(f"{FOLDER}/Grass/{_gt_name(layer)}")
@@ -1827,8 +1829,9 @@ def _grass(density, cull, layers=None):
             row = next((r for r in table if r[0] in path), None)
             if row is None:
                 continue
-            _, base, start, end = row
-            d, c = (density, cull) if not layers or layer in layers else (1.0, 1.0)
+            _, base, start, end, slug = row
+            chosen = (not layers or layer in layers) and (not slugs or slug in slugs)
+            d, c = (density, cull) if chosen else (1.0, 1.0)
             v.set_editor_property("grass_density", unreal.PerPlatformFloat(default=base * d))
             v.set_editor_property(
                 "start_cull_distance", unreal.PerPlatformInt(default=int(start * c))
@@ -1838,7 +1841,8 @@ def _grass(density, cull, layers=None):
         gt.set_editor_property("grass_varieties", varieties)
         assets.save_loaded_asset(gt, False)
     unreal.SystemLibrary.execute_console_command(None, "grass.FlushCache")
-    log(f"grass x{density} density, x{cull} cull on {layers or 'every layer'}: {changed} varieties")
+    where = f"{layers or 'every layer'}, {slugs or 'every scan'}"
+    log(f"grass x{density} density, x{cull} cull on {where}: {changed} varieties")
 
 
 def _fog(fog):
@@ -2436,6 +2440,7 @@ def op_look(
     grey=None,
     grass=None,
     grass_layers=None,
+    grass_slugs=None,
     fog=None,
     post=None,
     plants=None,
@@ -2465,7 +2470,7 @@ def op_look(
     )
     # The grass too: `--grass` saves the grass types, so g1a's `--grass 0 0` (false colour, 23 Nov)
     # left every later look and build with no grass (v92). Each look starts from GRASS as baked.
-    _grass(*(grass or (1.0, 1.0)), layers=grass_layers)
+    _grass(*(grass or (1.0, 1.0)), layers=grass_layers, slugs=grass_slugs)
     if plants:
         _plant_tint(plants)
     if plant_params:

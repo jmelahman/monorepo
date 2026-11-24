@@ -411,6 +411,7 @@ def cmd_look(ns):
         "grey": greys,
         "grass": ns.grass,
         "grass_layers": ns.grass_layer,
+        "grass_slugs": ns.grass_slug,
         "fog": ns.fog,
         "post": dict(parse_post(t) for t in ns.post or []),
         "plants": [float(v) for v in ns.plants.split(",")] if ns.plants else None,
@@ -570,6 +571,13 @@ def main(argv=None):
         metavar="LAYER",
         help="apply --grass to this layer only (repeatable), e.g. '--grass 0 1 --grass-layer "
         "Grass' to see what one layer grows",
+    )
+    s.add_argument(
+        "--grass-slug",
+        action="append",
+        metavar="SLUG",
+        help="apply --grass to this scan only (repeatable), e.g. '--grass 0 1 --grass-slug fern' "
+        "to see what one scan grows",
     )
     s.add_argument(
         "--fog",
