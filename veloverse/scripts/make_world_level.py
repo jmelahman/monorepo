@@ -599,10 +599,13 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
     kinds = species(rng, px, py, zz, 0.04)
     stunt = 1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     # Age by stand (G3): old stands with veterans in their cores, young growth and saplings at
-    # the wood's edge and by the road, where light gets in. The same draws as before, so no
+    # the wood's thin edges, where light gets in. The same draws as before, so no
     # stem moves; only the odds of each size class change.
     old = mi.smoothstep(0.42, 0.62, mi.fbm(px, py, 220, 2, SEED + 95))
-    edge = np.maximum(1 - mi.smoothstep(mi.ROAD_HALF + 8, mi.ROAD_HALF + 30, dd), thin)
+    # The road's own pull is light: at full strength (v123) Greenwood's roadside trees all
+    # came out young and its canopy over the road opened to the sky.
+    road = 0.4 * (1 - mi.smoothstep(mi.ROAD_HALF + 6, mi.ROAD_HALF + 20, dd))
+    edge = np.maximum(road, thin)
     rolls = rng.random(len(zz))
     big_p = (0.02 + 0.22 * old) * (1 - 0.7 * edge)
     small_p = big_p + 0.12 + 0.45 * np.maximum(1 - old, edge) * (1 - 0.5 * old)
