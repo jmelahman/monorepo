@@ -785,7 +785,7 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 			const FSlateFontInfo F = P.Font("Bold", 16.f);
 			const float Lw = P.Width(TEXT("In use"), F) + 28.f;
 			C.Button(
-			    Key, Bx, By, 120.f, 44.f, TEXT(""), EButton::Ghost,
+			    Key, Bx, By, 120.f, 44.f, TEXT(""), EButton::Quiet,
 			    [M, bStrap]
 			    {
 				    ARidePawn* R = M->Rider();
