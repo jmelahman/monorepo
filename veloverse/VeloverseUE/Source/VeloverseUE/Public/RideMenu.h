@@ -187,7 +187,9 @@ private:
 		FString BestNote[5];
 	};
 	FReview Review;
-	int32 RidesFirst = 0; // the review's ride list, scrolled
+	int32 RidesFirst = 0;                // the review's ride list, scrolled
+	mutable float ReviewScroll = 0.f;    // vertical scroll of the right-hand review pane
+	mutable float ReviewScrollMax = 0.f; // max scroll computed during PaintReview
 	void ReviewRide(int32 Entry);
 	void ReviewJustRidden();
 	void FillReview(const std::vector<Veloverse::FSample>& Samples);

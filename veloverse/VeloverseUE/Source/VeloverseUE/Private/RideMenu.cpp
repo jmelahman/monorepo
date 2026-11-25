@@ -481,8 +481,16 @@ FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEv
 {
 	if (Current == ERideMenuPage::Summary)
 	{
-		RidesFirst = FMath::Clamp(RidesFirst - FMath::RoundToInt32(Event.GetWheelDelta()), 0,
-		                          FMath::Max(History.Num() - 1, 0));
+		const FVector2f At = ToFrame(Geometry, Event.GetScreenSpacePosition());
+		if (At.X < 368.f)
+		{
+			RidesFirst = FMath::Clamp(RidesFirst - FMath::RoundToInt32(Event.GetWheelDelta()), 0,
+			                          FMath::Max(History.Num() - 1, 0));
+		}
+		else if (ReviewScrollMax > 0.f)
+		{
+			ReviewScroll = FMath::Clamp(ReviewScroll - Event.GetWheelDelta() * 72.f, 0.f, ReviewScrollMax);
+		}
 	}
 	return FReply::Handled();
 }
@@ -977,6 +985,7 @@ void URideMenu::ReviewRide(int32 Entry)
 	}
 	const FRideEntry& E = History[Entry];
 	Review = FReview();
+	ReviewScroll = 0.f;
 	Review.bValid = true;
 	Review.Entry = Entry;
 	Review.Route = E.Route.IsEmpty() ? FString(TEXT("Ride")) : E.Route;

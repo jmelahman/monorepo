@@ -1774,7 +1774,18 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		       C.Accent);
 	}
 
-	// The totals.
+	// Scrollable right-hand detail viewport (totals, traces, power zones, HR/cadence, best efforts).
+	const float DetailW = FMath::Max(RightEdge - X0, 420.f);
+	const float ScrollTop = 176.f;
+	const float ScrollBottom = 1044.f;
+	const float ScrollH = ScrollBottom - ScrollTop;
+	const float ScrollY = FMath::Clamp(ReviewScroll, 0.f, FMath::Max(ReviewScrollMax, 0.f));
+	ReviewScroll = ScrollY;
+	P.Out.PushClip(FSlateClippingZone(
+	    P.Geometry.ToPaintGeometry(FVector2f((DetailW + 24.f) * P.S, ScrollH * P.S),
+	                               FSlateLayoutTransform(FVector2f((X0 - 8.f) * P.S, ScrollTop * P.S)))));
+
+	// The totals (1x8 on wide screens, 2x4 on narrow screens).
 	struct FTotal
 	{
 		FString Value, Unit;
@@ -1792,17 +1803,24 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		{Thousands(S.Kilojoules), TEXT("kJ"), TEXT("Energy")},
 		{FString::Printf(TEXT("%.0f"), S.Tss), FString(), TEXT("Training stress")},
 	};
-	const float Tcw = (RightEdge - X0) / 8.f;
+	const bool bWrapTotals = DetailW < 1040.f;
+	const int32 TotalCols = bWrapTotals ? 4 : 8;
+	const float Tcw = DetailW / static_cast<float>(TotalCols);
+	const float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
+	float CurY = 214.f - ScrollY;
 	for (int32 I = 0; I < 8; ++I)
 	{
-		Stat(P, X0 + I * Tcw, 214.f, Row[I].Value, Row[I].Unit, Row[I].Name, 34.f);
+		const int32 Col = I % TotalCols;
+		const int32 RowIdx = I / TotalCols;
+		Stat(P, X0 + Col * Tcw, CurY + RowIdx * 76.f, Row[I].Value, Row[I].Unit, Row[I].Name, StatSz);
 	}
+	const float TracesTop = (bWrapTotals ? 364.f : 288.f) - ScrollY;
 
 	// The traces along the ride.
-	const float Tx = X0, Tw2 = RightEdge - X0;
-	C.Panel(Tx, 288.f, Tw2, 408.f);
+	const float Tx = X0, Tw2 = DetailW;
+	C.Panel(Tx, TracesTop, Tw2, 408.f);
 	const Veloverse::FTraces& Tr = Review.Traces;
-	const float Gx = Tx + 194.f, Gw = Tx + Tw2 - 24.f - Gx;
+	const float Gx = Tx + 194.f, Gw = FMath::Max(Tx + Tw2 - 24.f - Gx, 160.f);
 	struct FTrace
 	{
 		const TCHAR* Name;
@@ -1813,10 +1831,10 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		double Average, Max;
 	};
 	const FTrace Traces[4] = {
-		{TEXT("Power"), &Tr.Watts, C.Accent, 304.f, 96.f, TEXT("W"), S.AverageWatts, S.MaxWatts},
-		{TEXT("Heart rate"), &Tr.HeartRate, Heart, 412.f, 88.f, TEXT("bpm"), S.AverageHeartRate, S.MaxHeartRate},
-		{TEXT("Cadence"), &Tr.Cadence, Sky, 512.f, 88.f, TEXT("rpm"), S.AverageCadence, 0.0},
-		{TEXT("Elevation"), &Tr.Elevation, Soft, 612.f, 64.f, U::HeightUnit(), 0.0, 0.0},
+		{TEXT("Power"), &Tr.Watts, C.Accent, TracesTop + 16.f, 96.f, TEXT("W"), S.AverageWatts, S.MaxWatts},
+		{TEXT("Heart rate"), &Tr.HeartRate, Heart, TracesTop + 124.f, 88.f, TEXT("bpm"), S.AverageHeartRate, S.MaxHeartRate},
+		{TEXT("Cadence"), &Tr.Cadence, Sky, TracesTop + 224.f, 88.f, TEXT("rpm"), S.AverageCadence, 0.0},
+		{TEXT("Elevation"), &Tr.Elevation, Soft, TracesTop + 324.f, 64.f, U::HeightUnit(), 0.0, 0.0},
 	};
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -1903,14 +1921,54 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const int32 Places = U::Long(Tr.Metres) < 2.0 ? 2 : 1;
 	for (int32 Q = 0; Q <= 4; ++Q)
 	{
-		P.Text(Gx + Gw * Q / 4.f, 690.f, U::Distance(Tr.Metres * Q / 4.0, Q == 0 ? 0 : Places), P.Font("Medium", 12.f),
-		       Muted, Q == 0 ? EAlign::Left : Q == 4 ? EAlign::Right : EAlign::Centre);
+		P.Text(Gx + Gw * Q / 4.f, TracesTop + 402.f, U::Distance(Tr.Metres * Q / 4.0, Q == 0 ? 0 : Places),
+		       P.Font("Medium", 12.f), Muted, Q == 0 ? EAlign::Left : Q == 4 ? EAlign::Right : EAlign::Centre);
 	}
 
+	// Bottom zone cards: 3-column on wide screens (>= 1260), 2+1 stacked rows on medium screens,
+	// or 1-column stacked on narrow screens (< 780) — scrolled cleanly with the mouse wheel.
+	const float CardGap = 20.f;
+	const float CardH = 316.f;
+	const float Row1Y = TracesTop + 428.f;
+	float Px = X0, Py = Row1Y, Pw = 520.f;
+	float Hx = X0 + 540.f, Hy = Row1Y, Hw = 420.f;
+	float Ex = Hx + Hw + CardGap, Ey0 = Row1Y, Ew = FMath::Max(RightEdge - Ex, 300.f);
+	float ContentBottomUnscrolled = 0.f;
+	if (DetailW >= 1260.f)
+	{
+		Pw = FMath::RoundToFloat((DetailW - 2.f * CardGap) * 0.36f);
+		Hw = FMath::RoundToFloat((DetailW - 2.f * CardGap) * 0.31f);
+		Ew = DetailW - 2.f * CardGap - Pw - Hw;
+		Px = X0;
+		Hx = Px + Pw + CardGap;
+		Ex = Hx + Hw + CardGap;
+		ContentBottomUnscrolled = (Row1Y + ScrollY) + CardH + 12.f;
+	}
+	else if (DetailW >= 780.f)
+	{
+		Pw = FMath::RoundToFloat((DetailW - CardGap) * 0.52f);
+		Hw = DetailW - CardGap - Pw;
+		Px = X0;
+		Hx = Px + Pw + CardGap;
+		Ex = X0;
+		Ey0 = Row1Y + CardH + CardGap;
+		Ew = DetailW;
+		ContentBottomUnscrolled = (Ey0 + ScrollY) + CardH + 12.f;
+	}
+	else
+	{
+		Pw = Hw = Ew = DetailW;
+		Px = Hx = Ex = X0;
+		Hy = Row1Y + CardH + CardGap;
+		Ey0 = Hy + CardH + CardGap;
+		ContentBottomUnscrolled = (Ey0 + ScrollY) + CardH + 12.f;
+	}
+	ReviewScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
+
 	// Time in each power zone.
-	C.Panel(X0, 716.f, 520.f, 316.f);
-	P.Text(X0 + 24.f, 752.f, TEXT("Power zones"), P.Font("Bold", 18.f), Ink);
-	P.Text(X0 + 496.f, 752.f, FString::Printf(TEXT("FTP %.0f W"), Review.Ftp), P.Font("Medium", 14.f), Muted,
+	C.Panel(Px, Py, Pw, CardH);
+	P.Text(Px + 24.f, Py + 36.f, TEXT("Power zones"), P.Font("Bold", 18.f), Ink);
+	P.Text(Px + Pw - 24.f, Py + 36.f, FString::Printf(TEXT("FTP %.0f W"), Review.Ftp), P.Font("Medium", 14.f), Muted,
 	       EAlign::Right);
 	double ZoneMost = 1.0, ZoneAll = 0.0;
 	for (const double Z : S.ZoneSeconds)
@@ -1918,28 +1976,29 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		ZoneMost = FMath::Max(ZoneMost, Z);
 		ZoneAll += Z;
 	}
+	const float BarX = Px + 156.f;
+	const float BarW = FMath::Max(60.f, Pw - 156.f - 136.f);
 	for (int32 Z = 0; Z < 7; ++Z)
 	{
-		const float Zy = 784.f + Z * 32.f;
+		const float Zy = Py + 68.f + Z * 32.f;
 		const FLinearColor Colour = Hex(ZoneHex[Z]);
-		P.Text(X0 + 24.f, Mid(Zy, 14.f), FString::Printf(TEXT("Z%d"), Z + 1), P.Font("Bold", 14.f), Colour);
-		P.Text(X0 + 56.f, Mid(Zy, 14.f), ZoneNames[Z], P.Font("Medium", 14.f), Soft);
-		P.Round(X0 + 160.f, Zy - 8.f, 220.f, 16.f, 4.f, InkA(0.05f));
+		P.Text(Px + 24.f, Mid(Zy, 14.f), FString::Printf(TEXT("Z%d"), Z + 1), P.Font("Bold", 14.f), Colour);
+		P.Text(Px + 56.f, Mid(Zy, 14.f), P.Fit(ZoneNames[Z], P.Font("Medium", 14.f), 94.f), P.Font("Medium", 14.f), Soft);
+		P.Round(BarX, Zy - 8.f, BarW, 16.f, 4.f, InkA(0.05f));
 		if (S.ZoneSeconds[Z] > 0.0)
 		{
-			P.Round(X0 + 160.f, Zy - 8.f, FMath::Max(220.f * static_cast<float>(S.ZoneSeconds[Z] / ZoneMost), 4.f), 16.f,
+			P.Round(BarX, Zy - 8.f, FMath::Max(BarW * static_cast<float>(S.ZoneSeconds[Z] / ZoneMost), 4.f), 16.f,
 			        4.f, Colour);
 		}
-		P.Text(X0 + 440.f, Mid(Zy, 14.f), Clock(S.ZoneSeconds[Z], false), P.Font("Bold", 14.f), Ink, EAlign::Right);
-		P.Text(X0 + 496.f, Mid(Zy, 14.f),
+		P.Text(Px + Pw - 76.f, Mid(Zy, 14.f), Clock(S.ZoneSeconds[Z], false), P.Font("Bold", 14.f), Ink, EAlign::Right);
+		P.Text(Px + Pw - 24.f, Mid(Zy, 14.f),
 		       FString::Printf(TEXT("%.0f%%"), ZoneAll > 0.0 ? S.ZoneSeconds[Z] / ZoneAll * 100.0 : 0.0),
 		       P.Font("Medium", 14.f), Muted, EAlign::Right);
 	}
 
 	// Heart-rate zones and cadence.
-	const float Hx = X0 + 540.f, Hw = 420.f;
-	C.Panel(Hx, 716.f, Hw, 316.f);
-	P.Text(Hx + 24.f, 752.f, TEXT("Heart-rate zones"), P.Font("Bold", 18.f), Ink);
+	C.Panel(Hx, Hy, Hw, CardH);
+	P.Text(Hx + 24.f, Hy + 36.f, TEXT("Heart-rate zones"), P.Font("Bold", 18.f), Ink);
 	double HeartAll = 0.0;
 	for (const double Hs : Review.HeartSeconds)
 	{
@@ -1947,11 +2006,11 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	}
 	if (HeartAll <= 0.0)
 	{
-		P.Text(Hx + 24.f, 790.f, TEXT("No heart-rate strap on this ride"), P.Font("Medium", 15.f), Muted);
+		P.Text(Hx + 24.f, Hy + 74.f, TEXT("No heart-rate strap on this ride"), P.Font("Medium", 15.f), Muted);
 	}
 	else
 	{
-		P.Text(Hx + Hw - 24.f, 752.f, FString::Printf(TEXT("max %d"), Review.MaxHeartRate), P.Font("Medium", 14.f),
+		P.Text(Hx + Hw - 24.f, Hy + 36.f, FString::Printf(TEXT("max %d"), Review.MaxHeartRate), P.Font("Medium", 14.f),
 		       Muted, EAlign::Right);
 		float Sx = Hx + 24.f;
 		const float Bar = Hw - 48.f;
@@ -1960,25 +2019,26 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			const float Wd = Bar * static_cast<float>(Review.HeartSeconds[Z] / HeartAll);
 			if (Wd > 0.5f)
 			{
-				P.Rect(Sx, 770.f, FMath::Max(Wd - 2.f, 1.f), 14.f, Hex(HeartHex[Z]));
+				P.Rect(Sx, Hy + 54.f, FMath::Max(Wd - 2.f, 1.f), 14.f, Hex(HeartHex[Z]));
 			}
 			Sx += Wd;
 		}
+		const float HrColW = (Hw - 48.f) / 3.f;
 		for (int32 Z = 0; Z < 5; ++Z)
 		{
-			const float Lx = Hx + 24.f + (Z % 3) * 128.f, Ly = 812.f + (Z / 3) * 24.f;
+			const float Lx = Hx + 24.f + (Z % 3) * HrColW, Ly = Hy + 96.f + (Z / 3) * 24.f;
 			P.Disc(Lx + 5.f, Ly - 5.f, 5.f, Hex(HeartHex[Z]));
-			P.Text(Lx + 16.f, Ly,
-			       FString::Printf(TEXT("%s %.0f%%"), HeartNames[Z], Review.HeartSeconds[Z] / HeartAll * 100.0),
-			       P.Font("Medium", 13.f), Soft);
+			const FString Txt =
+			    FString::Printf(TEXT("%s %.0f%%"), HeartNames[Z], Review.HeartSeconds[Z] / HeartAll * 100.0);
+			P.Text(Lx + 16.f, Ly, P.Fit(Txt, P.Font("Medium", 13.f), HrColW - 20.f), P.Font("Medium", 13.f), Soft);
 		}
 	}
-	P.Text(Hx + 24.f, 880.f, TEXT("Cadence"), P.Font("Bold", 18.f), Ink);
+	P.Text(Hx + 24.f, Hy + 164.f, TEXT("Cadence"), P.Font("Bold", 18.f), Ink);
 	const Veloverse::FCadenceBands& Cad = Review.Cadence;
 	const int32 Peak = Cad.Peak();
 	if (Peak >= 0)
 	{
-		P.Text(Hx + Hw - 24.f, 880.f,
+		P.Text(Hx + Hw - 24.f, Hy + 164.f,
 		       FString::Printf(TEXT("Mostly %.0f to %.0f rpm"), Cad.Low(Peak), Cad.Low(Peak) + 5.0),
 		       P.Font("Medium", 14.f), Muted, EAlign::Right);
 		double Most = 1.0;
@@ -1993,48 +2053,63 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			const float Cx = Hx + 24.f + B * Cw2;
 			if (H > 0.f)
 			{
-				P.Round(Cx, 976.f - H, Cw2 - 4.f, H, 3.f, B == Peak ? Sky : WithAlpha(Sky, 0.35f));
+				P.Round(Cx, Hy + 260.f - H, Cw2 - 4.f, H, 3.f, B == Peak ? Sky : WithAlpha(Sky, 0.35f));
 			}
 			if (B % 2 == 0)
 			{
-				P.Text(Cx + (Cw2 - 4.f) * 0.5f, 998.f, FString::Printf(TEXT("%.0f"), Cad.Low(B)), P.Font("Medium", 12.f),
-				       Muted, EAlign::Centre);
+				P.Text(Cx + (Cw2 - 4.f) * 0.5f, Hy + 282.f, FString::Printf(TEXT("%.0f"), Cad.Low(B)),
+				       P.Font("Medium", 12.f), Muted, EAlign::Centre);
 			}
 		}
 	}
 	else
 	{
-		P.Text(Hx + 24.f, 916.f, TEXT("No pedalling recorded"), P.Font("Medium", 15.f), Muted);
+		P.Text(Hx + 24.f, Hy + 200.f, TEXT("No pedalling recorded"), P.Font("Medium", 15.f), Muted);
 	}
 
 	// Best efforts and the climbs.
-	const float Ex = Hx + Hw + 20.f, Ew = RightEdge - Ex;
-	C.Panel(Ex, 716.f, Ew, 316.f);
-	P.Text(Ex + 24.f, 752.f, TEXT("Best efforts"), P.Font("Bold", 18.f), Ink);
+	C.Panel(Ex, Ey0, Ew, CardH);
+	P.Text(Ex + 24.f, Ey0 + 36.f, TEXT("Best efforts"), P.Font("Bold", 18.f), Ink);
 	const TCHAR* Durations[5] = {TEXT("5 s"), TEXT("1 min"), TEXT("5 min"), TEXT("20 min"), TEXT("1 hr")};
 	for (int32 I = 0; I < 5; ++I)
 	{
-		const float Ey = 782.f + I * 26.f;
+		const float Ey = Ey0 + 66.f + I * 26.f;
 		P.Text(Ex + 24.f, Ey, Durations[I], P.Font("Medium", 14.f), Muted);
 		P.Text(Ex + 150.f, Ey, Watts(S.Best[I]), P.Font("Bold", 15.f), S.Best[I] > 0.0 ? Ink : Muted, EAlign::Right);
 		if (!Review.BestNote[I].IsEmpty())
 		{
-			P.Text(Ex + 166.f, Ey, Review.BestNote[I], P.Font("Bold", 13.f), C.Accent);
+			P.Text(Ex + 166.f, Ey, P.Fit(Review.BestNote[I], P.Font("Bold", 13.f), Ew - 190.f), P.Font("Bold", 13.f),
+			       C.Accent);
 		}
 	}
-	P.Text(Ex + 24.f, 930.f, TEXT("Climbs"), P.Font("Bold", 16.f), Ink);
+	P.Text(Ex + 24.f, Ey0 + 214.f, TEXT("Climbs"), P.Font("Bold", 16.f), Ink);
 	if (Review.Climbs.Num() == 0)
 	{
-		P.Text(Ex + 24.f, 958.f, TEXT("None on this ride"), P.Font("Medium", 14.f), Muted);
+		P.Text(Ex + 24.f, Ey0 + 242.f, TEXT("None on this ride"), P.Font("Medium", 14.f), Muted);
 	}
 	for (int32 I = 0; I < FMath::Min(Review.Climbs.Num(), 3); ++I)
 	{
 		const FRideClimb& Cl = Review.Climbs[I];
-		const float Cy = 958.f + I * 24.f;
+		const float Cy = Ey0 + 242.f + I * 24.f;
 		const FString Place = Cl.bPr ? FString(TEXT("PR")) : Cl.Of <= 1 ? FString(TEXT("first time"))
 		                                                                  : FString::Printf(TEXT("%d of %d"), Cl.Rank, Cl.Of);
-		P.Text(Ex + 24.f, Cy, P.Fit(Cl.Name, P.Font("Medium", 14.f), Ew - 200.f), P.Font("Medium", 14.f), Soft);
+		P.Text(Ex + 24.f, Cy, P.Fit(Cl.Name, P.Font("Medium", 14.f), FMath::Max(80.f, Ew - 200.f)),
+		       P.Font("Medium", 14.f), Soft);
 		P.Text(Ex + Ew - 90.f, Cy, Clock(Cl.Seconds, false), P.Font("Bold", 14.f), Ink, EAlign::Right);
 		P.Text(Ex + Ew - 24.f, Cy, Place, P.Font("Bold", 13.f), Cl.bPr ? C.Accent : Muted, EAlign::Right);
+	}
+
+	P.Out.PopClip();
+
+	// Thin scrollbar indicator on the right edge when content overflows vertically.
+	if (ReviewScrollMax > 1.f)
+	{
+		const float TrackX = RightEdge + 10.f;
+		const float TrackH = ScrollH - 16.f;
+		const float TotalContentH = ScrollH + ReviewScrollMax;
+		const float ThumbH = FMath::Max(36.f, TrackH * (ScrollH / TotalContentH));
+		const float ThumbY = ScrollTop + 8.f + (TrackH - ThumbH) * (ScrollY / ReviewScrollMax);
+		P.Round(TrackX, ScrollTop + 8.f, 4.f, TrackH, 2.f, InkA(0.10f));
+		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.38f));
 	}
 }
