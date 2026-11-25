@@ -307,21 +307,22 @@ ARidePawn::ARidePawn()
 	Cockpit->SetMobility(EComponentMobility::Movable);
 	Cockpit->SetVisibility(false);
 
-	// Auto-headlight under the out-front computer mount: fades on during Evening rides and in
-	// Greenwood's darker canopy.
+	// Auto-headlight under the out-front computer mount: turns on automatically via live scene
+	// exposure (dusk, overcast/rain, tunnels, forest shade) and scales brightness to stay clearly
+	// visible on the road ahead.
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-7.f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-6.f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
-	Headlight->SetLightColor(FLinearColor(1.0f, 0.97f, 0.92f));
-	Headlight->SetInnerConeAngle(14.f);
-	Headlight->SetOuterConeAngle(36.f);
-	Headlight->SetAttenuationRadius(3500.f);
-	Headlight->SetSourceRadius(2.5f);
-	Headlight->SetVolumetricScatteringIntensity(0.25f);
+	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
+	Headlight->SetInnerConeAngle(18.f);
+	Headlight->SetOuterConeAngle(42.f);
+	Headlight->SetAttenuationRadius(6000.f);
+	Headlight->SetSourceRadius(3.5f);
+	Headlight->SetVolumetricScatteringIntensity(0.45f);
 	Headlight->SetCastShadows(false);
 	Headlight->SetVisibility(false);
 
@@ -1433,12 +1434,24 @@ void ARidePawn::Place()
 
 			if (Headlight)
 			{
+				if (!ExposureWatch.IsValid())
+				{
+					ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
+				}
+				const float Exposure = ExposureWatch->Get();
+				const float SceneLum =
+				    Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
+				// Hysteresis on live scene luminance so the beam doesn't flicker at shade edges.
+				const float DarkThresh = HeadlightAlpha > 0.5f ? 6500.f : 4500.f;
+				const bool bDarkScene = SceneLum < DarkThresh;
 				const bool bWantLight = !bOnBackdrop &&
-					(Profile.TimeOfDay == 3 || StretchName.Contains(TEXT("Greenwood")));
+				    (bDarkScene || Profile.TimeOfDay == 3 || Profile.Weather == 2 || Profile.Weather == 3 ||
+				     StretchName.Contains(TEXT("Greenwood")));
 				const float TargetAlpha = bWantLight ? 1.f : 0.f;
-				HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.6f));
-				const bool bDimWeather = Profile.Weather == 2 || Profile.Weather == 3;
-				const float PeakCandelas = bDimWeather ? 8000.f : 55000.f;
+				HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
+				// Scale candelas to scene luminance so the beam cuts cleanly onto the road in
+				// dusk, rain, overcast, and deep forest canopy without washing out.
+				const float PeakCandelas = FMath::Clamp(SceneLum * 120.f, 150000.f, 450000.f);
 				Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 				Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 			}
