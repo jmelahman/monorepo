@@ -766,6 +766,10 @@ PLANT_SLUG_LOOK = {
     "wild_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
     # v26: untinted it read as a pale grey-green wash on the shaded floor (QA, v25).
     "kikuyu_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
+    # Harbour Town / Coast shrubs (G6): low translucency & specular so backlit park shrubs
+    # don't blow out white on sunlit lawns (g9l_skyline_verify).
+    "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
 }
 PROP_LOOK = {
     "tundra_boulder": {"Tint": (0.3, 0.29, 0.26), "Moss amount": 1.0},

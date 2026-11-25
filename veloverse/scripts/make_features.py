@@ -1300,7 +1300,7 @@ def harbour(out, g, bio, road, rng, taken):
     overlooks = []
     bench_spots = []
     lsd_segs = 0
-    park_shrubs = [
+    park_shrubs_lake = [
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarA",
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarC",
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarD",
@@ -1308,6 +1308,17 @@ def harbour(out, g, bio, road, rng, taken):
         f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarD",
         f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
     ]
+    park_shrubs_inland = [
+        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarC",
+        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarD",
+        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
+    ]
+    parkway_trees = (
+        "/Game/Climb/Trees/SM_beech",
+        "/Game/Climb/Trees/SM_beech",
+        "/Game/Trees/birch/Birch_31",
+    )
+    parkway_tree_spots = []
     if has_houses or has_townhouse:
         house_specs = []
         if has_townhouse:
@@ -1346,7 +1357,9 @@ def harbour(out, g, bio, road, rng, taken):
             for side in (-1.0, 1.0):
                 probe_x, probe_y = px + nx * side * 14.0, py + ny * side * 14.0
                 is_lake_side = float(g.at(g.inland, probe_x, probe_y)) < road_in
-                # Lush Lincoln Park shrubs on BOTH sides of the bike path
+                # Lush Lincoln Park shrubs on BOTH sides of the bike path (manicured boxwood on the
+                # sunlit inland parkway side; hydrangeas + boxwood along the shaded lake edge).
+                shrub_pool = park_shrubs_lake if is_lake_side else park_shrubs_inland
                 for _ in range(2):
                     soff = rng.uniform(5.5, 18.0 if not is_lake_side else 11.5)
                     sx = px + nx * side * soff + rng.uniform(-5.0, 5.0)
@@ -1355,13 +1368,35 @@ def harbour(out, g, bio, road, rng, taken):
                     if sz > 0.8 and float(road.dist(sx, sy)) > 4.2:
                         out.add(
                             "HarbourProps",
-                            park_shrubs[int(rng.integers(len(park_shrubs)))],
+                            shrub_pool[int(rng.integers(len(shrub_pool)))],
                             sx,
                             sy,
                             sz - 0.05,
                             rng.uniform(0, 360),
                             float(rng.uniform(0.9, 1.45)),
                         )
+                # Lincoln Park / Lake Shore Drive parkway shade-tree allee lining the inland lawn
+                # strip between the Lakefront Trail and Lake Shore Drive (~26 m spacing) (G6).
+                if not is_lake_side and not any(
+                    math.hypot(px - tx0, py - ty0) < 26.0 for tx0, ty0 in parkway_tree_spots
+                ):
+                    toff = float(rng.uniform(13.5, 19.5))
+                    ptx = px + nx * side * toff + float(rng.uniform(-2.0, 2.0))
+                    pty = py + ny * side * toff + float(rng.uniform(-2.0, 2.0))
+                    ptz = float(g.z(ptx, pty))
+                    if ptz > 1.0 and float(road.dist(ptx, pty)) > 9.0:
+                        tmesh = parkway_trees[len(parkway_tree_spots) % len(parkway_trees)]
+                        tsc = float(rng.uniform(0.68, 0.90))
+                        out.add(
+                            "HarbourProps",
+                            tmesh,
+                            ptx,
+                            pty,
+                            ptz - 0.12,
+                            float(rng.uniform(0, 360)),
+                            tsc,
+                        )
+                        parkway_tree_spots.append((px, py))
                 if is_lake_side:
                     # Chicago Lakefront concrete revetment seawall along the shoreline edge (G6).
                     for roff in (6.0, 9.0, 12.0, 15.0, 18.0, 22.0):
@@ -2887,9 +2922,11 @@ def pch_coast(out, g, bio, road, rng, taken):
         f"{MS}/coast/modular_metal_guardrail_kit/xb1icckdw_LOD0_TIER1_000",
         f"{MS}/coast/modular_metal_guardrail_kit/xb1icckdw_LOD0_TIER1_002",
     )
-    ms_dolerite = ms("coast", "volcanic_dolerite_cliff")
+    ms_dolerite = ms("coast", "large_nordic_coastal_cliff")
     ms_granite = ms("coast", "granite_cliff_rivav")
     ms_boulder = ms("coast", "nordic_beach_boulder_venjcjyqx")
+    ms_bench = ms("urban", "park_bench_wood")
+    ms_trash = ms("urban", "street_trash_can")
     has_turnout = _copy_harbour_kit(out, "pch_turnout_wall", None)
     has_sign = _copy_harbour_kit(out, "pch_route_sign", None)
     line = road.hub if road.hub is not None else road.line
@@ -2920,25 +2957,37 @@ def pch_coast(out, g, bio, road, rng, taken):
         gz = float(g.z(gx, gy))
         if gz < 4.0 or float(road.dist(gx, gy)) < 3.1:
             continue
-        # High headland scenic turnout parapet wall every ~650 m
+        # High headland scenic turnout parapet wall + overlook bench every ~450 m (G6 Big Sur).
         if (
             has_turnout
-            and pz > 12.0
-            and len(turnout_spots) < 8
-            and not any(math.hypot(px - ox, py - oy) < 650.0 for ox, oy in turnout_spots)
+            and pz > 9.0
+            and len(turnout_spots) < 12
+            and not any(math.hypot(px - ox, py - oy) < 450.0 for ox, oy in turnout_spots)
         ):
             tx2, ty2 = px + nx * sea_side * 5.2, py + ny * sea_side * 5.2
             tz2 = float(g.z(tx2, ty2))
-            if tz2 > 10.0 and float(road.dist(tx2, ty2)) > 4.2:
+            if tz2 > 7.5 and float(road.dist(tx2, ty2)) > 4.2:
+                tyaw = yaw + (0.0 if sea_side < 0 else 180.0)
                 out.add(
                     "PCHCoast",
                     "pch_turnout_wall",
                     tx2,
                     ty2,
                     tz2 - 0.10,
-                    yaw + (0.0 if sea_side < 0 else 180.0),
+                    tyaw,
                     mark=(210, 195, 165),
                 )
+                # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean
+                bx2 = px + nx * sea_side * 4.2 + (tx / norm_t) * 1.4
+                by2 = py + ny * sea_side * 4.2 + (ty / norm_t) * 1.4
+                bz2 = float(g.z(bx2, by2))
+                if bz2 > 7.0 and float(road.dist(bx2, by2)) > 3.4:
+                    out.add("PCHCoast", ms_bench, bx2, by2, bz2 - 0.04, tyaw, 1.0)
+                    rx2 = bx2 - (tx / norm_t) * 2.2
+                    ry2 = by2 - (ty / norm_t) * 2.2
+                    rz2 = float(g.z(rx2, ry2))
+                    if rz2 > 7.0:
+                        out.add("PCHCoast", ms_trash, rx2, ry2, rz2 - 0.02, tyaw, 1.5)
                 turnout_spots.append((px, py))
                 taken.append((tx2, ty2, 5.5))
                 turnouts += 1
