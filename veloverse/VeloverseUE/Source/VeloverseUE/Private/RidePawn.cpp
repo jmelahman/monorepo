@@ -4,6 +4,7 @@
 
 #include "BleTrainer.h"
 #include "BlueZLink.h"
+#include "PhoneLink.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -965,9 +966,15 @@ void ARidePawn::UseTrainer(const FString& Source)
 		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FSimulatedLink>(&Legs));
 		return;
 	}
+	if (Source == TEXT("phone"))
+	{
+		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FPhoneLink>());
+		return;
+	}
 	if (Source == TEXT("ble"))
 	{
-		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FBlueZLink>());
+		Trainer = MakeUnique<FBleTrainer>(
+		    MakeUnique<FCompositeBleLink>(MakeUnique<FBlueZLink>(), MakeUnique<FPhoneLink>()));
 		FString Device;
 		if (FParse::Value(FCommandLine::Get(), TEXT("RideBleDevice="), Device))
 		{
