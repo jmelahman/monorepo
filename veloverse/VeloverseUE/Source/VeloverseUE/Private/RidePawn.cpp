@@ -1,5 +1,6 @@
 #include "RidePawn.h"
 #include "RideAudio.h"
+#include "RideWorldLife.h"
 #include "GameFramework/GameUserSettings.h"
 
 #include "BleTrainer.h"
@@ -615,6 +616,11 @@ void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		Audio->Stop();
 		Audio = nullptr;
+	}
+	if (WorldLife)
+	{
+		WorldLife->Shutdown();
+		WorldLife = nullptr;
 	}
 	if (bStarted && !bRideSaved)
 	{
@@ -1433,6 +1439,15 @@ void ARidePawn::Place()
 			Audio->Update(Dt, AState);
 
 			UpdateHeadlight(Dt, StretchName);
+			if (!WorldLife)
+			{
+				WorldLife = NewObject<URideWorldLife>(this);
+				WorldLife->Init(GetWorld(), this, GetActorLocation());
+			}
+			if (WorldLife)
+			{
+				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal);
+			}
 		}
 		if (RouteLoadTimer > 0.f)
 		{

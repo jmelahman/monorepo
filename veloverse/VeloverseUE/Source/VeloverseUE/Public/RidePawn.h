@@ -33,6 +33,7 @@ class UTextureRenderTarget2D;
 class ULocalLightComponent;
 class USpotLightComponent;
 class URideAudio;
+class URideWorldLife;
 class FExposureWatch;
 
 // Where the camera rides. Eyes: the rider's, with the body's motion (a line that wanders across the
@@ -110,6 +111,7 @@ public:
 	float PinnedEffort = -1.f; // chosen from stills at 40, 57 and 75: past 50 the fingers stand up off the hoods
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> RiderPedal;
 	UPROPERTY(Transient) TObjectPtr<URideAudio> Audio;
+	UPROPERTY(Transient) TObjectPtr<URideWorldLife> WorldLife;
 	UPROPERTY(EditAnywhere) TSoftObjectPtr<URideTrack> TrackAsset;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
 	// The level's routes, its default track first; Track is one of them.
