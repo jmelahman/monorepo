@@ -2432,7 +2432,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	}
 	const Veloverse::FWorkout& Sel = Workouts[SelIdx];
 	const float Dx0 = DetailX + 36.f, DInner = DetailW - 72.f, DRight = Dx0 + DInner;
-	const double Scale = 1.0 + WorkoutBiasChoice;
+	const double BiasScale = 1.0 + WorkoutBiasChoice;
 
 	// Header: category kicker, title, description.
 	Label(P, Dx0, BodyTop + 38.f, UTF8_TO_TCHAR(Veloverse::WorkoutCategoryName(Sel.Category)), C.Accent);
@@ -2450,7 +2450,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	{
 		if (!S.bFree)
 		{
-			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * Scale);
+			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * BiasScale);
 		}
 	}
 	const float FtpY = PlotY + PlotH - static_cast<float>(1.0 / Peak) * PlotH;
@@ -2470,8 +2470,8 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	// 4-stat strip: TIME, TSS, IF, TOP TARGET.
 	const float StatY = ChartY + ChartH + 66.f;
 	const float StatColW = DInner / 4.f;
-	const double TopW = Sel.PeakShare() * Scale * Pawn->Ftp;
-	const double ScaledIf = Sel.IntensityFactor() * Scale;
+	const double TopW = Sel.PeakShare() * BiasScale * Pawn->Ftp;
+	const double ScaledIf = Sel.IntensityFactor() * BiasScale;
 	const double ScaledTss = Sel.Seconds() * ScaledIf * ScaledIf / 3600.0 * 100.0;
 	Stat(P, Dx0 + StatColW * 0.f, StatY, FString::Printf(TEXT("%.0f"), Sel.Seconds() / 60.0), TEXT("min"), TEXT("Time"),
 	     32.f);
@@ -2523,7 +2523,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		C.Hit(TEXT("wk_minus"), Dx0, FootY, BtnW, StepH).OnClick = [M]
 		{ M->WorkoutBiasChoice = FMath::Max(-0.50f, M->WorkoutBiasChoice - 0.05f); };
 
-		P.Text(Dx0 + BtnW + MidW * 0.5f, FootY + 26.f, FString::Printf(TEXT("%.0f%%"), Scale * 100.0),
+		P.Text(Dx0 + BtnW + MidW * 0.5f, FootY + 26.f, FString::Printf(TEXT("%.0f%%"), BiasScale * 100.0),
 		       P.Font("Bold", 18.f), Ink, EAlign::Centre);
 		P.Text(Dx0 + BtnW + MidW * 0.5f, FootY + 44.f, TEXT("INTENSITY"), P.Font("Bold", 10.f, 0.12f), Muted,
 		       EAlign::Centre);
@@ -2653,12 +2653,12 @@ void URideMenu::PaintWorkoutDone(FPaintContext& C) const
 	PaintWorkoutBlocks(P, Plan, Pawn->Ftp, Pawn->WorkoutBias, PlotX, PlotY, PlotW, PlotH, 0.42f);
 	// Compute shared vertical scale for FTP line & actual trace.
 	double Peak = 1.25;
-	const double Scale = 1.0 + Pawn->WorkoutBias;
+	const double BiasScale = 1.0 + Pawn->WorkoutBias;
 	for (const Veloverse::FWorkoutStep& S : Plan.Steps)
 	{
 		if (!S.bFree)
 		{
-			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * Scale);
+			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * BiasScale);
 		}
 	}
 	const float FtpY = PlotY + PlotH - static_cast<float>(1.0 / Peak) * PlotH;
