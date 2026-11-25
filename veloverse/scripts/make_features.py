@@ -821,6 +821,11 @@ def cliffs(out, g, bio, road, rng, taken):
         if slope[k] < need or counts.get(biome, 0) >= most:
             continue
         mesh, size, (s0, s1) = faces[rng.integers(len(faces))]
+        # Flat horizontal rock plates read as protruding shelves on vertical canyon walls
+        # (feat_turbines, v144): swap to a vertical cliff face when slope > 1.0.
+        if slope[k] > 1.0 and "icelandic_rock_plates" in mesh and len(faces) > 1:
+            vert = [f for f in faces if "icelandic_rock_plates" not in f[0]]
+            mesh, size, (s0, s1) = vert[rng.integers(len(vert))]
         scale = rng.uniform(s0, s1) * (1 + 0.4 * min(slope[k] - need, 1))
         r = size * scale * 0.5
         if near[k] < r + 7 or not free(x[k], y[k], r):
@@ -1135,7 +1140,6 @@ def harbour(out, g, bio, road, rng, taken):
     )
     has_cargo = _copy_harbour_kit(out, "harbour_cargo", None)
     has_stall = _copy_harbour_kit(out, "harbour_market_stall", None)
-    has_planter = _copy_harbour_kit(out, "harbour_planter", None)
     has_lake_pav = _copy_harbour_kit(out, "lakefront_pavilion", None)
     has_boathouse = _copy_harbour_kit(out, "modern_boathouse", None)
     has_townhouse = _copy_harbour_kit(out, "chicago_townhouse", None)
@@ -1319,8 +1323,11 @@ def harbour(out, g, bio, road, rng, taken):
             ]
         line = road.hub if road.hub is not None else road.line
         bench = ms("urban", "park_bench_wood")
-        planter = "harbour_planter" if has_planter else bench
+        trash_can = ms("urban", "street_trash_can")
+        bollard = ms("urban", "metal_bollard")
+        revetment = ms("urban", "modular_concrete_median")
         stone_wall = ms("coast", "mossy_stone_wall")
+        revet_spots = []
         # Walk along the harbour road (both out from start and wrapping near end)
         # 14 m step ensures 20.4 m Lake Shore Drive segments overlap seamlessly on every curve.
         indices = list(range(25, min(1150, len(line)), 14)) + list(
@@ -1356,6 +1363,48 @@ def harbour(out, g, bio, road, rng, taken):
                             float(rng.uniform(0.9, 1.45)),
                         )
                 if is_lake_side:
+                    # Chicago Lakefront concrete revetment seawall along the shoreline edge (G6).
+                    for roff in (6.0, 9.0, 12.0, 15.0, 18.0, 22.0):
+                        rx, ry = px + nx * side * roff, py + ny * side * roff
+                        rz = float(g.z(rx, ry))
+                        if rz <= 0.75:
+                            if rz > -1.0 and not any(
+                                math.hypot(rx - qx, ry - qy) < 5.5 for qx, qy in revet_spots
+                            ):
+                                out.add(
+                                    "HarbourProps",
+                                    revetment,
+                                    rx,
+                                    ry,
+                                    max(rz, -0.25) - 0.1,
+                                    yaw0,
+                                    1.2,
+                                )
+                                revet_spots.append((rx, ry))
+                            break
+                    # Lake-side park bench + bollard pairs facing the water (~45 m spacing).
+                    bx, by = px + nx * side * 3.8, py + ny * side * 3.8
+                    if (
+                        road.dist(bx, by) > 3.1
+                        and g.z(bx, by) > 0.9
+                        and not any(
+                            math.hypot(px - bx0, py - by0) < 42.0 for bx0, by0 in bench_spots
+                        )
+                    ):
+                        byaw = yaw0 + (0.0 if side < 0 else 180.0)
+                        out.add("HarbourProps", bench, bx, by, float(g.z(bx, by)) - 0.04, byaw, 1.0)
+                        tx2, ty2 = bx + (tx / norm_t) * 2.1, by + (ty / norm_t) * 2.1
+                        if g.z(tx2, ty2) > 0.8:
+                            out.add(
+                                "HarbourProps",
+                                trash_can,
+                                tx2,
+                                ty2,
+                                float(g.z(tx2, ty2)) - 0.02,
+                                byaw,
+                                1.6,
+                            )
+                        bench_spots.append((px, py))
                     # Keep the lake side open park grass + shrubs + spaced boardwalk overlooks
                     if (
                         has_overlook
@@ -1367,28 +1416,47 @@ def harbour(out, g, bio, road, rng, taken):
                         if oz > 0.6 and float(road.dist(ox, oy)) > 6.0:
                             oyaw = yaw0 + (0.0 if side < 0 else 180.0)
                             out.add("HarbourTown", "lakefront_overlook", ox, oy, oz - 0.1, oyaw)
+                            # Pair of steel trail bollards flanking the overlook entrance.
+                            for bsign in (-1.6, 1.6):
+                                lx = px + nx * side * 3.0 + (tx / norm_t) * bsign
+                                ly = py + ny * side * 3.0 + (ty / norm_t) * bsign
+                                if g.z(lx, ly) > 0.8:
+                                    out.add(
+                                        "HarbourProps",
+                                        bollard,
+                                        lx,
+                                        ly,
+                                        float(g.z(lx, ly)) - 0.03,
+                                        yaw0,
+                                        1.05,
+                                    )
                             overlooks.append((px, py))
                             taken.append((ox, oy, 7.0))
                             out.clear.append([round(ox, 1), round(oy, 1), 8.0])
                     continue
 
-                # Inland side band 1 (4.8 m): spaced promenade bench or planter (~95 m+ apart)
-                bx, by = px + nx * side * 4.8, py + ny * side * 4.8
+                # Inland side band 1 (4.0 m): spaced park bench + trash can (~45 m apart, G6)
+                bx, by = px + nx * side * 4.0, py + ny * side * 4.0
                 if (
-                    road.dist(bx, by) > 3.6
+                    road.dist(bx, by) > 3.2
                     and g.z(bx, by) > 1.0
-                    and not any(math.hypot(px - bx0, py - by0) < 95.0 for bx0, by0 in bench_spots)
-                    and rng.random() < 0.55
+                    and not any(math.hypot(px - bx0, py - by0) < 42.0 for bx0, by0 in bench_spots)
+                    and rng.random() < 0.70
                 ):
-                    prop = bench if rng.random() < 0.65 else planter
-                    out.add(
-                        "HarbourProps",
-                        prop,
-                        bx,
-                        by,
-                        float(g.z(bx, by)) - 0.04,
-                        yaw0 + (0.0 if side < 0 else 180.0),
-                    )
+                    byaw = yaw0 + (0.0 if side < 0 else 180.0)
+                    out.add("HarbourProps", bench, bx, by, float(g.z(bx, by)) - 0.04, byaw, 1.0)
+                    if rng.random() < 0.6:
+                        tx2, ty2 = bx + (tx / norm_t) * 2.1, by + (ty / norm_t) * 2.1
+                        if g.z(tx2, ty2) > 0.9:
+                            out.add(
+                                "HarbourProps",
+                                trash_can,
+                                tx2,
+                                ty2,
+                                float(g.z(tx2, ty2)) - 0.02,
+                                byaw,
+                                1.6,
+                            )
                     bench_spots.append((px, py))
 
                 # Inland side band 2 (38 m): 4-lane divided Lake Shore Drive highway!
@@ -1435,7 +1503,8 @@ def harbour(out, g, bio, road, rng, taken):
                 if any(math.hypot(cx - tx2, cy - ty2) < tr + reach + 2.0 for tx2, ty2, tr in taken):
                     continue
                 z_base = float(np.percentile(zs, 35))
-                out.add("HarbourTown", hname, cx, cy, z_base, yaw, mark=(240, 175, 80))
+                bscale = float(rng.uniform(0.85, 1.28))
+                out.add("HarbourTown", hname, cx, cy, z_base, yaw, bscale, mark=(240, 175, 80))
                 town_houses.append((cx, cy, reach))
                 taken.append((cx, cy, reach))
                 out.clear.append([round(cx, 1), round(cy, 1), round(reach + 4.5, 1)])
