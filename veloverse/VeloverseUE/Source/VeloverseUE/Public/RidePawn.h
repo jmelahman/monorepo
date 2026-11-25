@@ -92,6 +92,7 @@ public:
 	float BikeScreenGain = 25.f;  // by the weather's light, until the exposure is known
 	float ShownScreenGain = 25.f;
 	void LightBikeScreen(float Dt);
+	void UpdateHeadlight(float Dt, const FString& StretchName);
 	// The Blender rider (/Game/Rider/Body, import_rider.py) on the parts, seen from behind: its
 	// pedal loops (a crank revolution each) played at Crank, so the feet stay on the pedals, and
 	// blended by W/kg (URiderAnim): Easy at 1.5, Pedal at 3, Hard at 5. Over

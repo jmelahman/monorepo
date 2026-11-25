@@ -1432,29 +1432,7 @@ void ARidePawn::Place()
 			AState.Wet = CurrentWet;
 			Audio->Update(Dt, AState);
 
-			if (Headlight)
-			{
-				if (!ExposureWatch.IsValid())
-				{
-					ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
-				}
-				const float Exposure = ExposureWatch->Get();
-				const float SceneLum =
-				    Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-				// Hysteresis on live scene luminance so the beam doesn't flicker at shade edges.
-				const float DarkThresh = HeadlightAlpha > 0.5f ? 6500.f : 4500.f;
-				const bool bDarkScene = SceneLum < DarkThresh;
-				const bool bWantLight = !bOnBackdrop &&
-				    (bDarkScene || Profile.TimeOfDay == 3 || Profile.Weather == 2 || Profile.Weather == 3 ||
-				     StretchName.Contains(TEXT("Greenwood")));
-				const float TargetAlpha = bWantLight ? 1.f : 0.f;
-				HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-				// Scale candelas to scene luminance so the beam cuts cleanly onto the road in
-				// dusk, rain, overcast, and deep forest canopy without washing out.
-				const float PeakCandelas = FMath::Clamp(SceneLum * 120.f, 150000.f, 450000.f);
-				Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
-				Headlight->SetVisibility(HeadlightAlpha > 0.01f);
-			}
+			UpdateHeadlight(Dt, StretchName);
 		}
 		if (RouteLoadTimer > 0.f)
 		{
@@ -2901,4 +2879,31 @@ void ARidePawn::LightBikeScreen(float Dt)
 	const float Gain = Exposure > 0.f ? FMath::FInterpTo(ShownScreenGain, Want, Dt, 8.f) : Want;
 	ShownScreenGain = Gain;
 	BikeScreen->SetTintColorAndOpacity(FLinearColor(Gain, Gain, Gain, 1.f));
+}
+
+void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
+{
+	if (!Headlight)
+	{
+		return;
+	}
+	if (!ExposureWatch.IsValid())
+	{
+		ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
+	}
+	const float Exposure = ExposureWatch->Get();
+	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
+	// Hysteresis on live scene luminance so the beam doesn't flicker at shade edges.
+	const float DarkThresh = HeadlightAlpha > 0.5f ? 6500.f : 4500.f;
+	const bool bDarkScene = SceneLum < DarkThresh;
+	const bool bWantLight = !bOnBackdrop &&
+	    (bDarkScene || Profile.TimeOfDay == 3 || Profile.Weather == 2 || Profile.Weather == 3 ||
+	     StretchName.Contains(TEXT("Greenwood")));
+	const float TargetAlpha = bWantLight ? 1.f : 0.f;
+	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
+	// Scale candelas to scene luminance so the beam cuts cleanly onto the road in
+	// dusk, rain, overcast, and deep forest canopy without washing out.
+	const float PeakCandelas = FMath::Clamp(SceneLum * 120.f, 150000.f, 450000.f);
+	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
+	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 }
