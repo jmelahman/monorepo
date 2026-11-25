@@ -917,6 +917,7 @@ void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 {
 	Workout = Veloverse::FWorkoutPlayer(Chosen);
 	WorkoutBias = 0.f;
+	bWorkoutDoneShown = false;
 	UE_LOG(LogTemp, Display, TEXT("RIDE workout %hs: %d steps, %.0f min"), Chosen.Name.c_str(),
 	       static_cast<int32>(Chosen.Steps.size()), Chosen.Seconds() / 60.0);
 }
@@ -924,6 +925,8 @@ void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 void ARidePawn::EndWorkout()
 {
 	Workout = Veloverse::FWorkoutPlayer();
+	WorkoutBias = 0.f;
+	bWorkoutDoneShown = false;
 	if (Trainer)
 	{
 		Trainer->SetTargetPower(TOptional<double>());
@@ -1197,14 +1200,30 @@ void ARidePawn::Ride(float Dt)
 	Trainer->Tick(Dt);
 	Reading = Trainer->Read();
 	Grade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
-	Trainer->SetGrade(Grade * Profile.Difficulty / 100.f);
+	const bool bSlopeFlat = Workout.Active() && !Workout.Done() && WorkoutMode == EWorkoutTrainerMode::Slope;
+	Trainer->SetGrade(bSlopeFlat ? 0.f : Grade * Profile.Difficulty / 100.f);
 	if (Workout.Active())
 	{
+		const bool bWasDone = Workout.Done();
+		if (!bWasDone)
+		{
+			Workout.RecordSample(Dt, Reading.Watts, Ftp, WorkoutBias);
+		}
 		Workout.Tick(Dt);
-		const TOptional<double> Target = bErg ? WorkoutTarget() : TOptional<double>();
+		const TOptional<double> Target =
+		    (bErg && WorkoutMode == EWorkoutTrainerMode::Erg) ? WorkoutTarget() : TOptional<double>();
 		if (Target != Trainer->TargetPower())
 		{
 			Trainer->SetTargetPower(Target);
+		}
+		if (!bWasDone && Workout.Done() && !bWorkoutDoneShown)
+		{
+			bWorkoutDoneShown = true;
+			ReleaseTrainer();
+			if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
+			{
+				Pc->ShowWorkoutDone();
+			}
 		}
 	}
 	const float Before = Track->Height(Track->Wrap(static_cast<float>(Distance)));
@@ -1737,6 +1756,123 @@ public:
 		const FLinearColor ZoneCol = Hex(ZoneHex[ZoneIdx]);
 
 		P.Rect(0.f, 0.f, W, H, Bg);
+
+		// Structured workout head-unit screens (in-block and 5-second next-block countdown).
+		if (R->Workout.Active() && !R->Workout.Done())
+		{
+			const Veloverse::FWorkoutPlayer& Player = R->Workout;
+			const Veloverse::FWorkout& Plan = Player.Workout();
+			const Veloverse::FWorkoutStep* Step = Player.Step();
+			if (Step)
+			{
+				const Veloverse::FWorkoutStep* Next = Player.NextStep();
+				const double Scale = 1.0 + R->WorkoutBias;
+				const double Left = Player.StepLeft();
+				const TOptional<double> Target = R->WorkoutTarget();
+				auto StepName = [](const Veloverse::FWorkoutStep& S)
+				{ return S.Label.empty() ? FString(TEXT("BLOCK")) : FString(UTF8_TO_TCHAR(S.Label.c_str())).ToUpper(); };
+				auto StepCol = [&](const Veloverse::FWorkoutStep& S)
+				{
+					if (S.bFree)
+					{
+						return Ink;
+					}
+					const int32 Z = FMath::Clamp(R->Zone(static_cast<float>(S.Start * Scale * R->Ftp)), 0, 6);
+					return Hex(ZoneHex[Z]);
+				};
+				auto FmtClock = [](double Sec)
+				{
+					const int32 S = FMath::Max(0, FMath::CeilToInt(Sec));
+					return FString::Printf(TEXT("%d:%02d"), S / 60, S % 60);
+				};
+				const FLinearColor DivCol(1.f, 1.f, 1.f, 0.14f);
+
+				// 5-second countdown screen before the next block begins.
+				if (Next && Left <= 5.0)
+				{
+					const FLinearColor NextCol = StepCol(*Next);
+					P.Border(2.f, 2.f, W - 4.f, H - 4.f, 12.f, NextCol, 4.f);
+					P.Text(14.f, 28.f, StepName(*Step), P.Font("Bold", 12.f, 0.10f), Muted);
+					P.Text(W - 14.f, 28.f, FmtClock(Left), P.Font("Bold", 13.f), NextCol, EAlign::Right);
+					P.Rect(12.f, 38.f, W - 24.f, 1.f, DivCol);
+
+					P.Text(W * 0.5f, 66.f, FString::Printf(TEXT("NEXT · %s IN"), *StepName(*Next)),
+					       P.Font("Bold", 11.f, 0.12f), Muted, EAlign::Centre);
+					const int32 SecLeft = FMath::Clamp(FMath::CeilToInt(Left), 1, 5);
+					P.Text(W * 0.5f, 162.f, FString::Printf(TEXT("%d"), SecLeft), P.Font("Black", 96.f), NextCol,
+					       EAlign::Centre);
+
+					P.Rect(12.f, 194.f, W - 24.f, 1.f, DivCol);
+					P.Rect(W * 0.5f, 202.f, 1.f, 66.f, DivCol);
+					const FString NextTgt = Next->bFree
+					                            ? FString(TEXT("FREE"))
+					                            : FString::Printf(TEXT("%.0f"), Next->Start * Scale * R->Ftp);
+					P.Text(W * 0.25f, 218.f, TEXT("TARGET"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.25f, 254.f, NextTgt, P.Font("Bold", 30.f), Ink, EAlign::Centre);
+					P.Text(W * 0.75f, 218.f, TEXT("FOR"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.75f, 254.f, FmtClock(Next->Seconds), P.Font("Bold", 30.f), Ink, EAlign::Centre);
+					return Layer + 10;
+				}
+
+				// Standard in-block workout screen.
+				const FLinearColor CurCol = StepCol(*Step);
+				const FLinearColor DarkInk(0.02f, 0.03f, 0.04f, 1.f);
+				P.Rect(0.f, 0.f, W, 36.f, CurCol);
+				P.Text(12.f, 24.f, StepName(*Step), P.Font("Black", 12.f, 0.10f), DarkInk);
+				P.Text(W - 12.f, 24.f, FmtClock(Left), P.Font("Black", 13.f), DarkInk, EAlign::Right);
+
+				P.Text(W * 0.5f, 58.f, TEXT("TARGET"), P.Font("Bold", 11.f, 0.14f), Muted, EAlign::Centre);
+				const FString TgtStr = Target ? FString::Printf(TEXT("%.0f"), *Target) : FString(TEXT("FREE"));
+				P.Text(W * 0.5f, 126.f, TgtStr, P.Font("Black", Target ? 68.f : 42.f, -0.02f), Ink, EAlign::Centre);
+
+				P.Rect(12.f, 144.f, W - 24.f, 1.f, DivCol);
+				P.Rect(W * 0.5f, 152.f, 1.f, 62.f, DivCol);
+				const double Off = (Target && *Target > 1.0) ? static_cast<double>(Shown.Watts) / *Target - 1.0 : 0.0;
+				const FLinearColor WattsCol = !Target                        ? Ink
+				                              : FMath::Abs(Off) <= 0.04      ? Hex(0x7FD69A)
+				                              : Off < 0.0                    ? Hex(0xF7D046)
+				                                                             : Hex(0xFF9A3C);
+				P.Text(W * 0.25f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+				P.Text(W * 0.25f, 206.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 34.f), WattsCol,
+				       EAlign::Centre);
+				P.Text(W * 0.75f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+				P.Text(W * 0.75f, 206.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 34.f), Ink,
+				       EAlign::Centre);
+
+				P.Rect(12.f, 224.f, W - 24.f, 1.f, DivCol);
+				// Mini zone-coloured workout profile across the bottom with white playhead.
+				const double Total = FMath::Max(Plan.Seconds(), 1.0);
+				double Peak = 1.1;
+				for (const Veloverse::FWorkoutStep& S : Plan.Steps)
+				{
+					Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End));
+				}
+				const float Px0 = 12.f, Pw = W - 24.f, Foot = H - 12.f, Room = 34.f, Col = 2.f;
+				size_t SIdx = 0;
+				double StepStart = 0.0;
+				for (float Bx = 0.f; Bx < Pw; Bx += Col)
+				{
+					const double T = (Bx + Col * 0.5f) / Pw * Total;
+					while (SIdx + 1 < Plan.Steps.size() && T >= StepStart + Plan.Steps[SIdx].Seconds)
+					{
+						StepStart += Plan.Steps[SIdx].Seconds;
+						++SIdx;
+					}
+					const Veloverse::FWorkoutStep& S = Plan.Steps[SIdx];
+					const double Share = S.bFree ? 0.5 : S.At(T - StepStart);
+					const float Bar = FMath::Max(3.f, static_cast<float>(Share / Peak) * Room);
+					const bool bPast = T < Player.Elapsed();
+					const int32 Z = FMath::Clamp(R->Zone(static_cast<float>(Share * R->Ftp)), 0, 6);
+					const FLinearColor BarCol = S.bFree ? FLinearColor(0.95f, 0.94f, 0.92f, 0.3f)
+					                                    : Hex(ZoneHex[Z], bPast ? 0.35f : 0.95f);
+					P.Rect(Px0 + Bx, Foot - Bar, Col, Bar, BarCol);
+				}
+				const float PlayX = Px0 + Pw * FMath::Clamp(static_cast<float>(Player.Elapsed() / Total), 0.f, 1.f);
+				P.Rect(PlayX - 1.f, Foot - Room - 2.f, 2.f, Room + 4.f, FLinearColor::White);
+				return Layer + 10;
+			}
+		}
+
 		// Top accent bar & elapsed ride clock
 		P.Rect(0.f, 0.f, W, 6.f, ZoneCol);
 		const int32 Sec = FMath::Max(0, FMath::FloorToInt(R->Elapsed));

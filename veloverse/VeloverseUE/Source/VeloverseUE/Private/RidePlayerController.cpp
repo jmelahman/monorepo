@@ -281,6 +281,8 @@ void ARidePlayerController::EndRide()
 
 void ARidePlayerController::ShowSummary() { Open(ERideMenuPage::Summary); }
 
+void ARidePlayerController::ShowWorkoutDone() { Open(ERideMenuPage::WorkoutDone); }
+
 void ARidePlayerController::Restart()
 {
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));

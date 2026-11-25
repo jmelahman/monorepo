@@ -486,7 +486,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			// Left: the block.
 			{
 				const float X = 20.f, Y = 20.f, Wide = 300.f, X0 = X + 18.f, Right = X + Wide - 18.f, Inner = Right - X0;
-				P.Panel(X, Y, Wide, bDone ? 96.f : 268.f, 14.f);
+				P.Panel(X, Y, Wide, bDone ? 96.f : 284.f, 14.f);
 				if (bDone)
 				{
 					P.Text(X0, Y + 28.f, TEXT("DONE"), Label, Accent);
@@ -537,6 +537,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						P.Rect(X0 + Inner * 0.5f - 1.f, BarY - 3.f, 2.f, 14.f, Hex(0xF4F1EA, 0.7f));
 						const float At = X0 + Inner * FMath::Clamp(0.5f + static_cast<float>(Off) / 0.2f, 0.f, 1.f);
 						P.Round(At - 6.f, BarY - 2.f, 12.f, 12.f, 6.f, Yours, Hex(0x080A09, 0.8f), 2.f);
+						const FSlateFontInfo Micro = P.Font("Medium", 10.f);
+						P.Text(X0, BarY + 21.f, TEXT("Under"), Micro, Dim);
+						P.Text(X0 + Inner * 0.5f, BarY + 21.f, TEXT("On target"), Micro, Hex(0x7FD69A), EAlign::Centre);
+						P.Text(Right, BarY + 21.f, TEXT("Over"), Micro, Dim, EAlign::Right);
 					}
 
 					// The keys.
@@ -545,13 +549,13 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					auto Key = [&](const TCHAR* Cap)
 					{
 						const float Kw = FMath::Max(18.f, P.Width(Cap, KeyFont) + 10.f);
-						P.Round(Kx, Y + 236.f, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
-						P.Text(Kx + Kw * 0.5f, Y + 249.f, Cap, KeyFont, Ink, EAlign::Centre);
+						P.Round(Kx, Y + 252.f, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
+						P.Text(Kx + Kw * 0.5f, Y + 265.f, Cap, KeyFont, Ink, EAlign::Centre);
 						Kx += Kw + 4.f;
 					};
 					auto Says = [&](const TCHAR* What)
 					{
-						Kx += 2.f + P.Text(Kx + 2.f, Y + 249.f, What, Soft, Dim) + 14.f;
+						Kx += 2.f + P.Text(Kx + 2.f, Y + 265.f, What, Soft, Dim) + 14.f;
 					};
 					Key(TEXT("["));
 					Key(TEXT("]"));
@@ -677,7 +681,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			{
 				DigitW = FMath::Max(DigitW, P.Width(FString::Chr(C), Value));
 			}
-			auto Figures = [&](const FString& Text, const float* DrawX, float DrawY)
+			auto Figures = [&](const FString& Text, const float* DrawX, float DrawY, const FLinearColor& Col = Ink)
 			{
 				float Run = 0.f;
 				FString Rest;
@@ -685,7 +689,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				{
 					if (DrawX && !Rest.IsEmpty())
 					{
-						P.Text(*DrawX + Run, DrawY, Rest, Value, Ink);
+						P.Text(*DrawX + Run, DrawY, Rest, Value, Col);
 					}
 					Run += P.Width(Rest, Value);
 					Rest.Reset();
@@ -701,7 +705,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					if (DrawX)
 					{
 						const FString Digit = FString::Chr(C);
-						P.Text(*DrawX + Run + (DigitW - P.Width(Digit, Value)) * 0.5f, DrawY, Digit, Value, Ink);
+						P.Text(*DrawX + Run + (DigitW - P.Width(Digit, Value)) * 0.5f, DrawY, Digit, Value, Col);
 					}
 					Run += DigitW;
 				}
@@ -754,7 +758,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
 					const float Left = Mid - (Rooms[I] + UW) * 0.5f;
 					const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
-					Figures(Item.Value, &VX, RowY + 43.f);
+					const FLinearColor ValCol = FCString::Strcmp(Item.Label, TEXT("HEART")) == 0 ? Hex(0xFF6B6B) : Ink;
+					Figures(Item.Value, &VX, RowY + 43.f, ValCol);
 					if (!Item.Unit.IsEmpty())
 					{
 						P.Text(Left + Rooms[I] + 3.f, RowY + 43.f, Item.Unit, Unit, Ink);

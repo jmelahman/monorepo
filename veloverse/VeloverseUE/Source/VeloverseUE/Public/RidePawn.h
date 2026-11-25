@@ -213,9 +213,12 @@ public:
 	// ERG off, is only shown). StartWorkout replaces any running one; Bias is the rider's own
 	// adjustment, a share of the target ([ and ] in 5% steps); N skips a step, E toggles ERG.
 	// -RideWorkout=NAME starts a built-in one by name, or a .zwo/.erg/.mrc file.
+	enum class EWorkoutTrainerMode : uint8 { Erg, Slope, Terrain };
 	Veloverse::FWorkoutPlayer Workout;
 	float WorkoutBias = 0.f;
 	bool bErg = true;
+	EWorkoutTrainerMode WorkoutMode = EWorkoutTrainerMode::Erg;
+	bool bWorkoutDoneShown = false;
 	void StartWorkout(const Veloverse::FWorkout& Chosen);
 	void EndWorkout();
 	TOptional<double> WorkoutTarget() const;
