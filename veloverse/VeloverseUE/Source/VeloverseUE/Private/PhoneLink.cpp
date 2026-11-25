@@ -90,6 +90,7 @@ const UUID_CPS  = 0x1818, UUID_CPM = 0x2A63;
 const UUID_HRS  = 0x180D, UUID_HRM = 0x2A37;
 
 let trainerName = "", strapName = "", cpChar = null, wakeLock = null;
+let trainerDev = null, strapDev = null;
 let queue = [], sending = false, writeBusy = false;
 
 const $ = id => document.getElementById(id);
@@ -165,6 +166,15 @@ async function flush() {
 setInterval(flush, 250);
 
 $('btnTrainer').onclick = async () => {
+  if (trainerDev && trainerDev.gatt && trainerDev.gatt.connected) {
+    trainerDev.gatt.disconnect();
+    trainerDev = null; trainerName = ""; cpChar = null;
+    $('btnTrainer').textContent = 'Connect Trainer';
+    setPill('stTrainer', 'Trainer: disconnected', '');
+    log('Trainer disconnected');
+    flush();
+    return;
+  }
   if (!navigator.bluetooth) {
     log('Web Bluetooth unavailable. On Android Chrome use https://<PC_IP>:8443 (run phone_bridge_https.py). On iOS use Bluefy browser.');
     setPill('stTrainer', 'No Web Bluetooth', 'err');
@@ -176,11 +186,13 @@ $('btnTrainer').onclick = async () => {
       filters: [{ services: [UUID_FTMS] }, { services: [UUID_CPS] }],
       optionalServices: [UUID_FTMS, UUID_CPS, UUID_HRS]
     });
+    trainerDev = dev;
     trainerName = dev.name || 'Smart Trainer';
     setPill('stTrainer', 'Connecting ' + trainerName + '...', '');
     log('Selected ' + trainerName);
     dev.addEventListener('gattserverdisconnected', () => {
-      cpChar = null;
+      cpChar = null; trainerName = "";
+      $('btnTrainer').textContent = 'Connect Trainer';
       setPill('stTrainer', 'Trainer: disconnected', 'err');
       log('Trainer disconnected');
     });
@@ -215,6 +227,7 @@ $('btnTrainer').onclick = async () => {
       log('Cycling Power Service ready');
     }
     setPill('stTrainer', 'Trainer: ' + trainerName, 'ok');
+    $('btnTrainer').textContent = 'Disconnect Trainer';
     flush();
   } catch (e) {
     log('Trainer connect error: ' + e);
@@ -223,12 +236,24 @@ $('btnTrainer').onclick = async () => {
 };
 
 $('btnHR').onclick = async () => {
+  if (strapDev && strapDev.gatt && strapDev.gatt.connected) {
+    strapDev.gatt.disconnect();
+    strapDev = null; strapName = "";
+    $('btnHR').textContent = 'Connect Heart Rate';
+    setPill('stHR', 'HR: disconnected', '');
+    log('HR disconnected');
+    flush();
+    return;
+  }
   if (!navigator.bluetooth) { log('Web Bluetooth unavailable.'); return; }
   try {
     await keepAwake();
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [UUID_HRS] }] });
+    strapDev = dev;
     strapName = dev.name || 'HR Strap';
     dev.addEventListener('gattserverdisconnected', () => {
+      strapName = "";
+      $('btnHR').textContent = 'Connect Heart Rate';
       setPill('stHR', 'HR: disconnected', 'err');
       log('HR disconnected');
     });
@@ -241,6 +266,7 @@ $('btnHR').onclick = async () => {
       queue.push({ c: UUID_HRM, hex: toHex(e.target.value) });
     });
     setPill('stHR', 'HR: ' + strapName, 'ok');
+    $('btnHR').textContent = 'Disconnect Heart Rate';
     log('HR ready: ' + strapName);
     flush();
   } catch (e) {
@@ -614,6 +640,13 @@ struct FPhoneLink::FImpl : public FRunnable
 				       "Cache-Control: no-cache\r\n"
 				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
 				       "Connection: close\r\n\r\n" + Body;
+			}
+			else if (Req.rfind("HEAD /", 0) == 0)
+			{
+				Resp = "HTTP/1.1 200 OK\r\n"
+				       "Content-Type: text/html; charset=utf-8\r\n"
+				       "Content-Length: 0\r\n"
+				       "Connection: close\r\n\r\n";
 			}
 			else if (Req.rfind("GET /", 0) == 0)
 			{

@@ -781,9 +781,20 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 		const FString Key = FString::Printf(TEXT("use%d"), I);
 		if (S.bInUse)
 		{
-			// In use: an outline in green, a tick and the words.
+			// In use: clickable outline in green — clicking disconnects the sensor.
 			const FSlateFontInfo F = P.Font("Bold", 16.f);
 			const float Lw = P.Width(TEXT("In use"), F) + 28.f;
+			C.Button(
+			    Key, Bx, By, 120.f, 44.f, TEXT(""), EButton::Ghost,
+			    [M, bStrap]
+			    {
+				    ARidePawn* R = M->Rider();
+				    if (ITrainer* Tr = R ? R->CurrentTrainer() : nullptr)
+				    {
+					    bStrap ? Tr->PickStrap(TEXT("-")) : Tr->Pick(TEXT("-"));
+				    }
+			    },
+			    nullptr, 16.f, false, 10.f);
 			P.Border(Bx, By, 120.f, 44.f, 10.f, WithAlpha(Ok, 0.5f));
 			P.Icon(Icons::Check, Bx + (120.f - Lw) * 0.5f, By + 12.f, 20.f, Ok);
 			P.Text(Bx + (120.f - Lw) * 0.5f + 28.f, Mid(By + 22.f, 16.f), TEXT("In use"), F, Ok);

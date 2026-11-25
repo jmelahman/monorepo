@@ -536,29 +536,35 @@ struct FBlueZLink::FImpl : public FRunnable
 			TrainerPath = Chosen->Path;
 		}
 		// And a heart-rate strap, when there's one besides the trainer: the one picked, or the first.
-		if (!StrapPath.empty() && !Device(StrapPath))
+		// "-" means the user explicitly disconnected the strap.
+		if (!StrapPath.empty() && (!Device(StrapPath) || WantStrap == TEXT("-")))
 		{
-			StrapPath.clear(); // gone
+			LetGo(StrapPath);
 		}
-		for (const FDevice& D : Known)
+		if (WantStrap != TEXT("-"))
 		{
-			const bool bWanted = WantStrap.IsEmpty() ? StrapPath.empty() || StrapPath == D.Path
-			                                         : WantStrap == UTF8_TO_TCHAR(D.Name.c_str());
-			if (D.Offers(HeartRateService) && D.Path != TrainerPath && bWanted)
+			for (const FDevice& D : Known)
 			{
-				if (StrapPath != D.Path)
+				const bool bWanted = WantStrap.IsEmpty() ? StrapPath.empty() || StrapPath == D.Path
+				                                         : WantStrap == UTF8_TO_TCHAR(D.Name.c_str());
+				if (D.Offers(HeartRateService) && D.Path != TrainerPath && bWanted)
 				{
-					LetGo(StrapPath);
-					StrapPath = D.Path;
+					if (StrapPath != D.Path)
+					{
+						LetGo(StrapPath);
+						StrapPath = D.Path;
+					}
+					Join(D, Now);
+					break;
 				}
-				Join(D, Now);
-				break;
 			}
 		}
 		PublishSensors(Trainers);
 		if (!Chosen)
 		{
-			SetStatus(Want.IsEmpty() ? FString(TEXT("looking for a trainer")) : FString::Printf(TEXT("looking for %s"), *Want));
+			SetStatus(Want == TEXT("-") ? FString(TEXT("trainer disconnected"))
+			          : Want.IsEmpty()  ? FString(TEXT("looking for a trainer"))
+			                            : FString::Printf(TEXT("looking for %s"), *Want));
 			return;
 		}
 		Join(*Chosen, Now);
