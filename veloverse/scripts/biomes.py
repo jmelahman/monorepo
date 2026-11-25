@@ -208,8 +208,8 @@ PRESETS["world"] = {
         "Dirt": ("shared", "lawn_grass", "patches", 30.0),
     },
     "LOOK_TINTS": {
-        "Dirt": (0.14, 0.23, 0.04),
-        "Dirt mix": (0.14, 0.22, 0.04),
+        "Dirt": (0.04, 0.075, 0.014),
+        "Dirt mix": (0.04, 0.07, 0.014),
         "Desert": (0.2, 0.15, 0.09),
         # 15 Nov: nearer the sand, as its patches read as dark blotches on the dunes (wf_70000).
         "Desert mix": (0.16, 0.115, 0.07),
@@ -240,9 +240,13 @@ PRESETS["world"] = {
     # The meadow's canopy from 0 m in the blades' own deep green: the lime floor between near
     # blades was the brightest thing on the Moor and the coast (v93; trial B in g1e won). In full
     # sun even (0.05, 0.09, 0.02) read lime: g1i's darkest green, a deep olive, won.
-    "CANOPY": {"Grass": (0.02, 0.04, 0.008), "Heath": (0.075, 0.066, 0.03)},
-    "CANOPY_NEAR": {"Grass": (0.0, 800.0 / 1.4)},
-    "CANOPY_SLOPE": {"Grass": 0.6, "Heath": 0.7},
+    "CANOPY": {
+        "Grass": (0.02, 0.04, 0.008),
+        "Dirt": (0.02, 0.04, 0.008),
+        "Heath": (0.075, 0.066, 0.03),
+    },
+    "CANOPY_NEAR": {"Grass": (0.0, 800.0 / 1.4), "Dirt": (0.0, 800.0 / 1.4)},
+    "CANOPY_SLOPE": {"Grass": 0.6, "Dirt": 0.6, "Heath": 0.7},
     # Rock's steep faces darker and bedded (gap 7): Vael's and the Moor's cuts read as pale
     # plaster in the sun (vael_still_30300).
     "STEEP": {
@@ -281,10 +285,10 @@ PRESETS["world"] = {
             ("shared", "field_poppy", 0.12, 2500, 3800),
             ("shared", "common_hemp_nettle", 0.12, 2500, 3800),
         ),
-        # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): dense short-cut turf with low
-        # clover and no tall meadow stalks or wildflowers.
+        # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): plush, dense short-cut turf
+        # with low clover and no tall meadow stalks or wildflowers.
         "Dirt": (
-            ("climb", "blade_short", 280.0, 2600, 4200, (0.35, 0.55)),
+            ("climb", "blade_short", 720.0, 2600, 4200, (0.38, 0.58)),
             ("shared", "clovers", 8.0, 1500, 2500),
         ),
         "Desert": (
