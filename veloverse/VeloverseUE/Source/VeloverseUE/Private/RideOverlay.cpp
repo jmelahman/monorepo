@@ -483,10 +483,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				                                                               : FString::Printf(TEXT("%.0f to %.0f W"), A, B);
 			};
 
-			// Left: the block (compact 236-unit width with wrapped key hints).
+			// Left: the block (compact 236-unit width; key hints live on the top-right intervals panel).
 			{
 				const float X = 20.f, Y = 20.f, Wide = 236.f, X0 = X + 16.f, Right = X + Wide - 16.f, Inner = Right - X0;
-				P.Panel(X, Y, Wide, bDone ? 96.f : 298.f, 14.f);
+				P.Panel(X, Y, Wide, bDone ? 96.f : 244.f, 14.f);
 				if (bDone)
 				{
 					P.Text(X0, Y + 28.f, TEXT("DONE"), Label, Accent);
@@ -545,39 +545,14 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						P.Text(X0 + Inner * 0.5f, BarY + 21.f, TEXT("On target"), Micro, Hex(0x7FD69A), EAlign::Centre);
 						P.Text(Right, BarY + 21.f, TEXT("Over"), Micro, Dim, EAlign::Right);
 					}
-
-					// The keys, wrapped into two compact rows.
-					const FSlateFontInfo KeyFont = P.Font("Bold", 11.f);
-					float Kx = X0;
-					float Ky = Y + 242.f;
-					auto Key = [&](const TCHAR* Cap)
-					{
-						const float Kw = FMath::Max(18.f, P.Width(Cap, KeyFont) + 10.f);
-						P.Round(Kx, Ky, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
-						P.Text(Kx + Kw * 0.5f, Ky + 13.f, Cap, KeyFont, Ink, EAlign::Centre);
-						Kx += Kw + 4.f;
-					};
-					auto Says = [&](const TCHAR* What)
-					{
-						Kx += 2.f + P.Text(Kx + 2.f, Ky + 13.f, What, Soft, Dim) + 12.f;
-					};
-					Key(TEXT("["));
-					Key(TEXT("]"));
-					Says(TEXT("Intensity"));
-					Key(TEXT("N"));
-					Says(TEXT("Skip"));
-					Kx = X0;
-					Ky += 24.f;
-					Key(TEXT("E"));
-					Says(Pawn->bErg ? TEXT("ERG off") : TEXT("ERG on"));
 				}
 			}
 
 			// Top right: the plan, as blocks as tall as their target and coloured by zone, a cursor at
-			// now, and the next block with the time left in this one.
+			// now, the next block with the time left in this one, and the workout key hints below.
 			{
 				// 370 leaves the HUD's 28-unit gap to the stats panel at 1280 wide.
-				const float Wide = FMath::Min(370.f, W * 0.29f), Tall = 130.f, X = W - 20.f - Wide, Top = 20.f;
+				const float Wide = FMath::Min(370.f, W * 0.29f), Tall = bDone ? 130.f : 158.f, X = W - 20.f - Wide, Top = 20.f;
 				const float X0 = X + 16.f, Inner = Wide - 32.f, Right = X0 + Inner;
 				P.Panel(X, Top, Wide, Tall, 14.f);
 				float Cx = Right;
@@ -638,6 +613,29 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						P.Text(Nx, Line, TEXT("The finish"), Strong, Ink);
 					}
 					P.Text(Right, Line + 1.f, Short(Player.StepLeft()), P.Font("Bold", 16.f), Ink, EAlign::Right);
+
+					// Workout key hints on one row across the foot of the intervals panel.
+					const FSlateFontInfo KeyFont = P.Font("Bold", 11.f);
+					float Kx = X0;
+					const float Ky = Top + 130.f;
+					auto Key = [&](const TCHAR* Cap)
+					{
+						const float Kw = FMath::Max(18.f, P.Width(Cap, KeyFont) + 10.f);
+						P.Round(Kx, Ky, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
+						P.Text(Kx + Kw * 0.5f, Ky + 13.f, Cap, KeyFont, Ink, EAlign::Centre);
+						Kx += Kw + 4.f;
+					};
+					auto Says = [&](const TCHAR* What)
+					{
+						Kx += 2.f + P.Text(Kx + 2.f, Ky + 13.f, What, Soft, Dim) + 14.f;
+					};
+					Key(TEXT("["));
+					Key(TEXT("]"));
+					Says(TEXT("Intensity"));
+					Key(TEXT("N"));
+					Says(TEXT("Skip"));
+					Key(TEXT("E"));
+					Says(Pawn->bErg ? TEXT("ERG off") : TEXT("ERG on"));
 				}
 				else
 				{
