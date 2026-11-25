@@ -869,9 +869,13 @@ def road_material():
     colour = g.op(unreal.MaterialExpressionMin, colour, g.param("speck clamp", ROAD_SPECK_CLAMP))
     normal = g.mask(g.sample(n, uv, "normal"), "rgb")
     rough = g.op(unreal.MaterialExpressionMax, g.mask(masks, "g"), g.const(0.7))
-    # Upkeep (road_mesh's vertex colour, make_world_level.road_wear): 1 old country tarmac, every
-    # wear below at full; 0 kept like new by the harbour, black, clean, its paint fresh.
-    wear = g.mask(g.node(unreal.MaterialExpressionVertexColor), "r")
+    # Upkeep (road_mesh's vertex colour, make_world_level.road_wear): R = wear (0 kept, 1 old),
+    # G = no_edge (breaks the solid edge line at junction openings), B = no_line (stops branch
+    # centreline & edge markings cleanly before entering the main road).
+    vcol = g.node(unreal.MaterialExpressionVertexColor)
+    wear = g.mask(vcol, "r")
+    no_edge = g.mask(vcol, "g")
+    no_line = g.mask(vcol, "b")
     some = g.lerp(g.const(0.25), g.const(1.0), wear)
     # Wear: stretches of cracked old tarmac, darker patched repairs, soil and litter washed onto
     # the edges, and fallen leaves, most of them near the edges.
@@ -960,11 +964,15 @@ def road_material():
     paint = g.mul(g.mul(stripe, dash), g.param("line", 0.0))
     paint = g.mul(paint, g.lerp(g.const(1.0), g.world_noise(0.05, 0.55, 1.0, 2), some))
     # A kept road's solid edge lines, 10 cm wide and 25 cm in from the tarmac's edge ("edge
-    # line" 0 on the climb's path): only where the wear is under about half.
+    # line" 0 on the climb's path): only where the wear is under about half, and broken cleanly
+    # at junction openings (`no_edge` in vertex colour G).
     lip = g.link(g.add(inside, 0.3), g.node(unreal.MaterialExpressionAbs))
     side = g.saturate(g.mul(g.add(lip, -0.05), -60.0))
     side = g.mul(side, g.saturate(g.mul(g.add(wear, -0.55), -4.0)))
+    side = g.mul(side, g.saturate(g.add(g.const(1.0), g.mul(no_edge, -1.0))))
     paint = g.op(unreal.MaterialExpressionMax, paint, g.mul(side, g.param("edge line", 0.0)))
+    # Branch mouths fade all paint lines out (`no_line` in vertex colour B) so lines never cross.
+    paint = g.mul(paint, g.saturate(g.add(g.const(1.0), g.mul(no_line, -1.0))))
     fresh_white = g.lerp(g.const(LINE_FRESH), g.const(LINE_WHITE), wear)
     colour = g.lerp(colour, fresh_white, paint)
     rough = g.lerp(rough, g.const(0.7), paint)

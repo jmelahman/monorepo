@@ -1471,9 +1471,80 @@ def sandy_points(line):
     return sand.astype(bool)
 
 
-def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None, sand=None):
+def align_junction_heights(lines, cover):
+    """Smoothly locks every route's elevation to the primary covering routes wherever they meet
+    (within 45 m horizontally, fully locked inside 2.5 m), eliminating vertical steps/cliffs
+    at road forks caused by each route smoothing its own z profile independently."""
+    ref = lines[cover[0]][0].copy()
+    for key in list(lines):
+        if key == cover[0]:
+            continue
+        line, br = lines[key]
+        tree = cKDTree(ref[:, :2])
+        d, idx = tree.query(line[:, :2])
+        blend = mi.smoothstep(45.0, 2.5, d)
+        if np.any(blend > 0.0):
+            z_new = line[:, 2] * (1.0 - blend) + ref[idx, 2] * blend
+            # Gentle 11 m smoothing pass on the blended transition, keeping locked points exact.
+            z_sm = ndimage.uniform_filter1d(z_new, 11, mode="wrap")
+            lock = mi.smoothstep(4.0, 2.0, d)
+            z_final = z_sm * (1.0 - lock) + ref[idx, 2] * lock
+            out_line = line.copy()
+            out_line[:, 2] = z_final
+            lines[key] = (out_line, br)
+        if key in cover:
+            ref = np.vstack([ref, lines[key][0]])
+
+
+def junction_edge_masks(main_line, branch_endpoints):
+    """Per-point (left, right) masks (0..1) on `main_line` breaking the solid white edge line
+    only on the side where a branching road enters (within +-9 m along the main road)."""
+    n = len(main_line)
+    left = np.zeros(n, dtype=np.float32)
+    right = np.zeros(n, dtype=np.float32)
+    if not branch_endpoints:
+        return left, right
+    tree = cKDTree(main_line[:, :2])
+    for bx, by, ax, ay in branch_endpoints:
+        # (bx, by) is the branch junction end; (ax, ay) is ~6 m further along the branch to tell
+        # cleanly which side of the main road the branch approaches from.
+        d, idx = tree.query([bx, by])
+        if d > 12.0:
+            continue
+        p0 = main_line[(idx - 1) % n, :2]
+        p1 = main_line[(idx + 1) % n, :2]
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        length = math.hypot(dx, dy) or 1.0
+        # Same left-side normal as road_mesh.py: (dy/L, -dx/L).
+        lx, ly = dy / length, -dx / length
+        vx, vy = ax - main_line[idx, 0], ay - main_line[idx, 1]
+        is_left = (vx * lx + vy * ly) >= 0.0
+        target = left if is_left else right
+        for off in range(-10, 11):
+            w = float(mi.smoothstep(10.0, 5.5, abs(off)))
+            k = (idx + off) % n
+            if w > target[k]:
+                target[k] = w
+    return left, right
+
+
+def mesh_run(
+    centre,
+    a,
+    b,
+    surface,
+    spans,
+    count,
+    sink=0.0,
+    wear=None,
+    sand=None,
+    no_edge=None,
+    fade_ends=False,
+):
     """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A path
-    has none where `sand` (a mask per point) is set: the ground draws it there."""
+    has none where `sand` (a mask per point) is set: the ground draws it there. When `fade_ends`
+    is True (a branching run joining a main road), paint lines fade cleanly over the first/last
+    8 m and `sink` tapers smoothly from `sink` at the overlap to 0 beyond 12 m."""
     n = len(centre)
     if surface == "path" and sand is not None:
         k = np.arange(a, b + 1)
@@ -1484,13 +1555,46 @@ def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None, sand=None
                 start = i
             elif s and start is not None:
                 if i - 1 > start:
-                    mesh_run(centre, a + start, a + i - 1, surface, spans, count, sink, wear)
+                    mesh_run(
+                        centre,
+                        a + start,
+                        a + i - 1,
+                        surface,
+                        spans,
+                        count,
+                        sink,
+                        wear,
+                        None,
+                        no_edge,
+                        fade_ends,
+                    )
                 start = None
         return
     for kind, c, d in split_at_bridges(a, b, spans, n):
         here = "bridge" if kind else surface
-        run = [(x, y, z - sink) for x, y, z in (centre[k % n] for k in range(c, d + 1))]
-        worn = None if wear is None else [wear[k % n] for k in range(c, d + 1)]
+        idxs = [k % n for k in range(c, d + 1)]
+        if fade_ends and sink:
+            # Taper sink smoothly: full `sink` in the overlap (0..4 m from branch end) so there
+            # is zero z-fighting, rising smoothly to 0 beyond 12 m for a flush road level.
+            run = []
+            for k in range(c, d + 1):
+                end_dist = min(k - a, b - k)
+                s_here = sink * float(mi.smoothstep(12.0, 4.0, end_dist))
+                x, y, z = centre[k % n]
+                run.append((x, y, z - s_here))
+        else:
+            run = [(x, y, z - sink) for x, y, z in (centre[k] for k in idxs)]
+        worn = None if wear is None else [wear[k] for k in idxs]
+        ne = (
+            None
+            if no_edge is None
+            else ([no_edge[0][k] for k in idxs], [no_edge[1][k] for k in idxs])
+        )
+        nl = (
+            [float(mi.smoothstep(8.5, 3.0, min(k - a, b - k))) for k in range(c, d + 1)]
+            if fade_ends
+            else None
+        )
         path = here == "path"
         if path:
             run = [(x, y, z - PATH_SINK) for x, y, z in run]
@@ -1499,7 +1603,7 @@ def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None, sand=None
         # Asphalt roads get a gentler 2.4 (~22 deg) shoulder skirt so raised coastal/desert
         # stretches (ride_05_the coast) don't read as sharp triangular levees; paths keep 1.7.
         spread = PATH_SPREAD if path else 2.4
-        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread):
+        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread, ne, nl):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
 
@@ -1520,6 +1624,9 @@ def main():
     centres = sorted(centres, key=lambda c: np.hypot(c[0] - hx, c[1] - hy))[:ROUND_COUNT]
     for c in centres:
         lines = {k: round_through(*v, c) for k, v in lines.items()}
+    # Lock junction elevations across all routes so branches meet the main road at the exact
+    # same height (0.000 m step instead of +-2.6 m from independent z smoothing).
+    align_junction_heights(lines, cover)
     rings = {f"ring{i}": ring_road(c) for i, c in enumerate(centres)}
     rings = {k: (r, np.zeros(len(r), bool)) for k, r in rings.items()}
     print(f"roundabouts: {[(round(c[0]), round(c[1])) for c in centres]}", flush=True)
@@ -1597,6 +1704,24 @@ def main():
         if name.startswith(("road_", "far_")) and name.endswith(".gltf"):
             os.remove(f"{OUT}/{name}")
     count = {"asphalt": 0, "path": 0, "bridge": 0, "trail": 0}
+    # Pre-collect all branch junction endpoints so the primary road can break its solid edge line
+    # cleanly on the side where each branch enters.
+    branch_endpoints = []
+    seen = lines[cover[0]][0]
+    for key in cover[1:]:
+        here = lines[key][0]
+        n_here = len(here)
+        for a, b in extra_runs(here, seen):
+            ia, ib = a % n_here, b % n_here
+            pa = here[(a + min(6, max(b - a, 1))) % n_here]
+            pb = here[(b - min(6, max(b - a, 1))) % n_here]
+            branch_endpoints.append(
+                (float(here[ia, 0]), float(here[ia, 1]), float(pa[0]), float(pa[1]))
+            )
+            branch_endpoints.append(
+                (float(here[ib, 0]), float(here[ib, 1]), float(pb[0]), float(pb[1]))
+            )
+        seen = np.vstack([seen, here])
     # The first covering route whole; each later one only where it leaves the earlier.
     extra, done = [], None
     for key in cover:
@@ -1607,8 +1732,11 @@ def main():
         wear = road_wear(plan, here, here_bridge)
         trail = trail_mask(plan, here)
         if done is None:
+            ne = junction_edge_masks(here, branch_endpoints)
             for surface, a, b in surfaces(ride["stretches"], len(centre), trail, here[:, 2]):
-                mesh_run(centre, a, b, surface, spans, count, wear=wear, sand=sandy.get(key))
+                mesh_run(
+                    centre, a, b, surface, spans, count, wear=wear, sand=sandy.get(key), no_edge=ne
+                )
             with open(f"{OUT}/trail.json", "w") as f:
                 json.dump(trail_dressing(here, trail, spans), f)
             done = here
@@ -1617,7 +1745,18 @@ def main():
         for a, b in extra_runs(here, done):
             # Its surface where the run starts; the coast road's is asphalt all round.
             surface = next(s for s, c, d in kinds if c <= a % len(centre) < d)
-            mesh_run(centre, a, b, surface, spans, count, UNDER, wear, sandy.get(key))
+            mesh_run(
+                centre,
+                a,
+                b,
+                surface,
+                spans,
+                count,
+                UNDER,
+                wear,
+                sandy.get(key),
+                fade_ends=True,
+            )
             extra.append(here[np.arange(a, b + 1) % len(here)].round(2).tolist())
         done = np.vstack([done, here])
     for ring_line, _ in rings.values():
