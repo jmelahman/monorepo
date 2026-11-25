@@ -781,6 +781,10 @@ PROP_LOOK = {
     "fallen_tree": {"Tint": (1.0, 1.0, 1.0)},
     "granite_cliff_rivav": {"Tint": (1.0, 1.0, 1.0)},
     "massive_tundra_rock_formation": {"Tint": (1.0, 1.0, 1.0)},
+    # G6 Chicago Lakefront Trail furniture: tone down sunlit albedo so benches read as weathered
+    # wood and trash cans as dark charcoal park steel (feat_harbour_town, v145).
+    "park_bench_wood": {"Tint": (0.42, 0.38, 0.34)},
+    "street_trash_can": {"Tint": (0.32, 0.35, 0.38)},
     # The birch's leaves read neon lime against the beech (G3): dark olive + low translucency
     # sits them naturally beside the beech without backlit glow (g8e_birch_leaf: olive winner).
     "birch_leaf": {"Tint": (0.30, 0.34, 0.26), "TranslucencyTint": (0.06, 0.08, 0.04)},

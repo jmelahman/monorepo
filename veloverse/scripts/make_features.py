@@ -2233,9 +2233,16 @@ def tower(out, g, bio, road, rng, taken):
         for _ in range(900):
             k = int(rng.integers(first, last))
             px, py = road.line[k, :2]
-            d, a = rng.uniform(*TOWER_REACH), rng.uniform(0, 2 * math.pi)
+            d, a = rng.uniform(55.0, 260.0), rng.uniform(0, 2 * math.pi)
             x, y = px + d * math.cos(a), py + d * math.sin(a)
-            if road.dist(x, y) < TOWER_REACH[0] or g.at(g.slope, x, y) > 0.3 or g.z(x, y) < 10:
+            gz = float(g.z(x, y))
+            rz = float(road.line[k, 2])
+            if (
+                road.dist(x, y) < 45.0
+                or g.at(g.slope, x, y) > 0.32
+                or gz < 10
+                or abs(gz - rz) > 75.0
+            ):
                 continue
             if any(math.hypot(x - tx, y - ty) < tr + 6 for tx, ty, tr in taken):
                 continue
