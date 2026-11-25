@@ -44,9 +44,10 @@ mi.ROAD_HALF = 1.75
 # The remote country's dirt path, m from the middle: narrower than the asphalt, its pieces cut to
 # it (an opaque edge; a masked one crashes the shader compiler on Nanite).
 PATH_HALF = 1.2
-# m right of the centre line the rider and the stills ride: the middle of the asphalt's right
-# lane (ROAD_HALF / 2), 35 cm inside the dirt path's edge.
-RIDE_LANE = 0.85
+# m right of the centre line the rider and the stills ride: centred in the inner paved lane
+# (the solid edge line sits 30 cm inside ROAD_HALF at 1.45 m, so 0.70 m is 70 cm from centre,
+# 75 cm inside the edge line, and 50 cm inside dirt paths' 1.2 m half-width).
+RIDE_LANE = 0.70
 
 PLAN = os.environ.get("OC_PLAN", "/workspace/ue/world_gen/hub")
 # make_chain.py's world.json, or None for make_world.py's single island.
