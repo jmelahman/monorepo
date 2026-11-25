@@ -424,9 +424,9 @@ GRASS = {
         # limestone_rubble (0.1, 9000, 12000) waits for a decimated import: its raw scan is one
         # 232 MB FBX, hours on the importer's single thread (12 Nov).
         ("mountain", "tundra_rocky_ground", 0.02, 12000, 15000),
-        # 12 Nov Fab wave 2: scree and old snow below the crags.
+        # 12 Nov Fab wave 2: scree below the crags (rocky_snow_pile removed at v142: spawned
+        # glowing white snow mounds on the Moor's summer hills, ride_04_the moor).
         ("mountain", "volcanic_scree", 0.2, 9000, 12000),
-        ("mountain", "rocky_snow_pile", 0.02, 12000, 15000),
     ),
 }
 
@@ -2012,6 +2012,7 @@ LIGHT_LOOK = {
     "sky": 1.6,
     "sky_warm": 0.25,
     "sky_lum": 0.5,
+    "clouds": 0.25,
     "exposure": 0.6,
     "fog_start": 0,
     "volumetric": 1,

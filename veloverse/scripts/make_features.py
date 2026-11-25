@@ -728,7 +728,7 @@ CLIFFS = {
     ),
     "heath": (
         0.35,
-        1200,
+        2800,
         [
             (ms("mountain", "icelandic_rock_plates"), 6.4, (1.5, 3.0)),
             (ms("coast", "granite_cliff_rivav"), 29.6, (0.5, 1.0)),
@@ -759,11 +759,12 @@ STACK_FOOT = [
     (ms("coast", "large_nordic_coastal_cliff"), 6.5, 2.2, (1.5, 3.0)),
 ]
 # Rock on the sea cliffs' faces: coastal cliffs scaled to the face's height, base in the
-# water, facing the sea, packed along the shore; mixed granite, dolerite & coastal basalt.
+# water, facing the sea, packed along the shore. volcanic_dolerite_cliff is one-sided and read
+# as floating shards from the road above (feat_pch_coast, v141), so only closed cliff scans go here.
 SEA_FACES = [
     (ms("coast", "granite_cliff_rivav"), 29.6, 16.7),
     (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9),
-    (ms("coast", "volcanic_dolerite_cliff"), 6.9, 4.33),
+    (ms("coast", "large_nordic_coastal_cliff"), 6.5, 4.5),
 ]
 SEA_FACES_MOST = 1500
 STACK_OUT = (30.0, 250.0)
