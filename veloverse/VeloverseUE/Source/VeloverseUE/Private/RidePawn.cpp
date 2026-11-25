@@ -798,7 +798,7 @@ void ARidePawn::UseGrassReach()
 	// reaches further there.
 	const float Share = Profile.Grass / 100.f * GrassStandard * (View() == ERideView::Chase ? ChaseGrassReach : 1.f);
 	GrassViewScale = FMath::Max(ViewScale->GetFloat(), 0.1f);
-	Reach->Set(FMath::Min(Share / GrassViewScale, 3.2f), ECVF_SetByCode);
+	Reach->Set(FMath::Min(Share / GrassViewScale, 2.2f), ECVF_SetByCode);
 	// The blades shrink away over the last stretch before their cull, and the ground takes their
 	// colour from there (MPC_Grass "Reach", oc_climb.py): both move with the cull. Before 14 Nov
 	// the fade was fixed, so a reach over 100% only culled blades that had already shrunk away.
