@@ -171,12 +171,25 @@ def master(kind):
         second = g.link(g.mul(rnd, 5.31), g.node(unreal.MaterialExpressionFrac))
         warm = g.saturate(g.mul(g.add(second, g.add(g.param("Warm share", 0.25), -1.0)), 20.0))
         colour = g.lerp(colour, g.mul(colour, g.param("Warm tint", (1.25, 1.1, 0.7))), warm)
+        # Aerial perspective for distant-island forests (400 m .. 2200 m): fade warm backlit leaf
+        # translucency & specular to matte, and gently cool/desaturate distant canopies so trees
+        # across the water recede into the cool blue-grey hills instead of popping warm green.
+        cam = g.node(unreal.MaterialExpressionCameraPositionWS)
+        wpos = g.node(unreal.MaterialExpressionWorldPosition)
+        dist = g.op(unreal.MaterialExpressionDistance, cam, wpos)
+        far = g.saturate(g.mul(g.add(dist, -40000.0), 1.0 / 180000.0))
+        luma = g.op(unreal.MaterialExpressionDotProduct, colour, g.const((0.3, 0.59, 0.11)))
+        cool = g.mul(luma, g.param("Far cool tint", (0.68, 0.80, 0.96)))
+        colour = g.lerp(colour, cool, g.mul(far, g.param("Far cool", 0.55)))
         sss = g.mul(colour, g.mask(g.param("TranslucencyTint", (0.6, 0.7, 0.35)), "rgb"))
+        sss = g.mul(sss, g.lerp(g.const(1.0), g.const(0.1), far))
+        rough = g.lerp(g.param("Roughness", 0.7), g.const(0.95), far)
+        spec = g.lerp(g.param("Specular", 0.3), g.const(0.05), far)
         g.output(
             colour,
             g.mask(n, "rgb"),
-            g.param("Roughness", 0.7),
-            specular=g.param("Specular", 0.3),
+            rough,
+            specular=spec,
             opacity_mask=g.mask(d, "a"),
             subsurface=sss,
         )
