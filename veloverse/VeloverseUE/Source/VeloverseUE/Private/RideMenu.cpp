@@ -492,6 +492,10 @@ FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEv
 			ReviewScroll = FMath::Clamp(ReviewScroll - Event.GetWheelDelta() * 72.f, 0.f, ReviewScrollMax);
 		}
 	}
+	else if (Current == ERideMenuPage::Stats && StatsScrollMax > 0.f)
+	{
+		StatsScroll = FMath::Clamp(StatsScroll - Event.GetWheelDelta() * 72.f, 0.f, StatsScrollMax);
+	}
 	return FReply::Handled();
 }
 

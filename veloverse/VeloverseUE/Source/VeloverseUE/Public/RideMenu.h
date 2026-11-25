@@ -190,6 +190,8 @@ private:
 	int32 RidesFirst = 0;                // the review's ride list, scrolled
 	mutable float ReviewScroll = 0.f;    // vertical scroll of the right-hand review pane
 	mutable float ReviewScrollMax = 0.f; // max scroll computed during PaintReview
+	mutable float StatsScroll = 0.f;     // vertical scroll of the stats page
+	mutable float StatsScrollMax = 0.f;  // max scroll computed during PaintStats
 	void ReviewRide(int32 Entry);
 	void ReviewJustRidden();
 	void FillReview(const std::vector<Veloverse::FSample>& Samples);

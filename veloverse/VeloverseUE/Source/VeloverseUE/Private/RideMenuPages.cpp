@@ -1291,31 +1291,56 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.66f);
 	PaintHeader(C, TEXT("Stats"));
-	const float RightEdge = C.W - 64.f;
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
+	const float TotalW = FMath::Max(RightEdge - Margin, 640.f);
+	const float Gap = 24.f;
 
-	// Beside the title the rider's level; at the right every ride and the period.
+	// Period selector top right; level & XP bar beside the title (scaled so it never collides).
+	const TArray<FString> Periods = {TEXT("Week"), TEXT("Month"), TEXT("Year"), TEXT("All time")};
+	const float MinSeg = FMath::Clamp(C.W * 0.045f, 70.f, 88.f);
+	const float Sw = C.SegmentedWidth(Periods, 16.f, MinSeg);
+	const float PeriodX = RightEdge - Sw;
+	C.Segmented(TEXT("period"), PeriodX, 48.f, Periods, Period, [M](int32 I) { M->Period = I; }, 44.f, 16.f, MinSeg);
 	if (Pawn)
 	{
 		const Veloverse::FLevel Level = Veloverse::LevelFor(Pawn->Profile.Xp);
-		const float Lx = 140.f + P.Width(TEXT("Stats"), P.Serif(44.f)) + 32.f;
-		P.Text(Lx, 68.f, FString::Printf(TEXT("Level %d"), Level.Level), P.Font("Bold", 15.f), Ink);
-		P.Text(Lx + 260.f, 68.f,
-		       Level.Needed > 0 ? FString::Printf(TEXT("%s / %s XP"), *Thousands(Level.Into), *Thousands(Level.Needed))
-		                        : FString(TEXT("Top level")),
-		       P.Font("Medium", 15.f), Muted, EAlign::Right);
-		P.Round(Lx, 80.f, 260.f, 6.f, 3.f, InkA(0.14f));
-		P.Round(Lx, 80.f, FMath::Max(260.f * static_cast<float>(Level.Fraction()), 6.f), 6.f, 3.f, C.Accent);
+		const float Lx = 140.f + P.Width(TEXT("Stats"), P.Serif(44.f)) + 28.f;
+		const float BarW = FMath::Clamp(PeriodX - 28.f - Lx, 120.f, 260.f);
+		if (PeriodX - 28.f - Lx >= 120.f)
+		{
+			P.Text(Lx, 68.f, FString::Printf(TEXT("Level %d"), Level.Level), P.Font("Bold", 15.f), Ink);
+			P.Text(Lx + BarW, 68.f,
+			       Level.Needed > 0 ? FString::Printf(TEXT("%s / %s XP"), *Thousands(Level.Into), *Thousands(Level.Needed))
+			                        : FString(TEXT("Top level")),
+			       P.Font("Medium", 15.f), Muted, EAlign::Right);
+			P.Round(Lx, 80.f, BarW, 6.f, 3.f, InkA(0.14f));
+			P.Round(Lx, 80.f, FMath::Max(BarW * static_cast<float>(Level.Fraction()), 6.f), 6.f, 3.f, C.Accent);
+		}
 	}
-	const TArray<FString> Periods = {TEXT("Week"), TEXT("Month"), TEXT("Year"), TEXT("All time")};
-	const float Sw = C.SegmentedWidth(Periods, 16.f, 88.f);
-	C.Segmented(TEXT("period"), RightEdge - Sw, 48.f, Periods, Period, [M](int32 I) { M->Period = I; }, 44.f, 16.f,
-	            88.f);
 
-	// The period's totals, in a card of six.
+	// Scrollable viewport for all stats cards.
+	const float ScrollTop = 122.f;
+	const float ScrollBottom = 1044.f;
+	const float ScrollH = ScrollBottom - ScrollTop;
+	const float ScrollY = FMath::Clamp(StatsScroll, 0.f, FMath::Max(StatsScrollMax, 0.f));
+	StatsScroll = ScrollY;
+	P.Out.PushClip(FSlateClippingZone(
+	    P.G.ToPaintGeometry(FVector2f((TotalW + 24.f) * P.S, ScrollH * P.S),
+	                        FSlateLayoutTransform(FVector2f((Margin - 8.f) * P.S, ScrollTop * P.S)))));
+
+	float CurY = 132.f - ScrollY;
+
+	// The period's totals: 1x6 on wide screens, 2x3 on narrow screens.
 	{
 		const FTotals& T = Totals[FMath::Clamp(Period, 0, 3)];
-		const float Top = 132.f, Ht = 112.f, Cw = (RightEdge - 64.f) / 6.f;
-		C.Panel(64.f, Top, RightEdge - 64.f, Ht, 16.f);
+		const bool bWrapTotals = TotalW < 1100.f;
+		const int32 Cols = bWrapTotals ? 3 : 6;
+		const float RowHt = 104.f;
+		const float Ht = bWrapTotals ? (RowHt * 2.f) : 112.f;
+		const float Cw = TotalW / static_cast<float>(Cols);
+		const float NumSz = FMath::Clamp(Cw * 0.145f, 26.f, 38.f);
+		C.Panel(Margin, CurY, TotalW, Ht, 16.f);
 		struct FTotal
 		{
 			const TCHAR* Name;
@@ -1331,28 +1356,48 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		};
 		for (int32 I = 0; I < 6; ++I)
 		{
-			const float Cx = 64.f + I * Cw;
-			if (I > 0)
+			const int32 Col = I % Cols;
+			const int32 RowIdx = I / Cols;
+			const float Cx = Margin + Col * Cw;
+			const float Ry = CurY + RowIdx * RowHt;
+			if (Col > 0)
 			{
-				P.Rect(Cx, Top + 1.f, 1.f, Ht - 2.f, InkA(0.08f));
+				P.Rect(Cx, Ry + 1.f, 1.f, (bWrapTotals ? RowHt : Ht) - 2.f, InkA(0.08f));
 			}
-			P.Text(Cx + 32.f, Top + 44.f, Row[I].Name, P.Font("Medium", 15.f), Muted);
-			const float Vw = P.Text(Cx + 32.f, Top + 88.f, Row[I].Value, P.Font("Bold", 38.f), Ink);
+			if (bWrapTotals && RowIdx == 1 && Col == 0)
+			{
+				P.Rect(Margin + 1.f, Ry, TotalW - 2.f, 1.f, InkA(0.08f));
+			}
+			P.Text(Cx + 28.f, Ry + 40.f, P.Fit(Row[I].Name, P.Font("Medium", 15.f), Cw - 44.f), P.Font("Medium", 15.f),
+			       Muted);
+			const float Vw = P.Text(Cx + 28.f, Ry + 84.f, Row[I].Value, P.Font("Bold", NumSz), Ink);
 			if (!Row[I].Unit.IsEmpty())
 			{
-				P.Text(Cx + 38.f + Vw, Top + 88.f, Row[I].Unit, P.Font("Medium", 17.f), Soft);
+				P.Text(Cx + 34.f + Vw, Ry + 84.f, Row[I].Unit, P.Font("Medium", 17.f), Soft);
 			}
 		}
+		CurY += Ht + Gap;
 	}
 
+	// Row 1: Distance by week + Power curve (side-by-side when TotalW >= 1160, else stacked).
+	const float ChartH = 372.f;
+	const bool bSideCharts = TotalW >= 1160.f;
+	const float DistX = Margin;
+	const float DistY = CurY;
+	const float DistW = bSideCharts ? FMath::RoundToFloat((TotalW - Gap) * 0.505f) : TotalW;
+	const float CurveX = bSideCharts ? (DistX + DistW + Gap) : Margin;
+	const float CurveY = bSideCharts ? CurY : (CurY + ChartH + Gap);
+	const float CurveW = bSideCharts ? (TotalW - Gap - DistW) : TotalW;
+
 	// Twelve weeks of distance, against an axis in round numbers.
-	C.Panel(64.f, 268.f, 912.f, 372.f);
-	P.Text(92.f, 310.f, TEXT("Distance by week"), P.Font("Bold", 20.f), Ink);
+	C.Panel(DistX, DistY, DistW, ChartH);
+	P.Text(DistX + 28.f, DistY + 42.f, TEXT("Distance by week"), P.Font("Bold", 20.f), Ink);
 	if (WeekKm.Num() == 12)
 	{
-		const float Vw = P.Text(948.f, 308.f, U::Distance(WeekKm.Last() * 1000.0, 0), P.Font("Bold", 15.f), Ink,
-		                        EAlign::Right);
-		P.Text(940.f - Vw, 308.f, TEXT("Last 12 weeks · this week"), P.Font("Medium", 15.f), Muted, EAlign::Right);
+		const float Vw = P.Text(DistX + DistW - 28.f, DistY + 40.f, U::Distance(WeekKm.Last() * 1000.0, 0),
+		                        P.Font("Bold", 15.f), Ink, EAlign::Right);
+		P.Text(DistX + DistW - 36.f - Vw, DistY + 40.f, TEXT("Last 12 weeks · this week"), P.Font("Medium", 15.f), Muted,
+		       EAlign::Right);
 		TArray<double> Shown;
 		double Most = 0.0;
 		for (const double Km : WeekKm)
@@ -1370,18 +1415,18 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			}
 		}
 		const double Top = Step * 3.0;
-		const float Gx = 148.f, Gw = 800.f, Base = 580.f, Ch = 200.f;
+		const float Gx = DistX + 76.f, Gw = FMath::Max(DistW - 104.f, 160.f), Base = DistY + 312.f, Ch = 200.f;
 		for (int32 G = 0; G <= 3; ++G)
 		{
 			const float Gy = Base - Ch * G / 3.f;
 			P.Rect(Gx, Gy, Gw, 1.f, InkA(G == 0 ? 0.2f : 0.07f));
 			P.Text(Gx - 12.f, Mid(Gy, 13.f), U::Number(Step * G, 0), P.Font("Medium", 13.f), Muted, EAlign::Right);
 		}
-		const float Gap = 14.f, Bw = (Gw - 11.f * Gap) / 12.f;
+		const float BarGap = FMath::Clamp(Gw * 0.017f, 6.f, 14.f), Bw = (Gw - 11.f * BarGap) / 12.f;
 		for (int32 I = 0; I < 12; ++I)
 		{
 			const float H = static_cast<float>(Shown[I] / Top) * Ch;
-			const float Bx = Gx + I * (Bw + Gap);
+			const float Bx = Gx + I * (Bw + BarGap);
 			if (Shown[I] > 0.0)
 			{
 				P.Round(Bx, Base - FMath::Max(H, 3.f), Bw, FMath::Max(H, 3.f), 4.f, I == 11 ? C.Accent : InkA(0.32f));
@@ -1398,16 +1443,15 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	}
 
 	// The power curve: the last 90 days, and every ride dashed under it.
-	const float Px0 = 1000.f, Pw = RightEdge - Px0;
-	C.Panel(Px0, 268.f, Pw, 372.f);
-	P.Text(Px0 + 28.f, 310.f, TEXT("Power curve"), P.Font("Bold", 20.f), Ink);
+	C.Panel(CurveX, CurveY, CurveW, ChartH);
+	P.Text(CurveX + 28.f, CurveY + 42.f, TEXT("Power curve"), P.Font("Bold", 20.f), Ink);
 	{
 		const FSlateFontInfo F = P.Font("Medium", 14.f);
-		const float Aw = P.Text(Px0 + Pw - 28.f, 308.f, TEXT("All time"), F, Soft, EAlign::Right);
-		const float Ax = Px0 + Pw - 28.f - Aw - 8.f;
-		P.Dashed({FVector2f(Ax - 18.f, 303.f), FVector2f(Ax, 303.f)}, Muted, 2.f, 4.f, 3.f);
-		const float Rw = P.Text(Ax - 38.f, 308.f, TEXT("Last 90 days"), F, Soft, EAlign::Right);
-		P.Rect(Ax - 38.f - Rw - 26.f, 302.f, 18.f, 3.f, C.Accent);
+		const float Aw = P.Text(CurveX + CurveW - 28.f, CurveY + 40.f, TEXT("All time"), F, Soft, EAlign::Right);
+		const float Ax = CurveX + CurveW - 28.f - Aw - 8.f;
+		P.Dashed({FVector2f(Ax - 18.f, CurveY + 35.f), FVector2f(Ax, CurveY + 35.f)}, Muted, 2.f, 4.f, 3.f);
+		const float Rw = P.Text(Ax - 38.f, CurveY + 40.f, TEXT("Last 90 days"), F, Soft, EAlign::Right);
+		P.Rect(Ax - 38.f - Rw - 26.f, CurveY + 34.f, 18.f, 3.f, C.Accent);
 	}
 	double Top = 100.0;
 	for (int32 I = 1; I <= 10; ++I)
@@ -1415,8 +1459,8 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		Top = FMath::Max(Top, CurveAll[I]);
 	}
 	Top = FMath::CeilToDouble(Top / 150.0) * 150.0;
-	const float Cx0 = Px0 + 84.f, CwP = Pw - 140.f, Base = 584.f, Ch = 220.f;
-	auto CurveX = [&](double Seconds)
+	const float Cx0 = CurveX + 78.f, CwP = FMath::Max(CurveW - 132.f, 160.f), Base = CurveY + 316.f, Ch = 220.f;
+	auto CurveXOf = [&](double Seconds)
 	{ return Cx0 + static_cast<float>(FMath::Loge(Seconds / 5.0) / FMath::Loge(720.0)) * CwP; };
 	for (int32 G = 0; G <= 3; ++G)
 	{
@@ -1429,7 +1473,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const TCHAR* TickNames[5] = {TEXT("5 s"), TEXT("1 min"), TEXT("5 min"), TEXT("20 min"), TEXT("1 hr")};
 	for (int32 I = 0; I < 5; ++I)
 	{
-		P.Text(CurveX(Ticks[I]), Base + 26.f, TickNames[I], P.Font("Medium", 13.f), Muted, EAlign::Centre);
+		P.Text(CurveXOf(Ticks[I]), Base + 26.f, TickNames[I], P.Font("Medium", 13.f), Muted, EAlign::Centre);
 	}
 	auto CurveLine = [&](const Veloverse::FCurve& Curve)
 	{
@@ -1438,7 +1482,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		{
 			if (Curve[I] > 0.0)
 			{
-				Out.Add(FVector2f(CurveX(Veloverse::CurveDurations[I]), Base - static_cast<float>(Curve[I] / Top) * Ch));
+				Out.Add(FVector2f(CurveXOf(Veloverse::CurveDurations[I]), Base - static_cast<float>(Curve[I] / Top) * Ch));
 			}
 		}
 		return Out;
@@ -1459,16 +1503,55 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	// The twenty minutes picked out, as FTP is read from them.
 	if (Curve90[8] > 0.0)
 	{
-		const float Tx = CurveX(1200.0), Ty = Base - static_cast<float>(Curve90[8] / Top) * Ch;
+		const float Tx = CurveXOf(1200.0), Ty = Base - static_cast<float>(Curve90[8] / Top) * Ch;
 		P.Disc(Tx, Ty, 8.f, Night);
 		P.Disc(Tx, Ty, 5.5f, C.Accent);
 		P.Text(Tx + 14.f, Ty - 12.f, FString::Printf(TEXT("20 min · %.0f W"), Curve90[8]), P.Font("Bold", 15.f), Ink);
 	}
 
+	// Row 2: Fitness & form, Islands ridden, Climb bests (3-col >= 1420, 2+1 >= 960, 1-col < 960).
+	const float BotY0 = CurveY + ChartH + Gap;
+	const float BotH = 352.f;
+	float FitX = Margin, FitY = BotY0, FitW = TotalW;
+	float IslX = Margin, IslY = BotY0, IslW = TotalW;
+	float ClmX = Margin, ClmY = BotY0, ClmW = TotalW;
+	float ContentBottomUnscrolled = 0.f;
+	if (TotalW >= 1420.f)
+	{
+		FitW = FMath::RoundToFloat((TotalW - 2.f * Gap) * 0.39f);
+		IslW = FMath::RoundToFloat((TotalW - 2.f * Gap) * 0.26f);
+		ClmW = TotalW - 2.f * Gap - FitW - IslW;
+		FitX = Margin;
+		IslX = FitX + FitW + Gap;
+		ClmX = IslX + IslW + Gap;
+		ContentBottomUnscrolled = (BotY0 + ScrollY) + BotH + 16.f;
+	}
+	else if (TotalW >= 960.f)
+	{
+		FitW = FMath::RoundToFloat((TotalW - Gap) * 0.56f);
+		IslW = TotalW - Gap - FitW;
+		FitX = Margin;
+		IslX = FitX + FitW + Gap;
+		ClmX = Margin;
+		ClmY = BotY0 + BotH + Gap;
+		ClmW = TotalW;
+		ContentBottomUnscrolled = (ClmY + ScrollY) + BotH + 16.f;
+	}
+	else
+	{
+		FitX = IslX = ClmX = Margin;
+		FitW = IslW = ClmW = TotalW;
+		IslY = BotY0 + BotH + Gap;
+		ClmY = IslY + BotH + Gap;
+		ContentBottomUnscrolled = (ClmY + ScrollY) + BotH + 16.f;
+	}
+	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
+
 	// Fitness, fatigue and form: the three numbers, then the 90 days.
-	C.Panel(64.f, 664.f, 700.f, 352.f);
-	P.Text(92.f, 706.f, TEXT("Fitness and form"), P.Font("Bold", 20.f), Ink);
-	P.Text(736.f, 704.f, TEXT("Last 90 days, from training load"), P.Font("Medium", 14.f), Muted, EAlign::Right);
+	C.Panel(FitX, FitY, FitW, BotH);
+	P.Text(FitX + 28.f, FitY + 42.f, TEXT("Fitness and form"), P.Font("Bold", 20.f), Ink);
+	P.Text(FitX + FitW - 28.f, FitY + 40.f, TEXT("Last 90 days, from training load"), P.Font("Medium", 14.f), Muted,
+	       EAlign::Right);
 	if (Load.Fitness.size() > 1)
 	{
 		const double Form = Load.Form();
@@ -1477,12 +1560,12 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		const FString Names[3] = {TEXT("Fitness"), TEXT("Fatigue"),
 		                          FString(TEXT("Form: ")) + UTF8_TO_TCHAR(Veloverse::FormWord(Form))};
 		const FLinearColor Colours[3] = {Sky, Fatigue, Ink};
-		float Nx = 92.f;
+		float Nx = FitX + 28.f;
 		for (int32 I = 0; I < 3; ++I)
 		{
-			const float Vw = P.Text(Nx, 754.f, Numbers[I], P.Font("Bold", 30.f), Colours[I]);
-			const float Lw = P.Text(Nx, 776.f, Names[I], P.Font("Medium", 14.f), Muted);
-			Nx += FMath::Max(Vw, Lw) + 36.f;
+			const float Vw = P.Text(Nx, FitY + 90.f, Numbers[I], P.Font("Bold", 30.f), Colours[I]);
+			const float Lw = P.Text(Nx, FitY + 112.f, Names[I], P.Font("Medium", 14.f), Muted);
+			Nx += FMath::Max(Vw, Lw) + 32.f;
 		}
 		double Most = 20.0, Busiest = 1.0;
 		for (size_t I = 0; I < Load.Fitness.size(); ++I)
@@ -1494,8 +1577,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			Busiest = FMath::Max(Busiest, Tss);
 		}
 		Most *= 1.1;
-		const float Fx = 92.f, Fw = 644.f, Fy = 796.f, Fh = 172.f;
-		// Each day's load as a bar on its own scale: the busiest day reaches halfway up.
+		const float Fx = FitX + 28.f, Fw = FMath::Max(FitW - 56.f, 160.f), Fy = FitY + 132.f, Fh = 172.f;
 		const int32 N = DayTss.Num();
 		for (int32 I = 0; I < N; ++I)
 		{
@@ -1514,8 +1596,9 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	}
 
 	// The islands ridden, every ride's distance shared between them.
-	C.Panel(788.f, 664.f, 468.f, 352.f);
-	P.Text(816.f, 706.f, TEXT("Islands ridden"), P.Font("Bold", 20.f), Ink);
+	C.Panel(IslX, IslY, IslW, BotH);
+	P.Text(IslX + 28.f, IslY + 42.f, TEXT("Islands ridden"), P.Font("Bold", 20.f), Ink);
+	const float IslBarW = FMath::Max(IslW - 56.f, 120.f);
 	double IslandMost = 1e-3;
 	for (const TPair<FString, double>& I : IslandKm)
 	{
@@ -1524,66 +1607,68 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const float RowH = IslandKm.Num() > 5 ? 36.f : 42.f;
 	for (int32 I = 0; I < IslandKm.Num(); ++I)
 	{
-		const float Iy = 738.f + I * RowH;
+		const float Iy = IslY + 74.f + I * RowH;
 		const bool bElsewhere = I >= 5;
 		const FLinearColor Colour = bElsewhere ? InkA(0.4f) : IslandColour(IslandKm[I].Key);
 		const double Shown = U::Long(IslandKm[I].Value * 1000.0);
-		P.Text(816.f, Iy, IslandLabel(IslandKm[I].Key), P.Font("Medium", 15.f), bElsewhere ? Soft : Ink);
-		P.Text(1228.f, Iy, U::Number(Shown, Shown < 9.95 ? 1 : 0) + TEXT(" ") + U::LongUnit(), P.Font("Medium", 15.f),
-		       Soft, EAlign::Right);
-		P.Round(816.f, Iy + 8.f, 412.f, 8.f, 4.f, InkA(0.08f));
+		P.Text(IslX + 28.f, Iy, IslandLabel(IslandKm[I].Key), P.Font("Medium", 15.f), bElsewhere ? Soft : Ink);
+		P.Text(IslX + IslW - 28.f, Iy, U::Number(Shown, Shown < 9.95 ? 1 : 0) + TEXT(" ") + U::LongUnit(),
+		       P.Font("Medium", 15.f), Soft, EAlign::Right);
+		P.Round(IslX + 28.f, Iy + 8.f, IslBarW, 8.f, 4.f, InkA(0.08f));
 		if (IslandKm[I].Value > 0.0)
 		{
-			P.Round(816.f, Iy + 8.f, FMath::Max(412.f * static_cast<float>(IslandKm[I].Value / IslandMost), 8.f), 8.f, 4.f,
-			        Colour);
+			P.Round(IslX + 28.f, Iy + 8.f,
+			        FMath::Max(IslBarW * static_cast<float>(IslandKm[I].Value / IslandMost), 8.f), 8.f, 4.f, Colour);
 		}
 	}
 	{
-		P.Rect(816.f, 966.f, 412.f, 1.f, InkA(0.08f));
-		const float Rw = P.Text(816.f, 996.f, TEXT("Routes ridden"), P.Font("Medium", 15.f), Ink);
-		P.Text(822.f + Rw, 996.f, FString::Printf(TEXT("%d of %d"), RoutesRidden, Surveys.Num()), P.Font("Bold", 15.f), Ink);
-		float Dx = 1228.f - Surveys.Num() * 20.f + 6.f;
+		P.Rect(IslX + 28.f, IslY + 302.f, IslBarW, 1.f, InkA(0.08f));
+		const float Rw = P.Text(IslX + 28.f, IslY + 332.f, TEXT("Routes ridden"), P.Font("Medium", 15.f), Ink);
+		P.Text(IslX + 34.f + Rw, IslY + 332.f, FString::Printf(TEXT("%d of %d"), RoutesRidden, Surveys.Num()),
+		       P.Font("Bold", 15.f), Ink);
+		const float DotStep = FMath::Min(20.f, FMath::Max((IslBarW - Rw - 90.f) / FMath::Max(Surveys.Num(), 1), 12.f));
+		float Dx = IslX + IslW - 28.f - Surveys.Num() * DotStep + 6.f;
 		for (const FRouteSurvey& S : Surveys)
 		{
-			P.Disc(Dx + 7.f, 991.f, 7.f, RiddenRoutes.Contains(S.Title) ? C.Accent : InkA(0.14f));
-			Dx += 20.f;
+			P.Disc(Dx + 7.f, IslY + 327.f, 6.f, RiddenRoutes.Contains(S.Title) ? C.Accent : InkA(0.14f));
+			Dx += DotStep;
 		}
 	}
 
 	// The climbs' best times, as a table.
-	const float Bx = 1280.f, Bw = RightEdge - Bx, Br = RightEdge - 28.f;
-	C.Panel(Bx, 664.f, Bw, 352.f);
-	P.Text(Bx + 28.f, 706.f, TEXT("Climb bests"), P.Font("Bold", 20.f), Ink);
-	P.Text(Br, 704.f, TEXT("Timed climbs"), P.Font("Medium", 14.f), Muted, EAlign::Right);
+	const float Br = ClmX + ClmW - 28.f;
+	C.Panel(ClmX, ClmY, ClmW, BotH);
+	P.Text(ClmX + 28.f, ClmY + 42.f, TEXT("Climb bests"), P.Font("Bold", 20.f), Ink);
+	P.Text(Br, ClmY + 40.f, TEXT("Timed climbs"), P.Font("Medium", 14.f), Muted, EAlign::Right);
 	const float ColTries = Br, ColW = Br - 70.f, ColBest = ColW - 76.f;
 	if (ClimbBests.Num() == 0)
 	{
-		P.Wrap(Bx + 28.f, 752.f, Bw - 56.f, 24.f, TEXT("Ride a route with a climb to set a time on it."),
+		P.Wrap(ClmX + 28.f, ClmY + 88.f, ClmW - 56.f, 24.f, TEXT("Ride a route with a climb to set a time on it."),
 		       P.Font("Medium", 16.f), Muted);
 	}
 	else
 	{
 		const FSlateFontInfo Head = P.Font("Medium", 13.f);
-		P.Text(Bx + 28.f, 742.f, TEXT("Climb"), Head, Muted);
-		P.Text(ColBest, 742.f, TEXT("Best"), Head, Muted, EAlign::Right);
-		P.Text(ColW, 742.f, TEXT("W"), Head, Muted, EAlign::Right);
-		P.Text(ColTries, 742.f, TEXT("Tries"), Head, Muted, EAlign::Right);
+		P.Text(ClmX + 28.f, ClmY + 78.f, TEXT("Climb"), Head, Muted);
+		P.Text(ColBest, ClmY + 78.f, TEXT("Best"), Head, Muted, EAlign::Right);
+		P.Text(ColW, ClmY + 78.f, TEXT("W"), Head, Muted, EAlign::Right);
+		P.Text(ColTries, ClmY + 78.f, TEXT("Tries"), Head, Muted, EAlign::Right);
 	}
 	for (int32 I = 0; I < FMath::Min(ClimbBests.Num(), 5); ++I)
 	{
 		const FClimbBest& B = ClimbBests[I];
-		const float Ry = 752.f + I * 46.f, Cy = Ry + 23.f;
-		P.Rect(Bx + 28.f, Ry, Bw - 56.f, 1.f, InkA(0.08f));
-		P.Round(Bx + 28.f, Cy - 5.f, 10.f, 10.f, 3.f, IslandColour(B.Name) == Muted ? C.Accent : IslandColour(B.Name));
+		const float Ry = ClmY + 88.f + I * 46.f, Cy = Ry + 23.f;
+		P.Rect(ClmX + 28.f, Ry, ClmW - 56.f, 1.f, InkA(0.08f));
+		P.Round(ClmX + 28.f, Cy - 5.f, 10.f, 10.f, 3.f, IslandColour(B.Name) == Muted ? C.Accent : IslandColour(B.Name));
 		const FSlateFontInfo F = P.Font("Medium", 16.f);
 		const FSlateFontInfo Badge = P.Font("Bold", 12.f);
 		const float BadgeW = B.bRecent ? P.Width(TEXT("New best"), Badge) + 14.f : 0.f;
-		const float Room = ColBest - 64.f - (Bx + 48.f) - (B.bRecent ? BadgeW + 10.f : 0.f);
-		const float Nw = P.Text(Bx + 48.f, Mid(Cy, 16.f), P.Fit(B.Name, F, Room), F, Ink);
+		const float Room = FMath::Max(60.f, ColBest - 64.f - (ClmX + 48.f) - (B.bRecent ? BadgeW + 10.f : 0.f));
+		const float Nw = P.Text(ClmX + 48.f, Mid(Cy, 16.f), P.Fit(B.Name, F, Room), F, Ink);
 		if (B.bRecent)
 		{
-			P.Round(Bx + 58.f + Nw, Cy - 10.f, BadgeW, 20.f, 6.f, C.Accent);
-			P.Text(Bx + 65.f + Nw, Mid(Cy, 12.f), TEXT("New best"), Badge, C.OnAccent);
+			P.Round(ClmX + 58.f + Nw, Cy - 10.f, BadgeW, 20.f, 6.f, C.Accent);
+			P.Text(ClmX + 65.f + Nw, Mid(Cy, 12.f), TEXT("New best"), Badge, C.OnAccent);
 		}
 		P.Text(ColBest, Mid(Cy, 16.f), Clock(B.Seconds, false), P.Font("Bold", 16.f), Ink, EAlign::Right);
 		P.Text(ColW, Mid(Cy, 16.f), B.Watts > 0.0 ? FString::Printf(TEXT("%.0f"), B.Watts) : FString(TEXT("–")), F,
@@ -1592,8 +1677,22 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	}
 	if (History.Num() == 0)
 	{
-		P.Text(520.f, 460.f, TEXT("No rides yet: your first one starts the charts."), P.Font("Medium", 17.f), Muted,
-		       EAlign::Centre);
+		P.Text(DistX + DistW * 0.5f, DistY + ChartH * 0.52f, TEXT("No rides yet: your first one starts the charts."),
+		       P.Font("Medium", 17.f), Muted, EAlign::Centre);
+	}
+
+	P.Out.PopClip();
+
+	// Thin scrollbar indicator on the right edge when content overflows vertically.
+	if (StatsScrollMax > 1.f)
+	{
+		const float TrackX = RightEdge + 10.f;
+		const float TrackH = ScrollH - 16.f;
+		const float TotalContentH = ScrollH + StatsScrollMax;
+		const float ThumbH = FMath::Max(36.f, TrackH * (ScrollH / TotalContentH));
+		const float ThumbY = ScrollTop + 8.f + (TrackH - ThumbH) * (ScrollY / StatsScrollMax);
+		P.Round(TrackX, ScrollTop + 8.f, 4.f, TrackH, 2.f, InkA(0.10f));
+		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.38f));
 	}
 }
 
