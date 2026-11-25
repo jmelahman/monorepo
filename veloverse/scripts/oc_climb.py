@@ -818,10 +818,9 @@ def _master_texture(g, param, kind, default):
 # map; elsewhere nothing is hidden. "Road clear" is the road's half width plus the plant's reach.
 ROAD_DIST = f"{SRC}/road_dist.png"
 ROAD_DIST_NEAR, ROAD_DIST_SIZE = 16.0, 4096  # m, texels: as make_world_level.py writes it
-# The blades' 0.05 m puts them just past the tarmac's skirt (1.75 + 0.2 m less their lean): at
-# 0.35 a flat rim showed between the tarmac and the grass, and 1.8 m hugs the edge with none on
-# the tarmac or Vael's gravel path (g3p_clear, 24 Nov).
-ROAD_REACH = {"blade": 0.05, "plant": 0.6, "prop": 1.5}
+# Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
+# rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
+ROAD_REACH = {"blade": 0.40, "plant": 0.75, "prop": 1.5}
 
 
 def _map_texture(path):
