@@ -776,7 +776,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 
 		// ---- Under the ride: the segment -------------------------------------------------------------
 		// A climb coming up, the effort on it against the best (the ghost), or for a while after the top,
-		// how it went.
+		// how it went. Hidden during a structured workout so it doesn't clutter the workout HUD.
+		if (!bWorkout)
 		{
 			const FSlateFontInfo Label = P.Font("Bold", 11.f, 0.08f);
 			const FSlateFontInfo Name = P.Font("Bold", 16.f);
