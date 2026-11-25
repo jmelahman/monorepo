@@ -316,11 +316,20 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const int32 Chosen =
 	    (PendingRoute != INDEX_NONE && Pawn->Routes.IsValidIndex(PendingRoute)) ? PendingRoute : Pawn->RouteIndex();
 
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
+	const float TotalW = FMath::Max(RightEdge - Margin, 640.f);
+	const float ListW = FMath::Clamp(TotalW * 0.31f, 340.f, 600.f);
+	const float ColGapMain = FMath::Clamp(TotalW * 0.03f, 24.f, 56.f);
+	const float DetailX = Margin + ListW + ColGapMain;
+	const float DetailW = FMath::Max(RightEdge - DetailX, 320.f);
+
 	// Top right: the time of day to ride in, the same setting as Settings' (the user, 15 Nov).
 	{
 		const TArray<FString> Times = {TEXT("Route's own"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
-		const float Tw = C.SegmentedWidth(Times, 15.f, 96.f);
-		const float Tx = C.W - 64.f - Tw;
+		const float MinSeg = FMath::Clamp(C.W * 0.05f, 72.f, 96.f);
+		const float Tw = C.SegmentedWidth(Times, 15.f, MinSeg);
+		const float Tx = RightEdge - Tw;
 		C.Segmented(TEXT("routetime"), Tx, 48.f, Times, Pawn->Profile.TimeOfDay,
 		            [M](int32 I)
 		            {
@@ -331,11 +340,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				            R->SetProfile(Changed);
 			            }
 		            },
-		            42.f, 15.f, 96.f);
+		            42.f, 15.f, MinSeg);
 		const FSlateFontInfo F = P.Font("Bold", 15.f, 0.14f);
 		const float Lw = P.Width(TEXT("TIME OF DAY"), F);
-		P.Text(Tx - 18.f - Lw, Mid(74.f, 15.f), TEXT("TIME OF DAY"), F, Muted);
-		P.Icon(Icons::Sun, Tx - 50.f - Lw, 62.f, 24.f, Muted);
+		if (Tx - 50.f - Lw > 440.f)
+		{
+			P.Text(Tx - 18.f - Lw, Mid(74.f, 15.f), TEXT("TIME OF DAY"), F, Muted);
+			P.Icon(Icons::Sun, Tx - 50.f - Lw, 62.f, 24.f, Muted);
+		}
 	}
 
 	// The list, sorted from shortest to longest so quick rides sit at the top.
@@ -354,6 +366,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		           const FRouteSurvey* SB = SurveyOf(Pawn->Routes[B]);
 		           return (SA ? SA->Km : 0.f) < (SB ? SB->Km : 0.f);
 	           });
+	const float MiniW = FMath::Clamp(ListW * 0.28f, 96.f, 170.f);
+	const float MiniX = Margin + ListW - 24.f - MiniW;
+	const float TextMaxW = FMath::Max(120.f, MiniX - (Margin + 24.f) - 14.f);
 	float Y = 140.f;
 	for (const int32 I : Order)
 	{
@@ -365,15 +380,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		const FString Key = FString::Printf(TEXT("route%d"), I);
 		const bool bOn = I == Chosen;
 		const float L = C.Lift(Key);
-		P.Round(64.f, Y, 600.f, 88.f, 14.f,
+		P.Round(Margin, Y, ListW, 88.f, 14.f,
 		        bOn ? WithAlpha(C.Accent, 0.12f) : WithAlpha(Night, 0.55f + 0.2f * L));
-		P.Border(64.f, Y, 600.f, 88.f, 14.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
-		P.Text(88.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 22.f), 340.f), P.Font("Bold", 22.f), Ink);
-		P.Text(88.f, Y + 66.f,
-		       FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0), *Thousands(U::Height(S->Climb)),
-		                       U::HeightUnit(),
-		                       S->bClosed ? TEXT("") : TEXT(" · one way")),
-		       P.Font("Medium", 16.f), Muted);
+		P.Border(Margin, Y, ListW, 88.f, 14.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
+		P.Text(Margin + 24.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 22.f), TextMaxW), P.Font("Bold", 22.f), Ink);
+		const FString Sub = FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0),
+		                                    *Thousands(U::Height(S->Climb)), U::HeightUnit(),
+		                                    S->bClosed ? TEXT("") : TEXT(" · one way"));
+		P.Text(Margin + 24.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 16.f), TextMaxW), P.Font("Medium", 16.f), Muted);
 		if (S->Heights.Num() > 1)
 		{
 			float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
@@ -392,7 +406,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 					const float From = S->Islands[K].Key;
 					const float To = K + 1 < S->Islands.Num() ? S->Islands[K + 1].Key : 1.f;
 					const FLinearColor Col = IslandColour(S->Islands[K].Value);
-					const TArray<FVector2f> Span = Plot(S->Heights, N, 470.f, Y + 22.f, 170.f, 44.f, Lo, HiPlot,
+					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 44.f, Lo, HiPlot,
 					                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
 					P.Area(Span, Y + 66.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
 					P.Lines(Span, WithAlpha(Col, bOn ? 1.f : 0.85f), 1.8f);
@@ -400,13 +414,13 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			}
 			else
 			{
-				const TArray<FVector2f> Line = Plot(S->Heights, N, 470.f, Y + 22.f, 170.f, 44.f, Lo, HiPlot);
+				const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 44.f, Lo, HiPlot);
 				P.Area(Line, Y + 66.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
 				P.Lines(Line, bOn ? C.Accent : InkA(0.5f), 1.6f);
 			}
 		}
-		C.Ring(Key, 64.f, Y, 600.f, 88.f, 14.f);
-		C.Hit(Key, 64.f, Y, 600.f, 88.f).OnClick = [M, I]
+		C.Ring(Key, Margin, Y, ListW, 88.f, 14.f);
+		C.Hit(Key, Margin, Y, ListW, 88.f).OnClick = [M, I]
 		{
 			if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 			{
@@ -422,7 +436,6 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	{
 		return;
 	}
-	const float RightEdge = C.W - 64.f;
 
 	// The route's islands, as shares of it.
 	TArray<TPair<FString, float>> Shares;
@@ -450,14 +463,19 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 	}
 	const FString Kicker = FString::Join(Crossed, TEXT(" · "));
-	P.Text(720.f, 170.f, Kicker.ToUpper(), P.Font("Bold", 15.f, 0.24f), C.Accent);
-	P.Text(716.f, 236.f, P.Fit(S->Title, P.Serif(64.f), RightEdge - 720.f), P.Serif(64.f), Ink);
-	P.Wrap(720.f, 280.f, FMath::Min(1100.f, RightEdge - 720.f), 26.f, S->Blurb, P.Font("Medium", 19.f), Soft, 1);
+	const float TitleSz = FMath::Clamp(DetailW * 0.056f, 40.f, 64.f);
+	P.Text(DetailX, 170.f, P.Fit(Kicker.ToUpper(), P.Font("Bold", 15.f, 0.24f), DetailW), P.Font("Bold", 15.f, 0.24f),
+	       C.Accent);
+	P.Text(DetailX - 4.f, 236.f, P.Fit(S->Title, P.Serif(TitleSz), DetailW), P.Serif(TitleSz), Ink);
+	P.Wrap(DetailX, 280.f, FMath::Min(1100.f, DetailW), 26.f, S->Blurb, P.Font("Medium", 19.f), Soft, 1);
 
 	// The map: every route faint, this one in its islands' colours.
-	const float MapX = 720.f, MapY = 320.f;
-	const float K = FMath::Min(567.f / FMath::Max(MapWidth, 1.f), 520.f / FMath::Max(MapHeight, 1.f));
-	const float Mw = MapWidth * K, Mh = MapHeight * K;
+	const float ColGapDetail = FMath::Clamp(DetailW * 0.035f, 20.f, 40.f);
+	const float MapX = DetailX, MapY = 320.f;
+	const float MapMaxW = FMath::Clamp((DetailW - ColGapDetail) * 0.49f, 220.f, 567.f);
+	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), 520.f / FMath::Max(MapHeight, 1.f));
+	const float Mw = MapTexture ? MapWidth * K : MapMaxW;
+	const float Mh = MapTexture ? MapHeight * K : 520.f;
 	if (MapTexture)
 	{
 		MapBrush.OutlineSettings = FSlateBrushOutlineSettings(16.f * P.S);
@@ -467,8 +485,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 	else
 	{
-		C.Panel(MapX, MapY, 567.f, 520.f);
-		P.Text(MapX + 283.f, MapY + 266.f, TEXT("No map yet"), P.Font("Medium", 16.f), Muted, EAlign::Centre);
+		C.Panel(MapX, MapY, Mw, Mh);
+		P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f + 6.f, TEXT("No map yet"), P.Font("Medium", 16.f), Muted, EAlign::Centre);
 	}
 	auto ToMap = [&](const TArray<FVector2f>& Points)
 	{
@@ -566,10 +584,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 
 	// Beside the map: the numbers, the islands, where to start and the way in.
-	const float Dx = 1327.f, Dw = FMath::Max(RightEdge - Dx, 300.f);
-	Stat(P, Dx, 372.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), 44.f);
-	Stat(P, Dx + Dw / 3.f, 372.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), 44.f);
-	Stat(P, Dx + 2.f * Dw / 3.f, 372.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), 44.f);
+	const float Dx = MapX + Mw + ColGapDetail, Dw = FMath::Max(RightEdge - Dx, 220.f);
+	const float StatSz = FMath::Clamp(Dw * 0.082f, 26.f, 44.f);
+	Stat(P, Dx, 372.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
+	Stat(P, Dx + Dw / 3.f, 372.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
+	Stat(P, Dx + 2.f * Dw / 3.f, 372.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
 	Label(P, Dx, 452.f, TEXT("Islands"));
 	float Bx = Dx;
 	for (const TPair<FString, float>& Share : Shares)
@@ -579,11 +598,13 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		P.Round(Bx, 466.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key));
 		Bx += Wd;
 	}
+	const float LegendMaxW = FMath::Max(60.f, Dw * 0.5f - 72.f);
 	for (int32 I = 0; I < Shares.Num(); ++I)
 	{
 		const float Lx = Dx + (I % 2) * Dw * 0.5f, Ly = 512.f + (I / 2) * 30.f;
 		P.Disc(Lx + 6.f, Ly - 5.f, 6.f, IslandColour(Shares[I].Key));
-		const float Nw = P.Text(Lx + 20.f, Ly, IslandLabel(Shares[I].Key), P.Font("Medium", 16.f), Soft);
+		const FString LabelTxt = P.Fit(IslandLabel(Shares[I].Key), P.Font("Medium", 16.f), LegendMaxW);
+		const float Nw = P.Text(Lx + 20.f, Ly, LabelTxt, P.Font("Medium", 16.f), Soft);
 		P.Text(Lx + 26.f + Nw, Ly, FString::Printf(TEXT("%.0f%%"), Shares[I].Value * 100.f), P.Font("Bold", 16.f),
 		       Muted);
 	}
@@ -641,7 +662,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 16.f);
 
 	// The climb, along the route, under it in the islands' colours.
-	const float Ex = 796.f, Ew = RightEdge - Ex, Ey = 888.f, Eh = 118.f;
+	const float Ex = DetailX + 76.f, Ew = FMath::Max(RightEdge - Ex, 200.f), Ey = 888.f, Eh = 118.f;
 	if (S->Heights.Num() > 1)
 	{
 		float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
