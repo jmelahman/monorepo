@@ -770,6 +770,12 @@ PLANT_SLUG_LOOK = {
     # don't blow out white on sunlit lawns (g9l_skyline_verify).
     "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
     "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    # Woodland ferns (plans/white-fronds.md): tame backlit translucency & specular so sunlit
+    # rosettes on Forest floor keep rich green instead of blowing out cream/white.
+    "fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "lady_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "common_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "bracken_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
 }
 PROP_LOOK = {
     "tundra_boulder": {"Tint": (0.3, 0.29, 0.26), "Moss amount": 1.0},
