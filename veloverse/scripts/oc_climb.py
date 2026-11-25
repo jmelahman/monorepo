@@ -2011,6 +2011,7 @@ LIGHT_LOOK = {
     "sun": 6.0,
     "sky": 1.6,
     "sky_warm": 0.25,
+    "sky_lum": 0.5,
     "exposure": 0.6,
     "fog_start": 0,
     "volumetric": 1,
