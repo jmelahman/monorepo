@@ -483,36 +483,39 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				                                                               : FString::Printf(TEXT("%.0f to %.0f W"), A, B);
 			};
 
-			// Left: the block.
+			// Left: the block (compact 236-unit width with wrapped key hints).
 			{
-				const float X = 20.f, Y = 20.f, Wide = 300.f, X0 = X + 18.f, Right = X + Wide - 18.f, Inner = Right - X0;
-				P.Panel(X, Y, Wide, bDone ? 96.f : 284.f, 14.f);
+				const float X = 20.f, Y = 20.f, Wide = 236.f, X0 = X + 16.f, Right = X + Wide - 16.f, Inner = Right - X0;
+				P.Panel(X, Y, Wide, bDone ? 96.f : 298.f, 14.f);
 				if (bDone)
 				{
 					P.Text(X0, Y + 28.f, TEXT("DONE"), Label, Accent);
-					P.Text(X0, Y + 60.f, TEXT("Workout done"), P.Font("Bold", 24.f), Ink);
-					P.Text(X0, Y + 80.f, TEXT("Ride on, or end it from the menu"), Soft, Dim);
+					P.Text(X0, Y + 58.f, TEXT("Workout done"), P.Font("Bold", 22.f), Ink);
+					P.Text(X0, Y + 78.f, P.Fit(TEXT("Ride on, or end from menu"), Soft, Inner), Soft, Dim);
 				}
 				else
 				{
 					const FLinearColor ZoneColour = Target ? Hex(ZoneHex[Pawn->Zone(static_cast<float>(*Target))]) : Ink;
-					P.Text(X0, Y + 32.f, Name(*Step).ToUpper(), P.Font("Black", 12.f, 0.16f), ZoneColour);
-					P.Text(Right, Y + 36.f, Short(Total - Player.Elapsed()), P.Font("Bold", 26.f), Ink, EAlign::Right);
+					const FString TimeLeftStr = Short(Total - Player.Elapsed());
+					const float TimeW = P.Width(TimeLeftStr, P.Font("Bold", 22.f));
+					P.Text(X0, Y + 30.f, P.Fit(Name(*Step).ToUpper(), P.Font("Black", 12.f, 0.14f), Inner - TimeW - 8.f),
+					       P.Font("Black", 12.f, 0.14f), ZoneColour);
+					P.Text(Right, Y + 34.f, TimeLeftStr, P.Font("Bold", 22.f), Ink, EAlign::Right);
 					FString Share = Step->bFree ? FString(TEXT("Ride the road"))
 					                : FMath::IsNearlyEqual(Step->Start, Step->End)
 					                    ? FString::Printf(TEXT("%.0f%% FTP"), Step->Start * Scale * 100.0)
 					                    : FString::Printf(TEXT("%.0f to %.0f%% FTP"), Step->Start * Scale * 100.0, Step->End * Scale * 100.0);
-					P.Text(X0, Y + 54.f, Share, Soft, Dim);
+					P.Text(X0, Y + 52.f, Share, Soft, Dim);
 
-					P.Text(X0, Y + 84.f, TEXT("TARGET"), Label, Dim);
+					P.Text(X0, Y + 80.f, TEXT("TARGET"), Label, Dim);
 					if (Target)
 					{
-						const float Num = P.Text(X0, Y + 140.f, FString::Printf(TEXT("%.0f"), *Target), P.Font("Black", 64.f, -0.02f), Ink);
-						P.Text(X0 + Num + 6.f, Y + 140.f, TEXT("W"), P.Font("Bold", 24.f), Dim);
+						const float Num = P.Text(X0, Y + 132.f, FString::Printf(TEXT("%.0f"), *Target), P.Font("Black", 56.f, -0.02f), Ink);
+						P.Text(X0 + Num + 6.f, Y + 132.f, TEXT("W"), P.Font("Bold", 22.f), Dim);
 					}
 					else
 					{
-						P.Text(X0, Y + 132.f, TEXT("Free ride"), P.Font("Bold", 36.f), Ink);
+						P.Text(X0, Y + 126.f, TEXT("Free ride"), P.Font("Bold", 32.f), Ink);
 					}
 
 					// You, against it: the last 3 s, green inside 4% either side.
@@ -520,18 +523,18 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const bool bOnIt = FMath::Abs(Off) <= 0.04;
 					const FLinearColor Yours = !Target ? Ink : bOnIt ? Hex(0x7FD69A) : Off < 0.0 ? Hex(0xF7D046) : Hex(0xFF9A3C);
 					const float Mid = X0 + Inner * 0.5f;
-					P.Text(X0, Y + 168.f, TEXT("YOU · 3 S"), Label, Dim);
-					P.Text(X0, Y + 200.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 32.f), Yours);
-					P.Text(Mid, Y + 168.f, TEXT("CADENCE"), Label, Dim);
-					const float Rpm = P.Text(Mid, Y + 200.f, FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm), P.Font("Bold", 32.f), Ink);
+					P.Text(X0, Y + 162.f, TEXT("YOU · 3 S"), Label, Dim);
+					P.Text(X0, Y + 192.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 28.f), Yours);
+					P.Text(Mid, Y + 162.f, TEXT("CADENCE"), Label, Dim);
+					const float Rpm = P.Text(Mid, Y + 192.f, FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm), P.Font("Bold", 28.f), Ink);
 					if (Step->Cadence > 0.0)
 					{
-						P.Text(Mid + Rpm + 6.f, Y + 200.f, FString::Printf(TEXT("/ %.0f"), Step->Cadence), Soft, Dim);
+						P.Text(Mid + Rpm + 4.f, Y + 192.f, FString::Printf(TEXT("/%.0f"), Step->Cadence), Soft, Dim);
 					}
 					if (Target)
 					{
 						// The bar spans 10% either side; the band is the middle 40% of it.
-						const float BarY = Y + 214.f;
+						const float BarY = Y + 206.f;
 						P.Round(X0, BarY, Inner, 8.f, 4.f, Faint);
 						P.Round(X0 + Inner * 0.3f, BarY, Inner * 0.4f, 8.f, 4.f, Hex(0x7FD69A, 0.35f));
 						P.Rect(X0 + Inner * 0.5f - 1.f, BarY - 3.f, 2.f, 14.f, Hex(0xF4F1EA, 0.7f));
@@ -543,25 +546,28 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						P.Text(Right, BarY + 21.f, TEXT("Over"), Micro, Dim, EAlign::Right);
 					}
 
-					// The keys.
+					// The keys, wrapped into two compact rows.
 					const FSlateFontInfo KeyFont = P.Font("Bold", 11.f);
 					float Kx = X0;
+					float Ky = Y + 242.f;
 					auto Key = [&](const TCHAR* Cap)
 					{
 						const float Kw = FMath::Max(18.f, P.Width(Cap, KeyFont) + 10.f);
-						P.Round(Kx, Y + 252.f, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
-						P.Text(Kx + Kw * 0.5f, Y + 265.f, Cap, KeyFont, Ink, EAlign::Centre);
+						P.Round(Kx, Ky, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
+						P.Text(Kx + Kw * 0.5f, Ky + 13.f, Cap, KeyFont, Ink, EAlign::Centre);
 						Kx += Kw + 4.f;
 					};
 					auto Says = [&](const TCHAR* What)
 					{
-						Kx += 2.f + P.Text(Kx + 2.f, Y + 265.f, What, Soft, Dim) + 14.f;
+						Kx += 2.f + P.Text(Kx + 2.f, Ky + 13.f, What, Soft, Dim) + 12.f;
 					};
 					Key(TEXT("["));
 					Key(TEXT("]"));
 					Says(TEXT("Intensity"));
 					Key(TEXT("N"));
 					Says(TEXT("Skip"));
+					Kx = X0;
+					Ky += 24.f;
 					Key(TEXT("E"));
 					Says(Pawn->bErg ? TEXT("ERG off") : TEXT("ERG on"));
 				}
@@ -641,7 +647,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		}
 
 		// ---- Top middle: the ride so far -------------------------------------------------------------
-		const float CenterLeftEnd = 20.f + (bWorkout ? 300.f : 220.f) + 18.f;
+		const float CenterLeftEnd = 20.f + (bWorkout ? 236.f : 220.f) + 18.f;
 		const float CenterRightStart = W - 20.f - (bWorkout ? FMath::Min(370.f, W * 0.29f) : 220.f) - 18.f;
 		const float MaxCenterW = FMath::Max(220.f, CenterRightStart - CenterLeftEnd);
 		float CenterBottom = 74.f;
