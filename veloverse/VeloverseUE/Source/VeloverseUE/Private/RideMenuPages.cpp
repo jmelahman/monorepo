@@ -1782,8 +1782,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const float ScrollY = FMath::Clamp(ReviewScroll, 0.f, FMath::Max(ReviewScrollMax, 0.f));
 	ReviewScroll = ScrollY;
 	P.Out.PushClip(FSlateClippingZone(
-	    P.Geometry.ToPaintGeometry(FVector2f((DetailW + 24.f) * P.S, ScrollH * P.S),
-	                               FSlateLayoutTransform(FVector2f((X0 - 8.f) * P.S, ScrollTop * P.S)))));
+	    P.G.ToPaintGeometry(FVector2f((DetailW + 24.f) * P.S, ScrollH * P.S),
+	                        FSlateLayoutTransform(FVector2f((X0 - 8.f) * P.S, ScrollTop * P.S)))));
 
 	// The totals (1x8 on wide screens, 2x4 on narrow screens).
 	struct FTotal
