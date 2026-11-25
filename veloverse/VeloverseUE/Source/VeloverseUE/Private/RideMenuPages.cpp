@@ -893,13 +893,17 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	const float Sx = 416.f, Sw = C.W - 64.f - Sx;
 	C.Panel(Sx, 150.f, Sw, 866.f);
 	const float Left = Sx + 48.f, Right = Sx + Sw - 48.f;
+	const float InnerW = FMath::Max(Right - Left, 320.f);
+	// Scale sliders horizontally with the section width so narrow viewports never collide with labels.
+	const float SliderW = FMath::Clamp(InnerW * 0.44f, 240.f, 560.f);
+	const float HintMaxW = FMath::Max(140.f, InnerW - SliderW - 36.f);
 	P.Text(Left, 222.f, Names[static_cast<int32>(Tab)], P.Serif(36.f), Ink);
 	float Y = 250.f;
 	auto Row = [&](const FString& Name, const FString& Hint)
 	{
 		const float Cy = Y + 46.f;
-		P.Text(Left, Cy - 4.f, Name, P.Font("Bold", 20.f), Ink);
-		P.Text(Left, Cy + 22.f, P.Fit(Hint, P.Font("Medium", 15.f), Sw * 0.4f), P.Font("Medium", 15.f), Muted);
+		P.Text(Left, Cy - 4.f, P.Fit(Name, P.Font("Bold", 20.f), HintMaxW), P.Font("Bold", 20.f), Ink);
+		P.Text(Left, Cy + 22.f, P.Fit(Hint, P.Font("Medium", 15.f), HintMaxW), P.Font("Medium", 15.f), Muted);
 		P.Rect(Left, Y + 92.f, Right - Left, 1.f, InkA(0.08f));
 		Y += 92.f;
 		return Cy;
@@ -931,7 +935,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			NewValue = FMath::Clamp(FMath::RoundToFloat(NewValue / Step) * Step, Lo, Hi);
 			Edit([Field, NewValue](FRideProfile& Pr) { Pr.*Field = NewValue; });
 		};
-		C.Slider(Key, Right - 560.f, Cy, 560.f, (Value - Lo) / (Hi - Lo), FString::Printf(TEXT("%.0f%s"), Value, Unit),
+		C.Slider(Key, Right - SliderW, Cy, SliderW, (Value - Lo) / (Hi - Lo), FString::Printf(TEXT("%.0f%s"), Value, Unit),
 		         [Write, Lo, Hi](float Share) { Write(FMath::Lerp(Lo, Hi, Share)); },
 		         [Write, Value, Step](int32 By) { Write(Value + By * Step); });
 	};
@@ -1137,7 +1141,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 					     }
 				     });
 			};
-			C.Slider(S.Key, Right - 560.f, Cy, 560.f, (Value - S.Lo) / (S.Hi - S.Lo),
+			C.Slider(S.Key, Right - SliderW, Cy, SliderW, (Value - S.Lo) / (S.Hi - S.Lo),
 			         bPounds     ? FString::Printf(TEXT("%.0f %s"), U::Mass(Value), U::MassUnit())
 			         : S.bTenths ? FString::Printf(TEXT("%.1f %s"), Value, S.Unit)
 			                     : FString::Printf(TEXT("%.0f %s"), Value, S.Unit),

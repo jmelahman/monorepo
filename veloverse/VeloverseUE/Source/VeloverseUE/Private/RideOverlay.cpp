@@ -704,33 +704,67 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				return Run;
 			};
 			TArray<float> Widths, Rooms;
-			float Total = 44.f + 28.f * (Items.Num() - 1);
 			for (const FItem& Item : Items)
 			{
 				Rooms.Add(FMath::Max(Figures(Item.Room, nullptr, 0.f), Figures(Item.Value, nullptr, 0.f)));
 				const float V = Rooms.Last() + (Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit));
 				Widths.Add(FMath::Max(P.Width(Item.Label, Label), V));
-				Total += Widths.Last();
 			}
-			// Level with the power and route panels, between them.
-			const float Tall = 54.f, Y = 20.f;
-			float X = (W - Total) * 0.5f;
-			P.Panel(X, Y, Total, Tall, 12.f);
-			X += 22.f;
-			for (int32 I = 0; I < Items.Num(); ++I)
+			const float PadX = 22.f, GapX = 28.f;
+			auto RowWidth = [&](int32 From, int32 To)
 			{
-				const FItem& Item = Items[I];
-				const float Mid = X + Widths[I] * 0.5f;
-				P.Text(Mid, Y + 19.f, Item.Label, Label, Dim, EAlign::Centre);
-				const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
-				const float Left = Mid - (Rooms[I] + UW) * 0.5f;
-				const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
-				Figures(Item.Value, &VX, Y + 43.f);
-				if (!Item.Unit.IsEmpty())
+				float Sum = PadX * 2.f + GapX * FMath::Max(To - From - 1, 0);
+				for (int32 I = From; I < To; ++I)
 				{
-					P.Text(Left + Rooms[I] + 3.f, Y + 43.f, Item.Unit, Unit, Ink);
+					Sum += Widths[I];
 				}
-				X += Widths[I] + 28.f;
+				return Sum;
+			};
+			// Available horizontal corridor between the top-left (power/workout) and top-right
+			// (route/plan) panels; wrap into two balanced rows on narrower screens so it never
+			// collides with either side panel.
+			const float LeftEnd = 20.f + (bWorkout ? 300.f : 220.f) + 18.f;
+			const float RightStart = W - 20.f - FMath::Min(370.f, W * 0.29f) - 18.f;
+			const float MaxCenterW = FMath::Max(220.f, RightStart - LeftEnd);
+			const float SingleW = RowWidth(0, Items.Num());
+			const bool bWrap = SingleW > MaxCenterW && Items.Num() >= 4;
+			const int32 Split = bWrap ? (Items.Num() + 1) / 2 : Items.Num();
+			const float Row1W = RowWidth(0, Split);
+			const float Row2W = bWrap ? RowWidth(Split, Items.Num()) : 0.f;
+			const float PanelW = FMath::Max(Row1W, Row2W);
+			const float RowStep = 48.f;
+			const float Tall = bWrap ? (54.f + RowStep) : 54.f;
+			const float Y = 20.f;
+			// Prefer true screen centre when it fits cleanly between both side panels; otherwise
+			// centre within the corridor between them.
+			const float IdealX = (W - PanelW) * 0.5f;
+			const float X0 = (IdealX >= LeftEnd && IdealX + PanelW <= RightStart)
+			                     ? IdealX
+			                     : LeftEnd + (MaxCenterW - PanelW) * 0.5f;
+			P.Panel(X0, Y, PanelW, Tall, 12.f);
+			auto DrawRow = [&](int32 From, int32 To, float RowW, float RowY)
+			{
+				float X = X0 + (PanelW - RowW) * 0.5f + PadX;
+				for (int32 I = From; I < To; ++I)
+				{
+					const FItem& Item = Items[I];
+					const float Mid = X + Widths[I] * 0.5f;
+					P.Text(Mid, RowY + 19.f, Item.Label, Label, Dim, EAlign::Centre);
+					const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
+					const float Left = Mid - (Rooms[I] + UW) * 0.5f;
+					const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
+					Figures(Item.Value, &VX, RowY + 43.f);
+					if (!Item.Unit.IsEmpty())
+					{
+						P.Text(Left + Rooms[I] + 3.f, RowY + 43.f, Item.Unit, Unit, Ink);
+					}
+					X += Widths[I] + GapX;
+				}
+			};
+			DrawRow(0, Split, Row1W, Y);
+			if (bWrap)
+			{
+				DrawRow(Split, Items.Num(), Row2W, Y + RowStep);
 			}
 		}
 
