@@ -728,11 +728,11 @@ CLIFFS = {
     ),
     "heath": (
         0.35,
-        2800,
+        4500,
         [
             (ms("mountain", "icelandic_rock_plates"), 6.4, (1.5, 3.0)),
-            (ms("coast", "granite_cliff_rivav"), 29.6, (0.5, 1.0)),
-            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.28, 0.55)),
+            (ms("coast", "granite_cliff_rivav"), 29.6, (0.6, 1.2)),
+            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.35, 0.7)),
         ],
         [(ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8))],
     ),
@@ -809,9 +809,10 @@ def cliffs(out, g, bio, road, rng, taken):
     for tx, ty, tr in taken:
         claim(tx, ty, tr)
     counts = {}
-    # Prioritize slopes closest to the road (with jitter) so valley walls beside the rider
-    # are densely dressed with rock faces rather than spending the budget 1.5 km away.
-    order = np.argsort(near + rng.uniform(0.0, 140.0, len(near)))
+    # Prioritize steep canyon walls (slope > 0.65) and slopes closest to the road so dramatic
+    # faces like feat_turbines' canyon get rock meshes before the biome budget runs out (G5).
+    steep_bonus = np.where(slope > 0.65, -220.0, 0.0)
+    order = np.argsort(near + steep_bonus + rng.uniform(0.0, 140.0, len(near)))
     for k in order:
         biome = str(kinds[k])
         if biome not in CLIFFS:

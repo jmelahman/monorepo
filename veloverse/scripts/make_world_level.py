@@ -355,9 +355,15 @@ def carve(h, line, bridge):
             bed = (bed - 0.15).astype(np.float32)
             dist = np.sqrt(gap).astype(np.float32)
             sub = h[ra:rb, ca:cb]
-            out = np.maximum(dist - mi.ROAD_HALF - FLAT, 0) * mi.BANK_SLOPE
-            capped = np.maximum(np.minimum(sub, bed + out), bed - out)
-            result = bed + (capped - bed) * mi.smoothstep(0, 4, out)
+            # Cuts into steep hills keep BANK_SLOPE (0.7) so mountain slopes aren't carved away,
+            # while fill embankments use a gentler 0.28 slope + wider ease so dune/coast roads
+            # (ride_05_the coast, roundabout) don't sit on knife-edged triangular levees (G5).
+            d_edge = np.maximum(dist - mi.ROAD_HALF - FLAT, 0)
+            out_cut = d_edge * mi.BANK_SLOPE
+            out_fill = d_edge * 0.28
+            capped = np.maximum(np.minimum(sub, bed + out_cut), bed - out_fill)
+            ease = np.where(sub < bed, mi.smoothstep(0, 8, out_fill), mi.smoothstep(0, 4, out_cut))
+            result = bed + (capped - bed) * ease
             keep = mi.smoothstep(mi.CORRIDOR * 0.6, mi.CORRIDOR, dist)
             result = result + (sub - result) * keep
             # No causeway: a bridge's sea stays sea. Its ends ashore are carved like the road.
