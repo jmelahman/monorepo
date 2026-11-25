@@ -29,6 +29,11 @@ static const char* const PhoneBridgeHtml = R"HTML(<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#0d1016">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>Veloverse Phone Bridge</title>
 <style>
   :root{--bg:#0d1016;--card:#171b24;--bdr:#283040;--txt:#eef2f7;--mut:#9aa5b8;--acc:#4da3ff;--ok:#3fb950;--err:#f85149}
@@ -51,7 +56,10 @@ static const char* const PhoneBridgeHtml = R"HTML(<!DOCTYPE html>
 </style>
 </head>
 <body>
-<h1>Veloverse Phone Bridge</h1>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+  <h1>Veloverse Phone Bridge</h1>
+  <button id="btnInstall" class="sec" style="flex:0 0 auto;min-width:auto;padding:8px 12px;font-size:13px;display:none">Install App</button>
+</div>
 <div class="sub">Connect your trainer &amp; HR strap via phone Bluetooth &rarr; streams live to Veloverse.</div>
 
 <div class="card">
@@ -239,10 +247,56 @@ $('btnHR').onclick = async () => {
     log('HR connect error: ' + e);
   }
 };
+
+let deferredPrompt = null;
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredPrompt = e;
+  $('btnInstall').style.display = 'inline-block';
+});
+$('btnInstall').onclick = async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  $('btnInstall').style.display = 'none';
+};
 </script>
 </body>
 </html>
 )HTML";
+
+static const char* const PhoneBridgeManifest = R"JSON({
+  "name": "Veloverse Phone Bridge",
+  "short_name": "Veloverse",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d1016",
+  "theme_color": "#0d1016",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+})JSON";
+
+static const char* const PhoneBridgeIconSvg = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <rect width="192" height="192" rx="40" fill="#0d1016"/>
+  <circle cx="58" cy="126" r="28" fill="none" stroke="#4da3ff" stroke-width="10"/>
+  <circle cx="134" cy="126" r="28" fill="none" stroke="#4da3ff" stroke-width="10"/>
+  <path d="M58 126 L88 76 L124 76 L134 126 M88 76 L96 126 L58 126 M112 58 L130 58" fill="none" stroke="#eef2f7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>)SVG";
+
+static const char* const PhoneBridgeSwJs = R"JS(self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', e => e.respondWith(fetch(e.request)));
+)JS";
 
 bool ParseHex(const FString& Hex, Veloverse::Ble::Bytes& Out)
 {
@@ -532,6 +586,33 @@ struct FPhoneLink::FImpl : public FRunnable
 				       "Access-Control-Allow-Origin: *\r\n"
 				       "Content-Length: " + std::to_string(JsonOut.size()) + "\r\n"
 				       "Connection: close\r\n\r\n" + JsonOut;
+			}
+			else if (Req.rfind("GET /manifest.json", 0) == 0)
+			{
+				const std::string Body(PhoneBridgeManifest);
+				Resp = "HTTP/1.1 200 OK\r\n"
+				       "Content-Type: application/manifest+json\r\n"
+				       "Cache-Control: no-cache\r\n"
+				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
+				       "Connection: close\r\n\r\n" + Body;
+			}
+			else if (Req.rfind("GET /icon.svg", 0) == 0)
+			{
+				const std::string Body(PhoneBridgeIconSvg);
+				Resp = "HTTP/1.1 200 OK\r\n"
+				       "Content-Type: image/svg+xml\r\n"
+				       "Cache-Control: public, max-age=86400\r\n"
+				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
+				       "Connection: close\r\n\r\n" + Body;
+			}
+			else if (Req.rfind("GET /sw.js", 0) == 0)
+			{
+				const std::string Body(PhoneBridgeSwJs);
+				Resp = "HTTP/1.1 200 OK\r\n"
+				       "Content-Type: application/javascript; charset=utf-8\r\n"
+				       "Cache-Control: no-cache\r\n"
+				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
+				       "Connection: close\r\n\r\n" + Body;
 			}
 			else if (Req.rfind("GET /", 0) == 0)
 			{
