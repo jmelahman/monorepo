@@ -636,6 +636,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		}
 
 		// ---- Top middle: the ride so far -------------------------------------------------------------
+		const float CenterLeftEnd = 20.f + (bWorkout ? 300.f : 220.f) + 18.f;
+		const float CenterRightStart = W - 20.f - (bWorkout ? FMath::Min(370.f, W * 0.29f) : 220.f) - 18.f;
+		const float MaxCenterW = FMath::Max(220.f, CenterRightStart - CenterLeftEnd);
+		float CenterBottom = 74.f;
 		{
 			struct FItem
 			{
@@ -720,12 +724,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				}
 				return Sum;
 			};
-			// Available horizontal corridor between the top-left (power/workout) and top-right
-			// (route/plan) panels; wrap into two balanced rows on narrower screens so it never
-			// collides with either side panel.
-			const float LeftEnd = 20.f + (bWorkout ? 300.f : 220.f) + 18.f;
-			const float RightStart = W - 20.f - FMath::Min(370.f, W * 0.29f) - 18.f;
-			const float MaxCenterW = FMath::Max(220.f, RightStart - LeftEnd);
+			// Wrap into two balanced rows on narrower screens so it never collides with either side panel.
 			const float SingleW = RowWidth(0, Items.Num());
 			const bool bWrap = SingleW > MaxCenterW && Items.Num() >= 4;
 			const int32 Split = bWrap ? (Items.Num() + 1) / 2 : Items.Num();
@@ -735,12 +734,13 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const float RowStep = 48.f;
 			const float Tall = bWrap ? (54.f + RowStep) : 54.f;
 			const float Y = 20.f;
+			CenterBottom = Y + Tall;
 			// Prefer true screen centre when it fits cleanly between both side panels; otherwise
 			// centre within the corridor between them.
 			const float IdealX = (W - PanelW) * 0.5f;
-			const float X0 = (IdealX >= LeftEnd && IdealX + PanelW <= RightStart)
+			const float X0 = (IdealX >= CenterLeftEnd && IdealX + PanelW <= CenterRightStart)
 			                     ? IdealX
-			                     : LeftEnd + (MaxCenterW - PanelW) * 0.5f;
+			                     : CenterLeftEnd + (MaxCenterW - PanelW) * 0.5f;
 			P.Panel(X0, Y, PanelW, Tall, 12.f);
 			auto DrawRow = [&](int32 From, int32 To, float RowW, float RowY)
 			{
@@ -776,7 +776,14 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const FSlateFontInfo Name = P.Font("Bold", 16.f);
 			const FSlateFontInfo Soft = P.Font("Medium", 13.f);
 			const FLinearColor Ahead = Hex(0x3CCB7F), Behind = Hex(0xF0503C), Gold = Hex(0xF7D046);
-			const float Wide = 420.f, Tall = 50.f, X = (W - Wide) * 0.5f, Y = 82.f;
+			const float Wide = FMath::Clamp(MaxCenterW, 240.f, 420.f);
+			const float Tall = 50.f;
+			const float IdealX = (W - Wide) * 0.5f;
+			const float X = (IdealX >= CenterLeftEnd && IdealX + Wide <= CenterRightStart)
+			                    ? IdealX
+			                    : CenterLeftEnd + (MaxCenterW - Wide) * 0.5f;
+			const float Y = CenterBottom + 8.f;
+			const float MaxNameW = FMath::Max(80.f, Wide * 0.48f);
 			const TArray<FSegmentResult>& Results = Pawn->Segments.Results();
 			const FSegmentResult* Recent =
 				Results.Num() && Pawn->Elapsed - Results.Last().FinishedAt < 10.0 ? &Results.Last() : nullptr;
@@ -791,7 +798,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				P.Panel(X, Y, Wide, Tall, 12.f);
 				const bool bPr = Recent->Ranking.Pr(Recent->Effort.Seconds) || Recent->Ranking.Of == 1; // a first time sets the best
 				P.Text(X + 16.f, Y + 19.f, bPr ? TEXT("NEW BEST") : TEXT("SEGMENT DONE"), Label, bPr ? Gold : Dim);
-				P.Text(X + 16.f, Y + 41.f, Recent->Name, Name, Ink);
+				P.Text(X + 16.f, Y + 41.f, P.Fit(Recent->Name, Name, MaxNameW), Name, Ink);
 				FString Line = FString::Printf(TEXT("%s · %.0f W"), *Time(Recent->Effort.Seconds), Recent->Effort.AverageWatts);
 				if (bPr && Recent->Ranking.PreviousBest)
 				{
@@ -830,7 +837,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			{
 				P.Panel(X, Y, Wide, Tall, 12.f);
 				P.Text(X + 16.f, Y + 19.f, FString::Printf(TEXT("SEGMENT IN %s"), *Km(static_cast<float>(Live->ToGo)).ToUpper()), Label, Accent);
-				P.Text(X + 16.f, Y + 41.f, Live->Name, Name, Ink);
+				P.Text(X + 16.f, Y + 41.f, P.Fit(Live->Name, Name, MaxNameW), Name, Ink);
 				FString Line = FString::Printf(TEXT("%s at %.1f%%"), *Km(static_cast<float>(Live->Length)), Live->Grade * 100.0);
 				if (Live->Best)
 				{
