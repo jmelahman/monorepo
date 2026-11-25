@@ -50,7 +50,7 @@ PAINTS = {
     "navy": [0.03, 0.06, 0.16, 0.5, 0.0],
     "green": [0.04, 0.16, 0.08, 0.55, 0.0],
     "glass": [0.05, 0.07, 0.08, 0.1, 0.0],
-    "warm_glass": [0.95, 0.68, 0.32, 0.15, 0.0],
+    "warm_glass": [0.09, 0.11, 0.13, 0.12, 0.12],
     "copper": [0.18, 0.34, 0.28, 0.42, 0.72],
     "deck": [0.32, 0.25, 0.17, 0.85, 0.0],
 }
@@ -508,6 +508,8 @@ class Road:
         self.spans = r.get("bridges", [])
         hub = r.get("routes", {}).get("harbour")
         self.hub = np.array(hub, dtype=float) if hub else None
+        ha = r.get("hub_asphalt")
+        self.hub_asphalt = np.array(ha, dtype=bool) if ha else None
         every = np.vstack(
             [self.line[::5, :3]] + [np.array(e, dtype=float)[::5, :3] for e in r.get("extra", [])]
         )
@@ -2251,6 +2253,39 @@ def hamlets(out, g, bio, road, rng, taken):
             # Its ground cleared of trees (climb_world.trees skips stems in out.clear), the
             # ones between the houses kept, as a hamlet in a wood keeps its garden trees.
             out.clear.append([round(x, 1), round(y, 1), round(math.hypot(w, d) / 2 + 4, 1)])
+            # Lived-in yard dressing around cottages: garden bench, firewood log, yard stones.
+            if not barn:
+                rad = math.radians(yaw)
+                fx, fy = math.cos(rad), math.sin(rad)
+                rx, ry = -fy, fx
+                bx, by = x + fx * (w * 0.5 + 2.2), y + fy * (w * 0.5 + 2.2)
+                if float(road.dist(bx, by)) > 5.0:
+                    bench = ms("coast", "park_bench_wood")
+                    out.meshes.setdefault("hamlet_bench", bench)
+                    out.add(
+                        "Hamlets", "hamlet_bench", bx, by, float(g.z(bx, by)) - 0.02, yaw + 90.0
+                    )
+                lx, ly = x + rx * (d * 0.5 + 1.4), y + ry * (d * 0.5 + 1.4)
+                if float(road.dist(lx, ly)) > 5.0:
+                    log_m = ms("forest", "fallen_log")
+                    out.meshes.setdefault("hamlet_log", log_m)
+                    out.add("Hamlets", "hamlet_log", lx, ly, float(g.z(lx, ly)) - 0.05, yaw, 0.28)
+                stone_m = ms("mountain", "limestone_rocks")
+                out.meshes.setdefault("hamlet_stone", stone_m)
+                for si in range(3):
+                    ang = rad + (si - 1) * 0.65 + rng.uniform(-0.15, 0.15)
+                    sr = math.hypot(w, d) * 0.5 + rng.uniform(2.0, 4.5)
+                    sx, sy = x + math.cos(ang) * sr, y + math.sin(ang) * sr
+                    if float(road.dist(sx, sy)) > 5.0:
+                        out.add(
+                            "Hamlets",
+                            "hamlet_stone",
+                            sx,
+                            sy,
+                            float(g.z(sx, sy)) - 0.08,
+                            rng.uniform(0, 360),
+                            rng.uniform(0.22, 0.42),
+                        )
         mx = float(np.mean([p[0] for p in best]))
         my = float(np.mean([p[1] for p in best]))
         view = road_view(out, g, road, (mx, my, g.z(mx, my) + 3), (30.0, 300.0), 90.0)
@@ -3144,7 +3179,14 @@ def road_markings(out, g, bio, road):
         if b_xy:
             bridge_pts = cKDTree(np.vstack(b_xy))
 
-    def is_asphalt(px, py):
+    def is_asphalt(px, py, k_idx=None):
+        if (
+            k_idx is not None
+            and road.hub_asphalt is not None
+            and 0 <= k_idx < len(road.hub_asphalt)
+            and not bool(road.hub_asphalt[k_idx])
+        ):
+            return False
         if bio.best(px, py) in ("mountain", "heath", "desert"):
             return False
         if trail_pts is not None and trail_pts.query([px, py])[0] < 24.0:
@@ -3157,7 +3199,7 @@ def road_markings(out, g, bio, road):
         ux, uy, yaw, pitch = tangent_pitch(k)
         nx, ny = -uy, ux
         dist_h = math.hypot(px - hx, py - hy)
-        if has_bike and dist_h < 2200.0 and k % 160 == 60 and is_asphalt(px, py):
+        if has_bike and dist_h < 2200.0 and k % 160 == 60 and is_asphalt(px, py, k):
             # Mesh carries -0.57 m Y offset & 0.76x scale so +1.35 m centers at +0.78 m in the lane
             out.add(
                 "RoadMarkings",
@@ -3187,7 +3229,7 @@ def road_markings(out, g, bio, road):
             ):
                 kl = k - 25
                 lx, ly, lz = float(line[kl, 0]), float(line[kl, 1]), float(line[kl, 2])
-                if not is_asphalt(lx, ly):
+                if not is_asphalt(lx, ly, kl):
                     continue
                 lux, luy, lyaw, lpitch = tangent_pitch(kl)
                 lnx, lny = -luy, lux

@@ -301,7 +301,9 @@ def extra_runs(line, others, far=1.5):
         if on and start is None:
             start = k
         elif not on and start is not None:
-            out.append((start, k))
+            # Extend 5 m into the main road under UNDER sink so acute-angle forks have no
+            # triangular green corner notch between the branch and main road decks.
+            out.append((start - 5, k + 5))
             start = None
     return out
 
@@ -1768,6 +1770,17 @@ def main():
     with open(f"{OUT}/roundabouts.json", "w") as f:
         json.dump(roundabouts(plan, centres), f)
     print(f"road pieces {count}", flush=True)
+    hub_asphalt = None
+    if "harbour" in lines:
+        h_line, h_bridge = lines["harbour"]
+        h_ride = next(r for r in rides if r["key"] == "harbour")
+        h_trail = trail_mask(plan, h_line)
+        h_mask = np.zeros(len(h_line), bool)
+        for surf, a, b in surfaces(h_ride["stretches"], len(h_line), h_trail, h_line[:, 2]):
+            if surf == "asphalt":
+                h_mask[a:b] = True
+        h_mask &= ~h_bridge
+        hub_asphalt = h_mask.tolist()
     with open(f"{OUT}/routes.json", "w") as f:
         json.dump(
             {
@@ -1776,6 +1789,7 @@ def main():
                 # Every route at 1 m, and the road only the later covering routes ride.
                 "routes": {k: v[0].round(2).tolist() for k, v in lines.items()},
                 "extra": extra,
+                "hub_asphalt": hub_asphalt,
             },
             f,
         )

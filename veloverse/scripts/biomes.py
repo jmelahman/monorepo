@@ -296,11 +296,11 @@ PRESETS["world"] = {
             ("shared", "clovers", 8.0, 1500, 2500),
         ),
         "Desert": (
-            ("desert", "dry_grass", 2.0, 4000, 6000, (0.8, 1.5)),
-            ("desert", "dead_shrubs", 0.4, 6000, 9000, (0.8, 1.6)),
-            ("desert", "desert_american_plant_cactus_medium_11", 0.08, 9000, 12000, (1.0, 2.2)),
-            ("desert", "canyon_sandstone_boulder", 0.1, 9000, 12000, (0.8, 2.5)),
-            ("desert", "rock_sandstone", 0.4, 6000, 8000, (0.8, 2.0)),
+            ("desert", "dry_grass", 4.5, 4000, 6500, (0.8, 1.5)),
+            ("desert", "dead_shrubs", 1.3, 6000, 9500, (0.8, 1.6)),
+            ("desert", "desert_american_plant_cactus_medium_11", 0.14, 9000, 12000, (1.0, 2.2)),
+            ("desert", "canyon_sandstone_boulder", 0.14, 9000, 12000, (0.8, 2.5)),
+            ("desert", "rock_sandstone", 0.55, 6000, 8000, (0.8, 2.0)),
         ),
         # The Moor's heath (gap 8): heather cushions and tussocks (MI_Heath), crowberry,
         # lingonberry, sedge and cotton grass, taller turf volume, and stones.

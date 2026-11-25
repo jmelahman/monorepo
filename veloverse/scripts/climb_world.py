@@ -1586,10 +1586,10 @@ def feature_materials():
     master = g.finish(two_sided=True)
     gw = lib.Graph("M_FeatureWarmGlass", folder)
     gw.output(
-        gw.const((0.95, 0.72, 0.36)),
-        rough=0.14,
-        specular=0.6,
-        emissive=gw.const((2.2, 1.35, 0.48)),
+        gw.const((0.09, 0.11, 0.13)),
+        rough=0.12,
+        specular=0.75,
+        emissive=gw.const((0.02, 0.015, 0.008)),
     )
     warm_glass = gw.finish(two_sided=True)
     out = {}

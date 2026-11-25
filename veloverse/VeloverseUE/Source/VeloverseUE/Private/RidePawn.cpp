@@ -2869,7 +2869,7 @@ void ARidePawn::ApplyWeather()
 		const float Ev = FMath::Log2((W.Lux + 8000.f * W.Sky) / 2.5f);
 		Post->Settings.bOverride_AutoExposureMinBrightness = true;
 		Post->Settings.bOverride_AutoExposureMaxBrightness = true;
-		Post->Settings.AutoExposureMinBrightness = Ev - 3.8f;
+		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f;
 		Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known
