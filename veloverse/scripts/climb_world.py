@@ -934,11 +934,13 @@ def road_material():
     stile = island.tile_cm("forest", "soil_mud")
     soil = g.mask(g.sample(island.ms_texture("forest", "soil_mud", "D"), g.world_uv(stile)), "rgb")
     soil = g.mul(soil, g.const(ROAD_EDGE_SOIL))
-    colour = g.lerp(colour, soil, g.mul(g.mul(edge, 0.85), some))
+    # Kept roads (bridge decks, 120 m bridge approaches, Harbour Town) have wear=0 and stay
+    # crisp black asphalt with no dirt shoulder or ground-RVT soil bleed.
+    colour = g.lerp(colour, soil, g.mul(g.mul(edge, 0.85), wear))
     # Where the world's ground RVT covers it ("ground blend" 1), the last few cm fade into the
-    # ground's own colour, so the tarmac doesn't end on a line against sand or turf.
+    # ground's own colour, so rural tarmac doesn't end on a hard line against sand or turf.
     rim = g.saturate(g.mul(g.add(inside, g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
-    colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 0.0)))
+    colour = g.lerp(colour, _rvt_colour(g), g.mul(g.mul(rim, g.param("ground blend", 0.0)), wear))
     leaves = g.saturate(g.mul(g.add(g.world_noise(0.07, 0.0, 1.0, 2), -0.8), 7.0))
     leaves = g.mul(g.mul(leaves, g.lerp(g.const(0.2), g.const(1.0), edge)), some)
     # Once the road went dark, leaves at 0.11 read as pale ovals (v14): a shade off the tarmac, and
