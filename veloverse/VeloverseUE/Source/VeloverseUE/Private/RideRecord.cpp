@@ -52,6 +52,12 @@ TSharedRef<FJsonObject> SummaryJson(const Veloverse::FSummary& S)
 	O->SetNumberField(TEXT("average_ms"), S.AverageSpeed);
 	O->SetNumberField(TEXT("intensity"), S.Intensity);
 	O->SetNumberField(TEXT("tss"), S.Tss);
+	O->SetNumberField(TEXT("vi"), S.VariabilityIndex);
+	O->SetNumberField(TEXT("ef"), S.EfficiencyFactor);
+	if (S.bHasDecoupling)
+	{
+		O->SetNumberField(TEXT("decoupling_pct"), S.AerobicDecoupling);
+	}
 	TArray<TSharedPtr<FJsonValue>> Zones, Best;
 	for (const double Z : S.ZoneSeconds)
 	{
@@ -82,6 +88,18 @@ Veloverse::FSummary SummaryOf(const FJsonObject& O)
 	S.AverageSpeed = O.GetNumberField(TEXT("average_ms"));
 	S.Intensity = O.GetNumberField(TEXT("intensity"));
 	S.Tss = O.GetNumberField(TEXT("tss"));
+	double Opt = 0.0;
+	S.VariabilityIndex = O.TryGetNumberField(TEXT("vi"), Opt)
+	                         ? Opt
+	                         : (S.AverageWatts > 1.0 ? S.NormalizedWatts / S.AverageWatts : 0.0);
+	S.EfficiencyFactor = O.TryGetNumberField(TEXT("ef"), Opt)
+	                         ? Opt
+	                         : (S.AverageHeartRate > 1.0 ? S.NormalizedWatts / S.AverageHeartRate : 0.0);
+	if (O.TryGetNumberField(TEXT("decoupling_pct"), Opt))
+	{
+		S.AerobicDecoupling = Opt;
+		S.bHasDecoupling = true;
+	}
 	const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
 	if (O.TryGetArrayField(TEXT("zone_seconds"), Values))
 	{

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "GameFramework/GameUserSettings.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Progress.h"
 #include "RideMenu.h"
@@ -230,6 +231,9 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		{TEXT("routes"), Icons::Route, TEXT("Choose a route"),
 		 Route ? FString::Printf(TEXT("Now: %s"), *Route->Title) : FString::Printf(TEXT("%d routes across the islands"), Surveys.Num()),
 		 [M] { M->Show(ERideMenuPage::Routes); }},
+		{TEXT("workouts"), Icons::Workout, TEXT("Workouts"),
+		 FString::Printf(TEXT("%d structured workouts · ERG, slope & free"), Workouts.Num()),
+		 [M] { M->Show(ERideMenuPage::Workouts); }},
 		{TEXT("rides"), Icons::Pulse, TEXT("Ride history"),
 		 History.Num() == 0 ? TEXT("No saved rides yet")
 		                    : FString::Printf(TEXT("%d saved %s"), History.Num(),
@@ -247,21 +251,21 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		 [M] { M->Show(ERideMenuPage::Settings); }},
 		{TEXT("quit"), Icons::Leave, TEXT("Quit"), TEXT("Back to the desktop"), [M] { M->Controller()->Quit(); }},
 	};
-	float Y = 408.f;
+	float Y = 398.f;
 	for (const FItem& Item : Items)
 	{
 		// A card each, as the board has them: the icon, the name with a line under it, a chevron.
 		const float L = C.Lift(Item.Key); // lights up, and its chevron leans on
-		P.Round(120.f, Y, 560.f, 72.f, 12.f, WithAlpha(Night, 0.42f + 0.2f * L));
-		P.Border(120.f, Y, 560.f, 72.f, 12.f, InkA(0.1f + 0.1f * L));
-		P.Icon(Item.Icon, 144.f, Y + 22.f, 28.f, C.Accent, 1.8f);
-		P.Text(192.f, Mid(Y + 27.f, 21.f), Item.Label, P.Font("Medium", 21.f), Ink);
+		P.Round(120.f, Y, 560.f, 68.f, 12.f, WithAlpha(Night, 0.42f + 0.2f * L));
+		P.Border(120.f, Y, 560.f, 68.f, 12.f, InkA(0.1f + 0.1f * L));
+		P.Icon(Item.Icon, 144.f, Y + 20.f, 28.f, C.Accent, 1.8f);
+		P.Text(192.f, Mid(Y + 25.f, 21.f), Item.Label, P.Font("Medium", 21.f), Ink);
 		const FSlateFontInfo F = P.Font("Medium", 14.f);
-		P.Text(192.f, Mid(Y + 51.f, 14.f), P.Fit(Item.Value, F, 400.f), F, Soft);
-		P.Icon(Icons::Chevron, 680.f - 24.f - 20.f + 4.f * L, Y + 26.f, 20.f, InkA(0.4f + 0.6f * L), 2.f);
-		C.Ring(Item.Key, 120.f, Y, 560.f, 72.f, 12.f);
-		C.Hit(Item.Key, 120.f, Y, 560.f, 72.f).OnClick = Item.Click;
-		Y += 84.f;
+		P.Text(192.f, Mid(Y + 49.f, 14.f), P.Fit(Item.Value, F, 400.f), F, Soft);
+		P.Icon(Icons::Chevron, 680.f - 24.f - 20.f + 4.f * L, Y + 24.f, 20.f, InkA(0.4f + 0.6f * L), 2.f);
+		C.Ring(Item.Key, 120.f, Y, 560.f, 68.f, 12.f);
+		C.Hit(Item.Key, 120.f, Y, 560.f, 68.f).OnClick = Item.Click;
+		Y += 78.f;
 	}
 
 	// The last ride, to look back at: its name and three numbers, as the board has it.
@@ -1296,18 +1300,29 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const float TotalW = FMath::Max(RightEdge - Margin, 640.f);
 	const float Gap = 24.f;
 
-	// Period selector top right; level & XP bar beside the title (scaled so it never collides).
+	// Top right: Overview | Advanced mode switch + Period selector.
 	const TArray<FString> Periods = {TEXT("Week"), TEXT("Month"), TEXT("Year"), TEXT("All time")};
 	const float MinSeg = FMath::Clamp(C.W * 0.045f, 70.f, 88.f);
 	const float Sw = C.SegmentedWidth(Periods, 16.f, MinSeg);
 	const float PeriodX = RightEdge - Sw;
 	C.Segmented(TEXT("period"), PeriodX, 48.f, Periods, Period, [M](int32 I) { M->Period = I; }, 44.f, 16.f, MinSeg);
+	const TArray<FString> Views = {TEXT("Overview"), TEXT("Advanced")};
+	const float ViewMin = FMath::Clamp(C.W * 0.055f, 84.f, 108.f);
+	const float ViewW = C.SegmentedWidth(Views, 16.f, ViewMin);
+	const float ViewX = PeriodX - 16.f - ViewW;
+	C.Segmented(TEXT("stats_view"), ViewX, 48.f, Views, bStatsAdvanced ? 1 : 0,
+	            [M](int32 I)
+	            {
+		            M->bStatsAdvanced = (I == 1);
+		            M->StatsScroll = 0.f;
+	            },
+	            44.f, 16.f, ViewMin);
 	if (Pawn)
 	{
 		const Veloverse::FLevel Level = Veloverse::LevelFor(Pawn->Profile.Xp);
 		const float Lx = 140.f + P.Width(TEXT("Stats"), P.Serif(44.f)) + 28.f;
-		const float BarW = FMath::Clamp(PeriodX - 28.f - Lx, 120.f, 260.f);
-		if (PeriodX - 28.f - Lx >= 120.f)
+		const float BarW = FMath::Clamp(ViewX - 28.f - Lx, 120.f, 240.f);
+		if (ViewX - 28.f - Lx >= 120.f)
 		{
 			P.Text(Lx, 68.f, FString::Printf(TEXT("Level %d"), Level.Level), P.Font("Bold", 15.f), Ink);
 			P.Text(Lx + BarW, 68.f,
@@ -1325,6 +1340,13 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const float ScrollH = ScrollBottom - ScrollTop;
 	const float ScrollY = FMath::Clamp(StatsScroll, 0.f, FMath::Max(StatsScrollMax, 0.f));
 	StatsScroll = ScrollY;
+
+	if (bStatsAdvanced)
+	{
+		PaintStatsAdvanced(C, Margin, RightEdge, TotalW, ScrollTop, ScrollBottom, ScrollH, ScrollY);
+		return;
+	}
+
 	P.Out.PushClip(FSlateClippingZone(
 	    P.G.ToPaintGeometry(FVector2f((TotalW + 24.f) * P.S, ScrollH * P.S),
 	                        FSlateLayoutTransform(FVector2f((Margin - 8.f) * P.S, ScrollTop * P.S)))));
@@ -2208,6 +2230,939 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		const float TotalContentH = ScrollH + ReviewScrollMax;
 		const float ThumbH = FMath::Max(36.f, TrackH * (ScrollH / TotalContentH));
 		const float ThumbY = ScrollTop + 8.f + (TrackH - ThumbH) * (ScrollY / ReviewScrollMax);
+		P.Round(TrackX, ScrollTop + 8.f, 4.f, TrackH, 2.f, InkA(0.10f));
+		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.38f));
+	}
+}
+
+// ---- Workouts library ----------------------------------------------------------------------------
+
+namespace
+{
+void PaintWorkoutBlocks(const FPainter& P, const Veloverse::FWorkout& W, float Ftp, float Bias, float X, float Y,
+                        float Wd, float H, float Alpha = 0.92f)
+{
+	const double Total = FMath::Max(W.Seconds(), 1.0);
+	const double Scale = 1.0 + Bias;
+	double Peak = 1.15;
+	for (const Veloverse::FWorkoutStep& S : W.Steps)
+	{
+		if (!S.bFree)
+		{
+			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * Scale);
+		}
+	}
+	Peak = FMath::Max(Peak, 1.25);
+	const float Col = FMath::Max(2.f, Wd / 160.f);
+	size_t Idx = 0;
+	double StepStart = 0.0;
+	for (float Bx = 0.f; Bx < Wd; Bx += Col)
+	{
+		const double T = (Bx + Col * 0.5f) / Wd * Total;
+		while (Idx + 1 < W.Steps.size() && T >= StepStart + W.Steps[Idx].Seconds)
+		{
+			StepStart += W.Steps[Idx].Seconds;
+			++Idx;
+		}
+		const Veloverse::FWorkoutStep& S = W.Steps[Idx];
+		const double Share = S.bFree ? 0.5 : S.At(T - StepStart) * Scale;
+		const float BarH = FMath::Max(3.f, static_cast<float>(Share / Peak) * H);
+		const int32 Z = Veloverse::PowerZone(Share * Ftp, Ftp);
+		const FLinearColor ColBar = S.bFree ? InkA(0.28f) : Hex(ZoneHex[FMath::Clamp(Z, 0, 6)], Alpha);
+		P.Rect(X + Bx, Y + H - BarH, FMath::Min(Col, Wd - Bx), BarH, ColBar);
+	}
+}
+} // namespace
+
+void URideMenu::PaintWorkouts(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	ARidePawn* Pawn = C.Pawn;
+	Shade(P, C.W, 0.68f);
+	PaintHeader(C, TEXT("Workouts"));
+	if (!Pawn)
+	{
+		return;
+	}
+
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
+	const float TotalW = FMath::Max(RightEdge - Margin, 720.f);
+
+	// Top-right pills: FTP chip + Import .zwo, .erg, .mrc button.
+	{
+		const FString ImportLabel = TEXT("Import .zwo, .erg, .mrc");
+		const float ImportW = P.Width(ImportLabel, P.Font("Bold", 15.f)) + 52.f;
+		const float ImportX = RightEdge - ImportW;
+		const float LImp = C.Lift(TEXT("wk_import"));
+		P.Round(ImportX, 50.f, ImportW, 44.f, 10.f, InkA(0.08f + 0.08f * LImp));
+		P.Border(ImportX, 50.f, ImportW, 44.f, 10.f, InkA(0.18f));
+		P.Icon(Icons::Download, ImportX + 14.f, 63.f, 18.f, Ink);
+		P.Text(ImportX + 38.f, Mid(72.f, 15.f), ImportLabel, P.Font("Bold", 15.f), Ink);
+		C.Ring(TEXT("wk_import"), ImportX, 50.f, ImportW, 44.f, 10.f);
+		C.Hit(TEXT("wk_import"), ImportX, 50.f, ImportW, 44.f).OnClick = [M, Pawn]
+		{
+			const FString Dir = ARidePawn::WorkoutsFolder();
+			IFileManager::Get().MakeDirectory(*Dir, true);
+			FPlatformProcess::ExploreFolder(*Dir);
+			M->ReadWorkouts(Pawn->Ftp);
+		};
+
+		const FString FtpText = FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp);
+		const float FtpW = P.Width(FtpText, P.Font("Bold", 15.f)) + 34.f;
+		const float FtpX = ImportX - 12.f - FtpW;
+		const float LFtp = C.Lift(TEXT("wk_ftp"));
+		P.Round(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.07f + 0.08f * LFtp));
+		P.Border(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.16f));
+		P.Text(FtpX + FtpW * 0.5f, Mid(72.f, 15.f), FtpText, P.Font("Bold", 15.f), Ink, EAlign::Centre);
+		C.Ring(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f, 22.f);
+		C.Hit(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f).OnClick = [M]
+		{
+			M->Tab = ERideSettingsTab::Rider;
+			M->Show(ERideMenuPage::Settings);
+		};
+	}
+
+	// Category filter pills.
+	static const TCHAR* const FilterNames[7] = {TEXT("All"),        TEXT("Endurance"),     TEXT("Sweet spot"),
+	                                            TEXT("Threshold"),  TEXT("VO2 & sprints"), TEXT("Tests"),
+	                                            TEXT("Recovery")};
+	float Fx = Margin;
+	for (int32 I = 0; I < 7; ++I)
+	{
+		const bool bOn = WorkoutFilter == I;
+		const FString Key = FString::Printf(TEXT("wk_cat%d"), I);
+		const float Pw = P.Width(FilterNames[I], P.Font("Bold", 14.f)) + 30.f;
+		const float L = C.Lift(Key);
+		P.Round(Fx, 120.f, Pw, 36.f, 18.f, bOn ? C.Accent : InkA(0.07f + 0.06f * L));
+		if (!bOn)
+		{
+			P.Border(Fx, 120.f, Pw, 36.f, 18.f, InkA(0.14f));
+		}
+		P.Text(Fx + Pw * 0.5f, Mid(138.f, 14.f), FilterNames[I], P.Font("Bold", 14.f), bOn ? C.OnAccent : Ink,
+		       EAlign::Centre);
+		C.Ring(Key, Fx, 120.f, Pw, 36.f, 18.f);
+		C.Hit(Key, Fx, 120.f, Pw, 36.f).OnClick = [M, I]
+		{
+			M->WorkoutFilter = I;
+			M->WorkoutListScroll = 0.f;
+		};
+		Fx += Pw + 10.f;
+	}
+
+	// Build filtered index list.
+	TArray<int32> Filtered;
+	for (int32 I = 0; I < Workouts.Num(); ++I)
+	{
+		if (WorkoutFilter == 0 || static_cast<int32>(Workouts[I].Category) == WorkoutFilter - 1)
+		{
+			Filtered.Add(I);
+		}
+	}
+	int32 SelIdx = WorkoutSelected;
+	if (!Filtered.Contains(SelIdx) && Filtered.Num() > 0)
+	{
+		SelIdx = Filtered[0];
+	}
+
+	const float BodyTop = 176.f;
+	const float BodyBottom = 1036.f;
+	const float BodyH = BodyBottom - BodyTop;
+	const float ListW = FMath::Clamp(TotalW * 0.32f, 340.f, 520.f);
+	const float ColGap = FMath::Clamp(TotalW * 0.025f, 20.f, 40.f);
+	const float DetailX = Margin + ListW + ColGap;
+	const float DetailW = FMath::Max(RightEdge - DetailX, 380.f);
+
+	// Left column: scrollable workout library list.
+	const float CardH = 112.f, CardGap = 12.f;
+	const float ContentH = Filtered.Num() * (CardH + CardGap);
+	WorkoutListScrollMax = FMath::Max(0.f, ContentH - BodyH);
+	const float ScrollY = FMath::Clamp(WorkoutListScroll, 0.f, WorkoutListScrollMax);
+	WorkoutListScroll = ScrollY;
+
+	P.Out.PushClip(FSlateClippingZone(
+	    P.G.ToPaintGeometry(FVector2f(ListW * P.S, BodyH * P.S),
+	                        FSlateLayoutTransform(FVector2f(Margin * P.S, BodyTop * P.S)))));
+	for (int32 Row = 0; Row < Filtered.Num(); ++Row)
+	{
+		const int32 Idx = Filtered[Row];
+		const Veloverse::FWorkout& W = Workouts[Idx];
+		const float Cy = BodyTop + Row * (CardH + CardGap) - ScrollY;
+		if (Cy + CardH < BodyTop || Cy > BodyBottom)
+		{
+			continue;
+		}
+		const bool bSel = Idx == SelIdx;
+		const FString Key = FString::Printf(TEXT("wk_item%d"), Idx);
+		const float L = C.Lift(Key);
+		P.Round(Margin, Cy, ListW, CardH, 12.f,
+		        bSel ? WithAlpha(Night, 0.88f) : WithAlpha(Night, 0.56f + 0.14f * L));
+		P.Border(Margin, Cy, ListW, CardH, 12.f, bSel ? C.Accent : InkA(0.10f + 0.10f * L), bSel ? 2.f : 1.f);
+
+		const FString Name = UTF8_TO_TCHAR(W.Name.c_str());
+		P.Text(Margin + 18.f, Cy + 28.f, P.Fit(Name, P.Font("Bold", 18.f), ListW - 36.f), P.Font("Bold", 18.f), Ink);
+		const FString Meta = FString::Printf(TEXT("%.0f min  ·  %.0f TSS  ·  IF %.2f"), W.Seconds() / 60.0, W.Tss(),
+		                                     W.IntensityFactor());
+		P.Text(Margin + 18.f, Cy + 50.f, Meta, P.Font("Medium", 13.f), Muted);
+		PaintWorkoutBlocks(P, W, Pawn->Ftp, 0.f, Margin + 18.f, Cy + 64.f, ListW - 36.f, 34.f, bSel ? 0.95f : 0.72f);
+
+		C.Ring(Key, Margin, Cy, ListW, CardH, 12.f);
+		C.Hit(Key, Margin, Cy, ListW, CardH).OnClick = [M, Idx] { M->WorkoutSelected = Idx; };
+	}
+	P.Out.PopClip();
+
+	if (WorkoutListScrollMax > 1.f)
+	{
+		const float TrackX = Margin + ListW + 6.f;
+		const float TrackH = BodyH - 12.f;
+		const float ThumbH = FMath::Max(32.f, TrackH * (BodyH / (BodyH + WorkoutListScrollMax)));
+		const float ThumbY = BodyTop + 6.f + (TrackH - ThumbH) * (ScrollY / WorkoutListScrollMax);
+		P.Round(TrackX, BodyTop + 6.f, 4.f, TrackH, 2.f, InkA(0.10f));
+		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.36f));
+	}
+
+	// Right column: selected workout detail panel.
+	C.Panel(DetailX, BodyTop, DetailW, BodyH, 16.f, 0.80f);
+	if (!Workouts.IsValidIndex(SelIdx))
+	{
+		P.Text(DetailX + DetailW * 0.5f, BodyTop + BodyH * 0.5f, TEXT("No workouts in this category."),
+		       P.Font("Medium", 18.f), Muted, EAlign::Centre);
+		return;
+	}
+	const Veloverse::FWorkout& Sel = Workouts[SelIdx];
+	const float Dx0 = DetailX + 36.f, DInner = DetailW - 72.f, DRight = Dx0 + DInner;
+	const double Scale = 1.0 + WorkoutBiasChoice;
+
+	// Header: category kicker, title, description.
+	Label(P, Dx0, BodyTop + 38.f, UTF8_TO_TCHAR(Veloverse::WorkoutCategoryName(Sel.Category)), C.Accent);
+	P.Text(Dx0, BodyTop + 86.f, P.Fit(UTF8_TO_TCHAR(Sel.Name.c_str()), P.Serif(42.f), DInner), P.Serif(42.f), Ink);
+	P.Wrap(Dx0, BodyTop + 118.f, DInner, 24.f, UTF8_TO_TCHAR(Sel.Description.c_str()), P.Font("Medium", 16.f), Soft, 2);
+
+	// Large zone-coloured block profile chart + dashed FTP line + time ticks.
+	const float ChartY = BodyTop + 174.f, ChartH = 220.f;
+	P.Round(Dx0, ChartY, DInner, ChartH + 34.f, 12.f, InkA(0.04f));
+	const float PlotX = Dx0 + 18.f, PlotW = DInner - 36.f, PlotY = ChartY + 18.f, PlotH = ChartH - 18.f;
+	PaintWorkoutBlocks(P, Sel, Pawn->Ftp, WorkoutBiasChoice, PlotX, PlotY, PlotW, PlotH, 0.94f);
+	// Dashed FTP line.
+	double Peak = 1.25;
+	for (const Veloverse::FWorkoutStep& S : Sel.Steps)
+	{
+		if (!S.bFree)
+		{
+			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * Scale);
+		}
+	}
+	const float FtpY = PlotY + PlotH - static_cast<float>(1.0 / Peak) * PlotH;
+	P.Dashed({FVector2f(PlotX, FtpY), FVector2f(PlotX + PlotW, FtpY)}, InkA(0.42f), 1.5f, 6.f, 5.f);
+	P.Text(PlotX + PlotW, FtpY - 6.f, FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp), P.Font("Bold", 12.f), Muted,
+	       EAlign::Right);
+	// Time ticks.
+	const double TotalMin = Sel.Seconds() / 60.0;
+	const int32 TickStep = TotalMin <= 35.0 ? 5 : TotalMin <= 70.0 ? 15 : 30;
+	for (int32 Tm = 0; Tm <= FMath::CeilToInt(TotalMin); Tm += TickStep)
+	{
+		const float Tx = PlotX + PlotW * FMath::Clamp(static_cast<float>(Tm / FMath::Max(TotalMin, 1.0)), 0.f, 1.f);
+		P.Text(Tx, PlotY + PlotH + 22.f, FString::Printf(TEXT("%dm"), Tm), P.Font("Medium", 12.f), Muted,
+		       Tm == 0 ? EAlign::Left : (Tm >= TotalMin - 1.0 ? EAlign::Right : EAlign::Centre));
+	}
+
+	// 4-stat strip: TIME, TSS, IF, TOP TARGET.
+	const float StatY = ChartY + ChartH + 66.f;
+	const float StatColW = DInner / 4.f;
+	const double TopW = Sel.PeakShare() * Scale * Pawn->Ftp;
+	const double ScaledIf = Sel.IntensityFactor() * Scale;
+	const double ScaledTss = Sel.Seconds() * ScaledIf * ScaledIf / 3600.0 * 100.0;
+	Stat(P, Dx0 + StatColW * 0.f, StatY, FString::Printf(TEXT("%.0f"), Sel.Seconds() / 60.0), TEXT("min"), TEXT("Time"),
+	     32.f);
+	Stat(P, Dx0 + StatColW * 1.f, StatY, FString::Printf(TEXT("%.0f"), ScaledTss), TEXT(""), TEXT("TSS"), 32.f);
+	Stat(P, Dx0 + StatColW * 2.f, StatY, FString::Printf(TEXT("%.2f"), ScaledIf), TEXT(""), TEXT("IF"), 32.f);
+	Stat(P, Dx0 + StatColW * 3.f, StatY, TopW > 1.0 ? FString::Printf(TEXT("%.0f"), TopW) : TEXT("Free"),
+	     TopW > 1.0 ? TEXT("W") : TEXT(""), TEXT("Top target"), 32.f);
+
+	// 3 trainer mode cards: ERG, Slope, Terrain-matched.
+	const float ModeY = StatY + 56.f;
+	Label(P, Dx0, ModeY, TEXT("Trainer mode"));
+	static const TCHAR* const ModeTitles[3] = {TEXT("ERG"), TEXT("Slope"), TEXT("Terrain-matched")};
+	static const TCHAR* const ModeDesc[3] = {TEXT("Trainer holds each block's target watts automatically."),
+	                                         TEXT("Flat 0% resistance; shift gears to hit each target."),
+	                                         TEXT("Road climbs & descents stay on; targets shown on HUD.")};
+	const float ModeCardGap = 14.f;
+	const float ModeCardW = (DInner - 2.f * ModeCardGap) / 3.f;
+	const float ModeCardH = 104.f;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const float Mx = Dx0 + I * (ModeCardW + ModeCardGap);
+		const float My = ModeY + 14.f;
+		const bool bOn = WorkoutModeChoice == I;
+		const FString Key = FString::Printf(TEXT("wk_mode%d"), I);
+		const float L = C.Lift(Key);
+		P.Round(Mx, My, ModeCardW, ModeCardH, 12.f, bOn ? WithAlpha(C.Accent, 0.14f) : InkA(0.05f + 0.05f * L));
+		P.Border(Mx, My, ModeCardW, ModeCardH, 12.f, bOn ? C.Accent : InkA(0.14f), bOn ? 2.f : 1.f);
+		P.Text(Mx + 16.f, My + 30.f, ModeTitles[I], P.Font("Bold", 17.f), bOn ? C.Accent : Ink);
+		P.Wrap(Mx + 16.f, My + 54.f, ModeCardW - 32.f, 18.f, ModeDesc[I], P.Font("Medium", 13.f), Soft, 2);
+		C.Ring(Key, Mx, My, ModeCardW, ModeCardH, 12.f);
+		C.Hit(Key, Mx, My, ModeCardW, ModeCardH).OnClick = [M, I] { M->WorkoutModeChoice = I; };
+	}
+
+	// Bottom action bar: Intensity stepper, Route picker pill, Start workout CTA.
+	const float FootY = BodyBottom - 84.f;
+	P.Rect(Dx0, FootY - 18.f, DInner, 1.f, InkA(0.08f));
+
+	// - 100% INTENSITY + stepper
+	const float StepH = 54.f;
+	const float BtnW = 46.f;
+	const float MidW = 108.f;
+	P.Round(Dx0, FootY, BtnW + MidW + BtnW, StepH, 10.f, InkA(0.06f));
+	P.Border(Dx0, FootY, BtnW + MidW + BtnW, StepH, 10.f, InkA(0.14f));
+	{
+		const float Lm = C.Lift(TEXT("wk_minus"));
+		P.Round(Dx0, FootY, BtnW, StepH, 10.f, InkA(0.06f * Lm));
+		P.Text(Dx0 + BtnW * 0.5f, Mid(FootY + StepH * 0.5f, 22.f), TEXT("−"), P.Font("Bold", 22.f), Ink, EAlign::Centre);
+		C.Ring(TEXT("wk_minus"), Dx0, FootY, BtnW, StepH, 10.f);
+		C.Hit(TEXT("wk_minus"), Dx0, FootY, BtnW, StepH).OnClick = [M]
+		{ M->WorkoutBiasChoice = FMath::Max(-0.50f, M->WorkoutBiasChoice - 0.05f); };
+
+		P.Text(Dx0 + BtnW + MidW * 0.5f, FootY + 26.f, FString::Printf(TEXT("%.0f%%"), Scale * 100.0),
+		       P.Font("Bold", 18.f), Ink, EAlign::Centre);
+		P.Text(Dx0 + BtnW + MidW * 0.5f, FootY + 44.f, TEXT("INTENSITY"), P.Font("Bold", 10.f, 0.12f), Muted,
+		       EAlign::Centre);
+
+		const float Px = Dx0 + BtnW + MidW;
+		const float Lp = C.Lift(TEXT("wk_plus"));
+		P.Round(Px, FootY, BtnW, StepH, 10.f, InkA(0.06f * Lp));
+		P.Text(Px + BtnW * 0.5f, Mid(FootY + StepH * 0.5f, 22.f), TEXT("+"), P.Font("Bold", 22.f), Ink, EAlign::Centre);
+		C.Ring(TEXT("wk_plus"), Px, FootY, BtnW, StepH, 10.f);
+		C.Hit(TEXT("wk_plus"), Px, FootY, BtnW, StepH).OnClick = [M]
+		{ M->WorkoutBiasChoice = FMath::Min(0.50f, M->WorkoutBiasChoice + 0.05f); };
+	}
+
+	// Route picker pill (cycles through available routes).
+	const float RouteX = Dx0 + BtnW + MidW + BtnW + 14.f;
+	const float StartW = 240.f;
+	const float RouteW = FMath::Max(160.f, DRight - StartW - 14.f - RouteX);
+	const FRouteSurvey* CurRoute = SurveyOf(Pawn->Track);
+	const FString RouteLabel = CurRoute ? CurRoute->Title : FString(TEXT("Harbour Isle"));
+	{
+		const float Lr = C.Lift(TEXT("wk_route"));
+		P.Round(RouteX, FootY, RouteW, StepH, 10.f, InkA(0.06f + 0.06f * Lr));
+		P.Border(RouteX, FootY, RouteW, StepH, 10.f, InkA(0.14f));
+		P.Icon(Icons::Route, RouteX + 14.f, FootY + 17.f, 20.f, C.Accent);
+		P.Text(RouteX + 42.f, FootY + 22.f, TEXT("ROUTE"), P.Font("Bold", 10.f, 0.12f), Muted);
+		P.Text(RouteX + 42.f, FootY + 42.f, P.Fit(RouteLabel, P.Font("Bold", 15.f), RouteW - 60.f), P.Font("Bold", 15.f),
+		       Ink);
+		C.Ring(TEXT("wk_route"), RouteX, FootY, RouteW, StepH, 10.f);
+		C.Hit(TEXT("wk_route"), RouteX, FootY, RouteW, StepH).OnClick = [Pawn]
+		{
+			if (Pawn->Routes.Num() > 1)
+			{
+				const int32 Next = (Pawn->RouteIndex() + 1) % Pawn->Routes.Num();
+				Pawn->UseRoute(Next);
+			}
+		};
+	}
+
+	// Primary Start workout button.
+	C.Button(TEXT("wk_start"), DRight - StartW, FootY, StartW, StepH, TEXT("Start workout"), EButton::Primary,
+	         [M, Pawn, SelIdx]
+	         {
+		         if (M->Workouts.IsValidIndex(SelIdx))
+		         {
+			         Pawn->WorkoutMode = static_cast<ARidePawn::EWorkoutTrainerMode>(M->WorkoutModeChoice);
+			         Pawn->bErg = (Pawn->WorkoutMode == ARidePawn::EWorkoutTrainerMode::Erg);
+			         Pawn->Profile.bErg = Pawn->bErg;
+			         Pawn->StartWorkout(M->Workouts[SelIdx]);
+			         Pawn->WorkoutBias = M->WorkoutBiasChoice;
+			         M->Controller()->Ride();
+		         }
+	         },
+	         Icons::Arrow);
+}
+
+// ---- Finish workout summary ----------------------------------------------------------------------
+
+void URideMenu::PaintWorkoutDone(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	ARidePawn* Pawn = C.Pawn;
+	Shade(P, C.W, 0.78f);
+	if (!Pawn)
+	{
+		return;
+	}
+
+	const Veloverse::FWorkoutPlayer& Player = Pawn->Workout;
+	const Veloverse::FWorkout& Plan = Player.Workout();
+	const Veloverse::FSummary LiveSummary = Pawn->Recorder.Summary(Pawn->Ftp);
+	const double Compliance = Player.OverallCompliance() * 100.0;
+
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
+	const float TotalW = FMath::Max(RightEdge - Margin, 760.f);
+
+	// Header: kicker, Serif title, subtitle.
+	Label(P, Margin, 56.f, TEXT("Workout · Done"), C.Accent);
+	const FString Title = Plan.Name.empty() ? FString(TEXT("Workout complete")) : FString(UTF8_TO_TCHAR(Plan.Name.c_str()));
+	P.Text(Margin, 114.f, P.Fit(Title, P.Serif(54.f), TotalW), P.Serif(54.f), Ink);
+	static const TCHAR* const ModeLabels[3] = {TEXT("ERG mode"), TEXT("Slope mode"), TEXT("Terrain-matched")};
+	const int32 MIdx = FMath::Clamp(static_cast<int32>(Pawn->WorkoutMode), 0, 2);
+	P.Text(Margin, 148.f,
+	       FString::Printf(TEXT("%s  ·  %.0f%% on target  ·  %s"),
+	                       UTF8_TO_TCHAR(Veloverse::WorkoutCategoryName(Plan.Category)), Compliance, ModeLabels[MIdx]),
+	       P.Font("Medium", 17.f), Soft);
+
+	// Two columns below header.
+	const float TopY = 180.f;
+	const float FootY = 964.f;
+	const float BodyH = FootY - TopY - 24.f;
+	const float LeftW = FMath::RoundToFloat(TotalW * 0.56f);
+	const float Gap = 28.f;
+	const float RightX = Margin + LeftW + Gap;
+	const float RightW = TotalW - LeftW - Gap;
+
+	// Left column: 6-stat strip + target vs actual overlay chart.
+	C.Panel(Margin, TopY, LeftW, 184.f, 14.f, 0.80f);
+	{
+		const float Sx0 = Margin + 28.f, Sw = (LeftW - 56.f) / 3.f;
+		const float R1 = TopY + 58.f, R2 = TopY + 138.f;
+		const double PlannedTss = Plan.Tss();
+		const int32 XpEarned = FMath::Max(100, FMath::RoundToInt(LiveSummary.Metres / 100.0 + LiveSummary.Climbed + 100.0));
+		Stat(P, Sx0 + Sw * 0.f, R1, Clock(LiveSummary.Seconds > 0.0 ? LiveSummary.Seconds : Plan.Seconds(), false),
+		     TEXT(""), TEXT("Time"), 30.f);
+		Stat(P, Sx0 + Sw * 1.f, R1, FString::Printf(TEXT("%.0f"), LiveSummary.Tss),
+		     FString::Printf(TEXT("/ %.0f"), PlannedTss), TEXT("TSS"), 30.f);
+		Stat(P, Sx0 + Sw * 2.f, R1, FString::Printf(TEXT("%.0f"), LiveSummary.NormalizedWatts),
+		     FString::Printf(TEXT("W · IF %.2f"), LiveSummary.Intensity), TEXT("Normalized"), 30.f);
+		Stat(P, Sx0 + Sw * 0.f, R2,
+		     LiveSummary.AverageHeartRate > 0.0 ? FString::Printf(TEXT("%.0f"), LiveSummary.AverageHeartRate)
+		                                        : TEXT("–"),
+		     LiveSummary.AverageHeartRate > 0.0 ? TEXT("bpm") : TEXT(""), TEXT("Avg heart"), 30.f);
+		Stat(P, Sx0 + Sw * 1.f, R2, FString::Printf(TEXT("%.0f"), LiveSummary.Kilojoules), TEXT("kJ"), TEXT("Work"),
+		     30.f);
+		Stat(P, Sx0 + Sw * 2.f, R2, FString::Printf(TEXT("+%d"), XpEarned), TEXT("XP"), TEXT("Earned"), 30.f);
+	}
+
+	// Target blocks + white 10 s actual power trace overlay.
+	const float ChartY = TopY + 204.f;
+	const float ChartH = BodyH - 204.f;
+	C.Panel(Margin, ChartY, LeftW, ChartH, 14.f, 0.80f);
+	P.Text(Margin + 28.f, ChartY + 38.f, TEXT("Target vs actual power"), P.Font("Bold", 19.f), Ink);
+	P.Text(Margin + LeftW - 28.f, ChartY + 36.f, TEXT("10 s average"), P.Font("Medium", 13.f), Muted, EAlign::Right);
+	const float PlotX = Margin + 28.f, PlotW = LeftW - 56.f, PlotY = ChartY + 62.f, PlotH = ChartH - 102.f;
+	PaintWorkoutBlocks(P, Plan, Pawn->Ftp, Pawn->WorkoutBias, PlotX, PlotY, PlotW, PlotH, 0.42f);
+	// Compute shared vertical scale for FTP line & actual trace.
+	double Peak = 1.25;
+	const double Scale = 1.0 + Pawn->WorkoutBias;
+	for (const Veloverse::FWorkoutStep& S : Plan.Steps)
+	{
+		if (!S.bFree)
+		{
+			Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End) * Scale);
+		}
+	}
+	const float FtpY = PlotY + PlotH - static_cast<float>(1.0 / Peak) * PlotH;
+	P.Dashed({FVector2f(PlotX, FtpY), FVector2f(PlotX + PlotW, FtpY)}, InkA(0.35f), 1.5f, 6.f, 5.f);
+	P.Text(PlotX + PlotW, FtpY - 6.f, FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp), P.Font("Bold", 12.f), Muted,
+	       EAlign::Right);
+	// White actual power trace overlaid.
+	const std::vector<double>& Trace = Player.ActualTrace10s();
+	if (Trace.size() >= 2)
+	{
+		const double PeakW = Peak * FMath::Max(Pawn->Ftp, 1.f);
+		TArray<FVector2f> Pts;
+		Pts.Reserve(static_cast<int32>(Trace.size()));
+		for (size_t I = 0; I < Trace.size(); ++I)
+		{
+			const float Share = static_cast<float>(I) / static_cast<float>(Trace.size() - 1);
+			const float V = FMath::Clamp(static_cast<float>(Trace[I] / PeakW), 0.f, 1.f);
+			Pts.Add(FVector2f(PlotX + PlotW * Share, PlotY + PlotH * (1.f - V)));
+		}
+		P.Lines(Pts, FLinearColor::White, 2.4f);
+	}
+	P.Rect(PlotX, PlotY + PlotH, PlotW, 1.f, InkA(0.18f));
+	P.Text(PlotX, PlotY + PlotH + 22.f, TEXT("0m"), P.Font("Medium", 12.f), Muted);
+	P.Text(PlotX + PlotW, PlotY + PlotH + 22.f, FString::Printf(TEXT("%.0fm"), Plan.Seconds() / 60.0),
+	       P.Font("Medium", 12.f), Muted, EAlign::Right);
+
+	// Right column: per-block compliance table + coaching insight / Ramp test FTP update.
+	C.Panel(RightX, TopY, RightW, BodyH, 14.f, 0.80f);
+	const float Rx0 = RightX + 28.f, RInner = RightW - 56.f, RRight = Rx0 + RInner;
+	P.Text(Rx0, TopY + 38.f, TEXT("Block compliance"), P.Font("Bold", 19.f), Ink);
+	const float ColTarget = Rx0 + RInner * 0.44f;
+	const float ColYours = Rx0 + RInner * 0.62f;
+	const float ColBar = Rx0 + RInner * 0.72f;
+	const float BarW = RRight - ColBar - 44.f;
+	const FSlateFontInfo HeadF = P.Font("Bold", 11.f, 0.10f);
+	P.Text(Rx0, TopY + 68.f, TEXT("BLOCK"), HeadF, Muted);
+	P.Text(ColTarget, TopY + 68.f, TEXT("TARGET"), HeadF, Muted, EAlign::Right);
+	P.Text(ColYours, TopY + 68.f, TEXT("YOURS"), HeadF, Muted, EAlign::Right);
+	P.Text(RRight, TopY + 68.f, TEXT("ON TARGET"), HeadF, Muted, EAlign::Right);
+	P.Rect(Rx0, TopY + 78.f, RInner, 1.f, InkA(0.10f));
+
+	const float InsightH = Plan.bRampTest ? 132.f : 86.f;
+	const float TableTop = TopY + 84.f;
+	const float TableBottom = TopY + BodyH - InsightH - 16.f;
+	const float TableH = FMath::Max(120.f, TableBottom - TableTop);
+	const float RowH = 42.f;
+	const std::vector<Veloverse::FWorkoutBlockStat>& Stats = Player.BlockStats();
+	const int32 NumRows = static_cast<int32>(FMath::Min(Plan.Steps.size(), Stats.size()));
+	WorkoutDoneScrollMax = FMath::Max(0.f, NumRows * RowH - TableH);
+	const float ScrollY = FMath::Clamp(WorkoutDoneScroll, 0.f, WorkoutDoneScrollMax);
+	WorkoutDoneScroll = ScrollY;
+
+	P.Out.PushClip(FSlateClippingZone(
+	    P.G.ToPaintGeometry(FVector2f(RInner * P.S, TableH * P.S),
+	                        FSlateLayoutTransform(FVector2f(Rx0 * P.S, TableTop * P.S)))));
+	for (int32 I = 0; I < NumRows; ++I)
+	{
+		const float Ry = TableTop + I * RowH - ScrollY;
+		if (Ry + RowH < TableTop || Ry > TableBottom)
+		{
+			continue;
+		}
+		const Veloverse::FWorkoutStep& S = Plan.Steps[I];
+		const Veloverse::FWorkoutBlockStat& B = Stats[I];
+		const float Cy = Ry + RowH * 0.5f;
+		const FString BName = S.Label.empty() ? FString::Printf(TEXT("Block %d"), I + 1)
+		                                      : FString(UTF8_TO_TCHAR(S.Label.c_str()));
+		const double Pct = B.Compliance() * 100.0;
+		const FLinearColor BarCol = Pct >= 85.0 ? Ok : Hex(0xF7D046);
+		P.Text(Rx0, Mid(Cy, 15.f), P.Fit(BName, P.Font("Medium", 15.f), ColTarget - Rx0 - 64.f), P.Font("Medium", 15.f),
+		       Ink);
+		P.Text(ColTarget, Mid(Cy, 15.f), S.bFree ? TEXT("Free") : FString::Printf(TEXT("%.0f W"), B.TargetAvg()),
+		       P.Font("Medium", 15.f), Soft, EAlign::Right);
+		P.Text(ColYours, Mid(Cy, 15.f), B.Seconds > 0.5 ? FString::Printf(TEXT("%.0f W"), B.ActualAvg()) : TEXT("–"),
+		       P.Font("Bold", 15.f), Ink, EAlign::Right);
+		if (BarW > 24.f)
+		{
+			P.Round(ColBar, Cy - 4.f, BarW, 8.f, 4.f, InkA(0.10f));
+			P.Round(ColBar, Cy - 4.f, FMath::Max(4.f, BarW * static_cast<float>(B.Compliance())), 8.f, 4.f, BarCol);
+		}
+		P.Text(RRight, Mid(Cy, 14.f), FString::Printf(TEXT("%.0f%%"), Pct), P.Font("Bold", 14.f), BarCol,
+		       EAlign::Right);
+		P.Rect(Rx0, Ry + RowH - 1.f, RInner, 1.f, InkA(0.06f));
+	}
+	P.Out.PopClip();
+
+	// Coaching insight / Ramp test estimated FTP box.
+	const float InsY = TableBottom + 10.f;
+	P.Round(Rx0, InsY, RInner, InsightH - 10.f, 10.f, InkA(0.05f));
+	if (Plan.bRampTest && LiveSummary.Best[1] > 1.0)
+	{
+		const float NewFtp = FMath::RoundToFloat(static_cast<float>(LiveSummary.Best[1] * 0.75));
+		P.Text(Rx0 + 16.f, InsY + 28.f, FString::Printf(TEXT("Estimated FTP: %.0f W (75%% of best 1 min)"), NewFtp),
+		       P.Font("Bold", 16.f), C.Accent);
+		P.Text(Rx0 + 16.f, InsY + 52.f, FString::Printf(TEXT("Current profile FTP is %.0f W."), Pawn->Ftp),
+		       P.Font("Medium", 14.f), Soft);
+		C.Button(TEXT("wk_apply_ftp"), Rx0 + 16.f, InsY + 66.f, 220.f, 40.f,
+		         FString::Printf(TEXT("Update FTP to %.0f W"), NewFtp), EButton::Primary,
+		         [Pawn, NewFtp]
+		         {
+			         FRideProfile Pr = Pawn->Profile;
+			         Pr.Ftp = NewFtp;
+			         Pawn->SetProfile(Pr);
+		         });
+	}
+	else
+	{
+		const FString Note =
+		    Compliance >= 90.0
+		        ? FString::Printf(TEXT("Locked in: %.0f%% on target across the session. Strong pacing."), Compliance)
+		    : Compliance >= 75.0
+		        ? FString::Printf(TEXT("Solid work: %.0f%% on target. Keep cadence steady on the harder blocks."),
+		                          Compliance)
+		        : FString::Printf(TEXT("%.0f%% on target. Try trimming intensity 5%% next time if blocks felt steep."),
+		                          Compliance);
+		P.Wrap(Rx0 + 16.f, InsY + 26.f, RInner - 32.f, 22.f, Note, P.Font("Medium", 15.f), Soft, 2);
+	}
+
+	// Footer actions: Keep riding, Review the ride, Finish.
+	const float BtnH = 54.f;
+	C.Button(TEXT("wk_keep"), Margin, FootY, 220.f, BtnH, TEXT("Keep riding"), EButton::Outline,
+	         [M, Pawn]
+	         {
+		         Pawn->EndWorkout();
+		         M->Controller()->Resume();
+	         });
+	C.Button(TEXT("wk_review"), Margin + 236.f, FootY, 240.f, BtnH, TEXT("Review the ride"), EButton::Primary,
+	         [M] { M->Controller()->EndRide(); }, Icons::Stats);
+	C.Button(TEXT("wk_finish"), RightEdge - 200.f, FootY, 200.f, BtnH, TEXT("Finish"), EButton::Quiet,
+	         [M, Pawn]
+	         {
+		         Pawn->EndRide();
+		         M->Controller()->Restart();
+	         },
+	         Icons::Exit);
+}
+
+// ---- Advanced statistics -------------------------------------------------------------------------
+
+void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEdge, float TotalW, float ScrollTop,
+                                   float ScrollBottom, float ScrollH, float ScrollY) const
+{
+	const FPainter& P = C.P;
+	const ARidePawn* Pawn = C.Pawn;
+	const float Gap = 24.f;
+	const float WeightKg = Pawn && Pawn->Profile.WeightKg > 20.f ? Pawn->Profile.WeightKg : 80.f;
+
+	P.Out.PushClip(FSlateClippingZone(
+	    P.G.ToPaintGeometry(FVector2f((TotalW + 24.f) * P.S, ScrollH * P.S),
+	                        FSlateLayoutTransform(FVector2f((Margin - 8.f) * P.S, ScrollTop * P.S)))));
+
+	float CurY = 132.f - ScrollY;
+
+	// Top KPI strip: Pw:Hr Decoupling, Efficiency Factor, Variability Index, CTL Ramp Rate.
+	{
+		const bool bWrap = TotalW < 1040.f;
+		const int32 Cols = bWrap ? 2 : 4;
+		const float RowHt = 114.f;
+		const float Ht = bWrap ? RowHt * 2.f : 122.f;
+		const float Cw = TotalW / static_cast<float>(Cols);
+		C.Panel(Margin, CurY, TotalW, Ht, 16.f);
+
+		struct FKpi
+		{
+			FString Title, Val, Sub;
+			FLinearColor Col;
+		};
+		const FLinearColor DriftCol = AdvDecouplingCount == 0        ? Muted
+		                              : AdvAvgDecoupling < 5.0       ? Ok
+		                              : AdvAvgDecoupling < 8.0       ? Hex(0xF7D046)
+		                                                             : Heart;
+		const FString DriftSub = AdvDecouplingCount == 0
+		                             ? TEXT("Needs HR ride >= 10 min")
+		                             : (AdvAvgDecoupling < 5.0
+		                                    ? FString::Printf(TEXT("< 5%% strong base (%d rides)"), AdvDecouplingCount)
+		                                : AdvAvgDecoupling < 8.0
+		                                    ? FString::Printf(TEXT("Moderate drift (%d rides)"), AdvDecouplingCount)
+		                                    : FString::Printf(TEXT("High drift · build Z2 (%d rides)"), AdvDecouplingCount));
+		const FString ViSub = AdvAvgVi <= 0.0   ? TEXT("NP / Avg power")
+		                      : AdvAvgVi < 1.06 ? TEXT("Steady pacing (TT / ERG)")
+		                      : AdvAvgVi < 1.13 ? TEXT("Rolling / variable")
+		                                        : TEXT("Surgy / stochastic");
+		const FLinearColor RampCol = AdvRampRate > 7.0    ? Heart
+		                             : AdvRampRate >= 2.0 ? Ok
+		                             : AdvRampRate < -3.0 ? Sky
+		                                                  : Ink;
+		const FString RampSub = AdvRampRate > 7.0    ? TEXT("High ramp · watch fatigue")
+		                        : AdvRampRate >= 2.0 ? TEXT("Productive fitness build")
+		                        : AdvRampRate < -3.0 ? TEXT("Tapering / recovering")
+		                                             : TEXT("Maintaining fitness");
+
+		const FKpi Kpis[4] = {
+			{TEXT("Heart-rate drift (Pw:Hr)"),
+			 AdvDecouplingCount > 0 ? FString::Printf(TEXT("%+.1f%%"), AdvAvgDecoupling) : TEXT("–"), DriftSub,
+			 DriftCol},
+			{TEXT("Efficiency factor (EF)"),
+			 AdvAvgEf > 0.0 ? FString::Printf(TEXT("%.2f"), AdvAvgEf) : TEXT("–"),
+			 AdvBestEf > 0.0 ? FString::Printf(TEXT("NP ÷ HR · Best %.2f"), AdvBestEf) : TEXT("NP ÷ Avg HR (90d)"),
+			 Sky},
+			{TEXT("Variability index (VI)"),
+			 AdvAvgVi > 0.0 ? FString::Printf(TEXT("%.2f"), AdvAvgVi) : TEXT("–"), ViSub, Ink},
+			{TEXT("Fitness ramp rate"), FString::Printf(TEXT("%+.1f /wk"), AdvRampRate), RampSub, RampCol},
+		};
+		for (int32 I = 0; I < 4; ++I)
+		{
+			const int32 Col = I % Cols;
+			const int32 RowIdx = I / Cols;
+			const float Cx = Margin + Col * Cw;
+			const float Ry = CurY + RowIdx * RowHt;
+			if (Col > 0)
+			{
+				P.Rect(Cx, Ry + 1.f, 1.f, (bWrap ? RowHt : Ht) - 2.f, InkA(0.08f));
+			}
+			if (bWrap && RowIdx == 1 && Col == 0)
+			{
+				P.Rect(Margin + 1.f, Ry, TotalW - 2.f, 1.f, InkA(0.08f));
+			}
+			P.Text(Cx + 24.f, Ry + 32.f, P.Fit(Kpis[I].Title, P.Font("Medium", 14.f), Cw - 40.f),
+			       P.Font("Medium", 14.f), Muted);
+			P.Text(Cx + 24.f, Ry + 76.f, Kpis[I].Val, P.Font("Bold", 34.f), Kpis[I].Col);
+			P.Text(Cx + 24.f, Ry + 100.f, P.Fit(Kpis[I].Sub, P.Font("Medium", 13.f), Cw - 40.f), P.Font("Medium", 13.f),
+			       Soft);
+		}
+		CurY += Ht + Gap;
+	}
+
+	// Row 1: Pw:Hr Heart-Rate Drift chart + Efficiency Factor trend (side-by-side >= 1160, else stacked).
+	const float Row1H = 380.f;
+	const bool bSide = TotalW >= 1160.f;
+	const float LeftW = bSide ? FMath::RoundToFloat((TotalW - Gap) * 0.50f) : TotalW;
+	const float RightX = bSide ? (Margin + LeftW + Gap) : Margin;
+	const float RightY = bSide ? CurY : (CurY + Row1H + Gap);
+	const float RightW = bSide ? (TotalW - Gap - LeftW) : TotalW;
+
+	// Card 1A: Aerobic Decoupling (Pw:Hr / Heart-Rate Drift).
+	{
+		C.Panel(Margin, CurY, LeftW, Row1H);
+		P.Text(Margin + 28.f, CurY + 40.f, TEXT("Aerobic decoupling · Pw:Hr"), P.Font("Bold", 20.f), Ink);
+		P.Text(Margin + LeftW - 28.f, CurY + 38.f, TEXT("Last 90 days · < 5% target"), P.Font("Medium", 13.f), Muted,
+		       EAlign::Right);
+		P.Text(Margin + 28.f, CurY + 64.f,
+		       P.Fit(TEXT("Compares 1st-half vs 2nd-half NP ÷ HR. Lower drift means stronger aerobic endurance."),
+		             P.Font("Medium", 13.f), LeftW - 56.f),
+		       P.Font("Medium", 13.f), Soft);
+
+		TArray<const FAdvRide*> DriftRides;
+		for (const FAdvRide& Ar : AdvRides90)
+		{
+			if (Ar.bHasDecoupling)
+			{
+				DriftRides.Add(&Ar);
+			}
+		}
+		const float Gx = Margin + 68.f, Gw = FMath::Max(LeftW - 98.f, 160.f), Gy = CurY + 96.f, Gh = 224.f;
+		if (DriftRides.Num() == 0)
+		{
+			P.Text(Margin + LeftW * 0.5f, CurY + Row1H * 0.58f,
+			       TEXT("Ride 10+ min with a heart-rate monitor to measure Pw:Hr drift."), P.Font("Medium", 15.f),
+			       Muted, EAlign::Centre);
+		}
+		else
+		{
+			constexpr double Lo = -4.0, Hi = 16.0;
+			auto YOf = [&](double Pct)
+			{ return Gy + Gh - static_cast<float>((FMath::Clamp(Pct, Lo, Hi) - Lo) / (Hi - Lo)) * Gh; };
+			for (const double Tick : {0.0, 5.0, 10.0, 15.0})
+			{
+				const float Ty = YOf(Tick);
+				if (FMath::IsNearlyEqual(Tick, 5.0))
+				{
+					P.Dashed({FVector2f(Gx, Ty), FVector2f(Gx + Gw, Ty)}, WithAlpha(Ok, 0.55f), 1.5f, 6.f, 5.f);
+				}
+				else
+				{
+					P.Rect(Gx, Ty, Gw, 1.f, InkA(Tick == 0.0 ? 0.22f : 0.08f));
+				}
+				P.Text(Gx - 10.f, Mid(Ty, 12.f), FString::Printf(TEXT("%.0f%%"), Tick), P.Font("Medium", 12.f),
+				       FMath::IsNearlyEqual(Tick, 5.0) ? Ok : Muted, EAlign::Right);
+			}
+			const float ZeroY = YOf(0.0);
+			const int32 N = DriftRides.Num();
+			const float BarW = FMath::Clamp(Gw / FMath::Max(N, 1) * 0.55f, 6.f, 26.f);
+			for (int32 I = 0; I < N; ++I)
+			{
+				const double D = DriftRides[I]->Decoupling;
+				const float Cx = N == 1 ? (Gx + Gw * 0.5f) : (Gx + Gw * I / static_cast<float>(N - 1));
+				const float Vy = YOf(D);
+				const FLinearColor Col = D < 5.0 ? Ok : D < 8.0 ? Hex(0xF7D046) : Heart;
+				const float TopY = FMath::Min(Vy, ZeroY);
+				const float Bh = FMath::Max(3.f, FMath::Abs(Vy - ZeroY));
+				P.Round(Cx - BarW * 0.5f, TopY, BarW, Bh, 4.f, WithAlpha(Col, 0.85f));
+			}
+			const FAdvRide* Last = DriftRides.Last();
+			P.Text(Gx, Gy + Gh + 26.f,
+			       FString::Printf(TEXT("Latest: %+.1f%% on %s"), Last->Decoupling,
+			                       Last->Route.IsEmpty() ? TEXT("Ride") : *Last->Route),
+			       P.Font("Bold", 13.f), Ink);
+		}
+	}
+
+	// Card 1B: Efficiency Factor (EF = NP / AvgHR) Trend.
+	{
+		C.Panel(RightX, RightY, RightW, Row1H);
+		P.Text(RightX + 28.f, RightY + 40.f, TEXT("Efficiency factor · EF"), P.Font("Bold", 20.f), Ink);
+		P.Text(RightX + RightW - 28.f, RightY + 38.f, TEXT("NP ÷ Avg HR · rising = fitter"), P.Font("Medium", 13.f),
+		       Muted, EAlign::Right);
+		P.Text(RightX + 28.f, RightY + 64.f,
+		       P.Fit(TEXT("Watts of normalized power per heartbeat. Tracks aerobic adaptation over 90 days."),
+		             P.Font("Medium", 13.f), RightW - 56.f),
+		       P.Font("Medium", 13.f), Soft);
+
+		TArray<const FAdvRide*> EfRides;
+		double MinEf = 10.0, MaxEf = 0.0;
+		for (const FAdvRide& Ar : AdvRides90)
+		{
+			if (Ar.Ef > 0.2)
+			{
+				EfRides.Add(&Ar);
+				MinEf = FMath::Min(MinEf, Ar.Ef);
+				MaxEf = FMath::Max(MaxEf, Ar.Ef);
+			}
+		}
+		const float Gx = RightX + 68.f, Gw = FMath::Max(RightW - 98.f, 160.f), Gy = RightY + 96.f, Gh = 224.f;
+		if (EfRides.Num() == 0)
+		{
+			P.Text(RightX + RightW * 0.5f, RightY + Row1H * 0.58f,
+			       TEXT("Pair a heart-rate monitor to track Efficiency Factor."), P.Font("Medium", 15.f), Muted,
+			       EAlign::Centre);
+		}
+		else
+		{
+			const double Lo = FMath::Max(0.5, FMath::FloorToDouble((MinEf - 0.15) * 5.0) / 5.0);
+			const double Hi = FMath::Max(Lo + 0.6, FMath::CeilToDouble((MaxEf + 0.15) * 5.0) / 5.0);
+			for (int32 G = 0; G <= 3; ++G)
+			{
+				const float Ty = Gy + Gh - Gh * G / 3.f;
+				const double V = Lo + (Hi - Lo) * G / 3.0;
+				P.Rect(Gx, Ty, Gw, 1.f, InkA(G == 0 ? 0.20f : 0.08f));
+				P.Text(Gx - 10.f, Mid(Ty, 12.f), FString::Printf(TEXT("%.2f"), V), P.Font("Medium", 12.f), Muted,
+				       EAlign::Right);
+			}
+			TArray<FVector2f> Pts;
+			for (int32 I = 0; I < EfRides.Num(); ++I)
+			{
+				const float Fx = EfRides.Num() == 1 ? (Gx + Gw * 0.5f) : (Gx + Gw * I / static_cast<float>(EfRides.Num() - 1));
+				const float Fy = Gy + Gh - static_cast<float>((EfRides[I]->Ef - Lo) / (Hi - Lo)) * Gh;
+				Pts.Add(FVector2f(Fx, Fy));
+			}
+			if (Pts.Num() >= 2)
+			{
+				P.Area(Pts, Gy + Gh, WithAlpha(Sky, 0.12f));
+				P.Lines(Pts, Sky, 2.5f);
+			}
+			for (const FVector2f& Pt : Pts)
+			{
+				P.Disc(Pt.X, Pt.Y, 4.5f, Sky);
+			}
+			P.Text(Gx, Gy + Gh + 26.f,
+			       FString::Printf(TEXT("Latest: %.2f  ·  90d avg: %.2f"), EfRides.Last()->Ef, AdvAvgEf),
+			       P.Font("Bold", 13.f), Ink);
+		}
+	}
+
+	// Row 2: W/kg Peak Power Profile + 3-Zone Polarized/Pyramidal Distribution.
+	const float Row2Y = RightY + Row1H + Gap;
+	const float Row2H = 360.f;
+	const float R2RightY = bSide ? Row2Y : (Row2Y + Row2H + Gap);
+
+	// Card 2A: W/kg Power Profile & Rider Phenotype.
+	{
+		C.Panel(Margin, Row2Y, LeftW, Row2H);
+		P.Text(Margin + 28.f, Row2Y + 40.f, TEXT("W/kg power profile"), P.Font("Bold", 20.f), Ink);
+		// Infer rider phenotype from 90-day W/kg ratios vs benchmark ceilings.
+		const double W5s = Curve90[1] / WeightKg;
+		const double W1m = Curve90[4] / WeightKg;
+		const double W5m = Curve90[6] / WeightKg;
+		const double W20m = Curve90[8] / WeightKg;
+		const double W1h = Curve90[10] / WeightKg;
+		const double Scores[5] = {W5s / 20.0, W1m / 9.5, W5m / 6.0, W20m / 5.0, W1h / 4.5};
+		const TCHAR* Phenotype = TEXT("All-Rounder");
+		if (W5s > 0.0 || W20m > 0.0)
+		{
+			int32 BestI = 0;
+			for (int32 I = 1; I < 5; ++I)
+			{
+				if (Scores[I] > Scores[BestI]) BestI = I;
+			}
+			static const TCHAR* const Types[5] = {TEXT("Sprinter"), TEXT("Puncheur"), TEXT("VO2 Specialist"),
+			                                      TEXT("Climber / TT"), TEXT("Endurance")};
+			Phenotype = Types[BestI];
+		}
+		P.Text(Margin + LeftW - 28.f, Row2Y + 38.f,
+		       FString::Printf(TEXT("%.0f kg · %s"), WeightKg, Phenotype), P.Font("Bold", 14.f), C.Accent,
+		       EAlign::Right);
+
+		struct FProfRow
+		{
+			const TCHAR* Label;
+			double Wkg, Watts, Ceiling;
+		};
+		const FProfRow Rows[5] = {
+			{TEXT("5 s · Sprint"), W5s, Curve90[1], 20.0},
+			{TEXT("1 min · Anaerobic"), W1m, Curve90[4], 9.5},
+			{TEXT("5 min · VO2 max"), W5m, Curve90[6], 6.0},
+			{TEXT("20 min · Threshold"), W20m, Curve90[8], 5.0},
+			{TEXT("1 hr · Endurance"), W1h, Curve90[10], 4.5},
+		};
+		const float BarW = FMath::Max(LeftW - 56.f, 160.f);
+		for (int32 I = 0; I < 5; ++I)
+		{
+			const float Ry = Row2Y + 84.f + I * 52.f;
+			P.Text(Margin + 28.f, Ry, Rows[I].Label, P.Font("Medium", 15.f), Ink);
+			const FString ValStr = Rows[I].Watts > 0.0
+			                           ? FString::Printf(TEXT("%.2f W/kg  (%.0f W)"), Rows[I].Wkg, Rows[I].Watts)
+			                           : FString(TEXT("–"));
+			P.Text(Margin + LeftW - 28.f, Ry, ValStr, P.Font("Bold", 15.f), Rows[I].Watts > 0.0 ? Ink : Muted,
+			       EAlign::Right);
+			P.Round(Margin + 28.f, Ry + 10.f, BarW, 10.f, 5.f, InkA(0.08f));
+			if (Rows[I].Wkg > 0.0)
+			{
+				const float Share = FMath::Clamp(static_cast<float>(Rows[I].Wkg / Rows[I].Ceiling), 0.03f, 1.f);
+				const FLinearColor Col = Hex(ZoneHex[FMath::Clamp(6 - I, 1, 6)]);
+				P.Round(Margin + 28.f, Ry + 10.f, BarW * Share, 10.f, 5.f, Col);
+			}
+		}
+	}
+
+	// Card 2B: 3-Zone Physiological Training Distribution (Polarized vs Pyramidal).
+	{
+		C.Panel(RightX, R2RightY, RightW, Row2H);
+		P.Text(RightX + 28.f, R2RightY + 40.f, TEXT("3-zone intensity distribution"), P.Font("Bold", 20.f), Ink);
+		const std::array<double, 7>& Zs = PeriodZones[FMath::Clamp(Period, 0, 3)];
+		const double Easy = Zs[0] + Zs[1];                 // Coggan Z1-Z2
+		const double Mod = Zs[2] + Zs[3];                  // Coggan Z3-Z4
+		const double Hard = Zs[4] + Zs[5] + Zs[6];         // Coggan Z5-Z7
+		const double Sum = Easy + Mod + Hard;
+		const double P1 = Sum > 0.0 ? Easy / Sum * 100.0 : 0.0;
+		const double P2 = Sum > 0.0 ? Mod / Sum * 100.0 : 0.0;
+		const double P3 = Sum > 0.0 ? Hard / Sum * 100.0 : 0.0;
+		const TCHAR* Model = Sum <= 0.0             ? TEXT("No data")
+		                     : (P1 >= 72.0 && P3 > P2) ? TEXT("Polarized")
+		                     : (P1 >= 60.0 && P2 >= P3) ? TEXT("Pyramidal")
+		                     : (P2 >= 40.0)             ? TEXT("Threshold-focused")
+		                                                : TEXT("Mixed");
+		P.Text(RightX + RightW - 28.f, R2RightY + 38.f, Model, P.Font("Bold", 15.f), C.Accent, EAlign::Right);
+
+		const float Bx = RightX + 28.f, Bw = FMath::Max(RightW - 56.f, 160.f), By = R2RightY + 80.f;
+		if (Sum <= 0.0)
+		{
+			P.Text(RightX + RightW * 0.5f, R2RightY + Row2H * 0.54f,
+			       TEXT("Ride in this period to see your intensity distribution."), P.Font("Medium", 15.f), Muted,
+			       EAlign::Centre);
+		}
+		else
+		{
+			// Stacked 3-zone horizontal bar.
+			const float W1 = Bw * static_cast<float>(Easy / Sum);
+			const float W2 = Bw * static_cast<float>(Mod / Sum);
+			const float W3 = FMath::Max(0.f, Bw - W1 - W2);
+			P.Round(Bx, By, Bw, 26.f, 8.f, InkA(0.08f));
+			if (W1 > 1.f) P.Rect(Bx, By, W1, 26.f, Hex(ZoneHex[1]));
+			if (W2 > 1.f) P.Rect(Bx + W1, By, W2, 26.f, Hex(ZoneHex[3]));
+			if (W3 > 1.f) P.Rect(Bx + W1 + W2, By, W3, 26.f, Hex(ZoneHex[5]));
+
+			struct FTriRow
+			{
+				const TCHAR* Name;
+				const TCHAR* Desc;
+				double Pct, Sec;
+				FLinearColor Col;
+			};
+			const FTriRow Tri[3] = {
+				{TEXT("Low · Aerobic (Z1–Z2)"), TEXT("Endurance base & recovery · target ~75–80%"), P1, Easy, Hex(ZoneHex[1])},
+				{TEXT("Moderate · Tempo/Threshold (Z3–Z4)"), TEXT("Sweet spot & sustained climbs · target ~5–15%"), P2, Mod, Hex(ZoneHex[3])},
+				{TEXT("High · VO2 & Sprint (Z5–Z7)"), TEXT("Hard intervals & surges · target ~10–20%"), P3, Hard, Hex(ZoneHex[5])},
+			};
+			for (int32 I = 0; I < 3; ++I)
+			{
+				const float Ry = R2RightY + 138.f + I * 58.f;
+				P.Round(Bx, Ry - 10.f, 12.f, 12.f, 3.f, Tri[I].Col);
+				P.Text(Bx + 22.f, Ry, Tri[I].Name, P.Font("Bold", 15.f), Ink);
+				P.Text(Bx + 22.f, Ry + 20.f, P.Fit(Tri[I].Desc, P.Font("Medium", 13.f), Bw - 130.f),
+				       P.Font("Medium", 13.f), Muted);
+				P.Text(Bx + Bw, Ry, FString::Printf(TEXT("%.0f%%  ·  %s"), Tri[I].Pct, *Hours(Tri[I].Sec)),
+				       P.Font("Bold", 15.f), Ink, EAlign::Right);
+			}
+			P.Rect(Bx, R2RightY + 308.f, Bw, 1.f, InkA(0.08f));
+			P.Text(Bx, R2RightY + 334.f,
+			       FString::Printf(TEXT("90-day average Intensity Factor (IF): %.2f"), AdvAvgIf),
+			       P.Font("Medium", 14.f), Soft);
+		}
+	}
+
+	const float ContentBottomUnscrolled = (R2RightY + ScrollY) + Row2H + 20.f;
+	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
+	P.Out.PopClip();
+
+	if (StatsScrollMax > 1.f)
+	{
+		const float TrackX = RightEdge + 10.f;
+		const float TrackH = ScrollH - 16.f;
+		const float TotalContentH = ScrollH + StatsScrollMax;
+		const float ThumbH = FMath::Max(36.f, TrackH * (ScrollH / TotalContentH));
+		const float ThumbY = ScrollTop + 8.f + (TrackH - ThumbH) * (ScrollY / StatsScrollMax);
 		P.Round(TrackX, ScrollTop + 8.f, 4.f, TrackH, 2.f, InkA(0.10f));
 		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.38f));
 	}

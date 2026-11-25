@@ -147,6 +147,21 @@ void URideMenu::Show(ERideMenuPage Page)
 		PendingRoute = Pawn ? Pawn->RouteIndex() : INDEX_NONE;
 		PendingStart = Pawn ? Pawn->StartIndex() : 0;
 	}
+	if (Page == ERideMenuPage::Workouts)
+	{
+		SurveyRoutes();
+		if (Pawn)
+		{
+			ReadWorkouts(Pawn->Ftp);
+			WorkoutModeChoice = static_cast<int32>(Pawn->WorkoutMode);
+			WorkoutBiasChoice = Pawn->WorkoutBias;
+		}
+		WorkoutListScroll = 0.f;
+	}
+	if (Page == ERideMenuPage::WorkoutDone)
+	{
+		WorkoutDoneScroll = 0.f;
+	}
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -179,6 +194,7 @@ FString URideMenu::DefaultFocus() const
 	{
 	case ERideMenuPage::Start: return TEXT("ride");
 	case ERideMenuPage::Routes: return TEXT("start");
+	case ERideMenuPage::Workouts: return TEXT("wk_start");
 	case ERideMenuPage::Sensors: return TEXT("routes");
 	case ERideMenuPage::Settings:
 		return FString::Printf(TEXT("tab%d"), static_cast<int32>(Tab));
@@ -189,6 +205,7 @@ FString URideMenu::DefaultFocus() const
 		return Pawn && Pawn->bFinished ? TEXT("review") : TEXT("resume");
 	}
 	case ERideMenuPage::Summary: return TEXT("home");
+	case ERideMenuPage::WorkoutDone: return TEXT("wk_keep");
 	}
 	return FString();
 }
@@ -207,6 +224,7 @@ void URideMenu::GoBack()
 		}
 		Show(ERideMenuPage::Start);
 		break;
+	case ERideMenuPage::Workouts: Show(ERideMenuPage::Start); break;
 	case ERideMenuPage::Stats: Show(ERideMenuPage::Start); break;
 	case ERideMenuPage::Sensors: Show(Back); break;
 	case ERideMenuPage::Settings:
@@ -238,6 +256,13 @@ void URideMenu::GoBack()
 		{
 			Show(ERideMenuPage::Start);
 		}
+		break;
+	case ERideMenuPage::WorkoutDone:
+		if (ARidePawn* Pawn = Rider())
+		{
+			Pawn->EndWorkout();
+		}
+		Controller()->Resume();
 		break;
 	}
 }
@@ -496,6 +521,14 @@ FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEv
 	{
 		StatsScroll = FMath::Clamp(StatsScroll - Event.GetWheelDelta() * 72.f, 0.f, StatsScrollMax);
 	}
+	else if (Current == ERideMenuPage::Workouts && WorkoutListScrollMax > 0.f)
+	{
+		WorkoutListScroll = FMath::Clamp(WorkoutListScroll - Event.GetWheelDelta() * 72.f, 0.f, WorkoutListScrollMax);
+	}
+	else if (Current == ERideMenuPage::WorkoutDone && WorkoutDoneScrollMax > 0.f)
+	{
+		WorkoutDoneScroll = FMath::Clamp(WorkoutDoneScroll - Event.GetWheelDelta() * 72.f, 0.f, WorkoutDoneScrollMax);
+	}
 	return FReply::Handled();
 }
 
@@ -544,11 +577,13 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	{
 	case ERideMenuPage::Start: PaintStart(C); break;
 	case ERideMenuPage::Routes: PaintRoutes(C); break;
+	case ERideMenuPage::Workouts: PaintWorkouts(C); break;
 	case ERideMenuPage::Sensors: PaintSensors(C); break;
 	case ERideMenuPage::Settings: PaintSettings(C); break;
 	case ERideMenuPage::Stats: PaintStats(C); break;
 	case ERideMenuPage::Pause: PaintPause(C); break;
 	case ERideMenuPage::Summary: PaintReview(C); break;
+	case ERideMenuPage::WorkoutDone: PaintWorkoutDone(C); break;
 	}
 	return P.Layer;
 }
@@ -890,6 +925,12 @@ void URideMenu::WorkOutStats()
 	TMap<FString, double> Islands;
 	TSet<FString> Ridden;
 	TMap<FString, FClimbBest> Climbs;
+	AdvRides90.Reset();
+	for (auto& Z : PeriodZones)
+	{
+		Z = {};
+	}
+	int32 BackfillCount = 0;
 	for (const FRideEntry& E : History)
 	{
 		const double Km = E.Summary.Metres / 1000.0;
@@ -904,7 +945,46 @@ void URideMenu::WorkOutStats()
 				T.Climbed += E.Summary.Climbed;
 				T.Kj += E.Summary.Kilojoules;
 				T.Tss += E.Summary.Tss;
+				for (int32 Z = 0; Z < 7; ++Z)
+				{
+					PeriodZones[P][Z] += E.Summary.ZoneSeconds[Z];
+				}
 			}
+		}
+		const int32 DaysAgoAdv = (Today - E.Started.GetDate()).GetDays();
+		if (DaysAgoAdv >= 0 && DaysAgoAdv < 90 && E.Summary.Seconds >= 300.0)
+		{
+			FAdvRide Ar;
+			Ar.Date = E.Started;
+			Ar.Route = E.Route;
+			Ar.Seconds = E.Summary.Seconds;
+			Ar.Ef = E.Summary.EfficiencyFactor;
+			Ar.Vi = E.Summary.VariabilityIndex;
+			Ar.If = E.Summary.Intensity;
+			Ar.Decoupling = E.Summary.AerobicDecoupling;
+			Ar.bHasDecoupling = E.Summary.bHasDecoupling;
+			// Backfill Pw:Hr decoupling for older saved rides with HR (capped to 24 rides).
+			if (!Ar.bHasDecoupling && E.Summary.AverageHeartRate > 30.0 && E.Summary.Seconds >= 600.0 &&
+			    BackfillCount < 24)
+			{
+				++BackfillCount;
+				const std::vector<Veloverse::FSample> Samples = FRideRecorder::LoadSamples(E.File);
+				if (!Samples.empty())
+				{
+					const Veloverse::FSummary Re = Veloverse::Summarize(Samples, E.Ftp > 0.f ? E.Ftp : 250.f);
+					Ar.Decoupling = Re.AerobicDecoupling;
+					Ar.bHasDecoupling = Re.bHasDecoupling;
+					if (Ar.Ef <= 0.0)
+					{
+						Ar.Ef = Re.EfficiencyFactor;
+					}
+					if (Ar.Vi <= 0.0)
+					{
+						Ar.Vi = Re.VariabilityIndex;
+					}
+				}
+			}
+			AdvRides90.Add(MoveTemp(Ar));
 		}
 		for (int32 W = 11; W >= 0; --W)
 		{
@@ -977,6 +1057,49 @@ void URideMenu::WorkOutStats()
 	RiddenRoutes = Ridden;
 	Climbs.GenerateValueArray(ClimbBests);
 	ClimbBests.Sort([](const FClimbBest& A, const FClimbBest& B) { return A.Seconds > B.Seconds; });
+
+	// Aggregate 90-day advanced metrics (oldest -> newest for trend charts).
+	AdvRides90.Sort([](const FAdvRide& A, const FAdvRide& B) { return A.Date < B.Date; });
+	AdvAvgDecoupling = 0.0;
+	AdvDecouplingCount = 0;
+	AdvAvgEf = 0.0;
+	AdvBestEf = 0.0;
+	int32 EfCount = 0;
+	AdvAvgVi = 0.0;
+	int32 ViCount = 0;
+	AdvAvgIf = 0.0;
+	int32 IfCount = 0;
+	for (const FAdvRide& Ar : AdvRides90)
+	{
+		if (Ar.bHasDecoupling)
+		{
+			AdvAvgDecoupling += Ar.Decoupling;
+			++AdvDecouplingCount;
+		}
+		if (Ar.Ef > 0.0)
+		{
+			AdvAvgEf += Ar.Ef;
+			AdvBestEf = FMath::Max(AdvBestEf, Ar.Ef);
+			++EfCount;
+		}
+		if (Ar.Vi > 0.5)
+		{
+			AdvAvgVi += Ar.Vi;
+			++ViCount;
+		}
+		if (Ar.If > 0.0)
+		{
+			AdvAvgIf += Ar.If;
+			++IfCount;
+		}
+	}
+	if (AdvDecouplingCount > 0) AdvAvgDecoupling /= AdvDecouplingCount;
+	if (EfCount > 0) AdvAvgEf /= EfCount;
+	if (ViCount > 0) AdvAvgVi /= ViCount;
+	if (IfCount > 0) AdvAvgIf /= IfCount;
+	AdvRampRate = Load.Fitness.size() >= 8
+	                  ? Load.Fitness.back() - Load.Fitness[Load.Fitness.size() - 8]
+	                  : 0.0;
 }
 
 // ---- A ride's review -----------------------------------------------------------------------------

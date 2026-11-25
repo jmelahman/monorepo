@@ -25,11 +25,13 @@ enum class ERideMenuPage : uint8
 {
 	Start,
 	Routes,
+	Workouts,
 	Sensors,
 	Settings,
 	Stats,
 	Pause,
-	Summary, // a ride's review: the one just ended, or any saved one
+	Summary,     // a ride's review: the one just ended, or any saved one
+	WorkoutDone, // structured workout completion summary
 };
 
 enum class ERideSettingsTab : uint8
@@ -165,6 +167,26 @@ private:
 		bool bRecent = false; // a PR in the last week
 	};
 	TArray<FClimbBest> ClimbBests;
+
+	// Advanced cycling analytics (last 90 days & per-period zone distribution).
+	struct FAdvRide
+	{
+		FDateTime Date;
+		FString Route;
+		double Seconds = 0.0;
+		double Ef = 0.0;          // Efficiency Factor: NP / AvgHR
+		double Vi = 0.0;          // Variability Index: NP / AvgW
+		double If = 0.0;          // Intensity Factor: NP / FTP
+		double Decoupling = 0.0;  // Aerobic Decoupling (Pw:Hr heart-rate drift %)
+		bool bHasDecoupling = false;
+	};
+	TArray<FAdvRide> AdvRides90; // chronological (oldest -> newest) for charts
+	double AdvAvgDecoupling = 0.0;
+	int32 AdvDecouplingCount = 0;
+	double AdvAvgEf = 0.0, AdvBestEf = 0.0;
+	double AdvAvgVi = 0.0, AdvAvgIf = 0.0;
+	double AdvRampRate = 0.0; // CTL delta over the last 7 days
+	std::array<std::array<double, 7>, 4> PeriodZones = {}; // 7 Coggan zones per Period (0..3)
 	void WorkOutStats();
 
 	// The review: one ride, drawn from its samples.
@@ -201,8 +223,17 @@ private:
 	ERideSettingsTab Tab = ERideSettingsTab::Graphics;
 	int32 PendingRoute = INDEX_NONE; // staged route selection in Routes page; applied only on Confirm
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
-	TArray<Veloverse::FWorkout> Workouts; // the library, for the start page's workout choice
+	TArray<Veloverse::FWorkout> Workouts; // the library, for the workouts page
 	float WorkoutsFtp = -1.f;             // the FTP the library was read with (files in watts need it)
+	int32 WorkoutFilter = 0;              // 0 All, 1..6 EWorkoutCategory + 1
+	int32 WorkoutSelected = 0;            // index into Workouts
+	int32 WorkoutModeChoice = 0;          // 0 ERG, 1 Slope, 2 Terrain-matched
+	float WorkoutBiasChoice = 0.f;        // -0.50 .. +0.50
+	mutable float WorkoutListScroll = 0.f;
+	mutable float WorkoutListScrollMax = 0.f;
+	mutable float WorkoutDoneScroll = 0.f;
+	mutable float WorkoutDoneScrollMax = 0.f;
+	bool bStatsAdvanced = false;          // Overview vs Advanced tab on Stats page
 	float RefreshClock = 0.f;
 	bool bWelcome = false;   // a first run: the rider's settings open before the start page
 	bool bFromStats = false; // the review was opened from the stats page
@@ -223,10 +254,14 @@ private:
 
 	void PaintStart(FPaintContext& C) const;
 	void PaintRoutes(FPaintContext& C) const;
+	void PaintWorkouts(FPaintContext& C) const;
 	void PaintSensors(FPaintContext& C) const;
 	void PaintSettings(FPaintContext& C) const;
 	void PaintStats(FPaintContext& C) const;
+	void PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEdge, float TotalW, float ScrollTop,
+	                        float ScrollBottom, float ScrollH, float ScrollY) const;
 	void PaintPause(FPaintContext& C) const;
 	void PaintReview(FPaintContext& C) const;
+	void PaintWorkoutDone(FPaintContext& C) const;
 	void PaintHeader(FPaintContext& C, const FString& Title) const;
 };
