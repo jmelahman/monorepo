@@ -9,6 +9,7 @@ const ICONS = {
   book: 'M5 4h13v16H7a2 2 0 01-2-2zM5 18a2 2 0 012-2h11',
   chart: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6',
   chat: 'M4 5h16v11H9l-5 4z',
+  bike: 'M5.5 17a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM18.5 17a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM5.5 13.5L10 7h5l3.5 6.5M10 7l2 6.5H5.5M14 5h2.5',
   code: 'M9 7l-5 5 5 5M15 7l5 5-5 5',
   document: 'M6 3h9l4 4v14H6zM14 3v5h5',
   download: 'M12 4v11M7 11l5 5 5-5M5 20h14',

@@ -28,6 +28,12 @@
           "icon": "book"
         },
         {
+          "name": "Veloverse",
+          "description": "Smart trainer Bluetooth bridge",
+          "url": "/veloverse/",
+          "icon": "bike"
+        },
+        {
           "name": "View",
           "description": "PDF viewer",
           "url": "/view/",

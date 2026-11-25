@@ -14,6 +14,7 @@
 | `/design`         | `../.config/git-orchard/shared/design/design`, shared by them all |
 | `/notebook`       | notebook, built from `../notebook`                                |
 | `/music`          | music, built from `../music`                                       |
+| `/veloverse`      | Veloverse Phone BLE Bridge (`host.docker.internal:8765`, PWA)     |
 | `/audiobookshelf` | audiobookshelf                                                    |
 | `/video`          | jellyfin                                                          |
 | `/pihole/admin`   | pihole                                                            |
