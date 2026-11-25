@@ -3129,13 +3129,35 @@ def road_markings(out, g, bio, road):
         pitch = math.degrees(math.atan2(tz, ds))
         return tx / ds, ty / ds, yaw, pitch
 
-    # 1. Lakefront Trail bike-lane stencils every 160 m + 1 km mileposts around the coast
+    # Strictly guard all pavement paintings (bike stencils, SLOW, stop bars) to asphalt only:
+    # never on dirt/sand/gravel paths (mountain/heath/desert), bridges, or the Lakefront Trail.
+    trail_pts = None
+    trail_path = os.path.join(SRC, "trail.json")
+    if os.path.exists(trail_path):
+        with open(trail_path) as f:
+            lamps = json.load(f).get("lamps", [])
+        if lamps:
+            trail_pts = cKDTree(np.array([[p[0] / 100.0, p[1] / 100.0] for p in lamps]))
+    bridge_pts = None
+    if road.spans:
+        b_xy = [road.line[a : b + 1, :2] for a, b in road.spans if b >= a]
+        if b_xy:
+            bridge_pts = cKDTree(np.vstack(b_xy))
+
+    def is_asphalt(px, py):
+        if bio.best(px, py) in ("mountain", "heath", "desert"):
+            return False
+        if trail_pts is not None and trail_pts.query([px, py])[0] < 24.0:
+            return False
+        return not (bridge_pts is not None and bridge_pts.query([px, py])[0] < 10.0)
+
+    # 1. Asphalt bike-lane stencils every 160 m near Harbour + 1 km mileposts around the coast
     for k in range(60, n - 60, 10):
         px, py, pz = float(line[k, 0]), float(line[k, 1]), float(line[k, 2])
         ux, uy, yaw, pitch = tangent_pitch(k)
         nx, ny = -uy, ux
         dist_h = math.hypot(px - hx, py - hy)
-        if has_bike and dist_h < 1500.0 and k % 160 == 60:
+        if has_bike and dist_h < 2200.0 and k % 160 == 60 and is_asphalt(px, py):
             # Mesh carries -0.57 m Y offset & 0.76x scale so +1.35 m centers at +0.78 m in the lane
             out.add(
                 "RoadMarkings",
@@ -3155,7 +3177,7 @@ def road_markings(out, g, bio, road):
             if mz > 0.8 and float(road.dist(mx, my)) > 3.6:
                 out.add("Waymarkers", "road_mark_mile", mx, my, mz - 0.05, yaw)
                 miles += 1
-        # 2. 'SLOW' pavement stencil strictly before tight turns, in the right-hand lane only
+        # 2. 'SLOW' pavement stencil strictly before tight turns on asphalt, in the right-hand lane
         if has_slow and k >= 45 and k < n - 30:
             _, _, yaw_prev, _ = tangent_pitch(k - 18)
             _, _, yaw_next, _ = tangent_pitch(k + 18)
@@ -3165,6 +3187,8 @@ def road_markings(out, g, bio, road):
             ):
                 kl = k - 25
                 lx, ly, lz = float(line[kl, 0]), float(line[kl, 1]), float(line[kl, 2])
+                if not is_asphalt(lx, ly):
+                    continue
                 lux, luy, lyaw, lpitch = tangent_pitch(kl)
                 lnx, lny = -luy, lux
                 out.add(
@@ -3181,7 +3205,7 @@ def road_markings(out, g, bio, road):
                 slow_spots.append((px, py))
                 slows += 1
 
-    # 3. Horizontal white intersection stop/crosswalk bars at bridge approaches & route junctions
+    # 3. Horizontal white intersection stop/crosswalk bars at asphalt bridge approaches only
     if has_stop:
         for a, b in road.spans:
             for idx in (max(0, a - 14), min(len(road.line) - 1, b + 14)):
@@ -3190,6 +3214,8 @@ def road_markings(out, g, bio, road):
                     float(road.line[idx, 1]),
                     float(road.line[idx, 2]),
                 )
+                if not is_asphalt(px, py):
+                    continue
                 if any(math.hypot(px - sx, py - sy) < 40.0 for sx, sy in stop_spots):
                     continue
                 j0, j1 = max(0, idx - 3), min(len(road.line) - 1, idx + 3)
