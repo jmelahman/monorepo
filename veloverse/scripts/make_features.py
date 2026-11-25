@@ -828,8 +828,13 @@ def cliffs(out, g, bio, road, rng, taken):
         claim(x[k], y[k], r)
         counts[biome] = counts.get(biome, 0) + 1
         # Facing downhill (the aspect), give or take; sunk by about a third into the slope.
+        # Clamp `base` to within 0.25 * size * scale of the center height: on steep canyon walls
+        # (slope 2..4 in feat_turbines), min(g.z(x±r, y±r)) dropped 40-60 m below the center and
+        # buried every cliff face completely underground (G5).
         down = math.degrees(math.atan2(-gy[k], -gx[k]))
-        base = float(min(g.z(x[k] + dx, y[k] + dy) for dx in (-r, r) for dy in (-r, r)))
+        cz = float(g.z(x[k], y[k]))
+        low = float(min(g.z(x[k] + dx, y[k] + dy) for dx in (-r, r) for dy in (-r, r)))
+        base = max(low, cz - size * scale * 0.25)
         out.add(
             "Cliffs",
             mesh,

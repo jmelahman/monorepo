@@ -1491,7 +1491,9 @@ def mesh_run(centre, a, b, surface, spans, count, sink=0.0, wear=None, sand=None
             run = [(x, y, z - PATH_SINK) for x, y, z in run]
         half = (PATH_HALF if path else mi.ROAD_HALF) * 100
         bank = 0.0 if kind else BANK
-        spread = PATH_SPREAD if path else 1.7
+        # Asphalt roads get a gentler 2.4 (~22 deg) shoulder skirt so raised coastal/desert
+        # stretches (ride_05_the coast) don't read as sharp triangular levees; paths keep 1.7.
+        spread = PATH_SPREAD if path else 2.4
         for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
