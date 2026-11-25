@@ -172,23 +172,23 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			GravelSample = DirtMix * 0.20f * SmoothOffRoad * FMath::Clamp(SmoothSpeed / 7.f, 0.f, 1.2f);
 		}
 
-		// 3. High-Engagement Road Freehub Ratchet (36 clicks per 2.11 m wheel rev when coasting)
+		// 3. Road Freehub Ratchet (crisp damped clicks per wheel rev when genuinely coasting)
 		float FreehubSample = 0.f;
 		if (SmoothCoast > 0.005f)
 		{
-			const double ClicksPerSec = FMath::Clamp(static_cast<double>(SmoothSpeed) * (36.0 / 2.11), 8.0, 340.0);
+			const double ClicksPerSec = FMath::Clamp(static_cast<double>(SmoothSpeed) * (24.0 / 2.11), 8.0, 160.0);
 			FreehubPhase += ClicksPerSec * InvSampleRate;
 			if (FreehubPhase >= 1.0)
 			{
 				FreehubPhase -= 1.0;
 				FreehubEnv = 1.f;
 			}
-			FreehubOsc1 += 2650.0 * TwoPi * InvSampleRate;
-			FreehubOsc2 += 5480.0 * TwoPi * InvSampleRate;
-			const float Ping = 0.65f * FMath::Sin(static_cast<float>(FreehubOsc1)) +
-			                   0.35f * FMath::Sin(static_cast<float>(FreehubOsc2));
-			FreehubSample = Ping * FreehubEnv * 0.065f * SmoothCoast;
-			FreehubEnv *= 0.972f; // ~1.6 ms crisp metallic decay
+			FreehubOsc1 = FMath::Fmod(FreehubOsc1 + 1850.0 * TwoPi * InvSampleRate, static_cast<double>(TwoPi));
+			FreehubOsc2 = FMath::Fmod(FreehubOsc2 + 3100.0 * TwoPi * InvSampleRate, static_cast<double>(TwoPi));
+			const float Ping = 0.70f * FMath::Sin(static_cast<float>(FreehubOsc1)) +
+			                   0.30f * FMath::Sin(static_cast<float>(FreehubOsc2));
+			FreehubSample = Ping * FreehubEnv * 0.042f * SmoothCoast;
+			FreehubEnv *= 0.955f; // ~0.9 ms crisp metallic pawl tick (no continuous sine whine)
 		}
 
 		// 4. Subtle Drivetrain Chain Purr (rhythmic pedal stroke modulation)

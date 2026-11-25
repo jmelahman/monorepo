@@ -1349,7 +1349,9 @@ void ARidePawn::Place()
 		// Pedalling: match actual trainer cadence smoothly (tau = 0.25s), coasting legs to a stop
 		// when watts/cadence drop to zero; on keyboard/sim without a cadence sensor, estimate a
 		// realistic cadence from watts and grade rather than a fixed 85 RPM.
-		const bool bMoving = bMoves && !bPaused && !bFinished && Speed > 0.3f;
+		// Note: do NOT gate on bMoves (camera-sway flag, false in Dolly/Steady view), or Dolly
+		// forces SmoothCadence=0 and triggers the coasting freehub continuously while pedaling.
+		const bool bMoving = bStarted && !bOnBackdrop && !bPaused && !bFinished && Speed > 0.3f;
 		float TargetRpm = 0.f;
 		if (bMoving)
 		{
