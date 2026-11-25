@@ -32,8 +32,8 @@ static const char* const PhoneBridgeHtml = R"HTML(<!DOCTYPE html>
 <meta name="theme-color" content="#0d1016">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <title>Veloverse Phone Bridge</title>
 <style>
   :root{--bg:#0d1016;--card:#171b24;--bdr:#283040;--txt:#eef2f7;--mut:#9aa5b8;--acc:#4da3ff;--ok:#3fb950;--err:#f85149}
@@ -140,7 +140,7 @@ async function flush() {
   sending = true;
   const events = queue.splice(0, 32);
   try {
-    const res = await fetch('/ble', {
+    const res = await fetch('ble', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ trainer: trainerName, strap: strapName, events })
@@ -250,7 +250,7 @@ $('btnHR').onclick = async () => {
 
 let deferredPrompt = null;
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
@@ -272,13 +272,14 @@ $('btnInstall').onclick = async () => {
 static const char* const PhoneBridgeManifest = R"JSON({
   "name": "Veloverse Phone Bridge",
   "short_name": "Veloverse",
-  "start_url": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0d1016",
   "theme_color": "#0d1016",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
