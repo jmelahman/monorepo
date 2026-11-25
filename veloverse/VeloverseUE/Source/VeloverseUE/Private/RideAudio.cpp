@@ -1,6 +1,8 @@
 #include "RideAudio.h"
 
 #include "Components/AudioComponent.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Sound/SoundWaveProcedural.h"
 
 namespace
@@ -31,6 +33,87 @@ void URideAudio::Start(AActor* Owner)
 	Component->SetSound(Wave);
 	Component->RegisterComponent();
 	Component->Play();
+	LoadLoops();
+}
+
+bool URideAudio::LoadWavFile(const FString& Path, FWavLoop& Out)
+{
+	TArray<uint8> Bytes;
+	if (!FFileHelper::LoadFileToArray(Bytes, *Path) || Bytes.Num() < 44)
+	{
+		return false;
+	}
+	if (FMemory::Memcmp(Bytes.GetData(), "RIFF", 4) != 0 || FMemory::Memcmp(Bytes.GetData() + 8, "WAVE", 4) != 0)
+	{
+		return false;
+	}
+	int32 Offset = 12;
+	uint16 Channels = 2, Bits = 16;
+	const uint8* DataPtr = nullptr;
+	int32 DataBytes = 0;
+	while (Offset + 8 <= Bytes.Num())
+	{
+		const uint32 ChunkSize = *reinterpret_cast<const uint32*>(Bytes.GetData() + Offset + 4);
+		if (FMemory::Memcmp(Bytes.GetData() + Offset, "fmt ", 4) == 0 && Offset + 24 <= Bytes.Num())
+		{
+			Channels = *reinterpret_cast<const uint16*>(Bytes.GetData() + Offset + 10);
+			Bits = *reinterpret_cast<const uint16*>(Bytes.GetData() + Offset + 22);
+		}
+		else if (FMemory::Memcmp(Bytes.GetData() + Offset, "data", 4) == 0)
+		{
+			DataPtr = Bytes.GetData() + Offset + 8;
+			DataBytes = FMath::Min(static_cast<int32>(ChunkSize), Bytes.Num() - (Offset + 8));
+			break;
+		}
+		Offset += 8 + static_cast<int32>(ChunkSize) + (ChunkSize & 1);
+	}
+	if (!DataPtr || DataBytes <= 0 || Bits != 16 || (Channels != 1 && Channels != 2))
+	{
+		return false;
+	}
+	const int16* Pcm = reinterpret_cast<const int16*>(DataPtr);
+	const int32 Frames = DataBytes / (Channels * 2);
+	Out.Samples.SetNumUninitialized(Frames * 2);
+	Out.Frames = Frames;
+	Out.Pos = 0.0;
+	constexpr float Inv = 1.f / 32768.f;
+	for (int32 I = 0; I < Frames; ++I)
+	{
+		if (Channels == 2)
+		{
+			Out.Samples[I * 2 + 0] = Pcm[I * 2 + 0] * Inv;
+			Out.Samples[I * 2 + 1] = Pcm[I * 2 + 1] * Inv;
+		}
+		else
+		{
+			const float V = Pcm[I] * Inv;
+			Out.Samples[I * 2 + 0] = V;
+			Out.Samples[I * 2 + 1] = V;
+		}
+	}
+	return true;
+}
+
+void URideAudio::LoadLoops()
+{
+	const FString Dir = FPaths::ProjectContentDir() / TEXT("Audio");
+	int32 LoadedCount = 0;
+	auto Try = [&](const TCHAR* Name, FWavLoop& Dst)
+	{
+		if (LoadWavFile(Dir / Name, Dst))
+		{
+			++LoadedCount;
+		}
+	};
+	Try(TEXT("bed_harbour_lake.wav"), BedHarbour);
+	Try(TEXT("bed_coast_surf.wav"), BedCoast);
+	Try(TEXT("bed_forest.wav"), BedForest);
+	Try(TEXT("bed_moor.wav"), BedMoor);
+	Try(TEXT("bed_desert.wav"), BedDesert);
+	Try(TEXT("bed_rain.wav"), BedRain);
+	Try(TEXT("tire_asphalt.wav"), TireAsphalt);
+	Try(TEXT("tire_gravel.wav"), TireGravel);
+	UE_LOG(LogTemp, Display, TEXT("RIDE audio: loaded %d/8 Freesound loops from %s"), LoadedCount, *Dir);
 }
 
 void URideAudio::Stop()
@@ -113,6 +196,10 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	                              ? FMath::Clamp(1.f - (TargetSpeed - 6.f) / 10.f, 0.15f, 1.f) * (1.f - TargetRain * 3.f)
 	                              : 0.f;
 	const float TargetOffRoad = Cur.bOffRoad ? 1.f : 0.f;
+	const float TargetHarbour = (Cur.bActive && Cur.bHarbour) ? 1.f : 0.f;
+	const float TargetForest = (Cur.bActive && Cur.bForest) ? 1.f : 0.f;
+	const float TargetMoor = (Cur.bActive && Cur.bMoor) ? 1.f : 0.f;
+	const float TargetDesert = (Cur.bActive && Cur.bDesert) ? 1.f : 0.f;
 
 	const float Slew = 1.f - FMath::Exp(-6.f * InvSampleRate);
 	const float SlowSlew = 1.f - FMath::Exp(-1.5f * InvSampleRate);
@@ -129,6 +216,10 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		SmoothRain += (TargetRain - SmoothRain) * SlowSlew;
 		SmoothWet += (TargetWet - SmoothWet) * SlowSlew;
 		SmoothWind += (TargetActive - SmoothWind) * SlowSlew;
+		SmoothHarbour += (TargetHarbour - SmoothHarbour) * SlowSlew;
+		SmoothForest += (TargetForest - SmoothForest) * SlowSlew;
+		SmoothMoor += (TargetMoor - SmoothMoor) * SlowSlew;
+		SmoothDesert += (TargetDesert - SmoothDesert) * SlowSlew;
 
 		const float PL = NextPink(PinkL[0], PinkL[1], PinkL[2], PinkL[3], PinkL[4], PinkL[5], PinkL[6]);
 		const float PR = NextPink(PinkR[0], PinkR[1], PinkR[2], PinkR[3], PinkR[4], PinkR[5], PinkR[6]);
@@ -285,16 +376,96 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			}
 		}
 
+		// Real Freesound stereo ambience & tyre layers (blended smoothly when loaded).
+		float WavTireL = 0.f, WavTireR = 0.f;
+		if (SmoothSpeed > 0.3f && SmoothWind > 0.01f)
+		{
+			const float SpdGain = FMath::Clamp(SmoothSpeed / 9.f, 0.f, 1.25f) * SmoothWind;
+			const double Rate = FMath::Clamp(0.68 + static_cast<double>(SmoothSpeed) * 0.055, 0.65, 1.45);
+			if (TireAsphalt.Loaded() && SmoothOffRoad < 0.99f)
+			{
+				float Tl = 0.f, Tr = 0.f;
+				TireAsphalt.Sample(Rate, Tl, Tr);
+				const float G = 0.24f * SpdGain * (1.f - SmoothOffRoad);
+				WavTireL += Tl * G;
+				WavTireR += Tr * G;
+			}
+			if (TireGravel.Loaded() && SmoothOffRoad > 0.01f)
+			{
+				float Gl = 0.f, Gr = 0.f;
+				TireGravel.Sample(Rate * 0.95, Gl, Gr);
+				const float G = 0.30f * SpdGain * SmoothOffRoad;
+				WavTireL += Gl * G;
+				WavTireR += Gr * G;
+			}
+		}
+
+		float WavAmbL = 0.f, WavAmbR = 0.f;
+		if (BedHarbour.Loaded() && SmoothHarbour > 0.005f)
+		{
+			float L = 0.f, R = 0.f;
+			BedHarbour.Sample(1.0, L, R);
+			WavAmbL += L * 0.32f * SmoothHarbour;
+			WavAmbR += R * 0.32f * SmoothHarbour;
+		}
+		if (BedCoast.Loaded() && SmoothSurf > 0.005f)
+		{
+			float L = 0.f, R = 0.f;
+			BedCoast.Sample(1.0, L, R);
+			const float G = 0.30f * SmoothSurf * (1.f - 0.55f * SmoothHarbour);
+			WavAmbL += L * G;
+			WavAmbR += R * G;
+		}
+		if (BedForest.Loaded() && SmoothForest > 0.005f)
+		{
+			float L = 0.f, R = 0.f;
+			BedForest.Sample(1.0, L, R);
+			WavAmbL += L * 0.36f * SmoothForest;
+			WavAmbR += R * 0.36f * SmoothForest;
+		}
+		if (BedMoor.Loaded() && SmoothMoor > 0.005f)
+		{
+			float L = 0.f, R = 0.f;
+			BedMoor.Sample(1.0, L, R);
+			WavAmbL += L * 0.34f * SmoothMoor;
+			WavAmbR += R * 0.34f * SmoothMoor;
+		}
+		if (BedDesert.Loaded() && SmoothDesert > 0.005f)
+		{
+			float L = 0.f, R = 0.f;
+			BedDesert.Sample(1.0, L, R);
+			WavAmbL += L * 0.30f * SmoothDesert;
+			WavAmbR += R * 0.30f * SmoothDesert;
+		}
+		if (BedRain.Loaded() && SmoothRain > 0.005f)
+		{
+			float L = 0.f, R = 0.f;
+			BedRain.Sample(1.0, L, R);
+			WavAmbL += L * 0.36f * SmoothRain;
+			WavAmbR += R * 0.36f * SmoothRain;
+		}
+
+		// When real WAV beds are loaded, dial back the procedural synth beds so real recordings lead.
+		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;
+		const float SynthGravelScale = TireGravel.Loaded() ? 0.25f : 1.f;
+		const float SynthSurfScale = BedCoast.Loaded() ? 0.20f : 1.f;
+		const float SynthBirdScale = BedForest.Loaded() ? 0.25f : 1.f;
+		const float SynthRainScale = BedRain.Loaded() ? 0.25f : 1.f;
+
 		// Master stereo mix with per-category volume gains and gentle soft-clip saturation
 		const float Master = FMath::Clamp(Cur.MasterGain, 0.f, 1.5f);
 		const float BikeMix = FMath::Clamp(Cur.BikeGain, 0.f, 1.5f);
 		const float AmbMix = FMath::Clamp(Cur.AmbienceGain, 0.f, 1.5f);
-		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain + GravelSample +
+		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain * SynthTireScale +
+		                                        GravelSample * SynthGravelScale + WavTireL +
 		                                        SpraySample + FreehubSample + ChainSample) +
-		                             AmbMix * (SurfL + BirdL + RainL));
-		const float MixR = Master * (BikeMix * (WindBpR * WindGain + TireLp * TireGain + GravelSample +
+		                             AmbMix * (SurfL * SynthSurfScale + BirdL * SynthBirdScale +
+		                                       RainL * SynthRainScale + WavAmbL));
+		const float MixR = Master * (BikeMix * (WindBpR * WindGain + TireLp * TireGain * SynthTireScale +
+		                                        GravelSample * SynthGravelScale + WavTireR +
 		                                        SpraySample + FreehubSample + ChainSample) +
-		                             AmbMix * (SurfR + BirdR + RainR));
+		                             AmbMix * (SurfR * SynthSurfScale + BirdR * SynthBirdScale +
+		                                       RainR * SynthRainScale + WavAmbR));
 		const float OutL = FMath::Tanh(MixL * 1.15f);
 		const float OutR = FMath::Tanh(MixR * 1.15f);
 

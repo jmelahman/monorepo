@@ -1430,6 +1430,10 @@ void ARidePawn::Place()
 			                  AState.AltitudeM < 32.f;
 			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood")) || StretchName.Contains(TEXT("Harbour")) ||
 			                       StretchName.Contains(TEXT("Coast"));
+			AState.bHarbour = StretchName.Contains(TEXT("Harbour")) || StretchName.Contains(TEXT("Town"));
+			AState.bForest = StretchName.Contains(TEXT("Greenwood"));
+			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael"));
+			AState.bDesert = StretchName.Contains(TEXT("Sands"));
 			AState.bActive = bStarted && !bPaused && !bFinished;
 			AState.MasterGain = Profile.MasterVolume / 100.f;
 			AState.BikeGain = Profile.BikeVolume / 100.f;

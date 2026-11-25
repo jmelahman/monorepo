@@ -18,6 +18,10 @@ struct FRideAudioState
 	bool bOffRoad = false;
 	bool bCoastal = false;
 	bool bParkOrForest = false;
+	bool bHarbour = false;
+	bool bForest = false;
+	bool bMoor = false;
+	bool bDesert = false;
 	bool bActive = false;   // false while paused or on start menu
 	float MasterGain = 0.85f;
 	float BikeGain = 1.f;
@@ -54,6 +58,41 @@ private:
 	float SmoothOffRoad = 0.f;
 	float SmoothRain = 0.f;
 	float SmoothWet = 0.f;
+	float SmoothHarbour = 0.f;
+	float SmoothForest = 0.f;
+	float SmoothMoor = 0.f;
+	float SmoothDesert = 0.f;
+
+	// Seamless 44.1 kHz stereo Freesound WAV loops loaded from Content/Audio/.
+	struct FWavLoop
+	{
+		TArray<float> Samples; // interleaved L, R in [-1, 1]
+		int32 Frames = 0;
+		double Pos = 0.0;
+		bool Loaded() const { return Frames > 1; }
+		void Sample(double Rate, float& OutL, float& OutR)
+		{
+			if (Frames <= 1)
+			{
+				OutL = OutR = 0.f;
+				return;
+			}
+			const int32 I0 = static_cast<int32>(Pos) % Frames;
+			const int32 I1 = (I0 + 1) % Frames;
+			const float Frac = static_cast<float>(Pos - FMath::FloorToDouble(Pos));
+			OutL = FMath::Lerp(Samples[I0 * 2], Samples[I1 * 2], Frac);
+			OutR = FMath::Lerp(Samples[I0 * 2 + 1], Samples[I1 * 2 + 1], Frac);
+			Pos += Rate;
+			if (Pos >= static_cast<double>(Frames))
+			{
+				Pos = FMath::Fmod(Pos, static_cast<double>(Frames));
+			}
+		}
+	};
+	FWavLoop BedHarbour, BedCoast, BedForest, BedMoor, BedDesert, BedRain;
+	FWavLoop TireAsphalt, TireGravel;
+	void LoadLoops();
+	static bool LoadWavFile(const FString& Path, FWavLoop& Out);
 
 	// Deterministic fast PRNG & stereo pink-noise filter states
 	uint32 Rng = 0x5A17C391u;
