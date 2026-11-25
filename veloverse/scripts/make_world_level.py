@@ -428,7 +428,9 @@ def road_distance(lines, narrow=None, sandy=None):
         pts += [p + seg * t for t in (0.0, 0.25, 0.5, 0.75)]  # 0.25 m apart
         s = np.ones(len(p))
         if narrow is not None and key in narrow:
-            s[narrow[key]] = mi.ROAD_HALF / PATH_HALF
+            # Asphalt clears to ROAD_HALF + 0.40 (2.15 m, off the shoulder), while dirt paths
+            # stay hugged tight at PATH_HALF + 0.05 (1.25 m) with zero bare green lip.
+            s[narrow[key]] = (mi.ROAD_HALF + 0.40) / (PATH_HALF + 0.05)
         scale += [s] * 4
         on = np.zeros(len(p), bool) if sandy is None or key not in sandy else sandy[key]
         sand += [on] * 4
