@@ -265,8 +265,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	// The panels, unless the rider has put them away (H).
 	if (Pawn->Profile.bHud)
 	{
-		// A workout takes the power panel's corner and the road ahead's (see "The workout" below).
-		const bool bWorkout = Pawn->Workout.Active();
+		// A workout takes the power panel's corner and the road ahead's (see "The workout" below),
+		// and hands the normal HUD back as soon as the workout finishes.
+		const bool bWorkout = Pawn->Workout.Active() && !Pawn->Workout.Done();
 
 		// ---- Top left: power ------------------------------------------------------------------------
 		if (!bWorkout)
