@@ -606,11 +606,15 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     out["Forest"] = green * wooded
     # The Moor's open ground is heath, with patches of turf a hundred metres or so across.
     heath = w["heath"] * (0.3 + 0.7 * mi.smoothstep(0.38, 0.58, n(130, 7)))
-    out["Grass"] = green * (1 - wooded) * (1 - heath)
+    open_grass = green * (1 - wooded) * (1 - heath)
+    # Harbour Town / Chicago Lakefront Trail gets short, freshly mowed park lawn (Dirt layer:
+    # dense short blade_short + clover, no tall meadow weeds/wildflowers) (G6).
+    mown = mi.smoothstep(0.15, 0.5, w["town"])
+    out["Grass"] = open_grass * (1 - mown)
     out["Heath"] = green * (1 - wooded) * heath
     out["Rock"] = rock
     out["Snow"] = snow
-    out["Dirt"] = face * (1 - rock)
+    out["Dirt"] = face * (1 - rock) + open_grass * mown
     out["Verge"] = shoulder * dry
     out["Litter"] = np.zeros_like(out["Forest"])  # paint_litter, once the trees stand
     return {k: out[k].astype(np.float32) for k in LAYERS}

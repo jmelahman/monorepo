@@ -281,13 +281,11 @@ PRESETS["world"] = {
             ("shared", "field_poppy", 0.12, 2500, 3800),
             ("shared", "common_hemp_nettle", 0.12, 2500, 3800),
         ),
-        # The verge (12 Nov): short turf to the tarmac's edge, now that the road fold works. Bare,
-        # it read as a lime strip in the sun beside the darker blades.
+        # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): dense short-cut turf with low
+        # clover and no tall meadow stalks or wildflowers.
         "Dirt": (
-            ("climb", "blade_short", 140.0, 2500, 4000, (0.6, 1.0)),
-            ("climb", "blade_mid", 40.0, 3000, 4500, (0.6, 1.0)),
-            ("shared", "clovers", 12.0, 1500, 2500),
-            ("shared", "ribwort_plantain", 0.4, 2000, 3000),
+            ("climb", "blade_short", 280.0, 2600, 4200, (0.35, 0.55)),
+            ("shared", "clovers", 8.0, 1500, 2500),
         ),
         "Desert": (
             ("desert", "dry_grass", 2.0, 4000, 6000, (0.8, 1.5)),
