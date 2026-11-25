@@ -2616,7 +2616,7 @@ void ARidePawn::Docking(APlayerController& Player)
 	}
 	float Mx = 0.f, My = 0.f;
 	const bool bOnScreen = Size.Y > 0.0 && Player.GetMousePosition(Mx, My);
-	const float HudMul = FMath::Clamp(Profile.HudScale / 100.f, 0.7f, 1.25f);
+	const float HudMul = FMath::Clamp(Profile.HudScale / 100.f, 0.7f, 1.25f) * 0.9f;
 	const float K = bOnScreen ? 720.f / (static_cast<float>(Size.Y) * HudMul) : 0.f;
 	const FVector2f Now(Mx * K, My * K);
 	if (bOnScreen && MouseAt.X >= 0.f && FVector2f::Distance(Now, MouseAt) > 0.5f)

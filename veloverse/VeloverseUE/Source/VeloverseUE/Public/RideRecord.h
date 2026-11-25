@@ -22,7 +22,7 @@ struct FRideProfile
 	// The settings that ride with the rider (the screen's own are in GameUserSettings.ini).
 	bool bImperial = false;    // miles, mph and feet (Units.h)
 	float Fov = 61.f;          // the view's width, degrees: a 20 mm lens
-	float HudScale = 90.f;     // on-screen HUD & dock scale, % (70..125)
+	float HudScale = 100.f;    // on-screen HUD & dock scale, % of 0.90x base (70..125)
 	float Difficulty = 100.f;  // the share of the road's gradient the trainer gives, %
 	bool bErg = true;          // a workout's targets go to the trainer
 	int32 Weather = 0;         // 0 the route's own, 1 clear, 2 overcast, 3 rain
