@@ -1074,6 +1074,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		      &FRideProfile::Fov, 45.f, 100.f, 1.f, TEXT("°"));
 		Slide(TEXT("look"), Row(TEXT("Look speed"), TEXT("How fast the mouse turns your head")),
 		      &FRideProfile::LookSpeed, 25.f, 400.f, 25.f, TEXT("%"));
+		Slide(TEXT("hudscale"), Row(TEXT("HUD scale"), TEXT("Scales the on-screen gauges, climb profile and dock")),
+		      &FRideProfile::HudScale, 70.f, 125.f, 5.f, TEXT("%"));
 	}
 	else if (Tab == ERideSettingsTab::Sounds && Pawn)
 	{

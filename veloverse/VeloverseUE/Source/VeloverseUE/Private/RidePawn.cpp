@@ -2489,7 +2489,8 @@ void ARidePawn::Docking(APlayerController& Player)
 	}
 	float Mx = 0.f, My = 0.f;
 	const bool bOnScreen = Size.Y > 0.0 && Player.GetMousePosition(Mx, My);
-	const float K = bOnScreen ? 720.f / static_cast<float>(Size.Y) : 0.f;
+	const float HudMul = FMath::Clamp(Profile.HudScale / 100.f, 0.7f, 1.25f);
+	const float K = bOnScreen ? 720.f / (static_cast<float>(Size.Y) * HudMul) : 0.f;
 	const FVector2f Now(Mx * K, My * K);
 	if (bOnScreen && MouseAt.X >= 0.f && FVector2f::Distance(Now, MouseAt) > 0.5f)
 	{
@@ -2497,7 +2498,7 @@ void ARidePawn::Docking(APlayerController& Player)
 	}
 	MouseAt = bOnScreen ? Now : FVector2f(-1.f, -1.f);
 	const Veloverse::FDockLayout L =
-		Veloverse::LayoutDock(static_cast<float>(Size.X) * K, 720.f, Dock.Shown);
+		Veloverse::LayoutDock(static_cast<float>(Size.X) * K, 720.f / HudMul, Dock.Shown);
 	DockHover = bOnScreen ? L.Hit(Now.X, Now.Y) : -1;
 	const bool bHeld = Player.IsInputKeyDown(EKeys::LeftMouseButton) || Player.IsInputKeyDown(EKeys::RightMouseButton);
 	if (Player.WasInputKeyJustPressed(EKeys::LeftMouseButton) || Player.WasInputKeyJustPressed(EKeys::RightMouseButton))

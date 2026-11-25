@@ -247,9 +247,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		return Layer;
 	}
 	const URideTrack& Track = *Pawn->Track;
-	const FPainter P{Geometry, Out, Layer, Local.Y / 720.f};
-	const float W = Local.X / P.S; // the frame's width in canvas units: 1280 at 16:9
-	const float H = 720.f;
+	const float HudMul = FMath::Clamp(Pawn->Profile.HudScale / 100.f, 0.7f, 1.25f);
+	const FPainter P{Geometry, Out, Layer, (Local.Y / 720.f) * HudMul};
+	const float W = Local.X / P.S; // the frame's width in canvas units (1280 at 16:9, 100% scale)
+	const float H = Local.Y / P.S;
 	const float Here = Track.Wrap(static_cast<float>(Pawn->Distance)) / 100.f;
 	// The rider's HUD colour, picked on the profile page.
 	const FLinearColor Accent = Pawn->Profile.Accent();

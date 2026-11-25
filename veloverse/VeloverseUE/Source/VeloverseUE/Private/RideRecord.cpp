@@ -174,6 +174,10 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.Fov = FMath::Clamp(static_cast<float>(Value), 45.f, 100.f);
 		}
+		if (O->TryGetNumberField(TEXT("hud_scale"), Value))
+		{
+			Profile.HudScale = FMath::Clamp(static_cast<float>(Value), 70.f, 125.f);
+		}
 		if (O->TryGetNumberField(TEXT("difficulty"), Value))
 		{
 			Profile.Difficulty = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
@@ -264,6 +268,7 @@ void FRideProfile::Save() const
 	O->SetBoolField(TEXT("imperial"), bImperial);
 	O->SetBoolField(TEXT("erg"), bErg);
 	O->SetNumberField(TEXT("fov"), Fov);
+	O->SetNumberField(TEXT("hud_scale"), HudScale);
 	O->SetNumberField(TEXT("difficulty"), Difficulty);
 	O->SetNumberField(TEXT("weather"), Weather);
 	O->SetNumberField(TEXT("time_of_day"), TimeOfDay);
