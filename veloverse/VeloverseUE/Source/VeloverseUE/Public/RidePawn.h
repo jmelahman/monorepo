@@ -264,6 +264,16 @@ private:
 	TArray<float> ShotTimes;
 	int32 NextShot = 0;
 	FString ShotDir;
+	// Deterministic trailer clip capture (-RideClip=DIR -RideClipStart=SEC -RideClipFrames=N
+	// -RideClipHud=0|1 -RideDrone=x0,y0,z0,tx0,ty0,tz0,x1,y1,z1,tx1,ty1,tz1 in metres).
+	FString ClipDir;
+	float ClipStart = 4.f;
+	int32 ClipFrames = 0;
+	int32 ClipFrame = 0;
+	bool bClipHud = true;
+	bool bDrone = false;
+	FVector DroneEye0 = FVector::ZeroVector, DroneEye1 = FVector::ZeroVector;
+	FVector DroneTgt0 = FVector::ZeroVector, DroneTgt1 = FVector::ZeroVector;
 	float LogClock = 0.f;
 	// Frames since the last status line: the slowest, and how many took over 50 ms (a hitch the eye
 	// sees as the ride stepping, whatever the average).

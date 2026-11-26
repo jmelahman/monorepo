@@ -242,7 +242,7 @@ bool ARidePawn::Automated()
 	FString Text;
 	return FParse::Value(Line, TEXT("RideStart="), Unused) || FParse::Value(Line, TEXT("RideFrom="), Text) ||
 	       FParse::Value(Line, TEXT("RideWatts="), Unused) || FParse::Value(Line, TEXT("RideShots="), Text) ||
-	       FParse::Param(Line, TEXT("RideNoMenu"));
+	       FParse::Value(Line, TEXT("RideClip="), Text) || FParse::Param(Line, TEXT("RideNoMenu"));
 }
 
 ARidePawn::ARidePawn()
@@ -890,6 +890,14 @@ void ARidePawn::ReadCommandLine()
 		{
 			UE_LOG(LogTemp, Warning, TEXT("RIDE no workout matches %s"), *WorkoutName);
 		}
+		else
+		{
+			float SkipSec = 0.f;
+			if (FParse::Value(Line, TEXT("RideWorkoutSkip="), SkipSec) && SkipSec > 0.f)
+			{
+				Workout.Tick(static_cast<double>(SkipSec));
+			}
+		}
 	}
 	float Watts = 0.f;
 	if (FParse::Value(Line, TEXT("RideWatts="), Watts))
@@ -911,6 +919,31 @@ void ARidePawn::ReadCommandLine()
 	if (!FParse::Value(Line, TEXT("RideShotDir="), ShotDir))
 	{
 		ShotDir = FPaths::ProjectSavedDir() / TEXT("Ride");
+	}
+	if (FParse::Value(Line, TEXT("RideClip="), ClipDir))
+	{
+		FParse::Value(Line, TEXT("RideClipStart="), ClipStart);
+		FParse::Value(Line, TEXT("RideClipFrames="), ClipFrames);
+		int32 HudFlag = 1;
+		if (FParse::Value(Line, TEXT("RideClipHud="), HudFlag))
+		{
+			bClipHud = (HudFlag != 0);
+			Profile.bHud = bClipHud;
+		}
+		FString DroneSpec;
+		if (FParse::Value(Line, TEXT("RideDrone="), DroneSpec, false))
+		{
+			TArray<FString> V;
+			DroneSpec.ParseIntoArray(V, TEXT(","));
+			if (V.Num() == 12)
+			{
+				bDrone = true;
+				DroneEye0 = FVector(FCString::Atof(*V[0]), FCString::Atof(*V[1]), FCString::Atof(*V[2])) * 100.f;
+				DroneTgt0 = FVector(FCString::Atof(*V[3]), FCString::Atof(*V[4]), FCString::Atof(*V[5])) * 100.f;
+				DroneEye1 = FVector(FCString::Atof(*V[6]), FCString::Atof(*V[7]), FCString::Atof(*V[8])) * 100.f;
+				DroneTgt1 = FVector(FCString::Atof(*V[9]), FCString::Atof(*V[10]), FCString::Atof(*V[11])) * 100.f;
+			}
+		}
 	}
 }
 
@@ -1062,6 +1095,16 @@ void ARidePawn::Automate(float Dt)
 		if (APlayerController* Player = GetController<APlayerController>())
 		{
 			Player->ConsoleCommand(TEXT("ProfileGPU"));
+		}
+	}
+	if (ClipFrames > 0 && !ClipDir.IsEmpty() && Elapsed >= ClipStart && ClipFrame < ClipFrames)
+	{
+		const FString File = ClipDir / FString::Printf(TEXT("f_%05d.png"), ClipFrame++);
+		FScreenshotRequest::RequestScreenshot(File, bClipHud, false);
+		if (ClipFrame == ClipFrames)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE clip done: %d frames in %s"), ClipFrames, *ClipDir);
+			QuitAt = Elapsed + 0.5f;
 		}
 	}
 	if (BurstAt >= 0.f && Elapsed >= BurstAt && BurstLeft > 0)
@@ -1609,6 +1652,22 @@ void ARidePawn::Place()
 	if (RiderArms)
 	{
 		RiderArms->SetVisibility(Seen == ERideView::Cockpit && bParts && ArmsTilt >= 0.f);
+	}
+	if (bDrone)
+	{
+		if (Bike) Bike->SetVisibility(false, true);
+		if (Cockpit) Cockpit->SetVisibility(false);
+		if (RiderBody) RiderBody->SetVisibility(false);
+		if (RiderArms) RiderArms->SetVisibility(false);
+		if (BikeScreen) BikeScreen->SetVisibility(false);
+		const float RawU = ClipFrames > 1 ? FMath::Clamp(static_cast<float>(ClipFrame) / static_cast<float>(ClipFrames - 1), 0.f, 1.f) : 0.f;
+		// Gentle ease-in-out cubic so camera moves feel like a real cinema drone/dolly.
+		const float U = RawU * RawU * (3.f - 2.f * RawU);
+		const FVector DEye = FMath::Lerp(DroneEye0, DroneEye1, U);
+		const FVector DTgt = FMath::Lerp(DroneTgt0, DroneTgt1, U);
+		const FRotator DRot = (DTgt - DEye).Rotation();
+		SetActorLocationAndRotation(DEye, FRotator(DRot.Pitch, DRot.Yaw, 0.f));
+		return;
 	}
 	if (Seen == ERideView::Steady)
 	{
