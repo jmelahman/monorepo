@@ -1,9 +1,9 @@
-"""Capture and assemble the Veloverse 32.8s cinema teaser (1080p animatic or 4K60 master).
+"""Capture and assemble the Veloverse 36.08s cinema teaser v2 (1080p or 4K60 master).
 
 Usage:
   uv run -q --no-project --with numpy --with scipy --with pillow --with imageio-ffmpeg \\
     python -I scripts/build_trailer.py [--master] [--assemble-only] \\
-    [--shots 01_wheel_bigsur,...] [--music /path/to/track.wav] [--music-offset 26.16]
+    [--shots 09_mc_bridge_eve,13_ui_stats_basic] [--music /path/to/track.wav] [--music-offset 26.16]
 """
 
 from __future__ import annotations
@@ -32,8 +32,9 @@ OUT_ROOT = "/workspace/ue/out/trailer"
 DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Tension - usesuno.com.wav")
 TARGET_SR = 48000
 
-# Exact bar duration at 146.3 BPM (73.15 BPM half-time): 1 bar = 1.640 s, 2 bars = 3.280 s.
+# Exact bar duration at 146.3 BPM (73.15 BPM half-time): 1 bar = 1.640 s, half-bar = 0.820 s.
 BAR = 1.64
+HALF_BAR = BAR / 2.0
 
 
 @dataclass
@@ -52,10 +53,13 @@ class Shot:
     story_pos: str = "upper"  # "upper" | "center" | "bottom"
 
 
-# 32.80 s beat-locked cinema teaser (20 bars total):
-#   Bars  0..6  (0.00 -  9.84 s): Hook & build (wheel-cam, epic bridge vista, cockpit carve)
-#   Bars  6..14 (9.84 - 22.96 s): SUB-BASS DROP -> 1-bar roadside fly-bys, 3/4 hero angles, workout
-#   Bars 14..20 (22.96 - 32.80 s): Golden-hour Harbour pull-back & clean Veloverse title card
+# 36.08 s beat-locked cinema teaser v2 (22 bars total, ZERO face close-ups, ZERO UI zoompan):
+#   Bars  0..6  ( 0.00 -  9.84 s): Hook & build (wheel-cam, epic bridge vista, cockpit carve)
+#   Bars  6..9  ( 9.84 - 14.76 s): SUB-BASS DROP -> 6 half-bar (0.82 s) biome/weather match-cuts!
+#   Bars  9..11 (14.76 - 18.04 s): Wide Moor silhouette + golden-hour Harbour fly-by
+#   Bars 11..14 (18.04 - 22.96 s): Evening Rain Workout Cockpit (3..2..1 countdown + HUD)
+#   Bars 14..16 (22.96 - 26.24 s): Basic Overview Stats UI (steady, crisp, zero tearing)
+#   Bars 16..22 (26.24 - 36.08 s): Golden-hour Harbour pull-back & clean Veloverse title card
 SHOTS: list[Shot] = [
     # Act 1 — The Hook (6 bars = 9.84 s)
     Shot(
@@ -104,37 +108,88 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2 — The Drop: 1-bar (1.64 s) cinema montage right on the kick drum!
+    # Act 2A — THE DROP: 6 rapid half-bar (0.82 s) behind-the-rider biome/time/weather match-cuts!
     Shot(
-        "04_flyby_bigsur",
-        BAR,
+        "04_mc_harbour_eve",
+        HALF_BAR,
         [
-            "-RideStart=20455",
-            "-RideWatts=340",
+            "-RideStart=95",
+            "-RideWatts=265",
             "-RideView=2",
-            "-RideTimeOfDay=2",
+            "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSway",
-            "-RideCine=flyby,11.0,2.1,0.65,0.95,44",
         ],
         settle_sec=5.0,
     ),
     Shot(
-        "05_front_sands",
-        BAR,
+        "05_mc_bigsur_mid",
+        HALF_BAR,
+        [
+            "-RideStart=20430",
+            "-RideWatts=270",
+            "-RideView=2",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RideSway",
+        ],
+        settle_sec=5.0,
+    ),
+    Shot(
+        "06_mc_moor_morn",
+        HALF_BAR,
+        [
+            "-RideStart=54580",
+            "-RideWatts=265",
+            "-RideView=2",
+            "-RideTimeOfDay=1",
+            "-RideWeather=1",
+            "-RideSway",
+        ],
+        settle_sec=5.0,
+    ),
+    Shot(
+        "07_mc_sands_mid",
+        HALF_BAR,
         [
             "-RideStart=76320",
-            "-RideWatts=300",
+            "-RideWatts=265",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
-            "-RideCine=track,3.6,1.7,1.10,1.05,38",
         ],
         settle_sec=5.0,
     ),
     Shot(
-        "06_wide_moor",
+        "08_mc_rain",
+        HALF_BAR,
+        [
+            "-RideStart=20560",
+            "-RideWatts=275",
+            "-RideView=2",
+            "-RideTimeOfDay=2",
+            "-RideWeather=3",
+            "-RideSway",
+        ],
+        settle_sec=5.0,
+    ),
+    Shot(
+        "09_mc_bridge_eve",
+        HALF_BAR,
+        [
+            "-RideStart=3050",
+            "-RideWatts=290",
+            "-RideView=2",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideSway",
+        ],
+        settle_sec=5.0,
+    ),
+    # Act 2B — Cinema Silhouette Accents (2 bars = 3.28 s, zero face close-ups!)
+    Shot(
+        "10_wide_moor",
         BAR,
         [
             "-RideStart=54580",
@@ -148,7 +203,7 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
     ),
     Shot(
-        "07_flyby_harbour",
+        "11_flyby_harbour",
         BAR,
         [
             "-RideStart=105",
@@ -161,23 +216,9 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
+    # Act 3A — Focused Intensity: Evening Rain Workout Countdown (3 bars = 4.92 s)
     Shot(
-        "08_front_bridge",
-        BAR,
-        [
-            "-RideStart=19850",
-            "-RideWatts=320",
-            "-RideView=2",
-            "-RideTimeOfDay=2",
-            "-RideWeather=1",
-            "-RideSway",
-            "-RideCine=track,2.8,-1.4,0.68,0.95,46",
-        ],
-        settle_sec=5.0,
-    ),
-    # Act 2B — Focused Intensity: Evening Rain Workout Countdown (3 bars = 4.92 s)
-    Shot(
-        "09_workout_rain",
+        "12_workout_rain",
         3 * BAR,
         [
             "-RideStart=110",
@@ -196,9 +237,26 @@ SHOTS: list[Shot] = [
         story_dur=2.6,
         story_pos="upper",
     ),
-    # Act 3 — The Exhale: Golden-Hour Harbour Pull-Back into Veloverse Title Card (6 bars = 9.84 s)
+    # Act 3B — Basic Overview Stats UI (2 bars = 3.28 s, steady crisp capture, NO zoompan)
     Shot(
-        "10_finale_harbour",
+        "13_ui_stats_basic",
+        2 * BAR,
+        [
+            "-RideStart=20430",
+            "-RideWatts=200",
+            "-RideView=2",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideClipMenu=stats",
+        ],
+        settle_sec=4.5,
+        hud=True,
+        fade_in=0.25,
+        fade_out=0.30,
+    ),
+    # Act 4 — The Exhale: Golden-Hour Harbour Pull-Back into Veloverse Title Card (6 bars = 9.84 s)
+    Shot(
+        "14_finale_harbour",
         6 * BAR,
         [
             "-RideTimeOfDay=3",
@@ -206,6 +264,7 @@ SHOTS: list[Shot] = [
             "-RideDrone=-85,1610,23.0,1630,2335,8.0,-190,1520,52.0,1630,2335,10.0",
         ],
         settle_sec=4.5,
+        fade_in=0.30,
         fade_out=1.6,
         title_overlay=True,
     ),
@@ -214,7 +273,9 @@ SHOTS: list[Shot] = [
 
 def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) -> None:
     shot_dir = os.path.join(clips_dir, shot.name)
-    if os.path.exists(shot_dir):
+    if os.path.islink(shot_dir):
+        os.unlink(shot_dir)
+    elif os.path.exists(shot_dir):
         shutil.rmtree(shot_dir)
     os.makedirs(shot_dir, exist_ok=True)
     os.chmod(shot_dir, 0o777)
@@ -298,7 +359,7 @@ def build_soundtrack(
     mix = np.zeros((n_total, 2), dtype=np.float32)
 
     def add_bed(
-        rel_or_abs: str, t0: float, dur: float, gain: float, fi: float = 0.25, fo: float = 0.35
+        rel_or_abs: str, t0: float, dur: float, gain: float, fi: float = 0.2, fo: float = 0.25
     ):
         path = rel_or_abs if os.path.isabs(rel_or_abs) else os.path.join(AUDIO_DIR, rel_or_abs)
         if not os.path.exists(path):
@@ -333,21 +394,25 @@ def build_soundtrack(
             add_bed(wind_rush, t, s.seconds + 0.2, 0.62, fi=0.2, fo=0.3)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.48, fi=0.15, fo=0.2)
             add_bed(freehub, t + 0.8, 2.0, 0.36, fi=0.2, fo=0.3)
-        elif s.name in ("04_flyby_bigsur", "07_flyby_harbour"):
-            # Whoosh peak right as the rider streaks past the roadside camera!
+        elif s.name.startswith("04_mc_") or s.name.startswith("05_mc_"):
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
+        elif s.name.startswith("06_mc_") or s.name.startswith("07_mc_"):
+            add_bed("tire_gravel.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
+        elif s.name == "08_mc_rain":
+            add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
+        elif s.name == "09_mc_bridge_eve":
+            add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
+        elif s.name == "10_wide_moor":
+            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.1, fo=0.15)
+        elif s.name == "11_flyby_harbour":
             add_bed(wind_rush, t, s.seconds, 0.72, fi=0.55, fo=0.55)
             add_bed(freehub, t + 0.35, 0.9, 0.40, fi=0.25, fo=0.3)
-        elif s.name == "05_front_sands":
-            add_bed("bed_desert.wav", t, s.seconds + 0.2, 0.45, fi=0.1, fo=0.15)
-            add_bed("tire_gravel.wav", t, s.seconds, 0.38, fi=0.1, fo=0.1)
-        elif s.name == "06_wide_moor":
-            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.1, fo=0.15)
-        elif s.name == "08_front_bridge":
-            add_bed(wind_rush, t, s.seconds + 0.2, 0.50, fi=0.1, fo=0.15)
-        elif s.name == "09_workout_rain":
+        elif s.name == "12_workout_rain":
             add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.4, 0.68, fi=0.2, fo=0.5)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.38, fi=0.15, fo=0.3)
-        elif s.name == "10_finale_harbour":
+        elif s.name == "13_ui_stats_basic":
+            add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.30, fi=0.3, fo=0.4)
+        elif s.name == "14_finale_harbour":
             add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.6, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.6, fo=2.2)
         t += s.seconds
@@ -595,7 +660,7 @@ def main() -> None:
     ap.add_argument(
         "--master",
         action="store_true",
-        help="Render 4K 60fps master (default: 1080p 30->60fps teaser)",
+        help="Render 4K 60fps master (default: 1080p 30->60fps teaser v2)",
     )
     ap.add_argument(
         "--assemble-only",
@@ -617,7 +682,7 @@ def main() -> None:
     args = ap.parse_args()
 
     width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
-    tag = "teaser_4k60" if args.master else "teaser_1080p60"
+    tag = "teaser_v2_4k60" if args.master else "teaser_v2_1080p60"
     clips_dir = os.path.join(OUT_ROOT, tag)
     os.makedirs(clips_dir, exist_ok=True)
 
