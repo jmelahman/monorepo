@@ -147,13 +147,13 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
     ),
     Shot(
-        "07_mc_harbour_mid",
+        "07_mc_harbour_morn",
         HALF_BAR,
         [
             "-RideStart=80",
             "-RideWatts=265",
             "-RideView=1",
-            "-RideTimeOfDay=2",
+            "-RideTimeOfDay=1",
             "-RideWeather=1",
         ],
         settle_sec=5.0,
@@ -217,7 +217,7 @@ SHOTS: list[Shot] = [
         story_dur=2.2,
         story_pos="top",
     ),
-    # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s)
+    # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s, clean & uncluttered)
     Shot(
         "13_workout_rain",
         3 * BAR,
@@ -233,10 +233,6 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=4.5,
         hud=True,
-        story_text="Train with structure.",
-        story_start=0.5,
-        story_dur=2.6,
-        story_pos="upper",
     ),
     # Act 3C — Track Progress: Basic Overview Stats UI (1.5 bars = 2.46 s, steady, zero zoompan)
     Shot(
@@ -254,6 +250,10 @@ SHOTS: list[Shot] = [
         hud=True,
         fade_in=0.20,
         fade_out=0.25,
+        story_text="Track your progress.",
+        story_start=0.15,
+        story_dur=2.2,
+        story_pos="top",
     ),
     # Act 4 — Continuous golden-hour Harbour ocean pull-back (city framed out) into Veloverse card.
     Shot(
