@@ -255,19 +255,18 @@ SHOTS: list[Shot] = [
         fade_in=0.20,
         fade_out=0.25,
     ),
-    # Act 4 — Hold 1.8 s on golden sunset over the harbour ocean, then pull back into Veloverse.
+    # Act 4 — Continuous golden-hour Harbour ocean pull-back (city framed out) into Veloverse card.
     Shot(
         "15_finale_harbour",
         6 * BAR,
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=-85,1610,24.0,1800,1780,14.0,-210,1560,56.0,1800,1780,12.0",
-            "-RideDroneDelay=1.8",
+            "-RideDrone=-60,1820,24.0,1800,2050,12.0,-185,1760,56.0,1800,2050,10.0",
         ],
         settle_sec=4.5,
-        fade_in=0.25,
-        fade_out=1.6,
+        fade_in=0.60,
+        fade_out=1.8,
         title_overlay=True,
     ),
 ]
@@ -522,9 +521,10 @@ def assemble(
 
         if s.title_overlay:
             fade_st = max(0.0, s.seconds - s.fade_out)
+            bg_in = f",fade=t=in:st=0:d={s.fade_in:.2f}" if s.fade_in > 0 else ""
             f_complex = (
-                f"[0:v]scale={width}:{height}:flags=lanczos,fps=60[bg];"
-                f"[1:v]format=rgba,fade=t=in:st=3.6:d=1.4:alpha=1[ov];"
+                f"[0:v]scale={width}:{height}:flags=lanczos,fps=60{bg_in}[bg];"
+                f"[1:v]format=rgba,fade=t=in:st=2.6:d=1.4:alpha=1[ov];"
                 f"[bg][ov]overlay=0:0:shortest=1,"
                 f"fade=t=out:st={fade_st:.2f}:d={s.fade_out:.2f}[v]"
             )

@@ -91,11 +91,10 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	}
 	if (bDemoCycleWorkouts && Current == ERideMenuPage::Workouts && Workouts.Num() >= 4)
 	{
-		// Use fixed benchmark dt when capturing clips so wall-clock screenshot stalls don't speed up cycling.
-		const float StepDt = FApp::GetFixedDeltaTime() > 1e-4 ? static_cast<float>(FApp::GetFixedDeltaTime()) : DeltaTime;
-		DemoCycleClock += StepDt;
-		// Deliberate ~0.70 s hold per workout: Sweet spot -> VO2 max -> Threshold -> Over-unders.
-		WorkoutSelected = static_cast<int32>(DemoCycleClock / 0.70f) % 4;
+		// Step by rendered frame count (not wall-clock DeltaTime) so screenshot I/O can't speed it up.
+		// At 30 fps: 25 frames = exact 833 ms hold per workout (3 workouts across the 2.46 s shot).
+		DemoCycleClock += 1.f;
+		WorkoutSelected = (static_cast<int32>(DemoCycleClock) / 25) % 4;
 	}
 	RefreshClock += DeltaTime;
 	if (RefreshClock < 0.25f)
