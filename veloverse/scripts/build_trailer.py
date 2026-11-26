@@ -182,7 +182,7 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2B — Release of Speed: 2-bar 3rd-Person Chase carving Greenwood's coastal S-bend!
+    # Act 2B — Release of Speed: 2-bar 3rd-Person Chase carving Greenwood's coastal S-bend (HUD on).
     Shot(
         "10_greenwood_chase",
         2 * BAR,
@@ -195,6 +195,7 @@ SHOTS: list[Shot] = [
             "-RideSway",
         ],
         settle_sec=8.0,
+        hud=True,
     ),
     # Act 3A — Pick a Workout: live cycling Workouts library UI (1.5 bars = 2.46 s, zero zoompan)
     Shot(
