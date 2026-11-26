@@ -433,7 +433,7 @@ def build_soundtrack(
         fo = min(round(3.2 * TARGET_SR), n_total // 3)
         m_seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)[:, None]
         m_seg[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)[:, None]
-        mix = mix * 0.55 + m_seg * 0.78
+        mix = mix * 0.22 + m_seg * 1.05
 
     mix = np.tanh(mix * 1.12) * 0.92
     pcm = np.clip(mix * 32767.0, -32768.0, 32767.0).astype(np.int16)
