@@ -276,6 +276,13 @@ private:
 	bool bDrone = false;
 	FVector DroneEye0 = FVector::ZeroVector, DroneEye1 = FVector::ZeroVector;
 	FVector DroneTgt0 = FVector::ZeroVector, DroneTgt1 = FVector::ZeroVector;
+	// Rider-relative cinema camera (-RideCine=track|flyby,fwd_m,right_m,up_m,lookZ_m,fov).
+	int32 CineMode = 0; // 0 off, 1 track, 2 flyby
+	FVector CineOffset = FVector::ZeroVector; // cm (X=fwd, Y=right, Z=up)
+	float CineLookZ = 95.f;
+	float CineFov = 0.f;
+	bool bCineAnchored = false;
+	FVector CineAnchor = FVector::ZeroVector;
 	float LogClock = 0.f;
 	// Frames since the last status line: the slowest, and how many took over 50 ms (a hitch the eye
 	// sees as the ride stepping, whatever the average).

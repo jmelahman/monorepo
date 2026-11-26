@@ -949,6 +949,19 @@ void ARidePawn::ReadCommandLine()
 				DroneTgt1 = FVector(FCString::Atof(*V[9]), FCString::Atof(*V[10]), FCString::Atof(*V[11])) * 100.f;
 			}
 		}
+		FString CineSpec;
+		if (FParse::Value(Line, TEXT("RideCine="), CineSpec, false))
+		{
+			TArray<FString> V;
+			CineSpec.ParseIntoArray(V, TEXT(","));
+			if (V.Num() >= 5)
+			{
+				CineMode = V[0].Equals(TEXT("flyby"), ESearchCase::IgnoreCase) ? 2 : 1;
+				CineOffset = FVector(FCString::Atof(*V[1]), FCString::Atof(*V[2]), FCString::Atof(*V[3])) * 100.f;
+				CineLookZ = FCString::Atof(*V[4]) * 100.f;
+				CineFov = V.Num() >= 6 ? FCString::Atof(*V[5]) : 0.f;
+			}
+		}
 	}
 }
 
@@ -1764,6 +1777,35 @@ void ARidePawn::Place()
 	SetActorLocationAndRotation(Back, ChaseLook);
 	Bike->SetWorldLocationAndRotation(RoadPos, FRotator(Tip + BikeJudder, Head.Yaw, BikeRoll));
 	PoseBike();
+	if (CineMode != 0)
+	{
+		FVector CamPos;
+		if (CineMode == 2)
+		{
+			if (!bCineAnchored && Elapsed >= FMath::Max(0.2f, ClipStart - 0.1f))
+			{
+				bCineAnchored = true;
+				CineAnchor = RoadPos + ForwardRoad * CineOffset.X + RightRoad * CineOffset.Y +
+				             FVector(0.f, 0.f, CineOffset.Z);
+			}
+			CamPos = bCineAnchored
+			             ? CineAnchor
+			             : (RoadPos + ForwardRoad * CineOffset.X + RightRoad * CineOffset.Y +
+			                FVector(0.f, 0.f, CineOffset.Z));
+		}
+		else
+		{
+			CamPos = RoadPos + ForwardRoad * CineOffset.X + RightRoad * CineOffset.Y +
+			         FVector(0.f, 0.f, CineOffset.Z);
+		}
+		const FVector Tgt = RoadPos + FVector(0.f, 0.f, CineLookZ);
+		const FRotator CRot = (Tgt - CamPos).Rotation();
+		SetActorLocationAndRotation(CamPos, FRotator(CRot.Pitch, CRot.Yaw, 0.f));
+		if (CineFov > 10.f && Camera)
+		{
+			Camera->SetFieldOfView(CineFov);
+		}
+	}
 }
 
 namespace
