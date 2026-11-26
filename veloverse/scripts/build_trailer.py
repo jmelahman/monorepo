@@ -182,34 +182,20 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2B — Cinema Silhouette Accents (2 bars = 3.28 s, zero face close-ups!)
+    # Act 2B — Release of Speed: Over-the-Bars Greenwood -7.4% paved descent at ~26-29 mph!
+    # 6.5 s settle lets the bike build full downhill speed & cornering lean before frame 0.
     Shot(
-        "10_wide_moor",
-        BAR,
+        "10_greenwood_descent",
+        2 * BAR,
         [
-            "-RideStart=54580",
-            "-RideWatts=300",
-            "-RideView=2",
-            "-RideTimeOfDay=1",
+            "-RideStart=7230",
+            "-RideWatts=330",
+            "-RideView=1",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
-            "-RideCine=track,4.5,10.0,3.2,1.0,38",
         ],
-        settle_sec=5.0,
-    ),
-    Shot(
-        "11_flyby_harbour",
-        BAR,
-        [
-            "-RideStart=105",
-            "-RideWatts=340",
-            "-RideView=2",
-            "-RideTimeOfDay=3",
-            "-RideWeather=1",
-            "-RideSway",
-            "-RideCine=flyby,10.5,2.0,0.70,0.95,44",
-        ],
-        settle_sec=5.0,
+        settle_sec=6.5,
     ),
     # Act 3A — Pick a Workout: crisp Workouts library UI (1.5 bars = 2.46 s, steady, zero zoompan)
     Shot(
@@ -414,11 +400,10 @@ def build_soundtrack(
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
         elif s.name == "09_mc_bridge_eve":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name == "10_wide_moor":
-            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.1, fo=0.15)
-        elif s.name == "11_flyby_harbour":
-            add_bed(wind_rush, t, s.seconds, 0.72, fi=0.55, fo=0.55)
-            add_bed(freehub, t + 0.35, 0.9, 0.40, fi=0.25, fo=0.3)
+        elif s.name == "10_greenwood_descent":
+            add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.15, fo=0.3)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.1, fo=0.2)
+            add_bed(freehub, t + 0.6, 2.0, 0.40, fi=0.15, fo=0.3)
         elif s.name == "12_ui_workouts":
             add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.28, fi=0.2, fo=0.3)
         elif s.name == "13_workout_rain":
