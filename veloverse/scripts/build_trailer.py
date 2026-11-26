@@ -108,14 +108,14 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2A — THE DROP: 6 rapid half-bar (0.82 s) behind-the-rider biome/time/weather match-cuts!
+    # Act 2A — THE DROP: 6 rapid half-bar (0.82 s) OVER-THE-BARS biome/time/weather match-cuts!
     Shot(
         "04_mc_harbour_eve",
         HALF_BAR,
         [
             "-RideStart=95",
             "-RideWatts=265",
-            "-RideView=2",
+            "-RideView=1",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSway",
@@ -128,7 +128,7 @@ SHOTS: list[Shot] = [
         [
             "-RideStart=20430",
             "-RideWatts=270",
-            "-RideView=2",
+            "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
@@ -141,7 +141,7 @@ SHOTS: list[Shot] = [
         [
             "-RideStart=54580",
             "-RideWatts=265",
-            "-RideView=2",
+            "-RideView=1",
             "-RideTimeOfDay=1",
             "-RideWeather=1",
             "-RideSway",
@@ -154,7 +154,7 @@ SHOTS: list[Shot] = [
         [
             "-RideStart=76320",
             "-RideWatts=265",
-            "-RideView=2",
+            "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
@@ -167,7 +167,7 @@ SHOTS: list[Shot] = [
         [
             "-RideStart=20560",
             "-RideWatts=275",
-            "-RideView=2",
+            "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=3",
             "-RideSway",
@@ -180,7 +180,7 @@ SHOTS: list[Shot] = [
         [
             "-RideStart=3050",
             "-RideWatts=290",
-            "-RideView=2",
+            "-RideView=1",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSway",
