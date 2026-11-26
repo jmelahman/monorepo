@@ -196,10 +196,10 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=9.2,
     ),
-    # Act 3A — Pick a Workout: live cycling Workouts library UI (1.5 bars = 2.46 s, zero zoompan)
+    # Act 3A — Pick a Workout: live cycling Workouts library UI (2.5 bars = 4.10 s, silky fades)
     Shot(
         "12_ui_workouts",
-        1.5 * BAR,
+        2.5 * BAR,
         [
             "-RideStart=95",
             "-RideWatts=200",
@@ -210,11 +210,11 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=4.5,
         hud=True,
-        fade_in=0.20,
-        fade_out=0.20,
+        fade_in=0.55,
+        fade_out=0.55,
         story_text="Structured workouts. Built in.",
-        story_start=0.15,
-        story_dur=2.2,
+        story_start=0.45,
+        story_dur=3.1,
         story_pos="top",
     ),
     # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s, clean & uncluttered)
