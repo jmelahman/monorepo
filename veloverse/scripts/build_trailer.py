@@ -29,7 +29,7 @@ AUDIO_DIR = "/workspace/veloverse/VeloverseUE/Content/Audio"
 FAB_AUDIO = "/workspace/ue/fab/audio"
 FONT_DIR = "/workspace/ue/VeloverseUE/Content/Menu"
 OUT_ROOT = "/workspace/ue/out/trailer"
-DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Tension - usesuno.com.wav")
+DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Pulse.wav")
 TARGET_SR = 48000
 
 # Exact bar duration at 146.3 BPM (73.15 BPM half-time): 1 bar = 1.640 s, half-bar = 0.820 s.
@@ -353,7 +353,7 @@ def build_soundtrack(
     shots: list[Shot],
     out_wav: str,
     music_path: str | None = None,
-    music_offset: float = 26.16,
+    music_offset: float = 8.16,
 ) -> None:
     total_sec = sum(s.seconds for s in shots)
     n_total = round(total_sec * TARGET_SR)
@@ -683,7 +683,7 @@ def main() -> None:
     ap.add_argument(
         "--music-offset",
         type=float,
-        default=26.16,
+        default=8.16,
         help="Start offset (seconds) into the music track for beat-drop alignment",
     )
     args = ap.parse_args()
