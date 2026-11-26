@@ -2971,8 +2971,9 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-	// Hysteresis on live scene luminance so the beam doesn't flicker at shade edges.
-	const float DarkThresh = HeadlightAlpha > 0.5f ? 6500.f : 4500.f;
+	// Hysteresis on live scene luminance so the beam doesn't flicker at shade edges, and stays
+	// cleanly off in bright midday sun while still triggering in dusk, rain, overcast & shade.
+	const float DarkThresh = HeadlightAlpha > 0.5f ? 3200.f : 2200.f;
 	const bool bDarkScene = SceneLum < DarkThresh;
 	const bool bWantLight = !bOnBackdrop &&
 	    (bDarkScene || Profile.TimeOfDay == 3 || Profile.Weather == 2 || Profile.Weather == 3 ||
