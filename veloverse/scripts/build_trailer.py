@@ -401,6 +401,7 @@ def assemble(
             )
             cmd = [
                 ffmpeg,
+                "-nostdin",
                 "-y",
                 "-framerate",
                 str(cap_fps),
@@ -438,6 +439,7 @@ def assemble(
             )
             cmd = [
                 ffmpeg,
+                "-nostdin",
                 "-y",
                 "-framerate",
                 str(cap_fps),
@@ -464,6 +466,7 @@ def assemble(
         else:
             cmd = [
                 ffmpeg,
+                "-nostdin",
                 "-y",
                 "-framerate",
                 str(cap_fps),
@@ -481,7 +484,13 @@ def assemble(
                 "yuv420p",
                 seg_out,
             ]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        subprocess.run(
+            cmd,
+            check=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
         seg_mp4s.append(seg_out)
         print(f"[encode] {s.name} -> {seg_out}", flush=True)
 
@@ -492,6 +501,7 @@ def assemble(
 
     cmd_final = [
         ffmpeg,
+        "-nostdin",
         "-y",
         "-f",
         "concat",
@@ -518,7 +528,7 @@ def assemble(
         "+faststart",
         out_mp4,
     ]
-    subprocess.run(cmd_final, check=True)
+    subprocess.run(cmd_final, check=True, stdin=subprocess.DEVNULL)
     mb = os.path.getsize(out_mp4) / (1024 * 1024)
     print(f"[done] {out_mp4} ({mb:.1f} MB)", flush=True)
 
