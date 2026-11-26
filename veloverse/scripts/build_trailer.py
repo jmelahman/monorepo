@@ -108,8 +108,8 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2A — THE DROP: 6 rapid half-bar (0.82 s) OVER-THE-BARS match-cuts on straight sections
-    # (no -RideSway so the handlebars & bike computer stay pixel-locked dead-center across cuts!).
+    # Act 2A — THE DROP: 6 rapid half-bar (0.82 s) OVER-THE-BARS match-cuts on FLAT + STRAIGHT
+    # sections (|grade| <= 0.6%, no -RideSway) so the bars & bike computer stay locked in X and Y!
     Shot(
         "04_mc_harbour_eve",
         HALF_BAR,
@@ -126,7 +126,7 @@ SHOTS: list[Shot] = [
         "05_mc_bigsur_mid",
         HALF_BAR,
         [
-            "-RideStart=21040",
+            "-RideStart=22460",
             "-RideWatts=270",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -138,7 +138,7 @@ SHOTS: list[Shot] = [
         "06_mc_moor_morn",
         HALF_BAR,
         [
-            "-RideStart=54430",
+            "-RideStart=56300",
             "-RideWatts=265",
             "-RideView=1",
             "-RideTimeOfDay=1",
@@ -150,7 +150,7 @@ SHOTS: list[Shot] = [
         "07_mc_sands_mid",
         HALF_BAR,
         [
-            "-RideStart=75870",
+            "-RideStart=79800",
             "-RideWatts=265",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -162,7 +162,7 @@ SHOTS: list[Shot] = [
         "08_mc_rain",
         HALF_BAR,
         [
-            "-RideStart=21380",
+            "-RideStart=24000",
             "-RideWatts=275",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -174,7 +174,7 @@ SHOTS: list[Shot] = [
         "09_mc_bridge_eve",
         HALF_BAR,
         [
-            "-RideStart=3050",
+            "-RideStart=3190",
             "-RideWatts=290",
             "-RideView=1",
             "-RideTimeOfDay=3",
@@ -182,20 +182,20 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2B — Release of Speed: Over-the-Bars Greenwood -7.4% paved descent at ~26-29 mph!
-    # 6.5 s settle lets the bike build full downhill speed & cornering lean before frame 0.
+    # Act 2B — Release of Speed: Over-the-Bars Greenwood's windiest paved S-bend (22145 m, 86 deg
+    # turns, max_curv=0.0367) at ~26 mph with 8 s settle so landscape grass is 100% populated!
     Shot(
         "10_greenwood_descent",
         2 * BAR,
         [
-            "-RideStart=7230",
-            "-RideWatts=330",
+            "-RideStart=22080",
+            "-RideWatts=265",
             "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
         ],
-        settle_sec=6.5,
+        settle_sec=8.0,
     ),
     # Act 3A — Pick a Workout: crisp Workouts library UI (1.5 bars = 2.46 s, steady, zero zoompan)
     Shot(
