@@ -76,9 +76,9 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
         fade_in=0.6,
-        story_text="Leave the room.",
-        story_start=0.7,
-        story_dur=2.1,
+        story_text="The most immersive cycling simulator.",
+        story_start=0.5,
+        story_dur=2.4,
         story_pos="upper",
     ),
     Shot(
@@ -216,9 +216,26 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 3A — Focused Intensity: Evening Rain Workout Countdown (3 bars = 4.92 s)
+    # Act 3A — Pick a Workout: crisp Workouts library UI (1.5 bars = 2.46 s, steady, zero zoompan)
     Shot(
-        "12_workout_rain",
+        "12_ui_workouts",
+        1.5 * BAR,
+        [
+            "-RideStart=95",
+            "-RideWatts=200",
+            "-RideView=2",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideClipMenu=workouts",
+        ],
+        settle_sec=4.5,
+        hud=True,
+        fade_in=0.20,
+        fade_out=0.20,
+    ),
+    # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s)
+    Shot(
+        "13_workout_rain",
         3 * BAR,
         [
             "-RideStart=110",
@@ -237,10 +254,10 @@ SHOTS: list[Shot] = [
         story_dur=2.6,
         story_pos="upper",
     ),
-    # Act 3B — Basic Overview Stats UI (2 bars = 3.28 s, steady crisp capture, NO zoompan)
+    # Act 3C — Track Progress: Basic Overview Stats UI (1.5 bars = 2.46 s, steady, zero zoompan)
     Shot(
-        "13_ui_stats_basic",
-        2 * BAR,
+        "14_ui_stats_basic",
+        1.5 * BAR,
         [
             "-RideStart=20430",
             "-RideWatts=200",
@@ -251,12 +268,12 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=4.5,
         hud=True,
-        fade_in=0.25,
-        fade_out=0.30,
+        fade_in=0.20,
+        fade_out=0.25,
     ),
     # Act 4 — The Exhale: Golden-Hour Harbour Pull-Back into Veloverse Title Card (6 bars = 9.84 s)
     Shot(
-        "14_finale_harbour",
+        "15_finale_harbour",
         6 * BAR,
         [
             "-RideTimeOfDay=3",
@@ -264,7 +281,7 @@ SHOTS: list[Shot] = [
             "-RideDrone=-85,1610,23.0,1630,2335,8.0,-190,1520,52.0,1630,2335,10.0",
         ],
         settle_sec=4.5,
-        fade_in=0.30,
+        fade_in=0.25,
         fade_out=1.6,
         title_overlay=True,
     ),
@@ -407,12 +424,14 @@ def build_soundtrack(
         elif s.name == "11_flyby_harbour":
             add_bed(wind_rush, t, s.seconds, 0.72, fi=0.55, fo=0.55)
             add_bed(freehub, t + 0.35, 0.9, 0.40, fi=0.25, fo=0.3)
-        elif s.name == "12_workout_rain":
+        elif s.name == "12_ui_workouts":
+            add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.28, fi=0.2, fo=0.3)
+        elif s.name == "13_workout_rain":
             add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.4, 0.68, fi=0.2, fo=0.5)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.38, fi=0.15, fo=0.3)
-        elif s.name == "13_ui_stats_basic":
-            add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.30, fi=0.3, fo=0.4)
-        elif s.name == "14_finale_harbour":
+        elif s.name == "14_ui_stats_basic":
+            add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.30, fi=0.25, fo=0.35)
+        elif s.name == "15_finale_harbour":
             add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.6, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.6, fo=2.2)
         t += s.seconds
@@ -442,7 +461,8 @@ def build_soundtrack(
 
 def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) -> None:
     scale = height / 1080.0
-    font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(68 * scale))
+    px = 60 if len(text) > 28 else 68
+    font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(px * scale))
     cx = width // 2
     y_frac = {"upper": 0.18, "center": 0.43, "bottom": 0.78}.get(pos, 0.18)
     y = int(height * y_frac)
