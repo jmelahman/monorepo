@@ -234,6 +234,10 @@ void ARidePlayerController::OpenClipMenu(const FString& Name)
 			Menu->SetStatsAdvanced(false);
 		}
 	}
+	if (ARidePawn* Pawn = Rider())
+	{
+		Pawn->bPaused = false;
+	}
 	SetShowMouseCursor(false);
 }
 
