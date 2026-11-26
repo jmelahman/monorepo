@@ -234,10 +234,10 @@ SHOTS: list[Shot] = [
         settle_sec=4.5,
         hud=True,
     ),
-    # Act 3C — Track Progress: Basic Overview Stats UI (1.5 bars = 2.46 s, steady, zero zoompan)
+    # Act 3C — Track Progress: Basic Overview Stats UI (2.5 bars = 4.10 s, silky fade-in/out)
     Shot(
         "14_ui_stats_basic",
-        1.5 * BAR,
+        2.5 * BAR,
         [
             "-RideStart=20430",
             "-RideWatts=200",
@@ -248,11 +248,11 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=4.5,
         hud=True,
-        fade_in=0.20,
-        fade_out=0.25,
+        fade_in=0.55,
+        fade_out=0.65,
         story_text="Track your progress.",
-        story_start=0.15,
-        story_dur=2.2,
+        story_start=0.45,
+        story_dur=3.1,
         story_pos="top",
     ),
     # Act 4 — Continuous golden-hour Harbour ocean pull-back (city framed out) into Veloverse card.
@@ -353,7 +353,7 @@ def build_soundtrack(
     shots: list[Shot],
     out_wav: str,
     music_path: str | None = None,
-    music_offset: float = 8.16,
+    music_offset: float = 8.59,
 ) -> None:
     total_sec = sum(s.seconds for s in shots)
     n_total = round(total_sec * TARGET_SR)
@@ -513,6 +513,8 @@ def assemble(
         shot_dir = os.path.join(clips_dir, s.name)
         seg_out = os.path.join(clips_dir, f"{s.name}.mp4")
         base_vf = [f"scale={width}:{height}:flags=lanczos", "fps=60"]
+        if s.name == "14_ui_stats_basic":
+            base_vf.append("tpad=stop_mode=clone:stop_duration=2.5")
         if s.fade_in > 0:
             base_vf.append(f"fade=t=in:st=0:d={s.fade_in:.2f}")
         if s.fade_out > 0 and not s.title_overlay:
@@ -683,7 +685,7 @@ def main() -> None:
     ap.add_argument(
         "--music-offset",
         type=float,
-        default=8.16,
+        default=8.59,
         help="Start offset (seconds) into the music track for beat-drop alignment",
     )
     args = ap.parse_args()
