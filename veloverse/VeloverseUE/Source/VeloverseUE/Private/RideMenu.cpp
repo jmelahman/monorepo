@@ -89,6 +89,12 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		CostClock = CostGpu = 0.f;
 		CostFrames = 0;
 	}
+	if (bDemoCycleWorkouts && Current == ERideMenuPage::Workouts && Workouts.Num() >= 4)
+	{
+		DemoCycleClock += DeltaTime;
+		// Cycle Sweet spot -> VO2 max -> Threshold -> Over-unders every 0.55 s.
+		WorkoutSelected = static_cast<int32>(DemoCycleClock / 0.55f) % 4;
+	}
 	RefreshClock += DeltaTime;
 	if (RefreshClock < 0.25f)
 	{

@@ -76,7 +76,7 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
         fade_in=0.6,
-        story_text="The most immersive cycling simulator.",
+        story_text="An immersive cycling experience.",
         story_start=0.5,
         story_dur=2.4,
         story_pos="upper",
@@ -182,11 +182,11 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2B — Release of Speed: Over-the-Bars Greenwood's windiest paved S-bend (22145 m, 86 deg
-    # turns, max_curv=0.0367) at ~26 mph with 8 s settle so landscape grass is 100% populated!
+    # Act 2B — Release of Speed: mid-descent split on Greenwood's windiest paved S-bend (22080 m)
+    # 1 bar Over-the-Bars leaning into bend 1, then 1 bar 3rd-Person Chase carving bend 2!
     Shot(
-        "10_greenwood_descent",
-        2 * BAR,
+        "10a_greenwood_otb",
+        BAR,
         [
             "-RideStart=22080",
             "-RideWatts=265",
@@ -197,7 +197,20 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=8.0,
     ),
-    # Act 3A — Pick a Workout: crisp Workouts library UI (1.5 bars = 2.46 s, steady, zero zoompan)
+    Shot(
+        "10b_greenwood_chase",
+        BAR,
+        [
+            "-RideStart=22080",
+            "-RideWatts=265",
+            "-RideView=2",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RideSway",
+        ],
+        settle_sec=8.0 + BAR,
+    ),
+    # Act 3A — Pick a Workout: live cycling Workouts library UI (1.5 bars = 2.46 s, zero zoompan)
     Shot(
         "12_ui_workouts",
         1.5 * BAR,
@@ -213,6 +226,10 @@ SHOTS: list[Shot] = [
         hud=True,
         fade_in=0.20,
         fade_out=0.20,
+        story_text="Structured workouts. Built in.",
+        story_start=0.15,
+        story_dur=2.2,
+        story_pos="top",
     ),
     # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s)
     Shot(
@@ -400,10 +417,11 @@ def build_soundtrack(
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
         elif s.name == "09_mc_bridge_eve":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name == "10_greenwood_descent":
-            add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.15, fo=0.3)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.1, fo=0.2)
-            add_bed(freehub, t + 0.6, 2.0, 0.40, fi=0.15, fo=0.3)
+        elif s.name in ("10a_greenwood_otb", "10b_greenwood_chase"):
+            add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.1, fo=0.2)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.08, fo=0.15)
+            if s.name == "10a_greenwood_otb":
+                add_bed(freehub, t + 0.4, 2.0, 0.40, fi=0.15, fo=0.3)
         elif s.name == "12_ui_workouts":
             add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.28, fi=0.2, fo=0.3)
         elif s.name == "13_workout_rain":
@@ -444,7 +462,7 @@ def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) 
     px = 60 if len(text) > 28 else 68
     font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(px * scale))
     cx = width // 2
-    y_frac = {"upper": 0.18, "center": 0.43, "bottom": 0.78}.get(pos, 0.18)
+    y_frac = {"top": 0.04, "upper": 0.18, "center": 0.43, "bottom": 0.78}.get(pos, 0.18)
     y = int(height * y_frac)
 
     scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))

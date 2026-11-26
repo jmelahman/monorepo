@@ -55,6 +55,7 @@ public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
+	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
 	ERideMenuPage Page() const { return Current; }
 
 	// The frame's painter and what a page needs while it paints; defined in RideMenu.cpp.
@@ -235,6 +236,8 @@ private:
 	mutable float WorkoutDoneScroll = 0.f;
 	mutable float WorkoutDoneScrollMax = 0.f;
 	bool bStatsAdvanced = false;          // Overview vs Advanced tab on Stats page
+	bool bDemoCycleWorkouts = false;      // trailer capture: cycle selected workout live
+	float DemoCycleClock = 0.f;
 	float RefreshClock = 0.f;
 	bool bWelcome = false;   // a first run: the rider's settings open before the start page
 	bool bFromStats = false; // the review was opened from the stats page

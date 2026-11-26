@@ -1775,7 +1775,8 @@ void ARidePawn::Place()
 	                    RightRoad * (bFreeLook ? 0.f : FMath::Clamp(BikeLean * 1.5f, -25.f, 25.f));
 	const FVector Back = Aim - ChaseLook.Vector() * ChaseBack + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
 	SetActorLocationAndRotation(Back, ChaseLook);
-	Bike->SetWorldLocationAndRotation(RoadPos, FRotator(Tip + BikeJudder, Head.Yaw, BikeRoll));
+	// Lift bike 3.5 cm so the tires kiss the rendered road mesh cleanly without sinking into asphalt.
+	Bike->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, 3.5f), FRotator(Tip + BikeJudder, Head.Yaw, BikeRoll));
 	PoseBike();
 	if (CineMode != 0)
 	{

@@ -213,6 +213,10 @@ void ARidePlayerController::OpenClipMenu(const FString& Name)
 	if (Name.Equals(TEXT("workouts"), ESearchCase::IgnoreCase))
 	{
 		Open(ERideMenuPage::Workouts);
+		if (Menu)
+		{
+			Menu->SetDemoCycleWorkouts(true);
+		}
 	}
 	else if (Name.Equals(TEXT("routes"), ESearchCase::IgnoreCase))
 	{
