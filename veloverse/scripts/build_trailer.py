@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import imageio_ffmpeg
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy import signal
 from scipy.io import wavfile
 
@@ -44,113 +44,121 @@ class Shot:
     story_text: str = ""
     story_start: float = 0.8
     story_dur: float = 3.2
-    story_pos: str = "bottom"  # "center" | "bottom" | "lower_left"
+    story_pos: str = "center"  # "center" | "upper" | "bottom"
+    zoom_in: bool = False  # subtle Ken Burns push-in (for UI showcase shots)
 
 
 SHOTS: list[Shot] = [
-    # Act 1: The Escape — quiet morning rollout into a thrilling over-the-bars mountain descent.
+    # Act 1: Sunlit opening into a winding asphalt over-the-bars descent with full lean physics.
     Shot(
-        "01_escape_morning",
-        6.0,
+        "01_escape_open",
+        5.5,
         [
-            "-RideStart=11310",
-            "-RideWatts=215",
+            "-RideStart=17180",
+            "-RideWatts=240",
             "-RideView=2",
-            "-RideTimeOfDay=1",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
+            "-RideSway",
         ],
         settle_sec=5.0,
         fade_in=1.0,
         story_text="Leave the room behind.",
-        story_start=1.4,
-        story_dur=3.4,
+        story_start=1.2,
+        story_dur=3.3,
         story_pos="center",
     ),
     Shot(
-        "02_downhill_cockpit",
+        "02_downhill_lean",
         8.5,
         [
-            "-RideStart=32480",
-            "-RideWatts=250",
+            "-RideStart=40255",
+            "-RideWatts=285",
             "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
+            "-RideSway",
         ],
         settle_sec=5.0,
         story_text="Five islands. One endless road.",
-        story_start=2.2,
+        story_start=2.0,
         story_dur=3.8,
-        story_pos="bottom",
+        story_pos="upper",
     ),
-    # Act 2: Every Road, Every Weather — rapid behind-the-rider Chase match-cuts.
+    # Act 2: Every Road, Every Weather — tighter, sculpted behind-the-rider Chase match-cuts.
     Shot(
-        "03_match_harbour",
-        3.5,
+        "03_match_harbour_eve",
+        3.0,
         [
             "-RideStart=95",
-            "-RideWatts=260",
+            "-RideWatts=265",
             "-RideView=2",
-            "-RideTimeOfDay=2",
+            "-RideTimeOfDay=3",
             "-RideWeather=1",
+            "-RideSway",
         ],
         settle_sec=5.0,
     ),
     Shot(
         "04_match_bigsur",
-        3.5,
+        3.0,
         [
             "-RideStart=20430",
             "-RideWatts=270",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
+            "-RideSway",
         ],
         settle_sec=5.0,
         story_text="Every road. Every weather.",
-        story_start=0.5,
-        story_dur=2.6,
-        story_pos="bottom",
+        story_start=0.3,
+        story_dur=2.4,
+        story_pos="center",
     ),
     Shot(
         "05_match_moor",
-        3.5,
+        3.0,
         [
             "-RideStart=54580",
-            "-RideWatts=260",
+            "-RideWatts=265",
             "-RideView=2",
-            "-RideTimeOfDay=2",
-            "-RideWeather=2",
+            "-RideTimeOfDay=1",
+            "-RideWeather=1",
+            "-RideSway",
         ],
         settle_sec=5.0,
     ),
     Shot(
         "06_match_sands",
-        3.5,
+        3.0,
         [
             "-RideStart=76320",
-            "-RideWatts=260",
+            "-RideWatts=265",
             "-RideView=2",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
+            "-RideSway",
         ],
         settle_sec=5.0,
     ),
     Shot(
         "07_match_rain",
-        4.0,
+        3.5,
         [
             "-RideStart=20560",
             "-RideWatts=275",
             "-RideView=2",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=2",
             "-RideWeather=3",
+            "-RideSway",
         ],
         settle_sec=5.0,
     ),
-    # Act 3: Train With Purpose — live Cockpit workout countdown + HUD in evening rain.
+    # Act 3A: Train With Purpose — live Cockpit workout countdown + HUD in evening rain.
     Shot(
         "08_workout_cockpit",
-        10.0,
+        9.0,
         [
             "-RideStart=110",
             "-RideWatts=225",
@@ -159,17 +167,53 @@ SHOTS: list[Shot] = [
             "-RideWeather=3",
             "-RideWorkout=Sweet spot",
             "-RideWorkoutSkip=590",
+            "-RideSway",
         ],
         settle_sec=4.5,
         hud=True,
         story_text="Train with structure. Ride with feel.",
-        story_start=1.2,
-        story_dur=4.2,
-        story_pos="bottom",
+        story_start=1.0,
+        story_dur=4.0,
+        story_pos="upper",
+    ),
+    # Act 3B: Live Features & Analytics Showcase — native in-game Workouts + Advanced Stats UI.
+    Shot(
+        "09_ui_workouts",
+        3.2,
+        [
+            "-RideStart=95",
+            "-RideWatts=200",
+            "-RideView=2",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideClipMenu=workouts",
+        ],
+        settle_sec=4.5,
+        hud=True,
+        fade_in=0.35,
+        fade_out=0.25,
+        zoom_in=True,
+    ),
+    Shot(
+        "10_ui_stats",
+        4.0,
+        [
+            "-RideStart=20430",
+            "-RideWatts=200",
+            "-RideView=2",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideClipMenu=stats_adv",
+        ],
+        settle_sec=4.5,
+        hud=True,
+        fade_in=0.25,
+        fade_out=0.4,
+        zoom_in=True,
     ),
     # Act 4: Golden-hour Harbour pull-back fading into the clean Veloverse title card.
     Shot(
-        "09_title_finale",
+        "11_title_finale",
         9.5,
         [
             "-RideTimeOfDay=3",
@@ -177,6 +221,7 @@ SHOTS: list[Shot] = [
             "-RideDrone=-85,1610,23.0,1630,2335,8.0,-190,1520,52.0,1630,2335,10.0",
         ],
         settle_sec=4.5,
+        fade_in=0.4,
         fade_out=1.6,
         title_overlay=True,
     ),
@@ -287,14 +332,14 @@ def build_soundtrack(shots: list[Shot], out_wav: str, music_path: str | None = N
     wind_rush = os.path.join(FAB_AUDIO, "bike/wind/air_rush/267899__chemicatz__air_rush.wav")
     t = 0.0
     for s in shots:
-        if s.name == "01_escape_morning":
-            add_bed("bed_forest.wav", t, s.seconds + 0.4, 0.60, fi=1.1, fo=0.4)
-            add_bed(freehub, t + 1.8, s.seconds - 1.5, 0.32, fi=0.6, fo=0.4)
-        elif s.name == "02_downhill_cockpit":
-            add_bed(wind_rush, t - 0.2, s.seconds + 0.4, 0.62, fi=0.6, fo=0.4)
-            add_bed("tire_asphalt.wav", t, s.seconds + 0.3, 0.46, fi=0.3, fo=0.3)
-            add_bed(freehub, t + 3.0, 3.2, 0.36, fi=0.3, fo=0.5)
-        elif s.name == "03_match_harbour":
+        if s.name == "01_escape_open":
+            add_bed("bed_forest.wav", t, s.seconds + 0.4, 0.62, fi=1.0, fo=0.4)
+            add_bed(freehub, t + 1.5, s.seconds - 1.2, 0.32, fi=0.5, fo=0.4)
+        elif s.name == "02_downhill_lean":
+            add_bed(wind_rush, t - 0.2, s.seconds + 0.4, 0.64, fi=0.5, fo=0.4)
+            add_bed("tire_asphalt.wav", t, s.seconds + 0.3, 0.48, fi=0.3, fo=0.3)
+            add_bed(freehub, t + 2.8, 3.4, 0.38, fi=0.3, fo=0.5)
+        elif s.name == "03_match_harbour_eve":
             add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.68, fi=0.15, fo=0.25)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.40, fi=0.15, fo=0.15)
         elif s.name == "04_match_bigsur":
@@ -302,7 +347,7 @@ def build_soundtrack(shots: list[Shot], out_wav: str, music_path: str | None = N
             add_bed("tire_asphalt.wav", t, s.seconds, 0.42, fi=0.15, fo=0.15)
         elif s.name == "05_match_moor":
             add_bed("bed_moor.wav", t - 0.1, s.seconds + 0.3, 0.70, fi=0.15, fo=0.25)
-            add_bed("tire_gravel.wav", t, s.seconds, 0.48, fi=0.15, fo=0.15)
+            add_bed("tire_gravel.wav", t, s.seconds, 0.46, fi=0.15, fo=0.15)
         elif s.name == "06_match_sands":
             add_bed("bed_desert.wav", t - 0.1, s.seconds + 0.3, 0.72, fi=0.15, fo=0.25)
             add_bed("tire_gravel.wav", t, s.seconds, 0.42, fi=0.15, fo=0.15)
@@ -312,7 +357,9 @@ def build_soundtrack(shots: list[Shot], out_wav: str, music_path: str | None = N
         elif s.name == "08_workout_cockpit":
             add_bed("bed_rain.wav", t - 0.2, s.seconds + 0.5, 0.76, fi=0.3, fo=0.8)
             add_bed("tire_asphalt.wav", t, s.seconds + 0.2, 0.44, fi=0.2, fo=0.6)
-        elif s.name == "09_title_finale":
+        elif s.name in ("09_ui_workouts", "10_ui_stats"):
+            add_bed("bed_harbour_lake.wav", t - 0.2, s.seconds + 0.4, 0.36, fi=0.4, fo=0.5)
+        elif s.name == "11_title_finale":
             add_bed("bed_harbour_lake.wav", t - 0.4, s.seconds + 0.4, 0.58, fi=0.8, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.40, fi=0.8, fo=2.2)
             add_bed(freehub, t + 1.0, 3.8, 0.20, fi=0.6, fo=1.6)
@@ -332,18 +379,32 @@ def build_soundtrack(shots: list[Shot], out_wav: str, music_path: str | None = N
 
 
 def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) -> None:
-    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
     scale = height / 1080.0
-    font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(54 * scale))
-    tw = draw.textlength(text, font=font)
+    font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(68 * scale))
     cx = width // 2
-    y = int(height * (0.45 if pos == "center" else 0.80))
-    # Subtle soft drop shadow for legibility over bright skies or dark rain without any box.
+    y_frac = {"upper": 0.20, "center": 0.43, "bottom": 0.78}.get(pos, 0.43)
+    y = int(height * y_frac)
+
+    # Soft blurred dark halo behind the words so editorial serif text is effortlessly legible
+    # over sunlit sky, asphalt, or rain without drawing a harsh box.
+    scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(scrim)
+    bbox = sdraw.textbbox((0, 0), text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad_x, pad_y = round(90 * scale), round(38 * scale)
+    x0 = cx - tw / 2
+    sdraw.rounded_rectangle(
+        [x0 - pad_x, y - pad_y, x0 + tw + pad_x, y + th + pad_y],
+        radius=round(48 * scale),
+        fill=(6, 8, 7, 155),
+    )
+    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=round(34 * scale)))
+
+    draw = ImageDraw.Draw(scrim)
     off = max(2, round(3 * scale))
-    draw.text((cx - tw / 2 + off, y + off), text, font=font, fill=(8, 10, 9, 175))
-    draw.text((cx - tw / 2, y), text, font=font, fill=(243, 238, 228, 248))
-    img.save(out_png)
+    draw.text((x0 + off, y + off), text, font=font, fill=(6, 8, 7, 220))
+    draw.text((x0, y), text, font=font, fill=(248, 244, 236, 255))
+    scrim.save(out_png)
 
 
 def make_title_card(width: int, height: int, out_png: str) -> None:
@@ -385,6 +446,15 @@ def assemble(
         shot_dir = os.path.join(clips_dir, s.name)
         seg_out = os.path.join(clips_dir, f"{s.name}.mp4")
         base_vf = [f"scale={width}:{height}:flags=lanczos", "fps=60"]
+        if s.zoom_in:
+            # Gentle 1.00 -> 1.035 push-in so live UI showcase cards feel alive and editorial.
+            n_out = max(1, round(s.seconds * 60))
+            d_rep = max(1, round(60 / cap_fps))
+            base_vf = [
+                f"scale={width}:{height}:flags=lanczos",
+                f"zoompan=z='1+0.035*on/{n_out}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                f":d={d_rep}:s={width}x{height}:fps=60",
+            ]
         if s.fade_in > 0:
             base_vf.append(f"fade=t=in:st=0:d={s.fade_in:.2f}")
         if s.fade_out > 0 and not s.title_overlay:
@@ -552,7 +622,7 @@ def main() -> None:
     args = ap.parse_args()
 
     width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
-    tag = "master_4k60" if args.master else "animatic_v2_1080p60"
+    tag = "master_4k60" if args.master else "animatic_v3_1080p60"
     clips_dir = os.path.join(OUT_ROOT, tag)
     os.makedirs(clips_dir, exist_ok=True)
 

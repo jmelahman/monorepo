@@ -54,6 +54,7 @@ class VELOVERSEUE_API URideMenu : public UUserWidget
 public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
+	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
 	ERideMenuPage Page() const { return Current; }
 
 	// The frame's painter and what a page needs while it paints; defined in RideMenu.cpp.

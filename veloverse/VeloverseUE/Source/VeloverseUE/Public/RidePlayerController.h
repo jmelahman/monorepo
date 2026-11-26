@@ -30,6 +30,7 @@ public:
 	void ShowSummary();
 	void ShowWorkoutDone();
 	void ShowRoutes(); // mid-ride, from the dock: pick another route and ride on along it
+	void OpenClipMenu(const FString& Name); // trailer capture: open a specific menu page cleanly
 	// Riding: the cursor and dock with the mouse, or free look's mouse as a head alone.
 	void RideInput();
 	void Restart(); // back to the start screen, the ride reset

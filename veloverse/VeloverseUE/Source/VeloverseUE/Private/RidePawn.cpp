@@ -924,11 +924,16 @@ void ARidePawn::ReadCommandLine()
 	{
 		FParse::Value(Line, TEXT("RideClipStart="), ClipStart);
 		FParse::Value(Line, TEXT("RideClipFrames="), ClipFrames);
+		FParse::Value(Line, TEXT("RideClipMenu="), ClipMenu);
 		int32 HudFlag = 1;
 		if (FParse::Value(Line, TEXT("RideClipHud="), HudFlag))
 		{
 			bClipHud = (HudFlag != 0);
 			Profile.bHud = bClipHud;
+		}
+		if (!ClipMenu.IsEmpty())
+		{
+			bClipHud = true;
 		}
 		FString DroneSpec;
 		if (FParse::Value(Line, TEXT("RideDrone="), DroneSpec, false))
@@ -1095,6 +1100,14 @@ void ARidePawn::Automate(float Dt)
 		if (APlayerController* Player = GetController<APlayerController>())
 		{
 			Player->ConsoleCommand(TEXT("ProfileGPU"));
+		}
+	}
+	if (!ClipMenu.IsEmpty() && !bClipMenuOpened && Elapsed >= FMath::Max(0.5f, ClipStart - 1.5f))
+	{
+		bClipMenuOpened = true;
+		if (ARidePlayerController* PC = GetController<ARidePlayerController>())
+		{
+			PC->OpenClipMenu(ClipMenu);
 		}
 	}
 	if (ClipFrames > 0 && !ClipDir.IsEmpty() && Elapsed >= ClipStart && ClipFrame < ClipFrames)

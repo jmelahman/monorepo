@@ -208,6 +208,35 @@ void ARidePlayerController::Open(ERideMenuPage Page)
 	SetInputMode(Mode);
 }
 
+void ARidePlayerController::OpenClipMenu(const FString& Name)
+{
+	if (Name.Equals(TEXT("workouts"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Workouts);
+	}
+	else if (Name.Equals(TEXT("routes"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Routes);
+	}
+	else if (Name.Equals(TEXT("stats_adv"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Stats);
+		if (Menu)
+		{
+			Menu->SetStatsAdvanced(true);
+		}
+	}
+	else if (Name.Equals(TEXT("stats"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Stats);
+		if (Menu)
+		{
+			Menu->SetStatsAdvanced(false);
+		}
+	}
+	SetShowMouseCursor(false);
+}
+
 void ARidePlayerController::Close()
 {
 	if (Menu)
