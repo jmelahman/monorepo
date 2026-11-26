@@ -91,9 +91,11 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	}
 	if (bDemoCycleWorkouts && Current == ERideMenuPage::Workouts && Workouts.Num() >= 4)
 	{
-		DemoCycleClock += DeltaTime;
-		// Cycle Sweet spot -> VO2 max -> Threshold -> Over-unders every 0.55 s.
-		WorkoutSelected = static_cast<int32>(DemoCycleClock / 0.55f) % 4;
+		// Use fixed benchmark dt when capturing clips so wall-clock screenshot stalls don't speed up cycling.
+		const float StepDt = FApp::GetFixedDeltaTime() > 1e-4 ? static_cast<float>(FApp::GetFixedDeltaTime()) : DeltaTime;
+		DemoCycleClock += StepDt;
+		// Deliberate ~0.70 s hold per workout: Sweet spot -> VO2 max -> Threshold -> Over-unders.
+		WorkoutSelected = static_cast<int32>(DemoCycleClock / 0.70f) % 4;
 	}
 	RefreshClock += DeltaTime;
 	if (RefreshClock < 0.25f)

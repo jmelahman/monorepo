@@ -135,22 +135,22 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
     ),
     Shot(
-        "06_mc_moor_morn",
+        "06_mc_greenwood_mid",
         HALF_BAR,
         [
-            "-RideStart=56300",
+            "-RideStart=11670",
             "-RideWatts=265",
             "-RideView=1",
-            "-RideTimeOfDay=1",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
         ],
         settle_sec=5.0,
     ),
     Shot(
-        "07_mc_sands_mid",
+        "07_mc_harbour_mid",
         HALF_BAR,
         [
-            "-RideStart=79800",
+            "-RideStart=80",
             "-RideWatts=265",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -182,24 +182,10 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2B — Release of Speed: mid-descent split on Greenwood's windiest paved S-bend (22080 m)
-    # 1 bar Over-the-Bars leaning into bend 1, then 1 bar 3rd-Person Chase carving bend 2!
+    # Act 2B — Release of Speed: 2-bar 3rd-Person Chase carving Greenwood's coastal S-bend!
     Shot(
-        "10a_greenwood_otb",
-        BAR,
-        [
-            "-RideStart=22080",
-            "-RideWatts=265",
-            "-RideView=1",
-            "-RideTimeOfDay=2",
-            "-RideWeather=1",
-            "-RideSway",
-        ],
-        settle_sec=8.0,
-    ),
-    Shot(
-        "10b_greenwood_chase",
-        BAR,
+        "10_greenwood_chase",
+        2 * BAR,
         [
             "-RideStart=22080",
             "-RideWatts=265",
@@ -208,7 +194,7 @@ SHOTS: list[Shot] = [
             "-RideWeather=1",
             "-RideSway",
         ],
-        settle_sec=8.0 + BAR,
+        settle_sec=8.0,
     ),
     # Act 3A — Pick a Workout: live cycling Workouts library UI (1.5 bars = 2.46 s, zero zoompan)
     Shot(
@@ -410,19 +396,21 @@ def build_soundtrack(
             add_bed(wind_rush, t, s.seconds + 0.2, 0.62, fi=0.2, fo=0.3)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.48, fi=0.15, fo=0.2)
             add_bed(freehub, t + 0.8, 2.0, 0.36, fi=0.2, fo=0.3)
-        elif s.name.startswith("04_mc_") or s.name.startswith("05_mc_"):
+        elif (
+            s.name.startswith("04_mc_")
+            or s.name.startswith("05_mc_")
+            or s.name.startswith("06_mc_")
+            or s.name.startswith("07_mc_")
+        ):
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
-        elif s.name.startswith("06_mc_") or s.name.startswith("07_mc_"):
-            add_bed("tire_gravel.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
         elif s.name == "08_mc_rain":
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
         elif s.name == "09_mc_bridge_eve":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name in ("10a_greenwood_otb", "10b_greenwood_chase"):
+        elif s.name == "10_greenwood_chase":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.1, fo=0.2)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.08, fo=0.15)
-            if s.name == "10a_greenwood_otb":
-                add_bed(freehub, t + 0.4, 2.0, 0.40, fi=0.15, fo=0.3)
+            add_bed(freehub, t + 0.4, 2.0, 0.40, fi=0.15, fo=0.3)
         elif s.name == "12_ui_workouts":
             add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.28, fi=0.2, fo=0.3)
         elif s.name == "13_workout_rain":
