@@ -91,10 +91,14 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	}
 	if (bDemoCycleWorkouts && Current == ERideMenuPage::Workouts && Workouts.Num() >= 4)
 	{
-		// Step by rendered frame count (not wall-clock DeltaTime) so screenshot I/O can't speed it up.
-		// At 30 fps: 25 frames = exact 833 ms hold per workout (3 workouts across the 2.46 s shot).
-		DemoCycleClock += 1.f;
-		WorkoutSelected = (static_cast<int32>(DemoCycleClock) / 25) % 4;
+		// Lock directly to ARidePawn's captured clip frame so frame 0 always starts at the top
+		// option (Sweet spot 3x10) and holds ~1.0 s per workout at both 30 fps and 60 fps.
+		if (const ARidePawn* Pawn = Rider())
+		{
+			const int32 Total = FMath::Max(1, Pawn->ClipFrameTotal());
+			const float Frac = static_cast<float>(Pawn->ClipFrameIndex()) / static_cast<float>(Total);
+			WorkoutSelected = FMath::Clamp(static_cast<int32>(Frac * 2.5f), 0, 2);
+		}
 	}
 	RefreshClock += DeltaTime;
 	if (RefreshClock < 0.25f)

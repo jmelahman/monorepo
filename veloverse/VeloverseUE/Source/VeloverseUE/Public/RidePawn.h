@@ -382,6 +382,8 @@ public:
 	// asks for it each frame it shows (Radius: the card's corners, in pixels); it renders only while
 	// asked, and is null until the first ask has built it.
 	const FSlateBrush* KitPreview(float Radius) const;
+	int32 ClipFrameIndex() const { return ClipFrame; }
+	int32 ClipFrameTotal() const { return ClipFrames; }
 
 private:
 	void MakeKitPreview();
