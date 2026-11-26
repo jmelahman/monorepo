@@ -269,14 +269,15 @@ SHOTS: list[Shot] = [
         fade_in=0.20,
         fade_out=0.25,
     ),
-    # Act 4 — The Exhale: Golden-Hour Harbour Pull-Back into Veloverse Title Card (6 bars = 9.84 s)
+    # Act 4 — Hold 1.8 s on golden sunset over the harbour ocean, then pull back into Veloverse.
     Shot(
         "15_finale_harbour",
         6 * BAR,
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=-85,1610,23.0,1630,2335,8.0,-190,1520,52.0,1630,2335,10.0",
+            "-RideDrone=-85,1610,24.0,1800,1780,14.0,-210,1560,56.0,1800,1780,12.0",
+            "-RideDroneDelay=1.8",
         ],
         settle_sec=4.5,
         fade_in=0.25,
@@ -535,7 +536,7 @@ def assemble(
             fade_st = max(0.0, s.seconds - s.fade_out)
             f_complex = (
                 f"[0:v]scale={width}:{height}:flags=lanczos,fps=60[bg];"
-                f"[1:v]format=rgba,fade=t=in:st=2.2:d=1.2:alpha=1[ov];"
+                f"[1:v]format=rgba,fade=t=in:st=3.6:d=1.4:alpha=1[ov];"
                 f"[bg][ov]overlay=0:0:shortest=1,"
                 f"fade=t=out:st={fade_st:.2f}:d={s.fade_out:.2f}[v]"
             )

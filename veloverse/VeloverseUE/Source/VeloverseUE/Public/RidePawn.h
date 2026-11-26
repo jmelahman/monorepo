@@ -274,6 +274,7 @@ private:
 	int32 ClipFrame = 0;
 	bool bClipHud = true;
 	bool bDrone = false;
+	float DroneDelay = 0.f;
 	FVector DroneEye0 = FVector::ZeroVector, DroneEye1 = FVector::ZeroVector;
 	FVector DroneTgt0 = FVector::ZeroVector, DroneTgt1 = FVector::ZeroVector;
 	// Rider-relative cinema camera (-RideCine=track|flyby,fwd_m,right_m,up_m,lookZ_m,fov).

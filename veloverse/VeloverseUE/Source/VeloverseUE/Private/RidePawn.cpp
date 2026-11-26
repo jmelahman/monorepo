@@ -943,6 +943,7 @@ void ARidePawn::ReadCommandLine()
 			if (V.Num() == 12)
 			{
 				bDrone = true;
+				FParse::Value(Line, TEXT("RideDroneDelay="), DroneDelay);
 				DroneEye0 = FVector(FCString::Atof(*V[0]), FCString::Atof(*V[1]), FCString::Atof(*V[2])) * 100.f;
 				DroneTgt0 = FVector(FCString::Atof(*V[3]), FCString::Atof(*V[4]), FCString::Atof(*V[5])) * 100.f;
 				DroneEye1 = FVector(FCString::Atof(*V[6]), FCString::Atof(*V[7]), FCString::Atof(*V[8])) * 100.f;
@@ -1686,7 +1687,12 @@ void ARidePawn::Place()
 		if (RiderBody) RiderBody->SetVisibility(false);
 		if (RiderArms) RiderArms->SetVisibility(false);
 		if (BikeScreen) BikeScreen->SetVisibility(false);
-		const float RawU = ClipFrames > 1 ? FMath::Clamp(static_cast<float>(ClipFrame) / static_cast<float>(ClipFrames - 1), 0.f, 1.f) : 0.f;
+		const float Fps = FApp::GetFixedDeltaTime() > 1e-4 ? static_cast<float>(1.0 / FApp::GetFixedDeltaTime()) : 30.f;
+		const float DelayFrames = FMath::Max(0.f, DroneDelay) * Fps;
+		const float MoveSpan = FMath::Max(1.f, static_cast<float>(ClipFrames - 1) - DelayFrames);
+		const float RawU = (Elapsed < ClipStart + DroneDelay)
+		                       ? 0.f
+		                       : FMath::Clamp((static_cast<float>(ClipFrame) - DelayFrames) / MoveSpan, 0.f, 1.f);
 		// Gentle ease-in-out cubic so camera moves feel like a real cinema drone/dolly.
 		const float U = RawU * RawU * (3.f - 2.f * RawU);
 		const FVector DEye = FMath::Lerp(DroneEye0, DroneEye1, U);
