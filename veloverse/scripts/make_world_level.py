@@ -420,7 +420,7 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
             if key in scales:
                 scale[at : at + n] = scales[key]
             at += n
-    tree = cKDTree(pts)
+    groups = scale_groups(pts, scale)
     out = np.zeros((DIST_SIZE, DIST_SIZE, 4), np.uint8)
     out[..., :2] = 128
     cols = coords(np.arange(RES))
@@ -429,10 +429,9 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
         r1 = min(r0 + BAND, RES)
         y, x = np.meshgrid(coords(np.arange(r0, r1)), cols, indexing="ij")
         here = np.column_stack([x.ravel(), y.ravel()]).astype(np.float64)
-        dist, idx = tree.query(here, distance_upper_bound=DIST_NEAR, workers=-1)
-        hit = np.isfinite(dist)
+        idx, hit = scaled_nearest(groups, here)
         v = np.zeros_like(here)
-        v[hit] = (tree.data[idx[hit]] - here[hit]) * scale[idx[hit], None]
+        v[hit] = (pts[idx[hit]] - here[hit]) * scale[idx[hit], None]
         enc = np.clip(np.round((v / DIST_NEAR + 1) / 2 * 255), 0, 255).astype(np.uint8)
         enc[~hit] = 128
         block = out[r0:r1, :RES]
@@ -448,7 +447,7 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
     print(f"road distance: {near} samples within {DIST_NEAR:.0f} m", flush=True)
     grow = ndimage.binary_dilation(out[:RES, :RES, 2] > 0, iterations=1)
     del out
-    fine_distance(tree, scale, grow)
+    fine_distance(pts, scale, groups, grow)
 
 
 # The fine road map (road_fine.png, read by the blade, plant and prop fold): road_dist.png's
@@ -460,7 +459,32 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
 FINE_SIZE = 8192  # texels: 2 * (RES - 1) + 1 = 8129, padded far
 
 
-def fine_distance(tree, scale, grow):
+def scale_groups(pts, scale):
+    """A KD tree per distinct offset scale: [(tree, indices into pts, scale)]."""
+    groups = []
+    for s in np.unique(scale):
+        sel = np.flatnonzero(scale == s)
+        groups.append((cKDTree(pts[sel]), sel, float(s)))
+    return groups
+
+
+def scaled_nearest(groups, here):
+    """Each point of `here`'s nearest centre by scaled distance, the measure the fold tests
+    (index into pts), and whether one lies within DIST_NEAR. Until 27 Nov the plain nearest
+    won: by the town's kerb a gutter point (scale 7) 1.4 m off beat the street's centre 1.8 m
+    off, so the fold read 10 m there, and half the street and sidewalk kept their blades
+    (v164's feat_street_walk; out/qa/town/fold/walk_emul.py)."""
+    best = np.full(len(here), np.inf)
+    idx = np.zeros(len(here), np.int64)
+    for tree, sel, s in groups:
+        d, k = tree.query(here, distance_upper_bound=DIST_NEAR, workers=-1)
+        better = np.isfinite(d) & (d * s < best)
+        best[better] = d[better] * s
+        idx[better] = sel[k[better]]
+    return idx, np.isfinite(best)
+
+
+def fine_distance(pts, scale, groups, grow):
     """Writes OUT/road_fine.png, encoded as road_dist.png (no sand flag): texel j's centre is
     at (j - (RES - 1)) * SPACING / 2. `grow` (RES x RES) marks the coarse samples near a road,
     grown by one, the only places it queries."""
@@ -468,10 +492,9 @@ def fine_distance(tree, scale, grow):
     j = np.minimum((np.arange(n) + 1) // 2, RES - 1)
     rows, cols = np.nonzero(grow[np.ix_(j, j)])
     here = (np.column_stack([cols, rows]).astype(np.float64) - (RES - 1)) * SPACING / 2
-    dist, idx = tree.query(here, distance_upper_bound=DIST_NEAR, workers=-1)
-    hit = np.isfinite(dist)
+    idx, hit = scaled_nearest(groups, here)
     v = np.zeros_like(here)
-    v[hit] = (tree.data[idx[hit]] - here[hit]) * scale[idx[hit], None]
+    v[hit] = (pts[idx[hit]] - here[hit]) * scale[idx[hit], None]
     enc = np.clip(np.round((v / DIST_NEAR + 1) / 2 * 255), 0, 255).astype(np.uint8)
     enc[~hit] = 128
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
@@ -1787,23 +1810,21 @@ def strip_points(a, b, half, step=0.25, across=0.4):
 
 
 def town_strips(town, lots):
-    """The loose points the blades fold under: the gutter and curb, the sidewalk, each front
-    walk and driveway."""
-    xyz, nrm = town["xyz"], town["normal"]
-    pts = []
+    """The concrete the blades fold under, as centre lines at 1 m with their half widths: the
+    gutter and curb, the sidewalk, each front walk and driveway. [(xy (n, 2), half)]. Until
+    27 Nov these were loose points 0.4 m apart, and offsets to them jumped row to row, which a
+    3.5 m texel can't interpolate."""
+    xyz, nrm = town["xyz"][:, :2], town["normal"]
+    out = []
     for lo, hi in ((TOWN_GUTTER[0], TOWN_CURB[1]), TOWN_WALK):
-        offs = np.append(np.arange(lo + 0.1, hi - 0.1, 0.4), hi - 0.1)
-        # The street at 1 m: 4 along, each row its own offset.
-        seg = np.diff(xyz[:, :2], axis=0)
-        for f in (0.0, 0.25, 0.5, 0.75):
-            base = xyz[:-1, :2] + seg * f
-            nn = nrm[:-1]
-            pts += [base + nn * o for o in offs]
+        out.append((xyz + nrm * ((lo + hi) / 2), (hi - lo) / 2))
     for lot in lots:
-        pts.append(strip_points(lot["walk"][0], lot["walk"][1], TOWN_WALK_W / 2))
-        if lot["drive"]:
-            pts.append(strip_points(lot["drive"][0], lot["drive"][1], TOWN_DRIVE / 2))
-    return np.vstack(pts)
+        for key, half in (("walk", TOWN_WALK_W / 2), ("drive", TOWN_DRIVE / 2)):
+            if lot[key]:
+                a, b = np.asarray(lot[key][0][:2], float), np.asarray(lot[key][1][:2], float)
+                n = max(int(np.ceil(np.hypot(*(b - a)))), 1) + 1
+                out.append((a + np.outer(np.linspace(0.0, 1.0, n), b - a), half))
+    return out
 
 
 def clear_lots(h, town, lots):
@@ -1915,11 +1936,11 @@ def main():
         closed[f"pad_{n}"] = None
     scales = {}
     if town is not None:
-        # The street's concrete: dense loose points, each folding blades within 0.3 m.
-        pts = town_strips(town, lots)
-        dl["town"] = (np.column_stack([pts, np.zeros(len(pts))]), None)
-        closed["town"] = None
-        scales["town"] = (mi.ROAD_HALF + 0.40) / 0.3
+        # The street's concrete, each strip folding blades to 0.3 m past its edges.
+        for k, (xy, half) in enumerate(town_strips(town, lots)):
+            dl[f"town_{k}"] = (np.column_stack([xy, np.zeros(len(xy))]), None)
+            closed[f"town_{k}"] = False
+            scales[f"town_{k}"] = (mi.ROAD_HALF + 0.40) / (half + 0.3)
     print(f"paths on sand: {sum(int(v.sum()) for v in esand.values())} m", flush=True)
     road_distance(dl, narrow, sandy, closed, scales)
     first = keys[0]
