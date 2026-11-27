@@ -656,9 +656,31 @@ def _snap(pad, mouths, tol=0.05):
     """The pad with boundary vertices within `tol` of a mouth's line put on it, and those
     near its corners on the corners, so the edge's first row meets it exactly."""
 
+    corners = [c for _, _, a, b in mouths for c in (np.asarray(a), np.asarray(b))]
+
+    def insert(coords):
+        # A mouth corner on a boundary segment but not a vertex of it (the cut past a mouth
+        # runs wider than the road) becomes one, so the mouth reads as a mouth, not a curb.
+        c = np.asarray(coords)[:-1]
+        out = []
+        for k in range(len(c)):
+            a, b = c[k], c[(k + 1) % len(c)]
+            out.append(a)
+            ab = b - a
+            ll = float(np.dot(ab, ab))
+            if ll < 1e-12:
+                continue
+            on = []
+            for q in corners:
+                t = float(np.dot(q - a, ab) / ll)
+                if 1e-4 < t < 1 - 1e-4 and np.hypot(*(a + ab * t - q)) < tol:
+                    on.append((t, q))
+            out.extend(q for _, q in sorted(on, key=lambda x: x[0]))
+        return np.vstack([out, out[:1]])
+
     def fix(coords):
         out = []
-        for p in np.asarray(coords)[:-1]:
+        for p in insert(coords)[:-1]:
             q = p
             for _, _, a, b in mouths:
                 for corner in (a, b):
