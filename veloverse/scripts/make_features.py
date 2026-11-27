@@ -1239,6 +1239,41 @@ def bloomingdale_606(out, g, bio, road, rng, taken):
     )
 
 
+def _sidewalk_seg_mesh():
+    """14.5 m x 2.8 m concrete urban sidewalk slab with raised curb & 35 cm buried skirt (cm)."""
+    mesh = gltf_writer.Mesh()
+    conc = mesh.part("concrete")
+    # Main sidewalk slab (+12 cm proud, -35 cm buried skirt so mild slopes never show gaps)
+    box(conc, (0.0, 0.0, -11.5), (1450.0, 260.0, 47.0))
+    # Raised outer curb stone along the street-facing edge (-Y)
+    box(conc, (0.0, -138.0, -9.0), (1450.0, 22.0, 52.0))
+    return mesh
+
+
+def _driveway_pad_mesh():
+    """12.0 m x 3.2 m concrete driveway / front walkway connecting townhouses to the sidewalk."""
+    mesh = gltf_writer.Mesh()
+    conc = mesh.part("concrete")
+    box(conc, (0.0, 0.0, -12.0), (320.0, 1200.0, 44.0))
+    return mesh
+
+
+def _gravel_drive_seg_mesh():
+    """4.4 m x 2.3 m terrain-following gravel/cobble hamlet driveway slab with buried skirt."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("stone")
+    box(part, (0.0, 0.0, -12.5), (440.0, 230.0, 42.0))
+    return mesh
+
+
+def _yard_pad_mesh():
+    """5.4 m x 3.8 m gravel/stone cottage front stoop & parking apron with buried skirt."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("stone")
+    box(part, (0.0, 0.0, -12.5), (540.0, 380.0, 42.0))
+    return mesh
+
+
 def _copy_harbour_kit(out, name, fallback_fn):
     """Uses the high-craft Blender mesh from SRC/harbour_kit if present, else builds fallback."""
     kit_file = f"{SRC}/harbour_kit/feat_{name}.gltf"
@@ -1260,6 +1295,9 @@ def harbour(out, g, bio, road, rng, taken):
     out.group("HarbourTown", cull=0)
     out.group("HarbourTrees", cull=80000, shadows=True)
     out.group("HarbourProps", cull=38000, shadows=False)
+    out.group("Sidewalks", cull=55000, shadows=False)
+    out.gltf("town_sidewalk_seg", _sidewalk_seg_mesh())
+    out.gltf("town_driveway_pad", _driveway_pad_mesh())
     hx, hy = bio.world["landmarks"]["harbour"]
     for name, spec in BOATS.items():
         _copy_harbour_kit(out, f"boat_{name}", lambda s=spec: boat(*s))
@@ -1650,6 +1688,12 @@ def harbour(out, g, bio, road, rng, taken):
                         out.clear.append([round(lx, 1), round(ly, 1), 11.5])
                         taken.append((lx, ly, 9.5))
                         lsd_segs += 1
+                        # Continuous raised concrete sidewalk + curb lining the building side of LSD
+                        swx, swy = px + nx * side * 50.5, py + ny * side * 50.5
+                        swz = float(g.z(swx, swy))
+                        if swz > 0.9:
+                            sw_yaw = yaw0 + (0.0 if side > 0 else 180.0)
+                            out.add("Sidewalks", "town_sidewalk_seg", swx, swy, swz, sw_yaw)
 
                 # Inland side band 3 (58-82 m, across Lake Shore Drive): Chicago buildings!
                 if len(town_houses) >= 28:
@@ -1679,6 +1723,21 @@ def harbour(out, g, bio, road, rng, taken):
                 z_base = float(np.percentile(zs, 35))
                 bscale = float(rng.uniform(0.85, 1.28))
                 out.add("HarbourTown", hname, cx, cy, z_base, yaw, bscale, mark=(240, 175, 80))
+                # Concrete driveway / front walk connecting building entrance to the 50.5 m sidewalk
+                dw_off = 0.5 * (off + 50.5)
+                dwx, dwy = px + nx * side * dw_off, py + ny * side * dw_off
+                dwz = float(g.z(dwx, dwy))
+                if dwz > 0.9:
+                    dw_len_sc = max(0.6, abs(off - 50.5) / 12.0)
+                    out.add(
+                        "Sidewalks",
+                        "town_driveway_pad",
+                        dwx,
+                        dwy,
+                        dwz,
+                        yaw0,
+                        (1.0, dw_len_sc, 1.0),
+                    )
                 town_houses.append((cx, cy, reach))
                 taken.append((cx, cy, reach))
                 out.clear.append([round(cx, 1), round(cy, 1), round(reach + 4.5, 1)])
@@ -2349,13 +2408,19 @@ def _hamlet_at(g, road, taken, rng, cx, cy, yaw0, want):
 
 def hamlets(out, g, bio, road, rng, taken):
     """A hamlet on each island off the harbour: the open, level spot off its road that fits the
-    most cottages, a barn among them. Frostholm uses the bespoke Blender Alpine Chalet kit."""
+    most cottages, a barn among them. Frostholm uses the bespoke Blender Alpine Chalet kit.
+    Each house gets a gravel/stone yard pad and terrain-following driveway to the main road."""
     out.group("Hamlets", cull=0)
+    out.group("HamletDriveways", cull=48000, shadows=False)
+    out.gltf("gravel_drive_seg", _gravel_drive_seg_mesh())
+    out.gltf("yard_pad", _yard_pad_mesh())
     chalets = [
         name
         for name in ("alpine_chalet_a", "alpine_chalet_b", "alpine_chalet_c")
         if _copy_kit_dir(out, "alpine_chalet_kit", name)
     ]
+    road_xy = road.line[::4, :2]
+    drive_segs, yard_pads = 0, 0
     kinds = {}
     for island, (walls, roof, want) in HAMLETS.items():
         best, best_score = [], -1.0
@@ -2421,6 +2486,81 @@ def hamlets(out, g, bio, road, rng, taken):
                     log_m = ms("forest", "fallen_log")
                     out.meshes.setdefault("hamlet_log", log_m)
                     out.add("Hamlets", "hamlet_log", lx, ly, float(g.z(lx, ly)) - 0.05, yaw, 0.28)
+                # Gravel/stone entry & parking pad + terrain-following driveway to the main road
+                j_rd = int(np.argmin(np.hypot(road_xy[:, 0] - x, road_xy[:, 1] - y)))
+                rx_rd, ry_rd = float(road_xy[j_rd, 0]), float(road_xy[j_rd, 1])
+                ddx, ddy = rx_rd - x, ry_rd - y
+                dist_rd = math.hypot(ddx, ddy)
+                if 7.5 < dist_rd < 155.0:
+                    ux_d, uy_d = ddx / dist_rd, ddy / dist_rd
+                    dyaw = math.degrees(math.atan2(uy_d, ux_d))
+                    # Entry parking pad right beside the house facing the driveway
+                    px_p, py_p = (
+                        x + ux_d * (max(w, d) * 0.5 + 2.4),
+                        y + uy_d * (max(w, d) * 0.5 + 2.4),
+                    )
+                    pz_p = float(g.z(px_p, py_p))
+                    if pz_p > 1.5 and float(road.dist(px_p, py_p)) > 3.2:
+                        out.add("HamletDriveways", "yard_pad", px_p, py_p, pz_p, dyaw)
+                        yard_pads += 1
+                    # Sweep terrain-pitched driveway slabs every 3.6 m from yard pad to road edge
+                    t_start = max(w, d) * 0.5 + 3.2
+                    t_end = dist_rd - 2.2
+                    t_cur = t_start
+                    while t_cur < t_end:
+                        sx0 = x + ux_d * t_cur
+                        sy0 = y + uy_d * t_cur
+                        sx1 = x + ux_d * min(t_cur + 3.6, t_end)
+                        sy1 = y + uy_d * min(t_cur + 3.6, t_end)
+                        sz0, sz1 = float(g.z(sx0, sy0)), float(g.z(sx1, sy1))
+                        mx, my, mz = (sx0 + sx1) * 0.5, (sy0 + sy1) * 0.5, (sz0 + sz1) * 0.5
+                        seg_d = math.hypot(sx1 - sx0, sy1 - sy0)
+                        if mz > 1.2 and seg_d > 0.5 and float(road.dist(mx, my)) > 2.0:
+                            dpitch = math.degrees(math.atan2(sz1 - sz0, seg_d))
+                            out.add(
+                                "HamletDriveways",
+                                "gravel_drive_seg",
+                                mx,
+                                my,
+                                mz,
+                                dyaw,
+                                1.0,
+                                dpitch,
+                                0.0,
+                            )
+                            drive_segs += 1
+                        t_cur += 3.6
+                    # Low yard boundary: plowed snowbank on Frostholm, dry-stone wall elsewhere
+                    if island == "Frostholm":
+                        sp_m = ms("mountain", "snow_pile_xeslbfbqx")
+                        out.meshes.setdefault("hamlet_snowpile", sp_m)
+                        sx_s = px_p - uy_d * 3.4
+                        sy_s = py_p + ux_d * 3.4
+                        if float(road.dist(sx_s, sy_s)) > 4.0:
+                            out.add(
+                                "Hamlets",
+                                "hamlet_snowpile",
+                                sx_s,
+                                sy_s,
+                                float(g.z(sx_s, sy_s)) - 0.12,
+                                dyaw,
+                                0.9,
+                            )
+                    else:
+                        sw_m = ms("coast", "mossy_stone_wall")
+                        out.meshes.setdefault("hamlet_wall", sw_m)
+                        wx_s = px_p - uy_d * 3.6
+                        wy_s = py_p + ux_d * 3.6
+                        if float(road.dist(wx_s, wy_s)) > 4.5:
+                            out.add(
+                                "Hamlets",
+                                "hamlet_wall",
+                                wx_s,
+                                wy_s,
+                                float(g.z(wx_s, wy_s)) - 0.15,
+                                dyaw,
+                                0.85,
+                            )
                 stone_m = ms("mountain", "limestone_rocks")
                 out.meshes.setdefault("hamlet_stone", stone_m)
                 for si in range(3):
@@ -2443,6 +2583,7 @@ def hamlets(out, g, bio, road, rng, taken):
         if view:
             out.views.append([f"feat_hamlet_{island.split()[-1].lower()}", *view])
         print(f"hamlet {island}: {len(best)} houses round ({mx:.0f}, {my:.0f})", flush=True)
+    print(f"hamlet driveways: {yard_pads} yard pads, {drive_segs} driveway segments", flush=True)
 
 
 def tower(out, g, bio, road, rng, taken):
