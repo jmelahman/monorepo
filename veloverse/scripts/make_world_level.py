@@ -377,14 +377,16 @@ DIST_NEAR = 16.0
 DIST_SIZE = 4096  # the texture, RES padded to a power of two; the padding is far
 
 
-def road_distance(lines, narrow=None, sandy=None, closed=None):
+def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
     """Writes OUT/road_dist.png from every route's centre line. `narrow`, a mask per route key,
     marks the gravel path's points: their offsets are stretched by ROAD_HALF / PATH_HALF, so the
     fold's one "Road clear" (the road's half width plus a reach) stops at the path's own edge.
     Until 23 Nov it cleared 0.9 m of the ground beside each path, where only the road mesh's
     earth bank showed, a smooth green lip (Vael, the Moor). `closed` {key: True, False or None}
     says whether a line runs back to its start, is open (an edge), or is loose points (a
-    junction pad's core); a missing key is closed."""
+    junction pad's core); a missing key is closed. `scales` {key: s} stretches a key's offsets
+    by s after the wide-road rule: Harbour Town's concrete strips, dense loose points each
+    folding the blades within (ROAD_HALF + 0.40) / s of itself."""
     pts, scale, sand = [], [], []
     for key, (line, _bridge) in lines.items():
         p = line[:, :2]
@@ -411,6 +413,13 @@ def road_distance(lines, narrow=None, sandy=None, closed=None):
         s = scale[scale > 1.0]
         s[np.isfinite(gap)] = 1.0
         scale[scale > 1.0] = s
+    if scales:
+        at = 0
+        for key, (line, _bridge) in lines.items():
+            n = len(line) * 4
+            if key in scales:
+                scale[at : at + n] = scales[key]
+            at += n
     tree = cKDTree(pts)
     out = np.zeros((DIST_SIZE, DIST_SIZE, 4), np.uint8)
     out[..., :2] = 128
@@ -1500,6 +1509,267 @@ def junction_views(net, lines):
     return out
 
 
+# Harbour Town's main street (the user, 27 Nov: the sidewalks still disappointed; Gemini's plan
+# A-C): the ridden lakefront road through the town, either side of the QUAY node, gets a graded
+# frontage on its inland side. make_features builds its gutter, curb, sidewalk, lots and houses
+# from routes.json "town"; here the ground under them is levelled to the road with a 2% fall
+# toward the curb, and blends back to the hill by TOWN_BLEND, so the street no longer runs along
+# an ungraded slope that swallowed the slabs (v162).
+TOWN_NODE = "QUAY"
+TOWN_SPAN = (-560.0, 650.0)  # m along the road from TOWN_NODE: toward URB_E (-), URB_W (+)
+TOWN_FLAT = 32.0  # m from the road centre the lots stay graded
+TOWN_BLEND = 48.0  # m: back to the hill
+TOWN_TAPER = 60.0  # m at each end over which the grading fades along the road
+TOWN_GUTTER = (3.2, 3.7)  # m from the centre: the concrete gutter pan
+TOWN_CURB = (3.7, 3.85)  # the curb, 15 cm proud
+TOWN_WALK = (5.85, 7.65)  # the sidewalk, behind a 2 m parkway
+TOWN_FALL = 0.02  # the cross fall, rising away from the curb
+TOWN_CURB_UP = 0.15
+
+
+def town_street(net, plan):
+    """The road through Harbour Town at 1 m: {"xyz" (n, 3), "s" (n,) m from TOWN_NODE, "side" +1
+    or -1 for the inland normal's sign (left of travel being +1)}, or None."""
+    if TOWN_NODE not in net.nodes:
+        return None
+    arms = []
+    for eid, end in net.incident(TOWN_NODE):
+        p = net.edges[eid].from_node(end)
+        arms.append((net.other(eid, end), p))
+    if len(arms) != 2:
+        return None
+    # The arm toward URB_E runs back (s < 0), the other forward.
+    arms.sort(key=lambda a: 0 if "URB_E" in str(a[0]) else 1)
+    back, fore = arms[0][1][::-1], arms[1][1][1:]
+    xyz = np.vstack([back, fore])
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xyz[:, :2], axis=0).T))])
+    s -= s[len(back) - 1]
+    keep = (s >= TOWN_SPAN[0]) & (s <= TOWN_SPAN[1])
+    xyz, s = xyz[keep], s[keep]
+    t = np.gradient(xyz[:, :2], axis=0)
+    t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+    left = np.column_stack([-t[:, 1], t[:, 0]])
+    a = plan.at(plan.inland, *(xyz[:, :2] + left * 25).T)
+    b = plan.at(plan.inland, *(xyz[:, :2] - left * 25).T)
+    side = 1.0 if float(np.mean(a - b)) > 0 else -1.0
+    print(f"town street: {s[-1] - s[0]:.0f} m, inland {'left' if side > 0 else 'right'}")
+    return {"xyz": xyz, "s": s, "side": side, "normal": left * side}
+
+
+def town_lot_z(z, d):
+    """The graded height `d` m inland of a road point at `z`: the curb's top, rising at the fall."""
+    return z + 0.02 + TOWN_CURB_UP + TOWN_FALL * np.maximum(d - TOWN_CURB[1], 0.0)
+
+
+def town_drive_z(z, d):
+    """A driveway's height `d` m in: the gutter's at the curb cut, ramping across the parkway to
+    the sidewalk's, then the lot's."""
+    ramp = np.clip((d - TOWN_CURB[0]) / (TOWN_WALK[0] - TOWN_CURB[0]), 0.0, 1.0)
+    return z + 0.02 + (town_lot_z(z, d) - z - 0.02) * ramp
+
+
+def grade_town(h, town):
+    """Levels the lots behind the street to town_lot_z (a few cm under, for the lawn), fading to
+    the hill past TOWN_FLAT and along TOWN_TAPER at the ends, then keeps the ground under the
+    gutter, curb and sidewalk."""
+    xyz, s, nrm = town["xyz"], town["s"], town["normal"]
+    tree = cKDTree(xyz[:, :2])
+    x0, y0 = xyz[:, :2].min(0) - TOWN_BLEND - 10
+    x1, y1 = xyz[:, :2].max(0) + TOWN_BLEND + 10
+    c0, c1 = max(int(x0 / SPACING + HALF), 0), min(int(x1 / SPACING + HALF) + 2, RES)
+    r0, r1 = max(int(y0 / SPACING + HALF), 0), min(int(y1 / SPACING + HALF) + 2, RES)
+    y, x = np.meshgrid(coords(np.arange(r0, r1)), coords(np.arange(c0, c1)), indexing="ij")
+    p = np.column_stack([x.ravel(), y.ravel()])
+    gap, k = tree.query(p)
+    d = ((p - xyz[k, :2]) * nrm[k]).sum(1)
+    sk = s[k]
+    w = (1 - mi.smoothstep(TOWN_FLAT, TOWN_BLEND, d)) * mi.smoothstep(4.0, 6.5, d)
+    w *= mi.smoothstep(TOWN_SPAN[0], TOWN_SPAN[0] + TOWN_TAPER, sk)
+    w *= mi.smoothstep(TOWN_SPAN[1], TOWN_SPAN[1] - TOWN_TAPER, sk)
+    w *= gap < TOWN_BLEND + 2  # past the street's ends, nothing
+    target = town_lot_z(xyz[k, 2], d) - 0.06
+    sub = h[r0:r1, c0:c1]
+    flat = sub.ravel()
+    # Over water (the bay side, a bend's far side) the lot is left alone.
+    w *= flat > 0.5
+    sub[...] = (flat + (target - flat) * w).reshape(sub.shape)
+    print(f"town graded: {int((w > 0.5).sum())} samples", flush=True)
+    # Under the gutter and curb, and the sidewalk: the ground stays under the concrete.
+    for (a, b), up in ((TOWN_GUTTER, 0.0), (TOWN_CURB, TOWN_CURB_UP), (TOWN_WALK, None)):
+        for off in np.linspace(a, b, 3):
+            q = xyz[:, :2] + nrm * off
+            z = xyz[:, 2] + 0.02 + (up if up is not None else 0.0)
+            if up is None:
+                z = town_lot_z(xyz[:, 2], off)
+            clear_points(h, q, z, below=0.04, rounds=6)
+
+
+# The houses along the street: (kit, width, depth, door x, stoop depth, sill), each kit's front
+# (door) on its local -Y. B (cargo doors) and the boathouse don't front a street.
+TOWN_HOUSES = (
+    ("chicago_townhouse", 8.4, 11.5, -2.10, 2.30, 0.0),
+    ("chicago_townhouse", 8.4, 11.5, -2.10, 2.30, 0.0),
+    ("harbour_house_a", 9.4, 6.6, -1.30, 0.0, 0.40),
+    ("harbour_house_c", 11.4, 7.4, 0.0, 0.0, 0.50),
+    ("harbour_house_d", 8.2, 5.8, -0.80, 0.0, 0.40),
+)
+TOWN_SETBACK = (5.0, 8.0)  # m of front lawn behind the sidewalk
+TOWN_DRIVE = 3.0  # m wide
+TOWN_WALK_W = 1.2
+
+
+def town_lots(town, h):
+    """Houses along the street's inland side, each with its front walk and (detached houses) a
+    side driveway through a curb cut. Returns [lot dict] (metres; z from the graded ground)."""
+    rng = np.random.default_rng(SEED + 400)
+    xyz, s, nrm = town["xyz"], town["s"], town["normal"]
+    tang = np.column_stack([nrm[:, 1], -nrm[:, 0]]) * town["side"]
+    near = cKDTree(xyz[:, :2])
+    lots = []
+    at = TOWN_SPAN[0] + TOWN_TAPER + 15.0
+    end = TOWN_SPAN[1] - TOWN_TAPER - 15.0
+
+    def frame(si):
+        k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
+        return k, xyz[k], nrm[k], tang[k]
+
+    while at < end:
+        name, w, d, door_x, stoop, sill = TOWN_HOUSES[int(rng.integers(len(TOWN_HOUSES)))]
+        drive = name != "chicago_townhouse"
+        # The driveway on the lot's far side of the door, a side yard of 1.5-3 m between houses.
+        width = w + (TOWN_DRIVE + 1.4 if drive else 0.0) + rng.uniform(1.5, 3.0)
+        mid = at + width / 2
+        k, p, n, t = frame(mid)
+        lx = t * town["side"]  # the kit's local +X, its door being on -Y toward the street
+        if abs(s[k] - mid) > 2.0:
+            break
+        set_back = rng.uniform(*TOWN_SETBACK)
+        front = TOWN_WALK[1] + set_back
+        # Off the lot's middle, away from its driveway.
+        centre = p[:2] + n * (front + d / 2) - lx * ((TOWN_DRIVE + 1.4) / 2 if drive else 0.0)
+        # Facing the street: the kit's -Y along -n.
+        yaw = math.degrees(math.atan2(-n[0], n[1]))
+        corners = [
+            centre + n * (dy * d / 2) + lx * (dx * w / 2) for dx in (-1, 1) for dy in (-1, 1)
+        ]
+        cx, cy = np.array(corners).T
+        zc = ground_z(h, cx, cy).tolist()
+        base = town_lot_z(p[2], front + d / 2) - 0.06
+        ok = min(zc) > 1.0 and max(abs(z - base) for z in zc) < 0.5
+        # The street mustn't bend back under the lot (the far side of a bend).
+        back = centre + n * (d / 2 + 2)
+        gap, _ = near.query(back)
+        ok &= gap > front + d - 1.0
+        if ok:
+            door = centre - n * (d / 2 + stoop) + lx * door_x
+            # Straight out from the door to the sidewalk's back edge.
+            walk_a = centre - n * (front + d / 2 - TOWN_WALK[1]) + lx * door_x
+            lot = {
+                "kit": name,
+                "xyz": [*centre.round(2).tolist(), round(float(base), 3)],
+                "yaw": round(yaw, 2),
+                "w": w,
+                "d": d,
+                "walk": [
+                    [*walk_a.round(2).tolist(), round(float(town_lot_z(p[2], TOWN_WALK[1])), 3)],
+                    [*door.round(2).tolist(), round(float(base + sill), 3)],
+                ],
+                "drive": None,
+            }
+            if drive:
+                off = w / 2 + 0.7 + TOWN_DRIVE / 2
+                da = centre - n * (front + d / 2 - TOWN_GUTTER[1]) + lx * off
+                db = centre + lx * off + n * (d * 0.1)
+                lot["drive"] = [
+                    [*da.round(2).tolist(), round(float(p[2] + 0.02), 3)],
+                    [*db.round(2).tolist(), round(float(base + 0.05), 3)],
+                ]
+                c = s[k] + town["side"] * float((da - p[:2]) @ lx)
+                lot["cut"] = [
+                    round(float(c - TOWN_DRIVE / 2 - 0.6), 2),
+                    round(float(c + TOWN_DRIVE / 2 + 0.6), 2),
+                ]
+            lots.append(lot)
+        at += width
+    print(f"town lots: {len(lots)}", flush=True)
+    return lots
+
+
+TOWN_TREE_EVERY = 13.0  # m along the parkway (Gemini: 12-15, so the facades show between)
+TOWN_LAMP_EVERY = 26.0  # m, halfway between trees
+
+
+def town_parkway(town, lots):
+    """The parkway's street trees and lamps, (x, y, z) m at its middle, kept off the curb cuts
+    and the front walks."""
+    xyz, s, nrm = town["xyz"], town["s"], town["normal"]
+    mid = (TOWN_CURB[1] + TOWN_WALK[0]) / 2
+    cuts = [lot["cut"] for lot in lots if lot.get("cut")]
+    walks = np.array([lot["walk"][0][:2] for lot in lots]).reshape(-1, 2)
+    a, b = TOWN_SPAN[0] + TOWN_TAPER * 0.5, TOWN_SPAN[1] - TOWN_TAPER * 0.5
+    trees, lamps = [], []
+    for every, out, phase in ((TOWN_TREE_EVERY, trees, 0.0), (TOWN_LAMP_EVERY, lamps, 0.5)):
+        for si in np.arange(a + every * phase, b, every):
+            k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
+            p = xyz[k, :2] + nrm[k] * mid
+            if any(c0 - 1.5 < s[k] < c1 + 1.5 for c0, c1 in cuts):
+                continue
+            if len(walks) and np.hypot(*(walks - p).T).min() < 2.0:
+                continue
+            out.append([*p.round(2).tolist(), round(float(town_lot_z(xyz[k, 2], mid)), 3)])
+    return trees, lamps
+
+
+def strip_points(a, b, half, step=0.25, across=0.4):
+    """Points covering a straight strip from `a` to `b` (x, y), `half` m either side, for
+    road_distance's loose points: rows `across` apart, `step` along."""
+    a, b = np.asarray(a[:2], float), np.asarray(b[:2], float)
+    length = max(float(np.hypot(*(b - a))), 1e-6)
+    u = (b - a) / length
+    v = np.array([-u[1], u[0]])
+    offs = np.append(np.arange(-half + 0.1, half - 0.1, across), half - 0.1)
+    t = np.arange(0.0, length + step, step)
+    return np.vstack([a + np.outer(t, u) + v * o for o in offs])
+
+
+def town_strips(town, lots):
+    """The loose points the blades fold under: the gutter and curb, the sidewalk, each front
+    walk and driveway."""
+    xyz, nrm = town["xyz"], town["normal"]
+    pts = []
+    for lo, hi in ((TOWN_GUTTER[0], TOWN_CURB[1]), TOWN_WALK):
+        offs = np.append(np.arange(lo + 0.1, hi - 0.1, 0.4), hi - 0.1)
+        # The street at 1 m: 4 along, each row its own offset.
+        seg = np.diff(xyz[:, :2], axis=0)
+        for f in (0.0, 0.25, 0.5, 0.75):
+            base = xyz[:-1, :2] + seg * f
+            nn = nrm[:-1]
+            pts += [base + nn * o for o in offs]
+    for lot in lots:
+        pts.append(strip_points(lot["walk"][0], lot["walk"][1], TOWN_WALK_W / 2))
+        if lot["drive"]:
+            pts.append(strip_points(lot["drive"][0], lot["drive"][1], TOWN_DRIVE / 2))
+    return np.vstack(pts)
+
+
+def clear_lots(h, town, lots):
+    """Keeps the ground under each front walk and driveway, at town_drive_z (the walks start
+    at the sidewalk, so it gives them the lot's height)."""
+    xyz, nrm = town["xyz"], town["normal"]
+    near = cKDTree(xyz[:, :2])
+    pts = []
+    for lot in lots:
+        for key, half in (("walk", TOWN_WALK_W / 2), ("drive", TOWN_DRIVE / 2)):
+            if lot[key]:
+                pts.append(strip_points(lot[key][0], lot[key][1], half, step=1.0, across=0.6))
+    if not pts:
+        return
+    p = np.vstack(pts)
+    k = near.query(p)[1]
+    d = ((p - xyz[k, :2]) * nrm[k]).sum(1)
+    clear_points(h, p, town_drive_z(xyz[k, 2], d), below=0.04, rounds=6)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     plan = Plan()
@@ -1554,6 +1824,13 @@ def main():
         g = np.column_stack([gx.ravel(), gy.ravel()])
         g = g[shapely.contains_xy(pads[n].buffer(0.5), g[:, 0], g[:, 1])]
         clear_points(h, g, net.plane_z(n, g[:, 0], g[:, 1]))
+    town = town_street(net, plan)
+    lots, street_trees, street_lamps = [], [], []
+    if town is not None:
+        grade_town(h, town)
+        lots = town_lots(town, h)
+        clear_lots(h, town, lots)
+        street_trees, street_lamps = town_parkway(town, lots)
     stems, small = paint_and_trees(plan, h, dist, raw - h)
     del raw
     del dist
@@ -1578,8 +1855,15 @@ def main():
         dl[f"pad_{n}"] = (np.column_stack([pts, np.zeros(len(pts))]), None)
         narrow[f"pad_{n}"] = np.full(len(pts), pad_path[n])
         closed[f"pad_{n}"] = None
+    scales = {}
+    if town is not None:
+        # The street's concrete: dense loose points, each folding blades within 0.3 m.
+        pts = town_strips(town, lots)
+        dl["town"] = (np.column_stack([pts, np.zeros(len(pts))]), None)
+        closed["town"] = None
+        scales["town"] = (mi.ROAD_HALF + 0.40) / 0.3
     print(f"paths on sand: {sum(int(v.sum()) for v in esand.values())} m", flush=True)
-    road_distance(dl, narrow, sandy, closed)
+    road_distance(dl, narrow, sandy, closed, scales)
     first = keys[0]
     line, bridge = lines[first]
     info = {
@@ -1665,6 +1949,22 @@ def main():
         dressing["lamps"] = [
             q for q in dressing["lamps"] if not wide.contains(Point(q[0] / 100, q[1] / 100))
         ]
+        if town is not None:
+            # The town's own lamps light its street; the trail's on that side would stand in
+            # its parkway and lots.
+            near = cKDTree(town["xyz"][:, :2])
+            kept = []
+            for q in dressing["lamps"]:
+                gap, k = near.query([q[0] / 100, q[1] / 100])
+                off = (np.array(q[:2]) / 100 - town["xyz"][k, :2]) @ town["normal"][k]
+                if not (gap < TOWN_FLAT and off > 0):
+                    kept.append(q)
+            dressing["lamps"] = kept
+            for x, y, z in street_lamps:
+                k = near.query([x, y])[1]
+                n = -town["normal"][k]  # the arm reaches over the street
+                yaw = math.degrees(math.atan2(n[1], n[0]))
+                dressing["lamps"].append([x * 100, y * 100, z * 100, yaw])
         json.dump(dressing, f)
     with open(f"{OUT}/roundabouts.json", "w") as f:
         json.dump(roundabouts(plan, centres), f)
@@ -1709,9 +2009,39 @@ def main():
                 # Every route at 1 m, and every road (each edge whole, each pad's curb).
                 "routes": {k: v[0].round(2).tolist() for k, v in lines.items()},
                 "extra": [e.xyz.round(2).tolist() for e in net.edges.values()]
-                + [r.round(2).tolist() for r in rings.values()],
+                + [r.round(2).tolist() for r in rings.values()]
+                + (
+                    []
+                    if town is None
+                    else [
+                        np.column_stack(
+                            [
+                                town["xyz"][:, :2] + town["normal"] * sum(TOWN_WALK) / 2,
+                                town["xyz"][:, 2],
+                            ]
+                        )
+                        .round(2)
+                        .tolist()
+                    ]
+                ),
                 "hub_asphalt": hub_asphalt,
                 "junctions": junctions,
+                "town": None
+                if town is None
+                else {
+                    "xyz": town["xyz"].round(3).tolist(),
+                    "s": town["s"].round(2).tolist(),
+                    "normal": town["normal"].round(4).tolist(),
+                    "gutter": TOWN_GUTTER,
+                    "curb": TOWN_CURB,
+                    "walk": TOWN_WALK,
+                    "fall": TOWN_FALL,
+                    "curb_up": TOWN_CURB_UP,
+                    "walk_w": TOWN_WALK_W,
+                    "drive_w": TOWN_DRIVE,
+                    "lots": lots,
+                    "trees": street_trees,
+                },
             },
             f,
         )
