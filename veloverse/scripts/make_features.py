@@ -3144,14 +3144,77 @@ def pch_coast(out, g, bio, road, rng, taken):
     )
 
 
+def _road_mark_bike_mesh():
+    """Crisp white thermoplastic cycle-path bicycle stencil centered at Y=0 with a bold forward
+    directional arrow along +X, elongated 2.2x along travel (+X) so it foreshortens cleanly
+    from a rider's low eye height, 2 mm thick and strictly within one 1.45 m lane."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("white")
+    z, t = 0.1, 0.2  # cm (2 mm thick, flush to tarmac)
+    sy, ex = 72.0, 2.2  # cm scale across lane; 2.2x elongation along travel (+X)
+    sx = sy * ex
+    bx = -0.35
+    for wy in (-0.44, 0.44):
+        for i in range(16):
+            a0 = 2.0 * math.pi * i / 16.0
+            a1 = 2.0 * math.pi * (i + 1) / 16.0
+            r = 0.25
+            p0 = ((bx + r * math.sin(a0)) * sx, (wy + r * math.cos(a0)) * sy)
+            p1 = ((bx + r * math.sin(a1)) * sx, (wy + r * math.cos(a1)) * sy)
+            mx, my = (p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5
+            seg_l = math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + 1.5
+            ang = math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0]))
+            box(part, (mx, my, z), (seg_l, 0.055 * sy, t), ang)
+    # Diamond frame across Y, handlebars & saddle
+    box(part, ((bx + 0.06) * sx, 0.0, z), (0.060 * sx, 0.72 * sy, t))
+    box(part, ((bx + 0.28) * sx, -0.04 * sy, z), (0.060 * sx, 0.54 * sy, t))
+    for sign in (1.0, -1.0):
+        dx = 0.36 * sx
+        dy = -sign * 0.24 * sy
+        box(
+            part,
+            ((bx + 0.17) * sx, sign * 0.24 * sy, z),
+            (math.hypot(dx, dy), 0.055 * sy, t),
+            math.degrees(math.atan2(dy, dx)),
+        )
+    box(part, ((bx + 0.42) * sx, 0.34 * sy, z), (0.060 * sx, 0.22 * sy, t))
+    box(part, ((bx + 0.36) * sx, -0.32 * sy, z), (0.070 * sx, 0.22 * sy, t))
+    # Forward directional arrow (+X along travel)
+    box(part, (0.72 * sx, 0.0, z), (0.76 * sx, 0.15 * sy, t))
+    for sign in (1.0, -1.0):
+        adx = 0.36 * sx
+        ady = -sign * 0.28 * sy
+        box(
+            part,
+            (1.06 * sx, sign * 0.16 * sy, z),
+            (math.hypot(adx, ady), 0.13 * sy, t),
+            math.degrees(math.atan2(ady, adx)),
+        )
+    return mesh
+
+
+def _road_mark_stop_bar_mesh():
+    """Horizontal white intersection stop bar + 5 zebra crosswalk bars, strictly inside the
+    3.5 m asphalt width (edge lines at +-145 cm, bars span +-140 cm / +-129 cm)."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("white")
+    z, t = 0.1, 0.2  # cm
+    box(part, (0.0, 0.0, z), (40.0, 280.0, t))
+    for iy in (-112.0, -56.0, 0.0, 56.0, 112.0):
+        box(part, (125.0, iy, z), (135.0, 34.0, t))
+    return mesh
+
+
 def road_markings(out, g, bio, road):
     """Paints thermoplastic cycle-path bike stencils, 'SLOW' warnings ahead of sharp bends,
     horizontal white stop/crosswalk bars at bridge/junction intersections, and 1 km roadside
     distance marker posts along Harbour Isle's Lakefront Trail and Coast road."""
     out.group("RoadMarkings", cull=38000, shadows=False)
-    has_bike = _copy_harbour_kit(out, "road_mark_bike", None)
+    out.gltf("road_mark_bike", _road_mark_bike_mesh())
+    out.gltf("road_mark_stop_bar", _road_mark_stop_bar_mesh())
+    has_bike = True
     has_slow = _copy_harbour_kit(out, "road_mark_slow", None)
-    has_stop = _copy_harbour_kit(out, "road_mark_stop_bar", None)
+    has_stop = True
     has_mile = _copy_harbour_kit(out, "road_mark_mile", None)
     if not (has_bike or has_slow or has_stop or has_mile):
         return
