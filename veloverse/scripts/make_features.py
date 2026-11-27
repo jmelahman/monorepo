@@ -43,6 +43,7 @@ MS = "/Game/Megascans"
 ROAD_HALF = 3.2  # m, make_island.ROAD_HALF: the bridge deck's road
 PAINTS = {
     "concrete": [0.42, 0.41, 0.38, 0.85, 0.0],
+    "joint": [0.16, 0.155, 0.145, 0.95, 0.0],  # the sidewalk's tooled joints
     "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
     "steel": [0.36, 0.37, 0.38, 0.5, 0.8],
@@ -1293,6 +1294,198 @@ def _copy_harbour_kit(out, name, fallback_fn):
     return False
 
 
+TOWN_CHUNK = 120  # m of Harbour Town street per mesh
+TOWN_JOINT = 1.5  # m between the sidewalk's tooled joints
+TOWN_SKIRT = 0.35  # m the slabs reach below their tops, hiding the ground's 7 m facets
+
+
+def _rows(part, origin, path, normal, rows):
+    """Quads between profile rows swept along `path` ((k, 3) m): each row is (across (k,),
+    z (k,)) m, across along `normal` ((k, 2)); ordered street to inland over the top, so each
+    face points out of the profile."""
+    ox, oy, oz = origin
+    for j in range(len(rows) - 1):
+        (a0, z0), (a1, z1) = rows[j], rows[j + 1]
+        for i in range(len(path) - 1):
+            quad = []
+            for ii, a, z in ((i, a0, z0), (i + 1, a0, z0), (i + 1, a1, z1), (i, a1, z1)):
+                x, y = path[ii, :2] + normal[ii] * a[ii]
+                quad.append(((x - ox) * 100, (y - oy) * 100, (z[ii] - oz) * 100))
+            da, dz = a1[i] - a0[i], z1[i] - z0[i]
+            n = normal[i]
+            out = (-dz * n[0], -dz * n[1], da)
+            if abs(da) + abs(dz) < 1e-6:
+                continue
+            face(part, quad, out)
+
+
+def _slab(part, origin, a, b, half, z_at, lift=0.01, step=0.5):
+    """A concrete slab `half` m either side of the straight a -> b, its top at z_at(points)."""
+    a, b = np.asarray(a[:2], float), np.asarray(b[:2], float)
+    length = max(float(np.hypot(*(b - a))), 0.1)
+    u = (b - a) / length
+    n = np.array([-u[1], u[0]])
+    t = np.linspace(0.0, length, max(int(length / step), 1) + 1)
+    path = a + np.outer(t, u)
+    normal = np.tile(n, (len(t), 1))
+    ones = np.ones(len(t))
+    top = np.maximum(z_at(path + n * -half), z_at(path + n * half)) + lift
+    rows = [
+        (-half * ones, top - TOWN_SKIRT),
+        (-half * ones, top),
+        (half * ones, top),
+        (half * ones, top - TOWN_SKIRT),
+    ]
+    _rows(part, origin, np.column_stack([path, top]), normal, rows)
+
+
+def main_street(out, rng, taken, street_trees):
+    """Harbour Town's main street on the ridden lakefront road, from routes.json's "town"
+    (make_world_level.py): the gutter pan and curb, cut at each drive; a scored sidewalk
+    behind a 2 m parkway; front walks and driveways; the houses and the parkway's trees.
+    Returns a cKDTree of the street's centre line, or None without a town."""
+    with open(os.path.join(SRC, "routes.json")) as f:
+        town = json.load(f).get("town")
+    if not town:
+        return None
+    xyz = np.array(town["xyz"], float)
+    s = np.array(town["s"], float)
+    nrm = np.array(town["normal"], float)
+    g0, g1 = town["gutter"]
+    c0, c1 = town["curb"]
+    w0, w1 = town["walk"]
+    fall, up = town["fall"], town["curb_up"]
+    lots = town["lots"]
+    near = cKDTree(xyz[:, :2])
+
+    def lot_z(z, d):
+        return z + 0.02 + up + fall * np.maximum(d - c1, 0.0)
+
+    def drive_z(p):
+        k = near.query(p)[1]
+        d = ((p - xyz[k, :2]) * nrm[k]).sum(1)
+        ramp = np.clip((d - c0) / (w0 - c0), 0.0, 1.0)
+        z = xyz[k, 2]
+        return z + 0.02 + (lot_z(z, d) - z - 0.02) * ramp
+
+    # The curb's height: flush across each drive's cut, rising over 0.6 m either side.
+    hc = np.ones(len(s))
+    for lot in lots:
+        if lot.get("cut"):
+            a, b = lot["cut"]
+            mid, half = (a + b) / 2, (b - a) / 2 - 0.6
+            hc = np.minimum(hc, np.clip((np.abs(s - mid) - half) / 0.6, 0.0, 1.0))
+    out.group("TownStreet", cull=60000, shadows=True)
+    z = xyz[:, 2]
+    one = np.ones(len(s))
+    curb_top = z + 0.02 + up * hc
+    # Street to inland: the pan dished 3 cm, the curb's face, top and back, then the walk.
+    kerb = [
+        (g0 * one, z - 0.15),
+        (g0 * one, z + 0.02),
+        ((g0 + g1) / 2 * one, z - 0.01),
+        (g1 * one, z + 0.015),
+        ((g1 + 0.02) * one, curb_top),
+        (c1 * one, curb_top),
+        (c1 * one, curb_top - TOWN_SKIRT),
+    ]
+    walk_top = lot_z(z, (w0 + w1) / 2)
+    walk = [
+        (w0 * one, lot_z(z, w0) - TOWN_SKIRT),
+        (w0 * one, lot_z(z, w0)),
+        (w1 * one, lot_z(z, w1)),
+        (w1 * one, lot_z(z, w1) - TOWN_SKIRT),
+    ]
+    chunks = 0
+    for i0 in range(0, len(s) - 1, TOWN_CHUNK):
+        i1 = min(i0 + TOWN_CHUNK, len(s) - 1) + 1
+        sl = slice(i0, i1)
+        origin = tuple(float(v) for v in xyz[i0])
+        mesh = gltf_writer.Mesh()
+        conc = mesh.part("concrete")
+        joint = mesh.part("joint")
+        for rows in (kerb, walk):
+            _rows(conc, origin, xyz[sl], nrm[sl], [(a[sl], b[sl]) for a, b in rows])
+        # Tooled joints across the sidewalk, 12 mm wide.
+        for sj in np.arange(math.ceil(s[i0] / TOWN_JOINT) * TOWN_JOINT, s[i1 - 1], TOWN_JOINT):
+            k = int(np.clip(np.searchsorted(s, sj), 1, len(s) - 1))
+            f = (sj - s[k - 1]) / max(s[k] - s[k - 1], 1e-6)
+            p = xyz[k - 1] + (xyz[k] - xyz[k - 1]) * f
+            n = nrm[k]
+            u = np.array([n[1], -n[0]]) * 0.006
+            zz = float(walk_top[k]) + 0.004
+            ox, oy, oz = origin
+            quad = []
+            for a, du in ((w0 + 0.03, -1), (w0 + 0.03, 1), (w1 - 0.03, 1), (w1 - 0.03, -1)):
+                x, y = p[:2] + n * a + u * du
+                quad.append(((x - ox) * 100, (y - oy) * 100, (zz - oz) * 100))
+            face(joint, quad, (0, 0, 1))
+        name = f"town_street_{chunks:02d}"
+        out.gltf(name, mesh)
+        out.add("TownStreet", name, *origin)
+        chunks += 1
+    # Front walks and drives, one mesh.
+    origin = tuple(float(v) for v in xyz[len(xyz) // 2])
+    mesh = gltf_writer.Mesh()
+    conc = mesh.part("concrete")
+    for lot in lots:
+        (ax, ay, az), (bx, by, bz) = lot["walk"]
+        length = max(math.hypot(bx - ax, by - ay), 0.1)
+
+        def walk_z(p, ax=ax, ay=ay, az=az, bx=bx, by=by, bz=bz, length=length):
+            t = np.clip(((p[:, 0] - ax) * (bx - ax) + (p[:, 1] - ay) * (by - ay)) / length**2, 0, 1)
+            return az + (bz - az) * t
+
+        _slab(conc, origin, (ax, ay), (bx, by), town["walk_w"] / 2, walk_z, lift=0.0)
+        if lot["drive"]:
+            (ax, ay, _), (bx, by, _) = lot["drive"]
+            _slab(conc, origin, (ax, ay), (bx, by), town["drive_w"] / 2, drive_z, lift=0.012)
+    out.gltf("town_walks", mesh)
+    out.add("TownStreet", "town_walks", *origin)
+    # The houses: the kits' own scale, facing the street.
+    for lot in lots:
+        x, y, zb = lot["xyz"]
+        out.add("HarbourTown", lot["kit"], x, y, zb, lot["yaw"], 1.0, mark=(240, 175, 80))
+        reach = math.hypot(lot["w"], lot["d"]) / 2
+        taken.append((x, y, reach))
+        out.clear.append([round(x, 1), round(y, 1), round(reach + 2.0, 1)])
+    # Street trees in the parkway, smaller than the park's.
+    for k, (x, y, zt) in enumerate(town["trees"]):
+        parts, z_off = street_trees[k % len(street_trees)]
+        sc = float(rng.uniform(0.58, 0.72))
+        yaw = float(rng.uniform(0, 360))
+        for mesh_path in parts:
+            out.add("HarbourTrees", mesh_path, x, y, zt + z_off * sc, yaw, sc)
+        taken.append((x, y, 1.5))
+    # Gemini's three signoff views: the saddle, down the sidewalk, and over the town's end.
+    houses = [lot for lot in lots if lot["kit"] != "chicago_townhouse"]
+    if houses:
+        k = int(near.query(houses[len(houses) // 3]["xyz"][:2])[1])
+        k2 = min(k + 24, len(s) - 1)
+        eye = xyz[k, :2] - nrm[k] * 1.4
+        aim = xyz[k2, :2] + nrm[k2] * 9.0
+        out.views.append(["feat_street_saddle", [*eye, xyz[k, 2] + 1.45], [*aim, xyz[k2, 2] + 2.2]])
+        k = int(near.query(houses[2 * len(houses) // 3]["xyz"][:2])[1])
+        k2 = min(k + 28, len(s) - 1)
+        mid = (w0 + w1) / 2
+        eye = xyz[k, :2] + nrm[k] * mid
+        aim = xyz[k2, :2] + nrm[k2] * (mid + 1.5)
+        out.views.append(
+            ["feat_street_walk", [*eye, walk_top[k] + 1.6], [*aim, walk_top[k2] + 1.2]]
+        )
+    k = int(np.searchsorted(s, s[-1] - 70.0))
+    k2 = int(np.searchsorted(s, s[-1] - 150.0))
+    eye = xyz[k, :2] - nrm[k] * 35.0
+    aim = xyz[k2, :2] + nrm[k2] * 20.0
+    out.views.append(["feat_street_end", [*eye, xyz[k, 2] + 22.0], [*aim, xyz[k2, 2] + 2.0]])
+    print(
+        f"main street: {chunks} street meshes, {len(lots)} houses, "
+        f"{sum(1 for lot in lots if lot['drive'])} drives, {len(town['trees'])} trees",
+        flush=True,
+    )
+    return near
+
+
 def harbour(out, g, bio, road, rng, taken):
     """Piers into the bay with boats tied up beside them, more at anchor, a stone quay,
     a coastal harbour town along the waterfront & bike trail, dockside cranes/bollards,
@@ -1501,6 +1694,7 @@ def harbour(out, g, bio, road, rng, taken):
         (("/Game/Trees/birch/Birch_41",), -0.05),
     )
     parkway_tree_spots = []
+    town = main_street(out, rng, taken, parkway_trees)
     if has_houses or has_townhouse:
         house_specs = []
         if has_townhouse:
@@ -1536,9 +1730,12 @@ def harbour(out, g, bio, road, rng, taken):
             nx, ny = -ty / norm_t, tx / norm_t
             yaw0 = math.degrees(math.atan2(ty, tx))
             road_in = float(g.at(g.inland, px, py))
+            in_town = town is not None and town.query([px, py])[0] < 12.0
             for side in (-1.0, 1.0):
                 probe_x, probe_y = px + nx * side * 14.0, py + ny * side * 14.0
                 is_lake_side = float(g.at(g.inland, probe_x, probe_y)) < road_in
+                if in_town and not is_lake_side:
+                    continue  # main_street dresses the town's side
                 # Lush Lincoln Park shrubs on BOTH sides of the bike path (manicured boxwood on the
                 # sunlit inland parkway side; hydrangeas + boxwood along the shaded lake edge).
                 shrub_pool = park_shrubs_lake if is_lake_side else park_shrubs_inland
@@ -1678,6 +1875,10 @@ def harbour(out, g, bio, road, rng, taken):
                             )
                     bench_spots.append((px, py))
 
+                # Bands 2 and 3, Lake Shore Drive and the buildings behind it, gave way to the
+                # main street (a 4-lane stub ending outside the town read as a dead end).
+                if town is not None:
+                    continue
                 # Inland side band 2 (38 m): 4-lane divided Lake Shore Drive highway!
                 if has_lsd:
                     lx, ly = px + nx * side * 38.0, py + ny * side * 38.0
