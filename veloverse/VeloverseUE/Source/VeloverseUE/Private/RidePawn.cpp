@@ -1346,6 +1346,7 @@ void ARidePawn::ResetMotion()
 {
 	bHeadSet = false;
 	Apex = 0.f;
+	Wander = 0.f;
 	Motion = 0.f;
 	Sway = 0.f;
 	RockAmp = 0.f;
@@ -1414,11 +1415,17 @@ void ARidePawn::Place()
 	const bool bMoves = Moves() && !bBackdrop;
 	if (Dt > 0.f)
 	{
-		// Into a bend the rider takes its inside, up to 40 cm, more the tighter it is (30 cm on a
-		// 40 m radius), and drifts back out of it over a couple of seconds.
-		const float Want = bMoves ? FMath::Clamp(Curve * 1200.f, -40.f, 40.f) : 0.f;
-		Apex = FMath::Lerp(Apex, Want, 1.f - FMath::Exp(-Dt / 1.5f));
+		// Into a bend the rider hugs its inside, up to 40 cm (all of it from a 60 m radius in), and
+		// moves over before the bend from 10 m out: the line eased over 1.5 s behind the bend's own
+		// curve, so it reached the inside late and swung back out after (the user, 27 Nov).
+		const float Soon = CurvatureAt(On->Wrap(S + 1000.f));
+		const float Bend = FMath::Abs(Soon) > FMath::Abs(Curve) ? Soon : Curve;
+		const float Want = bMoves ? FMath::Clamp(Bend * 2400.f, -40.f, 40.f) : 0.f;
+		Apex = FMath::Lerp(Apex, Want, 1.f - FMath::Exp(-Dt / 0.7f));
 		Motion = FMath::Lerp(Motion, bMoves ? 1.f : 0.f, 1.f - FMath::Exp(-Dt / 0.6f));
+		// The lane wander rides the straights only, and the Motion level scales it (Off holds the line).
+		const float Straight = 1.f - FMath::GetMappedRangeValueClamped(FVector2f(0.004f, 0.012f), FVector2f(0.f, 1.f), FMath::Abs(Bend));
+		Wander = FMath::Lerp(Wander, Straight * FMath::Clamp(Profile.BikeSway / 100.f, 0.f, 1.f), 1.f - FMath::Exp(-Dt / 0.8f));
 	}
 	const FVector RoadPos = On->Point(S, RideLine(*On, S), 0.f);
 	const FVector Eye = RoadPos + FVector(0.f, 0.f, EyeHeight);
@@ -2617,7 +2624,8 @@ float ARidePawn::RideLine(const URideTrack& On, float S) const
 	// A slow, uneven wander across the lane over 20-50 m, mostly within 5-8 cm and about 15 cm at
 	// most; tied to the distance, so it stops when the bike does. Two sines up to 34 cm read as a
 	// weave (the user, 14 Nov). Plus the inside of the bend (Apex). Steady eases back to KeepLeft.
-	const float Drift = Motion * (12.f * FMath::PerlinNoise1D(S / 5200.f + 3.f) + 6.f * FMath::PerlinNoise1D(S / 1900.f + 11.f));
+	// Wander fades it out in bends, so the line holds the inside instead of weaving through it.
+	const float Drift = Motion * Wander * (12.f * FMath::PerlinNoise1D(S / 5200.f + 3.f) + 6.f * FMath::PerlinNoise1D(S / 1900.f + 11.f));
 	return -On.KeepLeft + Drift + Apex;
 }
 
