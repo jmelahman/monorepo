@@ -42,7 +42,7 @@ MS = "/Game/Megascans"
 ROAD_HALF = 3.2  # m, make_island.ROAD_HALF: the bridge deck's road
 PAINTS = {
     "concrete": [0.42, 0.41, 0.38, 0.85, 0.0],
-    "gravel": [0.16, 0.14, 0.12, 0.94, 0.0],
+    "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
     "steel": [0.36, 0.37, 0.38, 0.5, 0.8],
     "cable": [0.06, 0.06, 0.06, 0.6, 0.3],
@@ -1241,21 +1241,21 @@ def bloomingdale_606(out, g, bio, road, rng, taken):
 
 
 def _sidewalk_seg_mesh():
-    """14.5 m x 2.8 m concrete urban sidewalk slab with raised curb & 35 cm buried skirt (cm)."""
+    """14.5 m x 2.8 m concrete urban sidewalk slab (+6 cm crown, -40 cm buried skirt)."""
     mesh = gltf_writer.Mesh()
     conc = mesh.part("concrete")
-    # Main sidewalk slab (+12 cm proud, -35 cm buried skirt so mild slopes never show gaps)
-    box(conc, (0.0, 0.0, -11.5), (1450.0, 260.0, 47.0))
+    box(conc, (0.0, 0.0, -17.0), (1450.0, 260.0, 46.0))
     # Raised outer curb stone along the street-facing edge (-Y)
-    box(conc, (0.0, -138.0, -9.0), (1450.0, 22.0, 52.0))
+    box(conc, (0.0, -138.0, -14.5), (1450.0, 22.0, 51.0))
     return mesh
 
 
 def _driveway_pad_mesh():
-    """12.0 m x 3.2 m concrete driveway / front walkway connecting townhouses to the sidewalk."""
+    """12.0 m x 3.2 m concrete driveway / front walkway (+6 cm crown, -45 cm buried skirt,
+    oriented along +X so pitch tilts cleanly down the building-to-sidewalk slope)."""
     mesh = gltf_writer.Mesh()
     conc = mesh.part("concrete")
-    box(conc, (0.0, 0.0, -12.0), (320.0, 1200.0, 44.0))
+    box(conc, (0.0, 0.0, -19.5), (1200.0, 320.0, 51.0))
     return mesh
 
 
@@ -1694,12 +1694,27 @@ def harbour(out, g, bio, road, rng, taken):
                         out.clear.append([round(lx, 1), round(ly, 1), 11.5])
                         taken.append((lx, ly, 9.5))
                         lsd_segs += 1
-                        # Continuous raised concrete sidewalk + curb lining the building side of LSD
+                        # Continuous raised concrete sidewalk + curb pitched to the road grade
                         swx, swy = px + nx * side * 50.5, py + ny * side * 50.5
                         swz = float(g.z(swx, swy))
                         if swz > 0.9:
+                            ux_s, uy_s = tx / norm_t, ty / norm_t
                             sw_yaw = yaw0 + (0.0 if side > 0 else 180.0)
-                            out.add("Sidewalks", "town_sidewalk_seg", swx, swy, swz, sw_yaw)
+                            sgn_s = 1.0 if side > 0 else -1.0
+                            z_a = float(g.z(swx - ux_s * sgn_s * 6.5, swy - uy_s * sgn_s * 6.5))
+                            z_b = float(g.z(swx + ux_s * sgn_s * 6.5, swy + uy_s * sgn_s * 6.5))
+                            sw_pitch = math.degrees(math.atan2(z_b - z_a, 13.0))
+                            out.add(
+                                "Sidewalks",
+                                "town_sidewalk_seg",
+                                swx,
+                                swy,
+                                0.5 * (z_a + z_b),
+                                sw_yaw,
+                                1.0,
+                                sw_pitch,
+                                0.0,
+                            )
 
                 # Inland side band 3 (58-82 m, across Lake Shore Drive): Chicago buildings!
                 if len(town_houses) >= 28:
@@ -1729,20 +1744,29 @@ def harbour(out, g, bio, road, rng, taken):
                 z_base = float(np.percentile(zs, 35))
                 bscale = float(rng.uniform(0.85, 1.28))
                 out.add("HarbourTown", hname, cx, cy, z_base, yaw, bscale, mark=(240, 175, 80))
-                # Concrete driveway / front walk connecting building entrance to the 50.5 m sidewalk
-                dw_off = 0.5 * (off + 50.5)
-                dwx, dwy = px + nx * side * dw_off, py + ny * side * dw_off
-                dwz = float(g.z(dwx, dwy))
-                if dwz > 0.9:
-                    dw_len_sc = max(0.6, abs(off - 50.5) / 12.0)
+                # Concrete driveway pitched cleanly from the building entrance to the sidewalk
+                dw_p0x, dw_p0y = px + nx * side * 50.5, py + ny * side * 50.5
+                dw_p1x, dw_p1y = px + nx * side * off, py + ny * side * off
+                dw_z0, dw_z1 = float(g.z(dw_p0x, dw_p0y)), float(g.z(dw_p1x, dw_p1y))
+                dw_span = max(4.0, abs(off - 50.5))
+                if min(dw_z0, dw_z1) > 0.9:
+                    dwx, dwy, dwz = (
+                        0.5 * (dw_p0x + dw_p1x),
+                        0.5 * (dw_p0y + dw_p1y),
+                        0.5 * (dw_z0 + dw_z1),
+                    )
+                    dw_yaw = math.degrees(math.atan2(dw_p1y - dw_p0y, dw_p1x - dw_p0x))
+                    dw_pitch = math.degrees(math.atan2(dw_z1 - dw_z0, dw_span))
                     out.add(
                         "Sidewalks",
                         "town_driveway_pad",
                         dwx,
                         dwy,
                         dwz,
-                        yaw0,
-                        (1.0, dw_len_sc, 1.0),
+                        dw_yaw,
+                        (dw_span / 12.0, 1.0, 1.0),
+                        dw_pitch,
+                        0.0,
                     )
                     if len(town_houses) == 3:
                         # QA camera looking right down the Harbour Town sidewalk & driveways
