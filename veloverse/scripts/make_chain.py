@@ -471,7 +471,8 @@ GRAPH_ROUTES = [
     (
         "tour",
         "The Grand Tour",
-        "Every region across both landmasses: Harbour, Big Sur, Greenwood, Vael, Frostholm & Moor.",
+        "Every region across both landmasses: Harbour, the cliff coast, Greenwood, Vael, Frostholm "
+        "and the Moor.",
         ("Harbour Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
         [
             "QUAY",
@@ -494,15 +495,15 @@ GRAPH_ROUTES = [
     ),
     (
         "harbour",
-        "Harbour & Big Sur Coast",
-        "Chicago Lakefront Trail, the 606 viaduct, and Big Sur coastal cliffs.",
+        "Harbour & the Cliff Coast",
+        "The lakefront trail, the elevated rail trail, and the coast road above the sea cliffs.",
         ("Harbour Isle", "Greenwood"),
         ["QUAY", "URB_W", "BIGSUR", "GW_C", "J606_N", "URB_E", "QUAY"],
     ),
     (
         "urban_606",
-        "The 606 & Lakefront",
-        "Fast 7 km Chicago-style urban loop along the Lakefront Trail and elevated 606 viaduct.",
+        "Harbour Town Loop",
+        "A fast 7 km town loop along the lakefront trail and the elevated rail trail.",
         ("Harbour Isle",),
         ["QUAY", "URB_W", "J606_N", "URB_E", "QUAY"],
     ),
@@ -523,7 +524,7 @@ GRAPH_ROUTES = [
     (
         "mainland_classic",
         "Mainland Classic",
-        "Continuous land loop linking Harbour, Big Sur, Greenwood, and The Moor — zero bridges.",
+        "One land loop through Harbour, the cliff coast, Greenwood and the Moor, with no bridges.",
         ("Harbour Isle", "Greenwood", "The Moor"),
         [
             "QUAY",
