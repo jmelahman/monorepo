@@ -1640,15 +1640,17 @@ def town_lots(town, h):
         width = w + (TOWN_DRIVE + 1.4 if drive else 0.0) + rng.uniform(1.5, 3.0)
         mid = at + width / 2
         k, p, n, t = frame(mid)
-        lx = t * town["side"]  # the kit's local +X, its door being on -Y toward the street
+        # The kits' fronts are Blender's -Y, which imports as UE's +Y (the glTF axes flip it), so
+        # facing the street (-n) puts the kit's local +X at -t * side.
+        lx = -t * town["side"]
         if abs(s[k] - mid) > 2.0:
             break
         set_back = rng.uniform(*TOWN_SETBACK)
         front = TOWN_WALK[1] + set_back
         # Off the lot's middle, away from its driveway.
         centre = p[:2] + n * (front + d / 2) - lx * ((TOWN_DRIVE + 1.4) / 2 if drive else 0.0)
-        # Facing the street: the kit's -Y along -n.
-        yaw = math.degrees(math.atan2(-n[0], n[1]))
+        # Facing the street: the kit's +Y along -n.
+        yaw = math.degrees(math.atan2(n[0], -n[1]))
         corners = [
             centre + n * (dy * d / 2) + lx * (dx * w / 2) for dx in (-1, 1) for dy in (-1, 1)
         ]
@@ -1684,7 +1686,10 @@ def town_lots(town, h):
                     [*da.round(2).tolist(), round(float(p[2] + 0.02), 3)],
                     [*db.round(2).tolist(), round(float(base + 0.05), 3)],
                 ]
-                c = s[k] + town["side"] * float((da - p[:2]) @ lx)
+                k1 = min(k + 1, len(s) - 1)
+                k0 = k1 - 1
+                ds = (xyz[k1, :2] - xyz[k0, :2]) / max(s[k1] - s[k0], 1e-6)  # +s, unit
+                c = s[k] + float((da - p[:2]) @ ds)
                 lot["cut"] = [
                     round(float(c - TOWN_DRIVE / 2 - 0.6), 2),
                     round(float(c + TOWN_DRIVE / 2 + 0.6), 2),
@@ -1708,15 +1713,30 @@ def town_parkway(town, lots):
     walks = np.array([lot["walk"][0][:2] for lot in lots]).reshape(-1, 2)
     a, b = TOWN_SPAN[0] + TOWN_TAPER * 0.5, TOWN_SPAN[1] - TOWN_TAPER * 0.5
     trees, lamps = [], []
+    placed = []  # s of each tree and lamp, which keep 4 m apart
+
+    def free(si):
+        k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
+        p = xyz[k, :2] + nrm[k] * mid
+        if any(c0 - 1.5 < s[k] < c1 + 1.5 for c0, c1 in cuts):
+            return None
+        if len(walks) and np.hypot(*(walks - p).T).min() < 2.0:
+            return None
+        if any(abs(s[k] - q) < 4.0 for q in placed):
+            return None
+        return k, p
+
     for every, out, phase in ((TOWN_TREE_EVERY, trees, 0.0), (TOWN_LAMP_EVERY, lamps, 0.5)):
         for si in np.arange(a + every * phase, b, every):
-            k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
-            p = xyz[k, :2] + nrm[k] * mid
-            if any(c0 - 1.5 < s[k] < c1 + 1.5 for c0, c1 in cuts):
-                continue
-            if len(walks) and np.hypot(*(walks - p).T).min() < 2.0:
-                continue
-            out.append([*p.round(2).tolist(), round(float(town_lot_z(xyz[k, 2], mid)), 3)])
+            # The nearest clear spot within 5 m: the drives' cuts come every lot or so.
+            for shift in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5):
+                hit = free(si + shift)
+                if hit:
+                    k, p = hit
+                    placed.append(float(s[k]))
+                    z = town_lot_z(xyz[k, 2], mid)
+                    out.append([*p.round(2).tolist(), round(float(z), 3)])
+                    break
     return trees, lamps
 
 
