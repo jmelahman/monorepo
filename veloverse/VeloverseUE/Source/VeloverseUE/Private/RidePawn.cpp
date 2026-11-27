@@ -133,8 +133,12 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		// An overcast: soft shadows from a sun about twice as strong, against the sky, as the rain's.
 		// 25000 lux against a 0.8 sky drew clear-day shadows (out/qa/cloudy1), and 2500 against 2.5
 		// still drew them dark and crisp (cloudy2).
-		W.Lux = 1200.f;
-		W.Sky = 3.f;
+		// The cloud deck is lit from above, so its light still follows the sun's height: a midday
+		// overcast about twice as bright as one at seven degrees (the user, 27 Nov: brighter, and
+		// more by the time of day).
+		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.8f, 1.5f), W.Elevation);
+		W.Lux = 1200.f * Day;
+		W.Sky = 3.f * Day;
 		W.Fog = 0.025f;
 		W.Rain = W.Wet = 0.f;
 	}
@@ -143,8 +147,9 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		// Under rain cloud the light is nearly all sky. The sky light is captured from the atmosphere,
 		// which the sun lights, so dimming the sun dims the sky with it and the shadows keep their
 		// contrast (out/qa/rain8, rain9): the sky's own multiplier has to carry the shift.
-		W.Lux = 800.f;
-		W.Sky = 3.f;
+		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.8f, 1.4f), W.Elevation);
+		W.Lux = 800.f * Day;
+		W.Sky = 3.f * Day;
 		W.Fog = 0.08f;
 		W.Rain = W.Wet = 1.f;
 	}
@@ -1375,9 +1380,10 @@ void ARidePawn::Place()
 		// The start screen's view keeps the game's exposure; -RideBackdropEv= stops it up or down.
 		float Ev = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideBackdropEv="), Ev);
+		BackdropEv = bBackdrop ? Ev : 0.f;
 		FPostProcessSettings Plain;
 		CameraLook(Plain);
-		Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + (bBackdrop ? Ev : 0.f);
+		Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
 		// The board's stills were taken with the editor's 90-degree lens; riding, the rider's own.
 		if (bBackdrop && bBoardView)
 		{
@@ -2997,6 +3003,23 @@ void ARidePawn::ApplyWeather()
 		Post->Settings.bOverride_AutoExposureMaxBrightness = true;
 		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f;
 		Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
+	}
+	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
+	// the land dim. Open up under cloud, most at midday and least at a low sun, so an overcast noon
+	// reads bright and its morning and evening keep their gloom. -RideCloudLift= sets the midday stop.
+	{
+		float Noon = 0.6f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideCloudLift="), Noon);
+		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.45f, 1.f), W.Elevation);
+		const float Lift = Noon * ByDay * Cloud;
+		if (Camera && !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f))
+		{
+			CloudLift = Lift;
+			FPostProcessSettings Plain;
+			CameraLook(Plain);
+			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
+			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
+		}
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known
 	// (LightBikeScreen).
