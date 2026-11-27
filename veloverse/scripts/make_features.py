@@ -42,6 +42,7 @@ MS = "/Game/Megascans"
 ROAD_HALF = 3.2  # m, make_island.ROAD_HALF: the bridge deck's road
 PAINTS = {
     "concrete": [0.42, 0.41, 0.38, 0.85, 0.0],
+    "gravel": [0.16, 0.14, 0.12, 0.94, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
     "steel": [0.36, 0.37, 0.38, 0.5, 0.8],
     "cable": [0.06, 0.06, 0.06, 0.6, 0.3],
@@ -1259,18 +1260,23 @@ def _driveway_pad_mesh():
 
 
 def _gravel_drive_seg_mesh():
-    """4.4 m x 2.3 m terrain-following gravel/cobble hamlet driveway slab with buried skirt."""
+    """4.4 m x 2.4 m dark weathered-gravel hamlet driveway slab with gentle tapered shoulder
+    and deep buried skirt so it seats flush on slopes without looking like a bright box."""
     mesh = gltf_writer.Mesh()
-    part = mesh.part("stone")
-    box(part, (0.0, 0.0, -12.5), (440.0, 230.0, 42.0))
+    part = mesh.part("gravel")
+    # Main dark gravel track (+14 cm crown, -40 cm buried skirt)
+    box(part, (0.0, 0.0, -13.0), (440.0, 220.0, 54.0))
+    # Slightly lower outer verge shoulders (+8 cm) so edges step down gently into grass/snow
+    box(part, (0.0, -125.0, -16.0), (440.0, 35.0, 48.0))
+    box(part, (0.0, 125.0, -16.0), (440.0, 35.0, 48.0))
     return mesh
 
 
 def _yard_pad_mesh():
-    """5.4 m x 3.8 m gravel/stone cottage front stoop & parking apron with buried skirt."""
+    """5.6 m x 4.0 m dark weathered-gravel cottage entry & parking apron with buried skirt."""
     mesh = gltf_writer.Mesh()
-    part = mesh.part("stone")
-    box(part, (0.0, 0.0, -12.5), (540.0, 380.0, 42.0))
+    part = mesh.part("gravel")
+    box(part, (0.0, 0.0, -13.0), (560.0, 400.0, 54.0))
     return mesh
 
 
@@ -1738,6 +1744,23 @@ def harbour(out, g, bio, road, rng, taken):
                         yaw0,
                         (1.0, dw_len_sc, 1.0),
                     )
+                    if len(town_houses) == 3:
+                        # QA camera looking right down the Harbour Town sidewalk & driveways
+                        ux_h, uy_h = tx / norm_t, ty / norm_t
+                        swx_v = px + nx * side * 50.5
+                        swy_v = py + ny * side * 50.5
+                        swz_v = float(g.z(swx_v, swy_v))
+                        out.views.append(
+                            [
+                                "feat_sidewalk",
+                                [swx_v - ux_h * 22.0, swy_v - uy_h * 22.0, swz_v + 2.4],
+                                [
+                                    swx_v + ux_h * 14.0 + nx * side * 5.0,
+                                    swy_v + uy_h * 14.0 + ny * side * 5.0,
+                                    swz_v + 1.8,
+                                ],
+                            ]
+                        )
                 town_houses.append((cx, cy, reach))
                 taken.append((cx, cy, reach))
                 out.clear.append([round(cx, 1), round(cy, 1), round(reach + 4.5, 1)])
@@ -2437,9 +2460,9 @@ def hamlets(out, g, bio, road, rng, taken):
                 off = rng.uniform(*HAMLET_REACH) * rng.choice((-1, 1))
                 nx, ny = -ty / (math.hypot(tx, ty) or 1), tx / (math.hypot(tx, ty) or 1)
                 cx, cy = px + nx * off, py + ny * off
-                max_sl = 0.24 if island == "Frostholm" else 0.12
+                max_sl = 0.28 if island == "Frostholm" else 0.12
                 if island == "Frostholm" and (
-                    bio.share("snow", cx, cy) < 0.80 or bio.share("snow", px, py) < 0.72
+                    bio.share("snow", cx, cy) < 0.96 or bio.share("snow", px, py) < 0.90
                 ):
                     continue
                 if g.at(g.slope, cx, cy) > max_sl or g.z(cx, cy) < 3 or g.at(g.inland, cx, cy) < 50:
@@ -2486,32 +2509,41 @@ def hamlets(out, g, bio, road, rng, taken):
                     log_m = ms("forest", "fallen_log")
                     out.meshes.setdefault("hamlet_log", log_m)
                     out.add("Hamlets", "hamlet_log", lx, ly, float(g.z(lx, ly)) - 0.05, yaw, 0.28)
-                # Gravel/stone entry & parking pad + terrain-following driveway to the main road
+                # Gravel entry & parking pad + terrain-following driveway to the main road
+                # (skip driveways whose straight path would clip through a neighboring house)
                 j_rd = int(np.argmin(np.hypot(road_xy[:, 0] - x, road_xy[:, 1] - y)))
                 rx_rd, ry_rd = float(road_xy[j_rd, 0]), float(road_xy[j_rd, 1])
                 ddx, ddy = rx_rd - x, ry_rd - y
                 dist_rd = math.hypot(ddx, ddy)
-                if 7.5 < dist_rd < 155.0:
+                other_houses = [
+                    (ox, oy, math.hypot(ow, od) * 0.5 + 2.4)
+                    for j_o, (ox, oy, _, _, ow, od, _) in enumerate(best)
+                    if j_o != idx_h
+                ]
+                if 7.5 < dist_rd < 120.0:
                     ux_d, uy_d = ddx / dist_rd, ddy / dist_rd
                     dyaw = math.degrees(math.atan2(uy_d, ux_d))
-                    # Entry parking pad right beside the house facing the driveway
-                    px_p, py_p = (
-                        x + ux_d * (max(w, d) * 0.5 + 2.4),
-                        y + uy_d * (max(w, d) * 0.5 + 2.4),
+                    blocked = any(
+                        math.hypot((x + ux_d * tc) - ox, (y + uy_d * tc) - oy) < r_o
+                        for tc in np.arange(max(w, d) * 0.5 + 2.0, dist_rd - 2.0, 3.0)
+                        for ox, oy, r_o in other_houses
                     )
+                    # Entry parking pad right beside the house facing the driveway
+                    px_p = x + ux_d * (max(w, d) * 0.5 + 2.4)
+                    py_p = y + uy_d * (max(w, d) * 0.5 + 2.4)
                     pz_p = float(g.z(px_p, py_p))
-                    if pz_p > 1.5 and float(road.dist(px_p, py_p)) > 3.2:
+                    if not blocked and pz_p > 1.5 and float(road.dist(px_p, py_p)) > 3.2:
                         out.add("HamletDriveways", "yard_pad", px_p, py_p, pz_p, dyaw)
                         yard_pads += 1
-                    # Sweep terrain-pitched driveway slabs every 3.6 m from yard pad to road edge
-                    t_start = max(w, d) * 0.5 + 3.2
-                    t_end = dist_rd - 2.2
+                    # Sweep terrain-pitched driveway slabs every 3.4 m from yard pad to road edge
+                    t_start = max(w, d) * 0.5 + 3.0
+                    t_end = dist_rd - 2.0
                     t_cur = t_start
-                    while t_cur < t_end:
+                    while not blocked and t_cur < t_end:
                         sx0 = x + ux_d * t_cur
                         sy0 = y + uy_d * t_cur
-                        sx1 = x + ux_d * min(t_cur + 3.6, t_end)
-                        sy1 = y + uy_d * min(t_cur + 3.6, t_end)
+                        sx1 = x + ux_d * min(t_cur + 3.4, t_end)
+                        sy1 = y + uy_d * min(t_cur + 3.4, t_end)
                         sz0, sz1 = float(g.z(sx0, sy0)), float(g.z(sx1, sy1))
                         mx, my, mz = (sx0 + sx1) * 0.5, (sy0 + sy1) * 0.5, (sz0 + sz1) * 0.5
                         seg_d = math.hypot(sx1 - sx0, sy1 - sy0)
@@ -2529,7 +2561,7 @@ def hamlets(out, g, bio, road, rng, taken):
                                 0.0,
                             )
                             drive_segs += 1
-                        t_cur += 3.6
+                        t_cur += 3.4
                     # Low yard boundary: plowed snowbank on Frostholm, dry-stone wall elsewhere
                     if island == "Frostholm":
                         sp_m = ms("mountain", "snow_pile_xeslbfbqx")
@@ -2718,12 +2750,12 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             (ms("forest", "mossy_rocks"), (0.6, 1.4), 0.14),
         ],
         "snow": [
-            # Plowed winter highway snowbanks & dark tundra boulders along Frostholm's shoulders
-            (ms("mountain", "snow_embankment"), (0.7, 1.4), 0.12),
-            (ms("mountain", "snow_pile_xeslbfbqx"), (0.8, 1.8), 0.10),
-            (ms("mountain", "snow_pile_xgxhcjxqx"), (0.8, 1.8), 0.10),
-            (ms("mountain", "rocky_snow_pile"), (0.8, 1.6), 0.14),
-            (ms("mountain", "tundra_boulder"), (0.7, 1.8), 0.18),
+            # Plowed winter highway snowbanks & dark tundra boulders (sunk 0.40 m so no edges float)
+            (ms("mountain", "snow_embankment"), (0.7, 1.3), 0.42),
+            (ms("mountain", "snow_pile_xeslbfbqx"), (0.8, 1.6), 0.36),
+            (ms("mountain", "snow_pile_xgxhcjxqx"), (0.8, 1.6), 0.36),
+            (ms("mountain", "rocky_snow_pile"), (0.8, 1.5), 0.32),
+            (ms("mountain", "tundra_boulder"), (0.7, 1.8), 0.24),
         ],
         "meadow": [
             (ms("forest", "mossy_rocks"), (0.6, 1.3), 0.15),
