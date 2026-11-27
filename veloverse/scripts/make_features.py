@@ -26,6 +26,7 @@ import shutil
 import sys
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -3803,6 +3804,43 @@ def _major_pair(mouths, round_):
     )
 
 
+def _perimeter_lines(j, mouths):
+    """The edge lines round junction `j`'s perimeter, (n, 2) m polylines: one per corner between
+    two asphalt roads next to each other round the pad, each from the one road's edge line to
+    the next's, leaving and arriving along the roads. A corner whose line would leave the pad
+    (its curb outline) is skipped."""
+    cx, cy = j["xyz"][0], j["xyz"][1]
+    ring = sorted(
+        range(len(mouths)),
+        key=lambda k: math.atan2(mouths[k]["xyz"][1] - cy, mouths[k]["xyz"][0] - cx),
+    )
+    pad = None
+    if j.get("curb") and len(j["curb"]) >= 3:
+        pad = shapely.Polygon([(x, y) for x, y, *_ in j["curb"]]).buffer(0.05)
+    lines = []
+    for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
+        if a == b:
+            continue
+        ma, mb = mouths[a], mouths[b]
+        if ma["surface"] != "asphalt" or mb["surface"] != "asphalt":
+            continue
+        ua = np.array([math.cos(math.radians(ma["yaw"])), math.sin(math.radians(ma["yaw"]))])
+        ub = np.array([math.cos(math.radians(mb["yaw"])), math.sin(math.radians(mb["yaw"]))])
+        # +n of travel in is the mouth's "right" side, clockwise round the pad: a corner runs
+        # from a's counter-clockwise ("left") edge to b's clockwise ("right") one.
+        na, nb = np.array([-ua[1], ua[0]]), np.array([-ub[1], ub[0]])
+        p0 = np.array(ma["xyz"][:2]) - na * (ma["half"] - EDGE_IN - EDGE_W / 2)
+        p1 = np.array(mb["xyz"][:2]) + nb * (mb["half"] - EDGE_IN - EDGE_W / 2)
+        chord = float(np.hypot(*(p1 - p0)))
+        if chord < 0.3:
+            continue
+        line = road_network.hermite(p0, ua, p1, -ub, max(int(chord * 3), 8))
+        if pad is not None and not pad.contains(shapely.LineString(line)):
+            continue
+        lines.append(line)
+    return lines
+
+
 def junction_markings(out):
     """Give-way teeth and through dashes at each asphalt junction, from routes.json's
     "junctions" (make_world_level.py)."""
@@ -3868,25 +3906,15 @@ def junction_markings(out):
                     _strip(part, j, origin, seg, LINE_W)
                     dashes += 1
                 t += on + off
-            # The through road's solid edge line runs on across the pad on any side no other
-            # road opens from, as at a real T; a side with a mouth stays open (27 Nov, Gemini:
-            # shoulders that stopped dead at every junction).
-            if j.get("wear", 0.0) < EDGE_WEAR:
-                d = np.gradient(line, axis=0)
-                nrm = np.column_stack([-d[:, 1], d[:, 0]])
-                nrm /= np.maximum(np.hypot(nrm[:, 0], nrm[:, 1]), 1e-9)[:, None]
-                chord_n = np.array([-(p1 - p0)[1], (p1 - p0)[0]])
-                sides = {
-                    int(np.sign(np.dot(np.array(m["xyz"][:2]) - p0, chord_n)))
-                    for k, m in enumerate(mouths)
-                    if k not in pair
-                }
-                inset = min(ma["half"], mb["half"]) - EDGE_IN - EDGE_W / 2
-                for side in (1, -1):
-                    if side in sides:
-                        continue
-                    _strip(part, j, origin, line + nrm * (side * inset), EDGE_W)
-                    edges += 1
+        # The roads' solid edge lines run on round the pad's perimeter: from each road's edge line
+        # to the next road's round every corner, and straight across a side no road opens from,
+        # as at a real junction (the user, 27 Nov: lines inside the junctions, at least round the
+        # edge; Gemini: shoulders that stopped dead at every junction). Only where the roads
+        # keep edge lines, and not at a roundabout, whose ring the corners would cut across.
+        if j.get("wear", 0.0) < EDGE_WEAR and not round_:
+            for line in _perimeter_lines(j, mouths):
+                _strip(part, j, origin, line, EDGE_W)
+                edges += 1
         if not part.indices:
             continue
         name = f"junction_marks_{node.lower()}"
@@ -3894,7 +3922,7 @@ def junction_markings(out):
         out.add("JunctionMarks", name, *origin)
     print(
         f"junction_markings: {teeth} give-way teeth, {dashes} through dashes, "
-        f"{edges} through edge lines",
+        f"{edges} perimeter edge lines",
         flush=True,
     )
 
