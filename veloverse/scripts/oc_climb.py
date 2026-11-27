@@ -824,6 +824,9 @@ def _master_texture(g, param, kind, default):
 # map; elsewhere nothing is hidden. "Road clear" is the road's half width plus the plant's reach.
 ROAD_DIST = f"{SRC}/road_dist.png"
 ROAD_DIST_NEAR, ROAD_DIST_SIZE = 16.0, 4096  # m, texels: as make_world_level.py writes it
+# The fold's own map at half the spacing (make_world_level.fine_distance): at 7 m the blend of
+# texels pointing at different centres put blades on junctions and bared turf beside them (v163).
+ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
 # Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
 # rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
 ROAD_REACH = {"blade": 0.40, "plant": 0.75, "prop": 1.5}
@@ -949,7 +952,8 @@ def _road_fold(g, kind, offset=None):
     """The world position offset for `kind`'s master ("blade", "plant" or "prop"): `offset` (or
     none), turned into a fold to the plant's base where its base is on a road, and for grass and
     plants, toward their cull distance (_distance_fade)."""
-    tex = _road_texture()
+    fine = os.path.exists(ROAD_FINE)
+    tex = _map_texture(ROAD_FINE) if fine else _road_texture()
     base = _instance_base(g)
     fold = g.op(
         unreal.MaterialExpressionSubtract, base, g.node(unreal.MaterialExpressionWorldPosition)
@@ -962,11 +966,14 @@ def _road_fold(g, kind, offset=None):
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
     spacing, half = info["spacing"], (info["size"] - 1) / 2
-    texel = (half + 0.5) / ROAD_DIST_SIZE
+    texels = ROAD_DIST_SIZE
+    if fine:  # texel j at (j - (size - 1)) * spacing / 2
+        spacing, half, texels = spacing / 2, info["size"] - 1, ROAD_FINE_SIZE
+    texel = (half + 0.5) / texels
     shift = g.node(unreal.MaterialExpressionConstant2Vector, r=texel, g=texel)
     # Divide, not multiply by the reciprocal: HLSL constants are written with 8 decimals, so
     # 1 / (700 * 4096) became 3.5e-7, 0.35% out, which moved the road 17 m at x = 4.7 km.
-    size = g.const(float(spacing * ROAD_DIST_SIZE))
+    size = g.const(float(spacing * texels))
     uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(base, "rg"), size), shift)
     sample = g.sample(tex, uv, "linear")
     sample.set_editor_property(

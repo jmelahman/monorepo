@@ -446,6 +446,40 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
         near += int(hit.sum())
     Image.fromarray(out, "RGBA").save(f"{OUT}/road_dist.png")
     print(f"road distance: {near} samples within {DIST_NEAR:.0f} m", flush=True)
+    grow = ndimage.binary_dilation(out[:RES, :RES, 2] > 0, iterations=1)
+    del out
+    fine_distance(tree, scale, grow)
+
+
+# The fine road map (road_fine.png, read by the blade, plant and prop fold): road_dist.png's
+# offsets at half its spacing (3.5 m), near the roads only. Offsets interpolate truly across one
+# straight road, but where texels point at different centres (a junction's legs and pad, the
+# wedge between two legs, a roundabout's ring) the bilinear blend went wrong both ways at 7 m: up
+# to 35 m2 of blades on a junction's tarmac and 80 m2 of bare turf in a wedge (v163, both
+# reviews). Half the spacing roughly halved the first and ended most of the second (out/qa/pads).
+FINE_SIZE = 8192  # texels: 2 * (RES - 1) + 1 = 8129, padded far
+
+
+def fine_distance(tree, scale, grow):
+    """Writes OUT/road_fine.png, encoded as road_dist.png (no sand flag): texel j's centre is
+    at (j - (RES - 1)) * SPACING / 2. `grow` (RES x RES) marks the coarse samples near a road,
+    grown by one, the only places it queries."""
+    n = 2 * (RES - 1) + 1
+    j = np.minimum((np.arange(n) + 1) // 2, RES - 1)
+    rows, cols = np.nonzero(grow[np.ix_(j, j)])
+    here = (np.column_stack([cols, rows]).astype(np.float64) - (RES - 1)) * SPACING / 2
+    dist, idx = tree.query(here, distance_upper_bound=DIST_NEAR, workers=-1)
+    hit = np.isfinite(dist)
+    v = np.zeros_like(here)
+    v[hit] = (tree.data[idx[hit]] - here[hit]) * scale[idx[hit], None]
+    enc = np.clip(np.round((v / DIST_NEAR + 1) / 2 * 255), 0, 255).astype(np.uint8)
+    enc[~hit] = 128
+    out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
+    out[..., :2] = 128
+    out[rows, cols, 0], out[rows, cols, 1] = enc[:, 0], enc[:, 1]
+    out[rows, cols, 2] = np.where(hit, 255, 0)
+    Image.fromarray(out, "RGBA").save(f"{OUT}/road_fine.png")
+    print(f"fine road distance: {int(hit.sum())} samples within {DIST_NEAR:.0f} m", flush=True)
 
 
 # The canopy map (canopy.png, read by oc_climb's ground): how much each sample lies under the
@@ -1864,10 +1898,14 @@ def main():
     esand = {}
     for eid, e in net.edges.items():
         key = f"edge{eid}"
-        dl[key] = (e.xyz, e.bridge)
-        narrow[key] = ekind[eid] == "path"
-        esand[eid] = sandy_points(e.xyz, closed=False) & narrow[key]
-        sandy[key] = esand[eid]
+        # Mouth to mouth, as its mesh: the pad's core covers the rest. The whole line ran on
+        # to the node, through a roundabout's island, which then grew no grass (v163).
+        k0, k1 = e.span()
+        cut = slice(k0, k1 + 1)
+        dl[key] = (e.xyz[cut], None if e.bridge is None else e.bridge[cut])
+        narrow[key] = (ekind[eid] == "path")[cut]
+        esand[eid] = sandy_points(e.xyz, closed=False) & (ekind[eid] == "path")
+        sandy[key] = esand[eid][cut]
         closed[key] = False
     for n in pads:
         half = PATH_HALF if pad_path[n] else mi.ROAD_HALF
@@ -1950,6 +1988,7 @@ def main():
         for kind, a, b in runs:
             mesh_run(centre, a, b, kind, edge_spans(e.bridge), count, 0.0, wear, esand[eid], lift)
     # Each junction's pad.
+    pad_wear = {}
     for n in pads:
         surface = "path" if pad_path[n] else "asphalt"
         half = PATH_HALF if pad_path[n] else mi.ROAD_HALF
@@ -1958,9 +1997,8 @@ def main():
             e = net.edges[i]
             wear.append(road_wear(plan, e.xyz, e.bridge, closed=False)[0 if end == "a" else -1])
         sink = PATH_SINK - 2 if pad_path[n] else -2.0  # the edges' +2 cm, less a path's sink
-        mesh = net.pad_mesh(
-            n, half, float(np.mean(wear)), sink, BANK, PATH_SPREAD if pad_path[n] else 2.4
-        )
+        pad_wear[n] = float(np.mean(wear))
+        mesh = net.pad_mesh(n, half, pad_wear[n], sink, BANK, PATH_SPREAD if pad_path[n] else 2.4)
         mesh.write(f"{OUT}/road_{surface}_{count[surface]:03d}.gltf")
         count[surface] += 1
     with open(f"{OUT}/trail.json", "w") as f:
@@ -2018,6 +2056,7 @@ def main():
             "plane": list(net.planes[n]),
             "surface": "path" if pad_path[n] else "asphalt",
             "round": n == ROUNDABOUT,
+            "wear": round(pad_wear[n], 3),
             "curb": rings[n].round(2).tolist(),
             "mouths": mouths,
         }

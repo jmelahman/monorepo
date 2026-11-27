@@ -3884,7 +3884,9 @@ def road_markings(out, g, bio, road):
     out.gltf("road_mark_stop_bar", _road_mark_stop_bar_mesh())
     has_bike = True
     has_slow = _copy_harbour_kit(out, "road_mark_slow", None)
-    has_stop = True
+    # Off (27 Nov): a full-width stop bar and zebra at a rural bridge's approach read as a
+    # stray T-bar across the road (v163, Gemini at BIGSUR); junction_markings paints the yields.
+    has_stop = False
     has_mile = _copy_harbour_kit(out, "road_mark_mile", None)
     if not (has_bike or has_slow or has_stop or has_mile):
         return
