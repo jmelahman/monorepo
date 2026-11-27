@@ -110,10 +110,10 @@ CHAIN_NAMES = {
     "forest": "Greenwood",
     "heath": "The Moor",
     "mountain": "Vael",
-    "desert": "Red Sands",
+    "snow": "Frostholm",
 }
 if CHAIN:
-    REMOTE = {"The Moor", "Vael", "Red Sands"}
+    REMOTE = {"The Moor", "Vael"}
 # The mountain's stretches stay asphalt from either end until the road has climbed this far (m):
 # the dirt path starts with the climb, not at the shore (the user, 13 Nov: "keep an asphalt road
 # in Vael until the climb starts").
@@ -122,6 +122,7 @@ CLIMB_RISE = 20.0
 NAMES = {
     "coast": "Coast",
     "desert": "Desert",
+    "snow": "Snow",
     "forest": "Forest",
     "mountain": "Mountain",
     "meadow": "Meadow",
@@ -213,7 +214,10 @@ def ground(plan):
         slope = plan.at(plan.slope, x, y)
         h[rows] = base + detail(x, y, base, slope)
         if plan.w:
-            rocky = plan.at(plan.w["mountain"], x, y) + plan.at(plan.w["desert"], x, y)
+            extra_rock = plan.w.get("snow", plan.w.get("desert"))
+            rocky = plan.at(plan.w["mountain"], x, y) + (
+                plan.at(extra_rock, x, y) if extra_rock is not None else 0.0
+            )
             rocky = rocky + 0.6 * plan.at(plan.w["heath"], x, y)
             h[rows] += benches(x, y, base, slope, np.clip(rocky, 0, 1))
     return h
@@ -557,6 +561,13 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     rock = np.maximum(rock, sea * mi.smoothstep(0.35, 0.6, slope) * mi.smoothstep(10, 25, d))
     snow = mi.smoothstep(SNOWLINE - 40, SNOWLINE + 40, h + 90 * (n(70, 1) - 0.5))
     snow *= 1 - mi.smoothstep(0.7, 1.1, slope)
+    # Frostholm (snow island): blanketed in crisp winter snow right down to the plowed asphalt,
+    # exposing dark alpine rock only on steep crags and cliff walls.
+    harbour_coast = np.clip(w["town"] + w["meadow"], 0.0, 1.0)
+    frost = w.get("snow", np.zeros_like(h)) * (1.0 - harbour_coast)
+    w_desert = w.get("desert", np.zeros_like(h))
+    snow = np.maximum(snow, frost * (1 - mi.smoothstep(0.55, 0.90, slope)))
+    rock = np.maximum(rock, frost * mi.smoothstep(0.50, 0.85, slope))
     rock *= 1 - snow
     # Gap 5, cut and fill: where the road was cut into a hill its bank is bare, earth in the low
     # country and rock in the high (the Moor's cut read as a lime lawn, wf_55000); the fill
@@ -566,30 +577,27 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
         face = mi.smoothstep(0.5, CUT_BARE, cut) * mi.smoothstep(0.25, 0.5, slope)
         face *= mi.smoothstep(CUT_REACH, CUT_REACH * 0.6, d) * (0.55 + 0.45 * n(9, 8))
         face *= 1 - snow
-        rock = np.maximum(rock, face * np.clip(high + w["desert"], 0, 1))
-        face *= np.clip(1 - high - w["desert"], 0, 1)
+        rock = np.maximum(rock, face * np.clip(high + w_desert + frost, 0, 1))
+        face *= np.clip(1 - high - w_desert - frost, 0, 1)
     beach_top = 5.5 + 2.5 * n(300, 2)
     # A strip along the water, not a plain: 500..900 m painted the hub's low coast, and the coast
     # road 200 m in, as one sand flat like Red Sands (12 Nov stills); 120..260 m still reached
     # the road where it comes nearer the sea.
     beach = mi.smoothstep(beach_top + 1.5, beach_top - 1.0, h) * mi.smoothstep(150, 60, inland)
-    beach = np.maximum(beach, h < 0.5)
-    # Harbour Isle (Chicago Lakefront & Big Sur Coast route): keep the entire coastal route lush
-    # green grass/bluffs with zero desert or wide sand flats (only a thin shoreline edge < 10 m).
-    harbour_coast = np.clip(w["town"] + w["meadow"], 0.0, 1.0)
+    beach = np.maximum(beach, h < 0.5) * (1 - frost)
     # Full park wherever the town or meadow has any real share: at their blend's ~0.75 a quarter
     # of the beach's sand stayed under road_kept's verge, pale through the grass (v116).
     park = mi.smoothstep(0.1, 0.4, harbour_coast)
     lakefront_park = park * mi.smoothstep(6.0, 12.0, inland) * (h > 0.6)
     beach = beach * (1.0 - lakefront_park)
-    desert = w["desert"] * (1.0 - harbour_coast)
+    desert = w_desert * (1.0 - harbour_coast)
     # The shoulder is bare sand (Verge) only in the desert and on the beaches. In the green
     # stretches the meadow, heath or forest runs to the tarmac, and the plants' shaders drop
-    # whatever stands on it (road_distance). Until 23 Nov a Dirt verge sat there: weights are per
-    # 7 m sample, so it spread 3..7 m out, and its sparse short turf read as a mown strip beside
-    # every road, with thin clumps on bare ground past it (out/qa/g1 false colour).
+    # whatever stands on it (road_distance). On Frostholm, snow runs right to the plowed asphalt.
     dry = np.clip(beach + desert, 0, 1)
-    rock, snow, face = rock * (1 - shoulder), snow * (1 - shoulder), face * (1 - shoulder)
+    rock = rock * (1 - shoulder)
+    snow = np.where(frost > 0.2, snow, snow * (1 - shoulder))
+    face = face * (1 - shoulder)
     # Woods: the forest's and the mountain's below the treeline, copses in the meadows, with
     # clearings; open grass in the meadows, the town, the heath and above the trees.
     alpine = mi.smoothstep(TREELINE - 30, TREELINE + 15, h + 40 * (n(90, 3) - 0.5))
@@ -655,7 +663,7 @@ def species(rng, px, py, zz, snags):
     return np.where(dead, "snag", kind)
 
 
-def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
+def trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     """Candidate stems every TREE_STEP m near the ring, kept where the band is woods. `whole` is
     (h, dist) for the whole map, read at each stem's own point."""
     near = d < WOODS
@@ -668,11 +676,15 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
     jitter = rng.normal(0, 0.45, (2, len(rows))) * TREE_STEP
     px, py = x[rows, cols] + jitter[0], y[rows, cols] + jitter[1]
     zz, dd, ww = at_stem(whole[0], px, py), at_stem(whole[1], px, py), forest[rows, cols]
+    fw = snow_w[rows, cols]
     clump = mi.smoothstep(0.3, 0.62, mi.fbm(px, py, 60, 3, SEED + 70))
     # Stands of a few trees with gaps between, every 25-40 m (the AAA review's gap 3): on the old
     # grid alone the woods read as planted.
     stand = mi.smoothstep(0.3, 0.55, mi.fbm(px, py, 28, 2, SEED + 75))
-    wood = ww * np.clip(0.15 + 1.1 * clump, 0, 1) * (1 - desert[rows, cols])
+    # Frostholm: conifer stands on snowy lower/mid slopes (below ~280 m), keeping open white peaks.
+    frost_clear = mi.smoothstep(0.56, 0.72, mi.fbm(px, py, 180, 3, SEED + 4))
+    frost_wood = fw * (1 - frost_clear) * 0.85 * mi.smoothstep(310, 220, zz)
+    wood = np.maximum(ww, frost_wood) * np.clip(0.15 + 1.1 * clump, 0, 1)
     # Glades between the stands (G3 "stands, not rows"): at 0.3-1.2 of the wood the stems lay at
     # one even spread on the 7 m grid and read as planted (g8 plan_pine, plan_deadfall), so a
     # stand's gap now falls to STAND_GAP of it.
@@ -694,7 +706,12 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
         & (zz > 1.6)
     )
     px, py, zz, dd, thin = px[keep], py[keep], zz[keep], dd[keep], 1 - wood[keep]
+    on_frost = fw[keep] > 0.35
     kinds = species(rng, px, py, zz, 0.04)
+    # Frostholm is 100% winter conifers (pine & windswept pine, no broadleaf beech/birch).
+    if on_frost.any():
+        wind_f = rng.random(len(zz)) < 0.15 + 0.6 * mi.smoothstep(160, 290, zz)
+        kinds = np.where(on_frost, np.where(wind_f, "windpine", "pine"), kinds)
     stunt = 1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     # Age by stand (G3): old stands with veterans in their cores, young growth and saplings at
     # the wood's thin edges, where light gets in. The same draws as before, so no
@@ -752,7 +769,7 @@ def trees_band(rng, x, y, h, slope, d, forest, desert, whole):
     return out
 
 
-def far_trees_band(rng, x, y, h, slope, d, forest, desert, whole):
+def far_trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     """The far forest's stems in a band: [kind, x, y, z, yaw, scale] in cm, as trees.json; `whole`
     as for trees_band."""
     stride = max(1, round(FAR_STEP / SPACING))
@@ -764,8 +781,10 @@ def far_trees_band(rng, x, y, h, slope, d, forest, desert, whole):
     jitter = rng.normal(0, 0.45, (2, len(rows))) * FAR_STEP
     px, py = x[rows, cols] + jitter[0], y[rows, cols] + jitter[1]
     zz = at_stem(whole[0], px, py)
+    fw = snow_w[rows, cols]
     clump = mi.smoothstep(0.3, 0.62, mi.fbm(px, py, 60, 3, SEED + 70))
-    wood = forest[rows, cols] * np.clip(0.15 + 1.1 * clump, 0, 1) * (1 - desert[rows, cols])
+    frost_wood = fw * 0.75 * mi.smoothstep(310, 220, zz)
+    wood = np.maximum(forest[rows, cols], frost_wood) * np.clip(0.15 + 1.1 * clump, 0, 1)
     keep = (
         (at_stem(whole[1], px, py) >= WOODS - 10)
         & (slope[rows, cols] < 1.0)
@@ -774,7 +793,10 @@ def far_trees_band(rng, x, y, h, slope, d, forest, desert, whole):
         & (zz > 6)
     )
     px, py, zz = px[keep], py[keep], zz[keep]
+    on_frost = fw[keep] > 0.35
     kinds = species(rng, px, py, zz, 0.02)
+    if on_frost.any():
+        kinds = np.where(on_frost, "pine", kinds)
     size = rng.uniform(0.9, 1.35, len(zz)) * (
         1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     )
@@ -827,7 +849,8 @@ def paint_and_trees(plan, h, dist, cut):
         # versions (v95's trail lost the tree that shaded it). Gemini's advice, 24 Nov.
         near_rng = np.random.default_rng([SEED + 100, r0, 0])
         far_rng = np.random.default_rng([SEED + 100, r0, 1])
-        band = (x, y, hb, slope, db, layers["Forest"], w["desert"], (h, dist))
+        snow_w = w.get("snow", np.zeros_like(hb))
+        band = (x, y, hb, slope, db, layers["Forest"], snow_w, (h, dist))
         stems += trees_band(near_rng, *band)
         far += far_trees_band(far_rng, *band)
         print(f"band {r0 // BAND + 1}/{math.ceil(RES / BAND)}: {len(stems)} trees", flush=True)

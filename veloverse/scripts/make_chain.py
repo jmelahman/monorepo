@@ -68,7 +68,7 @@ ISLANDS = [
     _petal("Greenwood", 142, 6900, (4300, 3300), "forest"),
     _petal("Vael", 225, 7500, (4700, 3700), "mountain"),
     _petal("The Moor", 315, 7200, (4200, 3300), "heath"),
-    _petal("Red Sands", 38, 7100, (4300, 3300), "desert"),
+    _petal("Frostholm", 38, 7100, (4300, 3300), "snow"),
 ]
 HUB = 0
 # Peninsulas: island, the angle (degrees, in its own frame) and radius they leave from, length and
@@ -86,14 +86,14 @@ CAPES = [
     (4, 50, 0.8, 2400, 650),
     (4, 150, 0.8, 1500, 420),
 ]
-BIOMES = ("town", "meadow", "forest", "heath", "mountain", "desert")
+BIOMES = ("town", "meadow", "forest", "heath", "mountain", "snow")
 COLOURS = {
     "town": (170, 150, 140),
     "meadow": (120, 160, 80),
     "forest": (55, 100, 50),
     "heath": (150, 122, 132),
     "mountain": (125, 120, 118),
-    "desert": (205, 160, 100),
+    "snow": (225, 235, 245),
 }
 # The harbour: its bay, cut into Harbour Isle's south shore (centre m, radii m), and the town
 # round it (radius m).
@@ -124,23 +124,23 @@ ROUTES = [
     (
         "tour",
         "The Grand Tour",
-        "Every island: out from the harbour to Greenwood, Vael, The Moor and Red Sands in turn.",
-        ("Greenwood", "Vael", "The Moor", "Red Sands"),
+        "Every island: out from the harbour to Greenwood, Vael, The Moor and Frostholm in turn.",
+        ("Greenwood", "Vael", "The Moor", "Frostholm"),
     ),
     (
         "harbour",
         "Harbour Isle",
-        "Chicago Lakefront Trail and Big Sur coastal cliffs round the central island.",
+        "Chicago Lakefront Trail, the 606 viaduct, and Big Sur cliffs round the central island.",
         (),
     ),
     (
         "woods_peaks",
         "Woods and Peaks",
-        "The forest, back over Harbour Isle, then the mountain: no desert.",
+        "The forest, back over Harbour Isle, then the mountain.",
         ("Greenwood", "Vael"),
     ),
     ("highlands", "The Highlands", "The mountain, then the moor.", ("Vael", "The Moor")),
-    ("east", "Heath and Sand", "The moor, then the desert.", ("The Moor", "Red Sands")),
+    ("east", "Heath and Frost", "The moor, then the snow island.", ("The Moor", "Frostholm")),
 ]
 # Regional loops that stay 100% inside their own island and start right in their region (no detour
 # round Harbour Isle).
@@ -164,10 +164,10 @@ ISLAND_ROUTES = [
         "The Moor",
     ),
     (
-        "sands_round",
-        "Red Sands Loop",
-        "Among the desert mesas and canyons, starting and staying in Red Sands.",
-        "Red Sands",
+        "frost_round",
+        "Frostholm Loop",
+        "Plowed winter passes through snow-draped pines and alpine chalets.",
+        "Frostholm",
     ),
 ]
 # The back road leaves the long road BACK_IN m in from each landfall, and keeps to BACK_RADIUS of
@@ -253,9 +253,12 @@ def island_heights(x, y, i, d):
         ridges = mi.ridged(x, y, 1700, 5, s)
         h = 50 + 140 * rise + (PEAK - 120) * peak * (0.65 + 0.35 * ridges)
         h = h + 160 * rise * ridges * (1 - peak) + roll(800, 18, 1)
-    else:  # desert: a rolling plain under mesas
-        h = 30 + 90 * rise * mi.fbm(x, y, 2600, 3, s) + roll(650, 14, 1) + roll(260, 4, 2)
-        h = h + mesas(x, y, i)
+    else:  # snow (Frostholm): Nordic alpine ridges, glacial valleys, and a central snow peak
+        u, v = local(x, y, ISLANDS[i])
+        peak = np.exp(-((u - 0.08) ** 2 / 0.24 + (v + 0.05) ** 2 / 0.28))
+        ridges = mi.ridged(x, y, 1500, 4, s)
+        h = 35 + 120 * rise + 420 * peak * (0.68 + 0.32 * ridges)
+        h = h + 110 * rise * ridges * (1 - peak) + roll(750, 18, 1) + roll(320, 6, 2)
     return h
 
 
@@ -368,8 +371,10 @@ def terrain():
     for i in range(len(ISLANDS)):
         mine = which == i
         h[mine] = island_heights(x[mine], y[mine], i, d[mine])
-    # Cliffs on the moor and the mountain's seaward sides, beaches elsewhere.
-    cliffy = np.isin(which, [k for k, isl in enumerate(ISLANDS) if isl[4] in ("heath", "mountain")])
+    # Cliffs on the moor, the mountain and the snow island's seaward sides, beaches elsewhere.
+    cliffy = np.isin(
+        which, [k for k, isl in enumerate(ISLANDS) if isl[4] in ("heath", "mountain", "snow")]
+    )
     cliff = np.clip(cliffy * (0.55 + 0.9 * (mi.fbm(x, y, 1400, 3, SEED + 61) - 0.5)), 0, 1)
     fall = 700 + (110 - 700) * cliff
     beach = 2.5 + 1.5 * mi.fbm(x, y, 400, 2, SEED + 62)
@@ -390,7 +395,7 @@ def terrain():
     h = h + (shaped - h) * sea_cliff * mi.smoothstep(900, 400, inland)
     cliff = np.maximum(cliff, sea_cliff)
     # Erosion: hardest on the mountain, least round the harbour; the shore and the sea untouched.
-    bite = {"town": 0.35, "forest": 0.6, "heath": 0.7, "mountain": 1.0, "desert": 0.5}
+    bite = {"town": 0.35, "forest": 0.6, "heath": 0.7, "mountain": 1.0, "snow": 0.85}
     k = np.array([bite[isl[4]] for isl in ISLANDS], np.float32)[which]
     (bx, by), _ = HARBOUR_BAY
     k = k * mi.smoothstep(TOWN_REACH * 0.5, TOWN_REACH, np.hypot(x - bx, y - by)) ** 0.5

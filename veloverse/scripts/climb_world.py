@@ -1701,7 +1701,10 @@ def features(paints):
     for key, source in spec["meshes"].items():
         if source.startswith("gltf:"):
             mesh = _feature_mesh(source[5:], folder)
-            materials[mesh.get_path_name()] = _slots(mesh, paints)
+            # Self-contained PBR glTF kits (606 Bloomingdale & Alpine Chalets) embed their own
+            # BaseColor/Normal/ORM/Emissive maps; keep their imported materials untouched.
+            if not source[5:].startswith(("606_", "alpine_chalet_")):
+                materials[mesh.get_path_name()] = _slots(mesh, paints)
         else:
             mesh = unreal.load_asset(source)
             if mesh is None:

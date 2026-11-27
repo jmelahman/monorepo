@@ -1494,15 +1494,15 @@ void ARidePawn::Place()
 			AState.Watts = static_cast<float>(Reading.Watts);
 			AState.Cadence = SmoothCadence;
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
-			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor")) ||
-			                  StretchName.Contains(TEXT("Sands"));
+			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
 			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || StretchName.Contains(TEXT("Harbour")) ||
 			                  AState.AltitudeM < 32.f;
 			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood")) || StretchName.Contains(TEXT("Harbour")) ||
 			                       StretchName.Contains(TEXT("Coast"));
 			AState.bHarbour = StretchName.Contains(TEXT("Harbour")) || StretchName.Contains(TEXT("Town"));
 			AState.bForest = StretchName.Contains(TEXT("Greenwood"));
-			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael"));
+			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael")) ||
+			               StretchName.Contains(TEXT("Frost"));
 			AState.bDesert = StretchName.Contains(TEXT("Sands"));
 			AState.bActive = bStarted && !bPaused && !bFinished;
 			AState.MasterGain = Profile.MasterVolume / 100.f;

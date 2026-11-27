@@ -79,15 +79,14 @@ ROCKS = {
         (ms("forest", "nordic_forest_cluster_rock_medium"), 2.6, (1.0, 2.0), 10, 4.0, 0, 0),
         (ms("forest", "nordic_forest_cliff_large"), 13.3, (0.6, 1.0), 50, 0.8, 1, 0),
     ],
-    "desert": [
-        # Gap 6 (wf_70000, v59): at 30-58 m the mesas read as boulders and the 1.5-3.5 m
-        # boulders, six a km, as bricks on the sand. Mesas now stand 60-130 m across, 350 m out.
-        (ms("desert", "huge_canyon_sandstone_mesa"), 16.6, (3.6, 7.8), 350, 1.2, 0, 0),
-        (ms("desert", "canyon_sandstone_hoodoo"), 20.9, (0.8, 1.6), 70, 1.2, 0, 0),
-        (ms("desert", "desert_western_spire_layered_xl_04"), 27.9, (0.5, 0.9), 80, 0.8, 0, 0),
-        (ms("desert", "sandstone_rock_formation"), 3.6, (1.6, 3.6), 14, 4.0, 0, 0),
-        (ms("desert", "canyon_sandstone_boulder"), 1.0, (2.0, 4.0), 10, 2.5, 0, 0),
-        (ms("desert", "desert_western_cluster_rock_medium_05"), 3.0, (1.0, 2.0), 10, 3.0, 0, 0),
+    "snow": [
+        # Frostholm: dark volcanic/tundra crags & snowbanks contrasting starkly against crisp snow.
+        (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.7, 1.4), 120, 1.0, 0, 0),
+        (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.45, 0.95), 70, 1.4, 0, 0),
+        (ms("mountain", "sharp_cliff"), 18.0, (0.6, 1.2), 60, 1.0, 0, 0),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.2), 12, 3.5, 0, 0),
+        (ms("mountain", "rocky_snow_pile"), 3.2, (1.0, 2.2), 14, 3.0, 0, 0),
+        (ms("mountain", "snow_hill"), 4.0, (1.2, 2.6), 16, 2.5, 0, 0),
     ],
     "meadow": [
         (ms("forest", "mossy_rocks"), 3.0, (0.8, 1.6), 15, 1.0, 0, 0),
@@ -718,15 +717,15 @@ CLIFFS = {
             (ms("mountain", "limestone_rocks"), 2.9, (1.5, 3.2)),
         ],
     ),
-    "desert": (
-        0.40,
-        1400,
+    "snow": (
+        0.42,
+        2400,
         [
-            (ms("desert", "desert_western_cliff_layered_xl_14"), 25.7, (0.8, 1.6)),
-            (ms("desert", "desert_western_ledge_rock_layered_xl_01"), 22.6, (0.8, 1.5)),
-            (ms("desert", "desert_western_spire_layered_xl_04"), 27.9, (0.5, 1.0)),
+            (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.6, 1.2)),
+            (ms("mountain", "sharp_cliff"), 18.0, (0.6, 1.2)),
+            (ms("mountain", "icelandic_rock_plates"), 6.4, (1.4, 2.8)),
         ],
-        [(ms("desert", "desert_western_cluster_rock_medium_05"), 3.0, (1.2, 2.5))],
+        [(ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.0))],
     ),
     "heath": (
         0.35,
@@ -1109,6 +1108,126 @@ def power_line(out, g, road, rng, taken, name, a, b, side, line=None):
     out.gltf(f"cables_{name}", mesh)
     out.add("Cables", f"cables_{name}", ox, oy, oz, mark=None)
     print(f"power line {name}: {len(towers)} pylons", flush=True)
+
+
+def _copy_kit_dir(out, subdir, name):
+    """Copies a self-contained Blender PBR glTF kit asset from SRC/<subdir>/feat_<name>.gltf."""
+    kit_file = f"{SRC}/{subdir}/feat_{name}.gltf"
+    if os.path.isfile(kit_file):
+        shutil.copyfile(kit_file, f"{SRC}/feat_{name}.gltf")
+        out.meshes[name] = f"gltf:{name}"
+        return True
+    return False
+
+
+def bloomingdale_606(out, g, bio, road, rng, taken):
+    """Dresses Harbour Isle's urban parkway corridor with the 606 / Bloomingdale Trail elevated
+    viaduct kit (riveted steel-girder overpass spans, alternating weathered-brick & cast-concrete
+    4 m retaining walls with iron railings, and standalone trailside concrete planter benches)."""
+    has_span = _copy_kit_dir(out, "bloomingdale_kit", "606_overpass_span")
+    has_conc = _copy_kit_dir(out, "bloomingdale_kit", "606_retaining_wall_concrete")
+    has_brick = _copy_kit_dir(out, "bloomingdale_kit", "606_retaining_wall_brick")
+    has_planter = _copy_kit_dir(out, "bloomingdale_kit", "606_planter_box")
+    if not (has_span or has_conc or has_brick or has_planter):
+        return
+    out.group("Bloomingdale606", cull=0)
+    hx, hy = bio.world["landmarks"]["harbour"]
+    line = road.hub if road.hub is not None else road.line
+    n = len(line)
+    planters, walls, spans = 0, 0, 0
+    planter_spots = []
+    viaduct_view_pt = None
+
+    # 1. Standalone 606 concrete planter + cedar bench boxes along the Lakefront Trail parkway
+    if has_planter:
+        for k in range(35, min(1100, n), 34):
+            px, py = float(line[k, 0]), float(line[k, 1])
+            if math.hypot(px - hx, py - hy) > 1250:
+                continue
+            tx = float(line[min(k + 4, n - 1), 0] - line[max(k - 4, 0), 0])
+            ty = float(line[min(k + 4, n - 1), 1] - line[max(k - 4, 0), 1])
+            nt = math.hypot(tx, ty) or 1.0
+            nx, ny = -ty / nt, tx / nt
+            yaw0 = math.degrees(math.atan2(ty, tx))
+            road_in = float(g.at(g.inland, px, py))
+            for side in (-1.0, 1.0):
+                probe_x, probe_y = px + nx * side * 14.0, py + ny * side * 14.0
+                if float(g.at(g.inland, probe_x, probe_y)) < road_in:
+                    continue  # inland parkway side only
+                qx, qy = px + nx * side * 4.8, py + ny * side * 4.8
+                qz = float(g.z(qx, qy))
+                if (
+                    qz > 1.0
+                    and float(road.dist(qx, qy)) > 3.6
+                    and not any(math.hypot(qx - bx, qy - by) < 28.0 for bx, by in planter_spots)
+                ):
+                    byaw = yaw0 + (180.0 if side > 0 else 0.0)
+                    out.add("Bloomingdale606", "606_planter_box", qx, qy, qz - 0.03, byaw)
+                    planter_spots.append((qx, qy))
+                    planters += 1
+
+    # 2. Elevated 606 / Bloomingdale viaduct running parallel to the urban Lakefront corridor
+    #    (~21 m inland, right between the Lakefront Trail and Lake Shore Drive / skyline).
+    if has_conc or has_brick or has_span:
+        seg_idx = 0
+        # Walk a clean ~420 m urban stretch along the harbour bay (k = 120..540 at 6 m step)
+        k = 120
+        while k < min(540, n - 10):
+            px, py = float(line[k, 0]), float(line[k, 1])
+            if math.hypot(px - hx, py - hy) > 1250:
+                k += 6
+                continue
+            tx = float(line[min(k + 4, n - 1), 0] - line[max(k - 4, 0), 0])
+            ty = float(line[min(k + 4, n - 1), 1] - line[max(k - 4, 0), 1])
+            nt = math.hypot(tx, ty) or 1.0
+            ux, uy = tx / nt, ty / nt
+            nx, ny = -uy, ux
+            yaw0 = math.degrees(math.atan2(uy, ux))
+            road_in = float(g.at(g.inland, px, py))
+            # Pick the inland side
+            side = 1.0 if float(g.at(g.inland, px + nx * 14.0, py + ny * 14.0)) >= road_in else -1.0
+            vx, vy = px + nx * side * 21.0, py + ny * side * 21.0
+            vz = float(g.z(vx, vy))
+            if vz < 1.0 or float(road.dist(vx, vy)) < 14.0:
+                k += 6
+                continue
+            # Every 11th segment (~66 m), drop a 14 m riveted steel-girder overpass bridge span
+            if has_span and seg_idx > 0 and seg_idx % 11 == 5:
+                out.add("Bloomingdale606", "606_overpass_span", vx, vy, vz - 0.05, yaw0)
+                taken.append((vx, vy, 9.0))
+                out.clear.append([round(vx, 1), round(vy, 1), 10.0])
+                spans += 1
+                if viaduct_view_pt is None:
+                    viaduct_view_pt = (vx, vy, vz, ux, uy, nx * side, ny * side)
+                seg_idx += 1
+                k += 18  # clear 14 m span + abutments
+                continue
+            wall_key = (
+                "606_retaining_wall_brick"
+                if (has_brick and seg_idx % 2 == 0)
+                else ("606_retaining_wall_concrete" if has_conc else "606_retaining_wall_brick")
+            )
+            # Place twin retaining walls (outer trail-facing + inner skyline-facing) 5.0 m apart
+            for wside, flip in ((-1.0, 0.0), (1.0, 180.0)):
+                wx, wy = vx + nx * side * wside * 2.5, vy + ny * side * wside * 2.5
+                wz = float(g.z(wx, wy))
+                if wz > 0.8:
+                    out.add("Bloomingdale606", wall_key, wx, wy, wz - 0.05, yaw0 + flip)
+                    walls += 1
+            taken.append((vx, vy, 3.8))
+            out.clear.append([round(vx, 1), round(vy, 1), 5.0])
+            seg_idx += 1
+            k += 6
+
+    if viaduct_view_pt is not None:
+        vx, vy, vz, ux, uy, ix, iy = viaduct_view_pt
+        eye = [vx - ux * 28.0 - ix * 14.0, vy - uy * 28.0 - iy * 14.0, vz + 4.5]
+        tgt = [vx + ux * 6.0, vy + uy * 6.0, vz + 3.2]
+        out.views.append(["feat_606", eye, tgt])
+    print(
+        f"bloomingdale_606: {spans} spans, {walls} retaining walls, {planters} planter boxes",
+        flush=True,
+    )
 
 
 def _copy_harbour_kit(out, name, fallback_fn):
@@ -1980,7 +2099,7 @@ HAMLETS = {
     "Greenwood": ("plaster", "slate", 7),
     "Vael": ("stone", "slate", 5),
     "The Moor": ("stone", "slate", 5),
-    "Red Sands": ("ochre", "clay", 6),
+    "Frostholm": ("stone", "slate", 6),
 }
 HAMLET_REACH = (30.0, 140.0)  # m from the road to the hamlet's middle
 HAMLET_SPREAD = 55.0  # m: the houses within this of the middle
@@ -2220,8 +2339,13 @@ def _hamlet_at(g, road, taken, rng, cx, cy, yaw0, want):
 
 def hamlets(out, g, bio, road, rng, taken):
     """A hamlet on each island off the harbour: the open, level spot off its road that fits the
-    most cottages, a barn among them."""
+    most cottages, a barn among them. Frostholm uses the bespoke Blender Alpine Chalet kit."""
     out.group("Hamlets", cull=0)
+    chalets = [
+        name
+        for name in ("alpine_chalet_a", "alpine_chalet_b", "alpine_chalet_c")
+        if _copy_kit_dir(out, "alpine_chalet_kit", name)
+    ]
     kinds = {}
     for island, (walls, roof, want) in HAMLETS.items():
         best, best_score = [], -1.0
@@ -2248,15 +2372,19 @@ def hamlets(out, g, bio, road, rng, taken):
         if len(best) < 3:
             print(f"hamlet {island}: no room", flush=True)
             continue
-        for x, y, z, yaw, w, d, barn in best:
-            walls_here = "siding" if barn else walls
-            key = (walls_here, roof, round(w), round(d), barn)
-            if key not in kinds:
-                name = f"house_{len(kinds)}"
-                h = rng.uniform(380, 440) if barn else rng.uniform(300, 340)
-                out.gltf(name, cottage(rng, walls_here, roof, w * 100, d * 100, h, barn))
-                kinds[key] = name
-            out.add("Hamlets", kinds[key], x, y, z - 0.05, yaw, mark=(250, 140, 40))
+        for idx_h, (x, y, z, yaw, w, d, barn) in enumerate(best):
+            if island == "Frostholm" and chalets:
+                ch_key = chalets[idx_h % len(chalets)]
+                out.add("Hamlets", ch_key, x, y, z - 0.05, yaw, mark=(220, 240, 255))
+            else:
+                walls_here = "siding" if barn else walls
+                key = (walls_here, roof, round(w), round(d), barn)
+                if key not in kinds:
+                    name = f"house_{len(kinds)}"
+                    h = rng.uniform(380, 440) if barn else rng.uniform(300, 340)
+                    out.gltf(name, cottage(rng, walls_here, roof, w * 100, d * 100, h, barn))
+                    kinds[key] = name
+                out.add("Hamlets", kinds[key], x, y, z - 0.05, yaw, mark=(250, 140, 40))
             taken.append((x, y, math.hypot(w, d) / 2))
             # Its ground cleared of trees (climb_world.trees skips stems in out.clear), the
             # ones between the houses kept, as a hamlet in a wood keeps its garden trees.
@@ -2433,10 +2561,13 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             (ms("mountain", "icelandic_rock_plates"), (0.6, 1.3), 0.16),
             (ms("forest", "mossy_rocks"), (0.6, 1.4), 0.14),
         ],
-        "desert": [
-            (ms("desert", "sandstone_rock_formation"), (1.0, 2.4), 0.18),
-            (ms("desert", "canyon_sandstone_boulder"), (1.3, 3.0), 0.18),
-            (ms("desert", "desert_western_cluster_rock_medium_05"), (0.9, 2.0), 0.16),
+        "snow": [
+            # Plowed winter highway snowbanks & dark tundra boulders along Frostholm's shoulders
+            (ms("mountain", "snow_embankment"), (0.7, 1.4), 0.12),
+            (ms("mountain", "snow_pile_xeslbfbqx"), (0.8, 1.8), 0.10),
+            (ms("mountain", "snow_pile_xgxhcjxqx"), (0.8, 1.8), 0.10),
+            (ms("mountain", "rocky_snow_pile"), (0.8, 1.6), 0.14),
+            (ms("mountain", "tundra_boulder"), (0.7, 1.8), 0.18),
         ],
         "meadow": [
             (ms("forest", "mossy_rocks"), (0.6, 1.3), 0.15),
@@ -2450,7 +2581,7 @@ def roadside_dressing(out, g, bio, road, rng, taken):
         prob = {
             "mountain": 0.72,
             "heath": 0.68,
-            "desert": 0.72,
+            "snow": 0.85,
             "forest": 0.55,
             "meadow": 0.45,
         }.get(b, 0.5)
@@ -2461,10 +2592,13 @@ def roadside_dressing(out, g, bio, road, rng, taken):
         norm_t = math.hypot(tx, ty) or 1.0
         nx, ny = -ty / norm_t, tx / norm_t
         side = rng.choice((-1.0, 1.0))
-        off = rng.uniform(5.0, 24.0 if b in ("mountain", "desert", "heath") else 18.0)
+        off = rng.uniform(
+            4.2 if b == "snow" else 5.0,
+            14.0 if b == "snow" else (24.0 if b in ("mountain", "heath") else 18.0),
+        )
         x, y = px + nx * side * off, py + ny * side * off
         z = float(g.z(x, y))
-        if z < 1.5 or road.dist(x, y) < 4.4:
+        if z < 1.5 or road.dist(x, y) < (3.8 if b == "snow" else 4.4):
             continue
         mesh, (s0, s1), sink = specs[int(rng.integers(len(specs)))]
         sc = rng.uniform(s0, s1)
@@ -3641,6 +3775,7 @@ def main():
     # Each kind its own stream (24 Nov), as the later ones already had: with one, a change to
     # the harbour moved every turbine, rock and cliff after it and spoiled A/Bs.
     harbour(out, g, bio, road, np.random.default_rng([SEED, 1]), taken)
+    bloomingdale_606(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
     city_skyline(out, g, bio, road, np.random.default_rng(SEED + 17), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
     road_markings(out, g, bio, road)

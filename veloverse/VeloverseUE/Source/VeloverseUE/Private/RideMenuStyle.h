@@ -32,10 +32,10 @@ inline const TCHAR* const HeartNames[5] = {TEXT("Z1 Easy"), TEXT("Z2 Steady"), T
 
 // The islands, in the order the stats list them, and each one's colour on the maps and charts.
 inline const TCHAR* const IslandNames[5] = {TEXT("The Coast"), TEXT("Greenwood"), TEXT("Vael"), TEXT("The Moor"),
-                                            TEXT("Red Sands")};
+                                            TEXT("Frostholm")};
 inline FLinearColor IslandColour(const FString& Name)
 {
-	static const uint32 Hexes[5] = {0x8EC5E8, 0x4E9A5B, 0xD9D4CC, 0xA77BC0, 0xD9773F};
+	static const uint32 Hexes[5] = {0x8EC5E8, 0x4E9A5B, 0xD9D4CC, 0xA77BC0, 0xDCEEFF};
 	for (int32 I = 0; I < 5; ++I)
 	{
 		if (Name.Contains(IslandNames[I]))
