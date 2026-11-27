@@ -5,12 +5,14 @@ make_world.py's single island (OC_PLAN=/workspace/ue/world_gen/world, the 165 km
 plan has a world.json, which gives its size, and its own biome weights; the single island's
 come from make_world. This lays the plan out for Unreal at 4065 samples a side (32 x 32
 landscape components): 7 m a sample for the 28 km chain, 14 m for the 57 km island. The plan's
-roads are carved in as a bike path, except where they cross the sea on a bridge: the fewest of its
-routes that between them ride every road (covering()), the others riding the same roads.
+roads are carved in as a bike path, except where they cross the sea on a bridge. They come from
+road_network (since 27 Nov): each road of make_chain's graph is meshed once, from junction to
+junction, and each junction is one planar pad with curbs that its rides cross on smooth
+connectors, so no two rides' roads overlap at a junction.
 The output has make_climb.py's layout, so climb_world.py and oc_climb.py build it as
 /Game/World/L_World:
 
-    uv run -q --no-project --with numpy --with scipy --with pillow python -I \
+    uv run -q --no-project --with numpy --with scipy --with pillow --with shapely python -I \
         scripts/make_world_level.py
     OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World oc.py build-level ...
 
@@ -34,9 +36,14 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import make_chain as mc
 import make_island as mi
 import make_world as mw
 import road_mesh
+import road_network
+import shapely
+from shapely.geometry import Point
+from shapely.ops import unary_union
 
 # A two-lane bike path, 3.5 m across (11 Nov: the island's 6.4 m read as a road for cars). Set
 # before anything reads it: carve, clear_road, the verge and the trees all keep clear of it.
@@ -92,9 +99,6 @@ MIN_STRETCH = 3000.0  # m: a biome's run shorter than this joins its neighbour
 # A route adds to the carved and meshed road if more than COVER_GAP of its metres lie over
 # COVER_FAR m from the routes already taken (covering()).
 COVER_FAR, COVER_GAP = 6.0, 200
-# The road only a later route covers sits this far (cm) under the first's, so where the two meet
-# at a junction the first's tarmac shows, not a flicker of both.
-UNDER = 3.0
 # The dirt path sits this far (cm) lower than the tarmac would, near flush with its bed (15 cm
 # under the line). Its bank skirt stays at about 30 degrees: laid at 15 (3.7) it barely softened
 # the sand's crease and its 3 m of skirt covered the grass's roots, a bare strip beside the
@@ -242,38 +246,6 @@ def plan_routes():
     ]
 
 
-def ring(plan, h, route):
-    """A route at 1 m, closed: the plan's line, its heights moved with the detail under it
-    (smoothed over 400 m, so the grades stay the plan's). Also returns which of its points are on
-    a bridge."""
-    pts = np.asarray(route["xyz"], dtype=np.float64)
-    xy, z = pts[:, :2], pts[:, 2]
-    fine = ndimage.map_coordinates(
-        h, [xy[:, 1] / SPACING + HALF, xy[:, 0] / SPACING + HALF], order=1, mode="nearest"
-    )
-    coarse = plan.at(plan.h, xy[:, 0], xy[:, 1], order=3)
-    shift = ndimage.uniform_filter1d(fine - coarse, 41, mode="wrap")  # 10 m points: 400 m
-    z = np.maximum(z + shift, 3.0)
-    # Every metre, closed: the last point runs back to the first.
-    loop = np.vstack([np.column_stack([xy, z]), [[*xy[0], z[0]]]])
-    seg = np.linalg.norm(np.diff(loop[:, :2], axis=0), axis=1)
-    s = np.concatenate([[0], np.cumsum(seg)])
-    t = np.arange(0, s[-1] - 0.5, 1.0)
-    line = np.column_stack([np.interp(t, s, loop[:, k]) for k in range(3)])
-    # Ease the 10 m points' corners and the grade over 30 m.
-    for k in range(3):
-        line[:, k] = ndimage.uniform_filter1d(line[:, k], 31, mode="wrap")
-    on = np.zeros(len(loop))
-    for a, b in route["bridges"]:
-        on[a : b + 1] = 1.0
-    bridge = np.interp(t, s, on) > 0.5
-    print(
-        f"{route['key']}: {len(line) / 1000:.1f} km, bridges {bridge.sum() / 1000:.1f} km",
-        flush=True,
-    )
-    return line, bridge
-
-
 def covering(lines):
     """The fewest routes whose roads cover every route's: each route in turn, if more than
     COVER_GAP of its points are over COVER_FAR from those already taken. On the hub plan that's
@@ -290,35 +262,14 @@ def covering(lines):
     return taken
 
 
-def extra_runs(line, others, far=1.5):
-    """[(first, end)] runs of a closed line's points more than `far` m from the `others`' points:
-    the road only it covers, to be meshed on its own."""
-    d, _ = cKDTree(others[:, :2]).query(line[:, :2])
-    away = d > far
-    if away.all():
-        return [(0, len(line))]
-    # Start at a covered point, so no run wraps.
-    roll = int(np.argmin(away))
-    out, start = [], None
-    for k in range(roll, roll + len(line) + 1):
-        on = away[k % len(line)]
-        if on and start is None:
-            start = k
-        elif not on and start is not None:
-            # Extend 5 m into the main road under UNDER sink so acute-angle forks have no
-            # triangular green corner notch between the branch and main road decks.
-            out.append((start - 5, k + 5))
-            start = None
-    return out
-
-
-def carve(h, line, bridge):
-    """make_island.carve in tiles: the ground cut and filled to the ring, but for the sea under
-    a bridge (`bridge`: per point), which keeps its depth. Returns the distance (m) to the ring
-    for each sample, capped at 1000."""
+def carve(h, line, bridge, closed=True):
+    """make_island.carve in tiles: the ground cut and filled to the road `line`, but for the sea
+    under a bridge (`bridge`: per point), which keeps its depth. `closed`: the line's end runs
+    back to its start (a ride), else it's one road between two junctions. Returns the distance
+    (m) to the road for each sample, capped at 1000."""
     xy, z = line[:, :2], line[:, 2]
     n = len(xy)
-    after = np.roll(np.arange(n), -1)
+    after = np.roll(np.arange(n), -1) if closed else np.minimum(np.arange(n) + 1, n - 1)
     col = np.round(xy[:, 0] / SPACING + HALF).astype(int)
     row = np.round(xy[:, 1] / SPACING + HALF).astype(int)
     dist_all = np.full((RES, RES), 1000.0, dtype=np.float32)
@@ -354,7 +305,7 @@ def carve(h, line, bridge):
             gap, bed = np.full(nearest.shape, np.inf), np.zeros(nearest.shape)
             pick = nearest
             for k in range(-REACH, REACH):
-                a = (nearest + k) % n
+                a = (nearest + k) % n if closed else np.clip(nearest + k, 0, n - 1)
                 g, zz = along(a, after[a])
                 closer = g < gap
                 gap, bed = np.where(closer, g, gap), np.where(closer, zz, bed)
@@ -383,17 +334,22 @@ def carve(h, line, bridge):
     return dist_all
 
 
-def clear_road(h, line, below=0.1, rounds=8):
+def clear_road(h, line, below=0.1, rounds=8, closed=True):
     """Lowers the ground wherever it would show through the road: carve() sets each sample to
     its nearest road point's height, but on bends the bilinear ground between 14 m samples rose
     up to 0.8 m over the tarmac (11 Nov, 5% of the ring). Samples the road's centre and edges
     every metre and drops each offending cell's corners until the ground is `below` m under."""
     xy, z = line[:, :2], line[:, 2]
-    d = np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0)
+    d = np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0) if closed else np.gradient(xy, axis=0)
     side = np.stack([-d[:, 1], d[:, 0]], axis=-1) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
     offsets = (-mi.ROAD_HALF - 0.5, -mi.ROAD_HALF / 2, 0.0, mi.ROAD_HALF / 2, mi.ROAD_HALF + 0.5)
     p = np.concatenate([xy + side * o for o in offsets])
-    top = np.tile(z, len(offsets)) - below
+    clear_points(h, p, np.tile(z, len(offsets)), below, rounds)
+
+
+def clear_points(h, p, z, below=0.1, rounds=8):
+    """Drops the ground's cells under points `p` ((n, 2) m) until it's `below` m under `z`."""
+    top = z - below
     c, r = p[:, 0] / SPACING + HALF, p[:, 1] / SPACING + HALF
     r0, c0 = np.floor(r).astype(int), np.floor(c).astype(int)
     for _ in range(rounds):
@@ -421,16 +377,23 @@ DIST_NEAR = 16.0
 DIST_SIZE = 4096  # the texture, RES padded to a power of two; the padding is far
 
 
-def road_distance(lines, narrow=None, sandy=None):
+def road_distance(lines, narrow=None, sandy=None, closed=None):
     """Writes OUT/road_dist.png from every route's centre line. `narrow`, a mask per route key,
     marks the gravel path's points: their offsets are stretched by ROAD_HALF / PATH_HALF, so the
     fold's one "Road clear" (the road's half width plus a reach) stops at the path's own edge.
     Until 23 Nov it cleared 0.9 m of the ground beside each path, where only the road mesh's
-    earth bank showed, a smooth green lip (Vael, the Moor)."""
+    earth bank showed, a smooth green lip (Vael, the Moor). `closed` {key: True, False or None}
+    says whether a line runs back to its start, is open (an edge), or is loose points (a
+    junction pad's core); a missing key is closed."""
     pts, scale, sand = [], [], []
     for key, (line, _bridge) in lines.items():
         p = line[:, :2]
+        shape = True if closed is None else closed.get(key, True)
         seg = np.roll(p, -1, axis=0) - p
+        if shape is None:
+            seg[:] = 0.0
+        elif not shape:
+            seg[-1] = 0.0
         pts += [p + seg * t for t in (0.0, 0.25, 0.5, 0.75)]  # 0.25 m apart
         s = np.ones(len(p))
         if narrow is not None and key in narrow:
@@ -926,123 +889,14 @@ def trail_mask(plan, line):
     return out
 
 
-# Roundabouts where a covering route leaves the road before it (the user, 13 Nov: "a roundabout
-# with a vigil in the middle"): every route through one is reshaped round its ring, which turns
-# the way right-hand traffic does, the island on the rider's left. The ring is meshed whole, so
-# its unridden side is road too, and climb_world dresses the island from roundabouts.json.
+# The roundabout (the user, 13 Nov: "a roundabout with a vigil in the middle") at ROUNDABOUT, the
+# harbour's 606 junction: its rides go round the ring the way right-hand traffic does, the island
+# on the rider's left (road_network), and climb_world dresses the island from roundabouts.json.
+ROUNDABOUT = "J606_N"
 ROUND_R = 15.0  # m: the ring's centre line from the island's middle
-ROUND_REACH = 42.0  # m from the middle where a route leaves its own line for the ring
-ROUND_DEFLECT = 0.42  # radians round the ring from where a leg points to where it joins it
-ROUND_APART = 900.0  # m between roundabouts at least
-ROUND_RUN = 300  # m: a route's own road shorter than this is the smoothing, not a branch
-ROUND_START = 600.0  # m from a ride's start
-ROUND_BRIDGE = 12.0  # m between a ring's legs and a bridge's end, at least
-ROUND_TRAIL = 300.0  # m from the town's trail
-ROUND_GRADE = 0.06  # the steepest ground across a junction that takes a ring
-ROUND_COUNT = 1  # roundabouts kept, nearest the harbour first; the rest stay plain junctions
-
-
-def junctions(lines, trail_line, trail):
-    """[(x, y, z)] m: where any route leaves or rejoins another's road (on the hub, the coast
-    road at each end of each island's bridge), kept off bridges, the trail, the start and steep
-    ground, and well apart."""
-    found = []
-    for a, (la, _) in lines.items():
-        for b, (lb, _) in lines.items():
-            if a == b:
-                continue
-            for s, e in extra_runs(la, lb):
-                if ROUND_RUN <= e - s <= len(la) - ROUND_RUN:
-                    found += [la[(s - 4) % len(la)], la[(e + 4) % len(la)]]
-    keep = []
-    for c in found:
-        if any(np.hypot(*(c[:2] - q[:2])) < ROUND_APART for q in keep):
-            continue
-        clear = True
-        for line, bridge in lines.values():
-            d = np.hypot(line[:, 0] - c[0], line[:, 1] - c[1])
-            near = line[d < ROUND_REACH]
-            clear &= not (d[bridge] < ROUND_REACH + ROUND_BRIDGE).any()
-            clear &= np.hypot(*(line[0, :2] - c[:2])) > ROUND_START
-            clear &= not (len(near) > 2 and np.ptp(near[:, 2]) > ROUND_GRADE * 2 * ROUND_REACH)
-        d0 = np.hypot(trail_line[:, 0] - c[0], trail_line[:, 1] - c[1])
-        clear &= not (d0[trail] < ROUND_TRAIL).any()
-        if clear:
-            keep.append(c.copy())
-    return keep
-
-
-def _hermite(p0, t0, p1, t1, count):
-    """`count` points from p0 to p1 (both included) on a cubic leaving p0 along t0 and arriving
-    at p1 along t1, tangents scaled to the chord."""
-    u = np.linspace(0, 1, count)[:, None]
-    chord = float(np.hypot(*(p1 - p0)))
-    h00, h10 = 2 * u**3 - 3 * u**2 + 1, u**3 - 2 * u**2 + u
-    h01, h11 = -2 * u**3 + 3 * u**2, u**3 - u**2
-    return h00 * p0 + h10 * t0 * chord + h01 * p1 + h11 * t1 * chord
-
-
-def _arc_tangent(theta):
-    """The ring's way round at angle `theta`: the angle falling, which puts the island on the
-    left of travel as road_mesh has it ((dy, -dx))."""
-    return np.array([np.sin(theta), -np.cos(theta)])
-
-
-def round_through(line, bridge, centre):
-    """A closed route (1 m points) and its bridge mask with every pass within ROUND_REACH of
-    `centre` ((x, y, z) m) taken round the ring instead. Unchanged if it doesn't pass."""
-    c, zc = np.asarray(centre[:2]), float(centre[2])
-    d = np.hypot(line[:, 0] - c[0], line[:, 1] - c[1])
-    inside = d < ROUND_REACH
-    if d.min() > ROUND_R or inside.all() or inside[0]:
-        return line, bridge
-    pieces, flags, at = [], [], 0
-    k = 0
-    n = len(line)
-    while k < n:
-        if not inside[k]:
-            k += 1
-            continue
-        i0 = k
-        while k < n and inside[k]:
-            k += 1
-        i1 = k % n
-        if d[i0:k].min() > ROUND_R:  # grazes the circle without passing the middle
-            continue
-        p0, p1 = line[i0 - 1], line[i1]
-        t0 = p0[:2] - line[i0 - 3, :2]
-        t1 = line[(i1 + 2) % n, :2] - p1[:2]
-        t0, t1 = t0 / np.hypot(*t0), t1 / np.hypot(*t1)
-        a0 = math.atan2(p0[1] - c[1], p0[0] - c[0])
-        a1 = math.atan2(p1[1] - c[1], p1[0] - c[0])
-        sweep = (a0 - a1) % (2 * np.pi)  # round the falling way
-        deflect = min(ROUND_DEFLECT, max(sweep - 0.3, 0.0) / 2)
-        e0, e1 = a0 - deflect, a0 - sweep + deflect
-        on0 = c + ROUND_R * np.array([np.cos(e0), np.sin(e0)])
-        on1 = c + ROUND_R * np.array([np.cos(e1), np.sin(e1)])
-        leg = ROUND_REACH - ROUND_R
-        into = _hermite(p0[:2], t0, on0, _arc_tangent(e0), int(leg * 1.3))
-        angles = np.linspace(e0, e1, max(int((e0 - e1) * ROUND_R), 2))
-        arc = c + ROUND_R * np.column_stack([np.cos(angles), np.sin(angles)])
-        out = _hermite(on1, _arc_tangent(e1), p1[:2], t1, int(leg * 1.3))
-        xy = np.vstack([into[1:], arc[1:-1], out[:-1]])
-        seg = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
-        t = np.arange(0, seg[-1], 1.0)
-        xy = np.column_stack([np.interp(t, seg, xy[:, j]) for j in range(2)])
-        # Level round the ring, easing to the route's own height along each leg.
-        ease_in = mi.smoothstep(leg * 1.2, 0, t)
-        ease_out = mi.smoothstep(seg[-1] - leg * 1.2, seg[-1], t)
-        z = zc + (p0[2] - zc) * ease_in + (p1[2] - zc) * ease_out
-        pieces.append(line[at:i0])
-        flags.append(bridge[at:i0])
-        pieces.append(np.column_stack([xy, z]))
-        flags.append(np.zeros(len(xy), bool))
-        at = i1
-    if not pieces:
-        return line, bridge
-    pieces.append(line[at:])
-    flags.append(bridge[at:])
-    return np.vstack(pieces), np.concatenate(flags)
+ROUND_REACH = 42.0  # m from the middle: where the roundabout's view looks from, 40 m before
+# Junctions with a still each (feat_junction_<node>, from above, and _bike, a rider's eye).
+JUNCTION_VIEWS = ("MOOR_E", "BIGSUR", "PASS", "GW_C", "J606_N", "URB_W")
 
 
 def roundabouts(plan, centres):
@@ -1081,19 +935,6 @@ def round_views(lines, centres, plan):
         eye = lane_eye(line, k % len(line))[0]
         return [["roundabout", eye, [float(c[0]), float(c[1]), float(c[2]) + 4.0]]]
     return []
-
-
-def ring_road(centre):
-    """The ring itself, closed, a metre apart, level: (n, 3) m."""
-    count = int(2 * np.pi * ROUND_R)
-    a = np.linspace(0, -2 * np.pi, count, endpoint=False)
-    return np.column_stack(
-        [
-            centre[0] + ROUND_R * np.cos(a),
-            centre[1] + ROUND_R * np.sin(a),
-            np.full(count, float(centre[2])),
-        ]
-    )
 
 
 def surfaces(runs, points, trail=None, z=None):
@@ -1461,20 +1302,21 @@ KEPT_EASE = 400  # m along the road the wear changes over
 KEPT_BRIDGE = 120  # m: a bridge's deck is like new, eased in over this much of each approach
 
 
-def road_wear(plan, line, bridge=None):
+def road_wear(plan, line, bridge=None, closed=True):
     """Wear, 0 (like new) to 1 (old), at each point of `line` ((n, 3) m, a metre apart). A
     bridge's deck (`bridge`, a mask) is kept like new, eased in over its approaches."""
+    mode = "wrap" if closed else "nearest"
     x, y, z = line[:, 0], line[:, 1], line[:, 2]
     hx, hy = plan.harbour
     town = mi.smoothstep(*KEPT_TOWN, np.hypot(x - hx, y - hy))
-    grade = np.abs(ndimage.uniform_filter1d(np.gradient(z), 200, mode="wrap"))
+    grade = np.abs(ndimage.uniform_filter1d(np.gradient(z), 200, mode=mode))
     flat = mi.smoothstep(*KEPT_FLAT, grade) * mi.smoothstep(*KEPT_LOW, z)
     flat *= mi.smoothstep(*KEPT_HUB, np.hypot(x, y)) * KEPT_FLAT_SHARE
-    kept = ndimage.uniform_filter1d(np.maximum(town, flat), KEPT_EASE, mode="wrap")
+    kept = ndimage.uniform_filter1d(np.maximum(town, flat), KEPT_EASE, mode=mode)
     if bridge is not None and bridge.any():
         # Grown by half the ease first, so the deck itself is wholly kept.
-        deck = ndimage.maximum_filter1d(bridge.astype(np.float32), KEPT_BRIDGE, mode="wrap")
-        kept = np.maximum(kept, ndimage.uniform_filter1d(deck, KEPT_BRIDGE, mode="wrap"))
+        deck = ndimage.maximum_filter1d(bridge.astype(np.float32), KEPT_BRIDGE, mode=mode)
+        kept = np.maximum(kept, ndimage.uniform_filter1d(deck, KEPT_BRIDGE, mode=mode))
     return np.clip(1.0 - kept, 0.0, 1.0).astype(np.float32)
 
 
@@ -1485,7 +1327,7 @@ def road_wear(plan, line, bridge=None):
 SAND_LAYERS, SAND_SHARE, SAND_RUN = ("Desert", "Sand", "Verge"), 0.5, 40
 
 
-def sandy_points(line):
+def sandy_points(line, closed=True):
     """Per point of `line` (m), whether it's a path point's ground is sand (after the layers are
     written)."""
     share = np.zeros(len(line), np.float32)
@@ -1494,65 +1336,9 @@ def sandy_points(line):
     for name in SAND_LAYERS:
         layer = np.memmap(f"{OUT}/{name}.r8", np.uint8, "r", shape=(RES, RES))
         share += layer[row, col] / 255.0
-    sand = ndimage.median_filter((share > SAND_SHARE).astype(np.uint8), SAND_RUN, mode="wrap")
+    mode = "wrap" if closed else "nearest"
+    sand = ndimage.median_filter((share > SAND_SHARE).astype(np.uint8), SAND_RUN, mode=mode)
     return sand.astype(bool)
-
-
-def align_junction_heights(lines, cover):
-    """Smoothly locks every route's elevation to the primary covering routes wherever they meet
-    (within 45 m horizontally, fully locked inside 2.5 m), eliminating vertical steps/cliffs
-    at road forks caused by each route smoothing its own z profile independently."""
-    ref = lines[cover[0]][0].copy()
-    for key in list(lines):
-        if key == cover[0]:
-            continue
-        line, br = lines[key]
-        tree = cKDTree(ref[:, :2])
-        d, idx = tree.query(line[:, :2])
-        blend = mi.smoothstep(45.0, 2.5, d)
-        if np.any(blend > 0.0):
-            z_new = line[:, 2] * (1.0 - blend) + ref[idx, 2] * blend
-            # Gentle 11 m smoothing pass on the blended transition, keeping locked points exact.
-            z_sm = ndimage.uniform_filter1d(z_new, 11, mode="wrap")
-            lock = mi.smoothstep(4.0, 2.0, d)
-            z_final = z_sm * (1.0 - lock) + ref[idx, 2] * lock
-            out_line = line.copy()
-            out_line[:, 2] = z_final
-            lines[key] = (out_line, br)
-        if key in cover:
-            ref = np.vstack([ref, lines[key][0]])
-
-
-def junction_edge_masks(main_line, branch_endpoints):
-    """Per-point (left, right) masks (0..1) on `main_line` breaking the solid white edge line
-    only on the side where a branching road enters (within +-9 m along the main road)."""
-    n = len(main_line)
-    left = np.zeros(n, dtype=np.float32)
-    right = np.zeros(n, dtype=np.float32)
-    if not branch_endpoints:
-        return left, right
-    tree = cKDTree(main_line[:, :2])
-    for bx, by, ax, ay in branch_endpoints:
-        # (bx, by) is the branch junction end; (ax, ay) is ~6 m further along the branch to tell
-        # cleanly which side of the main road the branch approaches from.
-        d, idx = tree.query([bx, by])
-        if d > 12.0:
-            continue
-        p0 = main_line[(idx - 1) % n, :2]
-        p1 = main_line[(idx + 1) % n, :2]
-        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-        length = math.hypot(dx, dy) or 1.0
-        # Same left-side normal as road_mesh.py: (dy/L, -dx/L).
-        lx, ly = dy / length, -dx / length
-        vx, vy = ax - main_line[idx, 0], ay - main_line[idx, 1]
-        is_left = (vx * lx + vy * ly) >= 0.0
-        target = left if is_left else right
-        for off in range(-10, 11):
-            w = float(mi.smoothstep(10.0, 5.5, abs(off)))
-            k = (idx + off) % n
-            if w > target[k]:
-                target[k] = w
-    return left, right
 
 
 def mesh_run(
@@ -1565,13 +1351,11 @@ def mesh_run(
     sink=0.0,
     wear=None,
     sand=None,
-    no_edge=None,
-    fade_ends=False,
+    lift=None,
 ):
     """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A path
-    has none where `sand` (a mask per point) is set: the ground draws it there. When `fade_ends`
-    is True (a branching run joining a main road), paint lines fade cleanly over the first/last
-    8 m and `sink` tapers smoothly from `sink` at the overlap to 0 beyond 12 m."""
+    has none where `sand` (a mask per point) is set: the ground draws it there. `lift` (0..1 per
+    point) takes back that share of a path's PATH_SINK, where it meets an asphalt pad."""
     n = len(centre)
     if surface == "path" and sand is not None:
         k = np.arange(a, b + 1)
@@ -1583,56 +1367,137 @@ def mesh_run(
             elif s and start is not None:
                 if i - 1 > start:
                     mesh_run(
-                        centre,
-                        a + start,
-                        a + i - 1,
-                        surface,
-                        spans,
-                        count,
-                        sink,
-                        wear,
-                        None,
-                        no_edge,
-                        fade_ends,
+                        centre, a + start, a + i - 1, surface, spans, count, sink, wear, None, lift
                     )
                 start = None
         return
     for kind, c, d in split_at_bridges(a, b, spans, n):
         here = "bridge" if kind else surface
         idxs = [k % n for k in range(c, d + 1)]
-        if fade_ends and sink:
-            # Taper sink smoothly: full `sink` in the overlap (0..4 m from branch end) so there
-            # is zero z-fighting, rising smoothly to 0 beyond 12 m for a flush road level.
-            run = []
-            for k in range(c, d + 1):
-                end_dist = min(k - a, b - k)
-                s_here = sink * float(mi.smoothstep(12.0, 4.0, end_dist))
-                x, y, z = centre[k % n]
-                run.append((x, y, z - s_here))
-        else:
-            run = [(x, y, z - sink) for x, y, z in (centre[k] for k in idxs)]
+        run = [(x, y, z - sink) for x, y, z in (centre[k] for k in idxs)]
         worn = None if wear is None else [wear[k] for k in idxs]
-        ne = (
-            None
-            if no_edge is None
-            else ([no_edge[0][k] for k in idxs], [no_edge[1][k] for k in idxs])
-        )
-        nl = (
-            [float(mi.smoothstep(8.5, 3.0, min(k - a, b - k))) for k in range(c, d + 1)]
-            if fade_ends
-            else None
-        )
         path = here == "path"
         if path:
-            run = [(x, y, z - PATH_SINK) for x, y, z in run]
+            up = [0.0] * len(idxs) if lift is None else [float(lift[k]) for k in idxs]
+            run = [(x, y, z - PATH_SINK * (1 - u)) for (x, y, z), u in zip(run, up, strict=True)]
         half = (PATH_HALF if path else mi.ROAD_HALF) * 100
         bank = 0.0 if kind else BANK
         # Asphalt roads get a gentler 2.4 (~22 deg) shoulder skirt so raised coastal/desert
         # stretches (ride_05_the coast) don't read as sharp triangular levees; paths keep 1.7.
         spread = PATH_SPREAD if path else 2.4
-        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread, ne, nl):
+        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
+
+
+def network(plan, h):
+    """road_network's roads from make_chain's graph, each edge's heights moved with the detail
+    under it (the ground's detail over the plan, smoothed along the edge)."""
+
+    def shift(xy):
+        fine = ndimage.map_coordinates(
+            h, [xy[:, 1] / SPACING + HALF, xy[:, 0] / SPACING + HALF], order=1, mode="nearest"
+        )
+        return fine - plan.at(plan.h, xy[:, 0], xy[:, 1], order=3)
+
+    with open(f"{PLAN}/graph.json") as f:
+        graph = json.load(f)
+    seqs = {r[0]: r[4] for r in mc.GRAPH_ROUTES}
+    net = road_network.Network(graph, seqs, shift, {ROUNDABOUT: ROUND_R}, mi.ROAD_HALF)
+    net.report()
+    return net
+
+
+def edge_spans(bridge):
+    """bridge_spans for an open run, which may start or end on a bridge."""
+    edges = np.flatnonzero(np.diff(np.r_[False, bridge, False].astype(np.int8)))
+    return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+
+
+def edge_kinds(plan, net, routes, kinds):
+    """Each edge's surface per point: the first ride along it gives it (`kinds`, per ride point);
+    an edge no ride takes gets its own from its stretches."""
+    out = {}
+    for eid, e in net.edges.items():
+        n = len(e.xyz)
+        for key in routes:
+            r = net.routes[key]
+            on = r.edge == eid
+            if on.sum() > 1:
+                at, got = r.at[on], kinds[key][on]
+                order = np.argsort(at)
+                k = np.searchsorted(at[order], np.arange(n)).clip(0, len(at) - 1)
+                out[eid] = got[order][k]
+                break
+        else:
+            each = np.empty(n, object)
+            for kind, a, b in surfaces(stretches(plan, e.xyz), n, None, e.xyz[:, 2]):
+                each[a:b] = kind
+            out[eid] = each
+    return out
+
+
+def pad_core(pad, half, step=0.5):
+    """Points over a pad, a road's half inside its curb, `step` m apart, and round that core's
+    edge: centres for road_distance, so the grass folds down to the curb."""
+    core = pad.buffer(-half)
+    if core.is_empty:
+        core = pad.buffer(-half / 2)
+    x0, y0, x1, y1 = pad.bounds
+    gx, gy = np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step))
+    grid = np.column_stack([gx.ravel(), gy.ravel()])
+    grid = grid[shapely.contains_xy(core, grid[:, 0], grid[:, 1])]
+    rim = []
+    for g in getattr(core, "geoms", [core]):
+        for ring in [g.exterior, *g.interiors]:
+            n = max(int(ring.length / 0.25), 4)
+            rim.append(
+                np.array([ring.interpolate(t).coords[0] for t in np.linspace(0, ring.length, n)])
+            )
+    return np.vstack([grid, *rim])
+
+
+def pad_ring(net, node, pad):
+    """A pad's curb at 1 m, closed, on its plane: (n, 3) m."""
+    ring = pad.exterior
+    n = max(int(ring.length), 8)
+    xy = np.array([ring.interpolate(t).coords[0] for t in np.linspace(0, ring.length, n, False)])
+    return np.column_stack([xy, net.plane_z(node, xy[:, 0], xy[:, 1])])
+
+
+def junction_views(net, lines):
+    """feat_junction_<node>: each JUNCTION_VIEWS junction from 30 m up and 30 m out over its
+    widest gap between roads; and _bike: a rider's eye 15 m before its pad on the first ride
+    across it."""
+    out = []
+    for node in JUNCTION_VIEWS:
+        if node not in net.pads:
+            continue
+        c = net.nodes[node]
+        th = []
+        for i, end in net.incident(node):
+            p = net.edges[i].from_node(end)
+            th.append(math.atan2(*(p[20, :2] - p[0, :2])[::-1]))
+        th = np.sort(np.array(th) % (2 * math.pi))
+        gaps = (np.roll(th, -1) - th) % (2 * math.pi)
+        k = int(np.argmax(gaps))
+        a = th[k] + gaps[k] / 2
+        eye = [float(c[0] + 30 * math.cos(a)), float(c[1] + 30 * math.sin(a)), float(c[2] + 30)]
+        out.append([f"feat_junction_{node.lower()}", eye, [float(c[0]), float(c[1]), float(c[2])]])
+        pad = net.pads[node]
+        for key, _r in net.routes.items():
+            line = lines[key][0]
+            onpad = shapely.contains_xy(pad, line[:, 0], line[:, 1])
+            if not onpad.any():
+                continue
+            first = int(np.argmax(onpad))
+            if first == 0:
+                first = int(np.argmax(~onpad)) + int(np.argmax(onpad[np.argmax(~onpad) :]))
+            out.append(
+                [f"feat_junction_{node.lower()}_bike", *lane_eye(line, (first - 15) % len(line))]
+            )
+            break
+    return out
 
 
 def main():
@@ -1642,31 +1507,53 @@ def main():
     raw = h.copy()  # before the roads are carved in: their cut banks are painted bare
     print(f"ground {h.min():.0f}..{h.max():.0f} m", flush=True)
     routes = plan_routes()
-    lines = {r["key"]: ring(plan, h, r) for r in routes}
+    net = network(plan, h)
+    keys = [r["key"] for r in routes]
+    lines = {k: (net.routes[k].line, net.routes[k].bridge) for k in keys}
+    for k in keys:
+        print(f"{k}: {len(lines[k][0]) / 1000:.1f} km, bridges {lines[k][1].sum() / 1000:.1f} km")
     cover = covering(lines)
-    print(f"carved and meshed from {cover}", flush=True)
-    centres = junctions(lines, lines[cover[0]][0], trail_mask(plan, lines[cover[0]][0]))
-    # One set-piece, not a ring at every junction: the one nearest the harbour.
-    hx, hy = plan.harbour
-    centres = sorted(centres, key=lambda c: np.hypot(c[0] - hx, c[1] - hy))[:ROUND_COUNT]
-    for c in centres:
-        lines = {k: round_through(*v, c) for k, v in lines.items()}
-    # Lock junction elevations across all routes so branches meet the main road at the exact
-    # same height (0.000 m step instead of +-2.6 m from independent z smoothing).
-    align_junction_heights(lines, cover)
-    rings = {f"ring{i}": ring_road(c) for i, c in enumerate(centres)}
-    rings = {k: (r, np.zeros(len(r), bool)) for k, r in rings.items()}
-    print(f"roundabouts: {[(round(c[0]), round(c[1])) for c in centres]}", flush=True)
+    rides = [ride_of(r, stretches(plan, lines[r["key"]][0])) for r in routes]
+    ride = {r["key"]: r for r in rides}
+    # Each ride's surface per point, then each edge's from the first ride along it.
+    kinds = {}
+    for k in keys:
+        line = lines[k][0]
+        each = np.empty(len(line), object)
+        for kind, a, b in surfaces(
+            ride[k]["stretches"], len(line), trail_mask(plan, line), line[:, 2]
+        ):
+            each[a:b] = kind
+        kinds[k] = each
+    ekind = edge_kinds(plan, net, keys, kinds)
+    halves = {}
+    for eid, e in net.edges.items():
+        for end, k in zip(("a", "b"), e.span(), strict=True):
+            halves[(eid, end)] = PATH_HALF if ekind[eid][k] == "path" else mi.ROAD_HALF
+    pads = net.build_pads(halves)
+    pad_path = {n: all(halves[(i, end)] == PATH_HALF for i, end in net.incident(n)) for n in pads}
+    rings = {n: pad_ring(net, n, pads[n]) for n in pads}
+    print(f"junction pads: {len(pads)}, {sum(p.area for p in pads.values()):.0f} m2", flush=True)
     dist = None
-    for key in cover:
-        d = carve(h, *lines[key])
+    for e in net.edges.values():
+        d = carve(h, e.xyz, e.bridge, closed=False)
         dist = d if dist is None else np.minimum(dist, d)
-    for ring_line, flat in rings.values():
-        dist = np.minimum(dist, carve(h, ring_line, flat))
-    for key in cover:
-        clear_road(h, lines[key][0])
-    for ring_line, _ in rings.values():
-        clear_road(h, ring_line)
+    for n in rings:
+        core = pads[n].buffer(-mi.ROAD_HALF)
+        core = core if not core.is_empty and core.geom_type == "Polygon" else pads[n].buffer(-1.0)
+        if core.is_empty or core.geom_type != "Polygon":
+            core = pads[n]
+        ring_in = pad_ring(net, n, core)
+        dist = np.minimum(dist, carve(h, ring_in, np.zeros(len(ring_in), bool)))
+    for e in net.edges.values():
+        clear_road(h, e.xyz, closed=False)
+    for n, ring in rings.items():
+        clear_road(h, ring)
+        x0, y0, x1, y1 = pads[n].buffer(0.5).bounds
+        gx, gy = np.meshgrid(np.arange(x0, x1, 1.0), np.arange(y0, y1, 1.0))
+        g = np.column_stack([gx.ravel(), gy.ravel()])
+        g = g[shapely.contains_xy(pads[n].buffer(0.5), g[:, 0], g[:, 1])]
+        clear_points(h, g, net.plane_z(n, g[:, 0], g[:, 1]))
     stems, small = paint_and_trees(plan, h, dist, raw - h)
     del raw
     del dist
@@ -1674,22 +1561,26 @@ def main():
     q.tofile(f"{OUT}/height.r16")
     del q
     Image.fromarray(small).save(f"{OUT}/layers.png")
-    rides = [ride_of(r, stretches(plan, lines[r["key"]][0])) for r in routes]
-    narrow = {
-        r["key"]: np.concatenate(
-            [
-                np.full(b - a, kind == "path")
-                for kind, a, b in surfaces(
-                    r["stretches"], len(lines[r["key"]][0]), z=lines[r["key"]][0][:, 2]
-                )
-            ]
-        )
-        for r in rides
-    }
-    sandy = {k: sandy_points(lines[k][0]) & narrow[k] for k in narrow}
-    print(f"paths on sand: {sum(int(v.sum()) for v in sandy.values())} m", flush=True)
-    road_distance({**lines, **rings}, narrow, sandy)
-    first = routes[0]["key"]
+    # The road distance map from the edges (open), the pads' cores (loose points) and their
+    # curbs (closed), each path's narrower.
+    dl, narrow, sandy, closed = {}, {}, {}, {}
+    esand = {}
+    for eid, e in net.edges.items():
+        key = f"edge{eid}"
+        dl[key] = (e.xyz, e.bridge)
+        narrow[key] = ekind[eid] == "path"
+        esand[eid] = sandy_points(e.xyz, closed=False) & narrow[key]
+        sandy[key] = esand[eid]
+        closed[key] = False
+    for n in pads:
+        half = PATH_HALF if pad_path[n] else mi.ROAD_HALF
+        pts = pad_core(pads[n], half)
+        dl[f"pad_{n}"] = (np.column_stack([pts, np.zeros(len(pts))]), None)
+        narrow[f"pad_{n}"] = np.full(len(pts), pad_path[n])
+        closed[f"pad_{n}"] = None
+    print(f"paths on sand: {sum(int(v.sum()) for v in esand.values())} m", flush=True)
+    road_distance(dl, narrow, sandy, closed)
+    first = keys[0]
     line, bridge = lines[first]
     info = {
         "size": RES,
@@ -1722,7 +1613,9 @@ def main():
         "rides": rides,
         "views": views(line, rides[0]["stretches"], plan),
     }
+    centres = [net.nodes[ROUNDABOUT].copy()] if ROUNDABOUT in pads else []
     info["views"] += round_views(lines, centres, plan)
+    info["views"] += junction_views(net, lines)
     fences, gates = field_fences(plan, h, lines, cover, stems)
     info["views"] += gate_views(gates)
     with open(f"{OUT}/info.json", "w") as f:
@@ -1731,88 +1624,93 @@ def main():
         if name.startswith(("road_", "far_")) and name.endswith(".gltf"):
             os.remove(f"{OUT}/{name}")
     count = {"asphalt": 0, "path": 0, "bridge": 0, "trail": 0}
-    # Pre-collect all branch junction endpoints so the primary road can break its solid edge line
-    # cleanly on the side where each branch enters.
-    branch_endpoints = []
-    seen = lines[cover[0]][0]
-    for key in cover[1:]:
-        here = lines[key][0]
-        n_here = len(here)
-        for a, b in extra_runs(here, seen):
-            ia, ib = a % n_here, b % n_here
-            pa = here[(a + min(6, max(b - a, 1))) % n_here]
-            pb = here[(b - min(6, max(b - a, 1))) % n_here]
-            branch_endpoints.append(
-                (float(here[ia, 0]), float(here[ia, 1]), float(pa[0]), float(pa[1]))
-            )
-            branch_endpoints.append(
-                (float(here[ib, 0]), float(here[ib, 1]), float(pb[0]), float(pb[1]))
-            )
-        seen = np.vstack([seen, here])
-    # The first covering route whole; each later one only where it leaves the earlier.
-    extra, done = [], None
-    for key in cover:
-        here, here_bridge = lines[key]
-        ride = next(r for r in rides if r["key"] == key)
-        centre = [(a * 100, b * 100, c * 100 + 2) for a, b, c in here]
-        spans = bridge_spans(here_bridge)
-        wear = road_wear(plan, here, here_bridge)
-        trail = trail_mask(plan, here)
-        if done is None:
-            ne = junction_edge_masks(here, branch_endpoints)
-            for surface, a, b in surfaces(ride["stretches"], len(centre), trail, here[:, 2]):
-                mesh_run(
-                    centre, a, b, surface, spans, count, wear=wear, sand=sandy.get(key), no_edge=ne
-                )
-            with open(f"{OUT}/trail.json", "w") as f:
-                json.dump(trail_dressing(here, trail, spans), f)
-            done = here
-            continue
-        kinds = surfaces(ride["stretches"], len(centre), trail, here[:, 2])
-        for a, b in extra_runs(here, done):
-            # Its surface where the run starts; the coast road's is asphalt all round.
-            surface = next(s for s, c, d in kinds if c <= a % len(centre) < d)
-            mesh_run(
-                centre,
-                a,
-                b,
-                surface,
-                spans,
-                count,
-                UNDER,
-                wear,
-                sandy.get(key),
-                fade_ends=True,
-            )
-            extra.append(here[np.arange(a, b + 1) % len(here)].round(2).tolist())
-        done = np.vstack([done, here])
-    for ring_line, _ in rings.values():
-        centre = [(a * 100, b * 100, c * 100 + 2) for a, b, c in ring_line]
-        mesh_run(centre, 0, len(centre), "asphalt", [], count, sink=UNDER)
-        extra.append(ring_line.round(2).tolist())
+    # Each edge once, from mouth to mouth, on its own surfaces.
+    for eid, e in net.edges.items():
+        k0, k1 = e.span()
+        n = len(e.xyz)
+        centre = [(a * 100, b * 100, c * 100 + 2) for a, b, c in e.xyz]
+        wear = road_wear(plan, e.xyz, e.bridge, closed=False)
+        s = np.arange(n, dtype=float)
+        lift = np.zeros(n)
+        for end, at in (("a", k0), ("b", k1)):
+            node = e.a if end == "a" else e.b
+            if node in pads and not pad_path[node]:
+                lift = np.maximum(lift, mi.smoothstep(10.0, 0.0, np.abs(s - at)))
+        each = ekind[eid]
+        runs, start = [], k0
+        for k in range(k0 + 1, k1 + 1):
+            if each[k] != each[start]:
+                runs.append((each[start], start, k))
+                start = k
+        runs.append((each[start], start, k1))
+        for kind, a, b in runs:
+            mesh_run(centre, a, b, kind, edge_spans(e.bridge), count, 0.0, wear, esand[eid], lift)
+    # Each junction's pad.
+    for n in pads:
+        surface = "path" if pad_path[n] else "asphalt"
+        half = PATH_HALF if pad_path[n] else mi.ROAD_HALF
+        wear = []
+        for i, end in net.incident(n):
+            e = net.edges[i]
+            wear.append(road_wear(plan, e.xyz, e.bridge, closed=False)[0 if end == "a" else -1])
+        sink = PATH_SINK - 2 if pad_path[n] else -2.0  # the edges' +2 cm, less a path's sink
+        mesh = net.pad_mesh(
+            n, half, float(np.mean(wear)), sink, BANK, PATH_SPREAD if pad_path[n] else 2.4
+        )
+        mesh.write(f"{OUT}/road_{surface}_{count[surface]:03d}.gltf")
+        count[surface] += 1
+    with open(f"{OUT}/trail.json", "w") as f:
+        dressing = trail_dressing(line, trail_mask(plan, line), bridge_spans(bridge))
+        wide = unary_union([p.buffer(1.0) for p in pads.values()])
+        dressing["lamps"] = [
+            q for q in dressing["lamps"] if not wide.contains(Point(q[0] / 100, q[1] / 100))
+        ]
+        json.dump(dressing, f)
     with open(f"{OUT}/roundabouts.json", "w") as f:
         json.dump(roundabouts(plan, centres), f)
     print(f"road pieces {count}", flush=True)
     hub_asphalt = None
     if "harbour" in lines:
-        h_line, h_bridge = lines["harbour"]
-        h_ride = next(r for r in rides if r["key"] == "harbour")
-        h_trail = trail_mask(plan, h_line)
-        h_mask = np.zeros(len(h_line), bool)
-        for surf, a, b in surfaces(h_ride["stretches"], len(h_line), h_trail, h_line[:, 2]):
-            if surf == "asphalt":
-                h_mask[a:b] = True
-        h_mask &= ~h_bridge
+        _h_line, h_bridge = lines["harbour"]
+        h_mask = (kinds["harbour"] == "asphalt") & ~h_bridge
         hub_asphalt = h_mask.tolist()
+    junctions = {}
+    for n in pads:
+        mouths = []
+        for i, end, left, right in net.mouths[n]:
+            e = net.edges[i]
+            p = e.from_node(end)
+            r = e.mouth[end]
+            into = p[r - 3, :2] - p[r, :2]
+            mouths.append(
+                {
+                    "edge": i,
+                    "xyz": p[r].round(3).tolist(),
+                    "yaw": round(math.degrees(math.atan2(into[1], into[0])), 2),
+                    "half": halves[(i, end)],
+                    "surface": ekind[i][r if end == "a" else len(p) - 1 - r],
+                    "left": np.asarray(left).round(3).tolist(),
+                    "right": np.asarray(right).round(3).tolist(),
+                }
+            )
+        junctions[n] = {
+            "xyz": net.nodes[n].round(3).tolist(),
+            "plane": list(net.planes[n]),
+            "surface": "path" if pad_path[n] else "asphalt",
+            "curb": rings[n].round(2).tolist(),
+            "mouths": mouths,
+        }
     with open(f"{OUT}/routes.json", "w") as f:
         json.dump(
             {
                 "island": line.round(2).tolist(),
                 "bridges": bridge_spans(bridge),
-                # Every route at 1 m, and the road only the later covering routes ride.
+                # Every route at 1 m, and every road (each edge whole, each pad's curb).
                 "routes": {k: v[0].round(2).tolist() for k, v in lines.items()},
-                "extra": extra,
+                "extra": [e.xyz.round(2).tolist() for e in net.edges.values()]
+                + [r.round(2).tolist() for r in rings.values()],
                 "hub_asphalt": hub_asphalt,
+                "junctions": junctions,
             },
             f,
         )
@@ -1824,12 +1722,12 @@ def main():
     with open(f"{OUT}/props.json", "w") as f:
         json.dump(gates, f)
     grade = np.diff(line[:, 2])
-    kinds = {k: sum(t[0] == k for t in stems) for k in sorted({t[0] for t in stems})}
+    kinds_n = {k: sum(t[0] == k for t in stems) for k in sorted({t[0] for t in stems})}
     print(
         f"{OUT}: ground {h.min():.0f}..{h.max():.0f} m; {first} {len(line) / 1000:.1f} km,"
         f" {line[:, 2].min():.0f}..{line[:, 2].max():.0f} m, steepest"
         f" {np.abs(ndimage.uniform_filter1d(grade, 100, mode='wrap')).max() * 100:.1f}% over 100 m;"
-        f" {len(stems)} trees {kinds}"
+        f" {len(stems)} trees {kinds_n}"
     )
     for r in rides:
         km = sum(m for _, m in r["stretches"]) / 1000

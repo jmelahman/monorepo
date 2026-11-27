@@ -77,7 +77,7 @@ history, not instructions; don't work from them.
 ## Building the world
 
 The generators are numpy scripts in `scripts/`. Run them with
-`uv run -q --no-project --with numpy --with scipy --with pillow python -I`, only while the editor
+`uv run -q --no-project --with numpy --with scipy --with pillow --with shapely python -I`, only while the editor
 isn't importing, and never as a "check".
 
 1. `make_chain.py` → `/workspace/ue/world_gen/hub`: the islands, their heights and the roads.
