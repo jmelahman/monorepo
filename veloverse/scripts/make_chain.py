@@ -1,38 +1,21 @@
-"""The world as islands round a hub: Harbour Isle, the coast and harbour island, in the middle,
-and one island per biome round it, each joined to it by two bridges (12 Nov, the user: "go the
-Wattopia approach where each biome is a separate island", then "put the beach/coast island in
-the middle which allows for more varied routes", such as forest to coast to mountain without the
-desert).
+"""Watopia-style organic 2-landmass archipelago and intersecting road-graph generator for L_World.
 
-This is a world plan in make_world.py's layout, so make_world_level.py builds it as L_World
-(OC_PLAN=/workspace/ue/world_gen/hub, its default). It is laid out at the built world's own size:
-28.4 km a side, which the landscape's 4065 samples cover at 7 m.
+Replaces the symmetrical 5-oval hub-and-spokes layout with two irregular, believable landmasses
+separated by a winding northern sound:
+  1. The Southern Mainland: Harbour City + Lakefront Trail + 606 urban loop on a sheltered south
+     bay, flowing organically west into Big Sur coastal cliffs & Greenwood's forested valleys, and
+     northeast onto The Moor's wind-swept highland plateau and sea cliffs.
+  2. The Northern Alpine Massif: Vael's rocky alpine peaks & pine valleys joined directly by a
+     high mountain pass and northern fjord road to Frostholm's snow-draped Nordic ridges & chalets,
+     linked to the Mainland by two hero suspension/cable-stayed bridges.
 
-Run: uv run -q --no-project --with numpy --with scipy --with pillow python -I
-scripts/make_chain.py. Takes about a minute. Writes to OUT:
-- height.npy: heights in metres, float32, RES x RES, rows along Y (X east, Y south, the origin in
-  the middle, as Unreal's);
-- weights.npz: each biome's share of the ground, float16, at the same grid;
-- roads.json: {"routes": [{"key", "title", "blurb", "islands", "xyz": [[x, y, z], ...] every
-  STEP m from the harbour quay, "bridges": [[first, last] indices]}]}, the default first;
-- world.json: the grid, the islands, the landmarks, each route's length and climb;
-- preview.png and preview_small.jpg: the map shaded and coloured by biome, with the roads.
-
-How it fits together:
-- `ISLANDS` places each island: a warped ellipse, with lobes and coves from noise, and its own
-  ground (`island_heights`): low rolling coast round the harbour, wooded hills, a high moor
-  ending in cliffs, a mountain with ridges, and desert with mesas.
-- `coast_road` rings Harbour Isle COAST_IN from its shore, through the harbour quay. Each petal
-  has a `Spur`: off the coast road over one bridge (sited where the strait is narrowest, clear of
-  the harbour), the long way round the island through its hills, and back over the other.
-- Each road's heights are worked out once (`heights`), the spurs pinned to the coast road, so
-  every route over a road agrees. A route (`assemble`) is the coast road from the quay, turning
-  onto the spurs of the islands it visits, its junctions rounded: any set of islands is a loop
-  with no road ridden twice.
-- A road's height is the ground's, smoothed and held to make_island.MAX_GRADE; a bridge's deck
-  runs level-ish between its ends, at least BRIDGE_CLEAR over the sea.
+The road network is a true node-and-edge graph (18 junctions, 26 edges) supporting rich Watopia-
+style loops, figure-8s, cross-island shortcuts, and an urban 606 mini-loop, while emitting the
+exact same schema (height.npy, weights.npz, roads.json, world.json, preview*.png/jpg) that
+make_world_level.py and make_features.py consume.
 """
 
+import itertools
 import json
 import math
 import os
@@ -46,143 +29,62 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_island as mi
 
 OUT = os.environ.get("OC_CHAIN_OUT", "/workspace/ue/world_gen/hub")
-EXTENT = 4064 * 7.0  # m: the landscape's 4065 samples at 7 m
-RES = 2033  # 14 m a sample; make_world_level adds the finer detail
+EXTENT = 4064 * 7.0  # m: 28.448 km landscape (4065 samples at 7 m)
+RES = 2033  # 14 m a sample; make_world_level adds finer detail
 SPACING = EXTENT / (RES - 1)
 STEP = 10.0  # m between road points
-SEED = 12
-MAP_EDGE = EXTENT / 2 - 500  # no land past this from the middle
+SEED = 42
+MAP_EDGE = EXTENT / 2 - 600
 
-
-# name: centre (m), radii (m), turn (degrees), biome. Harbour Isle is the hub, in the middle;
-# the others are its petals, round it clockwise from the harbour (the user, 12 Nov: "put the
-# beach/coast island in the middle which allows for more varied routes"). A petal's first radius
-# runs along the hub's shore, its second away from it.
-def _petal(name, angle, distance, radii, biome):
-    a = math.radians(angle)
-    return (name, (distance * math.cos(a), distance * math.sin(a)), radii, angle - 90, biome)
-
-
-ISLANDS = [
-    ("Harbour Isle", (0.0, 0.0), (4600, 4300), 0, "town"),
-    _petal("Greenwood", 142, 6900, (4300, 3300), "forest"),
-    _petal("Vael", 225, 7500, (4700, 3700), "mountain"),
-    _petal("The Moor", 315, 7200, (4200, 3300), "heath"),
-    _petal("Frostholm", 38, 7100, (4300, 3300), "snow"),
-]
-HUB = 0
-# Peninsulas: island, the angle (degrees, in its own frame) and radius they leave from, length and
-# half-width (m). A petal's 90 degrees points away from the hub; none point at it.
-CAPES = [
-    (0, 0, 0.8, 1800, 600),
-    (0, 180, 0.8, 1800, 600),
-    (0, 270, 0.85, 1400, 500),
-    (1, 40, 0.8, 2200, 650),
-    (1, 150, 0.8, 1600, 450),
-    (2, 60, 0.85, 2000, 700),
-    (2, 160, 0.85, 1500, 520),
-    (3, 30, 0.8, 1800, 600),
-    (3, 130, 0.8, 1500, 420),
-    (4, 50, 0.8, 2400, 650),
-    (4, 150, 0.8, 1500, 420),
-]
 BIOMES = ("town", "meadow", "forest", "heath", "mountain", "snow")
 COLOURS = {
     "town": (170, 150, 140),
-    "meadow": (120, 160, 80),
-    "forest": (55, 100, 50),
-    "heath": (150, 122, 132),
-    "mountain": (125, 120, 118),
-    "snow": (225, 235, 245),
+    "meadow": (118, 158, 78),
+    "forest": (52, 98, 48),
+    "heath": (148, 120, 130),
+    "mountain": (122, 118, 115),
+    "snow": (225, 236, 248),
 }
-# The harbour: its bay, cut into Harbour Isle's south shore (centre m, radii m), and the town
-# round it (radius m).
-HARBOUR_BAY = ((200, 2600), (1100, 850))
-TOWN_REACH = 2200.0
-PEAK = 1150.0  # m: Vael's summit, seen from the other islands (13 Nov, the AAA review)
-BRIDGE_CLEAR = 9.0  # m: a bridge's deck over the sea, at least
-LANDFALL = 260.0  # m inland of a petal's shore where its bridge's road meets the island's
-COAST_IN = 24.0  # m: the hub's coast road in from the shore (hugging the water closely)
-# The hub's cliffed shore (Big Sur / California State Route 1): most of Harbour Isle's outer coast
-# away from the harbour rises sharply in SEA_CLIFF m to a 15-40 m bluff top that tilts inland,
-# keeping the road perched just CLIFF_IN m from the sheer drop-off with the ocean right below.
-SEA_CLIFF = (18.0, 15.0, 40.0)  # m: the face's run inland, the top's lowest and highest
-CLIFF_TILT = 0.03  # the top's rise inland, from the edge
-# m to another island's shore: start cliffs early so most of the outer coast is dramatic Big Sur.
-CLIFF_OPEN = (220.0, 480.0, 750.0)
-CLIFF_IN = (10.0, 16.0)  # m: the coast road from a cliff's edge, least and most
-# m: how far either side of the line from the hub to a petal its two bridges may run; each takes
-# the narrowest crossing in that range.
-BRIDGE_APART = (600.0, 2800.0)
-HARBOUR_CLEAR = 500.0  # m: no bridge comes ashore this near the harbour bay's edge
-LEAD = 60.0  # m of road from the coast road to a bridge's deck
-CORNER = 50.0  # m: a junction's turn rounded over this either side
-# The routes, the first the level's default: key, title, blurb, the petals they visit.
-ROUTES = [
-    # Must stay first so the default route carries all 8 bridges for make_features.py; the in-game
-    # Choose a route menu sorts routes shortest -> longest automatically.
-    (
-        "tour",
-        "The Grand Tour",
-        "Every island: out from the harbour to Greenwood, Vael, The Moor and Frostholm in turn.",
-        ("Greenwood", "Vael", "The Moor", "Frostholm"),
-    ),
-    (
-        "harbour",
-        "Harbour Isle",
-        "Chicago Lakefront Trail, the 606 viaduct, and Big Sur cliffs round the central island.",
-        (),
-    ),
-    (
-        "woods_peaks",
-        "Woods and Peaks",
-        "The forest, back over Harbour Isle, then the mountain.",
-        ("Greenwood", "Vael"),
-    ),
-    ("highlands", "The Highlands", "The mountain, then the moor.", ("Vael", "The Moor")),
-    ("east", "Heath and Frost", "The moor, then the snow island.", ("The Moor", "Frostholm")),
+
+# Global archipelago rotation (degrees): tilts the two landmasses SW->NE (`//`) so they read
+# like a natural Pacific-NW / Nordic archipelago rather than two horizontal bars (`=`).
+MAP_ROT_DEG = -34.0
+_RCOS = math.cos(math.radians(MAP_ROT_DEG))
+_RSIN = math.sin(math.radians(MAP_ROT_DEG))
+
+
+def _rot_pt(x, y):
+    """Rotate local archipelago coordinates (x, y) into world coordinates (SW->NE tilt)."""
+    return (x * _RCOS - y * _RSIN, x * _RSIN + y * _RCOS)
+
+
+def _unrot_xy(x, y):
+    """Inverse-rotate world grids (x, y) into local archipelago coordinates."""
+    return (x * _RCOS + y * _RSIN, -x * _RSIN + y * _RCOS)
+
+
+# Sheltered crescent harbour bay on the south-central coast of the Mainland (local frame)
+HARBOUR_BAY = ((200.0, 4850.0), (1650.0, 1150.0))
+TOWN_REACH = 2400.0
+PEAK_VAEL = 1120.0
+PEAK_FROST = 620.0
+BRIDGE_CLEAR = 11.0
+COAST_IN = 28.0
+SEA_CLIFF = (18.0, 18.0, 46.0)
+CLIFF_TILT = 0.03
+CORNER = 50.0
+
+WANDER = ((180, 6), (320, 13), (520, 22), (1050, 38))
+CONTOUR = {"rounds": 6, "reach": 75.0, "offset_cost": 0.12, "smooth_m": 110.0, "hold": 320.0}
+
+# Named regions (for world.json landmarks & compatibility with make_features.py)
+ISLANDS = [
+    ("Harbour Isle", (200.0, 2600.0), (4200, 2800), 0, "town"),
+    ("Greenwood", (-5600.0, 1400.0), (4200, 3400), -18, "forest"),
+    ("Vael", (-4400.0, -5600.0), (4600, 3400), 14, "mountain"),
+    ("The Moor", (5800.0, 1000.0), (4200, 3400), 22, "heath"),
+    ("Frostholm", (4200.0, -5500.0), (4400, 3400), -16, "snow"),
 ]
-# Regional loops that stay 100% inside their own island and start right in their region (no detour
-# round Harbour Isle).
-ISLAND_ROUTES = [
-    (
-        "greenwood_woods",
-        "Greenwood Loop",
-        "Round the forest island under the trees, starting and staying in Greenwood.",
-        "Greenwood",
-    ),
-    (
-        "vael_high",
-        "Vael Loop",
-        "Over the alpine saddle under the summit, starting and staying on Vael.",
-        "Vael",
-    ),
-    (
-        "moor_round",
-        "Moor Loop",
-        "The highland tors and wind farm, starting and staying on The Moor.",
-        "The Moor",
-    ),
-    (
-        "frost_round",
-        "Frostholm Loop",
-        "Plowed winter passes through snow-draped pines and alpine chalets.",
-        "Frostholm",
-    ),
-]
-# The back road leaves the long road BACK_IN m in from each landfall, and keeps to BACK_RADIUS of
-# the island's radii (the bridges' landfalls are nearer the shore).
-BACK_IN = 450.0
-BACK_RADIUS = (0.5, 0.62)
-# The road's sideways waves on an island: wavelength, m.
-# 13 Nov: the two short waves give bends at eye level (the AAA review: "a dead-straight ribbon");
-# the tightest they make together is about 60 m in radius.
-WANDER = ((170, 7), (300, 14), (420, 22), (900, 40), (1700, 60))
-# The contour pass (contour()): each island leg nudged sideways, up to REACH m a round, toward
-# ground at the road's own level, so it bends round spurs and into side valleys the way a road
-# built to the land does, rather than cutting straight through. OFFSET_COST: m of height
-# mismatch a metre of sideways move is worth; HOLD: m at each end held still (the bridges).
-CONTOUR = {"rounds": 8, "reach": 80.0, "offset_cost": 0.1, "smooth_m": 120.0, "hold": 700.0}
 
 
 def grid():
@@ -190,112 +92,255 @@ def grid():
     return np.meshgrid(c, c, indexing="xy")
 
 
-def local(x, y, island):
-    _, (cx, cy), (rx, ry), turn, _ = island
-    a = math.radians(turn)
+def sample(a, xy, order=1):
+    col = xy[:, 0] / SPACING + (RES - 1) / 2
+    row = xy[:, 1] / SPACING + (RES - 1) / 2
+    return ndimage.map_coordinates(a, [row, col], order=order, mode="nearest")
+
+
+def _smin(a, b, k=0.22):
+    """Smooth polynomial minimum for organic continent lobe blending."""
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    return b * (1.0 - h) + a * h - k * h * (1.0 - h)
+
+
+def _ellipse_d(x, y, cx, cy, rx, ry, deg):
+    a = math.radians(deg)
     dx, dy = x - cx, y - cy
     u = dx * math.cos(a) + dy * math.sin(a)
     v = -dx * math.sin(a) + dy * math.cos(a)
-    return u / rx, v / ry
+    return np.hypot(u / rx, v / ry)
 
 
-def island_field(x, y, i):
-    """Under 1 on island i, about 1 per radius out: a warped ellipse with lobes and coves."""
-    island = ISLANDS[i]
-    s = SEED + 20 * i
-    wx = x + 1000 * (mi.fbm(x, y, 3000, 4, s) - 0.5) * 2
-    wy = y + 1000 * (mi.fbm(x, y, 3000, 4, s + 1) - 0.5) * 2
-    u, v = local(wx, wy, island)
-    d = np.hypot(u, v)
-    for k, angle, at, length, half in CAPES:
-        if k != i:
-            continue
-        # A capsule from the island out: its field is 1 at `half` from its line.
-        a = math.radians(angle)
-        p0 = ellipse_point(i, a, at)
-        p1 = ellipse_point(i, a, at + length / min(island[2]))
-        seg = p1 - p0
-        t = np.clip(((wx - p0[0]) * seg[0] + (wy - p0[1]) * seg[1]) / (seg @ seg), 0, 1)
-        gap = np.hypot(wx - p0[0] - seg[0] * t, wy - p0[1] - seg[1] * t)
-        d = np.minimum(d, gap / (half * (1.15 - 0.55 * t)))
-    d = d + 0.36 * (mi.fbm(x, y, 3400, 3, s + 2) - 0.5) * 2  # lobes and bays
-    d = d + 0.14 * (mi.fbm(x, y, 900, 4, s + 3) - 0.5) * 2  # coves and points
-    if island[4] == "town":
-        (bx, by), (brx, bry) = HARBOUR_BAY
-        d = d + 2.2 * np.exp(-(((x - bx) / brx) ** 2 + ((y - by) / bry) ** 2))
-    return d.astype(np.float32)
+def _lobe_union(x, y, lobes, k=0.24):
+    d = _ellipse_d(x, y, *lobes[0])
+    for lobe in lobes[1:]:
+        d = _smin(d, _ellipse_d(x, y, *lobe), k=k)
+    return d
 
 
-def island_heights(x, y, i, d):
-    """Island i's ground (m) before the coast falls to the sea; `d` is its field."""
-    biome = ISLANDS[i][4]
-    s = SEED + 20 * i + 7
-    inner = np.clip(1 - d, 0, 1)  # 0 at the shore, 1 in the middle
+def terrain():
+    """Organic 2-landmass heightfield, biome weights, sea cliffs, and inland distance."""
+    xw, yw = grid()
+    # Evaluate landmass silhouettes in the rotated `//` archipelago frame (x, y), while keeping
+    # climate latitude tied to true world North (-yw)!
+    x, y = _unrot_xy(xw, yw)
+    # Post-Pangaea tectonic rift: build ONE organic proto-continent, then split it along a
+    # jagged interlocking rift curve and pull the Northern Alpine Massif & Southern Mainland
+    # apart by ~1,050 m so every headland on one shore matches a complementary cove on the other!
+    rift_y = (
+        -2050.0
+        - 0.10 * x
+        + 540.0 * np.sin(x / 2200.0 + 0.5)
+        + 310.0 * np.sin(x / 980.0 - 0.9)
+        + 520.0 * (mi.fbm(x, np.zeros_like(x), 1900, 3, SEED + 88) - 0.5) * 2
+    )
+    half_gap = 520.0  # ~1,040 m tectonic sound between interlocking jigsaw shores
+    is_north = y < rift_y
+    in_rift = np.abs(y - rift_y) < half_gap
+    # Shift coordinates back together across the rift to evaluate the pre-split proto-continent!
+    y_pre = np.where(is_north, y + half_gap, y - half_gap)
+
+    # Multi-scale domain warp evaluated in the pre-rift frame so coastlines & ridges match across it
+    wx = x + 1350 * (mi.fbm(x, y_pre, 4200, 4, SEED + 1) - 0.5) * 2
+    wy = y_pre + 1350 * (mi.fbm(x, y_pre, 4200, 4, SEED + 2) - 0.5) * 2
+    wx = wx + 420 * (mi.fbm(x, y_pre, 1300, 3, SEED + 3) - 0.5) * 2
+    wy = wy + 420 * (mi.fbm(x, y_pre, 1300, 3, SEED + 4) - 0.5) * 2
+
+    # Single unified proto-continent (Southern Mainland + more compact Northern Alpine Massif)
+    proto_lobes = [
+        # Southern Mainland lobes (Harbour, Big Sur SW peninsula, Greenwood, The Moor)
+        (300.0, 2350.0, 4100.0, 2700.0, -10.0),  # Harbour & Central Coast
+        (-4900.0, 4350.0, 3500.0, 2100.0, 34.0),  # Big Sur Long SW Peninsula
+        (-7300.0, 1150.0, 3400.0, 3300.0, -28.0),  # Greenwood West Forest
+        (-3600.0, -650.0, 3500.0, 2500.0, 14.0),  # West Rift Bridgehead
+        (4600.0, 1950.0, 3300.0, 2100.0, -24.0),  # South Moor Coast
+        (7600.0, -350.0, 3400.0, 3100.0, 32.0),  # East Moor Sea Cliffs
+        (3800.0, -1050.0, 3200.0, 2400.0, -14.0),  # East Rift Bridgehead
+        # Compact Northern Alpine Massif lobes (~25% tighter for punchier climbs)
+        (-4200.0, -4000.0, 3400.0, 2450.0, 24.0),  # Vael Main Massif
+        (-6100.0, -5550.0, 2200.0, 1450.0, -34.0),  # West Vael Glacier Cape
+        (-150.0, -4800.0, 2800.0, 2100.0, 8.0),  # High Alpine Saddle
+        (3600.0, -4900.0, 3300.0, 2400.0, -24.0),  # Frostholm Glacial Massif
+        (6100.0, -4150.0, 2250.0, 1550.0, 36.0),  # East Frostholm Fjord Hook
+    ]
+    d_pair = _lobe_union(wx, wy, proto_lobes, k=0.30)
+
+    # Carve sheltered Harbour Bay + organic coves/fjords into the proto-continent
+    (bx, by), (brx, bry) = HARBOUR_BAY
+    d_pair = d_pair + 1.85 * np.exp(
+        -(((x - bx) / brx) ** 2 + ((y_pre - (by - half_gap)) / bry) ** 2)
+    )
+    d_pair = d_pair + 0.95 * np.exp(-(((x + 9800) / 1600) ** 2 + ((y_pre - 3050) / 1100) ** 2))
+    d_pair = d_pair + 0.85 * np.exp(-(((x - 10100) / 1500) ** 2 + ((y_pre - 1850) / 1000) ** 2))
+    d_pair = d_pair + 0.85 * np.exp(-(((x - 300) / 1150) ** 2 + ((y_pre + 7650) / 1500) ** 2))
+    d_pair = d_pair + 0.70 * np.exp(-(((x - 7400) / 1200) ** 2 + ((y_pre + 6050) / 1000) ** 2))
+
+    # Fine coastal detail noise (coves & headlands)
+    coast_n = 0.16 * (mi.fbm(x, y_pre, 1600, 3, SEED + 11) - 0.5) * 2
+    coast_n = coast_n + 0.08 * (mi.fbm(x, y_pre, 520, 3, SEED + 12) - 0.5) * 2
+    d_pair = d_pair + coast_n
+
+    # Split cleanly along the jagged tectonic rift (interlocking puzzle-piece strait!)
+    land = (d_pair < 1.0) & (~in_rift) & (np.maximum(np.abs(xw), np.abs(yw)) < MAP_EDGE)
+    land = ndimage.binary_fill_holes(land)
+
+    inland = ndimage.distance_transform_edt(land) * SPACING
+    offshore = ndimage.distance_transform_edt(~land) * SPACING
+
+    # Organic biome weights (blended smoothly by geography, zero hard oval lines!)
+    # Warped coordinates for natural meandering biome boundaries
+    bx_w = x + 900.0 * (mi.fbm(x, y, 2800, 3, SEED + 21) - 0.5) * 2
+    by_w = y + 900.0 * (mi.fbm(x, y, 2800, 3, SEED + 22) - 0.5) * 2
+
+    # Mainland biomes: Town (Harbour), Meadow (Coast/Big Sur), Forest (Greenwood), Heath (Moor)
+    dist_harb = np.hypot(x - bx, y - (by - 1500.0))
+    w_town = (~is_north).astype(np.float32) * mi.smoothstep(
+        TOWN_REACH * 1.15, TOWN_REACH * 0.55, dist_harb
+    )
+    # Greenwood dominates west (x < -1600), Moor east (x > +1800), Coast/Meadow in between & south
+    w_forest_raw = mi.smoothstep(-900.0, -3200.0, bx_w) * mi.smoothstep(5400.0, 2600.0, by_w)
+    w_heath_raw = mi.smoothstep(1200.0, 3400.0, bx_w) * mi.smoothstep(4800.0, 2200.0, by_w)
+    w_meadow_raw = np.clip(1.0 - w_forest_raw - w_heath_raw, 0.0, 1.0)
+    # Keep Big Sur southern headland coastal meadow
+    bigsur_strip = mi.smoothstep(3200.0, 4400.0, by_w) * mi.smoothstep(-800.0, -2400.0, bx_w)
+    w_meadow_raw = np.clip(w_meadow_raw + bigsur_strip * 0.85, 0.0, 1.0)
+    w_forest_raw = w_forest_raw * (1.0 - bigsur_strip * 0.85)
+
+    m_mask = (~is_north).astype(np.float32) * (1.0 - w_town)
+    m_sum = w_forest_raw + w_heath_raw + w_meadow_raw + 1e-6
+    w_forest = m_mask * w_forest_raw / m_sum
+    w_heath = m_mask * w_heath_raw / m_sum
+    w_meadow = m_mask * w_meadow_raw / m_sum
+
+    # Northern Massif: true world-latitude climate zoning — the tilted NE tip (Frostholm) is
+    # genuinely the northernmost Arctic-Alpine zone, while Vael forms the warmer SW alpine flank!
+    n_mask = is_north.astype(np.float32)
+    yw_w = yw + 900.0 * (mi.fbm(xw, yw, 2800, 3, SEED + 23) - 0.5) * 2
+    snow_blend = mi.smoothstep(3400.0, 5300.0, -yw_w)
+    w_mountain = n_mask * (1.0 - snow_blend)
+    w_snow = n_mask * snow_blend
+
+    weights = {
+        "town": w_town,
+        "meadow": w_meadow,
+        "forest": w_forest,
+        "heath": w_heath,
+        "mountain": w_mountain,
+        "snow": w_snow,
+    }
+    total = sum(weights.values()) + 1e-6
+    weights = {k: (v / total).astype(np.float32) for k, v in weights.items()}
+
+    # Build rich, biome-appropriate elevation
+    inner = np.clip(1.0 - d_pair, 0.0, 1.0)
     rise = mi.smoothstep(0.0, 0.55, inner)
-    roll = lambda w, a, k: a * (mi.fbm(x, y, w, 4, s + k) - 0.5) * 2  # noqa: E731
-    if biome == "town":
-        # Farmland: long low swells and rolling fields, highest inland of the harbour.
-        h = 12 + 75 * rise * mi.fbm(x, y, 2200, 3, s) + roll(800, 22, 1) + roll(380, 7, 2)
-    elif biome == "forest":
-        h = (
-            25
-            + 170 * rise * (0.35 + mi.fbm(x, y, 2400, 4, s))
-            + roll(900, 30, 1)
-            + roll(420, 10, 2)
-        )
-    elif biome == "heath":
-        # A moor: a high rolling plateau that ends in sea cliffs, with tors (crags) on its tops.
-        h = 60 + 190 * mi.smoothstep(0.0, 0.3, inner) + 70 * mi.fbm(x, y, 1600, 4, s)
-        h = h + roll(700, 22, 1) + 18 * mi.ridged(x, y, 300, 3, s + 2) * rise
-    elif biome == "mountain":
-        u, v = local(x, y, ISLANDS[i])
-        peak = np.exp(-((u + 0.05) ** 2 / 0.20 + (v + 0.12) ** 2 / 0.30))
-        ridges = mi.ridged(x, y, 1700, 5, s)
-        h = 50 + 140 * rise + (PEAK - 120) * peak * (0.65 + 0.35 * ridges)
-        h = h + 160 * rise * ridges * (1 - peak) + roll(800, 18, 1)
-    else:  # snow (Frostholm): Nordic alpine ridges, glacial valleys, and a central snow peak
-        u, v = local(x, y, ISLANDS[i])
-        peak = np.exp(-((u - 0.08) ** 2 / 0.24 + (v + 0.05) ** 2 / 0.28))
-        ridges = mi.ridged(x, y, 1500, 4, s)
-        h = 35 + 120 * rise + 420 * peak * (0.68 + 0.32 * ridges)
-        h = h + 110 * rise * ridges * (1 - peak) + roll(750, 18, 1) + roll(320, 6, 2)
-    return h
+    roll = lambda w_m, a, k: a * (mi.fbm(x, y, w_m, 4, SEED + 30 + k) - 0.5) * 2  # noqa: E731
 
+    h_town = 8.0 + 38.0 * rise * mi.fbm(x, y, 2000, 3, SEED + 40) + roll(700, 12, 1)
+    h_meadow = 18.0 + 70.0 * rise * mi.fbm(x, y, 2200, 3, SEED + 41) + roll(800, 18, 2)
+    h_forest = (
+        28.0
+        + 175.0 * rise * (0.35 + mi.fbm(x, y, 2400, 4, SEED + 42))
+        + roll(850, 28, 3)
+        + roll(380, 9, 4)
+    )
+    h_heath = (
+        65.0
+        + 195.0 * mi.smoothstep(0.0, 0.32, inner)
+        + 68.0 * mi.fbm(x, y, 1600, 4, SEED + 43)
+        + roll(700, 20, 5)
+        + 20.0 * mi.ridged(x, y, 320, 3, SEED + 44) * rise
+    )
+    # Vael peak + ridges (scaled to compact northern massif)
+    v_peak = np.exp(-(((x + 3900.0) / 1950.0) ** 2 + ((y + 4900.0) / 1700.0) ** 2))
+    v_ridges = mi.ridged(x, y, 1450, 5, SEED + 45)
+    h_mountain = (
+        45.0
+        + 145.0 * rise
+        + (PEAK_VAEL - 150.0) * v_peak * (0.65 + 0.35 * v_ridges)
+        + 165.0 * rise * v_ridges * (1.0 - v_peak)
+        + roll(750, 18, 6)
+    )
+    # Frostholm peak + glacial ridges
+    f_peak = np.exp(-(((x - 3500.0) / 2000.0) ** 2 + ((y + 5100.0) / 1700.0) ** 2))
+    f_ridges = mi.ridged(x, y, 1500, 4, SEED + 46)
+    h_snow = (
+        38.0
+        + 130.0 * rise
+        + (PEAK_FROST - 120.0) * f_peak * (0.68 + 0.32 * f_ridges)
+        + 125.0 * rise * f_ridges * (1.0 - f_peak)
+        + roll(700, 16, 7)
+    )
 
-def mesas(x, y, i):
-    """Red Sands' mesas and buttes: flat tops on steep walls, (centre as a fraction of the radii,
-    radius m, height m)."""
-    out = np.zeros_like(x)
-    for (fu, fv), radius, height in (
-        ((0.35, -0.45), 900, 110),
-        ((-0.3, -0.15), 520, 80),
-        ((0.15, 0.35), 700, 95),
-        ((-0.45, 0.45), 300, 70),
-        ((0.55, 0.2), 260, 60),
-    ):
-        _, (cx, cy), (rx, ry), turn, _ = ISLANDS[i]
-        a = math.radians(turn)
-        px = cx + fu * rx * math.cos(a) - fv * ry * math.sin(a)
-        py = cy + fu * rx * math.sin(a) + fv * ry * math.cos(a)
-        r = np.hypot(x - px, y - py) * (1 + 0.25 * (mi.fbm(x, y, 500, 3, SEED + 99) - 0.5))
-        out = np.maximum(out, height * mi.smoothstep(radius * 1.15, radius * 0.85, r))
-    return out
+    h = (
+        weights["town"] * h_town
+        + weights["meadow"] * h_meadow
+        + weights["forest"] * h_forest
+        + weights["heath"] * h_heath
+        + weights["mountain"] * h_mountain
+        + weights["snow"] * h_snow
+    )
+
+    # Cliffs on Moor, Vael, Frostholm, and Big Sur southern headland; gentle beaches elsewhere
+    cliffy = np.clip(weights["heath"] + weights["mountain"] + weights["snow"], 0.0, 1.0)
+    cliff = np.clip(cliffy * (0.55 + 0.85 * (mi.fbm(x, y, 1400, 3, SEED + 61) - 0.5)), 0.0, 1.0)
+    fall = 680.0 + (115.0 - 680.0) * cliff
+    beach = 2.5 + 1.5 * mi.fbm(x, y, 400, 2, SEED + 62)
+    h = beach + (np.maximum(h, 4.0) - beach) * mi.smoothstep(0.0, 1.0, inland / fall)
+
+    # Big Sur coastal cliffs on both the SW peninsula and the SE bluffs away from Harbour Bay
+    away_harb = mi.smoothstep(TOWN_REACH * 0.80, TOWN_REACH * 1.20, np.hypot(x - bx, y - by))
+    bigsur_cliff = (~is_north) & land & (y > 900.0) & ((x < -1100.0) | (x > 1600.0))
+    sea_cliff = bigsur_cliff.astype(np.float32) * away_harb
+    run, low, high = SEA_CLIFF
+    top = low + (high - low) * mi.fbm(x, y, 900, 2, SEED + 64)
+    shaped = top * mi.smoothstep(0, run, inland) ** 0.6 + CLIFF_TILT * np.maximum(inland - run, 0)
+    h = h + (shaped - h) * sea_cliff * mi.smoothstep(850, 350, inland)
+    cliff = np.maximum(cliff, sea_cliff)
+
+    # Hydraulic erosion (strongest on alpine massif & moor, gentle around Harbour)
+    bite_w = (
+        0.30 * weights["town"]
+        + 0.45 * weights["meadow"]
+        + 0.60 * weights["forest"]
+        + 0.72 * weights["heath"]
+        + 1.00 * weights["mountain"]
+        + 0.85 * weights["snow"]
+    )
+    k = bite_w * mi.smoothstep(TOWN_REACH * 0.5, TOWN_REACH, np.hypot(x - bx, y - by)) ** 0.5
+    k = k * land * mi.smoothstep(150, 700, inland)
+    h = np.where(land, np.maximum(erode(h, k), 2.5), h)
+
+    sea = -1.0 - 30.0 * mi.smoothstep(0, 1500, offshore)
+    h = np.where(land, h, sea).astype(np.float32)
+
+    # Region index for landmarks (0 Harbour, 1 Greenwood, 2 Vael, 3 Moor, 4 Frostholm)
+    which = np.full(h.shape, -1, dtype=np.int8)
+    b_idx = np.argmax(
+        np.stack(
+            [
+                weights["town"] + weights["meadow"],
+                weights["forest"],
+                weights["mountain"],
+                weights["heath"],
+                weights["snow"],
+            ]
+        ),
+        axis=0,
+    )
+    which = np.where(land, b_idx, -1).astype(np.int8)
+    return h, land, which, weights, cliff, inland
 
 
 def erode(h, strength, seed=SEED + 77, drops=1_600_000, batch=200_000, steps=48):
-    """Hydraulic erosion (13 Nov, the AAA review: "smooth fbm lumps, no erosion"): droplets
-    rain on the land, run downhill picking up ground where they speed up and dropping it where
-    they slow, so slopes gain gullies, spurs and fans. `strength` (0..1 per sample) scales what
-    a droplet may cut there; 0 leaves the ground alone. Vectorised: a batch of droplets moves a
-    step at a time. Heights are worked in grid cells (m / SPACING), so slopes are plain ratios."""
     rng = np.random.default_rng(seed)
     g = (h / SPACING).astype(np.float64)
     k = strength.astype(np.float64)
     n = g.shape[0]
     inertia, capacity, min_slope = 0.05, 6.0, 0.004
     deposit, cut, evaporate, gravity = 0.3, 0.35, 0.02, 4.0
-    # Rain only where it may cut, weighted by it.
-    w = k.ravel() / k.sum()
+    w = k.ravel() / (k.sum() + 1e-12)
     for _ in range(drops // batch):
         cell = rng.choice(n * n, batch, p=w)
         px = (cell % n + rng.random(batch)).clip(0, n - 2.001)
@@ -333,11 +378,10 @@ def erode(h, strength, seed=SEED + 77, drops=1_600_000, batch=200_000, steps=48)
             dh = there - here
             cap = np.maximum(-dh, min_slope) * speed * water * capacity
             kk = k.ravel()[i00]
-            # Uphill or over capacity: drop some load (all that fills the pit when uphill).
             drop = np.where(dh > 0, np.minimum(dh, load), (load - cap) * deposit)
             drop = np.where((load > cap) | (dh > 0), drop, 0.0)
             take = np.where((load <= cap) & (dh <= 0), np.minimum((cap - load) * cut * kk, -dh), 0)
-            change = np.clip(drop - take, -0.25, 0.25) * alive  # at most 3.5 m a step
+            change = np.clip(drop - take, -0.25, 0.25) * alive
             load = load - change
             corners = (i00, i00 + 1, i00 + n, i00 + n + 1)
             shares = ((1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy)
@@ -348,149 +392,195 @@ def erode(h, strength, seed=SEED + 77, drops=1_600_000, batch=200_000, steps=48)
             px, py = nx, ny
             if not alive.any():
                 break
-    # Soften the single-cell pits and spikes the droplets leave.
     out = ndimage.gaussian_filter(g, 0.6) * SPACING
     moved = out - h
     print(f"erosion: cut {-moved.min():.0f} m, filled {moved.max():.0f} m at most", flush=True)
     return h + moved * (strength > 0)
 
 
-def terrain():
-    """Heights, land, the biome weights and each sample's island (-1 at sea)."""
-    x, y = grid()
-    fields = np.stack([island_field(x, y, i) for i in range(len(ISLANDS))])
-    which = np.argmin(fields, axis=0)
-    d = np.take_along_axis(fields, which[None], 0)[0]
-    # A strait wherever two islands' fields meet, so no two islands touch.
-    second = np.partition(fields, 1, axis=0)[1]
-    land = (d < 1.0) & (second - d > 0.08) & (np.maximum(np.abs(x), np.abs(y)) < MAP_EDGE)
-    land = ndimage.binary_fill_holes(land)  # no inland pits under the sea plane
-    inland = ndimage.distance_transform_edt(land) * SPACING
-    offshore = ndimage.distance_transform_edt(~land) * SPACING
-    h = np.zeros_like(x)
-    for i in range(len(ISLANDS)):
-        mine = which == i
-        h[mine] = island_heights(x[mine], y[mine], i, d[mine])
-    # Cliffs on the moor, the mountain and the snow island's seaward sides, beaches elsewhere.
-    cliffy = np.isin(
-        which, [k for k, isl in enumerate(ISLANDS) if isl[4] in ("heath", "mountain", "snow")]
-    )
-    cliff = np.clip(cliffy * (0.55 + 0.9 * (mi.fbm(x, y, 1400, 3, SEED + 61) - 0.5)), 0, 1)
-    fall = 700 + (110 - 700) * cliff
-    beach = 2.5 + 1.5 * mi.fbm(x, y, 400, 2, SEED + 62)
-    h = beach + (np.maximum(h, 4) - beach) * mi.smoothstep(0, 1, inland / fall)
-    # The hub's sea cliffs: in stretches a few km long, none near the harbour; the top held out to
-    # 400 m inland and eased back into the hills by 900.
-    (bx, by), _ = HARBOUR_BAY
-    run, low, high = SEA_CLIFF
-    patchy = mi.smoothstep(0.28, 0.38, mi.fbm(x, y, 2600, 2, SEED + 63))
-    away = mi.smoothstep(TOWN_REACH * 0.75, TOWN_REACH * 1.15, np.hypot(x - bx, y - by))
-    others = land & (which != HUB)
-    gap = ndimage.distance_transform_edt(~others) * SPACING
-    open_sea = mi.smoothstep(*CLIFF_OPEN[:2], gap)
-    patchy = np.maximum(patchy, mi.smoothstep(CLIFF_OPEN[2] - 300, CLIFF_OPEN[2], gap))
-    sea_cliff = (which == HUB) * land * patchy * away * open_sea
-    top = low + (high - low) * mi.fbm(x, y, 900, 2, SEED + 64)
-    shaped = top * mi.smoothstep(0, run, inland) ** 0.6 + CLIFF_TILT * np.maximum(inland - run, 0)
-    h = h + (shaped - h) * sea_cliff * mi.smoothstep(900, 400, inland)
-    cliff = np.maximum(cliff, sea_cliff)
-    # Erosion: hardest on the mountain, least round the harbour; the shore and the sea untouched.
-    bite = {"town": 0.35, "forest": 0.6, "heath": 0.7, "mountain": 1.0, "snow": 0.85}
-    k = np.array([bite[isl[4]] for isl in ISLANDS], np.float32)[which]
-    (bx, by), _ = HARBOUR_BAY
-    k = k * mi.smoothstep(TOWN_REACH * 0.5, TOWN_REACH, np.hypot(x - bx, y - by)) ** 0.5
-    k = k * land * mi.smoothstep(150, 700, inland)
-    h = np.where(land, np.maximum(erode(h, k), 2.5), h)
-    sea = -1.0 - 30 * mi.smoothstep(0, 1500, offshore)
-    h = np.where(land, h, sea).astype(np.float32)
-    weights = {b: np.zeros_like(x) for b in BIOMES}
-    for i, isl in enumerate(ISLANDS):
-        share = np.exp(-np.maximum(fields[i] - d, 0) * 12)  # 1 on its own island, fading off
-        biome = isl[4]
-        if biome == "town":
-            (bx, by), _ = HARBOUR_BAY
-            town = mi.smoothstep(TOWN_REACH, TOWN_REACH * 0.6, np.hypot(x - bx, y - by))
-            weights["town"] += share * town
-            weights["meadow"] += share * (1 - town)
-        else:
-            weights[biome] += share
-    total = sum(weights.values()) + 1e-6
-    weights = {k: (v / total).astype(np.float32) for k, v in weights.items()}
-    return h, land, which.astype(np.int8), weights, cliff, inland
+# --- Watopia-style Road Graph (18 Junctions, 26 Intersecting Edges) ----------------------
 
+RAW_NODES = {
+    # Harbour City & 606 Urban Mini-Loop
+    "QUAY": (200.0, 3550.0),
+    "URB_W": (-1300.0, 3050.0),
+    "URB_E": (1750.0, 2950.0),
+    "J606_N": (200.0, 1750.0),
+    # Big Sur & Greenwood (Mainland West) — BIGSUR pushed right onto the outer southern cape
+    "BIGSUR": (-4450.0, 6250.0),
+    "GW_W": (-8400.0, 2250.0),
+    "GW_C": (-4300.0, 1550.0),
+    "GW_N": (-3600.0, -450.0),
+    # The Moor (Mainland East) — MOOR_S hugs the outer southeast Big Sur cliff coast
+    "MOOR_S": (5400.0, 3650.0),
+    "MOOR_E": (8450.0, 550.0),
+    "MOOR_C": (4400.0, 1050.0),
+    "MOOR_N": (3900.0, -1050.0),
+    # Northern Alpine Massif (compact ~25% smaller for balanced 35-45 min climbing loops!)
+    "VAEL_S": (-2750.0, -3050.0),
+    "VAEL_W": (-5800.0, -4750.0),
+    "PASS": (-150.0, -4950.0),
+    "FJORD_N": (-50.0, -6650.0),
+    "FROST_S": (3050.0, -3550.0),
+    "FROST_E": (5900.0, -4900.0),
+}
 
-def sample(a, xy, order=1):
-    col = xy[:, 0] / SPACING + (RES - 1) / 2
-    row = xy[:, 1] / SPACING + (RES - 1) / 2
-    return ndimage.map_coordinates(a, [row, col], order=order, mode="nearest")
+# Edges: (node_a, node_b, kind, bow_m) — 100% planar road graph (every crossing is a real junction!)
+GRAPH_EDGES = [
+    # 606 & Harbour Urban Mini-Loop
+    ("QUAY", "URB_W", "urban", -160.0),
+    ("URB_W", "J606_N", "urban", -220.0),
+    ("J606_N", "URB_E", "urban", -220.0),
+    ("URB_E", "QUAY", "urban", -160.0),
+    # Mainland Central Spine & Cross-Connectors (planar: no crossing edges!)
+    ("J606_N", "GW_C", "land", 180.0),
+    ("J606_N", "MOOR_C", "land", -180.0),
+    ("GW_C", "MOOR_C", "land", -520.0),
+    # Big Sur Coast & Greenwood Forest Figure-8 (wider outward coastal bow hugs the cliffs)
+    ("URB_W", "BIGSUR", "coast", -950.0),
+    ("BIGSUR", "GW_W", "coast", -1350.0),
+    ("GW_W", "GW_N", "land", -720.0),
+    ("GW_N", "GW_C", "land", 260.0),
+    ("GW_C", "GW_W", "land", 320.0),
+    ("GW_C", "BIGSUR", "land", -320.0),
+    # The Moor Plateau & Eastern Big Sur Sea Cliffs
+    ("URB_E", "MOOR_S", "coast", 850.0),
+    ("MOOR_S", "MOOR_E", "coast", 1150.0),
+    ("MOOR_E", "MOOR_N", "land", 700.0),
+    ("MOOR_N", "MOOR_C", "land", -260.0),
+    ("MOOR_C", "MOOR_E", "land", -340.0),
+    ("MOOR_C", "MOOR_S", "land", 280.0),
+    # Two Hero Bridges across the Sound (Mainland <-> Alpine Massif)
+    ("GW_N", "VAEL_S", "bridge", 0.0),
+    ("MOOR_N", "FROST_S", "bridge", 0.0),
+    # Combined Vael + Frostholm Alpine Massif (compact bows for punchy alpine loops)
+    ("VAEL_S", "VAEL_W", "land", -540.0),
+    ("VAEL_W", "FJORD_N", "land", -680.0),
+    ("FJORD_N", "FROST_E", "land", -650.0),
+    ("FROST_E", "FROST_S", "land", -540.0),
+    ("VAEL_S", "PASS", "land", 300.0),
+    ("PASS", "FROST_S", "land", 300.0),
+    ("VAEL_W", "PASS", "land", -260.0),
+    ("PASS", "FROST_E", "land", -260.0),
+    ("PASS", "FJORD_N", "land", 200.0),
+]
 
-
-def ellipse_point(i, angle, radius):
-    _, (cx, cy), (rx, ry), turn, _ = ISLANDS[i]
-    a = math.radians(turn)
-    u, v = radius * math.cos(angle) * rx, radius * math.sin(angle) * ry
-    return np.array(
-        [cx + u * math.cos(a) - v * math.sin(a), cy + u * math.sin(a) + v * math.cos(a)]
-    )
-
-
-def angle_on(i, p):
-    _, (cx, cy), (rx, ry), turn, _ = ISLANDS[i]
-    a = math.radians(turn)
-    dx, dy = p[0] - cx, p[1] - cy
-    u = dx * math.cos(a) + dy * math.sin(a)
-    v = -dx * math.sin(a) + dy * math.cos(a)
-    return math.atan2(v / ry, u / rx)
-
-
-def onshore(p, i, inland, margin=400.0, which=None):
-    """p moved toward island i's middle until it is `margin` m inland, and off the harbour bay."""
-    centre = np.array(ISLANDS[i][1], float)
-    if ISLANDS[i][4] == "town":
-        (bx, by), (brx, bry) = HARBOUR_BAY
-        if ((p[0] - bx) / brx) ** 2 + ((p[1] - by) / (bry + 900)) ** 2 < 1.6:
-            p = np.array([p[0], min(p[1], by - bry - 450)])
-    for _ in range(40):
-        mine = which is None or sample(which, p[None], order=0)[0] == i
-        if mine and sample(inland, p[None])[0] >= margin:
-            break
-        p = p + (centre - p) * 0.06
-    return p
-
-
-def island_leg(i, enter, leave, rng, inland):
-    """Control points (m) across island i from `enter` to `leave`, the long way round: the side
-    away from the inner sea, through its hills."""
-    a0, a1 = angle_on(i, enter), angle_on(i, leave)
-    centre = np.array(ISLANDS[i][1])
-    # Both ways round; the long way is the one whose middle is further from the map's middle.
-    up = (a1 - a0) % (2 * math.pi)
-    down = up - 2 * math.pi
-    mids = [ellipse_point(i, a0 + span / 2, 0.6) for span in (up, down)]
-    span = up if np.linalg.norm(mids[0]) > np.linalg.norm(mids[1]) else down
-    biome = ISLANDS[i][4]
-    count = max(3, int(abs(span) * 3.4))
-    points = [enter]
-    for k in range(1, count):
-        t = k / count
-        radius = rng.uniform(0.5, 0.72)
-        if biome == "mountain":
-            radius = 0.62 - 0.32 * math.sin(math.pi * t)  # up to a saddle under the summit
-        points.append(onshore(ellipse_point(i, a0 + span * t, radius), i, inland))
-    if biome == "town":
-        # Down through the harbour town, on the bay's inland side.
-        (bx, by), (_, bry) = HARBOUR_BAY
-        quay = np.array([bx, by - bry - 240])
-        k = int(np.argmin([np.linalg.norm(p - quay) for p in points[1:]])) + 1
-        points[k] = quay
-    points.append(leave)
-    del centre
-    # Drop waypoints that crowd the one before (two pulled to the same spot tie a knot).
-    kept = [points[0]]
-    for k, p in enumerate(points[1:], 1):
-        if k == len(points) - 1 or np.linalg.norm(p - kept[-1]) > 700:
-            kept.append(p)
-    return kept
+# Diverse Watopia-style routes built from the intersecting road graph!
+# Note: "tour" MUST be first and traverse both hero bridges so make_features.py builds them.
+GRAPH_ROUTES = [
+    (
+        "tour",
+        "The Grand Tour",
+        "Every region across both landmasses: Harbour, Big Sur, Greenwood, Vael, Frostholm & Moor.",
+        ("Harbour Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
+        [
+            "QUAY",
+            "URB_W",
+            "BIGSUR",
+            "GW_W",
+            "GW_N",
+            "VAEL_S",
+            "VAEL_W",
+            "PASS",
+            "FJORD_N",
+            "FROST_E",
+            "FROST_S",
+            "MOOR_N",
+            "MOOR_E",
+            "MOOR_S",
+            "URB_E",
+            "QUAY",
+        ],
+    ),
+    (
+        "harbour",
+        "Harbour & Big Sur Coast",
+        "Chicago Lakefront Trail, the 606 viaduct, and Big Sur coastal cliffs.",
+        ("Harbour Isle", "Greenwood"),
+        ["QUAY", "URB_W", "BIGSUR", "GW_C", "J606_N", "URB_E", "QUAY"],
+    ),
+    (
+        "urban_606",
+        "The 606 & Lakefront",
+        "Fast 7 km Chicago-style urban loop along the Lakefront Trail and elevated 606 viaduct.",
+        ("Harbour Isle",),
+        ["QUAY", "URB_W", "J606_N", "URB_E", "QUAY"],
+    ),
+    (
+        "greenwood_fig8",
+        "Greenwood Forest Loop",
+        "Deep forest rollers and valley intersections on the western mainland.",
+        ("Greenwood",),
+        ["GW_C", "BIGSUR", "GW_W", "GW_N", "GW_C"],
+    ),
+    (
+        "moor_cliffs",
+        "Moor & Sea Cliffs",
+        "East coast bluffs up onto The Moor's wind-swept plateau and cross-country valley return.",
+        ("Harbour Isle", "The Moor"),
+        ["QUAY", "URB_E", "MOOR_S", "MOOR_E", "MOOR_N", "MOOR_C", "J606_N", "URB_W", "QUAY"],
+    ),
+    (
+        "mainland_classic",
+        "Mainland Classic",
+        "Continuous land loop linking Harbour, Big Sur, Greenwood, and The Moor — zero bridges.",
+        ("Harbour Isle", "Greenwood", "The Moor"),
+        [
+            "QUAY",
+            "URB_W",
+            "BIGSUR",
+            "GW_W",
+            "GW_C",
+            "MOOR_C",
+            "MOOR_E",
+            "MOOR_S",
+            "URB_E",
+            "QUAY",
+        ],
+    ),
+    (
+        "alpine_pass",
+        "Vael & Frostholm Pass",
+        "West Bridge to Vael, over the High Pass into snowy Frostholm, and back via East Bridge.",
+        ("Harbour Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
+        [
+            "QUAY",
+            "URB_W",
+            "J606_N",
+            "GW_C",
+            "GW_N",
+            "VAEL_S",
+            "PASS",
+            "FROST_S",
+            "MOOR_N",
+            "MOOR_C",
+            "J606_N",
+            "URB_E",
+            "QUAY",
+        ],
+    ),
+    (
+        "vael_high",
+        "Vael Alpine Loop",
+        "Granite climbs, pine valleys, and the High Pass under Vael's 1,100 m summit.",
+        ("Vael",),
+        ["VAEL_S", "VAEL_W", "FJORD_N", "PASS", "VAEL_S"],
+    ),
+    (
+        "frost_round",
+        "Frostholm Snow Loop",
+        "Plowed winter passes through snow-draped pines, glacial fjords, and alpine chalets.",
+        ("Frostholm",),
+        ["FROST_S", "PASS", "FJORD_N", "FROST_E", "FROST_S"],
+    ),
+    (
+        "twin_peaks",
+        "Twin Peaks: Vael & Frostholm",
+        "Full figure-8 across the northern alpine massif combining Vael and Frostholm.",
+        ("Vael", "Frostholm"),
+        ["VAEL_S", "VAEL_W", "PASS", "FROST_E", "FROST_S", "PASS", "FJORD_N", "VAEL_W", "VAEL_S"],
+    ),
+]
 
 
 def even(xy, closed, step=STEP):
@@ -500,286 +590,7 @@ def even(xy, closed, step=STEP):
     return np.stack([np.interp(np.arange(0, at[-1], step), at, loop[:, k]) for k in (0, 1)], 1)
 
 
-def catmull(points, step):
-    """A closed centripetal Catmull-Rom through the points (m), every `step` m."""
-    return mi.catmull([p / 1000 for p in points], True, step=step)
-
-
-def coast_road(inland, which, cliff):
-    """Harbour Isle's coast road, closed, COAST_IN from the shore (CLIFF_IN where it is cliffed),
-    starting at the harbour quay and running clockwise (toward +angle, Y being south): [x, y]
-    every STEP m."""
-    rng = np.random.default_rng(SEED + 5)
-    (bx, by), (_, bry) = HARBOUR_BAY
-    quay = np.array([bx, by - bry - 240.0])
-    a0 = math.atan2(quay[1], quay[0])
-    points = [quay]
-    count = 30
-    for k in range(1, count):
-        out = ellipse_point(HUB, a0 + 2 * math.pi * k / count, 1.1)
-        p = onshore(out, HUB, inland, COAST_IN + rng.uniform(-15, 35), which)
-        last = k == count - 1 and np.linalg.norm(p - quay) <= 450
-        if np.linalg.norm(p - points[-1]) > 450 and not last:
-            points.append(p)
-    return hug(even(catmull(points, STEP), True), inland, cliff)
-
-
-def hug(ring, inland, cliff, rounds=40):
-    """The closed coast road pulled to CLIFF_IN m from cliff edges and COAST_IN m from
-    non-cliffed beaches/bays: each round every point moves down the distance-to-shore field's
-    slope by a share of its miss, smoothed along the road, with bends under 60 m eased out."""
-    gy, gx = np.gradient(inland, SPACING)
-    cliff_want = (CLIFF_IN[0] + CLIFF_IN[1]) / 2
-    for _ in range(rounds):
-        on = ndimage.gaussian_filter1d(sample(cliff, ring), 300 / STEP, mode="wrap")
-        on_w = np.clip(on * 2 - 0.5, 0, 1)
-        want = cliff_want * on_w + COAST_IN * (1.0 - on_w)
-        miss = sample(inland, ring) - want
-        g = np.stack([sample(gx, ring), sample(gy, ring)], 1)
-        g /= np.linalg.norm(g, axis=1, keepdims=True) + 1e-9
-        step = np.clip(miss, -30, 30) * 0.5
-        step = ndimage.gaussian_filter1d(step, 60 / STEP, mode="wrap")
-        ring = ring - g * step[:, None]
-        ring = even(relax_closed(ring), True)
-    return ring
-
-
-def relax_closed(xy, least=60.0, rounds=100):
-    """relax() for a closed line."""
-    pad = int(60 / STEP)
-    loop = np.vstack([xy[-pad:], xy, xy[:pad]])
-    return relax(loop, least, rounds)[pad:-pad]
-
-
-def usable(site, land):
-    """Whether a bridge site comes ashore on the hub away from the harbour bay, with its junction
-    there too, and land all the way from the junction to the hub's shore."""
-    _, line, (hub_shore, _) = site
-    (bx, by), (brx, bry) = HARBOUR_BAY
-    clear = max(brx, bry) + HARBOUR_CLEAR
-    if min(np.hypot(*(hub_shore - (bx, by))), np.hypot(*(line[0] - (bx, by)))) < clear:
-        return False
-    ashore = line[np.linalg.norm(line - line[0], axis=1) < np.linalg.norm(hub_shore - line[0])]
-    return bool(sample(land.astype(np.float32), ashore, order=0).min() > 0.5)
-
-
-class Spur:
-    """A petal's road from the coast road and back: out over one bridge, the long way round the
-    island, home over the other. `xy` runs from junction to junction, both on the coast road at
-    ring indices `enter` and `leave`; `bridges` are (first, last) indices into xy."""
-
-    def __init__(self, p, ring, h, land, which, inland, rng):
-        self.p = p
-        sites = [
-            min(
-                (
-                    site
-                    for apart in np.linspace(*BRIDGE_APART, 17)
-                    if usable(site := self.site(p, side * apart, ring, land, which), land)
-                ),
-                key=lambda site: np.linalg.norm(site[1][-1] - site[1][0]),
-            )
-            for side in (-1, 1)
-        ]
-        sites.sort(key=lambda site: site[0])
-        assert sites[1][0] - sites[0][0] < len(ring) / 3, (
-            f"{ISLANDS[p][0]}'s bridges straddle the quay"
-        )
-        (self.enter, out_in, shore_in), (self.leave, out_back, shore_back) = sites
-        self.shores = shore_in + shore_back
-        leg = island_leg(p, out_in[-1], out_back[-1], rng, inland)
-        curve = mi.catmull([q / 1000 for q in leg], False, step=STEP)
-        curve = wander(even(np.vstack([curve, leg[-1]]), False), land)
-        curve = contour(curve, h, land, inland)
-        there, back = out_in, out_back[::-1]
-        self.xy = np.vstack([ring[self.enter], there[1:], curve[1:-1], back[:-1], ring[self.leave]])
-        # The decks start LEAD m from the coast road, or at the hub's shore if that is nearer:
-        # where the road runs along a sea cliff it is.
-        lead_in = min(LEAD, np.linalg.norm(shore_in[0] - there[0]) - STEP)
-        lead_back = min(LEAD, np.linalg.norm(shore_back[0] - back[-1]) - STEP)
-        a = 1 + max(int(lead_in / STEP), 0)
-        b = len(there) - 1
-        c = b + len(curve) - 1
-        d = len(self.xy) - 1 - max(int(lead_back / STEP), 0)
-        self.bridges = [(a, b), (c, d)]
-        # Its own random numbers, so adding it leaves every other road as it was.
-        self.back = self.back_road(p, b, c, np.random.default_rng(SEED + 500 + p), h, land, inland)
-
-    def back_road(self, p, b, c, rng, h, land, inland):
-        """The island's second road, closing a loop on it: off the long road BACK_IN m before its
-        far landfall, the short way round inside both landfalls, onto the long road BACK_IN m after
-        its near one. (xy, first, last): xy runs from self.xy[last] to self.xy[first], the indices
-        where it leaves and joins, so self.xy[first:last + 1] then xy is the closed loop."""
-        n = int(BACK_IN / STEP)
-        first, last = b + n, c - n
-        j0, j1 = self.xy[last], self.xy[first]
-        a0, a1 = angle_on(p, j0), angle_on(p, j1)
-        span = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi  # the short way
-        count = max(2, int(abs(span) * 3.4))
-        points = [self.xy[last - 8], j0]
-        for k in range(1, count):
-            radius = rng.uniform(*BACK_RADIUS)
-            points.append(
-                onshore(ellipse_point(p, a0 + span * k / count, radius), p, inland, 500.0)
-            )
-        points += [j1, self.xy[first + 8]]
-        kept = [points[0], points[1]]
-        for q in points[2:-2]:
-            if np.linalg.norm(q - kept[-1]) > 500:
-                kept.append(q)
-        kept += points[-2:]
-        curve = mi.catmull([q / 1000 for q in kept], False, step=STEP)
-        # Trim the lead-in and lead-out on the long road: start at j0 and end at j1.
-        s0 = int(np.argmin(np.linalg.norm(curve - j0, axis=1)))
-        s1 = int(np.argmin(np.linalg.norm(curve - j1, axis=1)))
-        curve = even(np.vstack([curve[s0:s1], j1]), False)
-        curve = contour(wander(curve, land), h, land, inland)
-        curve[0], curve[-1] = j0, j1
-        return curve, first, last
-
-    @staticmethod
-    def site(p, offset, ring, land, which):
-        """Where one of the petal's bridges runs: (the coast road's index there, the straight from
-        it to LANDFALL inland on the petal, [the hub's shore, the petal's shore])."""
-        centre = np.array(ISLANDS[p][1], float)
-        u = centre / np.linalg.norm(centre)
-        n = np.array([-u[1], u[0]])
-        o = offset * n
-        t = np.arange(0, 14000, 5.0)
-        pts = o + t[:, None] * u
-        rc = np.round(pts[:, ::-1] / SPACING + (RES - 1) / 2).astype(int).clip(0, RES - 1)
-        here, own = land[rc[:, 0], rc[:, 1]], which[rc[:, 0], rc[:, 1]]
-        first = int(np.argmax(here & (own == p)))
-        hub = np.flatnonzero(here[:first] & (own[:first] == HUB))
-        hub_shore, petal_shore = pts[hub[-1]], pts[first]
-        rel = ring - o
-        along, across = rel @ u, np.abs(rel @ n)
-        j = int(np.argmin(np.where((along > 0) & (along < t[first]), across, np.inf)))
-        end = petal_shore + u * LANDFALL
-        length = np.linalg.norm(end - ring[j])
-        k = max(int(length / STEP), 2)
-        line = ring[j] + (end - ring[j]) * (np.arange(0, k + 1) / k)[:, None]
-        return j, line, [hub_shore, petal_shore]
-
-
-def lay_network(h, land, which, inland, cliff):
-    """The coast road and every petal's spur."""
-    ring = coast_road(inland, which, cliff)
-    rng = np.random.default_rng(SEED)
-    spurs = {
-        ISLANDS[p][0]: Spur(p, ring, h, land, which, inland, rng) for p in range(1, len(ISLANDS))
-    }
-    return ring, spurs
-
-
-def assemble(ring, ring_z, spurs, names):
-    """A route: the coast road from the quay, turning off onto each named petal's spur where it
-    leaves and back on where it returns. [x, y, z] and its bridges as (first, last) indices."""
-    chosen = sorted((spurs[n] for n in names), key=lambda sp: sp.enter)
-    pieces, bridges, turns, at, total = [], [], [], 0, 0
-    for sp in chosen:
-        arc = np.column_stack([ring[at : sp.enter], ring_z[at : sp.enter]])
-        pieces.append(arc)
-        total += len(arc)
-        turns += [total, total + len(sp.xy) - 1]
-        bridges += [(a + total, b + total) for a, b in sp.bridges]
-        pieces.append(np.column_stack([sp.xy, sp.z]))
-        total += len(sp.xy)
-        at = sp.leave + 1
-    pieces.append(np.column_stack([ring[at:], ring_z[at:]]))
-    xyz = np.vstack(pieces)
-    m = int(CORNER / STEP)
-    for k in turns:
-        # The junction's corner as a quadratic Bezier over CORNER either side.
-        p0, p1, p2 = xyz[k - m], xyz[k], xyz[k + m]
-        t = np.linspace(0, 1, 2 * m + 1)[:, None]
-        xyz[k - m : k + m + 1] = (1 - t) ** 2 * p0 + 2 * t * (1 - t) * p1 + t**2 * p2
-    return xyz, bridges
-
-
-def wander(xy, land):
-    """Sideways waves, none at the ends (the bridges) or near the shore."""
-    s = np.arange(len(xy)) * STEP
-    t = np.gradient(xy, axis=0)
-    t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
-    rng = np.random.default_rng(SEED + len(xy))
-    off = sum(a * np.sin(2 * math.pi * s / w + rng.uniform(0, 6.28)) for w, a in WANDER)
-    off = off * mi.smoothstep(0, 900, np.minimum(s, s[-1] - s))
-    moved = xy + np.stack([-t[:, 1], t[:, 0]], axis=1) * off[:, None]
-    return even(moved, False)
-
-
-def contour(xy, h, land, inland):
-    """The leg `xy` (STEP m apart, open) bent toward the contours: each round, every point looks
-    up to CONTOUR["reach"] m either side for ground nearest the road's smoothed level, the moves
-    are smoothed along the road, held at the ends and kept off the shore, and the line evened
-    out again. Prints the mean cut or fill before and after."""
-    soft = ndimage.gaussian_filter(h, 20 / SPACING)
-    level = ndimage.gaussian_filter(h, 40 / SPACING)
-    ok = (land & (inland > 150)).astype(np.float32)
-    c = CONTOUR
-    offs = np.arange(-c["reach"], c["reach"] + 1, 5.0)
-
-    def misfit(line):
-        g = sample(soft, line)
-        return g, mi.smooth(sample(level, line), 40, False)
-
-    g, z = misfit(xy)
-    before, start = float(np.abs(g - z).mean()), xy
-    for _ in range(c["rounds"]):
-        t = np.gradient(xy, axis=0)
-        t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
-        normal = np.stack([-t[:, 1], t[:, 0]], axis=1)
-        _, z = misfit(xy)
-        cost = np.empty((len(offs), len(xy)))
-        for j, o in enumerate(offs):
-            q = xy + normal * o
-            dry = sample(ok, q, order=0) > 0.5
-            cost[j] = (
-                (sample(soft, q) - z) ** 2 + (o * c["offset_cost"]) ** 2 + np.where(dry, 0, 1e6)
-            )
-        move = offs[np.argmin(cost, axis=0)]
-        move = ndimage.gaussian_filter1d(move, c["smooth_m"] / STEP, mode="nearest")
-        s = np.arange(len(xy)) * STEP
-        move *= mi.smoothstep(0, c["hold"], np.minimum(s, s[-1] - s))
-        # A move that would put a point off the land or onto the shore is dropped there, and the
-        # rest eased into the gap (undoing that point alone left a notch in the road).
-        dry = sample(ok, xy + normal * move[:, None], order=0) > 0.5
-        move = ndimage.gaussian_filter1d(np.where(dry, move, 0.0), 40 / STEP, mode="nearest")
-        # No more than a third of the bend's radius a round, so the inside of a curve can't fold.
-        move = np.clip(move, -radii(xy) / 3, radii(xy) / 3)
-        moved = relax(xy + normal * move[:, None])
-        xy = even(np.vstack([moved, xy[-1:]]), False)
-        if np.linalg.norm(xy[-1] - moved[-1]) > 1:
-            xy = np.vstack([xy, moved[-1:]])
-    g, z = misfit(xy)
-    print(
-        f"contour: mean cut/fill {before:.1f} -> {float(np.abs(g - z).mean()):.1f} m, "
-        f"tightest bend {tightest(start):.0f} -> {tightest(xy):.0f} m",
-        flush=True,
-    )
-    return xy
-
-
-def relax(xy, least=60.0, rounds=200):
-    """Bends tighter than `least` m eased out: each such point pulled toward its neighbours'
-    middle, again until none is left or `rounds` pass; the ends stay put."""
-    xy = xy.copy()
-    for _ in range(rounds):
-        r = radii(xy)
-        bad = np.flatnonzero(r < least)
-        bad = bad[(bad > 2) & (bad < len(xy) - 3)]
-        if not len(bad):
-            break
-        for k in (-3, -2, -1, 0, 1, 2, 3):
-            i = np.clip(bad + k, 1, len(xy) - 2)
-            xy[i] += 0.5 * ((xy[i - 1] + xy[i + 1]) / 2 - xy[i])
-    return xy
-
-
 def radii(xy):
-    """Each point's bend radius (m): the circle through it and the points 30 m either side, the
-    ends taking their neighbours'."""
     k = int(30 / STEP)
     r = np.full(len(xy), 1e6)
     if len(xy) <= 2 * k:
@@ -797,103 +608,201 @@ def radii(xy):
     return r
 
 
-def tightest(xy):
-    """The tightest bend's radius (m)."""
-    return float(radii(xy).min())
+def relax(xy, least=60.0, rounds=180):
+    xy = xy.copy()
+    for _ in range(rounds):
+        r = radii(xy)
+        bad = np.flatnonzero(r < least)
+        bad = bad[(bad > 2) & (bad < len(xy) - 3)]
+        if not len(bad):
+            break
+        for k in (-3, -2, -1, 0, 1, 2, 3):
+            i = np.clip(bad + k, 1, len(xy) - 2)
+            xy[i] += 0.5 * ((xy[i - 1] + xy[i + 1]) / 2 - xy[i])
+    return xy
 
 
-def heights(h, xy, bridges, closed, ends=None):
-    """The road's heights: the ground smoothed, the bridges' decks over the sea, held to the
-    grade; an open road's `ends` (m) pinned."""
+def snap_node_onshore(pt, inland, margin=180.0):
+    """Nudge a junction node inward along inland's gradient until safely on dry land."""
+    p = np.array(pt, dtype=np.float64)
+    gy, gx = np.gradient(inland, SPACING)
+    for _ in range(80):
+        val = float(sample(inland, p[None])[0])
+        if val >= margin:
+            break
+        g = np.array([float(sample(gx, p[None])[0]), float(sample(gy, p[None])[0])])
+        norm = np.linalg.norm(g)
+        if norm < 1e-6:
+            break
+        p = p + (g / norm) * 60.0
+    return p
+
+
+def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
+    """Builds a smooth, terrain-contoured road polyline from p0 to p1 (10 m spacing)."""
+    d = p1 - p0
+    length = float(np.linalg.norm(d))
+    u = d / max(length, 1.0)
+    n = np.array([-u[1], u[0]])
+    if kind == "bridge":
+        # Straight hero bridge across the strait, detecting exact shore-to-shore water span
+        k = max(int(length / STEP), 4)
+        xy = p0 + d * (np.arange(0, k + 1) / k)[:, None]
+        wet = sample(land.astype(np.float32), xy, order=0) < 0.5
+        wet_idx = np.flatnonzero(wet)
+        if len(wet_idx) >= 2:
+            a = max(2, int(wet_idx[0]) - 4)
+            b = min(len(xy) - 3, int(wet_idx[-1]) + 4)
+            bridges = [(a, b)]
+            shores = [xy[int(wet_idx[0])], xy[int(wet_idx[-1])]]
+        else:
+            bridges, shores = [], []
+        return xy, bridges, shores
+
+    # Bowed Catmull-Rom control spine so every edge arcs naturally across the land
+    mid = (p0 + p1) * 0.5 + n * bow
+    q1 = p0 * 0.75 + p1 * 0.25 + n * (bow * 0.65)
+    q3 = p0 * 0.25 + p1 * 0.75 + n * (bow * 0.65)
+    ctrl = [p0, q1, mid, q3, p1]
+    curve = mi.catmull([q / 1000.0 for q in ctrl], False, step=STEP)
+    xy = even(np.vstack([p0, curve[1:-1], p1]), False)
+    xy[0], xy[-1] = p0, p1
+
+    # Add gentle organic road wander (faded smoothly to 0 at both junction nodes)
+    if kind != "urban":
+        s = np.arange(len(xy)) * STEP
+        t = np.gradient(xy, axis=0)
+        t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
+        rng = np.random.default_rng(SEED + 200 + seed_i)
+        off = sum(a * np.sin(2 * math.pi * s / w + rng.uniform(0, 6.28)) for w, a in WANDER)
+        off = off * mi.smoothstep(0, 380.0, np.minimum(s, s[-1] - s))
+        xy = xy + np.stack([-t[:, 1], t[:, 0]], axis=1) * off[:, None]
+        xy = even(np.vstack([p0, xy[1:-1], p1]), False)
+        xy[0], xy[-1] = p0, p1
+
+    # For Big Sur "coast" edges, pull the road gently toward the cliff edge (~32 m inland)
+    # so Highway 1 genuinely hugs the sheer coastal bluffs instead of cutting inland.
+    if kind == "coast":
+        gy_in, gx_in = np.gradient(inland, SPACING)
+        for _ in range(36):
+            s = np.arange(len(xy)) * STEP
+            end_fade = mi.smoothstep(0.0, 260.0, np.minimum(s, s[-1] - s))
+            miss = sample(inland, xy) - 34.0
+            g_in = np.stack([sample(gx_in, xy), sample(gy_in, xy)], 1)
+            g_in /= np.linalg.norm(g_in, axis=1, keepdims=True) + 1e-9
+            step = np.clip(miss, -28.0, 28.0) * 0.45 * end_fade
+            step = ndimage.gaussian_filter1d(step, 55.0 / STEP, mode="nearest")
+            xy = xy - g_in * step[:, None]
+            xy = relax(xy, least=65.0, rounds=80)
+            xy = even(np.vstack([p0, xy[1:-1], p1]), False)
+            xy[0], xy[-1] = p0, p1
+        return xy, [], []
+
+    # Contour-fit toward natural terrain level while staying strictly onshore
+    soft = ndimage.gaussian_filter(h, 22 / SPACING)
+    level = ndimage.gaussian_filter(h, 45 / SPACING)
+    margin = 45.0 if kind in ("coast", "urban") else 120.0
+    ok = (land & (inland > margin)).astype(np.float32)
+    c = CONTOUR
+    offs = np.arange(-c["reach"], c["reach"] + 1, 8.0)
+    for _ in range(c["rounds"] if kind != "urban" else 2):
+        t = np.gradient(xy, axis=0)
+        t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
+        norm = np.stack([-t[:, 1], t[:, 0]], axis=1)
+        z = mi.smooth(sample(level, xy), 35, False)
+        cost = np.empty((len(offs), len(xy)))
+        for j, o in enumerate(offs):
+            q = xy + norm * o
+            dry = sample(ok, q, order=0) > 0.5
+            cost[j] = (
+                (sample(soft, q) - z) ** 2 + (o * c["offset_cost"]) ** 2 + np.where(dry, 0, 1e6)
+            )
+        move = offs[np.argmin(cost, axis=0)]
+        move = ndimage.gaussian_filter1d(move, c["smooth_m"] / STEP, mode="nearest")
+        s = np.arange(len(xy)) * STEP
+        move *= mi.smoothstep(0, c["hold"], np.minimum(s, s[-1] - s))
+        dry = sample(ok, xy + norm * move[:, None], order=0) > 0.5
+        move = ndimage.gaussian_filter1d(np.where(dry, move, 0.0), 40 / STEP, mode="nearest")
+        move = np.clip(move, -radii(xy) / 3, radii(xy) / 3)
+        moved = relax(xy + norm * move[:, None])
+        xy = even(np.vstack([p0, moved[1:-1], p1]), False)
+        xy[0], xy[-1] = p0, p1
+    return xy, [], []
+
+
+def heights(h, xy, bridges, ends):
     soft = ndimage.gaussian_filter(h, 40 / SPACING)
     z = sample(soft, xy).astype(np.float64)
-    if ends is not None:
-        z[0], z[-1] = ends
+    z[0], z[-1] = ends
     n = len(z)
     for a, b in bridges:
-        za, zb = z[a - 1 if a else 0], z[(b + 1) % n if closed else min(b + 1, n - 1)]
+        za, zb = z[max(0, a - 1)], z[min(n - 1, b + 1)]
         t = np.linspace(0, 1, b - a + 1)
-        arch = 4 * t * (1 - t) * min(12.0, (b - a) * STEP * 0.02)
+        arch = 4 * t * (1 - t) * min(14.0, (b - a) * STEP * 0.022)
         z[a : b + 1] = np.maximum(za + (zb - za) * t + arch, BRIDGE_CLEAR)
-    z = mi.smooth(z, 6, closed)
+    z = mi.smooth(z, 6, False)
     z = np.maximum(z, 3.0)
-    # Pin the decks: the grade fit would otherwise lift them toward the hills beyond.
-    fixed = {}
+    fixed = {0: ends[0] / STEP, n - 1: ends[1] / STEP}
     for a, b in bridges:
         for i in range(a, b + 1, 5):
             fixed[i] = z[i] / STEP
         fixed[b] = z[b] / STEP
-    if ends is not None:
-        fixed[0], fixed[n - 1] = ends[0] / STEP, ends[1] / STEP
-    return mi.grade_fit(z / STEP, fixed, closed) * STEP
+    return mi.grade_fit(z / STEP, fixed, False) * STEP
 
 
 def landings(h, land, shores):
-    """Low ground where each bridge comes ashore, rising inland at about 4.5%, so a bridge spans
-    the strait near the water rather than from clifftop to clifftop."""
     x, y = grid()
     for p in shores:
         d = np.hypot(x - p[0], y - p[1])
-        low = 6.0 + 0.045 * np.maximum(d - 150, 0)
-        w = mi.smoothstep(3200, 1200, d) * land
+        low = 6.5 + 0.045 * np.maximum(d - 150, 0)
+        w = mi.smoothstep(2600, 900, d) * land
         h = np.where(w > 0, h + (np.minimum(h, low) - h) * w, h)
     return h.astype(np.float32)
 
 
-def keep_land(land, roads):
-    """Land under every road point that isn't a bridge: a coast's cove can't cut the road.
-    `roads`: [(xy, bridges)]."""
+def keep_land(land, edges):
     mark = np.zeros_like(land)
-    for xy, bridges in roads:
+    for xy, bridges in edges:
         on = np.ones(len(xy), bool)
         for a, b in bridges:
             on[a : b + 1] = False
         rc = np.round(xy[on][:, ::-1] / SPACING + (RES - 1) / 2).astype(int)
-        # Only where the road is over the sea: a dilation round every point grew a shelf of beach
-        # in front of the sea cliffs, whose road runs within CLIFF_IN of the edge.
         wet = ~land[rc[:, 0], rc[:, 1]]
         mark[rc[wet, 0], rc[wet, 1]] = True
-    near = ndimage.binary_dilation(mark, iterations=int(50 / SPACING))
+    near = ndimage.binary_dilation(mark, iterations=int(65 / SPACING))
     added = near & ~land
     print(f"land kept under the road: {added.sum()} samples added", flush=True)
     return added
 
 
-def landmarks(h, which):
-    out = []
-    for i, (name, centre, _, _, biome) in enumerate(ISLANDS):
-        mine = np.where(which == i, h, -1e9)
-        r, c = np.unravel_index(int(np.argmax(mine)), h.shape)
-        top = [
-            float((c - (RES - 1) / 2) * SPACING),
-            float((r - (RES - 1) / 2) * SPACING),
-            float(h[r, c]),
-        ]
-        out.append({"name": name, "biome": biome, "centre": list(centre), "top": top})
-    (bx, by), _ = HARBOUR_BAY
-    return {"islands": out, "harbour": [bx, by]}
-
-
-def preview(h, land, weights, roads):
-    """`roads`: [(xy, bridges)], drawn white, bridges gold."""
-    gy, gx = np.gradient(h, SPACING)
-    shade = np.clip(0.75 + (gx + gy) * 0.7, 0.35, 1.25)  # lit from the north-west (-X, -Y)
-    col = sum(weights[b][..., None] * np.array(COLOURS[b], np.float32) for b in BIOMES)
-    img = np.where(land[..., None], col * shade[..., None], np.array([30, 60, 100], np.float32))
-    img = np.clip(img, 0, 255).astype(np.uint8)
-    for xy, bridges in roads:
-        rc = np.round(xy[:, ::-1] / SPACING + (RES - 1) / 2).astype(int)
-        on_bridge = np.zeros(len(xy), bool)
-        for a, b in bridges:
-            on_bridge[a : b + 1] = True
-        for (r, c), br in zip(rc, on_bridge, strict=True):
-            img[max(r - 1, 0) : r + 2, max(c - 1, 0) : c + 2] = (
-                (255, 200, 60) if br else (255, 255, 255)
-            )
-    Image.fromarray(img).save(f"{OUT}/preview.png")
-    Image.fromarray(img).resize((1024, 1024), Image.LANCZOS).save(
-        f"{OUT}/preview_small.jpg", quality=88
-    )
+def assemble_route(node_seq, edge_map):
+    """Stitches a closed sequence of graph nodes into a smooth route with rounded junctions."""
+    pieces, bridges, turns, total = [], [], [], 0
+    for a, b in itertools.pairwise(node_seq):
+        if (a, b) in edge_map:
+            xyz, br = edge_map[(a, b)]
+        else:
+            xyz_r, br_r = edge_map[(b, a)]
+            xyz = xyz_r[::-1]
+            n = len(xyz)
+            br = [(n - 1 - hi, n - 1 - lo) for lo, hi in reversed(br_r)]
+        seg = xyz[:-1]
+        if total > 0:
+            turns.append(total)
+        bridges += [(lo + total, hi + total) for lo, hi in br]
+        pieces.append(seg)
+        total += len(seg)
+    xyz = np.vstack(pieces)
+    m = int(CORNER / STEP)
+    n = len(xyz)
+    for k in [*turns, 0]:
+        idx = [(k + o) % n for o in range(-m, m + 1)]
+        p0, p1, p2 = xyz[idx[0]], xyz[k % n], xyz[idx[-1]]
+        t = np.linspace(0, 1, 2 * m + 1)[:, None]
+        curve = (1 - t) ** 2 * p0 + 2 * t * (1 - t) * p1 + t**2 * p2
+        for j, i in enumerate(idx):
+            xyz[i] = curve[j]
+    return xyz, bridges
 
 
 def profile_stats(xy, z):
@@ -909,87 +818,165 @@ def profile_stats(xy, z):
     }
 
 
+def landmarks(h, which):
+    out = []
+    for i, (name, centre, _, _, biome) in enumerate(ISLANDS):
+        mine = np.where(which == i, h, -1e9)
+        r, c = np.unravel_index(int(np.argmax(mine)), h.shape)
+        top = [
+            float((c - (RES - 1) / 2) * SPACING),
+            float((r - (RES - 1) / 2) * SPACING),
+            float(h[r, c]),
+        ]
+        out.append({"name": name, "biome": biome, "centre": list(_rot_pt(*centre)), "top": top})
+    (bx, by), _ = HARBOUR_BAY
+    hx, hy = _rot_pt(bx, by - 1400.0)
+    return {"islands": out, "harbour": [round(hx, 1), round(hy, 1)]}
+
+
+def preview(h, land, weights, edges, nodes):
+    gy, gx = np.gradient(h, SPACING)
+    shade = np.clip(0.75 + (gx + gy) * 0.7, 0.35, 1.25)
+    col = sum(weights[b][..., None] * np.array(COLOURS[b], np.float32) for b in BIOMES)
+    img = np.where(land[..., None], col * shade[..., None], np.array([26, 56, 94], np.float32))
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    for xy, bridges in edges:
+        rc = np.round(xy[:, ::-1] / SPACING + (RES - 1) / 2).astype(int)
+        on_br = np.zeros(len(xy), bool)
+        for a, b in bridges:
+            on_br[a : b + 1] = True
+        for (r, c), br in zip(rc, on_br, strict=True):
+            img[max(r - 2, 0) : r + 3, max(c - 2, 0) : c + 3] = (
+                (255, 200, 55) if br else (255, 255, 255)
+            )
+    # Mark intersections in warm coral so junctions read clearly on the preview map
+    for pt in nodes.values():
+        r = round(float(pt[1]) / SPACING + (RES - 1) / 2)
+        c = round(float(pt[0]) / SPACING + (RES - 1) / 2)
+        img[max(r - 5, 0) : r + 6, max(c - 5, 0) : c + 6] = (255, 105, 75)
+    Image.fromarray(img).save(f"{OUT}/preview.png")
+    Image.fromarray(img).resize((1024, 1024), Image.LANCZOS).save(
+        f"{OUT}/preview_small.jpg", quality=90
+    )
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    h, land, which, weights, cliff, inland = terrain()
+    h, land, which, weights, _cliff, inland = terrain()
     print(f"terrain: {h.min():.0f}..{h.max():.0f} m, land {land.mean() * 100:.0f}%", flush=True)
-    ring, spurs = lay_network(h, land, which, inland, cliff)
-    edge = sample(inland, ring)[sample(cliff, ring) > 0.5]
-    print(
-        f"coast road: {len(edge) * STEP / 1000:.1f} km on the cliffs, "
-        f"{np.median(edge) if len(edge) else 0:.0f} m from the edge",
-        flush=True,
-    )
-    h = landings(h, land, [q for sp in spurs.values() for q in sp.shores])
-    added = keep_land(
-        land,
-        [(ring, [])]
-        + [(sp.xy, sp.bridges) for sp in spurs.values()]
-        + [(sp.back[0], []) for sp in spurs.values()],
-    )
+
+    # Rotate all 18 junction nodes into the `//` world frame and snap safely onto dry land
+    nodes = {
+        k: snap_node_onshore(
+            _rot_pt(*pt),
+            inland,
+            margin=110.0 if k in ("QUAY", "URB_W", "URB_E", "BIGSUR") else 220.0,
+        )
+        for k, pt in RAW_NODES.items()
+    }
+
+    # Build all 26 intersecting road edges
+    raw_edges = {}
+    all_shores = []
+    for idx, (a, b, kind, bow) in enumerate(GRAPH_EDGES):
+        xy, br, shores = build_edge_xy(nodes[a], nodes[b], kind, bow, h, land, inland, idx)
+        raw_edges[(a, b)] = (xy, br)
+        all_shores.extend(shores)
+
+    h = landings(h, land, all_shores)
+    added = keep_land(land, list(raw_edges.values()))
     if added.any():
-        # Raise the new land to a low bank and blend it in.
         h = np.where(added, np.maximum(h, 4.0), h)
         land = land | added
-    # Heights once for each piece of road, so every route over it agrees: the coast road, then
-    # each spur pinned to it at both ends.
-    ring_z = heights(h, ring, [], True)
-    for sp in spurs.values():
-        sp.z = heights(h, sp.xy, sp.bridges, False, (ring_z[sp.enter], ring_z[sp.leave]))
-        back, first, last = sp.back
-        sp.back_z = heights(h, back, [], False, (sp.z[last], sp.z[first]))
+
+    # Sample smoothed node elevations once so every meeting edge shares exact XYZ at junctions
+    soft_h = ndimage.gaussian_filter(h, 40 / SPACING)
+    node_z = {k: max(3.5, float(sample(soft_h, p[None])[0])) for k, p in nodes.items()}
+
+    edge_map = {}
+    for (a, b), (xy, br) in raw_edges.items():
+        z = heights(h, xy, br, (node_z[a], node_z[b]))
+        edge_map[(a, b)] = (np.column_stack([xy, z]), br)
+        for k, (lo, hi) in enumerate(br):
+            print(
+                f"bridge {a}->{b} {k}: {(hi - lo) * STEP:.0f} m, "
+                f"deck {z[lo : hi + 1].min():.1f}..{z[lo : hi + 1].max():.1f} m",
+                flush=True,
+            )
+
     routes, summary = [], []
-    for key, title, blurb, names in ROUTES:
-        xyz, bridges = assemble(ring, ring_z, spurs, names)
+    for key, title, blurb, region_names, seq in GRAPH_ROUTES:
+        xyz, bridges = assemble_route(seq, edge_map)
         stats = profile_stats(xyz[:, :2], xyz[:, 2])
-        print(f"route {key}: {stats}", flush=True)
+        print(f"route {key:18s}: {stats}", flush=True)
         routes.append(
             {
                 "key": key,
                 "title": title,
                 "blurb": blurb,
-                "islands": ["Harbour Isle", *names],
+                "islands": list(region_names),
                 "xyz": xyz.round(2).tolist(),
                 "bridges": bridges,
             }
         )
         summary.append({"key": key, "title": title, **stats})
-    for key, title, blurb, name in ISLAND_ROUTES:
-        sp = spurs[name]
-        back, first, last = sp.back
-        xyz = np.vstack(
-            [
-                np.column_stack([sp.xy[first : last + 1], sp.z[first : last + 1]]),
-                np.column_stack([back[1:-1], sp.back_z[1:-1]]),
-            ]
-        )
-        stats = profile_stats(xyz[:, :2], xyz[:, 2])
-        print(f"route {key}: {stats}", flush=True)
-        routes.append(
-            {
-                "key": key,
-                "title": title,
-                "blurb": blurb,
-                "islands": [name],
-                "xyz": xyz.round(2).tolist(),
-                "bridges": [],
-            }
-        )
-        summary.append({"key": key, "title": title, **stats})
-    for name, sp in spurs.items():
-        for k, (a, b) in enumerate(sp.bridges):
-            deck = sp.z[a : b + 1]
-            print(
-                f"bridge {name} {k}: {(b - a) * STEP:.0f} m,"
-                f" deck {deck.min():.1f}..{deck.max():.1f} m",
-                flush=True,
-            )
+
     np.save(f"{OUT}/height.npy", h)
     np.savez_compressed(
         f"{OUT}/weights.npz", **{k: v.astype(np.float16) for k, v in weights.items()}
     )
     with open(f"{OUT}/roads.json", "w") as f:
         json.dump({"routes": routes}, f)
+    # Export the 18-node / 30-edge road graph for the in-game "Add Stop" Custom Route Builder
+    node_labels = {
+        "QUAY": "Harbour Quay",
+        "URB_W": "West Lakefront",
+        "URB_E": "East Lakefront",
+        "J606_N": "The 606 Viaduct",
+        "BIGSUR": "Big Sur Overlook",
+        "GW_W": "Greenwood Fjord",
+        "GW_C": "Greenwood Crossroads",
+        "GW_N": "West Bridgehead",
+        "MOOR_S": "South Moor Bluffs",
+        "MOOR_E": "East Moor Sea Cliffs",
+        "MOOR_C": "Moor Crossroads",
+        "MOOR_N": "East Bridgehead",
+        "VAEL_S": "Vael Bridgehead",
+        "VAEL_W": "Vael West Valley",
+        "PASS": "High Alpine Pass",
+        "FJORD_N": "North Fjord Overlook",
+        "FROST_S": "Frostholm Bridgehead",
+        "FROST_E": "Frostholm Glacier",
+    }
+    graph_nodes = [
+        {
+            "id": k,
+            "name": node_labels.get(k, k),
+            "xyz": [
+                round(float(nodes[k][0]), 2),
+                round(float(nodes[k][1]), 2),
+                round(node_z[k], 2),
+            ],
+        }
+        for k in nodes
+    ]
+    graph_edges = []
+    for (a, b), (xyz_e, br_e) in edge_map.items():
+        seg_d = np.linalg.norm(np.diff(xyz_e[:, :2], axis=0), axis=1)
+        dz_e = np.diff(xyz_e[:, 2])
+        graph_edges.append(
+            {
+                "a": a,
+                "b": b,
+                "km": round(float(seg_d.sum()) / 1000.0, 2),
+                "climb_ab": round(float(np.clip(dz_e, 0, None).sum())),
+                "climb_ba": round(float(np.clip(-dz_e, 0, None).sum())),
+                "bridges": br_e,
+                "xyz": xyz_e.round(2).tolist(),
+            }
+        )
+    with open(f"{OUT}/graph.json", "w") as f:
+        json.dump({"nodes": graph_nodes, "edges": graph_edges}, f)
     info = {
         "extent_m": EXTENT,
         "res": RES,
@@ -1004,15 +991,8 @@ def main():
     }
     with open(f"{OUT}/world.json", "w") as f:
         json.dump(info, f, indent=1)
-    preview(
-        h,
-        land,
-        weights,
-        [(ring, [])]
-        + [(sp.xy, sp.bridges) for sp in spurs.values()]
-        + [(sp.back[0], []) for sp in spurs.values()],
-    )
-    print(f"{OUT}: done", flush=True)
+    preview(h, land, weights, list(raw_edges.values()), nodes)
+    print(f"{OUT}: done ({len(nodes)} junctions, {len(raw_edges)} edges, {len(routes)} routes)")
 
 
 if __name__ == "__main__":

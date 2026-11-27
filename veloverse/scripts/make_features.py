@@ -2362,6 +2362,8 @@ def hamlets(out, g, bio, road, rng, taken):
                 off = rng.uniform(*HAMLET_REACH) * rng.choice((-1, 1))
                 nx, ny = -ty / (math.hypot(tx, ty) or 1), tx / (math.hypot(tx, ty) or 1)
                 cx, cy = px + nx * off, py + ny * off
+                if island == "Frostholm" and str(bio.best(cx, cy)) != "snow":
+                    continue
                 if g.at(g.slope, cx, cy) > 0.12 or g.z(cx, cy) < 3 or g.at(g.inland, cx, cy) < 50:
                     continue
                 placed = _hamlet_at(g, road, taken, rng, cx, cy, yaw0, want)
