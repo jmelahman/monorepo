@@ -767,7 +767,7 @@ SEA_FACES = [
     (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9),
     (ms("coast", "large_nordic_coastal_cliff"), 6.5, 4.5),
 ]
-SEA_FACES_MOST = 1500
+SEA_FACES_MOST = 3600
 STACK_OUT = (30.0, 250.0)
 STACK_TOP = (12.0, 150.0)
 STACK_MOST = 90
@@ -958,14 +958,14 @@ def sea_faces(out, g, bio, road, rng, taken):
         if len(placed) >= SEA_FACES_MOST:
             break
         mesh, size, tall = SEA_FACES[int(rng.integers(len(SEA_FACES)))]
-        scale = float(np.clip(top[k] / tall * rng.uniform(1.0, 1.25), 0.9, 4.5))
+        scale = float(np.clip(top[k] / tall * rng.uniform(1.12, 1.42), 0.95, 4.8))
         r = size * scale * 0.5
         if road.dist(x[k : k + 1], y[k : k + 1])[0] < r + 6:
             continue
         cx, cy = int(x[k] // cell), int(y[k] // cell)
         span = int(r // cell) + 3
         if any(
-            math.hypot(x[k] - qx, y[k] - qy) < 0.6 * (r + qr)
+            math.hypot(x[k] - qx, y[k] - qy) < 0.46 * (r + qr)
             for i in range(cx - span, cx + span + 1)
             for j in range(cy - span, cy + span + 1)
             for qx, qy, qr in grid.get((i, j), ())
@@ -1299,9 +1299,10 @@ def harbour(out, g, bio, road, rng, taken):
     ax, ay = -g.at(gx2, xs, ys), -g.at(gy2, xs, ys)
     norm = np.hypot(ax, ay) + 1e-6
     ax, ay = ax / norm, ay / norm
-    # The quay: the shore nearest the town (the bay's north side), concrete blocks along it.
-    order = np.argsort(ys)
-    quay = [(xs[i], ys[i]) for i in order if ys[i] < hy - 300 and abs(xs[i] - hx) < 420]
+    # The quay: rotation-invariant shore nearest the harbour town, concrete blocks along it.
+    d_harb = np.hypot(xs - hx, ys - hy)
+    order = np.argsort(d_harb)
+    quay = [(xs[i], ys[i]) for i in order if d_harb[i] < 1100.0][:120]
     for i, (x, y) in enumerate(quay):
         if i % 2:
             continue
@@ -1322,7 +1323,7 @@ def harbour(out, g, bio, road, rng, taken):
     piers = []
     for i in rng.permutation(len(quay)):
         x, y = quay[i]
-        if any(math.hypot(x - px, y - py) < 160 for px, py, *_ in piers) or road.dist(x, y) < 25:
+        if any(math.hypot(x - px, y - py) < 160 for px, py, *_ in piers) or road.dist(x, y) < 10:
             continue
         j = np.argmin(np.hypot(xs - x, ys - y))
         yaw = math.degrees(math.atan2(ay[j], ax[j]))
@@ -2362,7 +2363,10 @@ def hamlets(out, g, bio, road, rng, taken):
                 off = rng.uniform(*HAMLET_REACH) * rng.choice((-1, 1))
                 nx, ny = -ty / (math.hypot(tx, ty) or 1), tx / (math.hypot(tx, ty) or 1)
                 cx, cy = px + nx * off, py + ny * off
-                if island == "Frostholm" and str(bio.best(cx, cy)) != "snow":
+                if island == "Frostholm" and (
+                    float(bio.at(bio.w["snow"], cx, cy)) < 0.92
+                    or float(bio.at(bio.w["snow"], px, py)) < 0.85
+                ):
                     continue
                 if g.at(g.slope, cx, cy) > 0.12 or g.z(cx, cy) < 3 or g.at(g.inland, cx, cy) < 50:
                     continue
@@ -3108,7 +3112,9 @@ def pch_coast(out, g, bio, road, rng, taken):
     ms_trash = ms("urban", "street_trash_can")
     has_turnout = _copy_harbour_kit(out, "pch_turnout_wall", None)
     has_sign = _copy_harbour_kit(out, "pch_route_sign", None)
-    line = road.hub if road.hub is not None else road.line
+    # Walk the Grand Tour (covers both SW Big Sur peninsula and SE coastal bluffs) rather than
+    # only the short harbour loop, keeping guardrails strictly on coastal/temperate cliff stretches.
+    line = road.line
     n = len(line)
     hx, hy = bio.world["landmarks"]["harbour"]
     rails, turnouts, signs, cuts, boulders = 0, 0, 0, 0, 0
@@ -3118,10 +3124,12 @@ def pch_coast(out, g, bio, road, rng, taken):
     pch_view_added = False
     for k in range(30, n - 30, 3):
         px, py, pz = float(line[k, 0]), float(line[k, 1]), float(line[k, 2])
-        # Stay outside the Chicago Lakefront bay/trail zone
+        # Stay outside the Chicago Lakefront bay/trail zone and off snowy/alpine mountain passes
         if math.hypot(px - hx, py - hy) < 1550.0:
             continue
-        if pz < 5.5 or float(g.at(g.inland, px, py)) > 85.0:
+        if str(bio.best(px, py)) not in ("meadow", "forest", "heath"):
+            continue
+        if pz < 5.5 or float(g.at(g.inland, px, py)) > 135.0:
             continue
         tx = float(line[min(k + 3, n - 1), 0] - line[max(k - 3, 0), 0])
         ty = float(line[min(k + 3, n - 1), 1] - line[max(k - 3, 0), 1])
