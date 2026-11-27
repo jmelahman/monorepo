@@ -3766,6 +3766,8 @@ TEETH_IN = 0.6  # m inside the pad from the mouth: the teeth's base line
 THROUGH_SLACK = 30.0  # degrees off straight that two roads can be and still run through
 THROUGH_DASH = (1.0, 1.0)  # m painted, m gap: shorter than the roads' 3 m dashes
 LINE_W = 0.12  # m: the roads' centre line (climb_world's stripe)
+EDGE_W, EDGE_IN = 0.10, 0.25  # m: the roads' solid edge line, and how far in from the tarmac
+EDGE_WEAR = 0.55  # the roads keep their edge lines only under this wear (climb_world)
 PAINT_UP = 0.022  # m over the pad's plane: its tarmac is 2 cm up, the paint 2 mm over that
 
 
@@ -3780,6 +3782,14 @@ def _flat(part, j, origin, pts):
     ox, oy, oz = origin
     corners = [((x - ox) * 100, (y - oy) * 100, (_pad_z(j, x, y) - oz) * 100) for x, y in pts]
     quad_uv(part, corners, [(x, y) for x, y in pts], (0, 0, 1))
+
+
+def _strip(part, j, origin, line, w):
+    """A painted band `w` m wide along polyline `line` ((n, 2) m) on junction `j`'s plane."""
+    for q0, q1 in itertools.pairwise(line):
+        d = q1 - q0
+        nn = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-9) * (w / 2)
+        _flat(part, j, origin, [q0 - nn, q1 - nn, q1 + nn, q0 + nn])
 
 
 def _major_pair(mouths, round_):
@@ -3804,7 +3814,7 @@ def junction_markings(out):
         with open(os.path.join(SRC, "roundabouts.json")) as f:
             rounds = [(r["x"] / 100, r["y"] / 100) for r in json.load(f)]
     out.group("JunctionMarks", cull=30000, shadows=False)
-    teeth, dashes = 0, 0
+    teeth, dashes, edges = 0, 0, 0
     for node, j in sorted(junctions.items()):
         if j["surface"] != "asphalt":
             continue
@@ -3855,24 +3865,38 @@ def junction_markings(out):
                 k0, k1 = np.searchsorted(s, [t, t + on])
                 seg = line[k0 : k1 + 1]
                 if len(seg) >= 2:
-                    for q0, q1 in itertools.pairwise(seg):
-                        d = q1 - q0
-                        nn = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-9)
-                        hw = LINE_W / 2
-                        _flat(
-                            part,
-                            j,
-                            origin,
-                            [q0 - nn * hw, q1 - nn * hw, q1 + nn * hw, q0 + nn * hw],
-                        )
+                    _strip(part, j, origin, seg, LINE_W)
                     dashes += 1
                 t += on + off
+            # The through road's solid edge line runs on across the pad on any side no other
+            # road opens from, as at a real T; a side with a mouth stays open (27 Nov, Gemini:
+            # shoulders that stopped dead at every junction).
+            if j.get("wear", 0.0) < EDGE_WEAR:
+                d = np.gradient(line, axis=0)
+                nrm = np.column_stack([-d[:, 1], d[:, 0]])
+                nrm /= np.maximum(np.hypot(nrm[:, 0], nrm[:, 1]), 1e-9)[:, None]
+                chord_n = np.array([-(p1 - p0)[1], (p1 - p0)[0]])
+                sides = {
+                    int(np.sign(np.dot(np.array(m["xyz"][:2]) - p0, chord_n)))
+                    for k, m in enumerate(mouths)
+                    if k not in pair
+                }
+                inset = min(ma["half"], mb["half"]) - EDGE_IN - EDGE_W / 2
+                for side in (1, -1):
+                    if side in sides:
+                        continue
+                    _strip(part, j, origin, line + nrm * (side * inset), EDGE_W)
+                    edges += 1
         if not part.indices:
             continue
         name = f"junction_marks_{node.lower()}"
         out.gltf(name, mesh)
         out.add("JunctionMarks", name, *origin)
-    print(f"junction_markings: {teeth} give-way teeth, {dashes} through dashes", flush=True)
+    print(
+        f"junction_markings: {teeth} give-way teeth, {dashes} through dashes, "
+        f"{edges} through edge lines",
+        flush=True,
+    )
 
 
 def road_markings(out, g, bio, road):
