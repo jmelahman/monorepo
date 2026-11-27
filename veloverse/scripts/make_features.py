@@ -1130,6 +1130,7 @@ def harbour(out, g, bio, road, rng, taken):
     out.group("Harbour", cull=0)
     out.group("Quay", cull=0)
     out.group("HarbourTown", cull=0)
+    out.group("HarbourTrees", cull=80000, shadows=True)
     out.group("HarbourProps", cull=38000, shadows=False)
     hx, hy = bio.world["landmarks"]["harbour"]
     for name, spec in BOATS.items():
@@ -1315,10 +1316,15 @@ def harbour(out, g, bio, road, rng, taken):
         f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarD",
         f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
     ]
+    # Real static beech & birch trees (no PVE SM_beech whose cards rotate to face the camera).
+    # Each entry is (mesh_paths_tuple, z_offset_m_at_scale_1) so trunk bases seat cleanly in lawn.
     parkway_trees = (
-        "/Game/Climb/Trees/SM_beech",
-        "/Game/Climb/Trees/SM_beech",
-        "/Game/Trees/birch/Birch_31",
+        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), 0.38),
+        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), 0.38),
+        (("/Game/Trees/birch/Birch",), -0.05),
+        (("/Game/Trees/birch/Birch_21",), -0.05),
+        (("/Game/Trees/birch/Birch_31",), -0.05),
+        (("/Game/Trees/birch/Birch_41",), -0.05),
     )
     parkway_tree_spots = []
     if has_houses or has_townhouse:
@@ -1387,17 +1393,19 @@ def harbour(out, g, bio, road, rng, taken):
                     pty = py + ny * side * toff + float(rng.uniform(-2.0, 2.0))
                     ptz = float(g.z(ptx, pty))
                     if ptz > 1.0 and float(road.dist(ptx, pty)) > 9.0:
-                        tmesh = parkway_trees[len(parkway_tree_spots) % len(parkway_trees)]
+                        tparts, tz_off = parkway_trees[len(parkway_tree_spots) % len(parkway_trees)]
                         tsc = float(rng.uniform(0.68, 0.90))
-                        out.add(
-                            "HarbourProps",
-                            tmesh,
-                            ptx,
-                            pty,
-                            ptz - 0.12,
-                            float(rng.uniform(0, 360)),
-                            tsc,
-                        )
+                        tyaw = float(rng.uniform(0, 360))
+                        for tmesh in tparts:
+                            out.add(
+                                "HarbourTrees",
+                                tmesh,
+                                ptx,
+                                pty,
+                                ptz + tz_off * tsc,
+                                tyaw,
+                                tsc,
+                            )
                         parkway_tree_spots.append((px, py))
                 if is_lake_side:
                     # Chicago Lakefront concrete revetment seawall along the shoreline edge (G6).
@@ -3200,13 +3208,14 @@ def road_markings(out, g, bio, road):
         nx, ny = -uy, ux
         dist_h = math.hypot(px - hx, py - hy)
         if has_bike and dist_h < 2200.0 and k % 160 == 60 and is_asphalt(px, py, k):
-            # Mesh carries -0.57 m Y offset & 0.76x scale so +1.35 m centers at +0.78 m in the lane
+            # Mesh is centered at Y=0 and elongated 2.2x along +X; +0.80 m centers in the right lane
+            # and pz - 0.018 sits 2 mm above the road_mesh tarmac top (pz - 0.020 m).
             out.add(
                 "RoadMarkings",
                 "road_mark_bike",
-                px + nx * 1.35,
-                py + ny * 1.35,
-                pz + 0.006,
+                px + nx * 0.80,
+                py + ny * 0.80,
+                pz - 0.018,
                 yaw,
                 1.0,
                 pitch,
@@ -3238,7 +3247,7 @@ def road_markings(out, g, bio, road):
                     "road_mark_slow",
                     lx + lnx * 1.45,
                     ly + lny * 1.45,
-                    lz + 0.006,
+                    lz - 0.018,
                     lyaw,
                     0.72,
                     lpitch,
@@ -3272,7 +3281,7 @@ def road_markings(out, g, bio, road):
                     "road_mark_stop_bar",
                     px,
                     py,
-                    pz + 0.006,
+                    pz - 0.018,
                     yaw,
                     1.0,
                     pitch,
