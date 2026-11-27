@@ -2225,12 +2225,17 @@ void ARidePawn::PoseBike()
 		// Crank 0, and turning the same way (rider/README.md). RiderAnim wraps [59..60] back to 0.
 		const float Turned = FMath::Fmod(FMath::Fmod(Crank, 2.f * PI) + 2.f * PI, 2.f * PI) / (2.f * PI);
 		const float At = Turned * RiderLoop;
-		SyncRiderPose(RiderBody, At, RiderEffort);
+		// The takes' pelvis rolls with the stroke (Easy +-0.9 deg, Pedal +-1.5, Hard +-2.7), so the
+		// Motion level caps the effort blend as it scales the bike's own roll: Off rides Easy, Low
+		// at most Pedal. Each take is a whole fit, so the hands and feet stay on the bike.
+		static constexpr float EffortCap[4] = {0.f, 1.f, 2.f, 2.f};
+		const float Effort = FMath::Min(RiderEffort, EffortCap[Profile.MotionLevel()]);
+		SyncRiderPose(RiderBody, At, Effort);
 		if (RiderArms)
 		{
 			// Over the bars the arms hold one pose: the take's elbows swing with the stroke while the
 			// bars, carried with the camera, stay put, and the hands read as shaking on them (15 Nov).
-			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : RiderEffort);
+			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : Effort);
 		}
 		if (RiderArms && bArmsCockpit && ArmsTilt == 0.f)
 		{
