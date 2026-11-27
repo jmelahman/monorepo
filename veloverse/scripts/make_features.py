@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import itertools
 
 import gltf_writer
+import road_network
 
 PLAN = os.environ.get("OC_PLAN", "/workspace/ue/world_gen/hub")
 SRC = os.environ.get("OC_SRC", "/workspace/ue/world_gen/ride_hub")
@@ -3555,6 +3556,124 @@ def _road_mark_stop_bar_mesh():
     return mesh
 
 
+# Junction markings (27 Nov, with Gemini's review of the junction pads): a yield line of shark
+# teeth across the way in at each minor road's mouth and at every roundabout entry, and the
+# centre line carried across in short dashes between the two roads that run straight through.
+# Each junction's paint is one mesh laid on its pad's plane, 2 mm proud of the tarmac.
+TEETH = (0.30, 0.45, 0.15)  # m: a tooth's base, its length towards the traffic, the gap
+TEETH_IN = 0.6  # m inside the pad from the mouth: the teeth's base line
+THROUGH_SLACK = 30.0  # degrees off straight that two roads can be and still run through
+THROUGH_DASH = (1.0, 1.0)  # m painted, m gap: shorter than the roads' 3 m dashes
+LINE_W = 0.12  # m: the roads' centre line (climb_world's stripe)
+PAINT_UP = 0.022  # m over the pad's plane: its tarmac is 2 cm up, the paint 2 mm over that
+
+
+def _pad_z(j, x, y):
+    z0, gx, gy = j["plane"]
+    cx, cy = j["xyz"][0], j["xyz"][1]
+    return z0 + gx * (x - cx) + gy * (y - cy) + PAINT_UP
+
+
+def _flat(part, j, origin, pts):
+    """A painted quad or triangle on junction `j`'s plane, from (x, y) m corners."""
+    ox, oy, oz = origin
+    corners = [((x - ox) * 100, (y - oy) * 100, (_pad_z(j, x, y) - oz) * 100) for x, y in pts]
+    quad_uv(part, corners, [(x, y) for x, y in pts], (0, 0, 1))
+
+
+def _major_pair(mouths, round_):
+    """The main road's two mouths, those nearest opposite (into-yaws), and how far off
+    straight it runs in degrees; or None at a roundabout, where every road gives way."""
+    if round_ or len(mouths) < 2:
+        return None
+    return min(
+        (abs((mouths[a]["yaw"] - mouths[b]["yaw"]) % 360.0 - 180.0), a, b)
+        for a, b in itertools.combinations(range(len(mouths)), 2)
+    )
+
+
+def junction_markings(out):
+    """Give-way teeth and through dashes at each asphalt junction, from routes.json's
+    "junctions" (make_world_level.py)."""
+    path = os.path.join(SRC, "routes.json")
+    with open(path) as f:
+        junctions = json.load(f).get("junctions") or {}
+    rounds = []
+    if os.path.exists(os.path.join(SRC, "roundabouts.json")):
+        with open(os.path.join(SRC, "roundabouts.json")) as f:
+            rounds = [(r["x"] / 100, r["y"] / 100) for r in json.load(f)]
+    out.group("JunctionMarks", cull=30000, shadows=False)
+    teeth, dashes = 0, 0
+    for node, j in sorted(junctions.items()):
+        if j["surface"] != "asphalt":
+            continue
+        mouths = [m for m in j["mouths"] if m["surface"] in ("asphalt", "trail")]
+        if len(mouths) < 2:
+            continue
+        round_ = bool(j.get("round")) or any(
+            math.hypot(j["xyz"][0] - x, j["xyz"][1] - y) < 2.0 for x, y in rounds
+        )
+        major_ = _major_pair(mouths, round_)
+        major = set(major_[1:]) if major_ else set()
+        pair = major_[1:] if major_ and major_[0] < THROUGH_SLACK else None
+        cx, cy = j["xyz"][0], j["xyz"][1]
+        origin = (cx, cy, _pad_z(j, cx, cy))
+        mesh = gltf_writer.Mesh()
+        part = mesh.part("white")
+        for k, m in enumerate(mouths):
+            if k in major:
+                continue
+            # Into the junction along u; the way in is the right-hand lane, +n of travel.
+            a = math.radians(m["yaw"])
+            u = np.array([math.cos(a), math.sin(a)])
+            n = np.array([-u[1], u[0]])
+            base = np.array(m["xyz"][:2]) + u * TEETH_IN
+            w, length, gap = TEETH
+            y = 0.15
+            while y + w <= m["half"] - 0.3:
+                b0, b1 = base + n * y, base + n * (y + w)
+                tip = base + n * (y + w / 2) - u * length
+                _flat(part, j, origin, [b0, b1, tip])
+                teeth += 1
+                y += w + gap
+        if pair is not None:
+            ma, mb = mouths[pair[0]], mouths[pair[1]]
+            ua = np.array([math.cos(math.radians(ma["yaw"])), math.sin(math.radians(ma["yaw"]))])
+            ub = np.array([math.cos(math.radians(mb["yaw"])), math.sin(math.radians(mb["yaw"]))])
+            p0, p1 = np.array(ma["xyz"][:2]), np.array(mb["xyz"][:2])
+            chord = float(np.hypot(*(p1 - p0)))
+            count = max(int(chord * 4), 8)
+            line = road_network.hermite(p0, ua, p1, -ub, count)
+            s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
+            on, off = THROUGH_DASH
+            total = float(s[-1])
+            # Centred so the gaps at each end match: the roads' own dashes end at the mouths.
+            start = ((total - on) % (on + off)) / 2
+            t = start
+            while t + on <= total - 0.05:
+                k0, k1 = np.searchsorted(s, [t, t + on])
+                seg = line[k0 : k1 + 1]
+                if len(seg) >= 2:
+                    for q0, q1 in itertools.pairwise(seg):
+                        d = q1 - q0
+                        nn = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-9)
+                        hw = LINE_W / 2
+                        _flat(
+                            part,
+                            j,
+                            origin,
+                            [q0 - nn * hw, q1 - nn * hw, q1 + nn * hw, q0 + nn * hw],
+                        )
+                    dashes += 1
+                t += on + off
+        if not part.indices:
+            continue
+        name = f"junction_marks_{node.lower()}"
+        out.gltf(name, mesh)
+        out.add("JunctionMarks", name, *origin)
+    print(f"junction_markings: {teeth} give-way teeth, {dashes} through dashes", flush=True)
+
+
 def road_markings(out, g, bio, road):
     """Paints thermoplastic cycle-path bike stencils, 'SLOW' warnings ahead of sharp bends,
     horizontal white stop/crosswalk bars at bridge/junction intersections, and 1 km roadside
@@ -3600,7 +3719,20 @@ def road_markings(out, g, bio, road):
         if b_xy:
             bridge_pts = cKDTree(np.vstack(b_xy))
 
+    with open(os.path.join(SRC, "routes.json")) as f:
+        pads = [
+            (
+                j["xyz"][0],
+                j["xyz"][1],
+                max(math.hypot(q[0] - j["xyz"][0], q[1] - j["xyz"][1]) for q in j["curb"]),
+            )
+            for j in (json.load(f).get("junctions") or {}).values()
+        ]
+
     def is_asphalt(px, py, k_idx=None):
+        # Not on a junction's pad: it has its own paint (junction_markings).
+        if any(math.hypot(px - cx, py - cy) < r + 3.0 for cx, cy, r in pads):
+            return False
         if (
             k_idx is not None
             and road.hub_asphalt is not None
@@ -3995,6 +4127,7 @@ def main():
     city_skyline(out, g, bio, road, np.random.default_rng(SEED + 17), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
     road_markings(out, g, bio, road)
+    junction_markings(out)
     farm = turbines(out, g, bio, road, np.random.default_rng([SEED, 2]), taken)
     # No pylons or power lines since 13 Nov (the AAA review: "out of register with a fantasy
     # world"); power_line() stays for a later setting that wants them.

@@ -1697,6 +1697,7 @@ def main():
             "xyz": net.nodes[n].round(3).tolist(),
             "plane": list(net.planes[n]),
             "surface": "path" if pad_path[n] else "asphalt",
+            "round": n == ROUNDABOUT,
             "curb": rings[n].round(2).tolist(),
             "mouths": mouths,
         }
