@@ -170,6 +170,15 @@ class Biomes:
         best = np.array(keys)[np.argmax(stack, axis=0)]
         return str(best[0]) if scalar else best
 
+    def share(self, name, x, y):
+        if name not in self.w:
+            return 0.0
+        col = float(x) / self.spacing + (self.n - 1) / 2
+        row = float(y) / self.spacing + (self.n - 1) / 2
+        return float(
+            ndimage.map_coordinates(self.w[name], [[row], [col]], order=1, mode="nearest")[0]
+        )
+
 
 # --- geometry ---------------------------------------------------------------------------
 
@@ -2364,8 +2373,7 @@ def hamlets(out, g, bio, road, rng, taken):
                 nx, ny = -ty / (math.hypot(tx, ty) or 1), tx / (math.hypot(tx, ty) or 1)
                 cx, cy = px + nx * off, py + ny * off
                 if island == "Frostholm" and (
-                    float(bio.at(bio.w["snow"], cx, cy)) < 0.92
-                    or float(bio.at(bio.w["snow"], px, py)) < 0.85
+                    bio.share("snow", cx, cy) < 0.92 or bio.share("snow", px, py) < 0.85
                 ):
                     continue
                 if g.at(g.slope, cx, cy) > 0.12 or g.z(cx, cy) < 3 or g.at(g.inland, cx, cy) < 50:
