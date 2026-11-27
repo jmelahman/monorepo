@@ -150,7 +150,7 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.8f, 1.4f), W.Elevation);
 		W.Lux = 800.f * Day;
 		W.Sky = 3.f * Day;
-		W.Fog = 0.08f;
+		W.Fog = 0.035f; // 0.08 swallowed the road past 25 m into a dark wall (Gemini, 27 Nov)
 		W.Rain = W.Wet = 1.f;
 	}
 }
@@ -3001,7 +3001,10 @@ void ARidePawn::ApplyWeather()
 		const float Ev = FMath::Log2((W.Lux + 8000.f * W.Sky) / 2.5f);
 		Post->Settings.bOverride_AutoExposureMinBrightness = true;
 		Post->Settings.bOverride_AutoExposureMaxBrightness = true;
-		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f;
+		// Under cloud the sky term over-reads the light by stops (8000 lux a unit of a grey sky), and
+		// the floor held a rain morning near black with the headlight on (Gemini, 27 Nov): let the
+		// exposure open up to three stops further as the cloud thickens.
+		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 3.f * Thick;
 		Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
 	}
 	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
