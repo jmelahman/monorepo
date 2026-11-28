@@ -787,22 +787,13 @@ def trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
         & (zz > 1.6)
     )
     px, py, zz, dd, thin = px[keep], py[keep], zz[keep], dd[keep], 1 - wood[keep]
-    frost_val = fw[keep]
-    on_frost = frost_val > 0.35
+    on_frost = fw[keep] > 0.35
     kinds = species(rng, px, py, zz, 0.04)
-    # Frostholm is 100% conifers: full snow coverage on deep snowpack (fw >= 0.78), and a 30-45%
-    # snow-dusted mix in lower Frostholm where grass still shows through on the ground.
+    # Frostholm is 100% winter conifers: M_Tree_Leaf smoothly ramps bough snow coverage from
+    # ~35% light dusting in southern grassy Frostholm (Y > -4800 m) to 100% on deep snowpack.
     if on_frost.any():
         wind_f = rng.random(len(zz)) < 0.15 + 0.6 * mi.smoothstep(160, 290, zz)
-        snow_odds = np.where(
-            frost_val >= 0.78, 1.0, 0.30 + 0.15 * mi.smoothstep(0.35, 0.75, frost_val)
-        )
-        snowy = rng.random(len(zz)) < snow_odds
-        f_kind = np.where(
-            snowy,
-            np.where(wind_f, "windpine_snow", "pine_snow"),
-            np.where(wind_f, "windpine", "pine"),
-        )
+        f_kind = np.where(wind_f, "windpine_snow", "pine_snow")
         kinds = np.where(on_frost, f_kind, kinds)
     stunt = 1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     # Age by stand (G3): old stands with veterans in their cores, young growth and saplings at
@@ -885,15 +876,10 @@ def far_trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
         & (zz > 6)
     )
     px, py, zz = px[keep], py[keep], zz[keep]
-    frost_val = fw[keep]
-    on_frost = frost_val > 0.35
+    on_frost = fw[keep] > 0.35
     kinds = species(rng, px, py, zz, 0.02)
     if on_frost.any():
-        snow_odds = np.where(
-            frost_val >= 0.78, 1.0, 0.30 + 0.15 * mi.smoothstep(0.35, 0.75, frost_val)
-        )
-        f_kind = np.where(rng.random(len(zz)) < snow_odds, "pine_snow", "pine")
-        kinds = np.where(on_frost, f_kind, kinds)
+        kinds = np.where(on_frost, "pine_snow", kinds)
     size = rng.uniform(0.9, 1.35, len(zz)) * (
         1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     )

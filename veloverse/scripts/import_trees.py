@@ -175,18 +175,28 @@ def master(kind):
         warm = g.saturate(g.mul(g.add(second, g.add(g.param("Warm share", 0.25), -1.0)), 20.0))
         colour = g.lerp(colour, g.mul(colour, g.param("Warm tint", (1.25, 1.1, 0.7))), warm)
         # Upward-facing snow drifts on winter Frostholm conifers (Snow = 0.0 on summer trees).
-        # Threshold up > 0.38 keeps snow strictly on the upper boughs while undersides and steep
-        # needles stay deep spruce-green, with per-tree variation (0.55..1.10) across every tree.
+        # Smoothly ramps from ~35% light bough-top dusting in lower grassy Frostholm (Y > -4300 m)
+        # up to full alpine snowpack north of Y = -5400 m, with per-tree variation (0.55..1.10).
+        wpos = g.node(unreal.MaterialExpressionWorldPosition)
+        wy = g.mask(wpos, "g")
+        lat_t = g.saturate(g.mul(g.add(g.mul(wy, -1.0), -430000.0), 1.0 / 110000.0))
+        lat_snow = g.lerp(g.const(0.35), g.const(1.0), lat_t)
+        up_cut = g.lerp(g.const(0.55), g.const(0.38), lat_t)
         snow_var = g.add(g.const(0.55), g.mul(rnd, 0.55))
         snow_mask = g.saturate(
-            g.mul(g.mul(g.saturate(g.mul(g.add(up, -0.38), 2.8)), snow_amt), snow_var)
+            g.mul(
+                g.mul(
+                    g.mul(g.saturate(g.mul(g.add(up, g.mul(up_cut, -1.0)), 2.8)), snow_amt),
+                    snow_var,
+                ),
+                lat_snow,
+            )
         )
         colour = g.lerp(colour, snow_col, snow_mask)
         # Aerial perspective for distant-island forests (400 m .. 2200 m): fade warm backlit leaf
         # translucency & specular to matte, and gently cool/desaturate distant canopies so trees
         # across the water recede into the cool blue-grey hills instead of popping warm green.
         cam = g.node(unreal.MaterialExpressionCameraPositionWS)
-        wpos = g.node(unreal.MaterialExpressionWorldPosition)
         dist = g.op(unreal.MaterialExpressionDistance, cam, wpos)
         far = g.saturate(g.mul(g.add(dist, -40000.0), 1.0 / 180000.0))
         luma = g.op(unreal.MaterialExpressionDotProduct, colour, g.const((0.3, 0.59, 0.11)))
