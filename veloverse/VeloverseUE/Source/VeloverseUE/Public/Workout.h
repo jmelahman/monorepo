@@ -73,6 +73,36 @@ struct FWorkout
 		return Sum;
 	}
 
+	// The steps a rider actually rides. A ramp test ends at failure, not at its last step: with FTP
+	// taken as 75% of the best minute, a rider at their FTP fails once a step passes 4/3 of it, so
+	// the steps above that are left out of its time, IF and TSS (the 30 steps run to 214%).
+	std::vector<FWorkoutStep> RiddenSteps() const
+	{
+		if (!bRampTest)
+		{
+			return Steps;
+		}
+		std::vector<FWorkoutStep> Out;
+		for (const FWorkoutStep& S : Steps)
+		{
+			if (S.bFree || std::max(S.Start, S.End) <= 4.0 / 3.0 + 1e-9)
+			{
+				Out.push_back(S);
+			}
+		}
+		return Out;
+	}
+
+	double RiddenSeconds() const
+	{
+		double Sum = 0.0;
+		for (const FWorkoutStep& S : RiddenSteps())
+		{
+			Sum += S.Seconds;
+		}
+		return Sum;
+	}
+
 	double PeakShare() const
 	{
 		double Peak = 0.0;
@@ -90,7 +120,7 @@ struct FWorkout
 	double IntensityFactor() const
 	{
 		std::vector<double> Shares;
-		for (const FWorkoutStep& S : Steps)
+		for (const FWorkoutStep& S : RiddenSteps())
 		{
 			for (double T = 0.5; T < S.Seconds; T += 1.0)
 			{
@@ -121,7 +151,7 @@ struct FWorkout
 	double Tss() const
 	{
 		const double If = IntensityFactor();
-		return Seconds() * If * If / 3600.0 * 100.0;
+		return RiddenSeconds() * If * If / 3600.0 * 100.0;
 	}
 };
 
@@ -673,6 +703,8 @@ inline FWorkout Expand(const std::string& Name, const std::vector<FDraftBlock>& 
 	using namespace WorkoutBuild;
 	FWorkout W;
 	W.Name = Name;
+	// A copy of the ramp test ("Ramp test (mine)") is still ridden to failure.
+	W.bRampTest = WorkoutImport::Lower(Name).find("ramp test") != std::string::npos;
 	for (const FDraftBlock& B : Blocks)
 	{
 		switch (B.Kind)

@@ -30,6 +30,17 @@ int main()
 	Check(Sweet.Steps[1].Label == "On 1/3" && Sweet.Steps[2].Label == "Rest 1/3", "repeats are labelled", 0.0);
 	Check(Sweet.Tss() > 40.0 && Sweet.Tss() < 80.0, "sweet spot 3x10 is a middling load", Sweet.Tss());
 
+	// A ramp test is scored to the step a rider at FTP fails (4/3 of FTP), not to its last step.
+	for (const FWorkout& W : Library)
+	{
+		if (W.bRampTest)
+		{
+			Check(W.IntensityFactor() < 1.05, "a ramp test's IF is one a rider can hold", W.IntensityFactor());
+			Check(W.Tss() > 20.0 && W.Tss() < 60.0, "a ramp test's TSS is a short hard ride", W.Tss());
+			Check(W.RiddenSeconds() < W.Seconds(), "a ramp test ends before its last step", W.RiddenSeconds() / 60.0);
+		}
+	}
+
 	// The player: targets, ramps, step changes, skipping and the end.
 	FWorkout Two{"Two", "", {WorkoutBuild::Ramp(100, 0.5, 1.0), WorkoutBuild::Steady(60, 1.2), WorkoutBuild::Free(30)}};
 	FWorkoutPlayer P(Two);
