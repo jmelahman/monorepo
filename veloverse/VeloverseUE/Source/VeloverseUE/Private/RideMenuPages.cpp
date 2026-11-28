@@ -348,10 +348,22 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		            42.f, 15.f, MinSeg);
 		const FSlateFontInfo F = P.Font("Bold", 15.f, 0.14f);
 		const float Lw = P.Width(TEXT("TIME OF DAY"), F);
+		float LeftX = Tx;
 		if (Tx - 50.f - Lw > 440.f)
 		{
 			P.Text(Tx - 18.f - Lw, Mid(74.f, 15.f), TEXT("TIME OF DAY"), F, Muted);
 			P.Icon(Icons::Sun, Tx - 50.f - Lw, 62.f, 24.f, Muted);
+			LeftX = Tx - 50.f - Lw;
+		}
+		if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
+		{
+			const float Mw = C.ButtonWidth(TEXT("Make a route"), 15.f, true, 16.f);
+			const float Mx = LeftX - 24.f - Mw;
+			if (Mx > 420.f)
+			{
+				C.Button(TEXT("route_make"), Mx, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
+				         [M] { M->OpenRouteBuilder(); }, Icons::Route, 15.f, false, 12.f);
+			}
 		}
 	}
 
@@ -436,11 +448,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		Y += 96.f;
 	}
 	// Under the list: a route of the rider's own, through junctions picked on the map.
-	if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty() && Y + 56.f <= 1040.f)
-	{
-		C.Button(TEXT("route_make"), Margin, Y + 4.f, ListW, 52.f, TEXT("Make a route"), EButton::Outline,
-		         [M] { M->OpenRouteBuilder(); }, Icons::Route, 17.f, false, 14.f);
-	}
+	// (Make a route sits in the header beside Time of day so it stays visible above the scroll fold.)
 
 	const FRouteSurvey* S = Pawn->Routes.IsValidIndex(Chosen) ? SurveyOf(Pawn->Routes[Chosen]) : nullptr;
 	if (!S)
