@@ -329,42 +329,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float DetailX = Margin + ListW + ColGapMain;
 	const float DetailW = FMath::Max(RightEdge - DetailX, 320.f);
 
-	// Top right: the time of day to ride in, the same setting as Settings' (the user, 15 Nov).
+	// Top right: jump straight to the custom route builder (Time of day lives in the in-ride menu).
+	if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
 	{
-		const TArray<FString> Times = {TEXT("Route's own"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
-		const float MinSeg = FMath::Clamp(C.W * 0.05f, 72.f, 96.f);
-		const float Tw = C.SegmentedWidth(Times, 15.f, MinSeg);
-		const float Tx = RightEdge - Tw;
-		C.Segmented(TEXT("routetime"), Tx, 48.f, Times, Pawn->Profile.TimeOfDay,
-		            [M](int32 I)
-		            {
-			            if (ARidePawn* R = M->Rider())
-			            {
-				            FRideProfile Changed = R->Profile;
-				            Changed.TimeOfDay = I;
-				            R->SetProfile(Changed);
-			            }
-		            },
-		            42.f, 15.f, MinSeg);
-		const FSlateFontInfo F = P.Font("Bold", 15.f, 0.14f);
-		const float Lw = P.Width(TEXT("TIME OF DAY"), F);
-		float LeftX = Tx;
-		if (Tx - 50.f - Lw > 440.f)
-		{
-			P.Text(Tx - 18.f - Lw, Mid(74.f, 15.f), TEXT("TIME OF DAY"), F, Muted);
-			P.Icon(Icons::Sun, Tx - 50.f - Lw, 62.f, 24.f, Muted);
-			LeftX = Tx - 50.f - Lw;
-		}
-		if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
-		{
-			const float Mw = C.ButtonWidth(TEXT("Make a route"), 15.f, true, 16.f);
-			const float Mx = LeftX - 24.f - Mw;
-			if (Mx > 420.f)
-			{
-				C.Button(TEXT("route_make"), Mx, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
-				         [M] { M->OpenRouteBuilder(); }, Icons::Route, 15.f, false, 12.f);
-			}
-		}
+		const float Mw = C.ButtonWidth(TEXT("Make a route"), 15.f, true, 16.f);
+		C.Button(TEXT("route_make"), RightEdge - Mw, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
+		         [M] { M->OpenRouteBuilder(); }, Icons::Route, 15.f, false, 12.f);
 	}
 
 	// The list, sorted from shortest to longest so quick rides sit at the top.
