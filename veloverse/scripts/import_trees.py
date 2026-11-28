@@ -175,9 +175,11 @@ def master(kind):
         warm = g.saturate(g.mul(g.add(second, g.add(g.param("Warm share", 0.25), -1.0)), 20.0))
         colour = g.lerp(colour, g.mul(colour, g.param("Warm tint", (1.25, 1.1, 0.7))), warm)
         # Upward-facing snow drifts on winter Frostholm conifers (Snow = 0.0 on summer trees).
-        snow_var = g.add(g.const(0.85), g.mul(rnd, 0.30))
+        # Threshold up > 0.38 keeps snow strictly on the upper boughs while undersides and steep
+        # needles stay deep spruce-green, with per-tree variation (0.55..1.10) across every tree.
+        snow_var = g.add(g.const(0.55), g.mul(rnd, 0.55))
         snow_mask = g.saturate(
-            g.mul(g.mul(g.saturate(g.mul(g.add(up, -0.05), 1.9)), snow_amt), snow_var)
+            g.mul(g.mul(g.saturate(g.mul(g.add(up, -0.38), 2.8)), snow_amt), snow_var)
         )
         colour = g.lerp(colour, snow_col, snow_mask)
         # Aerial perspective for distant-island forests (400 m .. 2200 m): fade warm backlit leaf
@@ -300,7 +302,7 @@ def snow_instances():
         folder = f"{ROOT}/{kind}"
         if not assets.does_directory_exist(folder):
             continue
-        for part, snow_val in (("leaf", 0.92), ("bark", 0.85)):
+        for part, snow_val in (("leaf", 0.85), ("bark", 0.70)):
             base_path = f"{folder}/MI_{kind}_{part}"
             if not assets.does_asset_exist(base_path):
                 continue
