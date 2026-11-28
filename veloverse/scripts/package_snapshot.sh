@@ -26,6 +26,8 @@ OC_PKG_PROJECT=$snap OC_PKG_OUT=/workspace/ue/out/package_snap OC_PKG_LOG=/works
 # The notes ride along: how to install and run it, and what's new, plus the HTTPS phone BLE bridge.
 cp "$(dirname "$0")/../docs/release-notes.md" /workspace/ue/out/package_snap/README.md
 install -m 755 "$(dirname "$0")/phone_bridge_https.py" /workspace/ue/out/package_snap/phone_bridge_https.py
+# Free the 23 GB snapshot before tarring package_snap so tight disks never run out mid-gzip.
+rm -rf "$snap"
 name=/workspace/ue/out/veloverse-linux-$(date +%Y%m%d-%H%M).tar.gz
 tar -C /workspace/ue/out -czf "$name" package_snap
 echo "artifact $name ($(du -sh "$name" | cut -f1))"
