@@ -2827,7 +2827,7 @@ def hamlets(out, g, bio, road, rng, taken):
                         t_cur += 3.4
                     # Low yard boundary: plowed snowbank on Frostholm, dry-stone wall elsewhere
                     if island == "Frostholm":
-                        sp_m = ms("mountain", "snow_pile_xeslbfbqx")
+                        sp_m = ms("mountain", "snow_embankment")
                         out.meshes.setdefault("hamlet_snowpile", sp_m)
                         sx_s = px_p - uy_d * 3.4
                         sy_s = py_p + ux_d * 3.4
@@ -3013,10 +3013,9 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             (ms("forest", "mossy_rocks"), (0.6, 1.4), 0.14),
         ],
         "snow": [
-            # Plowed winter highway snowbanks & dark tundra boulders (sunk 0.40 m so no edges float)
-            (ms("mountain", "snow_embankment"), (0.7, 1.3), 0.42),
-            (ms("mountain", "snow_pile_xeslbfbqx"), (0.8, 1.6), 0.36),
-            (ms("mountain", "snow_pile_xgxhcjxqx"), (0.8, 1.6), 0.36),
+            # Plowed winter highway snowbanks & dark tundra boulders (sunk 0.40 m so no edges float;
+            # dropped spiky Y-up snow_pile_xeslbfbqx / snow_pile_xgxhcjxqx after v183 QA)
+            (ms("mountain", "snow_embankment"), (0.7, 1.35), 0.42),
             (ms("mountain", "rocky_snow_pile"), (0.8, 1.5), 0.32),
             (ms("mountain", "tundra_boulder"), (0.7, 1.8), 0.24),
         ],
@@ -3448,7 +3447,7 @@ CITY_KITS = {
 # The city kits' sunlit walls, darker in linear light as make_features copies them: brick clipped
 # to flat peach (v166, 1.4-1.8%), and limestone/concrete podiums clipped white on feat_city_avenue
 # (v173-v174, 7.2-9.2%; Gemini). Scaling in linear light keeps highlights under 1.0 in midday sun.
-CITY_KIT_ALBEDO = {"brick_": 0.48, "limestone_": 0.50, "concrete_": 0.56}
+CITY_KIT_ALBEDO = {"brick_": 0.36, "limestone_": 0.50, "concrete_": 0.56}
 CITY_ROW = {
     # ring: [(kit, weight)] along a block's street faces
     "skirt": [

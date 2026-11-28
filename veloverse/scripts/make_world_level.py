@@ -546,7 +546,12 @@ def fine_distance(pts, scale, groups, grow):
     # road/path (up to +1.75*scale m), letting grass grow on Moor roads and asphalt shoulders;
     # clamping texels inside ROAD_HALF to 0 keeps the entire tarmac and shoulder cleanly folded.
     raw_d = np.hypot(v[:, 0], v[:, 1])
-    clamped_d = np.where(raw_d <= mi.ROAD_HALF, 0.0, raw_d)
+    unscaled_d = raw_d / np.maximum(scale[idx], 1e-6)
+    clamped_d = np.where(
+        raw_d <= mi.ROAD_HALF,
+        0.0,
+        np.where(unscaled_d <= 1.85, np.minimum(raw_d, 1.50), raw_d),
+    )
     dist = np.where(hit, clamped_d / DIST_NEAR, 1.0)
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
     out[..., :2] = 128

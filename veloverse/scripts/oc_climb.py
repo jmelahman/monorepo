@@ -832,7 +832,7 @@ ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
 ROAD_TOWN = f"{SRC}/road_town.png"
 # Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
 # rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
-ROAD_REACH = {"blade": 0.55, "plant": 0.85, "prop": 1.5}
+ROAD_REACH = {"blade": 0.35, "plant": 0.65, "prop": 1.5}
 
 
 def _map_texture(path):
