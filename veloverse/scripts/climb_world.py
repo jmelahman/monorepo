@@ -1572,6 +1572,49 @@ def _features():
         return json.load(f)
 
 
+def _feature_shop_glass(folder):
+    """The city kits' street and window glass ("warm_glass"): bays 1.5 m wide along the kit's
+    UV u (metres along each face) with thin dark mullions, a room behind each bay, about half
+    lit warm, and pale blinds part-way down some, per storey of 3.5 m in world height. A plain
+    dark glossy pane read as a flat beige mirror of the sunlit street (v166 feat_city_avenue's
+    shopfronts, Gemini: "blank flat beige rectangles")."""
+    g = lib.Graph("M_FeatureWarmGlass", folder)
+
+    def unary(cls, a):
+        return g.link(a, g.node(cls))
+
+    uv = g.node(unreal.MaterialExpressionTextureCoordinate)
+    world = g.node(unreal.MaterialExpressionWorldPosition)
+    bayf = g.mul(g.mask(uv, "r"), 1.0 / 1.5)
+    storeyf = g.mul(g.mask(world, "b"), 1.0 / 350.0)
+    bay = unary(unreal.MaterialExpressionFloor, bayf)
+    fu = unary(unreal.MaterialExpressionFrac, bayf)
+    storey = unary(unreal.MaterialExpressionFloor, storeyf)
+    fz = unary(unreal.MaterialExpressionFrac, storeyf)
+    seed = g.add(g.mul(bay, 12.9898), g.mul(storey, 78.233))
+    rnd = unary(
+        unreal.MaterialExpressionFrac,
+        g.mul(unary(unreal.MaterialExpressionSine, seed), 43758.5453),
+    )
+    rnd2 = unary(unreal.MaterialExpressionFrac, g.mul(rnd, 7.13))
+    edge = g.op(
+        unreal.MaterialExpressionMin, fu, g.add(g.mul(fu, -1.0), 1.0)
+    )  # 0 at a mullion, 0.5 mid-bay
+    mull = g.add(g.mul(g.saturate(g.mul(g.add(edge, -0.035), 200.0)), -1.0), 1.0)
+    # Blinds on bays with rnd2 > 0.5, down from the storey's top to 1 - 0.6 rnd2 of it.
+    has_blind = g.saturate(g.mul(g.add(rnd2, -0.5), 40.0))
+    blind = g.mul(g.saturate(g.mul(g.add(fz, g.add(g.mul(rnd2, 0.6), -1.0)), 40.0)), has_blind)
+    lit = g.mul(g.saturate(g.mul(g.add(rnd, -0.45), 10.0)), g.add(g.mul(rnd2, 0.6), 0.4))
+    room = g.lerp(g.const((0.03, 0.028, 0.026)), g.const((0.07, 0.055, 0.04)), lit)
+    colour = g.lerp(room, g.const((0.42, 0.40, 0.36)), blind)
+    colour = g.lerp(colour, g.const((0.035, 0.035, 0.037)), mull)
+    glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.35)), lit)
+    glow = g.mul(glow, g.add(g.mul(g.op(unreal.MaterialExpressionMax, blind, mull), -1.0), 1.0))
+    rough = g.lerp(g.lerp(g.const(0.06), g.const(0.75), blind), g.const(0.4), mull)
+    g.output(colour, rough=rough, specular=0.4, emissive=glow)
+    return g.finish(two_sided=True)
+
+
 def feature_materials():
     """features.json's paints as instances of one plain, two-sided master (thin blades, cables
     and open girders show either face), built before the level loads like the other dressing.
@@ -1584,14 +1627,7 @@ def feature_materials():
     colour = g.param("colour", (0.5, 0.5, 0.5))
     g.output(colour, rough=g.param("rough", 0.6), metallic=g.param("metal", 0.0), specular=0.4)
     master = g.finish(two_sided=True)
-    gw = lib.Graph("M_FeatureWarmGlass", folder)
-    gw.output(
-        gw.const((0.09, 0.11, 0.13)),
-        rough=0.12,
-        specular=0.75,
-        emissive=gw.const((0.02, 0.015, 0.008)),
-    )
-    warm_glass = gw.finish(two_sided=True)
+    warm_glass = _feature_shop_glass(folder)
     out = {}
     for slot, (r, gr, b, rough, metal) in spec["paints"].items():
         if slot == "concrete":
