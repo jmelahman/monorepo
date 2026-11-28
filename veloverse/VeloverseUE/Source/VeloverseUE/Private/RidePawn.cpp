@@ -2806,8 +2806,9 @@ void ARidePawn::PlaceRain(float Dt)
 	// Riding into rain, the drops come at the rider: they fall at about 7 m/s, so from the bike they
 	// slant in from ahead by atan(speed / 7), 40 degrees at 21 km/h. Eased so a surge doesn't twitch
 	// them; held at 55 degrees (35 km/h), past which the shells no longer cover the view.
+	const float MaxTilt = CurrentSnow > 0.5f ? 28.f : 55.f;
 	const float Want = bStarted && !bOnBackdrop ? FMath::RadiansToDegrees(FMath::Atan(Speed / 7.f)) : 0.f;
-	RainTilt = Dt > 0.f ? FMath::FInterpTo(RainTilt, FMath::Min(Want, 55.f), Dt, 2.f) : 0.f;
+	RainTilt = Dt > 0.f ? FMath::FInterpTo(RainTilt, FMath::Min(Want, MaxTilt), Dt, 2.f) : 0.f;
 	if (!Rain->IsVisible())
 	{
 		return;
@@ -3125,16 +3126,34 @@ void ARidePawn::ApplyWeather()
 	}
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
 	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : Profile.TimeOfDay, W.Elevation);
+	bool bInFrostholm = false;
+	if (Track && !Track->Stretches.IsEmpty())
+	{
+		const double LenM = FMath::Max(Track->Length() / 100.0, 1.0);
+		const double WrapM = FMath::Fmod(FMath::Fmod(Distance / 100.0, LenM) + LenM, LenM);
+		FString StretchName = Track->Stretches[0].Name;
+		for (const FRideStretch& Stretch : Track->Stretches)
+		{
+			if (Stretch.Metres <= WrapM)
+			{
+				StretchName = Stretch.Name;
+			}
+		}
+		bInFrostholm = StretchName.Contains(TEXT("Frost"));
+	}
+	CurrentSnow = (W.Rain > 0.001f && bInFrostholm) ? 1.f : 0.f;
+	const float EffWet = CurrentSnow > 0.5f ? W.Wet * 0.25f : W.Wet;
 	if (Track->Collection)
 	{
 		if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Track->Collection))
 		{
 			Values->SetScalarParameterValue(TEXT("Rain"), W.Rain);
-			Values->SetScalarParameterValue(TEXT("Wet"), W.Wet);
+			Values->SetScalarParameterValue(TEXT("Wet"), EffWet);
+			Values->SetScalarParameterValue(TEXT("Snow"), CurrentSnow);
 		}
 	}
 	CurrentRain = W.Rain;
-	CurrentWet = W.Wet;
+	CurrentWet = EffWet;
 	// The shells cost a translucent pass over the whole screen: draw them only while it rains.
 	Rain->SetVisibility(W.Rain > 0.001f);
 	const float ClearLux = W.Elevation <= 18.f ? 70000.f : 58000.f;

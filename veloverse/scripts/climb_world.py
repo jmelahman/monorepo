@@ -866,24 +866,51 @@ LINE_FRESH = (0.72, 0.72, 0.7)
 ROAD_HALF = 1.5
 
 
-def _wet_road(g, colour, rough, wet_rough=0.12):
-    """The road under rain: darker and glossy as MPC_Ride's "Wet" rises, with puddles gathering in
-    patches. The world's roads ignored the weather (13 Nov QA: "the rain visuals need work"), so a
-    shower fell on dry, matte tarmac. Unchanged when there is no MPC_Ride (the coast makes it)."""
+def _wet_road(g, colour, rough, normal=None, wet_rough=0.12):
+    """The road under rain: darker and glossy as MPC_Ride's "Wet" rises, with flat mirror
+    puddles and animated raindrop ripples when MPC_Ride's "Rain" > 0."""
     path = "/Game/Coast/Materials/MPC_Ride"
     if not unreal.EditorAssetLibrary.does_asset_exist(path):
-        return colour, rough
+        return (colour, rough, normal) if normal is not None else (colour, rough)
+    mpc = unreal.load_asset(path)
     wet = g.node(
         unreal.MaterialExpressionCollectionParameter,
-        collection=unreal.load_asset(path),
+        collection=mpc,
         parameter_name="Wet",
+    )
+    rain = g.node(
+        unreal.MaterialExpressionCollectionParameter,
+        collection=mpc,
+        parameter_name="Rain",
     )
     colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.55), wet))
     rough = g.lerp(rough, g.const(wet_rough), g.mul(wet, 0.8))
-    pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.58), 6.0))
+    pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.56), 7.0))
     pool = g.mul(pool, wet)
     rough = g.lerp(rough, g.const(0.03), pool)
-    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.6), pool))
+    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.62), pool))
+    if normal is not None:
+        # Standing water flattens coarse asphalt bumps into mirror-like puddles, with subtle
+        # animated raindrop ripples when rain is actively falling.
+        flat = g.lerp(normal, g.const((0.0, 0.0, 1.0)), g.mul(pool, 0.88))
+        t = g.node(unreal.MaterialExpressionTime)
+        wpos = g.node(unreal.MaterialExpressionWorldPosition)
+        r_a = g.link(
+            g.add(g.mul(_noise_at(g, wpos, 0.14, 0.0, 6.28, 2), 1.0), g.mul(t, 7.5)),
+            g.node(unreal.MaterialExpressionSine, period=6.28318),
+        )
+        r_b = g.link(
+            g.add(g.mul(_noise_at(g, wpos, 0.21, 0.0, 6.28, 2), 1.0), g.mul(t, -6.2)),
+            g.node(unreal.MaterialExpressionSine, period=6.28318),
+        )
+        rip_amp = g.mul(g.mul(pool, rain), 0.14)
+        ripple = g.op(
+            unreal.MaterialExpressionAppendVector,
+            g.op(unreal.MaterialExpressionAppendVector, g.mul(r_a, rip_amp), g.mul(r_b, rip_amp)),
+            g.const(0.0),
+        )
+        normal = g.add(flat, ripple)
+        return colour, rough, normal
     return colour, rough
 
 
@@ -1005,8 +1032,8 @@ def road_material():
     fresh_white = g.lerp(g.const(LINE_FRESH), g.const(LINE_WHITE), wear)
     colour = g.lerp(colour, fresh_white, paint)
     rough = g.lerp(rough, g.const(0.7), paint)
-    colour, rough = _wet_road(g, colour, rough)
-    g.output(colour, normal, rough, specular=0.2, ao=g.mask(masks, "r"))
+    colour, rough, normal = _wet_road(g, colour, rough, normal)
+    g.output(colour, normal, rough, specular=0.28, ao=g.mask(masks, "r"))
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
 
@@ -1123,7 +1150,7 @@ def path_material():
     bank = g.saturate(g.mul(out, 3.0))
     colour = g.lerp(colour, g.mul(colour, g.param("bank shade", PATH_BANK_SHADE)), bank)
     rough = g.lerp(rough, g.const(1.0), bank)
-    colour, rough = _wet_road(g, colour, rough, wet_rough=0.3)
+    colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.3)
     g.output(colour, normal, rough, specular=0.25, ao=g.mask(masks, "r"))
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
@@ -1771,8 +1798,8 @@ def _feature_asphalt(folder):
     colour = g.mul(colour, g.param("darken", CITY_ASPHALT_DARKEN))
     colour = g.mul(colour, g.param("warm", ROAD_WARM))
     rough = g.op(unreal.MaterialExpressionMax, g.mask(masks, "g"), g.const(0.88))
-    colour, rough = _wet_road(g, colour, rough)
-    g.output(colour, normal, rough, specular=0.2, ao=g.mask(masks, "r"))
+    colour, rough, normal = _wet_road(g, colour, rough, normal)
+    g.output(colour, normal, rough, specular=0.28, ao=g.mask(masks, "r"))
     return g.finish(two_sided=True)
 
 

@@ -74,12 +74,24 @@ def ramp(g, value, a, b):
 
 
 def ride_collection():
-    """MPC_Ride: the rain falling and the wet on the ground where the rider is, 0 to 1. RidePawn
-    sets them as it rides and the stills' sequence keys them, from the same weather rows, so any
-    number of showers can fall anywhere on the loop. Both are 0 in the editor."""
+    """MPC_Ride: the rain falling, the wet on the ground, and Frostholm snow flurries (0 to 1).
+    RidePawn sets them as it rides; all are 0 in the editor."""
     path = f"{MATS}/MPC_Ride"
     if assets.does_asset_exist(path):
-        return unreal.load_asset(path)
+        mpc = unreal.load_asset(path)
+        existing = {
+            str(p.get_editor_property("parameter_name"))
+            for p in mpc.get_editor_property("scalar_parameters")
+        }
+        if "Snow" not in existing:
+            params = list(mpc.get_editor_property("scalar_parameters"))
+            p = unreal.CollectionScalarParameter()
+            p.set_editor_property("parameter_name", "Snow")
+            p.set_editor_property("default_value", 0.0)
+            params.append(p)
+            mpc.set_editor_property("scalar_parameters", params)
+            assets.save_loaded_asset(mpc, only_if_is_dirty=False)
+        return mpc
     mpc = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         "MPC_Ride",
         MATS,
@@ -87,7 +99,7 @@ def ride_collection():
         unreal.MaterialParameterCollectionFactoryNew(),
     )
     params = []
-    for name in ("Rain", "Wet"):
+    for name in ("Rain", "Wet", "Snow"):
         param = unreal.CollectionScalarParameter()
         param.set_editor_property("parameter_name", name)
         param.set_editor_property("default_value", 0.0)
@@ -531,27 +543,51 @@ def stream_water():
 
 
 def rain_material():
-    """Falling streaks on the camera's rain shells, only where it is raining, fading near
-    surfaces. Additive: rain catches the sky's light, so it brightens what is behind it and
-    all but vanishes against a pale sky. A translucent grey read as dark scratches on the sky."""
+    """Two-layer parallax falling rain streaks on the camera's rain shells, fading smoothly near
+    the camera and near surfaces, and transitioning into gentle drifting snow flurries when
+    MPC_Ride's 'Snow' > 0 (Frostholm)."""
     g = Graph("M_Rain", MATS)
     streaks = lib.texture("rain_streaks", "mask", "/workspace/ue/textures/rain_streaks.png")
     time = g.node(unreal.MaterialExpressionTime)
     coords = g.node(unreal.MaterialExpressionTextureCoordinate)
-    # About 7-14 m/s down the shells (UVs are 1.5-3.2 m a tile): at 1.4 the drops seemed to hang.
-    fall = g.node(unreal.MaterialExpressionConstant2Vector, r=0.0, g=-4.5)
-    sway = g.node(unreal.MaterialExpressionConstant2Vector, r=0.08, g=0.0)
-    uv = g.add(g.add(coords, g.mul(fall, time)), g.mul(sway, time))
-    streak = g.mask(g.sample(streaks, uv, "mask"), "r")
-    # Rain is wetness without the drying tail.
     raining = ride_value(g, "Rain")
+    snowing = ride_value(g, "Snow")
+
+    # Rain: two parallax layers at different speeds, scales, and angles for 3D depth.
+    fall1 = g.node(unreal.MaterialExpressionConstant2Vector, r=0.08, g=-4.8)
+    fall2 = g.node(unreal.MaterialExpressionConstant2Vector, r=-0.06, g=-3.1)
+    off2 = g.node(unreal.MaterialExpressionConstant2Vector, r=0.37, g=0.19)
+    uv1 = g.add(coords, g.mul(fall1, time))
+    uv2 = g.add(g.add(g.mul(coords, 1.8), off2), g.mul(fall2, time))
+    s1 = g.mask(g.sample(streaks, uv1, "mask"), "r")
+    s2 = g.mask(g.sample(streaks, uv2, "mask"), "r")
+    rain_streak = g.saturate(g.add(g.mul(s1, 0.65), g.mul(s2, 0.50)))
+
+    # Frostholm snow flurries: slow, gentle meandering drift with wider soft snow motes.
+    snow_scale = g.node(unreal.MaterialExpressionConstant2Vector, r=2.4, g=0.55)
+    drift = g.link(g.mul(time, 0.7), g.node(unreal.MaterialExpressionSine, period=6.28318))
+    snow_fall1 = g.node(unreal.MaterialExpressionConstant2Vector, r=0.18, g=-0.75)
+    snow_fall2 = g.node(unreal.MaterialExpressionConstant2Vector, r=-0.14, g=-0.52)
+    drift_v = g.op(unreal.MaterialExpressionAppendVector, g.mul(drift, 0.22), g.const(0.0))
+    suv1 = g.add(g.add(g.mul(coords, snow_scale), g.mul(snow_fall1, time)), drift_v)
+    suv2 = g.add(g.add(g.mul(coords, g.mul(snow_scale, 1.5)), off2), g.mul(snow_fall2, time))
+    sn1 = g.mask(g.sample(streaks, suv1, "mask"), "r")
+    sn2 = g.mask(g.sample(streaks, suv2, "mask"), "r")
+    snow_flake = g.saturate(g.add(g.mul(sn1, 0.70), g.mul(sn2, 0.55)))
+
+    precip = g.lerp(rain_streak, snow_flake, snowing)
+    # Near-camera fade (1.0..2.8 m) so streaks/flakes don't pop harshly across the lens.
+    cam = g.node(unreal.MaterialExpressionCameraPositionWS)
+    wpos = g.node(unreal.MaterialExpressionWorldPosition)
+    near_fade = g.saturate(
+        g.mul(g.add(g.op(unreal.MaterialExpressionDistance, cam, wpos), -100.0), 1.0 / 180.0)
+    )
+    strength = g.lerp(g.const(0.085), g.const(0.16), snowing)
     fade = g.node(unreal.MaterialExpressionDepthFade, fade_distance_default=150.0)
-    # 0.2 of display white read as a bright curtain (out/qa/rain5); rain from a bike is faint.
-    g.link(g.mul(g.mul(streak, raining), 0.07), fade, "Opacity")
-    # In display units, whatever the exposure: a plain 0.12 was nothing against a scene lit at
-    # thousands of lux. Unwired, EyeAdaptationInverse is 1 / the camera's exposure.
+    g.link(g.mul(g.mul(g.mul(precip, raining), near_fade), strength), fade, "Opacity")
     inverse = g.node(unreal.MaterialExpressionEyeAdaptationInverse)
-    glow = g.mul(g.mul(g.const((0.6, 0.64, 0.7)), fade), inverse)
+    tint = g.lerp(g.const((0.62, 0.68, 0.78)), g.const((0.90, 0.93, 0.98)), snowing)
+    glow = g.mul(g.mul(tint, fade), inverse)
     g.output(None, None, None, None, None, glow)
     g.material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     return g.finish(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True)
