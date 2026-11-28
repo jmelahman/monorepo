@@ -3448,7 +3448,7 @@ CITY_KITS = {
 # The city kits' sunlit walls, darker in linear light as make_features copies them: brick clipped
 # to flat peach (v166, 1.4-1.8%), and limestone/concrete podiums clipped white on feat_city_avenue
 # (v173-v174, 7.2-9.2%; Gemini). Scaling in linear light keeps highlights under 1.0 in midday sun.
-CITY_KIT_ALBEDO = {"brick_": 0.6, "limestone_": 0.50, "concrete_": 0.56}
+CITY_KIT_ALBEDO = {"brick_": 0.48, "limestone_": 0.50, "concrete_": 0.56}
 CITY_ROW = {
     # ring: [(kit, weight)] along a block's street faces
     "skirt": [
@@ -3850,10 +3850,94 @@ def city(out, g, rng, taken):
         "city_trash": ms("urban", "street_trash_can"),
         "city_bench": ms("urban", "park_bench_wood"),
         "city_bollard": ms("urban", "metal_bollard"),
+        "city_bus_stop": "/Game/World/CityProps/bus_stop/bus_stop_LOD0",
     }
     for k, m in furn_meshes.items():
         out.meshes.setdefault(k, m)
+    # Multi-part Fab city props (street lamps and parked cars; all sub-meshes share origin 0,0,0).
+    cp = "/Game/World/CityProps"
+    lamp_parts = [
+        f"{cp}/old_street_lamp/{p}" for p in ("Old_street_lamp", "Cage", "Glass_cover", "Bulb")
+    ]
+    car_assemblies = [
+        (
+            0.78,
+            [
+                f"{cp}/sedan_modern/{p}"
+                for p in (
+                    "sedan_car_body",
+                    "sedan_car_wheel_lb",
+                    "sedan_car_wheel_lf",
+                    "sedan_car_wheel_rb",
+                    "sedan_car_wheel_rf",
+                )
+            ],
+        ),
+        (
+            0.90,
+            [
+                f"{cp}/sedan_classic/{p}"
+                for p in (
+                    "Base_Car",
+                    "Car_hood",
+                    "Car_trunk",
+                    "CDoor_BL",
+                    "CDoor_BR",
+                    "CDoor_FL",
+                    "CDoor_FR",
+                    "C_WheelFL",
+                    "C_WheelFR",
+                    "C_Wheels_B",
+                )
+            ],
+        ),
+        (
+            0.90,
+            [
+                f"{cp}/taxi_classic/{p}"
+                for p in (
+                    "Taxi_base",
+                    "Taxi_Decal",
+                    "Taxi_Hood",
+                    "Taxi_trunk",
+                    "TDoor_BL",
+                    "TDoor_BR",
+                    "TDoor_FL",
+                    "TDoor_FR",
+                    "T_WheelFL",
+                    "T_WheelFR",
+                    "T_Wheels_B",
+                )
+            ],
+        ),
+        (
+            0.90,
+            [
+                f"{cp}/police_classic/{p}"
+                for p in (
+                    "Police_base",
+                    "Police_hood",
+                    "Police_trunk",
+                    "Police_light",
+                    "PDoor_BL",
+                    "PDoor_BR",
+                    "PDoor_FL",
+                    "PDoor_FR",
+                    "P_WheelFL",
+                    "P_WheelFR",
+                    "P_Wheels_B",
+                )
+            ],
+        ),
+    ]
+    for p in lamp_parts:
+        out.meshes.setdefault(p, p)
+    for _, parts in car_assemblies:
+        for p in parts:
+            out.meshes.setdefault(p, p)
     n_furn = 0
+    n_cars = 0
+    n_lamps = 0
     for b in blocks:
         if b["park"]:
             continue
@@ -3926,10 +4010,66 @@ def city(out, g, rng, taken):
                         put_prop("city_bench", s_cur, yaw_out + 90.0)
                     s_cur += 18.0
                     idx += 1
+                # Classic iron street lamps spaced every 26 m along avenue curbs.
+                s_lamp = 12.0
+                while s_lamp < length - 10.0:
+                    lp = start + along * s_lamp
+                    zl = float(g.z(lp[0], lp[1]))
+                    if zl >= 1.0:
+                        for p in lamp_parts:
+                            out.add(
+                                "CityFurniture",
+                                p,
+                                lp[0],
+                                lp[1],
+                                zl + 0.03 + CITY_KERB,
+                                yaw_out,
+                                1.15,
+                            )
+                        n_lamps += 1
+                    s_lamp += 26.0
+                # Bus shelter near the middle of ~35% of avenue blocks (inset onto sidewalk).
+                if length >= 55.0 and rng.random() < 0.35:
+                    bp = start + along * (length * 0.5) - out_dir * 1.45
+                    zb = float(g.z(bp[0], bp[1]))
+                    if zb >= 1.0:
+                        out.add(
+                            "CityFurniture",
+                            "city_bus_stop",
+                            bp[0],
+                            bp[1],
+                            zb + 0.03 + CITY_KERB,
+                            yaw_out,
+                            1.0,
+                        )
+                        n_furn += 1
+                # Parallel-parked cars along the avenue curbside parking lane (1.8 m off curb).
+                s_car = 16.0
+                while s_car < length - 14.0:
+                    if rng.random() < 0.42:
+                        cp_pt = start + along * s_car + out_dir * 1.85
+                        zc = float(g.z(cp_pt[0], cp_pt[1]))
+                        if zc >= 1.0:
+                            # Cars' length runs along local +Y -> rotate -90 deg to match along.
+                            sc_car, parts = car_assemblies[int(rng.integers(len(car_assemblies)))]
+                            car_yaw = yaw_along - 90.0 + (180.0 if rng.random() < 0.15 else 0.0)
+                            for p in parts:
+                                out.add(
+                                    "CityFurniture",
+                                    p,
+                                    cp_pt[0],
+                                    cp_pt[1],
+                                    zc + 0.02,
+                                    car_yaw,
+                                    sc_car,
+                                )
+                            n_cars += 1
+                    s_car += float(rng.uniform(11.0, 17.0))
     total = sum(counts.values())
     print(
         f"city: {streets} street pieces in {n_tiles} tile meshes, {len(blocks)} blocks, "
-        f"{total} buildings {counts}, {n_furn} street furniture props, {n_roof} rooftop props"
+        f"{total} buildings {counts}, {n_furn} props, {n_lamps} lamps, {n_cars} cars, "
+        f"{n_roof} rooftop props"
     )
     # Views: the skyline over the bay, an avenue at street level, and the city from the 606.
     hx, hy = core + v * 900.0
