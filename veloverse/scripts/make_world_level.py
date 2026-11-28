@@ -31,11 +31,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import city as city_plan
 import make_chain as mc
 import make_island as mi
 import make_world as mw
@@ -844,8 +845,18 @@ def far_trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     ]
 
 
-def paint_and_trees(plan, h, dist, cut):
-    """Writes each layer's .r8 band by band; returns the trees and the preview's colours."""
+def paint_and_trees(plan, h, dist, cut, paved):
+    """Writes each layer's .r8 band by band; returns the trees and the preview's colours. `paved`
+    (uint8, 1 for the city's paving) is Verge and grows no tree."""
+
+    def unpaved(trees):
+        if not trees:
+            return trees
+        xy = np.array([[t[1], t[2]] for t in trees]) / 100.0
+        rr = np.clip(np.round(xy[:, 1] / SPACING + HALF).astype(int), 0, RES - 1)
+        cc = np.clip(np.round(xy[:, 0] / SPACING + HALF).astype(int), 0, RES - 1)
+        return [t for t, p in zip(trees, paved[rr, cc], strict=True) if not p]
+
     rng = np.random.default_rng(SEED + 100)
     for k in LAYERS:
         open(f"{OUT}/{k}.r8", "wb").close()
@@ -865,6 +876,10 @@ def paint_and_trees(plan, h, dist, cut):
         w = weights(plan, x, y)
         inland = plan.at(plan.inland, x, y)
         layers = paint_band(x, y, hb, slope, db, w, inland, cut[r0:r1])
+        pb = paved[r0:r1].astype(np.float32)
+        if pb.any():
+            layers = {k: v * (1.0 - pb) for k, v in layers.items()}
+            layers["Verge"] = layers["Verge"] + pb
         total = sum(layers.values()) + 1e-6
         q8 = {k: np.round(v / total * 255).astype(np.uint8) for k, v in layers.items()}
         for k in names:
@@ -880,8 +895,8 @@ def paint_and_trees(plan, h, dist, cut):
         far_rng = np.random.default_rng([SEED + 100, r0, 1])
         snow_w = w.get("snow", np.zeros_like(hb))
         band = (x, y, hb, slope, db, layers["Forest"], snow_w, (h, dist))
-        stems += trees_band(near_rng, *band)
-        far += far_trees_band(far_rng, *band)
+        stems += unpaved(trees_band(near_rng, *band))
+        far += unpaved(far_trees_band(far_rng, *band))
         print(f"band {r0 // BAND + 1}/{math.ceil(RES / BAND)}: {len(stems)} trees", flush=True)
     if len(far) > FAR_MAX:
         far = [far[i] for i in sorted(rng.choice(len(far), FAR_MAX, replace=False))]
@@ -1661,6 +1676,63 @@ def grade_town(h, town):
             clear_points(h, q, z, below=0.04, rounds=6)
 
 
+# The city (plans/city.md; the user, 27 Nov: "it's just skyscrapers on a grassy hillside"): the
+# grid city.plan lays inside the 606 loop. Its ground is smoothed to a gentle grade the streets
+# and blocks can sit on, blending back to the hill over CITY_BLEND inside its edge (which stands
+# ROAD_CLEAR off the ridden roads, so they keep their heights); its paved ground is Verge, which
+# grows nothing, and no tree stands on it. Its parks and back yards keep their grass and trees.
+CITY_SMOOTH = 70.0  # m: the grade's Gaussian sigma
+CITY_BLEND = 60.0  # m inside the footprint's edge
+
+
+def city_rasters(c):
+    """The city's (r0, r1, c0, c1) window and, within it, the grading weight and the paved mask
+    (city.paved: its streets and lots, less parks and back yards), as float32 arrays."""
+    x0, y0, x1, y1 = c["footprint"].buffer(SPACING * 4).bounds
+    c0, c1 = max(int(x0 / SPACING + HALF), 0), min(int(x1 / SPACING + HALF) + 2, RES)
+    r0, r1 = max(int(y0 / SPACING + HALF), 0), min(int(y1 / SPACING + HALF) + 2, RES)
+
+    def raster(geom):
+        im = Image.new("L", (c1 - c0, r1 - r0), 0)
+        d = ImageDraw.Draw(im)
+        polys = [geom] if geom.geom_type == "Polygon" else list(getattr(geom, "geoms", []))
+
+        def px(ring):
+            return [(x / SPACING + HALF - c0, y / SPACING + HALF - r0) for x, y in ring.coords]
+
+        for poly in polys:
+            if poly.geom_type != "Polygon" or poly.is_empty:
+                continue
+            d.polygon(px(poly.exterior), fill=255)
+            for hole in poly.interiors:
+                d.polygon(px(hole), fill=0)
+        return np.asarray(im, dtype=np.float32) / 255.0
+
+    foot = raster(c["footprint"])
+    inside = ndimage.distance_transform_edt(foot > 0.5) * SPACING
+    grade = mi.smoothstep(0.0, CITY_BLEND, inside).astype(np.float32)
+    paved = raster(city_plan.paved(c))
+    return (r0, r1, c0, c1), grade, np.clip(paved, 0.0, 1.0)
+
+
+def grade_city(h, c):
+    """Smooths the ground under the city to its grade; returns the paved mask on the whole map
+    (uint8, 1 where paved) for the paint and the trees."""
+    (r0, r1, c0, c1), w, paved = city_rasters(c)
+    sub = h[r0:r1, c0:c1]
+    smooth = ndimage.gaussian_filter(sub, CITY_SMOOTH / SPACING, mode="nearest")
+    w = w * (sub > 0.5)  # the shore is left alone
+    dz = (smooth - sub) * w
+    sub += dz
+    full = np.zeros(h.shape, np.uint8)
+    full[r0:r1, c0:c1] = paved > 0.5
+    print(
+        f"city graded: {int((w > 0.5).sum())} samples, moved up to {float(np.abs(dz).max()):.1f} m",
+        flush=True,
+    )
+    return full
+
+
 # The houses along the street: (kit, width, depth, door x, stoop depth, sill), each kit's front
 # (door) on its local -Y. B (cargo doors) and the boathouse don't front a street.
 TOWN_HOUSES = (
@@ -1906,7 +1978,12 @@ def main():
         lots = town_lots(town, h)
         clear_lots(h, town, lots)
         street_trees, street_lamps = town_parkway(town, lots)
-    stems, small = paint_and_trees(plan, h, dist, raw - h)
+    with open(f"{PLAN}/graph.json") as f:
+        city = city_plan.plan(json.load(f), None if town is None else town["xyz"])
+    print(city_plan.summary(city), flush=True)
+    paved = grade_city(h, city)
+    stems, small = paint_and_trees(plan, h, dist, raw - h, paved)
+    del paved
     del raw
     del dist
     q = np.clip(np.round(32768 + h * 100 * 128 / mi.Z_SCALE), 0, 65535).astype("<u2")
@@ -2106,6 +2183,30 @@ def main():
                 ),
                 "hub_asphalt": hub_asphalt,
                 "junctions": junctions,
+                # The city's plan for make_features: its blocks and streets, in metres.
+                "city": {
+                    "frame": [a.round(4).tolist() for a in city["frame"]],
+                    "core": city["core"].round(2).tolist(),
+                    "footprint": np.array(city["footprint"].exterior.coords).round(2).tolist(),
+                    "blocks": [
+                        {
+                            "poly": np.array(b["poly"].exterior.coords).round(2).tolist(),
+                            "ring": b["ring"],
+                            "park": bool(b["park"]),
+                            "ij": list(b["ij"]),
+                            "dist": round(b["dist"], 1),
+                        }
+                        for b in city["blocks"]
+                    ],
+                    "streets": [
+                        {
+                            "line": t["line"].round(2).tolist(),
+                            "width": t["width"],
+                            "kind": t["kind"],
+                        }
+                        for t in city["streets"]
+                    ],
+                },
                 "town": None
                 if town is None
                 else {

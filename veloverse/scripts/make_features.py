@@ -57,6 +57,7 @@ PAINTS = {
     "warm_glass": [0.09, 0.11, 0.13, 0.12, 0.12],
     "copper": [0.18, 0.34, 0.28, 0.42, 0.72],
     "deck": [0.32, 0.25, 0.17, 0.85, 0.0],
+    "asphalt": [0.045, 0.045, 0.047, 0.92, 0.0],  # the city's streets
 }
 
 
@@ -3384,124 +3385,301 @@ def world_landmarks(out, g, bio, road, rng, taken):
     print(f"world_landmarks: {counts}", flush=True)
 
 
-def _copy_skyline_prop(out, name):
-    """Copies a handcrafted Blender skyscraper glTF from SRC/skyline_kit/ into SRC."""
-    kit_file = f"{SRC}/skyline_kit/feat_{name}.gltf"
-    if not os.path.exists(kit_file):
-        return False
-    shutil.copy2(kit_file, f"{SRC}/feat_{name}.gltf")
-    out.meshes[name] = f"gltf:{name}"
-    return True
+# The city (plans/city.md; the user, 27 Nov: "it's just skyscrapers on a grassy hillside"): the
+# grid city.py lays inside the 606 loop, from routes.json "city" (make_world_level.py graded its
+# ground and painted it bare). Asphalt streets between kerbed blocks whose edge is the sidewalk,
+# then buildings fronting every street: brick walk-ups in the low-rise skirt, mid-rises in the
+# collar, towers on podiums in the core. Each kit's street face is its local -Y unless noted.
+CITY_KITS = {
+    # name: (kit folder, width, depth, front sign (-1: -Y faces the street), height m)
+    "chicago_walkup_8m_3f": ("chicago_walkups_kit", 8.6, 13.6, -1, 12.9),
+    "chicago_walkup_15m_4f": ("chicago_walkups_kit", 15.6, 15.1, -1, 16.2),
+    "chicago_walkup_15m_5f": ("chicago_walkups_kit", 15.6, 15.6, -1, 19.4),
+    "chicago_townhouse": ("harbour_kit", 8.8, 13.9, 1, 12.6),
+    "skyline_midrise": ("skyline_kit", 29.4, 17.4, -1, 45.3),
+    "skyline_artdeco": ("skyline_kit", 25.4, 25.4, -1, 88.0),
+    "skyline_glass_tower": ("skyline_kit", 27.4, 23.4, -1, 96.4),
+    "skyline_supertall_stepped": ("skyline_kit", 34.4, 34.4, -1, 172.3),
+    "skyline_tapered_braced": ("skyline_kit", 31.6, 23.6, -1, 148.3),
+    "landmark_spire_tower": ("chicago_skyline_props", 42.0, 42.0, -1, 280.5),
+    "skyline_podium_base": ("chicago_skyline_props", 40.0, 34.2, -1, 15.7),
+}
+CITY_ROW = {
+    # ring: [(kit, weight)] along a block's street faces
+    "skirt": [
+        ("chicago_walkup_8m_3f", 3),
+        ("chicago_walkup_15m_4f", 3),
+        ("chicago_walkup_15m_5f", 2),
+        ("chicago_townhouse", 3),
+    ],
+    "collar": [("skyline_midrise", 4), ("chicago_walkup_15m_5f", 2), ("skyline_artdeco", 1)],
+}
+CITY_TOWERS = [
+    ("skyline_glass_tower", 3),
+    ("skyline_artdeco", 2),
+    ("skyline_tapered_braced", 2),
+    ("skyline_supertall_stepped", 2),
+]
+CITY_CELL = 6.0  # m: the paving's facets, which follow the graded ground
+CITY_KERB = 0.15  # m the blocks' paving stands above the street
+CITY_CHUNK = 150.0  # m of street per mesh
 
 
-def city_skyline(out, g, bio, road, rng, taken):
-    """Places a Chicago-inspired lakeside downtown skyline inland behind Harbour Isle's bike trail
-    and bay, stepping from supertall hero towers in the core down to Lake Shore Drive mid-rises
-    along the parkway edge (cull=0 so it reads across the bay and bridges)."""
-    out.group("Skyline", cull=0)
-    names = (
-        "skyline_supertall_stepped",
-        "skyline_tapered_braced",
-        "skyline_glass_tower",
-        "skyline_artdeco",
-        "skyline_midrise",
+def _city_slab(part, origin, geom, g, lift):
+    """Paving over `geom` (a shapely polygon or multi), its top `lift` m over the ground in
+    CITY_CELL facets, with a skirt down TOWN_SKIRT round every edge (the kerb's face)."""
+    ox, oy, oz = origin
+    x0, y0, x1, y1 = geom.bounds
+    xs = np.arange(x0, x1 + CITY_CELL, CITY_CELL)
+    ys = np.arange(y0, y1 + CITY_CELL, CITY_CELL)
+    gx, gy = np.meshgrid(xs[:-1], ys[:-1])
+    cells = shapely.box(gx.ravel(), gy.ravel(), gx.ravel() + CITY_CELL, gy.ravel() + CITY_CELL)
+    cells = cells[shapely.intersects(cells, geom)]
+    pieces = shapely.intersection(cells, geom)
+
+    def cm(x, y, z):
+        return ((x - ox) * 100, (y - oy) * 100, (z - oz) * 100)
+
+    for piece in pieces:
+        for tri in shapely.constrained_delaunay_triangles(piece).geoms:
+            xy = np.array(tri.exterior.coords)[:3]
+            z = g.z(xy[:, 0], xy[:, 1]) + lift
+            face(part, [cm(*p, zz) for p, zz in zip(xy, z, strict=True)], (0, 0, 1))
+    polys = [geom] if geom.geom_type == "Polygon" else list(geom.geoms)
+    for poly in polys:
+        for ring in [poly.exterior, *poly.interiors]:
+            xy = np.array(ring.coords)
+            seg = np.hypot(*np.diff(xy, axis=0).T)
+            for (ax, ay), (bx, by), length in zip(xy[:-1], xy[1:], seg, strict=True):
+                n = max(int(length / CITY_CELL), 1)
+                t = np.linspace(0.0, 1.0, n + 1)
+                px, py = ax + (bx - ax) * t, ay + (by - ay) * t
+                z = g.z(px, py) + lift
+                for i in range(n):
+                    mx, my = (px[i] + px[i + 1]) / 2, (py[i] + py[i + 1]) / 2
+                    # Out of the slab: away from its inside, tested just beside the edge.
+                    nx, ny = -(by - ay) / length, (bx - ax) / length
+                    if poly.contains(shapely.Point(mx + nx * 0.05, my + ny * 0.05)):
+                        nx, ny = -nx, -ny
+                    quad = [
+                        cm(px[i], py[i], z[i]),
+                        cm(px[i + 1], py[i + 1], z[i + 1]),
+                        cm(px[i + 1], py[i + 1], z[i + 1] - TOWN_SKIRT),
+                        cm(px[i], py[i], z[i] - TOWN_SKIRT),
+                    ]
+                    face(part, quad, (nx, ny, 0.0))
+
+
+def _city_streets(out, g, streets):
+    """The asphalt: each avenue whole, each street cut at the avenues it crosses, in chunks."""
+    avenues = shapely.unary_union(
+        [
+            shapely.LineString(t["line"]).buffer(t["width"] / 2, cap_style="flat")
+            for t in streets
+            if t["kind"] == "avenue"
+        ]
     )
-    has = {name: _copy_skyline_prop(out, name) for name in names}
-    if not any(has.values()):
-        return
-    hx, hy = bio.world["landmarks"]["harbour"]
-    # Downtown core sits cleanly inland (north) of the Lakefront Trail so the lake side stays
-    # 100% open water/park while the entire Chicago skyline rises on the city side.
-    cx0, cy0 = hx - 60.0, hy - 1460.0
-    radii = {
-        "skyline_supertall_stepped": 22.0,
-        "skyline_tapered_braced": 20.0,
-        "skyline_glass_tower": 18.0,
-        "skyline_artdeco": 17.0,
-        "skyline_midrise": 16.0,
-    }
-    placed = []
+    k = 0
+    for t in streets:
+        line = shapely.LineString(t["line"])
+        if t["kind"] != "avenue":
+            line = line.difference(avenues)
+        parts = [line] if line.geom_type == "LineString" else list(getattr(line, "geoms", []))
+        for part_line in parts:
+            if part_line.geom_type != "LineString" or part_line.length < 4.0:
+                continue
+            n = max(math.ceil(part_line.length / CITY_CHUNK), 1)
+            for i in range(n):
+                a = np.array(part_line.interpolate(i / n, normalized=True).coords[0])
+                b = np.array(part_line.interpolate((i + 1) / n, normalized=True).coords[0])
+                origin = (float(a[0]), float(a[1]), float(g.z(*a)))
+                mesh = gltf_writer.Mesh()
+                _slab(
+                    mesh.part("asphalt"),
+                    origin,
+                    a,
+                    b,
+                    t["width"] / 2 + 0.3,
+                    lambda p: g.z(p[:, 0], p[:, 1]),
+                    lift=0.03,
+                    step=3.0,
+                )
+                if t["kind"] == "avenue":
+                    # The centre's dashes: 3 m on, 6 m off.
+                    white = mesh.part("white")
+                    length = float(np.hypot(*(b - a)))
+                    u = (b - a) / max(length, 1e-6)
+                    for s0 in np.arange(1.5, length - 3.0, 9.0):
+                        p0, p1 = a + u * s0, a + u * (s0 + 3.0)
+                        _slab(
+                            white,
+                            origin,
+                            p0,
+                            p1,
+                            0.075,
+                            lambda p: g.z(p[:, 0], p[:, 1]),
+                            lift=0.045,
+                            step=1.5,
+                        )
+                name = f"city_street_{k:03d}"
+                out.gltf(name, mesh)
+                out.add("CityStreets", name, *origin)
+                k += 1
+    return k
 
-    def try_place(kind, x, y, sc_xy, sc_z, yaw):
+
+def _pick(rng, pool):
+    names, weights = zip(*pool, strict=True)
+    w = np.array(weights, float)
+    return names[int(rng.choice(len(names), p=w / w.sum()))]
+
+
+def city(out, g, rng, taken):
+    """The city from routes.json "city": streets, paving and buildings."""
+    with open(os.path.join(SRC, "routes.json")) as f:
+        plan = json.load(f).get("city")
+    if not plan:
+        return
+    import city as city_plan  # the plan's constants: one source for the walks and the yards
+
+    has = {k: _copy_kit_dir(out, v[0], k) for k, v in CITY_KITS.items()}
+    print(f"city kits: {sum(has.values())}/{len(has)}", flush=True)
+    origin0, u, v = (np.array(a, float) for a in plan["frame"])
+    out.group("CityStreets", cull=0, shadows=True)
+    out.group("CityPaving", cull=0, shadows=True)
+    out.group("City", cull=0, shadows=True)
+    streets = _city_streets(out, g, plan["streets"])
+
+    # Paving: each block's lot ground, the sidewalk being its kerbed edge.
+    blocks = []
+    for b in plan["blocks"]:
+        b = dict(b, poly=shapely.Polygon(b["poly"]))
+        blocks.append(b)
+        ground = city_plan.lot_ground(b)
+        if ground is None or ground.is_empty:
+            continue
+        c = ground.centroid
+        origin = (c.x, c.y, float(g.z(c.x, c.y)))
+        mesh = gltf_writer.Mesh()
+        _city_slab(mesh.part("concrete"), origin, ground, g, 0.03 + CITY_KERB)
+        name = f"city_block_{b['ij'][0] + 50:03d}_{b['ij'][1] + 50:03d}"
+        out.gltf(name, mesh)
+        out.add("CityPaving", name, *origin)
+
+    def place(kind, centre, face_dir, sx=1.0, sz=1.0):
+        """`kind` at `centre`, its street face toward `face_dir`; False if it won't fit."""
+        _, w, d, sign, _ = CITY_KITS[kind]
         if not has.get(kind):
             return False
-        if y > hy - 1180.0:
-            return False
-        z = float(g.z(x, y))
-        if z < 2.0 or float(g.at(g.inland, x, y)) < 140.0:
-            return False
-        r = radii[kind] * sc_xy
-        if float(road.dist(x, y)) < r + 32.0:
-            return False
-        if any(math.hypot(x - px, y - py) < pr + r + 8.0 for px, py, pr in placed):
-            return False
-        if any(math.hypot(x - tx, y - ty) < tr + r + 6.0 for tx, ty, tr in taken):
-            return False
-        # Ground using lowest corner of footprint so buried -10 m plinth sits cleanly
-        zs = [
-            float(g.z(x + dx, y + dy))
-            for dx in (-r * 0.65, r * 0.65)
-            for dy in (-r * 0.65, r * 0.65)
+        fx, fy = face_dir
+        # The kit's front (sign * Y) turned to face_dir: yaw from the local front vector.
+        yaw = math.degrees(math.atan2(-fx * sign, fy * sign)) if sign else 0.0
+        side = np.array([fy, -fx])
+        corners = [
+            centre + np.array(face_dir) * (dy * d / 2) + side * (dx * w * sx / 2)
+            for dx in (-1, 1)
+            for dy in (-1, 1)
         ]
-        z_base = min(zs)
-        out.add(
-            "Skyline",
-            kind,
-            x,
-            y,
-            z_base,
-            yaw,
-            (sc_xy, sc_xy, sc_z),
-            mark=(110, 175, 255),
-        )
-        placed.append((x, y, r))
-        taken.append((x, y, r + 4.0))
-        out.clear.append([round(x, 1), round(y, 1), round(r + 12.0, 1)])
+        zc = g.z(*np.array(corners).T)
+        if float(np.min(zc)) < 1.0:
+            return False
+        z = float(np.max(zc)) + 0.03 + CITY_KERB
+        out.add("City", kind, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
+        r = math.hypot(w * sx, d) / 2
+        taken.append((float(centre[0]), float(centre[1]), r))
+        out.clear.append([round(float(centre[0]), 1), round(float(centre[1]), 1), round(r + 3, 1)])
         return True
 
-    # 1. Hero supertalls in the downtown core (Willis-style + Hancock-style anchors)
-    hero_spots = [
-        ("skyline_supertall_stepped", cx0 - 30.0, cy0 - 20.0, 1.05, 1.08),
-        ("skyline_tapered_braced", cx0 + 135.0, cy0 + 25.0, 1.02, 1.05),
-        ("skyline_supertall_stepped", cx0 - 180.0, cy0 + 40.0, 0.92, 0.88),
-        ("skyline_tapered_braced", cx0 + 265.0, cy0 - 30.0, 0.90, 0.86),
-    ]
-    for kind, hx2, hy2, sxy, sz in hero_spots:
-        for _ in range(18):
-            jx, jy = hx2 + rng.normal(0, 28.0), hy2 + rng.normal(0, 28.0)
-            if try_place(kind, jx, jy, sxy, sz, float(rng.choice([0, 90, 180, 270]))):
-                break
+    def local(p):
+        q = np.asarray(p, float) - origin0
+        return np.array([q @ u, q @ v])
 
-    # 2. Inner high-rise cluster (glass towers + Art Deco towers)
-    inner_pool = ["skyline_glass_tower", "skyline_glass_tower", "skyline_artdeco"]
-    for _ in range(160):
-        if len(placed) >= 18:
-            break
-        x = cx0 + rng.normal(0, 210.0)
-        y = cy0 + rng.normal(0, 110.0)
-        kind = inner_pool[int(rng.integers(len(inner_pool)))]
-        sxy = float(rng.uniform(0.88, 1.15))
-        sz = float(rng.uniform(0.82, 1.22))
-        try_place(kind, x, y, sxy, sz, float(rng.choice([0, 90, 180, 270])) + rng.uniform(-8, 8))
+    def world(a, b_):
+        return origin0 + u * a + v * b_
 
-    # 3. Outer Lake Shore Drive mid-rises & shoulder towers framing the skyline edge
-    outer_pool = ["skyline_midrise", "skyline_midrise", "skyline_artdeco", "skyline_glass_tower"]
-    for _ in range(240):
-        if len(placed) >= 34:
-            break
-        x = cx0 + rng.uniform(-460.0, 460.0)
-        y = cy0 + rng.uniform(-180.0, 220.0)
-        kind = outer_pool[int(rng.integers(len(outer_pool)))]
-        sxy = float(rng.uniform(0.85, 1.18))
-        sz = float(rng.uniform(0.75, 1.15))
-        try_place(kind, x, y, sxy, sz, float(rng.choice([0, 90, 180, 270])) + rng.uniform(-10, 10))
-
-    if placed:
-        # Scenic skyline view looking from the harbourfront bay across the trail toward downtown
-        ex, ey = hx + 260.0, hy - 220.0
-        ez = max(float(g.z(ex, ey)), 0.0) + 18.0
-        out.views.append(["feat_skyline", [ex, ey, ez], [cx0, cy0, 68.0]])
-    print(f"city_skyline: {len(placed)} towers placed around ({cx0:.0f}, {cy0:.0f})", flush=True)
+    counts = {}
+    core = np.array(plan["core"], float)
+    spire = min((b for b in blocks if b["ring"] == "core"), key=lambda b: b["dist"], default=None)
+    for b in blocks:
+        if b["park"]:
+            continue
+        poly = b["poly"]
+        room = poly.buffer(0.6)
+        loc = np.array([local(p) for p in poly.exterior.coords])
+        (a0, b0), (a1, b1) = loc.min(0), loc.max(0)
+        walk_u, walk_v = city_plan.WALK["street"], city_plan.WALK["avenue"]
+        # The four faces: (start, end along the face, the face's line, its outward direction).
+        faces = [
+            (world(a0, b0 + walk_v), u, a1 - a0, -v),  # the avenue below
+            (world(a1, b1 - walk_v), -u, a1 - a0, v),  # the avenue above
+            (world(a0 + walk_u, b1), -v, b1 - b0, -u),  # the street on the left
+            (world(a1 - walk_u, b0), v, b1 - b0, u),  # the street on the right
+        ]
+        if b["ring"] == "core":
+            # Two towers on podiums, along the block, the nearest block's the spire.
+            mid_v = (b0 + b1) / 2
+            for k, frac in enumerate((0.27, 0.73)):
+                p = world(a0 + (a1 - a0) * frac, mid_v)
+                if b is spire and k == 0:
+                    kind, sz = "landmark_spire_tower", 1.0
+                else:
+                    kind = _pick(rng, CITY_TOWERS)
+                    near = 1.0 - min(b["dist"] / city_plan.CORE, 1.0)
+                    sz = float(rng.uniform(0.85, 1.05) + 0.3 * near)
+                if place("skyline_podium_base", p, -v):
+                    counts["podium"] = counts.get("podium", 0) + 1
+                if place(kind, p, -v, 1.0, sz):
+                    counts[kind] = counts.get(kind, 0) + 1
+            continue
+        pool = CITY_ROW[b["ring"]]
+        for start, along, length, out_dir in faces:
+            # The long faces run corner to corner; the short ones between their buildings.
+            long_face = abs(float(along @ u)) > 0.5
+            inset = 0.0 if long_face else 16.0
+            at = inset
+            while at < length - inset:
+                kind = _pick(rng, pool)
+                _, w, d, _, _ = CITY_KITS[kind]
+                sx = float(rng.uniform(0.94, 1.06))
+                width = w * sx
+                if at + width > length - inset:
+                    break
+                c = start + along * (at + width / 2) - out_dir * (d / 2)
+                sz = (
+                    float(rng.uniform(0.9, 1.15))
+                    if b["ring"] == "skirt"
+                    else float(
+                        rng.uniform(0.6, 1.0)
+                        if kind == "skyline_artdeco"
+                        else rng.uniform(0.85, 1.2)
+                    )
+                )
+                fp = shapely.Polygon(
+                    [
+                        c + along * (sa * width / 2) + out_dir * (sd * d / 2)
+                        for sa, sd in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                    ]
+                )
+                if room.contains(fp) and place(kind, c, tuple(out_dir), sx, sz):
+                    counts[kind] = counts.get(kind, 0) + 1
+                # A gangway between, or a party wall.
+                at += width + (float(rng.uniform(1.0, 2.5)) if rng.random() < 0.35 else 0.15)
+    total = sum(counts.values())
+    print(f"city: {streets} street meshes, {len(blocks)} blocks, {total} buildings {counts}")
+    # Views: the skyline over the bay, an avenue at street level, and the city from the 606.
+    hx, hy = core + v * 900.0
+    out.views.append(
+        ["feat_skyline", [hx, hy, float(g.z(hx, hy)) + 18.0], [*core, float(g.z(*core)) + 90.0]]
+    )
+    av = min(
+        (t for t in plan["streets"] if t["kind"] == "avenue"),
+        key=lambda t: float(np.hypot(*(np.mean(t["line"], axis=0) - core))),
+    )
+    p0, p1 = np.array(av["line"][0]), np.array(av["line"][-1])
+    eye = p0 + (p1 - p0) * 0.25
+    out.views.append(
+        ["feat_city_avenue", [*eye, float(g.z(*eye)) + 1.7], [*(p0 + (p1 - p0) * 0.6), 20.0]]
+    )
 
 
 def pch_coast(out, g, bio, road, rng, taken):
@@ -4379,7 +4557,7 @@ def main():
     # the harbour moved every turbine, rock and cliff after it and spoiled A/Bs.
     harbour(out, g, bio, road, np.random.default_rng([SEED, 1]), taken)
     bloomingdale_606(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
-    city_skyline(out, g, bio, road, np.random.default_rng(SEED + 17), taken)
+    city(out, g, np.random.default_rng(SEED + 17), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
     road_markings(out, g, bio, road)
     junction_markings(out)

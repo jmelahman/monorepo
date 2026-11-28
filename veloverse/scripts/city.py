@@ -26,6 +26,8 @@ COLLAR = 560.0  # m: mid-rises; past it, the low-rise skirt
 MIN_BLOCK = 0.45  # a block keeps this share of its full area after clipping, or it's dropped
 RINGS = ("core", "collar", "skirt")
 PARK_EVERY = 13  # about one block in this many, off the core, is a park
+YARD = 20.0  # m: a low-rise block's walk and buildings stand in this outer ring; inside, yards
+WALK = {"avenue": 4.0, "street": 3.0}  # m of sidewalk along each kind, on the block's edge
 
 
 def _edge_line(graph, a, b):
@@ -143,3 +145,23 @@ def summary(p):
         f"city: {p['footprint'].area / 1e6:.2f} km2, {len(p['blocks'])} blocks {counts}, "
         f"{km:.1f} km of street"
     )
+
+
+def lot_ground(b):
+    """A block's paved ground: all of it, less a low-rise block's back yards; None for a park."""
+    if b["park"]:
+        return None
+    if b["ring"] != "skirt":
+        return b["poly"]
+    inner = b["poly"].buffer(-YARD, join_style="mitre")
+    return b["poly"] if inner.is_empty else b["poly"].difference(inner)
+
+
+def paved(p):
+    """The city's paving: its streets and its blocks' lot_ground, inside the footprint."""
+    streets = [
+        shapely.LineString(t["line"]).buffer(t["width"] / 2 + 0.5, cap_style="flat")
+        for t in p["streets"]
+    ]
+    lots = [g for g in (lot_ground(b) for b in p["blocks"]) if g is not None]
+    return shapely.unary_union(streets + lots).intersection(p["footprint"])
