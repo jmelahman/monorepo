@@ -545,8 +545,37 @@ def cmd_stop(ns):
     return OK
 
 
+def known_views():
+    """The view names OC_SRC offers (info.json's and features.json's), or None if unreadable."""
+    src = os.environ.get("OC_SRC")
+    if not src:
+        return None
+    names = set()
+    try:
+        with open(f"{src}/info.json") as f:
+            info = json.load(f)
+        names |= {v[0] for v in info.get("views", [])}
+        if os.path.exists(f"{src}/features.json"):
+            with open(f"{src}/features.json") as f:
+                names |= {v[0] for v in json.load(f).get("views", [])}
+    except (OSError, ValueError, TypeError, IndexError):
+        return None
+    return names
+
+
 def shots(ns):
-    return [s for s in (getattr(ns, "shots", None) or "").split(",") if s] or None
+    """The --shots list, less any view OC_SRC lacks: a renamed view (feat_sidewalk, h4b on 27
+    Nov) failed a whole look after the build instead of losing one still."""
+    want = [s for s in (getattr(ns, "shots", None) or "").split(",") if s]
+    names = known_views() if want else None
+    if names:
+        missing = [s for s in want if s not in names]
+        if missing:
+            say(f"skipping unknown views: {', '.join(missing)}")
+            want = [s for s in want if s in names]
+            if not want:  # None would shoot every view
+                raise SystemExit("none of --shots is a view of OC_SRC")
+    return want or None
 
 
 def main(argv=None):
