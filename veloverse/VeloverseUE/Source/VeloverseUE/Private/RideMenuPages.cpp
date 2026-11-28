@@ -3361,7 +3361,11 @@ FLinearColor BlockColour(const Veloverse::FDraftBlock& B, float Ftp)
 	{
 		return InkA(0.4f);
 	}
-	const double Share = FMath::Max(B.Power, B.Kind == Veloverse::EDraftKind::Intervals ? 0.0 : B.Power2);
+	// Intervals by their work; a ramp by its middle, the colour most of it is drawn in (Gemini, 28 Nov:
+	// a 45-75% warm-up was striped Z3 green, its top's colour, though the chart drew it grey and blue).
+	const bool bRamp = B.Kind == Veloverse::EDraftKind::WarmUp || B.Kind == Veloverse::EDraftKind::CoolDown;
+	const double Share = bRamp ? 0.5 * (B.Power + B.Power2)
+	                           : FMath::Max(B.Power, B.Kind == Veloverse::EDraftKind::Intervals ? 0.0 : B.Power2);
 	return Hex(ZoneHex[FMath::Clamp(Veloverse::PowerZone(Share * Ftp, Ftp), 0, 6)]);
 }
 } // namespace
@@ -3438,6 +3442,20 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 	if (!W.Steps.empty())
 	{
 		PaintWorkoutBlocks(P, W, Ftp, 0.f, PlotX, PlotY, PlotW, PlotH, 0.94f);
+		// The FTP line, scaled as the blocks are, so a block's height reads against the rider's own
+		// threshold (Gemini, 28 Nov: the builder never said what 100% was).
+		double Peak = 1.25;
+		for (const Veloverse::FWorkoutStep& S : W.Steps)
+		{
+			if (!S.bFree)
+			{
+				Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End));
+			}
+		}
+		const float FtpY = PlotY + PlotH - static_cast<float>(1.0 / Peak) * PlotH;
+		P.Dashed({FVector2f(PlotX, FtpY), FVector2f(PlotX + PlotW, FtpY)}, InkA(0.42f), 1.5f, 6.f, 5.f);
+		P.Text(PlotX + PlotW, FtpY - 6.f, FString::Printf(TEXT("FTP %.0f W"), Ftp), P.Font("Bold", 12.f), Muted,
+		       EAlign::Right);
 	}
 	else
 	{
