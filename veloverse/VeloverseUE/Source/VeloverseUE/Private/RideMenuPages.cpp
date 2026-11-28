@@ -241,20 +241,21 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Pawn->Profile.ActivePlanId)))
 		{
 			const int32 TotalS = static_cast<int32>(Pl->Sessions.size());
-			const int32 DoneS = FMath::Clamp(Pawn->Profile.ActivePlanDone, 0, TotalS);
+			const int32 DoneS = Pawn->Profile.PlanCompletedCount(TotalS);
+			const int32 NextIdx = Pawn->Profile.NextPlanSession(TotalS);
 			const float Px = 724.f, Py = 292.f, Pw = FMath::Min(440.f, C.W - Px - 64.f), Ph = 148.f;
 			P.Round(Px, Py, Pw, Ph, 14.f, WithAlpha(Night, 0.72f));
 			P.Border(Px, Py, Pw, Ph, 14.f, WithAlpha(C.Accent, 0.35f));
 			Label(P, Px + 22.f, Py + 26.f,
-			      DoneS < TotalS ? TEXT("Up next in your plan") : TEXT("Training plan complete"), C.Accent);
+			      NextIdx < TotalS ? TEXT("Up next in your plan") : TEXT("Training plan complete"), C.Accent);
 			const FString PTitle = UTF8_TO_TCHAR(Pl->Title.c_str());
-			if (DoneS < TotalS)
+			if (NextIdx < TotalS)
 			{
-				const Veloverse::FPlanSession& Next = Pl->Sessions[DoneS];
+				const Veloverse::FPlanSession& Next = Pl->Sessions[NextIdx];
 				const FString WkName = UTF8_TO_TCHAR(Next.Workout.c_str());
 				P.Text(Px + 22.f, Py + 56.f, P.Fit(WkName, P.Font("Bold", 22.f), Pw - 44.f), P.Font("Bold", 22.f), Ink);
 				P.Text(Px + 22.f, Py + 80.f,
-				       P.Fit(FString::Printf(TEXT("%s · Week %d · Session %d of %d"), *PTitle, Next.Week, DoneS + 1, TotalS),
+				       P.Fit(FString::Printf(TEXT("%s · Week %d · %d of %d done"), *PTitle, Next.Week, DoneS, TotalS),
 				             P.Font("Medium", 14.f), Pw - 44.f),
 				       P.Font("Medium", 14.f), Muted);
 				const std::string TargetName = Next.Workout;
@@ -2844,7 +2845,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			P.Text(Margin + 20.f, Cy + 60.f, Meta, P.Font("Medium", 14.f), Muted);
 			if (bActive)
 			{
-				const int32 DoneS = FMath::Clamp(Pawn->Profile.ActivePlanDone, 0, static_cast<int32>(Pl.Sessions.size()));
+				const int32 DoneS = Pawn->Profile.PlanCompletedCount(static_cast<int32>(Pl.Sessions.size()));
 				P.Text(Margin + 20.f, Cy + 92.f,
 				       FString::Printf(TEXT("ACTIVE · %d of %d done"), DoneS, static_cast<int32>(Pl.Sessions.size())),
 				       P.Font("Bold", 13.f), C.Accent);
@@ -2858,7 +2859,8 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			const FString PlId = UTF8_TO_TCHAR(Pl.Id.c_str());
 			const bool bEnrolled = Pawn->Profile.ActivePlanId == PlId;
 			const int32 TotalS = static_cast<int32>(Pl.Sessions.size());
-			const int32 DoneS = bEnrolled ? FMath::Clamp(Pawn->Profile.ActivePlanDone, 0, TotalS) : 0;
+			const int32 DoneS = bEnrolled ? Pawn->Profile.PlanCompletedCount(TotalS) : 0;
+			const int32 NextIdx = bEnrolled ? Pawn->Profile.NextPlanSession(TotalS) : 0;
 
 			C.Panel(DetailX, BodyTop, DetailW, BodyH);
 			const float Dx = DetailX + 32.f, Dw = DetailW - 64.f;
@@ -2872,11 +2874,12 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				P.Round(Dx, BarY, FMath::Max(Dw * static_cast<float>(DoneS) / TotalS, 10.f), 10.f, 5.f, C.Accent);
 			}
 			P.Text(Dx, BarY + 28.f,
-			       bEnrolled ? FString::Printf(TEXT("Progress: %d of %d sessions completed"), DoneS, TotalS)
+			       bEnrolled ? FString::Printf(TEXT("Progress: %d of %d completed · click any session to ride or check off"),
+			                                   DoneS, TotalS)
 			                 : FString::Printf(TEXT("%d weeks · %d structured sessions"), Pl.Weeks, TotalS),
 			       P.Font("Bold", 14.f), bEnrolled ? C.Accent : Muted);
 
-			// Action buttons: Enroll / Start next workout + Mark done / Leave plan.
+			// Action buttons: Enroll / Start next workout / Leave plan.
 			const float BtnY = BodyTop + 168.f;
 			if (!bEnrolled)
 			{
@@ -2887,6 +2890,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 					         {
 						         R->Profile.ActivePlanId = PlId;
 						         R->Profile.ActivePlanDone = 0;
+						         R->Profile.ActivePlanMask = 0;
 						         R->Profile.Save();
 					         }
 				         },
@@ -2894,9 +2898,9 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			}
 			else
 			{
-				if (DoneS < TotalS)
+				if (NextIdx < TotalS)
 				{
-					const std::string NextWk = Pl.Sessions[DoneS].Workout;
+					const std::string NextWk = Pl.Sessions[NextIdx].Workout;
 					C.Button(TEXT("plan_ride_next"), Dx, BtnY, 260.f, 48.f, TEXT("Ride next workout"), EButton::Primary,
 					         [M, NextWk]
 					         {
@@ -2928,12 +2932,12 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 						         }
 					         },
 					         Icons::Workout, 16.f, false, 12.f);
-					C.Button(TEXT("plan_mark_done"), Dx + 272.f, BtnY, 150.f, 48.f, TEXT("Mark done"), EButton::Outline,
-					         [M, TotalS]
+					C.Button(TEXT("plan_mark_done"), Dx + 272.f, BtnY, 150.f, 48.f, TEXT("Mark next done"), EButton::Outline,
+					         [M, NextIdx]
 					         {
 						         if (ARidePawn* R = M->Rider())
 						         {
-							         R->Profile.ActivePlanDone = FMath::Min(R->Profile.ActivePlanDone + 1, TotalS);
+							         R->Profile.SetPlanSessionDone(NextIdx, true);
 							         R->Profile.Save();
 						         }
 					         },
@@ -2946,13 +2950,14 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 					         {
 						         R->Profile.ActivePlanId.Reset();
 						         R->Profile.ActivePlanDone = 0;
+						         R->Profile.ActivePlanMask = 0;
 						         R->Profile.Save();
 					         }
 				         },
 				         nullptr, 14.f, false, 12.f);
 			}
 
-			// Two-column session checklist.
+			// Two-column interactive session checklist (supports riding or toggling any session out of order).
 			const float ListTop = BodyTop + 236.f;
 			const int32 PerCol = (TotalS + 1) / 2;
 			const float ColW = (Dw - 24.f) * 0.5f;
@@ -2964,10 +2969,13 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				const int32 Row = S % PerCol;
 				const float Sx = Dx + Col * (ColW + 24.f);
 				const float Sy = ListTop + Row * RowH;
-				const bool bDone = bEnrolled && S < DoneS;
-				const bool bNext = bEnrolled && S == DoneS;
+				const bool bDone = bEnrolled && Pawn->Profile.IsPlanSessionDone(S);
+				const bool bNext = bEnrolled && S == NextIdx;
+				const FString RowKey = FString::Printf(TEXT("plan_ses%d"), S);
+				const float Lr = C.Lift(RowKey);
 				P.Round(Sx, Sy, ColW, RowH - 6.f, 8.f,
-				        bNext ? WithAlpha(C.Accent, 0.14f) : bDone ? InkA(0.03f) : InkA(0.05f));
+				        bNext ? WithAlpha(C.Accent, 0.14f + 0.05f * Lr)
+				              : bDone ? InkA(0.03f + 0.04f * Lr) : InkA(0.05f + 0.05f * Lr));
 				if (bNext)
 				{
 					P.Border(Sx, Sy, ColW, RowH - 6.f, 8.f, WithAlpha(C.Accent, 0.5f));
@@ -2983,6 +2991,57 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				       P.Font("Bold", 14.f), bDone ? Muted : Ink);
 				P.Text(Sx + 36.f, Sy + 37.f, P.Fit(UTF8_TO_TCHAR(Ses.Note.c_str()), P.Font("Medium", 12.f), ColW - 44.f),
 				       P.Font("Medium", 12.f), Muted);
+				// Clicking the circle toggles completion out of order (when enrolled); clicking the row rides it.
+				if (bEnrolled)
+				{
+					const FString ChkKey = FString::Printf(TEXT("plan_chk%d"), S);
+					C.Hit(ChkKey, Sx, Sy, 34.f, RowH - 6.f).OnClick = [M, S, bDone]
+					{
+						if (ARidePawn* R = M->Rider())
+						{
+							R->Profile.SetPlanSessionDone(S, !bDone);
+							R->Profile.Save();
+						}
+					};
+				}
+				const std::string SesWk = Ses.Workout;
+				C.Hit(RowKey, Sx + (bEnrolled ? 34.f : 0.f), Sy, ColW - (bEnrolled ? 34.f : 0.f), RowH - 6.f).OnClick =
+				    [M, SesWk, PlId, bEnrolled]
+				{
+					ARidePawn* R = M->Rider();
+					if (!R)
+					{
+						return;
+					}
+					if (!bEnrolled)
+					{
+						R->Profile.ActivePlanId = PlId;
+						R->Profile.ActivePlanDone = 0;
+						R->Profile.ActivePlanMask = 0;
+						R->Profile.Save();
+					}
+					if (M->Workouts.IsEmpty())
+					{
+						M->ReadWorkouts(R->Ftp);
+					}
+					for (const Veloverse::FWorkout& W : M->Workouts)
+					{
+						if (W.Name == SesWk)
+						{
+							R->WorkoutMode = ARidePawn::EWorkoutTrainerMode::Erg;
+							R->bErg = true;
+							if (!R->Profile.bErg)
+							{
+								R->Profile.bErg = true;
+								R->Profile.Save();
+							}
+							R->StartWorkout(W);
+							R->WorkoutBias = 0.f;
+							M->Controller()->Ride();
+							return;
+						}
+					}
+				};
 			}
 		}
 		return;

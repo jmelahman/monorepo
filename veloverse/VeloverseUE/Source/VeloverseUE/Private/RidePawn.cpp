@@ -1525,12 +1525,15 @@ void ARidePawn::Ride(float Dt)
 				if (const Veloverse::FTrainingPlan* Pl =
 				        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Profile.ActivePlanId)))
 				{
-					const int32 Idx = Profile.ActivePlanDone;
-					if (Idx >= 0 && Idx < static_cast<int32>(Pl->Sessions.size()) &&
-					    Pl->Sessions[Idx].Workout == Workout.Workout().Name)
+					// Out-of-order completion: check off the first undone session matching this workout.
+					for (int32 Idx = 0; Idx < static_cast<int32>(Pl->Sessions.size()); ++Idx)
 					{
-						++Profile.ActivePlanDone;
-						Profile.Save();
+						if (!Profile.IsPlanSessionDone(Idx) && Pl->Sessions[Idx].Workout == Workout.Workout().Name)
+						{
+							Profile.SetPlanSessionDone(Idx, true);
+							Profile.Save();
+							break;
+						}
 					}
 				}
 			}

@@ -62,7 +62,35 @@ struct FRideProfile
 	bool bPacerDynamic = true;   // true: +14% climbs / -12% descents; false: steady W/kg
 	bool bPrGhost = true;        // 3D HoloReplay ghost of your personal best on timed climbs
 	FString ActivePlanId;        // active multi-week TrainingPlan id (empty = none)
-	int32 ActivePlanDone = 0;    // completed sessions in ActivePlanId
+	int32 ActivePlanDone = 0;    // legacy count (synced with ActivePlanMask for backward compatibility)
+	uint64 ActivePlanMask = 0;   // bitmask of completed sessions (supports out-of-order completion)
+	bool IsPlanSessionDone(int32 Idx) const { return Idx >= 0 && Idx < 64 && ((ActivePlanMask & (uint64{1} << Idx)) != 0); }
+	void SetPlanSessionDone(int32 Idx, bool bDone)
+	{
+		if (Idx >= 0 && Idx < 64)
+		{
+			if (bDone) ActivePlanMask |= (uint64{1} << Idx);
+			else ActivePlanMask &= ~(uint64{1} << Idx);
+			ActivePlanDone = PlanCompletedCount(64);
+		}
+	}
+	int32 PlanCompletedCount(int32 Total) const
+	{
+		int32 Count = 0;
+		for (int32 I = 0; I < FMath::Min(Total, 64); ++I)
+		{
+			if (IsPlanSessionDone(I)) ++Count;
+		}
+		return Count;
+	}
+	int32 NextPlanSession(int32 Total) const
+	{
+		for (int32 I = 0; I < FMath::Min(Total, 64); ++I)
+		{
+			if (!IsPlanSessionDone(I)) return I;
+		}
+		return Total;
+	}
 	// The rider's look (RiderKit.h): a swatch per part, -1 for the rider's own colour (Settings > Kit).
 	int32 Kit[Veloverse::Kit::Parts] = {-1, -1, -1, -1, -1, -1, -1, -1};
 
