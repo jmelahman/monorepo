@@ -37,7 +37,7 @@ You need Linux x86-64 with a Vulkan GPU. The build is a tarball, `veloverse-linu
 
 ```sh
 tar -xzf veloverse-linux-<date>.tar.gz          # unpacks to package_snap/Linux
-cd package_snap/Linux && ./VeloverseUE.sh
+cd package_snap/Linux && ./Veloverse.sh
 ```
 
 The game folder can sit anywhere, and you can delete it to uninstall. Your profile, rides and
@@ -46,7 +46,7 @@ to start over.
 
 Extra arguments pass through to the game, for example:
 
-- `./VeloverseUE.sh -RideRoute="Woods and Peaks"` picks a route by its name.
+- `./Veloverse.sh -RideRoute="Woods and Peaks"` picks a route by its name.
 - `-RideFrom=Vael` starts on Vael. Any island on the route works, or "The Coast".
 - `-RideFtp=230` sets your FTP for one ride.
 
