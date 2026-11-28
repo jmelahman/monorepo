@@ -1802,6 +1802,70 @@ def _slots(mesh, paints):
     return out
 
 
+def _prune_hashed_features(folder, used_hashed):
+    """Remove superseded v<10-hex> kit folders under `folder` so albedo/kit iterations don't
+    accumulate unboundedly on disk."""
+    rel = folder.removeprefix("/Game/").lstrip("/")
+    root = os.path.join(unreal.Paths.project_content_dir(), rel)
+    if not os.path.isdir(root):
+        return
+    lib_ = unreal.EditorAssetLibrary
+    pruned = 0
+    for entry in sorted(os.listdir(root)):
+        if (
+            len(entry) == 11
+            and entry[0] == "v"
+            and all(c in "0123456789abcdef" for c in entry[1:])
+            and entry not in used_hashed
+            and os.path.isdir(os.path.join(root, entry))
+            and lib_.delete_directory(f"{folder}/{entry}")
+        ):
+            pruned += 1
+    if pruned:
+        log(f"features: pruned {pruned} superseded hashed kit folders")
+
+
+def _file_sha1(paths):
+    h = hashlib.sha1()
+    found = False
+    for p in paths:
+        if os.path.isfile(p):
+            found = True
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+    return h.hexdigest()[:12] if found else None
+
+
+def _stamps_path():
+    return os.path.join(unreal.Paths.project_saved_dir(), "oc_dress_stamps.json")
+
+
+def _load_stamps():
+    try:
+        with open(_stamps_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_stamp(key, digest):
+    if not digest:
+        return
+    data = _load_stamps()
+    data[f"{LEVEL}:{key}"] = digest
+    with open(_stamps_path(), "w") as f:
+        json.dump(data, f, indent=1)
+
+
+def _stage_hashes():
+    return {
+        "trees": _file_sha1([f"{SRC}/trees.json", f"{SRC}/trees_far.json"]),
+        "features": _file_sha1([f"{SRC}/features.json"]),
+        "roads": _file_sha1([f"{SRC}/routes.json"]),
+    }
+
+
 def features(paints):
     """features.json (make_features.py): the bridges, harbour, wind farm, power lines and rock
     formations. Kit meshes and the Megascans rocks go into instanced groups; the turbines'
@@ -1811,10 +1875,15 @@ def features(paints):
         log("features: none")
         return
     folder = f"{LEVEL.rsplit('/', 1)[0]}/Features"
-    meshes, materials = {}, {}
+    meshes, materials, used_hashed = {}, {}, set()
     for key, source in spec["meshes"].items():
         if source.startswith("gltf:"):
             mesh, fresh = _feature_mesh(source[5:], folder)
+            parts = mesh.get_path_name().split("/")
+            for part in parts:
+                if len(part) == 11 and part[0] == "v":
+                    used_hashed.add(part)
+                    break
             if fresh:
                 # Spread fresh imports over frames: a kit brings up to ~30 textures, and every
                 # kit imported in one frame failed the Vulkan bindless-descriptor assert, as the
@@ -1871,6 +1940,7 @@ def features(paints):
         spin.set_editor_property("rotation_rate", unreal.Rotator(rate, 0.0, 0.0))  # roll: about X
         spin.set_editor_property("rotation_in_local_space", True)
     log(f"features: {count} placed, {len(spec['spin'])} rotors")
+    _prune_hashed_features(folder, used_hashed)
 
 
 def track():
@@ -2077,8 +2147,16 @@ def main():
     if STAGE == "stills":
         yield from stills(open_level())
         return
+    global ONLY
     if ONLY is not None and (STAGE != "dress" or set(ONLY) - set(ONLY_GROUPS)):
         raise RuntimeError(f"only {ONLY}: a dress stage of {sorted(ONLY_GROUPS)}")
+    hashes = _stage_hashes()
+    if STAGE == "dress" and ONLY is not None and "trees" not in ONLY:
+        stamps = _load_stamps()
+        prev_trees = stamps.get(f"{LEVEL}:trees")
+        if prev_trees and hashes["trees"] and prev_trees != hashes["trees"]:
+            log("stale trees.json detected — auto-including trees in dress")
+            ONLY = set(ONLY) | {"trees"}
     if STAGE == "dress":
         island.FOLDER = FOLDER
         road = path = trail = rounds = water = horizon = dressing = paints = None
@@ -2115,11 +2193,13 @@ def main():
     if _want("roads"):
         yield from _dress_roads(road, path, trail, rounds, dressing, water, horizon)
         save(world)
+        _save_stamp("roads", hashes["roads"])
         yield
     if paints:
         yield from features(paints)
         yield
         save(world)
+        _save_stamp("features", hashes["features"])
         yield
     # The trees last, saved on their own: thousands of actors on top of a fresh landscape
     # got the editor killed for memory as it saved them all together.
@@ -2127,6 +2207,7 @@ def main():
         trees()
         yield
         save(world)
+        _save_stamp("trees", hashes["trees"])
     if STILLS_TOO:
         yield from stills(world)
 
