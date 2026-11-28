@@ -1527,7 +1527,7 @@ void ARidePawn::Ride(float Dt)
 				{
 					const int32 Idx = Profile.ActivePlanDone;
 					if (Idx >= 0 && Idx < static_cast<int32>(Pl->Sessions.size()) &&
-					    Pl->Sessions[Idx].Workout == Workout.Plan().Name)
+					    Pl->Sessions[Idx].Workout == Workout.Workout().Name)
 					{
 						++Profile.ActivePlanDone;
 						Profile.Save();

@@ -272,7 +272,11 @@ void URideMenu::PaintStart(FPaintContext& C) const
 					         {
 						         if (W.Name == TargetName)
 						         {
-							         R->StartWorkout(W, Veloverse::EWorkoutMode::Erg, 0.f);
+							         R->WorkoutMode = ARidePawn::EWorkoutTrainerMode::Erg;
+							         R->bErg = true;
+							         R->Profile.bErg = true;
+							         R->StartWorkout(W);
+							         R->WorkoutBias = 0.f;
 							         M->Controller()->Ride();
 							         return;
 						         }
@@ -2890,7 +2894,11 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 						         {
 							         if (W.Name == NextWk)
 							         {
-								         R->StartWorkout(W, Veloverse::EWorkoutMode::Erg, 0.f);
+								         R->WorkoutMode = ARidePawn::EWorkoutTrainerMode::Erg;
+								         R->bErg = true;
+								         R->Profile.bErg = true;
+								         R->StartWorkout(W);
+								         R->WorkoutBias = 0.f;
 								         M->Controller()->Ride();
 								         return;
 							         }
