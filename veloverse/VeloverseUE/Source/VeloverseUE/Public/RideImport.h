@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -40,6 +41,17 @@ inline uint32_t ReadU32(const uint8_t* P, bool bBig)
 
 inline int32_t ReadS32(const uint8_t* P, bool bBig) { return static_cast<int32_t>(ReadU32(P, bBig)); }
 
+inline double SafeDouble(const std::string& S, double Fallback = 0.0)
+{
+	if (S.empty())
+	{
+		return Fallback;
+	}
+	char* End = nullptr;
+	const double V = std::strtod(S.c_str(), &End);
+	return (End != S.c_str() && std::isfinite(V)) ? V : Fallback;
+}
+
 // Raw record read from a FIT or GPX file before resampling to 1 Hz.
 struct FRawPoint
 {
@@ -52,7 +64,8 @@ struct FRawPoint
 	double ElevationM = 0.0;
 	bool bHasElevation = false;
 	double Lat = 0.0, Lon = 0.0;
-	bool bHasPos = false;
+	bool bHasLat = false, bHasLon = false;
+	bool HasPos() const { return bHasLat && bHasLon && std::abs(Lat) <= 90.0 && std::abs(Lon) <= 180.0; }
 };
 
 inline double HaversineM(double Lat1, double Lon1, double Lat2, double Lon2)
@@ -62,7 +75,7 @@ inline double HaversineM(double Lat1, double Lon1, double Lat2, double Lon2)
 	const double DLon = (Lon2 - Lon1) * Rad;
 	const double A = std::sin(DLat * 0.5) * std::sin(DLat * 0.5) +
 	                 std::cos(Lat1 * Rad) * std::cos(Lat2 * Rad) * std::sin(DLon * 0.5) * std::sin(DLon * 0.5);
-	return 2.0 * Geo::EarthRadius * std::atan2(std::sqrt(A), std::sqrt(std::max(0.0, 1.0 - A)));
+	return 2.0 * Geo::EarthRadius * std::atan2(std::sqrt(std::max(0.0, A)), std::sqrt(std::max(0.0, 1.0 - A)));
 }
 
 inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStartUnix, FImportedRide& Out)
@@ -71,14 +84,22 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 	{
 		return;
 	}
-	int64_t Start = FallbackStartUnix;
+	int64_t FirstRecordUnix = 0;
 	for (const FRawPoint& P : Raw)
 	{
 		if (P.Unix > 0)
 		{
-			Start = P.Unix;
+			FirstRecordUnix = P.Unix;
 			break;
 		}
+	}
+	// Prefer SessionStartUnix when it sits within 10 s before the first record so Veloverse's own
+	// .fit files round-trip with exact start-timestamp deduplication.
+	int64_t Start = FirstRecordUnix > 0 ? FirstRecordUnix : FallbackStartUnix;
+	if (FallbackStartUnix > 0 && FirstRecordUnix > 0 && FirstRecordUnix >= FallbackStartUnix &&
+	    FirstRecordUnix - FallbackStartUnix <= 10)
+	{
+		Start = FallbackStartUnix;
 	}
 	if (Start <= 0)
 	{
@@ -86,12 +107,12 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 	}
 	Out.StartUnix = Start;
 
-	// Establish a local tangent origin from the first GPS point (if any).
+	// Establish a local tangent origin from the first valid GPS point (if any).
 	double OriginLat = 0.0, OriginLon = 0.0;
 	bool bHasOrigin = false;
 	for (const FRawPoint& P : Raw)
 	{
-		if (P.bHasPos)
+		if (P.HasPos())
 		{
 			OriginLat = P.Lat;
 			OriginLon = P.Lon;
@@ -102,7 +123,8 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 	constexpr double Rad = 3.14159265358979323846 / 180.0;
 	const double CosLat = bHasOrigin ? std::cos(OriginLat * Rad) : 1.0;
 
-	// Build normalized timeline with filled distance/speed/position.
+	// Build normalized timeline with filled distance/speed/position, merging equal-timestamp points
+	// and compressing long pauses (> 30 s) so coffee stops don't dilute average power/speed.
 	struct FNorm
 	{
 		double T = 0.0;
@@ -115,24 +137,35 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 	bool bHaveEle = false;
 	double LastLat = 0.0, LastLon = 0.0;
 	bool bHavePos = false;
-	double LastT = -1.0;
+	double LastRawT = -1.0;
+	double PausedSec = 0.0;
 
 	for (const FRawPoint& P : Raw)
 	{
-		const double T = P.Unix > 0 ? static_cast<double>(P.Unix - Start) : (LastT >= 0.0 ? LastT + 1.0 : 0.0);
-		if (T < 0.0)
+		const double RawT = P.Unix > 0 ? static_cast<double>(P.Unix - Start) : (LastRawT >= 0.0 ? LastRawT + 1.0 : 0.0);
+		if (RawT < 0.0)
 		{
 			continue;
 		}
-		if (P.DistanceM >= 0.0)
+		if (LastRawT >= 0.0 && RawT - LastRawT > 30.0)
+		{
+			PausedSec += (RawT - LastRawT - 1.0);
+		}
+		const double T = RawT - PausedSec;
+
+		if (P.DistanceM >= 0.0 && P.DistanceM <= 1e6 && std::isfinite(P.DistanceM))
 		{
 			CumDist = std::max(CumDist, P.DistanceM);
 		}
-		else if (P.bHasPos && bHavePos)
+		else if (P.HasPos() && bHavePos)
 		{
-			CumDist += HaversineM(LastLat, LastLon, P.Lat, P.Lon);
+			const double Step = HaversineM(LastLat, LastLon, P.Lat, P.Lon);
+			if (std::isfinite(Step) && Step < 2000.0)
+			{
+				CumDist += Step;
+			}
 		}
-		double Speed = P.SpeedMs;
+		double Speed = (P.SpeedMs >= 0.0 && std::isfinite(P.SpeedMs)) ? P.SpeedMs : -1.0;
 		if (Speed < 0.0)
 		{
 			if (!Norm.empty() && T > Norm.back().T)
@@ -144,13 +177,13 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 				Speed = 0.0;
 			}
 		}
-		if (P.bHasElevation)
+		if (P.bHasElevation && std::isfinite(P.ElevationM) && P.ElevationM >= -500.0 && P.ElevationM <= 9000.0)
 		{
 			LastEle = P.ElevationM;
 			bHaveEle = true;
 		}
 		double East = 0.0, South = 0.0;
-		if (P.bHasPos)
+		if (P.HasPos())
 		{
 			LastLat = P.Lat;
 			LastLon = P.Lon;
@@ -170,29 +203,40 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 		FSample S;
 		S.Seconds = T;
 		S.Metres = CumDist;
-		S.Watts = std::clamp(P.Watts, 0.0, 2500.0);
-		S.Cadence = std::clamp(P.Cadence, 0.0, 250.0);
-		S.HeartRate = std::clamp(P.HeartRate, 0.0, 240.0);
-		S.Speed = std::clamp(Speed, 0.0, 45.0);
+		S.Watts = std::isfinite(P.Watts) ? std::clamp(P.Watts, 0.0, 2500.0) : 0.0;
+		S.Cadence = std::isfinite(P.Cadence) ? std::clamp(P.Cadence, 0.0, 250.0) : 0.0;
+		S.HeartRate = std::isfinite(P.HeartRate) ? std::clamp(P.HeartRate, 0.0, 240.0) : 0.0;
+		S.Speed = std::isfinite(Speed) ? std::clamp(Speed, 0.0, 45.0) : 0.0;
 		S.Elevation = bHaveEle ? LastEle : 0.0;
 		S.East = East;
 		S.South = South;
 		if (!Norm.empty() && T <= Norm.back().T)
 		{
-			Norm.back().S = S;
+			// Merge non-zero channels on equal timestamps instead of zero-overwriting.
+			FSample& Prev = Norm.back().S;
+			Prev.Metres = std::max(Prev.Metres, S.Metres);
+			if (S.Watts > 0.0) Prev.Watts = S.Watts;
+			if (S.Cadence > 0.0) Prev.Cadence = S.Cadence;
+			if (S.HeartRate > 0.0) Prev.HeartRate = S.HeartRate;
+			if (S.Speed > 0.0) Prev.Speed = S.Speed;
+			if (P.bHasElevation) Prev.Elevation = S.Elevation;
+			if (P.HasPos())
+			{
+				Prev.East = S.East;
+				Prev.South = S.South;
+			}
 		}
 		else
 		{
 			Norm.push_back({T, S});
 		}
-		LastT = T;
+		LastRawT = std::max(LastRawT, RawT);
 	}
 
 	if (Norm.size() < 2)
 	{
 		return;
 	}
-	// Cap imported rides at 24 hours so corrupt timestamps can't allocate huge buffers.
 	const int64_t TotalSec = std::min<int64_t>(86400, static_cast<int64_t>(std::floor(Norm.back().T)));
 	if (TotalSec < 30)
 	{
@@ -211,14 +255,14 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 		const FNorm& A = Norm[Cursor];
 		const FNorm& B = (Cursor + 1 < Norm.size()) ? Norm[Cursor + 1] : A;
 		const double Span = B.T - A.T;
-		const double Alpha = (Span > 1e-6 && Span <= 30.0) ? std::clamp((Target - A.T) / Span, 0.0, 1.0) : 0.0;
+		const double Alpha = (Span > 1e-6) ? std::clamp((Target - A.T) / Span, 0.0, 1.0) : 0.0;
 		FSample S;
 		S.Seconds = Target;
 		S.Metres = A.S.Metres + (B.S.Metres - A.S.Metres) * Alpha;
-		S.Watts = (Span > 30.0) ? 0.0 : (A.S.Watts + (B.S.Watts - A.S.Watts) * Alpha);
-		S.Cadence = (Span > 30.0) ? 0.0 : (A.S.Cadence + (B.S.Cadence - A.S.Cadence) * Alpha);
-		S.HeartRate = (Span > 30.0) ? 0.0 : (A.S.HeartRate + (B.S.HeartRate - A.S.HeartRate) * Alpha);
-		S.Speed = (Span > 30.0) ? 0.0 : (A.S.Speed + (B.S.Speed - A.S.Speed) * Alpha);
+		S.Watts = A.S.Watts + (B.S.Watts - A.S.Watts) * Alpha;
+		S.Cadence = A.S.Cadence + (B.S.Cadence - A.S.Cadence) * Alpha;
+		S.HeartRate = A.S.HeartRate + (B.S.HeartRate - A.S.HeartRate) * Alpha;
+		S.Speed = A.S.Speed + (B.S.Speed - A.S.Speed) * Alpha;
 		S.Elevation = A.S.Elevation + (B.S.Elevation - A.S.Elevation) * Alpha;
 		S.East = A.S.East + (B.S.East - A.S.East) * Alpha;
 		S.South = A.S.South + (B.S.South - A.S.South) * Alpha;
@@ -226,13 +270,34 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 	}
 }
 
-// Parse ISO-8601 UTC timestamp "YYYY-MM-DDTHH:MM:SSZ" into Unix seconds.
+// Parse ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SSZ" or with "+HH:MM" / "-HH:MM" offset) into UTC Unix seconds.
 inline int64_t ParseIso8601Utc(const std::string& S)
 {
 	int Y = 0, Mo = 0, D = 0, H = 0, Mi = 0, Se = 0;
 	if (std::sscanf(S.c_str(), "%d-%d-%dT%d:%d:%d", &Y, &Mo, &D, &H, &Mi, &Se) < 6)
 	{
 		return 0;
+	}
+	if (Y < 1970 || Y > 2200 || Mo < 1 || Mo > 12 || D < 1 || D > 31 || H < 0 || H > 23 || Mi < 0 || Mi > 59 || Se < 0 ||
+	    Se > 60)
+	{
+		return 0;
+	}
+	// Optional timezone offset after the 'T' portion (e.g. +02:00, -06:00).
+	int64_t TzOffsetSec = 0;
+	const size_t TPos = S.find('T');
+	if (TPos != std::string::npos)
+	{
+		const size_t SignPos = S.find_first_of("+-", TPos + 1);
+		if (SignPos != std::string::npos)
+		{
+			int TzH = 0, TzM = 0;
+			if (std::sscanf(S.c_str() + SignPos + 1, "%d:%d", &TzH, &TzM) >= 1)
+			{
+				const int64_t Sign = (S[SignPos] == '-') ? -1 : 1;
+				TzOffsetSec = Sign * (TzH * 3600 + TzM * 60);
+			}
+		}
 	}
 	// Howard Hinnant's days_from_civil algorithm (exact, no locale/TZ issues).
 	Y -= (Mo <= 2) ? 1 : 0;
@@ -241,7 +306,124 @@ inline int64_t ParseIso8601Utc(const std::string& S)
 	const unsigned Doy = (153 * (Mo + (Mo > 2 ? -3 : 9)) + 2) / 5 + static_cast<unsigned>(D) - 1;
 	const unsigned Doe = Yoe * 365 + Yoe / 4 - Yoe / 100 + Doy;
 	const int64_t Days = static_cast<int64_t>(Era) * 146097 + static_cast<int64_t>(Doe) - 719468;
-	return Days * 86400 + H * 3600 + Mi * 60 + Se;
+	return Days * 86400 + H * 3600 + Mi * 60 + std::min(Se, 59) - TzOffsetSec;
+}
+
+inline std::string UnescapeXml(const std::string& S)
+{
+	std::string Out;
+	Out.reserve(S.size());
+	for (size_t I = 0; I < S.size(); ++I)
+	{
+		if (S[I] == '&')
+		{
+			const size_t Semi = S.find(';', I + 1);
+			if (Semi != std::string::npos && Semi - I <= 8)
+			{
+				const std::string Ent = S.substr(I + 1, Semi - I - 1);
+				if (Ent == "amp") { Out.push_back('&'); I = Semi; continue; }
+				if (Ent == "lt") { Out.push_back('<'); I = Semi; continue; }
+				if (Ent == "gt") { Out.push_back('>'); I = Semi; continue; }
+				if (Ent == "quot") { Out.push_back('"'); I = Semi; continue; }
+				if (Ent == "apos") { Out.push_back('\''); I = Semi; continue; }
+			}
+		}
+		Out.push_back(S[I]);
+	}
+	return Out;
+}
+
+// Apply a single FIT record (global 20) field to Pt.
+inline void ApplyFitRecordField(uint8_t Num, uint8_t Size, const uint8_t* Fp, bool bBig, FRawPoint& Pt)
+{
+	if (Num == 0 && Size == 4)
+	{
+		const int32_t V = ReadS32(Fp, bBig);
+		if (V != 0x7FFFFFFF)
+		{
+			Pt.Lat = V * (180.0 / 2147483648.0);
+			Pt.bHasLat = true;
+		}
+	}
+	else if (Num == 1 && Size == 4)
+	{
+		const int32_t V = ReadS32(Fp, bBig);
+		if (V != 0x7FFFFFFF)
+		{
+			Pt.Lon = V * (180.0 / 2147483648.0);
+			Pt.bHasLon = true;
+		}
+	}
+	else if (Num == 2 && Size == 2)
+	{
+		const uint16_t V = ReadU16(Fp, bBig);
+		if (V != 0xFFFF && !Pt.bHasElevation)
+		{
+			const double Ele = V / 5.0 - 500.0;
+			if (Ele >= -500.0 && Ele <= 9000.0)
+			{
+				Pt.ElevationM = Ele;
+				Pt.bHasElevation = true;
+			}
+		}
+	}
+	else if (Num == 78 && Size == 4)
+	{
+		const uint32_t V = ReadU32(Fp, bBig);
+		if (V != 0xFFFFFFFF)
+		{
+			const double Ele = V / 5.0 - 500.0;
+			if (Ele >= -500.0 && Ele <= 9000.0)
+			{
+				Pt.ElevationM = Ele;
+				Pt.bHasElevation = true;
+			}
+		}
+	}
+	else if (Num == 3 && Size == 1 && Fp[0] != 0xFF)
+	{
+		Pt.HeartRate = Fp[0];
+	}
+	else if (Num == 4 && Size == 1 && Fp[0] != 0xFF)
+	{
+		Pt.Cadence = Fp[0];
+	}
+	else if (Num == 5 && Size == 4)
+	{
+		const uint32_t V = ReadU32(Fp, bBig);
+		if (V != 0xFFFFFFFF)
+		{
+			const double D = V / 100.0;
+			if (D <= 1e6)
+			{
+				Pt.DistanceM = D;
+			}
+		}
+	}
+	else if (Num == 6 && Size == 2)
+	{
+		const uint16_t V = ReadU16(Fp, bBig);
+		if (V != 0xFFFF && Pt.SpeedMs < 0.0)
+		{
+			Pt.SpeedMs = V / 1000.0;
+		}
+	}
+	else if (Num == 73 && Size == 4)
+	{
+		const uint32_t V = ReadU32(Fp, bBig);
+		if (V != 0xFFFFFFFF)
+		{
+			Pt.SpeedMs = V / 1000.0;
+		}
+	}
+	else if (Num == 7 && Size == 2)
+	{
+		const uint16_t V = ReadU16(Fp, bBig);
+		if (V != 0xFFFF)
+		{
+			Pt.Watts = V;
+		}
+	}
 }
 } // namespace ImportDetail
 
@@ -323,81 +505,7 @@ inline bool ParseFitRide(const uint8_t* Data, size_t Size, FImportedRide& Out)
 				Pos += F.Size;
 				if (Def.Global == 20)
 				{
-					if (F.Num == 0 && F.Size == 4)
-					{
-						const int32_t V = ImportDetail::ReadS32(Fp, Def.bBigEndian);
-						if (V != 0x7FFFFFFF)
-						{
-							Pt.Lat = V * (180.0 / 2147483648.0);
-							Pt.bHasPos = true;
-						}
-					}
-					else if (F.Num == 1 && F.Size == 4)
-					{
-						const int32_t V = ImportDetail::ReadS32(Fp, Def.bBigEndian);
-						if (V != 0x7FFFFFFF)
-						{
-							Pt.Lon = V * (180.0 / 2147483648.0);
-						}
-					}
-					else if (F.Num == 2 && F.Size == 2)
-					{
-						const uint16_t V = ImportDetail::ReadU16(Fp, Def.bBigEndian);
-						if (V != 0xFFFF && !Pt.bHasElevation)
-						{
-							Pt.ElevationM = V / 5.0 - 500.0;
-							Pt.bHasElevation = true;
-						}
-					}
-					else if (F.Num == 78 && F.Size == 4)
-					{
-						const uint32_t V = ImportDetail::ReadU32(Fp, Def.bBigEndian);
-						if (V != 0xFFFFFFFF)
-						{
-							Pt.ElevationM = V / 5.0 - 500.0;
-							Pt.bHasElevation = true;
-						}
-					}
-					else if (F.Num == 3 && F.Size == 1 && Fp[0] != 0xFF)
-					{
-						Pt.HeartRate = Fp[0];
-					}
-					else if (F.Num == 4 && F.Size == 1 && Fp[0] != 0xFF)
-					{
-						Pt.Cadence = Fp[0];
-					}
-					else if (F.Num == 5 && F.Size == 4)
-					{
-						const uint32_t V = ImportDetail::ReadU32(Fp, Def.bBigEndian);
-						if (V != 0xFFFFFFFF)
-						{
-							Pt.DistanceM = V / 100.0;
-						}
-					}
-					else if (F.Num == 6 && F.Size == 2)
-					{
-						const uint16_t V = ImportDetail::ReadU16(Fp, Def.bBigEndian);
-						if (V != 0xFFFF && Pt.SpeedMs < 0.0)
-						{
-							Pt.SpeedMs = V / 1000.0;
-						}
-					}
-					else if (F.Num == 73 && F.Size == 4)
-					{
-						const uint32_t V = ImportDetail::ReadU32(Fp, Def.bBigEndian);
-						if (V != 0xFFFFFFFF)
-						{
-							Pt.SpeedMs = V / 1000.0;
-						}
-					}
-					else if (F.Num == 7 && F.Size == 2)
-					{
-						const uint16_t V = ImportDetail::ReadU16(Fp, Def.bBigEndian);
-						if (V != 0xFFFF)
-						{
-							Pt.Watts = V;
-						}
-					}
+					ImportDetail::ApplyFitRecordField(F.Num, F.Size, Fp, Def.bBigEndian, Pt);
 				}
 			}
 			if (!bOk || Pos + Def.DevBytes > End)
@@ -497,81 +605,7 @@ inline bool ParseFitRide(const uint8_t* Data, size_t Size, FImportedRide& Out)
 				}
 				else if (Def.Global == 20)
 				{
-					if (F.Num == 0 && F.Size == 4)
-					{
-						const int32_t V = ImportDetail::ReadS32(Fp, Def.bBigEndian);
-						if (V != 0x7FFFFFFF)
-						{
-							Pt.Lat = V * (180.0 / 2147483648.0);
-							Pt.bHasPos = true;
-						}
-					}
-					else if (F.Num == 1 && F.Size == 4)
-					{
-						const int32_t V = ImportDetail::ReadS32(Fp, Def.bBigEndian);
-						if (V != 0x7FFFFFFF)
-						{
-							Pt.Lon = V * (180.0 / 2147483648.0);
-						}
-					}
-					else if (F.Num == 2 && F.Size == 2)
-					{
-						const uint16_t V = ImportDetail::ReadU16(Fp, Def.bBigEndian);
-						if (V != 0xFFFF && !Pt.bHasElevation)
-						{
-							Pt.ElevationM = V / 5.0 - 500.0;
-							Pt.bHasElevation = true;
-						}
-					}
-					else if (F.Num == 78 && F.Size == 4)
-					{
-						const uint32_t V = ImportDetail::ReadU32(Fp, Def.bBigEndian);
-						if (V != 0xFFFFFFFF)
-						{
-							Pt.ElevationM = V / 5.0 - 500.0;
-							Pt.bHasElevation = true;
-						}
-					}
-					else if (F.Num == 3 && F.Size == 1 && Fp[0] != 0xFF)
-					{
-						Pt.HeartRate = Fp[0];
-					}
-					else if (F.Num == 4 && F.Size == 1 && Fp[0] != 0xFF)
-					{
-						Pt.Cadence = Fp[0];
-					}
-					else if (F.Num == 5 && F.Size == 4)
-					{
-						const uint32_t V = ImportDetail::ReadU32(Fp, Def.bBigEndian);
-						if (V != 0xFFFFFFFF)
-						{
-							Pt.DistanceM = V / 100.0;
-						}
-					}
-					else if (F.Num == 6 && F.Size == 2)
-					{
-						const uint16_t V = ImportDetail::ReadU16(Fp, Def.bBigEndian);
-						if (V != 0xFFFF && Pt.SpeedMs < 0.0)
-						{
-							Pt.SpeedMs = V / 1000.0;
-						}
-					}
-					else if (F.Num == 73 && F.Size == 4)
-					{
-						const uint32_t V = ImportDetail::ReadU32(Fp, Def.bBigEndian);
-						if (V != 0xFFFFFFFF)
-						{
-							Pt.SpeedMs = V / 1000.0;
-						}
-					}
-					else if (F.Num == 7 && F.Size == 2)
-					{
-						const uint16_t V = ImportDetail::ReadU16(Fp, Def.bBigEndian);
-						if (V != 0xFFFF)
-						{
-							Pt.Watts = V;
-						}
-					}
+					ImportDetail::ApplyFitRecordField(F.Num, F.Size, Fp, Def.bBigEndian, Pt);
 				}
 			}
 			if (!bOk || Pos + Def.DevBytes > End)
@@ -601,40 +635,99 @@ inline bool ParseFitRide(const uint8_t* Data, size_t Size, FImportedRide& Out)
 inline bool ParseGpxRide(const std::string& Xml, FImportedRide& Out)
 {
 	Out = FImportedRide{};
-	auto ExtractTag = [](const std::string& Chunk, const char* Tag) -> std::string
+
+	// Namespace-agnostic tag extractor: matches <Tag>, <Tag ...>, <ns:Tag>, <ns:Tag ...>.
+	auto ExtractLocalTag = [](const std::string& Chunk, const char* LocalName) -> std::string
 	{
-		const std::string Open = std::string("<") + Tag + ">";
-		const std::string Close = std::string("</") + Tag + ">";
-		const size_t A = Chunk.find(Open);
-		if (A == std::string::npos)
+		const size_t NameLen = std::strlen(LocalName);
+		size_t P = 0;
+		while ((P = Chunk.find('<', P)) != std::string::npos)
 		{
-			return {};
+			const size_t Gt = Chunk.find('>', P + 1);
+			if (Gt == std::string::npos)
+			{
+				break;
+			}
+			const size_t NameStart = P + 1;
+			if (NameStart < Gt && Chunk[NameStart] != '/' && Chunk[NameStart] != '?' && Chunk[NameStart] != '!')
+			{
+				size_t NameEnd = NameStart;
+				while (NameEnd < Gt && !std::isspace(static_cast<unsigned char>(Chunk[NameEnd])) && Chunk[NameEnd] != '/')
+				{
+					++NameEnd;
+				}
+				const std::string FullTag = Chunk.substr(NameStart, NameEnd - NameStart);
+				const size_t Colon = FullTag.rfind(':');
+				const std::string Local = (Colon != std::string::npos) ? FullTag.substr(Colon + 1) : FullTag;
+				if (Local.size() == NameLen && Local == LocalName && Chunk[Gt - 1] != '/')
+				{
+					const std::string Close = "</" + FullTag + ">";
+					const size_t End = Chunk.find(Close, Gt + 1);
+					if (End != std::string::npos)
+					{
+						return Chunk.substr(Gt + 1, End - (Gt + 1));
+					}
+				}
+			}
+			P = Gt + 1;
 		}
-		const size_t B = Chunk.find(Close, A + Open.size());
-		if (B == std::string::npos)
-		{
-			return {};
-		}
-		return Chunk.substr(A + Open.size(), B - (A + Open.size()));
-	};
-	auto ExtractAttr = [](const std::string& Tag, const char* Name, double& Value) -> bool
-	{
-		const std::string Key = std::string(Name) + "=\"";
-		const size_t A = Tag.find(Key);
-		if (A == std::string::npos)
-		{
-			return false;
-		}
-		const size_t B = Tag.find('"', A + Key.size());
-		if (B == std::string::npos)
-		{
-			return false;
-		}
-		Value = std::strtod(Tag.substr(A + Key.size(), B - (A + Key.size())).c_str(), nullptr);
-		return true;
+		return {};
 	};
 
-	Out.Name = ExtractTag(Xml, "name");
+	// Attribute extractor supporting double/single quotes and optional whitespace around '='.
+	auto ExtractAttr = [](const std::string& Tag, const char* Name, double& Value) -> bool
+	{
+		const size_t NameLen = std::strlen(Name);
+		size_t P = 0;
+		while ((P = Tag.find(Name, P)) != std::string::npos)
+		{
+			const bool bWordBoundary = (P == 0 || std::isspace(static_cast<unsigned char>(Tag[P - 1])));
+			size_t Q = P + NameLen;
+			while (Q < Tag.size() && std::isspace(static_cast<unsigned char>(Tag[Q])))
+			{
+				++Q;
+			}
+			if (bWordBoundary && Q < Tag.size() && Tag[Q] == '=')
+			{
+				++Q;
+				while (Q < Tag.size() && std::isspace(static_cast<unsigned char>(Tag[Q])))
+				{
+					++Q;
+				}
+				if (Q < Tag.size() && (Tag[Q] == '"' || Tag[Q] == '\''))
+				{
+					const char Quote = Tag[Q++];
+					const size_t End = Tag.find(Quote, Q);
+					if (End != std::string::npos)
+					{
+						char* ParseEnd = nullptr;
+						const double V = std::strtod(Tag.substr(Q, End - Q).c_str(), &ParseEnd);
+						if (ParseEnd != nullptr && std::isfinite(V))
+						{
+							Value = V;
+							return true;
+						}
+					}
+				}
+			}
+			P += NameLen;
+		}
+		return false;
+	};
+
+	// Prefer <trk><name> over <metadata><name>.
+	const size_t TrkStart = Xml.find("<trk");
+	if (TrkStart != std::string::npos)
+	{
+		const size_t TrkEnd = Xml.find("</trk>", TrkStart);
+		const std::string TrkChunk = Xml.substr(TrkStart, TrkEnd != std::string::npos ? (TrkEnd - TrkStart) : 512);
+		Out.Name = ImportDetail::UnescapeXml(ExtractLocalTag(TrkChunk, "name"));
+	}
+	if (Out.Name.empty())
+	{
+		Out.Name = ImportDetail::UnescapeXml(ExtractLocalTag(Xml, "name"));
+	}
+
 	std::vector<ImportDetail::FRawPoint> Raw;
 	size_t Pos = 0;
 	while (true)
@@ -645,61 +738,68 @@ inline bool ParseGpxRide(const std::string& Xml, FImportedRide& Out)
 			break;
 		}
 		const size_t TagEnd = Xml.find('>', Start);
-		const size_t End = Xml.find("</trkpt>", Start);
-		if (TagEnd == std::string::npos || End == std::string::npos || TagEnd > End)
+		if (TagEnd == std::string::npos)
 		{
 			break;
 		}
 		const std::string Head = Xml.substr(Start, TagEnd - Start + 1);
-		const std::string Body = Xml.substr(TagEnd + 1, End - (TagEnd + 1));
+		const bool bSelfClosing = (TagEnd > Start && Xml[TagEnd - 1] == '/');
+		std::string Body;
+		if (bSelfClosing)
+		{
+			Pos = TagEnd + 1;
+		}
+		else
+		{
+			const size_t End = Xml.find("</trkpt>", TagEnd + 1);
+			if (End == std::string::npos)
+			{
+				break;
+			}
+			Body = Xml.substr(TagEnd + 1, End - (TagEnd + 1));
+			Pos = End + 8;
+		}
+
 		ImportDetail::FRawPoint Pt;
 		double Lat = 0.0, Lon = 0.0;
 		if (ExtractAttr(Head, "lat", Lat) && ExtractAttr(Head, "lon", Lon))
 		{
 			Pt.Lat = Lat;
 			Pt.Lon = Lon;
-			Pt.bHasPos = true;
+			Pt.bHasLat = true;
+			Pt.bHasLon = true;
 		}
-		const std::string Ele = ExtractTag(Body, "ele");
+		const std::string Ele = ExtractLocalTag(Body, "ele");
 		if (!Ele.empty())
 		{
-			Pt.ElevationM = std::strtod(Ele.c_str(), nullptr);
-			Pt.bHasElevation = true;
+			const double V = ImportDetail::SafeDouble(Ele, -9999.0);
+			if (V >= -500.0 && V <= 9000.0)
+			{
+				Pt.ElevationM = V;
+				Pt.bHasElevation = true;
+			}
 		}
-		const std::string Time = ExtractTag(Body, "time");
+		const std::string Time = ExtractLocalTag(Body, "time");
 		if (!Time.empty())
 		{
 			Pt.Unix = ImportDetail::ParseIso8601Utc(Time);
 		}
-		std::string Pwr = ExtractTag(Body, "power");
-		if (Pwr.empty())
-		{
-			Pwr = ExtractTag(Body, "gpxtpx:power");
-		}
+		const std::string Pwr = ExtractLocalTag(Body, "power");
 		if (!Pwr.empty())
 		{
-			Pt.Watts = std::strtod(Pwr.c_str(), nullptr);
+			Pt.Watts = ImportDetail::SafeDouble(Pwr, 0.0);
 		}
-		std::string Hr = ExtractTag(Body, "gpxtpx:hr");
-		if (Hr.empty())
-		{
-			Hr = ExtractTag(Body, "hr");
-		}
+		const std::string Hr = ExtractLocalTag(Body, "hr");
 		if (!Hr.empty())
 		{
-			Pt.HeartRate = std::strtod(Hr.c_str(), nullptr);
+			Pt.HeartRate = ImportDetail::SafeDouble(Hr, 0.0);
 		}
-		std::string Cad = ExtractTag(Body, "gpxtpx:cad");
-		if (Cad.empty())
-		{
-			Cad = ExtractTag(Body, "cad");
-		}
+		const std::string Cad = ExtractLocalTag(Body, "cad");
 		if (!Cad.empty())
 		{
-			Pt.Cadence = std::strtod(Cad.c_str(), nullptr);
+			Pt.Cadence = ImportDetail::SafeDouble(Cad, 0.0);
 		}
 		Raw.push_back(Pt);
-		Pos = End + 8;
 	}
 
 	ImportDetail::BuildSamples(Raw, 0, Out);
@@ -725,14 +825,15 @@ inline std::string WriteGpxRide(const std::string& Name, int64_t StartUnix, cons
 	}
 	Out += "</name>\n    <type>cycling</type>\n    <trkseg>\n";
 	char Buf[512];
+	const int64_t SafeStart = StartUnix > 0 ? StartUnix : 1704067200; // fallback 2024-01-01 UTC
 	for (const FSample& S : Samples)
 	{
 		double Lat = 0.0, Lon = 0.0;
 		Geo::ToLatLon(S.East, S.South, Lat, Lon);
-		const int64_t Ts = StartUnix + static_cast<int64_t>(std::llround(S.Seconds));
-		// Convert Unix timestamp to ISO-8601 UTC.
-		const int64_t Days = Ts / 86400;
-		const int64_t Rem = Ts % 86400;
+		const int64_t Ts = SafeStart + static_cast<int64_t>(std::llround(S.Seconds));
+		// Euclidean floor division so H/Mi/Se are always in [0..23]/[0..59].
+		const int64_t Days = Ts >= 0 ? (Ts / 86400) : ((Ts - 86399) / 86400);
+		const int64_t Rem = Ts - Days * 86400;
 		const int64_t Z = Days + 719468;
 		const int64_t Era = (Z >= 0 ? Z : Z - 146096) / 146097;
 		const unsigned Doe = static_cast<unsigned>(Z - Era * 146097);

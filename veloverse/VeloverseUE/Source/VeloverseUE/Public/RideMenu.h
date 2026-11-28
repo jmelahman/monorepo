@@ -295,6 +295,7 @@ private:
 	bool bFromStats = false; // the review was opened from the stats page
 	FString IoStatus;        // transient feedback banner for import / export / Strava upload
 	float IoStatusTimer = 0.f;
+	bool bStravaUploading = false;
 	void SetIoStatus(const FString& Msg, float Seconds = 6.f)
 	{
 		IoStatus = Msg;

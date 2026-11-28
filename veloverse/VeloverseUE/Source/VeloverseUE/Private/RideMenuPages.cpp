@@ -843,15 +843,19 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 		         {
 			         const bool bChanged = Chosen != R->RouteIndex();
+			         const bool bStartChanged = StartAt != R->StartIndex();
 			         if (bChanged)
 			         {
 				         R->UseRoute(Chosen);
 			         }
-			         if (bChanged || StartAt != R->StartIndex())
+			         if (bChanged || bStartChanged)
 			         {
 				         R->UseStart(StartAt);
 			         }
-			         R->SetupPacer();
+			         if (!bRiding || bChanged || bStartChanged)
+			         {
+				         R->SetupPacer();
+			         }
 		         }
 		         bRiding ? M->Controller()->Resume() : M->Controller()->Ride();
 	         },
@@ -2180,7 +2184,12 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		RightButton(TEXT("strava_up"), TEXT("Upload to Strava"), EButton::Outline,
 		            [M, RideFileCopy, RideTitleCopy]
 		            {
-			            M->SetIoStatus(TEXT("Uploading to Strava..."), 10.f);
+			            if (M->bStravaUploading)
+			            {
+				            return;
+			            }
+			            M->bStravaUploading = true;
+			            M->SetIoStatus(TEXT("Uploading to Strava..."), 30.f);
 			            TWeakObjectPtr<URideMenu> WeakM(M);
 			            FRideRecorder::UploadToStrava(
 			                RideFileCopy, RideTitleCopy,
@@ -2188,6 +2197,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			                {
 				                if (URideMenu* StrongM = WeakM.Get())
 				                {
+					                StrongM->bStravaUploading = false;
 					                StrongM->SetIoStatus(Msg, 8.f);
 				                }
 			                });
@@ -2210,8 +2220,9 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		Kicker += TEXT(" · ") + Review.Islands;
 	}
 	// A ride over several routes ("A, then B") steps the title down before it cuts the last route.
+	// TitleY sits below the Y=56..104 top-right button strip, so it has the full right pane width.
 	const float TitleY = bAfterRide ? 140.f : 152.f;
-	const float TitleRoom = (bAfterRide ? Bx : RightEdge) - X0 - 340.f;
+	const float TitleRoom = FMath::Max(RightEdge - X0 - 340.f, 260.f);
 	float TitleSize = 56.f;
 	while (TitleSize > 36.f && P.Width(Review.Route, P.Serif(TitleSize)) > TitleRoom)
 	{
@@ -2280,11 +2291,11 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
 	float CurY = 214.f - ScrollY;
 
-	// FTP auto-detection banner when 95% of 20-min best exceeds current FTP by >= 3 W.
+	// FTP auto-detection banner on newly finished rides when 95% of 20-min best exceeds current FTP by >= 3 W.
 	float FtpBannerShift = 0.f;
-	if (Pawn && S.Best[3] > 0.0)
+	if (Review.bJustRidden && Pawn && S.Best[3] > 0.0)
 	{
-		const float EstFtp = FMath::RoundToFloat(static_cast<float>(S.Best[3] * 0.95));
+		const float EstFtp = FMath::Clamp(FMath::RoundToFloat(static_cast<float>(S.Best[3] * 0.95)), 50.f, 600.f);
 		if (EstFtp >= Pawn->Ftp + 3.f)
 		{
 			const float By = 180.f - ScrollY;
@@ -2294,19 +2305,23 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			                                       EstFtp, EstFtp - Pawn->Ftp);
 			P.Text(X0 + 20.f, Mid(By + 26.f, 16.f), P.Fit(FtpMsg, P.Font("Bold", 16.f), DetailW - 210.f),
 			       P.Font("Bold", 16.f), Ink);
-			C.Button(TEXT("rev_update_ftp"), X0 + DetailW - 172.f, By + 7.f, 160.f, 38.f, TEXT("Update FTP"),
-			         EButton::Primary,
-			         [M, EstFtp]
-			         {
-				         if (ARidePawn* R = M->Rider())
+			if (By >= ScrollTop - 4.f && By + 52.f <= ScrollBottom + 4.f)
+			{
+				C.Button(TEXT("rev_update_ftp"), X0 + DetailW - 172.f, By + 7.f, 160.f, 38.f, TEXT("Update FTP"),
+				         EButton::Primary,
+				         [M, EstFtp]
 				         {
-					         R->Ftp = EstFtp;
-					         R->Profile.Ftp = EstFtp;
-					         R->Profile.Save();
-					         M->SetIoStatus(FString::Printf(TEXT("FTP updated to %.0f W"), EstFtp));
-				         }
-			         },
-			         Icons::Check, 14.f, false, 8.f);
+					         if (ARidePawn* R = M->Rider())
+					         {
+						         FRideProfile Updated = R->Profile;
+						         Updated.Ftp = EstFtp;
+						         R->SetProfile(Updated);
+						         M->Review.Ftp = EstFtp;
+						         M->SetIoStatus(FString::Printf(TEXT("FTP updated to %.0f W"), EstFtp));
+					         }
+				         },
+				         Icons::Check, 14.f, false, 8.f);
+			}
 			FtpBannerShift = 66.f;
 		}
 	}
@@ -2890,13 +2905,21 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 						         {
 							         return;
 						         }
+						         if (M->Workouts.IsEmpty())
+						         {
+							         M->ReadWorkouts(R->Ftp);
+						         }
 						         for (const Veloverse::FWorkout& W : M->Workouts)
 						         {
 							         if (W.Name == NextWk)
 							         {
 								         R->WorkoutMode = ARidePawn::EWorkoutTrainerMode::Erg;
 								         R->bErg = true;
-								         R->Profile.bErg = true;
+								         if (!R->Profile.bErg)
+								         {
+									         R->Profile.bErg = true;
+									         R->Profile.Save();
+								         }
 								         R->StartWorkout(W);
 								         R->WorkoutBias = 0.f;
 								         M->Controller()->Ride();
@@ -3067,38 +3090,54 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			         const FString Dir = ARidePawn::WorkoutsFolder();
 			         IFileManager::Get().MakeDirectory(*Dir, true);
 			         const FString Stem = UTF8_TO_TCHAR(Veloverse::WorkoutDraft::FileStem(Wk.Name).c_str());
-			         const FString OutPath = Dir / Stem + TEXT(".zwo");
+			         FString OutPath = Dir / Stem + TEXT(".zwo");
+			         for (int32 N = 2; IFileManager::Get().FileExists(*OutPath); ++N)
+			         {
+				         OutPath = Dir / FString::Printf(TEXT("%s %d.zwo"), *Stem, N);
+			         }
+			         const std::string EscName = Veloverse::WorkoutDraft::Escape(Wk.Name);
+			         const std::string EscDesc = Veloverse::WorkoutDraft::Escape(Wk.Description);
 			         FString Xml = FString::Printf(
 			             TEXT("<workout_file>\n  <author>Veloverse</author>\n  <name>%s</name>\n"
 			                  "  <description>%s</description>\n  <sportType>bike</sportType>\n  <workout>\n"),
-			             UTF8_TO_TCHAR(Wk.Name.c_str()), UTF8_TO_TCHAR(Wk.Description.c_str()));
-			         for (const Veloverse::FWorkoutStep& St : Wk.Steps)
+			             UTF8_TO_TCHAR(EscName.c_str()), UTF8_TO_TCHAR(EscDesc.c_str()));
+			         for (size_t Si = 0; Si < Wk.Steps.size(); ++Si)
 			         {
+				         const Veloverse::FWorkoutStep& St = Wk.Steps[Si];
 				         const int32 Sec = FMath::Max(1, FMath::RoundToInt(St.Seconds));
+				         const FString CadAttr = St.Cadence > 0.0
+				                                     ? FString::Printf(TEXT(" Cadence=\"%d\""), FMath::RoundToInt(St.Cadence))
+				                                     : FString();
 				         if (St.bFree)
 				         {
-					         Xml += FString::Printf(TEXT("    <FreeRide Duration=\"%d\"/>\n"), Sec);
+					         Xml += FString::Printf(TEXT("    <FreeRide Duration=\"%d\"%s/>\n"), Sec, *CadAttr);
 				         }
 				         else if (FMath::Abs(St.Start - St.End) < 0.005)
 				         {
-					         Xml += FString::Printf(TEXT("    <SteadyState Duration=\"%d\" Power=\"%.2f\"/>\n"), Sec, St.Start);
+					         Xml += FString::Printf(TEXT("    <SteadyState Duration=\"%d\" Power=\"%.3f\"%s/>\n"),
+					                                Sec, St.Start, *CadAttr);
 				         }
-				         else if (St.Start < St.End)
+				         else if (Si == 0 && St.Start < St.End)
 				         {
-					         Xml += FString::Printf(TEXT("    <Warmup Duration=\"%d\" PowerLow=\"%.2f\" PowerHigh=\"%.2f\"/>\n"),
-					                                Sec, St.Start, St.End);
+					         Xml += FString::Printf(TEXT("    <Warmup Duration=\"%d\" PowerLow=\"%.3f\" PowerHigh=\"%.3f\"%s/>\n"),
+					                                Sec, St.Start, St.End, *CadAttr);
+				         }
+				         else if (Si + 1 == Wk.Steps.size() && St.Start > St.End)
+				         {
+					         Xml += FString::Printf(TEXT("    <Cooldown Duration=\"%d\" PowerLow=\"%.3f\" PowerHigh=\"%.3f\"%s/>\n"),
+					                                Sec, St.Start, St.End, *CadAttr);
 				         }
 				         else
 				         {
-					         Xml += FString::Printf(TEXT("    <Cooldown Duration=\"%d\" PowerLow=\"%.2f\" PowerHigh=\"%.2f\"/>\n"),
-					                                Sec, St.Start, St.End);
+					         Xml += FString::Printf(TEXT("    <Ramp Duration=\"%d\" PowerLow=\"%.3f\" PowerHigh=\"%.3f\"%s/>\n"),
+					                                Sec, St.Start, St.End, *CadAttr);
 				         }
 			         }
 			         Xml += TEXT("  </workout>\n</workout_file>\n");
 			         if (FFileHelper::SaveStringToFile(Xml, *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 			         {
 				         FPlatformProcess::ExploreFolder(*Dir);
-				         M->SetIoStatus(FString::Printf(TEXT("Exported %s.zwo"), *Stem));
+				         M->SetIoStatus(FString::Printf(TEXT("Exported %s"), *FPaths::GetCleanFilename(OutPath)));
 			         }
 		         },
 		         nullptr, 14.f, false, 10.f);

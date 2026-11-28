@@ -269,36 +269,6 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		// and hands the normal HUD back as soon as the workout finishes.
 		const bool bWorkout = Pawn->Workout.Active() && !Pawn->Workout.Done();
 
-		// ---- Top centre: RoboPacer pill (when active) ----------------------------------------------
-		if (Pawn->PacerActive())
-		{
-			const double GapM = Pawn->PacerGapM();
-			const bool bSweet = FMath::Abs(GapM) <= 15.0;
-			const bool bDraft = Pawn->PacerDraft() > 0.08f;
-			const FString GapTxt = FMath::Abs(GapM) < 1.0
-			                           ? FString(TEXT("ON WHEEL"))
-			                           : FString::Printf(TEXT("%+.0f m"), GapM);
-			const FString Body = FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
-			const FSlateFontInfo PF = P.Font("Bold", 13.f, 0.06f);
-			const float DraftW = bDraft ? (P.Width(TEXT("DRAFT"), P.Font("Bold", 11.f)) + 20.f) : 0.f;
-			const float PillW = P.Width(Body, PF) + 32.f + (bDraft ? DraftW + 8.f : 0.f);
-			const float PillX = (W - PillW) * 0.5f;
-			const float PillY = 82.f;
-			P.Panel(PillX, PillY, PillW, 32.f, 10.f);
-			if (bSweet)
-			{
-				P.Round(PillX, PillY, PillW, 32.f, 10.f, FLinearColor(0.f, 0.f, 0.f, 0.f),
-				        FLinearColor(Accent.R, Accent.G, Accent.B, 0.65f), 1.5f);
-			}
-			P.Text(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
-			if (bDraft)
-			{
-				const float Dx = PillX + PillW - 12.f - DraftW;
-				P.Round(Dx, PillY + 6.f, DraftW, 20.f, 6.f, Accent);
-				P.Text(Dx + DraftW * 0.5f, PillY + 20.f, TEXT("DRAFT"), P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
-			}
-		}
-
 		// ---- Top left: power ------------------------------------------------------------------------
 		if (!bWorkout)
 		{
@@ -416,7 +386,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				if (Pawn->PacerActive())
 				{
 					const float PacerM = static_cast<float>(Pawn->PacerLeaderMetres());
-					const float PacerX = XOf(PacerM);
+					const float PacerAdj = (bClosed && PacerM < From) ? (PacerM + LengthM) : PacerM;
+					const float PacerX = XOf(PacerAdj);
 					if (PacerX >= PX && PacerX <= PX + PW)
 					{
 						P.Round(PacerX - 4.5f, YOf(HeightAt(PacerM)) - 4.5f, 9.f, 9.f, 4.5f, Accent, Hex(0x141414), 1.5f);
@@ -428,7 +399,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					    Seg && Seg->bOn && Seg->GhostMetres)
 					{
 						const float GhostM = static_cast<float>(*Seg->GhostMetres);
-						const float GhostX = XOf(GhostM);
+						const float GhostAdj = (bClosed && GhostM < From) ? (GhostM + LengthM) : GhostM;
+						const float GhostX = XOf(GhostAdj);
 						if (GhostX >= PX && GhostX <= PX + PW)
 						{
 							P.Round(GhostX - 4.5f, YOf(HeightAt(GhostM)) - 4.5f, 9.f, 9.f, 4.5f, Hex(0x38D9FF),
@@ -835,6 +807,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		// ---- Under the ride: the segment -------------------------------------------------------------
 		// A climb coming up, the effort on it against the best (the ghost), or for a while after the top,
 		// how it went. Hidden during a structured workout so it doesn't clutter the workout HUD.
+		float PacerTop = CenterBottom + 8.f;
 		if (!bWorkout)
 		{
 			const FSlateFontInfo Label = P.Font("Bold", 11.f, 0.08f);
@@ -853,6 +826,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const FSegmentResult* Recent =
 				Results.Num() && Pawn->Elapsed - Results.Last().FinishedAt < 10.0 ? &Results.Last() : nullptr;
 			const TOptional<FRideSegments::FLive> Live = Pawn->Segments.Live(Pawn->Distance / 100.0);
+			if (Recent || Live)
+			{
+				PacerTop = Y + Tall + 8.f;
+			}
 			auto Time = [](double Seconds)
 			{
 				const int32 S = FMath::FloorToInt32(Seconds);
@@ -909,6 +886,39 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					Line += FString::Printf(TEXT(" · best %s"), *Time(*Live->Best));
 				}
 				P.Text(X + Wide - 16.f, Y + 41.f, Line, Soft, Dim, EAlign::Right);
+			}
+		}
+
+		// ---- Under telemetry / segment: RoboPacer pill (when active) --------------------------------
+		if (Pawn->PacerActive())
+		{
+			const double GapM = Pawn->PacerGapM();
+			const bool bSweet = FMath::Abs(GapM) <= 15.0;
+			const bool bDraft = Pawn->PacerDraft() > 0.08f;
+			const FString GapTxt = FMath::Abs(GapM) < 1.0
+			                           ? FString(TEXT("ON WHEEL"))
+			                           : FString::Printf(TEXT("%+.0f m"), GapM);
+			const FString Body = FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
+			const FSlateFontInfo PF = P.Font("Bold", 13.f, 0.06f);
+			const float DraftW = bDraft ? (P.Width(TEXT("DRAFT"), P.Font("Bold", 11.f)) + 20.f) : 0.f;
+			const float PillW = P.Width(Body, PF) + 32.f + (bDraft ? DraftW + 8.f : 0.f);
+			const float IdealPx = (W - PillW) * 0.5f;
+			const float PillX = (IdealPx >= CenterLeftEnd && IdealPx + PillW <= CenterRightStart)
+			                        ? IdealPx
+			                        : CenterLeftEnd + (MaxCenterW - PillW) * 0.5f;
+			const float PillY = PacerTop;
+			P.Panel(PillX, PillY, PillW, 32.f, 10.f);
+			if (bSweet)
+			{
+				P.Round(PillX, PillY, PillW, 32.f, 10.f, FLinearColor(0.f, 0.f, 0.f, 0.f),
+				        FLinearColor(Accent.R, Accent.G, Accent.B, 0.65f), 1.5f);
+			}
+			P.Text(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
+			if (bDraft)
+			{
+				const float Dx = PillX + PillW - 12.f - DraftW;
+				P.Round(Dx, PillY + 6.f, DraftW, 20.f, 6.f, Accent);
+				P.Text(Dx + DraftW * 0.5f, PillY + 20.f, TEXT("DRAFT"), P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
 			}
 		}
 	}

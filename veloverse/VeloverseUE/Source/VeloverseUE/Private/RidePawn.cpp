@@ -2612,10 +2612,15 @@ void ARidePawn::SetupPacer()
 	UStaticMesh* BMesh = MeshAt(BikeMesh);
 	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
 	TArray<UAnimSequence*> Takes;
-	if (RiderPedal)
+	for (const TCHAR* Path : RiderTakes)
 	{
-		Takes.Add(RiderPedal);
+		if (UAnimSequence* Seq = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+		{
+			Takes.Add(Seq);
+		}
 	}
+	// Legacy SM_Bike has its bottom bracket at X = -18 cm (PartsOrigin -40.8 is for SM_Bike_* parts).
+	static const FVector LegacyBikeRiderOffset(-18.f, 0.f, 0.f);
 	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
 	PacerVisuals.Reserve(static_cast<int32>(All.size()));
 	for (size_t I = 0; I < All.size(); ++I)
@@ -2638,19 +2643,25 @@ void ARidePawn::SetupPacer()
 			V.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			V.Rider->SetSkeletalMesh(RMesh);
 			V.Rider->SetupAttachment(V.Bike);
-			V.Rider->SetRelativeLocation(PartsOrigin);
+			V.Rider->SetRelativeLocation(LegacyBikeRiderOffset);
 			if (Takes.Num() > 0)
 			{
 				V.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 				V.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
+				V.Rider->bEnableUpdateRateOptimizations = false;
+				V.Rider->AddTickPrerequisiteActor(this);
+			}
+			// RegisterComponent() creates the AnimInstance; configure Takes afterwards!
+			V.Rider->RegisterComponent();
+			if (Takes.Num() > 0)
+			{
 				if (URiderAnim* Anim = Cast<URiderAnim>(V.Rider->GetAnimInstance()))
 				{
 					Anim->Takes = Takes;
 				}
 			}
-			V.Rider->RegisterComponent();
 			// Distinct jersey per pacer rider (Lead Pacer wears the glowing HUD accent color).
-			// MI_Rider_Body uses C1 for jersey and C2 for accent stripe (see ApplyKit).
+			// SK_Rider kit material is MI_Rider_Kit (C1 = jersey, C2 = accent stripe).
 			const FLinearColor JerseyCol =
 			    R.bLeader ? Profile.Accent()
 			              : Veloverse::Kit::Jerseys[R.JerseyIdx % std::size(Veloverse::Kit::Jerseys)].Colour;
@@ -2660,7 +2671,8 @@ void ARidePawn::SetupPacer()
 			{
 				if (UMaterialInterface* Base = V.Rider->GetMaterial(M))
 				{
-					if (Base->GetName().Contains(TEXT("MI_Rider_Body")))
+					const FString MatName = Base->GetName();
+					if (MatName.Contains(TEXT("MI_Rider_Kit")) || MatName.Contains(TEXT("MI_Rider_Body")))
 					{
 						if (UMaterialInstanceDynamic* Dyn = V.Rider->CreateDynamicMaterialInstance(M, Base))
 						{
@@ -2699,10 +2711,12 @@ void ARidePawn::PlacePacer()
 				continue;
 			}
 			const float S = Track->Wrap(static_cast<float>(R.DistanceCm));
-			const float S2 = Track->Wrap(S + 250.f);
+			const float S1 = Track->bClosed ? S : FMath::Min(S, FMath::Max(Track->Length() - 250.f, 0.f));
+			const float S2 = Track->Wrap(S1 + 250.f);
 			const FVector Pos = Track->Point(S, R.LaneCm, 0.f);
+			const FVector P1 = Track->Point(S1, R.LaneCm, 0.f);
 			const FVector Next = Track->Point(S2, R.LaneCm, 0.f);
-			const FVector Dir = Next - Pos;
+			const FVector Dir = Next - P1;
 			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
 			const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
 			const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
@@ -2748,6 +2762,27 @@ void ARidePawn::SetupPrGhost()
 
 	const FLinearColor HoloCyan(0.18f, 0.85f, 1.0f, 1.f);
 	const FLinearColor HoloAccent(0.75f, 0.96f, 1.0f, 1.f);
+	const FLinearColor HoloDeep(0.08f, 0.45f, 0.65f, 1.f);
+	for (int32 M = 0; M < PrGhostVisual.Bike->GetNumMaterials(); ++M)
+	{
+		if (UMaterialInterface* Base = PrGhostVisual.Bike->GetMaterial(M))
+		{
+			if (UMaterialInstanceDynamic* Dyn = PrGhostVisual.Bike->CreateDynamicMaterialInstance(M, Base))
+			{
+				Dyn->SetVectorParameterValue(TEXT("Colour"), HoloCyan);
+				Dyn->SetVectorParameterValue(TEXT("BaseColor"), HoloCyan);
+			}
+		}
+	}
+	TArray<UAnimSequence*> GhostTakes;
+	for (const TCHAR* Path : RiderTakes)
+	{
+		if (UAnimSequence* Seq = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+		{
+			GhostTakes.Add(Seq);
+		}
+	}
+	static const FVector LegacyBikeRiderOffset(-18.f, 0.f, 0.f);
 	if (RMesh)
 	{
 		PrGhostVisual.Rider = NewObject<USkeletalMeshComponent>(this);
@@ -2756,18 +2791,23 @@ void ARidePawn::SetupPrGhost()
 		PrGhostVisual.Rider->SetCastShadow(false);
 		PrGhostVisual.Rider->SetSkeletalMesh(RMesh);
 		PrGhostVisual.Rider->SetupAttachment(PrGhostVisual.Bike);
-		PrGhostVisual.Rider->SetRelativeLocation(PartsOrigin);
-		if (RiderPedal)
+		PrGhostVisual.Rider->SetRelativeLocation(LegacyBikeRiderOffset);
+		if (GhostTakes.Num() > 0)
 		{
 			PrGhostVisual.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 			PrGhostVisual.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
-			if (URiderAnim* Anim = Cast<URiderAnim>(PrGhostVisual.Rider->GetAnimInstance()))
-			{
-				Anim->Takes = {RiderPedal};
-			}
+			PrGhostVisual.Rider->bEnableUpdateRateOptimizations = false;
+			PrGhostVisual.Rider->AddTickPrerequisiteActor(this);
 		}
 		PrGhostVisual.Rider->SetVisibility(false);
 		PrGhostVisual.Rider->RegisterComponent();
+		if (GhostTakes.Num() > 0)
+		{
+			if (URiderAnim* Anim = Cast<URiderAnim>(PrGhostVisual.Rider->GetAnimInstance()))
+			{
+				Anim->Takes = GhostTakes;
+			}
+		}
 		for (int32 M = 0; M < PrGhostVisual.Rider->GetNumMaterials(); ++M)
 		{
 			if (UMaterialInterface* Base = PrGhostVisual.Rider->GetMaterial(M))
@@ -2776,8 +2816,12 @@ void ARidePawn::SetupPrGhost()
 				{
 					Dyn->SetVectorParameterValue(TEXT("C1"), HoloCyan);
 					Dyn->SetVectorParameterValue(TEXT("C2"), HoloAccent);
-					Dyn->SetVectorParameterValue(TEXT("C3"), HoloCyan * 0.55f);
+					Dyn->SetVectorParameterValue(TEXT("C3"), HoloDeep);
 					Dyn->SetVectorParameterValue(TEXT("C4"), HoloAccent);
+					Dyn->SetVectorParameterValue(TEXT("C5"), HoloDeep);
+					Dyn->SetVectorParameterValue(TEXT("C6"), HoloCyan);
+					Dyn->SetVectorParameterValue(TEXT("C7"), HoloAccent);
+					Dyn->SetVectorParameterValue(TEXT("Colour"), HoloCyan);
 				}
 			}
 		}
@@ -2801,12 +2845,16 @@ void ARidePawn::PlacePrGhost(float Dt)
 	{
 		return;
 	}
-	const float GhostLaneCm = -Track->KeepLeft - 78.f; // rides cleanly 78 cm left of your lane
+	// Offset outward from the player's lane on L_World (KeepLeft < 0) so the ghost stays clear of
+	// left-lane Pacer riders, and clamp safely inside the road edges for any track.
+	const float GhostLaneCm = FMath::Clamp(-Track->KeepLeft + (Track->KeepLeft < 0.f ? 52.f : -52.f), -135.f, 135.f);
 	const float S = Track->Wrap(static_cast<float>(*Seg->GhostMetres * 100.0));
-	const float S2 = Track->Wrap(S + 250.f);
+	const float S1 = Track->bClosed ? S : FMath::Min(S, FMath::Max(Track->Length() - 250.f, 0.f));
+	const float S2 = Track->Wrap(S1 + 250.f);
 	const FVector Pos = Track->Point(S, GhostLaneCm, 0.f);
+	const FVector P1 = Track->Point(S1, GhostLaneCm, 0.f);
 	const FVector Next = Track->Point(S2, GhostLaneCm, 0.f);
-	const FVector Dir = Next - Pos;
+	const FVector Dir = Next - P1;
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
 	const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
 	const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));

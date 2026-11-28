@@ -4,7 +4,9 @@
 #include "Progress.h"
 #include "RideImport.h"
 
+#include "Async/Async.h"
 #include "Dom/JsonObject.h"
+#include "GenericPlatform/GenericPlatformHttp.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformMisc.h"
@@ -600,16 +602,22 @@ int32 FRideRecorder::ImportRides(const FRideProfile& Profile, int32& OutSkipped)
 
 	for (const TPair<FString, FString>& Src : Sources)
 	{
-		TArray<FString> Candidates;
-		Files.FindFiles(Candidates, *(Src.Key / TEXT("*.fit")), true, false);
-		TArray<FString> GpxFiles;
-		Files.FindFiles(GpxFiles, *(Src.Key / TEXT("*.gpx")), true, false);
-		Candidates.Append(GpxFiles);
-
-		for (const FString& FileName : Candidates)
+		// Case-insensitive scan so .FIT / .GPX from GPS head units are found on Linux too.
+		TArray<FString> AllFiles;
+		Files.FindFiles(AllFiles, *(Src.Key / TEXT("*")), true, false);
+		for (const FString& FileName : AllFiles)
 		{
-			const FString FullPath = Src.Key / FileName;
 			const FString Ext = FPaths::GetExtension(FileName).ToLower();
+			if (Ext != TEXT("fit") && Ext != TEXT("gpx"))
+			{
+				continue;
+			}
+			// Skip Zwift's live in-progress activity temp files.
+			if (FileName.StartsWith(TEXT("inProgressActivity"), ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
+			const FString FullPath = Src.Key / FileName;
 			Veloverse::FImportedRide Ride;
 			bool bParsed = false;
 			TArray<uint8> RawFit;
@@ -714,7 +722,8 @@ FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& Rou
 		return FString();
 	}
 	const FTimespan ToUtc = FDateTime::UtcNow() - FDateTime::Now();
-	const int64 StartUnix = (Started + ToUtc).ToUnixTimestamp();
+	const FDateTime ValidStart = Started.GetTicks() > 0 ? Started : FDateTime::Now();
+	const int64 StartUnix = (ValidStart + ToUtc).ToUnixTimestamp();
 	const std::string Xml = Veloverse::WriteGpxRide(TCHAR_TO_UTF8(*RouteTitle), StartUnix, Samples);
 	const FString GpxPath = FPaths::ChangeExtension(RideJsonFile, TEXT("gpx"));
 	if (!FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Xml.c_str()), *GpxPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
@@ -727,11 +736,20 @@ FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& Rou
 void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& RouteTitle,
                                    TFunction<void(bool bOk, FString Message)> OnDone)
 {
+	// Marshal callback to the Game Thread so UObject/URideMenu callers are always thread-safe.
 	auto Finish = [Cb = MoveTemp(OnDone)](bool bOk, const FString& Msg)
 	{
-		if (Cb)
+		if (!Cb)
+		{
+			return;
+		}
+		if (IsInGameThread())
 		{
 			Cb(bOk, Msg);
+		}
+		else
+		{
+			AsyncTask(ENamedThreads::GameThread, [Cb, bOk, Msg]() { Cb(bOk, Msg); });
 		}
 	};
 
@@ -797,6 +815,7 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
 		Req->SetURL(TEXT("https://www.strava.com/api/v3/uploads"));
 		Req->SetVerb(TEXT("POST"));
+		Req->SetTimeout(30.f);
 		Req->SetHeader(TEXT("Authorization"), TEXT("Bearer ") + Token);
 		Req->SetHeader(TEXT("Content-Type"), TEXT("multipart/form-data; boundary=") + Boundary);
 		Req->SetContent(MoveTemp(Body));
@@ -811,6 +830,14 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 			    const int32 Code = Resp->GetResponseCode();
 			    if (Code >= 200 && Code < 300)
 			    {
+				    TSharedPtr<FJsonObject> Obj;
+				    FString ErrStr;
+				    if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Resp->GetContentAsString()), Obj) && Obj &&
+				        Obj->TryGetStringField(TEXT("error"), ErrStr) && !ErrStr.IsEmpty())
+				    {
+					    Finish(false, TEXT("Strava error: ") + ErrStr);
+					    return;
+				    }
 				    Finish(true, TEXT("Uploaded to Strava!"));
 			    }
 			    else
@@ -827,42 +854,41 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> RefReq = FHttpModule::Get().CreateRequest();
 		RefReq->SetURL(TEXT("https://www.strava.com/oauth/token"));
 		RefReq->SetVerb(TEXT("POST"));
+		RefReq->SetTimeout(20.f);
 		RefReq->SetHeader(TEXT("Content-Type"), TEXT("application/x-www-form-urlencoded"));
 		RefReq->SetContentAsString(FString::Printf(
 		    TEXT("client_id=%s&client_secret=%s&grant_type=refresh_token&refresh_token=%s"),
-		    *ClientId, *ClientSecret, *RefreshToken));
+		    *FGenericPlatformHttp::UrlEncode(ClientId), *FGenericPlatformHttp::UrlEncode(ClientSecret),
+		    *FGenericPlatformHttp::UrlEncode(RefreshToken)));
 		RefReq->OnProcessRequestComplete().BindLambda(
-		    [ConfigPath, Cfg, AccessToken, PostFit = MoveTemp(PostFit), Finish](FHttpRequestPtr, FHttpResponsePtr Resp,
-		                                                                       bool bConnected) mutable
+		    [ConfigPath, Cfg, PostFit = MoveTemp(PostFit), Finish](FHttpRequestPtr, FHttpResponsePtr Resp,
+		                                                           bool bConnected) mutable
 		    {
-			    FString Token = AccessToken;
+			    FString NewAccess, NewRefresh;
 			    if (bConnected && Resp.IsValid() && Resp->GetResponseCode() == 200)
 			    {
 				    TSharedPtr<FJsonObject> Obj;
 				    if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Resp->GetContentAsString()), Obj) && Obj)
 				    {
-					    FString NewAccess, NewRefresh;
-					    if (Obj->TryGetStringField(TEXT("access_token"), NewAccess) && !NewAccess.IsEmpty())
-					    {
-						    Token = NewAccess;
-						    if (Cfg)
-						    {
-							    Cfg->SetStringField(TEXT("access_token"), NewAccess);
-							    if (Obj->TryGetStringField(TEXT("refresh_token"), NewRefresh) && !NewRefresh.IsEmpty())
-							    {
-								    Cfg->SetStringField(TEXT("refresh_token"), NewRefresh);
-							    }
-							    WriteJson(ConfigPath, Cfg.ToSharedRef());
-						    }
-					    }
+					    Obj->TryGetStringField(TEXT("access_token"), NewAccess);
+					    Obj->TryGetStringField(TEXT("refresh_token"), NewRefresh);
 				    }
 			    }
-			    if (Token.IsEmpty())
+			    if (NewAccess.IsEmpty())
 			    {
 				    Finish(false, TEXT("Strava token refresh failed."));
 				    return;
 			    }
-			    PostFit(Token);
+			    if (Cfg)
+			    {
+				    Cfg->SetStringField(TEXT("access_token"), NewAccess);
+				    if (!NewRefresh.IsEmpty())
+				    {
+					    Cfg->SetStringField(TEXT("refresh_token"), NewRefresh);
+				    }
+				    WriteJson(ConfigPath, Cfg.ToSharedRef());
+			    }
+			    PostFit(NewAccess);
 		    });
 		RefReq->ProcessRequest();
 	}
