@@ -1546,6 +1546,7 @@ def network_export(net, plan):
     into another's, as `_route` builds it. Checked by rebuilding every ride from the pieces."""
     with open(f"{PLAN}/graph.json") as f:
         names = {n["id"]: n.get("name", n["id"]) for n in json.load(f)["nodes"]}
+    names.update({k: v for k, v in mc.NODE_NAMES.items() if k in names})
     saved = {k: list(v) for k, v in net.swept.items()}
 
     def piece(eid, fwd):

@@ -53,6 +53,29 @@ _RCOS = math.cos(math.radians(MAP_ROT_DEG))
 _RSIN = math.sin(math.radians(MAP_ROT_DEG))
 
 
+# The junctions' names, as the route builder shows them: what's there, not what inspired it.
+NODE_NAMES = {
+    "QUAY": "Harbour Quay",
+    "URB_W": "West Lakefront",
+    "URB_E": "East Lakefront",
+    "J606_N": "The Viaduct",
+    "BIGSUR": "Cliff Overlook",
+    "GW_W": "Greenwood Fjord",
+    "GW_C": "Greenwood Crossroads",
+    "GW_N": "West Bridgehead",
+    "MOOR_S": "South Moor Bluffs",
+    "MOOR_E": "East Moor Sea Cliffs",
+    "MOOR_C": "Moor Crossroads",
+    "MOOR_N": "East Bridgehead",
+    "VAEL_S": "Vael Bridgehead",
+    "VAEL_W": "Vael West Valley",
+    "PASS": "High Alpine Pass",
+    "FJORD_N": "North Fjord Overlook",
+    "FROST_S": "Frostholm Bridgehead",
+    "FROST_E": "Frostholm Glacier",
+}
+
+
 def _rot_pt(x, y):
     """Rotate local archipelago coordinates (x, y) into world coordinates (SW->NE tilt)."""
     return (x * _RCOS - y * _RSIN, x * _RSIN + y * _RCOS)
@@ -929,30 +952,10 @@ def main():
     with open(f"{OUT}/roads.json", "w") as f:
         json.dump({"routes": routes}, f)
     # Export the 18-node / 30-edge road graph for the in-game "Add Stop" Custom Route Builder
-    node_labels = {
-        "QUAY": "Harbour Quay",
-        "URB_W": "West Lakefront",
-        "URB_E": "East Lakefront",
-        "J606_N": "The 606 Viaduct",
-        "BIGSUR": "Big Sur Overlook",
-        "GW_W": "Greenwood Fjord",
-        "GW_C": "Greenwood Crossroads",
-        "GW_N": "West Bridgehead",
-        "MOOR_S": "South Moor Bluffs",
-        "MOOR_E": "East Moor Sea Cliffs",
-        "MOOR_C": "Moor Crossroads",
-        "MOOR_N": "East Bridgehead",
-        "VAEL_S": "Vael Bridgehead",
-        "VAEL_W": "Vael West Valley",
-        "PASS": "High Alpine Pass",
-        "FJORD_N": "North Fjord Overlook",
-        "FROST_S": "Frostholm Bridgehead",
-        "FROST_E": "Frostholm Glacier",
-    }
     graph_nodes = [
         {
             "id": k,
-            "name": node_labels.get(k, k),
+            "name": NODE_NAMES.get(k, k),
             "xyz": [
                 round(float(nodes[k][0]), 2),
                 round(float(nodes[k][1]), 2),

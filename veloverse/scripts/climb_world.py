@@ -1876,10 +1876,62 @@ def track():
     others = [
         _track(f"DA_Route_{r['key']}", routes["routes"][r["key"]], r, info) for r in rides[1:]
     ]
-    _track("DA_RideTrack", routes["island"], rides[0], info, others)
+    _track("DA_RideTrack", routes["island"], rides[0], info, others, routes.get("network"))
 
 
-def _track(asset, centre, ride, info, others=()):
+def _network(t, net):
+    """routes.json's "network" on the default track, for the rider's own routes (RouteGraph.h):
+    the junctions, and each road and turn as a run of NetPoints at the rider's line."""
+    points = []
+
+    def run(xyz):
+        first = len(points)
+        points.extend(unreal.Vector(x * 100, y * 100, z * 100 - 6) for x, y, z in xyz)
+        return first, len(xyz)
+
+    nodes = []
+    for n in net["nodes"]:
+        node = unreal.RideNetNode()
+        node.set_editor_property("id", n["id"])
+        node.set_editor_property("name", n["name"])
+        node.set_editor_property("named", bool(n["named"]))
+        x, y, z = n["xyz"]
+        node.set_editor_property("position", unreal.Vector(x * 100, y * 100, z * 100 - 6))
+        nodes.append(node)
+    index, roads = {}, []
+    for i, r in enumerate(net["roads"]):
+        index[r["id"]] = i
+        road = unreal.RideNetRoad()
+        road.set_editor_property("a", r["a"])
+        road.set_editor_property("b", r["b"])
+        first, count = run(r["xyz"])
+        road.set_editor_property("first", first)
+        road.set_editor_property("count", count)
+        road.set_editor_property("islands", list(r["islands"]))
+        roads.append(road)
+    turns = []
+    for tn in net["turns"]:
+        turn = unreal.RideNetTurn()
+        turn.set_editor_property("node", tn["node"])
+        turn.set_editor_property("from_road", index[tn["from"]])
+        turn.set_editor_property("from_b", tn["from_end"] == "b")
+        turn.set_editor_property("to_road", index[tn["to"]])
+        turn.set_editor_property("to_a", tn["to_end"] == "a")
+        first, count = run(tn["xyz"])
+        turn.set_editor_property("first", first)
+        turn.set_editor_property("count", count)
+        turns.append(turn)
+    t.set_editor_property("net_nodes", nodes)
+    t.set_editor_property("net_roads", roads)
+    t.set_editor_property("net_turns", turns)
+    t.set_editor_property("net_points", points)
+    log(
+        f"track network: {len(nodes)} junctions, {len(roads)} roads, {len(turns)} turns, "
+        f"{len(points)} points"
+    )
+
+
+def _track(asset, centre, ride, info, others=(), network=None):
     cls = unreal.load_class(None, "/Script/VeloverseUE.RideTrack")
     factory = unreal.DataAssetFactory()
     factory.set_editor_property("data_asset_class", cls)
@@ -1921,6 +1973,8 @@ def _track(asset, centre, ride, info, others=()):
             start += float(metres)
         t.set_editor_property("stretches", runs)
         t.set_editor_property("start_at", ride.get("start", ""))
+    if network is not None:
+        _network(t, network)
     assets.save_loaded_asset(t, False)
     log(f"track {asset}: {len(centre)} m, {ride['title'] + ' loop' if ride else 'out and back'}")
     return t
