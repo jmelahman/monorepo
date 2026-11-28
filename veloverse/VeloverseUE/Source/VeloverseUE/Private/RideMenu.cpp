@@ -173,6 +173,7 @@ void URideMenu::Show(ERideMenuPage Page)
 	{
 		WorkoutDoneScroll = 0.f;
 	}
+	bDraftNaming = false;
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -217,6 +218,7 @@ FString URideMenu::DefaultFocus() const
 	}
 	case ERideMenuPage::Summary: return TEXT("home");
 	case ERideMenuPage::WorkoutDone: return TEXT("wk_keep");
+	case ERideMenuPage::WorkoutBuilder: return TEXT("wb_save");
 	}
 	return FString();
 }
@@ -275,6 +277,7 @@ void URideMenu::GoBack()
 		}
 		Controller()->Resume();
 		break;
+	case ERideMenuPage::WorkoutBuilder: Show(ERideMenuPage::Workouts); break; // the draft is kept for next time
 	}
 }
 
@@ -292,6 +295,87 @@ void URideMenu::ReadWorkouts(float RiderFtp)
 {
 	WorkoutsFtp = RiderFtp;
 	Workouts = ARidePawn::WorkoutLibrary(RiderFtp);
+}
+
+void URideMenu::OpenBuilder(const Veloverse::FWorkout* From)
+{
+	using namespace Veloverse;
+	if (From)
+	{
+		Draft = WorkoutDraft::FromWorkout(*From);
+		DraftName = UTF8_TO_TCHAR(From->Name.c_str()) + FString(TEXT(" (mine)"));
+	}
+	else if (Draft.empty())
+	{
+		Draft = {WorkoutDraft::Make(EDraftKind::WarmUp), WorkoutDraft::Make(EDraftKind::Intervals),
+		         WorkoutDraft::Make(EDraftKind::CoolDown)};
+		DraftName.Reset();
+	}
+	DraftSelected = FMath::Clamp(DraftSelected, 0, FMath::Max(static_cast<int32>(Draft.size()) - 1, 0));
+	if (From)
+	{
+		DraftSelected = 0;
+	}
+	Show(ERideMenuPage::WorkoutBuilder);
+}
+
+// The name typed, or one the blocks suggest: "4 x 5 min at 100%", or "45 min endurance".
+FString URideMenu::DraftTitle() const
+{
+	using namespace Veloverse;
+	const FString Typed = DraftName.TrimStartAndEnd();
+	if (!Typed.IsEmpty())
+	{
+		return Typed;
+	}
+	for (const FDraftBlock& B : Draft)
+	{
+		if (B.Kind == EDraftKind::Intervals)
+		{
+			const FString On = B.OnSeconds < 60.0 ? FString::Printf(TEXT("%.0f s"), B.OnSeconds)
+			                                       : FString::Printf(TEXT("%.0f min"), B.OnSeconds / 60.0);
+			return FString::Printf(TEXT("%d x %s at %.0f%%"), B.Repeats, *On, B.Power * 100.0);
+		}
+	}
+	const FWorkout W = WorkoutDraft::Expand("", Draft);
+	return FString::Printf(TEXT("%.0f min %s"), W.Seconds() / 60.0,
+	                       W.PeakShare() <= 0.6 ? TEXT("recovery") : W.PeakShare() < 0.8 ? TEXT("endurance") : TEXT("tempo"));
+}
+
+// Saved beside the imported workouts, so it's in the library from now on (and in other apps).
+void URideMenu::SaveDraft()
+{
+	using namespace Veloverse;
+	ARidePawn* Pawn = Rider();
+	if (Draft.empty() || !Pawn)
+	{
+		return;
+	}
+	const FString Title = DraftTitle();
+	const std::string Name = TCHAR_TO_UTF8(*Title);
+	const FString Dir = ARidePawn::WorkoutsFolder();
+	IFileManager::Get().MakeDirectory(*Dir, true);
+	const FString Stem = UTF8_TO_TCHAR(WorkoutDraft::FileStem(Name).c_str());
+	FString Path = Dir / Stem + TEXT(".zwo");
+	for (int32 N = 2; IFileManager::Get().FileExists(*Path); ++N)
+	{
+		Path = Dir / FString::Printf(TEXT("%s %d.zwo"), *Stem, N);
+	}
+	const std::string Xml = WorkoutDraft::Zwo(Name, "Made in Veloverse's workout builder.", Draft);
+	if (!FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Xml.c_str()), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE couldn't save the workout to %s"), *Path);
+		return;
+	}
+	UE_LOG(LogTemp, Display, TEXT("RIDE saved workout %s"), *Path);
+	Draft.clear();
+	DraftName.Reset();
+	DraftSelected = 0;
+	Show(ERideMenuPage::Workouts); // reads the library again
+	WorkoutFilter = 0;
+	const int32 At = Workouts.IndexOfByPredicate([&](const FWorkout& W) { return W.Name == Name; });
+	WorkoutSelected = At == INDEX_NONE ? WorkoutSelected : At;
+	Focus = TEXT("wk_start");
 }
 
 // Steps the start page's workout through none and the library.
@@ -390,6 +474,29 @@ void URideMenu::MoveFocus(FVector2f Direction)
 FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
 	const FKey Key = Event.GetKey();
+	if (Current == ERideMenuPage::WorkoutBuilder && bDraftNaming)
+	{
+		// Typing the name: the letters come as characters, and these keys edit or leave it.
+		if (Key == EKeys::BackSpace)
+		{
+			DraftName.LeftChopInline(1);
+		}
+		else if (Key == EKeys::Escape || Key == EKeys::Enter || Key == EKeys::Tab || Key == EKeys::Up ||
+		         Key == EKeys::Down || Key == EKeys::Gamepad_FaceButton_Right)
+		{
+			bDraftNaming = false;
+			if (Key != EKeys::Escape && Key != EKeys::Enter && Key != EKeys::Gamepad_FaceButton_Right)
+			{
+				return NativeOnKeyDown(Geometry, Event);
+			}
+		}
+		else
+		{
+			return FReply::Unhandled();
+		}
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return FReply::Handled();
+	}
 	if (Key == EKeys::Escape || Key == EKeys::P || Key == EKeys::Gamepad_Special_Right ||
 	    Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::BackSpace)
 	{
@@ -450,6 +557,21 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 		MoveFocus(FVector2f(bLeft ? -1.f : bRight ? 1.f : 0.f, bUp ? -1.f : bDown ? 1.f : 0.f));
 	}
 	Invalidate(EInvalidateWidgetReason::Paint);
+	return FReply::Handled();
+}
+
+FReply URideMenu::NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event)
+{
+	if (Current != ERideMenuPage::WorkoutBuilder || !bDraftNaming)
+	{
+		return Super::NativeOnKeyChar(Geometry, Event);
+	}
+	const TCHAR Ch = Event.GetCharacter();
+	if (Ch >= 32 && Ch != 127 && DraftName.Len() < 48)
+	{
+		DraftName.AppendChar(Ch);
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
 	return FReply::Handled();
 }
 
@@ -595,6 +717,7 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	case ERideMenuPage::Pause: PaintPause(C); break;
 	case ERideMenuPage::Summary: PaintReview(C); break;
 	case ERideMenuPage::WorkoutDone: PaintWorkoutDone(C); break;
+	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
 	}
 	return P.Layer;
 }

@@ -123,6 +123,21 @@ int main()
 			Check(Same, "the same steps, labels and all", double(Back->Steps.size()));
 			Check(Near(Back->Tss(), Made.Tss(), 0.5), "and the same load", Back->Tss());
 		}
+		const std::vector<FDraftBlock> Again = WorkoutDraft::FromWorkout(Made);
+		bool Kept = Again.size() == Blocks.size();
+		for (std::size_t I = 0; Kept && I < Blocks.size(); ++I)
+		{
+			Kept = Again[I].Kind == Blocks[I].Kind && Near(Again[I].Length(), Blocks[I].Length()) &&
+			       (Blocks[I].Kind == EDraftKind::Free || Near(Again[I].Power, Blocks[I].Power));
+		}
+		Check(Kept, "a workout comes back as the blocks that made it", double(Again.size()));
+		Check(Again[1].Repeats == 4 && Near(Again[1].OffSeconds, 180.0), "intervals regroup", Again[1].Repeats);
+		for (const FWorkout& W : Library)
+		{
+			const FWorkout Copy = WorkoutDraft::Expand(W.Name, WorkoutDraft::FromWorkout(W));
+			Check(Near(Copy.Seconds(), W.Seconds()) && Near(Copy.Tss(), W.Tss(), 0.5),
+			      ("an edited copy of " + W.Name + " rides the same").c_str(), Copy.Tss());
+		}
 		Check(Near(Blocks[1].Length(), 4 * (300.0 + 180.0)), "intervals last their repeats", Blocks[1].Length());
 		Check(WorkoutDraft::FileStem("a/b:c?") == "a_b_c_", "file names lose their slashes", 0.0);
 		Check(WorkoutDraft::FileStem("  ") == "My workout", "an empty name gets one", 0.0);

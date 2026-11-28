@@ -32,6 +32,7 @@ enum class ERideMenuPage : uint8
 	Pause,
 	Summary,     // a ride's review: the one just ended, or any saved one
 	WorkoutDone, // structured workout completion summary
+	WorkoutBuilder, // making a workout of your own, saved as a .zwo
 };
 
 enum class ERideSettingsTab : uint8
@@ -55,6 +56,9 @@ public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
+	// The workout builder, new (a warm up, intervals and a cool down) or as a copy of From.
+	void OpenBuilder(const Veloverse::FWorkout* From);
+	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
 	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
 	ERideMenuPage Page() const { return Current; }
 
@@ -70,6 +74,7 @@ protected:
 	                          FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style,
 	                          bool bParentEnabled) const override;
 	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event) override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& Geometry, const FPointerEvent& Event) override;
@@ -235,6 +240,10 @@ private:
 	mutable float WorkoutListScrollMax = 0.f;
 	mutable float WorkoutDoneScroll = 0.f;
 	mutable float WorkoutDoneScrollMax = 0.f;
+	std::vector<Veloverse::FDraftBlock> Draft; // the workout builder's blocks
+	FString DraftName;                         // empty: the builder suggests one
+	int32 DraftSelected = 0;                   // the block being edited
+	bool bDraftNaming = false;                 // keys type into the name
 	bool bStatsAdvanced = false;          // Overview vs Advanced tab on Stats page
 	bool bDemoCycleWorkouts = false;      // trailer capture: cycle selected workout live
 	float DemoCycleClock = 0.f;
@@ -250,6 +259,8 @@ private:
 	void LeaveRider();
 	void ReadWorkouts(float RiderFtp);
 	void StepWorkout(int32 Step);
+	FString DraftTitle() const;
+	void SaveDraft();
 	FString DefaultFocus() const;
 	void MoveFocus(FVector2f Direction);
 	const FHit* Find(const FString& Key) const;
@@ -267,5 +278,6 @@ private:
 	void PaintPause(FPaintContext& C) const;
 	void PaintReview(FPaintContext& C) const;
 	void PaintWorkoutDone(FPaintContext& C) const;
+	void PaintWorkoutBuilder(FPaintContext& C) const;
 	void PaintHeader(FPaintContext& C, const FString& Title) const;
 };

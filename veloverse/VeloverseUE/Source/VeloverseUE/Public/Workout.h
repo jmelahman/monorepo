@@ -752,6 +752,51 @@ inline std::string Zwo(const std::string& Name, const std::string& Description, 
 	return X;
 }
 
+// Blocks for a workout, so any workout can be edited as a copy: runs of "On i/n" and
+// "Rest i/n" steps that repeat the same values come back as one intervals block. Cadence
+// targets aren't kept.
+inline std::vector<FDraftBlock> FromWorkout(const FWorkout& W)
+{
+	std::vector<FDraftBlock> Out;
+	const std::vector<FWorkoutStep>& S = W.Steps;
+	auto IsOn = [](const FWorkoutStep& T) { return T.Label.rfind("On ", 0) == 0 && T.Start == T.End; };
+	auto IsRest = [](const FWorkoutStep& T) { return T.Label.rfind("Rest ", 0) == 0 && T.Start == T.End; };
+	for (std::size_t I = 0; I < S.size();)
+	{
+		if (IsOn(S[I]))
+		{
+			FDraftBlock B = Make(EDraftKind::Intervals);
+			B.OnSeconds = S[I].Seconds;
+			B.Power = S[I].Start;
+			const bool bRest = I + 1 < S.size() && IsRest(S[I + 1]);
+			B.OffSeconds = bRest ? S[I + 1].Seconds : 0.0;
+			B.Power2 = bRest ? S[I + 1].Start : B.Power2;
+			B.Repeats = 0;
+			const std::size_t Stride = bRest ? 2 : 1;
+			while (I + Stride - 1 < S.size() && IsOn(S[I]) && S[I].Seconds == B.OnSeconds && S[I].Start == B.Power &&
+			       (!bRest || (IsRest(S[I + 1]) && S[I + 1].Seconds == B.OffSeconds && S[I + 1].Start == B.Power2)))
+			{
+				++B.Repeats;
+				I += Stride;
+			}
+			Out.push_back(B);
+			continue;
+		}
+		const FWorkoutStep& T = S[I++];
+		FDraftBlock B;
+		B.Seconds = T.Seconds;
+		B.Power = T.Start;
+		B.Power2 = T.End;
+		B.Kind = T.bFree                ? EDraftKind::Free
+		         : T.Label == "Warm up"   ? EDraftKind::WarmUp
+		         : T.Label == "Cool down" ? EDraftKind::CoolDown
+		         : T.Start == T.End       ? EDraftKind::Steady
+		                                  : EDraftKind::Ramp;
+		Out.push_back(B);
+	}
+	return Out;
+}
+
 // A name safe to save as a file on any system: letters, digits, spaces, '-' and '_'.
 inline std::string FileStem(const std::string& Name)
 {

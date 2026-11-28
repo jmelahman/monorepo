@@ -2309,9 +2309,15 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			M->ReadWorkouts(Pawn->Ftp);
 		};
 
+		const FString MakeLabel = TEXT("Make a workout");
+		const float MakeW = C.ButtonWidth(MakeLabel, 15.f, false, 22.f);
+		const float MakeX = ImportX - 12.f - MakeW;
+		C.Button(TEXT("wk_make"), MakeX, 50.f, MakeW, 44.f, MakeLabel, EButton::Outline, [M] { M->OpenBuilder(nullptr); },
+		         nullptr, 15.f, false, 10.f);
+
 		const FString FtpText = FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp);
 		const float FtpW = P.Width(FtpText, P.Font("Bold", 15.f)) + 34.f;
-		const float FtpX = ImportX - 12.f - FtpW;
+		const float FtpX = MakeX - 12.f - FtpW;
 		const float LFtp = C.Lift(TEXT("wk_ftp"));
 		P.Round(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.07f + 0.08f * LFtp));
 		P.Border(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.16f));
@@ -2436,6 +2442,19 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 
 	// Header: category kicker, title, description.
 	Label(P, Dx0, BodyTop + 38.f, UTF8_TO_TCHAR(Veloverse::WorkoutCategoryName(Sel.Category)), C.Accent);
+	{
+		const float EditW = C.ButtonWidth(TEXT("Edit a copy"), 14.f, false, 18.f);
+		C.Button(TEXT("wk_edit"), DRight - EditW, BodyTop + 20.f, EditW, 38.f, TEXT("Edit a copy"), EButton::Outline,
+		         [M, SelIdx]
+		         {
+			         if (M->Workouts.IsValidIndex(SelIdx))
+			         {
+				         const Veloverse::FWorkout From = M->Workouts[SelIdx];
+				         M->OpenBuilder(&From);
+			         }
+		         },
+		         nullptr, 14.f, false, 10.f);
+	}
 	P.Text(Dx0, BodyTop + 86.f, P.Fit(UTF8_TO_TCHAR(Sel.Name.c_str()), P.Serif(42.f), DInner), P.Serif(42.f), Ink);
 	P.Wrap(Dx0, BodyTop + 118.f, DInner, 24.f, UTF8_TO_TCHAR(Sel.Description.c_str()), P.Font("Medium", 16.f), Soft, 2);
 
@@ -3165,5 +3184,405 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		const float ThumbY = ScrollTop + 8.f + (TrackH - ThumbH) * (ScrollY / StatsScrollMax);
 		P.Round(TrackX, ScrollTop + 8.f, 4.f, TrackH, 2.f, InkA(0.10f));
 		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.38f));
+	}
+}
+
+// ---- Workout builder -----------------------------------------------------------------------------
+
+namespace
+{
+// A block in a line: "10:00 · 45% to 70%", "4 x 5:00 at 100%, 3:00 at 55%".
+FString BlockSummary(const Veloverse::FDraftBlock& B)
+{
+	using Veloverse::EDraftKind;
+	switch (B.Kind)
+	{
+	case EDraftKind::Steady: return FString::Printf(TEXT("%s at %.0f%%"), *Clock(B.Seconds, false), B.Power * 100.0);
+	case EDraftKind::Free: return FString::Printf(TEXT("%s, no target"), *Clock(B.Seconds, false));
+	case EDraftKind::Intervals:
+		return B.OffSeconds > 0.0
+			? FString::Printf(TEXT("%d x %s at %.0f%%, %s at %.0f%%"), B.Repeats, *Clock(B.OnSeconds, false), B.Power * 100.0,
+			                  *Clock(B.OffSeconds, false), B.Power2 * 100.0)
+			: FString::Printf(TEXT("%d x %s at %.0f%%"), B.Repeats, *Clock(B.OnSeconds, false), B.Power * 100.0);
+	default:
+		return FString::Printf(TEXT("%s, %.0f%% to %.0f%%"), *Clock(B.Seconds, false), B.Power * 100.0, B.Power2 * 100.0);
+	}
+}
+
+// The next value along: durations step finer when they're short.
+double StepTime(double Seconds, int32 Dir, double Lo, double Hi)
+{
+	const double Up = Dir > 0 ? Seconds : Seconds - 1.0;
+	const double Step = Up < 60.0 ? 5.0 : Up < 300.0 ? 15.0 : Up < 1800.0 ? 60.0 : 300.0;
+	const double Next = Dir > 0 ? FMath::FloorToDouble(Seconds / Step) * Step + Step
+	                            : FMath::CeilToDouble(Seconds / Step) * Step - Step;
+	return FMath::Clamp(Next, Lo, Hi);
+}
+
+double StepShare(double Share, int32 Dir)
+{
+	return FMath::Clamp(FMath::RoundToDouble(Share * 20.0 + Dir) / 20.0, 0.2, 3.0);
+}
+
+FLinearColor BlockColour(const Veloverse::FDraftBlock& B, float Ftp)
+{
+	if (B.Kind == Veloverse::EDraftKind::Free)
+	{
+		return InkA(0.4f);
+	}
+	const double Share = FMath::Max(B.Power, B.Kind == Veloverse::EDraftKind::Intervals ? 0.0 : B.Power2);
+	return Hex(ZoneHex[FMath::Clamp(Veloverse::PowerZone(Share * Ftp, Ftp), 0, 6)]);
+}
+} // namespace
+
+void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
+{
+	using namespace Veloverse;
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	const ARidePawn* Pawn = C.Pawn;
+	Shade(P, C.W, 0.72f);
+	PaintHeader(C, TEXT("Make a workout"));
+	if (!Pawn)
+	{
+		return;
+	}
+	const float Ftp = Pawn->Ftp;
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
+	const float TotalW = FMath::Max(RightEdge - Margin, 720.f);
+	const FWorkout W = WorkoutDraft::Expand(TCHAR_TO_UTF8(*DraftTitle()), Draft);
+	const int32 Count = static_cast<int32>(Draft.size());
+	const int32 Sel = FMath::Clamp(DraftSelected, 0, FMath::Max(Count - 1, 0));
+
+	// Top right: save, or leave with the draft kept.
+	{
+		const float SaveW = 220.f;
+		C.Button(TEXT("wb_save"), RightEdge - SaveW, 50.f, SaveW, 48.f, TEXT("Save workout"), EButton::Primary,
+		         [M] { M->SaveDraft(); }, Icons::Check, 17.f);
+		const float CancelW = C.ButtonWidth(TEXT("Cancel"), 17.f, false);
+		C.Button(TEXT("wb_cancel"), RightEdge - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f, TEXT("Cancel"),
+		         EButton::Quiet, [M] { M->GoBack(); }, nullptr, 17.f);
+	}
+
+	// The name, typed in its field; left empty, the blocks suggest one.
+	const float NameY = 124.f, NameH = 64.f;
+	const float NameW = FMath::Min(TotalW * 0.46f, 760.f);
+	{
+		const bool bOn = bDraftNaming;
+		const float L = C.Lift(TEXT("wb_name"));
+		P.Round(Margin, NameY, NameW, NameH, 12.f, InkA(bOn ? 0.10f : 0.05f + 0.05f * L));
+		P.Border(Margin, NameY, NameW, NameH, 12.f, bOn ? C.Accent : InkA(0.16f + 0.08f * L), bOn ? 2.f : 1.f);
+		Label(P, Margin + 18.f, NameY + 22.f, bOn ? TEXT("Name: type, then Enter") : TEXT("Name"),
+		      bOn ? C.Accent : Muted, EAlign::Left, 11.f);
+		const FSlateFontInfo F = P.Font("Bold", 21.f);
+		const bool bTyped = !DraftName.IsEmpty();
+		const FString Shown = bTyped ? DraftName : DraftTitle();
+		const float Tw = P.Text(Margin + 18.f, NameY + 48.f, P.Fit(Shown, F, NameW - 48.f), F, bTyped ? Ink : Faint);
+		if (bOn && FMath::Fmod(C.Now, 1.0) < 0.6)
+		{
+			P.Rect(Margin + 18.f + (bTyped ? Tw : 0.f) + 2.f, NameY + 30.f, 2.f, 24.f, C.Accent);
+		}
+		C.Ring(TEXT("wb_name"), Margin, NameY, NameW, NameH, 12.f);
+		C.Hit(TEXT("wb_name"), Margin, NameY, NameW, NameH).OnClick = [M] { M->bDraftNaming = !M->bDraftNaming; };
+	}
+
+	// What it adds up to.
+	{
+		const float Sx = Margin + NameW + 48.f;
+		const float Col = FMath::Max((RightEdge - Sx) / 4.f, 120.f);
+		const double Top = W.PeakShare() * Ftp;
+		Stat(P, Sx, NameY + 34.f, Clock(W.Seconds(), false), TEXT(""), TEXT("Time"), 32.f);
+		Stat(P, Sx + Col, NameY + 34.f, FString::Printf(TEXT("%.0f"), W.Tss()), TEXT(""), TEXT("TSS"), 32.f);
+		Stat(P, Sx + 2.f * Col, NameY + 34.f, FString::Printf(TEXT("%.2f"), W.IntensityFactor()), TEXT(""), TEXT("IF"),
+		     32.f);
+		Stat(P, Sx + 3.f * Col, NameY + 34.f, Top > 1.0 ? FString::Printf(TEXT("%.0f"), Top) : TEXT("Free"),
+		     Top > 1.0 ? TEXT("W") : TEXT(""), TEXT("Top target"), 32.f);
+	}
+
+	// The profile, each block a column to click; the one being edited is outlined.
+	const float ChartY = 220.f, ChartH = 210.f;
+	P.Round(Margin, ChartY, TotalW, ChartH + 30.f, 14.f, InkA(0.04f));
+	const float PlotX = Margin + 18.f, PlotW = TotalW - 36.f, PlotY = ChartY + 16.f, PlotH = ChartH - 16.f;
+	if (!W.Steps.empty())
+	{
+		PaintWorkoutBlocks(P, W, Ftp, 0.f, PlotX, PlotY, PlotW, PlotH, 0.94f);
+	}
+	else
+	{
+		P.Text(PlotX + PlotW * 0.5f, PlotY + PlotH * 0.5f, TEXT("Add a block to start."), P.Font("Medium", 18.f), Muted,
+		       EAlign::Centre);
+	}
+	{
+		const double Total = FMath::Max(W.Seconds(), 1.0);
+		double At = 0.0;
+		for (int32 I = 0; I < Count; ++I)
+		{
+			const double Len = Draft[I].Length();
+			const float X0 = PlotX + PlotW * static_cast<float>(At / Total);
+			const float Bw = FMath::Max(PlotW * static_cast<float>(Len / Total), 6.f);
+			At += Len;
+			const FString Key = FString::Printf(TEXT("wb_col%d"), I);
+			const float L = C.Lift(Key);
+			if (I == Sel)
+			{
+				P.Round(X0 - 2.f, PlotY - 6.f, Bw + 4.f, PlotH + 12.f, 6.f, WithAlpha(C.Accent, 0.10f));
+				P.Border(X0 - 2.f, PlotY - 6.f, Bw + 4.f, PlotH + 12.f, 6.f, C.Accent, 2.f);
+			}
+			else if (L > 0.01f)
+			{
+				P.Round(X0, PlotY - 4.f, Bw, PlotH + 8.f, 6.f, InkA(0.06f * L));
+			}
+			C.Hit(Key, X0, PlotY - 6.f, Bw, PlotH + 12.f).OnClick = [M, I] { M->DraftSelected = I; };
+		}
+		const double TotalMin = W.Seconds() / 60.0;
+		const int32 TickStep = TotalMin <= 35.0 ? 5 : TotalMin <= 70.0 ? 10 : TotalMin <= 150.0 ? 15 : 30;
+		for (int32 Tm = 0; Tm <= FMath::FloorToInt(TotalMin); Tm += TickStep)
+		{
+			const float Tx = PlotX + PlotW * static_cast<float>(Tm / FMath::Max(TotalMin, 1.0));
+			P.Text(Tx, PlotY + PlotH + 22.f, FString::Printf(TEXT("%dm"), Tm), P.Font("Medium", 12.f), Muted,
+			       Tm == 0 ? EAlign::Left : EAlign::Centre);
+		}
+	}
+
+	// Left: the blocks in order, and the ones to add.
+	const float BodyTop = ChartY + ChartH + 58.f, BodyBottom = 1036.f;
+	const float ListW = FMath::Clamp(TotalW * 0.36f, 380.f, 620.f);
+	const float AddH = 2.f * 44.f + 10.f + 34.f;
+	const float RowsBottom = BodyBottom - AddH - 18.f;
+	const float RowGap = 8.f;
+	const float RowH = Count > 0 ? FMath::Min(64.f, (RowsBottom - BodyTop - RowGap * (Count - 1)) / Count) : 64.f;
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const FDraftBlock& B = Draft[I];
+		const float Ry = BodyTop + I * (RowH + RowGap);
+		const FString Key = FString::Printf(TEXT("wb_row%d"), I);
+		const bool bSel = I == Sel;
+		const float L = C.Lift(Key);
+		P.Round(Margin, Ry, ListW, RowH, 10.f, bSel ? WithAlpha(Night, 0.9f) : WithAlpha(Night, 0.55f + 0.15f * L));
+		P.Border(Margin, Ry, ListW, RowH, 10.f, bSel ? C.Accent : InkA(0.10f + 0.10f * L), bSel ? 2.f : 1.f);
+		P.Round(Margin + 14.f, Ry + RowH * 0.5f - 14.f, 6.f, 28.f, 3.f, BlockColour(B, Ftp));
+		const bool bTall = RowH >= 52.f;
+		P.Text(Margin + 34.f, bTall ? Ry + RowH * 0.5f - 3.f : Mid(Ry + RowH * 0.5f, 16.f),
+		       UTF8_TO_TCHAR(WorkoutDraft::KindName(B.Kind)), P.Font("Bold", 16.f), Ink);
+		const FString Sum = BlockSummary(B);
+		if (bTall)
+		{
+			P.Text(Margin + 34.f, Ry + RowH * 0.5f + 17.f, P.Fit(Sum, P.Font("Medium", 13.f), ListW - 140.f),
+			       P.Font("Medium", 13.f), Muted);
+		}
+		else
+		{
+			P.Text(Margin + 150.f, Mid(Ry + RowH * 0.5f, 13.f), P.Fit(Sum, P.Font("Medium", 13.f), ListW - 250.f),
+			       P.Font("Medium", 13.f), Muted);
+		}
+		P.Text(Margin + ListW - 18.f, Mid(Ry + RowH * 0.5f, 14.f), Clock(B.Length(), false), P.Font("Bold", 14.f), Soft,
+		       EAlign::Right);
+		C.Ring(Key, Margin, Ry, ListW, RowH, 10.f);
+		C.Hit(Key, Margin, Ry, ListW, RowH).OnClick = [M, I] { M->DraftSelected = I; };
+	}
+	{
+		const float Ay = BodyBottom - AddH;
+		Label(P, Margin, Ay + 14.f, TEXT("Add after this block"));
+		static const EDraftKind Kinds[6] = {EDraftKind::WarmUp, EDraftKind::Steady, EDraftKind::Intervals,
+		                                    EDraftKind::Ramp,   EDraftKind::Free,   EDraftKind::CoolDown};
+		const float Gap = 10.f, Pw = (ListW - 2.f * Gap) / 3.f;
+		for (int32 K = 0; K < 6; ++K)
+		{
+			const float Px = Margin + (K % 3) * (Pw + Gap), Py = Ay + 34.f + (K / 3) * (44.f + Gap);
+			const FString Key = FString::Printf(TEXT("wb_add%d"), K);
+			const EDraftKind Kind = Kinds[K];
+			const bool bFull = Count >= 12;
+			C.Button(Key, Px, Py, Pw, 44.f, FString(TEXT("+ ")) + UTF8_TO_TCHAR(WorkoutDraft::KindName(Kind)),
+			         EButton::Outline,
+			         [M, Kind, Sel, bFull]
+			         {
+				         if (bFull)
+				         {
+					         return;
+				         }
+				         const int32 At = M->Draft.empty() ? 0 : Sel + 1;
+				         M->Draft.insert(M->Draft.begin() + At, WorkoutDraft::Make(Kind));
+				         M->DraftSelected = At;
+			         },
+			         nullptr, 15.f, false, 10.f);
+		}
+	}
+
+	// Right: the block being edited.
+	const float Ex = Margin + ListW + 36.f, Ew = RightEdge - Ex;
+	C.Panel(Ex, BodyTop, Ew, BodyBottom - BodyTop, 16.f, 0.80f);
+	if (Count == 0)
+	{
+		P.Text(Ex + Ew * 0.5f, (BodyTop + BodyBottom) * 0.5f, TEXT("Add a warm up, some intervals and a cool down."),
+		       P.Font("Medium", 17.f), Muted, EAlign::Centre);
+		return;
+	}
+	const FDraftBlock& B = Draft[Sel];
+	const float X0 = Ex + 32.f, Inner = Ew - 64.f;
+	Label(P, X0, BodyTop + 34.f, FString::Printf(TEXT("Block %d of %d"), Sel + 1, Count), C.Accent);
+	P.Text(X0, BodyTop + 76.f, UTF8_TO_TCHAR(WorkoutDraft::KindName(B.Kind)), P.Serif(34.f), Ink);
+
+	// The kind, changed in place: the block keeps its length.
+	{
+		static const EDraftKind Kinds[6] = {EDraftKind::WarmUp, EDraftKind::Steady, EDraftKind::Intervals,
+		                                    EDraftKind::Ramp,   EDraftKind::Free,   EDraftKind::CoolDown};
+		float Kx = X0;
+		const float Ky = BodyTop + 100.f;
+		for (int32 K = 0; K < 6; ++K)
+		{
+			const EDraftKind Kind = Kinds[K];
+			const FString Name = UTF8_TO_TCHAR(WorkoutDraft::KindName(Kind));
+			const float Kw = P.Width(Name, P.Font("Bold", 14.f)) + 28.f;
+			const bool bOn = B.Kind == Kind;
+			const FString Key = FString::Printf(TEXT("wb_kind%d"), K);
+			const float L = C.Lift(Key);
+			P.Round(Kx, Ky, Kw, 36.f, 18.f, bOn ? C.Accent : InkA(0.07f + 0.06f * L));
+			P.Text(Kx + Kw * 0.5f, Mid(Ky + 18.f, 14.f), Name, P.Font("Bold", 14.f), bOn ? C.OnAccent : Ink,
+			       EAlign::Centre);
+			C.Ring(Key, Kx, Ky, Kw, 36.f, 18.f);
+			C.Hit(Key, Kx, Ky, Kw, 36.f).OnClick = [M, Sel, Kind]
+			{
+				FDraftBlock& Now = M->Draft[Sel];
+				if (Now.Kind == Kind)
+				{
+					return;
+				}
+				FDraftBlock Next = WorkoutDraft::Make(Kind);
+				if (Kind != EDraftKind::Intervals && Now.Kind != EDraftKind::Intervals)
+				{
+					Next.Seconds = Now.Seconds;
+				}
+				Now = Next;
+			};
+			Kx += Kw + 8.f;
+		}
+	}
+
+	// Its values, each a stepper: click - and +, or focus it and press left and right.
+	struct FRow
+	{
+		const TCHAR* Name;
+		FString Value;
+		FString Note;
+		TFunction<void(FDraftBlock&, int32)> Step;
+	};
+	TArray<FRow> Rows;
+	auto TimeRow = [&](const TCHAR* Name, double FDraftBlock::*Field, double Lo, double Hi)
+	{
+		Rows.Add({Name, Clock(B.*Field, false), FString(),
+		          [Field, Lo, Hi](FDraftBlock& D, int32 Dir) { D.*Field = StepTime(D.*Field, Dir, Lo, Hi); }});
+	};
+	auto ShareRow = [&](const TCHAR* Name, double FDraftBlock::*Field)
+	{
+		Rows.Add({Name, FString::Printf(TEXT("%.0f%%"), B.*Field * 100.0), Watts(B.*Field * Ftp),
+		          [Field](FDraftBlock& D, int32 Dir) { D.*Field = StepShare(D.*Field, Dir); }});
+	};
+	switch (B.Kind)
+	{
+	case EDraftKind::Steady:
+		TimeRow(TEXT("Duration"), &FDraftBlock::Seconds, 30.0, 4.0 * 3600.0);
+		ShareRow(TEXT("Power"), &FDraftBlock::Power);
+		break;
+	case EDraftKind::Free: TimeRow(TEXT("Duration"), &FDraftBlock::Seconds, 30.0, 4.0 * 3600.0); break;
+	case EDraftKind::Intervals:
+		Rows.Add({TEXT("Repeats"), FString::Printf(TEXT("%d"), B.Repeats), FString(),
+		          [](FDraftBlock& D, int32 Dir) { D.Repeats = FMath::Clamp(D.Repeats + Dir, 1, 30); }});
+		TimeRow(TEXT("On for"), &FDraftBlock::OnSeconds, 5.0, 3600.0);
+		ShareRow(TEXT("On at"), &FDraftBlock::Power);
+		TimeRow(TEXT("Rest for"), &FDraftBlock::OffSeconds, 0.0, 3600.0);
+		ShareRow(TEXT("Rest at"), &FDraftBlock::Power2);
+		break;
+	default:
+		TimeRow(TEXT("Duration"), &FDraftBlock::Seconds, 30.0, 4.0 * 3600.0);
+		ShareRow(TEXT("From"), &FDraftBlock::Power);
+		ShareRow(TEXT("To"), &FDraftBlock::Power2);
+		break;
+	}
+	const float RowsY = BodyTop + 162.f, StepRowH = 62.f;
+	const float BoxW = 260.f, BtnW = 54.f, BoxH = 50.f;
+	const float BoxX = X0 + FMath::Min(Inner * 0.34f, 220.f);
+	for (int32 R = 0; R < Rows.Num(); ++R)
+	{
+		const FRow& Row = Rows[R];
+		const float Ry = RowsY + R * StepRowH;
+		P.Text(X0, Mid(Ry + BoxH * 0.5f, 16.f), Row.Name, P.Font("Medium", 16.f), Soft);
+		P.Round(BoxX, Ry, BoxW, BoxH, 10.f, InkA(0.06f));
+		P.Border(BoxX, Ry, BoxW, BoxH, 10.f, InkA(0.14f));
+		const FString Key = FString::Printf(TEXT("wb_val%d"), R);
+		const TFunction<void(FDraftBlock&, int32)> Step = Row.Step;
+		auto Do = [M, Sel, Step](int32 Dir)
+		{
+			if (M->Draft.size() > static_cast<size_t>(Sel))
+			{
+				Step(M->Draft[Sel], Dir);
+			}
+		};
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const float Bx = Side == 0 ? BoxX : BoxX + BoxW - BtnW;
+			const FString BKey = Key + (Side == 0 ? TEXT("_m") : TEXT("_p"));
+			const float Lb = C.Lift(BKey);
+			P.Round(Bx, Ry, BtnW, BoxH, 10.f, InkA(0.07f * Lb));
+			P.Text(Bx + BtnW * 0.5f, Mid(Ry + BoxH * 0.5f, 22.f), Side == 0 ? TEXT("−") : TEXT("+"), P.Font("Bold", 22.f),
+			       Ink, EAlign::Centre);
+			const int32 Dir = Side == 0 ? -1 : 1;
+			C.Hit(BKey, Bx, Ry, BtnW, BoxH).OnClick = [Do, Dir] { Do(Dir); };
+		}
+		// The value itself takes the keys: left and right step it.
+		FHit& H = C.Hit(Key, BoxX + BtnW, Ry, BoxW - 2.f * BtnW, BoxH);
+		H.OnLeft = [Do] { Do(-1); };
+		H.OnRight = [Do] { Do(1); };
+		H.OnClick = [Do] { Do(1); };
+		C.Ring(Key, BoxX, Ry, BoxW, BoxH, 10.f);
+		P.Text(BoxX + BoxW * 0.5f, Mid(Ry + BoxH * 0.5f, 20.f), Row.Value, P.Font("Bold", 20.f), Ink, EAlign::Centre);
+		if (!Row.Note.IsEmpty())
+		{
+			P.Text(BoxX + BoxW + 18.f, Mid(Ry + BoxH * 0.5f, 15.f), Row.Note, P.Font("Medium", 15.f), Muted);
+		}
+	}
+
+	// Where it sits: earlier, later, a copy, or gone.
+	{
+		const float Fy = BodyBottom - 32.f - 48.f;
+		P.Rect(X0, Fy - 20.f, Inner, 1.f, InkA(0.08f));
+		float Bx = X0;
+		auto Act = [&](const TCHAR* Key, const TCHAR* Text, bool bEnabled, TFunction<void()> Fn)
+		{
+			const float Bw = C.ButtonWidth(Text, 15.f, false, 20.f);
+			if (bEnabled)
+			{
+				C.Button(Key, Bx, Fy, Bw, 48.f, Text, EButton::Outline, MoveTemp(Fn), nullptr, 15.f, false, 10.f);
+			}
+			else
+			{
+				P.Round(Bx, Fy, Bw, 48.f, 10.f, InkA(0.03f));
+				P.Text(Bx + Bw * 0.5f, Mid(Fy + 24.f, 15.f), Text, P.Font("Medium", 15.f), InkA(0.3f), EAlign::Centre);
+			}
+			Bx += Bw + 10.f;
+		};
+		Act(TEXT("wb_earlier"), TEXT("Move earlier"), Sel > 0, [M, Sel]
+		    {
+			    std::swap(M->Draft[Sel], M->Draft[Sel - 1]);
+			    M->DraftSelected = Sel - 1;
+		    });
+		Act(TEXT("wb_later"), TEXT("Move later"), Sel + 1 < Count, [M, Sel]
+		    {
+			    std::swap(M->Draft[Sel], M->Draft[Sel + 1]);
+			    M->DraftSelected = Sel + 1;
+		    });
+		Act(TEXT("wb_copy"), TEXT("Duplicate"), Count < 12, [M, Sel]
+		    {
+			    M->Draft.insert(M->Draft.begin() + Sel + 1, M->Draft[Sel]);
+			    M->DraftSelected = Sel + 1;
+		    });
+		const float RemoveW = C.ButtonWidth(TEXT("Remove"), 15.f, false, 20.f);
+		C.Button(TEXT("wb_remove"), X0 + Inner - RemoveW, Fy, RemoveW, 48.f, TEXT("Remove"), EButton::Quiet,
+		         [M, Sel]
+		         {
+			         M->Draft.erase(M->Draft.begin() + Sel);
+			         M->DraftSelected = FMath::Max(0, Sel - 1);
+		         },
+		         nullptr, 15.f, false, 10.f);
 	}
 }
