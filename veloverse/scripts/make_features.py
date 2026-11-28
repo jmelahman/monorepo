@@ -3786,10 +3786,100 @@ def city(out, g, rng, taken):
                     counts[kind] = counts.get(kind, 0) + 1
                 # A gangway between, or a party wall.
                 at += width + (float(rng.uniform(1.0, 2.5)) if rng.random() < 0.35 else 0.15)
+    # Street furniture along the city avenues & core/collar curbs (Quixel Megascans props).
+    out.group("CityFurniture", cull=35000, shadows=True)
+    furn_meshes = {
+        "city_hydrant_a": ms("urban", "fire_hydrant_uh4ocfafa"),
+        "city_hydrant_b": ms("urban", "fire_hydrant_uiuhbegfa"),
+        "city_meter_a": ms("urban", "parking_meter_ujpkaadfa"),
+        "city_meter_b": ms("urban", "parking_meter_ujyvbgofa"),
+        "city_mailbox_a": ms("urban", "mailbox_uhcjaisfa"),
+        "city_mailbox_b": ms("urban", "mailbox_ujijbfhba"),
+        "city_sign_nostop": ms("urban", "no_stopping_road_sign_uiyvcgffa"),
+        "city_sign_park": ms("urban", "parking_road_sign_ui1lbhlbb"),
+        "city_trash": ms("urban", "street_trash_can"),
+        "city_bench": ms("urban", "park_bench_wood"),
+        "city_bollard": ms("urban", "metal_bollard"),
+    }
+    for k, m in furn_meshes.items():
+        out.meshes.setdefault(k, m)
+    n_furn = 0
+    for b in blocks:
+        if b["park"]:
+            continue
+        loc = np.array([local(p) for p in b["poly"].exterior.coords])
+        (a0, b0), (a1, b1) = loc.min(0), loc.max(0)
+        walk_u, walk_v = city_plan.WALK["street"], city_plan.WALK["avenue"]
+        curb_faces = [
+            (world(a0, b0 + 0.65), u, a1 - a0, -v, True),
+            (world(a1, b1 - 0.65), -u, a1 - a0, v, True),
+        ]
+        if b["ring"] in ("core", "collar"):
+            curb_faces.extend(
+                [
+                    (world(a0 + 0.65, b1), -v, b1 - b0, -u, False),
+                    (world(a1 - 0.65, b0), v, b1 - b0, u, False),
+                ]
+            )
+        for start, along, length, out_dir, is_ave in curb_faces:
+            if length < 24.0:
+                continue
+            yaw_out = math.degrees(math.atan2(out_dir[1], out_dir[0]))
+            yaw_along = math.degrees(math.atan2(along[1], along[0]))
+
+            def put_prop(kind, s_pos, yaw, scale=1.0, start=start, along=along):
+                nonlocal n_furn
+                pt = start + along * s_pos
+                z_pt = float(g.z(pt[0], pt[1]))
+                if z_pt < 1.0:
+                    return
+                out.add(
+                    "CityFurniture",
+                    kind,
+                    pt[0],
+                    pt[1],
+                    z_pt + 0.03 + CITY_KERB,
+                    yaw,
+                    scale,
+                )
+                n_furn += 1
+
+            # Corner props: hydrant near start corner, trash can & bollard pair at ends.
+            put_prop("city_hydrant_a" if rng.random() < 0.5 else "city_hydrant_b", 5.0, yaw_out)
+            put_prop("city_trash", 9.0, yaw_out)
+            if is_ave:
+                put_prop("city_bollard", 2.2, yaw_out)
+                put_prop("city_bollard", length - 2.2, yaw_out)
+                if rng.random() < 0.45:
+                    put_prop(
+                        "city_mailbox_a" if rng.random() < 0.5 else "city_mailbox_b",
+                        length - 7.5,
+                        yaw_out,
+                    )
+                # Parking meters, benches and road signs spaced cleanly along the avenue curb.
+                s_cur = 18.0
+                idx = 0
+                while s_cur < length - 14.0:
+                    if idx % 3 == 0:
+                        put_prop(
+                            "city_sign_nostop" if rng.random() < 0.5 else "city_sign_park",
+                            s_cur,
+                            yaw_along,
+                        )
+                    elif idx % 3 == 1 and b["ring"] in ("core", "collar"):
+                        put_prop(
+                            "city_meter_a" if rng.random() < 0.5 else "city_meter_b",
+                            s_cur,
+                            yaw_out,
+                        )
+                    elif rng.random() < 0.55:
+                        put_prop("city_bench", s_cur, yaw_out + 90.0)
+                    s_cur += 18.0
+                    idx += 1
     total = sum(counts.values())
     print(
         f"city: {streets} street pieces in {n_tiles} tile meshes, {len(blocks)} blocks, "
-        f"{total} buildings {counts}"
+        f"{total} buildings {counts}, {n_furn} street furniture props"
     )
     # Views: the skyline over the bay, an avenue at street level, and the city from the 606.
     hx, hy = core + v * 900.0
