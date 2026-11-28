@@ -1240,6 +1240,10 @@ HEATH_LOOK = {
     "Seed colour": (0.15, 0.04, 0.12),
     "Translucency": (0.1, 0.1, 0.03),
     "Wind": 1.5,
+    # Heath cushions/tussocks are scaled 0.8-1.85x (much wider than meadow blades); push their
+    # clearing out from 2.15 m to 2.65 m and tame Road lean so they stay off the Moor's asphalt.
+    "Road clear": 2.65,
+    "Road lean": 0.08,
 }
 # The instance for a blade mesh, by the first word of its slug.
 BLADE_INSTANCES = {"blade": ("MI_Blade", {}), "heath": ("MI_Heath", HEATH_LOOK)}
