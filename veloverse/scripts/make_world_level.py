@@ -414,12 +414,14 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
         s = scale[scale > 1.0]
         s[np.isfinite(gap)] = 1.0
         scale[scale > 1.0] = s
+    town = np.zeros(len(pts), bool)
     if scales:
         at = 0
         for key, (line, _bridge) in lines.items():
             n = len(line) * 4
             if key in scales:
                 scale[at : at + n] = scales[key]
+                town[at : at + n] = True
             at += n
     groups = scale_groups(pts, scale)
     out = np.zeros((DIST_SIZE, DIST_SIZE, 4), np.uint8)
@@ -449,6 +451,7 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
     grow = ndimage.binary_dilation(out[:RES, :RES, 2] > 0, iterations=1)
     del out
     fine_distance(pts, scale, groups, grow)
+    town_distance(pts, scale, groups, town)
 
 
 # The fine road map (road_fine.png, read by the blade, plant and prop fold): road_dist.png's
@@ -458,6 +461,44 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
 # to 35 m2 of blades on a junction's tarmac and 80 m2 of bare turf in a wedge (v163, both
 # reviews). Half the spacing roughly halved the first and ended most of the second (out/qa/pads).
 FINE_SIZE = 8192  # texels: 2 * (RES - 1) + 1 = 8129, padded far
+
+
+# The town's own fold map (road_town.png and .json). A front walk is 1.2 m wide and folds at a
+# scale of 2.4, so between two 3.5 m fine texels either side of it the blended distance read up
+# to 4 m, past the 2.15 m clear, and blades grew in the middle of the walks (v168
+# feat_street_walk). Offsets blended right there only by cancelling, which bared the lawns
+# between walks (v166). At 0.875 m the blend stays within about 1 m of a walk's line.
+TOWN_TEXEL = 0.875  # m
+TOWN_MAX = 4096  # texels a side; a larger town coarsens the texel
+
+
+def town_distance(pts, scale, groups, town):
+    """Writes OUT/road_town.png, the scaled distance / DIST_NEAR in every channel (255 far) over
+    the town strips' bounds plus DIST_NEAR, and road_town.json with its origin (m, texel 0's
+    centre), texel (m) and size (columns, rows). Removes both without a town."""
+    png, meta = f"{OUT}/road_town.png", f"{OUT}/road_town.json"
+    for path in (png, meta):
+        if os.path.exists(path):
+            os.remove(path)
+    if not town.any():
+        return
+    lo = pts[town].min(0) - DIST_NEAR
+    span = pts[town].max(0) + DIST_NEAR - lo
+    texel = max(TOWN_TEXEL, float(span.max()) / (TOWN_MAX - 1))
+    cols, rows = (np.ceil(span / texel).astype(int) + 1).tolist()
+    out = np.full((rows, cols), 255, np.uint8)
+    for r0 in range(0, rows, 512):
+        r = np.arange(r0, min(rows, r0 + 512))
+        x, y = np.meshgrid(lo[0] + np.arange(cols) * texel, lo[1] + r * texel)
+        here = np.column_stack([x.ravel(), y.ravel()])
+        idx, hit = scaled_nearest(groups, here)
+        d = np.ones(len(here))
+        d[hit] = np.hypot(*(pts[idx[hit]] - here[hit]).T) * scale[idx[hit]] / DIST_NEAR
+        out[r] = np.clip(np.round(d * 255), 0, 255).astype(np.uint8).reshape(len(r), cols)
+    Image.fromarray(np.repeat(out[..., None], 4, 2), "RGBA").save(png)
+    with open(meta, "w") as f:
+        json.dump({"origin": lo.tolist(), "texel": texel, "size": [cols, rows]}, f)
+    print(f"town fold map: {cols} x {rows} at {texel:.3f} m", flush=True)
 
 
 def scale_groups(pts, scale):

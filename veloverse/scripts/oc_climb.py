@@ -827,6 +827,9 @@ ROAD_DIST_NEAR, ROAD_DIST_SIZE = 16.0, 4096  # m, texels: as make_world_level.py
 # The fold's own map at half the spacing (make_world_level.fine_distance): at 7 m the blend of
 # texels pointing at different centres put blades on junctions and bared turf beside them (v163).
 ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
+# The town's own fold map at 0.875 m (make_world_level.town_distance): at 3.5 m, blades grew in
+# the middle of the 1.2 m front walks (v168).
+ROAD_TOWN = f"{SRC}/road_town.png"
 # Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
 # rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
 ROAD_REACH = {"blade": 0.40, "plant": 0.75, "prop": 1.5}
@@ -853,6 +856,33 @@ def _map_texture(path):
         assets.save_loaded_asset(tex, False)
         unreal._oc_maps = done | {name}
     return tex
+
+
+def _town_length(g, base):
+    """(the town map's scaled distance / ROAD_DIST_NEAR, 1 inside its bounds and 0 outside) at
+    the instance's base, or None without a town map."""
+    tex = _map_texture(ROAD_TOWN)
+    if tex is None:
+        return None
+    with open(f"{SRC}/road_town.json") as f:
+        meta = json.load(f)
+    (cols, rows), texel = meta["size"], meta["texel"] * 100.0
+    ox, oy = (v * 100.0 for v in meta["origin"])
+    two = unreal.MaterialExpressionConstant2Vector
+    rel = g.op(unreal.MaterialExpressionSubtract, g.mask(base, "rg"), g.node(two, r=ox, g=oy))
+    uv = g.op(unreal.MaterialExpressionDivide, rel, g.node(two, r=texel * cols, g=texel * rows))
+    uv = g.add(uv, g.node(two, r=0.5 / cols, g=0.5 / rows))
+    sample = g.sample(tex, uv, "linear")
+    sample.set_editor_property(
+        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+    )
+    sample.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
+    sample.set_editor_property("const_mip_value", 0)
+    # Inside: the nearest of the four bounds, in uv, is positive.
+    low = g.op(unreal.MaterialExpressionMin, uv, g.add(g.mul(uv, -1.0), 1.0))
+    edge = g.op(unreal.MaterialExpressionMin, g.mask(low, "r"), g.mask(low, "g"))
+    inside = g.saturate(g.mul(edge, 10000.0))
+    return g.mask(sample, "r"), inside
 
 
 def _road_texture():
@@ -1000,6 +1030,9 @@ def _road_fold(g, kind, offset=None):
     # interpolates truly between strips where RG's offsets cancel.
     if fine:
         length = g.mask(sample, "a")
+    town = _town_length(g, base)
+    if town is not None:
+        length = g.lerp(length, *town)
     metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
     hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 4.0))

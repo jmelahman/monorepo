@@ -1610,7 +1610,7 @@ def _feature_shop_glass(folder):
     room = g.lerp(g.const((0.045, 0.045, 0.05)), g.const((0.08, 0.065, 0.05)), lit)
     colour = g.lerp(room, g.mask(g.param("Blind colour", (0.2, 0.19, 0.17)), "rgb"), blind)
     colour = g.lerp(colour, g.const((0.035, 0.035, 0.037)), mull)
-    glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.35)), lit)
+    glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.1)), lit)
     glow = g.mul(glow, g.add(g.mul(g.op(unreal.MaterialExpressionMax, blind, mull), -1.0), 1.0))
     rough = g.lerp(g.lerp(g.const(0.06), g.const(0.75), blind), g.const(0.4), mull)
     g.output(colour, rough=rough, specular=g.param("Glass specular", 0.6), emissive=glow)
