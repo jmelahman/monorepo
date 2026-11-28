@@ -1376,7 +1376,7 @@ def _slab(part, origin, a, b, half, z_at, lift=0.01, step=0.5):
     _rows(part, origin, np.column_stack([path, top]), normal, rows)
 
 
-def main_street(out, rng, taken, street_trees):
+def main_street(out, g, road, rng, taken, street_trees):
     """Harbour Town's main street on the ridden lakefront road, from routes.json's "town"
     (make_world_level.py): the gutter pan and curb, cut at each drive; a scored sidewalk
     behind a 2 m parkway; front walks and driveways; the houses and the parkway's trees.
@@ -1513,13 +1513,17 @@ def main_street(out, rng, taken, street_trees):
         reach = math.hypot(lot["w"], lot["d"]) / 2
         taken.append((x, y, reach))
         out.clear.append([round(x, 1), round(y, 1), round(reach + 2.0, 1)])
-    # Street trees in the parkway, smaller than the park's.
+    # Street trees in the parkway, smaller than the park's; grounded to actual terrain g.z and
+    # kept well clear of all ridden roads & junctions.
     for k, (x, y, zt) in enumerate(town["trees"]):
+        if float(road.dist(x, y)) < 3.4:
+            continue
         parts, z_off = street_trees[k % len(street_trees)]
         sc = float(rng.uniform(0.58, 0.72))
         yaw = float(rng.uniform(0, 360))
+        gz = min(float(g.z(x, y)), zt)
         for mesh_path in parts:
-            out.add("HarbourTrees", mesh_path, x, y, zt + z_off * sc, yaw, sc)
+            out.add("HarbourTrees", mesh_path, x, y, gz + z_off * sc, yaw, sc)
         taken.append((x, y, 1.5))
     # Gemini's three signoff views: the saddle, down the sidewalk, and over the town's end.
     houses = [lot for lot in lots if lot["kit"] != "chicago_townhouse"]
@@ -1748,17 +1752,17 @@ def harbour(out, g, bio, road, rng, taken):
         f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
     ]
     # Real static beech & birch trees (no PVE SM_beech whose cards rotate to face the camera).
-    # Each entry is (mesh_paths_tuple, z_offset_m_at_scale_1) so trunk bases seat cleanly in lawn.
+    # Negative z_off sinks root collars cleanly into the lawn so trunks never float on slopes.
     parkway_trees = (
-        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), 0.38),
-        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), 0.38),
-        (("/Game/Trees/birch/Birch",), -0.05),
-        (("/Game/Trees/birch/Birch_21",), -0.05),
-        (("/Game/Trees/birch/Birch_31",), -0.05),
-        (("/Game/Trees/birch/Birch_41",), -0.05),
+        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
+        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
+        (("/Game/Trees/birch/Birch",), -0.18),
+        (("/Game/Trees/birch/Birch_21",), -0.18),
+        (("/Game/Trees/birch/Birch_31",), -0.18),
+        (("/Game/Trees/birch/Birch_41",), -0.18),
     )
     parkway_tree_spots = []
-    town = main_street(out, rng, taken, parkway_trees)
+    town = main_street(out, g, road, rng, taken, parkway_trees)
     if has_houses or has_townhouse:
         house_specs = []
         if has_townhouse:
