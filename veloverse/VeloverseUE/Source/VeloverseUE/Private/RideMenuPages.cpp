@@ -677,14 +677,44 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		         bRiding ? M->Controller()->Resume() : M->Controller()->Ride();
 	         },
 	         nullptr, 28.f, true, 14.f);
-	// A route of the rider's own can be deleted, unless it's the one being ridden.
-	const bool bDeletable = Pawn->IsCustomRoute(Chosen) && Pawn->Routes[Chosen] != Pawn->Track;
-	const float CheckW = bDeletable ? (Dw - 12.f) * 0.5f : Dw;
-	C.Button(TEXT("check"), Dx, 802.f, CheckW, 44.f, TEXT("Check trainer"), EButton::Quiet,
-	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 16.f);
+	// A route of the rider's own can be copied into the builder or deleted (unless being ridden).
+	const bool bCustom = Pawn->IsCustomRoute(Chosen);
+	const bool bDeletable = bCustom && Pawn->Routes[Chosen] != Pawn->Track;
+	const int32 Btns = 1 + (bCustom ? 1 : 0) + (bDeletable ? 1 : 0);
+	const float SubW = (Dw - 10.f * (Btns - 1)) / Btns;
+	float SubX = Dx;
+	C.Button(TEXT("check"), SubX, 802.f, SubW, 44.f, TEXT("Check trainer"), EButton::Quiet,
+	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 15.f);
+	SubX += SubW + 10.f;
+	if (bCustom)
+	{
+		C.Button(TEXT("route_copy"), SubX, 802.f, SubW, 44.f, TEXT("Edit copy"), EButton::Quiet,
+		         [M, Chosen]
+		         {
+			         ARidePawn* R = M->Rider();
+			         if (R && R->Routes.IsValidIndex(Chosen))
+			         {
+				         const URideTrack* Tr = R->Routes[Chosen];
+				         for (const ARidePawn::FCustomRoute& Cr : R->CustomRoutes)
+				         {
+					         if (Cr.Track.Get() == Tr)
+					         {
+						         M->RouteStops = Cr.Stops;
+						         M->bRouteLoop = Cr.bLoop;
+						         M->RouteName = Cr.Title + TEXT(" (copy)");
+						         M->OpenRouteBuilder();
+						         M->PlanDraftRoute();
+						         return;
+					         }
+				         }
+			         }
+		         },
+		         nullptr, 15.f);
+		SubX += SubW + 10.f;
+	}
 	if (bDeletable)
 	{
-		C.Button(TEXT("route_delete"), Dx + CheckW + 12.f, 802.f, CheckW, 44.f, TEXT("Delete route"), EButton::Quiet,
+		C.Button(TEXT("route_delete"), SubX, 802.f, SubW, 44.f, TEXT("Delete"), EButton::Quiet,
 		         [M, Chosen]
 		         {
 			         ARidePawn* R = M->Rider();
@@ -697,7 +727,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				         M->PendingStart = 0;
 			         }
 		         },
-		         nullptr, 16.f);
+		         nullptr, 15.f);
 	}
 
 	// The climb, along the route, under it in the islands' colours.
@@ -3985,7 +4015,18 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			                                    FMath::CeilToInt32(To * (N - 1)));
 			P.Area(Span, Py + Ph, WithAlpha(IslandColour(R.Islands[I].Value), 0.38f));
 		}
-		P.Lines(Plot(R.Heights, N, Ex, Py, Ew, Ph, Lo, Hi), Ink, 2.f);
+		// Grade-coloured elevation outline so steeper climbs pop immediately on the profile.
+		const TArray<FVector2f> Curve = Plot(R.Heights, N, Ex, Py, Ew, Ph, Lo, Hi);
+		const double StepM = (R.Km * 1000.0) / FMath::Max(N - 1, 1);
+		for (int32 I = 1; I < Curve.Num(); ++I)
+		{
+			const double Grade = (R.Heights[I] - R.Heights[I - 1]) / FMath::Max(StepM, 1.0) * 100.0;
+			const FLinearColor Col = Grade >= 9.0   ? Hex(0xF0503C)
+			                         : Grade >= 6.0 ? Hex(0xFF9A3C)
+			                         : Grade >= 3.0 ? Hex(0xF7D046)
+			                                        : Ink;
+			P.Lines({Curve[I - 1], Curve[I]}, Col, 2.5f);
+		}
 		for (const float Share : R.StopShares)
 		{
 			const float Sx = Ex + Ew * Share;

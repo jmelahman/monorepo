@@ -1706,7 +1706,7 @@ def _feature_concrete(folder):
 # face-planar, so this is the ridden roads' Megascans asphalt mapped from the world, with
 # their cracked stretches, hard-edged repairs and weathering, a shade greyer than the bike path,
 # and wet in the rain like them. No paint: the avenues' dashes are meshes of their own.
-CITY_ASPHALT_DARKEN = 0.24
+CITY_ASPHALT_DARKEN = 0.19
 
 
 def _feature_asphalt(folder):

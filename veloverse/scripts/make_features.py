@@ -720,13 +720,13 @@ def rocks(out, g, bio, road, rng):
 # slope they need, how many at most, the faces (key, size m, scale range) and the scree.
 CLIFFS = {
     "mountain": (
-        0.36,
-        3200,
+        0.34,
+        5400,
         [
-            (ms("mountain", "sharp_cliff"), 18.9, (0.9, 1.8)),
-            (ms("mountain", "huge_icelandic_volcanic_cliff"), 15.6, (1.0, 2.2)),
-            (ms("coast", "granite_cliff_rivav"), 29.6, (0.7, 1.3)),
-            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.6, 1.2)),
+            (ms("mountain", "sharp_cliff"), 18.9, (1.0, 2.2)),
+            (ms("mountain", "huge_icelandic_volcanic_cliff"), 15.6, (1.1, 2.5)),
+            (ms("coast", "granite_cliff_rivav"), 29.6, (0.8, 1.5)),
+            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.7, 1.4)),
         ],
         [
             (ms("mountain", "volcanic_scree"), 2.2, (2.0, 4.2)),
@@ -734,11 +734,12 @@ CLIFFS = {
         ],
     ),
     "snow": (
-        0.42,
-        2400,
+        0.34,
+        4800,
         [
-            (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.6, 1.2)),
-            (ms("mountain", "sharp_cliff"), 18.0, (0.6, 1.2)),
+            (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.9, 1.8)),
+            (ms("mountain", "sharp_cliff"), 18.0, (0.9, 1.8)),
+            (ms("coast", "granite_cliff_rivav"), 29.6, (0.8, 1.5)),
             (ms("mountain", "icelandic_rock_plates"), 6.4, (1.4, 2.8)),
         ],
         [(ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.0))],
