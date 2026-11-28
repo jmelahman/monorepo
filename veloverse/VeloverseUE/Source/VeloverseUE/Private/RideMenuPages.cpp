@@ -761,8 +761,8 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 	// Where power comes from, for testing without a trainer: only Bluetooth ships.
 	if (Pawn)
 	{
-		const TArray<FString> Options = {TEXT("Keyboard"), TEXT("Simulated"), TEXT("Bluetooth")};
-		const float Wd = C.SegmentedWidth(Options, 15.f, 96.f);
+		const TArray<FString> Options = {TEXT("Simulated"), TEXT("Bluetooth")};
+		const float Wd = C.SegmentedWidth(Options, 15.f, 110.f);
 		Label(P, C.W - 64.f - Wd, 40.f, TEXT("Source (development builds)"));
 		C.Segmented(TEXT("source"), C.W - 64.f - Wd, 50.f, Options,
 		            ARidePawn::TrainerSources.IndexOfByKey(Pawn->TrainerSource),
@@ -773,7 +773,7 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 				            R->UseTrainer(ARidePawn::TrainerSources[I]);
 			            }
 		            },
-		            40.f, 15.f, 96.f);
+		            40.f, 15.f, 110.f);
 	}
 #endif
 
@@ -2223,19 +2223,73 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		P.Text(Hx + 24.f, Hy + 200.f, TEXT("No pedalling recorded"), P.Font("Medium", 15.f), Muted);
 	}
 
-	// Best efforts and the climbs.
+	// Power curve (replacing Best efforts list) above the climbs.
 	C.Panel(Ex, Ey0, Ew, CardH);
-	P.Text(Ex + 24.f, Ey0 + 36.f, TEXT("Best efforts"), P.Font("Bold", 18.f), Ink);
-	const TCHAR* Durations[5] = {TEXT("5 s"), TEXT("1 min"), TEXT("5 min"), TEXT("20 min"), TEXT("1 hr")};
-	for (int32 I = 0; I < 5; ++I)
+	P.Text(Ex + 24.f, Ey0 + 36.f, TEXT("Power curve"), P.Font("Bold", 18.f), Ink);
 	{
-		const float Ey = Ey0 + 66.f + I * 26.f;
-		P.Text(Ex + 24.f, Ey, Durations[I], P.Font("Medium", 14.f), Muted);
-		P.Text(Ex + 150.f, Ey, Watts(S.Best[I]), P.Font("Bold", 15.f), S.Best[I] > 0.0 ? Ink : Muted, EAlign::Right);
-		if (!Review.BestNote[I].IsEmpty())
+		const int32 Ticks[5] = {5, 60, 300, 1200, 3600};
+		const TCHAR* TickNames[5] = {TEXT("5 s"), TEXT("1 m"), TEXT("5 m"), TEXT("20 m"), TEXT("1 h")};
+		double Top = FMath::Max(150.0, static_cast<double>(Pawn ? Pawn->Ftp * 1.25f : 300.f));
+		bool bAny = false;
+		for (int32 I = 0; I < 5; ++I)
 		{
-			P.Text(Ex + 166.f, Ey, P.Fit(Review.BestNote[I], P.Font("Bold", 13.f), Ew - 190.f), P.Font("Bold", 13.f),
-			       C.Accent);
+			if (S.Best[I] > 0.0)
+			{
+				bAny = true;
+				Top = FMath::Max(Top, S.Best[I]);
+			}
+		}
+		Top = FMath::CeilToDouble(Top / 100.0) * 100.0;
+		const float Cx0 = Ex + 58.f, CwP = FMath::Max(Ew - 84.f, 140.f), Base = Ey0 + 166.f, Ch = 104.f;
+		auto CurveXOf = [&](double Sec)
+		{ return Cx0 + static_cast<float>(FMath::Loge(Sec / 5.0) / FMath::Loge(720.0)) * CwP; };
+		for (int32 G = 0; G <= 2; ++G)
+		{
+			const float Gy = Base - Ch * G / 2.f;
+			P.Rect(Cx0, Gy, CwP, 1.f, InkA(G == 0 ? 0.2f : 0.08f));
+			P.Text(Cx0 - 8.f, Mid(Gy, 11.f), FString::Printf(TEXT("%.0f"), Top * G / 2.0), P.Font("Medium", 11.f),
+			       Muted, EAlign::Right);
+		}
+		for (int32 I = 0; I < 5; ++I)
+		{
+			P.Text(CurveXOf(Ticks[I]), Base + 18.f, TickNames[I], P.Font("Medium", 11.f), Muted, EAlign::Centre);
+		}
+		if (Pawn && Pawn->Ftp > 0.f)
+		{
+			const float Fy = Base - static_cast<float>(Pawn->Ftp / Top) * Ch;
+			if (Fy > Base - Ch)
+			{
+				P.Dashed({FVector2f(Cx0, Fy), FVector2f(Cx0 + CwP, Fy)}, InkA(0.28f), 1.f, 4.f, 4.f);
+			}
+		}
+		TArray<FVector2f> Pts;
+		for (int32 I = 0; I < 5; ++I)
+		{
+			if (S.Best[I] > 0.0)
+			{
+				Pts.Add(FVector2f(CurveXOf(Ticks[I]), Base - static_cast<float>(S.Best[I] / Top) * Ch));
+			}
+		}
+		if (Pts.Num() >= 2)
+		{
+			P.Area(Pts, Base, WithAlpha(C.Accent, 0.16f));
+			P.Lines(Pts, C.Accent, 2.4f);
+		}
+		for (int32 I = 0; I < 5; ++I)
+		{
+			if (S.Best[I] > 0.0)
+			{
+				const FVector2f Pt(CurveXOf(Ticks[I]), Base - static_cast<float>(S.Best[I] / Top) * Ch);
+				const bool bPr = !Review.BestNote[I].IsEmpty();
+				P.Disc(Pt.X, Pt.Y, bPr ? 4.5f : 3.2f, bPr ? C.Accent : Ink);
+				P.Text(Pt.X, Pt.Y - 12.f, FString::Printf(TEXT("%.0fW"), S.Best[I]), P.Font("Bold", 11.f),
+				       bPr ? C.Accent : Soft, EAlign::Centre);
+			}
+		}
+		if (!bAny)
+		{
+			P.Text(Cx0 + CwP * 0.5f, Base - Ch * 0.5f, TEXT("Ride 5 s+ for power curve"), P.Font("Medium", 13.f),
+			       Muted, EAlign::Centre);
 		}
 	}
 	P.Text(Ex + 24.f, Ey0 + 214.f, TEXT("Climbs"), P.Font("Bold", 16.f), Ink);

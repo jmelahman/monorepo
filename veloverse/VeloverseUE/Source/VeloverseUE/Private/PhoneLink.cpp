@@ -490,22 +490,27 @@ static bool EnsureBridgeCert(const FString& LanIp, std::string& OutCertPath, std
 	return bWrote;
 }
 
-static int BindListenSocket(int32 InPort)
+static int BindListenSocket(int32 StartPort, int32& OutPort, int32 MaxTries = 11)
 {
-	const int Fd = socket(AF_INET, SOCK_STREAM, 0);
-	if (Fd < 0) return -1;
-	int One = 1;
-	setsockopt(Fd, SOL_SOCKET, SO_REUSEADDR, &One, sizeof(One));
-	sockaddr_in Addr{};
-	Addr.sin_family = AF_INET;
-	Addr.sin_addr.s_addr = INADDR_ANY;
-	Addr.sin_port = htons(static_cast<uint16_t>(InPort));
-	if (bind(Fd, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) < 0 || listen(Fd, 8) < 0)
+	for (int32 Offset = 0; Offset < MaxTries; ++Offset)
 	{
+		const int32 Candidate = StartPort + Offset;
+		const int Fd = socket(AF_INET, SOCK_STREAM, 0);
+		if (Fd < 0) return -1;
+		int One = 1;
+		setsockopt(Fd, SOL_SOCKET, SO_REUSEADDR, &One, sizeof(One));
+		sockaddr_in Addr{};
+		Addr.sin_family = AF_INET;
+		Addr.sin_addr.s_addr = INADDR_ANY;
+		Addr.sin_port = htons(static_cast<uint16_t>(Candidate));
+		if (bind(Fd, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) == 0 && listen(Fd, 8) == 0)
+		{
+			OutPort = Candidate;
+			return Fd;
+		}
 		close(Fd);
-		return -1;
 	}
-	return Fd;
+	return -1;
 }
 #endif
 } // namespace
@@ -723,17 +728,17 @@ struct FPhoneLink::FImpl : public FRunnable
 	virtual uint32 Run() override
 	{
 #if PLATFORM_LINUX
-		ListenFd = BindListenSocket(Port);
+		ListenFd = BindListenSocket(Port, Port);
 		if (ListenFd >= 0)
 		{
 			UE_LOG(LogTemp, Display, TEXT("PHONE BRIDGE: listening on http://%s:%d"), *LanIp, Port);
 		}
 		else
 		{
-			UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on HTTP port %d failed"), Port);
+			UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on HTTP ports %d..%d failed"), Port, Port + 10);
 		}
 
-		// In-process HTTPS (port 8443) so Android Chrome Web Bluetooth works without a Python proxy.
+		// In-process HTTPS (port 8443..8453) so Android Chrome Web Bluetooth works without a Python proxy.
 		std::string CertPath, KeyPath;
 		if (EnsureBridgeCert(LanIp, CertPath, KeyPath))
 		{
@@ -741,7 +746,7 @@ struct FPhoneLink::FImpl : public FRunnable
 			if (TlsCtx && SSL_CTX_use_certificate_file(TlsCtx, CertPath.c_str(), SSL_FILETYPE_PEM) == 1 &&
 			    SSL_CTX_use_PrivateKey_file(TlsCtx, KeyPath.c_str(), SSL_FILETYPE_PEM) == 1)
 			{
-				TlsListenFd = BindListenSocket(HttpsPort);
+				TlsListenFd = BindListenSocket(HttpsPort, HttpsPort);
 				if (TlsListenFd >= 0)
 				{
 					bHttpsReady.store(true);
@@ -750,7 +755,8 @@ struct FPhoneLink::FImpl : public FRunnable
 				}
 				else
 				{
-					UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on HTTPS port %d failed"), HttpsPort);
+					UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on HTTPS ports %d..%d failed"), HttpsPort,
+					       HttpsPort + 10);
 				}
 			}
 			else

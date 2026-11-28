@@ -243,7 +243,7 @@ void ARidePawn::CameraLook(FPostProcessSettings& Look)
 	Look.SceneFringeIntensity = 0.25f;
 }
 
-const TArray<FString> ARidePawn::TrainerSources = {TEXT("keyboard"), TEXT("sim"), TEXT("ble")};
+const TArray<FString> ARidePawn::TrainerSources = {TEXT("sim"), TEXT("ble")};
 
 bool ARidePawn::Automated()
 {
@@ -1226,18 +1226,20 @@ TArray<Veloverse::FWorkout> ARidePawn::WorkoutLibrary(float RiderFtp)
 
 void ARidePawn::UseTrainer(const FString& Source)
 {
-	TrainerSource = Source;
-	if (Source == TEXT("sim"))
+	// Keyboard and Simulated are combined under "sim" (FSimulatedLink wraps FKeyboardTrainer).
+	const FString Normalized = (Source == TEXT("keyboard")) ? FString(TEXT("sim")) : Source;
+	TrainerSource = Normalized;
+	if (Normalized == TEXT("sim"))
 	{
 		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FSimulatedLink>(&Legs));
 		return;
 	}
-	if (Source == TEXT("phone"))
+	if (Normalized == TEXT("phone"))
 	{
 		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FPhoneLink>());
 		return;
 	}
-	if (Source == TEXT("ble"))
+	if (Normalized == TEXT("ble"))
 	{
 		Trainer = MakeUnique<FBleTrainer>(
 		    MakeUnique<FCompositeBleLink>(MakeUnique<FBlueZLink>(), MakeUnique<FPhoneLink>()));
