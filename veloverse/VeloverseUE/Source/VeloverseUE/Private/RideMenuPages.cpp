@@ -679,7 +679,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		C.Button(TEXT("route_delete"), Dx + CheckW + 12.f, 802.f, CheckW, 44.f, TEXT("Delete route"), EButton::Quiet,
 		         [M, Chosen]
 		         {
-			         if (ARidePawn* R = M->Rider(); R && R->Routes.IsValidIndex(Chosen))
+			         ARidePawn* R = M->Rider();
+			         if (R && R->Routes.IsValidIndex(Chosen))
 			         {
 				         const URideTrack* Gone = R->Routes[Chosen];
 				         R->DeleteCustomRoute(Chosen);
@@ -688,7 +689,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				         M->PendingStart = 0;
 			         }
 		         },
-		         Icons::Close, 16.f);
+		         nullptr, 16.f);
 	}
 
 	// The climb, along the route, under it in the islands' colours.
@@ -3860,7 +3861,8 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		const FString Key = FString::Printf(TEXT("rb_del%d"), I);
 		const float L = C.Lift(Key);
 		P.Round(Ex + Ew - 44.f, Ry + RowH * 0.5f - 16.f, 32.f, 32.f, 8.f, InkA(0.08f + 0.12f * L));
-		P.Icon(Icons::Close, Ex + Ew - 38.f, Ry + RowH * 0.5f - 10.f, 20.f, L > 0.01f ? Ink : Soft);
+		P.Text(Ex + Ew - 28.f, Mid(Ry + RowH * 0.5f, 18.f), TEXT("\u00D7"), P.Font("Bold", 18.f),
+		       L > 0.01f ? Ink : Soft, EAlign::Centre);
 		C.Ring(Key, Ex + Ew - 44.f, Ry + RowH * 0.5f - 16.f, 32.f, 32.f, 8.f);
 		C.Hit(Key, Ex + Ew - 44.f, Ry + RowH * 0.5f - 16.f, 32.f, 32.f).OnClick = [M, I]
 		{
