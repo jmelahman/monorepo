@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "RouteGraph.h"
 #include "RideTrack.generated.h"
 
 USTRUCT(BlueprintType)
@@ -29,6 +30,45 @@ struct FRideStretch
 
 	UPROPERTY(EditAnywhere) FString Name;
 	UPROPERTY(EditAnywhere) float Metres = 0.f;
+};
+
+// The road network the rider makes routes over (RouteGraph.h), on the level's default track: its
+// junctions, each road and each way across a junction as a run of NetPoints.
+USTRUCT(BlueprintType)
+struct FRideNetNode
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) FString Id;
+	UPROPERTY(EditAnywhere) FString Name;
+	UPROPERTY(EditAnywhere) bool bNamed = true; // false for a fork the roads were split at
+	UPROPERTY(EditAnywhere) FVector Position = FVector::ZeroVector;
+};
+
+USTRUCT(BlueprintType)
+struct FRideNetRoad
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) FString A;
+	UPROPERTY(EditAnywhere) FString B;
+	UPROPERTY(EditAnywhere) int32 First = 0; // its points in NetPoints, A's mouth to B's
+	UPROPERTY(EditAnywhere) int32 Count = 0;
+	UPROPERTY(EditAnywhere) TArray<FString> Islands; // the biome every 50 m from A
+};
+
+USTRUCT(BlueprintType)
+struct FRideNetTurn
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) FString Node;
+	UPROPERTY(EditAnywhere) int32 FromRoad = 0; // arriving on NetRoads[FromRoad], at its B end if bFromB
+	UPROPERTY(EditAnywhere) bool bFromB = true;
+	UPROPERTY(EditAnywhere) int32 ToRoad = 0; // leaving on NetRoads[ToRoad], from its A end if bToA
+	UPROPERTY(EditAnywhere) bool bToA = true;
+	UPROPERTY(EditAnywhere) int32 First = 0; // the connector between the mouths in NetPoints
+	UPROPERTY(EditAnywhere) int32 Count = 0;
 };
 
 UCLASS(BlueprintType)
@@ -63,6 +103,16 @@ public:
 	UPROPERTY(EditAnywhere) TObjectPtr<class UStaticMesh> RainShell;
 	// MPC_Ride, whose Rain and Wet the materials read: the shells' streaks and the wet ground.
 	UPROPERTY(EditAnywhere) TObjectPtr<class UMaterialParameterCollection> Collection;
+	// The roads to make routes over, on the default track only; empty in older levels.
+	UPROPERTY(EditAnywhere) TArray<FRideNetNode> NetNodes;
+	UPROPERTY(EditAnywhere) TArray<FRideNetRoad> NetRoads;
+	UPROPERTY(EditAnywhere) TArray<FRideNetTurn> NetTurns;
+	UPROPERTY(EditAnywhere) TArray<FVector> NetPoints; // world cm, at the rider's line
+	// The network in metres, indexed; empty without one.
+	Veloverse::FRoadNetwork Network() const;
+	// A new transient track along Line (metres) with this one's look: its rain, sun and keep-left.
+	URideTrack* Along(UObject* Outer, const Veloverse::FRouteLine& Line, bool bLoop, const FString& InTitle,
+	                  const FString& InBlurb) const;
 
 	float Length() const;
 	float Wrap(float S) const;

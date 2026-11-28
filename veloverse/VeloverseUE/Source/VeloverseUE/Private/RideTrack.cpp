@@ -124,3 +124,66 @@ FRideWeather URideTrack::WeatherAt(float Metres) const
 	W.Wet = FMath::Lerp(A.Wet, B.Wet, T);
 	return W;
 }
+
+Veloverse::FRoadNetwork URideTrack::Network() const
+{
+	Veloverse::FRoadNetwork Net;
+	auto M = [](const FVector& P) { return Veloverse::FPoint3{P.X / 100.0, P.Y / 100.0, P.Z / 100.0}; };
+	auto Run = [&](int32 First, int32 Count)
+	{
+		std::vector<Veloverse::FPoint3> Out;
+		for (int32 I = First; I < First + Count && NetPoints.IsValidIndex(I); ++I)
+		{
+			Out.push_back(M(NetPoints[I]));
+		}
+		return Out;
+	};
+	for (const FRideNetNode& N : NetNodes)
+	{
+		Net.Nodes.push_back({TCHAR_TO_UTF8(*N.Id), TCHAR_TO_UTF8(*N.Name), N.bNamed, M(N.Position)});
+	}
+	for (const FRideNetRoad& R : NetRoads)
+	{
+		Veloverse::FNetRoad Road{TCHAR_TO_UTF8(*R.A), TCHAR_TO_UTF8(*R.B), Run(R.First, R.Count), {}};
+		for (const FString& Island : R.Islands)
+		{
+			Road.Islands.push_back(TCHAR_TO_UTF8(*Island));
+		}
+		Net.Roads.push_back(MoveTemp(Road));
+	}
+	for (const FRideNetTurn& T : NetTurns)
+	{
+		if (NetRoads.IsValidIndex(T.FromRoad) && NetRoads.IsValidIndex(T.ToRoad))
+		{
+			Net.Turns.push_back({TCHAR_TO_UTF8(*T.Node), T.FromRoad, T.bFromB, T.ToRoad, T.bToA, Run(T.First, T.Count)});
+		}
+	}
+	Net.Index();
+	return Net;
+}
+
+URideTrack* URideTrack::Along(UObject* Outer, const Veloverse::FRouteLine& Line, bool bLoop, const FString& InTitle,
+                              const FString& InBlurb) const
+{
+	URideTrack* T = NewObject<URideTrack>(Outer);
+	T->Title = InTitle;
+	T->Blurb = InBlurb;
+	T->Step = 100.f;
+	T->bClosed = bLoop;
+	T->KeepLeft = KeepLeft;
+	T->SunAzimuth = SunAzimuth;
+	T->RainShell = RainShell;
+	T->Collection = Collection;
+	T->Centre.Reserve(static_cast<int32>(Line.Points.size()));
+	for (const Veloverse::FPoint3& P : Line.Points)
+	{
+		T->Centre.Add(FVector(P.X * 100.0, P.Y * 100.0, P.Z * 100.0));
+	}
+	for (const auto& [Name, Metres] : Line.Stretches)
+	{
+		FRideStretch& S = T->Stretches.AddDefaulted_GetRef();
+		S.Name = UTF8_TO_TCHAR(Name.c_str());
+		S.Metres = static_cast<float>(Metres);
+	}
+	return T;
+}

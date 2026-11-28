@@ -174,6 +174,7 @@ void URideMenu::Show(ERideMenuPage Page)
 		WorkoutDoneScroll = 0.f;
 	}
 	bDraftNaming = false;
+	bRouteNaming = false;
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -219,6 +220,7 @@ FString URideMenu::DefaultFocus() const
 	case ERideMenuPage::Summary: return TEXT("home");
 	case ERideMenuPage::WorkoutDone: return TEXT("wk_keep");
 	case ERideMenuPage::WorkoutBuilder: return TEXT("wb_save");
+	case ERideMenuPage::RouteBuilder: return RouteStops.IsEmpty() ? TEXT("rb_name") : TEXT("rb_save");
 	}
 	return FString();
 }
@@ -278,6 +280,7 @@ void URideMenu::GoBack()
 		Controller()->Resume();
 		break;
 	case ERideMenuPage::WorkoutBuilder: Show(ERideMenuPage::Workouts); break; // the draft is kept for next time
+	case ERideMenuPage::RouteBuilder: Show(ERideMenuPage::Routes); break;     // and so are the stops
 	}
 }
 
@@ -317,6 +320,159 @@ void URideMenu::OpenBuilder(const Veloverse::FWorkout* From)
 		DraftSelected = 0;
 	}
 	Show(ERideMenuPage::WorkoutBuilder);
+}
+
+FString* URideMenu::Typing()
+{
+	if (Current == ERideMenuPage::WorkoutBuilder && bDraftNaming)
+	{
+		return &DraftName;
+	}
+	if (Current == ERideMenuPage::RouteBuilder && bRouteNaming)
+	{
+		return &RouteName;
+	}
+	return nullptr;
+}
+
+FVector2f URideMenu::OnMap(const FVector& Cm) const
+{
+	return MapScale > 0.f ? FVector2f(Cm.X * MapScale + MapX0, Cm.Y * MapScale + MapY0)
+	                      : FVector2f(Cm.X / 100.f, Cm.Y / 100.f);
+}
+
+void URideMenu::OpenRouteBuilder()
+{
+	ARidePawn* Pawn = Rider();
+	if (!Pawn || !Pawn->Routes.IsValidIndex(0) || !Pawn->Routes[0])
+	{
+		return;
+	}
+	if (NetMap.IsEmpty())
+	{
+		const URideTrack* Net = Pawn->Routes[0];
+		for (const FRideNetRoad& Road : Net->NetRoads)
+		{
+			TArray<FVector2f>& Line = NetMap.AddDefaulted_GetRef();
+			for (int32 I = Road.First; I < Road.First + Road.Count; I += 25)
+			{
+				Line.Add(OnMap(Net->NetPoints[I]));
+			}
+			if (Road.Count > 0)
+			{
+				Line.Add(OnMap(Net->NetPoints[Road.First + Road.Count - 1]));
+			}
+		}
+	}
+	// Stops the network no longer has (a level rebuilt since) are dropped.
+	RouteStops.RemoveAll([Pawn](const FString& Id) { return !Pawn->RoadNetwork().Node(TCHAR_TO_UTF8(*Id)); });
+	PlanDraftRoute();
+	Show(ERideMenuPage::RouteBuilder);
+}
+
+void URideMenu::PlanDraftRoute()
+{
+	RoutePreview = FRoutePreview();
+	ARidePawn* Pawn = Rider();
+	if (!Pawn || RouteStops.Num() < 2)
+	{
+		return;
+	}
+	// If there's no way, the first stop it can't get on to, so the page can say which.
+	int32 Stuck = INDEX_NONE;
+	const std::optional<Veloverse::FRouteLine> Line = Pawn->PlanRoute(RouteStops, bRouteLoop, &Stuck);
+	if (!Line || Line->Points.size() < 2)
+	{
+		RoutePreview.Stuck = Stuck >= 1 ? Stuck : RouteStops.Num() - 1;
+		RoutePreview.bNoWayHome = bRouteLoop && Pawn->PlanRoute(RouteStops, false).has_value();
+		return;
+	}
+	FRoutePreview& R = RoutePreview;
+	R.bOk = true;
+	R.Km = static_cast<float>(Line->Metres / 1000.0);
+	R.Climb = static_cast<float>(Line->Climb);
+	const int32 N = static_cast<int32>(Line->Points.size());
+	constexpr int32 Columns = 240;
+	for (int32 I = 0; I < Columns; ++I)
+	{
+		const float H = static_cast<float>(Line->Points[FMath::Min(N - 1, I * (N - 1) / (Columns - 1))].Z);
+		R.Heights.Add(H);
+		R.Highest = FMath::Max(R.Highest, H);
+	}
+	for (const auto& [Name, Metres] : Line->Stretches)
+	{
+		const FString Island = UTF8_TO_TCHAR(Name.c_str());
+		const FString Shown = IslandColour(Island) == Muted ? FString(TEXT("The Coast")) : Island;
+		if (R.Islands.IsEmpty() || R.Islands.Last().Value != Shown)
+		{
+			R.Islands.Add({FMath::Clamp(static_cast<float>(Metres / FMath::Max(Line->Metres, 1.0)), 0.f, 1.f), Shown});
+		}
+	}
+	if (!R.Islands.IsEmpty())
+	{
+		R.Islands[0].Key = 0.f;
+	}
+	for (int32 I = 0; I < N; I += 25)
+	{
+		const Veloverse::FPoint3& Pt = Line->Points[I];
+		R.Map.Add(OnMap(FVector(Pt.X * 100.0, Pt.Y * 100.0, 0.0)));
+	}
+	const Veloverse::FPoint3& Last = bRouteLoop ? Line->Points[0] : Line->Points[N - 1];
+	R.Map.Add(OnMap(FVector(Last.X * 100.0, Last.Y * 100.0, 0.0)));
+	for (const double At : Line->StopMetres)
+	{
+		R.StopShares.Add(static_cast<float>(At / FMath::Max(Line->Metres, 1.0)));
+	}
+}
+
+// The name typed, or one from the stops: "Harbour Quay loop", or "Harbour Quay to Vael Bridgehead".
+FString URideMenu::RouteTitle() const
+{
+	const FString Typed = RouteName.TrimStartAndEnd();
+	if (!Typed.IsEmpty())
+	{
+		return Typed;
+	}
+	ARidePawn* Pawn = Rider();
+	auto NameOf = [Pawn](const FString& Id)
+	{
+		const Veloverse::FNetNode* N = Pawn ? Pawn->RoadNetwork().Node(TCHAR_TO_UTF8(*Id)) : nullptr;
+		return N ? FString(UTF8_TO_TCHAR(N->Name.c_str())) : Id;
+	};
+	if (RouteStops.IsEmpty())
+	{
+		return TEXT("My route");
+	}
+	if (RouteStops.Num() < 2)
+	{
+		return NameOf(RouteStops[0]) + (bRouteLoop ? TEXT(" loop") : TEXT(""));
+	}
+	if (bRouteLoop)
+	{
+		return NameOf(RouteStops[0]) + TEXT(" loop");
+	}
+	return NameOf(RouteStops[0]) + TEXT(" to ") + NameOf(RouteStops.Last());
+}
+
+void URideMenu::SaveRouteDraft()
+{
+	ARidePawn* Pawn = Rider();
+	if (!Pawn || !RoutePreview.bOk)
+	{
+		return;
+	}
+	const int32 Index = Pawn->AddCustomRoute(RouteTitle(), RouteStops, bRouteLoop);
+	if (Index == INDEX_NONE)
+	{
+		return;
+	}
+	SurveyRoutes();
+	RouteStops.Reset();
+	RouteName.Reset();
+	RoutePreview = FRoutePreview();
+	PendingRoute = Index;
+	PendingStart = 0;
+	Show(ERideMenuPage::Routes);
 }
 
 // The name typed, or one the blocks suggest: "4 x 5 min at 100%", or "45 min endurance".
@@ -474,17 +630,18 @@ void URideMenu::MoveFocus(FVector2f Direction)
 FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
 	const FKey Key = Event.GetKey();
-	if (Current == ERideMenuPage::WorkoutBuilder && bDraftNaming)
+	if (FString* Text = Typing())
 	{
 		// Typing the name: the letters come as characters, and these keys edit or leave it.
 		if (Key == EKeys::BackSpace)
 		{
-			DraftName.LeftChopInline(1);
+			Text->LeftChopInline(1);
 		}
 		else if (Key == EKeys::Escape || Key == EKeys::Enter || Key == EKeys::Tab || Key == EKeys::Up ||
 		         Key == EKeys::Down || Key == EKeys::Gamepad_FaceButton_Right)
 		{
 			bDraftNaming = false;
+			bRouteNaming = false;
 			if (Key != EKeys::Escape && Key != EKeys::Enter && Key != EKeys::Gamepad_FaceButton_Right)
 			{
 				return NativeOnKeyDown(Geometry, Event);
@@ -562,14 +719,15 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 
 FReply URideMenu::NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event)
 {
-	if (Current != ERideMenuPage::WorkoutBuilder || !bDraftNaming)
+	FString* Text = Typing();
+	if (!Text)
 	{
 		return Super::NativeOnKeyChar(Geometry, Event);
 	}
 	const TCHAR Ch = Event.GetCharacter();
-	if (Ch >= 32 && Ch != 127 && DraftName.Len() < 48)
+	if (Ch >= 32 && Ch != 127 && Text->Len() < 48)
 	{
-		DraftName.AppendChar(Ch);
+		Text->AppendChar(Ch);
 		Invalidate(EInvalidateWidgetReason::Paint);
 	}
 	return FReply::Handled();
@@ -718,6 +876,7 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	case ERideMenuPage::Summary: PaintReview(C); break;
 	case ERideMenuPage::WorkoutDone: PaintWorkoutDone(C); break;
 	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
+	case ERideMenuPage::RouteBuilder: PaintRouteBuilder(C); break;
 	}
 	return P.Layer;
 }

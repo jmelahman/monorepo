@@ -13,6 +13,7 @@
 #include "Workout.h"
 #include "Dock.h"
 #include "Styling/SlateBrush.h"
+#include "RouteGraph.h"
 #include "RidePawn.generated.h"
 
 class UCameraComponent;
@@ -124,6 +125,30 @@ public:
 	bool bChangedRoute = false;
 	FString RideRoutes; // "Coast Loop, then Vael", once the route has changed
 	int32 RouteIndex() const { return Routes.IndexOfByKey(Track); }
+
+	// Routes the rider made (CustomRoutesFile()): each rides as a transient track in Routes, after
+	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.
+	struct FCustomRoute
+	{
+		FString Title;
+		TArray<FString> Stops;
+		bool bLoop = true;
+		FString World;                     // the level it was made on
+		TWeakObjectPtr<URideTrack> Track;  // in Routes; none when it can't be ridden here
+	};
+	TArray<FCustomRoute> CustomRoutes;
+	int32 LevelRoutes = 0; // Routes before the custom ones
+	static FString CustomRoutesFile(); // ~/.config/Veloverse/CustomRoutes.json
+	// The level's roads to make routes over, from its default track; no roads in older levels.
+	const Veloverse::FRoadNetwork& RoadNetwork();
+	// The line through Stops, if there's a way; if not, Stuck is the first stop it can't get on to.
+	std::optional<Veloverse::FRouteLine> PlanRoute(const TArray<FString>& Stops, bool bLoop, int32* Stuck = nullptr);
+	// Saves a route and adds it to Routes; its index there, or INDEX_NONE if it can't be ridden.
+	int32 AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop);
+	void DeleteCustomRoute(int32 Index);
+	bool IsCustomRoute(int32 Index) const { return Index >= LevelRoutes && Routes.IsValidIndex(Index); }
+	// "Harbour Quay, The Moor and back": a custom route's line from its stops' names.
+	FString StopsBlurb(const TArray<FString>& Stops, bool bLoop);
 
 	// cm above the road: the rider's eyes at the Pedal effort (rider/README.md; 150 before the rider)
 	UPROPERTY(EditAnywhere) float EyeHeight = 137.5f;
@@ -242,6 +267,9 @@ public:
 	static bool Automated();
 
 private:
+	TOptional<Veloverse::FRoadNetwork> Net;
+	void LoadCustomRoutes();
+	void WriteCustomRoutes() const;
 	// The route and start picked on the start screen, for the reloaded level after "Back to the
 	// start". ChosenStart is metres, negative for none.
 	static FString ChosenRoute;

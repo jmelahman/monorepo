@@ -33,6 +33,7 @@ enum class ERideMenuPage : uint8
 	Summary,     // a ride's review: the one just ended, or any saved one
 	WorkoutDone, // structured workout completion summary
 	WorkoutBuilder, // making a workout of your own, saved as a .zwo
+	RouteBuilder,   // making a route of your own through the junctions on the map
 };
 
 enum class ERideSettingsTab : uint8
@@ -58,6 +59,15 @@ public:
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
 	// The workout builder, new (a warm up, intervals and a cool down) or as a copy of From.
 	void OpenBuilder(const Veloverse::FWorkout* From);
+	// The route builder, with the stops picked last time.
+	void OpenRouteBuilder();
+	// The route builder through these stops, as a loop (the menu tour).
+	void OpenRouteBuilder(const TArray<FString>& Stops)
+	{
+		RouteStops = Stops;
+		bRouteLoop = true;
+		OpenRouteBuilder();
+	}
 	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
 	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
 	ERideMenuPage Page() const { return Current; }
@@ -244,6 +254,30 @@ private:
 	FString DraftName;                         // empty: the builder suggests one
 	int32 DraftSelected = 0;                   // the block being edited
 	bool bDraftNaming = false;                 // keys type into the name
+	// The route builder: the junctions to ride through, in order, and what they make.
+	TArray<FString> RouteStops;
+	bool bRouteLoop = true;
+	FString RouteName;
+	bool bRouteNaming = false;
+	struct FRoutePreview
+	{
+		bool bOk = false; // a way through every stop
+		float Km = 0.f, Climb = 0.f, Highest = 0.f;
+		TArray<float> Heights;                   // 240 columns along it
+		TArray<TPair<float, FString>> Islands;   // (share along it, island)
+		TArray<FVector2f> Map;                   // on the map, every 25 m
+		TArray<float> StopShares;                // where each stop comes, as shares
+		int32 Stuck = INDEX_NONE;                // the first stop there's no way on to
+		bool bNoWayHome = false;                 // a loop that rides one way but can't close
+	};
+	FRoutePreview RoutePreview;
+	TArray<TArray<FVector2f>> NetMap; // every road on the map, faint under the route
+	void PlanDraftRoute();
+	FString RouteTitle() const;
+	void SaveRouteDraft();
+	FVector2f OnMap(const FVector& Cm) const;
+	// The text the keys type into, if a name field is open.
+	FString* Typing();
 	bool bStatsAdvanced = false;          // Overview vs Advanced tab on Stats page
 	bool bDemoCycleWorkouts = false;      // trailer capture: cycle selected workout live
 	float DemoCycleClock = 0.f;
@@ -279,5 +313,6 @@ private:
 	void PaintReview(FPaintContext& C) const;
 	void PaintWorkoutDone(FPaintContext& C) const;
 	void PaintWorkoutBuilder(FPaintContext& C) const;
+	void PaintRouteBuilder(FPaintContext& C) const;
 	void PaintHeader(FPaintContext& C, const FString& Title) const;
 };

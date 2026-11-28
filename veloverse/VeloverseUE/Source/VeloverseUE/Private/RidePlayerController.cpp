@@ -137,7 +137,7 @@ void ARidePlayerController::Tour()
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.
 	const TCHAR* Shots[] = {TEXT("start"), TEXT("routes"), TEXT("sensors"), TEXT("graphics"), TEXT("world"),
 		TEXT("riding"), TEXT("rider"), TEXT("stats"), TEXT("ride"), TEXT("pause"), TEXT("summary"),
-		TEXT("kit"), TEXT("workouts"), TEXT("builder"), TEXT("builder_copy")}; // new ones last, so the earlier shots keep their numbers
+		TEXT("kit"), TEXT("workouts"), TEXT("builder"), TEXT("builder_copy"), TEXT("route_builder"), TEXT("route_planned")}; // new ones last, so the earlier shots keep their numbers
 	constexpr int32 Riding = 8;
 	const int32 Page = TourStep / 2;
 	if (TourStep % 2 == 0)
@@ -182,6 +182,36 @@ void ARidePlayerController::Tour()
 	case 11: Open(ERideMenuPage::Workouts); break;
 	case 12: Menu->OpenBuilder(nullptr); break;
 	case 13: Menu->OpenBuilder(Menu->TourWorkout()); break;
+	case 14: Menu->OpenRouteBuilder(TArray<FString>()); break;
+	case 15:
+	{
+		// Three junctions across the map, the quay first if there is one.
+		TArray<FString> Stops;
+		if (const ARidePawn* Pawn = Rider(); Pawn && Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0])
+		{
+			TArray<FString> Named;
+			for (const FRideNetNode& N : Pawn->Routes[0]->NetNodes)
+			{
+				if (N.bNamed)
+				{
+					Named.Add(N.Id);
+				}
+			}
+			for (const TCHAR* Want : {TEXT("QUAY"), TEXT("GW_C"), TEXT("MOOR_C")})
+			{
+				if (Named.Contains(Want))
+				{
+					Stops.Add(Want);
+				}
+			}
+			for (int32 I = 0; Stops.Num() < 3 && I < Named.Num(); I += FMath::Max(Named.Num() / 3, 1))
+			{
+				Stops.AddUnique(Named[I]);
+			}
+		}
+		Menu->OpenRouteBuilder(Stops);
+		break;
+	}
 	default: Quit(); break;
 	}
 }

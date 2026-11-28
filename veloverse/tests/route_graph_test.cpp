@@ -101,7 +101,7 @@ int main()
 		      "with no turn into the diagonal it goes by B", Round ? double(Round->size()) : -1.0);
 	}
 
-	// A loop through A and C: out by the diagonal, home by D or B, and the line closes at A.
+	// A loop through A and C: the diagonal one way, by D or B the other, and the line closes at A.
 	{
 		const auto Plan = Net.Plan({"A", "C"}, true);
 		Check(Plan && Plan->bClosed && Plan->Legs.size() == 3, "the A, C loop has three roads", Plan ? double(Plan->Legs.size()) : -1.0);
@@ -112,8 +112,9 @@ int main()
 			Check(Near(L.Metres, Want, 2.0), "its length", L.Metres);
 			Check(Near(static_cast<double>(L.Points.size()), Want, 2.0), "a point a metre", double(L.Points.size()));
 			Check(Near(L.Climb, 100.0, 1.0), "it climbs the diagonal's 100 m", L.Climb);
+			// Either way round is as long: out by the diagonal, or by B and home down it.
 			Check(L.StopMetres.size() == 2 && Near(L.StopMetres[0], 0.0, 1e-9) &&
-			          Near(L.StopMetres[1], 2000.0 * std::sqrt(2.0), 2.0),
+			          (Near(L.StopMetres[1], 2000.0 * std::sqrt(2.0), 2.0) || Near(L.StopMetres[1], 4000.0, 2.0)),
 			      "the stops are where the roads change", L.StopMetres.size() > 1 ? L.StopMetres[1] : -1.0);
 		}
 	}
@@ -163,6 +164,62 @@ int main()
 		const auto Plan = Dog.Plan({"A", "C"}, false);
 		const FRouteLine L = Plan ? Dog.Line(*Plan) : FRouteLine();
 		Check(Plan && Near(L.Metres, 210.0, 1e-6), "the connector's 10 m is in the line", L.Metres);
+	}
+
+	// A trap: the short way into B (straight from A) has no turn on to C; only the way round by X
+	// does. Planning each stop on its own would take the short way and get stuck at B.
+	{
+		FRoadNetwork Trap;
+		Trap.Nodes = {{"A", "A", true, {0, 0, 0}}, {"X", "X", true, {50, 80, 0}}, {"B", "B", true, {100, 0, 0}},
+		              {"C", "C", true, {200, 0, 0}}};
+		Trap.Roads = {Straight("A", "B", {0, 0, 0}, {100, 0, 0}), Straight("A", "X", {0, 0, 0}, {50, 80, 0}),
+		              Straight("X", "B", {50, 80, 0}, {100, 0, 0}), Straight("B", "C", {100, 0, 0}, {200, 0, 0})};
+		Trap.Turns = {{"X", 1, true, 2, true, {}}, {"B", 2, true, 3, true, {}}};
+		Trap.Index();
+		const auto Plan = Trap.Plan({"A", "B", "C"}, false);
+		Check(Plan && Plan->Legs.size() == 3 && Plan->Legs[0] == FLeg{1, true}, "it goes round by X to get on to C",
+		      Plan ? double(Plan->Legs.size()) : -1.0);
+		if (Plan)
+		{
+			const FRouteLine L = Trap.Line(*Plan);
+			Check(L.StopMetres.size() == 3 && Near(L.StopMetres[1], 2.0 * std::hypot(50.0, 80.0), 2.0) &&
+			          Near(L.StopMetres[2], L.Metres, 1e-9),
+			      "an open route's stops end at its finish", L.StopMetres.size() > 2 ? L.StopMetres[2] : -1.0);
+		}
+		size_t Stuck = 0;
+		Check(!Trap.Plan({"A", "C", "B"}, false, &Stuck) && Stuck == 2, "C is a dead end, so it's stuck at B",
+		      double(Stuck));
+		Check(!Trap.Plan({"A", "Nowhere"}, false, &Stuck) && Stuck == 1, "stuck at an unknown stop", double(Stuck));
+	}
+
+	// A loop that must not set out the shortest way: A to B is shortest by road 0, but only road 1
+	// leads back round into it; the loop out by 1 and home by 0 closes.
+	{
+		FRoadNetwork Ring;
+		Ring.Nodes = {{"A", "A", true, {0, 0, 0}}, {"B", "B", true, {100, 0, 0}}};
+		Ring.Roads = {Straight("A", "B", {0, 0, 0}, {100, 0, 0}), Straight("A", "B", {0, 0, 0}, {100, 0, 0})};
+		Ring.Roads[1].Points.insert(Ring.Roads[1].Points.begin() + 50, {50, 30, 0}); // a little longer
+		// Only up road 1 and back down road 0, and round at A from 0 into 1.
+		Ring.Turns = {{"B", 1, true, 0, false, {}}, {"A", 0, false, 1, true, {}}};
+		Ring.Index();
+		const auto Plan = Ring.Plan({"A", "B"}, true);
+		Check(Plan && Plan->Legs.size() == 2 && Plan->Legs[0] == FLeg{1, true} && Plan->Legs[1] == FLeg{0, false},
+		      "the loop sets out the way it can close", Plan ? double(Plan->Legs.size()) : -1.0);
+	}
+
+	// A turn's connector counts in the choice: two ways A to B, the shorter by road with a long
+	// detour across its junction.
+	{
+		FRoadNetwork Det;
+		Det.Nodes = {{"A", "A", true, {0, 0, 0}}, {"M", "M", true, {50, 0, 0}}, {"N", "N", true, {50, 10, 0}},
+		             {"B", "B", true, {100, 0, 0}}};
+		Det.Roads = {Straight("A", "M", {0, 0, 0}, {50, 0, 0}), Straight("M", "B", {50, 0, 0}, {100, 0, 0}),
+		             Straight("A", "N", {0, 0, 0}, {50, 10, 0}), Straight("N", "B", {50, 10, 0}, {100, 0, 0})};
+		Det.Turns = {{"M", 0, true, 1, true, {{50, 200, 0}}}, {"N", 2, true, 3, true, {}}};
+		Det.Index();
+		const auto Way = Det.Path("A", "B");
+		Check(Way && Way->size() == 2 && (*Way)[0] == FLeg{2, true}, "a long connector is avoided",
+		      Way ? double(Way->size()) : -1.0);
 	}
 
 	std::printf(Failures ? "%d FAILED\n" : "all passed\n", Failures);

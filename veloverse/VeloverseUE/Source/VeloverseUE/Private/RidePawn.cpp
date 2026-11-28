@@ -1,4 +1,9 @@
 #include "RidePawn.h"
+#include "UObject/Package.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "RideAudio.h"
 #include "RideWorldLife.h"
 #include "GameFramework/GameUserSettings.h"
@@ -355,6 +360,8 @@ void ARidePawn::BeginPlay()
 				Routes.Add(Loaded);
 			}
 		}
+		LevelRoutes = Routes.Num();
+		LoadCustomRoutes();
 		// The route chosen last, kept through "Back to the start", which reloads the level; else
 		// -RideRoute=TITLE.
 		FString Wanted = ChosenRoute;
@@ -995,6 +1002,198 @@ void ARidePawn::EndWorkout()
 	{
 		Trainer->SetTargetPower(TOptional<double>());
 	}
+}
+
+FString ARidePawn::CustomRoutesFile() { return FRideProfile::Folder() / TEXT("CustomRoutes.json"); }
+
+const Veloverse::FRoadNetwork& ARidePawn::RoadNetwork()
+{
+	if (!Net)
+	{
+		Net = Routes.IsValidIndex(0) && Routes[0] ? Routes[0]->Network() : Veloverse::FRoadNetwork();
+		UE_LOG(LogTemp, Display, TEXT("RIDE road network: %d junctions, %d roads, %d turns"),
+		       static_cast<int32>(Net->Nodes.size()), static_cast<int32>(Net->Roads.size()),
+		       static_cast<int32>(Net->Turns.size()));
+	}
+	return *Net;
+}
+
+std::optional<Veloverse::FRouteLine> ARidePawn::PlanRoute(const TArray<FString>& Stops, bool bLoop, int32* Stuck)
+{
+	std::vector<std::string> Ids;
+	for (const FString& S : Stops)
+	{
+		Ids.push_back(TCHAR_TO_UTF8(*S));
+	}
+	const Veloverse::FRoadNetwork& Roads = RoadNetwork();
+	size_t At = 0;
+	const std::optional<Veloverse::FRoutePlan> Plan = Roads.Plan(Ids, bLoop, &At);
+	if (!Plan)
+	{
+		if (Stuck)
+		{
+			// Plan counts repeated stops once; map its index back onto Stops.
+			int32 Distinct = -1, Index = 0;
+			for (int32 I = 0; I < Stops.Num(); ++I)
+			{
+				Distinct += (I == 0 || Stops[I] != Stops[I - 1]) ? 1 : 0;
+				if (Distinct == static_cast<int32>(At))
+				{
+					Index = I;
+					break;
+				}
+				Index = I;
+			}
+			*Stuck = Index;
+		}
+		return std::nullopt;
+	}
+	return Roads.Line(*Plan);
+}
+
+FString ARidePawn::StopsBlurb(const TArray<FString>& Stops, bool bLoop)
+{
+	TArray<FString> Names;
+	for (const FString& S : Stops)
+	{
+		const Veloverse::FNetNode* N = RoadNetwork().Node(TCHAR_TO_UTF8(*S));
+		const FString Name = N ? FString(UTF8_TO_TCHAR(N->Name.c_str())) : S;
+		if (Names.IsEmpty() || Names.Last() != Name)
+		{
+			Names.Add(Name);
+		}
+	}
+	if (Names.Num() > 1 && bLoop && Names.Last() == Names[0])
+	{
+		Names.Pop();
+	}
+	FString Line;
+	for (int32 I = 0; I < Names.Num(); ++I)
+	{
+		Line += (I == 0 ? TEXT("") : I == Names.Num() - 1 ? TEXT(" and ") : TEXT(", ")) + Names[I];
+	}
+	return Line + (bLoop ? TEXT(", and round to the start.") : TEXT(", one way."));
+}
+
+int32 ARidePawn::AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop)
+{
+	const std::optional<Veloverse::FRouteLine> Line = PlanRoute(Stops, bLoop);
+	if (!Line || Line->Points.size() < 2 || !Routes.IsValidIndex(0))
+	{
+		return INDEX_NONE;
+	}
+	// A title no route has yet.
+	FString Name = Title.TrimStartAndEnd().IsEmpty() ? FString(TEXT("My route")) : Title.TrimStartAndEnd();
+	const FString Base = Name;
+	for (int32 N = 2; Routes.ContainsByPredicate([&](const URideTrack* R) { return R && R->Title == Name; }); ++N)
+	{
+		Name = FString::Printf(TEXT("%s %d"), *Base, N);
+	}
+	URideTrack* Made = Routes[0]->Along(this, *Line, bLoop, Name, StopsBlurb(Stops, bLoop));
+	Routes.Add(Made);
+	CustomRoutes.Add({Name, Stops, bLoop, GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString(), Made});
+	WriteCustomRoutes();
+	UE_LOG(LogTemp, Display, TEXT("RIDE saved route %s: %.1f km through %d stops"), *Name, Line->Metres / 1000.0,
+	       Stops.Num());
+	return Routes.Num() - 1;
+}
+
+void ARidePawn::DeleteCustomRoute(int32 Index)
+{
+	if (!IsCustomRoute(Index) || Routes[Index] == Track)
+	{
+		return;
+	}
+	// By its track: routes that can't be ridden here stay in the file but not in Routes.
+	const URideTrack* Gone = Routes[Index];
+	CustomRoutes.RemoveAll([Gone](const FCustomRoute& R) { return R.Track.Get() == Gone; });
+	Routes.RemoveAt(Index);
+	WriteCustomRoutes();
+}
+
+void ARidePawn::LoadCustomRoutes()
+{
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *CustomRoutesFile()))
+	{
+		return;
+	}
+	// {"version": 1, "routes": [...]}; the first saves were the bare list.
+	TArray<TSharedPtr<FJsonValue>> Items;
+	TSharedPtr<FJsonObject> File;
+	const TArray<TSharedPtr<FJsonValue>>* Listed = nullptr;
+	if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), File) && File.IsValid() &&
+	    File->TryGetArrayField(TEXT("routes"), Listed))
+	{
+		Items = *Listed;
+	}
+	else if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Items))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE can't read %s"), *CustomRoutesFile());
+		return;
+	}
+	const FString Here = GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString();
+	for (const TSharedPtr<FJsonValue>& Item : Items)
+	{
+		const TSharedPtr<FJsonObject>* O;
+		if (!Item.IsValid() || !Item->TryGetObject(O))
+		{
+			continue;
+		}
+		FCustomRoute R;
+		(*O)->TryGetStringField(TEXT("title"), R.Title);
+		(*O)->TryGetBoolField(TEXT("loop"), R.bLoop);
+		if (!(*O)->TryGetStringField(TEXT("world"), R.World))
+		{
+			R.World = Here;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Stops;
+		if ((*O)->TryGetArrayField(TEXT("stops"), Stops))
+		{
+			for (const TSharedPtr<FJsonValue>& S : *Stops)
+			{
+				R.Stops.Add(S->AsString());
+			}
+		}
+		const std::optional<Veloverse::FRouteLine> Line =
+			R.World == Here ? PlanRoute(R.Stops, R.bLoop) : std::optional<Veloverse::FRouteLine>();
+		if (!Line || Line->Points.size() < 2)
+		{
+			// Kept in the file, for its own level or in case the roads come back; not offered.
+			UE_LOG(LogTemp, Warning, TEXT("RIDE route %s has no way through its stops"), *R.Title);
+			CustomRoutes.Add(R);
+			continue;
+		}
+		R.Track = Routes[0]->Along(this, *Line, R.bLoop, R.Title, StopsBlurb(R.Stops, R.bLoop));
+		Routes.Add(R.Track.Get());
+		CustomRoutes.Add(R);
+	}
+}
+
+void ARidePawn::WriteCustomRoutes() const
+{
+	TArray<TSharedPtr<FJsonValue>> Items;
+	for (const FCustomRoute& R : CustomRoutes)
+	{
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("title"), R.Title);
+		O->SetBoolField(TEXT("loop"), R.bLoop);
+		O->SetStringField(TEXT("world"), R.World);
+		TArray<TSharedPtr<FJsonValue>> Stops;
+		for (const FString& S : R.Stops)
+		{
+			Stops.Add(MakeShared<FJsonValueString>(S));
+		}
+		O->SetArrayField(TEXT("stops"), Stops);
+		Items.Add(MakeShared<FJsonValueObject>(O));
+	}
+	TSharedPtr<FJsonObject> File = MakeShared<FJsonObject>();
+	File->SetNumberField(TEXT("version"), 1);
+	File->SetArrayField(TEXT("routes"), Items);
+	FString Text;
+	FJsonSerializer::Serialize(File.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(CustomRoutesFile()), true);
+	FFileHelper::SaveStringToFile(Text, *CustomRoutesFile(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 FString ARidePawn::WorkoutsFolder() { return FRideProfile::Folder() / TEXT("Workouts"); }

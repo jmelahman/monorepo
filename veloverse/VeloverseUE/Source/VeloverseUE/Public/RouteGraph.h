@@ -1,13 +1,14 @@
 // The world's roads as a graph, for routes the rider makes: each road between two junctions a
 // metre apart, and every way across each junction as the built-in rides take it (written by
 // make_world_level.py's network_export into routes.json, and from there onto DA_RideTrack).
-// A route is a list of stops; between each two the shortest way that only takes real turns (never
-// back the way it came), and a loop closes through a real turn too. Plain C++ with no engine
+// A route is a list of stops, ridden in order by the shortest way overall that only takes real
+// turns (never back the way it came); a loop closes through a real turn too. Plain C++ with no engine
 // types, in metres, tested by tests/route_graph_test.cpp.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <queue>
@@ -72,7 +73,7 @@ struct FRoutePlan
 {
 	std::vector<FLeg> Legs;
 	bool bClosed = false;
-	std::vector<size_t> StopLegs; // the first leg out of each stop
+	std::vector<size_t> StopLegs; // the first leg out of each stop; Legs.size() for an open one's finish
 };
 
 struct FRouteLine
@@ -97,6 +98,16 @@ public:
 	// Call after filling the lists.
 	void Index()
 	{
+		RoadMetres.clear();
+		for (const FNetRoad& R : Roads)
+		{
+			RoadMetres.push_back(R.Metres());
+		}
+		TurnMetres.clear();
+		for (const FNetTurn& T : Turns)
+		{
+			TurnMetres.push_back(ConnectorMetres(T));
+		}
 		TurnAt.clear();
 		NodeAt.clear();
 		for (size_t I = 0; I < Turns.size(); ++I)
@@ -157,7 +168,7 @@ public:
 			{
 				continue;
 			}
-			const double M = Roads[L.Road].Metres();
+			const double M = RoadMetres[L.Road];
 			if (M < Best[State(L)])
 			{
 				Best[State(L)] = M;
@@ -185,11 +196,12 @@ public:
 			}
 			for (const FLeg Next : From(EndOf(L)))
 			{
-				if (!Turn(L, Next))
+				const FNetTurn* T = Turn(L, Next);
+				if (!T)
 				{
 					continue;
 				}
-				const double To = M + Roads[Next.Road].Metres();
+				const double To = M + TurnMetres[static_cast<size_t>(T - Turns.data())] + RoadMetres[Next.Road];
 				if (To < Best[State(Next)])
 				{
 					Best[State(Next)] = To;
@@ -201,50 +213,81 @@ public:
 		return std::nullopt;
 	}
 
-	// A route through the stops in order, and back to the first if bLoop. Repeated stops in a row
-	// count once. None if a stop is unknown or there's no way through.
-	std::optional<FRoutePlan> Plan(std::vector<std::string> Stops, bool bLoop) const
+	// A route through the stops in order, and back to the first if bLoop: the shortest one overall,
+	// so a stop is never come into by a way that can't go on to the next. Repeated stops in a row
+	// count once. None if a stop is unknown or there's no way through; then Stuck, if given, is the
+	// first stop it can't get on to (the last for a loop that can't close).
+	std::optional<FRoutePlan> Plan(std::vector<std::string> Stops, bool bLoop, size_t* Stuck = nullptr) const
 	{
 		Stops.erase(std::unique(Stops.begin(), Stops.end()), Stops.end());
 		if (bLoop && Stops.size() > 1 && Stops.front() == Stops.back())
 		{
 			Stops.pop_back();
 		}
+		if (Stuck)
+		{
+			*Stuck = 0;
+		}
 		if (Stops.size() < 2)
 		{
 			return std::nullopt;
 		}
-		for (const std::string& S : Stops)
+		for (size_t I = 0; I < Stops.size(); ++I)
 		{
-			if (!Node(S))
+			if (!Node(Stops[I]))
 			{
+				if (Stuck)
+				{
+					*Stuck = I;
+				}
 				return std::nullopt;
 			}
 		}
-		FRoutePlan Route;
-		Route.bClosed = bLoop;
-		for (size_t I = 1; I < Stops.size(); ++I)
-		{
-			const std::optional<FLeg> After = Route.Legs.empty() ? std::nullopt : std::optional<FLeg>(Route.Legs.back());
-			const auto Way = Path(Stops[I - 1], Stops[I], After);
-			if (!Way)
-			{
-				return std::nullopt;
-			}
-			Route.StopLegs.push_back(Route.Legs.size());
-			Route.Legs.insert(Route.Legs.end(), Way->begin(), Way->end());
-		}
+		// A loop is ridden back to its first stop and must turn into the leg it set out on, so try
+		// each way out of the start.
+		std::vector<std::string> Targets = Stops;
 		if (bLoop)
 		{
-			const auto Way = Path(Stops.back(), Stops.front(), Route.Legs.back(), Route.Legs.front());
-			if (!Way)
-			{
-				return std::nullopt;
-			}
-			Route.StopLegs.push_back(Route.Legs.size());
-			Route.Legs.insert(Route.Legs.end(), Way->begin(), Way->end());
+			Targets.push_back(Stops.front());
 		}
-		return Route;
+		std::optional<FRoutePlan> Best;
+		double BestMetres = INFINITY;
+		size_t Reached = 1;
+		for (const FLeg First : From(Stops.front()))
+		{
+			double Metres = 0.0;
+			size_t Got = 1;
+			auto Legs = Search(Targets, First, bLoop ? std::optional<FLeg>(First) : std::nullopt, Metres, Got);
+			Reached = std::max(Reached, Got);
+			if (Legs && Metres < BestMetres)
+			{
+				BestMetres = Metres;
+				FRoutePlan Route;
+				Route.bClosed = bLoop;
+				Route.Legs = std::move(*Legs);
+				// Each stop's first leg out, found by riding the legs.
+				size_t Next = 1;
+				Route.StopLegs.push_back(0);
+				for (size_t I = 0; I < Route.Legs.size() && Next < Targets.size(); ++I)
+				{
+					if (EndOf(Route.Legs[I]) == Targets[Next])
+					{
+						Route.StopLegs.push_back(I + 1);
+						++Next;
+					}
+				}
+				if (bLoop)
+				{
+					Route.StopLegs.pop_back(); // the finish is the start
+				}
+				Best = std::move(Route);
+			}
+		}
+		if (!Best && Stuck)
+		{
+			*Stuck = std::min(Reached, Stops.size() - 1);
+		}
+		return Best;
 	}
 
 	// The plan's road a metre apart, its islands as stretches and where each stop falls.
@@ -288,7 +331,7 @@ public:
 					for (const FPoint3& P : T->Points)
 					{
 						Src.push_back(P);
-						Island.push_back(Island.back());
+						Island.push_back(Island.empty() ? NameIndex("") : Island.back());
 					}
 				}
 			}
@@ -330,7 +373,7 @@ public:
 		}
 		for (const size_t Leg : Route.StopLegs)
 		{
-			Out.StopMetres.push_back(Leg < LegStart.size() ? S[LegStart[Leg]] : 0.0);
+			Out.StopMetres.push_back(Leg < LegStart.size() ? S[LegStart[Leg]] : Out.Metres);
 		}
 		// The islands in runs, the short ones folded into the longer neighbour.
 		std::vector<std::pair<int, double>> Runs;
@@ -385,6 +428,95 @@ public:
 	}
 
 private:
+	// From the end of the road the turn comes off, along its connector, to the mouth of the next.
+	double ConnectorMetres(const FNetTurn& T) const
+	{
+		if (T.Points.empty() || T.From < 0 || T.To < 0 || static_cast<size_t>(T.From) >= Roads.size() ||
+		    static_cast<size_t>(T.To) >= Roads.size() || Roads[T.From].Points.empty() || Roads[T.To].Points.empty())
+		{
+			return 0.0;
+		}
+		const FNetRoad &In = Roads[T.From], &Out = Roads[T.To];
+		std::vector<FPoint3> Run;
+		Run.push_back(T.bFromB ? In.Points.back() : In.Points.front());
+		Run.insert(Run.end(), T.Points.begin(), T.Points.end());
+		Run.push_back(T.bToA ? Out.Points.front() : Out.Points.back());
+		double M = 0.0;
+		for (size_t I = 1; I < Run.size(); ++I)
+		{
+			M += std::hypot(Run[I].X - Run[I - 1].X, Run[I].Y - Run[I - 1].Y);
+		}
+		return M;
+	}
+
+	// Dijkstra over (targets reached, leg): from leg First out of Targets[0] through every target
+	// in order, and into Into at the end if given. Got is the most targets any way reached.
+	std::optional<std::vector<FLeg>> Search(const std::vector<std::string>& Targets, FLeg First,
+	                                        std::optional<FLeg> Into, double& Metres, size_t& Got) const
+	{
+		const size_t Legs = Roads.size() * 2, N = Targets.size();
+		auto LegOf = [](size_t S) { return FLeg{static_cast<int>(S / 2), (S & 1) != 0}; };
+		auto LegState = [](FLeg L) { return static_cast<size_t>(L.Road) * 2 + (L.bForward ? 1 : 0); };
+		// After riding a leg, how many targets are reached: its end may be the next one.
+		auto Advance = [&](size_t K, FLeg L) { return K < N && EndOf(L) == Targets[K] ? K + 1 : K; };
+		std::vector<double> Best(Legs * (N + 1), INFINITY);
+		std::vector<size_t> Back(Legs * (N + 1), SIZE_MAX);
+		using FItem = std::pair<double, size_t>;
+		std::priority_queue<FItem, std::vector<FItem>, std::greater<>> Queue;
+		const size_t Start = Advance(1, First) * Legs + LegState(First);
+		Best[Start] = RoadMetres[First.Road];
+		Queue.push({Best[Start], Start});
+		Got = 1;
+		while (!Queue.empty())
+		{
+			const auto [M, S] = Queue.top();
+			Queue.pop();
+			if (M > Best[S])
+			{
+				continue;
+			}
+			const size_t K = S / Legs;
+			const FLeg L = LegOf(S % Legs);
+			Got = std::max(Got, K);
+			// Done at the last target, and for a loop only by a way that turns into its first leg;
+			// one that can't rides on round and comes back to it.
+			if (K == N && EndOf(L) == Targets.back() && (!Into || Turn(L, *Into)))
+			{
+				Metres = M;
+				if (Into)
+				{
+					const FNetTurn* T = Turn(L, *Into);
+					Metres += TurnMetres[static_cast<size_t>(T - Turns.data())];
+				}
+				std::vector<FLeg> Way;
+				for (size_t At = S; At != SIZE_MAX; At = Back[At])
+				{
+					Way.push_back(LegOf(At % Legs));
+				}
+				std::reverse(Way.begin(), Way.end());
+				return Way;
+			}
+			for (const FLeg Next : From(EndOf(L)))
+			{
+				const FNetTurn* T = Turn(L, Next);
+				if (!T)
+				{
+					continue;
+				}
+				const size_t To = Advance(K, Next) * Legs + LegState(Next);
+				const double D = M + TurnMetres[static_cast<size_t>(T - Turns.data())] + RoadMetres[Next.Road];
+				if (D < Best[To])
+				{
+					Best[To] = D;
+					Back[To] = S;
+					Queue.push({D, To});
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
+	std::vector<double> RoadMetres, TurnMetres;
 	std::map<std::tuple<int, bool, int, bool>, size_t> TurnAt;
 	std::map<std::string, size_t> NodeAt;
 	std::map<std::string, std::vector<FLeg>> Leaving;

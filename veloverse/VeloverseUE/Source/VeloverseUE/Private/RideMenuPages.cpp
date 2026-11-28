@@ -2,6 +2,7 @@
 // widen it: C.W). RideMenu.cpp keeps the state they show and runs what their hits do.
 #include <algorithm>
 
+#include "Algo/Reverse.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -434,6 +435,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		};
 		Y += 96.f;
 	}
+	// Under the list: a route of the rider's own, through junctions picked on the map.
+	if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty() && Y + 56.f <= 1040.f)
+	{
+		C.Button(TEXT("route_make"), Margin, Y + 4.f, ListW, 52.f, TEXT("Make a route"), EButton::Outline,
+		         [M] { M->OpenRouteBuilder(); }, Icons::Route, 17.f, false, 14.f);
+	}
 
 	const FRouteSurvey* S = Pawn->Routes.IsValidIndex(Chosen) ? SurveyOf(Pawn->Routes[Chosen]) : nullptr;
 	if (!S)
@@ -662,8 +669,27 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		         bRiding ? M->Controller()->Resume() : M->Controller()->Ride();
 	         },
 	         nullptr, 28.f, true, 14.f);
-	C.Button(TEXT("check"), Dx, 802.f, Dw, 44.f, TEXT("Check trainer"), EButton::Quiet,
+	// A route of the rider's own can be deleted, unless it's the one being ridden.
+	const bool bDeletable = Pawn->IsCustomRoute(Chosen) && Pawn->Routes[Chosen] != Pawn->Track;
+	const float CheckW = bDeletable ? (Dw - 12.f) * 0.5f : Dw;
+	C.Button(TEXT("check"), Dx, 802.f, CheckW, 44.f, TEXT("Check trainer"), EButton::Quiet,
 	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 16.f);
+	if (bDeletable)
+	{
+		C.Button(TEXT("route_delete"), Dx + CheckW + 12.f, 802.f, CheckW, 44.f, TEXT("Delete route"), EButton::Quiet,
+		         [M, Chosen]
+		         {
+			         if (ARidePawn* R = M->Rider(); R && R->Routes.IsValidIndex(Chosen))
+			         {
+				         const URideTrack* Gone = R->Routes[Chosen];
+				         R->DeleteCustomRoute(Chosen);
+				         M->Surveys.RemoveAll([Gone](const FRouteSurvey& X) { return X.Track.Get() == Gone; });
+				         M->PendingRoute = INDEX_NONE;
+				         M->PendingStart = 0;
+			         }
+		         },
+		         Icons::Close, 16.f);
+	}
 
 	// The climb, along the route, under it in the islands' colours.
 	const float Ex = DetailX + 76.f, Ew = FMath::Max(RightEdge - Ex, 200.f), Ey = 888.f, Eh = 118.f;
@@ -3279,7 +3305,7 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 		const bool bTyped = !DraftName.IsEmpty();
 		const FString Shown = bTyped ? DraftName : DraftTitle();
 		const float Tw = P.Text(Margin + 18.f, NameY + 48.f, P.Fit(Shown, F, NameW - 48.f), F, bTyped ? Ink : Faint);
-		if (bOn && FMath::Fmod(C.Now, 1.0) < 0.6)
+		if (bOn && FMath::Fmod(C.Time, 1.0) < 0.6)
 		{
 			P.Rect(Margin + 18.f + (bTyped ? Tw : 0.f) + 2.f, NameY + 30.f, 2.f, 24.f, C.Accent);
 		}
@@ -3584,5 +3610,342 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 			         M->DraftSelected = FMath::Max(0, Sel - 1);
 		         },
 		         nullptr, 15.f, false, 10.f);
+	}
+}
+
+// ---- The route builder ---------------------------------------------------------------------------
+
+// The rider's own route: junctions picked on the map in order, the way through them planned over
+// real turns only, and its distance, climb and profile shown as it grows.
+void URideMenu::PaintRouteBuilder(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	ARidePawn* Pawn = C.Pawn;
+	Shade(P, C.W, 0.72f);
+	PaintHeader(C, TEXT("Make a route"));
+	if (!Pawn || !Pawn->Routes.IsValidIndex(0) || !Pawn->Routes[0])
+	{
+		return;
+	}
+	const URideTrack* Net = Pawn->Routes[0];
+	const FRoutePreview& R = RoutePreview;
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
+	auto NameOf = [Pawn](const FString& Id)
+	{
+		const Veloverse::FNetNode* N = Pawn->RoadNetwork().Node(TCHAR_TO_UTF8(*Id));
+		return N ? FString(UTF8_TO_TCHAR(N->Name.c_str())) : Id;
+	};
+
+	// Top right: save, or leave with the stops kept.
+	{
+		const float SaveW = 220.f;
+		const bool bCan = R.bOk;
+		C.Button(TEXT("rb_save"), RightEdge - SaveW, 50.f, SaveW, 48.f, TEXT("Save route"),
+		         bCan ? EButton::Primary : EButton::Outline, [M] { M->SaveRouteDraft(); }, Icons::Check, 17.f);
+		const float CancelW = C.ButtonWidth(TEXT("Cancel"), 17.f, false);
+		C.Button(TEXT("rb_cancel"), RightEdge - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f, TEXT("Cancel"),
+		         EButton::Quiet, [M] { M->GoBack(); }, nullptr, 17.f);
+	}
+
+	// Left: the map, every road faint, the route over it, and a pin at each junction.
+	const float MapX = Margin, MapY = 124.f;
+	const float MapMaxH = 1036.f - MapY;
+	const float MapMaxW = FMath::Clamp((RightEdge - Margin) * 0.52f, 480.f, 980.f);
+	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), MapMaxH / FMath::Max(MapHeight, 1.f));
+	const float Mw = MapTexture ? MapWidth * K : MapMaxW;
+	const float Mh = MapTexture ? MapHeight * K : MapMaxH;
+	auto Px = [&](const FVector2f& Pt) { return FVector2f(MapX + Pt.X * K, MapY + Pt.Y * K); };
+	auto ToPx = [&](const TArray<FVector2f>& Points)
+	{
+		TArray<FVector2f> Out;
+		Out.Reserve(Points.Num());
+		for (const FVector2f& Pt : Points)
+		{
+			Out.Add(Px(Pt));
+		}
+		return Out;
+	};
+	if (MapTexture)
+	{
+		MapBrush.OutlineSettings = FSlateBrushOutlineSettings(16.f * P.S);
+		MapBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		P.Image(MapX, MapY, Mw, Mh, &MapBrush);
+		P.Border(MapX, MapY, Mw, Mh, 16.f, InkA(0.14f));
+	}
+	else
+	{
+		C.Panel(MapX, MapY, Mw, Mh);
+	}
+	if (Net->NetNodes.IsEmpty())
+	{
+		P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f, TEXT("This world has no roads to make routes over yet."),
+		       P.Font("Medium", 18.f), Muted, EAlign::Centre);
+		return;
+	}
+	for (const TArray<FVector2f>& Road : NetMap)
+	{
+		const TArray<FVector2f> Line = ToPx(Road);
+		P.Lines(Line, WithAlpha(Night, 0.55f), 5.f);
+		P.Lines(Line, InkA(0.42f), 2.f);
+	}
+	if (R.bOk && R.Map.Num() > 1)
+	{
+		const TArray<FVector2f> Road = ToPx(R.Map);
+		P.Lines(Road, WithAlpha(Night, 0.85f), 7.5f);
+		int32 Island = 0;
+		TArray<FVector2f> Run;
+		for (int32 I = 0; I < Road.Num(); ++I)
+		{
+			const float Share = static_cast<float>(I) / (Road.Num() - 1);
+			Run.Add(Road[I]);
+			if (Island + 1 < R.Islands.Num() && R.Islands[Island + 1].Key <= Share)
+			{
+				P.Lines(Run, IslandColour(R.Islands[Island].Value), 4.f);
+				Run = {Road[I]};
+				++Island;
+			}
+		}
+		P.Lines(Run, R.Islands.IsValidIndex(Island) ? IslandColour(R.Islands[Island].Value) : C.Accent, 4.f);
+		// Which way round: an arrowhead a little after the start.
+		const int32 To = FMath::Min(FMath::Max(Road.Num() / 40, 2), Road.Num() - 1);
+		const FVector2f Along = (Road[To] - Road[To - 1]).GetSafeNormal();
+		if (!Along.IsNearlyZero())
+		{
+			const FVector2f Side(-Along.Y, Along.X), Tip = Road[To] + Along * 6.f;
+			const TArray<FVector2f> Head = {Tip - Along * 11.f + Side * 8.f, Tip, Tip - Along * 11.f - Side * 8.f};
+			P.Lines(Head, WithAlpha(Night, 0.85f), 6.f);
+			P.Lines(Head, Ink, 2.6f);
+		}
+	}
+	for (const TPair<FString, FVector2f>& L : MapLabels)
+	{
+		P.Text(MapX + L.Value.X * K, MapY + L.Value.Y * K, L.Key.ToUpper(), P.Font("Bold", 13.f, 0.18f), InkA(0.5f),
+		       EAlign::Centre);
+	}
+	// The pins: a junction to add; the last stop again takes it off. Stops show their number.
+	const FString LastStop = RouteStops.IsEmpty() ? FString() : RouteStops.Last();
+	FString HotName;
+	FVector2f HotAt;
+	for (int32 I = 0; I < Net->NetNodes.Num(); ++I)
+	{
+		const FRideNetNode& N = Net->NetNodes[I];
+		if (!N.bNamed)
+		{
+			continue;
+		}
+		const FVector2f At = Px(OnMap(N.Position));
+		const FString Key = FString::Printf(TEXT("rb_pin%d"), I);
+		const float L = C.Lift(Key);
+		const int32 First = RouteStops.IndexOfByKey(N.Id);
+		const bool bStop = First != INDEX_NONE;
+		const bool bStuck = R.Stuck != INDEX_NONE && RouteStops.IsValidIndex(R.Stuck) && RouteStops[R.Stuck] == N.Id;
+		const float Rad = (bStop ? 13.f : 8.f) + 3.f * L;
+		P.Disc(At.X, At.Y, Rad + 3.f, WithAlpha(Night, 0.85f));
+		P.Disc(At.X, At.Y, Rad, bStuck ? Hex(0xF0503C) : bStop ? C.Accent : Ink);
+		if (bStop)
+		{
+			P.Text(At.X, Mid(At.Y, 13.f), FString::FromInt(First + 1), P.Font("Bold", 13.f), C.OnAccent, EAlign::Centre);
+		}
+		if (L > 0.01f || bStop)
+		{
+			HotName = L > 0.01f ? N.Name : HotName;
+			HotAt = L > 0.01f ? At : HotAt;
+		}
+		C.Ring(Key, At.X - 18.f, At.Y - 18.f, 36.f, 36.f, 18.f);
+		const FString Id = N.Id;
+		C.Hit(Key, At.X - 18.f, At.Y - 18.f, 36.f, 36.f).OnClick = [M, Id, LastStop]
+		{
+			if (Id == LastStop)
+			{
+				M->RouteStops.Pop();
+			}
+			else if (M->RouteStops.Num() > 1 && Id == M->RouteStops[0])
+			{
+				M->bRouteLoop = true; // back to the start closes it, as on any route map
+			}
+			else if (M->RouteStops.Num() < 12)
+			{
+				M->RouteStops.Add(Id);
+			}
+			M->PlanDraftRoute();
+		};
+	}
+	// The hovered pin's name, in a tag beside it.
+	if (!HotName.IsEmpty())
+	{
+		const FString Text = HotName.ToUpper();
+		const FSlateFontInfo F = P.Font("Bold", 13.f, 0.14f);
+		const float Tw = P.Width(Text, F);
+		const bool bLeft = HotAt.X + 24.f + Tw > MapX + Mw - 12.f;
+		const float Lx = bLeft ? HotAt.X - 24.f - Tw : HotAt.X + 24.f;
+		P.Round(Lx - 8.f, HotAt.Y - 13.f, Tw + 16.f, 26.f, 6.f, WithAlpha(Night, 0.85f));
+		P.Text(Lx, Mid(HotAt.Y, 13.f), Text, F, Ink);
+	}
+
+	// Right: the name, the way round, what it adds up to, the stops and the climb.
+	const float Ex = MapX + Mw + 40.f, Ew = FMath::Max(RightEdge - Ex, 360.f);
+	float Y = MapY;
+	{
+		const float NameH = 64.f;
+		const bool bOn = bRouteNaming;
+		const float L = C.Lift(TEXT("rb_name"));
+		P.Round(Ex, Y, Ew, NameH, 12.f, InkA(bOn ? 0.10f : 0.05f + 0.05f * L));
+		P.Border(Ex, Y, Ew, NameH, 12.f, bOn ? C.Accent : InkA(0.16f + 0.08f * L), bOn ? 2.f : 1.f);
+		Label(P, Ex + 18.f, Y + 22.f, bOn ? TEXT("Name: type, then Enter") : TEXT("Name"), bOn ? C.Accent : Muted,
+		      EAlign::Left, 11.f);
+		const FSlateFontInfo F = P.Font("Bold", 21.f);
+		const bool bTyped = !RouteName.IsEmpty();
+		const FString Shown = bTyped ? RouteName : RouteTitle();
+		const float Tw = P.Text(Ex + 18.f, Y + 48.f, P.Fit(Shown, F, Ew - 48.f), F, bTyped ? Ink : Faint);
+		if (bOn && FMath::Fmod(C.Time, 1.0) < 0.6)
+		{
+			P.Rect(Ex + 18.f + (bTyped ? Tw : 0.f) + 2.f, Y + 30.f, 2.f, 24.f, C.Accent);
+		}
+		C.Ring(TEXT("rb_name"), Ex, Y, Ew, NameH, 12.f);
+		C.Hit(TEXT("rb_name"), Ex, Y, Ew, NameH).OnClick = [M] { M->bRouteNaming = !M->bRouteNaming; };
+		Y += NameH + 24.f;
+	}
+	C.Segmented(TEXT("rb_loop"), Ex, Y, {TEXT("Loop"), TEXT("One way")}, bRouteLoop ? 0 : 1,
+	            [M](int32 I)
+	            {
+		            M->bRouteLoop = I == 0;
+		            M->PlanDraftRoute();
+	            },
+	            42.f, 15.f, 120.f);
+	Y += 52.f + 44.f;
+	{
+		const float Col = Ew / 3.f;
+		const bool bShow = R.bOk;
+		Stat(P, Ex, Y, bShow ? U::Number(U::Long(R.Km * 1000.0), 1) : FString(TEXT("-")), bShow ? U::LongUnit() : TEXT(""),
+		     TEXT("Distance"), 36.f);
+		Stat(P, Ex + Col, Y, bShow ? Thousands(U::Height(R.Climb)) : FString(TEXT("-")), bShow ? U::HeightUnit() : TEXT(""),
+		     TEXT("Climbing"), 36.f);
+		Stat(P, Ex + 2.f * Col, Y, FString::FromInt(RouteStops.Num()), TEXT(""), TEXT("Stops"), 36.f);
+		Y += 58.f;
+	}
+
+	// The stops in order, each with a way to take it off.
+	const float ProfileH = 150.f, ProfileTop = 1036.f - ProfileH;
+	const float ListTop = Y + 8.f, ListBottom = ProfileTop - 64.f;
+	Label(P, Ex, ListTop, TEXT("Stops, in order"));
+	const float RowsTop = ListTop + 14.f;
+	const int32 Count = RouteStops.Num();
+	if (Count == 0)
+	{
+		P.Wrap(Ex, RowsTop + 34.f, Ew, 26.f,
+		       TEXT("Pick junctions on the map in the order to ride them. Two or more make a route; a loop comes "
+		            "back round to the first."),
+		       P.Font("Medium", 17.f), Soft, 3);
+	}
+	const float RowGap = 6.f;
+	const float RowH = Count > 0 ? FMath::Clamp((ListBottom - RowsTop - RowGap * (Count - 1)) / Count, 30.f, 48.f) : 48.f;
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const float Ry = RowsTop + I * (RowH + RowGap);
+		const bool bStuck = I == R.Stuck;
+		P.Round(Ex, Ry, Ew, RowH, 10.f, WithAlpha(Night, 0.6f));
+		P.Border(Ex, Ry, Ew, RowH, 10.f, bStuck ? Hex(0xF0503C) : InkA(0.10f));
+		P.Disc(Ex + 24.f, Ry + RowH * 0.5f, 12.f, bStuck ? Hex(0xF0503C) : C.Accent);
+		P.Text(Ex + 24.f, Mid(Ry + RowH * 0.5f, 13.f), FString::FromInt(I + 1), P.Font("Bold", 13.f), C.OnAccent,
+		       EAlign::Centre);
+		P.Text(Ex + 48.f, Mid(Ry + RowH * 0.5f, 17.f), P.Fit(NameOf(RouteStops[I]), P.Font("Bold", 17.f), Ew - 200.f),
+		       P.Font("Bold", 17.f), Ink);
+		if (R.bOk && R.StopShares.IsValidIndex(I))
+		{
+			P.Text(Ex + Ew - 56.f, Mid(Ry + RowH * 0.5f, 14.f), U::Distance(R.StopShares[I] * R.Km * 1000.0),
+			       P.Font("Medium", 14.f), Muted, EAlign::Right);
+		}
+		const FString Key = FString::Printf(TEXT("rb_del%d"), I);
+		const float L = C.Lift(Key);
+		P.Round(Ex + Ew - 44.f, Ry + RowH * 0.5f - 16.f, 32.f, 32.f, 8.f, InkA(0.08f + 0.12f * L));
+		P.Icon(Icons::Close, Ex + Ew - 38.f, Ry + RowH * 0.5f - 10.f, 20.f, L > 0.01f ? Ink : Soft);
+		C.Ring(Key, Ex + Ew - 44.f, Ry + RowH * 0.5f - 16.f, 32.f, 32.f, 8.f);
+		C.Hit(Key, Ex + Ew - 44.f, Ry + RowH * 0.5f - 16.f, 32.f, 32.f).OnClick = [M, I]
+		{
+			if (M->RouteStops.IsValidIndex(I))
+			{
+				M->RouteStops.RemoveAt(I);
+				M->PlanDraftRoute();
+			}
+		};
+	}
+	// Why it can't be ridden yet.
+	if (R.Stuck != INDEX_NONE && RouteStops.IsValidIndex(R.Stuck))
+	{
+		const FString Why = R.bNoWayHome ? TEXT("There's no way from the last stop back round to the first. Try one way.")
+		                          : FString::Printf(TEXT("There's no way on to %s from the stop before it."),
+		                                            *NameOf(RouteStops[R.Stuck]));
+		P.Text(Ex, ListBottom + 26.f, P.Fit(Why, P.Font("Medium", 16.f), Ew), P.Font("Medium", 16.f), Hex(0xF0503C));
+	}
+	else if (Count > 0)
+	{
+		const float Bw = C.ButtonWidth(TEXT("Clear"), 15.f, false, 20.f);
+		C.Button(TEXT("rb_clear"), Ex + Ew - Bw, ListBottom + 8.f, Bw, 38.f, TEXT("Clear"), EButton::Quiet,
+		         [M]
+		         {
+			         M->RouteStops.Reset();
+			         M->PlanDraftRoute();
+		         },
+		         nullptr, 15.f);
+		// The other way round: the climbs come the other way.
+		if (Count > 1)
+		{
+			const float Rw = C.ButtonWidth(TEXT("Reverse"), 15.f, false, 20.f);
+			C.Button(TEXT("rb_reverse"), Ex + Ew - Bw - 8.f - Rw, ListBottom + 8.f, Rw, 38.f, TEXT("Reverse"),
+			         EButton::Quiet,
+			         [M]
+			         {
+				         if (M->bRouteLoop)
+				         {
+					         // Same start: reverse the stops after it.
+					         Algo::Reverse(M->RouteStops.GetData() + 1, M->RouteStops.Num() - 1);
+				         }
+				         else
+				         {
+					         Algo::Reverse(M->RouteStops);
+				         }
+				         M->PlanDraftRoute();
+			         },
+			         nullptr, 15.f);
+		}
+	}
+
+	// The climb along it, in its islands' colours.
+	Label(P, Ex, ProfileTop - 14.f, TEXT("Elevation"));
+	const float Py = ProfileTop + 4.f, Ph = ProfileH - 34.f;
+	if (R.bOk && R.Heights.Num() > 1)
+	{
+		float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
+		for (const float H : R.Heights)
+		{
+			Lo = FMath::Min(Lo, H);
+			Hi = FMath::Max(Hi, H);
+		}
+		Hi = FMath::Max(Hi, Lo + 20.f);
+		const int32 N = R.Heights.Num();
+		for (int32 I = 0; I < R.Islands.Num(); ++I)
+		{
+			const float From = R.Islands[I].Key, To = I + 1 < R.Islands.Num() ? R.Islands[I + 1].Key : 1.f;
+			const TArray<FVector2f> Span = Plot(R.Heights, N, Ex, Py, Ew, Ph, Lo, Hi, FMath::FloorToInt32(From * (N - 1)),
+			                                    FMath::CeilToInt32(To * (N - 1)));
+			P.Area(Span, Py + Ph, WithAlpha(IslandColour(R.Islands[I].Value), 0.38f));
+		}
+		P.Lines(Plot(R.Heights, N, Ex, Py, Ew, Ph, Lo, Hi), Ink, 2.f);
+		for (const float Share : R.StopShares)
+		{
+			const float Sx = Ex + Ew * Share;
+			P.Dashed({FVector2f(Sx, Py - 4.f), FVector2f(Sx, Py + Ph)}, InkA(0.35f), 1.2f, 4.f, 4.f);
+		}
+		P.Lines({FVector2f(Ex, Py + Ph), FVector2f(Ex + Ew, Py + Ph)}, InkA(0.2f), 1.f);
+		P.Text(Ex, Py + Ph + 24.f, U::Distance(0.0, 0), P.Font("Medium", 13.f), Muted);
+		P.Text(Ex + Ew, Py + Ph + 24.f, U::Distance(R.Km * 1000.0, 0), P.Font("Medium", 13.f), Muted, EAlign::Right);
+	}
+	else
+	{
+		P.Round(Ex, Py, Ew, Ph, 10.f, InkA(0.04f));
+		P.Text(Ex + Ew * 0.5f, Mid(Py + Ph * 0.5f, 15.f), TEXT("Its climb shows here."), P.Font("Medium", 15.f), Muted,
+		       EAlign::Centre);
 	}
 }
