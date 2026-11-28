@@ -720,10 +720,10 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			}
 		};
 		C.Ring(ModeKey, Dx, RowY, ModeW, RowH, 12.f);
-		FHit& Mh = C.Hit(ModeKey, Dx, RowY, ModeW, RowH);
-		Mh.OnClick = [StepMode] { StepMode(1); };
-		Mh.OnLeft = [StepMode] { StepMode(-1); };
-		Mh.OnRight = [StepMode] { StepMode(1); };
+		FHit& ModeHit = C.Hit(ModeKey, Dx, RowY, ModeW, RowH);
+		ModeHit.OnClick = [StepMode] { StepMode(1); };
+		ModeHit.OnLeft = [StepMode] { StepMode(-1); };
+		ModeHit.OnRight = [StepMode] { StepMode(1); };
 		if (PacerModeVal > 0)
 		{
 			const float WkgX = Dx + ModeW + 8.f;
