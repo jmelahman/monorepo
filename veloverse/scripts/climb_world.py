@@ -30,6 +30,7 @@ plugin's Nanite-assembly trees) can't be instanced, so it is placed as an actor 
 within OC_NEAR metres of the road (default 60); beyond that there are none.
 """
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -1745,10 +1746,16 @@ def _feature_asphalt(folder):
 
 
 def _feature_mesh(name, folder):
-    """feat_<name>.gltf from the source, imported with Nanite off (thin parts: cables, lattice)."""
+    """feat_<name>.gltf from the source, imported with Nanite off (thin parts: cables, lattice).
+    Each version of the file goes in a folder of its own, named by its hash: a reimport over the
+    old assets replaced the mesh but kept its textures and materials, so v167's darkened brick
+    never reached the engine (the walk-ups' Textures still dated from v166)."""
+    path = f"{SRC}/feat_{name}.gltf"
+    with open(path, "rb") as f:
+        digest = hashlib.sha1(f.read()).hexdigest()[:10]
     task = unreal.AssetImportTask()
-    task.filename = f"{SRC}/feat_{name}.gltf"
-    task.destination_path = folder
+    task.filename = path
+    task.destination_path = f"{folder}/v{digest}"
     task.destination_name = f"SM_feat_{name}"
     task.replace_existing = True
     task.automated = True
