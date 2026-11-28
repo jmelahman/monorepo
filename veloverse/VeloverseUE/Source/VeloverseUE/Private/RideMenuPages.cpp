@@ -2128,8 +2128,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		       P.Font("Medium", 12.f), Muted, Q == 0 ? EAlign::Left : Q == 4 ? EAlign::Right : EAlign::Centre);
 	}
 
-	// Bottom zone cards: 3-column on wide screens (>= 1260), 2+1 stacked rows on medium screens,
-	// or 1-column stacked on narrow screens (< 780) — scrolled cleanly with the mouse wheel.
+	// Bottom zone cards: 3-column on wide/standard screens (>= 1000), 2+1 with Power zones &
+	// Power curve adjacent on Row 1 (>= 780), or 1-column stacked on narrow screens (< 780).
 	const float CardGap = 20.f;
 	const float CardH = 316.f;
 	const float Row1Y = TracesTop + 428.f;
@@ -2137,34 +2137,34 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	float Hx = X0 + 540.f, Hy = Row1Y, Hw = 420.f;
 	float Ex = Hx + Hw + CardGap, Ey0 = Row1Y, Ew = FMath::Max(RightEdge - Ex, 300.f);
 	float ContentBottomUnscrolled = 0.f;
-	if (DetailW >= 1260.f)
+	if (DetailW >= 1000.f)
 	{
 		Pw = FMath::RoundToFloat((DetailW - 2.f * CardGap) * 0.36f);
-		Hw = FMath::RoundToFloat((DetailW - 2.f * CardGap) * 0.31f);
-		Ew = DetailW - 2.f * CardGap - Pw - Hw;
+		Ew = FMath::RoundToFloat((DetailW - 2.f * CardGap) * 0.33f);
+		Hw = DetailW - 2.f * CardGap - Pw - Ew;
 		Px = X0;
-		Hx = Px + Pw + CardGap;
-		Ex = Hx + Hw + CardGap;
+		Ex = Px + Pw + CardGap;
+		Hx = Ex + Ew + CardGap;
 		ContentBottomUnscrolled = (Row1Y + ScrollY) + CardH + 12.f;
 	}
 	else if (DetailW >= 780.f)
 	{
 		Pw = FMath::RoundToFloat((DetailW - CardGap) * 0.52f);
-		Hw = DetailW - CardGap - Pw;
+		Ew = DetailW - CardGap - Pw;
 		Px = X0;
-		Hx = Px + Pw + CardGap;
-		Ex = X0;
-		Ey0 = Row1Y + CardH + CardGap;
-		Ew = DetailW;
-		ContentBottomUnscrolled = (Ey0 + ScrollY) + CardH + 12.f;
+		Ex = Px + Pw + CardGap;
+		Hx = X0;
+		Hy = Row1Y + CardH + CardGap;
+		Hw = DetailW;
+		ContentBottomUnscrolled = (Hy + ScrollY) + CardH + 12.f;
 	}
 	else
 	{
 		Pw = Hw = Ew = DetailW;
 		Px = Hx = Ex = X0;
-		Hy = Row1Y + CardH + CardGap;
-		Ey0 = Hy + CardH + CardGap;
-		ContentBottomUnscrolled = (Ey0 + ScrollY) + CardH + 12.f;
+		Ey0 = Row1Y + CardH + CardGap;
+		Hy = Ey0 + CardH + CardGap;
+		ContentBottomUnscrolled = (Hy + ScrollY) + CardH + 12.f;
 	}
 	ReviewScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 
@@ -2179,21 +2179,24 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		ZoneMost = FMath::Max(ZoneMost, Z);
 		ZoneAll += Z;
 	}
-	const float BarX = Px + 156.f;
-	const float BarW = FMath::Max(60.f, Pw - 156.f - 136.f);
+	const bool bCompactZones = Pw < 400.f;
+	const float BarX = Px + (bCompactZones ? 142.f : 156.f);
+	const float BarW = FMath::Max(50.f, Pw - (bCompactZones ? 142.f + 122.f : 156.f + 136.f));
 	for (int32 Z = 0; Z < 7; ++Z)
 	{
 		const float Zy = Py + 68.f + Z * 32.f;
 		const FLinearColor Colour = Hex(ZoneHex[Z]);
 		P.Text(Px + 24.f, Mid(Zy, 14.f), FString::Printf(TEXT("Z%d"), Z + 1), P.Font("Bold", 14.f), Colour);
-		P.Text(Px + 56.f, Mid(Zy, 14.f), P.Fit(ZoneNames[Z], P.Font("Medium", 14.f), 94.f), P.Font("Medium", 14.f), Soft);
+		P.Text(Px + (bCompactZones ? 50.f : 56.f), Mid(Zy, 14.f),
+		       P.Fit(ZoneNames[Z], P.Font("Medium", 14.f), bCompactZones ? 86.f : 94.f), P.Font("Medium", 14.f), Soft);
 		P.Round(BarX, Zy - 8.f, BarW, 16.f, 4.f, InkA(0.05f));
 		if (S.ZoneSeconds[Z] > 0.0)
 		{
 			P.Round(BarX, Zy - 8.f, FMath::Max(BarW * static_cast<float>(S.ZoneSeconds[Z] / ZoneMost), 4.f), 16.f,
 			        4.f, Colour);
 		}
-		P.Text(Px + Pw - 76.f, Mid(Zy, 14.f), Clock(S.ZoneSeconds[Z], false), P.Font("Bold", 14.f), Ink, EAlign::Right);
+		P.Text(Px + Pw - (bCompactZones ? 68.f : 76.f), Mid(Zy, 14.f), Clock(S.ZoneSeconds[Z], false),
+		       P.Font("Bold", 14.f), Ink, EAlign::Right);
 		P.Text(Px + Pw - 24.f, Mid(Zy, 14.f),
 		       FString::Printf(TEXT("%.0f%%"), ZoneAll > 0.0 ? S.ZoneSeconds[Z] / ZoneAll * 100.0 : 0.0),
 		       P.Font("Medium", 14.f), Muted, EAlign::Right);
