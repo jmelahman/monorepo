@@ -258,6 +258,15 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.Upscaling = FMath::Clamp(static_cast<int32>(Value), 0, 3);
 		}
+		if (O->TryGetNumberField(TEXT("pacer_mode"), Value))
+		{
+			Profile.PacerMode = FMath::Clamp(static_cast<int32>(Value), 0, 3);
+		}
+		if (O->TryGetNumberField(TEXT("pacer_wkg"), Value))
+		{
+			Profile.PacerWkg = FMath::Clamp(static_cast<float>(Value), 1.0f, 4.5f);
+		}
+		O->TryGetBoolField(TEXT("pacer_dynamic"), Profile.bPacerDynamic);
 		const TSharedPtr<FJsonObject>* Kit = nullptr;
 		if (O->TryGetObjectField(TEXT("kit"), Kit) && Kit)
 		{
@@ -304,6 +313,9 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("ambience_vol"), AmbienceVolume);
 	O->SetNumberField(TEXT("graphics_quality"), GraphicsQuality);
 	O->SetNumberField(TEXT("upscaling"), Upscaling);
+	O->SetNumberField(TEXT("pacer_mode"), PacerMode);
+	O->SetNumberField(TEXT("pacer_wkg"), PacerWkg);
+	O->SetBoolField(TEXT("pacer_dynamic"), bPacerDynamic);
 	TSharedRef<FJsonObject> KitO = MakeShared<FJsonObject>();
 	for (int32 I = 0; I < Veloverse::Kit::Parts; ++I)
 	{

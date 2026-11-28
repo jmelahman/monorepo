@@ -269,6 +269,36 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		// and hands the normal HUD back as soon as the workout finishes.
 		const bool bWorkout = Pawn->Workout.Active() && !Pawn->Workout.Done();
 
+		// ---- Top centre: RoboPacer pill (when active) ----------------------------------------------
+		if (Pawn->PacerActive())
+		{
+			const double GapM = Pawn->PacerGapM();
+			const bool bSweet = FMath::Abs(GapM) <= 15.0;
+			const bool bDraft = Pawn->PacerDraft() > 0.08f;
+			const FString GapTxt = FMath::Abs(GapM) < 1.0
+			                           ? FString(TEXT("ON WHEEL"))
+			                           : FString::Printf(TEXT("%+.0f m"), GapM);
+			const FString Body = FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
+			const FSlateFontInfo PF = P.Font("Bold", 13.f, 0.06f);
+			const float DraftW = bDraft ? (P.Width(TEXT("DRAFT"), P.Font("Bold", 11.f)) + 20.f) : 0.f;
+			const float PillW = P.Width(Body, PF) + 32.f + (bDraft ? DraftW + 8.f : 0.f);
+			const float PillX = (W - PillW) * 0.5f;
+			const float PillY = 82.f;
+			P.Panel(PillX, PillY, PillW, 32.f, 10.f);
+			if (bSweet)
+			{
+				P.Round(PillX, PillY, PillW, 32.f, 10.f, FLinearColor(0.f, 0.f, 0.f, 0.f),
+				        FLinearColor(Accent.R, Accent.G, Accent.B, 0.65f), 1.5f);
+			}
+			P.Text(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
+			if (bDraft)
+			{
+				const float Dx = PillX + PillW - 12.f - DraftW;
+				P.Round(Dx, PillY + 6.f, DraftW, 20.f, 6.f, Accent);
+				P.Text(Dx + DraftW * 0.5f, PillY + 20.f, TEXT("DRAFT"), P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
+			}
+		}
+
 		// ---- Top left: power ------------------------------------------------------------------------
 		if (!bWorkout)
 		{
@@ -381,6 +411,15 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						const float Half = P.Width(Mark, MarkFont) * 0.5f;
 						P.Text(FMath::Clamp(TopX, PX + Half, PX + PW - Half), FMath::Max(YOf(HeightAt(Peak)) - 6.f, PY + 9.f), Mark, MarkFont,
 						       Ink, EAlign::Centre);
+					}
+				}
+				if (Pawn->PacerActive())
+				{
+					const float PacerM = static_cast<float>(Pawn->PacerLeaderMetres());
+					const float PacerX = XOf(PacerM);
+					if (PacerX >= PX && PacerX <= PX + PW)
+					{
+						P.Round(PacerX - 4.5f, YOf(HeightAt(PacerM)) - 4.5f, 9.f, 9.f, 4.5f, Accent, Hex(0x141414), 1.5f);
 					}
 				}
 				if (RiderX >= PX && RiderX <= PX + PW)

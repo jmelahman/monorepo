@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "RidePhysics.h"
+#include "PacerGroup.h"
 #include "RideRecord.h"
 #include "Trainer.h"
 #include "Progress.h"
@@ -105,6 +106,21 @@ public:
 	// import without Cockpit plays Pedal tipped back ArmsTilt degrees about the hands instead.
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderBody;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderArms;
+	// RoboPacer & pack companions: each has a bike + animated rider riding along Track.
+	struct FPacerVisual
+	{
+		TObjectPtr<UStaticMeshComponent> Bike;
+		TObjectPtr<USkeletalMeshComponent> Rider;
+	};
+	Veloverse::FPacerGroup Pacer;
+	TArray<FPacerVisual> PacerVisuals;
+	void SetupPacer();
+	void PlacePacer();
+	bool PacerActive() const { return Pacer.Active(); }
+	double PacerGapM() const { return Pacer.LeaderGapM(); }
+	float PacerWkg() const { return Pacer.Config().TargetWkg; }
+	float PacerDraft() const { return Pacer.PlayerDraft(); }
+	double PacerLeaderMetres() const { return Pacer.LeaderDistCm() / 100.0; }
 	// From stills of the aero rider at 25, 40 and 55: below 50 its shoulders show along the bottom.
 	// 0 with Cockpit; -RideArmsTilt= sets it either way, below 0 no arms.
 	float ArmsTilt = 55.f;

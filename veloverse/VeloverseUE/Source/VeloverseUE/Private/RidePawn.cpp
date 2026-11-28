@@ -399,6 +399,7 @@ void ARidePawn::BeginPlay()
 	Segments.Reset();
 	FindWeather();
 	ApplyWeather();
+	SetupPacer();
 	Place();
 	PlaceRain(0.f);
 }
@@ -474,6 +475,7 @@ void ARidePawn::UseStart(int32 Index)
 	Segments.Reset(bStarted);
 	ResetMotion();
 	ApplyWeather();
+	SetupPacer();
 	Place();
 	PlaceRain(0.f);
 	if (GEngine && GetWorld())
@@ -537,6 +539,7 @@ void ARidePawn::UseRoute(int32 Index)
 	}
 	ResetMotion();
 	ApplyWeather();
+	SetupPacer();
 	Place();
 	PlaceRain(0.f);
 	if (GEngine && GetWorld())
@@ -609,6 +612,7 @@ void ARidePawn::Tick(float Dt)
 		ReleaseTrainer();
 	}
 	Place();
+	PlacePacer();
 	PlaceRain(Dt);
 	Automate(Dt);
 	WeatherClock += Dt;
@@ -1524,7 +1528,15 @@ void ARidePawn::Ride(float Dt)
 	for (float Left = Dt; Left > 0.f; Left -= PhysicsStep)
 	{
 		const float H = FMath::Min(Left, PhysicsStep);
-		Speed = Veloverse::Step(Rider, Speed, Reading.Watts, Grade, H);
+		if (Pacer.Active())
+		{
+			const float PlayerLane = -Track->KeepLeft + Pacer.PlayerPassOffsetCm();
+			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
+			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
+		}
+		Veloverse::FRider EffRider = Rider;
+		EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
+		Speed = Veloverse::Step(EffRider, Speed, Reading.Watts, Grade, H);
 		Distance += static_cast<double>(Speed) * 100.0 * H;
 	}
 	Elapsed += Dt;
@@ -1645,13 +1657,14 @@ void ARidePawn::Place()
 		const float Straight = 1.f - FMath::GetMappedRangeValueClamped(FVector2f(0.004f, 0.012f), FVector2f(0.f, 1.f), FMath::Abs(Bend));
 		Wander = FMath::Lerp(Wander, Straight * FMath::Clamp(Profile.BikeSway / 100.f, 0.f, 1.f), 1.f - FMath::Exp(-Dt / 0.8f));
 	}
-	const FVector RoadPos = On->Point(S, RideLine(*On, S), 0.f);
+	const float PassShift = (!bBackdrop && Pacer.Active()) ? Pacer.PlayerPassOffsetCm() : 0.f;
+	const FVector RoadPos = On->Point(S, RideLine(*On, S) + PassShift, 0.f);
 	const FVector Eye = RoadPos + FVector(0.f, 0.f, EyeHeight);
 	// Project the instantaneous lateral apex velocity onto Ahead so the bike steers along its true
 	// curved trajectory (atan(dApex/ds)) instead of sliding sideways parallel to the road tangent.
 	const FVector Ahead = On->Point(
 	    On->Wrap(S + LookAhead),
-	    RideLine(*On, On->Wrap(S + LookAhead)) + ApexSlope * FMath::Min(LookAhead, 600.f), EyeHeight);
+	    RideLine(*On, On->Wrap(S + LookAhead)) + PassShift + ApexSlope * FMath::Min(LookAhead, 600.f), EyeHeight);
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Ahead.Y - Eye.Y, Ahead.X - Eye.X));
 	const float Rise = On->Height(On->Wrap(S + GradeSpan)) - On->Height(S);
 	float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Rise, GradeSpan)) * 0.6f - 3.f;
@@ -2549,6 +2562,141 @@ void ARidePawn::MakeRider()
 	       Mesh->GetRefSkeleton().GetNum(), Takes.Num(), Loop->GetPlayLength(),
 	       bArmsCockpit ? TEXT("Cockpit") : TEXT("Pedal"), ArmsTilt);
 	ApplyKit();
+}
+
+void ARidePawn::SetupPacer()
+{
+	// Destroy any previous pacer visual components cleanly.
+	for (FPacerVisual& V : PacerVisuals)
+	{
+		if (V.Rider)
+		{
+			V.Rider->DestroyComponent();
+		}
+		if (V.Bike)
+		{
+			V.Bike->DestroyComponent();
+		}
+	}
+	PacerVisuals.Reset();
+	if (!Track || Profile.PacerMode <= 0 || Automated())
+	{
+		Pacer.Reset();
+		return;
+	}
+	Veloverse::FPacerConfig Cfg;
+	Cfg.Mode = Profile.PacerMode;
+	Cfg.TargetWkg = Profile.PacerWkg;
+	Cfg.bDynamic = Profile.bPacerDynamic;
+	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
+	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade);
+
+	UStaticMesh* BMesh = MeshAt(BikeMesh);
+	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
+	TArray<UAnimSequence*> Takes;
+	if (RiderPedal)
+	{
+		Takes.Add(RiderPedal);
+	}
+	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
+	PacerVisuals.Reserve(static_cast<int32>(All.size()));
+	for (size_t I = 0; I < All.size(); ++I)
+	{
+		const Veloverse::FPacerRider& R = All[I];
+		FPacerVisual V;
+		V.Bike = NewObject<UStaticMeshComponent>(this);
+		V.Bike->SetMobility(EComponentMobility::Movable);
+		V.Bike->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		V.Bike->SetStaticMesh(BMesh);
+		V.Bike->SetUsingAbsoluteLocation(true);
+		V.Bike->SetUsingAbsoluteRotation(true);
+		V.Bike->SetUsingAbsoluteScale(true);
+		V.Bike->RegisterComponent();
+
+		if (RMesh)
+		{
+			V.Rider = NewObject<USkeletalMeshComponent>(this);
+			V.Rider->SetMobility(EComponentMobility::Movable);
+			V.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			V.Rider->SetSkeletalMesh(RMesh);
+			V.Rider->SetupAttachment(V.Bike);
+			V.Rider->SetRelativeLocation(PartsOrigin);
+			if (Takes.Num() > 0)
+			{
+				V.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+				V.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
+				if (URiderAnim* Anim = Cast<URiderAnim>(V.Rider->GetAnimInstance()))
+				{
+					Anim->Takes = Takes;
+				}
+			}
+			V.Rider->RegisterComponent();
+			// Distinct jersey per pacer rider (Lead Pacer wears the glowing HUD accent color).
+			// MI_Rider_Body uses C1 for jersey and C2 for accent stripe (see ApplyKit).
+			const FLinearColor JerseyCol =
+			    R.bLeader ? Profile.Accent()
+			              : Veloverse::Kit::Jerseys[R.JerseyIdx % std::size(Veloverse::Kit::Jerseys)].Colour;
+			const FLinearColor AccentCol = R.bLeader ? FLinearColor(0.95f, 0.95f, 0.95f, 1.f) : Profile.Accent();
+			const int32 NumMats = V.Rider->GetNumMaterials();
+			for (int32 M = 0; M < NumMats; ++M)
+			{
+				if (UMaterialInterface* Base = V.Rider->GetMaterial(M))
+				{
+					if (Base->GetName().Contains(TEXT("MI_Rider_Body")))
+					{
+						if (UMaterialInstanceDynamic* Dyn = V.Rider->CreateDynamicMaterialInstance(M, Base))
+						{
+							Dyn->SetVectorParameterValue(TEXT("C1"), JerseyCol);
+							Dyn->SetVectorParameterValue(TEXT("C2"), AccentCol);
+						}
+					}
+				}
+			}
+		}
+		PacerVisuals.Add(V);
+	}
+	PlacePacer();
+	UE_LOG(LogTemp, Display, TEXT("RIDE pacer: mode %d, %d riders @ %.1f W/kg (%s)"), Cfg.Mode,
+	       PacerVisuals.Num(), Cfg.TargetWkg, Cfg.bDynamic ? TEXT("dynamic") : TEXT("steady"));
+}
+
+void ARidePawn::PlacePacer()
+{
+	if (!Track || PacerVisuals.IsEmpty())
+	{
+		return;
+	}
+	const bool bShow = bStarted && !bOnBackdrop && Pacer.Active();
+	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
+	const int32 Count = FMath::Min(PacerVisuals.Num(), static_cast<int32>(All.size()));
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const Veloverse::FPacerRider& R = All[I];
+		FPacerVisual& V = PacerVisuals[I];
+		if (V.Bike)
+		{
+			V.Bike->SetVisibility(bShow, true);
+			if (!bShow)
+			{
+				continue;
+			}
+			const float S = Track->Wrap(static_cast<float>(R.DistanceCm));
+			const float S2 = Track->Wrap(S + 250.f);
+			const FVector Pos = Track->Point(S, R.LaneCm, 0.f);
+			const FVector Next = Track->Point(S2, R.LaneCm, 0.f);
+			const FVector Dir = Next - Pos;
+			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
+			const float Horiz = FMath::Max(FMath::Hypot(Dir.X, Dir.Y), 1.f);
+			const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
+			V.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
+		}
+		if (V.Rider)
+		{
+			const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),
+			                                                       static_cast<float>(R.Watts / 75.0));
+			SyncRiderPose(V.Rider, R.PedalPhase, Effort);
+		}
+	}
 }
 
 namespace

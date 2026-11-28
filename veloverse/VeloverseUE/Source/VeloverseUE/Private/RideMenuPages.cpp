@@ -669,16 +669,16 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const int32 StartAt = Starts.Num() > 0 ? FMath::Clamp(PendingStart, 0, Starts.Num() - 1) : 0;
 	if (Starts.Num() > 0)
 	{
-		Label(P, Dx, 628.f, TEXT("Start at"));
+		Label(P, Dx, 594.f, TEXT("Start at"));
 		const FString Key = TEXT("startat");
-		P.Round(Dx, 640.f, Dw, 56.f, 12.f, InkA(0.06f + 0.04f * C.Lift(Key)));
-		P.Icon(Icons::ChevronLeft, Dx + 14.f, 656.f, 24.f, Ink);
-		P.Icon(Icons::Chevron, Dx + Dw - 38.f, 656.f, 24.f, Ink);
+		P.Round(Dx, 606.f, Dw, 48.f, 12.f, InkA(0.06f + 0.04f * C.Lift(Key)));
+		P.Icon(Icons::ChevronLeft, Dx + 14.f, 618.f, 24.f, Ink);
+		P.Icon(Icons::Chevron, Dx + Dw - 38.f, 618.f, 24.f, Ink);
 		const ARidePawn::FStart& Start = Starts[StartAt];
-		P.Text(Dx + Dw * 0.5f, Mid(668.f, 18.f),
-		       P.Fit(FString::Printf(TEXT("%s · %s"), *Start.Name, *U::Distance(Start.Metres)), P.Font("Bold", 18.f),
+		P.Text(Dx + Dw * 0.5f, Mid(630.f, 17.f),
+		       P.Fit(FString::Printf(TEXT("%s · %s"), *Start.Name, *U::Distance(Start.Metres)), P.Font("Bold", 17.f),
 		             Dw - 100.f),
-		       P.Font("Bold", 18.f), Ink, EAlign::Centre);
+		       P.Font("Bold", 17.f), Ink, EAlign::Centre);
 		const int32 NumStarts = Starts.Num();
 		auto Step = [M, NumStarts](int32 By)
 		{
@@ -687,15 +687,83 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				M->PendingStart = ((M->PendingStart + By) % NumStarts + NumStarts) % NumStarts;
 			}
 		};
-		C.Ring(Key, Dx, 640.f, Dw, 56.f, 12.f);
-		FHit& H = C.Hit(Key, Dx, 640.f, Dw, 56.f);
+		C.Ring(Key, Dx, 606.f, Dw, 48.f, 12.f);
+		FHit& H = C.Hit(Key, Dx, 606.f, Dw, 48.f);
 		H.OnClick = [Step] { Step(1); };
 		H.OnLeft = [Step] { Step(-1); };
 		H.OnRight = [Step] { Step(1); };
-		C.Hit(TEXT("startprev"), Dx, 640.f, 56.f, 56.f).OnClick = [Step] { Step(-1); };
+		C.Hit(TEXT("startprev"), Dx, 606.f, 56.f, 48.f).OnClick = [Step] { Step(-1); };
+	}
+	// RoboPacer & pack selector (Off / Solo / Group 5 / Peloton 10 + tunable W/kg & Steady/Dynamic).
+	{
+		static const TCHAR* const PacerModes[4] = {TEXT("Off"), TEXT("Solo"), TEXT("Group (5)"), TEXT("Peloton (10)")};
+		const int32 Mode = FMath::Clamp(Pawn->Profile.PacerMode, 0, 3);
+		Label(P, Dx, 668.f, TEXT("RoboPacer"));
+		const float RowY = 680.f, RowH = 48.f;
+		const float ModeW = Mode > 0 ? FMath::RoundToFloat(Dw * 0.40f) : Dw;
+		const FString ModeKey = TEXT("pacer_mode");
+		P.Round(Dx, RowY, ModeW, RowH, 12.f, Mode > 0 ? WithAlpha(C.Accent, 0.16f) : InkA(0.06f + 0.04f * C.Lift(ModeKey)));
+		if (Mode > 0)
+		{
+			P.Border(Dx, RowY, ModeW, RowH, 12.f, WithAlpha(C.Accent, 0.45f), 1.5f);
+		}
+		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[Mode], P.Font("Bold", 16.f),
+		       Mode > 0 ? C.Accent : Ink, EAlign::Centre);
+		auto StepMode = [M](int32 By)
+		{
+			if (ARidePawn* R = M->Rider())
+			{
+				R->Profile.PacerMode = ((R->Profile.PacerMode + By) % 4 + 4) % 4;
+				R->Profile.Save();
+				R->SetupPacer();
+			}
+		};
+		C.Ring(ModeKey, Dx, RowY, ModeW, RowH, 12.f);
+		FHit& Mh = C.Hit(ModeKey, Dx, RowY, ModeW, RowH);
+		Mh.OnClick = [StepMode] { StepMode(1); };
+		Mh.OnLeft = [StepMode] { StepMode(-1); };
+		Mh.OnRight = [StepMode] { StepMode(1); };
+		if (Mode > 0)
+		{
+			const float WkgX = Dx + ModeW + 8.f;
+			const float WkgW = FMath::RoundToFloat(Dw * 0.36f);
+			P.Round(WkgX, RowY, WkgW, RowH, 12.f, InkA(0.06f));
+			P.Text(WkgX + 18.f, Mid(RowY + RowH * 0.5f, 20.f), TEXT("-"), P.Font("Bold", 20.f), Ink, EAlign::Centre);
+			P.Text(WkgX + WkgW - 18.f, Mid(RowY + RowH * 0.5f, 20.f), TEXT("+"), P.Font("Bold", 20.f), Ink, EAlign::Centre);
+			P.Text(WkgX + WkgW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f),
+			       FString::Printf(TEXT("%.1f W/kg"), Pawn->Profile.PacerWkg), P.Font("Bold", 16.f), Ink, EAlign::Centre);
+			auto StepWkg = [M](float By)
+			{
+				if (ARidePawn* R = M->Rider())
+				{
+					R->Profile.PacerWkg = FMath::RoundToFloat(FMath::Clamp(R->Profile.PacerWkg + By, 1.0f, 4.5f) * 10.f) / 10.f;
+					R->Profile.Save();
+					R->SetupPacer();
+				}
+			};
+			C.Hit(TEXT("pacer_wkg_dn"), WkgX, RowY, WkgW * 0.45f, RowH).OnClick = [StepWkg] { StepWkg(-0.1f); };
+			C.Hit(TEXT("pacer_wkg_up"), WkgX + WkgW * 0.55f, RowY, WkgW * 0.45f, RowH).OnClick = [StepWkg] { StepWkg(0.1f); };
+
+			const float DynX = WkgX + WkgW + 8.f;
+			const float DynW = FMath::Max(64.f, Dx + Dw - DynX);
+			const FString DynKey = TEXT("pacer_dyn");
+			P.Round(DynX, RowY, DynW, RowH, 12.f, InkA(0.06f + 0.04f * C.Lift(DynKey)));
+			P.Text(DynX + DynW * 0.5f, Mid(RowY + RowH * 0.5f, 14.f),
+			       Pawn->Profile.bPacerDynamic ? TEXT("Dynamic") : TEXT("Steady"), P.Font("Bold", 14.f), Soft, EAlign::Centre);
+			C.Ring(DynKey, DynX, RowY, DynW, RowH, 12.f);
+			C.Hit(DynKey, DynX, RowY, DynW, RowH).OnClick = [M]
+			{
+				if (ARidePawn* R = M->Rider())
+				{
+					R->Profile.bPacerDynamic = !R->Profile.bPacerDynamic;
+					R->Profile.Save();
+					R->SetupPacer();
+				}
+			};
+		}
 	}
 	const bool bRiding = Pawn->bStarted;
-	C.Button(TEXT("start"), Dx, 718.f, Dw, 72.f, bRiding ? TEXT("Confirm") : TEXT("Start ride"), EButton::Primary,
+	C.Button(TEXT("start"), Dx, 742.f, Dw, 68.f, bRiding ? TEXT("Confirm") : TEXT("Start ride"), EButton::Primary,
 	         [M, bRiding, Chosen, StartAt]
 	         {
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
@@ -709,6 +777,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			         {
 				         R->UseStart(StartAt);
 			         }
+			         R->SetupPacer();
 		         }
 		         bRiding ? M->Controller()->Resume() : M->Controller()->Ride();
 	         },
@@ -719,12 +788,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const int32 Btns = 1 + (bCustom ? 1 : 0) + (bDeletable ? 1 : 0);
 	const float SubW = (Dw - 10.f * (Btns - 1)) / Btns;
 	float SubX = Dx;
-	C.Button(TEXT("check"), SubX, 802.f, SubW, 44.f, TEXT("Check trainer"), EButton::Quiet,
+	C.Button(TEXT("check"), SubX, 820.f, SubW, 42.f, TEXT("Check trainer"), EButton::Quiet,
 	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 15.f);
 	SubX += SubW + 10.f;
 	if (bCustom)
 	{
-		C.Button(TEXT("route_copy"), SubX, 802.f, SubW, 44.f, TEXT("Edit copy"), EButton::Quiet,
+		C.Button(TEXT("route_copy"), SubX, 820.f, SubW, 42.f, TEXT("Edit copy"), EButton::Quiet,
 		         [M, Chosen]
 		         {
 			         ARidePawn* R = M->Rider();
@@ -750,7 +819,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 	if (bDeletable)
 	{
-		C.Button(TEXT("route_delete"), SubX, 802.f, SubW, 44.f, TEXT("Delete"), EButton::Quiet,
+		C.Button(TEXT("route_delete"), SubX, 820.f, SubW, 42.f, TEXT("Delete"), EButton::Quiet,
 		         [M, Chosen]
 		         {
 			         ARidePawn* R = M->Rider();
