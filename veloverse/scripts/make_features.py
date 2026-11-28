@@ -19,6 +19,8 @@ weights.npz and world.json):
 It also draws features.png, the placements over the ground, to check by eye.
 """
 
+import base64
+import io
 import json
 import math
 import os
@@ -1124,14 +1126,46 @@ def power_line(out, g, road, rng, taken, name, a, b, side, line=None):
     print(f"power line {name}: {len(towers)} pylons", flush=True)
 
 
-def _copy_kit_dir(out, subdir, name):
-    """Copies a self-contained Blender PBR glTF kit asset from SRC/<subdir>/feat_<name>.gltf."""
+def _copy_kit_dir(out, subdir, name, albedo=None):
+    """Copies a self-contained Blender PBR glTF kit asset from SRC/<subdir>/feat_<name>.gltf.
+    `albedo` ({material name prefix: factor}) scales those materials' embedded base colour
+    textures in linear light (see CITY_KIT_ALBEDO)."""
     kit_file = f"{SRC}/{subdir}/feat_{name}.gltf"
-    if os.path.isfile(kit_file):
-        shutil.copyfile(kit_file, f"{SRC}/feat_{name}.gltf")
-        out.meshes[name] = f"gltf:{name}"
-        return True
-    return False
+    if not os.path.isfile(kit_file):
+        return False
+    dest = f"{SRC}/feat_{name}.gltf"
+    shutil.copyfile(kit_file, dest)
+    if albedo:
+        _scale_kit_albedo(dest, albedo)
+    out.meshes[name] = f"gltf:{name}"
+    return True
+
+
+def _scale_kit_albedo(path, albedo):
+    """Scales the embedded (data URI) base colour PNG of each material in the glTF at `path`
+    whose name starts with a prefix of `albedo`, by its factor in linear light."""
+    with open(path) as f:
+        doc = json.load(f)
+    done = set()
+    for mat in doc.get("materials", []):
+        factor = next((v for k, v in albedo.items() if mat.get("name", "").startswith(k)), None)
+        tex = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if factor is None or tex is None:
+            continue
+        src = doc["textures"][tex["index"]]["source"]
+        image = doc["images"][src]
+        uri = image.get("uri", "")
+        if src in done or not uri.startswith("data:image/png;base64,"):
+            continue
+        done.add(src)
+        im = Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1])))
+        a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255.0
+        a[..., :3] = (a[..., :3] ** 2.2 * factor) ** (1 / 2.2)
+        buf = io.BytesIO()
+        Image.fromarray(np.round(a * 255).astype(np.uint8), "RGBA").save(buf, "PNG")
+        image["uri"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    with open(path, "w") as f:
+        json.dump(doc, f)
 
 
 def bloomingdale_606(out, g, bio, road, rng, taken):
@@ -3404,6 +3438,10 @@ CITY_KITS = {
     "landmark_spire_tower": ("chicago_skyline_props", 42.0, 42.0, -1, 280.5),
     "skyline_podium_base": ("chicago_skyline_props", 40.0, 34.2, -1, 15.7),
 }
+# The city kits' brick, darker in linear light as make_features copies it: the walk-ups' sunlit
+# side walls clipped to a flat peach under the low sun (v166 roundabout and J606_N, 1.4-1.8%
+# clipped; Gemini). 0.6 takes the weathered red brick to 0.09 linear, a Chicago common brick.
+CITY_KIT_ALBEDO = {"brick_": 0.6}
 CITY_ROW = {
     # ring: [(kit, weight)] along a block's street faces
     "skirt": [
@@ -3611,7 +3649,7 @@ def city(out, g, rng, taken):
         return
     import city as city_plan  # the plan's constants: one source for the walks and the yards
 
-    has = {k: _copy_kit_dir(out, v[0], k) for k, v in CITY_KITS.items()}
+    has = {k: _copy_kit_dir(out, v[0], k, CITY_KIT_ALBEDO) for k, v in CITY_KITS.items()}
     print(f"city kits: {sum(has.values())}/{len(has)}", flush=True)
     origin0, u, v = (np.array(a, float) for a in plan["frame"])
     out.group("CityStreets", cull=0, shadows=True)
