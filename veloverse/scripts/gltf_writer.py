@@ -116,8 +116,8 @@ class Mesh:
                 length = math.sqrt(x * x + y * y + z * z) or 1.0
                 nor.append((x / length, z / length, y / length))
             flat_pos = [v for p in pos for v in p]
-            lo = [min(p[i] for p in pos) for i in range(3)]
-            hi = [max(p[i] for p in pos) for i in range(3)]
+            lo = [float(min(p[i] for p in pos)) for i in range(3)]  # numpy scalars break json
+            hi = [float(max(p[i] for p in pos)) for i in range(3)]
             attributes = {
                 "POSITION": add(flat_pos, "f", len(pos), "VEC3", 5126, 34962, (lo, hi)),
                 "NORMAL": add([v for n in nor for v in n], "f", len(nor), "VEC3", 5126, 34962),
