@@ -724,7 +724,7 @@ inline std::string WriteGpxRide(const std::string& Name, int64_t StartUnix, cons
 		else Out.push_back(C);
 	}
 	Out += "</name>\n    <type>cycling</type>\n    <trkseg>\n";
-	char Buf[256];
+	char Buf[512];
 	for (const FSample& S : Samples)
 	{
 		double Lat = 0.0, Lon = 0.0;
