@@ -272,6 +272,41 @@ inline std::string Trim(const std::string& S)
 	return B == std::string::npos ? std::string() : S.substr(B, E - B + 1);
 }
 
+// XML's five named entities and numeric ones below 128, as the .zwo writer escapes them.
+inline std::string Unescape(const std::string& S)
+{
+	std::string Out;
+	for (std::size_t I = 0; I < S.size(); ++I)
+	{
+		const std::size_t Semi = S[I] == '&' ? S.find(';', I) : std::string::npos;
+		if (Semi == std::string::npos || Semi - I > 6)
+		{
+			Out += S[I];
+			continue;
+		}
+		const std::string E = S.substr(I + 1, Semi - I - 1);
+		char C = 0;
+		if (E == "amp") C = '&';
+		else if (E == "lt") C = '<';
+		else if (E == "gt") C = '>';
+		else if (E == "quot") C = '"';
+		else if (E == "apos") C = '\'';
+		else if (E.size() > 1 && E[0] == '#' && std::isdigit(static_cast<unsigned char>(E[1])))
+		{
+			const int N = std::atoi(E.c_str() + 1);
+			C = N > 0 && N < 128 ? char(N) : 0;
+		}
+		if (!C)
+		{
+			Out += S[I];
+			continue;
+		}
+		Out += C;
+		I = Semi;
+	}
+	return Out;
+}
+
 // An XML element as the .zwo reader needs it: its name, its attributes, and whether it closes.
 struct FTag
 {
@@ -359,11 +394,11 @@ inline std::vector<FTag> Tags(const std::string& Xml)
 			{
 				break;
 			}
-			Tag.Attributes.push_back({Key, Body.substr(Q + 1, Close - Q - 1)});
+			Tag.Attributes.push_back({Key, Unescape(Body.substr(Q + 1, Close - Q - 1))});
 			P = Close + 1;
 		}
 		const std::size_t Next = Xml.find('<', I);
-		Tag.Text = Trim(Xml.substr(I, (Next == std::string::npos ? Xml.size() : Next) - I));
+		Tag.Text = Unescape(Trim(Xml.substr(I, (Next == std::string::npos ? Xml.size() : Next) - I)));
 		Out.push_back(std::move(Tag));
 	}
 	return Out;
@@ -571,6 +606,165 @@ inline std::optional<FWorkout> Read(const std::string& FileName, const std::stri
 	return W;
 }
 } // namespace WorkoutImport
+
+// ---- Making your own -----------------------------------------------------------------------
+
+// The workout builder's blocks: what the rider edits, each one a .zwo element when saved.
+enum class EDraftKind
+{
+	WarmUp,    // a ramp from Power to Power2
+	Steady,    // Power
+	Intervals, // Repeats of OnSeconds at Power and OffSeconds at Power2
+	Ramp,      // Power to Power2, mid-workout
+	Free,      // no target
+	CoolDown,  // a ramp from Power down to Power2
+};
+
+struct FDraftBlock
+{
+	EDraftKind Kind = EDraftKind::Steady;
+	double Seconds = 600.0; // the block's length; intervals take theirs from the repeats
+	double Power = 0.65;    // share of FTP
+	double Power2 = 0.5;    // a ramp's end, or the intervals' rest
+	int Repeats = 5;
+	double OnSeconds = 180.0;
+	double OffSeconds = 120.0;
+
+	double Length() const { return Kind == EDraftKind::Intervals ? Repeats * (OnSeconds + OffSeconds) : Seconds; }
+};
+
+namespace WorkoutDraft
+{
+inline const char* KindName(EDraftKind K)
+{
+	switch (K)
+	{
+	case EDraftKind::WarmUp: return "Warm up";
+	case EDraftKind::Steady: return "Steady";
+	case EDraftKind::Intervals: return "Intervals";
+	case EDraftKind::Ramp: return "Ramp";
+	case EDraftKind::Free: return "Free ride";
+	case EDraftKind::CoolDown: return "Cool down";
+	}
+	return "Steady";
+}
+
+// A new block of that kind, with values a rider would start from.
+inline FDraftBlock Make(EDraftKind K)
+{
+	FDraftBlock B;
+	B.Kind = K;
+	switch (K)
+	{
+	case EDraftKind::WarmUp: B.Seconds = 600.0; B.Power = 0.45; B.Power2 = 0.70; break;
+	case EDraftKind::Steady: B.Seconds = 1200.0; B.Power = 0.70; break;
+	case EDraftKind::Intervals: B.Repeats = 4; B.OnSeconds = 300.0; B.Power = 1.0; B.OffSeconds = 180.0; B.Power2 = 0.55; break;
+	case EDraftKind::Ramp: B.Seconds = 300.0; B.Power = 0.60; B.Power2 = 0.90; break;
+	case EDraftKind::Free: B.Seconds = 600.0; break;
+	case EDraftKind::CoolDown: B.Seconds = 600.0; B.Power = 0.65; B.Power2 = 0.40; break;
+	}
+	return B;
+}
+
+// The workout the blocks make, steps labelled as the .zwo reader labels them, so a saved
+// workout reads back the same.
+inline FWorkout Expand(const std::string& Name, const std::vector<FDraftBlock>& Blocks)
+{
+	using namespace WorkoutBuild;
+	FWorkout W;
+	W.Name = Name;
+	for (const FDraftBlock& B : Blocks)
+	{
+		switch (B.Kind)
+		{
+		case EDraftKind::WarmUp: W.Steps.push_back(Ramp(B.Seconds, B.Power, B.Power2, "Warm up")); break;
+		case EDraftKind::CoolDown: W.Steps.push_back(Ramp(B.Seconds, B.Power, B.Power2, "Cool down")); break;
+		case EDraftKind::Ramp: W.Steps.push_back(Ramp(B.Seconds, B.Power, B.Power2, "Ramp")); break;
+		case EDraftKind::Steady: W.Steps.push_back(Steady(B.Seconds, B.Power, "Steady")); break;
+		case EDraftKind::Free: W.Steps.push_back(Free(B.Seconds)); break;
+		case EDraftKind::Intervals:
+			Repeat(W.Steps, std::max(B.Repeats, 1), B.OnSeconds, B.Power, B.OffSeconds, B.Power2);
+			break;
+		}
+	}
+	W.Steps.erase(std::remove_if(W.Steps.begin(), W.Steps.end(), [](const FWorkoutStep& S) { return S.Seconds <= 0.0; }),
+	              W.Steps.end());
+	return W;
+}
+
+inline std::string Escape(const std::string& S)
+{
+	std::string Out;
+	for (const char C : S)
+	{
+		switch (C)
+		{
+		case '&': Out += "&amp;"; break;
+		case '<': Out += "&lt;"; break;
+		case '>': Out += "&gt;"; break;
+		case '"': Out += "&quot;"; break;
+		default: Out += C;
+		}
+	}
+	return Out;
+}
+
+// The blocks as a .zwo file, which Zwift and most other apps can also read.
+inline std::string Zwo(const std::string& Name, const std::string& Description, const std::vector<FDraftBlock>& Blocks)
+{
+	auto Num = [](double V, int Places)
+	{
+		std::ostringstream O;
+		O.setf(std::ios::fixed);
+		O.precision(Places);
+		O << V;
+		return O.str();
+	};
+	auto Share = [&](double V) { return "\"" + Num(V, 3) + "\""; };
+	auto Secs = [&](double V) { return "\"" + Num(std::round(V), 0) + "\""; };
+	std::string X = "<workout_file>\n";
+	X += "    <author>Veloverse</author>\n";
+	X += "    <name>" + Escape(Name) + "</name>\n";
+	X += "    <description>" + Escape(Description) + "</description>\n";
+	X += "    <sportType>bike</sportType>\n";
+	X += "    <workout>\n";
+	for (const FDraftBlock& B : Blocks)
+	{
+		X += "        ";
+		switch (B.Kind)
+		{
+		case EDraftKind::WarmUp:
+		case EDraftKind::CoolDown:
+		case EDraftKind::Ramp:
+			X += std::string(B.Kind == EDraftKind::WarmUp ? "<Warmup" : B.Kind == EDraftKind::CoolDown ? "<Cooldown" : "<Ramp") +
+			     " Duration=" + Secs(B.Seconds) + " PowerLow=" + Share(B.Power) + " PowerHigh=" + Share(B.Power2) + "/>";
+			break;
+		case EDraftKind::Steady: X += "<SteadyState Duration=" + Secs(B.Seconds) + " Power=" + Share(B.Power) + "/>"; break;
+		case EDraftKind::Free: X += "<FreeRide Duration=" + Secs(B.Seconds) + "/>"; break;
+		case EDraftKind::Intervals:
+			X += "<IntervalsT Repeat=\"" + std::to_string(std::max(B.Repeats, 1)) + "\" OnDuration=" + Secs(B.OnSeconds) +
+			     " OffDuration=" + Secs(B.OffSeconds) + " OnPower=" + Share(B.Power) + " OffPower=" + Share(B.Power2) + "/>";
+			break;
+		}
+		X += "\n";
+	}
+	X += "    </workout>\n</workout_file>\n";
+	return X;
+}
+
+// A name safe to save as a file on any system: letters, digits, spaces, '-' and '_'.
+inline std::string FileStem(const std::string& Name)
+{
+	std::string Out;
+	for (const char C : Name)
+	{
+		const unsigned char U = static_cast<unsigned char>(C);
+		Out += std::isalnum(U) || C == ' ' || C == '-' || C == '_' ? C : '_';
+	}
+	const std::string T = WorkoutImport::Trim(Out);
+	return T.empty() ? "My workout" : T.substr(0, 60);
+}
+} // namespace WorkoutDraft
 
 // ---- Riding --------------------------------------------------------------------------------
 
