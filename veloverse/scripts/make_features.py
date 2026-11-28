@@ -3413,6 +3413,12 @@ CITY_ROW = {
         ("chicago_townhouse", 3),
     ],
     "collar": [("skyline_midrise", 4), ("chicago_walkup_15m_5f", 2), ("skyline_artdeco", 1)],
+    # Round the core's podium towers: a street wall, so the downtown has no open plazas.
+    "core": [("skyline_midrise", 3), ("skyline_artdeco", 2)],
+}
+CITY_SIDE = {
+    # A core block's side streets: shallow enough to fit beside its podiums.
+    "core": [("chicago_walkup_15m_5f", 3), ("chicago_walkup_15m_4f", 1)],
 }
 CITY_TOWERS = [
     ("skyline_glass_tower", 3),
@@ -3615,11 +3621,26 @@ def city(out, g, rng, taken):
             (world(a0 + walk_u, b1), -v, b1 - b0, -u),  # the street on the left
             (world(a1 - walk_u, b0), v, b1 - b0, u),  # the street on the right
         ]
+        built = []  # this block's podium footprints, which the street wall goes round
         if b["ring"] == "core":
-            # Two towers on podiums, along the block, the nearest block's the spire.
-            mid_v = (b0 + b1) / 2
-            for k, frac in enumerate((0.27, 0.73)):
-                p = world(a0 + (a1 - a0) * frac, mid_v)
+            # Two towers on podiums fronting the lower avenue, the nearest block's the spire;
+            # then the street wall below fills the rest of the block's edge.
+            pd = CITY_KITS["skyline_podium_base"][2]
+            mid_v = b0 + walk_v + pd / 2
+            # Side by side at the block's middle, 1 m apart, so the side streets keep room
+            # for a row of walk-ups: 2 podiums (82 m) and 2 rows (about 31 m) fill 114 m.
+            half = CITY_KITS["skyline_podium_base"][1] / 2 + 0.5
+            for k, off in enumerate((-half, half)):
+                p = world((a0 + a1) / 2 + off, mid_v)
+                pw = CITY_KITS["skyline_podium_base"][1]
+                built.append(
+                    shapely.Polygon(
+                        [
+                            p + u * (su * pw / 2) + v * (sv * pd / 2)
+                            for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                        ]
+                    ).buffer(1.0)
+                )
                 if b is spire and k == 0:
                     kind, sz = "landmark_spire_tower", 1.0
                 else:
@@ -3630,15 +3651,14 @@ def city(out, g, rng, taken):
                     counts["podium"] = counts.get("podium", 0) + 1
                 if place(kind, p, -v, 1.0, sz):
                     counts[kind] = counts.get(kind, 0) + 1
-            continue
         pool = CITY_ROW[b["ring"]]
         for start, along, length, out_dir in faces:
             # The long faces run corner to corner; the short ones between their buildings.
             long_face = abs(float(along @ u)) > 0.5
-            inset = 0.0 if long_face else 16.0
+            inset = 0.0 if long_face or b["ring"] == "core" else 16.0
             at = inset
             while at < length - inset:
-                kind = _pick(rng, pool)
+                kind = _pick(rng, pool if long_face else CITY_SIDE.get(b["ring"], pool))
                 _, w, d, _, _ = CITY_KITS[kind]
                 sx = float(rng.uniform(0.94, 1.06))
                 width = w * sx
@@ -3648,6 +3668,8 @@ def city(out, g, rng, taken):
                 sz = (
                     float(rng.uniform(0.9, 1.15))
                     if b["ring"] == "skirt"
+                    else float(rng.uniform(0.9, 1.3))
+                    if b["ring"] == "core"
                     else float(
                         rng.uniform(0.6, 1.0)
                         if kind == "skyline_artdeco"
@@ -3660,7 +3682,9 @@ def city(out, g, rng, taken):
                         for sa, sd in ((-1, -1), (1, -1), (1, 1), (-1, 1))
                     ]
                 )
-                if room.contains(fp) and place(kind, c, tuple(out_dir), sx, sz):
+                clear = not any(fp.intersects(q) for q in built)
+                if clear and room.contains(fp) and place(kind, c, tuple(out_dir), sx, sz):
+                    built.append(fp)
                     counts[kind] = counts.get(kind, 0) + 1
                 # A gangway between, or a party wall.
                 at += width + (float(rng.uniform(1.0, 2.5)) if rng.random() < 0.35 else 0.15)
@@ -3677,8 +3701,9 @@ def city(out, g, rng, taken):
     )
     p0, p1 = np.array(av["line"][0]), np.array(av["line"][-1])
     eye = p0 + (p1 - p0) * 0.25
+    look = p0 + (p1 - p0) * 0.6  # 20 m up the avenue's far end, not 20 m above sea level
     out.views.append(
-        ["feat_city_avenue", [*eye, float(g.z(*eye)) + 1.7], [*(p0 + (p1 - p0) * 0.6), 20.0]]
+        ["feat_city_avenue", [*eye, float(g.z(*eye)) + 1.7], [*look, float(g.z(*look)) + 20.0]]
     )
 
 
