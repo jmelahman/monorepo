@@ -3053,17 +3053,23 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             continue
         mesh, (s0, s1), sink = specs[int(rng.integers(len(specs)))]
         sc = rng.uniform(s0, s1)
-        out.add(
-            "Roadside",
-            mesh,
-            x,
-            y,
-            z - sink * sc,
-            rng.uniform(0, 360),
-            sc,
-            rng.uniform(-6, 6),
-            rng.uniform(-6, 6),
-        )
+        if b == "snow" and "snow" in mesh:
+            # Align plowed snowbanks along the road tangent and pitch/roll to the local terrain
+            # slope so they hug Frostholm's hillsides instead of sticking out at random angles.
+            road_yaw = math.degrees(math.atan2(ty, tx))
+            yaw = road_yaw + (180.0 if rng.random() < 0.5 else 0.0) + rng.uniform(-12.0, 12.0)
+            rad = math.radians(yaw)
+            fx, fy = math.cos(rad), math.sin(rad)
+            rx, ry = -fy, fx
+            dz_f = float(g.z(x + fx * 1.5, y + fy * 1.5) - g.z(x - fx * 1.5, y - fy * 1.5)) / 3.0
+            dz_r = float(g.z(x + rx * 1.5, y + ry * 1.5) - g.z(x - rx * 1.5, y - ry * 1.5)) / 3.0
+            pitch = max(-24.0, min(24.0, math.degrees(math.atan(dz_f))))
+            roll = max(-24.0, min(24.0, -math.degrees(math.atan(dz_r))))
+        else:
+            yaw = rng.uniform(0, 360)
+            pitch = rng.uniform(-6, 6)
+            roll = rng.uniform(-6, 6)
+        out.add("Roadside", mesh, x, y, z - sink * sc, yaw, sc, pitch, roll)
         placed += 1
     print(f"roadside: {walls} wall pieces, {placed} verge boulders/logs", flush=True)
 
