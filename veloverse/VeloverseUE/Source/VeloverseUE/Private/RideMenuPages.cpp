@@ -3647,15 +3647,18 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		return N ? FString(UTF8_TO_TCHAR(N->Name.c_str())) : Id;
 	};
 
-	// Top right: save, or leave with the stops kept.
+	// Top right: save & ride, save, or leave with the stops kept.
 	{
-		const float SaveW = 220.f;
 		const bool bCan = R.bOk;
-		C.Button(TEXT("rb_save"), RightEdge - SaveW, 50.f, SaveW, 48.f, TEXT("Save route"),
-		         bCan ? EButton::Primary : EButton::Outline, [M] { M->SaveRouteDraft(); }, Icons::Check, 17.f);
+		const float RideW = 196.f;
+		const float SaveW = 148.f;
+		C.Button(TEXT("rb_save_ride"), RightEdge - RideW, 50.f, RideW, 48.f, TEXT("Save & ride"),
+		         bCan ? EButton::Primary : EButton::Outline, [M] { M->SaveRouteDraft(true); }, Icons::Arrow, 17.f);
+		C.Button(TEXT("rb_save"), RightEdge - RideW - 12.f - SaveW, 50.f, SaveW, 48.f, TEXT("Save"),
+		         EButton::Outline, [M] { M->SaveRouteDraft(false); }, Icons::Check, 17.f);
 		const float CancelW = C.ButtonWidth(TEXT("Cancel"), 17.f, false);
-		C.Button(TEXT("rb_cancel"), RightEdge - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f, TEXT("Cancel"),
-		         EButton::Quiet, [M] { M->GoBack(); }, nullptr, 17.f);
+		C.Button(TEXT("rb_cancel"), RightEdge - RideW - 12.f - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f,
+		         TEXT("Cancel"), EButton::Quiet, [M] { M->GoBack(); }, nullptr, 17.f);
 	}
 
 	// Left: the map, every road faint, the route over it, and a pin at each junction.
@@ -3717,15 +3720,19 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			}
 		}
 		P.Lines(Run, R.Islands.IsValidIndex(Island) ? IslandColour(R.Islands[Island].Value) : C.Accent, 4.f);
-		// Which way round: an arrowhead a little after the start.
-		const int32 To = FMath::Min(FMath::Max(Road.Num() / 40, 2), Road.Num() - 1);
-		const FVector2f Along = (Road[To] - Road[To - 1]).GetSafeNormal();
-		if (!Along.IsNearlyZero())
+		// Which way round: direction chevrons spaced along the route so loop direction is clear.
+		for (const float Share : {0.15f, 0.40f, 0.65f, 0.85f})
 		{
-			const FVector2f Side(-Along.Y, Along.X), Tip = Road[To] + Along * 6.f;
-			const TArray<FVector2f> Head = {Tip - Along * 11.f + Side * 8.f, Tip, Tip - Along * 11.f - Side * 8.f};
-			P.Lines(Head, WithAlpha(Night, 0.85f), 6.f);
-			P.Lines(Head, Ink, 2.6f);
+			const int32 To = FMath::Clamp(FMath::RoundToInt(Share * (Road.Num() - 1)), 2, Road.Num() - 1);
+			const FVector2f Along = (Road[To] - Road[To - 1]).GetSafeNormal();
+			if (!Along.IsNearlyZero())
+			{
+				const FVector2f Side(-Along.Y, Along.X), Tip = Road[To] + Along * 5.f;
+				const TArray<FVector2f> Head = {Tip - Along * 10.f + Side * 7.f, Tip,
+				                                Tip - Along * 10.f - Side * 7.f};
+				P.Lines(Head, WithAlpha(Night, 0.85f), 5.5f);
+				P.Lines(Head, Ink, 2.4f);
+			}
 		}
 	}
 	for (const TPair<FString, FVector2f>& L : MapLabels)
@@ -3825,14 +3832,35 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	            42.f, 15.f, 120.f);
 	Y += 52.f + 44.f;
 	{
-		const float Col = Ew / 3.f;
+		const float Col = Ew / 4.f;
 		const bool bShow = R.bOk;
-		Stat(P, Ex, Y, bShow ? U::Number(U::Long(R.Km * 1000.0), 1) : FString(TEXT("-")), bShow ? U::LongUnit() : TEXT(""),
-		     TEXT("Distance"), 36.f);
-		Stat(P, Ex + Col, Y, bShow ? Thousands(U::Height(R.Climb)) : FString(TEXT("-")), bShow ? U::HeightUnit() : TEXT(""),
-		     TEXT("Climbing"), 36.f);
-		Stat(P, Ex + 2.f * Col, Y, FString::FromInt(RouteStops.Num()), TEXT(""), TEXT("Stops"), 36.f);
-		Y += 58.f;
+		float MaxGradePct = 0.f;
+		double EstSec = 0.0;
+		if (bShow)
+		{
+			if (R.Heights.Num() > 1 && R.Km > 0.01)
+			{
+				const double StepM = (R.Km * 1000.0) / (R.Heights.Num() - 1);
+				const int32 Span = FMath::Max(1, FMath::RoundToInt(80.0 / FMath::Max(StepM, 1.0)));
+				for (int32 I = Span; I < R.Heights.Num(); ++I)
+				{
+					const double Grade = (R.Heights[I] - R.Heights[I - Span]) / (Span * StepM) * 100.0;
+					MaxGradePct = FMath::Max(MaxGradePct, static_cast<float>(Grade));
+				}
+			}
+			const double Ftp = FMath::Clamp(static_cast<double>(Pawn->Ftp), 100.0, 500.0);
+			const double FlatKmh = FMath::Clamp(18.0 + 0.055 * Ftp, 22.0, 38.0);
+			const double Vam = FMath::Max(350.0, 3.2 * Ftp);
+			EstSec = (R.Km / FlatKmh + R.Climb / Vam) * 3600.0;
+		}
+		Stat(P, Ex, Y, bShow ? U::Number(U::Long(R.Km * 1000.0), 1) : FString(TEXT("-")),
+		     bShow ? U::LongUnit() : TEXT(""), TEXT("Distance"), 30.f);
+		Stat(P, Ex + Col, Y, bShow ? Thousands(U::Height(R.Climb)) : FString(TEXT("-")),
+		     bShow ? U::HeightUnit() : TEXT(""), TEXT("Climbing"), 30.f);
+		Stat(P, Ex + 2.f * Col, Y, bShow ? FString::Printf(TEXT("%.1f"), MaxGradePct) : FString(TEXT("-")),
+		     bShow ? TEXT("%") : TEXT(""), TEXT("Max grade"), 30.f);
+		Stat(P, Ex + 3.f * Col, Y, bShow ? Clock(EstSec, false) : FString(TEXT("-")), TEXT(""), TEXT("Est. time"), 30.f);
+		Y += 54.f;
 	}
 
 	// The stops in order, each with a way to take it off.
@@ -3891,19 +3919,34 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	}
 	else if (Count > 0)
 	{
+		float RightBtn = Ex + Ew;
 		const float Bw = C.ButtonWidth(TEXT("Clear"), 15.f, false, 20.f);
-		C.Button(TEXT("rb_clear"), Ex + Ew - Bw, ListBottom + 8.f, Bw, 38.f, TEXT("Clear"), EButton::Quiet,
+		RightBtn -= Bw;
+		C.Button(TEXT("rb_clear"), RightBtn, ListBottom + 8.f, Bw, 38.f, TEXT("Clear"), EButton::Quiet,
 		         [M]
 		         {
 			         M->RouteStops.Reset();
 			         M->PlanDraftRoute();
 		         },
 		         nullptr, 15.f);
+		const float Uw = C.ButtonWidth(TEXT("Undo"), 15.f, false, 20.f);
+		RightBtn -= 8.f + Uw;
+		C.Button(TEXT("rb_undo"), RightBtn, ListBottom + 8.f, Uw, 38.f, TEXT("Undo"), EButton::Quiet,
+		         [M]
+		         {
+			         if (!M->RouteStops.IsEmpty())
+			         {
+				         M->RouteStops.Pop();
+				         M->PlanDraftRoute();
+			         }
+		         },
+		         nullptr, 15.f);
 		// The other way round: the climbs come the other way.
 		if (Count > 1)
 		{
 			const float Rw = C.ButtonWidth(TEXT("Reverse"), 15.f, false, 20.f);
-			C.Button(TEXT("rb_reverse"), Ex + Ew - Bw - 8.f - Rw, ListBottom + 8.f, Rw, 38.f, TEXT("Reverse"),
+			RightBtn -= 8.f + Rw;
+			C.Button(TEXT("rb_reverse"), RightBtn, ListBottom + 8.f, Rw, 38.f, TEXT("Reverse"),
 			         EButton::Quiet,
 			         [M]
 			         {

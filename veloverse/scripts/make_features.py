@@ -3438,10 +3438,10 @@ CITY_KITS = {
     "landmark_spire_tower": ("chicago_skyline_props", 42.0, 42.0, -1, 280.5),
     "skyline_podium_base": ("chicago_skyline_props", 40.0, 34.2, -1, 15.7),
 }
-# The city kits' brick, darker in linear light as make_features copies it: the walk-ups' sunlit
-# side walls clipped to a flat peach under the low sun (v166 roundabout and J606_N, 1.4-1.8%
-# clipped; Gemini). 0.6 takes the weathered red brick to 0.09 linear, a Chicago common brick.
-CITY_KIT_ALBEDO = {"brick_": 0.6}
+# The city kits' sunlit walls, darker in linear light as make_features copies them: brick clipped
+# to flat peach (v166, 1.4-1.8%), and limestone/concrete podiums clipped white on feat_city_avenue
+# (v173-v174, 7.2-9.2%; Gemini). Scaling in linear light keeps highlights under 1.0 in midday sun.
+CITY_KIT_ALBEDO = {"brick_": 0.6, "limestone_": 0.50, "concrete_": 0.56}
 CITY_ROW = {
     # ring: [(kit, weight)] along a block's street faces
     "skirt": [
@@ -3654,6 +3654,28 @@ def city(out, g, rng, taken):
     origin0, u, v = (np.array(a, float) for a in plan["frame"])
     out.group("CityStreets", cull=0, shadows=True)
     out.group("City", cull=0, shadows=True)
+    out.group("CityRooftops", cull=50000, shadows=True)
+    roof_meshes = {
+        "roof_vent_a": ms(
+            "urban", "industrial_abandoned_factory_vent_air_metal_rusted_01_xeolffus"
+        ),
+        "roof_vent_b": ms("urban", "industrial_factory_component_vent_metal_rusty_09_yjjffcp"),
+        "roof_vent_c": ms("urban", "industrial_factory_component_vent_metal_rusty_10_yhtcden"),
+        "roof_chimney_a": ms(
+            "urban", "industrial_miscellaneous_chimney_pipe_metal_rusty_xiwcecxsc"
+        ),
+        "roof_chimney_b": ms(
+            "urban", "industrial_purification_plant_chimney_mixed_weathered_xmomdfo"
+        ),
+        "roof_duct_a": (
+            f"{MS}/urban/industrial_construction_ducts_set_cloth_modular_01_zctndbnjs"
+            "/zctndbnjs_LOD0_TIER0_000"
+        ),
+    }
+    for k, m in roof_meshes.items():
+        out.meshes.setdefault(k, m)
+    roof_keys = list(roof_meshes.keys())
+    n_roof = 0
     tiles = _CityTiles(g)
     streets = _city_streets(tiles, g, plan["streets"])
 
@@ -3689,6 +3711,27 @@ def city(out, g, rng, taken):
             return False
         z = float(np.max(zc)) + 0.03 + CITY_KERB
         out.add("City", kind, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
+        # Scatter Quixel HVAC vents, ducts & chimneys on flat-roofed walk-ups and mid-rise podiums.
+        h_roof = CITY_KITS[kind][4]
+        if kind.startswith("chicago_walkup_") or kind == "skyline_podium_base":
+            nonlocal n_roof
+            n_items = 2 if kind == "skyline_podium_base" else (1 if rng.random() < 0.7 else 2)
+            for _ in range(n_items):
+                rx = float(rng.uniform(-w * sx * 0.28, w * sx * 0.28))
+                ry = float(rng.uniform(-d * 0.28, d * 0.28))
+                rp = centre + side * rx + np.array(face_dir) * ry
+                rk = roof_keys[int(rng.integers(0, len(roof_keys)))]
+                rscale = float(rng.uniform(0.95, 1.35))
+                out.add(
+                    "CityRooftops",
+                    rk,
+                    rp[0],
+                    rp[1],
+                    z + h_roof * sz - 0.15,
+                    yaw + float(rng.choice([0.0, 90.0, 180.0, 270.0])),
+                    rscale,
+                )
+                n_roof += 1
         r = math.hypot(w * sx, d) / 2
         taken.append((float(centre[0]), float(centre[1]), r))
         out.clear.append([round(float(centre[0]), 1), round(float(centre[1]), 1), round(r + 3, 1)])
@@ -3879,7 +3922,7 @@ def city(out, g, rng, taken):
     total = sum(counts.values())
     print(
         f"city: {streets} street pieces in {n_tiles} tile meshes, {len(blocks)} blocks, "
-        f"{total} buildings {counts}, {n_furn} street furniture props"
+        f"{total} buildings {counts}, {n_furn} street furniture props, {n_roof} rooftop props"
     )
     # Views: the skyline over the bay, an avenue at street level, and the city from the 606.
     hx, hy = core + v * 900.0

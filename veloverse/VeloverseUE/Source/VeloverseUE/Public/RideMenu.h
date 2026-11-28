@@ -274,7 +274,7 @@ private:
 	TArray<TArray<FVector2f>> NetMap; // every road on the map, faint under the route
 	void PlanDraftRoute();
 	FString RouteTitle() const;
-	void SaveRouteDraft();
+	void SaveRouteDraft(bool bStartRide = false);
 	FVector2f OnMap(const FVector& Cm) const;
 	// The text the keys type into, if a name field is open.
 	FString* Typing();

@@ -454,7 +454,7 @@ FString URideMenu::RouteTitle() const
 	return NameOf(RouteStops[0]) + TEXT(" to ") + NameOf(RouteStops.Last());
 }
 
-void URideMenu::SaveRouteDraft()
+void URideMenu::SaveRouteDraft(bool bStartRide)
 {
 	ARidePawn* Pawn = Rider();
 	if (!Pawn || !RoutePreview.bOk)
@@ -472,6 +472,13 @@ void URideMenu::SaveRouteDraft()
 	RoutePreview = FRoutePreview();
 	PendingRoute = Index;
 	PendingStart = 0;
+	if (bStartRide && !Pawn->bFinished && Controller())
+	{
+		Pawn->UseRoute(Index);
+		Pawn->UseStart(0);
+		Pawn->bStarted ? Controller()->Resume() : Controller()->Ride();
+		return;
+	}
 	Show(ERideMenuPage::Routes);
 }
 
