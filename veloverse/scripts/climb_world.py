@@ -1600,6 +1600,9 @@ def feature_materials():
         if slot == "warm_glass":
             out[slot] = warm_glass
             continue
+        if slot == "asphalt":
+            out[slot] = _feature_asphalt(folder)
+            continue
         out[slot] = lib.instance(
             f"MI_Feature_{slot}",
             master,
@@ -1655,6 +1658,53 @@ def _feature_concrete(folder):
     colour = g.mul(colour, g.world_noise(0.0025, 0.75, 1.05, 3))
     colour = g.mul(colour, g.mask(g.param("Tint", (0.92, 0.96, 1.04)), "rgb"))
     g.output(colour, rough=g.saturate(g.add(rough, 0.1)), specular=0.4)
+    return g.finish(two_sided=True)
+
+
+# The city's streets (make_features' "asphalt" slot). A flat 0.045 paint read as one featureless
+# greybox slab under the downtown towers (v166, Gemini's QA, 27 Nov). The tiles' own UVs are
+# face-planar, so this is the ridden roads' Megascans asphalt mapped from the world, with
+# their cracked stretches, hard-edged repairs and weathering, a shade greyer than the bike path,
+# and wet in the rain like them. No paint: the avenues' dashes are meshes of their own.
+CITY_ASPHALT_DARKEN = 0.24
+
+
+def _feature_asphalt(folder):
+    g = lib.Graph("M_FeatureAsphalt", folder)
+    tile = island.tile_cm("urban", "asphalt_road")
+    d, n, m = (island.ms_texture("urban", "asphalt_road", k) for k in ("D", "N", "M"))
+    uv = g.world_uv(tile)
+    masks = g.sample(m, uv, "masks")
+    colour = g.mask(g.sample(d, uv), "rgb")
+    colour = g.op(unreal.MaterialExpressionMin, colour, g.const(ROAD_SPECK_CLAMP))
+    normal = g.mask(g.sample(n, uv, "normal"), "rgb")
+    ctile = island.tile_cm("shared", "cracked_asphalt")
+    cd, cn = (island.ms_texture("shared", "cracked_asphalt", k) for k in ("D", "N"))
+    cuv = g.world_uv(ctile, (0.21, 0.47))
+    cracked = g.mul(g.saturate(g.mul(g.add(g.world_noise(0.004, -1.0, 2.0, 3), -0.4), 1.5)), 0.45)
+    colour = g.lerp(colour, g.mul(g.mask(g.sample(cd, cuv), "rgb"), 0.9), cracked)
+    normal = g.lerp(normal, g.mask(g.sample(cn, cuv, "normal"), "rgb"), cracked)
+    # Repairs: hard-edged blocks on a 1.6 m grid of world cells, as on the ridden roads.
+    world = g.node(unreal.MaterialExpressionWorldPosition)
+    cell = g.mul(g.link(g.mul(world, 1 / 160), g.node(unreal.MaterialExpressionFloor)), 160.0)
+    noise = g.node(
+        unreal.MaterialExpressionNoise,
+        scale=0.004,
+        quality=2,
+        levels=1,
+        output_min=0.0,
+        output_max=1.0,
+    )
+    g.link(cell, noise, "World Position")
+    patch = g.saturate(g.mul(g.add(noise, -0.84), 40.0))
+    colour = g.lerp(colour, g.mul(colour, 0.8), patch)
+    colour = g.mul(colour, g.world_noise(0.001, 0.85, 1.12, 3))
+    colour = g.mul(colour, g.world_noise(0.0003, 0.9, 1.08, 2))
+    colour = g.mul(colour, g.param("darken", CITY_ASPHALT_DARKEN))
+    colour = g.mul(colour, g.param("warm", ROAD_WARM))
+    rough = g.op(unreal.MaterialExpressionMax, g.mask(masks, "g"), g.const(0.88))
+    colour, rough = _wet_road(g, colour, rough)
+    g.output(colour, normal, rough, specular=0.2, ao=g.mask(masks, "r"))
     return g.finish(two_sided=True)
 
 

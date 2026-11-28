@@ -3519,6 +3519,8 @@ def _city_streets(tiles, g, streets):
         for part_line in parts:
             if part_line.geom_type != "LineString" or part_line.length < 4.0:
                 continue
+            if t["kind"] != "avenue":
+                _city_crosswalks(tiles, g, part_line, t["width"], avenues)
             n = max(math.ceil(part_line.length / CITY_CHUNK), 1)
             for i in range(n):
                 a = np.array(part_line.interpolate(i / n, normalized=True).coords[0])
@@ -3539,20 +3541,60 @@ def _city_streets(tiles, g, streets):
                     white = mesh.part("white")
                     length = float(np.hypot(*(b - a)))
                     u = (b - a) / max(length, 1e-6)
+                    top = _street_top(g, np.array([-u[1], u[0]]), t["width"] / 2 + 0.3, 0.03)
                     for s0 in np.arange(1.5, length - 3.0, 9.0):
                         p0, p1 = a + u * s0, a + u * (s0 + 3.0)
-                        _slab(
-                            white,
-                            origin,
-                            p0,
-                            p1,
-                            0.075,
-                            lambda p: g.z(p[:, 0], p[:, 1]),
-                            lift=0.045,
-                            step=1.5,
-                        )
+                        _slab(white, origin, p0, p1, 0.075, top, lift=0.02, step=1.5)
                 k += 1
     return k
+
+
+# Continental crosswalks where a street meets an avenue: bars along the traffic, CITY_BAR wide
+# with an equal gap, CITY_CROSS long, set CITY_CROSS_IN back from the avenue's kerb line. The
+# streets ran clean into the avenues with no paint at all (v166, Gemini: "greybox").
+CITY_BAR = 0.6  # m
+CITY_CROSS = 3.0  # m
+CITY_CROSS_IN = 1.0  # m
+
+
+def _street_top(g, n, half, lift, shift=0.0):
+    """z_at for paint on a street slab across `n`, `half` m wide: the slab's own top (the higher
+    kerb edge) plus `lift`. Paint on its own ground sank under the slab on a cross-slope (v166's
+    avenue showed no dashes). `shift`: how far across the paint stands off the centre line."""
+
+    def z_at(p):
+        c = p - n * shift
+        lo, hi = c - n * half, c + n * half
+        return np.maximum(g.z(lo[:, 0], lo[:, 1]), g.z(hi[:, 0], hi[:, 1])) + lift
+
+    return z_at
+
+
+def _city_crosswalks(tiles, g, line, width, avenues):
+    xy = np.array(line.coords)[:, :2]
+    for end, nxt in ((xy[0], xy[1]), (xy[-1], xy[-2])):
+        if avenues.distance(shapely.Point(end)) > 1.0:
+            continue  # the city's edge, not a crossing
+        u = (nxt - end) / max(float(np.hypot(*(nxt - end))), 1e-6)
+        n = np.array([-u[1], u[0]])
+        origin, mesh = tiles.at(*end)
+        white = mesh.part("white")
+        half = width / 2
+        count = int((2 * half - CITY_BAR) // (2 * CITY_BAR)) + 1
+        span = (count - 1) * 2 * CITY_BAR
+        for k in range(count):
+            off = -span / 2 + k * 2 * CITY_BAR
+            p0 = end + u * CITY_CROSS_IN + n * off
+            _slab(
+                white,
+                origin,
+                p0,
+                p0 + u * CITY_CROSS,
+                CITY_BAR / 2,
+                _street_top(g, n, half + 0.3, 0.03, off),
+                lift=0.02,
+                step=1.5,
+            )
 
 
 def _pick(rng, pool):
