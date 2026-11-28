@@ -400,6 +400,7 @@ void ARidePawn::BeginPlay()
 	FindWeather();
 	ApplyWeather();
 	SetupPacer();
+	SetupPrGhost();
 	Place();
 	PlaceRain(0.f);
 }
@@ -613,6 +614,7 @@ void ARidePawn::Tick(float Dt)
 	}
 	Place();
 	PlacePacer();
+	PlacePrGhost(Dt);
 	PlaceRain(Dt);
 	Automate(Dt);
 	WeatherClock += Dt;
@@ -2696,6 +2698,112 @@ void ARidePawn::PlacePacer()
 			                                                       static_cast<float>(R.Watts / 75.0));
 			SyncRiderPose(V.Rider, R.PedalPhase, Effort);
 		}
+	}
+}
+
+void ARidePawn::SetupPrGhost()
+{
+	if (PrGhostVisual.Rider)
+	{
+		PrGhostVisual.Rider->DestroyComponent();
+		PrGhostVisual.Rider = nullptr;
+	}
+	if (PrGhostVisual.Bike)
+	{
+		PrGhostVisual.Bike->DestroyComponent();
+		PrGhostVisual.Bike = nullptr;
+	}
+	if (Automated())
+	{
+		return;
+	}
+	UStaticMesh* BMesh = MeshAt(BikeMesh);
+	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
+	PrGhostVisual.Bike = NewObject<UStaticMeshComponent>(this);
+	PrGhostVisual.Bike->SetMobility(EComponentMobility::Movable);
+	PrGhostVisual.Bike->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PrGhostVisual.Bike->SetCastShadow(false);
+	PrGhostVisual.Bike->SetStaticMesh(BMesh);
+	PrGhostVisual.Bike->SetUsingAbsoluteLocation(true);
+	PrGhostVisual.Bike->SetUsingAbsoluteRotation(true);
+	PrGhostVisual.Bike->SetUsingAbsoluteScale(true);
+	PrGhostVisual.Bike->SetVisibility(false, true);
+	PrGhostVisual.Bike->RegisterComponent();
+
+	const FLinearColor HoloCyan(0.18f, 0.85f, 1.0f, 1.f);
+	const FLinearColor HoloAccent(0.75f, 0.96f, 1.0f, 1.f);
+	if (RMesh)
+	{
+		PrGhostVisual.Rider = NewObject<USkeletalMeshComponent>(this);
+		PrGhostVisual.Rider->SetMobility(EComponentMobility::Movable);
+		PrGhostVisual.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		PrGhostVisual.Rider->SetCastShadow(false);
+		PrGhostVisual.Rider->SetSkeletalMesh(RMesh);
+		PrGhostVisual.Rider->SetupAttachment(PrGhostVisual.Bike);
+		PrGhostVisual.Rider->SetRelativeLocation(PartsOrigin);
+		if (RiderPedal)
+		{
+			PrGhostVisual.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			PrGhostVisual.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
+			if (URiderAnim* Anim = Cast<URiderAnim>(PrGhostVisual.Rider->GetAnimInstance()))
+			{
+				Anim->Takes = {RiderPedal};
+			}
+		}
+		PrGhostVisual.Rider->SetVisibility(false);
+		PrGhostVisual.Rider->RegisterComponent();
+		for (int32 M = 0; M < PrGhostVisual.Rider->GetNumMaterials(); ++M)
+		{
+			if (UMaterialInterface* Base = PrGhostVisual.Rider->GetMaterial(M))
+			{
+				if (UMaterialInstanceDynamic* Dyn = PrGhostVisual.Rider->CreateDynamicMaterialInstance(M, Base))
+				{
+					Dyn->SetVectorParameterValue(TEXT("C1"), HoloCyan);
+					Dyn->SetVectorParameterValue(TEXT("C2"), HoloAccent);
+					Dyn->SetVectorParameterValue(TEXT("C3"), HoloCyan * 0.55f);
+					Dyn->SetVectorParameterValue(TEXT("C4"), HoloAccent);
+				}
+			}
+		}
+	}
+}
+
+void ARidePawn::PlacePrGhost(float Dt)
+{
+	if (!Track || !PrGhostVisual.Bike)
+	{
+		return;
+	}
+	TOptional<FRideSegments::FLive> Seg;
+	if (Profile.bPrGhost && bStarted && !bOnBackdrop && !bFinished)
+	{
+		Seg = Segments.Live(Distance / 100.0);
+	}
+	const bool bShow = Seg.IsSet() && Seg->bOn && Seg->GhostMetres.IsSet();
+	PrGhostVisual.Bike->SetVisibility(bShow, true);
+	if (!bShow)
+	{
+		return;
+	}
+	const float GhostLaneCm = -Track->KeepLeft - 78.f; // rides cleanly 78 cm left of your lane
+	const float S = Track->Wrap(static_cast<float>(*Seg->GhostMetres * 100.0));
+	const float S2 = Track->Wrap(S + 250.f);
+	const FVector Pos = Track->Point(S, GhostLaneCm, 0.f);
+	const FVector Next = Track->Point(S2, GhostLaneCm, 0.f);
+	const FVector Dir = Next - Pos;
+	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
+	const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
+	const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
+	PrGhostVisual.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
+	if (PrGhostVisual.Rider)
+	{
+		if (!bPaused && Dt > 0.f)
+		{
+			GhostPedalPhase += Dt;
+		}
+		const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),
+		                                                       static_cast<float>(Seg->GhostWatts / 75.0));
+		SyncRiderPose(PrGhostVisual.Rider, GhostPedalPhase, Effort);
 	}
 }
 

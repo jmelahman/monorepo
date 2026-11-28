@@ -422,6 +422,20 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						P.Round(PacerX - 4.5f, YOf(HeightAt(PacerM)) - 4.5f, 9.f, 9.f, 4.5f, Accent, Hex(0x141414), 1.5f);
 					}
 				}
+				if (Pawn->Profile.bPrGhost)
+				{
+					if (const TOptional<FRideSegments::FLive> Seg = Pawn->Segments.Live(Here);
+					    Seg && Seg->bOn && Seg->GhostMetres)
+					{
+						const float GhostM = static_cast<float>(*Seg->GhostMetres);
+						const float GhostX = XOf(GhostM);
+						if (GhostX >= PX && GhostX <= PX + PW)
+						{
+							P.Round(GhostX - 4.5f, YOf(HeightAt(GhostM)) - 4.5f, 9.f, 9.f, 4.5f, Hex(0x38D9FF),
+							        Hex(0x141414), 1.5f);
+						}
+					}
+				}
 				if (RiderX >= PX && RiderX <= PX + PW)
 				{
 					P.Rect(RiderX - 1.f, PY + 4.f, 2.f, PH - 5.f, FLinearColor::White);

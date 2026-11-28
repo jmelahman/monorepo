@@ -1270,6 +1270,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		Choice(TEXT("erg"), Row(TEXT("ERG in workouts"), TEXT("The trainer holds each step's power for you; E switches it mid-ride")),
 		       {TEXT("On"), TEXT("Off")}, Pawn->bErg ? 0 : 1,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bErg = I == 0; }); });
+		Choice(TEXT("prghost"), Row(TEXT("Climb PR ghost"), TEXT("Race a 3D holographic ghost of your personal best on timed climbs")),
+		       {TEXT("On"), TEXT("Off")}, Pawn->Profile.bPrGhost ? 0 : 1,
+		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bPrGhost = I == 0; }); });
 		Slide(TEXT("fov"), Row(TEXT("Field of view"), TEXT("How much of the road you see across the screen; wider feels faster")),
 		      &FRideProfile::Fov, 45.f, 100.f, 1.f, TEXT("°"));
 		Slide(TEXT("look"), Row(TEXT("Look speed"), TEXT("How fast the mouse turns your head")),

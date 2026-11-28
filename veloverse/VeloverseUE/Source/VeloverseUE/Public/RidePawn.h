@@ -114,8 +114,12 @@ public:
 	};
 	Veloverse::FPacerGroup Pacer;
 	TArray<FPacerVisual> PacerVisuals;
+	FPacerVisual PrGhostVisual;
+	float GhostPedalPhase = 0.f;
 	void SetupPacer();
 	void PlacePacer();
+	void SetupPrGhost();
+	void PlacePrGhost(float Dt);
 	bool PacerActive() const { return Pacer.Active(); }
 	double PacerGapM() const { return Pacer.LeaderGapM(); }
 	float PacerWkg() const { return Pacer.Config().TargetWkg; }

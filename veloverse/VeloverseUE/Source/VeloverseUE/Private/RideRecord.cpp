@@ -267,6 +267,7 @@ FRideProfile FRideProfile::Load()
 			Profile.PacerWkg = FMath::Clamp(static_cast<float>(Value), 1.0f, 4.5f);
 		}
 		O->TryGetBoolField(TEXT("pacer_dynamic"), Profile.bPacerDynamic);
+		O->TryGetBoolField(TEXT("pr_ghost"), Profile.bPrGhost);
 		const TSharedPtr<FJsonObject>* Kit = nullptr;
 		if (O->TryGetObjectField(TEXT("kit"), Kit) && Kit)
 		{
@@ -316,6 +317,7 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("pacer_mode"), PacerMode);
 	O->SetNumberField(TEXT("pacer_wkg"), PacerWkg);
 	O->SetBoolField(TEXT("pacer_dynamic"), bPacerDynamic);
+	O->SetBoolField(TEXT("pr_ghost"), bPrGhost);
 	TSharedRef<FJsonObject> KitO = MakeShared<FJsonObject>();
 	for (int32 I = 0; I < Veloverse::Kit::Parts; ++I)
 	{
