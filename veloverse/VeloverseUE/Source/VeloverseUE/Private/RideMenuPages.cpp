@@ -1727,7 +1727,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	}
 	{
 		P.Rect(IslX + 28.f, IslY + 302.f, IslBarW, 1.f, InkA(0.08f));
-		const float Rw = P.Text(IslX + 28.f, IslY + 332.f, TEXT("Routes ridden"), P.Font("Medium", 15.f), Ink);
+		const float Rw = P.Text(IslX + 28.f, IslY + 332.f, TEXT("Routes completed"), P.Font("Medium", 15.f), Ink);
 		P.Text(IslX + 34.f + Rw, IslY + 332.f, FString::Printf(TEXT("%d of %d"), RoutesRidden, Surveys.Num()),
 		       P.Font("Bold", 15.f), Ink);
 		const float DotStep = FMath::Min(20.f, FMath::Max((IslBarW - Rw - 90.f) / FMath::Max(Surveys.Num(), 1), 12.f));

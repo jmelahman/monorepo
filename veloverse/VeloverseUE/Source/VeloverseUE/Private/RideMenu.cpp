@@ -1315,7 +1315,11 @@ void URideMenu::WorkOutStats()
 		// The island kilometres: the ride's distance shared out as its route's stretches are.
 		if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 		{
-			Ridden.Add(S->Title);
+			// Count a route as completed once a single ride covers at least 98% of its length.
+			if (S->Km > 0.f && Km >= S->Km * 0.98)
+			{
+				Ridden.Add(S->Title);
+			}
 			for (int32 I = 0; I < S->Islands.Num(); ++I)
 			{
 				const float End = I + 1 < S->Islands.Num() ? S->Islands[I + 1].Key : 1.f;
