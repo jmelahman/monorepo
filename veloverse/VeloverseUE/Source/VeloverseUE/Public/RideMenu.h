@@ -293,6 +293,13 @@ private:
 	float RefreshClock = 0.f;
 	bool bWelcome = false;   // a first run: the rider's settings open before the start page
 	bool bFromStats = false; // the review was opened from the stats page
+	FString IoStatus;        // transient feedback banner for import / export / Strava upload
+	float IoStatusTimer = 0.f;
+	void SetIoStatus(const FString& Msg, float Seconds = 6.f)
+	{
+		IoStatus = Msg;
+		IoStatusTimer = Seconds;
+	}
 	FString Version;
 	static bool bRoutesNext; // "Ride another route": the next start screen opens on the routes
 

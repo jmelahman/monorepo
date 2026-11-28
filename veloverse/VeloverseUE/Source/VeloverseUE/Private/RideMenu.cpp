@@ -100,6 +100,14 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 			WorkoutSelected = FMath::Clamp(static_cast<int32>(Frac * 2.5f), 0, 2);
 		}
 	}
+	if (IoStatusTimer > 0.f)
+	{
+		IoStatusTimer = FMath::Max(0.f, IoStatusTimer - DeltaTime);
+		if (IoStatusTimer <= 0.f)
+		{
+			IoStatus.Reset();
+		}
+	}
 	RefreshClock += DeltaTime;
 	if (RefreshClock < 0.25f)
 	{

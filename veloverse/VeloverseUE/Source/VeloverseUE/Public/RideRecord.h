@@ -123,7 +123,20 @@ public:
 	static TArray<FRideEntry> History();
 	// One saved ride's samples, a second apart; empty if it can't be read.
 	static std::vector<Veloverse::FSample> LoadSamples(const FString& File);
-	static FString RidesFolder(); // ~/.config/Veloverse/Rides
+	static FString RidesFolder();  // ~/.config/Veloverse/Rides
+	static FString ImportFolder(); // ~/.config/Veloverse/Import (drop Zwift/Garmin .fit or .gpx here)
+
+	// Import .fit and .gpx rides from ImportFolder() (and ~/Documents/Zwift/Activities if present).
+	// Deduplicates by start timestamp so repeated imports never duplicate rides.
+	static int32 ImportRides(const FRideProfile& Profile, int32& OutSkipped);
+
+	// Export a saved ride to a .gpx file beside its .json/.fit; returns the .gpx path or "".
+	static FString ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started);
+
+	// Upload a saved ride's .fit file to Strava via API (if ~/.config/Veloverse/strava.json has a token),
+	// or open Strava's upload page + reveal the .fit file's folder when unconfigured.
+	static void UploadToStrava(const FString& RideJsonFile, const FString& RouteTitle,
+	                           TFunction<void(bool bOk, FString Message)> OnDone);
 
 private:
 	std::vector<Veloverse::FSample> Recorded;

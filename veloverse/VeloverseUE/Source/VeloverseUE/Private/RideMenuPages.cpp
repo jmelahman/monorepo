@@ -6,6 +6,8 @@
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Progress.h"
 #include "RideMenu.h"
 #include "RideMenuStyle.h"
@@ -1562,12 +1564,39 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		            M->StatsScroll = 0.f;
 	            },
 	            44.f, 16.f, ViewMin);
+	const float ImpW = C.ButtonWidth(TEXT("Import rides"), 15.f, true, 18.f);
+	const float ImpX = ViewX - 16.f - ImpW;
+	C.Button(TEXT("stats_import"), ImpX, 48.f, ImpW, 44.f, TEXT("Import rides"), EButton::Outline,
+	         [M]
+	         {
+		         if (const ARidePawn* R = M->Rider())
+		         {
+			         int32 Skipped = 0;
+			         const int32 Added = FRideRecorder::ImportRides(R->Profile, Skipped);
+			         if (Added > 0)
+			         {
+				         M->ReadHistory();
+				         M->WorkOutStats();
+				         M->SetIoStatus(FString::Printf(TEXT("Imported %d %s"), Added, Added == 1 ? TEXT("ride") : TEXT("rides")));
+			         }
+			         else
+			         {
+				         FPlatformProcess::ExploreFolder(*FRideRecorder::ImportFolder());
+				         M->SetIoStatus(TEXT("Drop Zwift / Garmin .fit or .gpx files into Import/ then click again"));
+			         }
+		         }
+	         },
+	         Icons::Download, 15.f, false, 10.f);
+	if (!IoStatus.IsEmpty())
+	{
+		P.Text(RightEdge, 110.f, IoStatus, P.Font("Bold", 13.f), C.Accent, EAlign::Right);
+	}
 	if (Pawn)
 	{
 		const Veloverse::FLevel Level = Veloverse::LevelFor(Pawn->Profile.Xp);
 		const float Lx = 140.f + P.Width(TEXT("Stats"), P.Serif(44.f)) + 28.f;
-		const float BarW = FMath::Clamp(ViewX - 28.f - Lx, 120.f, 240.f);
-		if (ViewX - 28.f - Lx >= 120.f)
+		const float BarW = FMath::Clamp(ImpX - 28.f - Lx, 120.f, 240.f);
+		if (ImpX - 28.f - Lx >= 120.f)
 		{
 			P.Text(Lx, 68.f, FString::Printf(TEXT("Level %d"), Level.Level), P.Font("Bold", 15.f), Ink);
 			P.Text(Lx + BarW, 68.f,
@@ -2093,6 +2122,78 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	}
 	RightButton(TEXT("folder"), TEXT("Open rides folder"), EButton::Quiet,
 	            [] { FPlatformProcess::ExploreFolder(*FRideRecorder::RidesFolder()); }, Icons::Download);
+	if (!bAfterRide)
+	{
+		RightButton(TEXT("import_rides"), TEXT("Import Zwift / FIT"), EButton::Outline,
+		            [M]
+		            {
+			            if (const ARidePawn* R = M->Rider())
+			            {
+				            int32 Skipped = 0;
+				            const int32 Added = FRideRecorder::ImportRides(R->Profile, Skipped);
+				            if (Added > 0)
+				            {
+					            M->ReadHistory();
+					            M->WorkOutStats();
+					            if (M->History.Num() > 0)
+					            {
+						            M->ReviewRide(0);
+					            }
+					            M->SetIoStatus(FString::Printf(TEXT("Imported %d %s"), Added, Added == 1 ? TEXT("ride") : TEXT("rides")));
+				            }
+				            else
+				            {
+					            FPlatformProcess::ExploreFolder(*FRideRecorder::ImportFolder());
+					            M->SetIoStatus(TEXT("Drop .fit or .gpx files into Import/ then click Import again"));
+				            }
+			            }
+		            },
+		            Icons::Download);
+	}
+	const FString ActiveRideFile = !Review.Saved.IsEmpty()
+	                                   ? Review.Saved
+	                                   : (History.IsValidIndex(Review.Entry) ? History[Review.Entry].File : FString());
+	if (Review.bValid && !ActiveRideFile.IsEmpty())
+	{
+		const FString RideFileCopy = ActiveRideFile;
+		const FString RideTitleCopy = Review.Route;
+		const FDateTime RideStartCopy = Review.Started;
+		RightButton(TEXT("export_gpx"), TEXT("Export .gpx"), EButton::Quiet,
+		            [M, RideFileCopy, RideTitleCopy, RideStartCopy]
+		            {
+			            const FString Out = FRideRecorder::ExportGpx(RideFileCopy, RideTitleCopy, RideStartCopy);
+			            if (!Out.IsEmpty())
+			            {
+				            FPlatformProcess::ExploreFolder(*FPaths::GetPath(Out));
+				            M->SetIoStatus(TEXT("Exported .gpx to Rides folder"));
+			            }
+			            else
+			            {
+				            M->SetIoStatus(TEXT("Could not export .gpx for this ride"));
+			            }
+		            },
+		            nullptr);
+		RightButton(TEXT("strava_up"), TEXT("Upload to Strava"), EButton::Outline,
+		            [M, RideFileCopy, RideTitleCopy]
+		            {
+			            M->SetIoStatus(TEXT("Uploading to Strava..."), 10.f);
+			            TWeakObjectPtr<URideMenu> WeakM(M);
+			            FRideRecorder::UploadToStrava(
+			                RideFileCopy, RideTitleCopy,
+			                [WeakM](bool, FString Msg)
+			                {
+				                if (URideMenu* StrongM = WeakM.Get())
+				                {
+					                StrongM->SetIoStatus(Msg, 8.f);
+				                }
+			                });
+		            },
+		            Icons::Arrow);
+	}
+	if (!IoStatus.IsEmpty())
+	{
+		P.Text(RightEdge, 118.f, IoStatus, P.Font("Bold", 13.f), C.Accent, EAlign::Right);
+	}
 	if (!Review.bValid)
 	{
 		P.Text(X0, 140.f, TEXT("No ride to show"), P.Serif(56.f), Ink);
@@ -2174,13 +2275,45 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const float Tcw = DetailW / static_cast<float>(TotalCols);
 	const float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
 	float CurY = 214.f - ScrollY;
+
+	// FTP auto-detection banner when 95% of 20-min best exceeds current FTP by >= 3 W.
+	float FtpBannerShift = 0.f;
+	if (Pawn && S.Best[3] > 0.0)
+	{
+		const float EstFtp = FMath::RoundToFloat(static_cast<float>(S.Best[3] * 0.95));
+		if (EstFtp >= Pawn->Ftp + 3.f)
+		{
+			const float By = 180.f - ScrollY;
+			P.Round(X0, By, DetailW, 52.f, 10.f, WithAlpha(C.Accent, 0.14f));
+			P.Border(X0, By, DetailW, 52.f, 10.f, WithAlpha(C.Accent, 0.55f));
+			const FString FtpMsg = FString::Printf(TEXT("New estimated FTP: %.0f W (+%.0f W from 20-min best)"),
+			                                       EstFtp, EstFtp - Pawn->Ftp);
+			P.Text(X0 + 20.f, Mid(By + 26.f, 16.f), P.Fit(FtpMsg, P.Font("Bold", 16.f), DetailW - 210.f),
+			       P.Font("Bold", 16.f), Ink);
+			C.Button(TEXT("rev_update_ftp"), X0 + DetailW - 172.f, By + 7.f, 160.f, 38.f, TEXT("Update FTP"),
+			         EButton::Primary,
+			         [M, EstFtp]
+			         {
+				         if (ARidePawn* R = M->Rider())
+				         {
+					         R->Ftp = EstFtp;
+					         R->Profile.Ftp = EstFtp;
+					         R->Profile.Save();
+					         M->SetIoStatus(FString::Printf(TEXT("FTP updated to %.0f W"), EstFtp));
+				         }
+			         },
+			         Icons::Check, 14.f, false, 8.f);
+			FtpBannerShift = 66.f;
+		}
+	}
+	CurY += FtpBannerShift;
 	for (int32 I = 0; I < 8; ++I)
 	{
 		const int32 Col = I % TotalCols;
 		const int32 RowIdx = I / TotalCols;
 		Stat(P, X0 + Col * Tcw, CurY + RowIdx * 76.f, Row[I].Value, Row[I].Unit, Row[I].Name, StatSz);
 	}
-	const float TracesTop = (bWrapTotals ? 364.f : 288.f) - ScrollY;
+	const float TracesTop = (bWrapTotals ? 364.f : 288.f) + FtpBannerShift - ScrollY;
 
 	// The traces along the ride.
 	const float Tx = X0, Tw2 = DetailW;
@@ -2913,6 +3046,58 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			         }
 		         },
 		         nullptr, 14.f, false, 10.f);
+		const float ExpW = C.ButtonWidth(TEXT("Export .zwo"), 14.f, false, 18.f);
+		C.Button(TEXT("wk_export_zwo"), DRight - EditW - 10.f - ExpW, BodyTop + 20.f, ExpW, 38.f, TEXT("Export .zwo"),
+		         EButton::Quiet,
+		         [M, SelIdx]
+		         {
+			         if (!M->Workouts.IsValidIndex(SelIdx))
+			         {
+				         return;
+			         }
+			         const Veloverse::FWorkout& Wk = M->Workouts[SelIdx];
+			         const FString Dir = ARidePawn::WorkoutsFolder();
+			         IFileManager::Get().MakeDirectory(*Dir, true);
+			         const FString Stem = UTF8_TO_TCHAR(Veloverse::WorkoutDraft::FileStem(Wk.Name).c_str());
+			         const FString OutPath = Dir / Stem + TEXT(".zwo");
+			         FString Xml = FString::Printf(
+			             TEXT("<workout_file>\n  <author>Veloverse</author>\n  <name>%s</name>\n"
+			                  "  <description>%s</description>\n  <sportType>bike</sportType>\n  <workout>\n"),
+			             UTF8_TO_TCHAR(Wk.Name.c_str()), UTF8_TO_TCHAR(Wk.Description.c_str()));
+			         for (const Veloverse::FWorkoutStep& St : Wk.Steps)
+			         {
+				         const int32 Sec = FMath::Max(1, FMath::RoundToInt(St.Seconds));
+				         if (St.bFree)
+				         {
+					         Xml += FString::Printf(TEXT("    <FreeRide Duration=\"%d\"/>\n"), Sec);
+				         }
+				         else if (FMath::Abs(St.Start - St.End) < 0.005)
+				         {
+					         Xml += FString::Printf(TEXT("    <SteadyState Duration=\"%d\" Power=\"%.2f\"/>\n"), Sec, St.Start);
+				         }
+				         else if (St.Start < St.End)
+				         {
+					         Xml += FString::Printf(TEXT("    <Warmup Duration=\"%d\" PowerLow=\"%.2f\" PowerHigh=\"%.2f\"/>\n"),
+					                                Sec, St.Start, St.End);
+				         }
+				         else
+				         {
+					         Xml += FString::Printf(TEXT("    <Cooldown Duration=\"%d\" PowerLow=\"%.2f\" PowerHigh=\"%.2f\"/>\n"),
+					                                Sec, St.Start, St.End);
+				         }
+			         }
+			         Xml += TEXT("  </workout>\n</workout_file>\n");
+			         if (FFileHelper::SaveStringToFile(Xml, *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+			         {
+				         FPlatformProcess::ExploreFolder(*Dir);
+				         M->SetIoStatus(FString::Printf(TEXT("Exported %s.zwo"), *Stem));
+			         }
+		         },
+		         nullptr, 14.f, false, 10.f);
+		if (!IoStatus.IsEmpty())
+		{
+			P.Text(DRight, BodyTop + 74.f, IoStatus, P.Font("Bold", 13.f), C.Accent, EAlign::Right);
+		}
 	}
 	P.Text(Dx0, BodyTop + 86.f, P.Fit(UTF8_TO_TCHAR(Sel.Name.c_str()), P.Serif(42.f), DInner), P.Serif(42.f), Ink);
 	P.Wrap(Dx0, BodyTop + 118.f, DInner, 24.f, UTF8_TO_TCHAR(Sel.Description.c_str()), P.Font("Medium", 16.f), Soft, 2);
