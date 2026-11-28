@@ -1614,15 +1614,22 @@ void ARidePawn::Place()
 	const float Curve = CurvatureAt(S);
 	const float AheadCurve = CurvatureAt(On->Wrap(S + 1800.f));
 	const bool bMoves = Moves() && !bBackdrop;
+	float ApexSlope = 0.f;
 	if (Dt > 0.f)
 	{
-		// Into a bend the rider hugs its inside, up to 40 cm (all of it from a 60 m radius in), and
-		// moves over before the bend from 10 m out: the line eased over 1.5 s behind the bend's own
-		// curve, so it reached the inside late and swung back out after (the user, 27 Nov).
-		const float Soon = CurvatureAt(On->Wrap(S + 1000.f));
-		const float Bend = FMath::Abs(Soon) > FMath::Abs(Curve) ? Soon : Curve;
-		const float Want = bMoves ? FMath::Clamp(Bend * 2400.f, -40.f, 40.f) : 0.f;
-		Apex = FMath::Lerp(Apex, Want, 1.f - FMath::Exp(-Dt / 0.7f));
+		// Into a bend the rider takes a smooth inside line (up to 28 cm), eased by forward travel
+		// distance (18 m constant) rather than wall-clock time so slow climbs never crab-walk, and
+		// blending current + 12 m ahead curvature smoothly to avoid S-bend snaps.
+		const float Soon = CurvatureAt(On->Wrap(S + 1200.f));
+		const float Bend = 0.5f * Curve + 0.5f * Soon;
+		const float Want = bMoves ? FMath::Clamp(Bend * 1800.f, -28.f, 28.f) : 0.f;
+		const float Ds = FMath::Max(Speed, 0.f) * Dt * 100.f;
+		const float PrevApex = Apex;
+		if (Ds > 0.1f)
+		{
+			Apex = FMath::Lerp(Apex, Want, 1.f - FMath::Exp(-Ds / 1800.f));
+			ApexSlope = FMath::Clamp((Apex - PrevApex) / Ds, -0.08f, 0.08f);
+		}
 		Motion = FMath::Lerp(Motion, bMoves ? 1.f : 0.f, 1.f - FMath::Exp(-Dt / 0.6f));
 		// The lane wander rides the straights only, and the Motion level scales it (Off holds the line).
 		const float Straight = 1.f - FMath::GetMappedRangeValueClamped(FVector2f(0.004f, 0.012f), FVector2f(0.f, 1.f), FMath::Abs(Bend));
@@ -1630,10 +1637,11 @@ void ARidePawn::Place()
 	}
 	const FVector RoadPos = On->Point(S, RideLine(*On, S), 0.f);
 	const FVector Eye = RoadPos + FVector(0.f, 0.f, EyeHeight);
-	// Along the rider's own line, not at the centreline: aiming there turned the view inward by
-	// atan(KeepLeft / LookAhead), 4° at 45 cm, so the road never looked straight ahead. The line
-	// ahead wanders too, so the view turns gently as it does.
-	const FVector Ahead = On->Point(On->Wrap(S + LookAhead), RideLine(*On, On->Wrap(S + LookAhead)), EyeHeight);
+	// Project the instantaneous lateral apex velocity onto Ahead so the bike steers along its true
+	// curved trajectory (atan(dApex/ds)) instead of sliding sideways parallel to the road tangent.
+	const FVector Ahead = On->Point(
+	    On->Wrap(S + LookAhead),
+	    RideLine(*On, On->Wrap(S + LookAhead)) + ApexSlope * FMath::Min(LookAhead, 600.f), EyeHeight);
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Ahead.Y - Eye.Y, Ahead.X - Eye.X));
 	const float Rise = On->Height(On->Wrap(S + GradeSpan)) - On->Height(S);
 	float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Rise, GradeSpan)) * 0.6f - 3.f;
