@@ -1537,6 +1537,95 @@ def network(plan, h):
     return net
 
 
+ISLAND_EVERY = 50  # m between a road's biome names in routes.json's "network"
+
+
+def network_export(net, plan):
+    """The roads for the game's route builder: each edge mouth to mouth at 1 m (`roads`), and
+    every way across each junction (`turns`): the connector a ride takes from one road's end
+    into another's, as `_route` builds it. Checked by rebuilding every ride from the pieces."""
+    with open(f"{PLAN}/graph.json") as f:
+        names = {n["id"]: n.get("name", n["id"]) for n in json.load(f)["nodes"]}
+    saved = {k: list(v) for k, v in net.swept.items()}
+
+    def piece(eid, fwd):
+        e = net.edges[eid]
+        k0, k1 = e.span()
+        return e.xyz[k0 : k1 + 1] if fwd else e.xyz[k0 : k1 + 1][::-1]
+
+    names_of = CHAIN_NAMES if CHAIN else NAMES
+
+    def islands(xyz):
+        """The biome's name every ISLAND_EVERY m along a road, from its start."""
+        x, y = xyz[::ISLAND_EVERY, 0], xyz[::ISLAND_EVERY, 1]
+        w = weights(plan, x, y)
+        keys = list(w)
+        best = np.array(keys)[np.argmax(np.stack([w[k] for k in keys]), axis=0)]
+        return [names_of.get(str(k), str(k).title()) for k in best]
+
+    roads = [
+        {
+            "id": int(eid),
+            "a": e.a,
+            "b": e.b,
+            "xyz": piece(eid, True).round(2).tolist(),
+            "islands": islands(piece(eid, True)),
+        }
+        for eid, e in net.edges.items()
+    ]
+    turns, conns = [], {}
+    for node in net.nodes:
+        inc = net.incident(node)
+        for i, ei in inc:
+            for j, ej in inc:
+                if (i, ei) == (j, ej):
+                    continue
+                c = net.connector(node, piece(i, ei == "b"), piece(j, ej == "a"))
+                conns[(i, ei, j, ej)] = c
+                turns.append(
+                    {
+                        "node": node,
+                        "from": int(i),
+                        "from_end": ei,
+                        "to": int(j),
+                        "to_end": ej,
+                        "xyz": c.round(2).tolist(),
+                    }
+                )
+    net.swept = saved
+    worst = 0.0
+    for key, r in net.routes.items():
+        steps = net.steps(dict((k, q) for k, *_, q in mc.GRAPH_ROUTES)[key])
+        out = []
+        for n, (eid, fwd) in enumerate(steps):
+            nid, nfwd = steps[(n + 1) % len(steps)]
+            out += [
+                piece(eid, fwd),
+                conns.get((eid, "b" if fwd else "a", nid, "a" if nfwd else "b"), np.zeros((0, 3))),
+            ]
+        xyz = np.vstack(out)
+        loop = np.vstack([xyz, xyz[:1]])
+        s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(loop[:, :2], axis=0).T))]
+        t = np.arange(0, s[-1] - 0.5, 1.0)
+        line = np.column_stack([np.interp(t, s, loop[:, k]) for k in range(3)])
+        n = min(len(line), len(r.line))
+        worst = max(worst, float(np.abs(line[:n] - r.line[:n]).max()), abs(len(line) - len(r.line)))
+    print(
+        f"network: {len(roads)} roads, {len(turns)} turns, rides rebuilt within {worst:.3f} m",
+        flush=True,
+    )
+    nodes = [
+        {
+            "id": k,
+            "name": names.get(k, names.get(k.rsplit("_", 1)[0], k)),
+            "named": k in names,
+            "xyz": v.round(2).tolist(),
+        }
+        for k, v in net.nodes.items()
+    ]
+    return {"nodes": nodes, "roads": roads, "turns": turns}
+
+
 def edge_spans(bridge):
     """bridge_spans for an open run, which may start or end on a bridge."""
     edges = np.flatnonzero(np.diff(np.r_[False, bridge, False].astype(np.int8)))
@@ -2231,6 +2320,8 @@ def main():
                 ),
                 "hub_asphalt": hub_asphalt,
                 "junctions": junctions,
+                # The roads and turns the game builds custom routes from.
+                "network": network_export(net, plan),
                 # The city's plan for make_features: its blocks and streets, in metres.
                 "city": {
                     "frame": [a.round(4).tolist() for a in city["frame"]],
