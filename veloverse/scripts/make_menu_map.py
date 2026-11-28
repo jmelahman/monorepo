@@ -30,9 +30,42 @@ COAST = "The Coast"
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VeloverseUE", "Fonts")
 
 
-def relief(height, spacing_m):
-    """Land shaded from green lowland to pale rock by height and lit from the north west; the sea
-    darkens with depth."""
+# Slightly exaggerated biome palette for the satellite map: unmistakable per-region identity
+# (glacial Frostholm, emerald Greenwood, heather-purple Moor, alpine-slate Vael, warm Harbour
+# beaches and urban footprint) while keeping contrast so route lines and white pins pop.
+BIOME_COLOURS = {
+    "Snow": np.array([0xD8, 0xE6, 0xF2], np.float32),
+    "Forest": np.array([0x22, 0x5A, 0x33], np.float32),
+    "Litter": np.array([0x1D, 0x4A, 0x2A], np.float32),
+    "Heath": np.array([0x6E, 0x4B, 0x7E], np.float32),
+    "Rock": np.array([0x82, 0x86, 0x8C], np.float32),
+    "Grass": np.array([0x47, 0x75, 0x3C], np.float32),
+    "Dirt": np.array([0x66, 0x62, 0x5A], np.float32),
+    "Verge": np.array([0x5A, 0x65, 0x4B], np.float32),
+    "Sand": np.array([0xC8, 0xB2, 0x7C], np.float32),
+    "Desert": np.array([0xB4, 0x9B, 0x72], np.float32),
+}
+
+
+def load_biomes(hub, n, r0, r1, c0, c1):
+    """Blend the landscape's .r8 biome weight maps into an RGB albedo for the cropped land."""
+    total = np.zeros((r1 - r0, c1 - c0), np.float32)
+    rgb = np.zeros((r1 - r0, c1 - c0, 3), np.float32)
+    for name, col in BIOME_COLOURS.items():
+        path = os.path.join(hub, f"{name}.r8")
+        if not os.path.exists(path):
+            continue
+        w = np.fromfile(path, np.uint8).reshape(n, n)[r0:r1, c0:c1].astype(np.float32) / 255.0
+        # Slight power curve boosts dominant biome purity so regions read cleanly at menu scale.
+        w = w**0.85
+        rgb += w[..., None] * col
+        total += w
+    return rgb / np.maximum(total[..., None], 1e-4), total
+
+
+def relief(height, spacing_m, biome_rgb=None, biome_w=None):
+    """Land shaded with biome albedos + subtle alpine peak lift and NW hillshade; the sea
+    darkens from coastal teal to deep navy."""
     gy, gx = np.gradient(height, spacing_m)
     azimuth, altitude = np.radians(315), np.radians(40)
     slope = np.arctan(np.hypot(gx, gy))
@@ -40,13 +73,22 @@ def relief(height, spacing_m):
     shade = np.sin(altitude) * np.cos(slope)
     shade += np.cos(altitude) * np.sin(slope) * np.cos(azimuth - aspect)
     shade = np.clip(shade, 0, 1)[..., None]
+
     t = np.clip(height / 800, 0, 1)[..., None] ** 0.6
     low = np.array([0x3E, 0x52, 0x3F], np.float32)
     high = np.array([0xC9, 0xC2, 0xB2], np.float32)
-    land = (low * (1 - t) + high * t) * (0.45 + 0.75 * shade)
-    depth = np.clip(-height / 30, 0, 1)[..., None]
-    shallow = np.array([0x1D, 0x33, 0x40], np.float32)
-    deep = np.array([0x0F, 0x1C, 0x26], np.float32)
+    base = low * (1 - t) + high * t
+    if biome_rgb is not None and biome_w is not None:
+        has_w = np.clip(biome_w, 0, 1)[..., None]
+        base = base * (1 - has_w) + biome_rgb * has_w
+        # Subtle alpine snow-dusting on the highest Vael/Frostholm ridges (>380 m).
+        ridge = np.clip((height - 380.0) / 220.0, 0, 1)[..., None] * 0.45
+        base = base * (1 - ridge) + np.array([0xDF, 0xEA, 0xF4], np.float32) * ridge
+
+    land = base * (0.48 + 0.70 * shade)
+    depth = np.clip(-height / 28, 0, 1)[..., None]
+    shallow = np.array([0x1B, 0x3C, 0x4E], np.float32)
+    deep = np.array([0x0B, 0x17, 0x22], np.float32)
     sea = shallow * (1 - depth) + deep * depth
     return np.where((height > 0.5)[..., None], land, sea)
 
@@ -62,7 +104,8 @@ def main():
     rows, cols = np.where(height > 0.5)
     r0, r1 = max(rows.min() - PAD, 0), min(rows.max() + PAD, n - 1)
     c0, c1 = max(cols.min() - PAD, 0), min(cols.max() + PAD, n - 1)
-    picture = relief(height[r0:r1, c0:c1], spacing_m)
+    biome_rgb, biome_w = load_biomes(HUB, n, r0, r1, c0, c1)
+    picture = relief(height[r0:r1, c0:c1], spacing_m, biome_rgb, biome_w)
     tall = round(WIDTH * (r1 - r0) / (c1 - c0))
     image = Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8))
     image = image.resize((WIDTH, tall), Image.LANCZOS)
