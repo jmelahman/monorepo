@@ -497,7 +497,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	{
 		// Unnamed stretches are Harbour Isle's coast and town (Gemini, 28 Nov: the eyebrow left out
 		// the island a route spends most of its distance on).
-		Crossed.AddUnique(Share.Key == TEXT("The Coast") ? FString(TEXT("Harbour Isle")) : Share.Key);
+		Crossed.AddUnique(Share.Key == TEXT("The Coast") ? FString(TEXT("Harbor Isle")) : IslandLabel(Share.Key));
 	}
 	const FString Kicker = FString::Join(Crossed, TEXT(" · "));
 	const float TitleSz = FMath::Clamp(DetailW * 0.056f, 40.f, 64.f);
@@ -569,7 +569,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 		for (const TPair<FString, FVector2f>& L : MapLabels)
 		{
-			MapLabel(P, MapX + L.Value.X * K, MapY + L.Value.Y * K, L.Key);
+			MapLabel(P, MapX + L.Value.X * K, MapY + L.Value.Y * K, IslandLabel(L.Key));
 		}
 		// Where it starts (follows the staged PendingStart on the previewed route).
 		const URideTrack* MapTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
@@ -595,7 +595,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			}
 			P.Disc(At.X, At.Y, 10.f, Ink);
 			P.Disc(At.X, At.Y, 6.5f, C.Accent);
-			const FString Where = Places.IsValidIndex(MapStartIdx) ? Places[MapStartIdx].Name : FString(TEXT("Harbour"));
+			const FString Where = Places.IsValidIndex(MapStartIdx) ? Places[MapStartIdx].Name : FString(TEXT("Harbor"));
 			const FString Text = (Where + TEXT(" · start")).ToUpper();
 			const FSlateFontInfo F = P.Font("Bold", 13.f, 0.14f);
 			const float Tw = P.Width(Text, F);
@@ -866,7 +866,7 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 		P.Rect(X + 32.f, Ry, Wd - 64.f, 1.f, InkA(0.08f));
 		Tile(Icons::Trainer, Muted);
 		P.Text(X + 100.f, Ry + 34.f, TEXT("Nothing found yet"), P.Font("Bold", 19.f), Ink);
-		P.Text(X + 100.f, Ry + 56.f, TEXT("Wake your trainer by pedalling, and put your heart-rate strap on"),
+		P.Text(X + 100.f, Ry + 56.f, TEXT("Wake your trainer by pedaling, and put your heart-rate strap on"),
 		       P.Font("Medium", 14.f), Muted);
 	}
 	for (int32 I = 0; !bKeyboard && I < FMath::Min(Sensors.Num(), 5); ++I)
@@ -1262,7 +1262,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       {TEXT("Off"), TEXT("Low"), TEXT("Medium"), TEXT("High")}, Pawn->Profile.MotionLevel(),
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.SetMotionLevel(I); }); });
 		// The HUD's colour: any of them, from the start.
-		const float Cy = Row(TEXT("HUD colour"), TEXT("The accent across the HUD and menus"));
+		const float Cy = Row(TEXT("HUD color"), TEXT("The accent across the HUD and menus"));
 		const auto& Themes = Veloverse::Themes();
 		float X = Right - Themes.size() * 52.f + 8.f;
 		for (const Veloverse::FTheme& Theme : Themes)
@@ -2267,7 +2267,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	}
 	else
 	{
-		P.Text(Hx + 24.f, Hy + 200.f, TEXT("No pedalling recorded"), P.Font("Medium", 15.f), Muted);
+		P.Text(Hx + 24.f, Hy + 200.f, TEXT("No pedaling recorded"), P.Font("Medium", 15.f), Muted);
 	}
 
 	// Power curve (replacing Best efforts list) above the climbs.
@@ -2699,7 +2699,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	const float StartW = 240.f;
 	const float RouteW = FMath::Max(160.f, DRight - StartW - 14.f - RouteX);
 	const FRouteSurvey* CurRoute = SurveyOf(Pawn->Track);
-	const FString RouteLabel = CurRoute ? CurRoute->Title : FString(TEXT("Harbour Isle"));
+	const FString RouteLabel = CurRoute ? CurRoute->Title : FString(TEXT("Harbor Isle"));
 	{
 		const float Lr = C.Lift(TEXT("wk_route"));
 		P.Round(RouteX, FootY, RouteW, StepH, 10.f, InkA(0.06f + 0.06f * Lr));
@@ -3885,7 +3885,8 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	for (const TPair<FString, FVector2f>& L : MapLabels)
 	{
 		FVector2f At(MapX + L.Value.X * K, MapY + L.Value.Y * K);
-		const FString Text = L.Key.ToUpper();
+		const FString LabelText = IslandLabel(L.Key);
+		const FString Text = LabelText.ToUpper();
 		const FSlateFontInfo F = P.Font("Bold", 13.f, 0.18f);
 		const float Half = P.Width(Text, F) * 0.5f + 6.f;
 		for (const FRideNetNode& N : Net->NetNodes)
@@ -3896,7 +3897,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 				At.Y = Pin.Y - 34.f;
 			}
 		}
-		MapLabel(P, At.X, At.Y, L.Key);
+		MapLabel(P, At.X, At.Y, LabelText);
 	}
 	// A scale, as on the routes page.
 	{

@@ -1429,7 +1429,7 @@ void URideMenu::ReviewRide(int32 Entry)
 	Review.Saved = E.File;
 	if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 	{
-		TArray<FString> Names = {TEXT("Harbour Isle")};
+		TArray<FString> Names = {TEXT("Harbor Isle")};
 		for (const TPair<float, FString>& Island : S->Islands)
 		{
 			if (Island.Value != TEXT("The Coast"))
@@ -1503,7 +1503,7 @@ void URideMenu::ReviewJustRidden()
 	const double RideM = Review.Summary.Metres;
 	if (S && S->Islands.Num() > 0 && RouteM > 0.0 && RideM > 0.0)
 	{
-		TArray<FString> Names = {TEXT("Harbour Isle")};
+		TArray<FString> Names = {TEXT("Harbor Isle")};
 		for (int32 I = 0; I <= 200; ++I)
 		{
 			double M = Pawn->StartMetres + RideM * I / 200.0;

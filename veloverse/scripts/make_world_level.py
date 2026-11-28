@@ -110,7 +110,7 @@ PATH_SINK, PATH_SPREAD = 10.0, 1.7
 REMOTE = {"Mountain", "Heath", "Desert"}
 # On the chain a stretch is named for its island, with the harbour town and its farmland apart.
 CHAIN_NAMES = {
-    "town": "Harbour",
+    "town": "Harbor",
     "meadow": "The Coast",
     "forest": "Greenwood",
     "heath": "The Moor",

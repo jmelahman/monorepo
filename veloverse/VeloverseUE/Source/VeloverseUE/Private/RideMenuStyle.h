@@ -46,10 +46,18 @@ inline FLinearColor IslandColour(const FString& Name)
 	return Muted;
 }
 // The name an island shows on screen. The hub's roads carry "The Coast" in the world's data, but the
-// route headers, the map and the ride summary call the island Harbour Isle.
+// route headers, the map and the ride summary call the island Harbor Isle.
 inline FString IslandLabel(const FString& Name)
 {
-	return Name == TEXT("The Coast") ? FString(TEXT("Harbour Isle")) : Name;
+	if (Name == TEXT("The Coast") || Name == TEXT("Harbour Isle"))
+	{
+		return FString(TEXT("Harbor Isle"));
+	}
+	if (Name == TEXT("Harbour"))
+	{
+		return FString(TEXT("Harbor"));
+	}
+	return Name;
 }
 
 // The design's icons: Lucide's (lucide.dev, ISC; Fonts/Lucide.ttf, lucide-static 0.460.0), each a

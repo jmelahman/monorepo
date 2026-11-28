@@ -47,7 +47,7 @@ inline const FSwatch SkinTones[] = {
 inline const FSwatch Hairs[] = {
 	{TEXT("Black"), {0.012f, 0.010f, 0.009f}}, {TEXT("Dark brown"), {0.030f, 0.019f, 0.012f}},
 	{TEXT("Brown"), {0.09f, 0.05f, 0.025f}},   {TEXT("Auburn"), {0.18f, 0.06f, 0.025f}},
-	{TEXT("Blond"), {0.40f, 0.28f, 0.14f}},    {TEXT("Grey"), {0.30f, 0.29f, 0.28f}},
+	{TEXT("Blond"), {0.40f, 0.28f, 0.14f}},    {TEXT("Gray"), {0.30f, 0.29f, 0.28f}},
 };
 inline const FSwatch Jerseys[] = {
 	{TEXT("Navy"), {0.010f, 0.024f, 0.075f}}, {TEXT("Black"), {0.012f, 0.012f, 0.013f}},
@@ -63,11 +63,11 @@ inline const FSwatch Accents[] = {
 };
 inline const FSwatch ShortsSwatches[] = {
 	{TEXT("Black"), {0.012f, 0.012f, 0.013f}}, {TEXT("Navy"), {0.010f, 0.024f, 0.075f}},
-	{TEXT("Grey"), {0.08f, 0.08f, 0.085f}},    {TEXT("White"), {0.80f, 0.80f, 0.78f}},
+	{TEXT("Gray"), {0.08f, 0.08f, 0.085f}},    {TEXT("White"), {0.80f, 0.80f, 0.78f}},
 };
 inline const FSwatch SockSwatches[] = {
 	{TEXT("White"), {0.80f, 0.80f, 0.78f}}, {TEXT("Black"), {0.012f, 0.012f, 0.013f}},
-	{TEXT("Grey"), {0.25f, 0.25f, 0.26f}},  {TEXT("Navy"), {0.010f, 0.024f, 0.075f}},
+	{TEXT("Gray"), {0.25f, 0.25f, 0.26f}},  {TEXT("Navy"), {0.010f, 0.024f, 0.075f}},
 };
 inline const FSwatch Helmets[] = {
 	{TEXT("Navy"), {0.010f, 0.024f, 0.075f}}, {TEXT("Black"), {0.012f, 0.012f, 0.013f}},
@@ -76,7 +76,7 @@ inline const FSwatch Helmets[] = {
 };
 inline const FSwatch ShoeSwatches[] = {
 	{TEXT("White"), {0.80f, 0.80f, 0.78f}}, {TEXT("Black"), {0.012f, 0.012f, 0.013f}},
-	{TEXT("Grey"), {0.25f, 0.25f, 0.26f}},  {TEXT("Red"), {0.45f, 0.02f, 0.02f}},
+	{TEXT("Gray"), {0.25f, 0.25f, 0.26f}},  {TEXT("Red"), {0.45f, 0.02f, 0.02f}},
 };
 // Index 0 = Bare hands (RidePawn maps Bare to the rider's current Skin tone).
 inline const FSwatch GloveSwatches[] = {

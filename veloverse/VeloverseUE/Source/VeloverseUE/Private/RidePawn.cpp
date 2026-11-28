@@ -1717,11 +1717,11 @@ void ARidePawn::Place()
 			AState.Cadence = SmoothCadence;
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
 			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
-			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || StretchName.Contains(TEXT("Harbour")) ||
-			                  AState.AltitudeM < 32.f;
-			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood")) || StretchName.Contains(TEXT("Harbour")) ||
+			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
+			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor || AState.AltitudeM < 32.f;
+			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood")) || bIsHarbor ||
 			                       StretchName.Contains(TEXT("Coast"));
-			AState.bHarbour = StretchName.Contains(TEXT("Harbour")) || StretchName.Contains(TEXT("Town"));
+			AState.bHarbour = bIsHarbor || StretchName.Contains(TEXT("Town"));
 			AState.bForest = StretchName.Contains(TEXT("Greenwood"));
 			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael")) ||
 			               StretchName.Contains(TEXT("Frost"));

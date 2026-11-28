@@ -55,7 +55,7 @@ _RSIN = math.sin(math.radians(MAP_ROT_DEG))
 
 # The junctions' names, as the route builder shows them: what's there, not what inspired it.
 NODE_NAMES = {
-    "QUAY": "Harbour Quay",
+    "QUAY": "Harbor Quay",
     "URB_W": "West Lakefront",
     "URB_E": "East Lakefront",
     "J606_N": "The Viaduct",
@@ -102,7 +102,7 @@ CONTOUR = {"rounds": 6, "reach": 75.0, "offset_cost": 0.12, "smooth_m": 110.0, "
 
 # Named regions (for world.json landmarks & compatibility with make_features.py)
 ISLANDS = [
-    ("Harbour Isle", (200.0, 2600.0), (4200, 2800), 0, "town"),
+    ("Harbor Isle", (200.0, 2600.0), (4200, 2800), 0, "town"),
     ("Greenwood", (-5600.0, 1400.0), (4200, 3400), -18, "forest"),
     ("Vael", (-4400.0, -5600.0), (4600, 3400), 14, "mountain"),
     ("The Moor", (5800.0, 1000.0), (4200, 3400), 22, "heath"),
@@ -494,9 +494,9 @@ GRAPH_ROUTES = [
     (
         "tour",
         "The Grand Tour",
-        "Every region across both landmasses: Harbour, the cliff coast, Greenwood, Vael, Frostholm "
+        "Every region across both landmasses: Harbor, the cliff coast, Greenwood, Vael, Frostholm "
         "and the Moor.",
-        ("Harbour Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
+        ("Harbor Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
         [
             "QUAY",
             "URB_W",
@@ -517,17 +517,10 @@ GRAPH_ROUTES = [
         ],
     ),
     (
-        "harbour",
-        "Harbour & the Cliff Coast",
-        "The lakefront trail, the elevated rail trail, and the coast road above the sea cliffs.",
-        ("Harbour Isle", "Greenwood"),
-        ["QUAY", "URB_W", "BIGSUR", "GW_C", "J606_N", "URB_E", "QUAY"],
-    ),
-    (
         "urban_606",
-        "Harbour Town Loop",
+        "Harbor Town Loop",
         "A fast 7 km town loop along the lakefront trail and the elevated rail trail.",
-        ("Harbour Isle",),
+        ("Harbor Isle",),
         ["QUAY", "URB_W", "J606_N", "URB_E", "QUAY"],
     ),
     (
@@ -541,14 +534,14 @@ GRAPH_ROUTES = [
         "moor_cliffs",
         "Moor & Sea Cliffs",
         "East coast bluffs up onto The Moor's wind-swept plateau and cross-country valley return.",
-        ("Harbour Isle", "The Moor"),
+        ("Harbor Isle", "The Moor"),
         ["QUAY", "URB_E", "MOOR_S", "MOOR_E", "MOOR_N", "MOOR_C", "J606_N", "URB_W", "QUAY"],
     ),
     (
         "mainland_classic",
         "Mainland Classic",
-        "One land loop through Harbour, the cliff coast, Greenwood and the Moor, with no bridges.",
-        ("Harbour Isle", "Greenwood", "The Moor"),
+        "One land loop through Harbor, the cliff coast, Greenwood and the Moor, with no bridges.",
+        ("Harbor Isle", "Greenwood", "The Moor"),
         [
             "QUAY",
             "URB_W",
@@ -566,7 +559,7 @@ GRAPH_ROUTES = [
         "alpine_pass",
         "Vael & Frostholm Pass",
         "West Bridge to Vael, over the High Pass into snowy Frostholm, and back via East Bridge.",
-        ("Harbour Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
+        ("Harbor Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
         [
             "QUAY",
             "URB_W",
