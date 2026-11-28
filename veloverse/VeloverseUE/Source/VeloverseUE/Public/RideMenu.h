@@ -242,8 +242,9 @@ private:
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
 	TArray<Veloverse::FWorkout> Workouts; // the library, for the workouts page
 	float WorkoutsFtp = -1.f;             // the FTP the library was read with (files in watts need it)
-	int32 WorkoutFilter = 0;              // 0 All, 1..6 EWorkoutCategory + 1
+	int32 WorkoutFilter = 0;              // 0 All, 1..6 EWorkoutCategory + 1, 7 Training plans
 	int32 WorkoutSelected = 0;            // index into Workouts
+	int32 PlanSelected = 0;               // index into BuiltInPlans()
 	int32 WorkoutModeChoice = 0;          // 0 ERG, 1 Slope, 2 Terrain-matched
 	float WorkoutBiasChoice = 0.f;        // -0.50 .. +0.50
 	mutable float RouteListScroll = 0.f;          // vertical scroll of the routes list

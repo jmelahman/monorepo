@@ -1,4 +1,5 @@
 #include "RidePawn.h"
+#include "TrainingPlan.h"
 #include "UObject/Package.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -1518,6 +1519,21 @@ void ARidePawn::Ride(float Dt)
 		if (!bWasDone && Workout.Done() && !bWorkoutDoneShown)
 		{
 			bWorkoutDoneShown = true;
+			if (!Profile.ActivePlanId.IsEmpty())
+			{
+				const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
+				if (const Veloverse::FTrainingPlan* Pl =
+				        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Profile.ActivePlanId)))
+				{
+					const int32 Idx = Profile.ActivePlanDone;
+					if (Idx >= 0 && Idx < static_cast<int32>(Pl->Sessions.size()) &&
+					    Pl->Sessions[Idx].Workout == Workout.Plan().Name)
+					{
+						++Profile.ActivePlanDone;
+						Profile.Save();
+					}
+				}
+			}
 			ReleaseTrainer();
 			if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
 			{

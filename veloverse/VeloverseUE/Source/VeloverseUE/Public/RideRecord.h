@@ -61,6 +61,8 @@ struct FRideProfile
 	float PacerWkg = 2.0f;       // 1.0 .. 4.5 W/kg target for the RoboPacer
 	bool bPacerDynamic = true;   // true: +14% climbs / -12% descents; false: steady W/kg
 	bool bPrGhost = true;        // 3D HoloReplay ghost of your personal best on timed climbs
+	FString ActivePlanId;        // active multi-week TrainingPlan id (empty = none)
+	int32 ActivePlanDone = 0;    // completed sessions in ActivePlanId
 	// The rider's look (RiderKit.h): a swatch per part, -1 for the rider's own colour (Settings > Kit).
 	int32 Kit[Veloverse::Kit::Parts] = {-1, -1, -1, -1, -1, -1, -1, -1};
 

@@ -9,6 +9,7 @@
 #include "Progress.h"
 #include "RideMenu.h"
 #include "RideMenuStyle.h"
+#include "TrainingPlan.h"
 #include "RidePawn.h"
 #include "RidePlayerController.h"
 #include "RideTrack.h"
@@ -228,6 +229,72 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		P.Icon(Icons::Arrow, 618.f + 6.f * L, 318.f, 32.f, C.OnAccent, 2.4f);
 		C.Ring(Key, 120.f, 292.f, 560.f, 84.f, 14.f);
 		C.Hit(Key, 120.f, 292.f, 560.f, 84.f).OnClick = [M] { M->Controller()->Ride(); };
+	}
+
+	// Active Training Plan quick-launch card (to the right of the primary menu on wide screens).
+	if (Pawn && !Pawn->Profile.ActivePlanId.IsEmpty() && C.W >= 1220.f)
+	{
+		const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
+		if (const Veloverse::FTrainingPlan* Pl =
+		        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Pawn->Profile.ActivePlanId)))
+		{
+			const int32 TotalS = static_cast<int32>(Pl->Sessions.size());
+			const int32 DoneS = FMath::Clamp(Pawn->Profile.ActivePlanDone, 0, TotalS);
+			const float Px = 724.f, Py = 292.f, Pw = FMath::Min(440.f, C.W - Px - 64.f), Ph = 148.f;
+			P.Round(Px, Py, Pw, Ph, 14.f, WithAlpha(Night, 0.72f));
+			P.Border(Px, Py, Pw, Ph, 14.f, WithAlpha(C.Accent, 0.35f));
+			Label(P, Px + 22.f, Py + 26.f,
+			      DoneS < TotalS ? TEXT("Up next in your plan") : TEXT("Training plan complete"), C.Accent);
+			const FString PTitle = UTF8_TO_TCHAR(Pl->Title.c_str());
+			if (DoneS < TotalS)
+			{
+				const Veloverse::FPlanSession& Next = Pl->Sessions[DoneS];
+				const FString WkName = UTF8_TO_TCHAR(Next.Workout.c_str());
+				P.Text(Px + 22.f, Py + 56.f, P.Fit(WkName, P.Font("Bold", 22.f), Pw - 44.f), P.Font("Bold", 22.f), Ink);
+				P.Text(Px + 22.f, Py + 80.f,
+				       P.Fit(FString::Printf(TEXT("%s · Week %d · Session %d of %d"), *PTitle, Next.Week, DoneS + 1, TotalS),
+				             P.Font("Medium", 14.f), Pw - 44.f),
+				       P.Font("Medium", 14.f), Muted);
+				const std::string TargetName = Next.Workout;
+				C.Button(TEXT("start_plan_wk"), Px + 22.f, Py + 96.f, Pw - 44.f, 38.f, TEXT("Start next workout"),
+				         EButton::Outline,
+				         [M, TargetName]
+				         {
+					         ARidePawn* R = M->Rider();
+					         if (!R)
+					         {
+						         return;
+					         }
+					         M->ReadWorkouts(R->Ftp);
+					         for (const Veloverse::FWorkout& W : M->Workouts)
+					         {
+						         if (W.Name == TargetName)
+						         {
+							         R->StartWorkout(W, Veloverse::EWorkoutMode::Erg, 0.f);
+							         M->Controller()->Ride();
+							         return;
+						         }
+					         }
+					         M->WorkoutFilter = 7;
+					         M->Show(ERideMenuPage::Workouts);
+				         },
+				         Icons::Workout, 15.f, false, 10.f);
+			}
+			else
+			{
+				P.Text(Px + 22.f, Py + 58.f, P.Fit(PTitle, P.Font("Bold", 22.f), Pw - 44.f), P.Font("Bold", 22.f), Ink);
+				P.Text(Px + 22.f, Py + 84.f, FString::Printf(TEXT("All %d sessions completed!"), TotalS),
+				       P.Font("Medium", 14.f), Soft);
+				C.Button(TEXT("pick_new_plan"), Px + 22.f, Py + 98.f, Pw - 44.f, 36.f, TEXT("Browse training plans"),
+				         EButton::Outline,
+				         [M]
+				         {
+					         M->WorkoutFilter = 7;
+					         M->Show(ERideMenuPage::Workouts);
+				         },
+				         nullptr, 14.f, false, 10.f);
+			}
+		}
 	}
 
 	// The list under it. The trainer and sensors open from the chip at the top right, which shows
@@ -2567,12 +2634,12 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		};
 	}
 
-	// Category filter pills.
-	static const TCHAR* const FilterNames[7] = {TEXT("All"),        TEXT("Endurance"),     TEXT("Sweet spot"),
+	// Category filter pills (including Training plans at index 7).
+	static const TCHAR* const FilterNames[8] = {TEXT("All"),        TEXT("Endurance"),     TEXT("Sweet spot"),
 	                                            TEXT("Threshold"),  TEXT("VO2 & sprints"), TEXT("Tests"),
-	                                            TEXT("Recovery")};
+	                                            TEXT("Recovery"),   TEXT("Training plans")};
 	float Fx = Margin;
-	for (int32 I = 0; I < 7; ++I)
+	for (int32 I = 0; I < 8; ++I)
 	{
 		const bool bOn = WorkoutFilter == I;
 		const FString Key = FString::Printf(TEXT("wk_cat%d"), I);
@@ -2594,6 +2661,169 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		Fx += Pw + 10.f;
 	}
 
+	const float BodyTop = 176.f;
+	const float BodyBottom = 1036.f;
+	const float BodyH = BodyBottom - BodyTop;
+	const float ListW = FMath::Clamp(TotalW * 0.32f, 340.f, 520.f);
+	const float ColGap = FMath::Clamp(TotalW * 0.025f, 20.f, 40.f);
+	const float DetailX = Margin + ListW + ColGap;
+	const float DetailW = FMath::Max(RightEdge - DetailX, 380.f);
+
+	// ---- Training plans tab (WorkoutFilter == 7) ------------------------------------------------
+	if (WorkoutFilter == 7)
+	{
+		const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
+		const int32 PlanIdx = FMath::Clamp(PlanSelected, 0, FMath::Max(0, static_cast<int32>(Plans.size()) - 1));
+		const float CardH = 124.f, CardGap = 14.f;
+		for (int32 I = 0; I < static_cast<int32>(Plans.size()); ++I)
+		{
+			const Veloverse::FTrainingPlan& Pl = Plans[I];
+			const float Cy = BodyTop + I * (CardH + CardGap);
+			const bool bSel = I == PlanIdx;
+			const bool bActive = Pawn->Profile.ActivePlanId == UTF8_TO_TCHAR(Pl.Id.c_str());
+			const FString Key = FString::Printf(TEXT("plan_row%d"), I);
+			const float L = C.Lift(Key);
+			P.Round(Margin, Cy, ListW, CardH, 12.f, bSel ? WithAlpha(C.Accent, 0.14f) : InkA(0.05f + 0.05f * L));
+			P.Border(Margin, Cy, ListW, CardH, 12.f, bSel ? C.Accent : InkA(0.12f), bSel ? 2.f : 1.f);
+			P.Text(Margin + 20.f, Cy + 34.f, P.Fit(UTF8_TO_TCHAR(Pl.Title.c_str()), P.Font("Bold", 19.f), ListW - 40.f),
+			       P.Font("Bold", 19.f), Ink);
+			const FString Meta = FString::Printf(TEXT("%d weeks · %d sessions"), Pl.Weeks,
+			                                     static_cast<int32>(Pl.Sessions.size()));
+			P.Text(Margin + 20.f, Cy + 60.f, Meta, P.Font("Medium", 14.f), Muted);
+			if (bActive)
+			{
+				const int32 DoneS = FMath::Clamp(Pawn->Profile.ActivePlanDone, 0, static_cast<int32>(Pl.Sessions.size()));
+				P.Text(Margin + 20.f, Cy + 92.f,
+				       FString::Printf(TEXT("ACTIVE · %d of %d done"), DoneS, static_cast<int32>(Pl.Sessions.size())),
+				       P.Font("Bold", 13.f), C.Accent);
+			}
+			C.Ring(Key, Margin, Cy, ListW, CardH, 12.f);
+			C.Hit(Key, Margin, Cy, ListW, CardH).OnClick = [M, I] { M->PlanSelected = I; };
+		}
+		if (PlanIdx < static_cast<int32>(Plans.size()))
+		{
+			const Veloverse::FTrainingPlan& Pl = Plans[PlanIdx];
+			const FString PlId = UTF8_TO_TCHAR(Pl.Id.c_str());
+			const bool bEnrolled = Pawn->Profile.ActivePlanId == PlId;
+			const int32 TotalS = static_cast<int32>(Pl.Sessions.size());
+			const int32 DoneS = bEnrolled ? FMath::Clamp(Pawn->Profile.ActivePlanDone, 0, TotalS) : 0;
+
+			C.Panel(DetailX, BodyTop, DetailW, BodyH);
+			const float Dx = DetailX + 32.f, Dw = DetailW - 64.f;
+			P.Text(Dx, BodyTop + 46.f, UTF8_TO_TCHAR(Pl.Title.c_str()), P.Serif(32.f), Ink);
+			P.Wrap(Dx, BodyTop + 78.f, Dw, 22.f, UTF8_TO_TCHAR(Pl.Subtitle.c_str()), P.Font("Medium", 15.f), Soft);
+			// Progress bar.
+			const float BarY = BodyTop + 124.f;
+			P.Round(Dx, BarY, Dw, 10.f, 5.f, InkA(0.08f));
+			if (DoneS > 0 && TotalS > 0)
+			{
+				P.Round(Dx, BarY, FMath::Max(Dw * static_cast<float>(DoneS) / TotalS, 10.f), 10.f, 5.f, C.Accent);
+			}
+			P.Text(Dx, BarY + 28.f,
+			       bEnrolled ? FString::Printf(TEXT("Progress: %d of %d sessions completed"), DoneS, TotalS)
+			                 : FString::Printf(TEXT("%d weeks · %d structured sessions"), Pl.Weeks, TotalS),
+			       P.Font("Bold", 14.f), bEnrolled ? C.Accent : Muted);
+
+			// Action buttons: Enroll / Start next workout + Mark done / Leave plan.
+			const float BtnY = BodyTop + 168.f;
+			if (!bEnrolled)
+			{
+				C.Button(TEXT("plan_enroll"), Dx, BtnY, 240.f, 48.f, TEXT("Start this plan"), EButton::Primary,
+				         [M, PlId]
+				         {
+					         if (ARidePawn* R = M->Rider())
+					         {
+						         R->Profile.ActivePlanId = PlId;
+						         R->Profile.ActivePlanDone = 0;
+						         R->Profile.Save();
+					         }
+				         },
+				         Icons::Workout, 16.f, false, 12.f);
+			}
+			else
+			{
+				if (DoneS < TotalS)
+				{
+					const std::string NextWk = Pl.Sessions[DoneS].Workout;
+					C.Button(TEXT("plan_ride_next"), Dx, BtnY, 260.f, 48.f, TEXT("Ride next workout"), EButton::Primary,
+					         [M, NextWk]
+					         {
+						         ARidePawn* R = M->Rider();
+						         if (!R)
+						         {
+							         return;
+						         }
+						         for (const Veloverse::FWorkout& W : M->Workouts)
+						         {
+							         if (W.Name == NextWk)
+							         {
+								         R->StartWorkout(W, Veloverse::EWorkoutMode::Erg, 0.f);
+								         M->Controller()->Ride();
+								         return;
+							         }
+						         }
+					         },
+					         Icons::Workout, 16.f, false, 12.f);
+					C.Button(TEXT("plan_mark_done"), Dx + 272.f, BtnY, 150.f, 48.f, TEXT("Mark done"), EButton::Outline,
+					         [M, TotalS]
+					         {
+						         if (ARidePawn* R = M->Rider())
+						         {
+							         R->Profile.ActivePlanDone = FMath::Min(R->Profile.ActivePlanDone + 1, TotalS);
+							         R->Profile.Save();
+						         }
+					         },
+					         nullptr, 15.f, false, 12.f);
+				}
+				C.Button(TEXT("plan_leave"), Dx + Dw - 140.f, BtnY, 140.f, 48.f, TEXT("Leave plan"), EButton::Quiet,
+				         [M]
+				         {
+					         if (ARidePawn* R = M->Rider())
+					         {
+						         R->Profile.ActivePlanId.Reset();
+						         R->Profile.ActivePlanDone = 0;
+						         R->Profile.Save();
+					         }
+				         },
+				         nullptr, 14.f, false, 12.f);
+			}
+
+			// Two-column session checklist.
+			const float ListTop = BodyTop + 236.f;
+			const int32 PerCol = (TotalS + 1) / 2;
+			const float ColW = (Dw - 24.f) * 0.5f;
+			const float RowH = FMath::Min(56.f, (BodyBottom - ListTop - 24.f) / FMath::Max(PerCol, 1));
+			for (int32 S = 0; S < TotalS; ++S)
+			{
+				const Veloverse::FPlanSession& Ses = Pl.Sessions[S];
+				const int32 Col = S / PerCol;
+				const int32 Row = S % PerCol;
+				const float Sx = Dx + Col * (ColW + 24.f);
+				const float Sy = ListTop + Row * RowH;
+				const bool bDone = bEnrolled && S < DoneS;
+				const bool bNext = bEnrolled && S == DoneS;
+				P.Round(Sx, Sy, ColW, RowH - 6.f, 8.f,
+				        bNext ? WithAlpha(C.Accent, 0.14f) : bDone ? InkA(0.03f) : InkA(0.05f));
+				if (bNext)
+				{
+					P.Border(Sx, Sy, ColW, RowH - 6.f, 8.f, WithAlpha(C.Accent, 0.5f));
+				}
+				P.Disc(Sx + 18.f, Sy + (RowH - 6.f) * 0.5f, 9.f,
+				       bDone ? Hex(0x3CCB7F) : bNext ? C.Accent : InkA(0.14f));
+				P.Text(Sx + 18.f, Mid(Sy + (RowH - 6.f) * 0.5f, 11.f),
+				       bDone ? TEXT("✓") : FString::FromInt(S + 1), P.Font("Bold", 11.f),
+				       (bDone || bNext) ? C.OnAccent : Muted, EAlign::Centre);
+				P.Text(Sx + 36.f, Sy + 19.f,
+				       P.Fit(FString::Printf(TEXT("W%d · %s"), Ses.Week, UTF8_TO_TCHAR(Ses.Workout.c_str())),
+				             P.Font("Bold", 14.f), ColW - 44.f),
+				       P.Font("Bold", 14.f), bDone ? Muted : Ink);
+				P.Text(Sx + 36.f, Sy + 37.f, P.Fit(UTF8_TO_TCHAR(Ses.Note.c_str()), P.Font("Medium", 12.f), ColW - 44.f),
+				       P.Font("Medium", 12.f), Muted);
+			}
+		}
+		return;
+	}
+
 	// Build filtered index list.
 	TArray<int32> Filtered;
 	for (int32 I = 0; I < Workouts.Num(); ++I)
@@ -2608,14 +2838,6 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	{
 		SelIdx = Filtered[0];
 	}
-
-	const float BodyTop = 176.f;
-	const float BodyBottom = 1036.f;
-	const float BodyH = BodyBottom - BodyTop;
-	const float ListW = FMath::Clamp(TotalW * 0.32f, 340.f, 520.f);
-	const float ColGap = FMath::Clamp(TotalW * 0.025f, 20.f, 40.f);
-	const float DetailX = Margin + ListW + ColGap;
-	const float DetailW = FMath::Max(RightEdge - DetailX, 380.f);
 
 	// Left column: scrollable workout library list.
 	const float CardH = 112.f, CardGap = 12.f;
