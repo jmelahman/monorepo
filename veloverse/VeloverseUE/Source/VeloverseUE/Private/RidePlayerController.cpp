@@ -127,7 +127,8 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	const double Gb = double(Memory.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0);
 	const int32 Level = GRHIDeviceIsIntegrated ? 0 : Gb < 5.0 ? 1 : Gb < 9.0 ? 2 : 3;
 	Settings->SetOverallScalabilityLevel(Level);
-	Settings->ApplySettings(false);
+	Settings->ApplyNonResolutionSettings();
+	Settings->SaveSettings();
 	UE_LOG(LogTemp, Display, TEXT("RIDE quality detected: %s, %s, %.1f GB, overall %d"), *GRHIAdapterName,
 	       GRHIDeviceIsIntegrated ? TEXT("integrated") : TEXT("dedicated"), Gb, Level);
 }

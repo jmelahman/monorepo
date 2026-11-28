@@ -560,7 +560,9 @@ void ARidePawn::Tick(float Dt)
 					}
 					static constexpr float Scales[4] = {100.f, 75.f, 67.f, 50.f};
 					V->SetResolutionScaleValueEx(Scales[FMath::Clamp(Profile.Upscaling, 0, 3)]);
-					V->ApplySettings(false);
+					// Non-resolution only so reloading the level after a ride does not force
+					// the window back into UGameUserSettings's saved FullscreenMode.
+					V->ApplyNonResolutionSettings();
 				}
 			}
 			UseGrassReach();
