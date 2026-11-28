@@ -1761,8 +1761,14 @@ def _feature_mesh(name, folder):
         for asset in lib_.list_assets(dest, recursive=True):
             if f"/SM_feat_{name}." in asset or asset.endswith(f"/SM_feat_{name}"):
                 mesh = unreal.load_asset(asset)
-                if isinstance(mesh, unreal.StaticMesh):
+                if isinstance(mesh, unreal.StaticMesh) and all(
+                    m.get_editor_property("material_interface") is not None
+                    for m in mesh.get_editor_property("static_materials")
+                ):
                     return mesh, False
+        # Half-saved folder from a crashed import (e.g. StaticMeshes without Materials/Textures):
+        # clear it so Interchange re-imports the mesh together with its materials and textures.
+        lib_.delete_directory(dest)
     task = unreal.AssetImportTask()
     task.filename = path
     task.destination_path = dest
