@@ -480,10 +480,9 @@ void ARidePawn::UseStart(int32 Index)
 	SetupPacer();
 	Place();
 	PlaceRain(0.f);
-	if (GEngine && GetWorld())
-	{
-		GEngine->Exec(GetWorld(), TEXT("grass.FlushCache"));
-	}
+	// Defer grass.FlushCache until 4 rendered frames after the teleport so UE5's LastFrameCameras
+	// points at the new island/route (flushing on the same frame builds grass at the old camera).
+	GrassFlushCountdown = 4;
 }
 
 float ARidePawn::DefaultStart() const
@@ -544,10 +543,9 @@ void ARidePawn::UseRoute(int32 Index)
 	SetupPacer();
 	Place();
 	PlaceRain(0.f);
-	if (GEngine && GetWorld())
-	{
-		GEngine->Exec(GetWorld(), TEXT("grass.FlushCache"));
-	}
+	// Defer grass.FlushCache until 4 rendered frames after the teleport so UE5's LastFrameCameras
+	// points at the new island/route (flushing on the same frame builds grass at the old camera).
+	GrassFlushCountdown = 4;
 }
 
 float ARidePawn::TrackLength() const { return Track ? Track->Length() : 0.f; }
@@ -579,6 +577,14 @@ void ARidePawn::Tick(float Dt)
 				}
 			}
 			UseGrassReach();
+		}
+	}
+	if (GrassFlushCountdown > 0 && !bPaused)
+	{
+		if (--GrassFlushCountdown == 0 && GEngine && GetWorld())
+		{
+			UseGrassReach();
+			GEngine->Exec(GetWorld(), TEXT("grass.FlushCache"));
 		}
 	}
 	TurnKitPreview(Dt);

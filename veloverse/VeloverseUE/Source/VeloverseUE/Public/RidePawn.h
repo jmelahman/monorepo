@@ -428,6 +428,7 @@ private:
 	void UseGrassReach(); // grass.CullDistanceScale from the Grass setting, net of r.ViewDistanceScale
 	float GrassViewScale = -1.f; // the r.ViewDistanceScale it was set against
 	int32 GrassWarmupFrames = 0;
+	int32 GrassFlushCountdown = 0; // post-teleport countdown so grass.FlushCache runs after LastFrameCameras updates
 
 public:
 	// The Kit page's turntable: the bike and a third copy of the rider in the profile's kit, pedalling
