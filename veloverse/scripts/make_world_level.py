@@ -541,14 +541,11 @@ def fine_distance(pts, scale, groups, grow):
     v[hit] = (pts[idx[hit]] - here[hit]) * scale[idx[hit], None]
     enc = np.clip(np.round((v / DIST_NEAR + 1) / 2 * 255), 0, 255).astype(np.uint8)
     enc[~hit] = 128
-    # A: the scaled distance itself (/ DIST_NEAR, 255 far), which the fold reads. Bilinear RG
-    # between texels pointing at different centres averages toward zero: the lawn between a
-    # lot's walk and drive, 5-7 m apart, read as concrete and lost its blades (v166 feat_606).
-    # Conversely, bilinear A over a V-shaped |v| field overestimates distance across a single
-    # road/path (up to +1.75*scale m), letting grass grow on Moor roads and asphalt shoulders;
-    # clamping texels inside ROAD_HALF to 0 keeps the entire tarmac and shoulder cleanly folded.
+    # Continuous linear offset instead of a hard step cliff: prevents 3.5 m grid-phase aliasing
+    # (alternating S-shaped bare strips on left/right asphalt shoulders) while keeping worst-case
+    # 45-degree diagonal centerline reads (2.47 - 0.55 = 1.92 m) strictly below ROAD_REACH (2.05 m).
     raw_d = np.hypot(v[:, 0], v[:, 1])
-    clamped_d = np.where(raw_d <= mi.ROAD_HALF + 0.15, 0.0, raw_d)
+    clamped_d = np.maximum(raw_d - 0.55, 0.0)
     dist = np.where(hit, clamped_d / DIST_NEAR, 1.0)
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
     out[..., :2] = 128
