@@ -1,14 +1,18 @@
 #include "PhoneLink.h"
 
 #include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -19,6 +23,16 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+THIRD_PARTY_INCLUDES_START
+#define UI UI_ST
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
+#undef UI
+THIRD_PARTY_INCLUDES_END
 #endif
 
 namespace
@@ -176,7 +190,7 @@ $('btnTrainer').onclick = async () => {
     return;
   }
   if (!navigator.bluetooth) {
-    log('Web Bluetooth unavailable. On Android Chrome use https://<PC_IP>:8443 (run phone_bridge_https.py). On iOS use Bluefy browser.');
+    log('Web Bluetooth unavailable. On Android Chrome open https://<PC_IP>:8443 directly (served by Veloverse). On iOS use Bluefy browser.');
     setPill('stTrainer', 'No Web Bluetooth', 'err');
     return;
   }
@@ -397,6 +411,103 @@ FString DetectLanIp()
 #endif
 	return TEXT("localhost");
 }
+
+#if PLATFORM_LINUX
+static bool EnsureBridgeCert(const FString& LanIp, std::string& OutCertPath, std::string& OutKeyPath)
+{
+	FString Home = FPlatformMisc::GetEnvironmentVariable(TEXT("HOME"));
+	if (Home.IsEmpty())
+	{
+		Home = TEXT("/tmp");
+	}
+	const FString Dir = FPaths::Combine(Home, TEXT(".config/Veloverse"));
+	IFileManager::Get().MakeDirectory(*Dir, true);
+	const FString CertF = FPaths::Combine(Dir, TEXT("bridge_cert.pem"));
+	const FString KeyF = FPaths::Combine(Dir, TEXT("bridge_key.pem"));
+	OutCertPath = TCHAR_TO_UTF8(*CertF);
+	OutKeyPath = TCHAR_TO_UTF8(*KeyF);
+	if (IFileManager::Get().FileExists(*CertF) && IFileManager::Get().FileExists(*KeyF))
+	{
+		return true;
+	}
+
+	EVP_PKEY* Pkey = nullptr;
+	EVP_PKEY_CTX* Kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
+	if (!Kctx || EVP_PKEY_keygen_init(Kctx) <= 0 || EVP_PKEY_CTX_set_rsa_keygen_bits(Kctx, 2048) <= 0 ||
+	    EVP_PKEY_keygen(Kctx, &Pkey) <= 0)
+	{
+		if (Kctx) EVP_PKEY_CTX_free(Kctx);
+		if (Pkey) EVP_PKEY_free(Pkey);
+		return false;
+	}
+	EVP_PKEY_CTX_free(Kctx);
+
+	X509* Cert = X509_new();
+	if (!Cert)
+	{
+		EVP_PKEY_free(Pkey);
+		return false;
+	}
+	X509_set_version(Cert, 2);
+	ASN1_INTEGER_set(X509_get_serialNumber(Cert), 1);
+	X509_gmtime_adj(X509_get_notBefore(Cert), -3600);
+	X509_gmtime_adj(X509_get_notAfter(Cert), 365L * 24L * 3600L);
+	X509_set_pubkey(Cert, Pkey);
+
+	const std::string IpUtf8 = TCHAR_TO_UTF8(*LanIp);
+	X509_NAME* Name = X509_get_subject_name(Cert);
+	X509_NAME_add_entry_by_txt(Name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(IpUtf8.c_str()), -1,
+	                           -1, 0);
+	X509_set_issuer_name(Cert, Name);
+
+	// SubjectAltName so Android Chrome accepts the self-signed cert cleanly for the LAN IP.
+	const std::string San = (LanIp == TEXT("localhost") ? "DNS:localhost" : ("IP:" + IpUtf8 + ",DNS:localhost"));
+	X509V3_CTX V3Ctx;
+	X509V3_set_ctx_nodb(&V3Ctx);
+	X509V3_set_ctx(&V3Ctx, Cert, Cert, nullptr, nullptr, 0);
+	if (X509_EXTENSION* Ext = X509V3_EXT_conf_nid(nullptr, &V3Ctx, NID_subject_alt_name, San.c_str()))
+	{
+		X509_add_ext(Cert, Ext, -1);
+		X509_EXTENSION_free(Ext);
+	}
+
+	const bool bSigned = X509_sign(Cert, Pkey, EVP_sha256()) > 0;
+	bool bWrote = false;
+	if (bSigned)
+	{
+		FILE* Fc = std::fopen(OutCertPath.c_str(), "wb");
+		FILE* Fk = std::fopen(OutKeyPath.c_str(), "wb");
+		if (Fc && Fk)
+		{
+			bWrote = PEM_write_X509(Fc, Cert) == 1 &&
+			         PEM_write_PrivateKey(Fk, Pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
+		}
+		if (Fc) std::fclose(Fc);
+		if (Fk) std::fclose(Fk);
+	}
+	X509_free(Cert);
+	EVP_PKEY_free(Pkey);
+	return bWrote;
+}
+
+static int BindListenSocket(int32 InPort)
+{
+	const int Fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (Fd < 0) return -1;
+	int One = 1;
+	setsockopt(Fd, SOL_SOCKET, SO_REUSEADDR, &One, sizeof(One));
+	sockaddr_in Addr{};
+	Addr.sin_family = AF_INET;
+	Addr.sin_addr.s_addr = INADDR_ANY;
+	Addr.sin_port = htons(static_cast<uint16_t>(InPort));
+	if (bind(Fd, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) < 0 || listen(Fd, 8) < 0)
+	{
+		close(Fd);
+		return -1;
+	}
+	return Fd;
+}
+#endif
 } // namespace
 
 struct FPhoneLink::FImpl : public FRunnable
@@ -409,8 +520,10 @@ struct FPhoneLink::FImpl : public FRunnable
 	};
 
 	int32 Port = 8765;
+	int32 HttpsPort = 8443;
 	FString LanIp;
 	std::atomic<bool> bStop{false};
+	std::atomic<bool> bHttpsReady{false};
 	std::atomic<double> LastSeenWall{-100.0};
 	mutable FCriticalSection Lock;
 	FString TrainerName;
@@ -419,6 +532,10 @@ struct FPhoneLink::FImpl : public FRunnable
 	std::vector<Veloverse::Ble::Bytes> Outgoing;
 	FRunnableThread* Thread = nullptr;
 	int ListenFd = -1;
+	int TlsListenFd = -1;
+#if PLATFORM_LINUX
+	SSL_CTX* TlsCtx = nullptr;
+#endif
 
 	explicit FImpl(int32 InPort) : Port(InPort), LanIp(DetectLanIp())
 	{
@@ -435,6 +552,12 @@ struct FPhoneLink::FImpl : public FRunnable
 			close(ListenFd);
 			ListenFd = -1;
 		}
+		if (TlsListenFd >= 0)
+		{
+			shutdown(TlsListenFd, SHUT_RDWR);
+			close(TlsListenFd);
+			TlsListenFd = -1;
+		}
 #endif
 		if (Thread)
 		{
@@ -442,6 +565,13 @@ struct FPhoneLink::FImpl : public FRunnable
 			delete Thread;
 			Thread = nullptr;
 		}
+#if PLATFORM_LINUX
+		if (TlsCtx)
+		{
+			SSL_CTX_free(TlsCtx);
+			TlsCtx = nullptr;
+		}
+#endif
 	}
 
 	bool ActiveNow() const { return (FPlatformTime::Seconds() - LastSeenWall.load()) < 5.0; }
@@ -524,47 +654,139 @@ struct FPhoneLink::FImpl : public FRunnable
 		}
 	}
 
+	std::string BuildResponse(const std::string& Req, size_t HeaderEnd, size_t ContentLen)
+	{
+		if (Req.rfind("OPTIONS ", 0) == 0)
+		{
+			return "HTTP/1.1 204 No Content\r\n"
+			       "Access-Control-Allow-Origin: *\r\n"
+			       "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+			       "Access-Control-Allow-Headers: Content-Type\r\n"
+			       "Connection: close\r\n\r\n";
+		}
+		if (Req.rfind("POST /ble", 0) == 0 && HeaderEnd != std::string::npos)
+		{
+			std::string JsonOut;
+			HandlePostBle(Req.substr(HeaderEnd + 4, ContentLen), JsonOut);
+			return "HTTP/1.1 200 OK\r\n"
+			       "Content-Type: application/json\r\n"
+			       "Access-Control-Allow-Origin: *\r\n"
+			       "Content-Length: " +
+			       std::to_string(JsonOut.size()) + "\r\nConnection: close\r\n\r\n" + JsonOut;
+		}
+		if (Req.rfind("GET /manifest.json", 0) == 0)
+		{
+			const std::string Body(PhoneBridgeManifest);
+			return "HTTP/1.1 200 OK\r\n"
+			       "Content-Type: application/manifest+json\r\n"
+			       "Cache-Control: no-cache\r\n"
+			       "Content-Length: " +
+			       std::to_string(Body.size()) + "\r\nConnection: close\r\n\r\n" + Body;
+		}
+		if (Req.rfind("GET /icon.svg", 0) == 0)
+		{
+			const std::string Body(PhoneBridgeIconSvg);
+			return "HTTP/1.1 200 OK\r\n"
+			       "Content-Type: image/svg+xml\r\n"
+			       "Cache-Control: public, max-age=86400\r\n"
+			       "Content-Length: " +
+			       std::to_string(Body.size()) + "\r\nConnection: close\r\n\r\n" + Body;
+		}
+		if (Req.rfind("GET /sw.js", 0) == 0)
+		{
+			const std::string Body(PhoneBridgeSwJs);
+			return "HTTP/1.1 200 OK\r\n"
+			       "Content-Type: application/javascript; charset=utf-8\r\n"
+			       "Cache-Control: no-cache\r\n"
+			       "Content-Length: " +
+			       std::to_string(Body.size()) + "\r\nConnection: close\r\n\r\n" + Body;
+		}
+		if (Req.rfind("HEAD /", 0) == 0)
+		{
+			return "HTTP/1.1 200 OK\r\n"
+			       "Content-Type: text/html; charset=utf-8\r\n"
+			       "Content-Length: 0\r\n"
+			       "Connection: close\r\n\r\n";
+		}
+		if (Req.rfind("GET /", 0) == 0)
+		{
+			const std::string Body(PhoneBridgeHtml);
+			return "HTTP/1.1 200 OK\r\n"
+			       "Content-Type: text/html; charset=utf-8\r\n"
+			       "Cache-Control: no-store\r\n"
+			       "Content-Length: " +
+			       std::to_string(Body.size()) + "\r\nConnection: close\r\n\r\n" + Body;
+		}
+		return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+	}
+
 	virtual uint32 Run() override
 	{
 #if PLATFORM_LINUX
-		ListenFd = socket(AF_INET, SOCK_STREAM, 0);
-		if (ListenFd < 0)
+		ListenFd = BindListenSocket(Port);
+		if (ListenFd >= 0)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: socket() failed"));
-			return 0;
+			UE_LOG(LogTemp, Display, TEXT("PHONE BRIDGE: listening on http://%s:%d"), *LanIp, Port);
 		}
-		int One = 1;
-		setsockopt(ListenFd, SOL_SOCKET, SO_REUSEADDR, &One, sizeof(One));
-		sockaddr_in Addr{};
-		Addr.sin_family = AF_INET;
-		Addr.sin_addr.s_addr = INADDR_ANY;
-		Addr.sin_port = htons(static_cast<uint16_t>(Port));
-		if (bind(ListenFd, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) < 0 ||
-		    listen(ListenFd, 8) < 0)
+		else
 		{
-			UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on port %d failed"), Port);
-			close(ListenFd);
-			ListenFd = -1;
-			return 0;
+			UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on HTTP port %d failed"), Port);
 		}
-		UE_LOG(LogTemp, Display, TEXT("PHONE BRIDGE: listening on http://%s:%d"), *LanIp, Port);
 
-		while (!bStop)
+		// In-process HTTPS (port 8443) so Android Chrome Web Bluetooth works without a Python proxy.
+		std::string CertPath, KeyPath;
+		if (EnsureBridgeCert(LanIp, CertPath, KeyPath))
 		{
-			pollfd Pfd{ListenFd, POLLIN, 0};
-			const int Ready = poll(&Pfd, 1, 250);
-			if (Ready <= 0 || !(Pfd.revents & POLLIN))
+			TlsCtx = SSL_CTX_new(TLS_server_method());
+			if (TlsCtx && SSL_CTX_use_certificate_file(TlsCtx, CertPath.c_str(), SSL_FILETYPE_PEM) == 1 &&
+			    SSL_CTX_use_PrivateKey_file(TlsCtx, KeyPath.c_str(), SSL_FILETYPE_PEM) == 1)
 			{
-				continue;
+				TlsListenFd = BindListenSocket(HttpsPort);
+				if (TlsListenFd >= 0)
+				{
+					bHttpsReady.store(true);
+					UE_LOG(LogTemp, Display, TEXT("PHONE BRIDGE: listening on https://%s:%d (in-process TLS)"), *LanIp,
+					       HttpsPort);
+				}
+				else
+				{
+					UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: bind/listen on HTTPS port %d failed"), HttpsPort);
+				}
 			}
-			const int Client = accept(ListenFd, nullptr, nullptr);
-			if (Client < 0)
+			else
 			{
-				continue;
+				UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: failed to load TLS cert/key"));
 			}
-			timeval Tv{1, 0};
+		}
+
+		if (ListenFd < 0 && TlsListenFd < 0)
+		{
+			return 0;
+		}
+
+		auto ServeClient = [this](int Client, bool bTls)
+		{
+			timeval Tv{2, 0};
 			setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, &Tv, sizeof(Tv));
 			setsockopt(Client, SOL_SOCKET, SO_SNDTIMEO, &Tv, sizeof(Tv));
+
+			SSL* Ssl = nullptr;
+			if (bTls)
+			{
+				Ssl = SSL_new(TlsCtx);
+				if (!Ssl)
+				{
+					close(Client);
+					return;
+				}
+				SSL_set_fd(Ssl, Client);
+				if (SSL_accept(Ssl) <= 0)
+				{
+					SSL_free(Ssl);
+					close(Client);
+					return;
+				}
+			}
 
 			std::string Req;
 			char Buf[4096];
@@ -572,7 +794,8 @@ struct FPhoneLink::FImpl : public FRunnable
 			size_t ContentLen = 0;
 			while (Req.size() < 65536)
 			{
-				const ssize_t N = recv(Client, Buf, sizeof(Buf), 0);
+				const ssize_t N =
+				    bTls ? SSL_read(Ssl, Buf, static_cast<int>(sizeof(Buf))) : recv(Client, Buf, sizeof(Buf), 0);
 				if (N <= 0) break;
 				Req.append(Buf, static_cast<size_t>(N));
 				if (HeaderEnd == std::string::npos)
@@ -595,81 +818,53 @@ struct FPhoneLink::FImpl : public FRunnable
 				}
 			}
 
-			std::string Resp;
-			if (Req.rfind("OPTIONS ", 0) == 0)
+			if (!Req.empty())
 			{
-				Resp = "HTTP/1.1 204 No Content\r\n"
-				       "Access-Control-Allow-Origin: *\r\n"
-				       "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-				       "Access-Control-Allow-Headers: Content-Type\r\n"
-				       "Connection: close\r\n\r\n";
+				const std::string Resp = BuildResponse(Req, HeaderEnd, ContentLen);
+				size_t Sent = 0;
+				while (Sent < Resp.size())
+				{
+					const ssize_t W = bTls ? SSL_write(Ssl, Resp.data() + Sent, static_cast<int>(Resp.size() - Sent))
+					                       : send(Client, Resp.data() + Sent, Resp.size() - Sent, MSG_NOSIGNAL);
+					if (W <= 0) break;
+					Sent += static_cast<size_t>(W);
+				}
 			}
-			else if (Req.rfind("POST /ble", 0) == 0 && HeaderEnd != std::string::npos)
+			if (Ssl)
 			{
-				std::string JsonOut;
-				HandlePostBle(Req.substr(HeaderEnd + 4, ContentLen), JsonOut);
-				Resp = "HTTP/1.1 200 OK\r\n"
-				       "Content-Type: application/json\r\n"
-				       "Access-Control-Allow-Origin: *\r\n"
-				       "Content-Length: " + std::to_string(JsonOut.size()) + "\r\n"
-				       "Connection: close\r\n\r\n" + JsonOut;
-			}
-			else if (Req.rfind("GET /manifest.json", 0) == 0)
-			{
-				const std::string Body(PhoneBridgeManifest);
-				Resp = "HTTP/1.1 200 OK\r\n"
-				       "Content-Type: application/manifest+json\r\n"
-				       "Cache-Control: no-cache\r\n"
-				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
-				       "Connection: close\r\n\r\n" + Body;
-			}
-			else if (Req.rfind("GET /icon.svg", 0) == 0)
-			{
-				const std::string Body(PhoneBridgeIconSvg);
-				Resp = "HTTP/1.1 200 OK\r\n"
-				       "Content-Type: image/svg+xml\r\n"
-				       "Cache-Control: public, max-age=86400\r\n"
-				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
-				       "Connection: close\r\n\r\n" + Body;
-			}
-			else if (Req.rfind("GET /sw.js", 0) == 0)
-			{
-				const std::string Body(PhoneBridgeSwJs);
-				Resp = "HTTP/1.1 200 OK\r\n"
-				       "Content-Type: application/javascript; charset=utf-8\r\n"
-				       "Cache-Control: no-cache\r\n"
-				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
-				       "Connection: close\r\n\r\n" + Body;
-			}
-			else if (Req.rfind("HEAD /", 0) == 0)
-			{
-				Resp = "HTTP/1.1 200 OK\r\n"
-				       "Content-Type: text/html; charset=utf-8\r\n"
-				       "Content-Length: 0\r\n"
-				       "Connection: close\r\n\r\n";
-			}
-			else if (Req.rfind("GET /", 0) == 0)
-			{
-				const std::string Body(PhoneBridgeHtml);
-				Resp = "HTTP/1.1 200 OK\r\n"
-				       "Content-Type: text/html; charset=utf-8\r\n"
-				       "Cache-Control: no-store\r\n"
-				       "Content-Length: " + std::to_string(Body.size()) + "\r\n"
-				       "Connection: close\r\n\r\n" + Body;
-			}
-			else
-			{
-				Resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-			}
-
-			size_t Sent = 0;
-			while (Sent < Resp.size())
-			{
-				const ssize_t W = send(Client, Resp.data() + Sent, Resp.size() - Sent, MSG_NOSIGNAL);
-				if (W <= 0) break;
-				Sent += static_cast<size_t>(W);
+				SSL_shutdown(Ssl);
+				SSL_free(Ssl);
 			}
 			close(Client);
+		};
+
+		while (!bStop)
+		{
+			pollfd Pfds[2];
+			int NFds = 0;
+			int HttpIdx = -1, TlsIdx = -1;
+			if (ListenFd >= 0)
+			{
+				HttpIdx = NFds;
+				Pfds[NFds++] = {ListenFd, POLLIN, 0};
+			}
+			if (TlsListenFd >= 0)
+			{
+				TlsIdx = NFds;
+				Pfds[NFds++] = {TlsListenFd, POLLIN, 0};
+			}
+			const int Ready = poll(Pfds, static_cast<nfds_t>(NFds), 250);
+			if (Ready <= 0) continue;
+			if (HttpIdx >= 0 && (Pfds[HttpIdx].revents & POLLIN))
+			{
+				const int Client = accept(ListenFd, nullptr, nullptr);
+				if (Client >= 0) ServeClient(Client, false);
+			}
+			if (TlsIdx >= 0 && (Pfds[TlsIdx].revents & POLLIN))
+			{
+				const int Client = accept(TlsListenFd, nullptr, nullptr);
+				if (Client >= 0) ServeClient(Client, true);
+			}
 		}
 #endif
 		return 0;
@@ -683,7 +878,12 @@ bool FPhoneLink::IsActive() const { return Impl && Impl->ActiveNow(); }
 
 FString FPhoneLink::BridgeUrl() const
 {
-	return Impl ? FString::Printf(TEXT("http://%s:%d"), *Impl->LanIp, Impl->Port) : TEXT("");
+	if (!Impl) return TEXT("");
+	if (Impl->bHttpsReady.load())
+	{
+		return FString::Printf(TEXT("https://%s:%d"), *Impl->LanIp, Impl->HttpsPort);
+	}
+	return FString::Printf(TEXT("http://%s:%d"), *Impl->LanIp, Impl->Port);
 }
 
 FString FPhoneLink::Name() const
