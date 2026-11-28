@@ -20,6 +20,11 @@ install -d -o ue4 -g ue4 "$snap/Content/Menu/Cursors"
 install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Cursors/*.png "$snap/Content/Menu/Cursors/"
 # The icon font (the menus' and HUD's icons are its glyphs), whatever make_menu_map last copied.
 install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Fonts/Lucide.ttf "$repo"/VeloverseUE/Fonts/Lucide-LICENSE.txt "$snap/Content/Menu/"
+# Ambient & rolling Freesound loops (staged as NonUFS via DefaultGame.ini).
+if [ -d "$repo/VeloverseUE/Content/Audio" ]; then
+	install -d -o ue4 -g ue4 "$snap/Content/Audio"
+	install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Content/Audio/* "$snap/Content/Audio/"
+fi
 echo "snapshot $(du -sh "$snap" | cut -f1) at $(date +%H:%M)"
 OC_PKG_PROJECT=$snap OC_PKG_OUT=/workspace/ue/out/package_snap OC_PKG_LOG=/workspace/ue/package_snap.log \
 	bash "$(dirname "$0")/package.sh"
