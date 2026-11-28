@@ -476,6 +476,10 @@ void ARidePawn::UseStart(int32 Index)
 	ApplyWeather();
 	Place();
 	PlaceRain(0.f);
+	if (GEngine && GetWorld())
+	{
+		GEngine->Exec(GetWorld(), TEXT("grass.FlushCache"));
+	}
 }
 
 float ARidePawn::DefaultStart() const
@@ -535,6 +539,10 @@ void ARidePawn::UseRoute(int32 Index)
 	ApplyWeather();
 	Place();
 	PlaceRain(0.f);
+	if (GEngine && GetWorld())
+	{
+		GEngine->Exec(GetWorld(), TEXT("grass.FlushCache"));
+	}
 }
 
 float ARidePawn::TrackLength() const { return Track ? Track->Length() : 0.f; }
