@@ -3852,10 +3852,46 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			}
 		}
 	}
+	// The island names, shadowed so they read on snow and forest alike, and lifted clear of any pin
+	// they would sit on (Gemini, 28 Nov: a dot over "HARBOUR", Vael and Greenwood faint).
 	for (const TPair<FString, FVector2f>& L : MapLabels)
 	{
-		P.Text(MapX + L.Value.X * K, MapY + L.Value.Y * K, L.Key.ToUpper(), P.Font("Bold", 13.f, 0.18f), InkA(0.5f),
-		       EAlign::Centre);
+		FVector2f At(MapX + L.Value.X * K, MapY + L.Value.Y * K);
+		const FString Text = L.Key.ToUpper();
+		const FSlateFontInfo F = P.Font("Bold", 13.f, 0.18f);
+		const float Half = P.Width(Text, F) * 0.5f + 6.f;
+		for (const FRideNetNode& N : Net->NetNodes)
+		{
+			const FVector2f Pin = Px(OnMap(N.Position));
+			if (N.bNamed && FMath::Abs(Pin.X - At.X) < Half + 12.f && FMath::Abs(Pin.Y - (At.Y + 8.f)) < 22.f)
+			{
+				At.Y = Pin.Y - 34.f;
+			}
+		}
+		P.Text(At.X + 1.f, At.Y + 1.5f, Text, F, WithAlpha(Night, 0.8f), EAlign::Centre);
+		P.Text(At.X, At.Y, Text, F, InkA(0.82f), EAlign::Centre);
+	}
+	// A scale, as on the routes page.
+	{
+		float Units = 5.f; // km or miles
+		const float PerUnit = U::bImperial ? static_cast<float>(U::MetresPerMile) * 100.f : 100000.f;
+		float Bar = Units * PerUnit * MapScale * K;
+		if (Bar > 260.f)
+		{
+			Units = 1.f;
+			Bar /= 5.f;
+		}
+		if (Bar > 4.f)
+		{
+			const float Bx = MapX + 24.f, By = MapY + Mh - 28.f;
+			const TArray<FVector2f> Tick = {FVector2f(Bx, By - 6.f), FVector2f(Bx, By), FVector2f(Bx + Bar, By),
+			                                FVector2f(Bx + Bar, By - 6.f)};
+			P.Lines(Tick, WithAlpha(Night, 0.8f), 4.f);
+			P.Lines(Tick, Ink, 1.6f);
+			const FString Text = U::Number(Units, 0) + TEXT(" ") + U::LongUnit();
+			P.Text(Bx + Bar + 11.f, Mid(By - 3.f, 13.f) + 1.f, Text, P.Font("Bold", 13.f), WithAlpha(Night, 0.8f));
+			P.Text(Bx + Bar + 10.f, Mid(By - 3.f, 13.f), Text, P.Font("Bold", 13.f), Ink);
+		}
 	}
 	// The pins: a junction to add; the last stop again takes it off. Stops show their number.
 	const FString LastStop = RouteStops.IsEmpty() ? FString() : RouteStops.Last();
