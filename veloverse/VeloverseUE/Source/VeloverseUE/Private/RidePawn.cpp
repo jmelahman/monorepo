@@ -2686,7 +2686,7 @@ void ARidePawn::PlacePacer()
 			const FVector Next = Track->Point(S2, R.LaneCm, 0.f);
 			const FVector Dir = Next - Pos;
 			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
-			const float Horiz = FMath::Max(FMath::Hypot(Dir.X, Dir.Y), 1.f);
+			const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
 			const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
 			V.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
 		}

@@ -697,18 +697,19 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	// RoboPacer & pack selector (Off / Solo / Group 5 / Peloton 10 + tunable W/kg & Steady/Dynamic).
 	{
 		static const TCHAR* const PacerModes[4] = {TEXT("Off"), TEXT("Solo"), TEXT("Group (5)"), TEXT("Peloton (10)")};
-		const int32 Mode = FMath::Clamp(Pawn->Profile.PacerMode, 0, 3);
+		const int32 PacerModeVal = FMath::Clamp(Pawn->Profile.PacerMode, 0, 3);
 		Label(P, Dx, 668.f, TEXT("RoboPacer"));
 		const float RowY = 680.f, RowH = 48.f;
-		const float ModeW = Mode > 0 ? FMath::RoundToFloat(Dw * 0.40f) : Dw;
+		const float ModeW = PacerModeVal > 0 ? FMath::RoundToFloat(Dw * 0.40f) : Dw;
 		const FString ModeKey = TEXT("pacer_mode");
-		P.Round(Dx, RowY, ModeW, RowH, 12.f, Mode > 0 ? WithAlpha(C.Accent, 0.16f) : InkA(0.06f + 0.04f * C.Lift(ModeKey)));
-		if (Mode > 0)
+		P.Round(Dx, RowY, ModeW, RowH, 12.f,
+		        PacerModeVal > 0 ? WithAlpha(C.Accent, 0.16f) : InkA(0.06f + 0.04f * C.Lift(ModeKey)));
+		if (PacerModeVal > 0)
 		{
 			P.Border(Dx, RowY, ModeW, RowH, 12.f, WithAlpha(C.Accent, 0.45f), 1.5f);
 		}
-		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[Mode], P.Font("Bold", 16.f),
-		       Mode > 0 ? C.Accent : Ink, EAlign::Centre);
+		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[PacerModeVal], P.Font("Bold", 16.f),
+		       PacerModeVal > 0 ? C.Accent : Ink, EAlign::Centre);
 		auto StepMode = [M](int32 By)
 		{
 			if (ARidePawn* R = M->Rider())
@@ -723,7 +724,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		Mh.OnClick = [StepMode] { StepMode(1); };
 		Mh.OnLeft = [StepMode] { StepMode(-1); };
 		Mh.OnRight = [StepMode] { StepMode(1); };
-		if (Mode > 0)
+		if (PacerModeVal > 0)
 		{
 			const float WkgX = Dx + ModeW + 8.f;
 			const float WkgW = FMath::RoundToFloat(Dw * 0.36f);
