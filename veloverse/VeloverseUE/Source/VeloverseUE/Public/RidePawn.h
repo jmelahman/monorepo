@@ -120,7 +120,7 @@ public:
 	void PlacePacer();
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
-	bool PacerActive() const { return Pacer.Active(); }
+	bool PacerActive() const { return Pacer.Active() && !(Workout.Active() && !Workout.Done()); }
 	double PacerGapM() const { return Pacer.LeaderGapM(); }
 	float PacerWkg() const { return Pacer.Config().TargetWkg; }
 	float PacerDraft() const { return Pacer.PlayerDraft(); }

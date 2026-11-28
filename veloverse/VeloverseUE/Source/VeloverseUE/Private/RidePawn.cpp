@@ -1006,6 +1006,7 @@ void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 	Workout = Veloverse::FWorkoutPlayer(Chosen);
 	WorkoutBias = 0.f;
 	bWorkoutDoneShown = false;
+	SetupPacer(); // disable RoboPacers during structured workouts
 	UE_LOG(LogTemp, Display, TEXT("RIDE workout %hs: %d steps, %.0f min"), Chosen.Name.c_str(),
 	       static_cast<int32>(Chosen.Steps.size()), Chosen.Seconds() / 60.0);
 }
@@ -1549,16 +1550,20 @@ void ARidePawn::Ride(float Dt)
 	for (float Left = Dt; Left > 0.f; Left -= PhysicsStep)
 	{
 		const float H = FMath::Min(Left, PhysicsStep);
-		if (Pacer.Active())
+		const bool bPacerOn = PacerActive();
+		if (bPacerOn)
 		{
 			const float PlayerLane = -Track->KeepLeft + Pacer.PlayerPassOffsetCm();
 			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
 			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
 		}
 		Veloverse::FRider EffRider = Rider;
-		EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
+		if (bPacerOn)
+		{
+			EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
+		}
 		Speed = Veloverse::Step(EffRider, Speed, Reading.Watts, Grade, H);
-		if (Pacer.LeadInRemaining() > 0.0)
+		if (bPacerOn && Pacer.LeadInRemaining() > 0.0)
 		{
 			// 10-second RoboPacer roll-in assist: hold the Lead Pacer's speed while spinning up.
 			Speed = static_cast<float>(Pacer.LeaderSpeedMs());
@@ -2605,7 +2610,7 @@ void ARidePawn::SetupPacer()
 		}
 	}
 	PacerVisuals.Reset();
-	if (!Track || Profile.PacerMode <= 0 || Automated())
+	if (!Track || Profile.PacerMode <= 0 || Automated() || (Workout.Active() && !Workout.Done()))
 	{
 		Pacer.Reset();
 		return;
@@ -2704,7 +2709,7 @@ void ARidePawn::PlacePacer()
 	{
 		return;
 	}
-	const bool bShow = bStarted && !bOnBackdrop && Pacer.Active();
+	const bool bShow = bStarted && !bOnBackdrop && PacerActive();
 	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
 	const int32 Count = FMath::Min(PacerVisuals.Num(), static_cast<int32>(All.size()));
 	for (int32 I = 0; I < Count; ++I)
