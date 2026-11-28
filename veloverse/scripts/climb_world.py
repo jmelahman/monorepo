@@ -210,7 +210,9 @@ TREE_CULL = 200000.0  # cm: instanced trees past this aren't drawn (the map is 2
 # Past this the trees' wind (M_Tree_Bark and M_Tree_Leaf's world position offset) isn't
 # evaluated; the materials fade it out before then, from 80 to 140 m, so nothing snaps still.
 TREE_WIND_TO = 15000.0  # cm
-FAR_CULL = 800000.0  # cm: the world's far forest (trees_far.json), seen to 8 km
+FAR_CULL = (
+    320000.0  # cm: far forest seen to 3.2 km (past that, coarse terrain LOD makes trees float)
+)
 RAIL_HEIGHT = 85.0  # cm, the fence rail's middle above the path
 # Grass per layer, as island_world.GRASS: grasses and flowers in the verges and clearings, ferns
 # under the trees. No rocks, trunks or logs yet: their scans are the ones too big to build.

@@ -267,11 +267,11 @@ PRESETS["world"] = {
         # Trimmed park/meadow turf: lush, plush dense short carpet without overgrown tall wheat
         # stalks towering over the Chicago Lakefront Trail & metropolitan parkway (v81).
         "Grass": (
-            ("climb", "blade_short", 240.0, 2600, 4200, (0.55, 0.90)),
-            ("climb", "blade_mid", 170.0, 3200, 5200, (0.55, 0.92)),
-            ("climb", "blade_tall", 24.0, 3200, 5200, (0.50, 0.80)),
-            # Sparse far-clump LOD reaching ~105 m base (~195 m at 1.875x) for ~12% instance cost.
-            ("climb", "blade_mid", 22.0, 4800, 10500, (1.15, 1.65)),
+            ("climb", "blade_short", 240.0, 3500, 7500, (0.55, 0.90)),
+            ("climb", "blade_mid", 170.0, 4500, 8500, (0.55, 0.92)),
+            ("climb", "blade_tall", 24.0, 4500, 8500, (0.50, 0.80)),
+            # Sparse far-clump LOD reaching ~115 m base for seamless progressive fade.
+            ("climb", "blade_mid", 22.0, 5500, 11500, (1.15, 1.65)),
             ("shared", "wheat_grass", 1.2, 2800, 4200),
             ("shared", "tall_grass", 0.6, 3000, 4600),
             ("shared", "ribbon_grass", 0.6, 2600, 4000),
@@ -290,10 +290,10 @@ PRESETS["world"] = {
         # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): plush, dense short-cut turf
         # with low clover and no tall meadow stalks or wildflowers.
         "Dirt": (
-            ("climb", "blade_short", 440.0, 2600, 4200, (0.46, 0.68)),
-            # Sparse far-lawn LOD keeping Harbour Town park turf textured out to ~95 m base.
-            ("climb", "blade_short", 45.0, 4000, 9500, (0.65, 0.95)),
-            ("shared", "clovers", 8.0, 1500, 2500),
+            ("climb", "blade_short", 440.0, 3500, 7500, (0.46, 0.68)),
+            # Sparse far-lawn LOD keeping Harbour Town park turf textured out to ~105 m base.
+            ("climb", "blade_short", 45.0, 5000, 10500, (0.65, 0.95)),
+            ("shared", "clovers", 8.0, 1800, 3200),
         ),
         "Desert": (
             ("desert", "dry_grass", 4.5, 4000, 6500, (0.8, 1.5)),
@@ -305,12 +305,12 @@ PRESETS["world"] = {
         # The Moor's heath (gap 8): heather cushions and tussocks (MI_Heath), crowberry,
         # lingonberry, sedge and cotton grass, taller turf volume, and stones.
         "Heath": (
-            ("climb", "heath_low", 240.0, 3000, 5000, (0.8, 1.4)),
-            ("climb", "heath_tuft", 95.0, 3000, 5000, (0.8, 1.4)),
-            # Sparse far-heather LOD stretching Moor heather out to ~110 m base (~205 m at 1.875x).
-            ("climb", "heath_tuft", 16.0, 4800, 11000, (1.25, 1.85)),
-            ("climb", "blade_short", 85.0, 2500, 4000, (0.7, 1.2)),
-            ("climb", "blade_mid", 28.0, 3000, 4500, (0.7, 1.1)),
+            ("climb", "heath_low", 240.0, 4000, 8000, (0.8, 1.4)),
+            ("climb", "heath_tuft", 95.0, 4000, 8000, (0.8, 1.4)),
+            # Sparse far-heather LOD stretching Moor heather out to ~120 m base.
+            ("climb", "heath_tuft", 16.0, 5500, 12000, (1.25, 1.85)),
+            ("climb", "blade_short", 85.0, 3500, 7500, (0.7, 1.2)),
+            ("climb", "blade_mid", 28.0, 4000, 8000, (0.7, 1.1)),
             ("mountain", "crowberry", 1.8, 3000, 4500),
             ("forest", "lingonberry", 1.2, 2500, 4000),
             ("shared", "tundra_grass", 4.0, 3000, 4500),

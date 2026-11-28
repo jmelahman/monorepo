@@ -923,9 +923,11 @@ def _distance_fade(g, base):
     grass has no per-instance fade of its own."""
     camera = g.node(unreal.MaterialExpressionCameraPositionWS)
     far = g.op(unreal.MaterialExpressionDistance, base, camera)
-    end = g.mul(g.param("Fade end", 4000.0), _grass_reach(g))
+    end = g.mul(g.param("Fade end", 7500.0), _grass_reach(g))
     rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
-    start = g.mul(end, g.add(g.mul(rnd, 0.4), 0.55))
+    # Wide progressive fade: each blade starts shrinking between 25% and 75% of Fade end (~19-56 m)
+    # and finishes at Fade end (75 m), eliminating the stark ~30 m pop-in line.
+    start = g.mul(end, g.add(g.mul(rnd, 0.50), 0.25))
     span = g.op(
         unreal.MaterialExpressionMax,
         g.op(unreal.MaterialExpressionSubtract, end, start),
