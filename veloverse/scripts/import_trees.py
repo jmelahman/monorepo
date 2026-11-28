@@ -165,12 +165,21 @@ def master(kind):
     rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
     bright = g.add(g.const(1.0), g.mul(g.add(rnd, -0.5), g.param("Variation", 0.3)))
     colour = g.mul(g.mul(g.mask(d, "rgb"), g.mask(g.param("Tint", (1.0, 1.0, 1.0)), "rgb")), bright)
+    up = g.mask(g.node(unreal.MaterialExpressionVertexNormalWS), "b")
+    snow_amt = g.param("Snow", 0.0)
+    snow_col = g.mul(g.mask(g.param("Snow tint", (0.84, 0.88, 0.94)), "rgb"), bright)
     material = g.material
     if kind == "leaf":
         # One tree in "Warm share" yellower: a wood in summer isn't one green.
         second = g.link(g.mul(rnd, 5.31), g.node(unreal.MaterialExpressionFrac))
         warm = g.saturate(g.mul(g.add(second, g.add(g.param("Warm share", 0.25), -1.0)), 20.0))
         colour = g.lerp(colour, g.mul(colour, g.param("Warm tint", (1.25, 1.1, 0.7))), warm)
+        # Upward-facing snow drifts on winter Frostholm conifers (Snow = 0.0 on summer trees).
+        snow_var = g.add(g.const(0.85), g.mul(rnd, 0.30))
+        snow_mask = g.saturate(
+            g.mul(g.mul(g.saturate(g.mul(g.add(up, -0.05), 1.9)), snow_amt), snow_var)
+        )
+        colour = g.lerp(colour, snow_col, snow_mask)
         # Aerial perspective for distant-island forests (400 m .. 2200 m): fade warm backlit leaf
         # translucency & specular to matte, and gently cool/desaturate distant canopies so trees
         # across the water recede into the cool blue-grey hills instead of popping warm green.
@@ -182,8 +191,11 @@ def master(kind):
         cool = g.mul(luma, g.param("Far cool tint", (0.68, 0.80, 0.96)))
         colour = g.lerp(colour, cool, g.mul(far, g.param("Far cool", 0.55)))
         sss = g.mul(colour, g.mask(g.param("TranslucencyTint", (0.6, 0.7, 0.35)), "rgb"))
+        sss = g.lerp(sss, g.mul(snow_col, 0.12), snow_mask)
         sss = g.mul(sss, g.lerp(g.const(1.0), g.const(0.1), far))
-        rough = g.lerp(g.param("Roughness", 0.7), g.const(0.95), far)
+        rough = g.lerp(
+            g.lerp(g.param("Roughness", 0.7), g.const(0.55), snow_mask), g.const(0.95), far
+        )
         spec = g.lerp(g.param("Specular", 0.3), g.const(0.05), far)
         g.output(
             colour,
@@ -200,7 +212,10 @@ def master(kind):
         material.set_editor_property("two_sided", True)
         material.set_editor_property("opacity_mask_clip_value", 0.4)
     else:
-        g.output(colour, g.mask(n, "rgb"), g.param("Roughness", 0.85), specular=0.3)
+        bark_snow = g.mul(g.saturate(g.mul(g.add(up, -0.45), 3.0)), g.mul(snow_amt, 0.75))
+        colour = g.lerp(colour, snow_col, bark_snow)
+        rough = g.lerp(g.param("Roughness", 0.85), g.const(0.60), bark_snow)
+        g.output(colour, g.mask(n, "rgb"), rough, specular=0.3)
     wind(g, rnd, kind == "leaf")
     material.set_editor_property("used_with_instanced_static_meshes", True)
     material.set_editor_property("used_with_nanite", True)
@@ -277,6 +292,28 @@ def assign_one(record, masters):
     log(f"assigned {folder}: {kept} meshes, {len(stray)} strays removed")
 
 
+def snow_instances():
+    """Creates child material instances MI_<kind>_<part>_snow for pine and windpine so Frostholm
+    snowy conifers reuse the same Nanite meshes with upward-facing snow drifts."""
+    edit = unreal.MaterialEditingLibrary
+    for kind in ("pine", "windpine"):
+        folder = f"{ROOT}/{kind}"
+        if not assets.does_directory_exist(folder):
+            continue
+        for part, snow_val in (("leaf", 0.92), ("bark", 0.85)):
+            base_path = f"{folder}/MI_{kind}_{part}"
+            if not assets.does_asset_exist(base_path):
+                continue
+            parent = unreal.load_asset(base_path)
+            mi = lib.instance(f"MI_{kind}_{part}_snow", parent, folder, {})
+            edit.set_material_instance_scalar_parameter_value(mi, "Snow", snow_val)
+            if part == "leaf":
+                edit.set_material_instance_scalar_parameter_value(mi, "Warm share", 0.0)
+            edit.update_material_instance(mi)
+            assets.save_loaded_asset(mi, False)
+            log(f"snow MI {folder}/MI_{kind}_{part}_snow (Snow={snow_val})")
+
+
 def main():
     with open(f"{PREP}/index.json") as f:
         records = [r for r in json.load(f) if not ONLY or r["kind"] in ONLY]
@@ -285,9 +322,10 @@ def main():
         for record in records:
             import_one(record)
     elif STAGE == "wind":
-        # The masters rebuilt where they stand (their wind added), every instance kept.
+        # The masters rebuilt where they stand (their wind & snow added), every instance kept.
         for kind in ("bark", "leaf"):
             master(kind)
+        snow_instances()
     elif STAGE == "assign":
         masters = {
             kind: unreal.load_asset(path) if assets.does_asset_exist(path) else master(kind)
@@ -298,6 +336,7 @@ def main():
         }
         for record in records:
             assign_one(record, masters)
+        snow_instances()
     else:
         raise RuntimeError(f"unknown OC_STAGE {STAGE}")
 

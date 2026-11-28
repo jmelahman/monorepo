@@ -108,7 +108,7 @@ def tree_mesh(kind):
 REAL_TREES = "/Game/Trees"
 TREE_HEIGHT = {"beech": 2000.0, "birch": 1500.0, "pine": 1800.0, "windpine": 1000.0, "snag": 800.0}
 TREE_FALLBACK = {"beech": "beech", "birch": "beech", "pine": "spruce", "windpine": "spruce"}
-TREE_ALIAS = {"spruce": "pine"}
+TREE_ALIAS = {"spruce": "pine", "pine_snow": "pine", "windpine_snow": "windpine"}
 SEPARATE_TREES = {"birch"}
 
 
@@ -690,6 +690,7 @@ def trees():
         lib.spawn(bp.generated_class(), label="Global Foliage")
     centre = road_points()
     instances = lib.Instances("Trees")
+    snow_inst = lib.Instances("Trees/Snow")
     placed = {}
     # The hamlets' and the tower's ground (features.json "clear", m) kept clear of trees.
     clear = [(x * 100, y * 100, r * 100) for x, y, r in (_features() or {}).get("clear", [])]
@@ -711,12 +712,32 @@ def trees():
             actor.set_actor_scale3d(unreal.Vector(size, size, size))
         else:
             where = at_foot(x, y, z, yaw, size, foot, base)
+            target = snow_inst if kind.endswith("_snow") else instances
             for part in group:
-                instances.add(part, where, yaw, size)
+                target.add(part, where, yaw, size)
         placed[kind] = placed.get(kind, 0) + 1
     instances.commit(cull=TREE_CULL, wpo=TREE_WIND_TO)
+    snow_inst.commit(cull=TREE_CULL, materials=_snow_tree_materials(snow_inst), wpo=TREE_WIND_TO)
     log(f"trees: {placed}")
     far_trees(variants)
+
+
+def _snow_tree_materials(inst):
+    """Maps each mesh path in `inst` to {slot: MI_<kind>_<part>_snow} when the snow child MI
+    exists (created by import_trees.py OC_STAGE=wind)."""
+    out = {}
+    for path, (mesh, _transforms) in inst.pending.items():
+        ov = {}
+        for i, sm in enumerate(mesh.get_editor_property("static_materials")):
+            mi = sm.get_editor_property("material_interface")
+            if mi is None:
+                continue
+            snow_path = f"{mi.get_path_name().split('.')[0]}_snow"
+            if unreal.EditorAssetLibrary.does_asset_exist(snow_path):
+                ov[i] = unreal.load_asset(snow_path)
+        if ov:
+            out[path] = ov
+    return out
 
 
 def far_trees(variants):
@@ -728,14 +749,19 @@ def far_trees(variants):
     with open(path) as f:
         stems = json.load(f)
     instances = lib.Instances("Trees/Far")
+    snow_inst = lib.Instances("Trees/FarSnow")
     for kind, x, y, z, yaw, scale in stems:
         picked = pick_tree(variants, kind, x, y)
         if picked is not None and isinstance(picked[0][0], unreal.StaticMesh):
             group, fit, base, foot = picked
             where = at_foot(x, y, z, yaw, scale * fit, foot, base)
+            target = snow_inst if kind.endswith("_snow") else instances
             for part in group:
-                instances.add(part, where, yaw, scale * fit)
+                target.add(part, where, yaw, scale * fit)
     instances.commit(cull=FAR_CULL, shadows=False, wpo=False)
+    snow_inst.commit(
+        cull=FAR_CULL, shadows=False, materials=_snow_tree_materials(snow_inst), wpo=False
+    )
 
 
 def _noise_at(g, position, scale, low, high, levels=3):

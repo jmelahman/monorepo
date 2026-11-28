@@ -795,10 +795,17 @@ def trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     px, py, zz, dd, thin = px[keep], py[keep], zz[keep], dd[keep], 1 - wood[keep]
     on_frost = fw[keep] > 0.35
     kinds = species(rng, px, py, zz, 0.04)
-    # Frostholm is 100% winter conifers (pine & windswept pine, no broadleaf beech/birch).
+    # Frostholm is 100% winter conifers (mix of ~70% snow-capped and ~30% dark evergreen
+    # pine & windswept pine for realistic alpine contrast, no broadleaf beech/birch).
     if on_frost.any():
         wind_f = rng.random(len(zz)) < 0.15 + 0.6 * mi.smoothstep(160, 290, zz)
-        kinds = np.where(on_frost, np.where(wind_f, "windpine", "pine"), kinds)
+        snowy_f = rng.random(len(zz)) < 0.70
+        f_kind = np.where(
+            wind_f,
+            np.where(snowy_f, "windpine_snow", "windpine"),
+            np.where(snowy_f, "pine_snow", "pine"),
+        )
+        kinds = np.where(on_frost, f_kind, kinds)
     stunt = 1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     # Age by stand (G3): old stands with veterans in their cores, young growth and saplings at
     # the wood's thin edges, where light gets in. The same draws as before, so no
@@ -883,7 +890,8 @@ def far_trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     on_frost = fw[keep] > 0.35
     kinds = species(rng, px, py, zz, 0.02)
     if on_frost.any():
-        kinds = np.where(on_frost, "pine", kinds)
+        snowy_far = rng.random(len(zz)) < 0.70
+        kinds = np.where(on_frost, np.where(snowy_far, "pine_snow", "pine"), kinds)
     size = rng.uniform(0.9, 1.35, len(zz)) * (
         1 - 0.5 * mi.smoothstep(TREELINE - 150, TREELINE + 20, zz)
     )
