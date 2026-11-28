@@ -269,11 +269,11 @@ def terrain():
         + roll(380, 9, 4)
     )
     h_heath = (
-        65.0
-        + 195.0 * mi.smoothstep(0.0, 0.32, inner)
-        + 68.0 * mi.fbm(x, y, 1600, 4, SEED + 43)
-        + roll(700, 20, 5)
-        + 20.0 * mi.ridged(x, y, 320, 3, SEED + 44) * rise
+        52.0
+        + 150.0 * mi.smoothstep(0.0, 0.34, inner)
+        + 58.0 * mi.fbm(x, y, 1600, 4, SEED + 43)
+        + roll(700, 18, 5)
+        + 18.0 * mi.ridged(x, y, 320, 3, SEED + 44) * rise
     )
     # Vael peak + ridges (scaled to compact northern massif)
     v_peak = np.exp(-(((x + 3900.0) / 1950.0) ** 2 + ((y + 4900.0) / 1700.0) ** 2))
@@ -470,7 +470,7 @@ GRAPH_EDGES = [
     ("URB_E", "MOOR_S", "coast", 850.0),
     ("MOOR_S", "MOOR_E", "coast", 1150.0),
     ("MOOR_E", "MOOR_N", "land", 700.0),
-    ("MOOR_N", "MOOR_C", "land", -260.0),
+    ("MOOR_N", "MOOR_C", "land", -950.0),
     ("MOOR_C", "MOOR_E", "land", -340.0),
     ("MOOR_C", "MOOR_S", "land", 280.0),
     # Two Hero Bridges across the Sound (Mainland <-> Alpine Massif)
@@ -747,7 +747,7 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
     return xy, [], []
 
 
-def heights(h, xy, bridges, ends):
+def heights(h, xy, bridges, ends, max_grade=0.090):
     soft = ndimage.gaussian_filter(h, 40 / SPACING)
     z = sample(soft, xy).astype(np.float64)
     z[0], z[-1] = ends
@@ -764,7 +764,7 @@ def heights(h, xy, bridges, ends):
         for i in range(a, b + 1, 5):
             fixed[i] = z[i] / STEP
         fixed[b] = z[b] / STEP
-    return mi.grade_fit(z / STEP, fixed, False) * STEP
+    return mi.grade_fit(z / STEP, fixed, False, max_grade=max_grade) * STEP
 
 
 def landings(h, land, shores):
@@ -906,13 +906,28 @@ def main():
         h = np.where(added, np.maximum(h, 4.0), h)
         land = land | added
 
-    # Sample smoothed node elevations once so every meeting edge shares exact XYZ at junctions
+    # Sample smoothed node elevations once so every meeting edge shares exact XYZ at junctions,
+    # then relax any over-steep node-to-node drop so grade_fit never has to dump excess climb
+    # into a short ramp (Moor plateau stays <= ~10%, Vael/Frostholm alpine climbs <= ~13%).
     soft_h = ndimage.gaussian_filter(h, 40 / SPACING)
     node_z = {k: max(3.5, float(sample(soft_h, p[None])[0])) for k, p in nodes.items()}
+    alpine_nodes = {"VAEL_S", "VAEL_W", "PASS", "FJORD_N", "FROST_S", "FROST_E"}
+    for _ in range(16):
+        for (a, b), (xy, br) in raw_edges.items():
+            if br:
+                continue
+            edge_len = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
+            is_alpine = a in alpine_nodes and b in alpine_nodes
+            cap = (0.095 if is_alpine else 0.075) * edge_len
+            if node_z[b] - node_z[a] > cap:
+                node_z[b] = node_z[a] + cap
+            elif node_z[a] - node_z[b] > cap:
+                node_z[a] = node_z[b] + cap
 
     edge_map = {}
     for (a, b), (xy, br) in raw_edges.items():
-        z = heights(h, xy, br, (node_z[a], node_z[b]))
+        is_alpine = a in alpine_nodes and b in alpine_nodes
+        z = heights(h, xy, br, (node_z[a], node_z[b]), max_grade=0.110 if is_alpine else 0.090)
         edge_map[(a, b)] = (np.column_stack([xy, z]), br)
         for k, (lo, hi) in enumerate(br):
             print(
