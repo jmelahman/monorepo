@@ -1738,9 +1738,9 @@ TOWN_SPAN = (-560.0, 650.0)  # m along the road from TOWN_NODE: toward URB_E (-)
 TOWN_FLAT = 32.0  # m from the road centre the lots stay graded
 TOWN_BLEND = 48.0  # m: back to the hill
 TOWN_TAPER = 60.0  # m at each end over which the grading fades along the road
-TOWN_GUTTER = (3.2, 3.7)  # m from the centre: the concrete gutter pan
-TOWN_CURB = (3.7, 3.85)  # the curb, 15 cm proud
-TOWN_WALK = (5.85, 7.65)  # the sidewalk, behind a 2 m parkway
+TOWN_GUTTER = (1.72, 2.25)  # m from the centre: meets the 1.75 m road asphalt with no grassy ditch
+TOWN_CURB = (2.25, 2.40)  # the curb, 15 cm proud
+TOWN_WALK = (4.40, 6.20)  # the sidewalk, behind a 2 m parkway
 TOWN_FALL = 0.02  # the cross fall, rising away from the curb
 TOWN_CURB_UP = 0.15
 
@@ -1801,7 +1801,7 @@ def grade_town(h, town):
     gap, k = tree.query(p)
     d = ((p - xyz[k, :2]) * nrm[k]).sum(1)
     sk = s[k]
-    w = (1 - mi.smoothstep(TOWN_FLAT, TOWN_BLEND, d)) * mi.smoothstep(4.0, 6.5, d)
+    w = (1 - mi.smoothstep(TOWN_FLAT, TOWN_BLEND, d)) * mi.smoothstep(2.55, 4.4, d)
     w *= mi.smoothstep(TOWN_SPAN[0], TOWN_SPAN[0] + TOWN_TAPER, sk)
     w *= mi.smoothstep(TOWN_SPAN[1], TOWN_SPAN[1] - TOWN_TAPER, sk)
     w *= gap < TOWN_BLEND + 2  # past the street's ends, nothing
@@ -1812,14 +1812,19 @@ def grade_town(h, town):
     w *= flat > 0.5
     sub[...] = (flat + (target - flat) * w).reshape(sub.shape)
     print(f"town graded: {int((w > 0.5).sum())} samples", flush=True)
-    # Under the gutter and curb, and the sidewalk: the ground stays under the concrete.
-    for (a, b), up in ((TOWN_GUTTER, 0.0), (TOWN_CURB, TOWN_CURB_UP), (TOWN_WALK, None)):
+    # Under the gutter and curb, and the sidewalk: keep terrain well below concrete so the 7 m
+    # landscape grid never pokes a green triangle up through the dished gutter pan.
+    for (a, b), up, below in (
+        (TOWN_GUTTER, 0.0, 0.14),
+        (TOWN_CURB, TOWN_CURB_UP, 0.10),
+        (TOWN_WALK, None, 0.10),
+    ):
         for off in np.linspace(a, b, 3):
             q = xyz[:, :2] + nrm * off
             z = xyz[:, 2] + 0.02 + (up if up is not None else 0.0)
             if up is None:
                 z = town_lot_z(xyz[:, 2], off)
-            clear_points(h, q, z, below=0.04, rounds=6)
+            clear_points(h, q, z, below=below, rounds=6)
 
 
 # The city (plans/city.md; the user, 27 Nov: "it's just skyscrapers on a grassy hillside"): the

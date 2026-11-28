@@ -1443,28 +1443,53 @@ def main_street(out, rng, taken, street_trees):
         joint = mesh.part("joint")
         for rows in (kerb, walk):
             _rows(conc, origin, xyz[sl], nrm[sl], [(a[sl], b[sl]) for a, b in rows])
-        # Tooled joints across the sidewalk, 12 mm wide.
+        # Tooled expansion joints across the sidewalk, 18 mm wide, following the 2% cross-slope
+        # per corner so the inland side is never buried under the slab.
         for sj in np.arange(math.ceil(s[i0] / TOWN_JOINT) * TOWN_JOINT, s[i1 - 1], TOWN_JOINT):
             k = int(np.clip(np.searchsorted(s, sj), 1, len(s) - 1))
             f = (sj - s[k - 1]) / max(s[k] - s[k - 1], 1e-6)
             p = xyz[k - 1] + (xyz[k] - xyz[k - 1]) * f
             n = nrm[k]
-            u = np.array([n[1], -n[0]]) * 0.006
-            zz = float(walk_top[k]) + 0.004
+            u = np.array([n[1], -n[0]]) * 0.009
             ox, oy, oz = origin
             quad = []
-            for a, du in ((w0 + 0.03, -1), (w0 + 0.03, 1), (w1 - 0.03, 1), (w1 - 0.03, -1)):
+            for a, du in ((w0 + 0.02, -1), (w0 + 0.02, 1), (w1 - 0.02, 1), (w1 - 0.02, -1)):
                 x, y = p[:2] + n * a + u * du
+                zz = float(lot_z(p[2], a)) + 0.005
                 quad.append(((x - ox) * 100, (y - oy) * 100, (zz - oz) * 100))
             face(joint, quad, (0, 0, 1))
         name = f"town_street_{chunks:02d}"
         out.gltf(name, mesh)
         out.add("TownStreet", name, *origin)
         chunks += 1
-    # Front walks and drives, one mesh.
+    # Front walks and drives, one mesh, with scored expansion joints matching the sidewalk.
     origin = tuple(float(v) for v in xyz[len(xyz) // 2])
     mesh = gltf_writer.Mesh()
     conc = mesh.part("concrete")
+    wjoint = mesh.part("joint")
+
+    def _slab_joints(a_xy, b_xy, half, z_fn, lift, spacing):
+        a2, b2 = np.asarray(a_xy, float), np.asarray(b_xy, float)
+        span = max(float(np.hypot(*(b2 - a2))), 0.1)
+        u = (b2 - a2) / span
+        n = np.array([-u[1], u[0]])
+        ox, oy, oz = origin
+        for t in np.arange(spacing, span - 0.35, spacing):
+            mid = a2 + u * t
+            zl = float(z_fn(np.array([mid - n * half]))[0])
+            zr = float(z_fn(np.array([mid + n * half]))[0])
+            zz = max(zl, zr) + lift + 0.005
+            quad = []
+            for side, du in (
+                (-half + 0.02, -0.009),
+                (-half + 0.02, 0.009),
+                (half - 0.02, 0.009),
+                (half - 0.02, -0.009),
+            ):
+                x, y = mid + n * side + u * du
+                quad.append(((x - ox) * 100, (y - oy) * 100, (zz - oz) * 100))
+            face(wjoint, quad, (0, 0, 1))
+
     for lot in lots:
         (ax, ay, az), (bx, by, bz) = lot["walk"]
         length = max(math.hypot(bx - ax, by - ay), 0.1)
@@ -1474,9 +1499,11 @@ def main_street(out, rng, taken, street_trees):
             return az + (bz - az) * t
 
         _slab(conc, origin, (ax, ay), (bx, by), town["walk_w"] / 2, walk_z, lift=0.0)
+        _slab_joints((ax, ay), (bx, by), town["walk_w"] / 2, walk_z, 0.0, 1.5)
         if lot["drive"]:
             (ax, ay, _), (bx, by, _) = lot["drive"]
-            _slab(conc, origin, (ax, ay), (bx, by), town["drive_w"] / 2, drive_z, lift=0.012)
+            _slab(conc, origin, (ax, ay), (bx, by), town["drive_w"] / 2, drive_z, lift=0.004)
+            _slab_joints((ax, ay), (bx, by), town["drive_w"] / 2, drive_z, 0.004, 2.2)
     out.gltf("town_walks", mesh)
     out.add("TownStreet", "town_walks", *origin)
     # The houses: the kits' own scale, facing the street.
