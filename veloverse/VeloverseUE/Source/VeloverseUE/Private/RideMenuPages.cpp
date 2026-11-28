@@ -356,12 +356,39 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float MiniW = FMath::Clamp(ListW * 0.28f, 96.f, 170.f);
 	const float MiniX = Margin + ListW - 24.f - MiniW;
 	const float TextMaxW = FMath::Max(120.f, MiniX - (Margin + 24.f) - 14.f);
-	float Y = 140.f;
+	// The list scrolls, and opens on the chosen route (Gemini, 28 Nov: The Grand Tour, the longest, was
+	// chosen but drawn past the bottom with nothing to show the list went on).
+	const float ListTop = 140.f, ListBottom = 1044.f, ListH = ListBottom - ListTop, RowStep = 96.f;
+	RouteListScrollMax = FMath::Max(0.f, Order.Num() * RowStep - 8.f - ListH);
+	if (Chosen != RouteListScrollFor)
+	{
+		RouteListScrollFor = Chosen;
+		const int32 Row = Order.IndexOfByKey(Chosen);
+		if (Row != INDEX_NONE)
+		{
+			const float RowTop = Row * RowStep, RowBottom = RowTop + 88.f;
+			if (RowTop < RouteListScroll)
+			{
+				RouteListScroll = RowTop;
+			}
+			else if (RowBottom > RouteListScroll + ListH)
+			{
+				RouteListScroll = RowBottom - ListH;
+			}
+		}
+	}
+	const float ScrollY = FMath::Clamp(RouteListScroll, 0.f, RouteListScrollMax);
+	RouteListScroll = ScrollY;
+	P.Out.PushClip(FSlateClippingZone(
+	    P.G.ToPaintGeometry(FVector2f((ListW + 4.f) * P.S, ListH * P.S),
+	                        FSlateLayoutTransform(FVector2f((Margin - 2.f) * P.S, ListTop * P.S)))));
+	float Y = ListTop - ScrollY;
 	for (const int32 I : Order)
 	{
-		if (Y + 88.f > 1040.f)
+		if (Y + 88.f < ListTop || Y > ListBottom)
 		{
-			break;
+			Y += RowStep;
+			continue;
 		}
 		const FRouteSurvey* S = SurveyOf(Pawn->Routes[I]);
 		const FString Key = FString::Printf(TEXT("route%d"), I);
@@ -407,7 +434,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			}
 		}
 		C.Ring(Key, Margin, Y, ListW, 88.f, 14.f);
-		C.Hit(Key, Margin, Y, ListW, 88.f).OnClick = [M, I]
+		// Only the part of a row inside the list takes clicks.
+		const float HitTop = FMath::Max(Y, ListTop), HitBottom = FMath::Min(Y + 88.f, ListBottom);
+		C.Hit(Key, Margin, HitTop, ListW, HitBottom - HitTop).OnClick = [M, I]
 		{
 			if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 			{
@@ -415,7 +444,16 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				M->PendingStart = 0;
 			}
 		};
-		Y += 96.f;
+		Y += RowStep;
+	}
+	P.Out.PopClip();
+	if (RouteListScrollMax > 1.f)
+	{
+		const float TrackX = Margin + ListW + 8.f, TrackH = ListH - 12.f;
+		const float ThumbH = FMath::Max(32.f, TrackH * (ListH / (ListH + RouteListScrollMax)));
+		const float ThumbY = ListTop + 6.f + (TrackH - ThumbH) * (ScrollY / RouteListScrollMax);
+		P.Round(TrackX, ListTop + 6.f, 4.f, TrackH, 2.f, InkA(0.10f));
+		P.Round(TrackX, ThumbY, 4.f, ThumbH, 2.f, InkA(0.36f));
 	}
 	// Under the list: a route of the rider's own, through junctions picked on the map.
 	// (Make a route sits in the header beside Time of day so it stays visible above the scroll fold.)
@@ -2404,12 +2442,14 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		         nullptr, 15.f, false, 10.f);
 
 		const FString FtpText = FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp);
-		const float FtpW = P.Width(FtpText, P.Font("Bold", 15.f)) + 34.f;
+		const float FtpW = P.Width(FtpText, P.Font("Bold", 15.f)) + 56.f;
 		const float FtpX = MakeX - 12.f - FtpW;
 		const float LFtp = C.Lift(TEXT("wk_ftp"));
 		P.Round(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.07f + 0.08f * LFtp));
 		P.Border(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.16f));
-		P.Text(FtpX + FtpW * 0.5f, Mid(72.f, 15.f), FtpText, P.Font("Bold", 15.f), Ink, EAlign::Centre);
+		// It opens the rider settings, where FTP is set: a chevron says it goes somewhere.
+		P.Text(FtpX + 18.f, Mid(72.f, 15.f), FtpText, P.Font("Bold", 15.f), Ink);
+		P.Icon(Icons::Chevron, FtpX + FtpW - 32.f + 3.f * LFtp, 63.f, 18.f, InkA(0.45f + 0.55f * LFtp));
 		C.Ring(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f, 22.f);
 		C.Hit(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f).OnClick = [M]
 		{
@@ -2656,8 +2696,11 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		P.Border(RouteX, FootY, RouteW, StepH, 10.f, InkA(0.14f));
 		P.Icon(Icons::Route, RouteX + 14.f, FootY + 17.f, 20.f, C.Accent);
 		P.Text(RouteX + 42.f, FootY + 22.f, TEXT("ROUTE"), P.Font("Bold", 10.f, 0.12f), Muted);
-		P.Text(RouteX + 42.f, FootY + 42.f, P.Fit(RouteLabel, P.Font("Bold", 15.f), RouteW - 60.f), P.Font("Bold", 15.f),
+		P.Text(RouteX + 42.f, FootY + 42.f, P.Fit(RouteLabel, P.Font("Bold", 15.f), RouteW - 84.f), P.Font("Bold", 15.f),
 		       Ink);
+		// A chevron: a click moves on to the next route (Gemini, 28 Nov: it read as a fixed label).
+		P.Icon(Icons::Chevron, RouteX + RouteW - 32.f + 3.f * Lr, FootY + StepH * 0.5f - 9.f, 18.f,
+		       InkA(0.45f + 0.55f * Lr));
 		C.Ring(TEXT("wk_route"), RouteX, FootY, RouteW, StepH, 10.f);
 		C.Hit(TEXT("wk_route"), RouteX, FootY, RouteW, StepH).OnClick = [Pawn]
 		{
@@ -3664,14 +3707,20 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 			    M->Draft.insert(M->Draft.begin() + Sel + 1, M->Draft[Sel]);
 			    M->DraftSelected = Sel + 1;
 		    });
+		// Remove in the warning red, so it isn't taken for Cancel (Gemini, 28 Nov).
 		const float RemoveW = C.ButtonWidth(TEXT("Remove"), 15.f, false, 20.f);
-		C.Button(TEXT("wb_remove"), X0 + Inner - RemoveW, Fy, RemoveW, 48.f, TEXT("Remove"), EButton::Quiet,
-		         [M, Sel]
-		         {
-			         M->Draft.erase(M->Draft.begin() + Sel);
-			         M->DraftSelected = FMath::Max(0, Sel - 1);
-		         },
-		         nullptr, 15.f, false, 10.f);
+		const float Rx = X0 + Inner - RemoveW;
+		const float Lr = C.Lift(TEXT("wb_remove"));
+		const FLinearColor Danger = Hex(0xF0503C);
+		P.Round(Rx, Fy, RemoveW, 48.f, 10.f, WithAlpha(Danger, 0.06f + 0.12f * Lr));
+		P.Border(Rx, Fy, RemoveW, 48.f, 10.f, WithAlpha(Danger, 0.45f + 0.4f * Lr));
+		P.Text(Rx + RemoveW * 0.5f, Mid(Fy + 24.f, 15.f), TEXT("Remove"), P.Font("Bold", 15.f), Danger, EAlign::Centre);
+		C.Ring(TEXT("wb_remove"), Rx, Fy, RemoveW, 48.f, 10.f);
+		C.Hit(TEXT("wb_remove"), Rx, Fy, RemoveW, 48.f).OnClick = [M, Sel]
+		{
+			M->Draft.erase(M->Draft.begin() + Sel);
+			M->DraftSelected = FMath::Max(0, Sel - 1);
+		};
 	}
 }
 

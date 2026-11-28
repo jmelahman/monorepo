@@ -157,6 +157,7 @@ void URideMenu::Show(ERideMenuPage Page)
 		SurveyRoutes();
 		PendingRoute = Pawn ? Pawn->RouteIndex() : INDEX_NONE;
 		PendingStart = Pawn ? Pawn->StartIndex() : 0;
+		RouteListScrollFor = INDEX_NONE; // open on the chosen route
 	}
 	if (Page == ERideMenuPage::Workouts)
 	{
@@ -818,6 +819,10 @@ FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEv
 	else if (Current == ERideMenuPage::Stats && StatsScrollMax > 0.f)
 	{
 		StatsScroll = FMath::Clamp(StatsScroll - Event.GetWheelDelta() * 72.f, 0.f, StatsScrollMax);
+	}
+	else if (Current == ERideMenuPage::Routes && RouteListScrollMax > 0.f)
+	{
+		RouteListScroll = FMath::Clamp(RouteListScroll - Event.GetWheelDelta() * 72.f, 0.f, RouteListScrollMax);
 	}
 	else if (Current == ERideMenuPage::Workouts && WorkoutListScrollMax > 0.f)
 	{

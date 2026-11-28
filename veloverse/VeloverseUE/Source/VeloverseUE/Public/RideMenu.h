@@ -246,6 +246,9 @@ private:
 	int32 WorkoutSelected = 0;            // index into Workouts
 	int32 WorkoutModeChoice = 0;          // 0 ERG, 1 Slope, 2 Terrain-matched
 	float WorkoutBiasChoice = 0.f;        // -0.50 .. +0.50
+	mutable float RouteListScroll = 0.f;          // vertical scroll of the routes list
+	mutable float RouteListScrollMax = 0.f;
+	mutable int32 RouteListScrollFor = INDEX_NONE; // the chosen route it last scrolled to show
 	mutable float WorkoutListScroll = 0.f;
 	mutable float WorkoutListScrollMax = 0.f;
 	mutable float WorkoutDoneScroll = 0.f;

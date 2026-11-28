@@ -202,7 +202,7 @@ inline std::vector<FWorkout> BuiltInWorkouts()
 	auto WarmUp = [](std::vector<FWorkoutStep>& S, double Minutes = 10.0)
 	{ S.push_back(Ramp(Minutes * 60.0, 0.45, 0.75, "Warm up")); };
 	auto CoolDown = [](std::vector<FWorkoutStep>& S, double Minutes = 5.0)
-	{ S.push_back(Ramp(Minutes * 60.0, 0.65, 0.45, "Cool down")); };
+	{ S.push_back(Ramp(Minutes * 60.0, 0.55, 0.40, "Cool down")); };
 
 	{
 		auto& S = Add("Sweet spot 3x10", "Three 10-minute blocks just under threshold: the most fitness for the time.",
@@ -691,7 +691,7 @@ inline FDraftBlock Make(EDraftKind K)
 	case EDraftKind::Intervals: B.Repeats = 4; B.OnSeconds = 300.0; B.Power = 1.0; B.OffSeconds = 180.0; B.Power2 = 0.55; break;
 	case EDraftKind::Ramp: B.Seconds = 300.0; B.Power = 0.60; B.Power2 = 0.90; break;
 	case EDraftKind::Free: B.Seconds = 600.0; break;
-	case EDraftKind::CoolDown: B.Seconds = 600.0; B.Power = 0.65; B.Power2 = 0.40; break;
+	case EDraftKind::CoolDown: B.Seconds = 600.0; B.Power = 0.55; B.Power2 = 0.40; break;
 	}
 	return B;
 }
