@@ -64,7 +64,7 @@ public:
 		Reset();
 		Cfg = InCfg;
 		Cfg.TargetWkg = std::clamp(Cfg.TargetWkg, 1.0f, 4.5f);
-		const int32_t Count = Cfg.Mode == 1 ? 1 : Cfg.Mode == 2 ? 5 : Cfg.Mode == 3 ? 10 : 0;
+		const int32_t Count = Cfg.Mode == 1 ? 1 : Cfg.Mode >= 2 ? 5 : 0;
 		if (Count <= 0 || TrackLenCm <= 100.0)
 		{
 			return;

@@ -767,10 +767,10 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		H.OnRight = [Step] { Step(1); };
 		C.Hit(TEXT("startprev"), Dx, 606.f, 56.f, 48.f).OnClick = [Step] { Step(-1); };
 	}
-	// RoboPacer & pack selector (Off / Solo / Group 5 / Peloton 10 + tunable W/kg & Steady/Dynamic).
+	// RoboPacer & pack selector (Solo / 1 Pacer / Group (5) + tunable W/kg & Steady/Dynamic).
 	{
-		static const TCHAR* const PacerModes[4] = {TEXT("Off"), TEXT("Solo"), TEXT("Group (5)"), TEXT("Peloton (10)")};
-		const int32 PacerModeVal = FMath::Clamp(Pawn->Profile.PacerMode, 0, 3);
+		static const TCHAR* const PacerModes[3] = {TEXT("Solo"), TEXT("1 Pacer"), TEXT("Group (5)")};
+		const int32 PacerModeVal = FMath::Clamp(Pawn->Profile.PacerMode, 0, 2);
 		Label(P, Dx, 668.f, TEXT("RoboPacer"));
 		const float RowY = 680.f, RowH = 48.f;
 		const float ModeW = PacerModeVal > 0 ? FMath::RoundToFloat(Dw * 0.40f) : Dw;
@@ -787,7 +787,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		{
 			if (ARidePawn* R = M->Rider())
 			{
-				R->Profile.PacerMode = ((R->Profile.PacerMode + By) % 4 + 4) % 4;
+				R->Profile.PacerMode = ((R->Profile.PacerMode + By) % 3 + 3) % 3;
 				R->Profile.Save();
 				R->SetupPacer();
 			}

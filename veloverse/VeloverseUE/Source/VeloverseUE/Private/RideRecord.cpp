@@ -266,7 +266,7 @@ FRideProfile FRideProfile::Load()
 		}
 		if (O->TryGetNumberField(TEXT("pacer_mode"), Value))
 		{
-			Profile.PacerMode = FMath::Clamp(static_cast<int32>(Value), 0, 3);
+			Profile.PacerMode = FMath::Clamp(static_cast<int32>(Value), 0, 2);
 		}
 		if (O->TryGetNumberField(TEXT("pacer_wkg"), Value))
 		{
