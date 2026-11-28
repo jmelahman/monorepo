@@ -1747,16 +1747,25 @@ def _feature_asphalt(folder):
 
 
 def _feature_mesh(name, folder):
-    """feat_<name>.gltf from the source, imported with Nanite off (thin parts: cables, lattice).
-    Each version of the file goes in a folder of its own, named by its hash: a reimport over the
-    old assets replaced the mesh but kept its textures and materials, so v167's darkened brick
-    never reached the engine (the walk-ups' Textures still dated from v166)."""
+    """feat_<name>.gltf from the source, imported with Nanite off (thin parts: cables, lattice),
+    and whether it was imported now. Each version of the file goes in a folder of its own, named
+    by its hash, and is reused while it stands: a reimport over the old assets replaced the mesh
+    but kept its textures and materials, so v167's darkened brick never reached the engine (the
+    walk-ups' Textures still dated from v166)."""
     path = f"{SRC}/feat_{name}.gltf"
     with open(path, "rb") as f:
         digest = hashlib.sha1(f.read()).hexdigest()[:10]
+    dest = f"{folder}/v{digest}"
+    lib_ = unreal.EditorAssetLibrary
+    if lib_.does_directory_exist(dest):
+        for asset in lib_.list_assets(dest, recursive=True):
+            if f"/SM_feat_{name}." in asset or asset.endswith(f"/SM_feat_{name}"):
+                mesh = unreal.load_asset(asset)
+                if isinstance(mesh, unreal.StaticMesh):
+                    return mesh, False
     task = unreal.AssetImportTask()
     task.filename = path
-    task.destination_path = f"{folder}/v{digest}"
+    task.destination_path = dest
     task.destination_name = f"SM_feat_{name}"
     task.replace_existing = True
     task.automated = True
@@ -1767,8 +1776,9 @@ def _feature_mesh(name, folder):
         for a in map(unreal.load_asset, task.get_editor_property("imported_object_paths"))
         if isinstance(a, unreal.StaticMesh)
     )
-    assets.save_loaded_asset(mesh, False)
-    return mesh
+    # The textures and materials too, so a later session can reuse the folder.
+    lib_.save_directory(dest, only_if_is_dirty=True, recursive=True)
+    return mesh, True
 
 
 def _slots(mesh, paints):
@@ -1794,7 +1804,13 @@ def features(paints):
     meshes, materials = {}, {}
     for key, source in spec["meshes"].items():
         if source.startswith("gltf:"):
-            mesh = _feature_mesh(source[5:], folder)
+            mesh, fresh = _feature_mesh(source[5:], folder)
+            if fresh:
+                # Spread fresh imports over frames: a kit brings up to ~30 textures, and every
+                # kit imported in one frame failed the Vulkan bindless-descriptor assert, as the
+                # city's 780 street meshes had (h4h_kit_reimport_v169, h4a_city_v166).
+                yield
+                yield
             # Self-contained PBR glTF kits (606 Bloomingdale & Alpine Chalets) embed their own
             # BaseColor/Normal/ORM/Emissive maps; keep their imported materials untouched.
             if not source[5:].startswith(("606_", "alpine_chalet_")):
@@ -2037,7 +2053,7 @@ def main():
         save(world)
         yield
     if paints:
-        features(paints)
+        yield from features(paints)
         yield
         save(world)
         yield
