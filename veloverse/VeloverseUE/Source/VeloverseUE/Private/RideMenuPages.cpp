@@ -29,6 +29,17 @@ float Label(const FPainter& P, float X, float Y, const FString& Text, const FLin
 	return P.Text(X, Y, Text.ToUpper(), P.Font("Bold", Px, 0.14f), Colour, Align);
 }
 
+// An island's name on a map, on a dark pill so it reads over snow, forest and route lines alike
+// (Gemini, 28 Nov: Frostholm vanished on its own snow).
+void MapLabel(const FPainter& P, float X, float Y, const FString& Text)
+{
+	const FSlateFontInfo F = P.Font("Bold", 13.f, 0.18f);
+	const FString Up = Text.ToUpper();
+	const float W = P.Width(Up, F);
+	P.Round(X - W * 0.5f - 8.f, Y - 12.f, W + 16.f, 24.f, 6.f, WithAlpha(Night, 0.62f));
+	P.Text(X, Mid(Y, 13.f), Up, F, InkA(0.9f), EAlign::Centre);
+}
+
 // A number, its unit after it smaller, and its name under it.
 void Stat(const FPainter& P, float X, float Y, const FString& Value, const FString& Unit, const FString& Name,
           float Px = 40.f)
@@ -558,8 +569,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 		for (const TPair<FString, FVector2f>& L : MapLabels)
 		{
-			P.Text(MapX + L.Value.X * K, MapY + L.Value.Y * K, L.Key.ToUpper(), P.Font("Bold", 13.8f, 0.18f), InkA(0.72f),
-			       EAlign::Centre);
+			MapLabel(P, MapX + L.Value.X * K, MapY + L.Value.Y * K, L.Key);
 		}
 		// Where it starts (follows the staged PendingStart on the previewed route).
 		const URideTrack* MapTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
@@ -3886,8 +3896,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 				At.Y = Pin.Y - 34.f;
 			}
 		}
-		P.Text(At.X + 1.f, At.Y + 1.5f, Text, F, WithAlpha(Night, 0.8f), EAlign::Centre);
-		P.Text(At.X, At.Y, Text, F, InkA(0.82f), EAlign::Centre);
+		MapLabel(P, At.X, At.Y, L.Key);
 	}
 	// A scale, as on the routes page.
 	{
@@ -4047,7 +4056,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		// Hours and minutes: seconds on an estimate are false precision (Gemini, 28 Nov).
 		const int32 EstMin = FMath::RoundToInt32(EstSec / 60.0);
 		Stat(P, Ex + 3.f * Col, Y, bShow ? FString::Printf(TEXT("%d:%02d"), EstMin / 60, EstMin % 60) : FString(TEXT("-")),
-		     bShow ? TEXT("h") : TEXT(""), TEXT("Est. time"), 30.f);
+		     TEXT(""), TEXT("Est. time"), 30.f);
 		Y += 54.f;
 	}
 
