@@ -3428,7 +3428,8 @@ CITY_TOWERS = [
 ]
 CITY_CELL = 6.0  # m: the paving's facets, which follow the graded ground
 CITY_KERB = 0.15  # m the blocks' paving stands above the street
-CITY_CHUNK = 150.0  # m of street per mesh
+CITY_CHUNK = 150.0  # m of street per slab
+CITY_TILE = 400.0  # m: the streets and paving are merged into meshes this square
 
 
 def _city_slab(part, origin, geom, g, lift):
@@ -3476,7 +3477,31 @@ def _city_slab(part, origin, geom, g, lift):
                     face(part, quad, (nx, ny, 0.0))
 
 
-def _city_streets(out, g, streets):
+class _CityTiles:
+    """The city's ground meshes, merged by CITY_TILE square: one import per mesh, all in one
+    editor frame, so 700 street and block meshes overflowed Vulkan's bindless descriptors
+    (h4a_city_v166, 27 Nov)."""
+
+    def __init__(self, g):
+        self.g, self.tiles = g, {}
+
+    def at(self, x, y):
+        """(origin, mesh) of the tile holding (x, y)."""
+        key = (math.floor(x / CITY_TILE), math.floor(y / CITY_TILE))
+        if key not in self.tiles:
+            cx, cy = (key[0] + 0.5) * CITY_TILE, (key[1] + 0.5) * CITY_TILE
+            self.tiles[key] = ((cx, cy, float(self.g.z(cx, cy))), gltf_writer.Mesh())
+        return self.tiles[key]
+
+    def write(self, out):
+        for (i, j), (origin, mesh) in sorted(self.tiles.items()):
+            name = f"city_tile_{i + 50:03d}_{j + 50:03d}"
+            out.gltf(name, mesh)
+            out.add("CityStreets", name, *origin)
+        return len(self.tiles)
+
+
+def _city_streets(tiles, g, streets):
     """The asphalt: each avenue whole, each street cut at the avenues it crosses, in chunks."""
     avenues = shapely.unary_union(
         [
@@ -3498,8 +3523,7 @@ def _city_streets(out, g, streets):
             for i in range(n):
                 a = np.array(part_line.interpolate(i / n, normalized=True).coords[0])
                 b = np.array(part_line.interpolate((i + 1) / n, normalized=True).coords[0])
-                origin = (float(a[0]), float(a[1]), float(g.z(*a)))
-                mesh = gltf_writer.Mesh()
+                origin, mesh = tiles.at(*((a + b) / 2))
                 _slab(
                     mesh.part("asphalt"),
                     origin,
@@ -3527,9 +3551,6 @@ def _city_streets(out, g, streets):
                             lift=0.045,
                             step=1.5,
                         )
-                name = f"city_street_{k:03d}"
-                out.gltf(name, mesh)
-                out.add("CityStreets", name, *origin)
                 k += 1
     return k
 
@@ -3552,9 +3573,9 @@ def city(out, g, rng, taken):
     print(f"city kits: {sum(has.values())}/{len(has)}", flush=True)
     origin0, u, v = (np.array(a, float) for a in plan["frame"])
     out.group("CityStreets", cull=0, shadows=True)
-    out.group("CityPaving", cull=0, shadows=True)
     out.group("City", cull=0, shadows=True)
-    streets = _city_streets(out, g, plan["streets"])
+    tiles = _CityTiles(g)
+    streets = _city_streets(tiles, g, plan["streets"])
 
     # Paving: each block's lot ground, the sidewalk being its kerbed edge.
     blocks = []
@@ -3565,12 +3586,9 @@ def city(out, g, rng, taken):
         if ground is None or ground.is_empty:
             continue
         c = ground.centroid
-        origin = (c.x, c.y, float(g.z(c.x, c.y)))
-        mesh = gltf_writer.Mesh()
+        origin, mesh = tiles.at(c.x, c.y)
         _city_slab(mesh.part("concrete"), origin, ground, g, 0.03 + CITY_KERB)
-        name = f"city_block_{b['ij'][0] + 50:03d}_{b['ij'][1] + 50:03d}"
-        out.gltf(name, mesh)
-        out.add("CityPaving", name, *origin)
+    n_tiles = tiles.write(out)
 
     def place(kind, centre, face_dir, sx=1.0, sz=1.0):
         """`kind` at `centre`, its street face toward `face_dir`; False if it won't fit."""
@@ -3689,7 +3707,10 @@ def city(out, g, rng, taken):
                 # A gangway between, or a party wall.
                 at += width + (float(rng.uniform(1.0, 2.5)) if rng.random() < 0.35 else 0.15)
     total = sum(counts.values())
-    print(f"city: {streets} street meshes, {len(blocks)} blocks, {total} buildings {counts}")
+    print(
+        f"city: {streets} street pieces in {n_tiles} tile meshes, {len(blocks)} blocks, "
+        f"{total} buildings {counts}"
+    )
     # Views: the skyline over the bay, an avenue at street level, and the city from the 606.
     hx, hy = core + v * 900.0
     out.views.append(

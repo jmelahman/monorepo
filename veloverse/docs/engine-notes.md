@@ -178,6 +178,10 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   its own `--timeout`: on the hub that's longer than 900 s, so h2c (27 Nov) timed out with the
   editor still shooting, and the busy editor failed the next two steps. Pass `--no-stills`
   whenever a build or look follows.
+- **Feature meshes import in one frame** (`climb_world.features` doesn't yield): about 780 new
+  glTFs crashed the dress stage on a Vulkan bindless-descriptor assert (h4a_city_v166, 27 Nov);
+  about 330 had been fine. Merge generated geometry into a few large meshes (the city's streets
+  and paving are 28 tiles of 400 m) rather than one mesh per piece.
 - **`stop` waits out a booting editor** (up to `--boot-timeout`). The editor can die on its way
   out ("double free or corruption" at teardown) and the supervisor boots a new one, which takes
   the queued stop only once it's up; a fixed 60 s wait failed h3c_v166_retry.
