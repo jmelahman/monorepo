@@ -550,7 +550,7 @@ def fine_distance(pts, scale, groups, grow):
     clamped_d = np.where(
         raw_d <= mi.ROAD_HALF,
         0.0,
-        np.where(unscaled_d <= 1.85, np.minimum(raw_d, 1.50), raw_d),
+        np.where(unscaled_d <= 1.85, np.minimum(raw_d, 0.80), raw_d),
     )
     dist = np.where(hit, clamped_d / DIST_NEAR, 1.0)
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)

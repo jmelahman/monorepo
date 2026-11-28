@@ -3447,7 +3447,7 @@ CITY_KITS = {
 # The city kits' sunlit walls, darker in linear light as make_features copies them: brick clipped
 # to flat peach (v166, 1.4-1.8%), and limestone/concrete podiums clipped white on feat_city_avenue
 # (v173-v174, 7.2-9.2%; Gemini). Scaling in linear light keeps highlights under 1.0 in midday sun.
-CITY_KIT_ALBEDO = {"brick_": 0.36, "limestone_": 0.50, "concrete_": 0.56}
+CITY_KIT_ALBEDO = {"brick_": 0.28, "limestone_": 0.50, "concrete_": 0.56}
 CITY_ROW = {
     # ring: [(kit, weight)] along a block's street faces
     "skirt": [
