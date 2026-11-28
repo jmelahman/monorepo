@@ -55,6 +55,7 @@ public:
 		GapM = 0.0;
 		DraftFactor = 0.f;
 		PassOffsetCm = 0.f;
+		PassVelCm = 0.f;
 		Clock = 0.0;
 	}
 
@@ -212,16 +213,31 @@ public:
 				const double Align = 1.0 - static_cast<double>(LatCm) / 95.0;
 				BestDraft = std::max(BestDraft, 0.28 * Prox * (0.5 + 0.5 * Align));
 			}
-			if (AheadM > -1.0 && AheadM < 4.2 && PlayerSpeed > R.Speed + 0.35 && LatCm < 75.f)
+			// Smooth bell-shaped passing envelope: begin gliding out 9 m before a slower pacer,
+			// hold full clearance beside them, and ease back once 3.5 m clear ahead.
+			const bool bOvertaking = (AheadM > -3.5 && AheadM < 9.0 && LatCm < 82.f) &&
+			                         (PlayerSpeed > R.Speed + 0.15 || (AheadM > -3.5 && AheadM < 2.2));
+			if (bOvertaking)
 			{
-				// Gently glide left to pass a slower pacer without clipping through them.
-				WantPassCm = std::min(WantPassCm, -85.f);
+				auto Smooth = [](double E0, double E1, double X)
+				{
+					const double T = std::clamp((X - E0) / (E1 - E0), 0.0, 1.0);
+					return T * T * (3.0 - 2.0 * T);
+				};
+				const double InW = 1.0 - Smooth(2.2, 9.0, AheadM);
+				const double OutW = Smooth(-3.5, -0.5, AheadM);
+				const double Env = std::min(InW, OutW);
+				WantPassCm = std::min(WantPassCm, static_cast<float>(-85.0 * Env));
 			}
 		}
 		const float DraftAlpha = static_cast<float>(1.0 - std::exp(-Dt * 3.0));
 		DraftFactor += (static_cast<float>(BestDraft) - DraftFactor) * DraftAlpha;
-		const float PassAlpha = static_cast<float>(1.0 - std::exp(-Dt * 2.5));
-		PassOffsetCm += (WantPassCm - PassOffsetCm) * PassAlpha;
+		// Critically damped spring + 65 cm/s lateral speed cap so lane changes have zero jerk.
+		constexpr float Omega = 2.6f;
+		const float Disp = PassOffsetCm - WantPassCm;
+		const float Accel = -(Omega * Omega) * Disp - 2.f * Omega * PassVelCm;
+		PassVelCm = std::clamp(PassVelCm + Accel * static_cast<float>(Dt), -65.f, 65.f);
+		PassOffsetCm = std::clamp(PassOffsetCm + PassVelCm * static_cast<float>(Dt), -90.f, 0.f);
 		GapM = SignedDeltaM(Riders[0].DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
 	}
 
@@ -258,6 +274,7 @@ private:
 	double GapM = 0.0;
 	float DraftFactor = 0.f;
 	float PassOffsetCm = 0.f;
+	float PassVelCm = 0.f;
 	double Clock = 0.0;
 };
 } // namespace Veloverse
