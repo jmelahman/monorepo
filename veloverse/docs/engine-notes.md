@@ -185,6 +185,13 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 - **`stop` waits out a booting editor** (up to `--boot-timeout`). The editor can die on its way
   out ("double free or corruption" at teardown) and the supervisor boots a new one, which takes
   the queued stop only once it's up; a fixed 60 s wait failed h3c_v166_retry.
+- **A feature glTF imports into a folder named by its hash** (`climb_world._feature_mesh`). A
+  reimport over the old assets replaced the mesh but kept its textures and materials, so v167's
+  darker kit brick never reached the engine.
+- **The queue runner waits out editor jobs, not only `oc.py` clients.** A runner killed by its own
+  `timeout` takes its step's shell with it, but the editor finishes the job (h4g's look, 27 Nov).
+  The runner now also waits while `out/oc/jobs` holds a `.running` or `.queued` file. Give the
+  runner a limit longer than the queue it runs (it exits when the queue is empty).
 
 ## Performance (for later)
 
