@@ -275,6 +275,11 @@ private:
 	};
 	FRoutePreview RoutePreview;
 	TArray<TArray<FVector2f>> NetMap; // every road on the map, faint under the route
+	// Cached hover ghost preview on the route builder map (recomputed only when the hovered pin changes).
+	mutable FString HoverPinId;
+	mutable bool bHoverValid = false;
+	mutable float HoverDeltaKm = 0.f, HoverDeltaClimb = 0.f;
+	mutable TArray<FVector2f> HoverMap;
 	void PlanDraftRoute();
 	FString RouteTitle() const;
 	void SaveRouteDraft(bool bStartRide = false);

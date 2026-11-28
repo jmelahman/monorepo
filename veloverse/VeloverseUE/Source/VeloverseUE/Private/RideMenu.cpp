@@ -374,6 +374,9 @@ void URideMenu::OpenRouteBuilder()
 void URideMenu::PlanDraftRoute()
 {
 	RoutePreview = FRoutePreview();
+	HoverPinId.Reset();
+	bHoverValid = false;
+	HoverMap.Reset();
 	ARidePawn* Pawn = Rider();
 	if (!Pawn || RouteStops.Num() < 2)
 	{

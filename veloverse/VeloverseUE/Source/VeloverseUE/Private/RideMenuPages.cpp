@@ -567,21 +567,40 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		{
 			P.Lines(Run, C.Accent, 3.7f);
 		}
-		for (const TPair<FString, FVector2f>& L : MapLabels)
-		{
-			MapLabel(P, MapX + L.Value.X * K, MapY + L.Value.Y * K, IslandLabel(L.Key));
-		}
 		// Where it starts (follows the staged PendingStart on the previewed route).
 		const URideTrack* MapTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
 		const TArray<ARidePawn::FStart> Places = Pawn->StartsFor(MapTrack);
 		const int32 MapStartIdx = Places.Num() > 0 ? FMath::Clamp(PendingStart, 0, Places.Num() - 1) : 0;
 		const float Length = MapTrack ? MapTrack->Length() : 0.f;
+		bool bHasStartAt = false;
+		FVector2f StartAt(0.f, 0.f);
+		int32 StartFrom = 0;
 		if (Road.Num() > 0 && Length > 0.f)
 		{
 			const float StartM = Places.IsValidIndex(MapStartIdx) ? Places[MapStartIdx].Metres : 0.f;
 			const float Share = FMath::Clamp(StartM * 100.f / Length, 0.f, 1.f);
-			const int32 From = FMath::RoundToInt32(Share * (Road.Num() - 1));
-			const FVector2f At = Road[From];
+			StartFrom = FMath::RoundToInt32(Share * (Road.Num() - 1));
+			StartAt = Road[StartFrom];
+			bHasStartAt = true;
+		}
+		for (const TPair<FString, FVector2f>& L : MapLabels)
+		{
+			FVector2f At(MapX + L.Value.X * K, MapY + L.Value.Y * K);
+			const FString LabelText = IslandLabel(L.Key);
+			if (bHasStartAt)
+			{
+				const float Half = P.Width(LabelText.ToUpper(), P.Font("Bold", 13.f, 0.18f)) * 0.5f + 8.f;
+				if (FMath::Abs(StartAt.X - At.X) < Half + 24.f && FMath::Abs(StartAt.Y - (At.Y + 8.f)) < 28.f)
+				{
+					At.Y = StartAt.Y - 34.f;
+				}
+			}
+			MapLabel(P, At.X, At.Y, LabelText);
+		}
+		if (bHasStartAt)
+		{
+			const int32 From = StartFrom;
+			const FVector2f At = StartAt;
 			// The way round: an arrowhead a little along the road from the start.
 			const int32 To = (From + FMath::Max(Road.Num() / 30, 2)) % Road.Num();
 			const FVector2f Along = (Road[To] - At).GetSafeNormal();
@@ -782,10 +801,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			P.Text(Ex + Ew * Q / 4.f, Ey + Eh + 28.f, U::Distance(S->Km * 1000.0 * Q / 4.0, 0),
 			       P.Font("Medium", 13.f), Muted, Q == 0 ? EAlign::Left : Q == 4 ? EAlign::Right : EAlign::Centre);
 		}
-		const float Length = Pawn->Track ? Pawn->Track->Length() : 0.f;
+		const URideTrack* ProfTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
+		const TArray<ARidePawn::FStart> ProfPlaces = Pawn->StartsFor(ProfTrack);
+		const int32 ProfStartIdx = ProfPlaces.Num() > 0 ? FMath::Clamp(PendingStart, 0, ProfPlaces.Num() - 1) : 0;
+		const float Length = ProfTrack ? ProfTrack->Length() : 0.f;
 		if (Length > 0.f)
 		{
-			const float Sx = Ex + Ew * FMath::Clamp(Pawn->StartMetres * 100.f / Length, 0.f, 1.f);
+			const float StartM = ProfPlaces.IsValidIndex(ProfStartIdx) ? ProfPlaces[ProfStartIdx].Metres : Pawn->StartMetres;
+			const float Sx = Ex + Ew * FMath::Clamp(StartM * 100.f / Length, 0.f, 1.f);
 			P.Dashed({FVector2f(Sx, Ey - 8.f), FVector2f(Sx, Ey + Eh)}, C.Accent, 1.6f, 4.f, 4.f);
 			P.Disc(Sx, Ey - 8.f, 5.f, C.Accent);
 		}
@@ -3926,7 +3949,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	}
 	// The pins: a junction to add; the last stop again takes it off. Stops show their number.
 	const FString LastStop = RouteStops.IsEmpty() ? FString() : RouteStops.Last();
-	FString HotName;
+	FString HotId, HotName;
 	FVector2f HotAt;
 	for (int32 I = 0; I < Net->NetNodes.Num(); ++I)
 	{
@@ -3948,10 +3971,11 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		{
 			P.Text(At.X, Mid(At.Y, 13.f), FString::FromInt(First + 1), P.Font("Bold", 13.f), C.OnAccent, EAlign::Centre);
 		}
-		if (L > 0.01f || bStop)
+		if (L > 0.01f)
 		{
-			HotName = L > 0.01f ? N.Name : HotName;
-			HotAt = L > 0.01f ? At : HotAt;
+			HotId = N.Id;
+			HotName = N.Name;
+			HotAt = At;
 		}
 		C.Ring(Key, At.X - 18.f, At.Y - 18.f, 36.f, 36.f, 18.f);
 		const FString Id = N.Id;
@@ -3972,15 +3996,68 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			M->PlanDraftRoute();
 		};
 	}
-	// The hovered pin's name, in a tag beside it.
+	// Cached hover ghost preview: dashed leg + delta distance/climb when hovering a candidate pin.
+	if (HotId != HoverPinId)
+	{
+		HoverPinId = HotId;
+		bHoverValid = false;
+		HoverMap.Reset();
+		HoverDeltaKm = 0.f;
+		HoverDeltaClimb = 0.f;
+		if (!HotId.IsEmpty() && RouteStops.Num() >= 1 && RouteStops.Num() < 12 && HotId != LastStop)
+		{
+			const bool bClosing = RouteStops.Num() > 1 && HotId == RouteStops[0];
+			TArray<FString> Cand = RouteStops;
+			if (!bClosing)
+			{
+				Cand.Add(HotId);
+			}
+			const bool bCandLoop = bClosing ? true : bRouteLoop;
+			if (const std::optional<Veloverse::FRouteLine> Line = Pawn->PlanRoute(Cand, bCandLoop))
+			{
+				if (Line->Points.size() >= 2)
+				{
+					bHoverValid = true;
+					const float NewKm = static_cast<float>(Line->Metres / 1000.0);
+					const float NewClimb = static_cast<float>(Line->Climb);
+					HoverDeltaKm = R.bOk ? FMath::Max(0.f, NewKm - R.Km) : NewKm;
+					HoverDeltaClimb = R.bOk ? FMath::Max(0.f, NewClimb - R.Climb) : NewClimb;
+					const int32 Np = static_cast<int32>(Line->Points.size());
+					for (int32 I = 0; I < Np; I += 30)
+					{
+						const Veloverse::FPoint3& Pt = Line->Points[I];
+						HoverMap.Add(OnMap(FVector(Pt.X * 100.0, Pt.Y * 100.0, 0.0)));
+					}
+					const Veloverse::FPoint3& Last = Line->Points.back();
+					HoverMap.Add(OnMap(FVector(Last.X * 100.0, Last.Y * 100.0, 0.0)));
+				}
+			}
+		}
+	}
+	if (bHoverValid && HoverMap.Num() >= 2)
+	{
+		TArray<FVector2f> Ghost;
+		Ghost.Reserve(HoverMap.Num());
+		for (const FVector2f& Pt : HoverMap)
+		{
+			Ghost.Add(Px(Pt));
+		}
+		P.Dashed(Ghost, WithAlpha(C.Accent, 0.72f), 2.8f, 8.f, 6.f);
+	}
+	// The hovered pin's name (plus +km / +m preview when adding a stop), in a tag beside it.
 	if (!HotName.IsEmpty())
 	{
-		const FString Text = HotName.ToUpper();
+		FString Text = HotName.ToUpper();
+		if (bHoverValid && HoverDeltaKm > 0.05f)
+		{
+			Text += FString::Printf(TEXT(" · +%s · +%s"), *U::Distance(HoverDeltaKm * 1000.0, 1),
+			                        *U::Rise(HoverDeltaClimb));
+		}
 		const FSlateFontInfo F = P.Font("Bold", 13.f, 0.14f);
 		const float Tw = P.Width(Text, F);
 		const bool bLeft = HotAt.X + 24.f + Tw > MapX + Mw - 12.f;
 		const float Lx = bLeft ? HotAt.X - 24.f - Tw : HotAt.X + 24.f;
-		P.Round(Lx - 8.f, HotAt.Y - 13.f, Tw + 16.f, 26.f, 6.f, WithAlpha(Night, 0.85f));
+		P.Round(Lx - 8.f, HotAt.Y - 13.f, Tw + 16.f, 26.f, 6.f, WithAlpha(Night, 0.88f));
 		P.Text(Lx, Mid(HotAt.Y, 13.f), Text, F, Ink);
 	}
 
@@ -4247,14 +4324,12 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		for (int32 I = 0; I < R.StopShares.Num(); ++I)
 		{
 			const float Sx = Ex + Ew * R.StopShares[I];
-			P.Dashed({FVector2f(Sx, Py - 4.f), FVector2f(Sx, Py + Ph)}, InkA(0.35f), 1.2f, 4.f, 4.f);
-			// Its number under the line, clear of the 0 and end labels.
-			if (Sx > Ex + 40.f && Sx < Ex + Ew - 40.f)
-			{
-				P.Disc(Sx, Py + Ph + 14.f, 10.f, C.Accent);
-				P.Text(Sx, Mid(Py + Ph + 14.f, 12.f), FString::FromInt(I + 1), P.Font("Bold", 12.f), C.OnAccent,
-				       EAlign::Centre);
-			}
+			P.Dashed({FVector2f(Sx, Py - 2.f), FVector2f(Sx, Py + Ph)}, InkA(0.35f), 1.2f, 4.f, 4.f);
+			// Place every stop badge cleanly above the dashed line so stop 1 at 0 km stays visible
+			// and never collides with the distance axis labels below.
+			const float Bx = FMath::Clamp(Sx, Ex + 10.f, Ex + Ew - 10.f);
+			P.Disc(Bx, Py - 8.f, 9.f, C.Accent);
+			P.Text(Bx, Mid(Py - 8.f, 11.f), FString::FromInt(I + 1), P.Font("Bold", 11.f), C.OnAccent, EAlign::Centre);
 		}
 		P.Lines({FVector2f(Ex, Py + Ph), FVector2f(Ex + Ew, Py + Ph)}, InkA(0.2f), 1.f);
 		P.Text(Ex, Py + Ph + 24.f, U::Distance(0.0, 0), P.Font("Medium", 13.f), Muted);
