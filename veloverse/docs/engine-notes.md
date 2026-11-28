@@ -174,6 +174,13 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   skinning buffer.
 - **PCG:** its classes are exposed to Python (`out/qa/probe_pcg.py`). Placement rules live in
   the numpy generators for now, which are fast and can't crash the editor.
+- **`rebuild-ground` shoots every view after the rebuild** unless given `--no-stills`, under
+  its own `--timeout`: on the hub that's longer than 900 s, so h2c (27 Nov) timed out with the
+  editor still shooting, and the busy editor failed the next two steps. Pass `--no-stills`
+  whenever a build or look follows.
+- **`stop` waits out a booting editor** (up to `--boot-timeout`). The editor can die on its way
+  out ("double free or corruption" at teardown) and the supervisor boots a new one, which takes
+  the queued stop only once it's up; a fixed 60 s wait failed h3c_v166_retry.
 
 ## Performance (for later)
 

@@ -527,7 +527,9 @@ def cmd_stop(ns):
         return OK
     open(f"{DIR}/stop", "w").close()
     os.chmod(f"{DIR}/stop", 0o666)
-    code = wait(submit("stop", {}), 60)
+    # A booting editor (the supervisor restarting one that died on its way out, as at 18:04 on
+    # 27 Nov) takes the stop only once it's up: a fixed 60 s failed h3c_v166_retry.
+    code = wait(submit("stop", {}), max(60.0, ns.boot_timeout))
     if code != OK:
         say("stop failed")
         return code

@@ -97,7 +97,7 @@ DONE, FAILED, CRASHED, TIMEOUT or NO EDITOR. Point every command at the hub with
 export OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World \
        OC_STILLS=/workspace/ue/out/hub_stills_vNN
 set -o pipefail; cd /workspace/ue
-scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --timeout 2400 \
+scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-stills --timeout 900 \
   && scripts/oc.py restart && scripts/oc.py build-level --timeout 10800
 ```
 
