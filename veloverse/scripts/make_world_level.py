@@ -401,8 +401,10 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
         s = np.ones(len(p))
         if narrow is not None and key in narrow:
             # Asphalt clears to ROAD_HALF + 0.40 (2.15 m, off the shoulder), while dirt paths
-            # stay hugged tight at PATH_HALF + 0.05 (1.25 m) with zero bare green lip.
-            s[narrow[key]] = (mi.ROAD_HALF + 0.40) / (PATH_HALF + 0.05)
+            # Keep dirt paths near 1.05x stretch (matching asphalt's 3.5 m road_fine bilinear
+            # math; the old 1.72x stretch inflated 4-corner bilinear reads up to 2.8 m and let
+            # grass grow on 12-35% of Frostholm, Moor, and Vael dirt paths).
+            s[narrow[key]] = 1.05
         scale += [s] * 4
         on = np.zeros(len(p), bool) if sandy is None or key not in sandy else sandy[key]
         sand += [on] * 4
@@ -546,12 +548,7 @@ def fine_distance(pts, scale, groups, grow):
     # road/path (up to +1.75*scale m), letting grass grow on Moor roads and asphalt shoulders;
     # clamping texels inside ROAD_HALF to 0 keeps the entire tarmac and shoulder cleanly folded.
     raw_d = np.hypot(v[:, 0], v[:, 1])
-    unscaled_d = raw_d / np.maximum(scale[idx], 1e-6)
-    clamped_d = np.where(
-        raw_d <= mi.ROAD_HALF,
-        0.0,
-        np.where(unscaled_d <= 1.85, np.minimum(raw_d, 0.80), raw_d),
-    )
+    clamped_d = np.where(raw_d <= mi.ROAD_HALF + 0.15, 0.0, raw_d)
     dist = np.where(hit, clamped_d / DIST_NEAR, 1.0)
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
     out[..., :2] = 128
