@@ -44,6 +44,8 @@ public:
 	const FPacerConfig& Config() const { return Cfg; }
 	double LeaderGapM() const { return GapM; } // >0: leader ahead of player; <0: player ahead
 	double LeaderDistCm() const { return Riders.empty() ? 0.0 : Riders[0].DistanceCm; }
+	double LeaderSpeedMs() const { return Riders.empty() ? 0.0 : Riders[0].Speed; }
+	double LeadInRemaining() const { return Active() ? std::max(0.0, 10.0 - Clock) : 0.0; }
 	float PlayerDraft() const { return DraftFactor; }           // 0..0.28 CdA reduction
 	float PlayerPassOffsetCm() const { return PassOffsetCm; }   // smooth left pass offset (cm)
 

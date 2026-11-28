@@ -282,9 +282,11 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const float BadgeW = P.Width(Badge, BadgeFont) + 14.f;
 			P.Round(X + Wide - 16.f - BadgeW, Y + 11.f, BadgeW, 18.f, 6.f, ZoneColour);
 			P.Text(X + Wide - 16.f - 7.f, Y + 25.f, Badge, BadgeFont, BadgeText, EAlign::Right);
-			const float Number = P.Text(X + 16.f, Y + 86.f, FString::Printf(TEXT("%.0f"), Watts), P.Font("Black", 60.f, -0.02f), Ink);
-			P.Text(X + 16.f + Number + 4.f, Y + 86.f, TEXT("W"), P.Font("Bold", 22.f), Ink);
-			const float Gap = 3.f, Bar = (Wide - 32.f - 6.f * Gap) / 7.f, Foot = Y + 116.f;
+			const float Number = P.Text(X + 16.f, Y + 82.f, FString::Printf(TEXT("%.0f"), Watts), P.Font("Black", 58.f, -0.02f), Ink);
+			P.Text(X + 16.f + Number + 4.f, Y + 82.f, TEXT("W"), P.Font("Bold", 22.f), Ink);
+			const float Wkg = Watts / FMath::Max(Pawn->Profile.WeightKg, 30.f);
+			P.Text(X + 16.f, Y + 101.f, FString::Printf(TEXT("%.2f W/kg"), Wkg), P.Font("Bold", 13.f, 0.04f), Dim);
+			const float Gap = 3.f, Bar = (Wide - 32.f - 6.f * Gap) / 7.f, Foot = Y + 118.f;
 			for (int32 I = 0; I < 7; ++I)
 			{
 				const float Tall = I == Zone ? 9.f : 5.f;
@@ -893,15 +895,19 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		if (Pawn->PacerActive())
 		{
 			const double GapM = Pawn->PacerGapM();
-			const bool bSweet = FMath::Abs(GapM) <= 15.0;
-			const bool bDraft = Pawn->PacerDraft() > 0.08f;
+			const float LeadIn = Pawn->PacerLeadInSeconds();
+			const bool bLeadIn = LeadIn > 0.f;
+			const bool bSweet = bLeadIn || FMath::Abs(GapM) <= 15.0;
+			const bool bDraft = !bLeadIn && Pawn->PacerDraft() > 0.08f;
 			const FString GapTxt = FMath::Abs(GapM) < 1.0
 			                           ? FString(TEXT("ON WHEEL"))
 			                           : FString::Printf(TEXT("%+.0f m"), GapM);
 			const FString Body = FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
 			const FSlateFontInfo PF = P.Font("Bold", 13.f, 0.06f);
-			const float DraftW = bDraft ? (P.Width(TEXT("DRAFT"), P.Font("Bold", 11.f)) + 20.f) : 0.f;
-			const float PillW = P.Width(Body, PF) + 32.f + (bDraft ? DraftW + 8.f : 0.f);
+			const FString TagTxt = bLeadIn ? FString::Printf(TEXT("ASSIST %ds"), FMath::CeilToInt(LeadIn))
+			                               : (bDraft ? FString(TEXT("DRAFT")) : FString());
+			const float TagW = TagTxt.IsEmpty() ? 0.f : (P.Width(TagTxt, P.Font("Bold", 11.f)) + 20.f);
+			const float PillW = P.Width(Body, PF) + 32.f + (TagW > 0.f ? TagW + 8.f : 0.f);
 			const float IdealPx = (W - PillW) * 0.5f;
 			const float PillX = (IdealPx >= CenterLeftEnd && IdealPx + PillW <= CenterRightStart)
 			                        ? IdealPx
@@ -914,11 +920,11 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				        FLinearColor(Accent.R, Accent.G, Accent.B, 0.65f), 1.5f);
 			}
 			P.Text(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
-			if (bDraft)
+			if (TagW > 0.f)
 			{
-				const float Dx = PillX + PillW - 12.f - DraftW;
-				P.Round(Dx, PillY + 6.f, DraftW, 20.f, 6.f, Accent);
-				P.Text(Dx + DraftW * 0.5f, PillY + 20.f, TEXT("DRAFT"), P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
+				const float Dx = PillX + PillW - 12.f - TagW;
+				P.Round(Dx, PillY + 6.f, TagW, 20.f, 6.f, Accent);
+				P.Text(Dx + TagW * 0.5f, PillY + 20.f, TagTxt, P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
 			}
 		}
 	}

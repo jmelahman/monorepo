@@ -124,6 +124,7 @@ public:
 	double PacerGapM() const { return Pacer.LeaderGapM(); }
 	float PacerWkg() const { return Pacer.Config().TargetWkg; }
 	float PacerDraft() const { return Pacer.PlayerDraft(); }
+	float PacerLeadInSeconds() const { return static_cast<float>(Pacer.LeadInRemaining()); }
 	double PacerLeaderMetres() const { return Pacer.LeaderDistCm() / 100.0; }
 	// From stills of the aero rider at 25, 40 and 55: below 50 its shoulders show along the bottom.
 	// 0 with Cockpit; -RideArmsTilt= sets it either way, below 0 no arms.

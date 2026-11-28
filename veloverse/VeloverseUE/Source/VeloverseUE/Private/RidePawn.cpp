@@ -1555,6 +1555,11 @@ void ARidePawn::Ride(float Dt)
 		Veloverse::FRider EffRider = Rider;
 		EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
 		Speed = Veloverse::Step(EffRider, Speed, Reading.Watts, Grade, H);
+		if (Pacer.LeadInRemaining() > 0.0)
+		{
+			// 10-second RoboPacer roll-in assist: hold the Lead Pacer's speed while spinning up.
+			Speed = static_cast<float>(Pacer.LeaderSpeedMs());
+		}
 		Distance += static_cast<double>(Speed) * 100.0 * H;
 	}
 	Elapsed += Dt;
