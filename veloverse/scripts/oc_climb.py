@@ -832,7 +832,7 @@ ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
 ROAD_TOWN = f"{SRC}/road_town.png"
 # Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
 # rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
-ROAD_REACH = {"blade": 0.40, "plant": 0.75, "prop": 1.5}
+ROAD_REACH = {"blade": 0.55, "plant": 0.85, "prop": 1.5}
 
 
 def _map_texture(path):
@@ -1064,7 +1064,7 @@ def _road_fold(g, kind, offset=None):
         rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
         spread = g.param("Road lean spread", 0.7)
         share = g.add(g.add(g.mul(spread, -1.0), 1.0), g.mul(g.mul(spread, 2.0), rnd))
-        tilt = g.mul(g.mul(g.param("Road lean", 0.35), near_edge), share)
+        tilt = g.mul(g.mul(g.param("Road lean", 0.12), near_edge), share)
         swing = g.mul(
             g.param("Road lean swing", 0.8),
             g.add(g.link(g.mul(rnd, 13.7), g.node(unreal.MaterialExpressionFrac)), -0.5),
