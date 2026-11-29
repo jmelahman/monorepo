@@ -607,7 +607,7 @@ void ARidePawn::Tick(float Dt)
 	{
 		return;
 	}
-	if (!bPaused && !bFinished)
+	if (bStarted && !bPaused && !bFinished)
 	{
 		Ride(Dt);
 	}
@@ -907,7 +907,11 @@ void ARidePawn::ReadCommandLine()
 	FParse::Value(Line, TEXT("RideFtp="), Ftp);
 	bSway = FParse::Param(Line, TEXT("RideSway"));
 	Ftp = FMath::Max(Ftp, 50.f);
+#if UE_BUILD_SHIPPING
+	FString Source = TEXT("ble");
+#else
 	FString Source = TrainerSources[0];
+#endif
 	FParse::Value(Line, TEXT("RideTrainer="), Source);
 	UseTrainer(TrainerSources.Contains(Source) ? Source : TrainerSources[0]);
 	FString WorkoutName;
@@ -1025,6 +1029,39 @@ void ARidePawn::EndWorkout()
 	if (Trainer)
 	{
 		Trainer->SetTargetPower(TOptional<double>());
+	}
+	SetupPacer(false);
+}
+
+void ARidePawn::FinishRampTestEarly()
+{
+	if (!Workout.Active() || Workout.Done())
+	{
+		return;
+	}
+	Workout.FinishEarly();
+	bWorkoutDoneShown = true;
+	if (!Profile.ActivePlanId.IsEmpty())
+	{
+		const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
+		if (const Veloverse::FTrainingPlan* Pl =
+		        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Profile.ActivePlanId)))
+		{
+			for (int32 Idx = 0; Idx < static_cast<int32>(Pl->Sessions.size()); ++Idx)
+			{
+				if (!Profile.IsPlanSessionDone(Idx) && Pl->Sessions[Idx].Workout == Workout.Workout().Name)
+				{
+					Profile.SetPlanSessionDone(Idx, true);
+					Profile.Save();
+					break;
+				}
+			}
+		}
+	}
+	ReleaseTrainer();
+	if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
+	{
+		Pc->ShowWorkoutDone();
 	}
 }
 
@@ -1557,9 +1594,10 @@ void ARidePawn::Ride(float Dt)
 	{
 		const float H = FMath::Min(Left, PhysicsStep);
 		const bool bPacerOn = PacerActive();
-		if (bPacerOn)
+		if (bPacerOn && RouteLoadTimer <= 0.f)
 		{
-			const float PlayerLane = -Track->KeepLeft + Pacer.PlayerPassOffsetCm();
+			// Pass unshifted lane so PacerGroup doesn't feedback-oscillate against its own PlayerPassOffsetCm.
+			const float PlayerLane = -Track->KeepLeft;
 			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
 			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
 		}
@@ -1569,10 +1607,10 @@ void ARidePawn::Ride(float Dt)
 			EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
 		}
 		Speed = Veloverse::Step(EffRider, Speed, Reading.Watts, Grade, H);
-		if (bPacerOn && Pacer.LeadInRemaining() > 0.0)
+		if (bPacerOn && Pacer.LeadInRemaining() > 0.0 && RouteLoadTimer <= 0.f && Reading.Watts > 10.0)
 		{
-			// 10-second RoboPacer roll-in assist: hold the Lead Pacer's speed while spinning up.
-			Speed = static_cast<float>(Pacer.LeaderSpeedMs());
+			// 10-second RoboPacer roll-in assist: help match the Lead Pacer's speed once pedalling.
+			Speed = FMath::Max(Speed, static_cast<float>(Pacer.LeaderSpeedMs()));
 		}
 		Distance += static_cast<double>(Speed) * 100.0 * H;
 	}
@@ -2601,7 +2639,7 @@ void ARidePawn::MakeRider()
 	ApplyKit();
 }
 
-void ARidePawn::SetupPacer()
+void ARidePawn::SetupPacer(bool bWithLeadIn)
 {
 	// Destroy any previous pacer visual components cleanly.
 	for (FPacerVisual& V : PacerVisuals)
@@ -2626,7 +2664,7 @@ void ARidePawn::SetupPacer()
 	Cfg.TargetWkg = Profile.PacerWkg;
 	Cfg.bDynamic = Profile.bPacerDynamic;
 	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
-	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade);
+	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn);
 
 	UStaticMesh* BMesh = MeshAt(BikeMesh);
 	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());

@@ -712,7 +712,7 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 	{
 		Press(Focus);
 	}
-	else if (Key == EKeys::Tab)
+	else if (Key == EKeys::Tab && !Hits.IsEmpty())
 	{
 		const int32 I = Hits.IndexOfByPredicate([&](const FHit& H) { return H.Key == Focus; });
 		const int32 Step = Event.IsShiftDown() ? -1 : 1;

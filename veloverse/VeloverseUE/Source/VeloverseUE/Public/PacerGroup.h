@@ -45,9 +45,9 @@ public:
 	double LeaderGapM() const { return GapM; } // >0: leader ahead of player; <0: player ahead
 	double LeaderDistCm() const { return Riders.empty() ? 0.0 : Riders[0].DistanceCm; }
 	double LeaderSpeedMs() const { return Riders.empty() ? 0.0 : Riders[0].Speed; }
-	double LeadInRemaining() const { return Active() ? std::max(0.0, 10.0 - Clock) : 0.0; }
+	double LeadInRemaining() const { return (Active() && bLeadInEnabled) ? std::max(0.0, 10.0 - Clock) : 0.0; }
 	float PlayerDraft() const { return DraftFactor; }           // 0..0.28 CdA reduction
-	float PlayerPassOffsetCm() const { return PassOffsetCm; }   // smooth left pass offset (cm)
+	float PlayerPassOffsetCm() const { return PassOffsetCm; }   // smooth lateral pass offset (cm)
 
 	void Reset()
 	{
@@ -57,12 +57,15 @@ public:
 		PassOffsetCm = 0.f;
 		PassVelCm = 0.f;
 		Clock = 0.0;
+		bLeadInEnabled = false;
 	}
 
-	void Init(const FPacerConfig& InCfg, double StartDistCm, double TrackLenCm, bool bClosed, double StartGrade)
+	void Init(const FPacerConfig& InCfg, double StartDistCm, double TrackLenCm, bool bClosed, double StartGrade,
+	          bool bWithLeadIn = true)
 	{
 		Reset();
 		Cfg = InCfg;
+		bLeadInEnabled = bWithLeadIn;
 		Cfg.TargetWkg = std::clamp(Cfg.TargetWkg, 1.0f, 4.5f);
 		const int32_t Count = Cfg.Mode == 1 ? 1 : Cfg.Mode >= 2 ? 5 : 0;
 		if (Count <= 0 || TrackLenCm <= 100.0)
@@ -74,10 +77,10 @@ public:
 		const double BaseW = static_cast<double>(Cfg.TargetWkg) * PacerMassKg;
 		const double InitSpeed = std::max(SteadySpeed(Phys, BaseW, StartGrade), 4.0);
 
-		// Staggered 2-abreast / echelon formation right beside & ahead of the rider's start.
-		static constexpr float OffsetsM[10] = {3.5f, 1.2f, 5.8f, -1.5f, 7.8f, -4.0f, 9.8f, -6.5f, 2.5f, -9.0f};
-		static constexpr float LanesCm[10] = {65.f, -15.f, 75.f, 55.f, -20.f, -10.f, 60.f, 70.f, -25.f, 45.f};
-		static constexpr int32_t Jerseys[10] = {0, 3, 5, 4, 6, 7, 1, 2, 5, 3};
+		// Staggered echelon formation on the right side (25..75 cm), keeping the -15 cm passing lane clear.
+		static constexpr float OffsetsM[5] = {3.5f, 1.4f, 5.8f, -1.5f, 7.8f};
+		static constexpr float LanesCm[5] = {65.f, 28.f, 75.f, 34.f, 52.f};
+		static constexpr int32_t Jerseys[5] = {0, 3, 5, 4, 6};
 
 		Riders.reserve(Count);
 		for (int32_t I = 0; I < Count; ++I)
@@ -164,6 +167,10 @@ public:
 			R.Watts = TargetW;
 			R.Speed = Veloverse::Step(Phys, R.Speed, R.Watts, Grade, Dt);
 			R.DistanceCm = Wrap(R.DistanceCm + R.Speed * Dt * 100.0, TrackLenCm, bClosed);
+			if (!bClosed && R.DistanceCm >= TrackLenCm - 1.0)
+			{
+				R.Speed = 0.0;
+			}
 			// Natural cadence responds slightly to grade and effort.
 			R.Cadence = static_cast<float>(std::clamp(88.0 - Grade * 120.0 + (R.Watts - BaseW) * 0.05, 68.0, 98.0));
 			R.PedalPhase += static_cast<float>(Dt) * (R.Cadence / 85.f);
@@ -201,21 +208,26 @@ public:
 		}
 
 		// 3. Player drafting & smooth lateral pass offset when overtaking a pacer.
+		// Evaluate LatCm against the UNSHIFTED PlayerBaseLaneCm so shifting to pass never
+		// feeds back into bOvertaking (preventing lateral oscillation/weaving).
 		double BestDraft = 0.0;
 		float WantPassCm = 0.f;
+		const float PassDir = (PlayerLaneCm >= 0.f) ? -1.f : 1.f;
+		const float ActualPlayerLaneCm = PlayerLaneCm + PassOffsetCm;
 		for (const FPacerRider& R : Riders)
 		{
 			const double AheadM = SignedDeltaM(R.DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
-			const float LatCm = std::abs(R.LaneCm - PlayerLaneCm);
-			if (AheadM > 0.8 && AheadM < 8.5 && LatCm < 95.f)
+			const float DraftLatCm = std::abs(R.LaneCm - ActualPlayerLaneCm);
+			if (AheadM > 0.8 && AheadM < 8.5 && DraftLatCm < 95.f)
 			{
 				const double Prox = 1.0 - (AheadM - 0.8) / 7.7;
-				const double Align = 1.0 - static_cast<double>(LatCm) / 95.0;
+				const double Align = 1.0 - static_cast<double>(DraftLatCm) / 95.0;
 				BestDraft = std::max(BestDraft, 0.28 * Prox * (0.5 + 0.5 * Align));
 			}
 			// Smooth bell-shaped passing envelope: begin gliding out 9 m before a slower pacer,
 			// hold full clearance beside them, and ease back once 3.5 m clear ahead.
-			const bool bOvertaking = (AheadM > -3.5 && AheadM < 9.0 && LatCm < 82.f) &&
+			const float BaseLatCm = std::abs(R.LaneCm - PlayerLaneCm);
+			const bool bOvertaking = (AheadM > -3.5 && AheadM < 9.0 && BaseLatCm < 82.f) &&
 			                         (PlayerSpeed > R.Speed + 0.15 || (AheadM > -3.5 && AheadM < 2.2));
 			if (bOvertaking)
 			{
@@ -227,7 +239,11 @@ public:
 				const double InW = 1.0 - Smooth(2.2, 9.0, AheadM);
 				const double OutW = Smooth(-3.5, -0.5, AheadM);
 				const double Env = std::min(InW, OutW);
-				WantPassCm = std::min(WantPassCm, static_cast<float>(-85.0 * Env));
+				const float Target = static_cast<float>(PassDir * 85.0 * Env);
+				if (std::abs(Target) > std::abs(WantPassCm))
+				{
+					WantPassCm = Target;
+				}
 			}
 		}
 		const float DraftAlpha = static_cast<float>(1.0 - std::exp(-Dt * 3.0));
@@ -237,7 +253,7 @@ public:
 		const float Disp = PassOffsetCm - WantPassCm;
 		const float Accel = -(Omega * Omega) * Disp - 2.f * Omega * PassVelCm;
 		PassVelCm = std::clamp(PassVelCm + Accel * static_cast<float>(Dt), -65.f, 65.f);
-		PassOffsetCm = std::clamp(PassOffsetCm + PassVelCm * static_cast<float>(Dt), -90.f, 0.f);
+		PassOffsetCm = std::clamp(PassOffsetCm + PassVelCm * static_cast<float>(Dt), -90.f, 90.f);
 		GapM = SignedDeltaM(Riders[0].DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
 	}
 
@@ -276,5 +292,6 @@ private:
 	float PassOffsetCm = 0.f;
 	float PassVelCm = 0.f;
 	double Clock = 0.0;
+	bool bLeadInEnabled = false;
 };
 } // namespace Veloverse

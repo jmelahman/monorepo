@@ -956,6 +956,16 @@ public:
 		}
 	}
 
+	// End the workout now (e.g., reaching exhaustion on an FTP Ramp Test), keeping recorded stats.
+	void FinishEarly()
+	{
+		if (Active() && !Done())
+		{
+			Index = W.Steps.size();
+			InStepSeconds = 0.0;
+		}
+	}
+
 	// The watts to hold now, with the rider's own adjustment (Bias, a share: 0.05 is 5% harder);
 	// none on a free step or after the end.
 	std::optional<double> Target(double Ftp, double Bias = 0.0) const

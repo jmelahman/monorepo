@@ -232,8 +232,9 @@ void ARidePlayerController::Open(ERideMenuPage Page)
 	Menu->Show(Page);
 	if (ARidePawn* Pawn = Rider())
 	{
-		// Keep the ride running in the background while browsing "Change route".
-		Pawn->bPaused = (Page != ERideMenuPage::Routes);
+		// Keep an active ride running in the background while browsing "Change route",
+		// but stay paused on pre-ride Choose a route so Elapsed/Pacer lead-in don't tick on the menu.
+		Pawn->bPaused = !Pawn->bStarted || (Page != ERideMenuPage::Routes);
 	}
 	SetShowMouseCursor(true);
 	FInputModeUIOnly Mode;

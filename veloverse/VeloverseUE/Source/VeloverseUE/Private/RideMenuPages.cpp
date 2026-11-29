@@ -790,7 +790,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			{
 				R->Profile.PacerMode = ((R->Profile.PacerMode + By) % 3 + 3) % 3;
 				R->Profile.Save();
-				R->SetupPacer();
+				R->SetupPacer(!R->bStarted);
 			}
 		};
 		C.Ring(ModeKey, Dx, RowY, ModeW, RowH, 12.f);
@@ -813,7 +813,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				{
 					R->Profile.PacerWkg = FMath::RoundToFloat(FMath::Clamp(R->Profile.PacerWkg + By, 1.0f, 4.5f) * 10.f) / 10.f;
 					R->Profile.Save();
-					R->SetupPacer();
+					R->SetupPacer(!R->bStarted);
 				}
 			};
 			C.Hit(TEXT("pacer_wkg_dn"), WkgX, RowY, WkgW * 0.45f, RowH).OnClick = [StepWkg] { StepWkg(-0.1f); };
@@ -832,7 +832,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				{
 					R->Profile.bPacerDynamic = !R->Profile.bPacerDynamic;
 					R->Profile.Save();
-					R->SetupPacer();
+					R->SetupPacer(!R->bStarted);
 				}
 			};
 		}
@@ -961,7 +961,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			P.Disc(Sx, Ey - 8.f, 5.f, C.Accent);
 		}
 	}
-	Label(P, 720.f, Ey - 16.f, TEXT("Elevation"));
+	Label(P, Ex, Ey - 16.f, TEXT("Elevation"));
 }
 
 // ---- Trainer and sensors -------------------------------------------------------------------------
@@ -2010,8 +2010,9 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	const ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.72f);
 	const bool bFinished = Pawn && Pawn->bFinished;
+	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
 	const float Wd = 560.f, X = (C.W - Wd) * 0.5f;
-	const int32 Buttons = bFinished ? 4 : 5;
+	const int32 Buttons = bFinished ? 4 : (bRampActive ? 6 : 5);
 	const float H = 196.f + Buttons * 70.f + 24.f;
 	const float Y = (1080.f - H) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.88f);
@@ -2040,6 +2041,18 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	else
 	{
 		Add(TEXT("resume"), TEXT("Resume"), EButton::Primary, [M] { M->Controller()->Resume(); }, nullptr);
+		if (bRampActive)
+		{
+			Add(TEXT("ramp_done"), TEXT("End ramp test & calculate FTP"), EButton::Outline,
+			    [M]
+			    {
+				    if (ARidePawn* R = M->Rider())
+				    {
+					    R->FinishRampTestEarly();
+				    }
+			    },
+			    Icons::Bolt);
+		}
 		Add(TEXT("end"), TEXT("End and save"), EButton::Outline, [M] { M->Controller()->EndRide(); }, Icons::Stats);
 	}
 	Add(TEXT("settings"), TEXT("Settings"), EButton::Outline, [M] { M->Show(ERideMenuPage::Settings); }, Icons::Gear);
@@ -2972,7 +2985,9 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				const bool bDone = bEnrolled && Pawn->Profile.IsPlanSessionDone(S);
 				const bool bNext = bEnrolled && S == NextIdx;
 				const FString RowKey = FString::Printf(TEXT("plan_ses%d"), S);
+				const FString ChkKey = FString::Printf(TEXT("plan_chk%d"), S);
 				const float Lr = C.Lift(RowKey);
+				const float Lc = bEnrolled ? C.Lift(ChkKey) : 0.f;
 				P.Round(Sx, Sy, ColW, RowH - 6.f, 8.f,
 				        bNext ? WithAlpha(C.Accent, 0.14f + 0.05f * Lr)
 				              : bDone ? InkA(0.03f + 0.04f * Lr) : InkA(0.05f + 0.05f * Lr));
@@ -2980,8 +2995,8 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				{
 					P.Border(Sx, Sy, ColW, RowH - 6.f, 8.f, WithAlpha(C.Accent, 0.5f));
 				}
-				P.Disc(Sx + 18.f, Sy + (RowH - 6.f) * 0.5f, 9.f,
-				       bDone ? Hex(0x3CCB7F) : bNext ? C.Accent : InkA(0.14f));
+				P.Disc(Sx + 18.f, Sy + (RowH - 6.f) * 0.5f, 9.f + 1.5f * Lc,
+				       bDone ? Hex(0x3CCB7F) : bNext ? C.Accent : InkA(0.14f + 0.12f * Lc));
 				P.Text(Sx + 18.f, Mid(Sy + (RowH - 6.f) * 0.5f, 11.f),
 				       bDone ? TEXT("✓") : FString::FromInt(S + 1), P.Font("Bold", 11.f),
 				       (bDone || bNext) ? C.OnAccent : Muted, EAlign::Centre);
@@ -2994,7 +3009,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				// Clicking the circle toggles completion out of order (when enrolled); clicking the row rides it.
 				if (bEnrolled)
 				{
-					const FString ChkKey = FString::Printf(TEXT("plan_chk%d"), S);
+					C.Ring(ChkKey, Sx, Sy, 34.f, RowH - 6.f, 8.f);
 					C.Hit(ChkKey, Sx, Sy, 34.f, RowH - 6.f).OnClick = [M, S, bDone]
 					{
 						if (ARidePawn* R = M->Rider())
@@ -3005,6 +3020,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 					};
 				}
 				const std::string SesWk = Ses.Workout;
+				C.Ring(RowKey, Sx + (bEnrolled ? 34.f : 0.f), Sy, ColW - (bEnrolled ? 34.f : 0.f), RowH - 6.f, 8.f);
 				C.Hit(RowKey, Sx + (bEnrolled ? 34.f : 0.f), Sy, ColW - (bEnrolled ? 34.f : 0.f), RowH - 6.f).OnClick =
 				    [M, SesWk, PlId, bEnrolled]
 				{

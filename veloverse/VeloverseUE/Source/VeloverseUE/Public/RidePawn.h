@@ -116,7 +116,7 @@ public:
 	TArray<FPacerVisual> PacerVisuals;
 	FPacerVisual PrGhostVisual;
 	float GhostPedalPhase = 0.f;
-	void SetupPacer();
+	void SetupPacer(bool bWithLeadIn = true);
 	void PlacePacer();
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
@@ -273,6 +273,7 @@ public:
 	bool bWorkoutDoneShown = false;
 	void StartWorkout(const Veloverse::FWorkout& Chosen);
 	void EndWorkout();
+	void FinishRampTestEarly();
 	TOptional<double> WorkoutTarget() const;
 	// The workouts to choose from: the built-in ones, then any in ~/.config/Veloverse/Workouts.
 	static TArray<Veloverse::FWorkout> WorkoutLibrary(float RiderFtp);

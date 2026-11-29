@@ -424,12 +424,16 @@ static bool EnsureBridgeCert(const FString& LanIp, std::string& OutCertPath, std
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	const FString CertF = FPaths::Combine(Dir, TEXT("bridge_cert.pem"));
 	const FString KeyF = FPaths::Combine(Dir, TEXT("bridge_key.pem"));
+	const FString IpF = FPaths::Combine(Dir, TEXT("bridge_ip.txt"));
 	OutCertPath = TCHAR_TO_UTF8(*CertF);
 	OutKeyPath = TCHAR_TO_UTF8(*KeyF);
-	if (IFileManager::Get().FileExists(*CertF) && IFileManager::Get().FileExists(*KeyF))
+	FString SavedIp;
+	if (IFileManager::Get().FileExists(*CertF) && IFileManager::Get().FileExists(*KeyF) &&
+	    FFileHelper::LoadFileToString(SavedIp, *IpF) && SavedIp.TrimStartAndEnd() == LanIp)
 	{
 		return true;
 	}
+	FFileHelper::SaveStringToFile(LanIp, *IpF);
 
 	EVP_PKEY* Pkey = nullptr;
 	EVP_PKEY_CTX* Kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
