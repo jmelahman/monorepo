@@ -1040,16 +1040,17 @@ def _road_fold(g, kind, offset=None):
     far = g.mul(
         g.link(g.saturate(g.mul(near, 4.0)), g.node(unreal.MaterialExpressionOneMinus)), 100.0
     )
-    # The fine map's A holds the scaled distance (make_world_level.fine_distance), which
-    # interpolates truly between strips where RG's offsets cancel.
+    # Use exact affine-linear RG offset length on all straight/curved roads (eliminating 3.5 m
+    # grid scalloping parallel to shoulders) while max(..., A) preserves full grass in junction
+    # wedges where opposing RG vectors cancel toward zero.
     if fine:
-        length = g.mask(sample, "a")
+        length = g.op(unreal.MaterialExpressionMax, length, g.mask(sample, "a"))
     town = _town_length(g, base)
     if town is not None:
         length = g.lerp(length, *town)
     metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
-    hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 4.0))
+    hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 2.0))
     g.road_metres, g.road_sample, g.road_uv = metres, sample, uv  # for the "Road debug" colours
     if kind == "blade":
         # Blades rooted within "Road lean span" m of the clearing lean toward the road, up to
