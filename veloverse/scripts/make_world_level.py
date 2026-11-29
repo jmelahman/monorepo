@@ -401,9 +401,9 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
         s = np.ones(len(p))
         if narrow is not None and key in narrow:
             # Asphalt clears to ROAD_HALF + 0.40 (2.15 m, off the shoulder), while dirt paths
-            # Keep dirt paths at 1.15x stretch so grass hugs the dirt edge closely (~0.5 m)
-            # while keeping worst-case 4-corner bilinear reads strictly below ROAD_REACH (2.05 m).
-            s[narrow[key]] = 1.15
+            # Keep dirt paths at 1.32x stretch so grass kisses the 1.20 m dirt shoulder cleanly
+            # with zero bare gap while keeping the inner 1.8 m riding track (<=0.90 m) 100% clear.
+            s[narrow[key]] = 1.32
         scale += [s] * 4
         on = np.zeros(len(p), bool) if sandy is None or key not in sandy else sandy[key]
         sand += [on] * 4
