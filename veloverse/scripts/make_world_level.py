@@ -660,11 +660,10 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
         face *= 1 - snow
         rock = np.maximum(rock, face * np.clip(high + w_desert + frost, 0, 1))
         face *= np.clip(1 - high - w_desert - frost, 0, 1)
-    beach_top = 5.5 + 2.5 * n(300, 2)
-    # A strip along the water, not a plain: 500..900 m painted the hub's low coast, and the coast
-    # road 200 m in, as one sand flat like Red Sands (12 Nov stills); 120..260 m still reached
-    # the road where it comes nearer the sea.
-    beach = mi.smoothstep(beach_top + 1.5, beach_top - 1.0, h) * mi.smoothstep(150, 60, inland)
+    beach_top = 2.8 + 1.2 * n(300, 2)
+    # Keep golden sand strictly along the shoreline strip (0..22 m inland) so coastal roads hugging
+    # the shore (~22 m inland) run through lush green coastal grass with sand down at the water.
+    beach = mi.smoothstep(beach_top + 1.2, beach_top - 0.8, h) * mi.smoothstep(24, 10, inland)
     beach = np.maximum(beach, h < 0.5) * (1 - frost)
     # Full park wherever the town or meadow has any real share: at their blend's ~0.75 a quarter
     # of the beach's sand stayed under road_kept's verge, pale through the grass (v116).
