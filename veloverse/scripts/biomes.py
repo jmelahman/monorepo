@@ -290,7 +290,7 @@ PRESETS["world"] = {
         # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): plush, dense short-cut turf
         # with low clover and no tall meadow stalks or wildflowers.
         "Dirt": (
-            ("climb", "blade_short", 440.0, 3500, 7500, (0.46, 0.68)),
+            ("climb", "blade_short", 310.0, 3500, 7500, (0.46, 0.68)),
             # Sparse far-lawn LOD keeping Harbour Town park turf textured out to ~105 m base.
             ("climb", "blade_short", 45.0, 5000, 10500, (0.65, 0.95)),
             ("shared", "clovers", 8.0, 1800, 3200),
