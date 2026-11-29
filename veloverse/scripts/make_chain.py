@@ -463,7 +463,7 @@ GRAPH_EDGES = [
     # Big Sur Coast & Greenwood Forest Figure-8 (wider outward coastal bow hugs the cliffs)
     ("URB_W", "BIGSUR", "coast", -950.0),
     ("BIGSUR", "GW_W", "coast", -1350.0),
-    ("GW_W", "GW_N", "land", -720.0),
+    ("GW_W", "GW_N", "coast", -1650.0),
     ("GW_N", "GW_C", "land", 260.0),
     ("GW_C", "GW_W", "land", 320.0),
     ("GW_C", "BIGSUR", "land", -320.0),
@@ -698,18 +698,18 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
         xy = even(np.vstack([p0, xy[1:-1], p1]), False)
         xy[0], xy[-1] = p0, p1
 
-    # For Big Sur "coast" edges, pull the road gently toward the cliff edge (~32 m inland)
-    # so Highway 1 genuinely hugs the sheer coastal bluffs instead of cutting inland.
+    # For Big Sur & Greenwood "coast" edges, pull the road tightly to the cliff edge (~22 m inland)
+    # so the coastal path genuinely hugs the actual coastline everywhere instead of cutting inland.
     if kind == "coast":
         gy_in, gx_in = np.gradient(inland, SPACING)
-        for _ in range(36):
+        for _ in range(64):
             s = np.arange(len(xy)) * STEP
-            end_fade = mi.smoothstep(0.0, 260.0, np.minimum(s, s[-1] - s))
-            miss = sample(inland, xy) - 34.0
+            end_fade = mi.smoothstep(0.0, 140.0, np.minimum(s, s[-1] - s))
+            miss = sample(inland, xy) - 22.0
             g_in = np.stack([sample(gx_in, xy), sample(gy_in, xy)], 1)
             g_in /= np.linalg.norm(g_in, axis=1, keepdims=True) + 1e-9
-            step = np.clip(miss, -28.0, 28.0) * 0.45 * end_fade
-            step = ndimage.gaussian_filter1d(step, 55.0 / STEP, mode="nearest")
+            step = np.clip(miss, -40.0, 40.0) * 0.50 * end_fade
+            step = ndimage.gaussian_filter1d(step, 45.0 / STEP, mode="nearest")
             xy = xy - g_in * step[:, None]
             xy = relax(xy, least=65.0, rounds=80)
             xy = even(np.vstack([p0, xy[1:-1], p1]), False)
@@ -878,49 +878,53 @@ def preview(h, land, weights, edges, nodes):
     )
 
 
-def open_greenwood_coast(h, land, edge_map):
+def open_greenwood_coast(h, land, which, edge_map):
     """Lower hills seaward (west/northwest) of Greenwood's coastal road (GW_W -> GW_N)
     into a gentle downward slope toward the ocean so riders get sweeping coastal views
-    without altering the road's own elevation, junctions, or landward forest hills."""
+    without altering the road's own elevation, junctions, Vael, or landward forest hills."""
     if ("GW_W", "GW_N") not in edge_map:
         return h
     xyz, _br = edge_map[("GW_W", "GW_N")]
     pts = xyz[:, :2]
     z_pts = xyz[:, 2]
-    tang = np.zeros_like(pts)
-    tang[1:-1] = pts[2:] - pts[:-2]
-    tang[0] = pts[1] - pts[0]
-    tang[-1] = pts[-1] - pts[-2]
-    tang /= np.maximum(np.hypot(tang[:, 0], tang[:, 1])[:, None], 1e-6)
-    # Going GW_W -> GW_N (south to north), (ty, -tx) points west/northwest toward the coast.
-    sea_n = np.column_stack([tang[:, 1], -tang[:, 0]])
-
+    # Mainland-only mask (exclude Vael == 2 and Frostholm == 4)
+    mainland = land & (which != 2) & (which != 4)
     x, y = grid()
-    box = land & (x < -2800.0) & (y > 1200.0) & (y < 7800.0)
-    rows, cols = np.nonzero(box)
+    # Broad smooth search region around GW_W -> GW_N (no hard box edges)
+    pmin = pts.min(axis=0) - 2400.0
+    pmax = pts.max(axis=0) + 2400.0
+    cand = mainland & (x >= pmin[0]) & (x <= pmax[0]) & (y >= pmin[1]) & (y <= pmax[1])
+    rows, cols = np.nonzero(cand)
     if not len(rows):
         return h
     px = x[rows, cols]
     py = y[rows, cols]
     tree = cKDTree(pts)
     dist, idx = tree.query(np.column_stack([px, py]), workers=-1)
+
+    # True seaward normal along GW_W -> GW_N: outward from Greenwood's interior centroid
+    # (never flips inward on tight coastal bends, and fades cleanly at both ends).
+    gw_inland = np.array([-3000.0, 4800.0])
+    outward = pts - gw_inland[None, :]
+    outward /= np.maximum(np.hypot(outward[:, 0], outward[:, 1])[:, None], 1e-6)
     vx = px - pts[idx, 0]
     vy = py - pts[idx, 1]
-    signed_sea = vx * sea_n[idx, 0] + vy * sea_n[idx, 1]
-    # Fade in smoothly seaward of the road shoulder (14..55 m) and avoid cutting behind endpoints.
+    signed_sea = vx * outward[idx, 0] + vy * outward[idx, 1]
     cos_sea = signed_sea / np.maximum(dist, 1.0)
-    w = mi.smoothstep(14.0, 55.0, signed_sea) * mi.smoothstep(0.05, 0.35, cos_sea)
-    # Gentle 6.5% downward coastal slope from 2 m below road level down to beach (3 m).
+    # Smoothly fade at both ends of the polyline and at outer distance so zero seams can form.
+    end_w = mi.smoothstep(0.0, 30.0, np.minimum(idx, len(pts) - 1 - idx).astype(np.float32))
+    dist_w = mi.smoothstep(2200.0, 1400.0, dist)
+    w = mi.smoothstep(14.0, 55.0, signed_sea) * mi.smoothstep(0.15, 0.50, cos_sea) * end_w * dist_w
+
     cap = np.maximum(3.0, z_pts[idx] - 2.0 - 0.065 * np.maximum(signed_sea - 14.0, 0.0))
     cur = h[rows, cols]
     lowered = cur + (np.minimum(cur, cap) - cur) * w
     out = h.copy()
     out[rows, cols] = lowered
-    # Smooth any seam inside the lowered seaward apron while leaving the roadbed untouched.
     changed = np.zeros_like(land, dtype=np.float32)
     changed[rows, cols] = w
     smooth_h = ndimage.gaussian_filter(out, 35.0 / SPACING)
-    out = np.where(land, out + (smooth_h - out) * changed, h).astype(np.float32)
+    out = np.where(mainland, out + (smooth_h - out) * changed, h).astype(np.float32)
     dropped = float(np.max(cur - out[rows, cols]))
     print(f"greenwood coast opened: max hill lowered {dropped:.1f} m", flush=True)
     return out
@@ -932,11 +936,12 @@ def main():
     print(f"terrain: {h.min():.0f}..{h.max():.0f} m, land {land.mean() * 100:.0f}%", flush=True)
 
     # Rotate all 18 junction nodes into the `//` world frame and snap safely onto dry land
+    coastal_nodes = {"QUAY", "URB_W", "URB_E", "BIGSUR", "GW_W", "GW_N", "MOOR_S", "MOOR_E"}
     nodes = {
         k: snap_node_onshore(
             _rot_pt(*pt),
             inland,
-            margin=110.0 if k in ("QUAY", "URB_W", "URB_E", "BIGSUR") else 220.0,
+            margin=75.0 if k in coastal_nodes else 220.0,
         )
         for k, pt in RAW_NODES.items()
     }
@@ -1002,7 +1007,7 @@ def main():
         )
         summary.append({"key": key, "title": title, **stats})
 
-    h = open_greenwood_coast(h, land, edge_map)
+    h = open_greenwood_coast(h, land, which, edge_map)
     np.save(f"{OUT}/height.npy", h)
     np.savez_compressed(
         f"{OUT}/weights.npz", **{k: v.astype(np.float16) for k, v in weights.items()}
