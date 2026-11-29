@@ -770,6 +770,18 @@ PLANT_SLUG_LOOK = {
     # don't blow out white on sunlit lawns (g9l_skyline_verify).
     "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
     "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    "boxwood": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    # Arctic mountain willows on Vael's sunlit scree slopes: tame pale albedo & backlit glow.
+    "downy_willow": {
+        "Tint": (0.45, 0.52, 0.35),
+        "TranslucencyTint": (0.02, 0.03, 0.01),
+        "Specular": 0.05,
+    },
+    "dwarf_willow": {
+        "Tint": (0.50, 0.56, 0.38),
+        "TranslucencyTint": (0.02, 0.03, 0.01),
+        "Specular": 0.05,
+    },
     # Woodland ferns (plans/white-fronds.md): tame backlit translucency & specular so sunlit
     # rosettes on Forest floor keep rich green instead of blowing out cream/white.
     "fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},

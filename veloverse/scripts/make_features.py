@@ -1742,14 +1742,14 @@ def harbour(out, g, bio, road, rng, taken):
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarA",
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarC",
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarD",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarC",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarD",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
+        f"{MS}/urban/boxwood/SM_boxwood_VarC",
+        f"{MS}/urban/boxwood/SM_boxwood_VarD",
+        f"{MS}/urban/boxwood/SM_boxwood_VarE",
     ]
     park_shrubs_inland = [
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarC",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarD",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
+        f"{MS}/urban/boxwood/SM_boxwood_VarC",
+        f"{MS}/urban/boxwood/SM_boxwood_VarD",
+        f"{MS}/urban/boxwood/SM_boxwood_VarE",
     ]
     # Real static beech & birch trees (no PVE SM_beech whose cards rotate to face the camera).
     # Negative z_off sinks root collars cleanly into the lawn so trunks never float on slopes.
