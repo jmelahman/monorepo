@@ -70,6 +70,7 @@ public:
 	}
 	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
 	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
+	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
 	ERideMenuPage Page() const { return Current; }
 
 	// The frame's painter and what a page needs while it paints; defined in RideMenu.cpp.
@@ -331,5 +332,11 @@ private:
 	void PaintWorkoutDone(FPaintContext& C) const;
 	void PaintWorkoutBuilder(FPaintContext& C) const;
 	void PaintRouteBuilder(FPaintContext& C) const;
+	void PaintFirstLaunchQuality(FPaintContext& C) const;
+
+	bool bFirstLaunchQuality = false;
+	FString FirstLaunchGpu;
+	int32 FirstLaunchLevel = 2;
+	float FirstLaunchClock = 0.f;
 	void PaintHeader(FPaintContext& C, const FString& Title) const;
 };

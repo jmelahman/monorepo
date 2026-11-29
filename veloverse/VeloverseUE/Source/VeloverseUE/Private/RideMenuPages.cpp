@@ -4944,3 +4944,58 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		       EAlign::Centre);
 	}
 }
+
+void URideMenu::PaintFirstLaunchQuality(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	Shade(P, C.W, 0.72f);
+
+	const float Wd = 660.f, H = 316.f;
+	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
+	C.Panel(X, Y, Wd, H, 20.f, 0.94f);
+
+	const float T = FirstLaunchClock;
+	const bool bDone = T >= 1.4f;
+	if (!bDone)
+	{
+		const float Frac = FMath::Clamp(T / 1.4f, 0.f, 1.f);
+		const float Smooth = 1.f - FMath::Pow(1.f - Frac, 3.f);
+		P.Text(X + 44.f, Y + 86.f, TEXT("Tuning graphics for your hardware"), P.Serif(36.f), Ink);
+		P.Text(X + 44.f, Y + 126.f, P.Fit(FirstLaunchGpu, P.Font("Medium", 17.f), Wd - 88.f),
+		       P.Font("Medium", 17.f), Soft);
+		const float BarY = Y + 184.f, BarW = Wd - 88.f;
+		P.Round(X + 44.f, BarY, BarW, 10.f, 5.f, InkA(0.12f));
+		P.Round(X + 44.f, BarY, FMath::Max(16.f, BarW * Smooth), 10.f, 5.f, C.Accent);
+		P.Text(X + 44.f, Y + 228.f,
+		       Frac < 0.55f ? TEXT("Checking GPU capabilities and video memory...")
+		                    : TEXT("Selecting optimal quality and upscaling preset..."),
+		       P.Font("Medium", 15.f), Muted);
+		return;
+	}
+
+	const TCHAR* Preset = QualityNames[FMath::Clamp(FirstLaunchLevel, 0, 3)];
+	P.Text(X + 44.f, Y + 84.f, FString::Printf(TEXT("Graphics set to %s"), Preset), P.Serif(40.f), Ink);
+	const FString Body = FirstLaunchLevel <= 1
+	    ? FString::Printf(
+	          TEXT("Chosen intentionally for smooth riding on %s. Visuals look much sharper at High or Epic — "
+	               "feel free to try higher settings anytime in Settings -> Graphics."),
+	          *FirstLaunchGpu)
+	    : FString::Printf(
+	          TEXT("Tuned for %s. You can fine-tune detail, shadows, or upscaling anytime in Settings -> Graphics."),
+	          *FirstLaunchGpu);
+	P.Wrap(X + 44.f, Y + 128.f, Wd - 88.f, 26.f, Body, P.Font("Medium", 17.f), Soft, 4);
+
+	const float By = Y + H - 84.f;
+	const float Gap = 14.f, BtnW = (Wd - 88.f - Gap) * 0.5f;
+	C.Button(TEXT("fl_continue"), X + 44.f, By, BtnW, 52.f, TEXT("Continue"), EButton::Primary,
+	         [M] { M->bFirstLaunchQuality = false; });
+	C.Button(TEXT("fl_graphics"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, TEXT("Graphics settings"), EButton::Outline,
+	         [M]
+	         {
+		         M->bFirstLaunchQuality = false;
+		         M->SetTab(ERideSettingsTab::Graphics);
+		         M->Show(ERideMenuPage::Settings);
+	         },
+	         Icons::Gear);
+}

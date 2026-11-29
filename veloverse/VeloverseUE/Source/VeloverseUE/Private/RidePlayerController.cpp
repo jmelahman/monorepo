@@ -58,9 +58,9 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 		}
 		return;
 	}
-	DetectQualityOnFirstLaunch();
 	UseCursor();
 	ShowStart();
+	DetectQualityOnFirstLaunch();
 	if (FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourDir))
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourRide="), TourRide);
@@ -129,6 +129,17 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	Settings->SetOverallScalabilityLevel(Level);
 	Settings->ApplyNonResolutionSettings();
 	Settings->SaveSettings();
+	if (ARidePawn* Pawn = Rider())
+	{
+		Pawn->Profile.GraphicsQuality = Level;
+		Pawn->Profile.Upscaling = Level <= 0 ? 3 : Level == 1 ? 2 : 1;
+		Pawn->Profile.Save();
+	}
+	FString TourTmp;
+	if (Menu && !FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourTmp))
+	{
+		Menu->ShowFirstLaunchQuality(GRHIAdapterName, Level);
+	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE quality detected: %s, %s, %.1f GB, overall %d"), *GRHIAdapterName,
 	       GRHIDeviceIsIntegrated ? TEXT("integrated") : TEXT("dedicated"), Gb, Level);
 }

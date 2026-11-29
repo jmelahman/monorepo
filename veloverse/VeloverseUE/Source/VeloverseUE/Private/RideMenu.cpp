@@ -100,6 +100,14 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 			WorkoutSelected = FMath::Clamp(static_cast<int32>(Frac * 2.5f), 0, 2);
 		}
 	}
+	if (bFirstLaunchQuality)
+	{
+		FirstLaunchClock += DeltaTime;
+		if (FirstLaunchClock < 2.2f)
+		{
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
 	if (IoStatusTimer > 0.f)
 	{
 		IoStatusTimer = FMath::Max(0.f, IoStatusTimer - DeltaTime);
@@ -649,6 +657,16 @@ void URideMenu::MoveFocus(FVector2f Direction)
 FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
 	const FKey Key = Event.GetKey();
+	if (bFirstLaunchQuality)
+	{
+		if (FirstLaunchClock >= 1.4f && (Key == EKeys::Enter || Key == EKeys::SpaceBar || Key == EKeys::Escape ||
+		                                 Key == EKeys::Gamepad_FaceButton_Bottom || Key == EKeys::Gamepad_FaceButton_Right))
+		{
+			bFirstLaunchQuality = false;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		return FReply::Handled();
+	}
 	if (FString* Text = Typing())
 	{
 		// Typing the name: the letters come as characters, and these keys edit or leave it.
@@ -901,7 +919,21 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
 	case ERideMenuPage::RouteBuilder: PaintRouteBuilder(C); break;
 	}
+	if (bFirstLaunchQuality && Current == ERideMenuPage::Start)
+	{
+		Hits.Reset();
+		PaintFirstLaunchQuality(C);
+	}
 	return P.Layer;
+}
+
+void URideMenu::ShowFirstLaunchQuality(const FString& GpuName, int32 Level)
+{
+	bFirstLaunchQuality = true;
+	FirstLaunchGpu = GpuName.IsEmpty() ? TEXT("your GPU") : GpuName;
+	FirstLaunchLevel = FMath::Clamp(Level, 0, 3);
+	FirstLaunchClock = 0.f;
+	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
 // ---- The start screen's still -------------------------------------------------------------------
