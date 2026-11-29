@@ -1050,7 +1050,9 @@ def _road_fold(g, kind, offset=None):
         length = g.lerp(length, *town)
     metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
-    hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 2.0))
+    # Fold 100% flat for metres <= clear (0% grass on curved Vael dirt trails) and taper smoothly
+    # upward over 35 cm outside clear so shoulders transition naturally without a hedge wall.
+    hide = g.saturate(g.mul(g.add(g.add(clear, 0.35), g.mul(metres, -1.0)), 2.85))
     g.road_metres, g.road_sample, g.road_uv = metres, sample, uv  # for the "Road debug" colours
     if kind == "blade":
         # Blades rooted within "Road lean span" m of the clearing lean toward the road, up to
