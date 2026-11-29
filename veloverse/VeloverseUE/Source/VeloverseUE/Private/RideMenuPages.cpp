@@ -1147,8 +1147,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	// The tabs.
 	C.Panel(64.f, 150.f, 320.f, 866.f);
 	constexpr int32 Tabs = static_cast<int32>(ERideSettingsTab::Count);
-	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit")};
-	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Signal, Icons::Rider, Icons::Kit};
+	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Credits")};
+	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Signal, Icons::Rider, Icons::Kit, Icons::HeartIcon};
 	const FLinearColor TabInk = FMath::Lerp(C.Accent, FLinearColor::White, 0.45f);
 	for (int32 I = 0; I < Tabs; ++I)
 	{
@@ -1538,6 +1538,49 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			C.Segmented(TEXT("kitcomputer"), Right - CompSw, Cy - 20.f, Opts, Pawn->Profile.bBikeComputer ? 1 : 0,
 			            [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bBikeComputer = I == 1; }); }, 40.f, 15.f,
 			            88.f);
+		}
+	}
+	else if (Tab == ERideSettingsTab::Credits)
+	{
+		static const TCHAR* DocsUrl = TEXT("https://veloverse.github.io/docs/graphics-guide");
+		static const TCHAR* GithubUrl = TEXT("https://github.com/veloverse/veloverse");
+
+		P.Wrap(Left, Y + 14.f, InnerW, 24.f,
+		       TEXT("Veloverse is an open-world indoor cycling simulator built for realistic roads, "
+		            "smart-trainer control, structured workouts, and distraction-free riding."),
+		       P.Font("Medium", 17.f), Soft, 3);
+		Y += 78.f;
+
+		// Quick links to documentation / graphics tuning guide and GitHub repository.
+		const float BtnGap = 14.f;
+		const float DocsW = C.ButtonWidth(TEXT("Documentation & tuning guide"), 16.f, true, 22.f);
+		const float GhW = C.ButtonWidth(TEXT("GitHub repository"), 16.f, true, 22.f);
+		C.Button(TEXT("cred_docs"), Left, Y, DocsW, 48.f, TEXT("Documentation & tuning guide"), EButton::Primary,
+		         [] { FPlatformProcess::LaunchURL(DocsUrl, nullptr, nullptr); }, Icons::Globe, 16.f, false, 12.f);
+		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 48.f, TEXT("GitHub repository"), EButton::Outline,
+		         [] { FPlatformProcess::LaunchURL(GithubUrl, nullptr, nullptr); }, Icons::Arrow, 16.f, false, 12.f);
+		Y += 78.f;
+
+		struct FCreditRow
+		{
+			const TCHAR* Title;
+			const TCHAR* Detail;
+		};
+		const FCreditRow Credits[] = {
+			{TEXT("Engine & Rendering"), TEXT("Unreal Engine 5 (Nanite, Lumen, Virtual Shadow Maps, TSR)")},
+			{TEXT("Environment & Foliage Assets"),
+			 TEXT("Quixel Megascans and Fab creators — terrain surfaces, coastal cliffs, rocks, flora, and trees")},
+			{TEXT("Typography"), TEXT("Source Serif 4 and Inter (SIL Open Font License 1.1)")},
+			{TEXT("Audio & Soundscapes"), TEXT("Procedural bike/tire synthesis and CC0 ambient biome sound beds")},
+			{TEXT("Cycling Standards"), TEXT("Bluetooth FTMS / CPS / CSC / HRS, Garmin FIT, GPX, and Zwift ZWO")},
+		};
+		for (const FCreditRow& Cr : Credits)
+		{
+			const float Cy = Y + 40.f;
+			P.Text(Left, Cy - 4.f, Cr.Title, P.Font("Bold", 19.f), Ink);
+			P.Text(Left, Cy + 20.f, P.Fit(Cr.Detail, P.Font("Medium", 15.f), InnerW), P.Font("Medium", 15.f), Muted);
+			P.Rect(Left, Y + 80.f, InnerW, 1.f, InkA(0.08f));
+			Y += 80.f;
 		}
 	}
 }

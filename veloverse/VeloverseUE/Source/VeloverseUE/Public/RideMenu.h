@@ -45,6 +45,7 @@ enum class ERideSettingsTab : uint8
 	Sounds,
 	Rider,
 	Kit,
+	Credits,
 	Count,
 };
 
