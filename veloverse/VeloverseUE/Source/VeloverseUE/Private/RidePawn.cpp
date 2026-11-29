@@ -26,7 +26,9 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "ImageUtils.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
+#include "UObject/UObjectIterator.h"
 #include "SceneManagement.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
@@ -467,6 +469,10 @@ void ARidePawn::UseStart(int32 Index)
 		RiddenBefore = Ridden(); // the ride goes on from there
 		if (!Automated())
 		{
+			bRouteLoadSettling = true;
+			RouteLoadElapsed = 0.f;
+			RouteLoadStable = 0.f;
+			RouteLoadLastGrass = -1;
 			RouteLoadTimer = RouteLoadDuration;
 			RouteLoadTitle = Track ? Track->Title : FString(TEXT("Loading route"));
 		}
@@ -517,6 +523,10 @@ void ARidePawn::UseRoute(int32 Index)
 	ChosenRoute = Track->Title;
 	if (!Automated())
 	{
+		bRouteLoadSettling = true;
+		RouteLoadElapsed = 0.f;
+		RouteLoadStable = 0.f;
+		RouteLoadLastGrass = -1;
 		RouteLoadTimer = RouteLoadDuration;
 		RouteLoadTitle = Track->Title;
 	}
@@ -546,6 +556,30 @@ void ARidePawn::UseRoute(int32 Index)
 	// Defer grass.FlushCache until 4 rendered frames after the teleport so UE5's LastFrameCameras
 	// points at the new island/route (flushing on the same frame builds grass at the old camera).
 	GrassFlushCountdown = 4;
+}
+
+int64 ARidePawn::CountResidentGrass() const
+{
+	int64 Total = 0;
+	const UWorld* W = GetWorld();
+	if (!W)
+	{
+		return 0;
+	}
+	for (TObjectIterator<UHierarchicalInstancedStaticMeshComponent> It; It; ++It)
+	{
+		const UHierarchicalInstancedStaticMeshComponent* Comp = *It;
+		if (!Comp || Comp->GetWorld() != W)
+		{
+			continue;
+		}
+		const AActor* Owner = Comp->GetOwner();
+		if (Owner && Owner->GetClass() && Owner->GetClass()->GetName().Contains(TEXT("Landscape")))
+		{
+			Total += Comp->GetInstanceCount();
+		}
+	}
+	return Total;
 }
 
 float ARidePawn::TrackLength() const { return Track ? Track->Length() : 0.f; }
@@ -1843,7 +1877,30 @@ void ARidePawn::Place()
 				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal);
 			}
 		}
-		if (RouteLoadTimer > 0.f)
+		if (bRouteLoadSettling && !bPaused)
+		{
+			RouteLoadElapsed += Dt;
+			RouteLoadTimer = RouteLoadDuration;
+			if (GrassFlushCountdown == 0 && RouteLoadElapsed >= 1.0f)
+			{
+				const int64 CurGrass = CountResidentGrass();
+				if (CurGrass > 0 && CurGrass == RouteLoadLastGrass)
+				{
+					RouteLoadStable += Dt;
+				}
+				else
+				{
+					RouteLoadStable = 0.f;
+					RouteLoadLastGrass = CurGrass;
+				}
+				if (RouteLoadStable >= 0.45f || (CurGrass == 0 && RouteLoadElapsed >= 2.8f) || RouteLoadElapsed >= 8.0f)
+				{
+					bRouteLoadSettling = false;
+					RouteLoadTimer = 0.65f; // smooth fade-out now that foliage has settled
+				}
+			}
+		}
+		else if (RouteLoadTimer > 0.f)
 		{
 			RouteLoadTimer = FMath::Max(0.f, RouteLoadTimer - Dt);
 		}

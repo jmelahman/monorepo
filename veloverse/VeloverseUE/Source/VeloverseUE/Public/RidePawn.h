@@ -219,9 +219,15 @@ public:
 	bool bPaused = false;
 	bool bFinished = false;
 	bool bStarted = false; // off the start screen
-	// Brief streaming curtain after switching routes so grass and Nanite meshes settle cleanly.
+	// Streaming curtain after switching routes: stays up until landscape grass actually settles,
+	// then fades smoothly out over 0.65 s (capped at 8 s so bare snow/bridge starts never stall).
 	float RouteLoadTimer = 0.f;
 	static constexpr float RouteLoadDuration = 2.4f;
+	bool bRouteLoadSettling = false;
+	float RouteLoadElapsed = 0.f;
+	float RouteLoadStable = 0.f;
+	int64 RouteLoadLastGrass = -1;
+	int64 CountResidentGrass() const;
 	FString RouteLoadTitle;
 	float CurrentRain = 0.f;
 	float CurrentWet = 0.f;

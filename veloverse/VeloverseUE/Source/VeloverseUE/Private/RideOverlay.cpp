@@ -956,18 +956,36 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	{
 		PaintDock(P, Dock, Accent);
 	}
-	// ---- Route-switch streaming curtain: hides grass/Nanite pop-in while the new route settles ----
+	// ---- Route-switch streaming curtain: holds until landscape grass actually settles, then fades out ----
 	if (Pawn->RouteLoadTimer > 0.f)
 	{
-		const float Alpha = FMath::Clamp(Pawn->RouteLoadTimer / 0.65f, 0.f, 1.f);
-		const float Progress = 1.f - FMath::Clamp(Pawn->RouteLoadTimer / ARidePawn::RouteLoadDuration, 0.f, 1.f);
+		const float Alpha = Pawn->bRouteLoadSettling ? 1.f : FMath::Clamp(Pawn->RouteLoadTimer / 0.65f, 0.f, 1.f);
+		const float T = Pawn->RouteLoadElapsed;
+		// Smooth asymptotic fill while grass streams in, snapping cleanly to 100% as it fades out.
+		const float Progress = Pawn->bRouteLoadSettling
+		    ? FMath::Clamp(0.10f + 0.84f * (1.f - FMath::Exp(-T * 0.55f)), 0.08f, 0.94f)
+		    : 1.f;
 		P.Rect(0.f, 0.f, W, H, Hex(0x0B0E0D, 0.96f * Alpha));
 		const FString Title = Pawn->RouteLoadTitle.IsEmpty() ? FString(TEXT("Loading route")) : Pawn->RouteLoadTitle;
-		P.Text(W * 0.5f, H * 0.45f, Title, P.Serif(38.f), WithAlpha(Ink, Alpha), EAlign::Centre);
-		const float BarW = 280.f, BarH = 5.f;
-		const float BarX = (W - BarW) * 0.5f, BarY = H * 0.45f + 28.f;
+		P.Text(W * 0.5f, H * 0.44f, Title, P.Serif(38.f), WithAlpha(Ink, Alpha), EAlign::Centre);
+		const float BarW = 320.f, BarH = 6.f;
+		const float BarX = (W - BarW) * 0.5f, BarY = H * 0.44f + 30.f;
 		P.Round(BarX, BarY, BarW, BarH, 3.f, Hex(0xF4F1EA, 0.14f * Alpha));
-		P.Round(BarX, BarY, BarW * FMath::Clamp(Progress, 0.06f, 1.f), BarH, 3.f, WithAlpha(Accent, Alpha));
+		const float FillW = BarW * Progress;
+		P.Round(BarX, BarY, FillW, BarH, 3.f, WithAlpha(Accent, Alpha));
+		if (Pawn->bRouteLoadSettling)
+		{
+			// Subtle travelling shimmer along the active bar so the rider sees live loading progress.
+			const float ShimmerW = 64.f;
+			const float Phase = FMath::Fmod(T * 1.15f, 1.f);
+			const float Sx = BarX + FMath::Max(0.f, FillW - ShimmerW) * Phase;
+			P.Round(Sx, BarY, FMath::Min(ShimmerW, FillW), BarH, 3.f, Hex(0xFFFFFF, 0.35f * Alpha));
+		}
+		const TCHAR* StageText = !Pawn->bRouteLoadSettling     ? TEXT("Ready")
+		                       : Pawn->RouteLoadElapsed < 0.7f ? TEXT("Positioning on route...")
+		                       : Pawn->RouteLoadLastGrass <= 0 ? TEXT("Streaming terrain & foliage...")
+		                                                       : TEXT("Growing roadside grass...");
+		P.Text(W * 0.5f, BarY + 30.f, StageText, P.Font("Medium", 15.f), WithAlpha(Soft, 0.85f * Alpha), EAlign::Centre);
 	}
 	return P.Layer;
 }
