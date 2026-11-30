@@ -223,7 +223,9 @@ void ARidePawn::CameraLook(FPostProcessSettings& Look)
 	Look.bOverride_BloomThreshold = true;
 	Look.BloomThreshold = 1.2f;
 	Look.bOverride_WhiteTemp = true;
-	Look.WhiteTemp = 5750.f;
+	// 5000 K, as the editor's stills (oc_climb.LIGHT_LOOK): the low sun lit the neutral asphalt
+	// brown and the grass chartreuse at 5750 (out/qa/v198_light2, 30 Nov).
+	Look.WhiteTemp = 5000.f;
 	Look.bOverride_ColorContrast = true;
 	Look.ColorContrast = FVector4(1.14f, 1.14f, 1.14f, 1.f);
 	Look.bOverride_FilmSlope = true;

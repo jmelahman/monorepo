@@ -2093,7 +2093,12 @@ def _level_actors(cls):
 # sky_warm 0.25: under the crowns the plain blue sky fill turned any litter violet, even a pure
 # red tint read mauve (g7p). 0.5 read brown there but turned the shaded grass olive in Greenwood
 # and the Moor (v133); 0.25 keeps it green and most of the floor's warmth (g7t).
+# temp 5000: the asphalt scan is neutral (R/B 1.08) but the 16-degree sun through the atmosphere lit
+# the road brown (1.67) and the grass chartreuse. 5000 K took the road to 1.2-1.4 and kept the
+# low sun's long shadows; a 21-degree sun did the same colour but shortened them (Gemini's pick,
+# out/qa/v198_light2, 30 Nov). The material's own darken/warm only moved it to 1.64.
 LIGHT_LOOK = {
+    "temp": 5000,
     "sun": 6.0,
     "sky": 1.6,
     "sky_warm": 0.25,
