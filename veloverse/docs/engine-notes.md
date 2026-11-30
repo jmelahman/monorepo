@@ -155,7 +155,12 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   Until it's found: one variant per look, `restart` before each, and no other big jobs while a
   step shoots. `oc_server.py` holds a queued job while under 6 GB is free, except a restart
   (`87d220b9`): before that, a restart queued after a 4-still look sat behind 4.5 GB free and
-  timed out its step, twice.
+  timed out its step, twice. A restart that times out against a booting editor is withdrawn
+  (`d3e1cab7`), so it can't quit the next editor. Even one variant per editor dies when the
+  look re-shoots its base first: 4 stills, then the variant's MI save (h9d_zzzz{g,h}). Shoot a
+  variant alone with `look --no-stills` once the base is on disk. Swap (30 Nov): the user
+  added an 8 GB `/swapfile` (priority 10) on the host beside the 4 GB zram (priority 100);
+  swap is the host's, so add it there, not inside the container.
 - `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
