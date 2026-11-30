@@ -24,6 +24,7 @@ Everything is done in bands of rows: a whole-map float array is 264 MB, and the 
 running beside this.
 """
 
+import itertools
 import json
 import math
 import os
@@ -1505,8 +1506,11 @@ def mesh_run(
     wear=None,
     sand=None,
     lift=None,
+    deck=None,
 ):
-    """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A path
+    """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A
+    bridge span where `deck` (a mask per point) holds is the raised trail's deck, built as the
+    trail (M_Trail) rather than a road bridge. A path
     has none where `sand` (a mask per point) is set: the ground draws it there. `lift` (0..1 per
     point) takes back that share of a path's PATH_SINK, where it meets an asphalt pad."""
     n = len(centre)
@@ -1520,13 +1524,25 @@ def mesh_run(
             elif s and start is not None:
                 if i - 1 > start:
                     mesh_run(
-                        centre, a + start, a + i - 1, surface, spans, count, sink, wear, None, lift
+                        centre,
+                        a + start,
+                        a + i - 1,
+                        surface,
+                        spans,
+                        count,
+                        sink,
+                        wear,
+                        None,
+                        lift,
+                        deck,
                     )
                 start = None
         return
     for kind, c, d in split_at_bridges(a, b, spans, n):
-        here = "bridge" if kind else surface
         idxs = [k % n for k in range(c, d + 1)]
+        here = surface
+        if kind:
+            here = "trail" if deck is not None and deck[idxs[len(idxs) // 2]] else "bridge"
         run = [(x, y, z - sink) for x, y, z in (centre[k] for k in idxs)]
         worn = None if wear is None else [wear[k] for k in idxs]
         path = here == "path"
@@ -1546,7 +1562,40 @@ def mesh_run(
 # The raised trail through the city (make_chain's "elevated" edges): where the deck stands more
 # than DECK_FILL m up, the ground keeps its own height under it (the walls and spans of
 # make_features' deck_trail hold it up), and its road is built as a deck, with no shoulders.
+# The deck is the 606's trail (M_Trail: concrete, rubber shoulders, a yellow dashed line), not a
+# road bridge: v199 built it as one, white lane lines and all (Gemini: a wide road, not a bike
+# trail), railed both sides (deck_rails) since the walls' tops stop level with it.
 DECK_FILL = 1.0
+
+
+def deck_rails(net, raise_by):
+    """trail.json's posts, spans and lamps (cm) along the raised trail's deck, both sides."""
+    posts, spans, lamps = [], [], []
+    step = int(TRAIL_POST_EVERY)
+    for eid, e in net.edges.items():
+        if raise_by[eid] is None:
+            continue
+        deck = (raise_by[eid] > DECK_FILL) & ~e.bridge
+        for a, b in edge_spans(deck):
+            if b - a < 10:
+                continue
+            xyz = e.xyz[a : b + 1]
+            ahead = np.gradient(xyz[:, :2], axis=0)
+            ahead /= np.maximum(np.hypot(ahead[:, 0], ahead[:, 1]), 1e-6)[:, None]
+            left = np.stack([ahead[:, 1], -ahead[:, 0]], 1)
+            ks = [*range(0, len(xyz) - 1, step), len(xyz) - 1]
+            for side in (1.0, -1.0):
+                row = []
+                for k in ks:
+                    x, y = xyz[k, :2] + left[k] * side * (mi.ROAD_HALF + TRAIL_RAIL_OUT)
+                    row.append([float(x * 100), float(y * 100), float(xyz[k, 2] * 100)])
+                posts += [[*q, 0.0] for q in row]
+                spans += [[*q, *r] for q, r in itertools.pairwise(row)]
+            for k in range(TRAIL_LAMP_EVERY // 2, len(xyz), TRAIL_LAMP_EVERY):
+                x, y = xyz[k, :2] + left[k] * (mi.ROAD_HALF + TRAIL_LAMP_OUT)
+                yaw = math.degrees(math.atan2(-left[k, 1], -left[k, 0]))
+                lamps.append([float(x * 100), float(y * 100), float(xyz[k, 2] * 100), yaw])
+    return {"posts": posts, "spans": spans, "lamps": lamps}
 
 
 # The Lakefront (make_chain's "lakefront" edges, on the bay's shore; Gemini's plan review, 30
@@ -2432,8 +2481,11 @@ def main():
                 start = k
         runs.append((each[start], start, k1))
         for kind, a, b in runs:
-            decked = e.bridge if raise_by[eid] is None else e.bridge | (raise_by[eid] > DECK_FILL)
-            mesh_run(centre, a, b, kind, edge_spans(decked), count, 0.0, wear, esand[eid], lift)
+            deck = None if raise_by[eid] is None else (raise_by[eid] > DECK_FILL) & ~e.bridge
+            decked = e.bridge if deck is None else e.bridge | deck
+            mesh_run(
+                centre, a, b, kind, edge_spans(decked), count, 0.0, wear, esand[eid], lift, deck
+            )
     # Each junction's pad.
     pad_wear = {}
     for n in pads:
@@ -2450,6 +2502,8 @@ def main():
         count[surface] += 1
     with open(f"{OUT}/trail.json", "w") as f:
         dressing = trail_dressing(line, trail_mask(plan, line), bridge_spans(bridge))
+        for key, items in deck_rails(net, raise_by).items():
+            dressing[key] += items
         wide = unary_union([p.buffer(1.0) for p in pads.values()])
         dressing["lamps"] = [
             q for q in dressing["lamps"] if not wide.contains(Point(q[0] / 100, q[1] / 100))
