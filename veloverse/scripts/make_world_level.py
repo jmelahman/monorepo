@@ -1977,6 +1977,7 @@ def grade_town(h, town):
     for (a, b), up, below in (
         (TOWN_GUTTER, 0.0, 0.14),
         (TOWN_CURB, TOWN_CURB_UP, 0.10),
+        ((TOWN_CURB[1], TOWN_WALK[0]), None, 0.10),  # the parkway's turf strip
         (TOWN_WALK, None, 0.10),
     ):
         for off in np.linspace(a, b, 3):
@@ -2211,7 +2212,9 @@ def town_strips(town, lots):
     3.5 m texel can't interpolate."""
     xyz, nrm = town["xyz"][:, :2], town["normal"]
     out = []
-    for lo, hi in ((TOWN_GUTTER[0], TOWN_CURB[1]), TOWN_WALK):
+    # The parkway too: make_features lays its own turf strip there, with its own blades, over
+    # ground 0-40 cm under it, whose blades would poke through it.
+    for lo, hi in ((TOWN_GUTTER[0], TOWN_CURB[1]), (TOWN_CURB[1], TOWN_WALK[0]), TOWN_WALK):
         out.append((xyz + nrm * ((lo + hi) / 2), (hi - lo) / 2))
     for lot in lots:
         for key, half in (("walk", TOWN_WALK_W / 2), ("drive", TOWN_DRIVE / 2)):
@@ -2591,6 +2594,7 @@ def main():
                     "drive_w": TOWN_DRIVE,
                     "lots": lots,
                     "trees": street_trees,
+                    "lamps": street_lamps,
                 },
             },
             f,

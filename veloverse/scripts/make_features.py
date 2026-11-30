@@ -1540,6 +1540,17 @@ def _copy_harbour_kit(out, name, fallback_fn):
 TOWN_CHUNK = 120  # m of Harbour Town street per mesh
 TOWN_JOINT = 1.5  # m between the sidewalk's tooled joints
 TOWN_SKIRT = 0.35  # m the slabs reach below their tops, hiding the ground's 7 m facets
+# The parkway between the curb and the sidewalk (Gemini, 30 Nov, out/qa/curb_4b): its own turf
+# strip, as the 7 m ground can't step up to the curb within its 2 m and left the curb's back
+# standing as a 30-40 cm wall (feat_street_walk, v193). Its edges sit PARK_RECESS under the
+# concrete either side, its middle crowned PARK_CROWN, with a PARK_EDGE soil seam at each edge;
+# short turf blades grow on it, PARK_BLADES a square metre.
+PARK_RECESS = 0.03
+PARK_CROWN = 0.025
+PARK_EDGE = 0.07
+PARK_BLADES = 5.0
+PARK_BLADE = "/Game/Climb/Blades/blade_short/blade_short_{}/StaticMeshes/SM_blade_short_{}"
+CUT_LIP = 0.2  # of the curb's rise left across a drive's cut: a ~3 cm lip, not flush (Gemini)
 
 
 def _rows(part, origin, path, normal, rows):
@@ -1621,7 +1632,7 @@ def main_street(out, g, road, rng, taken, street_trees):
     out.group("TownStreet", cull=60000, shadows=True)
     z = xyz[:, 2]
     one = np.ones(len(s))
-    curb_top = z + 0.02 + up * hc
+    curb_top = z + 0.02 + up * np.maximum(hc, CUT_LIP)
     # Street to inland: the pan dished 3 cm, the curb's face, top and back, then the walk.
     kerb = [
         (g0 * one, z - 0.15),
@@ -1633,6 +1644,41 @@ def main_street(out, g, road, rng, taken, street_trees):
         (c1 * one, curb_top - TOWN_SKIRT),
     ]
     walk_top = lot_z(z, (w0 + w1) / 2)
+
+    # The parkway's top across it, flaring at each cut down to the drive's apron (drive_z) so
+    # no turf edge stands over it.
+    def apron(d):
+        ramp = np.clip((d - c0) / (w0 - c0), 0.0, 1.0)
+        return z + 0.02 + (lot_z(z, d) - z - 0.02) * ramp
+
+    def park_z(d, lift=0.0):
+        full = lot_z(z, d) - PARK_RECESS + lift
+        return apron(d) + (full - apron(d)) * hc
+
+    pa, pb = c1 + 0.005, w0 - 0.005
+    pm = (pa + pb) / 2
+    soil_rows = (
+        [
+            (pa * one, park_z(pa) - TOWN_SKIRT),
+            (pa * one, park_z(pa)),
+            ((pa + PARK_EDGE) * one, park_z(pa + PARK_EDGE, 0.006)),
+        ],
+        [
+            ((pb - PARK_EDGE) * one, park_z(pb - PARK_EDGE, 0.006)),
+            (pb * one, park_z(pb)),
+            (pb * one, park_z(pb) - TOWN_SKIRT),
+        ],
+    )
+    turf_rows = [
+        ((pa + PARK_EDGE) * one, park_z(pa + PARK_EDGE, 0.006)),
+        (pm * one, park_z(pm, PARK_CROWN)),
+        ((pb - PARK_EDGE) * one, park_z(pb - PARK_EDGE, 0.006)),
+    ]
+    # The parkway's runs, between the drives (hc 0 over each drive's own width).
+    has = hc > 0.0
+    edges = np.flatnonzero(np.diff(np.r_[0, has.astype(int), 0]))
+    starts, ends = edges[::2], edges[1::2]
+    park_runs = [(max(a - 1, 0), min(b, len(s) - 1)) for a, b in zip(starts, ends, strict=True)]
     walk = [
         (w0 * one, lot_z(z, w0) - TOWN_SKIRT),
         (w0 * one, lot_z(z, w0)),
@@ -1649,6 +1695,15 @@ def main_street(out, g, road, rng, taken, street_trees):
         joint = mesh.part("joint")
         for rows in (kerb, walk):
             _rows(conc, origin, xyz[sl], nrm[sl], [(a[sl], b[sl]) for a, b in rows])
+        turf, soil = mesh.part("turf"), mesh.part("soil")
+        for a, b in park_runs:
+            a, b = max(a, i0), min(b, i1 - 1)
+            if b <= a:
+                continue
+            ps = slice(a, b + 1)
+            _rows(turf, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in turf_rows])
+            for rows in soil_rows:
+                _rows(soil, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in rows])
         # Tooled expansion joints across the sidewalk, 18 mm wide, following the 2% cross-slope
         # per corner so the inland side is never buried under the slab.
         for sj in np.arange(math.ceil(s[i0] / TOWN_JOINT) * TOWN_JOINT, s[i1 - 1], TOWN_JOINT):
@@ -1668,6 +1723,29 @@ def main_street(out, g, road, rng, taken, street_trees):
         out.gltf(name, mesh)
         out.add("TownStreet", name, *origin)
         chunks += 1
+    # Short turf on the parkway: rows across it, jittered, at its top; not over the drives'
+    # flares, nor at the street trees and lamps.
+    out.group("TownTurf", cull=6000, shadows=False)
+    posts = np.array([p[:2] for p in town["trees"] + town.get("lamps", [])]).reshape(-1, 2)
+    posts = cKDTree(posts) if len(posts) else None
+    across = round((pb - pa - 2 * PARK_EDGE) * PARK_BLADES**0.5)
+    step = 1.0 / PARK_BLADES**0.5
+    blades = 0
+    for si in np.arange(s[0], s[-1], step):
+        k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
+        if hc[k] < 0.9:
+            continue
+        for j in range(across):
+            d = pa + PARK_EDGE + (j + rng.uniform(0.2, 0.8)) * step
+            p = xyz[k, :2] + nrm[k] * d + rng.normal(0.0, 0.12, 2)
+            if posts is not None and posts.query(p)[0] < 0.5:
+                continue
+            crown = PARK_CROWN * (1 - abs(d - pm) / (pm - pa))
+            zb = float(lot_z(xyz[k, 2], d)) - PARK_RECESS + crown - 0.01
+            v = "ABC"[int(rng.integers(3))]
+            sc = float(rng.uniform(0.8, 1.1))
+            out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+            blades += 1
     # Front walks and drives, one mesh, with scored expansion joints matching the sidewalk.
     origin = tuple(float(v) for v in xyz[len(xyz) // 2])
     mesh = gltf_writer.Mesh()
@@ -1754,7 +1832,8 @@ def main_street(out, g, road, rng, taken, street_trees):
     out.views.append(["feat_street_end", [*eye, xyz[k, 2] + 22.0], [*aim, xyz[k2, 2] + 2.0]])
     print(
         f"main street: {chunks} street meshes, {len(lots)} houses, "
-        f"{sum(1 for lot in lots if lot['drive'])} drives, {len(town['trees'])} trees",
+        f"{sum(1 for lot in lots if lot['drive'])} drives, {len(town['trees'])} trees, "
+        f"{len(park_runs)} parkway runs with {blades} turf clumps",
         flush=True,
     )
     return near
@@ -2685,6 +2764,10 @@ TEXTURES = {
     "stone": ["japanese_stone_wall", 2.4, [1.0, 1.0, 1.0]],
     "siding": ["weathered_plank_siding", 1.8, [1.4, 1.35, 1.3]],
     "boards": ["dark_wooden_planks", 1.5, [1.0, 1.0, 1.0]],
+    # The town's parkway (main_street): turf under its blades, darker than the yards' as the
+    # blades' roots are (AGENTS.md rule 2), and the edger's soil seam along the concrete.
+    "turf": ["leafy_grass", 1.0, [0.62, 0.66, 0.5]],
+    "soil": ["brown_mud", 0.8, [0.75, 0.7, 0.65]],
 }
 # Each island's hamlet: its stretch on the default ride, the walls and roof its cottages take,
 # and how many to try for.

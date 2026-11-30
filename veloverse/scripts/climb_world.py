@@ -1955,6 +1955,21 @@ def _stage_hashes():
     }
 
 
+def _turf_blade(folder):
+    """MI_Blade for blades placed as features, on the town's parkway: with no road fold, as
+    the parkway sits inside the town's fold map (make_world_level.town_strips), which folds the
+    ground's own blades under it. One per build."""
+    if folder not in _TURF:
+        parent = unreal.load_asset("/Game/Climb/Blades/MI_Blade")
+        _TURF[folder] = lib.instance(
+            "MI_BladeTurf", parent, folder, scalars={"Road clear": -1.0, "Road lean": 0.0}
+        )
+    return _TURF[folder]
+
+
+_TURF = {}
+
+
 def features(paints):
     """features.json (make_features.py): the bridges, harbour, wind farm, power lines and rock
     formations. Kit meshes and the Megascans rocks go into instanced groups; the turbines'
@@ -1990,6 +2005,8 @@ def features(paints):
                 continue
             if source.startswith("/Engine/"):  # the quay's cubes: concrete
                 materials[mesh.get_path_name()] = {0: paints["concrete"]}
+            if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
+                materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
         meshes[key] = mesh
     groups = {name: lib.Instances(f"Features/{name}") for name in spec["groups"]}
     count = 0
