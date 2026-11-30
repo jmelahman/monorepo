@@ -3,10 +3,10 @@
 #include "FitFile.h"
 #include "Progress.h"
 #include "RideImport.h"
+#include "StravaUpload.h"
 
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
-#include "GenericPlatform/GenericPlatformHttp.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformMisc.h"
@@ -781,7 +781,9 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 	}
 
 	// If no Strava API token is configured yet, open Strava's upload page + reveal the .fit folder.
-	if (AccessToken.IsEmpty() && (ClientId.IsEmpty() || ClientSecret.IsEmpty() || RefreshToken.IsEmpty()))
+	const Veloverse::Strava::EAuth Auth = Veloverse::Strava::ChooseAuth(
+	    TCHAR_TO_UTF8(*AccessToken), TCHAR_TO_UTF8(*ClientId), TCHAR_TO_UTF8(*ClientSecret), TCHAR_TO_UTF8(*RefreshToken));
+	if (Auth == Veloverse::Strava::EAuth::Browser)
 	{
 		FPlatformProcess::LaunchURL(TEXT("https://www.strava.com/upload/select"), nullptr, nullptr);
 		FPlatformProcess::ExploreFolder(*FPaths::GetPath(FitPath));
@@ -799,27 +801,11 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 	auto PostFit = [FitBytes = MoveTemp(FitBytes), FitName = FPaths::GetCleanFilename(FitPath), RouteTitle,
 	                Finish](const FString& Token) mutable
 	{
-		const FString Boundary = TEXT("----VeloverseStravaBoundary7MA4YWxkTrZu0gW");
-		TArray<uint8> Body;
-		auto AppendStr = [&Body](const FString& S)
-		{
-			const FTCHARToUTF8 Utf8(*S);
-			Body.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
-		};
-		auto AddField = [&](const FString& Name, const FString& Val)
-		{
-			AppendStr(FString::Printf(TEXT("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"),
-			                          *Boundary, *Name, *Val));
-		};
-		AddField(TEXT("data_type"), TEXT("fit"));
-		AddField(TEXT("name"), RouteTitle.IsEmpty() ? TEXT("Veloverse Ride") : RouteTitle);
-		AddField(TEXT("trainer"), TEXT("1"));
-		AppendStr(FString::Printf(
-		    TEXT("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
-		         "Content-Type: application/octet-stream\r\n\r\n"),
-		    *Boundary, *FitName));
-		Body.Append(FitBytes);
-		AppendStr(FString::Printf(TEXT("\r\n--%s--\r\n"), *Boundary));
+		const std::vector<uint8_t> Fit(FitBytes.GetData(), FitBytes.GetData() + FitBytes.Num());
+		const std::vector<uint8_t> Bytes =
+		    Veloverse::Strava::UploadBody(TCHAR_TO_UTF8(*RouteTitle), TCHAR_TO_UTF8(*FitName), Fit);
+		TArray<uint8> Body(Bytes.data(), static_cast<int32>(Bytes.size()));
+		const FString Boundary = UTF8_TO_TCHAR(Veloverse::Strava::Boundary);
 
 		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
 		Req->SetURL(TEXT("https://www.strava.com/api/v3/uploads"));
@@ -858,20 +844,18 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 	};
 
 	// Refresh OAuth token first when refresh credentials are provided.
-	if (!ClientId.IsEmpty() && !ClientSecret.IsEmpty() && !RefreshToken.IsEmpty())
+	if (Auth == Veloverse::Strava::EAuth::Refresh)
 	{
 		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> RefReq = FHttpModule::Get().CreateRequest();
 		RefReq->SetURL(TEXT("https://www.strava.com/oauth/token"));
 		RefReq->SetVerb(TEXT("POST"));
 		RefReq->SetTimeout(20.f);
 		RefReq->SetHeader(TEXT("Content-Type"), TEXT("application/x-www-form-urlencoded"));
-		RefReq->SetContentAsString(FString::Printf(
-		    TEXT("client_id=%s&client_secret=%s&grant_type=refresh_token&refresh_token=%s"),
-		    *FGenericPlatformHttp::UrlEncode(ClientId), *FGenericPlatformHttp::UrlEncode(ClientSecret),
-		    *FGenericPlatformHttp::UrlEncode(RefreshToken)));
+		RefReq->SetContentAsString(UTF8_TO_TCHAR(Veloverse::Strava::RefreshForm(
+		    TCHAR_TO_UTF8(*ClientId), TCHAR_TO_UTF8(*ClientSecret), TCHAR_TO_UTF8(*RefreshToken)).c_str()));
 		RefReq->OnProcessRequestComplete().BindLambda(
-		    [ConfigPath, Cfg, PostFit = MoveTemp(PostFit), Finish](FHttpRequestPtr, FHttpResponsePtr Resp,
-		                                                           bool bConnected) mutable
+		    [ConfigPath, Cfg, AccessToken, PostFit = MoveTemp(PostFit), Finish](FHttpRequestPtr, FHttpResponsePtr Resp,
+		                                                                        bool bConnected) mutable
 		    {
 			    FString NewAccess, NewRefresh;
 			    if (bConnected && Resp.IsValid() && Resp->GetResponseCode() == 200)
@@ -885,6 +869,13 @@ void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& R
 			    }
 			    if (NewAccess.IsEmpty())
 			    {
+				    // A refresh that fails (offline Strava, a revoked app) can still upload with a
+				    // stored access token that hasn't expired; Strava's reply says if it has.
+				    if (!AccessToken.IsEmpty())
+				    {
+					    PostFit(AccessToken);
+					    return;
+				    }
 				    Finish(false, TEXT("Strava token refresh failed."));
 				    return;
 			    }

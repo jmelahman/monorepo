@@ -728,11 +728,35 @@ inline bool ParseGpxRide(const std::string& Xml, FImportedRide& Out)
 		Out.Name = ImportDetail::UnescapeXml(ExtractLocalTag(Xml, "name"));
 	}
 
+	// The next <trkpt ...> from Pos, with or without a namespace prefix (<gpx:trkpt>), and its tag
+	// name as written, so its close can be matched.
+	auto FindTrkpt = [&Xml](size_t From, std::string& FullTag) -> size_t
+	{
+		for (size_t P = Xml.find('<', From); P != std::string::npos; P = Xml.find('<', P + 1))
+		{
+			size_t NameEnd = P + 1;
+			while (NameEnd < Xml.size() && (std::isalnum(static_cast<unsigned char>(Xml[NameEnd])) ||
+			                                Xml[NameEnd] == ':' || Xml[NameEnd] == '_' || Xml[NameEnd] == '-'))
+			{
+				++NameEnd;
+			}
+			const std::string Tag = Xml.substr(P + 1, NameEnd - (P + 1));
+			const size_t Colon = Tag.rfind(':');
+			if ((Colon == std::string::npos ? Tag : Tag.substr(Colon + 1)) == "trkpt")
+			{
+				FullTag = Tag;
+				return P;
+			}
+		}
+		return std::string::npos;
+	};
+
 	std::vector<ImportDetail::FRawPoint> Raw;
 	size_t Pos = 0;
+	std::string TrkptTag;
 	while (true)
 	{
-		const size_t Start = Xml.find("<trkpt", Pos);
+		const size_t Start = FindTrkpt(Pos, TrkptTag);
 		if (Start == std::string::npos)
 		{
 			break;
@@ -751,13 +775,14 @@ inline bool ParseGpxRide(const std::string& Xml, FImportedRide& Out)
 		}
 		else
 		{
-			const size_t End = Xml.find("</trkpt>", TagEnd + 1);
+			const std::string Close = "</" + TrkptTag + ">";
+			const size_t End = Xml.find(Close, TagEnd + 1);
 			if (End == std::string::npos)
 			{
 				break;
 			}
 			Body = Xml.substr(TagEnd + 1, End - (TagEnd + 1));
-			Pos = End + 8;
+			Pos = End + Close.size();
 		}
 
 		ImportDetail::FRawPoint Pt;
