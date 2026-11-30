@@ -108,6 +108,7 @@ LAKEFRONT_SMOOTH = 40.0  # m: each round's smoothing of a lakefront edge
 # node (3.5% at the steepest, over the ground's own fall); LIFTED nodes are on the deck, and
 # every other edge leaving one ramps down from it.
 DECK = 5.1
+DECK_FLAT = 500.0  # m: the window the deck's level is smoothed over (see heights)
 RAMP = 220.0
 LIFTED = {"J606_N"}
 COAST_IN = 28.0
@@ -836,7 +837,16 @@ def heights(h, xy, bridges, ends, max_grade=0.090, lift=None):
         # The deck follows the ground as the city grades it (make_world_level's CITY_SMOOTH),
         # so it stands about DECK over the streets that pass under it.
         ground = mi.smooth(sample(ndimage.gaussian_filter(h, 70 / SPACING), xy), 4, False)
-        z = np.where(lift > 0, ground + lift, z)
+        # Flatter (the user, 30 Nov): it climbed 25-28 m over 2.5 km on the ground's swells.
+        # It rides a smoothed upper envelope of ground + lift, so it never drops under its
+        # clearance, eased back to ground + lift down each ramp by the lift's share of DECK.
+        top = ground + lift
+        win = int(DECK_FLAT / STEP) | 1
+        env = ndimage.maximum_filter1d(top, win, mode="nearest")
+        env = ndimage.gaussian_filter1d(env, DECK_FLAT / 2 / STEP, mode="nearest")
+        env = np.maximum(env, top)
+        share = np.clip(lift / DECK, 0.0, 1.0)
+        z = np.where(lift > 0, top + (env - top) * share, z)
     z[0], z[-1] = ends
     n = len(z)
     for a, b in bridges:
