@@ -1620,6 +1620,9 @@ def _slab(part, origin, a, b, half, z_at, lift=0.01, step=0.5):
     _rows(part, origin, np.column_stack([path, top]), normal, rows)
 
 
+TOWN_FLAT = "chicago_walkup_8m_3f"  # the town's detached lots' kit (see main_street)
+
+
 def main_street(out, g, road, rng, taken, street_trees):
     """Harbour Town's main street on the ridden lakefront road, from routes.json's "town"
     (make_world_level.py): the gutter pan and curb, cut at each drive; a scored sidewalk
@@ -1816,11 +1819,26 @@ def main_street(out, g, road, rng, taken, street_trees):
             _slab_joints((ax, ay), (bx, by), town["drive_w"] / 2, drive_z, 0.004, 2.2)
     out.gltf("town_walks", mesh)
     out.add("TownStreet", "town_walks", *origin)
-    # The houses: the kits' own scale, facing the street.
+    # The houses: the kits' own scale, facing the street. The detached harbour kits read as
+    # timbered Tudor cottages, not Chicago (v199): a lakefront greystone three-flat stands on
+    # each of their lots instead, its front where theirs was and its extra depth behind.
+    flat = (
+        TOWN_FLAT
+        if _copy_kit_dir(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT, CITY_KIT_ALBEDO)
+        else None
+    )
     for lot in lots:
         x, y, zb = lot["xyz"]
-        out.add("HarbourTown", lot["kit"], x, y, zb, lot["yaw"], 1.0, mark=(240, 175, 80))
-        reach = math.hypot(lot["w"], lot["d"]) / 2
+        kit, depth, yaw = lot["kit"], lot["d"], lot["yaw"]
+        if flat and kit.startswith("harbour_house_"):
+            # The lot's yaw is atan2(n.x, -n.y), n pointing away from the street; the harbour
+            # kits face it with CITY_KITS' sign +1, the walk-ups with -1, so turned half round.
+            kit, depth, yaw = flat, CITY_KITS[flat][2], lot["yaw"] + 180.0
+            back = math.radians(lot["yaw"])
+            x += math.sin(back) * (depth - lot["d"]) / 2
+            y -= math.cos(back) * (depth - lot["d"]) / 2
+        out.add("HarbourTown", kit, x, y, zb, yaw, 1.0, mark=(240, 175, 80))
+        reach = math.hypot(lot["w"], depth) / 2
         taken.append((x, y, reach))
         out.clear.append([round(x, 1), round(y, 1), round(reach + 2.0, 1)])
     # Street trees in the parkway, smaller than the park's; grounded to actual terrain g.z and
