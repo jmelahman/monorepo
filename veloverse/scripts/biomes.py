@@ -222,6 +222,8 @@ PRESETS["world"] = {
         # Warm natural coastal beach sand instead of dark mud; wet waterline darker.
         "Sand": (0.40, 0.34, 0.23),
         "Sand mix": (0.24, 0.21, 0.17),
+        # Grey granite, not LOOK_TINTS' warm (0.45, 0.42, 0.37), which read as beige clay.
+        "Rock": (0.2, 0.2, 0.21),
     },
     "LOOK_GREYS": {
         "Desert": 0.4,
@@ -252,9 +254,11 @@ PRESETS["world"] = {
     "STEEP": {
         "Desert": (0.85, 0.7, 0.55),
         "Sand": (0.9, 0.85, 0.75),
-        "Rock": (0.7, 0.68, 0.64),
+        # 30 Nov (h9a, Gemini): darker and a little cooler, with no strata bands, so the cliff
+        # walls read as grey crag, not striped tan sandstone (out/qa/harbor_plan/rock_*.jpg).
+        "Rock": (0.85, 0.85, 0.88),
     },
-    "STRATA": {"Rock": 0.25},
+    "STRATA": {"Rock": 0.0},
     # 15 Nov (gap 10, out/qa/wf_*): Red Sands' mud patches fade at their edge, not chequered by
     # the mud scan's tiled height; the rock's border wanders off the paint's 7 m samples; the far
     # grass is dimmer on slopes, where it read lime in the sun; and the faces' scans are sampled

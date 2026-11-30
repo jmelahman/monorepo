@@ -810,6 +810,11 @@ PROP_LOOK = {
     # The birch's leaves read neon lime against the beech (G3): dark olive + low translucency
     # sits them naturally beside the beech without backlit glow (g8e_birch_leaf: olive winner).
     "birch_leaf": {"Tint": (0.30, 0.34, 0.26), "TranslucencyTint": (0.06, 0.08, 0.04)},
+    # Neutral, so a --prop-param trial on them (h9a, 30 Nov: saved before the editor crashed) is
+    # undone by the next look or build.
+    "pine_leaf": {"Tint": (1.0, 1.0, 1.0)},
+    "windpine_leaf": {"Tint": (1.0, 1.0, 1.0)},
+    "birch_bark": {"Tint": (1.0, 1.0, 1.0)},
 }
 
 
@@ -1251,8 +1256,9 @@ HEATH_LOOK = {
     "Variation": 0.6,
     "Dry share": 0.35,
     "Dry colour": (0.32, 0.25, 0.11),
-    # (0.3, 0.09, 0.22) bleached to pale magenta in full sun.
-    "Seed colour": (0.15, 0.04, 0.12),
+    # (0.3, 0.09, 0.22) bleached to pale magenta in full sun; (0.15, 0.04, 0.12) still read neon
+    # pink on the Moor (h9a, 30 Nov).
+    "Seed colour": (0.07, 0.035, 0.055),
     "Translucency": (0.1, 0.1, 0.03),
     "Wind": 1.5,
     # Heath cushions/tussocks are scaled 0.8-1.85x (much wider than meadow blades); push their
