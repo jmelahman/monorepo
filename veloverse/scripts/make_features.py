@@ -1758,7 +1758,7 @@ def main_street(out, g, road, rng, taken, street_trees):
     # Short turf on the parkway, scattered at random over it (rows across it showed as stripes
     # of tufts on bare soil in v199) at its top; not over the drives' flares, nor at the street
     # trees and lamps.
-    out.group("TownTurf", cull=6000, shadows=False)
+    out.group("TownTurf", cull=7000, shadows=False)  # the landscape's mid blades' end cull
     posts = np.array([p[:2] for p in town["trees"] + town.get("lamps", [])]).reshape(-1, 2)
     posts = cKDTree(posts) if len(posts) else None
     inner = pb - pa - 2 * PARK_EDGE
