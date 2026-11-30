@@ -133,7 +133,9 @@ def tick(_delta):
         elif time.time() - T["poll"] > 1.0:
             T["poll"] = time.time()
             waiting = sorted(n for n in os.listdir(JOBS) if n.endswith(".json"))
-            if waiting and memory_gb() < LOW_MEMORY_GB:
+            # A restart frees the memory, so it never waits for it (30 Nov: two restarts sat
+            # queued behind 4.5 GB free and timed out their steps).
+            if waiting and not waiting[0][:-5].endswith("_restart") and memory_gb() < LOW_MEMORY_GB:
                 if time.time() - T["warned"] > 60:
                     T["warned"] = time.time()
                     log(f"waiting: {memory_gb():.1f} GB free, under {LOW_MEMORY_GB}")
