@@ -1575,7 +1575,7 @@ TOWN_SKIRT = 0.35  # m the slabs reach below their tops, hiding the ground's 7 m
 PARK_RECESS = 0.03
 PARK_CROWN = 0.025
 PARK_EDGE = 0.07
-PARK_BLADES = 5.0
+PARK_BLADES = 24.0  # 5 left bare soil between the tufts (v199)
 PARK_BLADE = "/Game/Climb/Blades/blade_short/blade_short_{}/StaticMeshes/SM_blade_short_{}"
 CUT_LIP = 0.2  # of the curb's rise left across a drive's cut: a ~3 cm lip, not flush (Gemini)
 
@@ -1750,29 +1750,28 @@ def main_street(out, g, road, rng, taken, street_trees):
         out.gltf(name, mesh)
         out.add("TownStreet", name, *origin)
         chunks += 1
-    # Short turf on the parkway: rows across it, jittered, at its top; not over the drives'
-    # flares, nor at the street trees and lamps.
+    # Short turf on the parkway, scattered at random over it (rows across it showed as stripes
+    # of tufts on bare soil in v199) at its top; not over the drives' flares, nor at the street
+    # trees and lamps.
     out.group("TownTurf", cull=6000, shadows=False)
     posts = np.array([p[:2] for p in town["trees"] + town.get("lamps", [])]).reshape(-1, 2)
     posts = cKDTree(posts) if len(posts) else None
-    across = round((pb - pa - 2 * PARK_EDGE) * PARK_BLADES**0.5)
-    step = 1.0 / PARK_BLADES**0.5
+    inner = pb - pa - 2 * PARK_EDGE
     blades = 0
-    for si in np.arange(s[0], s[-1], step):
+    for si in rng.uniform(s[0], s[-1], int((s[-1] - s[0]) * inner * PARK_BLADES)):
         k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
         if hc[k] < 0.9:
             continue
-        for j in range(across):
-            d = pa + PARK_EDGE + (j + rng.uniform(0.2, 0.8)) * step
-            p = xyz[k, :2] + nrm[k] * d + rng.normal(0.0, 0.12, 2)
-            if posts is not None and posts.query(p)[0] < 0.5:
-                continue
-            crown = PARK_CROWN * (1 - abs(d - pm) / (pm - pa))
-            zb = float(lot_z(xyz[k, 2], d)) - PARK_RECESS + crown - 0.01
-            v = "ABC"[int(rng.integers(3))]
-            sc = float(rng.uniform(0.8, 1.1))
-            out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
-            blades += 1
+        d = pa + PARK_EDGE + rng.uniform(0.0, inner)
+        p = xyz[k, :2] + nrm[k] * d
+        if posts is not None and posts.query(p)[0] < 0.5:
+            continue
+        crown = PARK_CROWN * (1 - abs(d - pm) / (pm - pa))
+        zb = float(lot_z(xyz[k, 2], d)) - PARK_RECESS + crown - 0.01
+        v = "ABC"[int(rng.integers(3))]
+        sc = float(rng.uniform(0.7, 1.1))
+        out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+        blades += 1
     # Front walks and drives, one mesh, with scored expansion joints matching the sidewalk.
     origin = tuple(float(v) for v in xyz[len(xyz) // 2])
     mesh = gltf_writer.Mesh()
@@ -2793,7 +2792,8 @@ TEXTURES = {
     "boards": ["dark_wooden_planks", 1.5, [1.0, 1.0, 1.0]],
     # The town's parkway (main_street): turf under its blades, darker than the yards' as the
     # blades' roots are (AGENTS.md rule 2), and the edger's soil seam along the concrete.
-    "turf": ["leafy_grass", 1.0, [0.62, 0.66, 0.5]],
+    # (0.62, 0.66, 0.5) read tan between the blades (v199, Gemini 3/10): the blades' own green.
+    "turf": ["leafy_grass", 1.0, [0.4, 0.6, 0.26]],
     "soil": ["brown_mud", 0.8, [0.75, 0.7, 0.65]],
 }
 # Each island's hamlet: its stretch on the default ride, the walls and roof its cottages take,
@@ -3820,6 +3820,8 @@ CITY_TOWERS = [
 ]
 CITY_CELL = 6.0  # m: the paving's facets, which follow the graded ground
 CITY_KERB = 0.15  # m the blocks' paving stands above the street
+PARK_TREE_AREA = 140.0  # m2 of a city park block per tree
+PARK_TREE_GAP = 7.0  # m: the least spacing between the park's trees
 CITY_CHUNK = 150.0  # m of street per slab
 CITY_TILE = 400.0  # m: the streets and paving are merged into meshes this square
 
@@ -4045,6 +4047,41 @@ def city(out, g, rng, taken):
         origin, mesh = tiles.at(c.x, c.y)
         _city_slab(mesh.part("concrete"), origin, ground, g, 0.03 + CITY_KERB)
     n_tiles = tiles.write(out)
+
+    # A park block was bare lawn between the towers (feat_city_avenue, v199): plant it as a
+    # city square, a loose grove of beech and birch kept off its sidewalk, with benches.
+    out.group("CityPark", cull=90000, shadows=True)
+    park_trees = (
+        ("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"),
+        ("/Game/Trees/birch/Birch",),
+        ("/Game/Trees/birch/Birch_21",),
+        ("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"),
+    )
+    n_park = 0
+    for b in blocks:
+        if not b["park"]:
+            continue
+        inner = b["poly"].buffer(-(city_plan.WALK["avenue"] + 3.0))
+        if inner.is_empty:
+            continue
+        x0, y0, x1, y1 = inner.bounds
+        n = int(inner.area / PARK_TREE_AREA)
+        pts = np.column_stack([rng.uniform(x0, x1, n * 3), rng.uniform(y0, y1, n * 3)])
+        kept = []
+        for x, y in pts:
+            if len(kept) >= n or not inner.contains(shapely.Point(x, y)):
+                continue
+            if any(math.hypot(x - kx, y - ky) < PARK_TREE_GAP for kx, ky in kept):
+                continue
+            kept.append((x, y))
+            parts = park_trees[int(rng.integers(len(park_trees)))]
+            sc = float(rng.uniform(0.7, 1.0))
+            yaw = float(rng.uniform(0, 360))
+            for mesh_path in parts:
+                out.add("CityPark", mesh_path, x, y, float(g.z(x, y)) - 0.18 * sc, yaw, sc)
+            taken.append((x, y, 1.5))
+            n_park += 1
+    print(f"city parks: {n_park} trees", flush=True)
 
     def place(kind, centre, face_dir, sx=1.0, sz=1.0):
         """`kind` at `centre`, its street face toward `face_dir`; False if it won't fit."""
@@ -4285,6 +4322,20 @@ def city(out, g, rng, taken):
     n_furn = 0
     n_cars = 0
     n_lamps = 0
+    # A curb face runs along its block's bounding box, so where the shore cuts a block on the
+    # diagonal its props stood out on the lawn beyond, lamps, benches and parked cars 15-35 m
+    # from any street (feat_harbour, v199): each prop needs a street beside it.
+    kerbside = shapely.union_all(
+        [
+            shapely.LineString(np.asarray(t["line"])[:, :2]).buffer(float(t["width"]) / 2 + 4.0)
+            for t in plan["streets"]
+        ]
+    )
+    shapely.prepare(kerbside)
+
+    def by_street(pt):
+        return kerbside.contains(shapely.Point(float(pt[0]), float(pt[1])))
+
     for b in blocks:
         if b["park"]:
             continue
@@ -4312,7 +4363,7 @@ def city(out, g, rng, taken):
                 nonlocal n_furn
                 pt = start + along * s_pos
                 z_pt = float(g.z(pt[0], pt[1]))
-                if z_pt < 1.0:
+                if z_pt < 1.0 or not by_street(pt):
                     return
                 out.add(
                     "CityFurniture",
@@ -4362,7 +4413,7 @@ def city(out, g, rng, taken):
                 while s_lamp < length - 10.0:
                     lp = start + along * s_lamp
                     zl = float(g.z(lp[0], lp[1]))
-                    if zl >= 1.0:
+                    if zl >= 1.0 and by_street(lp):
                         for p in lamp_parts:
                             out.add(
                                 "CityFurniture",
@@ -4379,7 +4430,7 @@ def city(out, g, rng, taken):
                 if length >= 55.0 and rng.random() < 0.35:
                     bp = start + along * (length * 0.5) - out_dir * 1.45
                     zb = float(g.z(bp[0], bp[1]))
-                    if zb >= 1.0:
+                    if zb >= 1.0 and by_street(bp):
                         out.add(
                             "CityFurniture",
                             "city_bus_stop",
@@ -4396,7 +4447,7 @@ def city(out, g, rng, taken):
                     if rng.random() < 0.42:
                         cp_pt = start + along * s_car + out_dir * 1.85
                         zc = float(g.z(cp_pt[0], cp_pt[1]))
-                        if zc >= 1.0:
+                        if zc >= 1.0 and by_street(cp_pt):
                             # Cars' length runs along local +Y -> rotate -90 deg to match along.
                             sc_car, parts = car_assemblies[int(rng.integers(len(car_assemblies)))]
                             car_yaw = yaw_along - 90.0 + (180.0 if rng.random() < 0.15 else 0.0)
