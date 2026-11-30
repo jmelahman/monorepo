@@ -1,4 +1,4 @@
-"""Watopia-style organic 2-landmass archipelago and intersecting road-graph generator for L_World.
+"""Organic 2-landmass archipelago and intersecting road-graph generator for L_World.
 
 Replaces the symmetrical 5-oval hub-and-spokes layout with two irregular, believable landmasses
 separated by a winding northern sound:
@@ -9,8 +9,8 @@ separated by a winding northern sound:
      high mountain pass and northern fjord road to Frostholm's snow-draped Nordic ridges & chalets,
      linked to the Mainland by two hero suspension/cable-stayed bridges.
 
-The road network is a true node-and-edge graph (18 junctions, 26 edges) supporting rich Watopia-
-style loops, figure-8s, cross-island shortcuts, and an urban 606 mini-loop, while emitting the
+The road network is a true node-and-edge graph (18 junctions, 26 edges) supporting rich
+loops, figure-8s, cross-island shortcuts, and an urban 606 mini-loop, while emitting the
 exact same schema (height.npy, weights.npz, roads.json, world.json, preview*.png/jpg) that
 make_world_level.py and make_features.py consume.
 """
@@ -422,7 +422,7 @@ def erode(h, strength, seed=SEED + 77, drops=1_600_000, batch=200_000, steps=48)
     return h + moved * (strength > 0)
 
 
-# --- Watopia-style Road Graph (18 Junctions, 26 Intersecting Edges) ----------------------
+# --- Road Graph (18 Junctions, 26 Intersecting Edges) ----------------------
 
 RAW_NODES = {
     # Harbour City & 606 Urban Mini-Loop
@@ -489,7 +489,7 @@ GRAPH_EDGES = [
     ("PASS", "FJORD_N", "land", 200.0),
 ]
 
-# Diverse Watopia-style routes built from the intersecting road graph!
+# Diverse routes built from the intersecting road graph!
 # Note: "tour" MUST be first and traverse both hero bridges so make_features.py builds them.
 GRAPH_ROUTES = [
     (
