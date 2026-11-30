@@ -153,7 +153,9 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   memory" in h9a/h9d is the same squeeze seen from inside). The texture pool is capped (0.8-4.5
   GB), so the growth is elsewhere (Lumen's 8192 atlas, VSM, Nanite, grass; not yet probed).
   Until it's found: one variant per look, `restart` before each, and no other big jobs while a
-  step shoots. `oc_server.py` only checks free RAM before a job starts.
+  step shoots. `oc_server.py` holds a queued job while under 6 GB is free, except a restart
+  (`87d220b9`): before that, a restart queued after a 4-still look sat behind 4.5 GB free and
+  timed out its step, twice.
 - `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
