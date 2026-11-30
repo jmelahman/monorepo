@@ -1018,7 +1018,8 @@ def road_material():
     # on it first, raggedly, as a real country road has; the ground's colour only past it.
     gd = island.ms_texture("shared", "gravel_on_soil", "D")
     gtile = island.tile_cm("shared", "gravel_on_soil")
-    gravel = g.mul(g.mask(g.sample(gd, g.world_uv(gtile)), "rgb"), g.const(SHOULDER_GRAVEL))
+    gravel = g.mask(g.sample(gd, g.world_uv(gtile)), "rgb")
+    gravel = g.mul(gravel, g.param("shoulder tint", SHOULDER_GRAVEL))
     out_edge = g.saturate(g.mul(g.add(inside, g.mul(ragged, 0.2)), 10.0))
     colour = g.lerp(
         colour, gravel, g.mul(g.mul(out_edge, g.param("shoulder share", SHOULDER_SHARE)), wear)
