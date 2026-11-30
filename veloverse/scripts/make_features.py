@@ -1578,6 +1578,16 @@ PARK_RECESS = 0.03
 PARK_CROWN = 0.025
 PARK_EDGE = 0.07
 PARK_BLADES = 24.0  # 5 left bare soil between the tufts (v199)
+# The front yards (the user, 30 Nov: "a lot of depressions in the ground" beside the street):
+# the 7 m ground under them is held down by the gutter's and sidewalk's clearance, and sat
+# 16-26 cm under the concrete for the first 10 m, so each lawn read as a pit between the walks.
+# They get the parkway's turf too, from the sidewalk's back to YARD_BACK m (past the houses'
+# fronts at 11-14 m), its back YARD_EDGE m sloping down into the ground; only where the ground
+# under it is within YARD_FIT m of the lawn's height (not at the street's tapered ends).
+YARD_BACK = 14.5
+YARD_EDGE = 0.8
+YARD_FIT = 0.45
+YARD_BOX = ((-1, -1), (1, -1), (1, 1), (-1, 1))
 PARK_BLADE = "/Game/Climb/Blades/blade_short/blade_short_{}/StaticMeshes/SM_blade_short_{}"
 CUT_LIP = 0.2  # of the curb's rise left across a drive's cut: a ~3 cm lip, not flush (Gemini)
 
@@ -1717,6 +1727,20 @@ def main_street(out, g, road, rng, taken, street_trees):
         (w1 * one, lot_z(z, w1)),
         (w1 * one, lot_z(z, w1) - TOWN_SKIRT),
     ]
+    # The yards' runs: where the ground under the band is near the lawn's height.
+    yb = YARD_BACK - YARD_EDGE
+    fits = np.ones(len(s), bool)
+    for d in np.linspace(w1 + 0.5, YARD_BACK, 5):
+        p = xyz[:, :2] + nrm * d
+        fits &= np.abs(g.z(p[:, 0], p[:, 1]) - lot_z(z, d)) < YARD_FIT
+    fits = ndimage.binary_opening(fits, iterations=3)
+    edges = np.flatnonzero(np.diff(np.r_[0, fits.astype(int), 0]))
+    yard_runs = list(zip(edges[::2], np.minimum(edges[1::2], len(s) - 1), strict=True))
+    yard_rows = [
+        ((w1 + 0.005) * one, lot_z(z, w1 + 0.005) - PARK_RECESS),
+        (yb * one, lot_z(z, yb) - PARK_RECESS),
+        (YARD_BACK * one, lot_z(z, YARD_BACK) - TOWN_SKIRT),
+    ]
     chunks = 0
     for i0 in range(0, len(s) - 1, TOWN_CHUNK):
         i1 = min(i0 + TOWN_CHUNK, len(s) - 1) + 1
@@ -1736,6 +1760,11 @@ def main_street(out, g, road, rng, taken, street_trees):
             _rows(turf, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in turf_rows])
             for rows in soil_rows:
                 _rows(soil, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in rows])
+        for a, b in yard_runs:
+            a, b = max(a, i0), min(b, i1 - 1)
+            if b > a:
+                ps = slice(a, b + 1)
+                _rows(turf, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in yard_rows])
         # Tooled expansion joints across the sidewalk, 18 mm wide, following the 2% cross-slope
         # per corner so the inland side is never buried under the slab.
         for sj in np.arange(math.ceil(s[i0] / TOWN_JOINT) * TOWN_JOINT, s[i1 - 1], TOWN_JOINT):
@@ -1777,6 +1806,32 @@ def main_street(out, g, road, rng, taken, street_trees):
         sc = float(rng.uniform(0.7, 1.1))
         out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
         blades += 1
+    # And on the yards: off the walks, drives and houses (a lot's box, w along the street).
+    keep_off = []
+    for lot in lots:
+        for key, wid in (("walk", town["walk_w"]), ("drive", town["drive_w"])):
+            if lot[key]:
+                seg = shapely.LineString([q[:2] for q in lot[key]])
+                keep_off.append(seg.buffer(wid / 2 + 0.1, cap_style="flat"))
+        k = near.query(lot["xyz"][:2])[1]
+        n, t = nrm[k], np.array([-nrm[k][1], nrm[k][0]])
+        c = np.asarray(lot["xyz"][:2], float)
+        corners = [c + t * lot["w"] / 2 * i + n * lot["d"] / 2 * j for i, j in YARD_BOX]
+        keep_off.append(shapely.Polygon(corners))
+    keep_off = shapely.union_all(keep_off)
+    shapely.prepare(keep_off)
+    for a, b in yard_runs:
+        for si in rng.uniform(s[a], s[b], int((s[b] - s[a]) * (yb - w1) * PARK_BLADES)):
+            k = int(np.clip(np.searchsorted(s, si), a, b))
+            d = rng.uniform(w1 + 0.06, yb)
+            p = xyz[k, :2] + nrm[k] * d
+            if shapely.contains_xy(keep_off, *p) or (posts is not None and posts.query(p)[0] < 0.5):
+                continue
+            zb = float(lot_z(xyz[k, 2], d)) - PARK_RECESS - 0.01
+            v = "ABC"[int(rng.integers(3))]
+            sc = float(rng.uniform(0.8, 1.2))
+            out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+            blades += 1
     # Front walks and drives, one mesh, with scored expansion joints matching the sidewalk.
     origin = tuple(float(v) for v in xyz[len(xyz) // 2])
     mesh = gltf_writer.Mesh()
