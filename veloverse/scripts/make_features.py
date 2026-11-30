@@ -521,6 +521,11 @@ class Road:
         # and every metre of road, for distances to it.
         self.line = np.array(r["island"], dtype=float)
         self.spans = r.get("bridges", [])
+        # The raised trail's runs, [(n, 4): x, y, road z, m over the ground] (make_world_level).
+        self.decks = [np.array(d, dtype=float) for d in r.get("decks", [])]
+        self.city_streets = (r.get("city") or {}).get("streets", [])
+        self.lakefront = r.get("lakefront", [])
+        self.cliffs = r.get("cliffs", [])
         hub = r.get("routes", {}).get("harbour")
         self.hub = np.array(hub, dtype=float) if hub else None
         ha = r.get("hub_asphalt")
@@ -1216,8 +1221,9 @@ def bloomingdale_606(out, g, bio, road, rng, taken):
                     planters += 1
 
     # 2. Elevated 606 / Bloomingdale viaduct running parallel to the urban Lakefront corridor
-    #    (~21 m inland, right between the Lakefront Trail and Lake Shore Drive / skyline).
-    if has_conc or has_brick or has_span:
+    #    (~21 m inland, right between the Lakefront Trail and Lake Shore Drive / skyline): only
+    #    where the plan has no raised trail of its own (deck_trail builds that).
+    if (has_conc or has_brick or has_span) and not road.decks:
         seg_idx = 0
         # Walk a clean ~420 m urban stretch along the harbour bay (k = 120..540 at 6 m step)
         k = 120
@@ -1277,6 +1283,206 @@ def bloomingdale_606(out, g, bio, road, rng, taken):
         f"bloomingdale_606: {spans} spans, {walls} retaining walls, {planters} planter boxes",
         flush=True,
     )
+
+
+# The raised trail (the user, 30 Nov: "a raised bike trail like the Bloomingdale Trail"): the
+# 606 kit's 6 m retaining walls DECK_WALL m either side of the deck's centre, their 5.2 m tops at
+# the deck; an 18.9 m riveted steel span wherever a city street passes under (one per
+# DECK_SPAN_LEN of the street and its sidewalks); a concrete slab under the road between them.
+DECK_WALL = 3.8
+DECK_WALL_LEN = 6.0
+DECK_WALL_TOP = 5.15  # m from a wall's base to its top
+DECK_SPAN_LEN = 18.9
+DECK_SPAN_TOP = 5.25
+DECK_SLAB = 3.9  # m half-width
+DECK_WALK = 2.5  # m of sidewalk each side of a street under a span
+DECK_KIT_RUN = 9  # walls in a row of one kit before it changes
+
+
+def deck_trail(out, g, road, taken):
+    """The raised trail's walls, spans and slab from routes.json "decks" (see DECK_WALL)."""
+    if not road.decks:
+        return
+    import city as city_plan  # UNDER: how high the deck stands over a street
+
+    has_span = _copy_kit_dir(out, "bloomingdale_kit", "606_overpass_span")
+    kits = [
+        k
+        for k in ("606_retaining_wall_brick", "606_retaining_wall_concrete")
+        if _copy_kit_dir(out, "bloomingdale_kit", k)
+    ]
+    out.group("DeckTrail", cull=0)
+    streets = [
+        (shapely.LineString(np.asarray(t["line"])[:, :2]), float(t["width"]))
+        for t in road.city_streets
+    ]
+    walls = spans = 0
+    for i, run in enumerate(road.decks):
+        xy, z, up = run[:, :2], run[:, 2], run[:, 3]
+        seg = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+        line = shapely.LineString(xy)
+
+        def at(s, seg=seg, xy=xy, z=z, up=up):
+            j = int(np.clip(np.searchsorted(seg, s), 1, len(seg) - 1))
+            t = (s - seg[j - 1]) / max(seg[j] - seg[j - 1], 1e-6)
+            p = xy[j - 1] + (xy[j] - xy[j - 1]) * t
+            d = xy[min(j + 2, len(xy) - 1)] - xy[max(j - 3, 0)]
+            d = d / (np.linalg.norm(d) or 1.0)
+            return p, z[j - 1] + (z[j] - z[j - 1]) * t, up[j - 1] + (up[j] - up[j - 1]) * t, d
+
+        # The spans: each street crossing, where the deck stands clear of it.
+        open_ = []
+        for street, width in streets:
+            cross = line.intersection(street)
+            for pt in getattr(cross, "geoms", [cross]):
+                if pt.is_empty or pt.geom_type != "Point":
+                    continue
+                sc = line.project(pt)
+                _, _, uc, d = at(sc)
+                if uc < city_plan.UNDER or not has_span:
+                    continue
+                # The street's own direction against the deck's widens what it needs.
+                sd = np.diff(np.asarray(street.coords)[:2], axis=0)[0]
+                u = sd / (np.linalg.norm(sd) or 1.0)
+                sin = abs(float(d[0] * u[1] - d[1] * u[0])) or 1.0
+                need = (width + 2 * DECK_WALK) / sin
+                count = max(1, math.ceil(need / DECK_SPAN_LEN))
+                half = count * DECK_SPAN_LEN / 2
+                open_.append((sc - half, sc + half))
+                for k in range(count):
+                    p, zk, _, d = at(sc - half + (k + 0.5) * DECK_SPAN_LEN)
+                    yaw = math.degrees(math.atan2(d[1], d[0]))
+                    out.add("DeckTrail", "606_overpass_span", p[0], p[1], zk - DECK_SPAN_TOP, yaw)
+                    taken.append((p[0], p[1], 10.0))
+                    spans += 1
+                if spans == 1:  # from the street, the span and the walls beyond it
+                    q = np.asarray(street.interpolate(street.project(pt) + 40.0).coords[0])
+                    eye = [*q, float(g.z(*q)) + 1.7]
+                    out.views.append(["feat_606", eye, [p[0], p[1], zk - 2.0]])
+        # The walls, in rows of one kit, both sides, wherever no span is.
+        for k, s in enumerate(np.arange(DECK_WALL_LEN / 2, seg[-1], DECK_WALL_LEN)):
+            if any(a - DECK_WALL_LEN / 2 < s < b + DECK_WALL_LEN / 2 for a, b in open_):
+                continue
+            p, zs, us, d = at(s)
+            if us < 1.0 or not kits:
+                continue
+            yaw = math.degrees(math.atan2(d[1], d[0]))
+            right = np.array([-d[1], d[0]])
+            kit = kits[(k // DECK_KIT_RUN) % len(kits)]
+            for side, flip in ((-1.0, 0.0), (1.0, 180.0)):
+                w = p + right * side * DECK_WALL
+                out.add("DeckTrail", kit, w[0], w[1], zs - DECK_WALL_TOP, yaw + flip)
+                walls += 1
+            taken.append((p[0], p[1], DECK_WALL + 1.0))
+            out.clear.append([round(float(p[0]), 1), round(float(p[1]), 1), DECK_WALL + 2.0])
+        # The slab under the road, from wall to wall.
+        mesh = gltf_writer.Mesh()
+        part = mesh.part("concrete")
+        pts = run[:, :3][::4]
+        o = pts[0]
+        local = [((x - o[0]) * 100, (y - o[1]) * 100, (zz - o[2]) * 100) for x, y, zz in pts]
+        w = DECK_SLAB * 100
+        sweep(part, local, [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
+        out.gltf(f"deck_{i}", mesh)
+        out.add("DeckTrail", f"deck_{i}", o[0], o[1], o[2], mark=(150, 150, 160))
+        if i == 0:  # on the deck, looking along it
+            p, zs, _, d = at(min(300.0, seg[-1] / 2))
+            out.views.append(
+                ["feat_606_deck", [*(p - d * 12), zs + 1.6], [*(p + d * 40), zs + 1.0]]
+            )
+    print(f"deck_trail: {len(road.decks)} runs, {walls} walls, {spans} spans", flush=True)
+
+
+# The Lakefront's edge (Chicago's lakefront steps; Gemini's plan review, 30 Nov): a concrete
+# promenade from the road's edge to make_world_level's REVET_IN, then four 0.6 m stone steps down
+# toward the water and a face below it. (across m to the water side, up m from the road.)
+REVETMENT = [
+    (3.2, -0.02),
+    (7.4, -0.02),
+    (7.4, -0.62),
+    (8.6, -0.62),
+    (8.6, -1.22),
+    (9.8, -1.22),
+    (9.8, -1.82),
+    (11.0, -1.82),
+    (11.0, -2.42),
+    (12.2, -2.42),
+    (12.2, -5.0),
+    (3.2, -5.0),
+]
+REVET_PIECE = 200.0  # m of steps to a mesh
+
+
+def revetment(out, road):
+    """The Lakefront's promenade and steps along routes.json "lakefront" (see REVETMENT)."""
+    if not road.lakefront:
+        return
+    out.group("Lakefront", cull=0)
+    pieces = 0
+    for run in road.lakefront:
+        xyz, side = np.array(run["xyz"], dtype=float), float(run["side"])
+        profile = [(side * a * 100, u * 100) for a, u in REVETMENT]
+        if side < 0:
+            profile = profile[::-1]
+        step = int(REVET_PIECE)
+        for a in range(0, len(xyz) - 3, step):
+            pts = xyz[a : a + step + 1 : 3]
+            if len(pts) < 2:
+                continue
+            o = pts[0]
+            local = [((x - o[0]) * 100, (y - o[1]) * 100, (z - o[2]) * 100) for x, y, z in pts]
+            mesh = gltf_writer.Mesh()
+            sweep(mesh.part("concrete"), local, profile, closed=True)
+            out.gltf(f"revet_{pieces}", mesh)
+            out.add("Lakefront", f"revet_{pieces}", o[0], o[1], o[2], mark=(200, 195, 180))
+            pieces += 1
+    print(f"revetment: {len(road.lakefront)} runs, {pieces} pieces", flush=True)
+
+
+# Big Sur's cliff faces (make_world_level's cliff_cut): rock slabs every CLIFF_EVERY m along a
+# cliff run, set CLIFF_SET m out from the road's centre (past the brink at 9.5-12 m) and sunk
+# so their tops sit just under the shoulder, faces to the sea, hiding the 7 m heightfield's
+# smeared drop behind real scanned rock.
+CLIFF_EVERY = 14
+CLIFF_SET = 17.0
+
+
+def sea_cliffs(out, g, road, rng, taken):
+    """Scanned cliff rock down Big Sur's cut faces, along routes.json "cliffs"."""
+    if not road.cliffs:
+        return
+    slabs = (ms("coast", "large_nordic_coastal_cliff"), ms("coast", "granite_cliff_rivav"))
+    placed = 0
+    for run in road.cliffs:
+        xyz = np.array(run["xyz"], dtype=float)
+        side, cliff = float(run["side"]), np.array(run["cliff"], bool)
+        d = np.gradient(xyz[:, :2], axis=0)
+        d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+        right = np.column_stack([-d[:, 1], d[:, 0]]) * side
+        for k in range(0, len(xyz), CLIFF_EVERY):
+            if not cliff[k]:
+                continue
+            reach = CLIFF_SET + float(rng.uniform(-2.0, 3.0))
+            x, y = xyz[k, :2] + right[k] * reach
+            if float(road.dist(x, y)) < 12.0:
+                continue
+            yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + float(rng.uniform(-15, 15))
+            sc = float(rng.uniform(1.2, 1.9))
+            out.add(
+                "Cliffs",
+                slabs[placed % 3 == 2],
+                float(x),
+                float(y),
+                float(xyz[k, 2]) - 2.5 - 3.0 * sc,
+                yaw,
+                sc,
+                float(rng.uniform(-5, 5)),
+                float(rng.uniform(-5, 5)),
+                mark=(100, 96, 92),
+            )
+            taken.append((float(x), float(y), 6.0))
+            placed += 1
+    print(f"sea cliffs: {len(road.cliffs)} runs, {placed} rock slabs", flush=True)
 
 
 def _sidewalk_seg_mesh():
@@ -2366,7 +2572,8 @@ def preview(g, road, out):
     """features.png: the ground, the road, and every placement as a dot."""
     n = 2048
     step = g.n / n
-    h = g.h[:: round(step), :: round(step)]
+    every = max(1, round(step))  # a low-res smoke test's map is under 2048 samples
+    h = g.h[::every, ::every]
     img = np.zeros((*h.shape, 3), np.uint8)
     land = h > 0.3
     shade = np.clip(90 + h * 0.25, 60, 255)
@@ -4163,9 +4370,11 @@ def pch_coast(out, g, bio, road, rng, taken):
         in_pos = float(g.at(g.inland, px + nx * 16.0, py + ny * 16.0))
         in_neg = float(g.at(g.inland, px - nx * 16.0, py - ny * 16.0))
         sea_side = 1.0 if in_pos < in_neg else -1.0
-        gx, gy = px + nx * sea_side * 3.9, py + ny * sea_side * 3.9
+        # The guardrail at the gravel shoulder's sea edge, 6.8 m out, short of make_world_level's
+        # cliff brink (CLIFF_IN 9.5 m); at 3.9 m it stood in the grass with no shoulder (v193).
+        gx, gy = px + nx * sea_side * 6.8, py + ny * sea_side * 6.8
         gz = float(g.z(gx, gy))
-        if gz < 4.0 or float(road.dist(gx, gy)) < 3.1:
+        if gz < 4.0 or float(road.dist(gx, gy)) < 6.0:
             continue
         # High headland scenic turnout parapet wall + overlook bench every ~450 m (G6 Big Sur).
         if (
@@ -4174,9 +4383,9 @@ def pch_coast(out, g, bio, road, rng, taken):
             and len(turnout_spots) < 12
             and not any(math.hypot(px - ox, py - oy) < 450.0 for ox, oy in turnout_spots)
         ):
-            tx2, ty2 = px + nx * sea_side * 5.2, py + ny * sea_side * 5.2
+            tx2, ty2 = px + nx * sea_side * 8.6, py + ny * sea_side * 8.6
             tz2 = float(g.z(tx2, ty2))
-            if tz2 > 7.5 and float(road.dist(tx2, ty2)) > 4.2:
+            if tz2 > 7.5 and float(road.dist(tx2, ty2)) > 7.6:
                 tyaw = yaw + (0.0 if sea_side < 0 else 180.0)
                 out.add(
                     "PCHCoast",
@@ -4188,10 +4397,10 @@ def pch_coast(out, g, bio, road, rng, taken):
                     mark=(210, 195, 165),
                 )
                 # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean
-                bx2 = px + nx * sea_side * 4.2 + (tx / norm_t) * 1.4
-                by2 = py + ny * sea_side * 4.2 + (ty / norm_t) * 1.4
+                bx2 = px + nx * sea_side * 7.4 + (tx / norm_t) * 1.4
+                by2 = py + ny * sea_side * 7.4 + (ty / norm_t) * 1.4
                 bz2 = float(g.z(bx2, by2))
-                if bz2 > 7.0 and float(road.dist(bx2, by2)) > 3.4:
+                if bz2 > 7.0 and float(road.dist(bx2, by2)) > 6.6:
                     out.add("PCHCoast", ms_bench, bx2, by2, bz2 - 0.04, tyaw, 1.0)
                     rx2 = bx2 - (tx / norm_t) * 2.2
                     ry2 = by2 - (ty / norm_t) * 2.2
@@ -4993,8 +5202,11 @@ def main():
     # the harbour moved every turbine, rock and cliff after it and spoiled A/Bs.
     harbour(out, g, bio, road, np.random.default_rng([SEED, 1]), taken)
     bloomingdale_606(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
+    deck_trail(out, g, road, taken)
+    revetment(out, road)
     city(out, g, np.random.default_rng(SEED + 17), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
+    sea_cliffs(out, g, road, np.random.default_rng(SEED + 23), taken)
     road_markings(out, g, bio, road)
     junction_markings(out)
     farm = turbines(out, g, bio, road, np.random.default_rng([SEED, 2]), taken)

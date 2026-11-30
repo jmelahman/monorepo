@@ -1132,6 +1132,7 @@ def main():
                 "km": round(float(seg_d.sum()) / 1000.0, 2),
                 "climb_ab": round(float(np.clip(dz_e, 0, None).sum())),
                 "climb_ba": round(float(np.clip(-dz_e, 0, None).sum())),
+                "kind": kinds[(a, b)],
                 "bridges": br_e,
                 "elevated": elevated.get((a, b), []),
                 # m over the ground per point, where any of it is raised (city.py's clearances)

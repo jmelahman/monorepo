@@ -263,11 +263,13 @@ def covering(lines):
     return taken
 
 
-def carve(h, line, bridge, closed=True):
+def carve(h, line, bridge, closed=True, raised=None):
     """make_island.carve in tiles: the ground cut and filled to the road `line`, but for the sea
-    under a bridge (`bridge`: per point), which keeps its depth. `closed`: the line's end runs
-    back to its start (a ride), else it's one road between two junctions. Returns the distance
-    (m) to the road for each sample, capped at 1000."""
+    under a bridge (`bridge`: per point), which keeps its depth, and the ground under the raised
+    trail (`raised`: m over the ground per point, or None), which keeps its own height (the
+    streets pass under). `closed`: the line's end runs back to its start (a ride), else it's one
+    road between two junctions. Returns the distance (m) to the road for each sample, capped at
+    1000."""
     xy, z = line[:, :2], line[:, 2]
     n = len(xy)
     after = np.roll(np.arange(n), -1) if closed else np.minimum(np.arange(n) + 1, n - 1)
@@ -327,6 +329,9 @@ def carve(h, line, bridge, closed=True):
             result = result + (sub - result) * keep
             # No causeway: a bridge's sea stays sea. Its ends ashore are carved like the road.
             result = np.where(bridge[pick] & (sub < 0.5), sub, result)
+            if raised is not None:
+                under = mi.smoothstep(DECK_FILL, DECK_FILL + 1.5, raised[pick])
+                result = result + (np.minimum(sub, bed - 1.0) - result) * under
             # Only the tile's own samples: the margin belongs to its neighbours.
             ir = slice(r0 - ra, r0 - ra + min(tile, RES - r0))
             ic = slice(c0 - ca, c0 - ca + min(tile, RES - c0))
@@ -645,7 +650,9 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     # Frostholm (snow island): blanketed in crisp winter snow right down to the plowed asphalt,
     # exposing dark alpine rock only on steep crags and cliff walls.
     harbour_coast = np.clip(w["town"] + w["meadow"], 0.0, 1.0)
-    frost = w.get("snow", np.zeros_like(h)) * (1.0 - harbour_coast)
+    # Full snow from a third of Frostholm's share: at its blend's half (mid slopes) the snow was
+    # 0.5 and grass grew through the rest (Grass 0.19 / Rock 0.31 / Snow 0.5, 30 Nov review).
+    frost = mi.smoothstep(0.05, 0.35, w.get("snow", np.zeros_like(h))) * (1.0 - harbour_coast)
     w_desert = w.get("desert", np.zeros_like(h))
     snow = np.maximum(snow, frost * (1 - mi.smoothstep(0.55, 0.90, slope)))
     rock = np.maximum(rock, frost * mi.smoothstep(0.50, 0.85, slope))
@@ -1281,6 +1288,19 @@ def views(line, runs, plan):
     stretch in the right lane looking 30 m up the road, and one from 120 m up over the first
     mountain stretch."""
     out, start = [], 0.0
+    # The start at the quay (the user, 30 Nov: the harbor start beside the water, in view): 40 m
+    # in, looking 30 m on. Its own view, as the shore legs' short Harbor stretch can merge into
+    # the Coast's (MIN_STRETCH) and leave no ride_NN_harbor.
+    d = line[70, :2] - line[40, :2]
+    d = d / max(float(np.hypot(*d)), 1e-6)
+    r = np.array([-d[1], d[0]]) * RIDE_LANE
+    out.append(
+        [
+            "start_quay",
+            [float(line[40, 0] + r[0]), float(line[40, 1] + r[1]), float(line[40, 2] + 1.6)],
+            [float(line[70, 0] + r[0]), float(line[70, 1] + r[1]), float(line[70, 2] + 1.2)],
+        ]
+    )
     coast = np.zeros(len(line), bool)
     for name, metres in runs:
         if name == "The Coast":
@@ -1521,6 +1541,150 @@ def mesh_run(
         for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
+
+
+# The raised trail through the city (make_chain's "elevated" edges): where the deck stands more
+# than DECK_FILL m up, the ground keeps its own height under it (the walls and spans of
+# make_features' deck_trail hold it up), and its road is built as a deck, with no shoulders.
+DECK_FILL = 1.0
+
+
+# The Lakefront (make_chain's "lakefront" edges, on the bay's shore; Gemini's plan review, 30
+# Nov): a promenade to REVET_IN m from the road's centre, then stepped stone down to the water,
+# built by make_features' revetment(); the ground past REVET_IN on the water's side is cut
+# REVET_CUT m under the road, so the bay comes up to the steps.
+REVET_IN = 7.4
+REVET_OUT = 40.0
+REVET_CUT = 4.6
+
+
+def graph_edges():
+    with open(f"{PLAN}/graph.json") as f:
+        return json.load(f)["edges"]
+
+
+# Big Sur (make_chain's "coast" edges; the user, 23 Nov: Highway 1's cliffs, guardrails and
+# turnouts; Gemini's plan review, 30 Nov): the ground on the sea's side is level with the road to
+# CLIFF_IN m from its centre (the gravel shoulder and the guardrail at 6.5-7 m), then drops as a
+# cliff to under the sea, over CLIFF_STEEP of the road's height (~70 degrees), its brink
+# wandering CLIFF_WANDER m along the road so it isn't one ruled line. Only where the sea side
+# already falls away: a point whose ground CLIFF_OUT m out is under the road by CLIFF_FALL.
+CLIFF_IN = 9.5
+CLIFF_OUT = 70.0
+CLIFF_FALL = 8.0
+CLIFF_STEEP = 0.35
+CLIFF_WANDER = 2.5
+CLIFF_SEA = -3.0
+
+
+def edge_kind(net, kind):
+    """{edge id: mask per point of where it's on a `kind` edge of make_chain's graph, or None}."""
+    pts = [np.asarray(e["xyz"])[:, :2] for e in graph_edges() if e.get("kind") == kind]
+    if not pts:
+        return dict.fromkeys(net.edges)
+    tree = cKDTree(np.vstack(pts))
+    out = {}
+    for eid, e in net.edges.items():
+        d, _ = tree.query(e.xyz[:, :2])
+        # The graph's points are 10 m apart, so a point midway between two is up to 5 m from
+        # either: at 4 m the mask broke every 10 m and no lakefront run reached 20 m (30 Nov).
+        on = ndimage.binary_closing(d < 6.0, iterations=6) & (d < 12.0)
+        out[eid] = on if on.sum() > 20 else None
+    print(f"{kind} edges: {sum(v is not None for v in out.values())} of {len(out)}", flush=True)
+    return out
+
+
+def water_side(h, xyz):
+    """+1 if the water lies to the right of the run `xyz` (most of it, 25 m out), else -1."""
+    d = np.gradient(xyz[:, :2], axis=0)
+    # "Right" as make_features' sweep() has it: (-dy, dx).
+    right = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+    lo = [ground_at(h, *q) for q in xyz[::5, :2] + right[::5] * 25.0]
+    hi = [ground_at(h, *q) for q in xyz[::5, :2] - right[::5] * 25.0]
+    return 1.0 if np.mean(np.less(lo, hi)) >= 0.5 else -1.0
+
+
+def lakefront_cut(h, xyz):
+    """Cuts the ground on the run's water side, REVET_IN..REVET_OUT m out, to REVET_CUT m under
+    the road (see REVET_IN)."""
+    side = water_side(h, xyz)
+    d = np.gradient(xyz[:, :2], axis=0)
+    d = d / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+    right = np.column_stack([-d[:, 1], d[:, 0]]) * side
+    inner, outer = xyz[:, :2] + right * REVET_IN, xyz[:, :2] + right * REVET_OUT
+    band = shapely.Polygon(np.vstack([inner, outer[::-1]])).buffer(0)
+    x0, y0, x1, y1 = band.bounds
+    c0, c1 = max(int(x0 / SPACING + HALF) - 1, 0), min(int(x1 / SPACING + HALF) + 2, RES)
+    r0, r1 = max(int(y0 / SPACING + HALF) - 1, 0), min(int(y1 / SPACING + HALF) + 2, RES)
+    py, px = np.meshgrid(coords(np.arange(r0, r1)), coords(np.arange(c0, c1)), indexing="ij")
+    inside = shapely.contains_xy(band, px, py)
+    _, k = cKDTree(xyz[:, :2]).query(np.column_stack([px[inside], py[inside]]))
+    sub = h[r0:r1, c0:c1]
+    sub[inside] = np.minimum(sub[inside], xyz[k, 2] - REVET_CUT)
+    print(f"lakefront cut: {int(inside.sum())} samples", flush=True)
+    return side
+
+
+def cliff_cut(h, xyz, gravel):
+    """Cuts Big Sur's cliff on the run's sea side (see CLIFF_IN) and marks its shoulder in
+    `gravel` (bare Verge, no trees); returns the side and a mask of the points with a cliff."""
+    side = water_side(h, xyz)
+    d = np.gradient(xyz[:, :2], axis=0)
+    d = d / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+    right = np.column_stack([-d[:, 1], d[:, 0]]) * side
+    far = np.array([ground_at(h, *q) for q in xyz[:, :2] + right * CLIFF_OUT])
+    falls = ndimage.binary_opening(far < xyz[:, 2] - CLIFF_FALL, iterations=10)
+    if falls.sum() < 30:
+        return side, falls
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xyz[:, :2], axis=0).T))])
+    wander = 0.6 * np.sin(along / 37.0) + 0.4 * np.sin(along / 11.0 + 1.3)
+    brink = CLIFF_IN + CLIFF_WANDER * (wander + 1.0) / 2.0
+    outer = xyz[:, :2] + right * CLIFF_OUT
+    strips = [
+        shapely.Polygon(np.vstack([xyz[i : j + 1, :2] + right[i : j + 1], outer[i : j + 1][::-1]]))
+        for i, j in edge_spans(falls)
+        if j - i > 2
+    ]
+    band = shapely.unary_union([p.buffer(0) for p in strips])
+    x0, y0, x1, y1 = band.bounds
+    c0, c1 = max(int(x0 / SPACING + HALF) - 1, 0), min(int(x1 / SPACING + HALF) + 2, RES)
+    r0, r1 = max(int(y0 / SPACING + HALF) - 1, 0), min(int(y1 / SPACING + HALF) + 2, RES)
+    py, px = np.meshgrid(coords(np.arange(r0, r1)), coords(np.arange(c0, c1)), indexing="ij")
+    inside = shapely.contains_xy(band, px, py)
+    q = np.column_stack([px[inside], py[inside]])
+    dist, k = cKDTree(xyz[:, :2]).query(q)
+    z = xyz[k, 2]
+    drop = mi.smoothstep(brink[k], brink[k] + np.maximum(6.0, CLIFF_STEEP * (z - CLIFF_SEA)), dist)
+    target = z - 0.15 + (CLIFF_SEA - z + 0.15) * drop
+    sub = h[r0:r1, c0:c1]
+    # Level the shoulder (cut or fill) to the brink; past it only ever cut.
+    shoulder = dist < brink[k]
+    sub_in = sub[inside]
+    sub_in = np.where(shoulder, target, np.minimum(sub_in, target))
+    sub[inside] = sub_in
+    g = gravel[r0:r1, c0:c1]
+    g[inside] = np.maximum(g[inside], shoulder & (dist > mi.ROAD_HALF + 0.3))
+    print(f"cliff cut: {int(inside.sum())} samples, {int(falls.sum())} m of cliff", flush=True)
+    return side, falls
+
+
+def edge_raise(net):
+    """{edge id: m over the ground per point, or None}, from graph.json's per-point "lift" (each
+    1 m point takes its two nearest 10 m points', by distance)."""
+    graph = {"edges": graph_edges()}
+    pts = [np.asarray(e["xyz"])[:, :2] for e in graph["edges"] if e.get("lift")]
+    if not pts:
+        return dict.fromkeys(net.edges)
+    tree = cKDTree(np.vstack(pts))
+    lift = np.concatenate([np.asarray(e["lift"]) for e in graph["edges"] if e.get("lift")])
+    out = {}
+    for eid, e in net.edges.items():
+        d, i = tree.query(e.xyz[:, :2], k=2)
+        w = 1.0 / np.maximum(d, 0.1)
+        up = (lift[i] * w).sum(1) / w.sum(1)
+        up = np.where(d[:, 0] < 6.0, up, 0.0)
+        out[eid] = up if up.max() > 0.3 else None
+    return out
 
 
 def network(plan, h):
@@ -1832,6 +1996,18 @@ CITY_SMOOTH = 70.0  # m: the grade's Gaussian sigma
 CITY_BLEND = 60.0  # m inside the footprint's edge
 
 
+def biggest(geom):
+    """A (multi)polygon's largest polygon."""
+    return max(getattr(geom, "geoms", [geom]), key=lambda g: g.area)
+
+
+def ground_at(h, x, y):
+    """The ground's height (m) at the sample nearest (x, y)."""
+    c = min(max(round(x / SPACING + HALF), 0), RES - 1)
+    r = min(max(round(y / SPACING + HALF), 0), RES - 1)
+    return float(h[r, c])
+
+
 def city_rasters(c):
     """The city's (r0, r1, c0, c1) window and, within it, the grading weight and the paved mask
     (city.paved: its streets and lots, less parks and back yards), as float32 arrays."""
@@ -2098,9 +2274,10 @@ def main():
     pad_path = {n: all(halves[(i, end)] == PATH_HALF for i, end in net.incident(n)) for n in pads}
     rings = {n: pad_ring(net, n, pads[n]) for n in pads}
     print(f"junction pads: {len(pads)}, {sum(p.area for p in pads.values()):.0f} m2", flush=True)
+    raise_by = edge_raise(net)
     dist = None
-    for e in net.edges.values():
-        d = carve(h, e.xyz, e.bridge, closed=False)
+    for eid, e in net.edges.items():
+        d = carve(h, e.xyz, e.bridge, closed=False, raised=raise_by[eid])
         dist = d if dist is None else np.minimum(dist, d)
     for n in rings:
         core = pads[n].buffer(-mi.ROAD_HALF)
@@ -2109,6 +2286,21 @@ def main():
             core = pads[n]
         ring_in = pad_ring(net, n, core)
         dist = np.minimum(dist, carve(h, ring_in, np.zeros(len(ring_in), bool)))
+    lakefront, coast = edge_kind(net, "lakefront"), edge_kind(net, "coast")
+    shore_runs = []  # [(xyz, water side)] for make_features' revetment
+    cliff_runs = []  # [(xyz, sea side, cliff mask)] for make_features' guardrails and rock
+    gravel = np.zeros(h.shape, np.uint8)  # Big Sur's gravel shoulders, painted as Verge
+    for eid, e in net.edges.items():
+        if lakefront[eid] is not None:
+            for a, b in edge_spans(lakefront[eid]):
+                if b - a > 20:
+                    run = e.xyz[a : b + 1]
+                    shore_runs.append((run, lakefront_cut(h, run)))
+        if coast[eid] is not None and not e.bridge.any():
+            for a, b in edge_spans(coast[eid]):
+                if b - a > 60:
+                    run = e.xyz[a : b + 1]
+                    cliff_runs.append((run, *cliff_cut(h, run, gravel)))
     for e in net.edges.values():
         clear_road(h, e.xyz, closed=False)
     for n, ring in rings.items():
@@ -2126,9 +2318,15 @@ def main():
         clear_lots(h, town, lots)
         street_trees, street_lamps = town_parkway(town, lots)
     with open(f"{PLAN}/graph.json") as f:
-        city = city_plan.plan(json.load(f), None if town is None else town["xyz"])
+        city = city_plan.plan(
+            json.load(f),
+            None if town is None else town["xyz"],
+            lambda x, y: ground_at(h, x, y) < 0.5,
+            lambda x, y: ground_at(h, x, y),
+        )
     print(city_plan.summary(city), flush=True)
-    paved = grade_city(h, city)
+    paved = grade_city(h, city) | gravel
+    del gravel
     stems, small = paint_and_trees(plan, h, dist, raw - h, paved)
     del paved
     del raw
@@ -2231,7 +2429,8 @@ def main():
                 start = k
         runs.append((each[start], start, k1))
         for kind, a, b in runs:
-            mesh_run(centre, a, b, kind, edge_spans(e.bridge), count, 0.0, wear, esand[eid], lift)
+            decked = e.bridge if raise_by[eid] is None else e.bridge | (raise_by[eid] > DECK_FILL)
+            mesh_run(centre, a, b, kind, edge_spans(decked), count, 0.0, wear, esand[eid], lift)
     # Each junction's pad.
     pad_wear = {}
     for n in pads:
@@ -2329,6 +2528,24 @@ def main():
                     ]
                 ),
                 "hub_asphalt": hub_asphalt,
+                # The Lakefront's runs and which side the water is (+1 right), for the steps.
+                "lakefront": [
+                    {"xyz": run.round(2).tolist(), "side": side} for run, side in shore_runs
+                ],
+                # Big Sur's cliff runs: the sea's side and which points have a cliff under them.
+                "cliffs": [
+                    {"xyz": run.round(2).tolist(), "side": side, "cliff": mask.astype(int).tolist()}
+                    for run, side, mask in cliff_runs
+                ],
+                # The raised trail, for make_features' walls and spans: each deck run's points
+                # (x, y, road z, m over the ground), a metre apart.
+                "decks": [
+                    np.column_stack([e.xyz[a : b + 1], raise_by[eid][a : b + 1]]).round(2).tolist()
+                    for eid, e in net.edges.items()
+                    if raise_by[eid] is not None
+                    for a, b in edge_spans(raise_by[eid] > DECK_FILL * 0.8)
+                    if b - a > 10
+                ],
                 "junctions": junctions,
                 # The roads and turns the game builds custom routes from.
                 "network": network_export(net, plan),
@@ -2336,7 +2553,10 @@ def main():
                 "city": {
                     "frame": [a.round(4).tolist() for a in city["frame"]],
                     "core": city["core"].round(2).tolist(),
-                    "footprint": np.array(city["footprint"].exterior.coords).round(2).tolist(),
+                    # Its biggest piece's outline (the mainland roads cut it in pieces).
+                    "footprint": np.array(biggest(city["footprint"]).exterior.coords)
+                    .round(2)
+                    .tolist(),
                     "blocks": [
                         {
                             "poly": np.array(b["poly"].exterior.coords).round(2).tolist(),
