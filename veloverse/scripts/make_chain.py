@@ -93,6 +93,17 @@ TOWN_REACH = 2400.0
 PEAK_VAEL = 1120.0
 PEAK_FROST = 620.0
 BRIDGE_CLEAR = 11.0
+# The lakefront (the user, 30 Nov: the harbor start beside the water, the water in view): these
+# nodes sit this far (m) from the shore, and "lakefront" edges hug it at LAKEFRONT_IN.
+SHORE_NODES = {"QUAY": 14.0, "URB_W": 14.0, "URB_E": 14.0}
+LAKEFRONT_IN = 13.0
+# The raised trail through the city (the user, 30 Nov: "a raised bike trail like the Bloomingdale
+# Trail"): "elevated" edges ride DECK m over the ground, ramping down over RAMP m at a grounded
+# node (3.5% at the steepest, over the ground's own fall); LIFTED nodes are on the deck, and
+# every other edge leaving one ramps down from it.
+DECK = 5.1
+RAMP = 220.0
+LIFTED = {"J606_N"}
 COAST_IN = 28.0
 SEA_CLIFF = (18.0, 18.0, 46.0)
 CLIFF_TILT = 0.03
@@ -426,10 +437,12 @@ def erode(h, strength, seed=SEED + 77, drops=1_600_000, batch=200_000, steps=48)
 
 RAW_NODES = {
     # Harbour City & 606 Urban Mini-Loop
-    "QUAY": (200.0, 3550.0),
-    "URB_W": (-1300.0, 3050.0),
-    "URB_E": (1750.0, 2950.0),
-    "J606_N": (200.0, 1750.0),
+    # The lakefront's three sit on the bay's shore (SHORE_NODES); J606_N sits where the two
+    # raised legs meet near square, so the city's grid crosses both at about 90 degrees.
+    "QUAY": (200.0, 3606.0),
+    "URB_W": (-1650.0, 4200.0),
+    "URB_E": (1950.0, 3760.0),
+    "J606_N": (200.0, 2300.0),
     # Big Sur & Greenwood (Mainland West) — BIGSUR pushed right onto the outer southern cape
     "BIGSUR": (-4450.0, 6250.0),
     "GW_W": (-8400.0, 2250.0),
@@ -452,10 +465,10 @@ RAW_NODES = {
 # Edges: (node_a, node_b, kind, bow_m) — 100% planar road graph (every crossing is a real junction!)
 GRAPH_EDGES = [
     # 606 & Harbour Urban Mini-Loop
-    ("QUAY", "URB_W", "urban", -160.0),
-    ("URB_W", "J606_N", "urban", -220.0),
-    ("J606_N", "URB_E", "urban", -220.0),
-    ("URB_E", "QUAY", "urban", -160.0),
+    ("QUAY", "URB_W", "lakefront", 0.0),
+    ("URB_W", "J606_N", "elevated", -40.0),
+    ("J606_N", "URB_E", "elevated", -40.0),
+    ("URB_E", "QUAY", "lakefront", 0.0),
     # Mainland Central Spine & Cross-Connectors (planar: no crossing edges!)
     ("J606_N", "GW_C", "land", 180.0),
     ("J606_N", "MOOR_C", "land", -180.0),
@@ -656,6 +669,50 @@ def snap_node_onshore(pt, inland, margin=180.0):
     return p
 
 
+def snap_node_shore(pt, land, target):
+    """Move a node across the shore along the signed distance (in land minus out to sea) until
+    it stands `target` m inland."""
+    p = np.array(pt, dtype=np.float64)
+    signed = (
+        ndimage.distance_transform_edt(land) - ndimage.distance_transform_edt(~land)
+    ) * SPACING
+    gy, gx = np.gradient(ndimage.gaussian_filter(signed, 2.0), SPACING)
+    for _ in range(200):
+        miss = float(sample(signed, p[None])[0]) - target
+        if abs(miss) < 2.0:
+            break
+        g = np.array([float(sample(gx, p[None])[0]), float(sample(gy, p[None])[0])])
+        g /= np.linalg.norm(g) + 1e-9
+        p = p - g * np.clip(miss, -40.0, 40.0) * 0.7
+    return p
+
+
+def lift_profile(xy, kind, a, b):
+    """Metres over the ground along an edge from node a to b: DECK along an elevated edge, eased
+    to 0 over RAMP at a grounded end; for any other edge, DECK at a LIFTED end eased to 0."""
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))])
+    from_a, from_b = s, s[-1] - s
+    if kind == "elevated":
+        up = np.ones(len(xy))
+        if a not in LIFTED:
+            up = np.minimum(up, mi.smoothstep(0.0, RAMP, from_a))
+        if b not in LIFTED:
+            up = np.minimum(up, mi.smoothstep(0.0, RAMP, from_b))
+    else:
+        up = np.zeros(len(xy))
+        if a in LIFTED:
+            up = np.maximum(up, mi.smoothstep(RAMP, 0.0, from_a))
+        if b in LIFTED:
+            up = np.maximum(up, mi.smoothstep(RAMP, 0.0, from_b))
+    return DECK * up
+
+
+def spans(mask):
+    """[(first, last)] index runs where `mask` holds."""
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(np.int8)))
+    return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+
+
 def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
     """Builds a smooth, terrain-contoured road polyline from p0 to p1 (10 m spacing)."""
     d = p1 - p0
@@ -687,7 +744,7 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
     xy[0], xy[-1] = p0, p1
 
     # Add gentle organic road wander (faded smoothly to 0 at both junction nodes)
-    if kind != "urban":
+    if kind not in ("urban", "elevated", "lakefront"):
         s = np.arange(len(xy)) * STEP
         t = np.gradient(xy, axis=0)
         t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
@@ -700,12 +757,20 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
 
     # For Big Sur & Greenwood "coast" edges, pull the road tightly to the cliff edge (~22 m inland)
     # so the coastal path genuinely hugs the actual coastline everywhere instead of cutting inland.
-    if kind == "coast":
+    if kind == "elevated":
+        return xy, [], []  # straight as the old rail line, so the city's streets cross it square
+
+    if kind in ("coast", "lakefront"):
+        hug = LAKEFRONT_IN if kind == "lakefront" else 22.0
+        # Signed (in land, minus out to sea), so a chord across a bay is pulled back ashore:
+        # inland alone is flat at 0 on the water, and the lakefront ran on kept land (30 Nov).
+        offshore = ndimage.distance_transform_edt(~land) * SPACING
+        inland = inland - offshore
         gy_in, gx_in = np.gradient(inland, SPACING)
         for _ in range(64):
             s = np.arange(len(xy)) * STEP
             end_fade = mi.smoothstep(0.0, 140.0, np.minimum(s, s[-1] - s))
-            miss = sample(inland, xy) - 22.0
+            miss = sample(inland, xy) - hug
             g_in = np.stack([sample(gx_in, xy), sample(gy_in, xy)], 1)
             g_in /= np.linalg.norm(g_in, axis=1, keepdims=True) + 1e-9
             step = np.clip(miss, -40.0, 40.0) * 0.50 * end_fade
@@ -748,9 +813,16 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
     return xy, [], []
 
 
-def heights(h, xy, bridges, ends, max_grade=0.090):
+def heights(h, xy, bridges, ends, max_grade=0.090, lift=None):
+    """The road's heights along xy. `lift` (m per point, or None): how far it rides over the
+    ground there (the raised trail and its ramps); those points are held, not graded."""
     soft = ndimage.gaussian_filter(h, 40 / SPACING)
     z = sample(soft, xy).astype(np.float64)
+    if lift is not None and lift.any():
+        # The deck follows the ground as the city grades it (make_world_level's CITY_SMOOTH),
+        # so it stands about DECK over the streets that pass under it.
+        ground = mi.smooth(sample(ndimage.gaussian_filter(h, 70 / SPACING), xy), 4, False)
+        z = np.where(lift > 0, ground + lift, z)
     z[0], z[-1] = ends
     n = len(z)
     for a, b in bridges:
@@ -765,6 +837,9 @@ def heights(h, xy, bridges, ends, max_grade=0.090):
         for i in range(a, b + 1, 5):
             fixed[i] = z[i] / STEP
         fixed[b] = z[b] / STEP
+    if lift is not None:
+        for i in np.flatnonzero(lift > 0.3)[::3]:
+            fixed[int(i)] = z[i] / STEP
     return mi.grade_fit(z / STEP, fixed, False, max_grade=max_grade) * STEP
 
 
@@ -793,21 +868,26 @@ def keep_land(land, edges):
     return added
 
 
-def assemble_route(node_seq, edge_map):
-    """Stitches a closed sequence of graph nodes into a smooth route with rounded junctions."""
-    pieces, bridges, turns, total = [], [], [], 0
+def assemble_route(node_seq, edge_map, elevated=None):
+    """Stitches a closed sequence of graph nodes into a smooth route with rounded junctions.
+    Returns (xyz, bridges, raised): the index spans on bridges and on the raised trail."""
+    pieces, bridges, raised, turns, total = [], [], [], [], 0
+    elevated = elevated or {}
     for a, b in itertools.pairwise(node_seq):
         if (a, b) in edge_map:
             xyz, br = edge_map[(a, b)]
+            el = elevated.get((a, b), [])
         else:
             xyz_r, br_r = edge_map[(b, a)]
             xyz = xyz_r[::-1]
             n = len(xyz)
             br = [(n - 1 - hi, n - 1 - lo) for lo, hi in reversed(br_r)]
+            el = [(n - 1 - hi, n - 1 - lo) for lo, hi in reversed(elevated.get((b, a), []))]
         seg = xyz[:-1]
         if total > 0:
             turns.append(total)
         bridges += [(lo + total, hi + total) for lo, hi in br]
+        raised += [(lo + total, min(hi, len(seg) - 1) + total) for lo, hi in el]
         pieces.append(seg)
         total += len(seg)
     xyz = np.vstack(pieces)
@@ -820,7 +900,7 @@ def assemble_route(node_seq, edge_map):
         curve = (1 - t) ** 2 * p0 + 2 * t * (1 - t) * p1 + t**2 * p2
         for j, i in enumerate(idx):
             xyz[i] = curve[j]
-    return xyz, bridges
+    return xyz, bridges, raised
 
 
 def profile_stats(xy, z):
@@ -938,7 +1018,9 @@ def main():
     # Rotate all 18 junction nodes into the `//` world frame and snap safely onto dry land
     coastal_nodes = {"QUAY", "URB_W", "URB_E", "BIGSUR", "GW_W", "GW_N", "MOOR_S", "MOOR_E"}
     nodes = {
-        k: snap_node_onshore(
+        k: snap_node_shore(_rot_pt(*pt), land, SHORE_NODES[k])
+        if k in SHORE_NODES
+        else snap_node_onshore(
             _rot_pt(*pt),
             inland,
             margin=75.0 if k in coastal_nodes else 220.0,
@@ -948,10 +1030,12 @@ def main():
 
     # Build all 26 intersecting road edges
     raw_edges = {}
+    kinds = {}
     all_shores = []
     for idx, (a, b, kind, bow) in enumerate(GRAPH_EDGES):
         xy, br, shores = build_edge_xy(nodes[a], nodes[b], kind, bow, h, land, inland, idx)
         raw_edges[(a, b)] = (xy, br)
+        kinds[(a, b)] = kind
         all_shores.extend(shores)
 
     h = landings(h, land, all_shores)
@@ -965,10 +1049,12 @@ def main():
     # into a short ramp (Moor plateau stays <= ~10%, Vael/Frostholm alpine climbs <= ~13%).
     soft_h = ndimage.gaussian_filter(h, 40 / SPACING)
     node_z = {k: max(3.5, float(sample(soft_h, p[None])[0])) for k, p in nodes.items()}
+    for k in LIFTED:
+        node_z[k] += DECK
     alpine_nodes = {"VAEL_S", "VAEL_W", "PASS", "FJORD_N", "FROST_S", "FROST_E"}
     for _ in range(16):
         for (a, b), (xy, br) in raw_edges.items():
-            if br:
+            if br or a in LIFTED or b in LIFTED:
                 continue
             edge_len = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
             is_alpine = a in alpine_nodes and b in alpine_nodes
@@ -978,11 +1064,18 @@ def main():
             elif node_z[a] - node_z[b] > cap:
                 node_z[a] = node_z[b] + cap
 
-    edge_map = {}
+    edge_map, elevated, lifts = {}, {}, {}
     for (a, b), (xy, br) in raw_edges.items():
         is_alpine = a in alpine_nodes and b in alpine_nodes
-        z = heights(h, xy, br, (node_z[a], node_z[b]), max_grade=0.110 if is_alpine else 0.090)
+        lift = lift_profile(xy, kinds[(a, b)], a, b)
+        z = heights(
+            h, xy, br, (node_z[a], node_z[b]), max_grade=0.110 if is_alpine else 0.090, lift=lift
+        )
         edge_map[(a, b)] = (np.column_stack([xy, z]), br)
+        elevated[(a, b)] = spans(lift > 0.3)
+        lifts[(a, b)] = lift
+        if elevated[(a, b)]:
+            print(f"elevated {a}->{b}: {(lift > 0.3).sum() * STEP:.0f} m", flush=True)
         for k, (lo, hi) in enumerate(br):
             print(
                 f"bridge {a}->{b} {k}: {(hi - lo) * STEP:.0f} m, "
@@ -992,7 +1085,7 @@ def main():
 
     routes, summary = [], []
     for key, title, blurb, region_names, seq in GRAPH_ROUTES:
-        xyz, bridges = assemble_route(seq, edge_map)
+        xyz, bridges, raised = assemble_route(seq, edge_map, elevated)
         stats = profile_stats(xyz[:, :2], xyz[:, 2])
         print(f"route {key:18s}: {stats}", flush=True)
         routes.append(
@@ -1003,6 +1096,7 @@ def main():
                 "islands": list(region_names),
                 "xyz": xyz.round(2).tolist(),
                 "bridges": bridges,
+                "elevated": raised,
             }
         )
         summary.append({"key": key, "title": title, **stats})
@@ -1039,6 +1133,9 @@ def main():
                 "climb_ab": round(float(np.clip(dz_e, 0, None).sum())),
                 "climb_ba": round(float(np.clip(-dz_e, 0, None).sum())),
                 "bridges": br_e,
+                "elevated": elevated.get((a, b), []),
+                # m over the ground per point, where any of it is raised (city.py's clearances)
+                "lift": lifts[(a, b)].round(2).tolist() if elevated.get((a, b)) else [],
                 "xyz": xyz_e.round(2).tolist(),
             }
         )

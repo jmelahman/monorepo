@@ -17,7 +17,14 @@ import shapely
 
 LOOP = ("QUAY", "URB_W", "J606_N", "URB_E")  # the loop's nodes, in order round it
 GRID_NODES = ("J606_N", "URB_E")  # the grid squares to this leg
-ROAD_CLEAR = 30.0  # m from a ridden road's centre to the city's edge
+ROAD_CLEAR = 30.0  # m from an at-grade ridden road's centre to the city's edge
+# The raised trail (the user, 30 Nov: the loop's far side runs *through* the city, on a raised
+# trail like the Bloomingdale Trail): the city spreads OUTER m past it, its blocks DECK_CLEAR m
+# off the deck's centre and its streets passing under wherever the deck stands UNDER m clear.
+OUTER = 240.0
+DECK_CLEAR = 8.0
+UNDER = 4.4
+STEEP = 0.06  # an outer block whose ground falls more than this across it is dropped
 TOWN_CLEAR = 90.0  # m from Harbour Town's street, whose own lots and houses stand there
 AVENUE_W, STREET_W = 22.0, 14.0  # m kerb to kerb plus walks: avenues run along the 606 leg
 BLOCK = (120.0, 80.0)  # m: a block's length along the avenues, and across them
@@ -40,19 +47,45 @@ def _edge_line(graph, a, b):
     raise KeyError(f"no edge {a}-{b}")
 
 
-def plan(graph, town_xyz=None, water=None):
-    """The city's plan from graph.json (`graph`), Harbour Town's street ((n, 2+) m, or None) and
-    a `water(x, y)` test (or None): {"frame": (origin, u, v), "footprint": Polygon,
-    "blocks": [{"poly", "ring", "centre", "dist", "ij", "park"}], "streets": [{"line", "width",
-    "kind"}], "core": (x, y)}. Metres throughout."""
+def _split_roads(graph, near):
+    """The ridden roads within `near` (a geometry), split into the at-grade lines, the raised
+    deck's lines where it stands UNDER clear (streets pass under) and where it's lower (ramps)."""
+    ground, high, low = [], [], []
+    for e in graph["edges"]:
+        p = np.array(e["xyz"])[:, :2]
+        if not shapely.LineString(p).intersects(near):
+            continue
+        lift = np.array(e.get("lift") or np.zeros(len(p)))
+        for mask, out in ((lift <= 0.3, ground), (lift >= UNDER, high)):
+            idx = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(np.int8)))
+            for a, b in zip(idx[::2], idx[1::2], strict=True):
+                if b - a > 1:
+                    out.append(shapely.LineString(p[max(a - 1, 0) : min(b + 1, len(p))]))
+        ramp = (lift > 0.3) & (lift < UNDER)
+        idx = np.flatnonzero(np.diff(np.r_[False, ramp, False].astype(np.int8)))
+        for a, b in zip(idx[::2], idx[1::2], strict=True):
+            if b - a > 1:
+                low.append(shapely.LineString(p[a:b]))
+    return ground, high, low
+
+
+def plan(graph, town_xyz=None, water=None, ground=None):
+    """The city's plan from graph.json (`graph`), Harbour Town's street ((n, 2+) m, or None), a
+    `water(x, y)` test and a `ground(x, y)` height (each or None): {"frame": (origin, u, v),
+    "footprint": Polygon, "blocks": [{"poly", "ring", "centre", "dist", "ij", "park"}],
+    "streets": [{"line", "width", "kind"}], "core": (x, y), "deck": [LineString]}. Metres."""
     ring = [_edge_line(graph, LOOP[k], LOOP[(k + 1) % len(LOOP)]) for k in range(len(LOOP))]
     loop = shapely.Polygon(np.vstack([r[:-1] for r in ring])).buffer(0)
-    roads = shapely.MultiLineString([shapely.LineString(r) for r in ring])
-    foot = loop.difference(roads.buffer(ROAD_CLEAR))
+    # Past the raised legs the city goes on, a band OUTER wide; the lakefront legs keep the shore.
+    raised = [shapely.LineString(r) for r in ring[1:3]]
+    area = loop.union(shapely.unary_union(raised).buffer(OUTER, join_style="round"))
+    at_grade, deck, ramps = _split_roads(graph, area)
+    foot = area.difference(shapely.unary_union(at_grade + ramps).buffer(ROAD_CLEAR))
     if town_xyz is not None and len(town_xyz) > 1:
         foot = foot.difference(shapely.LineString(np.asarray(town_xyz)[:, :2]).buffer(TOWN_CLEAR))
     if foot.geom_type == "MultiPolygon":
-        foot = max(foot.geoms, key=lambda g: g.area)
+        # The mainland roads leaving J606_N cut the outer band; keep each real piece.
+        foot = shapely.MultiPolygon([g for g in foot.geoms if g.area > 4e4])
 
     # The grid's frame: u along the 606 leg, v across it, toward the harbour.
     leg = _edge_line(graph, *GRID_NODES)
@@ -73,8 +106,9 @@ def plan(graph, town_xyz=None, water=None):
         q = np.asarray(p, float) - origin
         return np.array([np.dot(q, u), np.dot(q, v)])
 
-    lo = np.min([local(p) for p in foot.exterior.coords], axis=0)
-    hi = np.max([local(p) for p in foot.exterior.coords], axis=0)
+    rim = [p for g in getattr(foot, "geoms", [foot]) for p in g.exterior.coords]
+    lo = np.min([local(p) for p in rim], axis=0)
+    hi = np.max([local(p) for p in rim], axis=0)
     c = local(core)
     # Street centre lines on a lattice through the core, so a street crosses at its middle.
     pitch_u, pitch_v = BLOCK[0] + STREET_W, BLOCK[1] + AVENUE_W
@@ -85,13 +119,15 @@ def plan(graph, town_xyz=None, water=None):
         math.floor((lo[1] - c[1]) / pitch_v), math.ceil((hi[1] - c[1]) / pitch_v) + 1
     )
 
+    # Blocks keep off the deck; the streets run on under it.
+    lots_foot = foot.difference(shapely.unary_union(deck).buffer(DECK_CLEAR)) if deck else foot
     blocks = []
     for a0, a1 in itertools.pairwise(us):
         for b0, b1 in itertools.pairwise(vs):
             ca, cb = a0 + STREET_W / 2, b0 + AVENUE_W / 2
             da, db = a1 - STREET_W / 2, b1 - AVENUE_W / 2
             full = shapely.Polygon(world([ca, da, da, ca], [cb, cb, db, db]))
-            cut = full.intersection(foot)
+            cut = full.intersection(lots_foot)
             if cut.is_empty or cut.area < MIN_BLOCK * full.area:
                 continue
             if cut.geom_type != "Polygon":
@@ -99,6 +135,12 @@ def plan(graph, town_xyz=None, water=None):
             mid = np.array(cut.centroid.coords[0])
             if water is not None and water(*mid):
                 continue
+            if ground is not None and not loop.contains(shapely.Point(mid)):
+                corners = np.array(cut.exterior.coords)
+                zs = np.array([ground(*q) for q in corners])
+                span = np.hypot(*(corners.max(0) - corners.min(0)))
+                if zs.max() - zs.min() > STEEP * span:
+                    continue
             dist = float(np.hypot(*(mid - core)))
             kind = "core" if dist < CORE else "collar" if dist < COLLAR else "skirt"
             ij = (round((a0 - c[0]) / pitch_u), round((b0 - c[1]) / pitch_v))
@@ -124,6 +166,7 @@ def plan(graph, town_xyz=None, water=None):
         "blocks": blocks,
         "streets": streets,
         "core": core,
+        "deck": deck,
     }
 
 
