@@ -855,6 +855,12 @@ ROAD_DARKEN = 0.19
 ROAD_SPECK_CLAMP = 0.3
 # The edge's soil_mud, darkened and browned to the ground's damp litter.
 ROAD_EDGE_SOIL = (0.36, 0.3, 0.24)  # v25: its pebbles read as pale orange ovals
+# The soil fringe: how far in from the tarmac's edge it reaches (m) and its share of the colour.
+# 0.5 m at 0.85 read as a brown dirt band down every rural road (30 Nov review).
+ROAD_EDGE_REACH, ROAD_EDGE_SHARE = 0.2, 0.45
+LEAF_THRESHOLD = 0.88  # leaf noise above this is a leaf; 0.8 scattered litter along every edge
+# Edge lines fade out with wear from about this minus 0.25: 0.55 kept them off every rural road.
+EDGE_LINE_WEAR = 1.05
 # Old country tarmac is warm grey-brown, not the scan's blue-grey (QA, v11).
 # v25: (1.15, 1, 0.72) still read pink-grey (r/g 1.13 in v24). v34: less yellow for daylight.
 ROAD_WARM = (1.03, 1.0, 0.86)
@@ -990,19 +996,27 @@ def road_material():
     # Measured in from the tarmac's edge, "road half" metres out (U is metres across): the climb's
     # path is 1.5 m, the world's road 3.2 m, where an edge at 1 m browned two metres of each side.
     inside = g.add(across, g.mul(g.param("road half", ROAD_HALF), -1.0))
-    edge = g.saturate(g.mul(g.add(g.add(inside, g.mul(ragged, 0.6)), 0.5), 3.0))
+    # 30 Nov review: at 0.5 m in and 0.85 of soil every rural road wore a brown band that read
+    # as dirt spilled on the tarmac: a narrow, lighter fringe of grime, as a swept road has.
+    reach = g.param("edge soil reach", ROAD_EDGE_REACH)
+    edge = g.saturate(g.mul(g.add(g.add(inside, g.mul(ragged, 0.35)), reach), 5.0))
     stile = island.tile_cm("forest", "soil_mud")
     soil = g.mask(g.sample(island.ms_texture("forest", "soil_mud", "D"), g.world_uv(stile)), "rgb")
     soil = g.mul(soil, g.const(ROAD_EDGE_SOIL))
     # Kept roads (bridge decks, 120 m bridge approaches, Harbour Town) have wear=0 and stay
     # crisp black asphalt with no dirt shoulder or ground-RVT soil bleed.
-    colour = g.lerp(colour, soil, g.mul(g.mul(edge, 0.85), wear))
+    colour = g.lerp(
+        colour, soil, g.mul(g.mul(edge, g.param("edge soil share", ROAD_EDGE_SHARE)), wear)
+    )
     # Where the world's ground RVT covers it ("ground blend" 1), the last few cm fade into the
     # ground's own colour, so rural tarmac doesn't end on a hard line against sand or turf.
     rim = g.saturate(g.mul(g.add(inside, g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
     colour = g.lerp(colour, _rvt_colour(g), g.mul(g.mul(rim, g.param("ground blend", 0.0)), wear))
-    leaves = g.saturate(g.mul(g.add(g.world_noise(0.07, 0.0, 1.0, 2), -0.8), 7.0))
-    leaves = g.mul(g.mul(leaves, g.lerp(g.const(0.2), g.const(1.0), edge)), some)
+    leaf_noise = g.world_noise(0.07, 0.0, 1.0, 2)
+    leaves = g.saturate(
+        g.mul(g.add(leaf_noise, g.mul(g.param("leaf threshold", LEAF_THRESHOLD), -1.0)), 7.0)
+    )
+    leaves = g.mul(g.mul(leaves, g.lerp(g.const(0.05), g.const(1.0), edge)), some)
     # Once the road went dark, leaves at 0.11 read as pale ovals (v14): a shade off the tarmac, and
     # fewer of them (threshold 0.8, was 0.72).
     leaf_colour = g.mul(g.const((0.06, 0.04, 0.025)), g.world_noise(0.03, 0.6, 1.4, 2))
@@ -1024,7 +1038,10 @@ def road_material():
     # at junction openings (`no_edge` in vertex colour G).
     lip = g.link(g.add(inside, 0.3), g.node(unreal.MaterialExpressionAbs))
     side = g.saturate(g.mul(g.add(lip, -0.05), -60.0))
-    side = g.mul(side, g.saturate(g.mul(g.add(wear, -0.55), -4.0)))
+    # Rural roads keep their edge lines too, the paint greyer with age (30 Nov review: without
+    # them the tarmac ended on the turf with nothing to read the road's width by).
+    cutoff = g.param("edge line wear", EDGE_LINE_WEAR)
+    side = g.mul(side, g.saturate(g.mul(g.add(wear, g.mul(cutoff, -1.0)), -4.0)))
     side = g.mul(side, g.saturate(g.add(g.const(1.0), g.mul(no_edge, -1.0))))
     paint = g.op(unreal.MaterialExpressionMax, paint, g.mul(side, g.param("edge line", 0.0)))
     # Branch mouths fade all paint lines out (`no_line` in vertex colour B) so lines never cross.
