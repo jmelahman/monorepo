@@ -858,6 +858,10 @@ ROAD_EDGE_SOIL = (0.36, 0.3, 0.24)  # v25: its pebbles read as pale orange ovals
 # The soil fringe: how far in from the tarmac's edge it reaches (m) and its share of the colour.
 # 0.5 m at 0.85 read as a brown dirt band down every rural road (30 Nov review).
 ROAD_EDGE_REACH, ROAD_EDGE_SHARE = 0.2, 0.45
+# The gravel shoulder on the road's bank skirt, past the tarmac: its width (m), its share of the
+# colour and the gravel's tint. 0 m keeps the old look (the skirt in the ground's colour).
+SHOULDER_WIDTH, SHOULDER_SHARE = 0.0, 1.0
+SHOULDER_GRAVEL = (0.55, 0.52, 0.48)
 LEAF_THRESHOLD = 0.88  # leaf noise above this is a leaf; 0.8 scattered litter along every edge
 # Edge lines fade out with wear from about this minus 0.25: 0.55 kept them off every rural road.
 EDGE_LINE_WEAR = 1.05
@@ -1008,9 +1012,21 @@ def road_material():
     colour = g.lerp(
         colour, soil, g.mul(g.mul(edge, g.param("edge soil share", ROAD_EDGE_SHARE)), wear)
     )
+    # The road's bank skirt (road_mesh.section: up to 2 m past the tarmac where the ground sits
+    # low) took the ground's RVT colour with no blades on it: Gemini's "bare painted green strip"
+    # beside every rural road (out/qa/v198_roadclear). A gravel shoulder "shoulder width" m wide
+    # on it first, raggedly, as a real country road has; the ground's colour only past it.
+    gd = island.ms_texture("shared", "gravel_on_soil", "D")
+    gtile = island.tile_cm("shared", "gravel_on_soil")
+    gravel = g.mul(g.mask(g.sample(gd, g.world_uv(gtile)), "rgb"), g.const(SHOULDER_GRAVEL))
+    out_edge = g.saturate(g.mul(g.add(inside, g.mul(ragged, 0.2)), 10.0))
+    colour = g.lerp(
+        colour, gravel, g.mul(g.mul(out_edge, g.param("shoulder share", SHOULDER_SHARE)), wear)
+    )
     # Where the world's ground RVT covers it ("ground blend" 1), the last few cm fade into the
     # ground's own colour, so rural tarmac doesn't end on a hard line against sand or turf.
-    rim = g.saturate(g.mul(g.add(inside, g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
+    width = g.mul(g.param("shoulder width", SHOULDER_WIDTH), -1.0)
+    rim = g.saturate(g.mul(g.add(g.add(inside, width), g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
     colour = g.lerp(colour, _rvt_colour(g), g.mul(g.mul(rim, g.param("ground blend", 0.0)), wear))
     leaf_noise = g.world_noise(0.07, 0.0, 1.0, 2)
     leaves = g.saturate(
