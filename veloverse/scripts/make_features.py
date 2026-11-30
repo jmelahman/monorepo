@@ -3997,6 +3997,81 @@ def _pick(rng, pool):
     return names[int(rng.choice(len(names), p=w / w.sum()))]
 
 
+# The lakefront park (Lincoln Park's groves and meadows): the 75 m lawn between the shore road
+# and the city's blocks ran bare the length of the harbour view (v199). Groves of
+# LAKE_PARK_GROVE m radius, one per LAKE_PARK_PER m2, fill the land outside the city, within
+# LAKE_PARK_REACH m of it and LAKE_PARK_SHORE m of the shore, near the harbour; open meadow
+# stays between them, with an odd lone tree.
+LAKE_PARK_REACH = 320.0
+LAKE_PARK_SHORE = 160.0
+LAKE_PARK_NEAR = 1500.0  # m from the harbour landmark
+LAKE_PARK_PER = 2200.0
+LAKE_PARK_GROVE = (14.0, 34.0)
+LAKE_PARK_STEP = 8.5  # m between a grove's trees
+LAKE_PARK_LONE = 0.025  # the share of meadow spots given a lone tree
+LAKE_PARK_ROAD = 10.0  # m clear of a ridden road's centre
+
+
+def lakefront_park(out, g, bio, road, rng, taken):
+    with open(os.path.join(SRC, "routes.json")) as f:
+        plan = json.load(f).get("city")
+    if not plan:
+        return
+    city_fp = shapely.Polygon(plan["footprint"])
+    hx, hy = bio.world["landmarks"]["harbour"]
+    region = (
+        city_fp.buffer(LAKE_PARK_REACH)
+        .difference(city_fp.buffer(2.0))
+        .intersection(shapely.Point(hx, hy).buffer(LAKE_PARK_NEAR))
+    )
+    if region.is_empty:
+        return
+    x0, y0, x1, y1 = region.bounds
+    gx, gy = np.meshgrid(np.arange(x0, x1, LAKE_PARK_STEP), np.arange(y0, y1, LAKE_PARK_STEP))
+    px = gx.ravel() + rng.uniform(-3.0, 3.0, gx.size)
+    py = gy.ravel() + rng.uniform(-3.0, 3.0, gy.size)
+    shapely.prepare(region)
+    inside = shapely.contains_xy(region, px, py) & (g.at(g.inland, px, py) < LAKE_PARK_SHORE)
+    px, py = px[inside], py[inside]
+    n_groves = int(region.area / LAKE_PARK_PER)
+    m = n_groves * 4
+    centres = np.column_stack([rng.uniform(x0, x1, m), rng.uniform(y0, y1, m)])
+    on = shapely.contains_xy(region, centres[:, 0], centres[:, 1])
+    centres = centres[on & (g.at(g.inland, centres[:, 0], centres[:, 1]) < LAKE_PARK_SHORE)]
+    radii = rng.uniform(*LAKE_PARK_GROVE, len(centres))
+    near = cKDTree(centres).query(np.column_stack([px, py]))
+    in_grove = near[0] < radii[near[1]]
+    keep = in_grove | (rng.random(px.size) < LAKE_PARK_LONE)
+    px, py = px[keep], py[keep]
+    pz = g.z(px, py)
+    ok = (pz > 1.0) & (road.dist(px, py) > LAKE_PARK_ROAD)
+    if taken:
+        tk = np.array(taken, float)
+        d, i = cKDTree(tk[:, :2]).query(np.column_stack([px, py]))
+        ok &= d > tk[i, 2] + 3.0
+    trees = (
+        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
+        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
+        (("/Game/Trees/birch/Birch",), -0.18),
+        (("/Game/Trees/birch/Birch_21",), -0.18),
+        (("/Game/Trees/birch/Birch_41",), -0.18),
+    )
+    out.group("LakePark", cull=120000, shadows=True)
+    n = 0
+    for x, y, z in zip(px[ok], py[ok], pz[ok], strict=True):
+        parts, z_off = trees[int(rng.integers(len(trees)))]
+        sc = float(rng.uniform(0.75, 1.1))
+        yaw = float(rng.uniform(0, 360))
+        for mesh_path in parts:
+            out.add("LakePark", mesh_path, float(x), float(y), float(z) + z_off * sc, yaw, sc)
+        taken.append((float(x), float(y), 1.5))
+        n += 1
+    print(
+        f"lakefront park: {n} trees in {len(centres)} groves over {region.area / 1e6:.2f} km2",
+        flush=True,
+    )
+
+
 def city(out, g, rng, taken):
     """The city from routes.json "city": streets, paving and buildings."""
     with open(os.path.join(SRC, "routes.json")) as f:
@@ -5366,6 +5441,7 @@ def main():
     deck_trail(out, g, road, taken)
     revetment(out, road)
     city(out, g, np.random.default_rng(SEED + 17), taken)
+    lakefront_park(out, g, bio, road, np.random.default_rng(SEED + 24), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
     sea_cliffs(out, g, road, np.random.default_rng(SEED + 23), taken)
     road_markings(out, g, bio, road)
