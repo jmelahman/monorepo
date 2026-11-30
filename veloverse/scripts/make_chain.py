@@ -97,6 +97,12 @@ BRIDGE_CLEAR = 11.0
 # nodes sit this far (m) from the shore, and "lakefront" edges hug it at LAKEFRONT_IN.
 SHORE_NODES = {"QUAY": 14.0, "URB_W": 14.0, "URB_E": 14.0}
 LAKEFRONT_IN = 13.0
+# The harbor start was "too curvy" (the user, 30 Nov: "A constant distance from the water is not
+# required (though it should stay in view)"): a lakefront edge may stand up to LAKEFRONT_SLACK m
+# further in than LAKEFRONT_IN, and bends no tighter than LAKEFRONT_RADIUS m.
+LAKEFRONT_SLACK = 37.0
+LAKEFRONT_RADIUS = 250.0
+LAKEFRONT_SMOOTH = 40.0  # m: each round's smoothing of a lakefront edge
 # The raised trail through the city (the user, 30 Nov: "a raised bike trail like the Bloomingdale
 # Trail"): "elevated" edges ride DECK m over the ground, ramping down over RAMP m at a grounded
 # node (3.5% at the steepest, over the ground's own fall); LIFTED nodes are on the deck, and
@@ -771,12 +777,20 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
             s = np.arange(len(xy)) * STEP
             end_fade = mi.smoothstep(0.0, 140.0, np.minimum(s, s[-1] - s))
             miss = sample(inland, xy) - hug
+            if kind == "lakefront":
+                miss = np.where(miss > 0, np.maximum(miss - LAKEFRONT_SLACK, 0.0), miss)
             g_in = np.stack([sample(gx_in, xy), sample(gy_in, xy)], 1)
             g_in /= np.linalg.norm(g_in, axis=1, keepdims=True) + 1e-9
             step = np.clip(miss, -40.0, 40.0) * 0.50 * end_fade
             step = ndimage.gaussian_filter1d(step, 45.0 / STEP, mode="nearest")
             xy = xy - g_in * step[:, None]
-            xy = relax(xy, least=65.0, rounds=80)
+            least = LAKEFRONT_RADIUS if kind == "lakefront" else 65.0
+            if kind == "lakefront":  # the relax alone left 100 m wiggles below its radius
+                soft_xy = ndimage.gaussian_filter1d(
+                    xy, LAKEFRONT_SMOOTH / STEP, axis=0, mode="nearest"
+                )
+                xy = xy + (soft_xy - xy) * end_fade[:, None]
+            xy = relax(xy, least=least, rounds=80)
             xy = even(np.vstack([p0, xy[1:-1], p1]), False)
             xy[0], xy[-1] = p0, p1
         return xy, [], []
