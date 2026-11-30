@@ -145,10 +145,13 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   once crashed Vulkan). Give it `--timeout 2400`. It takes ~10 min (h9c, h9d, 30 Nov), with
   the editor log silent for ~6 min after "Failed to find object M_WorldGround": that's the
   prop meshes building at 100% of one core, not a hang.
-- A `look` that resets prop tints right after a `--prop-param` look on the same editor crashed
-  twice (h9a, h9d, 30 Nov): Vulkan out of memory (a 174 MB allocation) while saving the trees'
-  MIs with thumbnails. Restart between a prop trial and its baseline, or shoot the baseline
-  first.
+- **The editor's GPU memory is system RAM.** This machine's GPU allocates from RAM (GTT): a
+  freshly started editor holds ~28 GB of it (`/sys/class/drm/card*/device/mem_info_gtt_used`),
+  and taking stills grows it. Three looks died on 30 Nov (h9a, h9d, h9d_z_roadclear): "Killed"
+  in `supervisor.log`, i.e. the RAM killer, at least one while an offline `make_world_level`
+  smoke test ran beside it (the Vulkan "out of memory" in h9a/h9d is the same squeeze seen
+  from inside). Don't run the generators or other big jobs while a step is shooting, and read
+  `free -g` before starting one. `oc_server.py` only checks free RAM before a job starts.
 - `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
