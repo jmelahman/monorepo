@@ -859,9 +859,11 @@ ROAD_EDGE_SOIL = (0.36, 0.3, 0.24)  # v25: its pebbles read as pale orange ovals
 # 0.5 m at 0.85 read as a brown dirt band down every rural road (30 Nov review).
 ROAD_EDGE_REACH, ROAD_EDGE_SHARE = 0.2, 0.45
 # The gravel shoulder on the road's bank skirt, past the tarmac: its width (m), its share of the
-# colour and the gravel's tint. 0 m keeps the old look (the skirt in the ground's colour).
-SHOULDER_WIDTH, SHOULDER_SHARE = 0.0, 1.0
-SHOULDER_GRAVEL = (0.55, 0.52, 0.48)
+# colour and the gravel's tint. 0 m kept the skirt in the ground's colour, the bare green strip;
+# 0.6 m turned it to a gravel edge the grass hangs over, and 1.2 m looked the same (sw06/sw12,
+# 30 Nov). The sw06 tint (0.55, 0.52, 0.48) read sandy orange: greyer, untested yet.
+SHOULDER_WIDTH, SHOULDER_SHARE = 0.6, 1.0
+SHOULDER_GRAVEL = (0.46, 0.45, 0.43)
 LEAF_THRESHOLD = 0.88  # leaf noise above this is a leaf; 0.8 scattered litter along every edge
 # Edge lines fade out with wear from about this minus 0.25: 0.55 kept them off every rural road.
 EDGE_LINE_WEAR = 1.05
