@@ -525,6 +525,8 @@ class Road:
         self.decks = [np.array(d, dtype=float) for d in r.get("decks", [])]
         self.city_streets = (r.get("city") or {}).get("streets", [])
         self.lakefront = r.get("lakefront", [])
+        shore = [np.array(run["xyz"], float)[:, :2] for run in self.lakefront]
+        self.shore = cKDTree(np.vstack(shore)) if shore else None
         self.cliffs = r.get("cliffs", [])
         hub = r.get("routes", {}).get("harbour")
         self.hub = np.array(hub, dtype=float) if hub else None
@@ -2141,7 +2143,14 @@ def harbour(out, g, bio, road, rng, taken):
                     sx = px + nx * side * soff + rng.uniform(-5.0, 5.0)
                     sy = py + ny * side * soff + rng.uniform(-5.0, 5.0)
                     sz = float(g.z(sx, sy))
-                    if sz > 0.8 and float(road.dist(sx, sy)) > 4.2:
+                    # Not on the promenade and its steps (bushes grew out of the concrete, the
+                    # user, 30 Nov): the lake side's shrubs keep past REVETMENT's outer edge.
+                    on_steps = (
+                        is_lake_side
+                        and road.shore is not None
+                        and road.shore.query([sx, sy])[0] < REVETMENT[-2][0] + 1.5
+                    )
+                    if sz > 0.8 and float(road.dist(sx, sy)) > 4.2 and not on_steps:
                         out.add(
                             "HarbourProps",
                             shrub_pool[int(rng.integers(len(shrub_pool)))],

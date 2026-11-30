@@ -1605,6 +1605,7 @@ def deck_rails(net, raise_by):
 REVET_IN = 7.4
 REVET_OUT = 40.0
 REVET_CUT = 4.6
+REVET_WALK = 3.0  # m from the road's centre: where the promenade starts (revetment()'s 3.2)
 
 
 def graph_edges():
@@ -1653,9 +1654,10 @@ def water_side(h, xyz):
     return 1.0 if np.mean(np.less(lo, hi)) >= 0.5 else -1.0
 
 
-def lakefront_cut(h, xyz):
+def lakefront_cut(h, xyz, gravel):
     """Cuts the ground on the run's water side, REVET_IN..REVET_OUT m out, to REVET_CUT m under
-    the road (see REVET_IN)."""
+    the road (see REVET_IN), and marks the promenade and steps from the road's edge out in
+    `gravel`: grass and bushes grew up through the concrete (the user, 30 Nov)."""
     side = water_side(h, xyz)
     d = np.gradient(xyz[:, :2], axis=0)
     d = d / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
@@ -1670,6 +1672,11 @@ def lakefront_cut(h, xyz):
     _, k = cKDTree(xyz[:, :2]).query(np.column_stack([px[inside], py[inside]]))
     sub = h[r0:r1, c0:c1]
     sub[inside] = np.minimum(sub[inside], xyz[k, 2] - REVET_CUT)
+    edge = xyz[:, :2] + right * REVET_WALK
+    paved = shapely.Polygon(np.vstack([edge, outer[::-1]])).buffer(0)
+    pin = shapely.contains_xy(paved, px, py)
+    g = gravel[r0:r1, c0:c1]
+    g[pin] = 1
     print(f"lakefront cut: {int(inside.sum())} samples", flush=True)
     return side
 
@@ -2341,13 +2348,13 @@ def main():
     lakefront, coast = edge_kind(net, "lakefront"), edge_kind(net, "coast")
     shore_runs = []  # [(xyz, water side)] for make_features' revetment
     cliff_runs = []  # [(xyz, sea side, cliff mask)] for make_features' guardrails and rock
-    gravel = np.zeros(h.shape, np.uint8)  # Big Sur's gravel shoulders, painted as Verge
+    gravel = np.zeros(h.shape, np.uint8)  # Big Sur's shoulders and the promenade, as Verge
     for eid, e in net.edges.items():
         if lakefront[eid] is not None:
             for a, b in edge_spans(lakefront[eid]):
                 if b - a > 20:
                     run = e.xyz[a : b + 1]
-                    shore_runs.append((run, lakefront_cut(h, run)))
+                    shore_runs.append((run, lakefront_cut(h, run, gravel)))
         if coast[eid] is not None and not e.bridge.any():
             for a, b in edge_spans(coast[eid]):
                 if b - a > 60:
