@@ -1440,18 +1440,41 @@ def revetment(out, road):
 
 
 # Big Sur's cliff faces (make_world_level's cliff_cut): rock slabs every CLIFF_EVERY m along a
-# cliff run, set CLIFF_SET m out from the road's centre (past the brink at 9.5-12 m) and sunk
-# so their tops sit just under the shoulder, faces to the sea, hiding the 7 m heightfield's
-# smeared drop behind real scanned rock.
+# cliff run, set CLIFF_SET m out from the road's centre (past the brink at 9.5-12 m), faces to
+# the sea, hiding the 7 m heightfield's smeared drop behind real scanned rock. Each slab stands
+# on the ground under it, sunk CLIFF_SINK m, and is sized to the drop so its top sits
+# CLIFF_TOP m under the shoulder: v199 set them from the road's height with a random size, and
+# where the cut falls 25-45 m to the sea they hung in the air (Gemini: sea_cliffs 1/10), while
+# the granite stood up to 23 m over the road. Short drops take the coastal slab, tall ones the
+# granite, and drops past one granite's reach stack a second under it.
 CLIFF_EVERY = 14
 CLIFF_SET = 17.0
+CLIFF_SINK = 1.5
+CLIFF_TOP = 0.6
+CLIFF_MIN_DROP = 2.5
+# (mesh, face height m, scale range) by the drop they cover.
+CLIFF_SMALL = (ms("coast", "large_nordic_coastal_cliff"), 4.5, (0.8, 2.2))
+CLIFF_TALL = (ms("coast", "granite_cliff_rivav"), 16.7, (0.6, 2.4))
+
+
+def _cliff_stack(drop):
+    """The (mesh, scale, base offset m) pieces that cover a face `drop` m tall, bottom first."""
+    mesh, h, (lo, hi) = CLIFF_SMALL
+    if drop <= h * hi:
+        return [(mesh, max(drop / h, lo), 0.0)]
+    mesh, h, (lo, hi) = CLIFF_TALL
+    pieces, base = [], 0.0
+    while drop - base > 0.5:
+        sc = min(max((drop - base) / h, lo), hi)
+        pieces.append((mesh, sc, base))
+        base += h * sc * 0.85
+    return pieces
 
 
 def sea_cliffs(out, g, road, rng, taken):
     """Scanned cliff rock down Big Sur's cut faces, along routes.json "cliffs"."""
     if not road.cliffs:
         return
-    slabs = (ms("coast", "large_nordic_coastal_cliff"), ms("coast", "granite_cliff_rivav"))
     placed = 0
     for run in road.cliffs:
         xyz = np.array(run["xyz"], dtype=float)
@@ -1466,22 +1489,26 @@ def sea_cliffs(out, g, road, rng, taken):
             x, y = xyz[k, :2] + right[k] * reach
             if float(road.dist(x, y)) < 12.0:
                 continue
+            base = float(g.z(x, y)) - CLIFF_SINK
+            drop = float(xyz[k, 2]) - CLIFF_TOP - base
+            if drop < CLIFF_MIN_DROP + CLIFF_SINK:
+                continue
             yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + float(rng.uniform(-15, 15))
-            sc = float(rng.uniform(1.2, 1.9))
-            out.add(
-                "Cliffs",
-                slabs[placed % 3 == 2],
-                float(x),
-                float(y),
-                float(xyz[k, 2]) - 2.5 - 3.0 * sc,
-                yaw,
-                sc,
-                float(rng.uniform(-5, 5)),
-                float(rng.uniform(-5, 5)),
-                mark=(100, 96, 92),
-            )
+            for mesh, sc, up in _cliff_stack(drop):
+                out.add(
+                    "Cliffs",
+                    mesh,
+                    float(x),
+                    float(y),
+                    base + up,
+                    yaw + float(rng.uniform(-8, 8)),
+                    sc,
+                    float(rng.uniform(-4, 4)),
+                    float(rng.uniform(-4, 4)),
+                    mark=(100, 96, 92),
+                )
+                placed += 1
             taken.append((float(x), float(y), 6.0))
-            placed += 1
     print(f"sea cliffs: {len(road.cliffs)} runs, {placed} rock slabs", flush=True)
 
 
