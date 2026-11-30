@@ -142,7 +142,9 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 ## Builds and the editor
 
 - `rebuild-ground --rebuild-grass` builds the 1M-triangle prop meshes one at a time (all at
-  once crashed Vulkan). Give it `--timeout 2400`.
+  once crashed Vulkan). Give it `--timeout 2400`. It takes ~10 min (h9c, h9d, 30 Nov), with
+  the editor log silent for ~6 min after "Failed to find object M_WorldGround": that's the
+  prop meshes building at 100% of one core, not a hang.
 - `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
