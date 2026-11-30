@@ -101,6 +101,45 @@ def collect_credit(rel_path: str) -> str | None:
     return f"Freesound: {os.path.basename(rel_path)}"
 
 
+def write_mono_oneshot(
+    name: str,
+    rel_path: str,
+    start_sec: float,
+    dur_sec: float,
+    hp_hz: float = 1500.0,
+    lp_hz: float = 9500.0,
+) -> None:
+    os.makedirs(OUT, exist_ok=True)
+    x = load_stereo_f32(rel_path)
+    mono = np.mean(x, axis=1)
+    i0 = int(start_sec * TARGET_SR)
+    i1 = min(len(mono), int((start_sec + dur_sec) * TARGET_SR))
+    seg = mono[i0:i1].copy()
+    if hp_hz:
+        sos = signal.butter(3, hp_hz, btype="highpass", fs=TARGET_SR, output="sos")
+        seg = signal.sosfiltfilt(sos, seg).astype(np.float32)
+    if lp_hz:
+        sos = signal.butter(2, lp_hz, btype="lowpass", fs=TARGET_SR, output="sos")
+        seg = signal.sosfiltfilt(sos, seg).astype(np.float32)
+    fi = min(int(0.12 * TARGET_SR), len(seg) // 4)
+    fo = min(int(0.20 * TARGET_SR), len(seg) // 4)
+    if fi > 1:
+        seg[:fi] *= np.sin(np.linspace(0.0, 0.5 * np.pi, fi, dtype=np.float32))
+    if fo > 1:
+        seg[-fo:] *= np.cos(np.linspace(0.0, 0.5 * np.pi, fo, dtype=np.float32))
+    peak = float(np.max(np.abs(seg)) + 1e-6)
+    seg *= 0.65 / peak
+    pcm = np.clip(seg * 32767.0, -32768.0, 32767.0).astype(np.int16)
+    path = os.path.join(OUT, name)
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(TARGET_SR)
+        wf.writeframes(pcm.tobytes())
+    kb = os.path.getsize(path) / 1024.0
+    print(f"wrote {name:22s} {len(pcm) / TARGET_SR:5.2f}s  {kb:6.0f} KB (mono)")
+
+
 def main() -> None:
     sources = [
         (
@@ -111,12 +150,6 @@ def main() -> None:
                     1.0,
                     35.0,
                     9000.0,
-                ),
-                (
-                    "ambience/city/large_public_garden/728194__kevp888__240320_2672_fr_large_public_garden_atmosphere.wav",
-                    0.45,
-                    80.0,
-                    6500.0,
                 ),
             ],
             14.0,
@@ -140,15 +173,9 @@ def main() -> None:
             [
                 (
                     "ambience/forest/wind_pine_soft_rustle/849627__hear_it_use_it__wind-in-pine-trees-soft-rustle-slaley-forest-ortf-stereo.wav",
-                    0.85,
+                    1.0,
                     45.0,
                     10000.0,
-                ),
-                (
-                    "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
-                    0.55,
-                    180.0,
-                    11000.0,
                 ),
             ],
             14.0,
@@ -158,10 +185,10 @@ def main() -> None:
             "bed_moor.wav",
             [
                 (
-                    "ambience/open/heath_woodlark/737028__klankbeeld__heath-landscape-woodlark-nl-1021-am-240304_0671.wav",
+                    "ambience/coast/wind_marram_grass/768388__klankbeeld__wind-blows-through-marram-grass-1229-pm-240726_0842.wav",
                     1.0,
-                    50.0,
-                    10000.0,
+                    45.0,
+                    9000.0,
                 ),
             ],
             14.0,
@@ -221,6 +248,49 @@ def main() -> None:
         ),
     ]
 
+    oneshots = [
+        (
+            "bird_wood_1.wav",
+            "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
+            4.0,
+            2.4,
+            1600.0,
+            9500.0,
+        ),
+        (
+            "bird_wood_2.wav",
+            "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
+            12.0,
+            2.2,
+            1600.0,
+            9500.0,
+        ),
+        (
+            "bird_wood_3.wav",
+            "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
+            24.0,
+            2.5,
+            1600.0,
+            9500.0,
+        ),
+        (
+            "bird_gull_1.wav",
+            "oneshots/coast/seagulls_short/510917__lydmakeren__seagulls_short.wav",
+            0.3,
+            2.6,
+            600.0,
+            7000.0,
+        ),
+        (
+            "bird_gull_2.wav",
+            "oneshots/coast/herring_gull_over_roof/744592__genghisattenborough__herring-gull-passing-over-roof.wav",
+            1.5,
+            3.0,
+            600.0,
+            7000.0,
+        ),
+    ]
+
     credits: list[str] = ["Veloverse Audio Credits (Freesound.org)", "=" * 40, ""]
     for out_name, layers, dur, rms in sources:
         mix = np.zeros((int(dur * TARGET_SR), 2), dtype=np.float32)
@@ -241,6 +311,12 @@ def main() -> None:
         if peak > 0.92:
             mix *= 0.92 / peak
         write_wav(out_name, mix)
+
+    for out_name, rel, start_s, dur_s, hp, lp in oneshots:
+        write_mono_oneshot(out_name, rel, start_s, dur_s, hp_hz=hp, lp_hz=lp)
+        c = collect_credit(rel)
+        if c:
+            credits.append(f"[{out_name}] {c}")
 
     with open(os.path.join(OUT, "CREDITS.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(credits) + "\n")

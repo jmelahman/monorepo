@@ -1,5 +1,6 @@
-// Procedural real-time cycling & biome soundscape (wind rush, paved/gravel tire hum,
-// high-engagement road freehub coasting ratchet, drivetrain purr, coastal surf, and birdsong).
+// Procedural & real-recording spatial cycling soundscape (wind rush, paved/gravel tire hum,
+// freehub coasting ratchet, drivetrain purr, proximity-attenuated & directionally panned
+// coastal surf, harbour waves, pine-forest wind, and 3D spatialized bird & gull calls).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -15,19 +16,22 @@ struct FRideAudioState
 	float Cadence = 0.f;    // rpm (0 when coasting)
 	float Watts = 0.f;
 	float AltitudeM = 0.f;
+	FVector ListenerPos = FVector::ZeroVector;   // world cm
+	FVector ListenerRight = FVector(0.f, 1.f, 0.f);
+	FVector ListenerForward = FVector(1.f, 0.f, 0.f);
 	bool bOffRoad = false;
-	bool bCoastal = false;
-	bool bParkOrForest = false;
+	bool bCoastal = false;       // fallback if sound_field.bin is missing
+	bool bParkOrForest = false;  // fallback if sound_field.bin is missing
 	bool bHarbour = false;
-	bool bForest = false;
+	bool bForest = false;        // fallback if sound_field.bin is missing
 	bool bMoor = false;
 	bool bDesert = false;
-	bool bActive = false;   // false while paused or on start menu
+	bool bActive = false;        // false while paused or on start menu
 	float MasterGain = 0.85f;
 	float BikeGain = 1.f;
 	float AmbienceGain = 1.f;
-	float Rain = 0.f;       // 0..1 active rainfall intensity
-	float Wet = 0.f;        // 0..1 wet road surface (tire spray hiss)
+	float Rain = 0.f;            // 0..1 active rainfall intensity
+	float Wet = 0.f;             // 0..1 wet road surface (tire spray hiss)
 };
 
 UCLASS()
@@ -54,16 +58,20 @@ private:
 	float SmoothCoast = 0.f;
 	float SmoothPedal = 0.f;
 	float SmoothSurf = 0.f;
+	float SmoothSurfPan = 0.f;
+	float SmoothSurfFocus = 0.5f;
+	float SmoothSurfDist = 250.f;
 	float SmoothBirds = 0.f;
 	float SmoothOffRoad = 0.f;
 	float SmoothRain = 0.f;
 	float SmoothWet = 0.f;
 	float SmoothHarbour = 0.f;
 	float SmoothForest = 0.f;
+	float SmoothForestPan = 0.f;
 	float SmoothMoor = 0.f;
 	float SmoothDesert = 0.f;
 
-	// Seamless 44.1 kHz stereo Freesound WAV loops loaded from Content/Audio/.
+	// Seamless 44.1 kHz stereo WAV loops loaded from Content/Audio/.
 	struct FWavLoop
 	{
 		TArray<float> Samples; // interleaved L, R in [-1, 1]
@@ -89,28 +97,85 @@ private:
 			}
 		}
 	};
+
+	// Mono 44.1 kHz one-shot clips for 3D spatialized birds & coastal gulls.
+	struct FWavOneShot
+	{
+		TArray<float> Samples; // mono [-1, 1]
+		int32 Frames = 0;
+		bool Loaded() const { return Frames > 1; }
+		float SampleAt(double Pos) const
+		{
+			if (Frames <= 1 || Pos < 0.0 || Pos >= static_cast<double>(Frames - 1))
+			{
+				return 0.f;
+			}
+			const int32 I0 = static_cast<int32>(Pos);
+			const float Frac = static_cast<float>(Pos - static_cast<double>(I0));
+			return FMath::Lerp(Samples[I0], Samples[I0 + 1], Frac);
+		}
+	};
+
+	struct FActiveVoice
+	{
+		const FWavOneShot* Clip = nullptr;
+		double Pos = 0.0;
+		double Rate = 1.0;
+		float BaseGain = 0.f;
+		FVector WorldPos = FVector::ZeroVector; // world cm
+		float LpState = 0.f;
+		bool Active() const { return Clip != nullptr && Pos < static_cast<double>(Clip->Frames - 1); }
+	};
+
+	// Compact 2D world spatial sound field (Content/Audio/sound_field.bin).
+	struct FSoundField
+	{
+		int32 Width = 0;
+		int32 Height = 0;
+		float OriginXCm = 0.f;
+		float OriginYCm = 0.f;
+		float ExtentCm = 1.f;
+		TArray<uint8> Data; // 6 bytes per texel: [OceanDist, OceanDirX, OceanDirY, ForestProx, ForestDirX, ForestDirY]
+		bool Loaded() const { return Width > 1 && Height > 1 && Data.Num() == Width * Height * 6; }
+		void Sample(const FVector& WorldCm, float& OutOceanDistM, FVector2D& OutOceanDir,
+		            float& OutForestProx, FVector2D& OutForestDir) const;
+	};
+
+	FSoundField SoundField;
 	FWavLoop BedHarbour, BedCoast, BedForest, BedMoor, BedDesert, BedRain;
 	FWavLoop TireAsphalt, TireGravel;
+	FWavOneShot BirdWood[3];
+	FWavOneShot BirdGull[2];
+	static constexpr int32 MaxVoices = 3;
+	FActiveVoice Voices[MaxVoices];
+	float NextWoodBirdSec = 4.0f;
+	float NextGullSec = 9.0f;
+
 	void LoadLoops();
 	static bool LoadWavFile(const FString& Path, FWavLoop& Out);
+	static bool LoadMonoWavFile(const FString& Path, FWavOneShot& Out);
+	static bool LoadSoundField(const FString& Path, FSoundField& Out);
+	void TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FVector2D& ForestDir,
+	                          float OceanProx, const FVector2D& OceanDir);
 
 	// Deterministic fast PRNG & stereo pink-noise filter states
 	uint32 Rng = 0x5A17C391u;
 	float PinkL[7] = {};
 	float PinkR[7] = {};
 
-	// 2-pole SVF states (wind L/R, tire, surf L/R, gravel, rain L/R)
+	// 2-pole SVF & air-absorption filter states
 	float WindLpL = 0.f, WindBpL = 0.f;
 	float WindLpR = 0.f, WindBpR = 0.f;
 	float TireLp = 0.f, TireBp = 0.f;
 	float SurfLpL = 0.f, SurfLpR = 0.f;
 	float FoamBpL = 0.f, FoamBpR = 0.f;
+	float WaterAirLpL = 0.f, WaterAirLpR = 0.f;
 	float GravelBp = 0.f, GravelBed = 0.f, GravelEnv = 0.f;
 	float RainLpL = 0.f, RainBpL = 0.f;
 	float RainLpR = 0.f, RainBpR = 0.f;
 	float DropL = 0.f, DropR = 0.f;
 
-	// Freehub ratchet, drivetrain, surf swells, and birdsong oscillators
+	// Freehub ratchet, drivetrain, and fallback birdsong oscillators
 	double TimeSec = 0.0;
 	double FreehubPhase = 0.0;
 	float FreehubEnv = 0.f;
@@ -118,7 +183,7 @@ private:
 	double FreehubOsc2 = 0.0;
 	double ChainPhase = 0.0;
 
-	// Birdsong motif state
+	// Fallback synthetic birdsong motif state (unused when real WAV bird one-shots are loaded)
 	float NextBirdSec = 2.8f;
 	float BirdTime = 0.f;
 	float BirdDur = 0.f;

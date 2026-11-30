@@ -2,12 +2,15 @@ Veloverse Audio Credits (Freesound.org)
 ========================================
 
 [bed_harbour_lake.wav] "Gentle lapping waves - Sand Point Beach 6-20-24" by Ambient-X (https://freesound.org/people/Ambient-X/sounds/743342/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bed_harbour_lake.wav] "240320_2672_FR_Large_public_garden_atmosphere" by kevp888 (https://freesound.org/people/kevp888/sounds/728194/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [bed_coast_surf.wav] Freesound: 711903__black_trillium__cliffside-ocean-waves.wav
 [bed_forest.wav] "Wind in Pine Trees, Soft Rustle, Slaley Forest, ORTF Stereo" by Hear_it_use_it (https://freesound.org/people/Hear_it_use_it/sounds/849627/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bed_forest.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bed_moor.wav] "heath landscape woodlark NL 1021 AM 240304_0671" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/737028/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bed_moor.wav] "wind blows through marram grass 1229 PM 240726_0842" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/768388/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [bed_desert.wav] "Kalgoorlie Wind #4" by kangaroovindaloo (https://freesound.org/people/kangaroovindaloo/sounds/180235/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [bed_rain.wav] Freesound: 719747__madamdata__rain-on-leaves-in-admiralty-park-em273-omni-with-bike-helmet-baffle.wav
 [tire_asphalt.wav] "bicycle ride clean.wav" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/191427/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [tire_gravel.wav] "VEHBike_Bicycle Wheel Rides On Fine gravel.Close Up_EM" by newlocknew (https://freesound.org/people/newlocknew/sounds/715789/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bird_wood_1.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bird_wood_2.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bird_wood_3.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bird_gull_1.wav] Freesound: 510917__lydmakeren__seagulls_short.wav
+[bird_gull_2.wav] Freesound: 744592__genghisattenborough__herring-gull-passing-over-roof.wav

@@ -1847,12 +1847,14 @@ void ARidePawn::Place()
 			AState.Speed = Speed;
 			AState.Watts = static_cast<float>(Reading.Watts);
 			AState.Cadence = SmoothCadence;
+			AState.ListenerPos = Camera ? Camera->GetComponentLocation() : GetActorLocation();
+			AState.ListenerRight = Camera ? Camera->GetRightVector() : GetActorRightVector();
+			AState.ListenerForward = Camera ? Camera->GetForwardVector() : GetActorForwardVector();
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
 			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
 			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
-			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor || AState.AltitudeM < 32.f;
-			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood")) || bIsHarbor ||
-			                       StretchName.Contains(TEXT("Coast"));
+			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
+			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood"));
 			AState.bHarbour = bIsHarbor || StretchName.Contains(TEXT("Town"));
 			AState.bForest = StretchName.Contains(TEXT("Greenwood"));
 			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael")) ||
