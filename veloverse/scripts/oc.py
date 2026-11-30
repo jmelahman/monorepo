@@ -337,8 +337,17 @@ def restart_clean(ns):
     state = ensure_editor(ns.boot_timeout)
     write_level_env()
     say("restarting the editor onto the empty map")
-    code = wait(submit("restart", {}), 60)
+    # A just-started editor takes minutes to pick up its first job, so wait as long as a boot.
+    # A restart left queued after giving up would quit a later editor mid-step (30 Nov: three
+    # piled up behind a booting editor and cascaded), so withdraw it.
+    jid = submit("restart", {})
+    code = wait(jid, max(60, ns.boot_timeout))
     if code != OK:
+        try:
+            os.remove(f"{JOBS}/{jid}.json")
+            say(f"withdrew {jid}, which never started")
+        except FileNotFoundError:
+            pass  # it started after all
         sys.exit(code)
     deadline = time.time() + ns.boot_timeout
     while time.time() < deadline:
