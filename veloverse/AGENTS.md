@@ -104,7 +104,7 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | Command | What it does | Time |
 | --- | --- | --- |
 | `look ... --shots a,b` | Sets material and post parameters without a rebuild, then takes stills. Use it to try values. | seconds per still |
-| `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 4 with grass |
+| `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 10 with grass |
 | `build-level` | The whole level from `OC_SRC`, ending with a still per view | about 30 min |
 | `probe out/qa/X.py` | A read-only script inside the editor | seconds |
 | `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and `docs/engine-notes.md` | |
