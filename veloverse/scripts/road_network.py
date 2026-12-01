@@ -392,12 +392,16 @@ class Network:
         # Where _share() split two roads' common approach off as a stub to their old node, a ride
         # through that node would go up the stub and straight back: a U-turn on the spot (the
         # user, 1 Dec: "a 180 at the top of the coast climb near Greenwood", at GW_W). Skip it.
+        # Only such stubs: a ride may mean to go out and back along a whole road (Twin Peaks
+        # leaves and comes home over VAEL_S-VAEL_W).
+        ends = {frozenset((node, new)) for node, new, _k in self.split}
+        stubs = {eid for eid, e in self.edges.items() if frozenset((e.a, e.b)) in ends}
         done = False
         while not done and len(out) > 2:
             done = True
             for n in range(len(out)):
                 (e0, f0), (e1, f1) = out[n], out[(n + 1) % len(out)]
-                if e0 == e1 and f0 != f1:
+                if e0 == e1 and f0 != f1 and e0 in stubs:
                     drop = {n, (n + 1) % len(out)}
                     out = [step for k, step in enumerate(out) if k not in drop]
                     done = False
