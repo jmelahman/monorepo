@@ -3945,6 +3945,15 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	const float PeakCandelas = FMath::Max(15000.f, HeadlightGain * SunLux);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
+	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
+	if (HeadlightAlpha > 0.99f && !bHeadlightLevelLogged)
+	{
+		bHeadlightLevelLogged = true;
+		UE_LOG(LogTemp, Display,
+		       TEXT("RIDE headlight level: %.0f cd (gain %.2f x sun %.0f lux), set %.0f, units %d, radius %.0f cm"),
+		       PeakCandelas, HeadlightGain, SunLux, Headlight->Intensity, (int32)Headlight->IntensityUnits,
+		       Headlight->AttenuationRadius);
+	}
 }
 
 void ARidePawn::UpdateLampLights(float Dt)

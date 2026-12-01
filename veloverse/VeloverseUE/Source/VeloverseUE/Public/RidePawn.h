@@ -433,6 +433,7 @@ private:
 	// The headlight's candelas per lux of sun (-RideHeadlightGain=), over its 15,000 cd floor.
 	float HeadlightGain = 2.f;
 	float SunLux = 0.f; // the sun's lux as ApplyWeather last set it
+	bool bHeadlightLevelLogged = false;
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
