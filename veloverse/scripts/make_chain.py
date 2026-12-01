@@ -110,6 +110,11 @@ LAKEFRONT_SMOOTH = 40.0  # m: each round's smoothing of a lakefront edge
 DECK = 5.1
 DECK_FLAT = 500.0  # m: the window the deck's level is smoothed over (see heights)
 RAMP = 220.0
+DECK_LEAD = 160.0  # m: the deck leaves a lakefront node square to the shore (build_edge_xy)
+DECK_RADIUS = 90.0  # m: its tightest bend, turning from that lead onto its line
+RAMP_HOLD = 450.0  # m: a ramp's length left to grade_fit from a grounded end (heights)
+DECK_GRADE = 0.06  # the raised trail's ramps, at most (heights)
+END_EASE = 150.0  # m: an edge's ends are eased back to their nodes' heights over (heights)
 LIFTED = {"J606_N"}
 COAST_IN = 28.0
 SEA_CLIFF = (18.0, 18.0, 46.0)
@@ -720,7 +725,7 @@ def spans(mask):
     return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
 
-def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
+def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i, shore=(False, False)):
     """Builds a smooth, terrain-contoured road polyline from p0 to p1 (10 m spacing)."""
     d = p1 - p0
     length = float(np.linalg.norm(d))
@@ -746,6 +751,21 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
     q1 = p0 * 0.75 + p1 * 0.25 + n * (bow * 0.65)
     q3 = p0 * 0.25 + p1 * 0.75 + n * (bow * 0.65)
     ctrl = [p0, q1, mid, q3, p1]
+    if kind == "elevated":
+        # Off the lakefront square, as a T (the user, 30 Nov: "The transition from lakeview
+        # trail to the overpass trail is incorrect"): the deck left URB_W and joined URB_E
+        # running back along the lakefront, a 150-170 degree hairpin. A lead point DECK_LEAD m
+        # inland of a shore node turns it away from the water first.
+        lead = []
+        for p, on_shore in zip((p0, p1), shore, strict=True):
+            if on_shore:
+                gy, gx = np.gradient(inland, SPACING)
+                g = np.array([float(sample(gx, p[None])[0]), float(sample(gy, p[None])[0])])
+                lead.append(p + g / (np.linalg.norm(g) + 1e-9) * DECK_LEAD)
+            else:
+                lead.append(None)
+        ctrl = [p0] + ([lead[0]] if lead[0] is not None else []) + [q1, mid, q3]
+        ctrl += ([lead[1]] if lead[1] is not None else []) + [p1]
     curve = mi.catmull([q / 1000.0 for q in ctrl], False, step=STEP)
     xy = even(np.vstack([p0, curve[1:-1], p1]), False)
     xy[0], xy[-1] = p0, p1
@@ -764,8 +784,11 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i):
 
     # For Big Sur & Greenwood "coast" edges, pull the road tightly to the cliff edge (~22 m inland)
     # so the coastal path genuinely hugs the actual coastline everywhere instead of cutting inland.
-    if kind == "elevated":
-        return xy, [], []  # straight as the old rail line, so the city's streets cross it square
+    if kind == "elevated":  # straight as the old rail line, so the city's streets cross it square
+        xy = relax(xy, least=DECK_RADIUS, rounds=120)
+        xy = even(np.vstack([p0, xy[1:-1], p1]), False)
+        xy[0], xy[-1] = p0, p1
+        return xy, [], []
 
     if kind in ("coast", "lakefront"):
         hug = LAKEFRONT_IN if kind == "lakefront" else 22.0
@@ -862,9 +885,26 @@ def heights(h, xy, bridges, ends, max_grade=0.090, lift=None):
             fixed[i] = z[i] / STEP
         fixed[b] = z[b] / STEP
     if lift is not None:
-        for i in np.flatnonzero(lift > 0.3)[::3]:
+        # Only the full deck is held: its ramps are left to grade_fit, which keeps them to
+        # max_grade (they climbed 8-11% up the shore's hill behind the lakefront nodes).
+        # Not within RAMP_HOLD of a grounded end either: behind the lakefront nodes the hill
+        # rises 12 m in 150 m, and a held deck there dropped 26 m in 200 m (30 Nov).
+        s = np.arange(n) * STEP
+        hold = lift > DECK * 0.95
+        if lift[0] <= 0:
+            hold &= s >= RAMP_HOLD
+        if lift[-1] <= 0:
+            hold &= s[-1] - s >= RAMP_HOLD
+        for i in np.flatnonzero(hold)[::3]:
             fixed[int(i)] = z[i] / STEP
-    return mi.grade_fit(z / STEP, fixed, False, max_grade=max_grade) * STEP
+    z = mi.grade_fit(z / STEP, fixed, False, max_grade=max_grade) * STEP
+    # grade_fit eases the fixed heights in one after another, so the deck's held points pulled
+    # its ends off their nodes (1.5 m over the lakefront's at URB_W and URB_E, 30 Nov): meet
+    # them last, eased over END_EASE.
+    s = np.arange(n) * STEP
+    for i, v, far in ((0, ends[0], s), (n - 1, ends[1], s[-1] - s)):
+        z = z + (v - z[i]) * mi.smoothstep(END_EASE, 0.0, far)
+    return z
 
 
 def landings(h, land, shores):
@@ -1057,7 +1097,10 @@ def main():
     kinds = {}
     all_shores = []
     for idx, (a, b, kind, bow) in enumerate(GRAPH_EDGES):
-        xy, br, shores = build_edge_xy(nodes[a], nodes[b], kind, bow, h, land, inland, idx)
+        on_shore = (a in SHORE_NODES, b in SHORE_NODES)
+        xy, br, shores = build_edge_xy(
+            nodes[a], nodes[b], kind, bow, h, land, inland, idx, on_shore
+        )
         raw_edges[(a, b)] = (xy, br)
         kinds[(a, b)] = kind
         all_shores.extend(shores)
@@ -1092,9 +1135,12 @@ def main():
     for (a, b), (xy, br) in raw_edges.items():
         is_alpine = a in alpine_nodes and b in alpine_nodes
         lift = lift_profile(xy, kinds[(a, b)], a, b)
-        z = heights(
-            h, xy, br, (node_z[a], node_z[b]), max_grade=0.110 if is_alpine else 0.090, lift=lift
-        )
+        grade = 0.110 if is_alpine else DECK_GRADE if kinds[(a, b)] == "elevated" else 0.090
+        z = heights(h, xy, br, (node_z[a], node_z[b]), max_grade=grade, lift=lift)
+        if lift.any():
+            # What it actually stands over the ground: a ramp graded into the hill is road.
+            ground = mi.smooth(sample(ndimage.gaussian_filter(h, 70 / SPACING), xy), 4, False)
+            lift = np.where(lift > 0, np.clip(z - ground, 0.0, None), 0.0)
         edge_map[(a, b)] = (np.column_stack([xy, z]), br)
         elevated[(a, b)] = spans(lift > 0.3)
         lifts[(a, b)] = lift
