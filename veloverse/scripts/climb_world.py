@@ -901,11 +901,13 @@ def _wet_road(g, colour, rough, normal=None, wet_rough=0.12):
         parameter_name="Rain",
     )
     colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.55), wet))
-    rough = g.lerp(rough, g.const(wet_rough), g.mul(wet, 0.8))
-    pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.56), 7.0))
+    rough = g.lerp(rough, g.const(min(wet_rough, 0.09)), g.mul(wet, 0.85))
+    # Lower puddle threshold (-0.47 vs -0.56) so ~25-30% of wet asphalt pools into mirror puddles
+    # that reflect street lamps, trees and sky with animated raindrop ripples.
+    pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.47), 6.0))
     pool = g.mul(pool, wet)
-    rough = g.lerp(rough, g.const(0.03), pool)
-    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.62), pool))
+    rough = g.lerp(rough, g.const(0.02), pool)
+    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.58), pool))
     if normal is not None:
         # Standing water flattens coarse asphalt bumps into mirror-like puddles, with subtle
         # animated raindrop ripples when rain is actively falling.
@@ -1341,12 +1343,16 @@ def _lamps(g):
 
 
 def lamp_glass(name, glow, base=(1.0, 0.84, 0.55), rough=0.15):
-    """A lamp's glass: `base` and unlit by day, glowing `glow` (linear RGB) as "Lamps" rises."""
+    """A lamp's glass: `base` and unlit by day, glowing warmly through UE5's physical exposure
+    (via EyeAdaptationInverse) as MPC_Grass's "Lamps" rises in morning/evening/storm."""
     g = lib.Graph(name, f"{FOLDER}/Props")
     lamps = _lamps(g)
-    emissive = g.const(glow)
+    # Normalise legacy linear RGB glow into post-exposure luminance (peak ~4.0 for clean bloom).
+    peak = max(max(glow), 1.0)
+    norm = tuple(c / peak * 4.2 for c in glow)
+    emissive = g.mul(g.const(norm), g.node(unreal.MaterialExpressionEyeAdaptationInverse))
     if lamps is not None:
-        emissive = g.mul(emissive, g.lerp(g.const(0.02), g.const(1.0), lamps))
+        emissive = g.mul(emissive, g.lerp(g.const(0.0), g.const(1.0), lamps))
     g.output(g.const(base), rough=rough, specular=0.5, emissive=emissive)
     g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()

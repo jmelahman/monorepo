@@ -21,6 +21,8 @@ def main():
     climb_world.path_material()
     climb_world.trail_material()
     climb_world.city_asphalt_material()
+    climb_world.fence_mesh_material()
+    climb_world.lamp_glass("M_LampBulb", (9.0, 6.0, 2.4))
     unreal.log("RAIN_MATS done")
 
 

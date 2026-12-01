@@ -561,7 +561,11 @@ def rain_material():
     uv2 = g.add(g.add(g.mul(coords, 1.8), off2), g.mul(fall2, time))
     s1 = g.mask(g.sample(streaks, uv1, "mask"), "r")
     s2 = g.mask(g.sample(streaks, uv2, "mask"), "r")
-    rain_streak = g.saturate(g.add(g.mul(s1, 0.65), g.mul(s2, 0.50)))
+    # Sharpen individual drops (pow 1.8) and keep additive strength restrained so rain reads as
+    # crisp atmospheric falling streaks rather than a milky white screen curtain (1 Dec QA).
+    s1 = g.op(unreal.MaterialExpressionPower, s1, g.const(1.8))
+    s2 = g.op(unreal.MaterialExpressionPower, s2, g.const(1.8))
+    rain_streak = g.saturate(g.add(g.mul(s1, 0.55), g.mul(s2, 0.40)))
 
     # Frostholm snow flurries: slow, gentle meandering drift with wider soft snow motes.
     snow_scale = g.node(unreal.MaterialExpressionConstant2Vector, r=2.4, g=0.55)
@@ -576,13 +580,13 @@ def rain_material():
     snow_flake = g.saturate(g.add(g.mul(sn1, 0.70), g.mul(sn2, 0.55)))
 
     precip = g.lerp(rain_streak, snow_flake, snowing)
-    # Near-camera fade (1.0..2.8 m) so streaks/flakes don't pop harshly across the lens.
+    # Near-camera fade (2.2..4.2 m) so giant close streaks never wash across the lens.
     cam = g.node(unreal.MaterialExpressionCameraPositionWS)
     wpos = g.node(unreal.MaterialExpressionWorldPosition)
     near_fade = g.saturate(
-        g.mul(g.add(g.op(unreal.MaterialExpressionDistance, cam, wpos), -100.0), 1.0 / 180.0)
+        g.mul(g.add(g.op(unreal.MaterialExpressionDistance, cam, wpos), -220.0), 1.0 / 200.0)
     )
-    strength = g.lerp(g.const(0.085), g.const(0.16), snowing)
+    strength = g.lerp(g.const(0.028), g.const(0.11), snowing)
     fade = g.node(unreal.MaterialExpressionDepthFade, fade_distance_default=150.0)
     g.link(g.mul(g.mul(g.mul(precip, raining), near_fade), strength), fade, "Opacity")
     inverse = g.node(unreal.MaterialExpressionEyeAdaptationInverse)
