@@ -2080,6 +2080,16 @@ def features(paints):
                 materials[mesh.get_path_name()] = {0: paints["concrete"]}
             if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
                 materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
+            # The bus shelter's panes are translucent, which Nanite can't draw ("Invalid material
+            # [glass] used on Nanite static mesh [bus_stop_LOD0]", the user's log, 1 Dec): draw
+            # the shelter without Nanite so its glass stays see-through. It's a few hundred tris.
+            if source.endswith("/bus_stop/bus_stop_LOD0"):
+                nanite = mesh.get_editor_property("nanite_settings")
+                if nanite.enabled:
+                    nanite.enabled = False
+                    mesh.set_editor_property("nanite_settings", nanite)
+                    unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+                    unreal.log("CLIMB features: bus_stop_LOD0 off Nanite for its glass")
             # The city's iron street lamps: the bulb and its glass lit by the lamps' switch.
             if source.endswith("/old_street_lamp/Bulb"):
                 materials[mesh.get_path_name()] = {0: lamp_glass("M_LampBulb", (9.0, 6.0, 2.4))}
