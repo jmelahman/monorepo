@@ -2059,6 +2059,13 @@ def _slab(part, origin, a, b, half, z_at, lift=0.01, step=0.5):
 
 
 TOWN_FLAT = "chicago_walkup_8m_3f"  # the town's detached lots' kit (see main_street)
+# The harbour row read as one building copied (Gemini v205/v206 feat_harbour: same heights,
+# widths and rooflines). Each house now takes a height from these, never its neighbour's, a width
+# a little either side of the kit's (the lots stand 10-11 m apart, the kit is 8.6 m wide), and a
+# setback of up to TOWN_SETBACK m behind the lot's front.
+TOWN_HEIGHTS = (0.93, 1.0, 1.08, 1.16)
+TOWN_WIDTHS = (0.96, 1.1)
+TOWN_SETBACK = 1.2  # m
 
 
 def main_street(out, g, road, rng, taken, street_trees):
@@ -2346,6 +2353,7 @@ def main_street(out, g, road, rng, taken, street_trees):
         else None
     )
     flats = _kit_variants(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT) if flat else []
+    tier = -1
     for lot in lots:
         x, y, zb = lot["xyz"]
         kit, depth, yaw = lot["kit"], lot["d"], lot["yaw"]
@@ -2358,7 +2366,15 @@ def main_street(out, g, road, rng, taken, street_trees):
             y -= math.cos(back) * (depth - lot["d"]) / 2
         if kit == flat:
             kit = flats[int(rng.integers(len(flats)))]
-        out.add("HarbourTown", kit, x, y, zb, yaw, 1.0, mark=(240, 175, 80))
+        tier = (tier + 1 + int(rng.integers(len(TOWN_HEIGHTS) - 1))) % len(TOWN_HEIGHTS)
+        wide = float(rng.uniform(*TOWN_WIDTHS))
+        back = math.radians(lot["yaw"])
+        set_back = float(rng.uniform(0.0, TOWN_SETBACK))
+        x += math.sin(back) * set_back
+        y -= math.cos(back) * set_back
+        # The kits' width is their X (CITY_KITS), both the walk-ups and the townhouse.
+        mark = (240, 175, 80)
+        out.add("HarbourTown", kit, x, y, zb, yaw, (wide, 1.0, TOWN_HEIGHTS[tier]), mark=mark)
         reach = math.hypot(lot["w"], depth) / 2
         taken.append((x, y, reach))
         out.clear.append([round(x, 1), round(y, 1), round(reach + 2.0, 1)])
