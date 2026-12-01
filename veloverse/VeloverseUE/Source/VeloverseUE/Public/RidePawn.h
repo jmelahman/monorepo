@@ -115,6 +115,7 @@ public:
 	struct FPacerVisual
 	{
 		TObjectPtr<UStaticMeshComponent> Bike;
+		TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 		TObjectPtr<USkeletalMeshComponent> Rider;
 	};
 	Veloverse::FPacerGroup Pacer;

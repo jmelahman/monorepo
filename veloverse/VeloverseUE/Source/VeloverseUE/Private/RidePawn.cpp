@@ -2866,6 +2866,13 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 		{
 			V.Rider->DestroyComponent();
 		}
+		for (TObjectPtr<UStaticMeshComponent>& Part : V.Parts)
+		{
+			if (Part)
+			{
+				Part->DestroyComponent();
+			}
+		}
 		if (V.Bike)
 		{
 			V.Bike->DestroyComponent();
@@ -2884,7 +2891,16 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
 	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn);
 
-	UStaticMesh* BMesh = MeshAt(BikeMesh);
+	TArray<UStaticMesh*> PartMeshes;
+	for (const TCHAR* Name : BikePartNames)
+	{
+		if (UStaticMesh* PM = MeshAt(*FString::Printf(TEXT("/Game/Rider/Bike/SM_Bike_%s.SM_Bike_%s"), Name, Name)))
+		{
+			PartMeshes.Add(PM);
+		}
+	}
+	const bool bUseParts = PartMeshes.Num() == PartCount;
+	UStaticMesh* BMesh = bUseParts ? nullptr : MeshAt(BikeMesh);
 	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
 	TArray<UAnimSequence*> Takes;
 	for (const TCHAR* Path : RiderTakes)
@@ -2894,7 +2910,7 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 			Takes.Add(Seq);
 		}
 	}
-	// Legacy SM_Bike has its bottom bracket at X = -18 cm (PartsOrigin -40.8 is for SM_Bike_* parts).
+	// Legacy SM_Bike has its bottom bracket at X = -18 cm; animated SM_Bike_* parts use PartsOrigin.
 	static const FVector LegacyBikeRiderOffset(-18.f, 0.f, 0.f);
 	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
 	PacerVisuals.Reserve(static_cast<int32>(All.size()));
@@ -2911,6 +2927,22 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 		V.Bike->SetUsingAbsoluteScale(true);
 		V.Bike->RegisterComponent();
 
+		if (bUseParts)
+		{
+			V.Parts.Reserve(PartCount);
+			for (int32 Part = 0; Part < PartCount; ++Part)
+			{
+				UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+				C->SetMobility(EComponentMobility::Movable);
+				C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				C->SetStaticMesh(PartMeshes[Part]);
+				C->SetupAttachment(V.Bike);
+				C->SetRelativeLocation(PartsOrigin);
+				C->RegisterComponent();
+				V.Parts.Add(C);
+			}
+		}
+
 		if (RMesh)
 		{
 			V.Rider = NewObject<USkeletalMeshComponent>(this);
@@ -2918,7 +2950,7 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 			V.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			V.Rider->SetSkeletalMesh(RMesh);
 			V.Rider->SetupAttachment(V.Bike);
-			V.Rider->SetRelativeLocation(LegacyBikeRiderOffset);
+			V.Rider->SetRelativeLocation(bUseParts ? PartsOrigin : LegacyBikeRiderOffset);
 			if (Takes.Num() > 0)
 			{
 				V.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
@@ -2996,6 +3028,20 @@ void ARidePawn::PlacePacer()
 			const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
 			const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
 			V.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
+			if (V.Parts.Num() == PartCount)
+			{
+				const double Round = 2.0 * PI * WheelRadius;
+				const float Spin = static_cast<float>(FMath::Fmod(FMath::Max(0.0, R.DistanceCm), Round) / WheelRadius);
+				const auto TurnPart = [&](int32 Part, const FVector& Pivot, float Angle)
+				{
+					const FQuat Rot(FVector::YAxisVector, Angle);
+					V.Parts[Part]->SetRelativeLocationAndRotation(PartsOrigin + Pivot - Rot.RotateVector(Pivot), Rot);
+				};
+				TurnPart(BikeWheelFront, FrontHub, Spin);
+				TurnPart(BikeWheelRear, RearHub, Spin);
+				const float CrankRad = (R.PedalPhase / FMath::Max(RiderLoop, 0.01f)) * 2.f * PI;
+				PosePedals(V.Parts, PartsOrigin, CrankRad);
+			}
 		}
 		if (V.Rider)
 		{
