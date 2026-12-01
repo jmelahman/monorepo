@@ -200,6 +200,9 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   glTFs crashed the dress stage on a Vulkan bindless-descriptor assert (h4a_city_v166, 27 Nov);
   about 330 had been fine. Merge generated geometry into a few large meshes (the city's streets
   and paving are 28 tiles of 400 m) rather than one mesh per piece.
+- **The dress stage's materials build a frame apart** (`climb_world.feature_material_steps`).
+  Every road, dressing and feature material in one frame (about 6 minutes of compiles) failed
+  the same bindless-descriptor assert in h9t_user_notes_v206 (30 Nov), though v205 had passed.
 - **`stop` waits out a booting editor** (up to `--boot-timeout`). The editor can die on its way
   out ("double free or corruption" at teardown) and the supervisor boots a new one, which takes
   the queued stop only once it's up; a fixed 60 s wait failed h3c_v166_retry.
