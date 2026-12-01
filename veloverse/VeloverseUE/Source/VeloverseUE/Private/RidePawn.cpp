@@ -80,7 +80,7 @@ constexpr float GradeSpan = 800.f; // cm over which the camera's pitch follows t
 // The eyes moved 22.8 cm up the bike to the rider's (40.8 cm ahead of the bottom bracket, from 18),
 // so the camera stays put over the bike with the aim 22.8 cm further along the same line.
 constexpr float ChaseBack = 532.8f;
-constexpr float ChasePullMax = 120.f; // cm the camera drops back at speed, at Motion Medium
+constexpr float ChasePullMax = 160.f; // cm the camera drops back at speed, at Motion Medium
 constexpr float ChaseAim = 162.f;
 constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
@@ -2017,8 +2017,8 @@ void ARidePawn::Place()
 		ClimbPitch = FMath::Lerp(ClimbPitch, ClimbPitchWant, 1.f - FMath::Exp(-Dt / 0.8f));
 		// Speed sense, tau = 0.8 s, scaled by the Motion setting (the user, 1 Dec: "combine it with
 		// the motion option"): 0 at <=4 m/s (14 km/h) to 1 at >=16 m/s (58 km/h); none at Off,
-		// half at Low, 1.5x at High. Over the bars the view widens, +8 deg at Medium (it was
-		// 6.5 deg from 7 m/s, too faint at a usual pace). Behind, the camera mostly drops back,
+		// half at Low, 1.5x at High. Over the bars the view widens, +10 deg at Medium (8 before the
+		// user's "increase the longitudinal pan/FOV ... a little", 1 Dec; 6.5 from 7 m/s before that). Behind, the camera mostly drops back,
 		// ChasePullMax cm, as a chase camera that can't quite keep up, with a third of the widening
 		// (the user: "it may not even be FOV but just longitudinal distance").
 		static constexpr float FovScale[4] = {0.f, 0.5f, 1.f, 1.5f};
@@ -2026,8 +2026,8 @@ void ARidePawn::Place()
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(4.f, 16.f), FVector2f(0.f, 1.f), Speed)
 		        * FovScale[Profile.MotionLevel()]
 		    : 0.f;
-		const float FovWant = Seen == ERideView::Cockpit ? 8.f * SpeedSense
-		    : Seen == ERideView::Chase ? 2.7f * SpeedSense : 0.f;
+		const float FovWant = Seen == ERideView::Cockpit ? 10.f * SpeedSense
+		    : Seen == ERideView::Chase ? 3.5f * SpeedSense : 0.f;
 		const float PullWant = Seen == ERideView::Chase ? ChasePullMax * SpeedSense : 0.f;
 		ChasePull = FMath::Lerp(ChasePull, PullWant, 1.f - FMath::Exp(-Dt / 0.8f));
 		FovBoost = Seen == ERideView::Steady ? 0.f : FMath::Lerp(FovBoost, FovWant, 1.f - FMath::Exp(-Dt / 0.8f));
