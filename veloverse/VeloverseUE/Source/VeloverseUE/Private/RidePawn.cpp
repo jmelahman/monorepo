@@ -1975,11 +1975,12 @@ void ARidePawn::Place()
 		// Into a bend: full physical bike corner lean atan(v^2 k / g), up to +-13.5 deg.
 		const float LeanWant = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(Speed * Speed * Curve / 9.81f)), -13.5f, 13.5f) : 0.f;
 		Lean = FMath::Lerp(Lean, LeanWant, 1.f - FMath::Exp(-Dt / 0.35f));
-		// The fork turns to the bend's own angle, atan(wheelbase k), at most 3 degrees, plus
-		// counter-phase crank weave so the bars stay alive on climbs and sprints.
-		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * Curve)), -3.f, 3.f) : 0.f;
+		// The fork turns to the bend's own angle, atan(wheelbase k), plus counter-phase crank weave
+		// so the bars stay alive on climbs and sprints. It was capped at 3 degrees, short of what
+		// any bend under ~19 m radius needs, so the front tyre pointed outside its own path there.
+		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * Curve)), -20.f, 20.f) : 0.f;
 		SteerCurve = FMath::Lerp(SteerCurve, Turning, 1.f - FMath::Exp(-Dt / 0.35f));
-		Steer = FMath::Clamp(SteerCurve + SteerWeave, -4.5f, 4.5f);
+		Steer = FMath::Clamp(SteerCurve + SteerWeave, -21.5f, 21.5f);
 		// A surge tips the head back a little and easing off lets it drop, about half a degree
 		// for each m/s gained a second, up to a degree and a half.
 		const float Gain = (LastSpeed >= 0.f && !bPaused && Dt > 1e-4f) ? (Speed - LastSpeed) / Dt : 0.f;
@@ -2142,9 +2143,20 @@ void ARidePawn::Place()
 	const float HeadRoll = FMath::Clamp(HeadScale * 0.27f * RawHeadRollSrc, -3.5f, 3.5f);
 	const FVector ForwardRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
+	// A bike turns about its rear wheel, which follows the ridden line while the front leads, and a
+	// rear tyre can't slip sideways: the frame points along the rear wheel's own track. It used to
+	// point at the camera's look target 6 m up the road, ~11 degrees inside the rear wheel's path on
+	// a 20 m bend, so the bike crabbed outward like a drift on sharper turns (the user, 1 Dec).
+	const float SRear = On->Wrap(S + RearContactX);
+	const float SRearOn = On->Wrap(SRear + 30.f);
+	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
+	const FVector RearOn = On->Point(SRearOn, RideLine(*On, SRearOn) + PassShift, 0.f);
+	const float FrameYaw = FMath::RadiansToDegrees(FMath::Atan2(RearOn.Y - RearTrack.Y, RearOn.X - RearTrack.X));
+	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
+	BikeAt.Z = RoadPos.Z;
 	if (Seen != ERideView::Chase)
 	{
-		const FQuat BikeQuat = FRotator(Head.Pitch + BikeJudder, Head.Yaw, BikeRoll).Quaternion();
+		const FQuat BikeQuat = FRotator(Head.Pitch + BikeJudder, FrameYaw, BikeRoll).Quaternion();
 		// Suppress high-frequency head judder, gaze lead, turn, and roll during Free Look so
 		// mouse panning stays silky smooth and never fights the user's aim.
 		const float FreeScale = bFreeLook ? 0.f : 1.f;
@@ -2160,21 +2172,13 @@ void ARidePawn::Place()
 			// horizon-stabilized, neck-damped (tau = 0.12s), and looks ahead into corners.
 			// Move the Camera (RootComponent) BEFORE Bike so UpdateChildTransforms never re-dirties
 			// Bike/BikeParts after PoseBike() on the same frame.
-			// A bike turns about its rear wheel, which follows the road while the front leads. It
-			// used to yaw about RoadPos, 18 cm behind the front hub, so each degree of turn threw
-			// the rear wheel and the rider's eye outward ("the back turns out faster than it would",
-			// the 1 Dec QA notes). Now the rear contact patch sits on the ridden line and the bike
-			// hangs forward from it along its heading.
-			const float RearBack = RearContactX;
-			const float SRear = On->Wrap(S + RearBack);
-			const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
-			FVector BikeAt = RearTrack - FRotator(0.f, Head.Yaw, 0.f).RotateVector(FVector(RearBack, 0.f, 0.f));
-			BikeAt.Z = RoadPos.Z;
+			// The bike hangs forward from its rear contact patch on the ridden line (BikeAt above),
+			// so the back no longer swings out as it did when it yawed about RoadPos (1 Dec QA).
 			const FVector CameraInBike = PartsOrigin + CockpitCamera + FVector(0.f, 0.f, PostureZ);
 			// The eye rides the bike's corner lean but not its pedal rock: rocking about the tyre
 			// swung the eye ~7 cm sideways each stroke, which read as nauseating lateral sway (the
 			// user, 1 Dec). The bars and frame still rock beneath the view.
-			const FQuat EyeFrame = FRotator(Head.Pitch + BikeJudder, Head.Yaw, FMath::Clamp(BikeLean, -22.f, 22.f)).Quaternion();
+			const FQuat EyeFrame = FRotator(Head.Pitch + BikeJudder, FrameYaw, FMath::Clamp(BikeLean, -22.f, 22.f)).Quaternion();
 			const FVector CamPos = BikeAt + EyeFrame.RotateVector(CameraInBike) +
 			                       FVector(0.f, 0.f, HeadLiftZ) + ForwardRoad * (FreeScale * HeadSurgeOffset);
 			SetActorLocationAndRotation(CamPos, CamQuat.Rotator());
@@ -2211,7 +2215,7 @@ void ARidePawn::Place()
 	const FVector Back = Aim - ChaseLook.Vector() * (ChaseBack + ChasePull) + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
 	SetActorLocationAndRotation(Back, ChaseLook);
 	// Lift bike 3.5 cm so the tires kiss the rendered road mesh cleanly without sinking into asphalt.
-	Bike->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, 3.5f), FRotator(Tip + BikeJudder, Head.Yaw, BikeRoll));
+	Bike->SetWorldLocationAndRotation(BikeAt + FVector(0.f, 0.f, 3.5f), FRotator(Tip + BikeJudder, FrameYaw, BikeRoll));
 	PoseBike();
 	if (CineMode != 0)
 	{
