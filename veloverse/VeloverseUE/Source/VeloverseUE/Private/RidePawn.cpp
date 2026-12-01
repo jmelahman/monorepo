@@ -1880,6 +1880,16 @@ void ARidePawn::Place()
 			AState.AmbienceGain = Profile.AmbienceVolume / 100.f;
 			AState.Rain = CurrentRain;
 			AState.Wet = CurrentWet;
+			// Songbirds by the time of day: a chorus in the morning, the day's calls at midday,
+			// fewer in the evening and none once the sun is down. The town has no woodland birds
+			// except a brief morning chorus from its park trees (the user, 1 Dec: no bird sounds
+			// near the city unless it's morning).
+			{
+				const float Up = FMath::SmoothStep(-2.f, 4.f, SunHigh);
+				const float ByTime = DayPart == 1 ? 1.5f : DayPart == 3 ? 0.5f : 1.f;
+				const float Town = AState.bHarbour ? (DayPart == 1 ? 0.35f : 0.f) : 1.f;
+				AState.BirdLevel = Up * ByTime * Town;
+			}
 			Audio->Update(Dt, AState);
 
 			UpdateHeadlight(Dt, StretchName);
@@ -2161,7 +2171,11 @@ void ARidePawn::Place()
 			FVector BikeAt = RearTrack - FRotator(0.f, Head.Yaw, 0.f).RotateVector(FVector(RearBack, 0.f, 0.f));
 			BikeAt.Z = RoadPos.Z;
 			const FVector CameraInBike = PartsOrigin + CockpitCamera + FVector(0.f, 0.f, PostureZ);
-			const FVector CamPos = BikeAt + BikeQuat.RotateVector(CameraInBike) +
+			// The eye rides the bike's corner lean but not its pedal rock: rocking about the tyre
+			// swung the eye ~7 cm sideways each stroke, which read as nauseating lateral sway (the
+			// user, 1 Dec). The bars and frame still rock beneath the view.
+			const FQuat EyeFrame = FRotator(Head.Pitch + BikeJudder, Head.Yaw, FMath::Clamp(BikeLean, -22.f, 22.f)).Quaternion();
+			const FVector CamPos = BikeAt + EyeFrame.RotateVector(CameraInBike) +
 			                       FVector(0.f, 0.f, HeadLiftZ) + ForwardRoad * (FreeScale * HeadSurgeOffset);
 			SetActorLocationAndRotation(CamPos, CamQuat.Rotator());
 			Bike->SetWorldLocationAndRotation(BikeAt + FVector(0.f, 0.f, BikeLiftZ), BikeQuat);
@@ -3636,6 +3650,8 @@ void ARidePawn::ApplyWeather()
 	{
 		Overrule(W, Azimuth, Profile.Weather, Profile.TimeOfDay);
 	}
+	SunHigh = W.Elevation;
+	DayPart = bOwn ? 0 : Profile.TimeOfDay;
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
 	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : Profile.TimeOfDay, W.Elevation);
 	bool bInFrostholm = false;
