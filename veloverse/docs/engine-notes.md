@@ -215,6 +215,9 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   `timeout` takes its step's shell with it, but the editor finishes the job (h4g's look, 27 Nov).
   The runner now also waits while `out/oc/jobs` holds a `.running` or `.queued` file. Give the
   runner a limit longer than the queue it runs (it exits when the queue is empty).
+- **Don't check a tarball with `tar tzf X | grep -q` under `pipefail`.** `grep -q` exits at the
+  first match, `tar` dies of SIGPIPE, and the pipeline fails: h9zh_package (1 Dec) failed
+  "package lacks the binary" on a good package. List into a file first, or use `grep -c`.
 
 ## Performance (for later)
 
