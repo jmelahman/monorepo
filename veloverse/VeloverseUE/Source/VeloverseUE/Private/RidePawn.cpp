@@ -405,7 +405,7 @@ void ARidePawn::BeginPlay()
 	}
 	Bike->SetStaticMesh(MeshAt(BikeMesh));
 	Cockpit->SetStaticMesh(MeshAt(CockpitMesh));
-	if (UMaterialInterface* DropMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/World/Materials/M_RainDrop.M_RainDrop")))
+	if (UMaterialInterface* DropMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_RainDrop.M_RainDrop")))
 	{
 		RainField.Init(RainParticles, DropMat);
 		bUseRainParticles = true;
