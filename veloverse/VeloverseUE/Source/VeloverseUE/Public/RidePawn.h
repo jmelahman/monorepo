@@ -458,6 +458,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> StudioParts;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> StudioRider;
 	UPROPERTY(Transient) TArray<TObjectPtr<ULocalLightComponent>> StudioLights;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> StudioBackdrop; // the Kit preview's grey
 	mutable FSlateBrush StudioBrush;
 	mutable double StudioAsked = -1.0; // FPlatformTime::Seconds() of the page's last ask
 	float StudioTurn = 200.f; // degrees: starts three-quarters on, the drive side toward the camera

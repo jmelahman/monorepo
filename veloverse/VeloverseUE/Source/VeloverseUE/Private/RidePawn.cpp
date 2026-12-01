@@ -3080,7 +3080,7 @@ void ARidePawn::MakeKitPreview()
 	}
 	StudioCapture->ShowOnlyComponent(StudioRider);
 	// Three-point light, on channel 1 only: a warm key high on the camera's left, a cool rim from
-	// behind for the outline, and soft fills from the front/right over a pure-black studio backdrop.
+	// behind for the outline, and soft fills from the front/right, before a grey backdrop (below).
 	// Candelas, for the capture's fixed exposure (StudioCapture's look, below).
 	auto Light = [this](ULocalLightComponent* L, const FVector& At, float Candelas, const FLinearColor& Colour, bool bShadow)
 	{
@@ -3114,6 +3114,38 @@ void ARidePawn::MakeKitPreview()
 	UPointLightComponent* FrontFill = NewObject<UPointLightComponent>(this, TEXT("StudioFrontFill"));
 	FrontFill->SetSourceRadius(50.f);
 	Light(FrontFill, FVector(280.f, 220.f, 160.f), 22.f, FLinearColor(1.f, 0.96f, 0.92f), false);
+	// A neutral grey backdrop (the user, 30 Nov: "make the Kit preview background like gray or
+	// something more neutral"; it was the capture's pure black): a plane square to the camera,
+	// 3.2 m behind the rider and wide enough to fill the frame as the turntable turns. It's on
+	// lighting channel 2 with its own shadowless light from the camera, so the rider's lights
+	// neither reach it nor throw shadows on it, and it falls off gently toward the corners.
+	if (UStaticMesh* PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")))
+	{
+		const FVector Ahead = (StudioAim - StudioEye).GetSafeNormal();
+		StudioBackdrop = NewObject<UStaticMeshComponent>(this, TEXT("StudioBackdrop"));
+		StudioBackdrop->SetStaticMesh(PlaneMesh);
+		StudioBackdrop->SetMobility(EComponentMobility::Movable);
+		StudioBackdrop->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		StudioBackdrop->SetVisibleInSceneCaptureOnly(true);
+		StudioBackdrop->SetCastShadow(false);
+		StudioBackdrop->SetLightingChannels(false, false, true);
+		StudioBackdrop->SetupAttachment(Studio);
+		StudioBackdrop->SetRelativeLocationAndRotation(StudioAim + Ahead * 320.f, FRotationMatrix::MakeFromZ(-Ahead).Rotator());
+		StudioBackdrop->SetRelativeScale3D(FVector(14.f, 14.f, 1.f));
+		if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			UMaterialInstanceDynamic* Grey = UMaterialInstanceDynamic::Create(Base, this);
+			Grey->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.32f, 0.32f, 0.32f));
+			StudioBackdrop->SetMaterial(0, Grey);
+		}
+		StudioBackdrop->RegisterComponent();
+		StudioCapture->ShowOnlyComponent(StudioBackdrop);
+		UPointLightComponent* Wash = NewObject<UPointLightComponent>(this, TEXT("StudioBackdropWash"));
+		Wash->SetSourceRadius(100.f);
+		Light(Wash, StudioEye + FVector(0.f, 0.f, 60.f), 90.f, FLinearColor(1.f, 1.f, 1.f), false);
+		Wash->SetAttenuationRadius(2400.f);
+		Wash->SetLightingChannels(false, false, true);
+	}
 
 	StudioTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("StudioTarget"));
 	StudioTarget->RenderTargetFormat = RTF_RGBA8; // sRGB, for the capture's tone-mapped colour

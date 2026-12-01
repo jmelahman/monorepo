@@ -315,7 +315,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 	};
 	const TArray<FItem> Items = {
 		{TEXT("routes"), Icons::Route, TEXT("Choose a route"),
-		 Route ? FString::Printf(TEXT("Now: %s"), *Route->Title) : FString::Printf(TEXT("%d routes across the islands"), Surveys.Num()),
+		 Route ? FString::Printf(TEXT("Now: %s"), *Route->Title) : FString::Printf(TEXT("%d routes across the regions"), Surveys.Num()),
 		 [M] { M->Show(ERideMenuPage::Routes); }},
 		{TEXT("workouts"), Icons::Workout, TEXT("Workouts"),
 		 FString::Printf(TEXT("%d structured workouts · ERG, slope & free"), Workouts.Num()),
@@ -718,7 +718,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	Stat(P, Dx, 372.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
 	Stat(P, Dx + Dw / 3.f, 372.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
 	Stat(P, Dx + 2.f * Dw / 3.f, 372.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
-	Label(P, Dx, 452.f, TEXT("Islands"));
+	Label(P, Dx, 452.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
 	float Bx = Dx;
 	for (const TPair<FString, float>& Share : Shares)
 	{
@@ -1485,7 +1485,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		else
 		{
-			P.Round(Left, CardTop, CardW, CardH, 16.f, FLinearColor(0.f, 0.f, 0.f, 0.5f));
+			P.Round(Left, CardTop, CardW, CardH, 16.f, FLinearColor(0.11f, 0.11f, 0.11f, 0.9f)); // the backdrop's grey
 		}
 		P.Border(Left, CardTop, CardW, CardH, 16.f, InkA(0.1f));
 		const float RowLeft = Left + CardW + 48.f;
@@ -1618,7 +1618,9 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	            44.f, 16.f, ViewMin);
 	const float ImpW = C.ButtonWidth(TEXT("Import rides"), 15.f, true, 18.f);
 	const float ImpX = ViewX - 16.f - ImpW;
-	C.Button(TEXT("stats_import"), ImpX, 48.f, ImpW, 44.f, TEXT("Import rides"), EButton::Outline,
+	// As tall as the Segmented plates beside it (44 + 10), so the three line up (the user, 30 Nov:
+	// it sat 5 px high).
+	C.Button(TEXT("stats_import"), ImpX, 48.f, ImpW, 54.f, TEXT("Import rides"), EButton::Outline,
 	         [M]
 	         {
 		         if (const ARidePawn* R = M->Rider())
@@ -1650,13 +1652,14 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		const float BarW = FMath::Clamp(ImpX - 28.f - Lx, 120.f, 240.f);
 		if (ImpX - 28.f - Lx >= 120.f)
 		{
-			P.Text(Lx, 68.f, FString::Printf(TEXT("Level %d"), Level.Level), P.Font("Bold", 15.f), Ink);
-			P.Text(Lx + BarW, 68.f,
+			// Centred on the header's line (y 75), with the title and the controls at the right.
+			P.Text(Lx, 72.f, FString::Printf(TEXT("Level %d"), Level.Level), P.Font("Bold", 15.f), Ink);
+			P.Text(Lx + BarW, 72.f,
 			       Level.Needed > 0 ? FString::Printf(TEXT("%s / %s XP"), *Thousands(Level.Into), *Thousands(Level.Needed))
 			                        : FString(TEXT("Top level")),
 			       P.Font("Medium", 15.f), Muted, EAlign::Right);
-			P.Round(Lx, 80.f, BarW, 6.f, 3.f, InkA(0.14f));
-			P.Round(Lx, 80.f, FMath::Max(BarW * static_cast<float>(Level.Fraction()), 6.f), 6.f, 3.f, C.Accent);
+			P.Round(Lx, 84.f, BarW, 6.f, 3.f, InkA(0.14f));
+			P.Round(Lx, 84.f, FMath::Max(BarW * static_cast<float>(Level.Fraction()), 6.f), 6.f, 3.f, C.Accent);
 		}
 	}
 
@@ -1945,7 +1948,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 
 	// The islands ridden, every ride's distance shared between them.
 	C.Panel(IslX, IslY, IslW, BotH);
-	P.Text(IslX + 28.f, IslY + 42.f, TEXT("Islands ridden"), P.Font("Bold", 20.f), Ink);
+	P.Text(IslX + 28.f, IslY + 42.f, TEXT("Regions ridden"), P.Font("Bold", 20.f), Ink);
 	const float IslBarW = FMath::Max(IslW - 56.f, 120.f);
 	double IslandMost = 1e-3;
 	for (const TPair<FString, double>& I : IslandKm)
