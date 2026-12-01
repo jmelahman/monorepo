@@ -2401,6 +2401,12 @@ def main_street(out, g, road, rng, taken, street_trees):
         else None
     )
     flats = _kit_variants(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT) if flat else []
+    # The 15 m walk-ups stand on their own lots (make_world_level's TOWN_HOUSES), each in its
+    # brick variants: three facades in four bricks where the row was one three-flat.
+    wides = {}
+    for big in sorted({lot["kit"] for lot in lots if lot["kit"].startswith("chicago_walkup_15m")}):
+        if _copy_kit_dir(out, CITY_KITS[big][0], big, CITY_KIT_ALBEDO):
+            wides[big] = _kit_variants(out, CITY_KITS[big][0], big)
     tier = -1
     for lot in lots:
         x, y, zb = lot["xyz"]
@@ -2414,8 +2420,15 @@ def main_street(out, g, road, rng, taken, street_trees):
             y -= math.cos(back) * (depth - lot["d"]) / 2
         if kit == flat:
             kit = flats[int(rng.integers(len(flats)))]
+        big = kit in wides
+        if big:
+            # Fronts at the kits' -Y, as the three-flat's: turned half round from the lot's.
+            kit, yaw = wides[kit][int(rng.integers(len(wides[kit])))], lot["yaw"] + 180.0
+        elif kit.startswith("chicago_walkup_15m"):
+            continue  # its kit is missing
         tier = (tier + 1 + int(rng.integers(len(TOWN_HEIGHTS) - 1))) % len(TOWN_HEIGHTS)
-        wide = float(rng.uniform(*TOWN_WIDTHS))
+        # The wide ones no wider than their lot: its side yard is 1.5-3 m.
+        wide = float(rng.uniform(TOWN_WIDTHS[0], 1.0 if big else TOWN_WIDTHS[1]))
         back = math.radians(lot["yaw"])
         set_back = float(rng.uniform(0.0, TOWN_SETBACK))
         x += math.sin(back) * set_back

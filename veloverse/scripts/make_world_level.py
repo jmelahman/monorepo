@@ -2172,6 +2172,10 @@ TOWN_HOUSES = (
     ("harbour_house_a", 9.4, 6.6, -1.30, 0.0, 0.40),
     ("harbour_house_c", 11.4, 7.4, 0.0, 0.0, 0.50),
     ("harbour_house_d", 8.2, 5.8, -0.80, 0.0, 0.40),
+    # The 15 m walk-ups (twin and triple shopfronts, 4-5 floors): the lakefront was one 8 m
+    # three-flat after another, "repetitive" (the user and Gemini, 1 Dec QA notes).
+    ("chicago_walkup_15m_4f", 15.6, 15.1, 0.0, 0.30, 0.0),
+    ("chicago_walkup_15m_5f", 15.6, 15.6, 0.0, 0.30, 0.0),
 )
 TOWN_SETBACK = (5.0, 8.0)  # m of front lawn behind the sidewalk
 TOWN_DRIVE = 3.0  # m wide
@@ -2195,7 +2199,7 @@ def town_lots(town, h):
 
     while at < end:
         name, w, d, door_x, stoop, sill = TOWN_HOUSES[int(rng.integers(len(TOWN_HOUSES)))]
-        drive = name != "chicago_townhouse"
+        drive = not name.startswith("chicago_")  # the detached houses'; the row has none
         # The driveway on the lot's far side of the door, a side yard of 1.5-3 m between houses.
         width = w + (TOWN_DRIVE + 1.4 if drive else 0.0) + rng.uniform(1.5, 3.0)
         mid = at + width / 2
