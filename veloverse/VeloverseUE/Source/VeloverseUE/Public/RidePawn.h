@@ -97,6 +97,7 @@ public:
 	float CloudLift = 0.f;        // stops the exposure opens under cloud (ApplyWeather)
 	float BackdropEv = 0.f;       // the start screen's own exposure step (-RideBackdropEv=)
 	float ShownScreenGain = 25.f;
+	static constexpr float BikeScreenDpi = 2.f; // the screen's render target over its layout size
 	void LightBikeScreen(float Dt);
 	void UpdateHeadlight(float Dt, const FString& StretchName);
 	// The street lamps' light: a few spotlights moved to the lit lamps nearest the rider, so a lamp
@@ -442,6 +443,8 @@ private:
 	void MakeRider();
 	void PoseBike();
 	bool HasBike() const;
+	// The bike computer again, sharp, over its place in the scene (Cockpit view; ARideHUD).
+	void DrawBikeScreen(class UCanvas* Canvas) const;
 	void FindWeather();
 	void ApplyWeather();
 	// The profile's settings: the units, the view, ERG and the grass's reach.

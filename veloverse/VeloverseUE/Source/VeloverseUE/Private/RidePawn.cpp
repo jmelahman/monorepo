@@ -29,6 +29,10 @@
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Components/WidgetComponent.h"
+#include "Engine/Canvas.h"
+#include "CanvasItem.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "UObject/UObjectIterator.h"
 #include "SceneManagement.h"
 #include "SceneView.h"
@@ -2614,8 +2618,13 @@ void ARidePawn::MakeBikeParts()
 		BikeScreen->SetRelativeLocation(FVector(55.806f, 0.f, 90.589f));
 		BikeScreen->SetRelativeRotation(
 			FRotationMatrix::MakeFromXZ(FVector(-0.54464f, 0.f, 0.83867f), FVector(0.83867f, 0.f, 0.54464f)).Rotator());
-		BikeScreen->SetRelativeScale3D(FVector(0.0255f));
-		BikeScreen->SetSlateWidget(SNew(SBikeComputerWidget).Pawn(this));
+		// Drawn at twice its layout size, so the native-resolution copy over it (DrawBikeScreen)
+		// has the detail to stay sharp; the quad keeps its size.
+		BikeScreen->SetDrawSize(FVector2D(200.f, 280.f) * BikeScreenDpi);
+		BikeScreen->SetRelativeScale3D(FVector(0.0255f / BikeScreenDpi));
+		BikeScreen->SetTickWhenOffscreen(true);
+		BikeScreen->SetSlateWidget(
+			SNew(SDPIScaler).DPIScale(BikeScreenDpi)[SNew(SBikeComputerWidget).Pawn(this)]);
 		BikeScreen->RequestRedraw();
 	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE bike: %d parts"), BikeParts.Num());
@@ -3847,6 +3856,55 @@ void ARidePawn::LightBikeScreen(float Dt)
 	const float Gain = Exposure > 0.f ? FMath::FInterpTo(ShownScreenGain, Want, Dt, 8.f) : Want;
 	ShownScreenGain = Gain;
 	BikeScreen->SetTintColorAndOpacity(FLinearColor(Gain, Gain, Gain, 1.f));
+}
+
+void ARidePawn::DrawBikeScreen(UCanvas* Canvas) const
+{
+	// The screen in the scene is drawn at the screen percentage and upscaled with the world, which
+	// blurs its small text (the user, 1 Dec: "if its slightly blurry its much harder to read").
+	// So its render target is drawn again over it by the HUD at the display's own resolution,
+	// on the quad's projected corners. LightBikeScreen holds the scene copy at one brightness on
+	// the display; this copy is past the tone mapper, so it takes that brightness directly.
+	if (!Canvas || !BikeScreen || !BikeScreen->IsVisible())
+	{
+		return;
+	}
+	UTextureRenderTarget2D* Target = BikeScreen->GetRenderTarget();
+	if (!Target || !Target->GetResource())
+	{
+		return;
+	}
+	// The quad's corners in the component's space, as FWidget3DSceneProxy builds it: U runs to
+	// -Y and V to -Z about the pivot.
+	const FVector2D Size = BikeScreen->GetCurrentDrawSize();
+	const FVector2D Pivot = BikeScreen->GetPivot();
+	const FTransform& ToWorld = BikeScreen->GetComponentTransform();
+	FVector2D Corner[4];
+	const FVector2D Uv[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const FVector Local(0.f, Size.X * (Pivot.X - Uv[K].X), Size.Y * (Pivot.Y - Uv[K].Y));
+		const FVector OnScreen = Canvas->Project(ToWorld.TransformPosition(Local));
+		if (OnScreen.Z <= 0.f)
+		{
+			return; // behind the camera
+		}
+		Corner[K] = FVector2D(OnScreen.X, OnScreen.Y);
+	}
+	constexpr float Shown = 0.85f;
+	const FLinearColor Tint(Shown, Shown, Shown, 1.f);
+	TArray<FCanvasUVTri> Tris;
+	const int32 Fan[2][3] = {{0, 1, 2}, {0, 2, 3}};
+	for (const auto& F : Fan)
+	{
+		FCanvasUVTri& Tri = Tris.AddDefaulted_GetRef();
+		Tri.V0_Pos = Corner[F[0]], Tri.V0_UV = Uv[F[0]], Tri.V0_Color = Tint;
+		Tri.V1_Pos = Corner[F[1]], Tri.V1_UV = Uv[F[1]], Tri.V1_Color = Tint;
+		Tri.V2_Pos = Corner[F[2]], Tri.V2_UV = Uv[F[2]], Tri.V2_Color = Tint;
+	}
+	FCanvasTriangleItem Item(Tris, Target->GetResource());
+	Item.BlendMode = SE_BLEND_Opaque;
+	Canvas->DrawItem(Item);
 }
 
 void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
