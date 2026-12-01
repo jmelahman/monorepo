@@ -3870,6 +3870,14 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	const float DarkThresh = HeadlightAlpha > 0.5f ? 3200.f : 2200.f;
 	const bool bWantLight = !bOnBackdrop && (LampsSet > 0.2f || SceneLum < DarkThresh);
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
+	if (bWantLight != bHeadlightWanted)
+	{
+		// Each switch, with why: the user (1 Dec) saw it off on a morning in a long shadow.
+		bHeadlightWanted = bWantLight;
+		UE_LOG(LogTemp, Display, TEXT("RIDE headlight %s: lamps %.2f, scene %.0f (dark under %.0f)%s"),
+		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SceneLum, DarkThresh,
+		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
+	}
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
 	// A real bar light's hotspot: about 1,000 lumens in a 20-degree beam, 30,000 cd, so about
 	// 3,000 lux on the trail 3 m ahead. It reads in dusk, rain and deep shade and fades into a
