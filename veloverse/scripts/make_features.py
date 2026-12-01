@@ -3611,7 +3611,7 @@ def hamlets(out, g, bio, road, rng, taken):
                 rx, ry = -fy, fx
                 bx, by = x + fx * (w * 0.5 + 2.2), y + fy * (w * 0.5 + 2.2)
                 if float(road.dist(bx, by)) > 5.0:
-                    bench = ms("coast", "park_bench_wood")
+                    bench = ms("urban", "park_bench_wood")
                     out.meshes.setdefault("hamlet_bench", bench)
                     out.add(
                         "Hamlets", "hamlet_bench", bx, by, float(g.z(bx, by)) - 0.02, yaw + 90.0
