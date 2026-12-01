@@ -597,6 +597,23 @@ def rain_material():
     return g.finish(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True)
 
 
+def rain_drop_material():
+    """Soft radial particle material for 3D world-space rain, snow, road splashes, and tyre spray
+    (FRideRainField). Reads premultiplied VertexColor RGB * soft elliptical UV falloff."""
+    g = Graph("M_RainDrop", MATS)
+    uv = g.node(unreal.MaterialExpressionTextureCoordinate)
+    d = g.add(g.mul(uv, g.const(2.0)), g.const(-1.0))
+    r2 = g.op(unreal.MaterialExpressionDotProduct, d, d)
+    soft = g.saturate(g.add(g.const(1.0), g.mul(r2, g.const(-1.0))))
+    soft = g.mul(soft, soft)
+    col = vertex_rgb(g)
+    inverse = g.node(unreal.MaterialExpressionEyeAdaptationInverse)
+    glow = g.mul(g.mul(col, soft), inverse)
+    g.output(None, None, None, None, None, glow)
+    g.material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    return g.finish(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True)
+
+
 def card_leaves(kind, title):
     """A generated leaf-spray card (textures/<kind>_leaves_*.png), on the Poly Haven foliage
     master."""

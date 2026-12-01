@@ -17,6 +17,7 @@ import unreal
 def main():
     make_coast.ride_collection()
     make_coast.rain_material()
+    make_coast.rain_drop_material()
     climb_world.road_material()
     climb_world.path_material()
     climb_world.trail_material()

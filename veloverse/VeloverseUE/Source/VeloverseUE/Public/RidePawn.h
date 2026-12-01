@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "RidePhysics.h"
+#include "RideRain.h"
 #include "PacerGroup.h"
 #include "RideRecord.h"
 #include "Trainer.h"
@@ -65,6 +66,9 @@ public:
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Rain;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UProceduralMeshComponent> RainParticles;
+	FRideRainField RainField;
+	bool bUseRainParticles = false;
 	// The bike seen from behind, on the road under the rider, and its bars seen from the saddle,
 	// fixed to the camera. Each is loaded from its path if it's there (/Game/Rider).
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Bike;

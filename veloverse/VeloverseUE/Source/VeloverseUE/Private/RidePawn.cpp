@@ -5,6 +5,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "ProceduralMeshComponent.h"
 #include "RideAudio.h"
 #include "RideWorldLife.h"
 #include "GameFramework/GameUserSettings.h"
@@ -298,6 +299,13 @@ ARidePawn::ARidePawn()
 	Rain->SetUsingAbsoluteScale(true);
 	Rain->SetCastShadow(false);
 	Rain->bDisallowNanite = true; // M_Rain is BLEND_Additive, which Nanite does not support
+
+	RainParticles = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RainParticles"));
+	RainParticles->SetupAttachment(Camera);
+	RainParticles->SetUsingAbsoluteLocation(true);
+	RainParticles->SetUsingAbsoluteRotation(true);
+	RainParticles->SetUsingAbsoluteScale(true);
+	RainParticles->SetCastShadow(false);
 	Rain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Rain->SetMobility(EComponentMobility::Movable);
 
@@ -397,6 +405,12 @@ void ARidePawn::BeginPlay()
 	}
 	Bike->SetStaticMesh(MeshAt(BikeMesh));
 	Cockpit->SetStaticMesh(MeshAt(CockpitMesh));
+	if (UMaterialInterface* DropMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/World/Materials/M_RainDrop.M_RainDrop")))
+	{
+		RainField.Init(RainParticles, DropMat);
+		bUseRainParticles = true;
+		Rain->SetVisibility(false);
+	}
 	MakeBikeParts();
 	MakeRider();
 	ReadCommandLine();
@@ -3585,9 +3599,33 @@ void ARidePawn::TurnKitPreview(float Dt)
 
 void ARidePawn::PlaceRain(float Dt)
 {
-	// Riding into rain, the drops come at the rider: they fall at about 7 m/s, so from the bike they
-	// slant in from ahead by atan(speed / 7), 40 degrees at 21 km/h. Eased so a surge doesn't twitch
-	// them; held at 55 degrees (35 km/h), past which the shells no longer cover the view.
+	if (bUseRainParticles)
+	{
+		Rain->SetVisibility(false);
+		const FVector CamPos = Camera->GetComponentLocation();
+		const FVector CamFwd = Camera->GetForwardVector();
+		const FVector FwdRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
+		const FVector BikeVel = (bStarted && !bOnBackdrop) ? (FwdRoad * (Speed * 100.f)) : FVector::ZeroVector;
+		const FVector RoadAt = Bike ? Bike->GetComponentLocation() : (CamPos - FVector(0.f, 0.f, 150.f));
+		TArray<FVector> SpraySources;
+		if (bStarted && !bOnBackdrop && Bike && Bike->IsVisible())
+		{
+			SpraySources.Add(Bike->GetComponentLocation() - FwdRoad * 65.f + FVector(0.f, 0.f, 12.f));
+		}
+		if (PacerActive())
+		{
+			for (const FPacerVisual& PV : PacerVisuals)
+			{
+				if (PV.Bike && PV.Bike->IsVisible())
+				{
+					SpraySources.Add(PV.Bike->GetComponentLocation() - PV.Bike->GetForwardVector() * 65.f + FVector(0.f, 0.f, 12.f));
+				}
+			}
+		}
+		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, CurrentRain, CurrentSnow, CurrentWet, SpraySources);
+		return;
+	}
+	// Legacy fallback if M_RainDrop has not been generated yet.
 	const float MaxTilt = CurrentSnow > 0.5f ? 28.f : 55.f;
 	const float Want = bStarted && !bOnBackdrop ? FMath::RadiansToDegrees(FMath::Atan(Speed / 7.f)) : 0.f;
 	RainTilt = Dt > 0.f ? FMath::FInterpTo(RainTilt, FMath::Min(Want, MaxTilt), Dt, 2.f) : 0.f;
@@ -3972,8 +4010,8 @@ void ARidePawn::ApplyWeather()
 	}
 	CurrentRain = W.Rain;
 	CurrentWet = EffWet;
-	// The shells cost a translucent pass over the whole screen: draw them only while it rains.
-	Rain->SetVisibility(W.Rain > 0.001f);
+	// Legacy rain shells only draw if 3D RainParticles is not active.
+	Rain->SetVisibility(!bUseRainParticles && W.Rain > 0.001f);
 	const float ClearLux = W.Elevation <= 18.f ? 70000.f : 58000.f;
 	const float Cloud = FMath::Clamp(1.f - W.Lux / ClearLux, 0.f, 1.f);
 	const float Thick = FMath::Pow(Cloud, 1.5f);
