@@ -475,17 +475,18 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float MiniW = FMath::Clamp(ListW * 0.28f, 96.f, 170.f);
 	const float MiniX = Margin + ListW - 24.f - MiniW;
 	const float TextMaxW = FMath::Max(120.f, MiniX - (Margin + 24.f) - 14.f);
-	// The list scrolls, and opens on the chosen route (Gemini, 28 Nov: The Grand Tour, the longest, was
-	// chosen but drawn past the bottom with nothing to show the list went on).
-	const float ListTop = 204.f, ListBottom = 1044.f, ListH = ListBottom - ListTop, RowStep = 96.f;
-	RouteListScrollMax = FMath::Max(0.f, Order.Num() * RowStep - 8.f - ListH);
+	// Compact cards (76 px, 84 px step) so all built-in routes fit under the Routes / My routes
+	// switcher without overflowing or scrolling (the user, 1 Dec).
+	const float ListTop = 200.f, ListBottom = 1044.f, ListH = ListBottom - ListTop;
+	const float CardH = 76.f, RowStep = 84.f;
+	RouteListScrollMax = FMath::Max(0.f, Order.Num() * RowStep - (RowStep - CardH) - ListH);
 	if (Chosen != RouteListScrollFor)
 	{
 		RouteListScrollFor = Chosen;
 		const int32 Row = Order.IndexOfByKey(Chosen);
 		if (Row != INDEX_NONE)
 		{
-			const float RowTop = Row * RowStep, RowBottom = RowTop + 88.f;
+			const float RowTop = Row * RowStep, RowBottom = RowTop + CardH;
 			if (RowTop < RouteListScroll)
 			{
 				RouteListScroll = RowTop;
@@ -504,7 +505,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	float Y = ListTop - ScrollY;
 	for (const int32 I : Order)
 	{
-		if (Y + 88.f < ListTop || Y > ListBottom)
+		if (Y + CardH < ListTop || Y > ListBottom)
 		{
 			Y += RowStep;
 			continue;
@@ -513,14 +514,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		const FString Key = FString::Printf(TEXT("route%d"), I);
 		const bool bOn = I == Chosen;
 		const float L = C.Lift(Key);
-		P.Round(Margin, Y, ListW, 88.f, 14.f,
+		P.Round(Margin, Y, ListW, CardH, 12.f,
 		        bOn ? WithAlpha(C.Accent, 0.12f) : WithAlpha(Night, 0.55f + 0.2f * L));
-		P.Border(Margin, Y, ListW, 88.f, 14.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
-		P.Text(Margin + 24.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 22.f), TextMaxW), P.Font("Bold", 22.f), Ink);
+		P.Border(Margin, Y, ListW, CardH, 12.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
+		P.Text(Margin + 22.f, Y + 32.f, P.Fit(S->Title, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
 		const FString Sub = FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0),
 		                                    *Thousands(U::Height(S->Climb)), U::HeightUnit(),
 		                                    S->bClosed ? TEXT("") : TEXT(" · one way"));
-		P.Text(Margin + 24.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 16.f), TextMaxW), P.Font("Medium", 16.f), Muted);
+		P.Text(Margin + 22.f, Y + 56.f, P.Fit(Sub, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
 		if (S->Heights.Num() > 1)
 		{
 			float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
@@ -539,22 +540,22 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 					const float From = S->Islands[K].Key;
 					const float To = K + 1 < S->Islands.Num() ? S->Islands[K + 1].Key : 1.f;
 					const FLinearColor Col = IslandColour(S->Islands[K].Value);
-					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 44.f, Lo, HiPlot,
+					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 18.f, MiniW, 40.f, Lo, HiPlot,
 					                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
-					P.Area(Span, Y + 66.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
+					P.Area(Span, Y + 58.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
 					P.Lines(Span, WithAlpha(Col, bOn ? 1.f : 0.85f), 1.8f);
 				}
 			}
 			else
 			{
-				const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 44.f, Lo, HiPlot);
-				P.Area(Line, Y + 66.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
+				const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 18.f, MiniW, 40.f, Lo, HiPlot);
+				P.Area(Line, Y + 58.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
 				P.Lines(Line, bOn ? C.Accent : InkA(0.5f), 1.6f);
 			}
 		}
-		C.Ring(Key, Margin, Y, ListW, 88.f, 14.f);
+		C.Ring(Key, Margin, Y, ListW, CardH, 12.f);
 		// Only the part of a row inside the list takes clicks.
-		const float HitTop = FMath::Max(Y, ListTop), HitBottom = FMath::Min(Y + 88.f, ListBottom);
+		const float HitTop = FMath::Max(Y, ListTop), HitBottom = FMath::Min(Y + CardH, ListBottom);
 		C.Hit(Key, Margin, HitTop, ListW, HitBottom - HitTop).OnClick = [M, I]
 		{
 			if (ARidePawn* R = M->Rider(); R && !R->bFinished)
