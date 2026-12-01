@@ -561,10 +561,10 @@ def rain_material():
     uv2 = g.add(g.add(g.mul(coords, 1.8), off2), g.mul(fall2, time))
     s1 = g.mask(g.sample(streaks, uv1, "mask"), "r")
     s2 = g.mask(g.sample(streaks, uv2, "mask"), "r")
-    # Sharpen individual drops (pow 1.8) and keep additive strength restrained so rain reads as
+    # Sharpen individual drops (s^2) and keep additive strength restrained so rain reads as
     # crisp atmospheric falling streaks rather than a milky white screen curtain (1 Dec QA).
-    s1 = g.op(unreal.MaterialExpressionPower, s1, g.const(1.8))
-    s2 = g.op(unreal.MaterialExpressionPower, s2, g.const(1.8))
+    s1 = g.mul(s1, s1)
+    s2 = g.mul(s2, s2)
     rain_streak = g.saturate(g.add(g.mul(s1, 0.55), g.mul(s2, 0.40)))
 
     # Frostholm snow flurries: slow, gentle meandering drift with wider soft snow motes.
@@ -2014,4 +2014,5 @@ def main():
     log(f"saved {LEVEL}")
 
 
-main()
+if __name__ == "__main__":
+    main()
