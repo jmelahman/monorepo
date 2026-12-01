@@ -72,5 +72,5 @@ model=()
 [ -n "${CLAUDE_MODEL:-}" ] && model=(--model "$CLAUDE_MODEL")
 mkdir -p "$(dirname "$out")"
 timeout "$limit" "$CLAUDE" -p --permission-mode plan --allowedTools Read --add-dir "$dir" \
-	"${model[@]}" "$prompt" >"$out"
+	"${model[@]}" -- "$prompt" >"$out"
 echo "claude review in $out"
