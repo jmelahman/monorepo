@@ -586,7 +586,7 @@ def rain_material():
     near_fade = g.saturate(
         g.mul(g.add(g.op(unreal.MaterialExpressionDistance, cam, wpos), -220.0), 1.0 / 200.0)
     )
-    strength = g.lerp(g.const(0.028), g.const(0.11), snowing)
+    strength = g.lerp(g.const(0.048), g.const(0.11), snowing)
     fade = g.node(unreal.MaterialExpressionDepthFade, fade_distance_default=150.0)
     g.link(g.mul(g.mul(g.mul(precip, raining), near_fade), strength), fade, "Opacity")
     inverse = g.node(unreal.MaterialExpressionEyeAdaptationInverse)

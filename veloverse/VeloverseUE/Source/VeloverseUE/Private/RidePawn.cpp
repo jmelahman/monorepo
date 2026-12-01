@@ -3987,7 +3987,7 @@ void ARidePawn::ApplyWeather()
 		// Under cloud the sky term over-reads the light by stops (8000 lux a unit of a grey sky), and
 		// the floor held a rain morning near black with the headlight on (Gemini, 27 Nov): let the
 		// exposure open up to three stops further as the cloud thickens.
-		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 3.f * Thick;
+		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 4.5f * Thick;
 		Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
 	}
 	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
