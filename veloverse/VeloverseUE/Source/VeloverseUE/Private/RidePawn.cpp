@@ -102,6 +102,8 @@ const FVector CockpitCamera(-27.f, 0.f, 112.f);
 // behind them: the Pedal effort's eye point, (0.408, 0, 1.375) m from the bottom bracket's ground
 // (rider/README.md). Before the rider, the eyes were a guess at 18 cm ahead and 150 cm up.
 const FVector PartsOrigin(-40.8f, 0.f, 0.f);
+// The rear wheel's contact patch, cm along the bike from RoadPos: under the rear hub (bike/README.md).
+constexpr float RearContactX = -40.8f - 40.195f;
 // The rider's eyes and over-the-bars views look this far below the road's grade: -5 since
 // 30 Nov, from -8 (the user: "increase the head view angle a few degrees up").
 constexpr float CockpitTilt = -5.f;
@@ -2146,11 +2148,21 @@ void ARidePawn::Place()
 			// horizon-stabilized, neck-damped (tau = 0.12s), and looks ahead into corners.
 			// Move the Camera (RootComponent) BEFORE Bike so UpdateChildTransforms never re-dirties
 			// Bike/BikeParts after PoseBike() on the same frame.
+			// A bike turns about its rear wheel, which follows the road while the front leads. It
+			// used to yaw about RoadPos, 18 cm behind the front hub, so each degree of turn threw
+			// the rear wheel and the rider's eye outward ("the back turns out faster than it would",
+			// the 1 Dec QA notes). Now the rear contact patch sits on the ridden line and the bike
+			// hangs forward from it along its heading.
+			const float RearBack = RearContactX;
+			const float SRear = On->Wrap(S + RearBack);
+			const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
+			FVector BikeAt = RearTrack - FRotator(0.f, Head.Yaw, 0.f).RotateVector(FVector(RearBack, 0.f, 0.f));
+			BikeAt.Z = RoadPos.Z;
 			const FVector CameraInBike = PartsOrigin + CockpitCamera + FVector(0.f, 0.f, PostureZ);
-			const FVector CamPos = RoadPos + BikeQuat.RotateVector(CameraInBike) +
+			const FVector CamPos = BikeAt + BikeQuat.RotateVector(CameraInBike) +
 			                       FVector(0.f, 0.f, HeadLiftZ) + ForwardRoad * (FreeScale * HeadSurgeOffset);
 			SetActorLocationAndRotation(CamPos, CamQuat.Rotator());
-			Bike->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, BikeLiftZ), BikeQuat);
+			Bike->SetWorldLocationAndRotation(BikeAt + FVector(0.f, 0.f, BikeLiftZ), BikeQuat);
 			PoseBike();
 			return;
 		}
