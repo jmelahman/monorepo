@@ -788,20 +788,23 @@ STACKS = [
 STACK_FOOT = [
     (ms("coast", "nordic_beach_rock_formation"), 7.1, 3.0, (1.0, 2.0)),
     (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, 1.9, (1.2, 2.6)),
-    (ms("coast", "large_nordic_coastal_cliff"), 6.5, 2.2, (1.5, 3.0)),
 ]
 # Rock on the sea cliffs' faces: coastal cliffs scaled to the face's height, base in the
 # water, facing the sea, packed along the shore. volcanic_dolerite_cliff is one-sided and read
 # as floating shards from the road above (feat_pch_coast, v141), so only closed cliff scans go here.
+# Not large_nordic_coastal_cliff: it's a low one-sided slab, 6.5 m wide, 2.9 deep and only 2.2 m
+# tall (its Fab metadata; this list had 4.5). Scaled up to fill a 25 m face, it lay along the
+# foot 30 m long, jutting 14 m out over the drop with its pale open back showing (the user, 1 Dec:
+# floating rocks "parallel to the cliff edge and only extended outwards"; v215 sea_cliffs).
 SEA_FACES = [
     (ms("coast", "granite_cliff_rivav"), 29.6, 16.7),
     (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9),
-    (ms("coast", "large_nordic_coastal_cliff"), 6.5, 4.5),
 ]
 SEA_FACES_MOST = 3600
 STACK_OUT = (30.0, 250.0)
 STACK_TOP = (12.0, 150.0)
 STACK_MOST = 90
+RING = [i * math.pi / 4 for i in range(8)]  # bearings a rock's footprint is sampled at
 STACK_BIOMES = ("meadow", "heath", "mountain")  # not "town": the harbour stays clear
 CLIFF_STEP = 3  # ground samples (7 m) between candidates
 
@@ -951,6 +954,16 @@ def sea_stacks(out, g, bio, road, rng):
                 continue
             if any(math.hypot(px[k] - qx, py[k] - qy) < 1.2 * (r + qr) for qx, qy, qr in placed):
                 continue
+            base = float(g.z(px[k], py[k])) - tall * scale * sink
+            if kind == "foot":
+                # On the lowest ground under it, so no side hangs over the drop to the sea; and
+                # none where that ground falls away by over half its height, as it's on the face
+                # rather than at its foot (v215: 35 of 85 foot rocks hung over a 2 m+ gap).
+                ring = [g.z(px[k] + r * math.cos(a), py[k] + r * math.sin(a)) for a in RING]
+                low = min(float(z) for z in ring)
+                if base - low > 0.5 * tall * scale:
+                    continue
+                base = min(base, low - tall * scale * sink)
             placed.append((px[k], py[k], r))
             counts[kind] += 1
             out.add(
@@ -958,7 +971,7 @@ def sea_stacks(out, g, bio, road, rng):
                 mesh,
                 px[k],
                 py[k],
-                g.z(px[k], py[k]) - tall * scale * sink,
+                base,
                 own.uniform(0, 360),
                 scale,
                 own.uniform(-4, 4),
@@ -1868,7 +1881,9 @@ CLIFF_SINK = 1.5
 CLIFF_TOP = 0.6
 CLIFF_MIN_DROP = 2.5
 # (mesh, face height m, scale range) by the drop they cover.
-CLIFF_SMALL = (ms("coast", "large_nordic_coastal_cliff"), 4.5, (0.8, 2.2))
+# Short drops: a closed beach rock (3.0 m tall), not the low one-sided coastal slab, which stood
+# half the 4.5 m assumed here and jutted out over the drop with its back open (see SEA_FACES).
+CLIFF_SMALL = (ms("coast", "nordic_beach_rock_formation"), 3.0, (0.8, 2.0))
 CLIFF_TALL = (ms("coast", "granite_cliff_rivav"), 16.7, (0.6, 2.4))
 
 
@@ -1944,6 +1959,15 @@ def sea_cliffs(out, g, road, rng, taken):
                     # stepped in to the brink, the top slabs stood metres over the lane).
                     continue
                 px, py = x, y
+                if mesh == CLIFF_SMALL[0]:
+                    # A lone short-drop rock sits on the lowest ground under its footprint, and
+                    # none goes where that ground falls away by over half its height: centred on
+                    # the cut, 50 of 80 hung their seaward side over a 2 m+ gap (1 Dec).
+                    r = 3.6 * sc
+                    low = min(float(g.z(x + r * math.cos(a), y + r * math.sin(a))) for a in RING)
+                    if base - low > 0.5 * tall:
+                        continue
+                    base = min(base, low - CLIFF_SINK)
                 if up > 0:
                     spot = _cliff_step_in(g, road, xyz[k], right[k], reach, base + up, mesh, sc)
                     if spot is None:
