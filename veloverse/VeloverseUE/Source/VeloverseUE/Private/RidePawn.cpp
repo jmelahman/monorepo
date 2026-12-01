@@ -2440,18 +2440,36 @@ public:
 				P.Text(W * 0.5f, 126.f, TgtStr, P.Font("Black", Target ? 68.f : 42.f, -0.02f), Ink, EAlign::Centre);
 
 				P.Rect(12.f, 144.f, W - 24.f, 1.f, DivCol);
-				P.Rect(W * 0.5f, 152.f, 1.f, 62.f, DivCol);
 				const double Off = (Target && *Target > 1.0) ? static_cast<double>(Shown.Watts) / *Target - 1.0 : 0.0;
 				const FLinearColor WattsCol = !Target                        ? Ink
 				                              : FMath::Abs(Off) <= 0.04      ? Hex(0x7FD69A)
 				                              : Off < 0.0                    ? Hex(0xF7D046)
 				                                                             : Hex(0xFF9A3C);
-				P.Text(W * 0.25f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-				P.Text(W * 0.25f, 206.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 34.f), WattsCol,
-				       EAlign::Centre);
-				P.Text(W * 0.75f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-				P.Text(W * 0.75f, 206.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 34.f), Ink,
-				       EAlign::Centre);
+				if (Shown.Hr > 0)
+				{
+					// 3-column strip (3S W | RPM | BPM) when an HR sensor is connected.
+					P.Rect(W / 3.f, 152.f, 1.f, 62.f, DivCol);
+					P.Rect(W * 2.f / 3.f, 152.f, 1.f, 62.f, DivCol);
+					P.Text(W / 6.f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
+					P.Text(W / 6.f, 204.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 26.f), WattsCol,
+					       EAlign::Centre);
+					P.Text(W * 0.5f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
+					P.Text(W * 0.5f, 204.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 26.f), Ink,
+					       EAlign::Centre);
+					P.Text(W * 5.f / 6.f, 168.f, TEXT("BPM"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
+					P.Text(W * 5.f / 6.f, 204.f, FString::Printf(TEXT("%d"), Shown.Hr), P.Font("Bold", 26.f),
+					       Hex(0xFF6B6B), EAlign::Centre);
+				}
+				else
+				{
+					P.Rect(W * 0.5f, 152.f, 1.f, 62.f, DivCol);
+					P.Text(W * 0.25f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.25f, 206.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 34.f), WattsCol,
+					       EAlign::Centre);
+					P.Text(W * 0.75f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.75f, 206.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 34.f), Ink,
+					       EAlign::Centre);
+				}
 
 				P.Rect(12.f, 224.f, W - 24.f, 1.f, DivCol);
 				// Mini zone-coloured workout profile across the bottom with white playhead.
@@ -2520,7 +2538,15 @@ public:
 		const float Pct = Shown.Grade;
 		const FLinearColor GradeCol = Pct >= 5.f ? FLinearColor(0.95f, 0.45f, 0.18f, 1.f)
 		                                         : (Pct <= -2.f ? FLinearColor(0.32f, 0.78f, 0.96f, 1.f) : Ink);
-		Cell(10.f, 138.f, U::bImperial ? TEXT("MPH") : TEXT("KM/H"), FString::Printf(TEXT("%.1f"), Spd), Ink);
+		// 2x2 telemetry grid: BPM (replaces Speed when HR sensor connected), Cadence, Grade, Distance.
+		if (Shown.Hr > 0)
+		{
+			Cell(10.f, 138.f, TEXT("BPM"), FString::Printf(TEXT("%d"), Shown.Hr), Hex(0xFF6B6B));
+		}
+		else
+		{
+			Cell(10.f, 138.f, U::bImperial ? TEXT("MPH") : TEXT("KM/H"), FString::Printf(TEXT("%.1f"), Spd), Ink);
+		}
 		Cell(104.f, 138.f, TEXT("RPM"), FString::Printf(TEXT("%d"), Shown.Rpm), Ink);
 		Cell(10.f, 208.f, TEXT("GRADE"), FString::Printf(TEXT("%+.1f%%"), Pct), GradeCol);
 		Cell(104.f, 208.f, U::bImperial ? TEXT("MI") : TEXT("KM"), FString::Printf(TEXT("%.1f"), Dist), Ink);
@@ -2533,7 +2559,7 @@ private:
 	// usual head unit field), and its zone follows it, so the bar doesn't flicker on each stroke.
 	struct FShown
 	{
-		int32 Watts = 0, Rpm = 0, Zone = 0;
+		int32 Watts = 0, Rpm = 0, Zone = 0, Hr = 0;
 		float Speed = 0.f, Grade = 0.f, Distance = 0.f;
 	};
 	void Sample(const ARidePawn& R) const
@@ -2560,6 +2586,7 @@ private:
 		Shown.Watts = FMath::RoundToInt(Mean);
 		Shown.Zone = FMath::Clamp(R.Zone(Mean), 0, 6);
 		Shown.Rpm = FMath::RoundToInt(R.Reading.CadenceRpm);
+		Shown.Hr = R.Reading.HeartRateBpm > 0.0 ? FMath::RoundToInt(R.Reading.HeartRateBpm) : 0;
 		Shown.Speed = static_cast<float>(U::Speed(R.Speed));
 		Shown.Grade = R.Grade * 100.f;
 		Shown.Distance = static_cast<float>(U::Long(R.Ridden() / 100.0));
