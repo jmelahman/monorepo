@@ -29,6 +29,9 @@ trap 'rm -rf "$dir"' EXIT
 names=()
 for img in "$@"; do
 	name=$(basename "$img" | tr ' ' '_')
+	# Two versions of one view share a basename (hub_stills_v216/x.png, hub_stills_v217/x.png):
+	# name the later by its folder too, or its copy overwrites the first.
+	[ -e "$dir/$name" ] && name="$(basename "$(dirname "$img")" | tr ' ' '_')_$name"
 	cp "$img" "$dir/$name"
 	names+=("$dir/$name")
 done
