@@ -977,12 +977,14 @@ def heights(h, xy, bridges, ends, max_grade=0.090, lift=None):
 FEEL = {
     "harbour": (0.090, 0.075, ()),
     "coast": (0.090, 0.075, ((1100.0, 3.5), (480.0, 1.2))),
-    "greenwood": (0.100, 0.075, ((300.0, 3.2), (170.0, 1.3))),
-    "moor": (0.085, 0.070, ((740.0, 6.5), (410.0, 2.2))),
-    # Vael keeps its node heights (a 0.07 cap dropped Vael West Valley ~100 m into a 330-570 m
-    # cut); truly modest climbs there need longer roads, not a lower cap.
-    "vael": (0.080, 0.095, ()),
-    "frostholm": (0.130, 0.115, ((900.0, 4.0),)),
+    # Greenwood: short, punchy 350-500 m kickers hitting 7-10% with quick dips between them.
+    "greenwood": (0.105, 0.065, ((380.0, 6.0), (210.0, 2.2))),
+    # The Moor: soft, gradual 3-5.5% sweeping drags (clearly gentler than Greenwood).
+    "moor": (0.058, 0.048, ((1200.0, 4.5), (650.0, 1.8))),
+    # Vael: long, sustained, steady 6-7.5% Alpine tempo cols capped at 8%.
+    "vael": (0.078, 0.080, ()),
+    # Frostholm: shorter, steeper 1.0-1.6 km @ 10-13% Nordic ramps separated by alpine shelves.
+    "frostholm": (0.135, 0.115, ((1300.0, 14.0), (620.0, 4.5))),
 }
 NODE_REGION = {
     "QUAY": "harbour", "URB_W": "harbour", "URB_E": "harbour", "J606_N": "harbour",
@@ -995,7 +997,10 @@ NODE_REGION = {
 # Vael's long modest climbs (the user, 1 Dec): VAEL_S -> VAEL_W climbed 399 m in 4.2 km (9.5%) on
 # a bowed line. graded_line searches the terrain for a line near (grade), within (margin m) of
 # its ends; offline it rides 5.5 km at 7.7% (8.3% at most), a traverse ending in a hairpin.
-SWITCHBACKS = {("VAEL_S", "VAEL_W"): (0.055, 1200.0)}
+SWITCHBACKS = {
+    ("VAEL_S", "VAEL_W"): (0.055, 1200.0),
+    ("VAEL_W", "FJORD_N"): (0.062, 1200.0),
+}
 FEEL_EASE = 300.0  # m: the swells fade to nothing at each node, bridge and raised deck
 
 
