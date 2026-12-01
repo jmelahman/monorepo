@@ -1151,6 +1151,11 @@ FIELD = (80.0, 300.0)  # m along the road
 FENCED = 0.7  # of fields
 GATE = 4.0  # m
 SHORE_CLEAR = 120.0  # m inland: no fence between the road and the beach
+# make_features' Big Sur guardrails stand on the sea side wherever the road is within 135 m of
+# the shore: no fence on that side there (the user's QA, 1 Dec: "Sometimes there is a fence next
+# to a guardrail when it should just be a guardrail"; 2,481 fence metres stood within 4 m of one).
+RAIL_SHORE = 140.0
+FENCE_STEP = 2.0  # m: a run breaks where its offset line jumps further, across a tight bend
 
 
 def field_fences(plan, h, lines, cover, stems):
@@ -1178,6 +1183,12 @@ def field_fences(plan, h, lines, cover, stems):
         )
 
     runs, placed, gates = [], [], []
+    shore = ndimage.distance_transform_edt(h > 0.3) * SPACING
+
+    def shore_at(p):
+        return ndimage.map_coordinates(
+            shore, [p[:, 1] / SPACING + HALF, p[:, 0] / SPACING + HALF], order=1, mode="nearest"
+        )
 
     def gate(a, b, into):
         """A gate hung at side point a, shutting onto b, swinging `into` the field."""
@@ -1202,6 +1213,19 @@ def field_fences(plan, h, lines, cover, stems):
         )
 
     def keep(points):
+        """Each piece of `points` whose spans stay off the roads: on the inside of a bend tighter
+        than FENCE_OUT the offset line jumps the road, and the 13 m span between two good points
+        lay over the tarmac (the user's QA, 1 Dec: a fence across the road from the Coast into
+        Greenwood that turned riders round)."""
+        if len(points) < 2:
+            return
+        step = np.hypot(*np.diff(points, axis=0).T)
+        mid = (points[1:] + points[:-1]) / 2
+        bad = (step > FENCE_STEP) | (road.query(mid, workers=-1)[0] < FENCE_OUT - 1.0)
+        for piece in np.split(points, np.flatnonzero(bad) + 1):
+            keep_run(piece)
+
+    def keep_run(points):
         if len(points) >= 15:
             z = ground_z(h, points[:, 0], points[:, 1])
             runs.append(
@@ -1218,9 +1242,13 @@ def field_fences(plan, h, lines, cover, stems):
         ahead /= np.maximum(np.hypot(ahead[:, 0], ahead[:, 1]), 1e-6)[:, None]
         left = np.stack([ahead[:, 1], -ahead[:, 0]], 1)
         earlier = cKDTree(np.vstack(placed)) if placed else None
+        coastal = shore_at(line[:, :2]) <= RAIL_SHORE
+        seaward = np.sign(
+            shore_at(line[:, :2] - left * 16.0) - shore_at(line[:, :2] + left * 16.0)
+        )  # +1 where the sea is on the +left side
         for sign in (1.0, -1.0):
             side = line[:, :2] + sign * left * FENCE_OUT
-            good = ok(side) & ~bridge
+            good = ok(side) & ~bridge & ~(coastal & (seaward == sign))
             if earlier is not None:  # a road an earlier route already fenced
                 good &= earlier.query(side, workers=-1)[0] > 3.0
             i = 0

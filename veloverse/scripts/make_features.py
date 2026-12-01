@@ -1881,6 +1881,29 @@ def _cliff_stack(drop):
     return pieces
 
 
+CLIFF_BURY = 0.4  # of a stacked slab's height under the face at its centre
+
+
+def _cliff_step_in(g, road, at, right, reach, bottom, mesh, sc):
+    """Where a stacked slab with its base at `bottom` m meets the cut face: out from the road
+    point `at` along `right`, no further than the foot slab's `reach`, the first spot whose ground
+    stands CLIFF_BURY of the slab's height over its base, so its back is in the face. Stacked
+    straight over the foot, as v200-v210 did, the upper slabs stood up to 33 m out from a face
+    that leans back toward the road (the user's QA, 1 Dec: "a lot of floating rocks along the
+    coast"; out/qa/float_rocks found 2,705 of them)."""
+    tall = (CLIFF_TALL if mesh == CLIFF_TALL[0] else CLIFF_SMALL)[1] * sc
+    want = bottom + CLIFF_BURY * tall
+    d = np.arange(10.0, reach + 0.25, 0.5)
+    px, py = at[0] + right[0] * d, at[1] + right[1] * d
+    under = np.nonzero(g.z(px, py) <= want)[0]
+    i = int(under[0]) if len(under) else len(d) - 1
+    while i < len(d) - 1 and float(road.dist(px[i], py[i])) < 10.0:
+        i += 1
+    if float(road.dist(px[i], py[i])) < 10.0 or float(g.z(px[i], py[i])) < bottom:
+        return None  # another road below it, or no face: left out rather than hung in the air
+    return float(px[i]), float(py[i])
+
+
 def sea_cliffs(out, g, road, rng, taken):
     """Scanned cliff rock down Big Sur's cut faces, along routes.json "cliffs"."""
     if not road.cliffs:
@@ -1908,11 +1931,17 @@ def sea_cliffs(out, g, road, rng, taken):
             turn = float(rng.uniform(-CLIFF_YAW, CLIFF_YAW))
             yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + turn
             for mesh, sc, up in _cliff_stack(drop):
+                px, py = x, y
+                if up > 0:
+                    spot = _cliff_step_in(g, road, xyz[k], right[k], reach, base + up, mesh, sc)
+                    if spot is None:
+                        continue
+                    px, py = spot
                 out.add(
                     "Cliffs",
                     mesh,
-                    float(x),
-                    float(y),
+                    float(px),
+                    float(py),
                     base + up,
                     yaw + float(rng.uniform(-8, 8)),
                     sc,
@@ -1923,6 +1952,10 @@ def sea_cliffs(out, g, road, rng, taken):
                 placed += 1
             taken.append((float(x), float(y), 6.0))
     print(f"sea cliffs: {len(road.cliffs)} runs, {placed} rock slabs", flush=True)
+
+
+RAIL_OUT = 5.4  # m from the road's centre to the guardrail (was 6.8)
+RAIL_FOLLOW = 0.6  # m: within this of the road's height, a rail takes the road's
 
 
 def _sidewalk_seg_mesh():
@@ -5187,10 +5220,15 @@ def pch_coast(out, g, bio, road, rng, taken):
         sea_side = 1.0 if in_pos < in_neg else -1.0
         # The guardrail at the gravel shoulder's sea edge, 6.8 m out, short of make_world_level's
         # cliff brink (CLIFF_IN 9.5 m); at 3.9 m it stood in the grass with no shoulder (v193).
-        gx, gy = px + nx * sea_side * 6.8, py + ny * sea_side * 6.8
+        # 5.4 m out (the user's QA, 1 Dec: "Guardrails should be mostly flat. Maybe need to move
+        # them closer to the road?"): on the shoulder's gravel by the lane, and at the road's own
+        # height and grade where the ground there is within RAIL_FOLLOW of it, so a run reads as
+        # one level line instead of stepping with the 7 m heightfield's bumps (up to 0.7 m).
+        gx, gy = px + nx * sea_side * RAIL_OUT, py + ny * sea_side * RAIL_OUT
         gz = float(g.z(gx, gy))
-        if gz < 4.0 or float(road.dist(gx, gy)) < 6.0:
+        if gz < 4.0 or float(road.dist(gx, gy)) < RAIL_OUT - 0.6:
             continue
+        on_road = abs(gz - (pz - 0.15)) < RAIL_FOLLOW
         # High headland scenic turnout parapet wall + overlook bench every ~450 m (G6 Big Sur).
         if (
             has_turnout
@@ -5248,7 +5286,7 @@ def pch_coast(out, g, bio, road, rng, taken):
                 ms_rails[rails % len(ms_rails)],
                 gx,
                 gy,
-                gz - 0.06,
+                (pz - 0.15 if on_road else gz) - 0.06,
                 yaw + (0.0 if sea_side > 0 else 180.0),
                 1.0,
                 rail_pitch,
