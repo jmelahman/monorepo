@@ -4,12 +4,12 @@
 
 namespace
 {
-constexpr int32 NumDrops = 1500;
-constexpr int32 NumSplashes = 220;
+constexpr int32 NumDrops = 4500;
+constexpr int32 NumSplashes = 180;
 constexpr int32 TotalQuads = NumDrops + NumSplashes;
-constexpr float BoxHalfXY = 1700.f; // 34 m x 34 m volume around rider
-constexpr float BoxHalfZ = 850.f;   // 17 m tall
-constexpr float NearCullCm = 190.f; // keep drops out of immediate lens
+constexpr float BoxHalfXY = 1150.f; // 23 m x 23 m near-to-mid volume around rider
+constexpr float BoxHalfZ = 650.f;   // 13 m tall
+constexpr float NearCullCm = 160.f; // keep drops out of immediate lens
 
 FORCEINLINE float WrapCoord(float Val, float Center, float Half)
 {
@@ -63,10 +63,10 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 	FRandomStream Rng(1337);
 	for (FDrop& D : Drops)
 	{
-		D.Speed = Rng.FRandRange(950.f, 1450.f);
-		D.Width = Rng.FRandRange(1.6f, 2.8f);
-		D.Length = Rng.FRandRange(28.f, 56.f);
-		D.Alpha = Rng.FRandRange(0.24f, 0.54f);
+		D.Speed = Rng.FRandRange(1050.f, 1550.f);
+		D.Width = Rng.FRandRange(0.9f, 1.5f);
+		D.Length = Rng.FRandRange(50.f, 105.f);
+		D.Alpha = Rng.FRandRange(0.14f, 0.42f);
 		D.Phase = Rng.FRandRange(0.f, 6.28318f);
 	}
 	for (FSplash& S : Splashes)
@@ -184,8 +184,12 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		{
 			Side = FVector::RightVector;
 		}
-		const float HalfW = FMath::Lerp(D.Width * 0.5f, D.Width * 1.6f, Snow);
-		const float HalfL = FMath::Lerp(D.Length * 0.5f, D.Width * 1.6f, Snow);
+		// Clamp minimum world width by distance (~1.2 px on screen) so mid/far streaks remain
+		// crisp fine lines instead of disappearing into sub-pixel aliasing, while near streaks stay razor-thin.
+		const float MinScreenW = Dist * 0.0014f;
+		const float RainW = FMath::Max(D.Width, MinScreenW);
+		const float HalfW = FMath::Lerp(RainW * 0.5f, D.Width * 2.2f, Snow);
+		const float HalfL = FMath::Lerp(D.Length * 0.5f, D.Width * 2.2f, Snow);
 		const FVector Up = StreakDir * HalfL;
 		const FVector Rt = Side * HalfW;
 
@@ -223,23 +227,23 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 			if (bIsSpray)
 			{
 				const FVector& Src = SpraySources[I % SpraySources.Num()];
-				S.Pos = Src + FVector(SprayRng.FRandRange(-8.f, 8.f), SprayRng.FRandRange(-8.f, 8.f),
-				                      SprayRng.FRandRange(4.f, 18.f));
-				S.Vel = -Fwd2D * (SpeedMs * 35.f) + CamRight * SprayRng.FRandRange(-35.f, 35.f) +
-				        FVector(0.f, 0.f, SprayRng.FRandRange(45.f, 125.f));
-				S.Life = SprayRng.FRandRange(0.22f, 0.45f);
-				S.Size = SprayRng.FRandRange(10.f, 22.f);
-				S.Alpha = FMath::Clamp((SpeedMs - 3.f) / 10.f, 0.f, 1.f) * WetAmount * 0.14f;
+				S.Pos = Src + FVector(SprayRng.FRandRange(-6.f, 6.f), SprayRng.FRandRange(-6.f, 6.f),
+				                      SprayRng.FRandRange(2.f, 12.f));
+				S.Vel = -Fwd2D * (SpeedMs * 28.f) + CamRight * SprayRng.FRandRange(-25.f, 25.f) +
+				        FVector(0.f, 0.f, SprayRng.FRandRange(20.f, 65.f));
+				S.Life = SprayRng.FRandRange(0.18f, 0.35f);
+				S.Size = SprayRng.FRandRange(7.f, 14.f);
+				S.Alpha = FMath::Clamp((SpeedMs - 3.f) / 10.f, 0.f, 1.f) * WetAmount * 0.07f;
 			}
 			else
 			{
-				const float Ahead = SprayRng.FRandRange(350.f, 2400.f);
-				const float Lat = SprayRng.FRandRange(-450.f, 450.f);
-				S.Pos = RoadPos + Fwd2D * Ahead + CamRight * Lat + FVector(0.f, 0.f, 3.f);
-				S.Vel = FVector(0.f, 0.f, SprayRng.FRandRange(35.f, 80.f));
-				S.Life = SprayRng.FRandRange(0.10f, 0.22f);
-				S.Size = SprayRng.FRandRange(4.f, 9.f);
-				S.Alpha = Precip * (1.f - Snow) * 0.18f;
+				const float Ahead = SprayRng.FRandRange(350.f, 1800.f);
+				const float Lat = SprayRng.FRandRange(-320.f, 320.f);
+				S.Pos = RoadPos + Fwd2D * Ahead + CamRight * Lat + FVector(0.f, 0.f, 2.f);
+				S.Vel = FVector(0.f, 0.f, SprayRng.FRandRange(12.f, 32.f));
+				S.Life = SprayRng.FRandRange(0.08f, 0.16f);
+				S.Size = SprayRng.FRandRange(2.5f, 5.0f);
+				S.Alpha = Precip * (1.f - Snow) * 0.11f;
 			}
 		}
 		S.Pos += S.Vel * SafeDt;
