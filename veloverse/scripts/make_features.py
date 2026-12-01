@@ -1962,14 +1962,21 @@ def main_street(out, g, road, rng, taken, street_trees):
 
     for si in rng.uniform(s[0], s[-1], int((s[-1] - s[0]) * inner * PARK_BLADES)):
         k, q, n = along(si)
-        if hc[k] < 0.9:
+        # Over each drive's flare too, on the flare's own slope (hc between the samples, as the
+        # mesh has it): skipped wherever hc < 0.9, the flares showed as bare lime triangles
+        # (Gemini, v202). Only the drive itself stays bare.
+        h = float(np.interp(si, s, hc))
+        if h < 0.15:
             continue
         d = pa + PARK_EDGE + rng.uniform(0.0, inner)
         p = q[:2] + n[:2] * d
         if posts is not None and posts.query(p)[0] < 0.5:
             continue
         crown = PARK_CROWN * (1 - abs(d - pm) / (pm - pa))
-        zb = float(lot_z(q[2], d)) - PARK_RECESS + crown - 0.01
+        full = float(lot_z(q[2], d)) - PARK_RECESS + crown - 0.01
+        ramp = float(np.clip((d - c0) / (w0 - c0), 0.0, 1.0))
+        low = q[2] + 0.02 + (float(lot_z(q[2], d)) - q[2] - 0.02) * ramp
+        zb = float(low + (full - low) * h)
         v = "ABC"[int(rng.integers(3))]
         sc = float(rng.uniform(0.7, 1.1))
         out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
