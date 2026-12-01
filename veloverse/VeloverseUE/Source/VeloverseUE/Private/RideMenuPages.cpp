@@ -613,18 +613,22 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			Shares.Emplace(Name, End - S->Islands[I].Key);
 		}
 	}
-	// The title alone, in the accent: the islands it crosses were listed over it as well as in the
-	// legend, and its blurb took the room the climb needs (the user, 1 Dec QA notes).
+	// Accent title with the route's description underneath (restored per user request, 1 Dec),
+	// keeping the tall 156 px elevation profile intact below the map.
 	const float TitleSz = FMath::Clamp(DetailW * 0.056f, 40.f, 64.f);
-	P.Text(DetailX - 4.f, 194.f, P.Fit(S->Title, P.Serif(TitleSz), DetailW), P.Serif(TitleSz), C.Accent);
+	P.Text(DetailX - 4.f, 186.f, P.Fit(S->Title, P.Serif(TitleSz), DetailW), P.Serif(TitleSz), C.Accent);
+	if (!S->Blurb.IsEmpty())
+	{
+		P.Wrap(DetailX, 224.f, FMath::Min(1100.f, DetailW), 24.f, S->Blurb, P.Font("Medium", 17.f), Soft, 2);
+	}
 
 	// The map: every route faint, this one in its islands' colours.
 	const float ColGapDetail = FMath::Clamp(DetailW * 0.035f, 20.f, 40.f);
-	const float MapX = DetailX, MapY = 228.f;
+	const float MapX = DetailX, MapY = 264.f;
 	const float MapMaxW = FMath::Clamp((DetailW - ColGapDetail) * 0.49f, 220.f, 567.f);
-	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), 520.f / FMath::Max(MapHeight, 1.f));
+	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), 484.f / FMath::Max(MapHeight, 1.f));
 	const float Mw = MapTexture ? MapWidth * K : MapMaxW;
-	const float Mh = MapTexture ? MapHeight * K : 520.f;
+	const float Mh = MapTexture ? MapHeight * K : 484.f;
 	if (MapTexture)
 	{
 		MapBrush.OutlineSettings = FSlateBrushOutlineSettings(16.f * P.S);
@@ -753,22 +757,22 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	// Beside the map: the numbers, the islands, where to start and the way in.
 	const float Dx = MapX + Mw + ColGapDetail, Dw = FMath::Max(RightEdge - Dx, 220.f);
 	const float StatSz = FMath::Clamp(Dw * 0.082f, 26.f, 44.f);
-	Stat(P, Dx, 280.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
-	Stat(P, Dx + Dw / 3.f, 280.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
-	Stat(P, Dx + 2.f * Dw / 3.f, 280.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
-	Label(P, Dx, 360.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
+	Stat(P, Dx, 304.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
+	Stat(P, Dx + Dw / 3.f, 304.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
+	Stat(P, Dx + 2.f * Dw / 3.f, 304.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
+	Label(P, Dx, 378.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
 	float Bx = Dx;
 	for (const TPair<FString, float>& Share : Shares)
 	{
 		const float Wd = Dw * Share.Value;
 		const float Seg = FMath::Max(Wd - 3.f, 2.f);
-		P.Round(Bx, 374.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key));
+		P.Round(Bx, 392.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key));
 		Bx += Wd;
 	}
 	const float LegendMaxW = FMath::Max(60.f, Dw * 0.5f - 72.f);
 	for (int32 I = 0; I < Shares.Num(); ++I)
 	{
-		const float Lx = Dx + (I % 2) * Dw * 0.5f, Ly = 420.f + (I / 2) * 30.f;
+		const float Lx = Dx + (I % 2) * Dw * 0.5f, Ly = 436.f + (I / 2) * 26.f;
 		P.Disc(Lx + 6.f, Ly - 5.f, 6.f, IslandColour(Shares[I].Key));
 		const FString LabelTxt = P.Fit(IslandLabel(Shares[I].Key), P.Font("Medium", 16.f), LegendMaxW);
 		const float Nw = P.Text(Lx + 20.f, Ly, LabelTxt, P.Font("Medium", 16.f), Soft);
