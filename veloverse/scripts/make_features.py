@@ -1931,6 +1931,13 @@ def sea_cliffs(out, g, road, rng, taken):
             turn = float(rng.uniform(-CLIFF_YAW, CLIFF_YAW))
             yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + turn
             for mesh, sc, up in _cliff_stack(drop):
+                # Drawn before any skip so the rest of the world's rocks keep their places.
+                spin, pitch, roll = rng.uniform(-8, 8), rng.uniform(-6, 6), rng.uniform(-12, 12)
+                tall = (CLIFF_TALL if mesh == CLIFF_TALL[0] else CLIFF_SMALL)[1] * sc
+                if base + up + tall > float(xyz[k, 2]) - CLIFF_TOP:
+                    # Over the shoulder it walls off the sea from the road (v211 ride_cliffs:
+                    # stepped in to the brink, the top slabs stood metres over the lane).
+                    continue
                 px, py = x, y
                 if up > 0:
                     spot = _cliff_step_in(g, road, xyz[k], right[k], reach, base + up, mesh, sc)
@@ -1943,10 +1950,10 @@ def sea_cliffs(out, g, road, rng, taken):
                     float(px),
                     float(py),
                     base + up,
-                    yaw + float(rng.uniform(-8, 8)),
+                    yaw + float(spin),
                     sc,
-                    float(rng.uniform(-6, 6)),
-                    float(rng.uniform(-12, 12)),
+                    float(pitch),
+                    float(roll),
                     mark=(100, 96, 92),
                 )
                 placed += 1
