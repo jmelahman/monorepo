@@ -3973,7 +3973,7 @@ void ARidePawn::UpdateLampLights(float Dt)
 	{
 		const int32 Lamp = LampLightOf[L];
 		const float Edge = Lamp == INDEX_NONE ? 0.f
-			: 1.f - FMath::SmoothStep(Full, Reach, FVector::Dist(LampBulbs[Lamp], Here));
+			: 1.f - FMath::SmoothStep(float(Full), float(Reach), float(FVector::Dist(LampBulbs[Lamp], Here)));
 		LampLightAlpha[L] = FMath::Lerp(LampLightAlpha[L], Lamp == INDEX_NONE ? 0.f : 1.f, 1.f - FMath::Exp(-Dt / 0.4f));
 		const float A = On * Edge * LampLightAlpha[L];
 		LampLights[L]->SetIntensity(LampCandelas * A);
