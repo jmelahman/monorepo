@@ -174,6 +174,7 @@ void URideMenu::Show(ERideMenuPage Page)
 		PendingRoute = Pawn ? Pawn->RouteIndex() : INDEX_NONE;
 		PendingStart = Pawn ? Pawn->StartIndex() : 0;
 		RouteListScrollFor = INDEX_NONE; // open on the chosen route
+		RouteTab = Pawn && Pawn->IsCustomRoute(Pawn->RouteIndex()) ? 1 : 0;
 	}
 	if (Page == ERideMenuPage::Workouts)
 	{
@@ -499,7 +500,11 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 		Pawn->bStarted ? Controller()->Resume() : Controller()->Ride();
 		return;
 	}
+	// Opening the page stages the route being ridden: stage the new one, on its tab, after it.
 	Show(ERideMenuPage::Routes);
+	PendingRoute = Index;
+	PendingStart = 0;
+	RouteTab = 1;
 }
 
 // The name typed, or one the blocks suggest: "4 x 5 min at 100%", or "45 min endurance".

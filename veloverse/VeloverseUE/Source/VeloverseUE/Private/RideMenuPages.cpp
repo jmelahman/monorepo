@@ -438,12 +438,46 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		           const FRouteSurvey* SB = SurveyOf(Pawn->Routes[B]);
 		           return (SA ? SA->Km : 0.f) < (SB ? SB->Km : 0.f);
 	           });
+	// Two tabs over the list: the world's routes and the rider's own (the user, 1 Dec QA notes).
+	int32 FirstOf[2] = {INDEX_NONE, INDEX_NONE};
+	int32 Mine = 0;
+	for (const int32 I : Order)
+	{
+		const int32 T = Pawn->IsCustomRoute(I) ? 1 : 0;
+		Mine += T;
+		FirstOf[T] = FirstOf[T] == INDEX_NONE ? I : FirstOf[T];
+	}
+	const int32 ListTab = FMath::Clamp(RouteTab, 0, 1);
+	Order.RemoveAll([Pawn, ListTab](int32 I) { return (Pawn->IsCustomRoute(I) ? 1 : 0) != ListTab; });
+	{
+		const TArray<FString> Tabs = {TEXT("Routes"),
+		                              Mine > 0 ? FString::Printf(TEXT("My routes (%d)"), Mine) : FString(TEXT("My routes"))};
+		const int32 First0 = FirstOf[0], First1 = FirstOf[1];
+		C.Segmented(TEXT("route_tab"), Margin, 136.f, Tabs, ListTab,
+		            [M, First0, First1](int32 Pick)
+		            {
+			            if (M->RouteTab == Pick)
+			            {
+				            return;
+			            }
+			            M->RouteTab = Pick;
+			            M->RouteListScroll = 0.f;
+			            const int32 First = Pick == 0 ? First0 : First1;
+			            ARidePawn* R = M->Rider();
+			            if (First != INDEX_NONE && R && !R->bFinished)
+			            {
+				            M->PendingRoute = First;
+				            M->PendingStart = 0;
+			            }
+		            },
+		            44.f, 16.f, (ListW - 10.f) * 0.5f);
+	}
 	const float MiniW = FMath::Clamp(ListW * 0.28f, 96.f, 170.f);
 	const float MiniX = Margin + ListW - 24.f - MiniW;
 	const float TextMaxW = FMath::Max(120.f, MiniX - (Margin + 24.f) - 14.f);
 	// The list scrolls, and opens on the chosen route (Gemini, 28 Nov: The Grand Tour, the longest, was
 	// chosen but drawn past the bottom with nothing to show the list went on).
-	const float ListTop = 140.f, ListBottom = 1044.f, ListH = ListBottom - ListTop, RowStep = 96.f;
+	const float ListTop = 204.f, ListBottom = 1044.f, ListH = ListBottom - ListTop, RowStep = 96.f;
 	RouteListScrollMax = FMath::Max(0.f, Order.Num() * RowStep - 8.f - ListH);
 	if (Chosen != RouteListScrollFor)
 	{
@@ -532,6 +566,19 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		Y += RowStep;
 	}
 	P.Out.PopClip();
+	if (Order.IsEmpty())
+	{
+		P.Text(Margin + 24.f, ListTop + 48.f, TEXT("No routes of your own yet"), P.Font("Bold", 20.f), Ink);
+		P.Wrap(Margin + 24.f, ListTop + 82.f, ListW - 48.f, 24.f,
+		       TEXT("Pick junctions on the map and the route builder joins them into a ride."), P.Font("Medium", 16.f),
+		       Muted, 3);
+		if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
+		{
+			const float Bw = C.ButtonWidth(TEXT("Make a route"), 16.f, true, 20.f);
+			C.Button(TEXT("route_make_empty"), Margin + 24.f, ListTop + 150.f, Bw, 46.f, TEXT("Make a route"),
+			         EButton::Outline, [M] { M->OpenRouteBuilder(); }, Icons::Route, 16.f);
+		}
+	}
 	if (RouteListScrollMax > 1.f)
 	{
 		const float TrackX = Margin + ListW + 8.f, TrackH = ListH - 12.f;
@@ -565,24 +612,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			Shares.Emplace(Name, End - S->Islands[I].Key);
 		}
 	}
-	// Only list the islands this route actually visits (regional loops stay in their own region).
-	TArray<FString> Crossed;
-	for (const TPair<FString, float>& Share : Shares)
-	{
-		// Unnamed stretches are Harbour Isle's coast and town (Gemini, 28 Nov: the eyebrow left out
-		// the island a route spends most of its distance on).
-		Crossed.AddUnique(Share.Key == TEXT("The Coast") ? FString(TEXT("Harbor Isle")) : IslandLabel(Share.Key));
-	}
-	const FString Kicker = FString::Join(Crossed, TEXT(" · "));
+	// The title alone, in the accent: the islands it crosses were listed over it as well as in the
+	// legend, and its blurb took the room the climb needs (the user, 1 Dec QA notes).
 	const float TitleSz = FMath::Clamp(DetailW * 0.056f, 40.f, 64.f);
-	P.Text(DetailX, 170.f, P.Fit(Kicker.ToUpper(), P.Font("Bold", 15.f, 0.24f), DetailW), P.Font("Bold", 15.f, 0.24f),
-	       C.Accent);
-	P.Text(DetailX - 4.f, 236.f, P.Fit(S->Title, P.Serif(TitleSz), DetailW), P.Serif(TitleSz), Ink);
-	P.Wrap(DetailX, 280.f, FMath::Min(1100.f, DetailW), 26.f, S->Blurb, P.Font("Medium", 19.f), Soft, 1);
+	P.Text(DetailX - 4.f, 194.f, P.Fit(S->Title, P.Serif(TitleSz), DetailW), P.Serif(TitleSz), C.Accent);
 
 	// The map: every route faint, this one in its islands' colours.
 	const float ColGapDetail = FMath::Clamp(DetailW * 0.035f, 20.f, 40.f);
-	const float MapX = DetailX, MapY = 320.f;
+	const float MapX = DetailX, MapY = 228.f;
 	const float MapMaxW = FMath::Clamp((DetailW - ColGapDetail) * 0.49f, 220.f, 567.f);
 	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), 520.f / FMath::Max(MapHeight, 1.f));
 	const float Mw = MapTexture ? MapWidth * K : MapMaxW;
@@ -715,22 +752,22 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	// Beside the map: the numbers, the islands, where to start and the way in.
 	const float Dx = MapX + Mw + ColGapDetail, Dw = FMath::Max(RightEdge - Dx, 220.f);
 	const float StatSz = FMath::Clamp(Dw * 0.082f, 26.f, 44.f);
-	Stat(P, Dx, 372.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
-	Stat(P, Dx + Dw / 3.f, 372.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
-	Stat(P, Dx + 2.f * Dw / 3.f, 372.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
-	Label(P, Dx, 452.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
+	Stat(P, Dx, 280.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
+	Stat(P, Dx + Dw / 3.f, 280.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
+	Stat(P, Dx + 2.f * Dw / 3.f, 280.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
+	Label(P, Dx, 360.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
 	float Bx = Dx;
 	for (const TPair<FString, float>& Share : Shares)
 	{
 		const float Wd = Dw * Share.Value;
 		const float Seg = FMath::Max(Wd - 3.f, 2.f);
-		P.Round(Bx, 466.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key));
+		P.Round(Bx, 374.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key));
 		Bx += Wd;
 	}
 	const float LegendMaxW = FMath::Max(60.f, Dw * 0.5f - 72.f);
 	for (int32 I = 0; I < Shares.Num(); ++I)
 	{
-		const float Lx = Dx + (I % 2) * Dw * 0.5f, Ly = 512.f + (I / 2) * 30.f;
+		const float Lx = Dx + (I % 2) * Dw * 0.5f, Ly = 420.f + (I / 2) * 30.f;
 		P.Disc(Lx + 6.f, Ly - 5.f, 6.f, IslandColour(Shares[I].Key));
 		const FString LabelTxt = P.Fit(IslandLabel(Shares[I].Key), P.Font("Medium", 16.f), LegendMaxW);
 		const float Nw = P.Text(Lx + 20.f, Ly, LabelTxt, P.Font("Medium", 16.f), Soft);
@@ -743,13 +780,15 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const int32 StartAt = Starts.Num() > 0 ? FMath::Clamp(PendingStart, 0, Starts.Num() - 1) : 0;
 	if (Starts.Num() > 0)
 	{
-		Label(P, Dx, 594.f, TEXT("Start at"));
+		Label(P, Dx, 520.f, TEXT("Start at"));
 		const FString Key = TEXT("startat");
-		P.Round(Dx, 606.f, Dw, 48.f, 12.f, InkA(0.06f + 0.04f * C.Lift(Key)));
-		P.Icon(Icons::ChevronLeft, Dx + 14.f, 618.f, 24.f, Ink);
-		P.Icon(Icons::Chevron, Dx + Dw - 38.f, 618.f, 24.f, Ink);
+		const float SL = C.Lift(Key);
+		P.Round(Dx, 532.f, Dw, 48.f, 12.f, InkA(0.06f + 0.04f * SL));
+		P.Border(Dx, 532.f, Dw, 48.f, 12.f, InkA(0.14f + 0.1f * SL));
+		P.Icon(Icons::ChevronLeft, Dx + 14.f, 544.f, 24.f, Ink);
+		P.Icon(Icons::Chevron, Dx + Dw - 38.f, 544.f, 24.f, Ink);
 		const ARidePawn::FStart& Start = Starts[StartAt];
-		P.Text(Dx + Dw * 0.5f, Mid(630.f, 17.f),
+		P.Text(Dx + Dw * 0.5f, Mid(556.f, 17.f),
 		       P.Fit(FString::Printf(TEXT("%s · %s"), *Start.Name, *U::Distance(Start.Metres)), P.Font("Bold", 17.f),
 		             Dw - 100.f),
 		       P.Font("Bold", 17.f), Ink, EAlign::Centre);
@@ -761,29 +800,30 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				M->PendingStart = ((M->PendingStart + By) % NumStarts + NumStarts) % NumStarts;
 			}
 		};
-		C.Ring(Key, Dx, 606.f, Dw, 48.f, 12.f);
-		FHit& H = C.Hit(Key, Dx, 606.f, Dw, 48.f);
+		C.Ring(Key, Dx, 532.f, Dw, 48.f, 12.f);
+		FHit& H = C.Hit(Key, Dx, 532.f, Dw, 48.f);
 		H.OnClick = [Step] { Step(1); };
 		H.OnLeft = [Step] { Step(-1); };
 		H.OnRight = [Step] { Step(1); };
-		C.Hit(TEXT("startprev"), Dx, 606.f, 56.f, 48.f).OnClick = [Step] { Step(-1); };
+		C.Hit(TEXT("startprev"), Dx, 532.f, 56.f, 48.f).OnClick = [Step] { Step(-1); };
 	}
 	// RoboPacer & pack selector (Solo / 1 Pacer / Group (5) + tunable W/kg & Steady/Dynamic).
 	{
 		static const TCHAR* const PacerModes[3] = {TEXT("Solo"), TEXT("1 Pacer"), TEXT("Group (5)")};
 		const int32 PacerModeVal = FMath::Clamp(Pawn->Profile.PacerMode, 0, 2);
-		Label(P, Dx, 668.f, TEXT("RoboPacer"));
-		const float RowY = 680.f, RowH = 48.f;
+		Label(P, Dx, 606.f, TEXT("RoboPacer"));
+		const float RowY = 618.f, RowH = 48.f;
 		const float ModeW = PacerModeVal > 0 ? FMath::RoundToFloat(Dw * 0.40f) : Dw;
 		const FString ModeKey = TEXT("pacer_mode");
-		P.Round(Dx, RowY, ModeW, RowH, 12.f,
-		        PacerModeVal > 0 ? WithAlpha(C.Accent, 0.16f) : InkA(0.06f + 0.04f * C.Lift(ModeKey)));
-		if (PacerModeVal > 0)
-		{
-			P.Border(Dx, RowY, ModeW, RowH, 12.f, WithAlpha(C.Accent, 0.45f), 1.5f);
-		}
-		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[PacerModeVal], P.Font("Bold", 16.f),
-		       PacerModeVal > 0 ? C.Accent : Ink, EAlign::Centre);
+		const float ML = C.Lift(ModeKey);
+		P.Round(Dx, RowY, ModeW, RowH, 12.f, PacerModeVal > 0 ? WithAlpha(C.Accent, 0.16f) : InkA(0.06f + 0.04f * ML));
+		P.Border(Dx, RowY, ModeW, RowH, 12.f, PacerModeVal > 0 ? WithAlpha(C.Accent, 0.45f) : InkA(0.14f + 0.1f * ML));
+		// A stepper like Start at's: "Solo" alone in a box read as a field, not a choice.
+		const FLinearColor ModeInk = PacerModeVal > 0 ? C.Accent : Ink;
+		P.Icon(Icons::ChevronLeft, Dx + 14.f, RowY + 12.f, 24.f, ModeInk);
+		P.Icon(Icons::Chevron, Dx + ModeW - 38.f, RowY + 12.f, 24.f, ModeInk);
+		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[PacerModeVal], P.Font("Bold", 16.f), ModeInk,
+		       EAlign::Centre);
 		auto StepMode = [M](int32 By)
 		{
 			if (ARidePawn* R = M->Rider())
@@ -798,11 +838,13 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		ModeHit.OnClick = [StepMode] { StepMode(1); };
 		ModeHit.OnLeft = [StepMode] { StepMode(-1); };
 		ModeHit.OnRight = [StepMode] { StepMode(1); };
+		C.Hit(TEXT("pacer_prev"), Dx, RowY, 56.f, RowH).OnClick = [StepMode] { StepMode(-1); };
 		if (PacerModeVal > 0)
 		{
 			const float WkgX = Dx + ModeW + 8.f;
 			const float WkgW = FMath::RoundToFloat(Dw * 0.36f);
 			P.Round(WkgX, RowY, WkgW, RowH, 12.f, InkA(0.06f));
+			P.Border(WkgX, RowY, WkgW, RowH, 12.f, InkA(0.14f));
 			P.Text(WkgX + 18.f, Mid(RowY + RowH * 0.5f, 20.f), TEXT("-"), P.Font("Bold", 20.f), Ink, EAlign::Centre);
 			P.Text(WkgX + WkgW - 18.f, Mid(RowY + RowH * 0.5f, 20.f), TEXT("+"), P.Font("Bold", 20.f), Ink, EAlign::Centre);
 			P.Text(WkgX + WkgW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f),
@@ -822,7 +864,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			const float DynX = WkgX + WkgW + 8.f;
 			const float DynW = FMath::Max(64.f, Dx + Dw - DynX);
 			const FString DynKey = TEXT("pacer_dyn");
-			P.Round(DynX, RowY, DynW, RowH, 12.f, InkA(0.06f + 0.04f * C.Lift(DynKey)));
+			const float DL = C.Lift(DynKey);
+			P.Round(DynX, RowY, DynW, RowH, 12.f, InkA(0.06f + 0.04f * DL));
+			P.Border(DynX, RowY, DynW, RowH, 12.f, InkA(0.14f + 0.1f * DL));
 			P.Text(DynX + DynW * 0.5f, Mid(RowY + RowH * 0.5f, 14.f),
 			       Pawn->Profile.bPacerDynamic ? TEXT("Dynamic") : TEXT("Steady"), P.Font("Bold", 14.f), Soft, EAlign::Centre);
 			C.Ring(DynKey, DynX, RowY, DynW, RowH, 12.f);
@@ -838,7 +882,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 	}
 	const bool bRiding = Pawn->bStarted;
-	C.Button(TEXT("start"), Dx, 742.f, Dw, 68.f, bRiding ? TEXT("Confirm") : TEXT("Start ride"), EButton::Primary,
+	C.Button(TEXT("start"), Dx, 686.f, Dw, 68.f, bRiding ? TEXT("Confirm") : TEXT("Start ride"), EButton::Primary,
 	         [M, bRiding, Chosen, StartAt]
 	         {
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
@@ -867,12 +911,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const int32 Btns = 1 + (bCustom ? 1 : 0) + (bDeletable ? 1 : 0);
 	const float SubW = (Dw - 10.f * (Btns - 1)) / Btns;
 	float SubX = Dx;
-	C.Button(TEXT("check"), SubX, 820.f, SubW, 42.f, TEXT("Check trainer"), EButton::Quiet,
+	C.Button(TEXT("check"), SubX, 764.f, SubW, 42.f, TEXT("Check trainer"), EButton::Quiet,
 	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 15.f);
 	SubX += SubW + 10.f;
 	if (bCustom)
 	{
-		C.Button(TEXT("route_copy"), SubX, 820.f, SubW, 42.f, TEXT("Edit copy"), EButton::Quiet,
+		C.Button(TEXT("route_copy"), SubX, 764.f, SubW, 42.f, TEXT("Edit copy"), EButton::Quiet,
 		         [M, Chosen]
 		         {
 			         ARidePawn* R = M->Rider();
@@ -898,7 +942,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 	if (bDeletable)
 	{
-		C.Button(TEXT("route_delete"), SubX, 820.f, SubW, 42.f, TEXT("Delete"), EButton::Quiet,
+		C.Button(TEXT("route_delete"), SubX, 764.f, SubW, 42.f, TEXT("Delete"), EButton::Quiet,
 		         [M, Chosen]
 		         {
 			         ARidePawn* R = M->Rider();
@@ -915,7 +959,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 
 	// The climb, along the route, under it in the islands' colours.
-	const float Ex = DetailX + 76.f, Ew = FMath::Max(RightEdge - Ex, 200.f), Ey = 888.f, Eh = 118.f;
+	const float Ex = DetailX + 76.f, Ew = FMath::Max(RightEdge - Ex, 200.f), Ey = 852.f, Eh = 156.f;
 	if (S->Heights.Num() > 1)
 	{
 		float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
