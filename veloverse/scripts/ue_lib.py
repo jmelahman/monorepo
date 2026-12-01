@@ -391,7 +391,8 @@ class Instances:
             # frames and ~16 s tearing them down at ride end (Insights, h9zi, 1 Dec).
             component.set_collision_profile_name("NoCollision")
             component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-            component.set_generate_overlap_events(False)
+            # The setter isn't exposed to Python on instanced components; the property is.
+            component.set_editor_property("generate_overlap_events", False)
             component.set_editor_property("cast_shadow", shadows)
             if not shadows:
                 component.set_editor_property("affect_dynamic_indirect_lighting", False)
