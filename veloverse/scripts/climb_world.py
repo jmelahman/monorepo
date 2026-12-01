@@ -1212,13 +1212,6 @@ TRAIL_SLAB = 3.0  # m between saw-cut joints
 TRAIL_SCAN = ("brushed_concrete", 190.0, 330.0)  # source, cm per repeat for its two samples
 TRAIL_SCAN_MEAN = (0.149, 0.127, 0.098)
 TRAIL_DASH = (1.0, 4.0)  # m of yellow, m between dash starts
-# The unswept outer edge (Gemini v208's biggest fault: "razor-straight, sterile" seams with no
-# grit or litter): grit drifts in from the beds this far (m), raggedly, in this colour, and
-# fallen leaves lie mostly within TRAIL_LEAF_BAND m of the edges, above the noise threshold.
-TRAIL_EDGE_GRIT = 0.22
-TRAIL_GRIT = (0.07, 0.06, 0.045)
-TRAIL_LEAF = (0.085, 0.05, 0.022)
-TRAIL_LEAF_THRESHOLD, TRAIL_LEAF_BAND = 0.86, 1.2
 # Galvanised steel for its posts, rails and swan-neck lamps.
 TRAIL_STEEL = (0.4, 0.41, 0.42)
 
@@ -1294,19 +1287,6 @@ def trail_material():
     colour = g.mul(colour, g.add(g.mul(lane, 0.06), 1.0))
     rough = g.lerp(rough, g.const(0.95), edge)
     normal = g.lerp(normal, g.const((0.0, 0.0, 1.0)), edge)
-    # Grit and soil blown in from the beds, 10-35 cm, raggedly and in patches, so the deck has no
-    # ruled edge; then fallen leaves, thick near the edges and a few out in the lanes.
-    ragged = g.add(g.world_noise(0.03, -0.12, 0.12, 2), g.world_noise(0.2, -0.06, 0.06, 2))
-    grit = g.saturate(g.mul(g.add(g.add(across, -(half - TRAIL_EDGE_GRIT)), ragged), 6.0))
-    grit = g.mul(grit, g.world_noise(0.08, 0.45, 1.0, 2))
-    colour = g.lerp(colour, g.const(TRAIL_GRIT), g.mul(grit, 0.8))
-    rough = g.lerp(rough, g.const(0.95), grit)
-    near_edge = g.saturate(g.mul(g.add(across, -(half - TRAIL_LEAF_BAND)), 1 / TRAIL_LEAF_BAND))
-    leaves = g.saturate(g.mul(g.add(g.world_noise(0.07, 0.0, 1.0, 2), -TRAIL_LEAF_THRESHOLD), 8.0))
-    leaves = g.mul(leaves, g.lerp(g.const(0.06), g.const(1.0), near_edge))
-    leaf = g.mul(g.const(TRAIL_LEAF), g.world_noise(0.03, 0.6, 1.4, 2))
-    colour = g.lerp(colour, leaf, leaves)
-    rough = g.lerp(rough, g.const(0.9), leaves)
     # The yellow dashed line down the middle, 10 cm wide.
     dash = g.link(g.mul(along, 1 / TRAIL_DASH[1]), g.node(unreal.MaterialExpressionFrac))
     dash = g.saturate(g.mul(g.add(dash, -TRAIL_DASH[0] / TRAIL_DASH[1]), -40.0))
