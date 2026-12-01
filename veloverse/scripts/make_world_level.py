@@ -1657,6 +1657,26 @@ def water_side(h, xyz):
     return 1.0 if np.mean(np.less(lo, hi)) >= 0.5 else -1.0
 
 
+def drop_specks(h):
+    """Sinks lone low texels of land in the water to the bed round them. The lakefront cut and
+    the grading left single 7 m texels at about +1 m in the bay, and the harbour sited its quay
+    blocks and market stall on one: a block floating off the sea wall (v203 feat_harbour). Only
+    pieces of 1-2 texels under 2.5 m go, so sea stacks and rocks awash keep their ground."""
+    land = h > 0.3
+    pieces, count = ndimage.label(land)
+    if not count:
+        return
+    sizes = ndimage.sum(np.ones(h.shape, np.int32), pieces, np.arange(1, count + 1))
+    tops = ndimage.maximum(h, pieces, np.arange(1, count + 1))
+    small = np.zeros(count + 1, bool)
+    small[1:] = (sizes <= 2) & (tops < 2.5)
+    specks = small[pieces]
+    bed = ndimage.grey_erosion(np.where(land, np.inf, h), size=3)
+    specks &= np.isfinite(bed)
+    h[specks] = bed[specks]
+    print(f"specks: {int(specks.sum())} lone land texels sunk", flush=True)
+
+
 def lakefront_cut(h, xyz, gravel):
     """Cuts the ground on the run's water side, REVET_IN..REVET_OUT m out, to REVET_CUT m under
     the road (see REVET_IN), and marks the promenade and steps from the road's edge out in
@@ -2389,6 +2409,7 @@ def main():
     print(city_plan.summary(city), flush=True)
     paved = grade_city(h, city) | gravel
     del gravel
+    drop_specks(h)
     stems, small = paint_and_trees(plan, h, dist, raw - h, paved)
     del paved
     del raw
