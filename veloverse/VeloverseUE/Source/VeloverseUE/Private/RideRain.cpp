@@ -76,7 +76,12 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 		S.Size = Rng.FRandRange(4.f, 11.f);
 		S.Alpha = Rng.FRandRange(0.08f, 0.22f);
 	}
+	// Seed initial bounds to cover the full 34x34x17 m local volume so UE5 never frustum-culls
+	// the section (UpdateMeshSection_LinearColor reuses the initial LocalBox).
+	Verts[0] = FVector(-BoxHalfXY, -BoxHalfXY, -BoxHalfZ);
+	Verts[1] = FVector(BoxHalfXY, BoxHalfXY, BoxHalfZ);
 	Mesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, TArray<FProcMeshTangent>(), false);
+	Mesh->BoundsScale = 2.f;
 	Mesh->SetVisibility(false);
 	bInitialized = true;
 }
@@ -108,9 +113,11 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	const float SafeDt = FMath::Clamp(Dt, 0.f, 0.08f);
 	Clock += SafeDt;
 
-	// Center the 3D volume 9 m ahead of the camera so drops fill the forward field of view.
+	// Center the 3D volume 9 m ahead of the camera and move the component there so local-space
+	// vertices stay high-precision and never get frustum-culled far from the world origin.
 	const FVector Fwd2D = FVector(CameraForward.X, CameraForward.Y, 0.f).GetSafeNormal();
 	const FVector BoxCenter = CameraPos + Fwd2D * 900.f + FVector(0.f, 0.f, 150.f);
+	Mesh->SetWorldLocationAndRotation(BoxCenter, FRotator::ZeroRotator);
 	if (!bSeeded)
 	{
 		FRandomStream Rng(4242);
@@ -140,7 +147,7 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		const int32 V = I * 4;
 		if (I >= ActiveDrops)
 		{
-			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = CameraPos - Fwd2D * 500.f;
+			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = FVector::ZeroVector;
 			Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = FLinearColor(0, 0, 0, 0);
 			continue;
 		}
@@ -160,7 +167,7 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		const float Dist = ToCam.Size();
 		if (Dist < NearCullCm || Dist > 2800.f || D.Pos.Z < RoadPos.Z - 40.f)
 		{
-			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = CameraPos - Fwd2D * 500.f;
+			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = FVector::ZeroVector;
 			Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = FLinearColor(0, 0, 0, 0);
 			continue;
 		}
@@ -182,10 +189,11 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		const FVector Up = StreakDir * HalfL;
 		const FVector Rt = Side * HalfW;
 
-		Verts[V + 0] = D.Pos - Up - Rt;
-		Verts[V + 1] = D.Pos - Up + Rt;
-		Verts[V + 2] = D.Pos + Up + Rt;
-		Verts[V + 3] = D.Pos + Up - Rt;
+		const FVector LocalPos = D.Pos - BoxCenter;
+		Verts[V + 0] = LocalPos - Up - Rt;
+		Verts[V + 1] = LocalPos - Up + Rt;
+		Verts[V + 2] = LocalPos + Up + Rt;
+		Verts[V + 3] = LocalPos + Up - Rt;
 		// Premultiply alpha into RGB for additive M_RainDrop.
 		const FLinearColor C(Tint.R * A, Tint.G * A, Tint.B * A, 1.f);
 		Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = C;
@@ -204,7 +212,7 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		const bool bIsRoadSplash = !bIsSpray && (I - SprayCount) < RoadSplashCount;
 		if (!bIsSpray && !bIsRoadSplash)
 		{
-			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = CameraPos - Fwd2D * 500.f;
+			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = FVector::ZeroVector;
 			Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = FLinearColor(0, 0, 0, 0);
 			continue;
 		}
@@ -243,10 +251,11 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		const FVector Rt = FVector::CrossProduct(FVector::UpVector, ToCam).GetSafeNormal() * Half;
 		const FVector Up = FVector::CrossProduct(ToCam, Rt.GetSafeNormal()).GetSafeNormal() * Half;
 
-		Verts[V + 0] = S.Pos - Up - Rt;
-		Verts[V + 1] = S.Pos - Up + Rt;
-		Verts[V + 2] = S.Pos + Up + Rt;
-		Verts[V + 3] = S.Pos + Up - Rt;
+		const FVector LocalS = S.Pos - BoxCenter;
+		Verts[V + 0] = LocalS - Up - Rt;
+		Verts[V + 1] = LocalS - Up + Rt;
+		Verts[V + 2] = LocalS + Up + Rt;
+		Verts[V + 3] = LocalS + Up - Rt;
 		const float SA = S.Alpha * Fade;
 		const FLinearColor C(0.76f * SA, 0.82f * SA, 0.90f * SA, 1.f);
 		Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = C;

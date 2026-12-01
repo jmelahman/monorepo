@@ -410,6 +410,11 @@ void ARidePawn::BeginPlay()
 		RainField.Init(RainParticles, DropMat);
 		bUseRainParticles = true;
 		Rain->SetVisibility(false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE 3D rain: active (M_RainDrop)"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE 3D rain: M_RainDrop not found, using legacy rain shell"));
 	}
 	MakeBikeParts();
 	MakeRider();
