@@ -1448,6 +1448,12 @@ DECK_TREE_EVERY = 11.0
 DECK_SHRUB_EVERY = 3.0  # m along each side
 DECK_PRAIRIE = 1.2  # a square metre
 DECK_BLADES = 32.0  # a square metre (18 showed pale bed between them, Gemini v204)
+# Long, wild grass over the beds' outer part, as below the deck (the user, 1 Dec: "I thought we
+# were using the long, wild grass on the overpass, too?"): mid blades from DECK_LONG_FROM m off
+# the centre, and tall ones as well past DECK_TALL_FROM, so a short verge stays at the trail.
+DECK_LONG_FROM = 2.35
+DECK_TALL_FROM = 2.8
+DECK_LONG_BLADES = 9.0  # a square metre
 DECK_PRAIRIE_KINDS = [
     (f"{MS}/shared/{k}/SM_{k}_Var{v}", sc)
     for k, vs, sc in (
@@ -1469,13 +1475,12 @@ MESH_OFF_PIVOT = {
     "/Game/Trees/birch/Birch_21": (91.0, 770.0),
     "/Game/Trees/birch/Birch_41": (-81.0, -1046.0),
 }
-DECK_TREES = (  # (meshes, root sink m at scale 1), as the Lakefront's parkway trees
-    (("/Game/Trees/birch/Birch",), -0.18),
-    (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
-    (("/Game/Trees/birch/Birch_21",), -0.18),
-    (("/Game/Trees/birch/Birch_31",), -0.18),
-    (("/Game/Trees/birch/Birch_41",), -0.18),
-)
+BEECH = (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18)
+# The deck's trees, (meshes, root sink m at scale 1): beech alone. Its birches' white trunks
+# didn't belong on the raised trail (the user, 1 Dec: "get those trees with the white trunks off
+# the overpass"); beech is the one other broadleaf scan until a 606 street tree (honey locust,
+# serviceberry) comes from Fab.
+DECK_TREES = (BEECH,)
 
 # The wild belt at the deck's foot (the user, 30 Nov: "more of the longer, wild grass + trees on
 # the underpass such that the tops of their canopies are mostly visible and whats occulding the
@@ -1486,13 +1491,7 @@ DECK_WILD = (DECK_WALL + 0.6, 14.0)  # m off the deck's centre
 DECK_WILD_TREE_EVERY = 5.0
 DECK_WILD_BLADES = 7.0  # a square metre, tall and mid blades
 DECK_WILD_PRAIRIE = 0.7  # a square metre
-DECK_WILD_TREES = (  # beech twice as often: its broad crown hides more than a birch's
-    DECK_TREES[1],
-    DECK_TREES[1],
-    DECK_TREES[0],
-    DECK_TREES[2],
-    DECK_TREES[3],
-)
+DECK_WILD_TREES = DECK_TREES  # below the deck too: their crowns rise past its rails
 
 
 def deck_wild(out, g, rng, at, beds, keep_off):
@@ -1703,7 +1702,7 @@ def edge_runs(mask):
 def deck_garden(out, rng, at, beds, lamps):
     """The raised trail's planting (see DECK_BED): along `beds` [(s0, s1)] m of a deck run, whose
     point, height, lift and heading at s m `at` gives."""
-    counts = {"trees": 0, "shrubs": 0, "prairie": 0, "blades": 0}
+    counts = {"trees": 0, "shrubs": 0, "prairie": 0, "blades": 0, "long_blades": 0}
     width = DECK_BED[1] - DECK_BED[0]
 
     def spot(s, side, off):
@@ -1768,6 +1767,24 @@ def deck_garden(out, rng, at, beds, lamps):
                     sc,
                 )
                 counts["blades"] += 1
+            long_w = DECK_BED[1] - DECK_LONG_FROM
+            for s in rng.uniform(s0, s1, int(length * long_w * DECK_LONG_BLADES)):
+                off = rng.uniform(DECK_LONG_FROM, DECK_BED[1] - 0.05)
+                q, z = spot(s, side, off)
+                if not clear_of_lamps(q, 0.5):
+                    continue
+                kind = "tall" if off > DECK_TALL_FROM and rng.random() < 0.5 else "mid"
+                v = "ABC"[int(rng.integers(3))]
+                out.add(
+                    "DeckWildTurf",
+                    f"/Game/Climb/Blades/blade_{kind}/blade_{kind}_{v}/StaticMeshes/SM_blade_{kind}_{v}",
+                    q[0],
+                    q[1],
+                    z - 0.02,
+                    rng.uniform(0, 360),
+                    rng.uniform(0.8, 1.2),
+                )
+                counts["long_blades"] += 1
     return counts
 
 
@@ -1964,9 +1981,26 @@ PARK_RECESS = 0.03
 PARK_CROWN = 0.025
 PARK_EDGE = 0.07
 PARK_BLADES = 24.0  # 5 left bare soil between the tufts (v199)
-# How far a turf clump's blades reach from its root (26 cm clumps to 1.2 scale, plus their
-# lean): placed nearer the concrete than this, they grew out of the curb (the user, 30 Nov).
-CLUMP_REACH = 0.4
+# How far a turf clump's blades reach from its root, per unit of scale (26 cm clumps plus their
+# lean; 0.4 m at 1.2). Full-size clumps held that far back left a bare soil band at every kerb
+# (the user, 1 Dec: "too much grass missing"), and nearer, they grew out of the curb (30 Nov).
+# So the clumps shrink toward the concrete instead: each stands its own reach back, allowing
+# blades to lean a little over the edge as real turf does, down to CLUMP_EDGE from it.
+CLUMP_REACH = 0.33
+CLUMP_OVER = 0.8  # the share of its reach a clump keeps clear of the concrete
+CLUMP_EDGE = 0.06  # the nearest a clump's root comes to the concrete
+CLUMP_MIN = 0.3  # the smallest edge clump's scale
+CLUMP_BAND = 0.4  # the band beside the concrete that gets a second, small clump per sample
+
+
+def edge_scale(sc, edge):
+    """The scale a turf clump may grow to `edge` m from the concrete, or 0 to skip it."""
+    if edge < CLUMP_EDGE:
+        return 0.0
+    sc = min(sc, edge / (CLUMP_REACH * CLUMP_OVER))
+    return sc if sc >= CLUMP_MIN else 0.0
+
+
 # The turf's cull, as the landscape's far lawn row (biomes "Dirt"): at 70 m it popped in well
 # after every other grass (the user, 30 Nov).
 TURF_CULL = 15000
@@ -2182,7 +2216,7 @@ def main_street(out, g, road, rng, taken, street_trees):
     out.group("TownTurf", cull=TURF_CULL, shadows=False)
     posts = np.array([p[:2] for p in town["trees"] + town.get("lamps", [])]).reshape(-1, 2)
     posts = cKDTree(posts) if len(posts) else None
-    inner = pb - pa - 2 * CLUMP_REACH
+    inner = pb - pa
     blades = 0
 
     def along(si, lo=0, hi=None):
@@ -2202,45 +2236,63 @@ def main_street(out, g, road, rng, taken, street_trees):
         h = float(np.interp(si, s, hc))
         if h < 0.15:
             continue
-        d = pa + CLUMP_REACH + rng.uniform(0.0, inner)
-        p = q[:2] + n[:2] * d
-        if posts is not None and posts.query(p)[0] < 0.5:
-            continue
-        crown = PARK_CROWN * (1 - abs(d - pm) / (pm - pa))
-        full = float(lot_z(q[2], d)) - PARK_RECESS + crown - 0.01
-        ramp = float(np.clip((d - c0) / (w0 - c0), 0.0, 1.0))
-        low = q[2] + 0.02 + (float(lot_z(q[2], d)) - q[2] - 0.02) * ramp
-        zb = float(low + (full - low) * h)
-        v = "ABC"[int(rng.integers(3))]
-        sc = float(rng.uniform(0.7, 1.1))
-        out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
-        blades += 1
+        d0 = pa + rng.uniform(0.0, inner)
+        near_edge = min(d0 - pa, pb - d0) < CLUMP_BAND
+        for d in (d0, d0 + rng.uniform(-0.12, 0.12)) if near_edge else (d0,):
+            sc = edge_scale(float(rng.uniform(0.7, 1.1)), min(d - pa, pb - d))
+            if not sc:
+                continue
+            p = q[:2] + n[:2] * d
+            if posts is not None and posts.query(p)[0] < 0.5:
+                continue
+            crown = PARK_CROWN * max(0.0, 1 - abs(d - pm) / (pm - pa))
+            full = float(lot_z(q[2], d)) - PARK_RECESS + crown - 0.01
+            ramp = float(np.clip((d - c0) / (w0 - c0), 0.0, 1.0))
+            low = q[2] + 0.02 + (float(lot_z(q[2], d)) - q[2] - 0.02) * ramp
+            zb = float(low + (full - low) * h)
+            v = "ABC"[int(rng.integers(3))]
+            out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+            blades += 1
     # And on the yards: off the walks, drives and houses (a lot's box, w along the street).
-    keep_off = []
+    keep_off, paved = [], []
     for lot in lots:
         for key, wid in (("walk", town["walk_w"]), ("drive", town["drive_w"])):
             if lot[key]:
                 seg = shapely.LineString([q[:2] for q in lot[key]])
-                keep_off.append(seg.buffer(wid / 2 + CLUMP_REACH, cap_style="flat"))
+                paved.append(seg.buffer(wid / 2, cap_style="flat"))
+                keep_off.append(seg.buffer(wid / 2 + CLUMP_EDGE, cap_style="flat"))
         k = near.query(lot["xyz"][:2])[1]
         n, t = nrm[k], np.array([-nrm[k][1], nrm[k][0]])
         c = np.asarray(lot["xyz"][:2], float)
         corners = [c + t * lot["w"] / 2 * i + n * lot["d"] / 2 * j for i, j in YARD_BOX]
         keep_off.append(shapely.Polygon(corners))
     keep_off = shapely.union_all(keep_off)
+    paved = shapely.union_all(paved) if paved else None
     shapely.prepare(keep_off)
+    if paved is not None:
+        shapely.prepare(paved)
     for a, b in yard_runs:
         for si in rng.uniform(s[a], s[b], int((s[b] - s[a]) * (yb - w1) * PARK_BLADES)):
             k, q, n = along(si, a, b)
-            d = rng.uniform(w1 + CLUMP_REACH, yb)
-            p = q[:2] + n[:2] * d
-            if shapely.contains_xy(keep_off, *p) or (posts is not None and posts.query(p)[0] < 0.5):
-                continue
-            zb = float(lot_z(q[2], d)) - PARK_RECESS - 0.01
-            v = "ABC"[int(rng.integers(3))]
-            sc = float(rng.uniform(0.8, 1.2))
-            out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
-            blades += 1
+            d0 = rng.uniform(w1, yb)
+            for d in (d0, d0 + rng.uniform(-0.12, 0.12)):
+                p = q[:2] + n[:2] * d
+                if shapely.contains_xy(keep_off, *p):
+                    continue
+                if posts is not None and posts.query(p)[0] < 0.5:
+                    continue
+                edge = d - w1
+                if paved is not None and edge > CLUMP_BAND:
+                    edge = min(edge, float(shapely.distance(paved, shapely.Point(p))))
+                if d != d0 and edge >= CLUMP_BAND:
+                    break  # the second, small clump only beside the concrete
+                sc = edge_scale(float(rng.uniform(0.8, 1.2)), edge)
+                if not sc:
+                    continue
+                zb = float(lot_z(q[2], d)) - PARK_RECESS - 0.01
+                v = "ABC"[int(rng.integers(3))]
+                out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+                blades += 1
     # Front walks and drives, one mesh, with scored expansion joints matching the sidewalk.
     origin = tuple(float(v) for v in xyz[len(xyz) // 2])
     mesh = gltf_writer.Mesh()
