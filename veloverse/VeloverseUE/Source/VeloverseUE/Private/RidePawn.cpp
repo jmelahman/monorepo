@@ -344,13 +344,13 @@ ARidePawn::ARidePawn()
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-6.f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-4.5f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
 	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
-	Headlight->SetInnerConeAngle(18.f);
-	Headlight->SetOuterConeAngle(42.f);
+	Headlight->SetInnerConeAngle(10.f);
+	Headlight->SetOuterConeAngle(22.f);
 	Headlight->SetAttenuationRadius(6000.f);
 	Headlight->SetSourceRadius(3.5f);
 	Headlight->SetVolumetricScatteringIntensity(0.45f);
@@ -3772,11 +3772,13 @@ void ARidePawn::ApplyWeather()
 	{
 		// At low sun (morning/evening, <=18 deg) under clear sky, the sky dome is dimmer while the
 		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
-		// fill smoothly at low sun so shaded riders and foliage stay readable without flattening midday.
+		// fill more on clear mornings (x2.25) and gently on clear evenings (x1.35) so shaded riders
+		// and woods stay readable without flattening golden hour or midday.
 		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
+		const float LowSunTarget = (!bOwn && Profile.TimeOfDay == 1) ? 2.25f : 1.35f;
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
-		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, 1.85f, LowSunClear) * SkyMul);
+		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
 		SkyLight->SetLightColor(D.SkyTint);
 	}
 	if (Fog.IsValid())
@@ -3948,7 +3950,8 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	// pool vanished (j5b's morning ride, 1 Dec: on, and no beam in deep shade). So by day it rises
 	// with the sun's lux, which the headlight can't feed back into. Scaling by the view's exposure
 	// did (h9z2): its own pool raised the exposure, it ran to its cap and the frame went dark.
-	const float PeakCandelas = FMath::Max(15000.f, HeadlightGain * SunLux);
+	const float LowSun = 1.f - FMath::SmoothStep(14.f, 26.f, SunHigh);
+	const float PeakCandelas = FMath::Max(15000.f, HeadlightGain * SunLux * LowSun);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
