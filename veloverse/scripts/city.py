@@ -22,7 +22,11 @@ ROAD_CLEAR = 30.0  # m from an at-grade ridden road's centre to the city's edge
 # trail like the Bloomingdale Trail): the city spreads OUTER m past it, its blocks DECK_CLEAR m
 # off the deck's centre and its streets passing under wherever the deck stands UNDER m clear.
 OUTER = 240.0
-DECK_CLEAR = 8.0
+# 15 m since 30 Nov, from 8: room below the deck for a wild belt of trees and long grass whose
+# canopies rise past the deck and hide the streets below (make_features' DECK_WILD; the user:
+# "more of the longer, wild grass + trees on the underpass such that the tops of their canopies
+# are mostly visible and whats occulding the buildings below").
+DECK_CLEAR = 15.0
 UNDER = 4.4
 STEEP = 0.06  # an outer block whose ground falls more than this across it is dropped
 TOWN_CLEAR = 90.0  # m from Harbour Town's street, whose own lots and houses stand there

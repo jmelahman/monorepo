@@ -530,6 +530,7 @@ class Road:
         # The raised trail's runs, [(n, 4): x, y, road z, m over the ground] (make_world_level).
         self.decks = [np.array(d, dtype=float) for d in r.get("decks", [])]
         self.city_streets = (r.get("city") or {}).get("streets", [])
+        self.city_blocks = (r.get("city") or {}).get("blocks", [])
         self.lakefront = r.get("lakefront", [])
         shore = [np.array(run["xyz"], float)[:, :2] for run in self.lakefront]
         self.shore = cKDTree(np.vstack(shore)) if shore else None
@@ -1476,6 +1477,89 @@ DECK_TREES = (  # (meshes, root sink m at scale 1), as the Lakefront's parkway t
     (("/Game/Trees/birch/Birch_41",), -0.18),
 )
 
+# The wild belt at the deck's foot (the user, 30 Nov: "more of the longer, wild grass + trees on
+# the underpass such that the tops of their canopies are mostly visible and whats occulding the
+# buildings below"), on the ground either side between the walls and city.DECK_CLEAR, as the 606's
+# self-sown strip: broad trees every DECK_WILD_TREE_EVERY m a side, scaled so their crowns stand
+# past the deck's rails, over knee-to-waist grass and prairie. Not under the spans (the streets).
+DECK_WILD = (DECK_WALL + 0.6, 14.0)  # m off the deck's centre
+DECK_WILD_TREE_EVERY = 5.0
+DECK_WILD_BLADES = 7.0  # a square metre, tall and mid blades
+DECK_WILD_PRAIRIE = 0.7  # a square metre
+DECK_WILD_TREES = (  # beech twice as often: its broad crown hides more than a birch's
+    DECK_TREES[1],
+    DECK_TREES[1],
+    DECK_TREES[0],
+    DECK_TREES[2],
+    DECK_TREES[3],
+)
+
+
+def deck_wild(out, g, rng, at, beds, keep_off):
+    """The wild belt (DECK_WILD) along `beds` [(s0, s1)] m of a deck run, whose point, height,
+    lift and heading at s m `at` gives; nothing where `keep_off` (a shapely geometry) covers."""
+    counts = {"wild_trees": 0, "wild_prairie": 0, "wild_blades": 0}
+    lo, hi = DECK_WILD
+
+    def spots(s, side, off):
+        """The ground points at `s` along, `off` m out on `side`, and which are free."""
+        pts = []
+        for si, oi in zip(np.atleast_1d(s), np.atleast_1d(off), strict=True):
+            p, _, _, d = at(si)
+            pts.append(p + np.array([-d[1], d[0]]) * side * oi)
+        pts = np.array(pts).reshape(-1, 2)
+        free = ~shapely.contains_xy(keep_off, pts[:, 0], pts[:, 1])
+        return pts, g.z(pts[:, 0], pts[:, 1]), free
+
+    for s0, s1 in beds:
+        length = s1 - s0
+        for side in (-1.0, 1.0):
+            ss = np.arange(s0 + rng.uniform(0, DECK_WILD_TREE_EVERY), s1, DECK_WILD_TREE_EVERY)
+            ss = ss + rng.uniform(-1.5, 1.5, len(ss))
+            pts, zs, free = spots(ss, side, rng.uniform(lo + 1.2, hi - 2.0, len(ss)))
+            for q, z, ok, s in zip(pts, zs, free, ss, strict=True):
+                if not ok:
+                    continue
+                _, zd, _, _ = at(s)
+                parts, sink = DECK_WILD_TREES[int(rng.integers(len(DECK_WILD_TREES)))]
+                # Scale 1 stands about 13 m; the crown's top 3-7 m over the deck.
+                lift = max(zd - float(z), 3.0)
+                sc = float(np.clip((lift + rng.uniform(3.0, 7.0)) / 13.0, 0.6, 1.25))
+                yaw = float(rng.uniform(0, 360))
+                for m in parts:
+                    out.add("DeckWild", m, q[0], q[1], float(z) + sink * sc, yaw, sc)
+                counts["wild_trees"] += 1
+            n = int(length * (hi - lo) * DECK_WILD_PRAIRIE)
+            pts, zs, free = spots(rng.uniform(s0, s1, n), side, rng.uniform(lo, hi, n))
+            for q, z in zip(pts[free], zs[free], strict=True):
+                m, (a, b) = DECK_PRAIRIE_KINDS[int(rng.integers(len(DECK_PRAIRIE_KINDS)))]
+                out.add(
+                    "DeckWild",
+                    m,
+                    q[0],
+                    q[1],
+                    float(z) - 0.03,
+                    rng.uniform(0, 360),
+                    rng.uniform(a, b) * 1.15,
+                )
+                counts["wild_prairie"] += 1
+            n = int(length * (hi - lo) * DECK_WILD_BLADES)
+            pts, zs, free = spots(rng.uniform(s0, s1, n), side, rng.uniform(lo, hi, n))
+            for q, z in zip(pts[free], zs[free], strict=True):
+                kind = "tall" if rng.random() < 0.45 else "mid"
+                v = "ABC"[int(rng.integers(3))]
+                out.add(
+                    "DeckWildTurf",
+                    f"/Game/Climb/Blades/blade_{kind}/blade_{kind}_{v}/StaticMeshes/SM_blade_{kind}_{v}",
+                    q[0],
+                    q[1],
+                    float(z) - 0.02,
+                    rng.uniform(0, 360),
+                    rng.uniform(0.8, 1.25),
+                )
+                counts["wild_blades"] += 1
+    return counts
+
 
 def deck_trail(out, g, road, taken, rng):
     """The raised trail's walls, spans and slab from routes.json "decks" (see DECK_WALL)."""
@@ -1492,6 +1576,8 @@ def deck_trail(out, g, road, taken, rng):
     out.group("DeckTrail", cull=0)
     out.group("DeckGarden", cull=0)
     out.group("DeckTurf", cull=TURF_CULL, shadows=False)  # as TownTurf
+    out.group("DeckWild", cull=0)
+    out.group("DeckWildTurf", cull=TURF_CULL, shadows=False)
     lamps = np.zeros((0, 2))
     if os.path.exists(os.path.join(SRC, "trail.json")):
         with open(os.path.join(SRC, "trail.json")) as f:
@@ -1501,6 +1587,13 @@ def deck_trail(out, g, road, taken, rng):
         (shapely.LineString(np.asarray(t["line"])[:, :2]), float(t["width"]))
         for t in road.city_streets
     ]
+    # The wild belt keeps off the streets (and their walks) and the city's lots; its own stream,
+    # so it moves nothing placed before it.
+    keep_off = shapely.unary_union(
+        [street.buffer(width / 2 + 2.0) for street, width in streets]
+        + [shapely.Polygon(b["poly"]) for b in road.city_blocks]
+    )
+    wild_rng = np.random.default_rng([SEED, 31])
     walls = spans = 0
     planted = {}
     for i, run in enumerate(road.decks):
@@ -1584,7 +1677,9 @@ def deck_trail(out, g, road, taken, rng):
                 [(-bed_out, -3), (-bed_out, top), (-bed_in, top), (-bed_in, -3)],
             ):
                 sweep(mesh.part("turf"), sub, prof, closed=True)
-        got = deck_garden(out, rng, at, [(seg[::4][a], seg[::4][b]) for a, b in beds], lamps)
+        spans_s = [(seg[::4][a], seg[::4][b]) for a, b in beds]
+        got = deck_garden(out, rng, at, spans_s, lamps)
+        got |= deck_wild(out, g, wild_rng, at, spans_s, keep_off)
         planted = {k: planted.get(k, 0) + v for k, v in got.items()}
         out.gltf(f"deck_{i}", mesh)
         out.add("DeckTrail", f"deck_{i}", o[0], o[1], o[2], mark=(150, 150, 160))
