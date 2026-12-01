@@ -347,13 +347,13 @@ ARidePawn::ARidePawn()
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-7.5f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-4.5f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
 	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
-	Headlight->SetInnerConeAngle(14.f);
-	Headlight->SetOuterConeAngle(28.f);
+	Headlight->SetInnerConeAngle(10.f);
+	Headlight->SetOuterConeAngle(32.f);
 	Headlight->SetAttenuationRadius(6000.f);
 	Headlight->SetSourceRadius(3.5f);
 	Headlight->SetVolumetricScatteringIntensity(0.45f);
@@ -4254,8 +4254,8 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
 	}
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-	// Tasteful 16,000 cd commuter beam (previously 45k floor + 14*SunLux = ~1M cd in daytime!).
-	const float PeakCandelas = FMath::Max(0.f, 16000.f * HeadlightGain);
+	// Tasteful 2,200 cd commuter beam (16,000 cd blew out foreground tarmac to pure white in dusk).
+	const float PeakCandelas = FMath::Max(0.f, 2200.f * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
