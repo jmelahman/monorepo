@@ -725,7 +725,62 @@ def spans(mask):
     return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
 
-def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i, shore=(False, False)):
+def graded_line(p0, p1, h, inland, grade, margin):
+    """The cheapest line from p0 to p1 over the terrain that keeps near `grade`: a shortest path
+    on the height grid (16 neighbours) where every step pays its length, and steeper steps pay
+    sharply more, so a climb too steep for a straight road finds its own switchbacks. Searched
+    within `margin` m of the two ends' box, on land at least 120 m from the sea."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    soft = ndimage.gaussian_filter(h, 30 / SPACING)
+    c0 = np.floor((np.minimum(p0, p1) - margin) / SPACING + (RES - 1) / 2).astype(int)
+    c1 = np.ceil((np.maximum(p0, p1) + margin) / SPACING + (RES - 1) / 2).astype(int)
+    c0, c1 = np.clip(c0, 0, RES - 1), np.clip(c1, 0, RES - 1)
+    z = soft[c0[1] : c1[1] + 1, c0[0] : c1[0] + 1]
+    ok = inland[c0[1] : c1[1] + 1, c0[0] : c1[0] + 1] > 120.0
+    rows, cols = z.shape
+    idx = np.arange(rows * cols).reshape(rows, cols)
+    src, dst, w = [], [], []
+    moves = [(1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2)]
+    for dy, dx in moves:
+        ya, yb = max(0, -dy), rows - max(0, dy)
+        xa, xb = max(0, -dx), cols - max(0, dx)
+        a = idx[ya:yb, xa:xb]
+        bb = idx[ya + dy : yb + dy, xa + dx : xb + dx]
+        run = math.hypot(dx, dy) * SPACING
+        rise = np.abs(z[ya + dy : yb + dy, xa + dx : xb + dx] - z[ya:yb, xa:xb])
+        over = np.clip(rise / run - grade, 0.0, None)
+        cost = run * (1.0 + (over * 200.0) ** 2)
+        wet = ~(ok[ya:yb, xa:xb] & ok[ya + dy : yb + dy, xa + dx : xb + dx])
+        cost = np.where(wet, run * 1e4, cost)
+        src += [a.ravel(), bb.ravel()]
+        dst += [bb.ravel(), a.ravel()]
+        w += [cost.ravel(), cost.ravel()]
+    graph = coo_matrix(
+        (np.concatenate(w), (np.concatenate(src), np.concatenate(dst))),
+        shape=(rows * cols, rows * cols),
+    ).tocsr()
+
+    def cell(p):
+        cc = np.round(p / SPACING + (RES - 1) / 2).astype(int) - c0
+        return int(idx[np.clip(cc[1], 0, rows - 1), np.clip(cc[0], 0, cols - 1)])
+
+    start, goal = cell(p0), cell(p1)
+    _, prev = dijkstra(graph, indices=start, return_predecessors=True)
+    path = [goal]
+    while path[-1] != start and prev[path[-1]] >= 0:
+        path.append(int(prev[path[-1]]))
+    path = np.array(path[::-1])
+    yy, xx = np.divmod(path, cols)
+    xy = np.stack([xx + c0[0], yy + c0[1]], 1).astype(np.float64)
+    xy = (xy - (RES - 1) / 2) * SPACING
+    return np.vstack([p0, xy[1:-1], p1])
+
+
+def build_edge_xy(
+    p0, p1, kind, bow, h, land, inland, seed_i, shore=(False, False), switchback=None
+):
     """Builds a smooth, terrain-contoured road polyline from p0 to p1 (10 m spacing)."""
     d = p1 - p0
     length = float(np.linalg.norm(d))
@@ -751,6 +806,12 @@ def build_edge_xy(p0, p1, kind, bow, h, land, inland, seed_i, shore=(False, Fals
     q1 = p0 * 0.75 + p1 * 0.25 + n * (bow * 0.65)
     q3 = p0 * 0.25 + p1 * 0.75 + n * (bow * 0.65)
     ctrl = [p0, q1, mid, q3, p1]
+    if switchback:
+        xy = graded_line(p0, p1, h, inland, *switchback)
+        xy = relax(ndimage.gaussian_filter1d(xy, 4.0, axis=0, mode="nearest"), least=45.0)
+        xy = even(np.vstack([p0, xy[1:-1], p1]), False)
+        xy[0], xy[-1] = p0, p1
+        return xy, [], []
     if kind == "elevated":
         # Off the lakefront square, as a T (the user, 30 Nov: "The transition from lakeview
         # trail to the overpass trail is incorrect"): the deck left URB_W and joined URB_E
@@ -920,7 +981,7 @@ FEEL = {
     "moor": (0.085, 0.070, ((740.0, 6.5), (410.0, 2.2))),
     # Vael keeps its node heights (a 0.07 cap dropped Vael West Valley ~100 m into a 330-570 m
     # cut); truly modest climbs there need longer roads, not a lower cap.
-    "vael": (0.100, 0.095, ()),
+    "vael": (0.080, 0.095, ()),
     "frostholm": (0.130, 0.115, ((900.0, 4.0),)),
 }
 NODE_REGION = {
@@ -931,6 +992,10 @@ NODE_REGION = {
     "VAEL_S": "vael", "VAEL_W": "vael", "PASS": "vael",
     "FJORD_N": "frostholm", "FROST_S": "frostholm", "FROST_E": "frostholm",
 }  # fmt: skip
+# Vael's long modest climbs (the user, 1 Dec): VAEL_S -> VAEL_W climbed 399 m in 4.2 km (9.5%) on
+# a bowed line. graded_line searches the terrain for a line near (grade), within (margin m) of
+# its ends; offline it rides 5.5 km at 7.7% (8.3% at most), a traverse ending in a hairpin.
+SWITCHBACKS = {("VAEL_S", "VAEL_W"): (0.055, 1200.0)}
 FEEL_EASE = 300.0  # m: the swells fade to nothing at each node, bridge and raised deck
 
 
@@ -1172,7 +1237,7 @@ def main():
     for idx, (a, b, kind, bow) in enumerate(GRAPH_EDGES):
         on_shore = (a in SHORE_NODES, b in SHORE_NODES)
         xy, br, shores = build_edge_xy(
-            nodes[a], nodes[b], kind, bow, h, land, inland, idx, on_shore
+            nodes[a], nodes[b], kind, bow, h, land, inland, idx, on_shore, SWITCHBACKS.get((a, b))
         )
         raw_edges[(a, b)] = (xy, br)
         kinds[(a, b)] = kind
