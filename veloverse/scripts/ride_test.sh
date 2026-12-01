@@ -18,7 +18,7 @@ cvars=${OC_CVARS:+-dpcvars=${OC_CVARS//;/,}}
 # shellcheck disable=SC2024,SC2086 # the log is written as the caller; cvars is empty or one word
 timeout "${OC_TIMEOUT:-900}" sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 \
 	"$UE/UnrealEditor" "$PROJECT" "${OC_MAP:-/Game/Coast/L_Coast}" -game -RenderOffscreen -Unattended -NoLoadingScreen \
-	-windowed -resx="${res%x*}" -resy="${res#*x}" -nosplash -log -stdout -FullStdOutLogOutput $cvars \
+	-windowed -ForceRes -resx="${res%x*}" -resy="${res#*x}" -nosplash -log -stdout -FullStdOutLogOutput $cvars \
 	"${ride[@]}" "${@:4}" \
 	>ride_test.log 2>&1 </dev/null
 echo "exit $?"
