@@ -169,9 +169,9 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		// Under rain cloud the light is nearly all sky. The sky light is captured from the atmosphere,
 		// which the sun lights, so dimming the sun dims the sky with it and the shadows keep their
 		// contrast (out/qa/rain8, rain9): the sky's own multiplier has to carry the shift.
-		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.8f, 1.4f), W.Elevation);
-		W.Lux = 800.f * Day;
-		W.Sky = 3.f * Day;
+		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.95f, 1.5f), W.Elevation);
+		W.Lux = 900.f * Day;
+		W.Sky = 5.5f * Day;
 		W.Fog = 0.035f; // 0.08 swallowed the road past 25 m into a dark wall (Gemini, 27 Nov)
 		W.Rain = W.Wet = 1.f;
 	}
@@ -344,13 +344,13 @@ ARidePawn::ARidePawn()
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-2.5f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-7.5f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
 	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
-	Headlight->SetInnerConeAngle(6.f);
-	Headlight->SetOuterConeAngle(14.f);
+	Headlight->SetInnerConeAngle(14.f);
+	Headlight->SetOuterConeAngle(28.f);
 	Headlight->SetAttenuationRadius(6000.f);
 	Headlight->SetSourceRadius(3.5f);
 	Headlight->SetVolumetricScatteringIntensity(0.45f);
@@ -3881,7 +3881,7 @@ void ARidePawn::ApplyWeather()
 		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
 		// fill smoothly at low sun so shaded riders and woods stay readable without flattening midday.
 		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
-		const float LowSunTarget = EffectiveDayPart == 1 ? 2.35f : 2.1f;
+		const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.55f;
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
 		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
@@ -3925,14 +3925,11 @@ void ARidePawn::ApplyWeather()
 	// the land dim. Open up under cloud, most at midday and least at a low sun, so an overcast noon
 	// reads bright and its morning and evening keep their gloom. -RideCloudLift= sets the midday stop.
 	{
-		float Noon = 0.6f;
+		float Noon = 1.0f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideCloudLift="), Noon);
-		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.45f, 1.f), W.Elevation);
-		// The evening's clear sky: the sun's 13 degrees reach the land much dimmer through the air
-		// than the 72k lux the exposure reads, so the 30 Nov hour-earlier evening still came out
-		// near night away from the sun (out/ride_evening_new). Open it up; -RideEveningLift= tries
-		// other stops.
-		float Eve = 1.15f;
+		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.75f, 1.f), W.Elevation);
+		// Low-sun clear sky: +0.75 EV keeps sunlit morning asphalt unclipped while sky fill opens shade.
+		float Eve = 0.75f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
 		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
 		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
@@ -4058,7 +4055,7 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	// with the sun's lux, which the headlight can't feed back into. Scaling by the view's exposure
 	// did (h9z2): its own pool raised the exposure, it ran to its cap and the frame went dark.
 	const float LowSun = 1.f - FMath::SmoothStep(14.f, 26.f, SunHigh);
-	const float PeakCandelas = FMath::Max(60000.f, HeadlightGain * SunLux * LowSun);
+	const float PeakCandelas = FMath::Max(45000.f, HeadlightGain * SunLux * LowSun);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
@@ -4090,12 +4087,14 @@ void ARidePawn::UpdateLampLights(float Dt)
 				{
 					continue;
 				}
+				const UStaticMesh* Mesh = Group->GetStaticMesh();
+				const FVector LocalCenter = Mesh ? Mesh->GetBoundingBox().GetCenter() : FVector::ZeroVector;
 				for (int32 I = 0; I < Group->GetInstanceCount(); ++I)
 				{
 					FTransform T;
 					if (Group->GetInstanceTransform(I, T, true))
 					{
-						LampBulbs.Add(T.GetLocation());
+						LampBulbs.Add(T.TransformPosition(LocalCenter));
 					}
 				}
 			}
@@ -4114,9 +4113,9 @@ void ARidePawn::UpdateLampLights(float Dt)
 			L->SetIntensity(0.f);
 			// Warm, as the glass: an old sodium-ish white, not the headlight's cool LED.
 			L->SetLightColor(FLinearColor(1.0f, 0.78f, 0.52f));
-			L->SetInnerConeAngle(35.f);
-			L->SetOuterConeAngle(72.f);
-			L->SetAttenuationRadius(2400.f);
+			L->SetInnerConeAngle(38.f);
+			L->SetOuterConeAngle(76.f);
+			L->SetAttenuationRadius(3200.f);
 			L->SetSourceRadius(12.f);
 			L->SetVolumetricScatteringIntensity(1.2f); // a glow in the rain and haze under each lamp
 			L->SetCastShadows(false);
