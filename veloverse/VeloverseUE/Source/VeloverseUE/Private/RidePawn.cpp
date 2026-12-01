@@ -27,6 +27,7 @@
 #include "ImageUtils.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Components/WidgetComponent.h"
 #include "UObject/UObjectIterator.h"
 #include "SceneManagement.h"
@@ -1882,6 +1883,7 @@ void ARidePawn::Place()
 			Audio->Update(Dt, AState);
 
 			UpdateHeadlight(Dt, StretchName);
+			UpdateLampLights(Dt);
 			if (!WorldLife)
 			{
 				WorldLife = NewObject<URideWorldLife>(this);
@@ -3859,4 +3861,122 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	constexpr float PeakCandelas = 15000.f;
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
+}
+
+void ARidePawn::UpdateLampLights(float Dt)
+{
+	// The lamps' bulbs: the trail's swan necks (M_TrailGlow) and the city's iron lamps
+	// (M_LampBulb), instances in the level's feature and trail groups, read once.
+	if (!bLampsFound)
+	{
+		bLampsFound = true;
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		{
+			TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(*It);
+			for (UInstancedStaticMeshComponent* Group : Groups)
+			{
+				const UMaterialInterface* Glass = Group ? Group->GetMaterial(0) : nullptr;
+				const FString Name = Glass ? Glass->GetName() : FString();
+				if (!Name.Contains(TEXT("M_TrailGlow")) && !Name.Contains(TEXT("M_LampBulb")))
+				{
+					continue;
+				}
+				for (int32 I = 0; I < Group->GetInstanceCount(); ++I)
+				{
+					FTransform T;
+					if (Group->GetInstanceTransform(I, T, true))
+					{
+						LampBulbs.Add(T.GetLocation());
+					}
+				}
+			}
+		}
+		FParse::Value(FCommandLine::Get(), TEXT("RideLampCd="), LampCandelas);
+		constexpr int32 Lights = 10;
+		for (int32 I = 0; I < Lights && LampBulbs.Num() > 0; ++I)
+		{
+			USpotLightComponent* L = NewObject<USpotLightComponent>(this);
+			L->SetMobility(EComponentMobility::Movable);
+			L->SetupAttachment(RootComponent);
+			L->SetUsingAbsoluteLocation(true);
+			L->SetUsingAbsoluteRotation(true);
+			L->SetIntensityUnits(ELightUnits::Candelas);
+			L->SetIntensity(0.f);
+			// Warm, as the glass: an old sodium-ish white, not the headlight's cool LED.
+			L->SetLightColor(FLinearColor(1.0f, 0.78f, 0.52f));
+			L->SetInnerConeAngle(35.f);
+			L->SetOuterConeAngle(72.f);
+			L->SetAttenuationRadius(2400.f);
+			L->SetSourceRadius(12.f);
+			L->SetVolumetricScatteringIntensity(1.2f); // a glow in the rain and haze under each lamp
+			L->SetCastShadows(false);
+			L->SetVisibility(false);
+			L->SetWorldRotation(FRotator(-90.f, 0.f, 0.f));
+			L->RegisterComponent();
+			LampLights.Add(L);
+			LampLightOf.Add(INDEX_NONE);
+			LampLightAlpha.Add(0.f);
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE lamp lights: %d bulbs, %d lights at %.0f cd"), LampBulbs.Num(),
+		       LampLights.Num(), LampCandelas);
+	}
+	if (LampLights.Num() == 0)
+	{
+		return;
+	}
+	const float On = bOnBackdrop ? 0.f : FMath::Clamp(LampsSet, 0.f, 1.f);
+	// The nearest lamps within 90 m, picked four times a second. A light keeps its lamp while it
+	// stays among them, and a lamp fades in from 90 m to 60 m, so a swap at the edge doesn't pop.
+	constexpr float Reach = 9000.f, Full = 6000.f;
+	const FVector Here = GetActorLocation();
+	LampPickTimer -= Dt;
+	if (On > 0.f && LampPickTimer <= 0.f)
+	{
+		LampPickTimer = 0.25f;
+		TArray<TPair<float, int32>> Near;
+		for (int32 I = 0; I < LampBulbs.Num(); ++I)
+		{
+			const float D2 = FVector::DistSquared(LampBulbs[I], Here);
+			if (D2 < Reach * Reach)
+			{
+				Near.Emplace(D2, I);
+			}
+		}
+		Near.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key < B.Key; });
+		Near.SetNum(FMath::Min(Near.Num(), LampLights.Num()));
+		TSet<int32> Wanted;
+		for (const TPair<float, int32>& N : Near)
+		{
+			Wanted.Add(N.Value);
+		}
+		for (int32 L = 0; L < LampLights.Num(); ++L)
+		{
+			if (LampLightOf[L] != INDEX_NONE && !Wanted.Remove(LampLightOf[L]))
+			{
+				LampLightOf[L] = INDEX_NONE;
+			}
+		}
+		for (int32 L = 0; L < LampLights.Num() && Wanted.Num() > 0; ++L)
+		{
+			if (LampLightOf[L] == INDEX_NONE)
+			{
+				const int32 Lamp = *Wanted.CreateConstIterator();
+				Wanted.Remove(Lamp);
+				LampLightOf[L] = Lamp;
+				LampLightAlpha[L] = 0.f;
+				// Just under the glass, so the head doesn't catch the brightest of its own light.
+				LampLights[L]->SetWorldLocation(LampBulbs[Lamp] - FVector(0.f, 0.f, 25.f));
+			}
+		}
+	}
+	for (int32 L = 0; L < LampLights.Num(); ++L)
+	{
+		const int32 Lamp = LampLightOf[L];
+		const float Edge = Lamp == INDEX_NONE ? 0.f
+			: 1.f - FMath::SmoothStep(Full, Reach, FVector::Dist(LampBulbs[Lamp], Here));
+		LampLightAlpha[L] = FMath::Lerp(LampLightAlpha[L], Lamp == INDEX_NONE ? 0.f : 1.f, 1.f - FMath::Exp(-Dt / 0.4f));
+		const float A = On * Edge * LampLightAlpha[L];
+		LampLights[L]->SetIntensity(LampCandelas * A);
+		LampLights[L]->SetVisibility(A > 0.01f);
+	}
 }

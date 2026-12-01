@@ -98,6 +98,9 @@ public:
 	float ShownScreenGain = 25.f;
 	void LightBikeScreen(float Dt);
 	void UpdateHeadlight(float Dt, const FString& StretchName);
+	// The street lamps' light: a few spotlights moved to the lit lamps nearest the rider, so a lamp
+	// throws a warm pool on the trail and not only a glowing bulb (h9za's evening storm).
+	void UpdateLampLights(float Dt);
 	// The Blender rider (/Game/Rider/Body, import_rider.py) on the parts, seen from behind: its
 	// pedal loops (a crank revolution each) played at Crank, so the feet stay on the pedals, and
 	// blended by W/kg (URiderAnim): Easy at 1.5, Pedal at 3, Hard at 5. Over
@@ -414,6 +417,13 @@ private:
 	float SunAngle = -1.f; // the level's own sun disc, degrees, read on the first weather
 	FRotator SunAim = FRotator(1000.f, 0.f, 0.f); // where the sun was last turned, none yet
 	float LampsSet = -1.f; // MPC_Grass "Lamps" as last set, none yet
+	UPROPERTY(Transient) TArray<TObjectPtr<USpotLightComponent>> LampLights;
+	TArray<int32> LampLightOf;  // each light's lamp in LampBulbs, INDEX_NONE for none
+	TArray<float> LampLightAlpha;
+	TArray<FVector> LampBulbs;  // every lit lamp's bulb, world cm, found once
+	bool bLampsFound = false;
+	float LampPickTimer = 0.f;
+	float LampCandelas = 2500.f; // -RideLampCd=
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
