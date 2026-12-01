@@ -1652,6 +1652,7 @@ def graph_edges():
 # already falls away: a point whose ground CLIFF_OUT m out is under the road by CLIFF_FALL.
 CLIFF_IN = 9.5
 CLIFF_OUT = 70.0
+CLIFF_MAX_OUT = 260.0
 CLIFF_FALL = 8.0
 CLIFF_STEEP = 0.35
 CLIFF_WANDER = 2.5
@@ -1732,9 +1733,11 @@ def lakefront_cut(h, xyz, gravel):
     return side
 
 
-def cliff_cut(h, xyz, gravel):
+def cliff_cut(h, xyz, gravel, road_dist=None):
     """Cuts Big Sur's cliff on the run's sea side (see CLIFF_IN) and marks its shoulder in
-    `gravel` (bare Verge, no trees); returns the side and a mask of the points with a cliff."""
+    `gravel` (bare Verge, no trees); returns the side and a mask of the points with a cliff.
+    Extends the cut dynamically out to the actual sea (up to CLIFF_MAX_OUT) so no land dike
+    or below-sea moat is left past CLIFF_OUT, and shapes a rocky toe slope into the water."""
     side = water_side(h, xyz)
     d = np.gradient(xyz[:, :2], axis=0)
     d = d / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
@@ -1743,10 +1746,38 @@ def cliff_cut(h, xyz, gravel):
     falls = ndimage.binary_opening(far < xyz[:, 2] - CLIFF_FALL, iterations=10)
     if falls.sum() < 30:
         return side, falls
+    # March outward along each falling point to find where the original terrain actually reaches
+    # the sea floor, stopping if we approach another road. Only points that reach the sea carve a
+    # sea cliff, eliminating both inland moats and sawtooth coastal dikes past CLIFF_OUT (1 Dec).
+    reach = np.full(len(xyz), CLIFF_OUT, dtype=np.float64)
+    steps = np.arange(CLIFF_OUT, CLIFF_MAX_OUT + 1.0, SPACING)
+    sea_ok = np.zeros(len(xyz), dtype=bool)
+    for i in np.nonzero(falls)[0]:
+        p0, r0 = xyz[i, :2], right[i]
+        found = None
+        for s in steps:
+            qx, qy = p0[0] + r0[0] * s, p0[1] + r0[1] * s
+            if road_dist is not None and s > 20.0:
+                cc = int(np.clip(round(qx / SPACING + HALF), 0, RES - 1))
+                rr = int(np.clip(round(qy / SPACING + HALF), 0, RES - 1))
+                if road_dist[rr, cc] < 16.0:
+                    break
+            if ground_at(h, qx, qy) <= CLIFF_SEA + 0.5:
+                found = s
+                break
+        if found is not None:
+            sea_ok[i] = True
+            reach[i] = min(found + 21.0, CLIFF_MAX_OUT + 21.0)
+    falls = ndimage.binary_opening(falls & sea_ok, iterations=6)
+    if falls.sum() < 30:
+        return side, falls
+    reach = ndimage.gaussian_filter1d(
+        ndimage.maximum_filter1d(np.where(falls, reach, CLIFF_OUT), size=15), sigma=6.0
+    )
     along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xyz[:, :2], axis=0).T))])
     wander = 0.6 * np.sin(along / 37.0) + 0.4 * np.sin(along / 11.0 + 1.3)
     brink = CLIFF_IN + CLIFF_WANDER * (wander + 1.0) / 2.0
-    outer = xyz[:, :2] + right * CLIFF_OUT
+    outer = xyz[:, :2] + right * reach[:, None]
     strips = [
         shapely.Polygon(np.vstack([xyz[i : j + 1, :2] + right[i : j + 1], outer[i : j + 1][::-1]]))
         for i, j in edge_spans(falls)
@@ -1761,17 +1792,33 @@ def cliff_cut(h, xyz, gravel):
     q = np.column_stack([px[inside], py[inside]])
     dist, k = cKDTree(xyz[:, :2]).query(q)
     z = xyz[k, 2]
-    drop = mi.smoothstep(brink[k], brink[k] + np.maximum(6.0, CLIFF_STEEP * (z - CLIFF_SEA)), dist)
-    target = z - 0.15 + (CLIFF_SEA - z + 0.15) * drop
+    # Two-stage coastal profile: steep cliff face down to a natural rocky toe (+1.2..+3.2 m),
+    # then a 16-28 m coastal talus/beach slope down to CLIFF_SEA so waves lap onto a real shore.
+    toe_z = 2.2 + 1.0 * np.sin(along[k] / 29.0)
+    face_w = np.maximum(7.0, CLIFF_STEEP * np.maximum(z - toe_z, 4.0))
+    toe_w = 22.0 + 6.0 * np.sin(along[k] / 43.0 + 0.7)
+    face_end = brink[k] + face_w
+    drop_face = mi.smoothstep(brink[k], face_end, dist)
+    drop_toe = mi.smoothstep(face_end, face_end + toe_w, dist)
+    target = (z - 0.15) + (toe_z - (z - 0.15)) * drop_face + (CLIFF_SEA - toe_z) * drop_toe
     sub = h[r0:r1, c0:c1]
-    # Level the shoulder (cut or fill) to the brink; past it only ever cut.
+    # Level the shoulder (cut or fill) to the brink; past it only ever cut, and never undercut
+    # another nearby road on an adjacent peninsula.
     shoulder = dist < brink[k]
     sub_in = sub[inside]
-    sub_in = np.where(shoulder, target, np.minimum(sub_in, target))
+    cut_ok = np.ones_like(shoulder)
+    if road_dist is not None:
+        rd_in = road_dist[r0:r1, c0:c1][inside]
+        cut_ok = (rd_in >= 14.0) | (dist <= rd_in + 2.0)
+    sub_in = np.where(shoulder, target, np.where(cut_ok, np.minimum(sub_in, target), sub_in))
     sub[inside] = sub_in
     g = gravel[r0:r1, c0:c1]
     g[inside] = np.maximum(g[inside], shoulder & (dist > mi.ROAD_HALF + 0.3))
-    print(f"cliff cut: {int(inside.sum())} samples, {int(falls.sum())} m of cliff", flush=True)
+    print(
+        f"cliff cut: {int(inside.sum())} samples, {int(falls.sum())} m of cliff "
+        f"(max reach {reach[falls].max():.0f} m)",
+        flush=True,
+    )
     return side, falls
 
 
@@ -2414,7 +2461,7 @@ def main():
             for a, b in edge_spans(coast[eid]):
                 if b - a > 60:
                     run = e.xyz[a : b + 1]
-                    cliff_runs.append((run, *cliff_cut(h, run, gravel)))
+                    cliff_runs.append((run, *cliff_cut(h, run, gravel, road_dist=dist)))
     for e in net.edges.values():
         clear_road(h, e.xyz, closed=False)
     for n, ring in rings.items():
