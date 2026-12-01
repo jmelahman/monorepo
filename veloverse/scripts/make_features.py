@@ -1491,7 +1491,7 @@ def deck_trail(out, g, road, taken, rng):
     ]
     out.group("DeckTrail", cull=0)
     out.group("DeckGarden", cull=0)
-    out.group("DeckTurf", cull=7000, shadows=False)  # as TownTurf
+    out.group("DeckTurf", cull=TURF_CULL, shadows=False)  # as TownTurf
     lamps = np.zeros((0, 2))
     if os.path.exists(os.path.join(SRC, "trail.json")):
         with open(os.path.join(SRC, "trail.json")) as f:
@@ -1866,6 +1866,12 @@ PARK_RECESS = 0.03
 PARK_CROWN = 0.025
 PARK_EDGE = 0.07
 PARK_BLADES = 24.0  # 5 left bare soil between the tufts (v199)
+# How far a turf clump's blades reach from its root (26 cm clumps to 1.2 scale, plus their
+# lean): placed nearer the concrete than this, they grew out of the curb (the user, 30 Nov).
+CLUMP_REACH = 0.4
+# The turf's cull, as the landscape's far lawn row (biomes "Dirt"): at 70 m it popped in well
+# after every other grass (the user, 30 Nov).
+TURF_CULL = 15000
 # The front yards (the user, 30 Nov: "a lot of depressions in the ground" beside the street):
 # the 7 m ground under them is held down by the gutter's and sidewalk's clearance, and sat
 # 16-26 cm under the concrete for the first 10 m, so each lawn read as a pit between the walks.
@@ -2075,10 +2081,10 @@ def main_street(out, g, road, rng, taken, street_trees):
     # Short turf on the parkway, scattered at random over it (rows across it showed as stripes
     # of tufts on bare soil in v199) at its top; not over the drives' flares, nor at the street
     # trees and lamps.
-    out.group("TownTurf", cull=7000, shadows=False)  # the landscape's mid blades' end cull
+    out.group("TownTurf", cull=TURF_CULL, shadows=False)
     posts = np.array([p[:2] for p in town["trees"] + town.get("lamps", [])]).reshape(-1, 2)
     posts = cKDTree(posts) if len(posts) else None
-    inner = pb - pa - 2 * PARK_EDGE
+    inner = pb - pa - 2 * CLUMP_REACH
     blades = 0
 
     def along(si, lo=0, hi=None):
@@ -2098,7 +2104,7 @@ def main_street(out, g, road, rng, taken, street_trees):
         h = float(np.interp(si, s, hc))
         if h < 0.15:
             continue
-        d = pa + PARK_EDGE + rng.uniform(0.0, inner)
+        d = pa + CLUMP_REACH + rng.uniform(0.0, inner)
         p = q[:2] + n[:2] * d
         if posts is not None and posts.query(p)[0] < 0.5:
             continue
@@ -2117,7 +2123,7 @@ def main_street(out, g, road, rng, taken, street_trees):
         for key, wid in (("walk", town["walk_w"]), ("drive", town["drive_w"])):
             if lot[key]:
                 seg = shapely.LineString([q[:2] for q in lot[key]])
-                keep_off.append(seg.buffer(wid / 2 + 0.1, cap_style="flat"))
+                keep_off.append(seg.buffer(wid / 2 + CLUMP_REACH, cap_style="flat"))
         k = near.query(lot["xyz"][:2])[1]
         n, t = nrm[k], np.array([-nrm[k][1], nrm[k][0]])
         c = np.asarray(lot["xyz"][:2], float)
@@ -2128,7 +2134,7 @@ def main_street(out, g, road, rng, taken, street_trees):
     for a, b in yard_runs:
         for si in rng.uniform(s[a], s[b], int((s[b] - s[a]) * (yb - w1) * PARK_BLADES)):
             k, q, n = along(si, a, b)
-            d = rng.uniform(w1 + 0.06, yb)
+            d = rng.uniform(w1 + CLUMP_REACH, yb)
             p = q[:2] + n[:2] * d
             if shapely.contains_xy(keep_off, *p) or (posts is not None and posts.query(p)[0] < 0.5):
                 continue
