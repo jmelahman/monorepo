@@ -496,6 +496,12 @@ class Out:
 
     def add(self, group, key, x, y, z, yaw=0.0, scale=1.0, pitch=0.0, roll=0.0, mark=None):
         self.meshes.setdefault(key, key)
+        if key in MESH_OFF_PIVOT:  # stand the mesh's tree, not its pivot, at (x, y)
+            ox, oy = MESH_OFF_PIVOT[key]
+            sx, sy = (scale[0], scale[1]) if isinstance(scale, tuple) else (scale, scale)
+            c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+            x -= (ox * sx * c - oy * sy * s) / 100
+            y -= (ox * sx * s + oy * sy * c) / 100
         self.items.append(
             [
                 group,
@@ -1324,6 +1330,14 @@ DECK_PRAIRIE_KINDS = [
 DECK_SHRUBS = [f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_Var{v}" for v in "ABCDEFGHI"] + [
     f"{MS}/shared/european_spindle/SM_european_spindle_Var{v}" for v in "ABCDEFGHIJ"
 ]
+# Tree scans built away from their pivot (cm, at scale 1): their bounds' XY centre, from the
+# v202 lean probe (out/qa/v202_deck/tree_lean.py). Placed at the pivot, Birch stood 17 m off its
+# spot, so the deck's birches grew out of the trail (v201 feat_606_deck).
+MESH_OFF_PIVOT = {
+    "/Game/Trees/birch/Birch": (92.0, 1714.0),
+    "/Game/Trees/birch/Birch_21": (91.0, 770.0),
+    "/Game/Trees/birch/Birch_41": (-81.0, -1046.0),
+}
 DECK_TREES = (  # (meshes, root sink m at scale 1), as the Lakefront's parkway trees
     (("/Game/Trees/birch/Birch",), -0.18),
     (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
