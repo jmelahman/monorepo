@@ -2330,8 +2330,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	}
 	// A ride over several routes ("A, then B") steps the title down before it cuts the last route.
 	// TitleY sits below the Y=56..104 top-right button strip, so it has the full right pane width.
-	const float TitleY = bAfterRide ? 140.f : 152.f;
-	const float TitleRoom = FMath::Max(RightEdge - X0 - 340.f, 260.f);
+	const float TitleY = bAfterRide ? 140.f : 148.f;
+	const float TitleRoom = FMath::Max(RightEdge - X0 - (bAfterRide ? 340.f : 24.f), 260.f);
 	float TitleSize = 56.f;
 	while (TitleSize > 36.f && P.Width(Review.Route, P.Serif(TitleSize)) > TitleRoom)
 	{
@@ -2357,17 +2357,15 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	}
 	else
 	{
-		// Place the ride timestamp & islands cleanly beside the route name, well below "Ride history".
-		const float MetaX = X0 + Tw + 24.f;
-		const float MetaRoom = FMath::Max(RightEdge - MetaX, 120.f);
-		const FString Meta = Saved.IsEmpty() ? Kicker.ToUpper() : Kicker.ToUpper() + TEXT(" · ") + Saved;
-		P.Text(MetaX, TitleY - 4.f, P.Fit(Meta, P.Font("Bold", 14.f, 0.16f), MetaRoom), P.Font("Bold", 14.f, 0.16f),
-		       C.Accent);
+		// Time, regions and XP as clean subtext under the route title in body text colour (the user, 1 Dec).
+		const float MetaRoom = FMath::Max(RightEdge - X0, 220.f);
+		const FString Meta = Saved.IsEmpty() ? Kicker : Kicker + TEXT(" · ") + Saved;
+		P.Text(X0, TitleY + 28.f, P.Fit(Meta, P.Font("Medium", 16.f), MetaRoom), P.Font("Medium", 16.f), Soft);
 	}
 
 	// Scrollable right-hand detail viewport (totals, traces, power zones, HR/cadence, best efforts).
 	const float DetailW = FMath::Max(RightEdge - X0, 420.f);
-	const float ScrollTop = 176.f;
+	const float ScrollTop = bAfterRide ? 176.f : 196.f;
 	const float ScrollBottom = 1044.f;
 	const float ScrollH = ScrollBottom - ScrollTop;
 	const float ScrollY = FMath::Clamp(ReviewScroll, 0.f, FMath::Max(ReviewScrollMax, 0.f));
@@ -2398,7 +2396,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const int32 TotalCols = bWrapTotals ? 4 : 8;
 	const float Tcw = DetailW / static_cast<float>(TotalCols);
 	const float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
-	float CurY = 214.f - ScrollY;
+	float CurY = (bAfterRide ? 214.f : 234.f) - ScrollY;
 
 	// FTP auto-detection banner on newly finished rides when 95% of 20-min best exceeds current FTP by >= 3 W.
 	float FtpBannerShift = 0.f;
