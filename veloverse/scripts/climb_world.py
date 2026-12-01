@@ -1201,6 +1201,12 @@ TRAIL_RUBBER = (0.045, 0.047, 0.052)  # 0.026-0.036 read as black tape beside th
 TRAIL_SHOULDER = 0.45  # m, each side
 TRAIL_YELLOW = (0.62, 0.4, 0.03)
 TRAIL_SLAB = 3.0  # m between saw-cut joints
+# Its surface: Poly Haven's brushed_concrete, world-mapped at two scales so neither repeats. As a
+# flat mottled constant it read as sterile grey slabs with no aggregate, wear or grime (v203,
+# Gemini 4/10). The scan averages (0.149, 0.127, 0.098) linear; dividing by that keeps
+# TRAIL_CONCRETE's tone and the scan's trowel marks, pits and stains.
+TRAIL_SCAN = ("brushed_concrete", 260.0, 410.0)  # source, cm per repeat for its two samples
+TRAIL_SCAN_MEAN = (0.149, 0.127, 0.098)
 TRAIL_DASH = (1.0, 4.0)  # m of yellow, m between dash starts
 # Galvanised steel for its posts, rails and swan-neck lamps.
 TRAIL_STEEL = (0.4, 0.41, 0.42)
@@ -1224,9 +1230,17 @@ def trail_material():
     coord = g.node(unreal.MaterialExpressionTextureCoordinate)
     across = g.link(g.mask(coord, "r"), g.node(unreal.MaterialExpressionAbs))
     along = g.mask(coord, "g")
-    # Concrete: mottled over metres, a fine broom grain, slabs a shade apart.
-    colour = g.mul(g.const(TRAIL_CONCRETE), g.world_noise(0.002, 0.9, 1.08, 3))
-    colour = g.mul(colour, g.world_noise(0.08, 0.94, 1.05, 2))
+    # Concrete: the scan at two scales, blended over metres so neither tiles, toned to
+    # TRAIL_CONCRETE, then mottled over metres.
+    source, near_cm, far_cm = TRAIL_SCAN
+    a = g.texture_set(source, near_cm)
+    b = g.texture_set(source, far_cm, offset=(0.37, 0.61))
+    scan = g.blend_sets(a, b, g.world_noise(0.0018, 0.0, 1.0, 2))
+    tone = tuple(c / m for c, m in zip(TRAIL_CONCRETE, TRAIL_SCAN_MEAN, strict=True))
+    colour = g.mul(scan["diff"], g.const(tone))
+    colour = g.mul(colour, g.world_noise(0.002, 0.88, 1.08, 3))
+    # Its relief, softened: a deck is trowelled smooth, not rough-cast.
+    normal = g.lerp(scan["nor"], g.const((0.0, 0.0, 1.0)), g.const(0.35))
     slab = g.link(g.mul(along, 1 / TRAIL_SLAB), g.node(unreal.MaterialExpressionFloor))
     # Each slab a shade apart: a sine hash of its index.
     hashed = g.link(g.mul(slab, 12.9898), g.node(unreal.MaterialExpressionSine))
@@ -1238,6 +1252,23 @@ def trail_material():
     near = g.op(unreal.MaterialExpressionMin, frac, g.add(g.mul(frac, -1.0), 1.0))
     joint = g.saturate(g.mul(g.add(g.mul(near, TRAIL_SLAB), -0.012), -150.0))
     colour = g.lerp(colour, g.mul(colour, 0.4), joint)
+    # Grime: dirt settles a hand's width either side of each joint and in a band along the
+    # shoulders where nobody rides, in blotches rather than a ruled line.
+    blotch = g.world_noise(0.012, 0.3, 1.0, 2)
+    by_joint = g.saturate(g.mul(g.add(g.mul(near, TRAIL_SLAB), -0.25), -4.0))
+    by_edge = g.saturate(g.mul(g.add(across, -(half - TRAIL_SHOULDER - 0.4)), 2.5))
+    grime = g.mul(g.saturate(g.add(g.mul(by_joint, 0.5), by_edge)), blotch)
+    colour = g.lerp(colour, g.mul(colour, g.const((0.62, 0.6, 0.55))), g.mul(grime, 0.55))
+    # Tyre polish down the middle half of each lane: a touch paler and smoother.
+    lane = g.saturate(
+        g.mul(
+            g.add(
+                g.op(unreal.MaterialExpressionAbs, g.add(across, -0.75 * (half - TRAIL_SHOULDER))),
+                -0.35,
+            ),
+            -3.0,
+        )
+    )
     # The rubber shoulders, with a soft grain.
     edge = g.saturate(g.mul(g.add(across, -(half - TRAIL_SHOULDER)), 60.0))
     rubber = g.mul(g.const(TRAIL_RUBBER), g.world_noise(0.3, 0.85, 1.15, 1))
@@ -1245,7 +1276,10 @@ def trail_material():
     # Worn, dusty patches a few metres long: one flat tone read as tape (v97).
     rubber = g.mul(rubber, g.world_noise(0.05, 0.75, 1.3, 2))
     colour = g.lerp(colour, rubber, edge)
-    rough = g.lerp(g.const(0.82), g.const(0.95), edge)
+    rough = g.saturate(g.add(scan["rough"], g.mul(lane, -0.08)))
+    colour = g.mul(colour, g.add(g.mul(lane, 0.06), 1.0))
+    rough = g.lerp(rough, g.const(0.95), edge)
+    normal = g.lerp(normal, g.const((0.0, 0.0, 1.0)), edge)
     # The yellow dashed line down the middle, 10 cm wide.
     dash = g.link(g.mul(along, 1 / TRAIL_DASH[1]), g.node(unreal.MaterialExpressionFrac))
     dash = g.saturate(g.mul(g.add(dash, -TRAIL_DASH[0] / TRAIL_DASH[1]), -40.0))
@@ -1253,8 +1287,8 @@ def trail_material():
     paint = g.mul(stripe, dash)
     colour = g.lerp(colour, g.const(TRAIL_YELLOW), paint)
     rough = g.lerp(rough, g.const(0.6), paint)
-    colour, rough = _wet_road(g, colour, rough, wet_rough=0.18)
-    g.output(colour, rough=rough, specular=0.25, metallic=0.0)
+    colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.18)
+    g.output(colour, normal, rough=rough, specular=0.25, metallic=0.0)
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
 
@@ -1769,8 +1803,10 @@ def _feature_concrete(folder):
     g = lib.Graph("M_FeatureConcrete", folder)
     world = g.node(unreal.MaterialExpressionWorldPosition)
     face = g.node(unreal.MaterialExpressionVertexNormalWS)
-    tex = lib.texture("concrete_pavement_diff_2k")
-    rough_tex = lib.texture("concrete_pavement_rough_2k", "mask")
+    # brushed_concrete, not concrete_pavement: the pavement scan is a grid of pavers, which ran
+    # diagonally across every sidewalk not on a world axis (v203, Gemini).
+    tex = lib.texture("brushed_concrete_diff_2k")
+    rough_tex = lib.texture("brushed_concrete_rough_2k", "mask")
     # Each axis' weight: the normal's share along it, sharpened so the seams stay narrow.
     square = g.mul(face, face)
     weights = g.mul(square, square)
@@ -1785,9 +1821,10 @@ def _feature_concrete(folder):
         colour = c if colour is None else g.add(colour, c)
         rough = r if rough is None else g.add(rough, r)
     # Weathering over metres: some slabs a shade darker, as cast concrete is.
-    # Tinted down from ~0.96 to ~0.60 so sunlit city podiums don't clip white (v173: 9.17%).
+    # Toned to about 0.12 linear, as concrete_pavement under (0.58, 0.6, 0.64) was, so sunlit
+    # city podiums don't clip white (v173: 9.17%), and from the scan's brown toward grey.
     colour = g.mul(colour, g.world_noise(0.0025, 0.75, 1.05, 3))
-    colour = g.mul(colour, g.mask(g.param("Tint", (0.58, 0.60, 0.64)), "rgb"))
+    colour = g.mul(colour, g.mask(g.param("Tint", (0.84, 0.93, 1.07)), "rgb"))
     g.output(colour, rough=g.saturate(g.add(rough, 0.1)), specular=0.4)
     return g.finish(two_sided=True)
 

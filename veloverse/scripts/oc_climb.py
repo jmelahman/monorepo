@@ -1710,7 +1710,8 @@ def op_ride_track():
 
 def op_road_look():
     """Rebuilds only the road's looks: M_ClimbRoad, M_ClimbPath (when the source has dirt-path
-    pieces) and the level's road instance with info.json's road_look. Run on the empty map: the
+    pieces), the level's road instance with info.json's road_look, M_Trail and the features'
+    concrete. Run on the empty map: the
     level's road meshes keep these asset paths, so its next load shows the new look."""
     yield
     cw = _old_build()
@@ -1719,6 +1720,12 @@ def op_road_look():
     if cw._has_paths():
         notes.append(f"rebuilt {cw.path_material().get_path_name()}")
     notes.append(f"rebuilt {cw.road_instance(road).get_path_name()}")
+    # The town's paving: the trail's deck and the features' concrete (sidewalks, drives, quay).
+    if cw._has_trail():
+        notes.append(f"rebuilt {cw.trail_material().get_path_name()}")
+    if cw._features():
+        folder = f"{cw.LEVEL.rsplit('/', 1)[0]}/Features"
+        notes.append(f"rebuilt {cw._feature_concrete(folder).get_path_name()}")
     return {"notes": notes}
 
 
