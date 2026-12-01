@@ -82,7 +82,14 @@ render scale, a frame-rate cap, VSync and the window.
 - **Fixes from the last QA ride:** level lawns beside the harbour street (no more pits), even
   grass on both sides of it, no cars sunk in the road, no plants on the lakefront promenade, and
   birches standing in their beds rather than on the trail.
-- **A lighter evening.** The evening sun sits higher and warmer, about an hour before dusk.
+- **A lighter evening.** The evening sun sits a little higher and warmer than before.
+- **Lamps at dawn and dusk.** The street and trail lamps light on mornings, evenings and under
+  heavy cloud, and the bike's headlight comes on with them (and still in deep shade).
+- **A wild belt below the raised trail:** tall trees and long grass whose crowns rise past the
+  deck, and a paved lakefront promenade right up to the trail's edge.
+- **The eyes view looks 3 degrees higher**, as does the over-the-bars view.
+- **Menus:** routes list "Regions" rather than "Islands", the stats header lines up, and the Kit
+  preview stands before a neutral grey backdrop.
 
 ## New in 0.3.0
 
