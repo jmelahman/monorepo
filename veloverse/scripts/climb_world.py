@@ -1208,7 +1208,8 @@ TRAIL_SLAB = 3.0  # m between saw-cut joints
 # flat mottled constant it read as sterile grey slabs with no aggregate, wear or grime (v203,
 # Gemini 4/10). The scan averages (0.149, 0.127, 0.098) linear; dividing by that keeps
 # TRAIL_CONCRETE's tone and the scan's trowel marks, pits and stains.
-TRAIL_SCAN = ("brushed_concrete", 260.0, 410.0)  # source, cm per repeat for its two samples
+# At 260/410 cm its trowel swirls read a little coarse up close (Gemini v204); 190/330 tries finer.
+TRAIL_SCAN = ("brushed_concrete", 190.0, 330.0)  # source, cm per repeat for its two samples
 TRAIL_SCAN_MEAN = (0.149, 0.127, 0.098)
 TRAIL_DASH = (1.0, 4.0)  # m of yellow, m between dash starts
 # Galvanised steel for its posts, rails and swan-neck lamps.
@@ -1291,6 +1292,10 @@ def trail_material():
     dash = g.saturate(g.mul(g.add(dash, -TRAIL_DASH[0] / TRAIL_DASH[1]), -40.0))
     stripe = g.saturate(g.mul(g.add(across, -0.05), -60.0))
     paint = g.mul(stripe, dash)
+    # Worn, not fresh: chipped in fine flecks and thinned in patches a metre or so long, where
+    # tyres cross it (unworn paint, Gemini v204).
+    wear = g.mul(g.world_noise(0.15, 0.45, 1.25, 2), g.world_noise(0.01, 0.65, 1.1, 2))
+    paint = g.mul(paint, g.saturate(wear))
     colour = g.lerp(colour, g.const(TRAIL_YELLOW), paint)
     rough = g.lerp(rough, g.const(0.6), paint)
     colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.18)
