@@ -3637,6 +3637,26 @@ void ARidePawn::ApplyWeather()
 			UE_LOG(LogTemp, Display, TEXT("RIDE sun turned to %.1f high, %.0f round"), W.Elevation, Azimuth);
 		}
 	}
+	// The street and trail lamps (MPC_Grass "Lamps", climb_world's lamp glass): lit while the sun
+	// is low, so on a morning (10 degrees) and an evening (13) but not at midday (40), and half lit
+	// under a thick cloud. The user (30 Nov): "Can we turn the lamp lights on in morning and
+	// evening times."
+	{
+		const float Low = 1.f - FMath::SmoothStep(16.f, 24.f, W.Elevation);
+		const float Lamps = FMath::Max(Low, 0.5f * Thick);
+		if (!FMath::IsNearlyEqual(Lamps, LampsSet, 0.01f))
+		{
+			if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, GrassCollection))
+			{
+				if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Collection))
+				{
+					Values->SetScalarParameterValue(TEXT("Lamps"), Lamps);
+					LampsSet = Lamps;
+					UE_LOG(LogTemp, Display, TEXT("RIDE lamps %.2f at a sun %.1f high"), Lamps, W.Elevation);
+				}
+			}
+		}
+	}
 	// An overcast sky is grey-white to the zenith, not blue: thin Rayleigh scattering and thicken haze
 	// under cloud, while deepening clear/golden-hour sky luminance so it never washes pale white.
 	if (Atmosphere.IsValid())

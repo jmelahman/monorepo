@@ -1308,17 +1308,47 @@ def steel_material():
     return g.finish()
 
 
-def fence_mesh_material():
-    """Warm emissive glass bulb for the harbour bikeway's swan-neck street lamps."""
-    g = lib.Graph("M_TrailGlow", f"{FOLDER}/Props")
-    g.output(
-        g.const((1.0, 0.84, 0.55)),
-        rough=0.15,
-        specular=0.5,
-        emissive=g.const((6.0, 4.2, 1.8)),
+# The lamps' switch (MPC_Grass "Lamps", 0 off to 1 lit): RidePawn's ApplyWeather sets it from the
+# sun's height, lit on a morning or an evening (the user, 30 Nov: "Can we turn the lamp lights on
+# in morning and evening times"). Off by default, as at midday; a lit lamp's glass glows warm,
+# an unlit one is pale glass.
+MPC_GRASS = f"{FOLDER}/Grass/MPC_Grass"
+
+
+def _lamps(g):
+    """MPC_Grass's "Lamps" in graph `g`, adding the scalar (at 0) if the collection lacks it;
+    None without the collection."""
+    if not unreal.EditorAssetLibrary.does_asset_exist(MPC_GRASS):
+        return None
+    mpc = unreal.load_asset(MPC_GRASS)
+    params = list(mpc.get_editor_property("scalar_parameters"))
+    if not any(str(p.get_editor_property("parameter_name")) == "Lamps" for p in params):
+        param = unreal.CollectionScalarParameter()
+        param.set_editor_property("parameter_name", "Lamps")
+        param.set_editor_property("default_value", 0.0)
+        mpc.set_editor_property("scalar_parameters", [*params, param])
+        unreal.EditorAssetLibrary.save_loaded_asset(mpc, only_if_is_dirty=False)
+    return g.node(
+        unreal.MaterialExpressionCollectionParameter, collection=mpc, parameter_name="Lamps"
     )
+
+
+def lamp_glass(name, glow, base=(1.0, 0.84, 0.55), rough=0.15):
+    """A lamp's glass: `base` and unlit by day, glowing `glow` (linear RGB) as "Lamps" rises."""
+    g = lib.Graph(name, f"{FOLDER}/Props")
+    lamps = _lamps(g)
+    emissive = g.const(glow)
+    if lamps is not None:
+        emissive = g.mul(emissive, g.lerp(g.const(0.02), g.const(1.0), lamps))
+    g.output(g.const(base), rough=rough, specular=0.5, emissive=emissive)
     g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()
+
+
+def fence_mesh_material():
+    """Warm emissive glass bulb for the harbour bikeway's swan-neck street lamps, lit by the
+    lamps' switch."""
+    return lamp_glass("M_TrailGlow", (6.0, 4.2, 1.8))
 
 
 # Its rail, cm: posts 6 cm round to 108 cm over the deck (60 cm into the ground), clean triple
@@ -2050,6 +2080,13 @@ def features(paints):
                 materials[mesh.get_path_name()] = {0: paints["concrete"]}
             if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
                 materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
+            # The city's iron street lamps: the bulb and its glass lit by the lamps' switch.
+            if source.endswith("/old_street_lamp/Bulb"):
+                materials[mesh.get_path_name()] = {0: lamp_glass("M_LampBulb", (9.0, 6.0, 2.4))}
+            if source.endswith("/old_street_lamp/Glass_cover"):
+                materials[mesh.get_path_name()] = {
+                    0: lamp_glass("M_LampGlass", (2.2, 1.5, 0.7), base=(0.82, 0.78, 0.7), rough=0.3)
+                }
         meshes[key] = mesh
     groups = {name: lib.Instances(f"Features/{name}") for name in spec["groups"]}
     count = 0
