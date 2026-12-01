@@ -1492,6 +1492,12 @@ DECK_WILD_TREE_EVERY = 5.0
 DECK_WILD_BLADES = 7.0  # a square metre, tall and mid blades
 DECK_WILD_PRAIRIE = 0.7  # a square metre
 DECK_WILD_TREES = DECK_TREES  # below the deck too: their crowns rise past its rails
+# Beech spreads far wider than the birches it replaced: from the walls' foot its crowns closed
+# over the trail and the deck still was all leaves (v207). The wild trees stand back past
+# DECK_WILD_TREE_BACK m off the deck's centre, so a crown of about 0.35 its height reaches the
+# walls at most, and the beds' own trees are slimmed to DECK_TREE_SLIM of their height across.
+DECK_WILD_TREE_BACK = 9.0
+DECK_TREE_SLIM = 0.7
 
 
 def deck_wild(out, g, rng, at, beds, keep_off):
@@ -1515,7 +1521,8 @@ def deck_wild(out, g, rng, at, beds, keep_off):
         for side in (-1.0, 1.0):
             ss = np.arange(s0 + rng.uniform(0, DECK_WILD_TREE_EVERY), s1, DECK_WILD_TREE_EVERY)
             ss = ss + rng.uniform(-1.5, 1.5, len(ss))
-            pts, zs, free = spots(ss, side, rng.uniform(lo + 1.2, hi - 2.0, len(ss)))
+            back = max(lo + 1.2, DECK_WILD_TREE_BACK)
+            pts, zs, free = spots(ss, side, rng.uniform(back, hi - 1.0, len(ss)))
             for q, z, ok, s in zip(pts, zs, free, ss, strict=True):
                 if not ok:
                     continue
@@ -1721,10 +1728,11 @@ def deck_garden(out, rng, at, beds, lamps):
             if not clear_of_lamps(q, 3.0):
                 continue
             parts, sink = DECK_TREES[int(rng.integers(len(DECK_TREES)))]
-            sc = float(rng.uniform(0.55, 0.78))
+            sc = float(rng.uniform(0.5, 0.65))
             yaw = float(rng.uniform(0, 360))
+            wide = sc * DECK_TREE_SLIM
             for m in parts:
-                out.add("DeckGarden", m, q[0], q[1], z + sink * sc, yaw, sc)
+                out.add("DeckGarden", m, q[0], q[1], z + sink * sc, yaw, (wide, wide, sc))
             counts["trees"] += 1
         for side in (-1.0, 1.0):
             for s in np.arange(s0 + rng.uniform(0, DECK_SHRUB_EVERY), s1, DECK_SHRUB_EVERY):
