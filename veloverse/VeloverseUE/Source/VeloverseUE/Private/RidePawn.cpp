@@ -1749,6 +1749,7 @@ void ARidePawn::Ride(float Dt)
 void ARidePawn::ResetMotion()
 {
 	bHeadSet = false;
+	bFrameYawSet = false;
 	Apex = 0.f;
 	Wander = 0.f;
 	Motion = 0.f;
@@ -2007,13 +2008,23 @@ void ARidePawn::Place()
 		                                      : FMath::GetMappedRangeValueClamped(FVector2f(3.f, 5.f), FVector2f(1.f, 2.f), Wkg);
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
 		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
-		// Lateral pedal rock and crank handlebar weave removed (the user, 1 Dec: felt like a bug
-		// once the eye was decoupled, and apex lane-following already gives natural line motion).
-		// Keep corner lean, steering into bends, and subtle vertical suspension.
-		RockAmp = 0.f;
-		RawPedalRock = 0.f;
-		SteerWeave = 0.f;
-		RawTurn = 0.f;
+		// Torque- & grade-driven pedal rock (sin(Crank)) reaching +-1.5-2.8 deg on steep hard climbs,
+		// plus subtle counter-phase handlebar weave (+-0.4-1.0 deg) at crank frequency. The cockpit
+		// camera stays level (unaffected by pedal rock) via EyeFrame below.
+		const float TorqueRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Rpm, 40.f) : 0.f;
+		const float BaseRock = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 6.f), FVector2f(0.f, 1.75f), TorqueRatio);
+		const float GradeRock = (Grade > 0.03f && TorqueRatio > 0.f)
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
+		      FMath::Clamp(TorqueRatio / 2.5f, 0.f, 1.f)
+		    : 0.f;
+		const float RockWant = bMoving ? FMath::Clamp(BaseRock + GradeRock, 0.f, 2.8f) : 0.f;
+		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / 0.6f));
+		const float Vary = 0.85f + 0.2f * FMath::PerlinNoise1D(S / 900.f + 5.f);
+		const float CrankSin = FMath::Sin(Crank);
+		RawPedalRock = RockAmp * Vary * CrankSin + Sway * 0.12f * FMath::PerlinNoise1D(S / 300.f + 2.f);
+		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 2.7f), FVector2f(0.f, 0.95f), RockAmp);
+		SteerWeave = -BikeScale * WeaveAmp * CrankSin;
+		RawTurn = Sway * 0.12f * FMath::PerlinNoise1D(S / 600.f + 9.f);
 		// The road through the bike: a judder tied to the distance, so it quickens with the speed and
 		// stops with the bike. Noise over 0.6 m and 2.3 m (13 and 3.5 Hz at 30 km/h), about half a
 		// centimetre up and down and a sixth of a degree of nod at that speed, more going faster.
@@ -2193,15 +2204,27 @@ void ARidePawn::Place()
 	const float HeadRoll = FMath::Clamp(HeadScale * 0.27f * RawHeadRollSrc, -3.5f, 3.5f);
 	const FVector ForwardRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
-	// A bike turns about its rear wheel, which follows the ridden line while the front leads, and a
-	// rear tyre can't slip sideways: the frame points along the rear wheel's own track. It used to
-	// point at the camera's look target 6 m up the road, ~11 degrees inside the rear wheel's path on
-	// a 20 m bend, so the bike crabbed outward like a drift on sharper turns (the user, 1 Dec).
+	// A bike turns about its rear wheel, which follows the ridden line while the front leads.
+	// Use a 3 m centered chord across the 1 m polyline vertices + exponential yaw smoothing so
+	// bends never chatter/wobble from 30 cm chord kinks while still eliminating drift (1 Dec).
 	const float SRear = On->Wrap(S + RearContactX);
-	const float SRearOn = On->Wrap(SRear + 30.f);
+	const float SRearBack = On->Wrap(SRear - 150.f);
+	const float SRearFwd = On->Wrap(SRear + 150.f);
 	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
-	const FVector RearOn = On->Point(SRearOn, RideLine(*On, SRearOn) + PassShift, 0.f);
-	const float FrameYaw = FMath::RadiansToDegrees(FMath::Atan2(RearOn.Y - RearTrack.Y, RearOn.X - RearTrack.X));
+	const FVector RearBackPt = On->Point(SRearBack, RideLine(*On, SRearBack) + PassShift, 0.f);
+	const FVector RearFwdPt = On->Point(SRearFwd, RideLine(*On, SRearFwd) + PassShift, 0.f);
+	const float TargetFrameYaw = FMath::RadiansToDegrees(FMath::Atan2(RearFwdPt.Y - RearBackPt.Y, RearFwdPt.X - RearBackPt.X));
+	if (!bFrameYawSet || Dt <= 0.f)
+	{
+		SmoothFrameYaw = TargetFrameYaw;
+		bFrameYawSet = true;
+	}
+	else
+	{
+		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
+		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
+	}
+	const float FrameYaw = SmoothFrameYaw;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
 	BikeAt.Z = RoadPos.Z;
 	if (Seen != ERideView::Chase)

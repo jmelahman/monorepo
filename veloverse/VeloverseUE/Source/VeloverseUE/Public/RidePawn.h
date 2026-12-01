@@ -371,6 +371,8 @@ private:
 	float Sway = 0.f;
 	float RockAmp = 0.f; // torque- and grade-driven pedal rock amplitude, degrees, eased
 	float Lean = 0.f; // physical bike cornering lean, degrees, eased
+	float SmoothFrameYaw = 0.f;
+	bool bFrameYawSet = false;
 	float SteerCurve = 0.f; // eased fork steering angle into a bend, degrees
 	float Steer = 0.f; // degrees the fork turns into a bend plus crank-frequency weave, right positive
 	// The rider's line: cm toward the inside of the bend, eased, on top of the drift across the
