@@ -907,6 +907,79 @@ def heights(h, xy, bridges, ends, max_grade=0.090, lift=None):
     return z
 
 
+# Each region rides its own way (the user, 1 Dec QA notes): "Frostholm can be steep climbs, Vael
+# is long modest climbs, the moor is rolling hills, greenwood is short choppy, coast are windying
+# ... and the harbor is mostly flat". Measured before (v211's graph): the Moor and Greenwood rode
+# as one or two long climbs a road (1.2-4.6 km), and Vael's first climb was 4.2 km at 9.5%.
+# Per region: the grade grade_fit keeps to, the node-to-node cap, and swells added after it as
+# (wavelength m, amplitude m); grade_fit's 510 m smoothing would flatten anything shorter.
+FEEL = {
+    "harbour": (0.090, 0.075, ()),
+    "coast": (0.090, 0.075, ((1100.0, 3.5), (480.0, 1.2))),
+    "greenwood": (0.100, 0.075, ((300.0, 3.2), (170.0, 1.3))),
+    "moor": (0.085, 0.070, ((740.0, 6.5), (410.0, 2.2))),
+    # Vael keeps its node heights (a 0.07 cap dropped Vael West Valley ~100 m into a 330-570 m
+    # cut); truly modest climbs there need longer roads, not a lower cap.
+    "vael": (0.100, 0.095, ()),
+    "frostholm": (0.130, 0.115, ((900.0, 4.0),)),
+}
+NODE_REGION = {
+    "QUAY": "harbour", "URB_W": "harbour", "URB_E": "harbour", "J606_N": "harbour",
+    "BIGSUR": "coast",
+    "GW_W": "greenwood", "GW_C": "greenwood", "GW_N": "greenwood",
+    "MOOR_S": "moor", "MOOR_E": "moor", "MOOR_C": "moor", "MOOR_N": "moor",
+    "VAEL_S": "vael", "VAEL_W": "vael", "PASS": "vael",
+    "FJORD_N": "frostholm", "FROST_S": "frostholm", "FROST_E": "frostholm",
+}  # fmt: skip
+FEEL_EASE = 300.0  # m: the swells fade to nothing at each node, bridge and raised deck
+
+
+def edge_regions(a, b, kind):
+    """The regions at an edge's two ends. The cliff roads ride as the Coast all the way, except
+    the Moor's own sea cliffs."""
+    ra, rb = NODE_REGION.get(a, "harbour"), NODE_REGION.get(b, "harbour")
+    if kind == "coast" and "moor" not in (ra, rb):
+        return "coast", "coast"
+    if kind == "coast" and ra == "harbour":
+        return "coast", rb
+    return ra, rb
+
+
+def region_feel(z, bridges, lift, regions, seed):
+    """Adds each region's swells to graded heights, blended from one end's region to the other's,
+    faded out near nodes, bridges and the deck, and scaled down wherever the road already climbs
+    so no metre passes the steeper end's FEEL grade."""
+    n = len(z)
+    s = np.arange(n) * STEP
+    t = s / max(s[-1], 1.0)
+    rng = np.random.default_rng(seed)
+    swell = np.zeros(n)
+    for share, region in ((1.0 - t, regions[0]), (t, regions[1])):
+        for wave, amp in FEEL[region][2]:
+            # Irregular, not a sine: the wavelength wanders +-25% along the road.
+            wander = 1 + 0.25 * np.sin(s / wave * 0.7 + rng.uniform(0, 6.3))
+            phase = np.cumsum(2 * np.pi * STEP / (wave * wander))
+            swell += share * amp * np.sin(phase + rng.uniform(0, 2 * np.pi))
+    if not swell.any():
+        return z
+    keep = mi.smoothstep(0.0, FEEL_EASE, np.minimum(s, s[-1] - s))
+    calm = np.zeros(n, bool)
+    for lo, hi in bridges:
+        calm[lo : hi + 1] = True
+    if lift is not None:
+        calm |= lift > 0
+    if calm.any():
+        far = ndimage.distance_transform_edt(~calm) * STEP
+        keep = keep * mi.smoothstep(0.0, FEEL_EASE, far)
+    cap = max(FEEL[regions[0]][0], FEEL[regions[1]][0]) - 0.01
+    base = np.abs(np.gradient(z, STEP))
+    room = np.clip(cap - base, 0.0, None)
+    need = np.abs(np.gradient(swell, STEP)) + 1e-6
+    scale = ndimage.minimum_filter1d(np.clip(room / need, 0.0, 1.0), int(400 / STEP) | 1)
+    scale = mi.smooth(scale, int(150 / STEP), False)
+    return z + swell * keep * scale
+
+
 def landings(h, land, shores):
     x, y = grid()
     for p in shores:
@@ -1118,14 +1191,13 @@ def main():
     node_z = {k: max(3.5, float(sample(soft_h, p[None])[0])) for k, p in nodes.items()}
     for k in LIFTED:
         node_z[k] += DECK
-    alpine_nodes = {"VAEL_S", "VAEL_W", "PASS", "FJORD_N", "FROST_S", "FROST_E"}
     for _ in range(16):
         for (a, b), (xy, br) in raw_edges.items():
             if br or a in LIFTED or b in LIFTED:
                 continue
             edge_len = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
-            is_alpine = a in alpine_nodes and b in alpine_nodes
-            cap = (0.095 if is_alpine else 0.075) * edge_len
+            ra, rb = edge_regions(a, b, kinds[(a, b)])
+            cap = max(FEEL[ra][1], FEEL[rb][1]) * edge_len
             if node_z[b] - node_z[a] > cap:
                 node_z[b] = node_z[a] + cap
             elif node_z[a] - node_z[b] > cap:
@@ -1133,10 +1205,13 @@ def main():
 
     edge_map, elevated, lifts = {}, {}, {}
     for (a, b), (xy, br) in raw_edges.items():
-        is_alpine = a in alpine_nodes and b in alpine_nodes
+        regions = edge_regions(a, b, kinds[(a, b)])
         lift = lift_profile(xy, kinds[(a, b)], a, b)
-        grade = 0.110 if is_alpine else DECK_GRADE if kinds[(a, b)] == "elevated" else 0.090
+        grade = max(FEEL[regions[0]][0], FEEL[regions[1]][0])
+        grade = DECK_GRADE if kinds[(a, b)] == "elevated" else grade
         z = heights(h, xy, br, (node_z[a], node_z[b]), max_grade=grade, lift=lift)
+        if kinds[(a, b)] not in ("elevated", "lakefront"):
+            z = region_feel(z, br, lift, regions, seed=len(edge_map) + 7)
         if lift.any():
             # What it actually stands over the ground: a ramp graded into the hill is road.
             ground = mi.smooth(sample(ndimage.gaussian_filter(h, 70 / SPACING), xy), 4, False)
