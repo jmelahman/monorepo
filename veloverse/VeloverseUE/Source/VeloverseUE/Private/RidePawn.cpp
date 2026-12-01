@@ -3770,7 +3770,13 @@ void ARidePawn::ApplyWeather()
 	}
 	if (SkyLight.IsValid())
 	{
-		SkyLight->SetIntensity(W.Sky);
+		// At low sun (morning/evening, <=18 deg) under clear sky, the sky dome is dimmer while the
+		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
+		// fill smoothly at low sun so shaded riders and foliage stay readable without flattening midday.
+		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
+		float SkyMul = 1.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
+		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, 1.85f, LowSunClear) * SkyMul);
 		SkyLight->SetLightColor(D.SkyTint);
 	}
 	if (Fog.IsValid())
@@ -3820,8 +3826,8 @@ void ARidePawn::ApplyWeather()
 		// other stops.
 		float Eve = 0.6f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
-		const bool bEvening = !bOwn && Profile.Weather < 2 && Profile.TimeOfDay == 3;
-		const float Lift = Noon * ByDay * Cloud + (bEvening ? Eve : 0.f);
+		const bool bLowSun = !bOwn && Profile.Weather < 2 && (Profile.TimeOfDay == 1 || Profile.TimeOfDay == 3);
+		const float Lift = Noon * ByDay * Cloud + (bLowSun ? Eve : 0.f);
 		if (Camera && !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f))
 		{
 			CloudLift = Lift;
