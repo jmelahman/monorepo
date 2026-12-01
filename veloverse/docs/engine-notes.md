@@ -72,6 +72,9 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
   next step with a restart.
 - Review from a contact sheet, then full-resolution crops of what changed. Keep the sheet
   scripts in `out/qa`.
+- `gemini_review.sh` stages its images in one folder by name, so two versions' `sea_cliffs.png`
+  once overwrote each other and Gemini compared v216 with itself (v217, 1 Dec). A clashing name
+  now gets its parent folder's name in front.
 
 ## Grass and plants
 
