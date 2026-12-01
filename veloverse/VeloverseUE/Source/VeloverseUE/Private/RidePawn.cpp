@@ -122,8 +122,11 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 	{
 		// Morning, Midday, Evening. Morning and evening differ in the air and colour too
 		// (DaylightFor); the evening's sun sits lower, for longer shadows. Below about 3 degrees the
-		// atmosphere turned it red (the Sunset preset, removed 23 Nov).
-		static constexpr float Heights[3] = {10.f, 40.f, 7.f};
+		// atmosphere turned it red (the Sunset preset, removed 23 Nov). The evening's sun stood at 7
+		// degrees until the user (30 Nov) asked for it lighter, "like effectively an hour earlier.
+		// Still warm and near dusk, but enough light to see": 13 degrees, with a warmer light
+		// (DaylightFor) to keep it an evening.
+		static constexpr float Heights[3] = {10.f, 40.f, 13.f};
 		static constexpr float Turns[3] = {-70.f, 0.f, 70.f}; // degrees round from the route's own sun
 		W.Elevation = Heights[TimeOfDay - 1];
 		Azimuth += Turns[TimeOfDay - 1];
@@ -187,7 +190,9 @@ FDaylight DaylightFor(int32 TimeOfDay, float Elevation)
 	if (TimeOfDay == 3)
 	{
 		// 4300 K with a (1, 0.86, 0.72) sky turned everything one orange (out/qa/daytime, 23 Nov).
-		return {4700.f, FLinearColor(1.0f, 0.93f, 0.84f), 2.8f, 1.5f, FColor(255, 236, 214), 0.f};
+		// 4400 K and a warmer sky than the old 4700 K's: the sun rose from 7 to 13 degrees (30 Nov),
+		// and "we're aiming for best looks, not most realistic looks" (the user).
+		return {4400.f, FLinearColor(1.0f, 0.91f, 0.80f), 2.8f, 1.5f, FColor(255, 232, 206), 0.f};
 	}
 	// The route's own sky and midday: by the sun's height, as before.
 	const bool bLow = Elevation <= 16.f;
