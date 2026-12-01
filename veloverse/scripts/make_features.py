@@ -1934,16 +1934,26 @@ def main_street(out, g, road, rng, taken, street_trees):
     posts = cKDTree(posts) if len(posts) else None
     inner = pb - pa - 2 * PARK_EDGE
     blades = 0
+
+    def along(si, lo=0, hi=None):
+        # Between the street's samples: snapped to the nearest one, the tufts stood in lines
+        # across the lawn with bare soil between (v201, the user's "spotty" harbour grass).
+        k = int(np.clip(np.searchsorted(s, si), max(lo, 1), len(s) - 1 if hi is None else hi))
+        f = float(np.clip((si - s[k - 1]) / max(s[k] - s[k - 1], 1e-6), 0.0, 1.0))
+        q = xyz[k - 1] + (xyz[k] - xyz[k - 1]) * f
+        n = nrm[k - 1] + (nrm[k] - nrm[k - 1]) * f
+        return k, q, n / max(float(np.hypot(*n[:2])), 1e-6)
+
     for si in rng.uniform(s[0], s[-1], int((s[-1] - s[0]) * inner * PARK_BLADES)):
-        k = int(np.clip(np.searchsorted(s, si), 0, len(s) - 1))
+        k, q, n = along(si)
         if hc[k] < 0.9:
             continue
         d = pa + PARK_EDGE + rng.uniform(0.0, inner)
-        p = xyz[k, :2] + nrm[k] * d
+        p = q[:2] + n[:2] * d
         if posts is not None and posts.query(p)[0] < 0.5:
             continue
         crown = PARK_CROWN * (1 - abs(d - pm) / (pm - pa))
-        zb = float(lot_z(xyz[k, 2], d)) - PARK_RECESS + crown - 0.01
+        zb = float(lot_z(q[2], d)) - PARK_RECESS + crown - 0.01
         v = "ABC"[int(rng.integers(3))]
         sc = float(rng.uniform(0.7, 1.1))
         out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
@@ -1964,12 +1974,12 @@ def main_street(out, g, road, rng, taken, street_trees):
     shapely.prepare(keep_off)
     for a, b in yard_runs:
         for si in rng.uniform(s[a], s[b], int((s[b] - s[a]) * (yb - w1) * PARK_BLADES)):
-            k = int(np.clip(np.searchsorted(s, si), a, b))
+            k, q, n = along(si, a, b)
             d = rng.uniform(w1 + 0.06, yb)
-            p = xyz[k, :2] + nrm[k] * d
+            p = q[:2] + n[:2] * d
             if shapely.contains_xy(keep_off, *p) or (posts is not None and posts.query(p)[0] < 0.5):
                 continue
-            zb = float(lot_z(xyz[k, 2], d)) - PARK_RECESS - 0.01
+            zb = float(lot_z(q[2], d)) - PARK_RECESS - 0.01
             v = "ABC"[int(rng.integers(3))]
             sc = float(rng.uniform(0.8, 1.2))
             out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
