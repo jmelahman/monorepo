@@ -79,6 +79,7 @@ constexpr float GradeSpan = 800.f; // cm over which the camera's pitch follows t
 // The eyes moved 22.8 cm up the bike to the rider's (40.8 cm ahead of the bottom bracket, from 18),
 // so the camera stays put over the bike with the aim 22.8 cm further along the same line.
 constexpr float ChaseBack = 532.8f;
+constexpr float ChasePullMax = 120.f; // cm the camera drops back at speed, at Motion Medium
 constexpr float ChaseAim = 162.f;
 constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
@@ -1701,6 +1702,7 @@ void ARidePawn::ResetMotion()
 	GazeLead = 0.f;
 	PostureZ = 0.f;
 	FovBoost = 0.f;
+	ChasePull = 0.f;
 }
 
 void ARidePawn::Place()
@@ -1998,15 +2000,21 @@ void ARidePawn::Place()
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.02f, 0.14f), FVector2f(0.f, 6.5f), Grade)
 		    : 0.f;
 		ClimbPitch = FMath::Lerp(ClimbPitch, ClimbPitchWant, 1.f - FMath::Exp(-Dt / 0.8f));
-		// Speed-responsive FOV widening in Cockpit & Chase, tau = 0.8 s, scaled by the Motion setting
-		// (the user, 1 Dec: "combine it with the motion option"): at Medium +0 at <=4 m/s (14 km/h)
-		// to +8 deg at >=16 m/s (58 km/h); none at Off, half at Low, 1.5x at High. It began at
-		// 7 m/s and topped at 6.5 deg, too little to notice at a usual pace.
+		// Speed sense, tau = 0.8 s, scaled by the Motion setting (the user, 1 Dec: "combine it with
+		// the motion option"): 0 at <=4 m/s (14 km/h) to 1 at >=16 m/s (58 km/h); none at Off,
+		// half at Low, 1.5x at High. Over the bars the view widens, +8 deg at Medium (it was
+		// 6.5 deg from 7 m/s, too faint at a usual pace). Behind, the camera mostly drops back,
+		// ChasePullMax cm, as a chase camera that can't quite keep up, with a third of the widening
+		// (the user: "it may not even be FOV but just longitudinal distance").
 		static constexpr float FovScale[4] = {0.f, 0.5f, 1.f, 1.5f};
-		const float FovWant = (bMoves && (Seen == ERideView::Cockpit || Seen == ERideView::Chase))
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(4.f, 16.f), FVector2f(0.f, 8.f), Speed)
+		const float SpeedSense = bMoves
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(4.f, 16.f), FVector2f(0.f, 1.f), Speed)
 		        * FovScale[Profile.MotionLevel()]
 		    : 0.f;
+		const float FovWant = Seen == ERideView::Cockpit ? 8.f * SpeedSense
+		    : Seen == ERideView::Chase ? 2.7f * SpeedSense : 0.f;
+		const float PullWant = Seen == ERideView::Chase ? ChasePullMax * SpeedSense : 0.f;
+		ChasePull = FMath::Lerp(ChasePull, PullWant, 1.f - FMath::Exp(-Dt / 0.8f));
 		FovBoost = Seen == ERideView::Steady ? 0.f : FMath::Lerp(FovBoost, FovWant, 1.f - FMath::Exp(-Dt / 0.8f));
 	}
 	else
@@ -2172,7 +2180,7 @@ void ARidePawn::Place()
 	const FRotator ChaseLook(Head.Pitch * ChaseGrade + LookPitch + ChaseTilt, ChaseBaseYaw + LookYaw, 0.f);
 	const FVector Aim = RoadPos + FVector(0.f, 0.f, ChaseAim) +
 	                    RightRoad * (bFreeLook ? 0.f : FMath::Clamp(BikeLean * 1.5f, -25.f, 25.f));
-	const FVector Back = Aim - ChaseLook.Vector() * ChaseBack + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
+	const FVector Back = Aim - ChaseLook.Vector() * (ChaseBack + ChasePull) + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
 	SetActorLocationAndRotation(Back, ChaseLook);
 	// Lift bike 3.5 cm so the tires kiss the rendered road mesh cleanly without sinking into asphalt.
 	Bike->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, 3.5f), FRotator(Tip + BikeJudder, Head.Yaw, BikeRoll));
