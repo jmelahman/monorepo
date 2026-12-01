@@ -1151,8 +1151,92 @@ def _copy_kit_dir(out, subdir, name, albedo=None):
     shutil.copyfile(kit_file, dest)
     if albedo:
         _scale_kit_albedo(dest, albedo)
+    _lobby_glass(dest)
     out.meshes[name] = f"gltf:{name}"
     return True
+
+
+# The shop-window shader ("warm_glass") cuts glass into 1.5 m by 3.5 m rooms with pale blinds.
+# On the skyline towers' 6-8 m lobby panes that read as a black-and-white checkerboard, a
+# placeholder texture to Gemini (v203 feat_harbour, 2/10). Panes taller than this take the
+# tower's plain "glass" instead.
+LOBBY_PANE = 5.0  # m
+
+
+def _lobby_glass(path):
+    """Moves the warm_glass triangles taller than LOBBY_PANE in the glTF at `path` to a new
+    primitive on its "glass" material, when it has one."""
+    with open(path) as f:
+        doc = json.load(f)
+    names = [m.get("name") for m in doc.get("materials", [])]
+    if "warm_glass" not in names or "glass" not in names:
+        return
+    warm, glass = names.index("warm_glass"), names.index("glass")
+    blobs = [
+        base64.b64decode(b["uri"].split(",", 1)[1])
+        if b.get("uri", "").startswith("data:")
+        else None
+        for b in doc["buffers"]
+    ]
+
+    def read(i):
+        a = doc["accessors"][i]
+        v = doc["bufferViews"][a["bufferView"]]
+        n = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        dt = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}[a["componentType"]]
+        at = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.frombuffer(blobs[v["buffer"]], dt, a["count"] * n, at).reshape(-1, n)
+
+    extra, moved = bytearray(), 0
+
+    def add_indices(tris):
+        start = len(extra)
+        extra.extend(tris.astype(np.uint32).tobytes())
+        doc["bufferViews"].append(
+            {"buffer": len(doc["buffers"]), "byteOffset": start, "byteLength": len(extra) - start}
+        )
+        doc["accessors"].append(
+            {
+                "bufferView": len(doc["bufferViews"]) - 1,
+                "componentType": 5125,
+                "count": int(tris.size),
+                "type": "SCALAR",
+            }
+        )
+        return len(doc["accessors"]) - 1
+
+    for mesh in doc["meshes"]:
+        for prim in list(mesh["primitives"]):
+            if prim.get("material") != warm or "indices" not in prim:
+                continue
+            if (
+                blobs[doc["bufferViews"][doc["accessors"][prim["indices"]]["bufferView"]]["buffer"]]
+                is None
+            ):
+                continue
+            pos = read(prim["attributes"]["POSITION"])
+            tris = read(prim["indices"]).reshape(-1, 3)
+            ys = pos[tris][:, :, 1]
+            tall = ys.max(1) - ys.min(1) > LOBBY_PANE
+            if not tall.any():
+                continue
+            moved += int(tall.sum())
+            if tall.all():
+                prim["material"] = glass
+                continue
+            lobby = dict(prim, material=glass, indices=add_indices(tris[tall]))
+            prim["indices"] = add_indices(tris[~tall])
+            mesh["primitives"].append(lobby)
+    if not moved:
+        return
+    doc["buffers"].append(
+        {
+            "byteLength": len(extra),
+            "uri": "data:application/octet-stream;base64," + base64.b64encode(extra).decode(),
+        }
+    )
+    with open(path, "w") as f:
+        json.dump(doc, f)
 
 
 def _scale_kit_albedo(path, albedo):
