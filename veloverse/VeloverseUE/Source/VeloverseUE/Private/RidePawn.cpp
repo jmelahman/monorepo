@@ -127,8 +127,9 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		// atmosphere turned it red (the Sunset preset, removed 23 Nov). The evening's sun stood at 7
 		// degrees until the user (30 Nov) asked for it lighter, "like effectively an hour earlier.
 		// Still warm and near dusk, but enough light to see": 13 degrees, with a warmer light
-		// (DaylightFor) to keep it an evening.
-		static constexpr float Heights[3] = {10.f, 40.f, 13.f};
+		// (DaylightFor) to keep it an evening. Then (30 Nov, later) "a little later, a little
+		// closer to the previous time": 10 degrees.
+		static constexpr float Heights[3] = {10.f, 40.f, 10.f};
 		static constexpr float Turns[3] = {-70.f, 0.f, 70.f}; // degrees round from the route's own sun
 		W.Elevation = Heights[TimeOfDay - 1];
 		Azimuth += Turns[TimeOfDay - 1];
@@ -330,9 +331,8 @@ ARidePawn::ARidePawn()
 	Cockpit->SetMobility(EComponentMobility::Movable);
 	Cockpit->SetVisibility(false);
 
-	// Auto-headlight under the out-front computer mount: turns on automatically via live scene
-	// exposure (dusk, overcast/rain, tunnels, forest shade) and scales brightness to stay clearly
-	// visible on the road ahead.
+	// The headlight under the out-front computer mount: on with the street lamps (UpdateHeadlight),
+	// its brightness scaled to the scene's exposure to stay clearly visible on the road ahead.
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
@@ -3782,13 +3782,11 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-	// Hysteresis on live scene luminance so the beam doesn't flicker at shade edges, and stays
-	// cleanly off in bright midday sun while still triggering in dusk, rain, overcast & shade.
-	const float DarkThresh = HeadlightAlpha > 0.5f ? 3200.f : 2200.f;
-	const bool bDarkScene = SceneLum < DarkThresh;
-	const bool bWantLight = !bOnBackdrop &&
-	    (bDarkScene || Profile.TimeOfDay == 3 || Profile.Weather == 2 || Profile.Weather == 3 ||
-	     StretchName.Contains(TEXT("Greenwood")));
+	// On with the street lamps (the user, 30 Nov: "turn on the bike's front lamp the same time
+	// the street lamps are on"): ApplyWeather's MPC_Grass "Lamps", lit on a morning or an
+	// evening and half lit under thick cloud. Before, it lit on the scene's exposure, on evenings,
+	// in rain and anywhere on Greenwood, so it was off on a morning while the street lamps glowed.
+	const bool bWantLight = !bOnBackdrop && LampsSet > 0.2f;
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
 	// Scale candelas to scene luminance so the beam cuts cleanly onto the road in
