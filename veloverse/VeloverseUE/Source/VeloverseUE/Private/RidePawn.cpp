@@ -3703,6 +3703,7 @@ void ARidePawn::ApplyWeather()
 	if (Sun.IsValid())
 	{
 		Sun->SetIntensity(W.Lux);
+		SunLux = W.Lux;
 		Sun->SetVolumetricScatteringIntensity(D.Shafts);
 		Sun->SetUseTemperature(true);
 		Sun->SetTemperature(D.Temperature);
@@ -3936,14 +3937,12 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
 	}
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-	// A real bar light's hotspot: about 1,000 lumens in a 20-degree beam, 30,000 cd, so about
-	// 3,000 lux on the trail 3 m ahead. It reads in dusk, rain and deep shade and fades into a
-	// low sun. It used to scale with the scene's brightness (150,000-450,000 cd): its own pool
-	// raised that, so it ran to the cap, brighter than daylight, and the auto-exposure dropped
-	// the rest of a late-afternoon frame to night (h9z2's test rides, 1 Dec). At 30,000 cd the
-	// pool still clipped white ahead of the wheel in the evening storm and rain (h9z8), so it's
-	// a commuter light's 15,000 cd.
-	constexpr float PeakCandelas = 15000.f;
+	// A commuter light's 15,000 cd lights about 1,700 lux 3 m ahead: a clear pool at dusk and in the
+	// rain, but in daylight shade the view is exposed for the sun's tens of thousands of lux and the
+	// pool vanished (j5b's morning ride, 1 Dec: on, and no beam in deep shade). So by day it rises
+	// with the sun's lux, which the headlight can't feed back into. Scaling by the view's exposure
+	// did (h9z2): its own pool raised the exposure, it ran to its cap and the frame went dark.
+	const float PeakCandelas = FMath::Max(15000.f, HeadlightGain * SunLux);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 }
@@ -3977,6 +3976,7 @@ void ARidePawn::UpdateLampLights(float Dt)
 			}
 		}
 		FParse::Value(FCommandLine::Get(), TEXT("RideLampCd="), LampCandelas);
+		FParse::Value(FCommandLine::Get(), TEXT("RideHeadlightGain="), HeadlightGain);
 		constexpr int32 Lights = 10;
 		for (int32 I = 0; I < Lights && LampBulbs.Num() > 0; ++I)
 		{

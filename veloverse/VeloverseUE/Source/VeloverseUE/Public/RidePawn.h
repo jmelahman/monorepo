@@ -208,6 +208,8 @@ public:
 	Veloverse::FDockReveal Dock;
 	Veloverse::FDockReveal FreeLookHint;
 	int32 DockHover = -1; // the button under the pointer, or -1
+	// The bike computer again, sharp, over its place in the scene (Cockpit view; ARideHUD).
+	void DrawBikeScreen(class UCanvas* Canvas) const;
 	void NextTimeOfDay();
 	void NextWeather();
 	bool bFreeLook = false;
@@ -428,6 +430,9 @@ private:
 	bool bLampsFound = false;
 	float LampPickTimer = 0.f;
 	float LampCandelas = 2500.f; // -RideLampCd=
+	// The headlight's candelas per lux of sun (-RideHeadlightGain=), over its 15,000 cd floor.
+	float HeadlightGain = 2.f;
+	float SunLux = 0.f; // the sun's lux as ApplyWeather last set it
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
@@ -443,8 +448,6 @@ private:
 	void MakeRider();
 	void PoseBike();
 	bool HasBike() const;
-	// The bike computer again, sharp, over its place in the scene (Cockpit view; ARideHUD).
-	void DrawBikeScreen(class UCanvas* Canvas) const;
 	void FindWeather();
 	void ApplyWeather();
 	// The profile's settings: the units, the view, ERG and the grass's reach.
