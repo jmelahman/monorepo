@@ -575,8 +575,11 @@ def sea_material():
         shore_d = g.mask(sh, "r")
         depth = g.mask(sh, "g")
         # Shallow turquoise near beaches/coves transitioning smoothly to deep Atlantic blue
-        shallow_col = g.const((0.032, 0.145, 0.155))
-        colour = g.lerp(shallow_col, deep_col, g.saturate(g.mul(depth, 1.4)))
+        # Turquoise only in the first metre or so: the lake off the sea wall is 1-2 m deep in
+        # shore_dist (G about 0.2), and at depth x 1.4 read cyan for hundreds of metres (v203
+        # feat_harbour, Gemini). The shallows a little less saturated, too.
+        shallow_col = g.const((0.03, 0.115, 0.12))
+        colour = g.lerp(shallow_col, deep_col, g.saturate(g.mul(depth, 5.0)))
         # Calm rolling white breaking surf hugging the shoreline (MaterialExpressionSine has
         # period=1.0, so keep time & spatial frequency low to avoid strobe/TSR flashing).
         foam_noise = g.world_noise(0.008, 0.0, 1.0, 3)
