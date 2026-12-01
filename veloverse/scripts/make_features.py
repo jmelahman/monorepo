@@ -1584,7 +1584,11 @@ def revetment(out, road):
 # where the cut falls 25-45 m to the sea they hung in the air (Gemini: sea_cliffs 1/10), while
 # the granite stood up to 23 m over the road. Short drops take the coastal slab, tall ones the
 # granite, and drops past one granite's reach stack a second under it.
-CLIFF_EVERY = 14
+CLIFF_EVERY = (6, 10)  # m between slabs, at random: 14 apart, each square to the sea with one
+# top line, they read as a row of posts (v200 sea_cliffs, 30 Nov); closer, turned and set at
+# different heights and depths, they overlap into one broken face.
+CLIFF_YAW = 35.0  # degrees either way off square to the sea
+CLIFF_DROP_VARY = 2.5  # m: a slab's top falls up to this much further under the shoulder
 CLIFF_SET = 17.0
 CLIFF_SINK = 1.5
 CLIFF_TOP = 0.6
@@ -1619,18 +1623,21 @@ def sea_cliffs(out, g, road, rng, taken):
         d = np.gradient(xyz[:, :2], axis=0)
         d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
         right = np.column_stack([-d[:, 1], d[:, 0]]) * side
-        for k in range(0, len(xyz), CLIFF_EVERY):
-            if not cliff[k]:
+        k = 0
+        while k < len(xyz):
+            k += int(rng.integers(CLIFF_EVERY[0], CLIFF_EVERY[1] + 1))
+            if k >= len(xyz) or not cliff[k]:
                 continue
-            reach = CLIFF_SET + float(rng.uniform(-2.0, 3.0))
+            reach = CLIFF_SET + float(rng.uniform(-3.0, 4.5))
             x, y = xyz[k, :2] + right[k] * reach
             if float(road.dist(x, y)) < 12.0:
                 continue
             base = float(g.z(x, y)) - CLIFF_SINK
-            drop = float(xyz[k, 2]) - CLIFF_TOP - base
+            drop = float(xyz[k, 2]) - CLIFF_TOP - float(rng.uniform(0, CLIFF_DROP_VARY)) - base
             if drop < CLIFF_MIN_DROP + CLIFF_SINK:
                 continue
-            yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + float(rng.uniform(-15, 15))
+            turn = float(rng.uniform(-CLIFF_YAW, CLIFF_YAW))
+            yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + turn
             for mesh, sc, up in _cliff_stack(drop):
                 out.add(
                     "Cliffs",
@@ -1640,8 +1647,8 @@ def sea_cliffs(out, g, road, rng, taken):
                     base + up,
                     yaw + float(rng.uniform(-8, 8)),
                     sc,
-                    float(rng.uniform(-4, 4)),
-                    float(rng.uniform(-4, 4)),
+                    float(rng.uniform(-6, 6)),
+                    float(rng.uniform(-12, 12)),
                     mark=(100, 96, 92),
                 )
                 placed += 1
