@@ -1783,25 +1783,39 @@ def feature_materials():
     """features.json's paints as instances of one plain, two-sided master (thin blades, cables
     and open girders show either face), built before the level loads like the other dressing.
     Returns {slot name: instance}, empty without features."""
+    out = {}
+    for _ in feature_material_steps(out):
+        pass
+    return out
+
+
+def feature_material_steps(out):
+    """feature_materials() across frames: fills `out`, yielding after each graph material. All
+    of them with the road's and the dressing's in one frame (about 6 minutes of compiles) failed
+    the Vulkan bindless-descriptor assert (h9t_user_notes_v206, 30 Nov), as one-frame imports
+    had (engine notes)."""
     spec = _features()
     if not spec:
-        return {}
+        return
     folder = f"{LEVEL.rsplit('/', 1)[0]}/Features"
     g = lib.Graph("M_FeaturePaint", folder)
     colour = g.param("colour", (0.5, 0.5, 0.5))
     g.output(colour, rough=g.param("rough", 0.6), metallic=g.param("metal", 0.0), specular=0.4)
     master = g.finish(two_sided=True)
+    yield
     warm_glass = _feature_shop_glass(folder)
-    out = {}
+    yield
     for slot, (r, gr, b, rough, metal) in spec["paints"].items():
         if slot == "concrete":
             out[slot] = _feature_concrete(folder)
+            yield
             continue
         if slot == "warm_glass":
             out[slot] = warm_glass
             continue
         if slot == "asphalt":
             out[slot] = _feature_asphalt(folder)
+            yield
             continue
         out[slot] = lib.instance(
             f"MI_Feature_{slot}",
@@ -1812,7 +1826,7 @@ def feature_materials():
         )
     for slot, (source, metres, tint) in spec.get("textures", {}).items():
         out[slot] = _feature_textured(slot, source, metres, tint, folder)
-    return out
+        yield
 
 
 def _feature_textured(slot, source, metres, tint, folder):
@@ -2356,18 +2370,26 @@ def main():
     if STAGE == "dress":
         island.FOLDER = FOLDER
         road = path = trail = rounds = water = horizon = dressing = paints = None
-        if _want("roads"):  # the materials before the level loads: no compile with them in view
+        # The materials before the level loads (no compile with them in view), a frame apart:
+        # all in one frame failed a Vulkan bindless-descriptor assert (h9t, 30 Nov).
+        if _want("roads"):
             road = road_material()
+            yield
             path = path_instance(path_material()) if _has_paths() else None
             if os.environ.get("OC_PATH") == "road":  # bisecting: the path pieces as road
                 path = None
+            yield
             trail = trail_materials() if _has_trail() else None
+            yield
             rounds = roundabout_materials() if _has_roundabouts() else None
             water = sea_material()
             horizon = far_material()
+            yield
             dressing = dressing_materials()
+            yield
         if _want("features"):
-            paints = feature_materials()
+            paints = {}
+            yield from feature_material_steps(paints)
         yield
         world = undress()
     else:
@@ -2378,7 +2400,9 @@ def main():
         water = sea_material()
         horizon = far_material()
         dressing = dressing_materials()
-        paints = feature_materials()
+        yield
+        paints = {}
+        yield from feature_material_steps(paints)
         yield
         world = fresh_level(ground)
     yield
