@@ -3703,14 +3703,21 @@ void ARidePawn::ApplyWeather()
 		float Noon = 0.6f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideCloudLift="), Noon);
 		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.45f, 1.f), W.Elevation);
-		const float Lift = Noon * ByDay * Cloud;
+		// The evening's clear sky: the sun's 13 degrees reach the land much dimmer through the air
+		// than the 72k lux the exposure reads, so the 30 Nov hour-earlier evening still came out
+		// near night away from the sun (out/ride_evening_new). Open it up; -RideEveningLift= tries
+		// other stops.
+		float Eve = 0.6f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
+		const bool bEvening = !bOwn && Profile.Weather < 2 && Profile.TimeOfDay == 3;
+		const float Lift = Noon * ByDay * Cloud + (bEvening ? Eve : 0.f);
 		if (Camera && !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f))
 		{
 			CloudLift = Lift;
 			FPostProcessSettings Plain;
 			CameraLook(Plain);
 			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
-			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
+			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud and evening lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
 		}
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known
