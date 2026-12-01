@@ -475,10 +475,10 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float MiniW = FMath::Clamp(ListW * 0.28f, 96.f, 170.f);
 	const float MiniX = Margin + ListW - 24.f - MiniW;
 	const float TextMaxW = FMath::Max(120.f, MiniX - (Margin + 24.f) - 14.f);
-	// Compact cards (76 px, 84 px step) so all built-in routes fit under the Routes / My routes
-	// switcher without overflowing or scrolling (the user, 1 Dec).
+	// Sized so 8 cards (8 * 106 - 10 = 838 px) fill the 844 px sidebar cleanly and align with the
+	// bottom of the right-hand elevation profile without overflowing (the user, 1 Dec).
 	const float ListTop = 200.f, ListBottom = 1044.f, ListH = ListBottom - ListTop;
-	const float CardH = 76.f, RowStep = 84.f;
+	const float CardH = 96.f, RowStep = 106.f;
 	RouteListScrollMax = FMath::Max(0.f, Order.Num() * RowStep - (RowStep - CardH) - ListH);
 	if (Chosen != RouteListScrollFor)
 	{
@@ -517,11 +517,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		P.Round(Margin, Y, ListW, CardH, 12.f,
 		        bOn ? WithAlpha(C.Accent, 0.12f) : WithAlpha(Night, 0.55f + 0.2f * L));
 		P.Border(Margin, Y, ListW, CardH, 12.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
-		P.Text(Margin + 22.f, Y + 32.f, P.Fit(S->Title, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
+		P.Text(Margin + 22.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
 		const FString Sub = FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0),
 		                                    *Thousands(U::Height(S->Climb)), U::HeightUnit(),
 		                                    S->bClosed ? TEXT("") : TEXT(" · one way"));
-		P.Text(Margin + 22.f, Y + 56.f, P.Fit(Sub, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
+		P.Text(Margin + 22.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
 		if (S->Heights.Num() > 1)
 		{
 			float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
@@ -540,16 +540,16 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 					const float From = S->Islands[K].Key;
 					const float To = K + 1 < S->Islands.Num() ? S->Islands[K + 1].Key : 1.f;
 					const FLinearColor Col = IslandColour(S->Islands[K].Value);
-					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 18.f, MiniW, 40.f, Lo, HiPlot,
+					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot,
 					                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
-					P.Area(Span, Y + 58.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
+					P.Area(Span, Y + 74.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
 					P.Lines(Span, WithAlpha(Col, bOn ? 1.f : 0.85f), 1.8f);
 				}
 			}
 			else
 			{
-				const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 18.f, MiniW, 40.f, Lo, HiPlot);
-				P.Area(Line, Y + 58.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
+				const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot);
+				P.Area(Line, Y + 74.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
 				P.Lines(Line, bOn ? C.Accent : InkA(0.5f), 1.6f);
 			}
 		}
@@ -756,10 +756,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 
 	// Beside the map: the numbers, the islands, where to start and the way in.
 	const float Dx = MapX + Mw + ColGapDetail, Dw = FMath::Max(RightEdge - Dx, 220.f);
-	const float StatSz = FMath::Clamp(Dw * 0.082f, 26.f, 44.f);
+	const float StatSz = FMath::Clamp(Dw * 0.068f, 24.f, 38.f);
 	Stat(P, Dx, 304.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
-	Stat(P, Dx + Dw / 3.f, 304.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
-	Stat(P, Dx + 2.f * Dw / 3.f, 304.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
+	Stat(P, Dx + Dw * 0.25f, 304.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
+	Stat(P, Dx + Dw * 0.50f, 304.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
+	Stat(P, Dx + Dw * 0.75f, 304.f, FString::Printf(TEXT("%.1f"), S->MaxGrade), TEXT("%"), TEXT("Max grade"), StatSz);
 	Label(P, Dx, 378.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
 	float Bx = Dx;
 	for (const TPair<FString, float>& Share : Shares)
@@ -1011,6 +1012,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 	}
 	Label(P, Ex, Ey - 16.f, TEXT("Elevation"));
+	if (S->AvgClimbGrade > 0.1f)
+	{
+		P.Text(RightEdge, Ey - 16.f,
+		       FString::Printf(TEXT("AVG CLIMB %.1f%% · MAX %.1f%%"), S->AvgClimbGrade, S->MaxGrade),
+		       P.Font("Bold", 13.f, 0.12f), Muted, EAlign::Right);
+	}
 }
 
 // ---- Trainer and sensors -------------------------------------------------------------------------
@@ -2166,7 +2173,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	URideMenu* M = &C.Menu;
 	const ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.7f);
-	const float RightEdge = C.W - 48.f;
+	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
+	const float RightEdge = C.W - Margin;
 	const bool bAfterRide = Pawn && Pawn->bStarted;
 
 	if (!bAfterRide)
@@ -2220,9 +2228,9 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	auto RightButton = [&](const TCHAR* Key, const FString& Text, EButton Style, TFunction<void()> Click,
 	                       const TCHAR* Icon)
 	{
-		const float Bw = C.ButtonWidth(Text, 16.f, Icon != nullptr, 20.f);
+		const float Bw = C.ButtonWidth(Text, 15.f, Icon != nullptr, 18.f);
 		Bx -= Bw;
-		C.Button(Key, Bx, 56.f, Bw, 48.f, Text, Style, MoveTemp(Click), Icon, 16.f);
+		C.Button(Key, Bx, 48.f, Bw, 44.f, Text, Style, MoveTemp(Click), Icon, 15.f, false, 10.f);
 		Bx -= 12.f;
 	};
 	if (bAfterRide)
@@ -2319,7 +2327,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	}
 	if (!Review.bValid)
 	{
-		P.Text(X0, 140.f, TEXT("No ride to show"), P.Serif(56.f), Ink);
+		P.Text(X0, bAfterRide ? 140.f : 172.f, TEXT("No ride to show"), P.Serif(56.f), Ink);
 		return;
 	}
 	const Veloverse::FSummary& S = Review.Summary;
@@ -2328,15 +2336,15 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	{
 		Kicker += TEXT(" · ") + Review.Islands;
 	}
-	// A ride over several routes ("A, then B") steps the title down before it cuts the last route.
-	// TitleY sits below the Y=56..104 top-right button strip, so it has the full right pane width.
-	const float TitleY = bAfterRide ? 140.f : 148.f;
+	// Align the title's cap-top inline with the left sidebar top (ListTop = 128 -> baseline ~172
+	// for 56 px Serif), leaving clean clearance below the Y=48..92 header buttons (the user, 1 Dec).
 	const float TitleRoom = FMath::Max(RightEdge - X0 - (bAfterRide ? 340.f : 24.f), 260.f);
 	float TitleSize = 56.f;
 	while (TitleSize > 36.f && P.Width(Review.Route, P.Serif(TitleSize)) > TitleRoom)
 	{
 		TitleSize -= 4.f;
 	}
+	const float TitleY = bAfterRide ? 140.f : (ListTop + TitleSize * 0.78f);
 	const float Tw = P.Text(X0, TitleY, P.Fit(Review.Route, P.Serif(TitleSize), TitleRoom), P.Serif(TitleSize), Ink);
 	FString Saved;
 	if (Review.bJustRidden)
@@ -2365,7 +2373,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 
 	// Scrollable right-hand detail viewport (totals, traces, power zones, HR/cadence, best efforts).
 	const float DetailW = FMath::Max(RightEdge - X0, 420.f);
-	const float ScrollTop = bAfterRide ? 176.f : 196.f;
+	const float ScrollTop = bAfterRide ? 176.f : 216.f;
 	const float ScrollBottom = 1044.f;
 	const float ScrollH = ScrollBottom - ScrollTop;
 	const float ScrollY = FMath::Clamp(ReviewScroll, 0.f, FMath::Max(ReviewScrollMax, 0.f));
@@ -2866,7 +2874,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		const FString ImportLabel = TEXT("Import .zwo, .erg, .mrc");
 		const float ImportW = C.ButtonWidth(ImportLabel, 15.f, true, 18.f);
 		const float ImportX = RightEdge - ImportW;
-		C.Button(TEXT("wk_import"), ImportX, 50.f, ImportW, 44.f, ImportLabel, EButton::Outline,
+		C.Button(TEXT("wk_import"), ImportX, 48.f, ImportW, 44.f, ImportLabel, EButton::Outline,
 		         [M, Pawn]
 		         {
 			         const FString Dir = ARidePawn::WorkoutsFolder();
@@ -2879,14 +2887,14 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		const FString MakeLabel = TEXT("Make a workout");
 		const float MakeW = C.ButtonWidth(MakeLabel, 15.f, false, 22.f);
 		const float MakeX = ImportX - 12.f - MakeW;
-		C.Button(TEXT("wk_make"), MakeX, 50.f, MakeW, 44.f, MakeLabel, EButton::Outline, [M] { M->OpenBuilder(nullptr); },
+		C.Button(TEXT("wk_make"), MakeX, 48.f, MakeW, 44.f, MakeLabel, EButton::Outline, [M] { M->OpenBuilder(nullptr); },
 		         nullptr, 15.f, false, 10.f);
 
 		// It opens the rider settings, where FTP is set: a chevron after it says it goes somewhere.
 		const FString FtpText = FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp);
 		const float FtpW = C.ButtonWidth(FtpText, 15.f, true, 18.f);
 		const float FtpX = MakeX - 12.f - FtpW;
-		C.Button(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f, FtpText, EButton::Outline,
+		C.Button(TEXT("wk_ftp"), FtpX, 48.f, FtpW, 44.f, FtpText, EButton::Outline,
 		         [M]
 		         {
 			         M->Tab = ERideSettingsTab::Rider;

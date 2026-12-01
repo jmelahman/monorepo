@@ -1212,6 +1212,21 @@ void URideMenu::SurveyRoutes()
 		{
 			S.Climb += FMath::Max(0.f, Track->Height(At) - Track->Height(At - 1000.f)) / 100.f;
 		}
+		// Sustained max grade & average uphill grade over 100 m windows (10000 cm) so single-vertex
+		// seam kinks don't inflate the displayed max grade.
+		double ClimbGradeSum = 0.0;
+		int32 ClimbGradeCount = 0;
+		for (float At = 10000.f; At < Length; At += 5000.f)
+		{
+			const float GradePct = (Track->Height(At) - Track->Height(At - 10000.f)) / 10000.f * 100.f;
+			S.MaxGrade = FMath::Max(S.MaxGrade, GradePct);
+			if (GradePct >= 1.0f)
+			{
+				ClimbGradeSum += GradePct;
+				++ClimbGradeCount;
+			}
+		}
+		S.AvgClimbGrade = ClimbGradeCount > 0 ? static_cast<float>(ClimbGradeSum / ClimbGradeCount) : 0.f;
 		constexpr int32 Columns = 240;
 		for (int32 I = 0; I < Columns; ++I)
 		{

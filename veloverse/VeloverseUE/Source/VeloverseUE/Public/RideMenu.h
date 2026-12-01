@@ -120,7 +120,7 @@ private:
 	{
 		TWeakObjectPtr<const URideTrack> Track;
 		FString Title, Blurb;
-		float Km = 0.f, Climb = 0.f, Highest = 0.f;
+		float Km = 0.f, Climb = 0.f, Highest = 0.f, MaxGrade = 0.f, AvgClimbGrade = 0.f;
 		TArray<float> Heights;                 // metres, evenly along the route
 		TArray<TPair<float, FString>> Islands; // where each island's stretch starts, as shares of the route
 		TArray<FVector2f> Map;                 // the road in map pixels
@@ -269,7 +269,7 @@ private:
 	struct FRoutePreview
 	{
 		bool bOk = false; // a way through every stop
-		float Km = 0.f, Climb = 0.f, Highest = 0.f;
+		float Km = 0.f, Climb = 0.f, Highest = 0.f, MaxGrade = 0.f, AvgClimbGrade = 0.f;
 		TArray<float> Heights;                   // 240 columns along it
 		TArray<TPair<float, FString>> Islands;   // (share along it, island)
 		TArray<FVector2f> Map;                   // on the map, every 25 m

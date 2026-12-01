@@ -131,13 +131,9 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 	if (TimeOfDay >= 1 && TimeOfDay <= 3)
 	{
 		// Morning, Midday, Evening. Morning and evening differ in the air and colour too
-		// (DaylightFor); the evening's sun sits lower, for longer shadows. Below about 3 degrees the
-		// atmosphere turned it red (the Sunset preset, removed 23 Nov). The evening's sun stood at 7
-		// degrees until the user (30 Nov) asked for it lighter, "like effectively an hour earlier.
-		// Still warm and near dusk, but enough light to see": 13 degrees, with a warmer light
-		// (DaylightFor) to keep it an evening. Then (30 Nov, later) "a little later, a little
-		// closer to the previous time": 10 degrees.
-		static constexpr float Heights[3] = {10.f, 40.f, 10.f};
+		// (DaylightFor); evening sits lower (6.5 deg, 1 Dec: "later and warmer") for deeper golden
+		// shadows while staying above the ~3 deg red-atmosphere cutoff.
+		static constexpr float Heights[3] = {10.f, 40.f, 6.5f};
 		static constexpr float Turns[3] = {-70.f, 0.f, 70.f}; // degrees round from the route's own sun
 		W.Elevation = Heights[TimeOfDay - 1];
 		Azimuth += Turns[TimeOfDay - 1];
@@ -200,10 +196,9 @@ FDaylight DaylightFor(int32 TimeOfDay, float Elevation)
 	}
 	if (TimeOfDay == 3)
 	{
-		// 4300 K with a (1, 0.86, 0.72) sky turned everything one orange (out/qa/daytime, 23 Nov).
-		// 4400 K and a warmer sky than the old 4700 K's: the sun rose from 7 to 13 degrees (30 Nov),
-		// and "we're aiming for best looks, not most realistic looks" (the user).
-		return {4400.f, FLinearColor(1.0f, 0.91f, 0.80f), 2.8f, 1.5f, FColor(255, 232, 206), 0.f};
+		// Later, warmer golden-hour evening (1 Dec, user: "make evening later and warmer too"):
+		// 3900 K amber sun, warm sky bounce, golden haze and stronger shafts at 6.5 deg elevation.
+		return {3900.f, FLinearColor(1.0f, 0.87f, 0.72f), 3.2f, 1.7f, FColor(255, 218, 178), 0.f};
 	}
 	// The route's own sky and midday: by the sun's height, as before.
 	const bool bLow = Elevation <= 16.f;
@@ -3950,7 +3945,7 @@ void ARidePawn::ApplyWeather()
 		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
 		// fill smoothly at low sun so shaded riders and woods stay readable without flattening midday.
 		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
-		const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.55f;
+		const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.15f;
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
 		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
@@ -4101,30 +4096,22 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-	// On for the whole ride, a daytime running light, and the lighting decides how much it shows:
-	// a pool in shade, under the deck and at dusk, next to nothing in full sun. Switching it by the
-	// sun's height and the view's exposure missed shade on any ride: the user (1 Dec) had it off
-	// "in a long dark shadow" on a morning, and Auto's own time of day can keep the sun high, while
-	// sunlit road or sky in view held the exposure over the dark threshold.
-	const float DarkThresh = 2200.f; // the old switch's threshold, logged for comparison
-	const bool bWantLight = !bOnBackdrop;
+	// Only switch the bike headlight on in low light (evening, overcast/rain, sun < 9 deg, or a
+	// genuinely dark scene), not as an always-on daytime light (user feedback, 1 Dec).
+	const float DarkThresh = 2200.f;
+	const bool bLowLight = (Profile.TimeOfDay == 3) || (Profile.Weather >= 2) || (SunHigh < 9.f) || (SceneLum < DarkThresh);
+	const bool bWantLight = !bOnBackdrop && bLowLight;
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	if (bWantLight != bHeadlightWanted)
 	{
-		// Each switch, with why: the user (1 Dec) saw it off on a morning in a long shadow.
 		bHeadlightWanted = bWantLight;
-		UE_LOG(LogTemp, Display, TEXT("RIDE headlight %s: lamps %.2f, scene %.0f (dark under %.0f)%s"),
-		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SceneLum, DarkThresh,
+		UE_LOG(LogTemp, Display, TEXT("RIDE headlight %s: lamps %.2f, sun %.1f, scene %.0f (dark under %.0f)%s"),
+		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SunHigh, SceneLum, DarkThresh,
 		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
 	}
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-	// A commuter light's 15,000 cd lights about 1,700 lux 3 m ahead: a clear pool at dusk and in the
-	// rain, but in daylight shade the view is exposed for the sun's tens of thousands of lux and the
-	// pool vanished (j5b's morning ride, 1 Dec: on, and no beam in deep shade). So by day it rises
-	// with the sun's lux, which the headlight can't feed back into. Scaling by the view's exposure
-	// did (h9z2): its own pool raised the exposure, it ran to its cap and the frame went dark.
-	const float LowSun = 1.f - FMath::SmoothStep(14.f, 26.f, SunHigh);
-	const float PeakCandelas = FMath::Max(45000.f, HeadlightGain * SunLux * LowSun);
+	// Tasteful 16,000 cd commuter beam (previously 45k floor + 14*SunLux = ~1M cd in daytime!).
+	const float PeakCandelas = FMath::Max(0.f, 16000.f * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.

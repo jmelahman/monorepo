@@ -435,8 +435,8 @@ private:
 	// Street lamp downward spotlight intensity (-RideLampCd=): 40,000 cd (~1,480 lux at 5.2 m)
 	// reads as a warm pool on wet storm/evening asphalt under physical exposure.
 	float LampCandelas = 40000.f; // -RideLampCd=
-	// The headlight's candelas per lux of sun (-RideHeadlightGain=), over its 45,000 cd floor.
-	float HeadlightGain = 14.f;
+	// Headlight intensity scale (-RideHeadlightGain=, default 1.0 -> 16,000 cd).
+	float HeadlightGain = 1.f;
 	float SunLux = 0.f; // the sun's lux as ApplyWeather last set it
 	bool bHeadlightLevelLogged = false;
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
