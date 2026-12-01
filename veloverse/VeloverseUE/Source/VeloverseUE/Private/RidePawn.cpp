@@ -3837,9 +3837,12 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	const bool bWantLight = !bOnBackdrop && (LampsSet > 0.2f || SceneLum < DarkThresh);
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-	// Scale candelas to scene luminance so the beam cuts cleanly onto the road in
-	// dusk, rain, overcast, and deep forest canopy without washing out.
-	const float PeakCandelas = FMath::Clamp(SceneLum * 120.f, 150000.f, 450000.f);
+	// A real bar light's hotspot: about 1,000 lumens in a 20-degree beam, 30,000 cd, so about
+	// 3,000 lux on the trail 3 m ahead. It reads in dusk, rain and deep shade and fades into a
+	// low sun. It used to scale with the scene's brightness (150,000-450,000 cd): its own pool
+	// raised that, so it ran to the cap, brighter than daylight, and the auto-exposure dropped
+	// the rest of a late-afternoon frame to night (h9z2's test rides, 1 Dec).
+	constexpr float PeakCandelas = 30000.f;
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 }
