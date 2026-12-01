@@ -101,7 +101,9 @@ const FVector CockpitCamera(-27.f, 0.f, 112.f);
 // behind them: the Pedal effort's eye point, (0.408, 0, 1.375) m from the bottom bracket's ground
 // (rider/README.md). Before the rider, the eyes were a guess at 18 cm ahead and 150 cm up.
 const FVector PartsOrigin(-40.8f, 0.f, 0.f);
-constexpr float CockpitTilt = -8.f;
+// The rider's eyes and over-the-bars views look this far below the road's grade: -5 since
+// 30 Nov, from -8 (the user: "increase the head view angle a few degrees up").
+constexpr float CockpitTilt = -5.f;
 
 // A mesh by path, or none when it isn't in the project: no warning for a bike not yet made.
 UStaticMesh* MeshAt(const TCHAR* Path)
