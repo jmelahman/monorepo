@@ -1528,7 +1528,9 @@ def deck_garden(out, rng, at, beds, lamps):
                 )
                 counts["prairie"] += 1
             for s in rng.uniform(s0, s1, int(length * width * DECK_BLADES)):
-                q, z = spot(s, side, rng.uniform(DECK_BED[0] + 0.05, DECK_BED[1] - 0.05))
+                q, z = spot(
+                    s, side, rng.uniform(DECK_BED[0], DECK_BED[1] - 0.05)
+                )  # to the kerb (v201)
                 v = "ABC"[int(rng.integers(3))]
                 sc = float(rng.uniform(0.7, 1.1))
                 out.add(
@@ -3041,7 +3043,8 @@ TEXTURES = {
     # The town's parkway (main_street): turf under its blades, darker than the yards' as the
     # blades' roots are (AGENTS.md rule 2), and the edger's soil seam along the concrete.
     # (0.62, 0.66, 0.5) read tan between the blades (v199, Gemini 3/10): the blades' own green.
-    "turf": ["leafy_grass", 1.0, [0.4, 0.6, 0.26]],
+    # (0.4, 0.6, 0.26) still read pale lime in the sun beside the darker blades (v201, Gemini).
+    "turf": ["leafy_grass", 1.0, [0.28, 0.43, 0.18]],
     "soil": ["brown_mud", 0.8, [0.75, 0.7, 0.65]],
 }
 # Each island's hamlet: its stretch on the default ride, the walls and roof its cottages take,
