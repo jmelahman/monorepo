@@ -320,10 +320,11 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 		NextWoodBirdSec -= ChunkSec;
 		if (NextWoodBirdSec <= 0.f)
 		{
-			// Natural, unhurried spacing (5.5..13.5 s, slightly sparser at higher speeds).
+			// Unhurried spacing, 14..32 s, sparser at speed: at 5.5..13.5 s the woods never went
+			// quiet ("too many birds", the 1 Dec QA notes).
 			const float SpeedSlow = FMath::Lerp(1.0f, 1.45f, FMath::Clamp((SmoothSpeed - 5.f) / 10.f, 0.f, 1.f));
 			const float DensityScale = FMath::Lerp(1.35f, 0.85f, FMath::Clamp((ForestProx - 0.22f) / 0.78f, 0.f, 1.f));
-			NextWoodBirdSec = (5.5f + 8.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale;
+			NextWoodBirdSec = (14.0f + 18.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale;
 
 			if (FActiveVoice* Voice = FindFreeVoice())
 			{
@@ -353,7 +354,7 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 				Voice->Clip = &BirdWood[Pick];
 				Voice->Pos = 0.0;
 				Voice->Rate = 0.94 + 0.13 * static_cast<double>(0.5f + 0.5f * NextRand());
-				Voice->BaseGain = 0.24f * FMath::Clamp(ForestProx * 1.25f, 0.35f, 1.f) * (1.f - SmoothRain * 3.f);
+				Voice->BaseGain = 0.18f * FMath::Clamp(ForestProx * 1.25f, 0.35f, 1.f) * (1.f - SmoothRain * 3.f);
 				Voice->WorldPos = Cur.ListenerPos + FVector(Dir2D.X * DistM * 100.f, Dir2D.Y * DistM * 100.f, HeightM * 100.f);
 				Voice->LpState = 0.f;
 			}
@@ -366,7 +367,7 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 		NextGullSec -= ChunkSec;
 		if (NextGullSec <= 0.f)
 		{
-			NextGullSec = 13.0f + 15.0f * (0.5f + 0.5f * NextRand());
+			NextGullSec = 26.0f + 30.0f * (0.5f + 0.5f * NextRand());
 			if (FActiveVoice* Voice = FindFreeVoice())
 			{
 				int32 Pick = static_cast<int32>(Rng & 1u);
@@ -817,7 +818,10 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 		// Master stereo mix with per-category volume gains and gentle soft-clip saturation
 		const float Master = FMath::Clamp(Cur.MasterGain, 0.f, 1.5f);
-		const float BikeMix = FMath::Clamp(Cur.BikeGain, 0.f, 1.5f);
+		// The bike's slider at 100% is 0.8 of the old level: it sat a little loud over the
+		// world (the 1 Dec QA notes), and a trim here reaches saved profiles too.
+		constexpr float BikeTrim = 0.8f;
+		const float BikeMix = BikeTrim * FMath::Clamp(Cur.BikeGain, 0.f, 1.5f);
 		const float AmbMix = FMath::Clamp(Cur.AmbienceGain, 0.f, 1.5f);
 		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireL +
