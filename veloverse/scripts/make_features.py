@@ -1299,9 +1299,41 @@ DECK_SPAN_TOP = 5.25
 DECK_SLAB = 3.9  # m half-width
 DECK_WALK = 2.5  # m of sidewalk each side of a street under a span
 DECK_KIT_RUN = 9  # walls in a row of one kit before it changes
+# Its planting beds (the user, 30 Nov: "there should be strips of grass along the sides and
+# trees/shrubs should mostly occlude the city"), as the 606's: turf from DECK_BED[0] m off the
+# centre (the trail's 1.75 m half and its rubber shoulder) to DECK_BED[1] (inside the walls, where
+# make_world_level's deck rails now stand), DECK_BED_UP m proud of the trail, under short blades,
+# prairie perennials and grasses, shrubs, and a small tree every DECK_TREE_EVERY m, alternating
+# sides; none on the steel spans, nor at the trail's lamps.
+DECK_BED = (2.0, 3.6)
+DECK_BED_UP = 0.04
+DECK_TREE_EVERY = 11.0
+DECK_SHRUB_EVERY = 3.0  # m along each side
+DECK_PRAIRIE = 1.2  # a square metre
+DECK_BLADES = 18.0  # a square metre
+DECK_PRAIRIE_KINDS = [
+    (f"{MS}/shared/{k}/SM_{k}_Var{v}", sc)
+    for k, vs, sc in (
+        ("goldenrods", "ABCDEFGH", (0.8, 1.2)),
+        ("butterfly_weed", "ABCDEFGH", (0.9, 1.3)),
+        ("great_brome", "ABCDEFG", (0.9, 1.2)),
+        ("evening_primrose", "ABCDEF", (0.8, 1.1)),
+    )
+    for v in vs
+]
+DECK_SHRUBS = [f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_Var{v}" for v in "ABCDEFGHI"] + [
+    f"{MS}/shared/european_spindle/SM_european_spindle_Var{v}" for v in "ABCDEFGHIJ"
+]
+DECK_TREES = (  # (meshes, root sink m at scale 1), as the Lakefront's parkway trees
+    (("/Game/Trees/birch/Birch",), -0.18),
+    (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
+    (("/Game/Trees/birch/Birch_21",), -0.18),
+    (("/Game/Trees/birch/Birch_31",), -0.18),
+    (("/Game/Trees/birch/Birch_41",), -0.18),
+)
 
 
-def deck_trail(out, g, road, taken):
+def deck_trail(out, g, road, taken, rng):
     """The raised trail's walls, spans and slab from routes.json "decks" (see DECK_WALL)."""
     if not road.decks:
         return
@@ -1314,11 +1346,19 @@ def deck_trail(out, g, road, taken):
         if _copy_kit_dir(out, "bloomingdale_kit", k)
     ]
     out.group("DeckTrail", cull=0)
+    out.group("DeckGarden", cull=0)
+    out.group("DeckTurf", cull=7000, shadows=False)  # as TownTurf
+    lamps = np.zeros((0, 2))
+    if os.path.exists(os.path.join(SRC, "trail.json")):
+        with open(os.path.join(SRC, "trail.json")) as f:
+            lamps = np.array([p[:2] for p in json.load(f).get("lamps", [])], float) / 100.0
+    lamps = cKDTree(lamps.reshape(-1, 2)) if len(lamps) else None
     streets = [
         (shapely.LineString(np.asarray(t["line"])[:, :2]), float(t["width"]))
         for t in road.city_streets
     ]
     walls = spans = 0
+    planted = {}
     for i, run in enumerate(road.decks):
         xy, z, up = run[:, :2], run[:, 2], run[:, 3]
         seg = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
@@ -1377,7 +1417,7 @@ def deck_trail(out, g, road, taken):
                 walls += 1
             taken.append((p[0], p[1], DECK_WALL + 1.0))
             out.clear.append([round(float(p[0]), 1), round(float(p[1]), 1), DECK_WALL + 2.0])
-        # The slab under the road, from wall to wall.
+        # The slab under the road, from wall to wall, and its beds' turf either side.
         mesh = gltf_writer.Mesh()
         part = mesh.part("concrete")
         pts = run[:, :3][::4]
@@ -1385,6 +1425,23 @@ def deck_trail(out, g, road, taken):
         local = [((x - o[0]) * 100, (y - o[1]) * 100, (zz - o[2]) * 100) for x, y, zz in pts]
         w = DECK_SLAB * 100
         sweep(part, local, [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
+        # Only where the deck stands up (us >= 1, as the walls), not on its spans.
+        beds = [
+            (a, b)
+            for a, b in edge_runs(up[::4] >= 1.0)
+            if b - a >= 2
+            and not any(lo < seg[::4][a] < hi or lo < seg[::4][b] < hi for lo, hi in open_)
+        ]
+        bed_in, bed_out, top = DECK_BED[0] * 100, DECK_BED[1] * 100, DECK_BED_UP * 100
+        for a, b in beds:
+            sub = local[a : b + 1]
+            for prof in (
+                [(bed_in, -3), (bed_in, top), (bed_out, top), (bed_out, -3)],
+                [(-bed_out, -3), (-bed_out, top), (-bed_in, top), (-bed_in, -3)],
+            ):
+                sweep(mesh.part("turf"), sub, prof, closed=True)
+        got = deck_garden(out, rng, at, [(seg[::4][a], seg[::4][b]) for a, b in beds], lamps)
+        planted = {k: planted.get(k, 0) + v for k, v in got.items()}
         out.gltf(f"deck_{i}", mesh)
         out.add("DeckTrail", f"deck_{i}", o[0], o[1], o[2], mark=(150, 150, 160))
         if i == 0:  # on the deck, looking along it
@@ -1392,7 +1449,85 @@ def deck_trail(out, g, road, taken):
             out.views.append(
                 ["feat_606_deck", [*(p - d * 12), zs + 1.6], [*(p + d * 40), zs + 1.0]]
             )
-    print(f"deck_trail: {len(road.decks)} runs, {walls} walls, {spans} spans", flush=True)
+    print(
+        f"deck_trail: {len(road.decks)} runs, {walls} walls, {spans} spans, {planted}", flush=True
+    )
+
+
+def edge_runs(mask):
+    """[(a, b)] the inclusive index runs where `mask` holds."""
+    m = np.r_[False, np.asarray(mask, bool), False].astype(int)
+    d = np.diff(m)
+    return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1, strict=True))
+
+
+def deck_garden(out, rng, at, beds, lamps):
+    """The raised trail's planting (see DECK_BED): along `beds` [(s0, s1)] m of a deck run, whose
+    point, height, lift and heading at s m `at` gives."""
+    counts = {"trees": 0, "shrubs": 0, "prairie": 0, "blades": 0}
+    width = DECK_BED[1] - DECK_BED[0]
+
+    def spot(s, side, off):
+        p, z, _, d = at(s)
+        right = np.array([-d[1], d[0]])
+        return p + right * side * off, z + DECK_BED_UP
+
+    def clear_of_lamps(q, r):
+        return lamps is None or lamps.query(q)[0] > r
+
+    for s0, s1 in beds:
+        length = s1 - s0
+        for k, s in enumerate(np.arange(s0 + DECK_TREE_EVERY / 2, s1, DECK_TREE_EVERY)):
+            side = 1.0 if k % 2 else -1.0
+            q, z = spot(s + rng.uniform(-2, 2), side, rng.uniform(2.9, 3.2))
+            if not clear_of_lamps(q, 3.0):
+                continue
+            parts, sink = DECK_TREES[int(rng.integers(len(DECK_TREES)))]
+            sc = float(rng.uniform(0.55, 0.78))
+            yaw = float(rng.uniform(0, 360))
+            for m in parts:
+                out.add("DeckGarden", m, q[0], q[1], z + sink * sc, yaw, sc)
+            counts["trees"] += 1
+        for side in (-1.0, 1.0):
+            for s in np.arange(s0 + rng.uniform(0, DECK_SHRUB_EVERY), s1, DECK_SHRUB_EVERY):
+                q, z = spot(s + rng.uniform(-0.8, 0.8), side, rng.uniform(2.9, 3.3))
+                if not clear_of_lamps(q, 1.2):
+                    continue
+                m = DECK_SHRUBS[int(rng.integers(len(DECK_SHRUBS)))]
+                out.add(
+                    "DeckGarden",
+                    m,
+                    q[0],
+                    q[1],
+                    z - 0.05,
+                    rng.uniform(0, 360),
+                    rng.uniform(0.9, 1.4),
+                )
+                counts["shrubs"] += 1
+            for s in rng.uniform(s0, s1, int(length * width * DECK_PRAIRIE)):
+                q, z = spot(s, side, rng.uniform(DECK_BED[0] + 0.2, DECK_BED[1] - 0.3))
+                if not clear_of_lamps(q, 0.6):
+                    continue
+                m, (lo, hi) = DECK_PRAIRIE_KINDS[int(rng.integers(len(DECK_PRAIRIE_KINDS)))]
+                out.add(
+                    "DeckGarden", m, q[0], q[1], z - 0.02, rng.uniform(0, 360), rng.uniform(lo, hi)
+                )
+                counts["prairie"] += 1
+            for s in rng.uniform(s0, s1, int(length * width * DECK_BLADES)):
+                q, z = spot(s, side, rng.uniform(DECK_BED[0] + 0.05, DECK_BED[1] - 0.05))
+                v = "ABC"[int(rng.integers(3))]
+                sc = float(rng.uniform(0.7, 1.1))
+                out.add(
+                    "DeckTurf",
+                    PARK_BLADE.format(v, v),
+                    q[0],
+                    q[1],
+                    z - 0.01,
+                    rng.uniform(0, 360),
+                    sc,
+                )
+                counts["blades"] += 1
+    return counts
 
 
 # The Lakefront's edge (Chicago's lakefront steps; Gemini's plan review, 30 Nov): a concrete
@@ -5520,7 +5655,7 @@ def main():
     # the harbour moved every turbine, rock and cliff after it and spoiled A/Bs.
     harbour(out, g, bio, road, np.random.default_rng([SEED, 1]), taken)
     bloomingdale_606(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
-    deck_trail(out, g, road, taken)
+    deck_trail(out, g, road, taken, np.random.default_rng([SEED, 30]))
     revetment(out, road)
     city(out, g, np.random.default_rng(SEED + 17), taken)
     lakefront_park(out, g, bio, road, np.random.default_rng(SEED + 24), taken)

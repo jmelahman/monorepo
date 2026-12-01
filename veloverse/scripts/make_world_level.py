@@ -1011,6 +1011,9 @@ TRAIL_RAIL_OUT = 0.35  # m outside the deck's edge
 TRAIL_POST_EVERY = 2.5  # m
 TRAIL_LAMP_OUT = 0.75  # m outside the deck's edge, behind the rail
 TRAIL_LAMP_EVERY = 36  # m
+# The raised trail's rails stand at its walls' inner faces (make_features' DECK_WALL 3.8), outside
+# its planting beds as the 606's fences do, not at the trail's edge: the beds are between.
+DECK_RAIL = 3.65  # m from the centre
 
 
 def trail_mask(plan, line):
@@ -1587,7 +1590,7 @@ def deck_rails(net, raise_by):
             for side in (1.0, -1.0):
                 row = []
                 for k in ks:
-                    x, y = xyz[k, :2] + left[k] * side * (mi.ROAD_HALF + TRAIL_RAIL_OUT)
+                    x, y = xyz[k, :2] + left[k] * side * DECK_RAIL
                     row.append([float(x * 100), float(y * 100), float(xyz[k, 2] * 100)])
                 posts += [[*q, 0.0] for q in row]
                 spans += [[*q, *r] for q, r in itertools.pairwise(row)]
