@@ -1156,6 +1156,49 @@ def _copy_kit_dir(out, subdir, name, albedo=None):
     return True
 
 
+# Brick variants of the walk-up kits, so a street isn't one red building cloned (v203
+# feat_harbour, Gemini 2/10: "an endless row of identical blocks"). Chicago's two- and
+# three-flats are red, buff (common) or dark brick, or greystone. Each is linear RGB times the
+# bricks' mean linear colour (_rebrick); the plain copy is the kit's red at 0.28, about
+# (0.041, 0.017, 0.012).
+KIT_BRICKS = {
+    "buff": (0.075, 0.058, 0.036),
+    "dark": (0.026, 0.015, 0.012),
+    "grey": (0.05, 0.049, 0.046),
+}
+
+
+def _rebrick(lin, colour):
+    """A brick texture (linear RGB) with its bricks recoloured to `colour` (their mean, linear)
+    and its grey mortar left as the red copy's (times CITY_KIT_ALBEDO["brick_"]). Bricks are
+    told from mortar by their warmth: a per-channel tint turned the mortar mint (offline, v204)."""
+    lum = lin @ np.array([0.2126, 0.7152, 0.0722])
+    warm = np.clip((lin[..., 0] - lin[..., 2]) / (lin[..., 0] + 1e-4) * 2.5 - 0.5, 0.0, 1.0)
+    mean = float((lum * warm).sum() / max(float(warm.sum()), 1e-6))
+    brick = lum[..., None] / mean * np.asarray(colour)
+    return lin * CITY_KIT_ALBEDO["brick_"] * (1 - warm[..., None]) + brick * warm[..., None]
+
+
+def _kit_variants(out, subdir, name):
+    """[name, then its brick variants' names] for a kit with brick_ materials, each copied as
+    feat_<name>_<variant>.gltf; just [name] for the others."""
+    names = [name]
+    if not name.startswith("chicago_walkup_"):
+        return names
+    for tag, rgb in KIT_BRICKS.items():
+        albedo = {**CITY_KIT_ALBEDO, "brick_": rgb}
+        src = f"{SRC}/{subdir}/feat_{name}.gltf"
+        dest = f"{SRC}/feat_{name}_{tag}.gltf"
+        if not os.path.isfile(src):
+            continue
+        shutil.copyfile(src, dest)
+        _scale_kit_albedo(dest, albedo)
+        _lobby_glass(dest)
+        out.meshes[f"{name}_{tag}"] = f"gltf:{name}_{tag}"
+        names.append(f"{name}_{tag}")
+    return names
+
+
 # The shop-window shader ("warm_glass") cuts glass into 1.5 m by 3.5 m rooms with pale blinds.
 # On the skyline towers' 6-8 m lobby panes that read as a black-and-white checkerboard, a
 # placeholder texture to Gemini (v203 feat_harbour, 2/10). Panes taller than this take the
@@ -1241,7 +1284,8 @@ def _lobby_glass(path):
 
 def _scale_kit_albedo(path, albedo):
     """Scales the embedded (data URI) base colour PNG of each material in the glTF at `path`
-    whose name starts with a prefix of `albedo`, by its factor in linear light."""
+    whose name starts with a prefix of `albedo`, by its factor in linear light, or recoloured to
+    an RGB triple's brick colour (_rebrick)."""
     with open(path) as f:
         doc = json.load(f)
     done = set()
@@ -1258,7 +1302,9 @@ def _scale_kit_albedo(path, albedo):
         done.add(src)
         im = Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1])))
         a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255.0
-        a[..., :3] = (a[..., :3] ** 2.2 * factor) ** (1 / 2.2)
+        lin = a[..., :3] ** 2.2
+        lin = lin * factor if isinstance(factor, (int, float)) else _rebrick(lin, factor)
+        a[..., :3] = np.clip(lin, 0.0, 1.0) ** (1 / 2.2)
         buf = io.BytesIO()
         Image.fromarray(np.round(a * 255).astype(np.uint8), "RGBA").save(buf, "PNG")
         image["uri"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -2143,6 +2189,7 @@ def main_street(out, g, road, rng, taken, street_trees):
         if _copy_kit_dir(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT, CITY_KIT_ALBEDO)
         else None
     )
+    flats = _kit_variants(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT) if flat else []
     for lot in lots:
         x, y, zb = lot["xyz"]
         kit, depth, yaw = lot["kit"], lot["d"], lot["yaw"]
@@ -2153,6 +2200,8 @@ def main_street(out, g, road, rng, taken, street_trees):
             back = math.radians(lot["yaw"])
             x += math.sin(back) * (depth - lot["d"]) / 2
             y -= math.cos(back) * (depth - lot["d"]) / 2
+        if kit == flat:
+            kit = flats[int(rng.integers(len(flats)))]
         out.add("HarbourTown", kit, x, y, zb, yaw, 1.0, mark=(240, 175, 80))
         reach = math.hypot(lot["w"], depth) / 2
         taken.append((x, y, reach))
@@ -4423,6 +4472,7 @@ def city(out, g, rng, taken):
     import city as city_plan  # the plan's constants: one source for the walks and the yards
 
     has = {k: _copy_kit_dir(out, v[0], k, CITY_KIT_ALBEDO) for k, v in CITY_KITS.items()}
+    variants = {k: _kit_variants(out, v[0], k) for k, v in CITY_KITS.items() if has[k]}
     print(f"city kits: {sum(has.values())}/{len(has)}", flush=True)
     origin0, u, v = (np.array(a, float) for a in plan["frame"])
     out.group("CityStreets", cull=0, shadows=True)
@@ -4518,7 +4568,8 @@ def city(out, g, rng, taken):
         if float(np.min(zc)) < 1.0:
             return False
         z = float(np.max(zc)) + 0.03 + CITY_KERB
-        out.add("City", kind, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
+        mesh = variants[kind][int(rng.integers(len(variants[kind])))]
+        out.add("City", mesh, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
         # Scatter Quixel HVAC vents, ducts & chimneys on flat-roofed walk-ups and mid-rise podiums.
         h_roof = CITY_KITS[kind][4]
         if kind.startswith("chicago_walkup_") or kind == "skyline_podium_base":
