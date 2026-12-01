@@ -468,13 +468,13 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 			continue;
 		}
 		float PickM = Stretch.Metres;
-		// Place region/biome starts at an elevation-neutral spot before a climb, rather than
-		// dropping the rider mid-climb or just past a crest (the user, 1 Dec).
+		// Place region/biome starts at an elevation-neutral spot with a ~250-300 m flat/easy
+		// ride-in before the climb begins, rather than mid-climb or right at the base (1 Dec).
 		if (I > 0 && Stretch.Metres > 100.f)
 		{
 			const float PrevM = Out.Num() > 0 ? Out.Last().Metres + 150.f : 100.f;
-			const float NextM = (I + 1 < Stretches.Num()) ? Stretches[I + 1].Metres - 150.f : LenM - 150.f;
-			const float Lo = FMath::Max(PrevM, Stretch.Metres - 350.f);
+			const float NextM = (I + 1 < Stretches.Num()) ? Stretches[I + 1].Metres - 250.f : LenM - 250.f;
+			const float Lo = FMath::Max(PrevM, Stretch.Metres - 650.f);
 			const float Hi = FMath::Min(NextM, Stretch.Metres + 650.f);
 			if (Hi > Lo + 50.f)
 			{
@@ -484,21 +484,30 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 				{
 					const float Z0 = ElevM(M);
 					const float GNow = (ElevM(M + 50.f) - Z0) / 50.f;
-					const float GBack = (Z0 - ElevM(M - 50.f)) / 50.f;
-					const float Ahead = ElevM(M + 350.f) - Z0;
-					// Strongly penalise starting on a climb (>2%) or steep drop (<-2.5%).
-					float Score = FMath::Abs(GNow) * 120.f + FMath::Max(0.f, FMath::Abs(GNow) - 0.018f) * 600.f;
-					Score += FMath::Max(0.f, FMath::Abs(GBack) - 0.025f) * 250.f;
-					// Prefer staying near the region boundary, and slightly prefer being at the
-					// foot of an upcoming rise rather than on a descent after a crest.
-					Score += FMath::Abs(M - Stretch.Metres) * 0.008f;
-					if (Ahead < -5.f)
+					// Check the full 250 m lead-in so the rider gets a genuine flat/easy spin-up
+					// before hitting any steep gradient.
+					float LeadMax = 0.f;
+					float LeadSum = 0.f;
+					for (int32 K = 0; K < 5; ++K)
+					{
+						const float Gk = (ElevM(M + (K + 1) * 50.f) - ElevM(M + K * 50.f)) / 50.f;
+						LeadMax = FMath::Max(LeadMax, FMath::Abs(Gk));
+						LeadSum += FMath::Abs(Gk);
+					}
+					const float LeadAvg = LeadSum / 5.f;
+					const float AfterLead = ElevM(M + 700.f) - ElevM(M + 250.f);
+					float Score = FMath::Abs(GNow) * 140.f + LeadAvg * 160.f;
+					Score += FMath::Max(0.f, LeadMax - 0.022f) * 500.f;
+					Score += FMath::Abs(M - Stretch.Metres) * 0.006f;
+					// Prefer being ahead of an upcoming climb (starting after the 250 m lead-in)
+					// rather than dropping downhill after a crest.
+					if (AfterLead < -6.f)
 					{
 						Score += 6.f;
 					}
-					else if (Ahead > 6.f && FMath::Abs(GNow) <= 0.02f)
+					else if (AfterLead > 6.f && LeadMax <= 0.025f)
 					{
-						Score -= 2.5f;
+						Score -= 3.5f;
 					}
 					if (Score < BestScore)
 					{
