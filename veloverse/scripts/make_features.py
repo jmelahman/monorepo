@@ -1678,9 +1678,12 @@ def deck_garden(out, rng, at, beds, lamps):
 
 # The Lakefront's edge (Chicago's lakefront steps; Gemini's plan review, 30 Nov): a concrete
 # promenade from the road's edge to make_world_level's REVET_IN, then four 0.6 m stone steps down
-# toward the water and a face below it. (across m to the water side, up m from the road.)
+# toward the water and a face below it. (across m to the water side, up m from the road.) It
+# starts at the trail's edge (1.75 m, a little under it): from 3.2 m it left a 1.45 m strip of
+# bare ground below both, a grassy trench beside the trail (the user's "depressions in the
+# gutter", v203 start_quay).
 REVETMENT = [
-    (3.2, -0.02),
+    (1.7, -0.02),
     (7.4, -0.02),
     (7.4, -0.62),
     (8.6, -0.62),
@@ -1691,7 +1694,7 @@ REVETMENT = [
     (11.0, -2.42),
     (12.2, -2.42),
     (12.2, -5.0),
-    (3.2, -5.0),
+    (1.7, -5.0),
 ]
 REVET_PIECE = 200.0  # m of steps to a mesh
 

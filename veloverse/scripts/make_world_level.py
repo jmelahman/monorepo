@@ -1608,7 +1608,7 @@ def deck_rails(net, raise_by):
 REVET_IN = 7.4
 REVET_OUT = 40.0
 REVET_CUT = 4.6
-REVET_WALK = 3.0  # m from the road's centre: where the promenade starts (revetment()'s 3.2)
+REVET_WALK = 1.7  # m from the road's centre: where the promenade starts (revetment()'s 1.7)
 
 
 def graph_edges():
