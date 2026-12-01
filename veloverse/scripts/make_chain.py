@@ -979,10 +979,12 @@ FEEL = {
     "coast": (0.090, 0.075, ((1100.0, 3.5), (480.0, 1.2))),
     # Greenwood: short, punchy 350-500 m kickers hitting 7-10% with quick dips between them.
     "greenwood": (0.105, 0.065, ((380.0, 6.0), (210.0, 2.2))),
-    # The Moor: soft, gradual 3-5.5% sweeping drags (clearly gentler than Greenwood).
-    "moor": (0.058, 0.048, ((1200.0, 4.5), (650.0, 1.8))),
-    # Vael: long, sustained, steady 6-7.5% Alpine tempo cols capped at 8%.
-    "vael": (0.078, 0.080, ()),
+    # The Moor: soft, gradual 3-5.5% sweeping drags (keep node-to-node cap at 0.068 so coastal
+    # junctions near MOOR_S don't drop into a short 28% step).
+    "moor": (0.058, 0.068, ((1200.0, 4.5), (650.0, 1.8))),
+    # Vael: long, sustained, steady 6-7.5% Alpine tempo cols (keep node-to-node cap at 0.095 so
+    # VAEL_W keeps its height and doesn't create a 20% kink at the switchback mouth).
+    "vael": (0.078, 0.095, ()),
     # Frostholm: shorter, steeper 1.0-1.6 km @ 10-13% Nordic ramps separated by alpine shelves.
     "frostholm": (0.135, 0.115, ((1300.0, 14.0), (620.0, 4.5))),
 }
