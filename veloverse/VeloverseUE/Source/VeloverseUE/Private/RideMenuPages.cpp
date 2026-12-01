@@ -1432,7 +1432,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			         [Write, Sp, Value, bPounds](int32 By)
 			         { Write(bPounds ? static_cast<float>(U::Kilos(U::Mass(Value) + By)) : Value + By * Sp->Step); });
 		}
-		Choice(TEXT("motion"), Row(TEXT("Motion"), TEXT("How much the bike and camera move as you pedal and lean")),
+		Choice(TEXT("motion"), Row(TEXT("Motion"), TEXT("How much the bike and camera move as you pedal and lean, and the view widens with speed")),
 		       {TEXT("Off"), TEXT("Low"), TEXT("Medium"), TEXT("High")}, Pawn->Profile.MotionLevel(),
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.SetMotionLevel(I); }); });
 		// The HUD's colour: any of them, from the start.

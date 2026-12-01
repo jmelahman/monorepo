@@ -1998,9 +1998,14 @@ void ARidePawn::Place()
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.02f, 0.14f), FVector2f(0.f, 6.5f), Grade)
 		    : 0.f;
 		ClimbPitch = FMath::Lerp(ClimbPitch, ClimbPitchWant, 1.f - FMath::Exp(-Dt / 0.8f));
-		// Speed-responsive FOV widening (+0 at <=7 m/s to +6.5 deg at >=18 m/s, tau = 0.8s) in Cockpit & Chase.
+		// Speed-responsive FOV widening in Cockpit & Chase, tau = 0.8 s, scaled by the Motion setting
+		// (the user, 1 Dec: "combine it with the motion option"): at Medium +0 at <=4 m/s (14 km/h)
+		// to +8 deg at >=16 m/s (58 km/h); none at Off, half at Low, 1.5x at High. It began at
+		// 7 m/s and topped at 6.5 deg, too little to notice at a usual pace.
+		static constexpr float FovScale[4] = {0.f, 0.5f, 1.f, 1.5f};
 		const float FovWant = (bMoves && (Seen == ERideView::Cockpit || Seen == ERideView::Chase))
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(7.f, 18.f), FVector2f(0.f, 6.5f), Speed)
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(4.f, 16.f), FVector2f(0.f, 8.f), Speed)
+		        * FovScale[Profile.MotionLevel()]
 		    : 0.f;
 		FovBoost = Seen == ERideView::Steady ? 0.f : FMath::Lerp(FovBoost, FovWant, 1.f - FMath::Exp(-Dt / 0.8f));
 	}
