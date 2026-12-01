@@ -3919,14 +3919,13 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-	// On with the street lamps (the user, 30 Nov: "turn on the bike's front lamp the same time
-	// the street lamps are on"): ApplyWeather's MPC_Grass "Lamps", lit on a morning or an
-	// evening and half lit under thick cloud. Also on in a dark scene (deep shade, under the
-	// deck), by the exposure as before, with hysteresis so it doesn't flicker at shade edges.
-	// Before, a low bright sun kept the exposure over the threshold, so it stayed off on a
-	// morning while the street lamps glowed.
-	const float DarkThresh = HeadlightAlpha > 0.5f ? 3200.f : 2200.f;
-	const bool bWantLight = !bOnBackdrop && (LampsSet > 0.2f || SceneLum < DarkThresh);
+	// On for the whole ride, a daytime running light, and the lighting decides how much it shows:
+	// a pool in shade, under the deck and at dusk, next to nothing in full sun. Switching it by the
+	// sun's height and the view's exposure missed shade on any ride: the user (1 Dec) had it off
+	// "in a long dark shadow" on a morning, and Auto's own time of day can keep the sun high, while
+	// sunlit road or sky in view held the exposure over the dark threshold.
+	const float DarkThresh = 2200.f; // the old switch's threshold, logged for comparison
+	const bool bWantLight = !bOnBackdrop;
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	if (bWantLight != bHeadlightWanted)
 	{

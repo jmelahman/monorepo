@@ -69,7 +69,7 @@ public:
 	// fixed to the camera. Each is loaded from its path if it's there (/Game/Rider).
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Bike;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Cockpit;
-	// Auto-headlight under the out-front mount: fades on during Evening rides and in Greenwood.
+	// The headlight under the out-front mount: on through the ride, off on the start screen.
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Headlight;
 	float HeadlightAlpha = 0.f;
 	bool bHeadlightWanted = false; // the last switch logged
