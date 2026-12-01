@@ -2767,23 +2767,30 @@ void PaintWorkoutBlocks(const FPainter& P, const Veloverse::FWorkout& W, float F
 		}
 	}
 	Peak = FMath::Max(Peak, 1.25);
-	const float Col = FMath::Max(2.f, Wd / 160.f);
-	size_t Idx = 0;
+	// A step at a time: a flat one as a single block, a ramp in columns a pixel wide. The chart used
+	// 160 columns across, so ramps came out as staircases ("very jagged", the 1 Dec QA notes).
 	double StepStart = 0.0;
-	for (float Bx = 0.f; Bx < Wd; Bx += Col)
+	for (const Veloverse::FWorkoutStep& S : W.Steps)
 	{
-		const double T = (Bx + Col * 0.5f) / Wd * Total;
-		while (Idx + 1 < W.Steps.size() && T >= StepStart + W.Steps[Idx].Seconds)
+		const float L = static_cast<float>(StepStart / Total) * Wd;
+		StepStart += S.Seconds;
+		const float R = FMath::Min(static_cast<float>(StepStart / Total) * Wd, Wd);
+		if (R - L <= 0.01f)
 		{
-			StepStart += W.Steps[Idx].Seconds;
-			++Idx;
+			continue;
 		}
-		const Veloverse::FWorkoutStep& S = W.Steps[Idx];
-		const double Share = S.bFree ? 0.5 : S.At(T - StepStart) * Scale;
-		const float BarH = FMath::Max(3.f, static_cast<float>(Share / Peak) * H);
-		const int32 Z = Veloverse::PowerZone(Share * Ftp, Ftp);
-		const FLinearColor ColBar = S.bFree ? InkA(0.28f) : Hex(ZoneHex[FMath::Clamp(Z, 0, 6)], Alpha);
-		P.Rect(X + Bx, Y + H - BarH, FMath::Min(Col, Wd - Bx), BarH, ColBar);
+		const bool bFlat = S.bFree || FMath::IsNearlyEqual(S.Start, S.End);
+		const float Col = bFlat ? R - L : 1.f;
+		for (float Bx = L; Bx < R; Bx += Col)
+		{
+			const float Cw = FMath::Min(Col, R - Bx);
+			const double Along = (Bx + Cw * 0.5f - L) / (R - L) * S.Seconds;
+			const double Share = S.bFree ? 0.5 : S.At(Along) * Scale;
+			const float BarH = FMath::Max(3.f, static_cast<float>(Share / Peak) * H);
+			const int32 Z = Veloverse::PowerZone(Share * Ftp, Ftp);
+			const FLinearColor ColBar = S.bFree ? InkA(0.28f) : Hex(ZoneHex[FMath::Clamp(Z, 0, 6)], Alpha);
+			P.Rect(X + Bx, Y + H - BarH, Cw, BarH, ColBar);
+		}
 	}
 }
 } // namespace
