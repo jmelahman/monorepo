@@ -32,6 +32,7 @@ struct FRideAudioState
 	float AmbienceGain = 1.f;
 	float Rain = 0.f;            // 0..1 active rainfall intensity
 	float Wet = 0.f;             // 0..1 wet road surface (tire spray hiss)
+	float BirdLevel = 1.f;       // songbirds by time of day and place: 0 none, 1 a day's, >1 a dawn chorus
 };
 
 UCLASS()

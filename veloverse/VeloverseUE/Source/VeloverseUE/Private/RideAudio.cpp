@@ -315,7 +315,8 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 	};
 
 	// 1. Woodland birds: only when actually near trees, below alpine treeline, and not raining.
-	if (BirdWood[0].Loaded() && ForestProx > 0.22f && SmoothRain < 0.25f && Cur.AltitudeM < 260.f)
+	if (BirdWood[0].Loaded() && ForestProx > 0.22f && SmoothRain < 0.25f && Cur.AltitudeM < 260.f &&
+	    Cur.BirdLevel > 0.05f)
 	{
 		NextWoodBirdSec -= ChunkSec;
 		if (NextWoodBirdSec <= 0.f)
@@ -324,7 +325,8 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 			// quiet ("too many birds", the 1 Dec QA notes).
 			const float SpeedSlow = FMath::Lerp(1.0f, 1.45f, FMath::Clamp((SmoothSpeed - 5.f) / 10.f, 0.f, 1.f));
 			const float DensityScale = FMath::Lerp(1.35f, 0.85f, FMath::Clamp((ForestProx - 0.22f) / 0.78f, 0.f, 1.f));
-			NextWoodBirdSec = (14.0f + 18.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale;
+			NextWoodBirdSec = (14.0f + 18.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale /
+			                  FMath::Max(Cur.BirdLevel, 0.05f);
 
 			if (FActiveVoice* Voice = FindFreeVoice())
 			{

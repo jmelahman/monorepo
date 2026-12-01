@@ -417,6 +417,8 @@ private:
 	float SunAngle = -1.f; // the level's own sun disc, degrees, read on the first weather
 	FRotator SunAim = FRotator(1000.f, 0.f, 0.f); // where the sun was last turned, none yet
 	float LampsSet = -1.f; // MPC_Grass "Lamps" as last set, none yet
+	float SunHigh = 40.f;  // the sun's elevation as last applied, degrees (for the birds)
+	int32 DayPart = 0;     // the time of day as last applied: 0 the route's own, 1 morning, 2 midday, 3 evening
 	UPROPERTY(Transient) TArray<TObjectPtr<USpotLightComponent>> LampLights;
 	TArray<int32> LampLightOf;  // each light's lamp in LampBulbs, INDEX_NONE for none
 	TArray<float> LampLightAlpha;
