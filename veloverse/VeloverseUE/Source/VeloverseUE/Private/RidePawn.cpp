@@ -3784,9 +3784,12 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
 	// On with the street lamps (the user, 30 Nov: "turn on the bike's front lamp the same time
 	// the street lamps are on"): ApplyWeather's MPC_Grass "Lamps", lit on a morning or an
-	// evening and half lit under thick cloud. Before, it lit on the scene's exposure, on evenings,
-	// in rain and anywhere on Greenwood, so it was off on a morning while the street lamps glowed.
-	const bool bWantLight = !bOnBackdrop && LampsSet > 0.2f;
+	// evening and half lit under thick cloud. Also on in a dark scene (deep shade, under the
+	// deck), by the exposure as before, with hysteresis so it doesn't flicker at shade edges.
+	// Before, a low bright sun kept the exposure over the threshold, so it stayed off on a
+	// morning while the street lamps glowed.
+	const float DarkThresh = HeadlightAlpha > 0.5f ? 3200.f : 2200.f;
+	const bool bWantLight = !bOnBackdrop && (LampsSet > 0.2f || SceneLum < DarkThresh);
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
 	// Scale candelas to scene luminance so the beam cuts cleanly onto the road in
