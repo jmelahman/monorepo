@@ -448,13 +448,119 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 	{
 		return Out;
 	}
+	const float LenM = On->Length() / 100.f;
+	auto ElevM = [On](float M) -> float { return On->Point(On->Wrap(M * 100.f), 0.f).Z / 100.f; };
+
+	// Prefer every named road-graph junction the route passes through (1 Dec, user: allow Start at
+	// on any node along the route, not just region transitions).
+	const TArray<FRideNetNode>* NetNodes =
+	    (Routes.IsValidIndex(0) && Routes[0] && !Routes[0]->NetNodes.IsEmpty())
+	        ? &Routes[0]->NetNodes
+	        : (!On->NetNodes.IsEmpty() ? &On->NetNodes : nullptr);
+	if (NetNodes && On->Centre.Num() > 1 && LenM > 50.f)
+	{
+		constexpr float NearSq = 6500.f * 6500.f; // 65 m in cm
+		const int32 StepIdx = FMath::Max(1, FMath::RoundToInt32(1000.f / FMath::Max(On->Step, 1.f)));
+		struct FNodeHit
+		{
+			FString Name;
+			float Metres = 0.f;
+		};
+		TArray<FNodeHit> Hits;
+		for (const FRideNetNode& Node : *NetNodes)
+		{
+			if (!Node.bNamed || Node.Name.IsEmpty())
+			{
+				continue;
+			}
+			bool bIn = false;
+			float BestDistSq = NearSq;
+			float BestM = 0.f;
+			for (int32 I = 0; I < On->Centre.Num(); I += StepIdx)
+			{
+				const float DistSq = FVector::DistSquared2D(On->Centre[I], Node.Position);
+				if (DistSq <= NearSq)
+				{
+					if (!bIn || DistSq < BestDistSq)
+					{
+						bIn = true;
+						BestDistSq = DistSq;
+						BestM = I * On->Step / 100.f;
+					}
+				}
+				else if (bIn)
+				{
+					Hits.Add({Node.Name, BestM});
+					bIn = false;
+					BestDistSq = NearSq;
+				}
+			}
+			if (bIn)
+			{
+				Hits.Add({Node.Name, BestM});
+			}
+		}
+		Hits.Sort([](const FNodeHit& A, const FNodeHit& B) { return A.Metres < B.Metres; });
+		// Deduplicate close hits and wrap-around start/end duplicates.
+		TArray<FNodeHit> Clean;
+		for (const FNodeHit& H : Hits)
+		{
+			if (H.Metres > LenM - 150.f && !Clean.IsEmpty() && Clean[0].Metres < 150.f && Clean[0].Name == H.Name)
+			{
+				continue;
+			}
+			if (!Clean.IsEmpty() && FMath::Abs(H.Metres - Clean.Last().Metres) < 250.f)
+			{
+				continue;
+			}
+			Clean.Add(H);
+		}
+		if (!Clean.IsEmpty())
+		{
+			if (Clean[0].Metres <= 120.f)
+			{
+				Clean[0].Metres = 0.f;
+			}
+			else
+			{
+				Clean.Insert({TEXT("Start"), 0.f}, 0);
+			}
+			for (int32 I = 0; I < Clean.Num(); ++I)
+			{
+				float PickM = Clean[I].Metres;
+				if (I > 0 && PickM > 150.f)
+				{
+					const float PrevM = Out.Last().Metres + 120.f;
+					const float NextM = (I + 1 < Clean.Num()) ? Clean[I + 1].Metres - 150.f : LenM - 150.f;
+					const float Lo = FMath::Max(PrevM, PickM - 150.f);
+					const float Hi = FMath::Min(NextM, PickM + 150.f);
+					if (Hi > Lo + 25.f)
+					{
+						float BestM = PickM, BestScore = TNumericLimits<float>::Max();
+						for (float M = FMath::CeilToFloat(Lo / 25.f) * 25.f; M <= Hi; M += 25.f)
+						{
+							const float GNow = FMath::Abs((ElevM(M + 50.f) - ElevM(M)) / 50.f);
+							const float Score = GNow * 200.f + FMath::Abs(M - PickM) * 0.02f;
+							if (Score < BestScore)
+							{
+								BestScore = Score;
+								BestM = M;
+							}
+						}
+						PickM = BestM;
+					}
+				}
+				Out.Add({Clean[I].Name, PickM});
+			}
+			return Out;
+		}
+	}
+
 	const TArray<FRideStretch>& Stretches = On->Stretches;
 	if (Stretches.IsEmpty() || Stretches[0].Metres > 0.f)
 	{
 		Out.Add({TEXT("Start"), 0.f});
 	}
-	const float LenM = On->Length() / 100.f;
-	auto ElevM = [On](float M) -> float { return On->Point(On->Wrap(M * 100.f), 0.f).Z / 100.f; };
 	for (int32 I = 0; I < Stretches.Num(); ++I)
 	{
 		const FRideStretch& Stretch = Stretches[I];

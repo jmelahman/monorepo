@@ -1496,15 +1496,12 @@ void URideMenu::ReviewRide(int32 Entry)
 	Review.Saved = E.File;
 	if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 	{
-		TArray<FString> Names = {TEXT("Harbor Isle")};
+		TArray<FString> Names;
 		for (const TPair<float, FString>& Island : S->Islands)
 		{
-			if (Island.Value != TEXT("The Coast"))
-			{
-				Names.AddUnique(Island.Value);
-			}
+			Names.AddUnique(IslandLabel(Island.Value));
 		}
-		Review.Islands = FString::Join(Names, TEXT(" and "));
+		Review.Islands = FString::Join(Names, TEXT(" · "));
 	}
 	FillReview(FRideRecorder::LoadSamples(E.File));
 	Review.Summary = E.Summary.Seconds > 0.0 ? E.Summary : Review.Summary;
@@ -1570,7 +1567,7 @@ void URideMenu::ReviewJustRidden()
 	const double RideM = Review.Summary.Metres;
 	if (S && S->Islands.Num() > 0 && RouteM > 0.0 && RideM > 0.0)
 	{
-		TArray<FString> Names = {TEXT("Harbor Isle")};
+		TArray<FString> Names;
 		for (int32 I = 0; I <= 200; ++I)
 		{
 			double M = Pawn->StartMetres + RideM * I / 200.0;
@@ -1586,12 +1583,9 @@ void URideMenu::ReviewJustRidden()
 			{
 				Review.IslandSpans.Add({I / 200.f, Name});
 			}
-			if (Name != TEXT("The Coast"))
-			{
-				Names.AddUnique(Name);
-			}
+			Names.AddUnique(IslandLabel(Name));
 		}
-		Review.Islands = FString::Join(Names, TEXT(" and "));
+		Review.Islands = FString::Join(Names, TEXT(" · "));
 	}
 }
 

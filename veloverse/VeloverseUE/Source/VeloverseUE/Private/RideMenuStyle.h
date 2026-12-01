@@ -30,13 +30,18 @@ inline const uint32 HeartHex[5] = {0xA7B0BA, 0x4FA3F7, 0x3CCB7F, 0xFF9A3C, 0xF05
 inline const TCHAR* const HeartNames[5] = {TEXT("Z1 Easy"), TEXT("Z2 Steady"), TEXT("Z3 Moderate"), TEXT("Z4 Hard"),
                                            TEXT("Z5 Max")};
 
-// The islands, in the order the stats list them, and each one's colour on the maps and charts.
-inline const TCHAR* const IslandNames[5] = {TEXT("The Coast"), TEXT("Greenwood"), TEXT("Vael"), TEXT("The Moor"),
-                                            TEXT("Frostholm")};
+// The regions, in the order the stats list them, and each one's colour on the maps and charts.
+// Harbor (flat urban lakefront/606) and The Coast (Big Sur cliffs/rollers) are distinct regions.
+inline const TCHAR* const IslandNames[6] = {TEXT("Harbor"), TEXT("The Coast"), TEXT("Greenwood"), TEXT("Vael"),
+                                            TEXT("The Moor"), TEXT("Frostholm")};
 inline FLinearColor IslandColour(const FString& Name)
 {
-	static const uint32 Hexes[5] = {0x8EC5E8, 0x4E9A5B, 0xD9D4CC, 0xA77BC0, 0xDCEEFF};
-	for (int32 I = 0; I < 5; ++I)
+	static const uint32 Hexes[6] = {0xE08B5A, 0x5BB5C9, 0x4E9A5B, 0xD9D4CC, 0xA77BC0, 0xDCEEFF};
+	if (Name.Contains(TEXT("Harbour")))
+	{
+		return Hex(Hexes[0]);
+	}
+	for (int32 I = 0; I < 6; ++I)
 	{
 		if (Name.Contains(IslandNames[I]))
 		{
@@ -45,15 +50,10 @@ inline FLinearColor IslandColour(const FString& Name)
 	}
 	return Muted;
 }
-// The name an island shows on screen. The hub's roads carry "The Coast" in the world's data, but the
-// route headers, the map and the ride summary call the island Harbor Isle.
+// The name a region shows on screen.
 inline FString IslandLabel(const FString& Name)
 {
-	if (Name == TEXT("The Coast") || Name == TEXT("Harbour Isle"))
-	{
-		return FString(TEXT("Harbor Isle"));
-	}
-	if (Name == TEXT("Harbour"))
+	if (Name == TEXT("Harbour") || Name == TEXT("Harbour Isle"))
 	{
 		return FString(TEXT("Harbor"));
 	}

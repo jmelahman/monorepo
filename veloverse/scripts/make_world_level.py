@@ -97,7 +97,7 @@ STAND_GAP = 0.05  # the wood left in the gaps between stands (trees_band)
 # road_kept's shade trees off the path; the glades between stands already break the wall.
 EDGE_WANDER = 0.0
 PIECE = 1000  # road points (1 m apart) per road mesh
-MIN_STRETCH = 3000.0  # m: a biome's run shorter than this joins its neighbour
+MIN_STRETCH = 1500.0  # m: shorter biome runs join neighbour (keeps Harbor & Coast distinct)
 # A route adds to the carved and meshed road if more than COVER_GAP of its metres lie over
 # COVER_FAR m from the routes already taken (covering()).
 COVER_FAR, COVER_GAP = 6.0, 200
