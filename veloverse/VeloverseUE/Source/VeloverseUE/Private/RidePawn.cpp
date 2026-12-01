@@ -458,12 +458,58 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 	{
 		Out.Add({TEXT("Start"), 0.f});
 	}
-	for (const FRideStretch& Stretch : Stretches)
+	const float LenM = On->Length() / 100.f;
+	auto ElevM = [On](float M) -> float { return On->Point(On->Wrap(M * 100.f), 0.f).Z / 100.f; };
+	for (int32 I = 0; I < Stretches.Num(); ++I)
 	{
-		if (Stretch.Metres * 100.f < On->Length())
+		const FRideStretch& Stretch = Stretches[I];
+		if (Stretch.Metres >= LenM)
 		{
-			Out.Add({Stretch.Name, Stretch.Metres});
+			continue;
 		}
+		float PickM = Stretch.Metres;
+		// Place region/biome starts at an elevation-neutral spot before a climb, rather than
+		// dropping the rider mid-climb or just past a crest (the user, 1 Dec).
+		if (I > 0 && Stretch.Metres > 100.f)
+		{
+			const float PrevM = Out.Num() > 0 ? Out.Last().Metres + 150.f : 100.f;
+			const float NextM = (I + 1 < Stretches.Num()) ? Stretches[I + 1].Metres - 150.f : LenM - 150.f;
+			const float Lo = FMath::Max(PrevM, Stretch.Metres - 350.f);
+			const float Hi = FMath::Min(NextM, Stretch.Metres + 650.f);
+			if (Hi > Lo + 50.f)
+			{
+				float BestM = Stretch.Metres;
+				float BestScore = TNumericLimits<float>::Max();
+				for (float M = FMath::CeilToFloat(Lo / 25.f) * 25.f; M <= Hi; M += 25.f)
+				{
+					const float Z0 = ElevM(M);
+					const float GNow = (ElevM(M + 50.f) - Z0) / 50.f;
+					const float GBack = (Z0 - ElevM(M - 50.f)) / 50.f;
+					const float Ahead = ElevM(M + 350.f) - Z0;
+					// Strongly penalise starting on a climb (>2%) or steep drop (<-2.5%).
+					float Score = FMath::Abs(GNow) * 120.f + FMath::Max(0.f, FMath::Abs(GNow) - 0.018f) * 600.f;
+					Score += FMath::Max(0.f, FMath::Abs(GBack) - 0.025f) * 250.f;
+					// Prefer staying near the region boundary, and slightly prefer being at the
+					// foot of an upcoming rise rather than on a descent after a crest.
+					Score += FMath::Abs(M - Stretch.Metres) * 0.008f;
+					if (Ahead < -5.f)
+					{
+						Score += 6.f;
+					}
+					else if (Ahead > 6.f && FMath::Abs(GNow) <= 0.02f)
+					{
+						Score -= 2.5f;
+					}
+					if (Score < BestScore)
+					{
+						BestScore = Score;
+						BestM = M;
+					}
+				}
+				PickM = BestM;
+			}
+		}
+		Out.Add({Stretch.Name, PickM});
 	}
 	return Out;
 }
@@ -1952,22 +1998,13 @@ void ARidePawn::Place()
 		                                      : FMath::GetMappedRangeValueClamped(FVector2f(3.f, 5.f), FVector2f(1.f, 2.f), Wkg);
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
 		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
-		// Torque- & grade-driven pedal rock (sin(Crank)) reaching +-1.5-2.8 deg on steep hard climbs,
-		// plus subtle counter-phase handlebar weave (+-0.4-1.0 deg) at crank frequency.
-		const float TorqueRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Rpm, 40.f) : 0.f;
-		const float BaseRock = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 6.f), FVector2f(0.f, 1.75f), TorqueRatio);
-		const float GradeRock = (Grade > 0.03f && TorqueRatio > 0.f)
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
-		      FMath::Clamp(TorqueRatio / 2.5f, 0.f, 1.f)
-		    : 0.f;
-		const float RockWant = bMoving ? FMath::Clamp(BaseRock + GradeRock, 0.f, 2.8f) : 0.f;
-		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / 0.6f));
-		const float Vary = 0.85f + 0.2f * FMath::PerlinNoise1D(S / 900.f + 5.f);
-		const float CrankSin = FMath::Sin(Crank);
-		RawPedalRock = RockAmp * Vary * CrankSin + Sway * 0.12f * FMath::PerlinNoise1D(S / 300.f + 2.f);
-		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 2.7f), FVector2f(0.f, 0.95f), RockAmp);
-		SteerWeave = -BikeScale * WeaveAmp * CrankSin;
-		RawTurn = Sway * 0.12f * FMath::PerlinNoise1D(S / 600.f + 9.f);
+		// Lateral pedal rock and crank handlebar weave removed (the user, 1 Dec: felt like a bug
+		// once the eye was decoupled, and apex lane-following already gives natural line motion).
+		// Keep corner lean, steering into bends, and subtle vertical suspension.
+		RockAmp = 0.f;
+		RawPedalRock = 0.f;
+		SteerWeave = 0.f;
+		RawTurn = 0.f;
 		// The road through the bike: a judder tied to the distance, so it quickens with the speed and
 		// stops with the bike. Noise over 0.6 m and 2.3 m (13 and 3.5 Hz at 30 km/h), about half a
 		// centimetre up and down and a sixth of a degree of nod at that speed, more going faster.
