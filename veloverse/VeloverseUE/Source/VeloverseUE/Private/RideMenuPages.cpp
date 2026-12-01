@@ -2751,8 +2751,10 @@ void URideMenu::PaintReview(FPaintContext& C) const
 				const FVector2f Pt(CurveXOf(Ticks[I]), Base - static_cast<float>(S.Best[I] / Top) * Ch);
 				const bool bPr = !Review.BestNote[I].IsEmpty();
 				P.Disc(Pt.X, Pt.Y, bPr ? 4.5f : 3.2f, bPr ? C.Accent : Ink);
-				P.Text(Pt.X, Pt.Y - 12.f, FString::Printf(TEXT("%.0fW"), S.Best[I]), P.Font("Bold", 11.f),
-				       bPr ? C.Accent : Soft, EAlign::Centre);
+				// The end points' labels lean inward, clear of the axis ticks (Gemini, h9za: 180W over 200).
+				const float Lx = I == 0 ? Pt.X + 6.f : I == 4 ? Pt.X - 6.f : Pt.X;
+				P.Text(Lx, Pt.Y - 12.f, FString::Printf(TEXT("%.0fW"), S.Best[I]), P.Font("Bold", 11.f),
+				       bPr ? C.Accent : Soft, I == 0 ? EAlign::Left : I == 4 ? EAlign::Right : EAlign::Centre);
 			}
 		}
 		if (!bAny)
@@ -3361,7 +3363,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	static const TCHAR* const ModeTitles[3] = {TEXT("ERG"), TEXT("Slope"), TEXT("Terrain-matched")};
 	static const TCHAR* const ModeDesc[3] = {TEXT("Trainer holds each block's target watts automatically."),
 	                                         TEXT("Flat 0% resistance; shift gears to hit each target."),
-	                                         TEXT("Road climbs & descents stay on; targets shown on HUD.")};
+	                                         TEXT("Climbs and descents stay on; targets on the HUD.")};
 	const float ModeCardGap = 14.f;
 	const float ModeCardW = (DInner - 2.f * ModeCardGap) / 3.f;
 	const float ModeCardH = 104.f;
@@ -3375,7 +3377,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		P.Round(Mx, My, ModeCardW, ModeCardH, 12.f, bOn ? WithAlpha(C.Accent, 0.14f) : InkA(0.05f + 0.05f * L));
 		P.Border(Mx, My, ModeCardW, ModeCardH, 12.f, bOn ? C.Accent : InkA(0.14f), bOn ? 2.f : 1.f);
 		P.Text(Mx + 16.f, My + 30.f, ModeTitles[I], P.Font("Bold", 17.f), bOn ? C.Accent : Ink);
-		P.Wrap(Mx + 16.f, My + 54.f, ModeCardW - 32.f, 18.f, ModeDesc[I], P.Font("Medium", 13.f), Soft, 2);
+		P.Wrap(Mx + 16.f, My + 54.f, ModeCardW - 40.f, 18.f, ModeDesc[I], P.Font("Medium", 13.f), Soft, 2);
 		C.Ring(Key, Mx, My, ModeCardW, ModeCardH, 12.f);
 		C.Hit(Key, Mx, My, ModeCardW, ModeCardH).OnClick = [M, I] { M->WorkoutModeChoice = I; };
 	}
@@ -4433,7 +4435,9 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 			}
 			else
 			{
+				// Disabled, it keeps a dim outline so it reads as the same kind of button (Gemini, h9za).
 				P.Round(Bx, Fy, Bw, 48.f, 10.f, InkA(0.03f));
+				P.Border(Bx, Fy, Bw, 48.f, 10.f, InkA(0.14f));
 				P.Text(Bx + Bw * 0.5f, Mid(Fy + 24.f, 15.f), Text, P.Font("Medium", 15.f), InkA(0.3f), EAlign::Centre);
 			}
 			Bx += Bw + 10.f;
@@ -4510,14 +4514,17 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		else
 		{
 			// Nothing to save yet: plates with no hit, dimmed as the workout builder's are.
-			auto Dim = [&](float Bx, float Bw, const TCHAR* Text)
+			// The primary stays a dim amber and the secondary a dim outline, so the pair keeps its order
+			// (Gemini, h9za: both read as the same flat grey box).
+			auto Dim = [&](float Bx, float Bw, const TCHAR* Text, bool bPrimary)
 			{
-				P.Round(Bx, 50.f, Bw, 48.f, 12.f, InkA(0.03f));
-				P.Border(Bx, 50.f, Bw, 48.f, 12.f, InkA(0.08f));
-				P.Text(Bx + Bw * 0.5f, Mid(74.f, 17.f), Text, P.Font("Medium", 17.f), InkA(0.3f), EAlign::Centre);
+				P.Round(Bx, 50.f, Bw, 48.f, 12.f, bPrimary ? WithAlpha(C.Accent, 0.22f) : InkA(0.03f));
+				P.Border(Bx, 50.f, Bw, 48.f, 12.f, bPrimary ? WithAlpha(C.Accent, 0.35f) : InkA(0.14f));
+				P.Text(Bx + Bw * 0.5f, Mid(74.f, 17.f), Text, P.Font(bPrimary ? "Bold" : "Medium", 17.f),
+				       InkA(bPrimary ? 0.45f : 0.3f), EAlign::Centre);
 			};
-			Dim(RightEdge - RideW, RideW, TEXT("Save & ride"));
-			Dim(RightEdge - RideW - 12.f - SaveW, SaveW, TEXT("Save"));
+			Dim(RightEdge - RideW, RideW, TEXT("Save & ride"), true);
+			Dim(RightEdge - RideW - 12.f - SaveW, SaveW, TEXT("Save"), false);
 		}
 		const float CancelW = C.ButtonWidth(TEXT("Cancel"), 17.f, false);
 		C.Button(TEXT("rb_cancel"), RightEdge - RideW - 12.f - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f,

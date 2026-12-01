@@ -296,7 +296,9 @@ struct URideMenu::FPaintContext
 	{
 		using namespace VeloverseMenu;
 		const float Wd = SegmentedWidth(Options, Px, MinW);
-		P.Round(X, Y, Wd, H + 10.f, 12.f, InkA(0.06f));
+		// A dark track with a hairline, like the cards; a lighter slab read as a blue-grey tab (Gemini, h9za).
+		P.Round(X, Y, Wd, H + 10.f, 12.f, InkA(0.03f));
+		P.Border(X, Y, Wd, H + 10.f, 12.f, InkA(0.12f));
 		float At = X + 5.f;
 		const TSharedRef<TFunction<void(int32)>> Shared = MakeShared<TFunction<void(int32)>>(MoveTemp(Pick));
 		const int32 Count = Options.Num();

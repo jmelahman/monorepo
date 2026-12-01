@@ -471,7 +471,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				// Each stretch in its island's colour, as on the menus' maps (the 1 Dec QA notes); the one
 				// you're in taller and full strength.
 				const FLinearColor Isle = Stretches.IsValidIndex(I) ? VeloverseMenu::IslandColour(Stretches[I].Name) : Accent;
-				P.Round(Sx, Foot - (bHere ? 9.f : 5.f), Wd, bHere ? 9.f : 5.f, 2.f, WithAlpha(Isle, bHere ? 1.f : 0.45f));
+				P.Round(Sx, Foot - (bHere ? 9.f : 5.f), Wd, bHere ? 9.f : 5.f, 2.f, WithAlpha(Isle, bHere ? 1.f : 0.7f));
 				Sx += Wd + Gap;
 			}
 			// Where you are along it, a tick through the bar.
