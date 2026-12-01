@@ -2240,6 +2240,12 @@ def main_street(out, g, road, rng, taken, street_trees):
         out.views.append(
             ["feat_street_walk", [*eye, walk_top[k] + 1.6], [*aim, walk_top[k2] + 1.2]]
         )
+        # Low along the gutter, curb and parkway, for the user's "depressions in the gutter".
+        k = int(near.query(houses[len(houses) // 2]["xyz"][:2])[1])
+        k2 = min(k + 14, len(s) - 1)
+        eye = xyz[k, :2] + nrm[k] * 1.0
+        aim = xyz[k2, :2] + nrm[k2] * 2.6
+        out.views.append(["feat_gutter", [*eye, xyz[k, 2] + 1.3], [*aim, xyz[k2, 2]]])
     k = int(np.searchsorted(s, s[-1] - 70.0))
     k2 = int(np.searchsorted(s, s[-1] - 150.0))
     eye = xyz[k, :2] - nrm[k] * 35.0
