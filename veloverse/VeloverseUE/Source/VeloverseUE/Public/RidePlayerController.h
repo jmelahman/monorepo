@@ -33,7 +33,9 @@ public:
 	void OpenClipMenu(const FString& Name); // trailer capture: open a specific menu page cleanly
 	// Riding: the cursor and dock with the mouse, or free look's mouse as a head alone.
 	void RideInput();
-	void Restart(); // back to the start screen, the ride reset
+	// Back to the start screen, the ride reset: a fresh pawn in the same world, not a level reload
+	// (OpenLevel tore L_World down for ~14 s and loaded it again; the 1 Dec QA notes saw ~20 s).
+	void Restart();
 	void Quit();
 	bool InMenu() const;
 	ARidePawn* Rider() const;
@@ -49,6 +51,7 @@ private:
 	int32 TourRoute = -1;
 	int32 TourChange = 0; // the route change's steps: open, shot, pick
 	FTimerHandle TourTimer;
+	bool bRestarting = false; // OnPossess from Restart: the menus only, not the first launch's setup
 	bool TourChangeRoute();
 	void Tour();
 	void DetectQualityOnFirstLaunch();
