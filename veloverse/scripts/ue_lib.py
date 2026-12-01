@@ -385,6 +385,13 @@ class Instances:
             data = unreal.SubobjectDataBlueprintFunctionLibrary.get_data(handle)
             component = unreal.SubobjectDataBlueprintFunctionLibrary.get_object(data)
             component.set_static_mesh(mesh)
+            # No collision and no overlap events: the game never traces or sweeps against
+            # scatter, and the default BlockAll cost the packaged load ~14 s of instance bodies,
+            # ~55 s of BeginPlay overlap queries, a 59 s physics acceleration build in the first
+            # frames and ~16 s tearing them down at ride end (Insights, h9zi, 1 Dec).
+            component.set_collision_profile_name("NoCollision")
+            component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+            component.set_generate_overlap_events(False)
             component.set_editor_property("cast_shadow", shadows)
             if not shadows:
                 component.set_editor_property("affect_dynamic_indirect_lighting", False)
