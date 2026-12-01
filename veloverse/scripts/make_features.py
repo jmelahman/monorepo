@@ -1447,7 +1447,7 @@ DECK_BED_UP = 0.04
 DECK_TREE_EVERY = 11.0
 DECK_SHRUB_EVERY = 3.0  # m along each side
 DECK_PRAIRIE = 1.2  # a square metre
-DECK_BLADES = 18.0  # a square metre
+DECK_BLADES = 32.0  # a square metre (18 showed pale bed between them, Gemini v204)
 DECK_PRAIRIE_KINDS = [
     (f"{MS}/shared/{k}/SM_{k}_Var{v}", sc)
     for k, vs, sc in (
