@@ -1263,7 +1263,10 @@ def trail_material():
     lane = g.saturate(
         g.mul(
             g.add(
-                g.op(unreal.MaterialExpressionAbs, g.add(across, -0.75 * (half - TRAIL_SHOULDER))),
+                g.link(
+                    g.add(across, -0.5 * (half - TRAIL_SHOULDER)),
+                    g.node(unreal.MaterialExpressionAbs),
+                ),
                 -0.35,
             ),
             -3.0,
