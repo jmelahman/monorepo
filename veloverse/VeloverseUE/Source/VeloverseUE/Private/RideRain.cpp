@@ -64,9 +64,9 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 	for (FDrop& D : Drops)
 	{
 		D.Speed = Rng.FRandRange(950.f, 1450.f);
-		D.Width = Rng.FRandRange(1.1f, 2.0f);
-		D.Length = Rng.FRandRange(16.f, 34.f);
-		D.Alpha = Rng.FRandRange(0.10f, 0.30f);
+		D.Width = Rng.FRandRange(1.6f, 2.8f);
+		D.Length = Rng.FRandRange(28.f, 56.f);
+		D.Alpha = Rng.FRandRange(0.24f, 0.54f);
 		D.Phase = Rng.FRandRange(0.f, 6.28318f);
 	}
 	for (FSplash& S : Splashes)
@@ -127,8 +127,8 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	const float ActiveRatio = FMath::Clamp(Precip * Squall, 0.f, 1.f);
 	const int32 ActiveDrops = FMath::RoundToInt32(NumDrops * ActiveRatio);
 
-	const float GustX = 180.f * FMath::Sin(Clock * 0.31f) + 95.f * FMath::Cos(Clock * 0.77f);
-	const float GustY = 140.f * FMath::Cos(Clock * 0.27f) + 80.f * FMath::Sin(Clock * 0.63f);
+	const float GustX = 260.f * FMath::Sin(Clock * 0.31f) + 120.f * FMath::Cos(Clock * 0.77f);
+	const float GustY = 200.f * FMath::Cos(Clock * 0.27f) + 95.f * FMath::Sin(Clock * 0.63f);
 	const FVector WindVel(GustX, GustY, 0.f);
 	const FLinearColor RainCol(0.68f, 0.75f, 0.86f, 1.f);
 	const FLinearColor SnowCol(0.92f, 0.95f, 1.00f, 1.f);

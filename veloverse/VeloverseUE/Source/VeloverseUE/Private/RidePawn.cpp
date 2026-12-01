@@ -197,9 +197,9 @@ FDaylight DaylightFor(int32 TimeOfDay, float Elevation)
 	}
 	if (TimeOfDay == 3)
 	{
-		// Later, warmer golden-hour evening (1 Dec, user: "make evening later and warmer too"):
-		// 3900 K amber sun, warm sky bounce, golden haze and stronger shafts at 6.5 deg elevation.
-		return {3900.f, FLinearColor(1.0f, 0.87f, 0.72f), 3.2f, 1.7f, FColor(255, 218, 178), 0.f};
+		// Later, warmer golden-hour evening (1 Dec): 3900 K amber sun at 6.5 deg paired with cool
+		// dusk sky fill (0.86, 0.90, 1.0) so sunlit faces glow golden while shadows stay cool blue.
+		return {3900.f, FLinearColor(0.86f, 0.90f, 1.0f), 3.0f, 1.5f, FColor(255, 224, 192), 0.f};
 	}
 	// The route's own sky and midday: by the sun's height, as before.
 	const bool bLow = Elevation <= 16.f;
