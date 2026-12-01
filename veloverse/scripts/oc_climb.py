@@ -1224,7 +1224,9 @@ BLADE_LOOK = {
     "Root colour": (0.03, 0.07, 0.012),
     # v32: (0.16, 0.3, 0.05) bleached to white in full sun past 10 m.
     # v34: a little darker and less yellow: v33 was one lime in full sun.
-    "Tip colour": (0.075, 0.125, 0.03),
+    # v209: deeper still (h9z's "deep" beat the base and a less translucent trial): Gemini read
+    # v207 and v208's sunlit grass as "bleached pale lime".
+    "Tip colour": (0.06, 0.11, 0.022),
     "Gradient": 0.5,
     # Over tens of metres the field drifts toward this multiplier. v34: toward a duller, cooler
     # green (was a yellower (1.15, 1.05, 0.7)), so the meadow mixes two greens.
@@ -1232,7 +1234,7 @@ BLADE_LOOK = {
     # v33: more spread between blades and clumps: v32 was one even lime.
     "Blade variation": 0.8,
     "Variation": 0.4,
-    "Dry share": 0.25,
+    "Dry share": 0.12,  # v209: was 0.25; straw blades read as yellow in the sun
     "Dry colour": (0.3, 0.26, 0.1),
     # v32: (0.35, 0.28, 0.14) glowed like cotton.
     "Seed colour": (0.14, 0.11, 0.06),
