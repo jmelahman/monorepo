@@ -907,7 +907,7 @@ def _wet_road(g, colour, rough, normal=None, wet_rough=0.12):
     pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.47), 6.0))
     pool = g.mul(pool, wet)
     rough = g.lerp(rough, g.const(0.02), pool)
-    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.58), pool))
+    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.78), pool))
     if normal is not None:
         # Standing water flattens coarse asphalt bumps into mirror-like puddles, with subtle
         # animated raindrop ripples when rain is actively falling.

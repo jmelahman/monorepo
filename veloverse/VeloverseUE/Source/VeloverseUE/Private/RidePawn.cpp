@@ -4095,10 +4095,16 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 void ARidePawn::UpdateLampLights(float Dt)
 {
 	// The lamps' bulbs: the trail's swan necks (M_TrailGlow) and the city's iron lamps
-	// (M_LampBulb), instances in the level's feature and trail groups, read once.
+	// (M_LampBulb), instances in the level's feature and trail groups. Retry every 5 s if none
+	// were streamed in yet (e.g. starting outside Harbor and riding into town).
 	if (!bLampsFound)
 	{
-		bLampsFound = true;
+		LampPickTimer -= Dt;
+		if (LampPickTimer > 0.f)
+		{
+			return;
+		}
+		LampPickTimer = 5.f;
 		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 		{
 			TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(*It);
@@ -4122,6 +4128,12 @@ void ARidePawn::UpdateLampLights(float Dt)
 				}
 			}
 		}
+		if (LampBulbs.IsEmpty())
+		{
+			return;
+		}
+		bLampsFound = true;
+		LampPickTimer = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideLampCd="), LampCandelas);
 		FParse::Value(FCommandLine::Get(), TEXT("RideHeadlightGain="), HeadlightGain);
 		constexpr int32 Lights = 10;
