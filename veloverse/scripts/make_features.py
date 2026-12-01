@@ -936,11 +936,16 @@ def sea_stacks(out, g, bio, road, rng):
         keep = road.dist(px, py) < CLIFF_REACH
         keep &= np.isin(bio.best(px, py), STACK_BIOMES)
         px, py = px[keep], py[keep]
-        for k in rng.permutation(len(px)):
+        # Nearest the road first, jittered by a hash of the spot, and each stack's draws seeded
+        # by where it stands: a road moved on one island no longer reshuffles every coast's stacks
+        # (v214's new Vael climb emptied the sea_cliffs view, 1 Dec).
+        jitter = np.modf(np.abs(np.sin(px * 12.9898 + py * 78.233)) * 43758.5453)[0]
+        for k in np.argsort(road.dist(px, py) + 120.0 * jitter, kind="stable"):
             if counts[kind] >= most:
                 break
-            mesh, size, tall, (s0, s1) = meshes[rng.integers(len(meshes))]
-            scale = rng.uniform(s0, s1)
+            own = np.random.default_rng([SEED, 41, int(px[k]) & 0xFFFFFF, int(py[k]) & 0xFFFFFF])
+            mesh, size, tall, (s0, s1) = meshes[own.integers(len(meshes))]
+            scale = own.uniform(s0, s1)
             r = size * scale * 0.5
             if road.dist(px[k : k + 1], py[k : k + 1])[0] < r + 15:
                 continue
@@ -954,10 +959,10 @@ def sea_stacks(out, g, bio, road, rng):
                 px[k],
                 py[k],
                 g.z(px[k], py[k]) - tall * scale * sink,
-                rng.uniform(0, 360),
+                own.uniform(0, 360),
                 scale,
-                rng.uniform(-4, 4),
-                rng.uniform(-4, 4),
+                own.uniform(-4, 4),
+                own.uniform(-4, 4),
                 mark=(150, 145, 140),
             )
     print(f"sea stacks: {counts}", flush=True)
