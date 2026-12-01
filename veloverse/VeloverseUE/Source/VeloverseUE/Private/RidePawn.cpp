@@ -111,7 +111,7 @@ const FVector PartsOrigin(-40.8f, 0.f, 0.f);
 constexpr float RearContactX = -40.8f - 40.195f;
 // The rider's eyes and over-the-bars views look this far below the road's grade: -5 since
 // 30 Nov, from -8 (the user: "increase the head view angle a few degrees up").
-constexpr float CockpitTilt = -5.f;
+constexpr float CockpitTilt = -6.5f;
 
 // A mesh by path, or none when it isn't in the project: no warning for a bike not yet made.
 UStaticMesh* MeshAt(const TCHAR* Path)
