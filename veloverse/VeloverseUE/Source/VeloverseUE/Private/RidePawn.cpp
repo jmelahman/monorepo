@@ -344,13 +344,13 @@ ARidePawn::ARidePawn()
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-4.5f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-2.5f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
 	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
-	Headlight->SetInnerConeAngle(10.f);
-	Headlight->SetOuterConeAngle(22.f);
+	Headlight->SetInnerConeAngle(6.f);
+	Headlight->SetOuterConeAngle(14.f);
 	Headlight->SetAttenuationRadius(6000.f);
 	Headlight->SetSourceRadius(3.5f);
 	Headlight->SetVolumetricScatteringIntensity(0.45f);
@@ -3676,7 +3676,8 @@ void ARidePawn::ApplyWeather()
 	// The automated stills keep the level's light, which is what they review, unless their profile
 	// names a time of day: then they ride the rider's sky, so QA can see the evening a rider picks.
 	const bool bQaSky = Automated() && Profile.TimeOfDay == 0;
-	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0);
+	const bool bAutoDay = !Automated() && Profile.TimeOfDay == 0;
+	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0 && !bAutoDay);
 	if (!Track || (Track->Weather.Num() == 0 && bQaSky))
 	{
 		return;
@@ -3696,14 +3697,47 @@ void ARidePawn::ApplyWeather()
 		W.Sky = 0.95f;
 		Azimuth = 110.f;
 	}
-	if (!bOwn)
+	int32 EffectiveDayPart = Profile.TimeOfDay;
+	if (bAutoDay)
+	{
+		// Dynamic daylight progression in Auto mode (the user, 1 Dec): a 75-minute ride glides
+		// smoothly from crisp morning (14 deg) -> bright midday (42 deg at ~28 min) -> warm
+		// golden-hour evening (10 deg at ~62 min) and wraps gently back toward morning.
+		const float Phase = FMath::Fmod(FMath::Max(0.f, Elapsed) / (75.f * 60.f), 1.f);
+		if (Phase < 0.38f)
+		{
+			const float T = FMath::SmoothStep(0.f, 0.38f, Phase);
+			W.Elevation = FMath::Lerp(14.f, 42.f, T);
+			Azimuth += FMath::Lerp(-65.f, 0.f, T);
+			EffectiveDayPart = T < 0.45f ? 1 : 2;
+		}
+		else if (Phase < 0.84f)
+		{
+			const float T = FMath::SmoothStep(0.38f, 0.84f, Phase);
+			W.Elevation = FMath::Lerp(42.f, 10.f, T);
+			Azimuth += FMath::Lerp(0.f, 65.f, T);
+			EffectiveDayPart = T > 0.60f ? 3 : 2;
+		}
+		else
+		{
+			const float T = FMath::SmoothStep(0.84f, 1.f, Phase);
+			W.Elevation = FMath::Lerp(10.f, 14.f, T);
+			Azimuth += FMath::Lerp(65.f, -65.f, T);
+			EffectiveDayPart = T < 0.5f ? 3 : 1;
+		}
+		if (Profile.Weather != 0)
+		{
+			Overrule(W, Azimuth, Profile.Weather, 0);
+		}
+	}
+	else if (!bOwn)
 	{
 		Overrule(W, Azimuth, Profile.Weather, Profile.TimeOfDay);
 	}
 	SunHigh = W.Elevation;
-	DayPart = bOwn ? 0 : Profile.TimeOfDay;
+	DayPart = bOwn ? 0 : EffectiveDayPart;
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
-	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : Profile.TimeOfDay, W.Elevation);
+	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
 	bool bInFrostholm = false;
 	if (Track && !Track->Stretches.IsEmpty())
 	{
@@ -3809,10 +3843,9 @@ void ARidePawn::ApplyWeather()
 	{
 		// At low sun (morning/evening, <=18 deg) under clear sky, the sky dome is dimmer while the
 		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
-		// fill more on clear mornings (x2.25) and gently on clear evenings (x1.35) so shaded riders
-		// and woods stay readable without flattening golden hour or midday.
+		// fill smoothly at low sun so shaded riders and woods stay readable without flattening midday.
 		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
-		const float LowSunTarget = (!bOwn && Profile.TimeOfDay == 1) ? 2.25f : 1.35f;
+		const float LowSunTarget = EffectiveDayPart == 1 ? 2.35f : 2.1f;
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
 		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
@@ -3863,10 +3896,11 @@ void ARidePawn::ApplyWeather()
 		// than the 72k lux the exposure reads, so the 30 Nov hour-earlier evening still came out
 		// near night away from the sun (out/ride_evening_new). Open it up; -RideEveningLift= tries
 		// other stops.
-		float Eve = 0.6f;
+		float Eve = 1.15f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
-		const bool bLowSun = !bOwn && Profile.Weather < 2 && (Profile.TimeOfDay == 1 || Profile.TimeOfDay == 3);
-		const float Lift = Noon * ByDay * Cloud + (bLowSun ? Eve : 0.f);
+		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
+		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
+		const float Lift = Noon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f);
 		if (Camera && !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f))
 		{
 			CloudLift = Lift;
@@ -3988,7 +4022,7 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	// with the sun's lux, which the headlight can't feed back into. Scaling by the view's exposure
 	// did (h9z2): its own pool raised the exposure, it ran to its cap and the frame went dark.
 	const float LowSun = 1.f - FMath::SmoothStep(14.f, 26.f, SunHigh);
-	const float PeakCandelas = FMath::Max(15000.f, HeadlightGain * SunLux * LowSun);
+	const float PeakCandelas = FMath::Max(60000.f, HeadlightGain * SunLux * LowSun);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.

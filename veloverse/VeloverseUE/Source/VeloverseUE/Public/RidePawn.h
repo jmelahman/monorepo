@@ -430,8 +430,8 @@ private:
 	bool bLampsFound = false;
 	float LampPickTimer = 0.f;
 	float LampCandelas = 2500.f; // -RideLampCd=
-	// The headlight's candelas per lux of sun (-RideHeadlightGain=), over its 15,000 cd floor.
-	float HeadlightGain = 6.f;
+	// The headlight's candelas per lux of sun (-RideHeadlightGain=), over its 60,000 cd floor.
+	float HeadlightGain = 20.f;
 	float SunLux = 0.f; // the sun's lux as ApplyWeather last set it
 	bool bHeadlightLevelLogged = false;
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
