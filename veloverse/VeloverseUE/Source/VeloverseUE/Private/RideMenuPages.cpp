@@ -2105,7 +2105,7 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	// Restarting reloads the level, so an unfinished ride is dropped: say so.
 	Add(TEXT("home"), bFinished ? TEXT("Back to the start") : TEXT("Leave without saving"), EButton::Outline,
 	    [M] { M->Controller()->Restart(); }, Icons::Exit);
-	Add(TEXT("quit"), bFinished ? TEXT("Quit") : TEXT("Quit without saving"), EButton::Quiet,
+	Add(TEXT("quit"), bFinished ? TEXT("Quit") : TEXT("Quit without saving"), EButton::Outline,
 	    [M] { M->Controller()->Quit(); }, Icons::Leave);
 }
 
@@ -2188,7 +2188,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		            },
 		            Icons::Route);
 	}
-	RightButton(TEXT("folder"), TEXT("Open rides folder"), EButton::Quiet,
+	RightButton(TEXT("folder"), TEXT("Open rides folder"), EButton::Outline,
 	            [] { FPlatformProcess::ExploreFolder(*FRideRecorder::RidesFolder()); }, Icons::Download);
 	if (!bAfterRide)
 	{
@@ -2226,7 +2226,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		const FString RideFileCopy = ActiveRideFile;
 		const FString RideTitleCopy = Review.Route;
 		const FDateTime RideStartCopy = Review.Started;
-		RightButton(TEXT("export_gpx"), TEXT("Export .gpx"), EButton::Quiet,
+		RightButton(TEXT("export_gpx"), TEXT("Export .gpx"), EButton::Outline,
 		            [M, RideFileCopy, RideTitleCopy, RideStartCopy]
 		            {
 			            const FString Out = FRideRecorder::ExportGpx(RideFileCopy, RideTitleCopy, RideStartCopy);
@@ -2811,24 +2811,21 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	const float RightEdge = C.W - Margin;
 	const float TotalW = FMath::Max(RightEdge - Margin, 720.f);
 
-	// Top-right pills: FTP chip + Import .zwo, .erg, .mrc button.
+	// Top right: FTP, Make a workout and Import, all one Outline button (a frosted pill and a
+	// frosted bordered button beside it read as three kinds: the user, 1 Dec QA notes).
 	{
 		const FString ImportLabel = TEXT("Import .zwo, .erg, .mrc");
-		const float ImportW = P.Width(ImportLabel, P.Font("Bold", 15.f)) + 52.f;
+		const float ImportW = C.ButtonWidth(ImportLabel, 15.f, true, 18.f);
 		const float ImportX = RightEdge - ImportW;
-		const float LImp = C.Lift(TEXT("wk_import"));
-		P.Round(ImportX, 50.f, ImportW, 44.f, 10.f, InkA(0.08f + 0.08f * LImp));
-		P.Border(ImportX, 50.f, ImportW, 44.f, 10.f, InkA(0.18f));
-		P.Icon(Icons::Download, ImportX + 14.f, 63.f, 18.f, Ink);
-		P.Text(ImportX + 38.f, Mid(72.f, 15.f), ImportLabel, P.Font("Bold", 15.f), Ink);
-		C.Ring(TEXT("wk_import"), ImportX, 50.f, ImportW, 44.f, 10.f);
-		C.Hit(TEXT("wk_import"), ImportX, 50.f, ImportW, 44.f).OnClick = [M, Pawn]
-		{
-			const FString Dir = ARidePawn::WorkoutsFolder();
-			IFileManager::Get().MakeDirectory(*Dir, true);
-			FPlatformProcess::ExploreFolder(*Dir);
-			M->ReadWorkouts(Pawn->Ftp);
-		};
+		C.Button(TEXT("wk_import"), ImportX, 50.f, ImportW, 44.f, ImportLabel, EButton::Outline,
+		         [M, Pawn]
+		         {
+			         const FString Dir = ARidePawn::WorkoutsFolder();
+			         IFileManager::Get().MakeDirectory(*Dir, true);
+			         FPlatformProcess::ExploreFolder(*Dir);
+			         M->ReadWorkouts(Pawn->Ftp);
+		         },
+		         Icons::Download, 15.f, false, 10.f);
 
 		const FString MakeLabel = TEXT("Make a workout");
 		const float MakeW = C.ButtonWidth(MakeLabel, 15.f, false, 22.f);
@@ -2836,21 +2833,17 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		C.Button(TEXT("wk_make"), MakeX, 50.f, MakeW, 44.f, MakeLabel, EButton::Outline, [M] { M->OpenBuilder(nullptr); },
 		         nullptr, 15.f, false, 10.f);
 
+		// It opens the rider settings, where FTP is set: a chevron after it says it goes somewhere.
 		const FString FtpText = FString::Printf(TEXT("FTP %.0f W"), Pawn->Ftp);
-		const float FtpW = P.Width(FtpText, P.Font("Bold", 15.f)) + 56.f;
+		const float FtpW = C.ButtonWidth(FtpText, 15.f, true, 18.f);
 		const float FtpX = MakeX - 12.f - FtpW;
-		const float LFtp = C.Lift(TEXT("wk_ftp"));
-		P.Round(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.07f + 0.08f * LFtp));
-		P.Border(FtpX, 50.f, FtpW, 44.f, 22.f, InkA(0.16f));
-		// It opens the rider settings, where FTP is set: a chevron says it goes somewhere.
-		P.Text(FtpX + 18.f, Mid(72.f, 15.f), FtpText, P.Font("Bold", 15.f), Ink);
-		P.Icon(Icons::Chevron, FtpX + FtpW - 32.f + 3.f * LFtp, 63.f, 18.f, InkA(0.45f + 0.55f * LFtp));
-		C.Ring(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f, 22.f);
-		C.Hit(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f).OnClick = [M]
-		{
-			M->Tab = ERideSettingsTab::Rider;
-			M->Show(ERideMenuPage::Settings);
-		};
+		C.Button(TEXT("wk_ftp"), FtpX, 50.f, FtpW, 44.f, FtpText, EButton::Outline,
+		         [M]
+		         {
+			         M->Tab = ERideSettingsTab::Rider;
+			         M->Show(ERideMenuPage::Settings);
+		         },
+		         Icons::Chevron, 15.f, false, 10.f, true);
 	}
 
 	// Category filter pills (including Training plans at index 7).
@@ -3009,7 +3002,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 					         },
 					         nullptr, 15.f, false, 12.f);
 				}
-				C.Button(TEXT("plan_leave"), Dx + Dw - 140.f, BtnY, 140.f, 48.f, TEXT("Leave plan"), EButton::Quiet,
+				C.Button(TEXT("plan_leave"), Dx + Dw - 140.f, BtnY, 140.f, 48.f, TEXT("Leave plan"), EButton::Outline,
 				         [M]
 				         {
 					         if (ARidePawn* R = M->Rider())
@@ -3207,7 +3200,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		         nullptr, 14.f, false, 10.f);
 		const float ExpW = C.ButtonWidth(TEXT("Export .zwo"), 14.f, false, 18.f);
 		C.Button(TEXT("wk_export_zwo"), DRight - EditW - 10.f - ExpW, BodyTop + 20.f, ExpW, 38.f, TEXT("Export .zwo"),
-		         EButton::Quiet,
+		         EButton::Outline,
 		         [M, SelIdx]
 		         {
 			         if (!M->Workouts.IsValidIndex(SelIdx))
@@ -3628,7 +3621,7 @@ void URideMenu::PaintWorkoutDone(FPaintContext& C) const
 	         });
 	C.Button(TEXT("wk_review"), Margin + 236.f, FootY, 240.f, BtnH, TEXT("Review the ride"), EButton::Primary,
 	         [M] { M->Controller()->EndRide(); }, Icons::Stats);
-	C.Button(TEXT("wk_finish"), RightEdge - 200.f, FootY, 200.f, BtnH, TEXT("Finish"), EButton::Quiet,
+	C.Button(TEXT("wk_finish"), RightEdge - 200.f, FootY, 200.f, BtnH, TEXT("Finish"), EButton::Outline,
 	         [M, Pawn]
 	         {
 		         Pawn->EndRide();
@@ -4088,7 +4081,7 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 		         [M] { M->SaveDraft(); }, Icons::Check, 17.f);
 		const float CancelW = C.ButtonWidth(TEXT("Cancel"), 17.f, false);
 		C.Button(TEXT("wb_cancel"), RightEdge - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f, TEXT("Cancel"),
-		         EButton::Quiet, [M] { M->GoBack(); }, nullptr, 17.f);
+		         EButton::Outline, [M] { M->GoBack(); }, nullptr, 17.f);
 	}
 
 	// The name, typed in its field; left empty, the blocks suggest one.
@@ -4484,7 +4477,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		}
 		const float CancelW = C.ButtonWidth(TEXT("Cancel"), 17.f, false);
 		C.Button(TEXT("rb_cancel"), RightEdge - RideW - 12.f - SaveW - 12.f - CancelW, 50.f, CancelW, 48.f,
-		         TEXT("Cancel"), EButton::Quiet, [M] { M->GoBack(); }, nullptr, 17.f);
+		         TEXT("Cancel"), EButton::Outline, [M] { M->GoBack(); }, nullptr, 17.f);
 	}
 
 	// Left: the map, every road faint, the route over it, and a pin at each junction.
@@ -4809,7 +4802,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		float RightBtn = Ex + Ew;
 		const float Bw = C.ButtonWidth(TEXT("Clear"), 15.f, false, 16.f);
 		RightBtn -= Bw;
-		C.Button(TEXT("rb_clear"), RightBtn, By, Bw, Bh, TEXT("Clear"), EButton::Quiet,
+		C.Button(TEXT("rb_clear"), RightBtn, By, Bw, Bh, TEXT("Clear"), EButton::Outline,
 		         [M]
 		         {
 			         M->RouteStops.Reset();
@@ -4818,7 +4811,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		         nullptr, 15.f, false, 8.f);
 		const float Uw = C.ButtonWidth(TEXT("Undo"), 15.f, false, 16.f);
 		RightBtn -= 4.f + Uw;
-		C.Button(TEXT("rb_undo"), RightBtn, By, Uw, Bh, TEXT("Undo"), EButton::Quiet,
+		C.Button(TEXT("rb_undo"), RightBtn, By, Uw, Bh, TEXT("Undo"), EButton::Outline,
 		         [M]
 		         {
 			         if (!M->RouteStops.IsEmpty())
@@ -4833,7 +4826,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		{
 			const float Rw = C.ButtonWidth(TEXT("Reverse"), 15.f, false, 16.f);
 			RightBtn -= 4.f + Rw;
-			C.Button(TEXT("rb_reverse"), RightBtn, By, Rw, Bh, TEXT("Reverse"), EButton::Quiet,
+			C.Button(TEXT("rb_reverse"), RightBtn, By, Rw, Bh, TEXT("Reverse"), EButton::Outline,
 			         [M]
 			         {
 				         if (M->bRouteLoop)
