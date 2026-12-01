@@ -293,11 +293,11 @@ def terrain():
         + roll(380, 9, 4)
     )
     h_heath = (
-        52.0
-        + 150.0 * mi.smoothstep(0.0, 0.34, inner)
-        + 58.0 * mi.fbm(x, y, 1600, 4, SEED + 43)
-        + roll(700, 18, 5)
-        + 18.0 * mi.ridged(x, y, 320, 3, SEED + 44) * rise
+        32.0
+        + 90.0 * mi.smoothstep(0.0, 0.38, inner)
+        + 36.0 * mi.fbm(x, y, 1600, 4, SEED + 43)
+        + roll(750, 12, 5)
+        + 10.0 * mi.ridged(x, y, 320, 3, SEED + 44) * rise
     )
     # Vael peak + ridges (scaled to compact northern massif)
     v_peak = np.exp(-(((x + 3900.0) / 1950.0) ** 2 + ((y + 4900.0) / 1700.0) ** 2))
@@ -978,15 +978,13 @@ FEEL = {
     "harbour": (0.090, 0.075, ()),
     "coast": (0.090, 0.075, ((1100.0, 3.5), (480.0, 1.2))),
     # Greenwood: short, punchy 350-500 m kickers hitting 7-10% with quick dips between them.
-    "greenwood": (0.105, 0.065, ((380.0, 6.0), (210.0, 2.2))),
-    # The Moor: soft, gradual 3-5.5% sweeping drags (keep node-to-node cap at 0.068 so coastal
-    # junctions near MOOR_S don't drop into a short 28% step).
-    "moor": (0.058, 0.068, ((1200.0, 4.5), (650.0, 1.8))),
-    # Vael: long, sustained, steady 6-7.5% Alpine tempo cols (keep node-to-node cap at 0.095 so
-    # VAEL_W keeps its height and doesn't create a 20% kink at the switchback mouth).
-    "vael": (0.078, 0.095, ()),
-    # Frostholm: shorter, steeper 1.0-1.6 km @ 10-13% Nordic ramps separated by alpine shelves.
-    "frostholm": (0.135, 0.115, ((1300.0, 14.0), (620.0, 4.5))),
+    "greenwood": (0.115, 0.075, ((360.0, 8.5), (190.0, 3.0))),
+    # The Moor: lower, gentle 3-4.5% rolling plateau swells (clearly softer than Greenwood).
+    "moor": (0.050, 0.055, ((1300.0, 3.8), (700.0, 1.5))),
+    # Vael: long, sustained, steady 6-7.5% Alpine tempo cols.
+    "vael": (0.075, 0.085, ()),
+    # Frostholm: shorter, steeper 1.0-1.6 km @ 10-14% Nordic ramps separated by alpine shelves.
+    "frostholm": (0.140, 0.125, ((1200.0, 16.0), (550.0, 5.0))),
 }
 NODE_REGION = {
     "QUAY": "harbour", "URB_W": "harbour", "URB_E": "harbour", "J606_N": "harbour",

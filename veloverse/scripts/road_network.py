@@ -200,6 +200,13 @@ class Network:
             self.edges[ia] = Edge(ia, node, new, P[: k + 1].copy(), PB[: k + 1].copy())
             self.edges[ib] = Edge(ib, new, self.other(i, ei), P[k:].copy(), PB[k:].copy())
             q = np.vstack([P[k : k + 1], Q[kq:]])
+            # Ease Q[kq:]'s height smoothly from P[k, 2] so a vertical gap where two edges split
+            # never turns into a 40-50% wall at the junction mouth (e.g. VAEL_W_21, MOOR_S_13).
+            dz_split = float(P[k, 2] - Q[kq, 2])
+            if abs(dz_split) > 0.5 and len(q) > 2:
+                ds_q = np.r_[0.0, np.cumsum(np.hypot(np.diff(q[:, 0]), np.diff(q[:, 1])))]
+                ease_q = max(80.0, min(float(ds_q[-1]) * 0.45, abs(dz_split) / 0.04))
+                q[1:, 2] += dz_split * smoothstep(ease_q, 0.0, ds_q[1:])
             qb = np.r_[False, QB[kq:]]
             fine = resample(np.column_stack([q, qb]))
             self.edges[jn] = Edge(jn, new, self.other(j, ej), fine[:, :3], fine[:, 3] > 0.5)
@@ -370,8 +377,12 @@ class Network:
                 e = self.edges[i]
                 p = e.from_node(end).copy()
                 s = np.arange(len(p), dtype=float)
-                w = smoothstep(e.mouth[end] + PLANE_EASE, e.mouth[end], s)
-                p[:, 2] = w * self.plane_z(node, p[:, 0], p[:, 1]) + (1 - w) * p[:, 2]
+                m = e.mouth[end]
+                pz = self.plane_z(node, p[:, 0], p[:, 1])
+                dz_m = abs(float(pz[min(m, len(p) - 1)] - p[min(m, len(p) - 1), 2]))
+                ease = max(PLANE_EASE, min(float(len(p) - 1 - m) * 0.45, dz_m / 0.045))
+                w = smoothstep(m + ease, m, s)
+                p[:, 2] = w * pz + (1 - w) * p[:, 2]
                 e.set_from_node(end, p)
 
     def plane_z(self, node, x, y):

@@ -530,7 +530,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				Lo = FMath::Min(Lo, H);
 				Hi = FMath::Max(Hi, H);
 			}
-			const float HiPlot = FMath::Max(Hi, Lo + 20.f);
+			// Keep a 150 m minimum Y-span on mini-plots so flat harbor routes visibly read flat
+			// beside rolling hills and 500 m alpine cols instead of auto-scaling to full height.
+			const float HiPlot = FMath::Max(Hi, Lo + 150.f);
 			const int32 N = S->Heights.Num();
 			// Color-code the mini elevation plot by region/biome!
 			if (S->Islands.Num() > 0)
@@ -974,10 +976,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			Lo = FMath::Min(Lo, H);
 			Hi = FMath::Max(Hi, H);
 		}
-		// Round the axis in the units it's labelled in: 50 m, or 100 ft.
+		// Round the axis in the units it's labelled in (50 m / 100 ft) with a minimum span of
+		// 100 m / 300 ft so flat loops don't look as steep as alpine climbs at a glance.
 		const float Per = static_cast<float>(U::Height(1.0)), Round = U::bImperial ? 100.f : 50.f;
+		const float MinSpan = U::bImperial ? 300.f : 100.f;
 		const float ShownLo = FMath::FloorToFloat(Lo * Per / Round) * Round;
-		const float ShownHi = FMath::Max(FMath::CeilToFloat(Hi * Per / Round) * Round, ShownLo + Round);
+		const float ShownHi = FMath::Max(FMath::CeilToFloat(Hi * Per / Round) * Round, ShownLo + MinSpan);
 		Lo = ShownLo / Per;
 		Hi = ShownHi / Per;
 		const int32 N = S->Heights.Num();
