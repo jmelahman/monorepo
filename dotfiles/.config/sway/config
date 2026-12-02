@@ -34,6 +34,10 @@ exec mpvpaper -f -p -o "no-audio loop hwdec=vaapi profile=fast really-quiet" '*'
 #
 
 output DP-1 scale 1.5
+output eDP-1 scale 2
+
+# Without a theme, clients fall back to a tiny built-in cursor.
+seat * xcursor_theme Adwaita 24
 
 ### Monitors and Displays
 #
