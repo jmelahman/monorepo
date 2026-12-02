@@ -1,5 +1,17 @@
+* {
+    font-family: "Inter", "Font Awesome 7 Free", "Font Awesome 7 Brands", "Noto Color Emoji", sans-serif;
+}
+
 #waybar {
     background: rgba(12, 12, 12, 0.70);
     box-shadow: none;
     color: #ddd;
+}
+
+.modules-left {
+    margin-left: 8px;
+}
+
+.modules-right {
+    margin-right: 10px;
 }
