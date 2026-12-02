@@ -1,4 +1,4 @@
-# Actions secrets. Terraform only sees each value encrypted with the
+# Actions secrets. OpenTofu only sees each value encrypted with the
 # repository's public key, so the state holds ciphertext that only GitHub can
 # open. Encrypt a value with:
 #
@@ -9,7 +9,7 @@
 #
 # Plans don't need the variable once the secret exists. To rotate, export the
 # new value and run
-# `terraform apply -replace='github_actions_secret.claude_code_oauth_token'`.
+# `tofu apply -replace='github_actions_secret.claude_code_oauth_token'`.
 
 variable "claude_code_oauth_token" {
   description = "CLAUDE_CODE_OAUTH_TOKEN for monorepo, encrypted by `gh secret set --no-store`."
