@@ -40,6 +40,9 @@ in
 
     config = {
       modifier = mod;
+      # Sway otherwise opens on the first workspace bound in the config, and the
+      # sorted bindings put Mod4+0 (workspace 10) first.
+      defaultWorkspace = "workspace number 1";
       terminal = "kitty";
       menu = ''env PATH="$HOME/.local/bin:$PATH" wmenu-run'';
       fonts = {
