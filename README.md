@@ -96,17 +96,18 @@ git orchard release connections          # tags the next patch version, e.g. con
 git orchard release connections --minor  # or --major, --suffix rc, or an explicit version like v1.3.0
 ```
 
-All repositories are configured by [`terraform/github`](terraform/github),
+All repositories are configured by [`terraform/github`](terraform/github), with [OpenTofu](https://opentofu.org).
+Its tools (`tofu`, and `cf` for the state bucket's credentials) come from the dev shell in [`terraform/flake.nix`](terraform/flake.nix), which direnv loads on `cd` after a one-time `direnv allow`, or run `nix develop ./terraform`:
 
 ```shell
 cd terraform/github
-GITHUB_TOKEN=$(gh auth token) terraform plan
+GITHUB_TOKEN=$(gh auth token) tofu plan
 ```
 
 To add a subtree:
 
 1. Add it to `subtrees`: `git orchard add`.
-2. Give it a description and topics under `overrides` in [`repositories.tf`](terraform/github/repositories.tf), then `terraform apply`.
+2. Give it a description and topics under `overrides` in [`repositories.tf`](terraform/github/repositories.tf), then `tofu apply`.
 
 New Go modules also go in `go.work`.
 

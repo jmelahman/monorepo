@@ -17,6 +17,9 @@ dist/
 *.test
 *.out
 
+# direnv
+.direnv/
+
 # Terraform
 .terraform/
 *.tfstate
