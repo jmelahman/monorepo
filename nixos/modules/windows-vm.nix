@@ -39,9 +39,27 @@ in
         mkdir -p "$share"
         export LIBVIRT_DEFAULT_URI=qemu:///system
 
-        # The NAT network the VM uses; libvirt defines it but leaves it off.
+        # The NAT network the VM uses. Pi-hole (a rootless Docker container)
+        # holds port 53 on every address, so libvirt's dnsmasq can't serve
+        # DNS: it does DHCP only and hands out public resolvers instead.
+        virsh net-destroy default >/dev/null 2>&1 || true
+        virsh net-undefine default >/dev/null 2>&1 || true
+        virsh net-define /dev/stdin >/dev/null <<'EOF'
+        <network xmlns:dnsmasq='http://libvirt.org/schemas/network/dnsmasq/1.0'>
+          <name>default</name>
+          <forward mode='nat'/>
+          <bridge name='virbr0'/>
+          <dns enable='no'/>
+          <ip address='192.168.122.1' netmask='255.255.255.0'>
+            <dhcp><range start='192.168.122.2' end='192.168.122.254'/></dhcp>
+          </ip>
+          <dnsmasq:options>
+            <dnsmasq:option value='dhcp-option=option:dns-server,1.1.1.1,1.0.0.1'/>
+          </dnsmasq:options>
+        </network>
+        EOF
         virsh net-autostart default >/dev/null
-        virsh net-start default >/dev/null 2>&1 || true
+        virsh net-start default >/dev/null
 
         # SATA disk and e1000e NIC so Windows setup needs no extra drivers;
         # the virtio-win CD is attached for the guest tools afterwards.
