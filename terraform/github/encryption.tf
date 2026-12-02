@@ -21,12 +21,12 @@ terraform {
     }
 
     # Reads the state written before encryption; drop it once an apply has
-    # rewritten the state encrypted.
+    # rewritten the state encrypted, and set enforced = true on state (it
+    # forbids the unencrypted method, even as a fallback).
     method "unencrypted" "migrate" {}
 
     state {
-      method   = method.aes_gcm.passphrase
-      enforced = true
+      method = method.aes_gcm.passphrase
 
       fallback {
         method = method.unencrypted.migrate
