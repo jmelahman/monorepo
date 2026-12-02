@@ -26,8 +26,8 @@
 	format = ssh
 [gpg "ssh"]
 	# Sign with the first key this machine's agent holds (forwarded, in a
-	# devcontainer), so no machine pins another's key. .zshrc loads the
-	# passphrase-less git-signing key first; the push key joins later.
+	# devcontainer), so no machine pins another's key. One key both pushes
+	# and signs; the keyring supplies its passphrase.
 	defaultKeyCommand = "sh -c 'echo key::$(ssh-add -L | head -n1)'"
 	allowedSignersFile = ~/.ssh/allowed_signers
 [commit]
