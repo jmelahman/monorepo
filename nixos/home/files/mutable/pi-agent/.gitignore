@@ -1,0 +1,6 @@
+# pi writes sessions, auth and caches here; track only the config.
+*
+!.gitignore
+!gen-models.py
+!models.json
+!settings.json

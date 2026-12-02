@@ -1,0 +1,11 @@
+{
+  "defaultProvider": "llama",
+  "defaultModel": "gemma4:26b",
+  "lastChangelogVersion": "0.85.1",
+  "theme": "dark",
+  "npmCommand": ["bun"],
+  "packages": [
+    "npm:pi-web-access",
+    "npm:pi-mcp-adapter"
+  ]
+}

@@ -1,0 +1,4 @@
+# kanban may keep state beside its config; track only the config.
+*
+!.gitignore
+!config.toml
