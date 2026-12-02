@@ -358,3 +358,8 @@ fi
 if [ "$IN_DOCKER" != "true" ]; then
 	export HOSTALIASES="$HOME/.hosts"
 fi
+
+# Load a directory's .envrc on `cd` (see programs.direnv in shell.nix).
+if (( $+commands[direnv] )); then
+	eval "$(direnv hook zsh)"
+fi
