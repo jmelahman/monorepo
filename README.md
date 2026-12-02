@@ -60,6 +60,7 @@ These projects are still in active development but may be considered "stable".
 
 ## Other
 
+- [nixos](nixos): NixOS and Home Manager configuration for my machines
 - [jmelahman.github.io](https://github.com/jmelahman/jmelahman.github.io)
 
 ## Subtrees
