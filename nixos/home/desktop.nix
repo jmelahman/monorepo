@@ -353,10 +353,6 @@ in
           color: #ddd;
       }
 
-      .modules-left {
-          margin-left: 8px;
-      }
-
       .modules-right {
           margin-right: 10px;
       }
