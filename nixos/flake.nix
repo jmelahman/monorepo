@@ -36,6 +36,6 @@
         };
     in
     {
-      nixosConfigurations = nixpkgs.lib.genAttrs [ "ava" "kyoko" ] mkHost;
+      nixosConfigurations = nixpkgs.lib.genAttrs [ "amber" "ava" "kyoko" ] mkHost;
     };
 }
