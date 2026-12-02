@@ -61,10 +61,6 @@
 	cmd = kitty +kitten diff \"$LOCAL\" \"$REMOTE\"
 [difftool "sqlite3"]
 	cmd = sqldiff \"$LOCAL\" \"$REMOTE\"
-[url "ssh://git@github.com/"]
-	# Push over SSH, but fetch public repos (prek hooks, go modules) over
-	# anonymous HTTPS so reads don't need the passphrase-protected push key.
-	pushInsteadOf = https://github.com/
 [includeIf "gitdir:~/.dotfiles/"]
     path = ~/.dotfiles/.gitconfig
 [maintenance]
