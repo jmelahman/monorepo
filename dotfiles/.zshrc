@@ -391,11 +391,6 @@ export PATH=$GOBIN:$HOME/.local/bin:$HOME/.bun/bin:$PATH
 
 export GRIM_DEFAULT_DIR="~/Pictures"
 
-if [ -z "$SSH_AUTH_SOCK" ]; then
-	SSH_AUTH_SOCK=$(systemctl --user show-environment | grep SSH_AUTH_SOCK | cut -d= -f2)
-	export SSH_AUTH_SOCK=${SSH_AUTH_SOCK:-$XDG_RUNTIME_DIR/ssh-agent.socket}
-fi
-
 # https://wiki.archlinux.org/title/Docker#Rootless_Docker_daemon
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 export DOCKER_SOCK_PATH="$XDG_RUNTIME_DIR/docker.sock"
@@ -403,9 +398,12 @@ if [ -f /.dockerenv ]; then
 	export IN_DOCKER=true
 else
 	export IN_DOCKER=false
-	# Load default SSH keys into the agent if it's running but empty
-	if [[ -n $SSH_AUTH_SOCK ]]; then
-		ssh-add -l &>/dev/null || ssh-add &>/dev/null
+	# Load the passphrase-less git signing key so commits sign without a
+	# prompt. The push key (id_ed25519) has a passphrase and is added on first
+	# use for a few hours (AddKeysToAgent in ~/.ssh/config.d).
+	if [[ -n $SSH_AUTH_SOCK && -f ~/.ssh/id_ed25519_signing ]]; then
+		ssh-add -T ~/.ssh/id_ed25519_signing.pub &>/dev/null ||
+			ssh-add ~/.ssh/id_ed25519_signing &>/dev/null
 	fi
 fi
 export BUILDX_BAKE_ENTITLEMENTS_FS=0
