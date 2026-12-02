@@ -60,7 +60,6 @@ These projects are still in active development but may be considered "stable".
 
 ## Other
 
-- [dotfiles](https://github.com/jmelahman/dotfiles)
 - [jmelahman.github.io](https://github.com/jmelahman/jmelahman.github.io)
 
 ## Subtrees

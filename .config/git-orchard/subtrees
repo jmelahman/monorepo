@@ -162,9 +162,6 @@
 	shared = shell
 	shared = rust
 	pre-release = scripts/set-version.sh
-[subtree "dotfiles"]
-	remote = git@github.com:jmelahman/dotfiles.git
-	branch = master
 [subtree "image-editor"]
 	remote = git@github.com:jmelahman/draw
 	branch = master
