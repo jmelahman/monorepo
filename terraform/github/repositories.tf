@@ -134,9 +134,6 @@ locals {
       homepage_url = "http://jamison.lahman.dev/undot/"
       topics       = ["clutter", "config", "configuration-files", "hygiene", "pre-commit-hooks", "repository-management"]
     }
-    dotfiles = {
-      has_issues = false
-    }
     "jmelahman.github.io" = {
       homepage_url = "https://jamison.lahman.dev/"
       has_issues   = false
