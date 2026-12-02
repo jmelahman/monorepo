@@ -398,12 +398,13 @@ if [ -f /.dockerenv ]; then
 	export IN_DOCKER=true
 else
 	export IN_DOCKER=false
-	# Load the passphrase-less git signing key so commits sign without a
-	# prompt. The push key (id_ed25519) has a passphrase and is added on first
-	# use for a few hours (AddKeysToAgent in ~/.ssh/config.d).
-	if [[ -n $SSH_AUTH_SOCK && -f ~/.ssh/id_ed25519_signing ]]; then
-		ssh-add -T ~/.ssh/id_ed25519_signing.pub &>/dev/null ||
-			ssh-add ~/.ssh/id_ed25519_signing &>/dev/null
+	# Load the push/signing key once per login, with its passphrase from the
+	# login keyring. Store it once with:
+	#   secret-tool store --label='SSH id_ed25519' ssh-key id_ed25519
+	if [[ -n $SSH_AUTH_SOCK && -f ~/.ssh/id_ed25519 ]] && (($+commands[ssh - askpass - keyring])); then
+		ssh-add -T ~/.ssh/id_ed25519.pub &>/dev/null ||
+			SSH_ASKPASS=ssh-askpass-keyring SSH_ASKPASS_REQUIRE=force \
+				ssh-add ~/.ssh/id_ed25519 </dev/null &>/dev/null
 	fi
 fi
 export BUILDX_BAKE_ENTITLEMENTS_FS=0
