@@ -67,4 +67,14 @@
   };
 
   home.file.".zsh/completions/_kanban".source = ./files/zsh/_kanban;
+
+  # Per-project tools: a directory's .envrc (e.g. `use flake`) loads its dev
+  # shell on `cd`. nix-direnv caches the shell so it isn't re-evaluated each
+  # time. The zsh hook is added by hand in files/zsh/zshrc, behind a command
+  # check, as the generated one names a store path devcontainers lack.
+  programs.direnv = {
+    enable = true;
+    nix-direnv.enable = true;
+    enableZshIntegration = false;
+  };
 }
