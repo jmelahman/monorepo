@@ -26,8 +26,10 @@
 	format = ssh
 [gpg "ssh"]
 	# Sign with the first key this machine's agent holds (forwarded, in a
-	# devcontainer), so no machine pins another's key.
+	# devcontainer), so no machine pins another's key. .zshrc loads the
+	# passphrase-less git-signing key first; the push key joins later.
 	defaultKeyCommand = "sh -c 'echo key::$(ssh-add -L | head -n1)'"
+	allowedSignersFile = ~/.ssh/allowed_signers
 [commit]
 	gpgsign = true
 [branch]
@@ -60,7 +62,9 @@
 [difftool "sqlite3"]
 	cmd = sqldiff \"$LOCAL\" \"$REMOTE\"
 [url "ssh://git@github.com/"]
-	insteadOf = https://github.com/
+	# Push over SSH, but fetch public repos (prek hooks, go modules) over
+	# anonymous HTTPS so reads don't need the passphrase-protected push key.
+	pushInsteadOf = https://github.com/
 [includeIf "gitdir:~/.dotfiles/"]
     path = ~/.dotfiles/.gitconfig
 [maintenance]
