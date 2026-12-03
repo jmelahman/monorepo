@@ -4597,6 +4597,58 @@ _DEKO_BANNERS = (
     f"{DEKO_PROPS}/SM_BLDG_Prop_RA_Banner_A01_N1",
     f"{DEKO_PROPS}/SM_BLDG_Prop_HA_Banner_A01_N1",
 )
+_DEKO_AWNINGS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_BA_Awning_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_BA_Awning_B01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_CA_Awning_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_CA_Awning_B01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_RA_Awning_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_HA_Awning_A01_N1",
+)
+_COMMERCIAL_FACADE_SPEC = {
+    "skyline_midrise": {
+        "wall_d": 17.2,
+        "awning_xs": (-10.5, -5.25, 0.0, 5.25, 10.5),
+        "awning_z": 3.55,
+        "lamp_xs": (-7.85, -2.6, 2.6, 7.85),
+        "lamp_z": 2.95,
+    },
+    "skyline_podium_base": {
+        "wall_d": 30.0,
+        "awning_xs": (-16.6, -11.9, 11.9, 16.6),
+        "awning_z": 3.65,
+        "lamp_xs": (-14.25, -9.5, 9.5, 14.25),
+        "lamp_z": 3.05,
+    },
+}
+
+
+def _decorate_commercial_facade(out, group, kind, cx, cy, z, face_dir, sx, sz, rng):
+    """Attach Deko_MatrixDemo Nanite storefront awnings & wall sconces to mid-rise/podium bays."""
+    spec = _COMMERCIAL_FACADE_SPEC.get(kind)
+    if spec is None:
+        return 0
+    fx, fy = float(face_dir[0]), float(face_dir[1])
+    lx_x, lx_y = -fy, fx
+    prop_yaw = math.degrees(math.atan2(-fx, fy))
+    half_d = spec["wall_d"] * 0.5
+    added = 0
+    awning_mesh = _DEKO_AWNINGS[int(rng.integers(len(_DEKO_AWNINGS)))]
+    aw_z = z + spec["awning_z"] * sz
+    for ax in spec["awning_xs"]:
+        if rng.random() < 0.72:
+            px = cx + lx_x * (ax * sx) + fx * half_d
+            py = cy + lx_y * (ax * sx) + fy * half_d
+            out.add(group, awning_mesh, px, py, aw_z, prop_yaw, (1.15, 1.0, 1.0))
+            added += 1
+    lamp_mesh = _DEKO_WALL_LAMPS[int(rng.integers(len(_DEKO_WALL_LAMPS)))]
+    lz = z + spec["lamp_z"] * sz
+    for lx in spec["lamp_xs"]:
+        px = cx + lx_x * (lx * sx) + fx * (half_d + 0.05)
+        py = cy + lx_y * (lx * sx) + fy * (half_d + 0.05)
+        out.add(group, lamp_mesh, px, py, lz, prop_yaw, 1.0)
+        added += 1
+    return added
 
 
 def _decorate_walkup_facade(out, group, kind, cx, cy, z, face_dir, sx, sz, rng):
@@ -5027,6 +5079,10 @@ def city(out, g, rng, taken):
         out.add("City", mesh, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
         if kind in _WALKUP_FACADE_SPEC:
             _decorate_walkup_facade(
+                out, "CityFurniture", kind, centre[0], centre[1], z, face_dir, sx, sz, rng
+            )
+        elif kind in _COMMERCIAL_FACADE_SPEC:
+            _decorate_commercial_facade(
                 out, "CityFurniture", kind, centre[0], centre[1], z, face_dir, sx, sz, rng
             )
         # Scatter Quixel HVAC vents, ducts & chimneys on flat-roofed walk-ups and mid-rise podiums.
