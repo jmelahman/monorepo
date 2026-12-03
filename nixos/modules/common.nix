@@ -95,6 +95,7 @@
 
   programs.git.lfs.enable = true;
 
+  programs.steam.enable = true;
   programs.zsh.enable = true;
   programs.fzf = {
     fuzzyCompletion = true;
