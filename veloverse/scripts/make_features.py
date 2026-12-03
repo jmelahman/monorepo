@@ -2017,7 +2017,7 @@ def sea_cliffs(out, g, road, rng, taken):
     print(f"sea cliffs: {len(road.cliffs)} runs, {placed} rock slabs", flush=True)
 
 
-RAIL_OUT = 2.85  # m from the road's centre: right on the outer edge of the gravel shoulder
+RAIL_OUT = 3.65  # m from road centre: past M_MS_Prop's 3.25 m road-clear fold, right on shoulder
 RAIL_FOLLOW = 1.5  # m: keep rail flush with the smooth road elevation & grade (no stair-stepping)
 
 
