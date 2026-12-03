@@ -2204,11 +2204,8 @@ void ARidePawn::Place()
 		                   : Wkg < 3.f        ? FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 3.f), FVector2f(0.f, 1.f), Wkg)
 		                                      : FMath::GetMappedRangeValueClamped(FVector2f(3.f, 5.f), FVector2f(1.f, 2.f), Wkg);
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
-		// Clean 1:2 Lissajous figure-eight pedal rhythm locked to live trainer cadence (Crank):
-		// - Roll & bar weave at 1x cadence (sin(Crank)), vertical stem dip at 2x cadence
-		//   (sin(2*Crank)), tracing a smooth figure-eight instead of stochastic Perlin jitter.
-		// - Scaled by pedal torque (85 / Rpm, clamped 0.75..1.45) so high-cadence spinning is
-		//   calmer while low-cadence grinding/climbing feels weightier.
+		// Rhythmic side-to-side bike rock + small, slightly delayed steering wiggle locked to
+		// live trainer cadence (Crank), scaled by pedal torque (85 / Rpm, clamped 0.75..1.45).
 		const float TorqueScale = (bMoving && Rpm > 20.f)
 		    ? FMath::Clamp(85.f / FMath::Clamp(Rpm, 45.f, 110.f), 0.75f, 1.45f)
 		    : 1.f;
@@ -2229,13 +2226,13 @@ void ARidePawn::Place()
 		    : 0.f;
 		const float RockTau = RockWant > RockAmp ? 0.40f : 0.90f;
 		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / RockTau));
-		// Subtle slow human cadence breath (no Perlin jitter) + clean 1x/2x figure-eight harmonics.
+		// Subtle slow cadence breath (no Perlin jitter): rhythmic 1x bike rock + slightly delayed
+		// steering wiggle in time with the pedals; gentle 2x vertical bob stays on the head only.
 		const float Breath = 0.94f + 0.06f * FMath::Sin(0.11f * Crank);
 		const float CrankSin = FMath::Sin(Crank);
-		const float Fig8Vert = FMath::Sin(2.f * Crank - 0.35f);
-		RawPedalBob = Sway * 0.85f * Breath * Fig8Vert;
+		RawPedalBob = Sway * 0.65f * Breath * FMath::Sin(2.f * Crank);
 		RawPedalRock = RockAmp * Breath * CrankSin;
-		// Bars carve a subtle figure-eight slightly trailing the roll (matching real trail geometry).
+		// Small, slightly delayed steering wiggle in time with the pedals (~14 deg phase lag).
 		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 4.5f), FVector2f(0.f, 0.60f), RockAmp);
 		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * FMath::Sin(Crank - 0.25f);
 		RawTurn = 0.f;
@@ -2402,7 +2399,8 @@ void ARidePawn::Place()
 	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), low-passed (tau = 0.05s) so 17 Hz
 	// road noise doesn't buzz the handlebars against the neck-damped camera.
 	const float BodyEase = Dt > 0.f ? (1.f - FMath::Exp(-Dt / 0.05f)) : 1.f;
-	BikeLiftSm = FMath::Lerp(BikeLiftSm, BikeScale * (0.45f * RawPedalBob + RawRoadBob), BodyEase);
+	// Keep the bike's tires planted on the road (subtle surface texture only; no vertical pedal bounce).
+	BikeLiftSm = FMath::Lerp(BikeLiftSm, BikeScale * RawRoadBob, BodyEase);
 	BikeJudderSm = FMath::Lerp(BikeJudderSm, BikeScale * RawRoadJudder, BodyEase);
 	const float BikeLiftZ = BikeLiftSm;
 	const float BikeJudder = BikeJudderSm;
