@@ -518,6 +518,9 @@ class Out:
             c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
             x -= (ox * sx * c - oy * sy * s) / 100
             y -= (ox * sx * s + oy * sy * c) / 100
+        if key in MESH_PIVOT_Z:  # lift centered-pivot meshes (e.g. Rock_Pack) so z is their base
+            sz = scale[2] if isinstance(scale, tuple) else scale
+            z += MESH_PIVOT_Z[key] * sz
         self.items.append(
             [
                 group,
@@ -770,11 +773,9 @@ CLIFFS = {
             (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.9, 1.8)),
             (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (1.1, 2.2)),
             (ms("coast", "granite_cliff_rivav"), 29.6, (0.8, 1.5)),
-            (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (1.4, 2.6)),
         ],
         [
-            (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.7, 1.5)),
-            (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (0.8, 1.6)),
+            (f"{WINTER_ROCKS}/SM_Rock_12", 2.6, (0.8, 1.5)),
         ],
     ),
     "heath": (
@@ -1512,6 +1513,13 @@ MESH_OFF_PIVOT = {
     "/Game/Trees/birch/Birch_21": (91.0, 770.0),
     "/Game/Trees/birch/Birch_41": (-81.0, -1046.0),
 }
+# Centered-pivot meshes (m below pivot at scale 1, from out/qa/fab_curated.log): Out.add lifts
+# them by this * sz so rocks() and sea_cliffs() place their base, not their belly, at z.
+MESH_PIVOT_Z = {
+    f"{ROCK_PACK}/SM_Rock_A": 7.36,
+    f"{ROCK_PACK}/SM_Rock_B": 7.42,
+    f"{ROCK_PACK}/SM_Rock_C": 1.75,
+}
 # Real DZ_Trees Nanite broadleaf street/park trees (Oak ~18 m, Maple ~25 m, pivot Z=0 with
 # underground root skirt): replaces the old single-variant beech & white-trunk birches.
 URBAN_BROADLEAF = tuple(
@@ -1867,7 +1875,9 @@ def revetment(out, road):
         profile = [(side * a * 100, u * 100) for a, u in REVETMENT]
         if side < 0:
             profile = profile[::-1]
-        step = int(REVET_PIECE)
+        # Exact multiple of stride 3 so adjacent chunks share their end/start vertex (fixes the
+        # 2 m black gap every 200 m along the Chicago Lakefront promenade).
+        step = (int(REVET_PIECE) // 3) * 3
         for a in range(0, len(xyz) - 3, step):
             pts = xyz[a : a + step + 1 : 3]
             if len(pts) < 2:
@@ -2753,7 +2763,7 @@ def harbour(out, g, bio, road, rng, taken):
             ]
         line = road.hub if road.hub is not None else road.line
         bench = f"{EURO_PROPS}/SM_TP2_Bench"
-        bench_alt = f"{CITY_PROPS}/SM_Bench01"
+        bench_alt = f"{EURO_PROPS}/SM_TP2_Bench"
         trash_can = f"{EURO_PROPS}/SM_TP2_Trashcan"
         bollard = f"{EURO_PROPS}/SM_TP2_Bollard_1"
         out.group("HarbourClutter", cull=35000, shadows=False)
@@ -6107,12 +6117,15 @@ def tree_feet(out, g, road, rng):
     print(f"tree_feet: {placed} pieces")
 
 
-def fab_foliage(out, g, bio, road, rng):
-    """3D wildflowers (PN_MeadowFlowers) on The Moor / meadows and coastal bluff grass + wild
-    roses (Coast_Dunes) along Big Sur & island shorelines. Placed via exact road.dist (>3 m)
-    with shadows=False and 70-90 m cull so nothing ever sprouts on tarmac or costs VSM shadows."""
-    flowers = [
-        f"{MEADOW_FLOWERS}/flower_{k:02d}_{v:02d}" for k in (1, 2, 5, 8) for v in (1, 2, 3, 4)
+def fab_foliage(out, g, bio, road, rng, taken=None):
+    """3D wildflowers (PN_MeadowFlowers) on The Moor / meadows, coastal bluff grass + wild
+    roses (Coast_Dunes) along Big Sur & island shorelines, and frosted winter bushes + winter
+    grasses (ANGRY_MESH) in Frostholm. Keeps >=4.7 m off road centres (>=5.8 m on coast/rail
+    runs), avoids `taken` footprints & `town` biome, and gives 1.6-2.1 m bushes shadows + 250 m
+    cull so they never pop in shadowless."""
+    # Taller 0.6 m flower_02 rises above knee-high grass (weighted 2x vs 0.3 m flower_01/08).
+    flowers = [f"{MEADOW_FLOWERS}/flower_02_{v:02d}" for v in (1, 2, 3, 4)] * 2 + [
+        f"{MEADOW_FLOWERS}/flower_{k:02d}_{v:02d}" for k in (1, 8) for v in (1, 2, 3, 4)
     ]
     beach_grass = [f"{COAST_FOLIAGE}/SM_beach_grass_01_{v}" for v in (1, 2, 3, 4)]
     beach_roses = [
@@ -6122,6 +6135,16 @@ def fab_foliage(out, g, bio, road, rng):
     ]
     out.group("FabWildflowers", cull=7000, shadows=False)
     out.group("FabCoastFoliage", cull=9000, shadows=False)
+    out.group("FabBushes", cull=25000, shadows=True)
+
+    tk_arr = np.array(taken, float) if taken else None
+    tk_tree = cKDTree(tk_arr[:, :2]) if tk_arr is not None and len(tk_arr) else None
+
+    def clear_taken(xs, ys, pad=1.5):
+        if tk_tree is None:
+            return np.ones(len(xs), dtype=bool)
+        d, i = tk_tree.query(np.column_stack([xs, ys]))
+        return d > tk_arr[i, 2] + pad
 
     pts = road.tree.data  # every 5 m along all roads
     # Exclude Harbor urban lakefront & city core so wildflowers stay rural/coastal.
@@ -6144,7 +6167,7 @@ def fab_foliage(out, g, bio, road, rng):
             continue
         cx, cy = rpts[idx]
         ang = rng.uniform(0, 2 * math.pi)
-        dist = rng.uniform(4.2, 16.0)
+        dist = rng.uniform(6.5, 18.0)
         bx, by = cx + math.cos(ang) * dist, cy + math.sin(ang) * dist
         # 10-20 stems per natural wildflower drift (Claude QA: drifts, not confetti)
         k = int(rng.integers(10, 21))
@@ -6153,7 +6176,7 @@ def fab_foliage(out, g, bio, road, rng):
         rd = road.dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
-        ok = (rd > 3.0) & (oz > 1.5) & (sl < 0.70)
+        ok = (rd > 4.7) & (oz > 1.5) & (sl < 0.70) & clear_taken(ox, oy)
         if not np.any(ok):
             continue
         # Pick 1-2 species per drift so patches read naturally instead of random confetti.
@@ -6161,7 +6184,7 @@ def fab_foliage(out, g, bio, road, rng):
         sp_b = flowers[int(rng.integers(len(flowers)))]
         for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
             mesh = sp_a if rng.random() < 0.7 else sp_b
-            sc = float(rng.uniform(0.9, 1.45))
+            sc = float(rng.uniform(1.1, 1.65))
             out.add(
                 "FabWildflowers",
                 mesh,
@@ -6175,37 +6198,46 @@ def fab_foliage(out, g, bio, road, rng):
 
     # 2. Coastal bluff grass & wild beach roses near the sea (Big Sur cliffs & headlands).
     n_cg, n_cr = 0, 0
-    coast_idx = np.where((inland < 95.0) & ~np.isin(biomes, ("snow", "desert")))[0]
+    coast_idx = np.where((inland < 95.0) & ~np.isin(biomes, ("snow", "desert", "town")))[0]
     for idx in coast_idx[::2]:
         cx, cy = rpts[idx]
         # 3-6 beach grass tufts + occasional wild coastal rose bush per bluff sample
         k = int(rng.integers(3, 7))
         ang = rng.uniform(0, 2 * math.pi, k)
-        dist = rng.uniform(3.5, 22.0, k)
+        dist = rng.uniform(6.2, 24.0, k)
         ox = cx + np.cos(ang) * dist
         oy = cy + np.sin(ang) * dist
         rd = road.dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
-        ok = (rd > 3.2) & (oz > 1.2) & (sl < 0.85)
+        ok = (rd > 5.8) & (oz > 1.2) & (sl < 0.85) & clear_taken(ox, oy)
         for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
             if rng.random() < 0.22:
                 mesh = beach_roses[int(rng.integers(len(beach_roses)))]
                 sc = float(rng.uniform(0.75, 1.25))
+                out.add(
+                    "FabBushes",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.05,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
                 n_cr += 1
             else:
                 mesh = beach_grass[int(rng.integers(len(beach_grass)))]
                 sc = float(rng.uniform(0.8, 1.35))
+                out.add(
+                    "FabCoastFoliage",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.05,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
                 n_cg += 1
-            out.add(
-                "FabCoastFoliage",
-                mesh,
-                float(x),
-                float(y),
-                float(z) - 0.05,
-                float(rng.uniform(0, 360)),
-                sc,
-            )
 
     # 3. Frostholm winter bushes & winter grasses (ANGRY_MESH) along snowy roadsides.
     winter_bushes = [f"{WINTER_TREES}/SM_Bush_A_{i:02d}" for i in range(1, 6)]
@@ -6216,31 +6248,40 @@ def fab_foliage(out, g, bio, road, rng):
         cx, cy = rpts[idx]
         k = int(rng.integers(3, 6))
         ang = rng.uniform(0, 2 * math.pi, k)
-        dist = rng.uniform(4.0, 18.0, k)
+        dist = rng.uniform(5.2, 19.0, k)
         ox = cx + np.cos(ang) * dist
         oy = cy + np.sin(ang) * dist
         rd = road.dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
-        ok = (rd > 3.5) & (oz > 2.0) & (sl < 0.75)
+        ok = (rd > 4.7) & (oz > 2.0) & (sl < 0.75) & clear_taken(ox, oy)
         for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
             if rng.random() < 0.30:
                 mesh = winter_bushes[int(rng.integers(len(winter_bushes)))]
                 sc = float(rng.uniform(0.7, 1.3))
+                out.add(
+                    "FabBushes",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.04,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
                 n_wb += 1
             else:
                 mesh = winter_grass[int(rng.integers(len(winter_grass)))]
                 sc = float(rng.uniform(0.8, 1.4))
+                out.add(
+                    "FabCoastFoliage",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.04,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
                 n_wg += 1
-            out.add(
-                "FabCoastFoliage",
-                mesh,
-                float(x),
-                float(y),
-                float(z) - 0.04,
-                float(rng.uniform(0, 360)),
-                sc,
-            )
 
     print(
         f"fab_foliage: {n_flw} wildflowers, {n_cg} coastal grass, {n_cr} beach roses, "
@@ -6284,7 +6325,7 @@ def main():
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
-    fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 21))
+    fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
     birch_view(out, g, road)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:

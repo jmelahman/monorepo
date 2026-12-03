@@ -1245,8 +1245,10 @@ def path_material():
     # 15-30 cm was a ruled line on the dunes (v108): 20-55 cm, softer. 70 cm smeared a
     # green-brown band along the green islands' paths and didn't hide the sand's line (v116):
     # that line is the path bed's crease (make_world_level.PATH_SINK).
+    # Keep the outer dirt/gravel skirt textured rather than fading to flat blade-less green RVT
+    # (Claude v222/v224 QA: ground blend 1.0 created a translucent green halo on rural paths).
     rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.2), -3.0))
-    colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 1.0)))
+    colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 0.0)))
     # Past the edge, the road mesh's bank skirt runs down to the coarse ground: the ground's
     # colour with no blades on it, tilted to the sun, read as a bright lime lip on the Moor
     # (v93). Shaded like the grass carpet's floor beside it, in its own hue.

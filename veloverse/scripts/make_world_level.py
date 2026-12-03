@@ -2548,7 +2548,7 @@ def main():
             "darken": 0.34,
             "warm": [1.0, 1.0, 0.97],
             "line": 1.0,
-            "ground blend": 1.0,
+            "ground blend": 0.0,
             # The kept road by the harbour (road_wear 0): blacker, with solid edge lines.
             "fresh": 0.78,
             "edge line": 1.0,
