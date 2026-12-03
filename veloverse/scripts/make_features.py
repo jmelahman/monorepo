@@ -73,6 +73,7 @@ WINTER_PROPS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Props"
 WINTER_TREES = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees"
 WINTER_GRASS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Grasses"
 COAST_CLIFFS = "/Game/Coast_Dunes_Environment_Set/Cliffs/Meshes"
+COAST_FENCES = "/Game/Coast_Dunes_Environment_Set/Fences/Meshes"
 ROCK_PACK = "/Game/Rock_Pack/Mesh/Low"
 DZ_TREES = "/Game/DZ_Assets/DZ_Trees/Meshes"
 EURO_PROPS = "/Game/European_Col_Traffic_Props_vol2/Meshes"
@@ -3104,6 +3105,31 @@ def harbour(out, g, bio, road, rng, taken):
                         float(g.z(cx, cy)) - 0.05,
                         wyaw + rng.uniform(-18, 18),
                     )
+                    if i % 36 == 0:
+                        # Nanite chain-link security fence + European barrier flanking cargo stacks
+                        ux_q, uy_q = -ay[j], ax[j]
+                        fx, fy = cx + ux_q * 4.2, cy + uy_q * 4.2
+                        if road.dist(fx, fy) > 5.0 and g.z(fx, fy) > 0.8:
+                            out.add(
+                                "HarbourProps",
+                                f"{DEKO_PROPS}/SM_Fence_ChainLink_A01_N1",
+                                fx,
+                                fy,
+                                float(g.z(fx, fy)) - 0.02,
+                                wyaw,
+                                1.0,
+                            )
+                        bx_q, by_q = cx - ux_q * 3.8, cy - uy_q * 3.8
+                        if road.dist(bx_q, by_q) > 5.0 and g.z(bx_q, by_q) > 0.8:
+                            out.add(
+                                "HarbourProps",
+                                f"{EURO_PROPS}/SM_TP2_Barrier_1",
+                                bx_q,
+                                by_q,
+                                float(g.z(bx_q, by_q)) - 0.02,
+                                wyaw + 90.0,
+                                1.0,
+                            )
                     quay_cargo += 1
         # Waterfront row of modern marina boathouses and lakefront pavilions standing
         # 18-34 m inland behind the quay (100% modern Chicago Lakefront marina vibe).
@@ -5323,8 +5349,6 @@ def pch_coast(out, g, bio, road, rng, taken):
     ms_dolerite = ms("coast", "large_nordic_coastal_cliff")
     ms_granite = ms("coast", "granite_cliff_rivav")
     ms_boulder = ms("coast", "nordic_beach_boulder_venjcjyqx")
-    ms_bench = ms("urban", "park_bench_wood")
-    ms_trash = ms("urban", "street_trash_can")
     has_turnout = _copy_harbour_kit(out, "pch_turnout_wall", None)
     has_sign = _copy_harbour_kit(out, "pch_route_sign", None)
     # Walk the Grand Tour (covers both SW Big Sur peninsula and SE coastal bluffs) rather than
@@ -5386,17 +5410,43 @@ def pch_coast(out, g, bio, road, rng, taken):
                     tyaw,
                     mark=(210, 195, 165),
                 )
-                # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean
-                bx2 = px + nx * sea_side * 7.4 + (tx / norm_t) * 1.4
-                by2 = py + ny * sea_side * 7.4 + (ty / norm_t) * 1.4
+                # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean,
+                # flanked by Coast_Dunes weathered wooden coastal overlook fences.
+                utx, uty = tx / norm_t, ty / norm_t
+                bx2 = px + nx * sea_side * 7.4 + utx * 1.4
+                by2 = py + ny * sea_side * 7.4 + uty * 1.4
                 bz2 = float(g.z(bx2, by2))
                 if bz2 > 7.0 and float(road.dist(bx2, by2)) > 6.6:
-                    out.add("PCHCoast", ms_bench, bx2, by2, bz2 - 0.04, tyaw, 1.0)
-                    rx2 = bx2 - (tx / norm_t) * 2.2
-                    ry2 = by2 - (ty / norm_t) * 2.2
+                    out.add(
+                        "PCHCoast", f"{EURO_PROPS}/SM_TP2_Bench", bx2, by2, bz2 - 0.02, tyaw, 1.0
+                    )
+                    rx2 = bx2 - utx * 2.2
+                    ry2 = by2 - uty * 2.2
                     rz2 = float(g.z(rx2, ry2))
                     if rz2 > 7.0:
-                        out.add("PCHCoast", ms_trash, rx2, ry2, rz2 - 0.02, tyaw, 1.5)
+                        out.add(
+                            "PCHCoast",
+                            f"{EURO_PROPS}/SM_TP2_Trashcan",
+                            rx2,
+                            ry2,
+                            rz2 - 0.02,
+                            tyaw,
+                            1.0,
+                        )
+                for f_off in (-5.6, -2.2, 2.2, 5.6):
+                    fx2 = tx2 + utx * f_off
+                    fy2 = ty2 + uty * f_off
+                    fz2 = float(g.z(fx2, fy2))
+                    if fz2 > 7.0 and float(road.dist(fx2, fy2)) > 7.2:
+                        out.add(
+                            "PCHCoast",
+                            f"{COAST_FENCES}/SM_wooden_fence_A",
+                            fx2,
+                            fy2,
+                            fz2 - 0.06,
+                            yaw,
+                            1.0,
+                        )
                 turnout_spots.append((px, py))
                 taken.append((tx2, ty2, 5.5))
                 turnouts += 1
