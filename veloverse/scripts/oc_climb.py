@@ -220,8 +220,9 @@ CANOPY_NEAR = {}
 # road's verges, which x1.6 only thinned; the flowers and herbs stay as they were.
 GRASS_THIN = 2.0
 GRASS_DENSE = 1.5  # every row's density: x1.5 filled road_kept's and the gate's thin verges (g5)
-# The dry layers: other layers' grass thins out where these outweigh the layer by 0.25 or more.
-DRY_LAYERS = ("Desert", "Sand", "Verge")
+# The dry/bare layers: other layers' grass thins out where these outweigh the layer by 0.25+.
+# Includes "Snow" so green summer grass tufts never sprout through Frostholm's snowpack.
+DRY_LAYERS = ("Desert", "Sand", "Verge", "Snow")
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
 # blades' fade (_distance_fade) and the canopy colour with grass.CullDistanceScale.
@@ -1721,7 +1722,9 @@ def op_road_look():
     road = cw.road_material()
     notes = [f"rebuilt {road.get_path_name()}"]
     if cw._has_paths():
-        notes.append(f"rebuilt {cw.path_material().get_path_name()}")
+        pmat = cw.path_material()
+        cw.path_instance(pmat)
+        notes.append(f"rebuilt {pmat.get_path_name()} + MI_ClimbPath")
     notes.append(f"rebuilt {cw.road_instance(road).get_path_name()}")
     # The town's paving: the trail's deck and the features' concrete (sidewalks, drives, quay).
     if cw._has_trail():

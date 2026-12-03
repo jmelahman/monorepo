@@ -1180,6 +1180,10 @@ def path_instance(parent):
         )
     if mi.get_editor_property("parent") != parent:
         unreal.MaterialEditingLibrary.set_material_instance_parent(mi, parent)
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(
+        mi, "ground blend", 0.0
+    )
+    unreal.MaterialEditingLibrary.update_material_instance(mi)
     unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
     return mi
 
