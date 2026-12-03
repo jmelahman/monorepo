@@ -2233,6 +2233,46 @@ def features(paints):
     _prune_hashed_features(folder, used_hashed)
 
 
+def _snap_stretches_to_nodes(centre, raw_stretches, network):
+    """Snaps every region transition (after index 0) onto the nearest named road-graph node
+    along `centre` so every route's region boundaries align cleanly with road junctions."""
+    if not network or not raw_stretches or len(centre) < 2:
+        runs, at = [], 0.0
+        for name, metres in raw_stretches:
+            runs.append((name, at))
+            at += float(metres)
+        return runs
+    nodes = [n for n in network.get("nodes", ()) if n.get("named")]
+    hits = []
+    for n in nodes:
+        nx, ny = n["xyz"][0], n["xyz"][1]
+        in_zone, best_d, best_m = False, 65.0**2, 0.0
+        for i in range(0, len(centre), 10):
+            d = (centre[i][0] - nx) ** 2 + (centre[i][1] - ny) ** 2
+            if d <= 65.0**2:
+                if not in_zone or d < best_d:
+                    in_zone, best_d, best_m = True, d, float(i)
+            elif in_zone:
+                hits.append(best_m)
+                in_zone, best_d = False, 65.0**2
+        if in_zone:
+            hits.append(best_m)
+    hits.sort()
+    runs, at, total = [], 0.0, float(len(centre))
+    for idx, (name, metres) in enumerate(raw_stretches):
+        if idx == 0:
+            snapped = 0.0
+        else:
+            prev_m = runs[-1][1]
+            cands = [h for h in hits if prev_m + 250.0 < h < total - 250.0]
+            best = min(cands, key=lambda h: abs(h - at)) if cands else at
+            snapped = best if abs(best - at) <= 4500.0 else at
+        if not runs or runs[-1][0] != name:
+            runs.append((name, snapped))
+        at += float(metres)
+    return runs
+
+
 def track():
     """The ride as the level's DA_RideTrack: up the stretch and back down, or, for the world's
     rides (info.json's "rides", the default first), once round each loop by stretches, with no
@@ -2243,10 +2283,12 @@ def track():
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
     rides = info.get("rides") or ([info["ride"]] if info.get("ride") else [None])
+    net = routes.get("network")
     others = [
-        _track(f"DA_Route_{r['key']}", routes["routes"][r["key"]], r, info) for r in rides[1:]
+        _track(f"DA_Route_{r['key']}", routes["routes"][r["key"]], r, info, network_ref=net)
+        for r in rides[1:]
     ]
-    _track("DA_RideTrack", routes["island"], rides[0], info, others, routes.get("network"))
+    _track("DA_RideTrack", routes["island"], rides[0], info, others, net, network_ref=net)
 
 
 def _network(t, net):
@@ -2301,7 +2343,7 @@ def _network(t, net):
     )
 
 
-def _track(asset, centre, ride, info, others=(), network=None):
+def _track(asset, centre, ride, info, others=(), network=None, network_ref=None):
     cls = unreal.load_class(None, "/Script/VeloverseUE.RideTrack")
     factory = unreal.DataAssetFactory()
     factory.set_editor_property("data_asset_class", cls)
@@ -2333,14 +2375,15 @@ def _track(asset, centre, ride, info, others=(), network=None):
         t.set_editor_property("title", ride["title"])
         t.set_editor_property("blurb", ride["blurb"])
         t.set_editor_property("weather", [])
-        # info.json gives each stretch's length; the track wants where each starts.
-        runs, start = [], 0.0
-        for name, metres in ride["stretches"]:
+        # Snap each region transition onto its nearest named road-graph node.
+        runs = []
+        for name, start in _snap_stretches_to_nodes(
+            centre, ride["stretches"], network_ref or network
+        ):
             run = unreal.RideStretch()
             run.set_editor_property("name", name)
             run.set_editor_property("metres", start)
             runs.append(run)
-            start += float(metres)
         t.set_editor_property("stretches", runs)
         t.set_editor_property("start_at", ride.get("start", ""))
     if network is not None:

@@ -551,9 +551,21 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 			}
 			if (!Clean.IsEmpty() && FMath::Abs(H.Metres - Clean.Last().Metres) < 220.f)
 			{
-				if (H.bRegion && !Clean.Last().bRegion)
+				// When a named node and a region transition coincide, show "Node (Region)" unless
+				// the node name already contains the region name.
+				if (H.bRegion != Clean.Last().bRegion)
 				{
-					Clean.Last() = H;
+					const FString& NodeName = H.bRegion ? Clean.Last().Name : H.Name;
+					const FString& RegName = H.bRegion ? H.Name : Clean.Last().Name;
+					if (!NodeName.Contains(RegName))
+					{
+						Clean.Last().Name = FString::Printf(TEXT("%s (%s)"), *NodeName, *RegName);
+					}
+					else
+					{
+						Clean.Last().Name = NodeName;
+					}
+					Clean.Last().bRegion = true;
 				}
 				continue;
 			}
