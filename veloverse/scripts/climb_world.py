@@ -1148,19 +1148,18 @@ def road_material():
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
 # (0.47, 0.42, 0.35) read chalky on the coast (v106), and 17% darker moved the sunlit path's
 # pixels only 2-4% (v108): it sits in the tonemapper's shoulder, so steps must be big.
-PATH_TINT = (0.48, 0.40, 0.30)
+PATH_TINT = (0.55, 0.40, 0.26)
 # Crisp compacted rocky dirt & gravel relief (upgraded to 4K Megascans rocky_forest_path).
 PATH_RELIEF = 0.85
 PATH_EDGE_RELIEF = 0.55
 PATH_GRAVEL = 0.42  # the gravel patches' share of colour and relief
-PATH_GROUND_SHARE = 0.22  # subtle biome tinting without washing out 4K dirt/pebble detail
+PATH_GROUND_SHARE = 0.18  # subtle biome tinting without washing out 4K dirt/pebble detail
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
 PATH_BANK_SHADE = 0.7  # 0.5 drew a dark band along the dunes' and the roundabout's tracks (v108)
-# Its loose edge: the gravel, darker. (0.54, 0.52, 0.49) read as a pale cream rim once the path
-# itself was darker (v109, the Moor).
-PATH_EDGE = (0.36, 0.31, 0.24)
+# Its loose edge: darker damp gravel matching rocky_forest_path (0.36 read bright peach).
+PATH_EDGE = (0.15, 0.12, 0.09)
 
 
 PATH_INSTANCE = "MI_ClimbPath"
