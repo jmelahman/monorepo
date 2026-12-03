@@ -856,7 +856,7 @@ ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
 ROAD_TOWN = f"{SRC}/road_town.png"
 # Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
 # rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
-ROAD_REACH = {"blade": 0.30, "plant": 0.65, "prop": 1.5}
+ROAD_REACH = {"blade": 0.08, "plant": 0.45, "prop": 1.5}
 
 
 def _map_texture(path):
@@ -1272,7 +1272,7 @@ HEATH_LOOK = {
     "Wind": 1.5,
     # Heath cushions/tussocks are scaled 0.8-1.85x (much wider than meadow blades); push their
     # clearing out from 2.15 m to 2.65 m and tame Road lean so they stay off the Moor's asphalt.
-    "Road clear": 2.65,
+    "Road clear": 2.05,
     "Road lean": 0.08,
 }
 # The instance for a blade mesh, by the first word of its slug.
