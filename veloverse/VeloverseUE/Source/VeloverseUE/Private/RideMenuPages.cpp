@@ -3726,7 +3726,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 {
 	const FPainter& P = C.P;
 	const ARidePawn* Pawn = C.Pawn;
-	const float Gap = 24.f;
+	const float Gap = 20.f;
 	const float WeightKg = Pawn && Pawn->Profile.WeightKg > 20.f ? Pawn->Profile.WeightKg : 80.f;
 
 	P.Out.PushClip(FSlateClippingZone(
@@ -3734,56 +3734,59 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 	                        FSlateLayoutTransform(FVector2f((Margin - 8.f) * P.S, ScrollTop * P.S)))));
 
 	float CurY = 132.f - ScrollY;
+	FString HoverTip;
+	FVector2f HoverAt = FVector2f::ZeroVector;
 
 	// Top KPI strip: Pw:Hr Decoupling, Efficiency Factor, Variability Index, CTL Ramp Rate.
 	{
 		const bool bWrap = TotalW < 1040.f;
 		const int32 Cols = bWrap ? 2 : 4;
-		const float RowHt = 114.f;
-		const float Ht = bWrap ? RowHt * 2.f : 122.f;
+		const float RowHt = 90.f;
+		const float Ht = bWrap ? RowHt * 2.f : 92.f;
 		const float Cw = TotalW / static_cast<float>(Cols);
 		C.Panel(Margin, CurY, TotalW, Ht, 16.f);
 
 		struct FKpi
 		{
-			FString Title, Val, Sub;
+			FString Title, Val, Tip;
 			FLinearColor Col;
 		};
 		const FLinearColor DriftCol = AdvDecouplingCount == 0        ? Muted
 		                              : AdvAvgDecoupling < 5.0       ? Ok
 		                              : AdvAvgDecoupling < 8.0       ? Hex(0xF7D046)
 		                                                             : Heart;
-		const FString DriftSub = AdvDecouplingCount == 0
-		                             ? TEXT("Needs HR ride >= 10 min")
+		const FString DriftTip = AdvDecouplingCount == 0
+		                             ? TEXT("Needs HR ride >= 10 min · compares 1st vs 2nd half NP ÷ HR")
 		                             : (AdvAvgDecoupling < 5.0
-		                                    ? FString::Printf(TEXT("< 5%% strong base (%d rides)"), AdvDecouplingCount)
+		                                    ? FString::Printf(TEXT("< 5%% strong aerobic base (%d rides) · 1st vs 2nd half NP ÷ HR"), AdvDecouplingCount)
 		                                : AdvAvgDecoupling < 8.0
-		                                    ? FString::Printf(TEXT("Moderate drift (%d rides)"), AdvDecouplingCount)
-		                                    : FString::Printf(TEXT("High drift · build Z2 (%d rides)"), AdvDecouplingCount));
-		const FString ViSub = AdvAvgVi <= 0.0   ? TEXT("NP / Avg power")
-		                      : AdvAvgVi < 1.06 ? TEXT("Steady pacing (TT / ERG)")
-		                      : AdvAvgVi < 1.13 ? TEXT("Rolling / variable")
-		                                        : TEXT("Surgy / stochastic");
+		                                    ? FString::Printf(TEXT("Moderate drift (%d rides) · 1st vs 2nd half NP ÷ HR"), AdvDecouplingCount)
+		                                    : FString::Printf(TEXT("High drift · build Z2 (%d rides) · 1st vs 2nd half NP ÷ HR"), AdvDecouplingCount));
+		const FString ViTip = AdvAvgVi <= 0.0   ? TEXT("NP ÷ Avg power (1.00 = perfectly steady)")
+		                      : AdvAvgVi < 1.06 ? TEXT("Steady pacing (TT / ERG) · NP ÷ Avg power")
+		                      : AdvAvgVi < 1.13 ? TEXT("Rolling / variable pacing · NP ÷ Avg power")
+		                                        : TEXT("Surgy / stochastic pacing · NP ÷ Avg power");
 		const FLinearColor RampCol = AdvRampRate > 7.0    ? Heart
 		                             : AdvRampRate >= 2.0 ? Ok
 		                             : AdvRampRate < -3.0 ? Sky
 		                                                  : Ink;
-		const FString RampSub = AdvRampRate > 7.0    ? TEXT("High ramp · watch fatigue")
-		                        : AdvRampRate >= 2.0 ? TEXT("Productive fitness build")
-		                        : AdvRampRate < -3.0 ? TEXT("Tapering / recovering")
-		                                             : TEXT("Maintaining fitness");
+		const FString RampTip = AdvRampRate > 7.0    ? TEXT("High ramp · watch fatigue (weekly CTL change)")
+		                        : AdvRampRate >= 2.0 ? TEXT("Productive fitness build (weekly CTL change)")
+		                        : AdvRampRate < -3.0 ? TEXT("Tapering / recovering (weekly CTL change)")
+		                                             : TEXT("Maintaining fitness (weekly CTL change)");
 
 		const FKpi Kpis[4] = {
 			{TEXT("Heart-rate drift (Pw:Hr)"),
-			 AdvDecouplingCount > 0 ? FString::Printf(TEXT("%+.1f%%"), AdvAvgDecoupling) : TEXT("–"), DriftSub,
+			 AdvDecouplingCount > 0 ? FString::Printf(TEXT("%+.1f%%"), AdvAvgDecoupling) : TEXT("–"), DriftTip,
 			 DriftCol},
 			{TEXT("Efficiency factor (EF)"),
 			 AdvAvgEf > 0.0 ? FString::Printf(TEXT("%.2f"), AdvAvgEf) : TEXT("–"),
-			 AdvBestEf > 0.0 ? FString::Printf(TEXT("NP ÷ HR · Best %.2f"), AdvBestEf) : TEXT("NP ÷ Avg HR (90d)"),
+			 AdvBestEf > 0.0 ? FString::Printf(TEXT("NP ÷ Avg HR · 90d best %.2f (rising = fitter)"), AdvBestEf)
+			                 : TEXT("NP ÷ Avg HR (90d · rising = fitter)"),
 			 Sky},
 			{TEXT("Variability index (VI)"),
-			 AdvAvgVi > 0.0 ? FString::Printf(TEXT("%.2f"), AdvAvgVi) : TEXT("–"), ViSub, Ink},
-			{TEXT("Fitness ramp rate"), FString::Printf(TEXT("%+.1f /wk"), AdvRampRate), RampSub, RampCol},
+			 AdvAvgVi > 0.0 ? FString::Printf(TEXT("%.2f"), AdvAvgVi) : TEXT("–"), ViTip, Ink},
+			{TEXT("Fitness ramp rate"), FString::Printf(TEXT("%+.1f /wk"), AdvRampRate), RampTip, RampCol},
 		};
 		for (int32 I = 0; I < 4; ++I)
 		{
@@ -3791,25 +3794,31 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 			const int32 RowIdx = I / Cols;
 			const float Cx = Margin + Col * Cw;
 			const float Ry = CurY + RowIdx * RowHt;
+			const float CellH = bWrap ? RowHt : Ht;
 			if (Col > 0)
 			{
-				P.Rect(Cx, Ry + 1.f, 1.f, (bWrap ? RowHt : Ht) - 2.f, InkA(0.08f));
+				P.Rect(Cx, Ry + 1.f, 1.f, CellH - 2.f, InkA(0.08f));
 			}
 			if (bWrap && RowIdx == 1 && Col == 0)
 			{
 				P.Rect(Margin + 1.f, Ry, TotalW - 2.f, 1.f, InkA(0.08f));
 			}
-			P.Text(Cx + 24.f, Ry + 32.f, P.Fit(Kpis[I].Title, P.Font("Medium", 14.f), Cw - 40.f),
+			const FString Key = FString::Printf(TEXT("adv_kpi%d"), I);
+			C.Hit(Key, Cx, Ry, Cw, CellH);
+			if (C.Lift(Key) > 0.01f)
+			{
+				HoverTip = Kpis[I].Tip;
+				HoverAt = FVector2f(Cx + Cw * 0.5f, Ry + CellH + 8.f);
+			}
+			P.Text(Cx + 24.f, Ry + 30.f, P.Fit(Kpis[I].Title, P.Font("Medium", 14.f), Cw - 40.f),
 			       P.Font("Medium", 14.f), Muted);
-			P.Text(Cx + 24.f, Ry + 76.f, Kpis[I].Val, P.Font("Bold", 34.f), Kpis[I].Col);
-			P.Text(Cx + 24.f, Ry + 100.f, P.Fit(Kpis[I].Sub, P.Font("Medium", 13.f), Cw - 40.f), P.Font("Medium", 13.f),
-			       Soft);
+			P.Text(Cx + 24.f, Ry + 72.f, Kpis[I].Val, P.Font("Bold", 34.f), Kpis[I].Col);
 		}
 		CurY += Ht + Gap;
 	}
 
 	// Row 1: Pw:Hr Heart-Rate Drift chart + Efficiency Factor trend (side-by-side >= 1160, else stacked).
-	const float Row1H = 380.f;
+	const float Row1H = 352.f;
 	const bool bSide = TotalW >= 1160.f;
 	const float LeftW = bSide ? FMath::RoundToFloat((TotalW - Gap) * 0.50f) : TotalW;
 	const float RightX = bSide ? (Margin + LeftW + Gap) : Margin;
@@ -3822,10 +3831,6 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		P.Text(Margin + 28.f, CurY + 40.f, TEXT("Aerobic decoupling · Pw:Hr"), P.Font("Bold", 20.f), Ink);
 		P.Text(Margin + LeftW - 28.f, CurY + 38.f, TEXT("Last 90 days · < 5% target"), P.Font("Medium", 13.f), Muted,
 		       EAlign::Right);
-		P.Text(Margin + 28.f, CurY + 64.f,
-		       P.Fit(TEXT("Compares 1st-half vs 2nd-half NP ÷ HR. Lower drift means stronger aerobic endurance."),
-		             P.Font("Medium", 13.f), LeftW - 56.f),
-		       P.Font("Medium", 13.f), Soft);
 
 		TArray<const FAdvRide*> DriftRides;
 		for (const FAdvRide& Ar : AdvRides90)
@@ -3835,7 +3840,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 				DriftRides.Add(&Ar);
 			}
 		}
-		const float Gx = Margin + 68.f, Gw = FMath::Max(LeftW - 98.f, 160.f), Gy = CurY + 96.f, Gh = 224.f;
+		const float Gx = Margin + 68.f, Gw = FMath::Max(LeftW - 98.f, 160.f), Gy = CurY + 72.f, Gh = 224.f;
 		if (DriftRides.Num() == 0)
 		{
 			P.Text(Margin + LeftW * 0.5f, CurY + Row1H * 0.58f,
@@ -3888,10 +3893,6 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		P.Text(RightX + 28.f, RightY + 40.f, TEXT("Efficiency factor · EF"), P.Font("Bold", 20.f), Ink);
 		P.Text(RightX + RightW - 28.f, RightY + 38.f, TEXT("NP ÷ Avg HR · rising = fitter"), P.Font("Medium", 13.f),
 		       Muted, EAlign::Right);
-		P.Text(RightX + 28.f, RightY + 64.f,
-		       P.Fit(TEXT("Watts of normalized power per heartbeat. Tracks aerobic adaptation over 90 days."),
-		             P.Font("Medium", 13.f), RightW - 56.f),
-		       P.Font("Medium", 13.f), Soft);
 
 		TArray<const FAdvRide*> EfRides;
 		double MinEf = 10.0, MaxEf = 0.0;
@@ -3904,7 +3905,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 				MaxEf = FMath::Max(MaxEf, Ar.Ef);
 			}
 		}
-		const float Gx = RightX + 68.f, Gw = FMath::Max(RightW - 98.f, 160.f), Gy = RightY + 96.f, Gh = 224.f;
+		const float Gx = RightX + 68.f, Gw = FMath::Max(RightW - 98.f, 160.f), Gy = RightY + 72.f, Gh = 224.f;
 		if (EfRides.Num() == 0)
 		{
 			P.Text(RightX + RightW * 0.5f, RightY + Row1H * 0.58f,
@@ -3947,7 +3948,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 
 	// Row 2: W/kg Peak Power Profile + 3-Zone Polarized/Pyramidal Distribution.
 	const float Row2Y = RightY + Row1H + Gap;
-	const float Row2H = 360.f;
+	const float Row2H = 344.f;
 	const float R2RightY = bSide ? Row2Y : (Row2Y + Row2H + Gap);
 
 	// Card 2A: W/kg Power Profile & Rider Phenotype.
@@ -3992,7 +3993,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		const float BarW = FMath::Max(LeftW - 56.f, 160.f);
 		for (int32 I = 0; I < 5; ++I)
 		{
-			const float Ry = Row2Y + 84.f + I * 52.f;
+			const float Ry = Row2Y + 80.f + I * 50.f;
 			P.Text(Margin + 28.f, Ry, Rows[I].Label, P.Font("Medium", 15.f), Ink);
 			const FString ValStr = Rows[I].Watts > 0.0
 			                           ? FString::Printf(TEXT("%.2f W/kg  (%.0f W)"), Rows[I].Wkg, Rows[I].Watts)
@@ -4060,7 +4061,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 			};
 			for (int32 I = 0; I < 3; ++I)
 			{
-				const float Ry = R2RightY + 138.f + I * 58.f;
+				const float Ry = R2RightY + 132.f + I * 55.f;
 				P.Round(Bx, Ry - 10.f, 12.f, 12.f, 3.f, Tri[I].Col);
 				P.Text(Bx + 22.f, Ry, Tri[I].Name, P.Font("Bold", 15.f), Ink);
 				P.Text(Bx + 22.f, Ry + 20.f, P.Fit(Tri[I].Desc, P.Font("Medium", 13.f), Bw - 130.f),
@@ -4068,14 +4069,24 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 				P.Text(Bx + Bw, Ry, FString::Printf(TEXT("%.0f%%  ·  %s"), Tri[I].Pct, *Hours(Tri[I].Sec)),
 				       P.Font("Bold", 15.f), Ink, EAlign::Right);
 			}
-			P.Rect(Bx, R2RightY + 308.f, Bw, 1.f, InkA(0.08f));
-			P.Text(Bx, R2RightY + 334.f,
+			P.Rect(Bx, R2RightY + 296.f, Bw, 1.f, InkA(0.08f));
+			P.Text(Bx, R2RightY + 322.f,
 			       FString::Printf(TEXT("90-day average Intensity Factor (IF): %.2f"), AdvAvgIf),
 			       P.Font("Medium", 14.f), Soft);
 		}
 	}
 
-	const float ContentBottomUnscrolled = (R2RightY + ScrollY) + Row2H + 20.f;
+	if (!HoverTip.IsEmpty())
+	{
+		const FSlateFontInfo Tf = P.Font("Medium", 13.f);
+		const float Tw = P.Width(HoverTip, Tf) + 24.f;
+		const float Tx = FMath::Clamp(HoverAt.X - Tw * 0.5f, Margin, RightEdge - Tw);
+		const float Ty = HoverAt.Y;
+		P.Round(Tx, Ty, Tw, 30.f, 8.f, WithAlpha(Night, 0.94f));
+		P.Text(Tx + 12.f, Mid(Ty + 15.f, 13.f), HoverTip, Tf, Ink);
+	}
+
+	const float ContentBottomUnscrolled = (R2RightY + ScrollY) + Row2H + 8.f;
 	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 	P.Out.PopClip();
 
