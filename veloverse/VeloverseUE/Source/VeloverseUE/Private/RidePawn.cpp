@@ -380,6 +380,10 @@ void ARidePawn::BeginPlay()
 		{
 			if (URideTrack* Loaded = Other.LoadSynchronous(); Loaded && Loaded->Length() > 0.f)
 			{
+				if (Loaded->Title.Equals(TEXT("Twin Peaks: Vael & Frostholm"), ESearchCase::IgnoreCase))
+				{
+					continue; // retired so the 8 built-in routes fit on the Routes page without scrolling
+				}
 				Routes.Add(Loaded);
 			}
 		}

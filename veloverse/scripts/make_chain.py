@@ -616,13 +616,6 @@ GRAPH_ROUTES = [
         ("Frostholm",),
         ["FROST_S", "PASS", "FJORD_N", "FROST_E", "FROST_S"],
     ),
-    (
-        "twin_peaks",
-        "Twin Peaks: Vael & Frostholm",
-        "Full figure-8 across the northern alpine massif combining Vael and Frostholm.",
-        ("Vael", "Frostholm"),
-        ["VAEL_S", "VAEL_W", "PASS", "FROST_E", "FROST_S", "PASS", "FJORD_N", "VAEL_W", "VAEL_S"],
-    ),
 ]
 
 
