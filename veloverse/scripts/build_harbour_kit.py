@@ -1841,49 +1841,52 @@ def build_lsd_highway_seg():
 
 
 def build_road_mark_bike():
-    """Crisp white thermoplastic cycle-path bicycle stencil perpendicular across the lane (+Y)
-    with a bold forward directional arrow pointing along travel (+X), flush to tarmac.
-    Scaled 0.76x and shifted -0.57 m in Y so placements at +1.35 m sit centered at +0.78 m
-    inside the right grey pavement lane, clear of both the yellow centreline and dark shoulder."""
+    """Crisp white thermoplastic cycle-path bicycle stencil centered at Y=0 with a bold forward
+    directional arrow pointing along travel (+X), elongated ~2.2x along +X so it foreshortens
+    to natural circular-wheel proportions from a rider's low eye height, flush to tarmac."""
     b = KitBuilder("road_mark_bike")
-    z, t = 0.002, 0.004
-    # UE5 glTF import negates Blender Y (y_ue = -y_bl), so +0.57 m in Blender shifts -57 cm
-    # inward in UE5 (+1.35 m -> +0.78 m, centered in the right grey pavement lane).
-    s, oy = 0.76, 0.57
-    # Bicycle perpendicular to the lane (wheels across Y at -0.44 / +0.44, centered at x = -0.35)
+    z, t = 0.001, 0.002
+    # Elongate along travel (+X) by ex=2.2x so rider-height perspective reads true proportions;
+    # keep lateral width compact (sy=0.72 -> ~0.99 m wide) to sit cleanly inside the 1.45 m lane.
+    sy, ex = 0.72, 2.2
+    sx = sy * ex
+    # Bicycle perpendicular across Y (wheels at -0.44 / +0.44, centered at x = -0.35)
     bx = -0.35
     for wy in (-0.44, 0.44):
-        for i in range(12):
-            a0 = 2.0 * math.pi * i / 12.0
-            a1 = 2.0 * math.pi * (i + 1) / 12.0
+        for i in range(16):
+            a0 = 2.0 * math.pi * i / 16.0
+            a1 = 2.0 * math.pi * (i + 1) / 16.0
             r = 0.25
-            p0 = (bx + r * math.sin(a0), wy + r * math.cos(a0), z)
-            p1 = (bx + r * math.sin(a1), wy + r * math.cos(a1), z)
+            p0 = ((bx + r * math.sin(a0)) * sx, (wy + r * math.cos(a0)) * sy)
+            p1 = ((bx + r * math.sin(a1)) * sx, (wy + r * math.cos(a1)) * sy)
             mx, my = (p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5
-            seg_l = math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + 0.02
+            seg_l = math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + 0.015
             ang = math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0]))
-            b.box("white", (mx * s, my * s + oy, z), (seg_l * s, 0.065 * s, t), rot=(0.0, 0.0, ang))
+            b.box("white", (mx, my, z), (seg_l, 0.055 * sy, t), rot=(0.0, 0.0, ang))
     # Diamond bicycle frame across Y (top tube, seat tube, down tube, fork, handlebars & saddle)
-    b.box("white", ((bx + 0.06) * s, oy, z), (0.065 * s, 0.72 * s, t))
-    b.box("white", ((bx + 0.28) * s, -0.04 * s + oy, z), (0.065 * s, 0.54 * s, t))
-    b.box(
-        "white",
-        ((bx + 0.17) * s, 0.24 * s + oy, z),
-        (0.44 * s, 0.065 * s, t),
-        rot=(0.0, 0.0, -34.0),
-    )
-    b.box(
-        "white",
-        ((bx + 0.17) * s, -0.24 * s + oy, z),
-        (0.44 * s, 0.065 * s, t),
-        rot=(0.0, 0.0, 34.0),
-    )
-    b.box("white", ((bx + 0.42) * s, 0.34 * s + oy, z), (0.065 * s, 0.22 * s, t))  # handlebars
-    b.box("white", ((bx + 0.36) * s, -0.32 * s + oy, z), (0.075 * s, 0.22 * s, t))  # saddle
+    b.box("white", ((bx + 0.06) * sx, 0.0, z), (0.060 * sx, 0.72 * sy, t))
+    b.box("white", ((bx + 0.28) * sx, -0.04 * sy, z), (0.060 * sx, 0.54 * sy, t))
+    for sign in (1.0, -1.0):
+        dx = 0.36 * sx
+        dy = -sign * 0.24 * sy
+        seg_l = math.hypot(dx, dy)
+        ang = math.degrees(math.atan2(dy, dx))
+        b.box(
+            "white",
+            ((bx + 0.17) * sx, sign * 0.24 * sy, z),
+            (seg_l, 0.055 * sy, t),
+            rot=(0.0, 0.0, ang),
+        )
+    b.box("white", ((bx + 0.42) * sx, 0.34 * sy, z), (0.060 * sx, 0.22 * sy, t))  # handlebars
+    b.box("white", ((bx + 0.36) * sx, -0.32 * sy, z), (0.070 * sx, 0.22 * sy, t))  # saddle
     # Bold forward directional arrow ahead of the bicycle (+X along travel)
-    b.box("white", (0.88 * s, oy, z), (0.86 * s, 0.16 * s, t))
-    b.box("white", (1.28 * s, 0.19 * s + oy, z), (0.56 * s, 0.14 * s, t), rot=(0.0, 0.0, -42.0))
-    b.box("white", (1.28 * s, -0.19 * s + oy, z), (0.56 * s, 0.14 * s, t), rot=(0.0, 0.0, 42.0))
+    b.box("white", (0.72 * sx, 0.0, z), (0.76 * sx, 0.15 * sy, t))
+    for sign in (1.0, -1.0):
+        adx = 0.36 * sx
+        ady = -sign * 0.28 * sy
+        al = math.hypot(adx, ady)
+        aang = math.degrees(math.atan2(ady, adx))
+        b.box("white", (1.06 * sx, sign * 0.16 * sy, z), (al, 0.13 * sy, t), rot=(0.0, 0.0, aang))
     return b
 
 
@@ -1892,7 +1895,7 @@ def build_road_mark_slow():
     Scaled 0.72x and shifted -0.93 m in Y so 0.72x placements at +1.45 m sit centered at +0.78 m
     inside the right grey pavement lane, clear of both the yellow centreline and dark shoulder."""
     b = KitBuilder("road_mark_slow")
-    z, t = 0.002, 0.004
+    z, t = 0.001, 0.002
     # UE5 glTF import negates Blender Y (y_ue = -y_bl), so +0.93 m in Blender at 0.72x scale
     # shifts -67 cm inward in UE5 (+1.45 m -> +0.78 m, centered in the right grey pavement lane).
     s, oy = 0.72, 0.93
@@ -1925,13 +1928,14 @@ def build_road_mark_slow():
 
 
 def build_road_mark_stop_bar():
-    """Crisp horizontal white intersection stop/yield bar + zebra crosswalk stripes."""
+    """Crisp horizontal white intersection stop/yield bar + zebra crosswalk stripes,
+    strictly within the 3.5 m asphalt width (edge lines at +-1.45 m)."""
     b = KitBuilder("road_mark_stop_bar")
-    z, t = 0.002, 0.004
-    # Solid horizontal stop line across half-lane (+Y) and yield dashes across (-Y)
-    b.box("white", (0.0, 0.0, z), (0.45, 5.8, t))
-    for iy in (-2.4, -1.44, -0.48, 0.48, 1.44, 2.4):
-        b.box("white", (1.35, iy, z), (1.50, 0.44, t))
+    z, t = 0.001, 0.002
+    # Solid horizontal stop line across asphalt (-1.40..+1.40 m) and 5 zebra bars (-1.29..+1.29 m)
+    b.box("white", (0.0, 0.0, z), (0.40, 2.80, t))
+    for iy in (-1.12, -0.56, 0.0, 0.56, 1.12):
+        b.box("white", (1.25, iy, z), (1.35, 0.34, t))
     return b
 
 

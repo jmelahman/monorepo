@@ -23,6 +23,9 @@ sudo -u ue4 env HOME=/home/ue4 UE-LocalDataCachePath=/workspace/ddc \
 	-build -cook -stage -pak -archive -archivedirectory="$out" -nop4 -utf8output \
 	-unattended -UbtArgs=-NoUBA >"$log" 2>&1 </dev/null
 status=$?
+if [ "$status" -eq 0 ] && [ -f "$out/Linux/VeloverseUE.sh" ]; then
+	mv "$out/Linux/VeloverseUE.sh" "$out/Linux/Veloverse.sh"
+fi
 grep -a -E "BUILD SUCCESSFUL|BUILD FAILED|Error:|error:" "$log" | head -20
 echo "package exit $status; $(du -sh "$out" 2>/dev/null | cut -f1) in $out"
 exit $status

@@ -419,14 +419,14 @@ def sample(h, xy):
     return ndimage.map_coordinates(h, [row, col], order=1, mode="nearest")
 
 
-def grade_fit(z, fixed, closed):
-    """Heights with no metre steeper than MAX_GRADE: the mean of the highest such profile on or
+def grade_fit(z, fixed, closed, max_grade=MAX_GRADE):
+    """Heights with no metre steeper than max_grade: the mean of the highest such profile on or
     under `z` (all cut) and the lowest on or over it (all fill), so cuts and fills balance, then
     eased. Each bound keeps the grade and a mean or a moving average of them can't exceed it.
     `fixed` maps indices to heights they must meet; each is eased in over enough road to add no
     more than 0.5% to the grade."""
     # Leave room for the 0.5% the fixed heights may add.
-    g = MAX_GRADE - 0.007
+    g = max_grade - 0.007
     n = len(z)
     laps = 2 if closed else 1
     at = np.arange(n)

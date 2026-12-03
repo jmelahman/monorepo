@@ -6,6 +6,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "RidePhysics.h"
+#include "RideRain.h"
+#include "PacerGroup.h"
 #include "RideRecord.h"
 #include "Trainer.h"
 #include "Progress.h"
@@ -13,6 +15,7 @@
 #include "Workout.h"
 #include "Dock.h"
 #include "Styling/SlateBrush.h"
+#include "RouteGraph.h"
 #include "RidePawn.generated.h"
 
 class UCameraComponent;
@@ -33,6 +36,7 @@ class UTextureRenderTarget2D;
 class ULocalLightComponent;
 class USpotLightComponent;
 class URideAudio;
+class URideWorldLife;
 class FExposureWatch;
 
 // Where the camera rides. Eyes: the rider's, with the body's motion (a line that wanders across the
@@ -62,13 +66,17 @@ public:
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Rain;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UProceduralMeshComponent> RainParticles;
+	FRideRainField RainField;
+	bool bUseRainParticles = false;
 	// The bike seen from behind, on the road under the rider, and its bars seen from the saddle,
 	// fixed to the camera. Each is loaded from its path if it's there (/Game/Rider).
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Bike;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Cockpit;
-	// Auto-headlight under the out-front mount: fades on during Evening rides and in Greenwood.
+	// The headlight under the out-front mount: on through the ride, off on the start screen.
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Headlight;
 	float HeadlightAlpha = 0.f;
+	bool bHeadlightWanted = false; // the last switch logged
 	// Auto head-lift pitch (deg) when climbing in Cockpit / Eyes views.
 	float ClimbPitch = 0.f;
 	static constexpr const TCHAR* BikeMesh = TEXT("/Game/Rider/SM_Bike.SM_Bike");
@@ -90,8 +98,15 @@ public:
 	// the display whatever the light (LightBikeScreen).
 	TSharedPtr<FExposureWatch, ESPMode::ThreadSafe> ExposureWatch;
 	float BikeScreenGain = 25.f;  // by the weather's light, until the exposure is known
+	float CloudLift = 0.f;        // stops the exposure opens under cloud (ApplyWeather)
+	float BackdropEv = 0.f;       // the start screen's own exposure step (-RideBackdropEv=)
 	float ShownScreenGain = 25.f;
+	static constexpr float BikeScreenDpi = 2.f; // the screen's render target over its layout size
 	void LightBikeScreen(float Dt);
+	void UpdateHeadlight(float Dt, const FString& StretchName);
+	// The street lamps' light: a few spotlights moved to the lit lamps nearest the rider, so a lamp
+	// throws a warm pool on the trail and not only a glowing bulb (h9za's evening storm).
+	void UpdateLampLights(float Dt);
 	// The Blender rider (/Game/Rider/Body, import_rider.py) on the parts, seen from behind: its
 	// pedal loops (a crank revolution each) played at Crank, so the feet stay on the pedals, and
 	// blended by W/kg (URiderAnim): Easy at 1.5, Pedal at 3, Hard at 5. Over
@@ -100,6 +115,27 @@ public:
 	// import without Cockpit plays Pedal tipped back ArmsTilt degrees about the hands instead.
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderBody;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderArms;
+	// RoboPacer & pack companions: each has a bike + animated rider riding along Track.
+	struct FPacerVisual
+	{
+		TObjectPtr<UStaticMeshComponent> Bike;
+		TArray<TObjectPtr<UStaticMeshComponent>> Parts;
+		TObjectPtr<USkeletalMeshComponent> Rider;
+	};
+	Veloverse::FPacerGroup Pacer;
+	TArray<FPacerVisual> PacerVisuals;
+	FPacerVisual PrGhostVisual;
+	float GhostPedalPhase = 0.f;
+	void SetupPacer(bool bWithLeadIn = true);
+	void PlacePacer();
+	void SetupPrGhost();
+	void PlacePrGhost(float Dt);
+	bool PacerActive() const { return Pacer.Active() && !(Workout.Active() && !Workout.Done()); }
+	double PacerGapM() const { return Pacer.LeaderGapM(); }
+	float PacerWkg() const { return Pacer.Config().TargetWkg; }
+	float PacerDraft() const { return Pacer.PlayerDraft(); }
+	float PacerLeadInSeconds() const { return static_cast<float>(Pacer.LeadInRemaining()); }
+	double PacerLeaderMetres() const { return Pacer.LeaderDistCm() / 100.0; }
 	// From stills of the aero rider at 25, 40 and 55: below 50 its shoulders show along the bottom.
 	// 0 with Cockpit; -RideArmsTilt= sets it either way, below 0 no arms.
 	float ArmsTilt = 55.f;
@@ -109,16 +145,44 @@ public:
 	float PinnedEffort = -1.f; // chosen from stills at 40, 57 and 75: past 50 the fingers stand up off the hoods
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> RiderPedal;
 	UPROPERTY(Transient) TObjectPtr<URideAudio> Audio;
+	UPROPERTY(Transient) TObjectPtr<URideWorldLife> WorldLife;
 	UPROPERTY(EditAnywhere) TSoftObjectPtr<URideTrack> TrackAsset;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
 	// The level's routes, its default track first; Track is one of them.
 	UPROPERTY(Transient) TArray<TObjectPtr<URideTrack>> Routes;
-	// Rides Routes[Index] from its start. Mid-ride the ride carries on there: its time, distance,
-	// segments and recording go on, and it's saved under both routes' names.
-	void UseRoute(int32 Index);
+	// Rides Routes[Index] from its start (optionally reversed). Mid-ride the ride carries on there:
+	// its time, distance, segments and recording go on, and it's saved under both routes' names.
+	void UseRoute(int32 Index, bool bReversed = false);
 	bool bChangedRoute = false;
+	bool bRouteReversed = false;
+	int32 ActiveRouteIndex = INDEX_NONE;
+	UPROPERTY(Transient) TObjectPtr<URideTrack> ReversedTrack;
 	FString RideRoutes; // "Coast Loop, then Vael", once the route has changed
-	int32 RouteIndex() const { return Routes.IndexOfByKey(Track); }
+	int32 RouteIndex() const { return Routes.IsValidIndex(ActiveRouteIndex) ? ActiveRouteIndex : Routes.IndexOfByKey(Track); }
+
+	// Routes the rider made (CustomRoutesFile()): each rides as a transient track in Routes, after
+	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.
+	struct FCustomRoute
+	{
+		FString Title;
+		TArray<FString> Stops;
+		bool bLoop = true;
+		FString World;                     // the level it was made on
+		TWeakObjectPtr<URideTrack> Track;  // in Routes; none when it can't be ridden here
+	};
+	TArray<FCustomRoute> CustomRoutes;
+	int32 LevelRoutes = 0; // Routes before the custom ones
+	static FString CustomRoutesFile(); // ~/.config/Veloverse/CustomRoutes.json
+	// The level's roads to make routes over, from its default track; no roads in older levels.
+	const Veloverse::FRoadNetwork& RoadNetwork();
+	// The line through Stops, if there's a way; if not, Stuck is the first stop it can't get on to.
+	std::optional<Veloverse::FRouteLine> PlanRoute(const TArray<FString>& Stops, bool bLoop, int32* Stuck = nullptr);
+	// Saves a route and adds it to Routes; its index there, or INDEX_NONE if it can't be ridden.
+	int32 AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop);
+	void DeleteCustomRoute(int32 Index);
+	bool IsCustomRoute(int32 Index) const { return Index >= LevelRoutes && Routes.IsValidIndex(Index); }
+	// "Harbour Quay, The Moor and back": a custom route's line from its stops' names.
+	FString StopsBlurb(const TArray<FString>& Stops, bool bLoop);
 
 	// cm above the road: the rider's eyes at the Pedal effort (rider/README.md; 150 before the rider)
 	UPROPERTY(EditAnywhere) float EyeHeight = 137.5f;
@@ -152,6 +216,8 @@ public:
 	Veloverse::FDockReveal Dock;
 	Veloverse::FDockReveal FreeLookHint;
 	int32 DockHover = -1; // the button under the pointer, or -1
+	// The bike computer again, sharp, over its place in the scene (Cockpit view; ARideHUD).
+	void DrawBikeScreen(class UCanvas* Canvas) const;
 	void NextTimeOfDay();
 	void NextWeather();
 	bool bFreeLook = false;
@@ -168,12 +234,19 @@ public:
 	bool bPaused = false;
 	bool bFinished = false;
 	bool bStarted = false; // off the start screen
-	// Brief streaming curtain after switching routes so grass and Nanite meshes settle cleanly.
+	// Streaming curtain after switching routes: stays up until landscape grass actually settles,
+	// then fades smoothly out over 0.65 s (capped at 8 s so bare snow/bridge starts never stall).
 	float RouteLoadTimer = 0.f;
 	static constexpr float RouteLoadDuration = 2.4f;
+	bool bRouteLoadSettling = false;
+	float RouteLoadElapsed = 0.f;
+	float RouteLoadStable = 0.f;
+	int64 RouteLoadLastGrass = -1;
+	int64 CountResidentGrass() const;
 	FString RouteLoadTitle;
 	float CurrentRain = 0.f;
 	float CurrentWet = 0.f;
+	float CurrentSnow = 0.f;
 	// The start screen's view: a spot in Greenwood's woods, whatever the route. False if no route
 	// reaches Greenwood, and the rider's own start serves.
 	bool Backdrop(const URideTrack*& On, double& At) const;
@@ -213,11 +286,15 @@ public:
 	// ERG off, is only shown). StartWorkout replaces any running one; Bias is the rider's own
 	// adjustment, a share of the target ([ and ] in 5% steps); N skips a step, E toggles ERG.
 	// -RideWorkout=NAME starts a built-in one by name, or a .zwo/.erg/.mrc file.
+	enum class EWorkoutTrainerMode : uint8 { Erg, Slope, Terrain };
 	Veloverse::FWorkoutPlayer Workout;
 	float WorkoutBias = 0.f;
 	bool bErg = true;
+	EWorkoutTrainerMode WorkoutMode = EWorkoutTrainerMode::Erg;
+	bool bWorkoutDoneShown = false;
 	void StartWorkout(const Veloverse::FWorkout& Chosen);
 	void EndWorkout();
+	void FinishRampTestEarly();
 	TOptional<double> WorkoutTarget() const;
 	// The workouts to choose from: the built-in ones, then any in ~/.config/Veloverse/Workouts.
 	static TArray<Veloverse::FWorkout> WorkoutLibrary(float RiderFtp);
@@ -234,6 +311,9 @@ public:
 	static bool Automated();
 
 private:
+	TOptional<Veloverse::FRoadNetwork> Net;
+	void LoadCustomRoutes();
+	void WriteCustomRoutes() const;
 	// The route and start picked on the start screen, for the reloaded level after "Back to the
 	// start". ChosenStart is metres, negative for none.
 	static FString ChosenRoute;
@@ -258,6 +338,26 @@ private:
 	TArray<float> ShotTimes;
 	int32 NextShot = 0;
 	FString ShotDir;
+	// Deterministic trailer clip capture (-RideClip=DIR -RideClipStart=SEC -RideClipFrames=N
+	// -RideClipHud=0|1 -RideDrone=x0,y0,z0,tx0,ty0,tz0,x1,y1,z1,tx1,ty1,tz1 in metres).
+	FString ClipDir;
+	FString ClipMenu;
+	bool bClipMenuOpened = false;
+	float ClipStart = 4.f;
+	int32 ClipFrames = 0;
+	int32 ClipFrame = 0;
+	bool bClipHud = true;
+	bool bDrone = false;
+	float DroneDelay = 0.f;
+	FVector DroneEye0 = FVector::ZeroVector, DroneEye1 = FVector::ZeroVector;
+	FVector DroneTgt0 = FVector::ZeroVector, DroneTgt1 = FVector::ZeroVector;
+	// Rider-relative cinema camera (-RideCine=track|flyby,fwd_m,right_m,up_m,lookZ_m,fov).
+	int32 CineMode = 0; // 0 off, 1 track, 2 flyby
+	FVector CineOffset = FVector::ZeroVector; // cm (X=fwd, Y=right, Z=up)
+	float CineLookZ = 95.f;
+	float CineFov = 0.f;
+	bool bCineAnchored = false;
+	FVector CineAnchor = FVector::ZeroVector;
 	float LogClock = 0.f;
 	// Frames since the last status line: the slowest, and how many took over 50 ms (a hitch the eye
 	// sees as the ride stepping, whatever the average).
@@ -279,6 +379,8 @@ private:
 	float Sway = 0.f;
 	float RockAmp = 0.f; // torque- and grade-driven pedal rock amplitude, degrees, eased
 	float Lean = 0.f; // physical bike cornering lean, degrees, eased
+	float SmoothFrameYaw = 0.f;
+	bool bFrameYawSet = false;
 	float SteerCurve = 0.f; // eased fork steering angle into a bend, degrees
 	float Steer = 0.f; // degrees the fork turns into a bend plus crank-frequency weave, right positive
 	// The rider's line: cm toward the inside of the bend, eased, on top of the drift across the
@@ -294,9 +396,15 @@ private:
 	float PostureZ = 0.f;
 	float BaseFov = 0.f;
 	float FovBoost = 0.f;
+	float ChasePull = 0.f; // cm the chase camera has dropped back with speed, eased
 	float ChaseYaw = 0.f;
 	float RainTilt = 0.f; // degrees the rain slants from ahead, eased
 	float Motion = 0.f; // 0 steady to 1 moving, eased, so changing view doesn't jump the line
+	float Wander = 0.f; // the lane wander's share: 0 in a bend or with Motion Off, 1 on a straight
+	float DirtCenterBlend = 0.f; // 0 on asphalt (right lane), 1 on dirt/unlined paths (center)
+	float SmoothFtpRatio = 0.f; // smoothed watts / FTP so trainer noise never jitters bike rock
+	float BikeLiftSm = 0.f; // low-pass bike vertical bounce (tau = 0.05s) so bars don't buzz at 17 Hz
+	float BikeJudderSm = 0.f; // low-pass bike pitch judder (tau = 0.05s)
 	bool Moves() const;
 	void ResetMotion();
 	// Cm right of the centreline the rider rides at S: KeepLeft, wandering with the distance.
@@ -326,6 +434,22 @@ private:
 	TWeakObjectPtr<UDirectionalLightComponent> Sun;
 	float SunAngle = -1.f; // the level's own sun disc, degrees, read on the first weather
 	FRotator SunAim = FRotator(1000.f, 0.f, 0.f); // where the sun was last turned, none yet
+	float LampsSet = -1.f; // MPC_Grass "Lamps" as last set, none yet
+	float SunHigh = 40.f;  // the sun's elevation as last applied, degrees (for the birds)
+	int32 DayPart = 0;     // the time of day as last applied: 0 the route's own, 1 morning, 2 midday, 3 evening
+	UPROPERTY(Transient) TArray<TObjectPtr<USpotLightComponent>> LampLights;
+	TArray<int32> LampLightOf;  // each light's lamp in LampBulbs, INDEX_NONE for none
+	TArray<float> LampLightAlpha;
+	TArray<FVector> LampBulbs;  // every lit lamp's bulb, world cm, found once
+	bool bLampsFound = false;
+	float LampPickTimer = 0.f;
+	// Street lamp downward spotlight intensity (-RideLampCd=): 40,000 cd (~1,480 lux at 5.2 m)
+	// reads as a warm pool on wet storm/evening asphalt under physical exposure.
+	float LampCandelas = 40000.f; // -RideLampCd=
+	// Headlight intensity scale (-RideHeadlightGain=, default 1.0 -> 16,000 cd).
+	float HeadlightGain = 1.f;
+	float SunLux = 0.f; // the sun's lux as ApplyWeather last set it
+	bool bHeadlightLevelLogged = false;
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
@@ -349,6 +473,7 @@ private:
 	void UseGrassReach(); // grass.CullDistanceScale from the Grass setting, net of r.ViewDistanceScale
 	float GrassViewScale = -1.f; // the r.ViewDistanceScale it was set against
 	int32 GrassWarmupFrames = 0;
+	int32 GrassFlushCountdown = 0; // post-teleport countdown so grass.FlushCache runs after LastFrameCameras updates
 
 public:
 	// The Kit page's turntable: the bike and a third copy of the rider in the profile's kit, pedalling
@@ -356,6 +481,8 @@ public:
 	// asks for it each frame it shows (Radius: the card's corners, in pixels); it renders only while
 	// asked, and is null until the first ask has built it.
 	const FSlateBrush* KitPreview(float Radius) const;
+	int32 ClipFrameIndex() const { return ClipFrame; }
+	int32 ClipFrameTotal() const { return ClipFrames; }
 
 private:
 	void MakeKitPreview();
@@ -368,6 +495,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> StudioParts;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> StudioRider;
 	UPROPERTY(Transient) TArray<TObjectPtr<ULocalLightComponent>> StudioLights;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> StudioBackdrop; // the Kit preview's grey
 	mutable FSlateBrush StudioBrush;
 	mutable double StudioAsked = -1.0; // FPlatformTime::Seconds() of the page's last ask
 	float StudioTurn = 200.f; // degrees: starts three-quarters on, the drive side toward the camera

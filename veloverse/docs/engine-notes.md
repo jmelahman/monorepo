@@ -72,6 +72,9 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
   next step with a restart.
 - Review from a contact sheet, then full-resolution crops of what changed. Keep the sheet
   scripts in `out/qa`.
+- `gemini_review.sh` stages its images in one folder by name, so two versions' `sea_cliffs.png`
+  once overwrote each other and Gemini compared v216 with itself (v217, 1 Dec). A clashing name
+  now gets its parent folder's name in front.
 
 ## Grass and plants
 
@@ -142,7 +145,25 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 ## Builds and the editor
 
 - `rebuild-ground --rebuild-grass` builds the 1M-triangle prop meshes one at a time (all at
-  once crashed Vulkan). Give it `--timeout 2400`.
+  once crashed Vulkan). Give it `--timeout 2400`. It takes ~10 min (h9c, h9d, 30 Nov), with
+  the editor log silent for ~6 min after "Failed to find object M_WorldGround": that's the
+  prop meshes building at 100% of one core, not a hang.
+- **The editor's GPU memory is system RAM.** This machine's GPU allocates from RAM (GTT): a
+  freshly started editor holds ~25-28 GB of it (`/sys/class/drm/card*/device/mem_info_gtt_used`),
+  and it grows with each still: 33 GB plus 11 GB of process RAM a few stills into a look, with
+  ~5 GB left. Three looks died on 30 Nov (h9a, h9d, h9d_z_roadclear), each several stills into
+  a multi-variant look: "Killed" in `supervisor.log`, i.e. the RAM killer (the Vulkan "out of
+  memory" in h9a/h9d is the same squeeze seen from inside). The texture pool is capped (0.8-4.5
+  GB), so the growth is elsewhere (Lumen's 8192 atlas, VSM, Nanite, grass; not yet probed).
+  Until it's found: one variant per look, `restart` before each, and no other big jobs while a
+  step shoots. `oc_server.py` holds a queued job while under 6 GB is free, except a restart
+  (`87d220b9`): before that, a restart queued after a 4-still look sat behind 4.5 GB free and
+  timed out its step, twice. A restart that times out against a booting editor is withdrawn
+  (`d3e1cab7`), so it can't quit the next editor. Even one variant per editor dies when the
+  look re-shoots its base first: 4 stills, then the variant's MI save (h9d_zzzz{g,h}). Shoot a
+  variant alone with `look --no-stills` once the base is on disk. Swap (30 Nov): the user
+  added an 8 GB `/swapfile` (priority 10) on the host beside the 4 GB zram (priority 100);
+  swap is the host's, so add it there, not inside the container.
 - `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
@@ -174,6 +195,32 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   skinning buffer.
 - **PCG:** its classes are exposed to Python (`out/qa/probe_pcg.py`). Placement rules live in
   the numpy generators for now, which are fast and can't crash the editor.
+- **`rebuild-ground` shoots every view after the rebuild** unless given `--no-stills`, under
+  its own `--timeout`: on the hub that's longer than 900 s, so h2c (27 Nov) timed out with the
+  editor still shooting, and the busy editor failed the next two steps. Pass `--no-stills`
+  whenever a build or look follows.
+- **Feature meshes import in one frame** (`climb_world.features` doesn't yield): about 780 new
+  glTFs crashed the dress stage on a Vulkan bindless-descriptor assert (h4a_city_v166, 27 Nov);
+  about 330 had been fine. Merge generated geometry into a few large meshes (the city's streets
+  and paving are 28 tiles of 400 m) rather than one mesh per piece.
+- **The dress stage's materials build a frame apart** (`climb_world.feature_material_steps`).
+  Every road, dressing and feature material in one frame (about 6 minutes of compiles) failed
+  the same bindless-descriptor assert in h9t_user_notes_v206 (30 Nov), though v205 had passed.
+- **`stop` waits out a booting editor** (up to `--boot-timeout`). The editor can die on its way
+  out ("double free or corruption" at teardown) and the supervisor boots a new one, which takes
+  the queued stop only once it's up; a fixed 60 s wait failed h3c_v166_retry.
+- **A feature glTF imports into a folder named by its hash** (`climb_world._feature_mesh`). A
+  reimport over the old assets replaced the mesh but kept its textures and materials, so v167's
+  darker kit brick never reached the engine. A folder whose hash matches is reused. Fresh imports
+  yield two frames each: all kits afresh in one frame failed the same bindless-descriptor assert
+  (h4h_kit_reimport_v169).
+- **The queue runner waits out editor jobs, not only `oc.py` clients.** A runner killed by its own
+  `timeout` takes its step's shell with it, but the editor finishes the job (h4g's look, 27 Nov).
+  The runner now also waits while `out/oc/jobs` holds a `.running` or `.queued` file. Give the
+  runner a limit longer than the queue it runs (it exits when the queue is empty).
+- **Don't check a tarball with `tar tzf X | grep -q` under `pipefail`.** `grep -q` exits at the
+  first match, `tar` dies of SIGPIPE, and the pipeline fails: h9zh_package (1 Dec) failed
+  "package lacks the binary" on a good package. List into a file first, or use `grep -c`.
 
 ## Performance (for later)
 

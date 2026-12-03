@@ -30,6 +30,7 @@ plugin's Nanite-assembly trees) can't be instanced, so it is placed as an actor 
 within OC_NEAR metres of the road (default 60); beyond that there are none.
 """
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -105,10 +106,58 @@ def tree_mesh(kind):
 # A kind with no meshes there falls back to a PVE tree ("spruce" is the old climb's name for the
 # pine); the snag has no stand-in and is left out.
 REAL_TREES = "/Game/Trees"
-TREE_HEIGHT = {"beech": 2000.0, "birch": 1500.0, "pine": 1800.0, "windpine": 1000.0, "snag": 800.0}
-TREE_FALLBACK = {"beech": "beech", "birch": "beech", "pine": "spruce", "windpine": "spruce"}
+TREE_HEIGHT = {
+    "beech": 2000.0,
+    "birch": 1700.0,
+    "pine": 2000.0,
+    "windpine": 1200.0,
+    "pine_snow": 1800.0,
+    "windpine_snow": 1100.0,
+    "snag": 800.0,
+}
+TREE_FALLBACK = {
+    "beech": "beech",
+    "birch": "beech",
+    "pine": "spruce",
+    "windpine": "spruce",
+    "pine_snow": "spruce",
+    "windpine_snow": "spruce",
+}
 TREE_ALIAS = {"spruce": "pine"}
 SEPARATE_TREES = {"birch"}
+
+# Real Fab trees (DZ_Trees Nanite + ANGRY_MESH Winter): pivot Z=0 is the ground collar with an
+# underground root skirt (minZ -0.1 to -1.9 m), so base=0.0 and foot=(0.0, 0.0) plants them flush
+# on slopes without lifting the root skirt out of the ground.
+FAB_TREES = {
+    "pine": (
+        [f"/Game/DZ_Assets/DZ_Trees/Meshes/Fir/SM_Fir_{i}" for i in (1, 3, 5, 7, 9)]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Pine/SM_Pine_{i}" for i in (1, 3, 5, 7, 9)]
+    ),
+    "windpine": (
+        [
+            f"/Game/DZ_Assets/DZ_Trees/Meshes/Monterey_Cypress/SM_Monterey_Cypress_{i}"
+            for i in (1, 3, 5, 7)
+        ]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Monterey_Pine/SM_Monterey_Pine_{i}" for i in (1, 3, 5)]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Torrey_Pine/SM_Torrey_Pine_{i}" for i in (1, 3, 5)]
+    ),
+    "beech": (
+        [f"/Game/DZ_Assets/DZ_Trees/Meshes/Oak/SM_Oak_{i}" for i in (1, 4, 8, 12, 16)]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Maple/SM_Maple_{i}" for i in (2, 6, 10, 14, 18)]
+    ),
+    "birch": [f"/Game/DZ_Assets/DZ_Trees/Meshes/Maple/SM_Maple_{i}" for i in (1, 5, 9, 13, 17)],
+    "pine_snow": [
+        f"/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees/SM_Tree_{g}_{i:02d}"
+        for g in ("A", "B", "C")
+        for i in (1, 3, 5)
+    ],
+    "windpine_snow": [
+        f"/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees/SM_Tree_{g}_{i:02d}"
+        for g in ("A", "C")
+        for i in (2, 4, 6)
+    ],
+}
 
 
 def tree_foot(group):
@@ -160,6 +209,20 @@ def tree_variants():
     lowest point, so its foot lands on the stem, and where its trunk stands (tree_foot)."""
     out = {}
     for kind, tall in TREE_HEIGHT.items():
+        found = []
+        for path in FAB_TREES.get(kind, ()):
+            if not unreal.EditorAssetLibrary.does_asset_exist(path):
+                continue
+            mesh = unreal.load_asset(path)
+            if isinstance(mesh, unreal.StaticMesh) and mesh.get_editor_property("static_materials"):
+                b = mesh.get_bounding_box()
+                above = max(b.max.z, 100.0)
+                found.append(([mesh], tall / above, 0.0, (0.0, 0.0)))
+        if found:
+            out[kind] = found
+            names = [m.get_name() for m in found[0][0]]
+            log(f"{kind}: {len(found)} Fab trees, e.g. {names} at x{found[0][1]:.2f}")
+            continue
         folder = f"{REAL_TREES}/{kind}"
         parts = []
         if unreal.EditorAssetLibrary.does_directory_exist(folder):
@@ -171,7 +234,6 @@ def tree_variants():
                 ):
                     parts.append(mesh)
         groups = [[m] for m in parts] if kind in SEPARATE_TREES else [parts] if parts else []
-        found = []
         for group in groups:
             boxes = [m.get_bounding_box() for m in group]
             low, high = min(b.min.z for b in boxes), max(b.max.z for b in boxes)
@@ -209,7 +271,9 @@ TREE_CULL = 200000.0  # cm: instanced trees past this aren't drawn (the map is 2
 # Past this the trees' wind (M_Tree_Bark and M_Tree_Leaf's world position offset) isn't
 # evaluated; the materials fade it out before then, from 80 to 140 m, so nothing snaps still.
 TREE_WIND_TO = 15000.0  # cm
-FAR_CULL = 800000.0  # cm: the world's far forest (trees_far.json), seen to 8 km
+FAR_CULL = (
+    320000.0  # cm: far forest seen to 3.2 km (past that, coarse terrain LOD makes trees float)
+)
 RAIL_HEIGHT = 85.0  # cm, the fence rail's middle above the path
 # Grass per layer, as island_world.GRASS: grasses and flowers in the verges and clearings, ferns
 # under the trees. No rocks, trunks or logs yet: their scans are the ones too big to build.
@@ -542,7 +606,7 @@ def sea_material():
         g.node(unreal.MaterialExpressionNormalize),
     )
     swell = g.world_noise(0.0015, 0.0, 1.0, 3)
-    deep_col = g.lerp(g.const((0.005, 0.024, 0.042)), g.const((0.010, 0.048, 0.066)), swell)
+    deep_col = g.lerp(g.const((0.006, 0.020, 0.040)), g.const((0.011, 0.036, 0.058)), swell)
     colour = deep_col
     rough = g.lerp(g.const(0.04), g.const(0.11), swell)
 
@@ -572,8 +636,14 @@ def sea_material():
         shore_d = g.mask(sh, "r")
         depth = g.mask(sh, "g")
         # Shallow turquoise near beaches/coves transitioning smoothly to deep Atlantic blue
-        shallow_col = g.const((0.032, 0.145, 0.155))
-        colour = g.lerp(shallow_col, deep_col, g.saturate(g.mul(depth, 1.4)))
+        # Turquoise only in the first metre or so: the lake off the sea wall is 1-2 m deep in
+        # shore_dist (G about 0.2), and at depth x 1.4 read cyan for hundreds of metres (v203
+        # feat_harbour, Gemini). The shallows a little less saturated, too. Blue over green:
+        # at G = B the Greenwood shore's broad shallows read green-teal (the user, 1 Dec; the
+        # v214 sea there sampled G/B 0.87). Now G/B 0.68, the deep sea's own lean.
+        # Cooler steel-blue Lake Michigan / Pacific shallows (less cyan/turquoise)
+        shallow_col = g.const((0.016, 0.052, 0.082))
+        colour = g.lerp(shallow_col, deep_col, g.saturate(g.mul(depth, 5.0)))
         # Calm rolling white breaking surf hugging the shoreline (MaterialExpressionSine has
         # period=1.0, so keep time & spatial frequency low to avoid strobe/TSR flashing).
         foam_noise = g.world_noise(0.008, 0.0, 1.0, 3)
@@ -583,21 +653,21 @@ def sea_material():
             g.add(g.mul(g.link(wave_phase, g.node(unreal.MaterialExpressionSine)), 0.5), 0.5)
         )
         # Direct shoreline edge band + gentle rolling surf lines broken by organic foam noise
-        edge_band = g.saturate(g.mul(g.add(g.const(0.14), g.mul(shore_d, -1.0)), 7.0))
+        edge_band = g.saturate(g.mul(g.add(g.const(0.18), g.mul(shore_d, -1.0)), 6.0))
         surf_band = g.mul(
-            g.saturate(g.mul(g.add(g.const(0.30), g.mul(shore_d, -1.0)), 3.8)),
+            g.saturate(g.mul(g.add(g.const(0.36), g.mul(shore_d, -1.0)), 3.4)),
             g.mul(wave_crest, wave_crest),
         )
-        foam_raw = g.op(unreal.MaterialExpressionMax, edge_band, g.mul(surf_band, 0.65))
+        foam_raw = g.op(unreal.MaterialExpressionMax, edge_band, g.mul(surf_band, 0.78))
         foam = g.saturate(
             g.mul(
                 g.add(
                     g.mul(foam_raw, g.add(g.mul(foam_noise, 0.7), 0.45)), g.mul(fine_noise, -0.25)
                 ),
-                1.45,
+                1.55,
             )
         )
-        foam_col = g.const((0.72, 0.77, 0.80))
+        foam_col = g.const((0.78, 0.82, 0.85))
         colour = g.lerp(colour, foam_col, foam)
         rough = g.lerp(rough, g.const(0.78), foam)
 
@@ -687,6 +757,7 @@ def trees():
         lib.spawn(bp.generated_class(), label="Global Foliage")
     centre = road_points()
     instances = lib.Instances("Trees")
+    snow_inst = lib.Instances("Trees/Snow")
     placed = {}
     # The hamlets' and the tower's ground (features.json "clear", m) kept clear of trees.
     clear = [(x * 100, y * 100, r * 100) for x, y, r in (_features() or {}).get("clear", [])]
@@ -708,12 +779,32 @@ def trees():
             actor.set_actor_scale3d(unreal.Vector(size, size, size))
         else:
             where = at_foot(x, y, z, yaw, size, foot, base)
+            target = snow_inst if kind.endswith("_snow") else instances
             for part in group:
-                instances.add(part, where, yaw, size)
+                target.add(part, where, yaw, size)
         placed[kind] = placed.get(kind, 0) + 1
     instances.commit(cull=TREE_CULL, wpo=TREE_WIND_TO)
+    snow_inst.commit(cull=TREE_CULL, materials=_snow_tree_materials(snow_inst), wpo=TREE_WIND_TO)
     log(f"trees: {placed}")
     far_trees(variants)
+
+
+def _snow_tree_materials(inst):
+    """Maps each mesh path in `inst` to {slot: MI_<kind>_<part>_snow} when the snow child MI
+    exists (created by import_trees.py OC_STAGE=wind)."""
+    out = {}
+    for path, (mesh, _transforms) in inst.pending.items():
+        ov = {}
+        for i, sm in enumerate(mesh.get_editor_property("static_materials")):
+            mi = sm.get_editor_property("material_interface")
+            if mi is None:
+                continue
+            snow_path = f"{mi.get_path_name().split('.')[0]}_snow"
+            if unreal.EditorAssetLibrary.does_asset_exist(snow_path):
+                ov[i] = unreal.load_asset(snow_path)
+        if ov:
+            out[path] = ov
+    return out
 
 
 def far_trees(variants):
@@ -725,14 +816,19 @@ def far_trees(variants):
     with open(path) as f:
         stems = json.load(f)
     instances = lib.Instances("Trees/Far")
+    snow_inst = lib.Instances("Trees/FarSnow")
     for kind, x, y, z, yaw, scale in stems:
         picked = pick_tree(variants, kind, x, y)
         if picked is not None and isinstance(picked[0][0], unreal.StaticMesh):
             group, fit, base, foot = picked
             where = at_foot(x, y, z, yaw, scale * fit, foot, base)
+            target = snow_inst if kind.endswith("_snow") else instances
             for part in group:
-                instances.add(part, where, yaw, scale * fit)
+                target.add(part, where, yaw, scale * fit)
     instances.commit(cull=FAR_CULL, shadows=False, wpo=False)
+    snow_inst.commit(
+        cull=FAR_CULL, shadows=False, materials=_snow_tree_materials(snow_inst), wpo=False
+    )
 
 
 def _noise_at(g, position, scale, low, high, levels=3):
@@ -826,6 +922,18 @@ ROAD_DARKEN = 0.19
 ROAD_SPECK_CLAMP = 0.3
 # The edge's soil_mud, darkened and browned to the ground's damp litter.
 ROAD_EDGE_SOIL = (0.36, 0.3, 0.24)  # v25: its pebbles read as pale orange ovals
+# The soil fringe: how far in from the tarmac's edge it reaches (m) and its share of the colour.
+# 0.5 m at 0.85 read as a brown dirt band down every rural road (30 Nov review).
+ROAD_EDGE_REACH, ROAD_EDGE_SHARE = 0.2, 0.45
+# The gravel shoulder on the road's bank skirt, past the tarmac: its width (m), its share of the
+# colour and the gravel's tint. 0 m kept the skirt in the ground's colour, the bare green strip;
+# 0.6 m turned it to a gravel edge the grass hangs over, and 1.2 m looked the same (sw06/sw12,
+# 30 Nov). The sw06 tint (0.55, 0.52, 0.48) read sandy orange: greyer, untested yet.
+SHOULDER_WIDTH, SHOULDER_SHARE = 0.38, 1.0
+SHOULDER_GRAVEL = (0.20, 0.17, 0.14)
+LEAF_THRESHOLD = 0.88  # leaf noise above this is a leaf; 0.8 scattered litter along every edge
+# Edge lines fade out with wear from about this minus 0.25: 0.55 kept them off every rural road.
+EDGE_LINE_WEAR = 1.05
 # Old country tarmac is warm grey-brown, not the scan's blue-grey (QA, v11).
 # v25: (1.15, 1, 0.72) still read pink-grey (r/g 1.13 in v24). v34: less yellow for daylight.
 ROAD_WARM = (1.03, 1.0, 0.86)
@@ -837,24 +945,53 @@ LINE_FRESH = (0.72, 0.72, 0.7)
 ROAD_HALF = 1.5
 
 
-def _wet_road(g, colour, rough, wet_rough=0.12):
-    """The road under rain: darker and glossy as MPC_Ride's "Wet" rises, with puddles gathering in
-    patches. The world's roads ignored the weather (13 Nov QA: "the rain visuals need work"), so a
-    shower fell on dry, matte tarmac. Unchanged when there is no MPC_Ride (the coast makes it)."""
+def _wet_road(g, colour, rough, normal=None, wet_rough=0.12):
+    """The road under rain: darker and glossy as MPC_Ride's "Wet" rises, with flat mirror
+    puddles and animated raindrop ripples when MPC_Ride's "Rain" > 0."""
     path = "/Game/Coast/Materials/MPC_Ride"
     if not unreal.EditorAssetLibrary.does_asset_exist(path):
-        return colour, rough
+        return (colour, rough, normal) if normal is not None else (colour, rough)
+    mpc = unreal.load_asset(path)
     wet = g.node(
         unreal.MaterialExpressionCollectionParameter,
-        collection=unreal.load_asset(path),
+        collection=mpc,
         parameter_name="Wet",
     )
+    rain = g.node(
+        unreal.MaterialExpressionCollectionParameter,
+        collection=mpc,
+        parameter_name="Rain",
+    )
     colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.55), wet))
-    rough = g.lerp(rough, g.const(wet_rough), g.mul(wet, 0.8))
-    pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.58), 6.0))
+    rough = g.lerp(rough, g.const(min(wet_rough, 0.09)), g.mul(wet, 0.85))
+    # Lower puddle threshold (-0.47 vs -0.56) so ~25-30% of wet asphalt pools into mirror puddles
+    # that reflect street lamps, trees and sky with animated raindrop ripples.
+    pool = g.saturate(g.mul(g.add(g.world_noise(0.004, 0.0, 1.0, 3), -0.47), 6.0))
     pool = g.mul(pool, wet)
-    rough = g.lerp(rough, g.const(0.03), pool)
-    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.6), pool))
+    rough = g.lerp(rough, g.const(0.02), pool)
+    colour = g.mul(colour, g.lerp(g.const(1.0), g.const(0.78), pool))
+    if normal is not None:
+        # Standing water flattens coarse asphalt bumps into mirror-like puddles, with subtle
+        # animated raindrop ripples when rain is actively falling.
+        flat = g.lerp(normal, g.const((0.0, 0.0, 1.0)), g.mul(pool, 0.88))
+        t = g.node(unreal.MaterialExpressionTime)
+        wpos = g.node(unreal.MaterialExpressionWorldPosition)
+        r_a = g.link(
+            g.add(g.mul(_noise_at(g, wpos, 0.14, 0.0, 6.28, 2), 1.0), g.mul(t, 7.5)),
+            g.node(unreal.MaterialExpressionSine, period=6.28318),
+        )
+        r_b = g.link(
+            g.add(g.mul(_noise_at(g, wpos, 0.21, 0.0, 6.28, 2), 1.0), g.mul(t, -6.2)),
+            g.node(unreal.MaterialExpressionSine, period=6.28318),
+        )
+        rip_amp = g.mul(g.mul(pool, rain), 0.14)
+        ripple = g.op(
+            unreal.MaterialExpressionAppendVector,
+            g.op(unreal.MaterialExpressionAppendVector, g.mul(r_a, rip_amp), g.mul(r_b, rip_amp)),
+            g.const(0.0),
+        )
+        normal = g.add(flat, ripple)
+        return colour, rough, normal
     return colour, rough
 
 
@@ -869,9 +1006,13 @@ def road_material():
     colour = g.op(unreal.MaterialExpressionMin, colour, g.param("speck clamp", ROAD_SPECK_CLAMP))
     normal = g.mask(g.sample(n, uv, "normal"), "rgb")
     rough = g.op(unreal.MaterialExpressionMax, g.mask(masks, "g"), g.const(0.7))
-    # Upkeep (road_mesh's vertex colour, make_world_level.road_wear): 1 old country tarmac, every
-    # wear below at full; 0 kept like new by the harbour, black, clean, its paint fresh.
-    wear = g.mask(g.node(unreal.MaterialExpressionVertexColor), "r")
+    # Upkeep (road_mesh's vertex colour, make_world_level.road_wear): R = wear (0 kept, 1 old),
+    # G = no_edge (breaks the solid edge line at junction openings), B = no_line (stops branch
+    # centreline & edge markings cleanly before entering the main road).
+    vcol = g.node(unreal.MaterialExpressionVertexColor)
+    wear = g.mask(vcol, "r")
+    no_edge = g.mask(vcol, "g")
+    no_line = g.mask(vcol, "b")
     some = g.lerp(g.const(0.25), g.const(1.0), wear)
     # Wear: stretches of cracked old tarmac, darker patched repairs, soil and litter washed onto
     # the edges, and fallen leaves, most of them near the edges.
@@ -930,17 +1071,40 @@ def road_material():
     # Measured in from the tarmac's edge, "road half" metres out (U is metres across): the climb's
     # path is 1.5 m, the world's road 3.2 m, where an edge at 1 m browned two metres of each side.
     inside = g.add(across, g.mul(g.param("road half", ROAD_HALF), -1.0))
-    edge = g.saturate(g.mul(g.add(g.add(inside, g.mul(ragged, 0.6)), 0.5), 3.0))
+    # 30 Nov review: at 0.5 m in and 0.85 of soil every rural road wore a brown band that read
+    # as dirt spilled on the tarmac: a narrow, lighter fringe of grime, as a swept road has.
+    reach = g.param("edge soil reach", ROAD_EDGE_REACH)
+    edge = g.saturate(g.mul(g.add(g.add(inside, g.mul(ragged, 0.35)), reach), 5.0))
     stile = island.tile_cm("forest", "soil_mud")
     soil = g.mask(g.sample(island.ms_texture("forest", "soil_mud", "D"), g.world_uv(stile)), "rgb")
     soil = g.mul(soil, g.const(ROAD_EDGE_SOIL))
-    colour = g.lerp(colour, soil, g.mul(g.mul(edge, 0.85), some))
+    # Kept roads (bridge decks, 120 m bridge approaches, Harbour Town) have wear=0 and stay
+    # crisp black asphalt with no dirt shoulder or ground-RVT soil bleed.
+    colour = g.lerp(
+        colour, soil, g.mul(g.mul(edge, g.param("edge soil share", ROAD_EDGE_SHARE)), wear)
+    )
+    # The road's bank skirt (road_mesh.section: up to 2 m past the tarmac where the ground sits
+    # low) took the ground's RVT colour with no blades on it: Gemini's "bare painted green strip"
+    # beside every rural road (out/qa/v198_roadclear). A gravel shoulder "shoulder width" m wide
+    # on it first, raggedly, as a real country road has; the ground's colour only past it.
+    gd = island.ms_texture("shared", "gravel_on_soil", "D")
+    gtile = island.tile_cm("shared", "gravel_on_soil")
+    gravel = g.mask(g.sample(gd, g.world_uv(gtile)), "rgb")
+    gravel = g.mul(gravel, g.param("shoulder tint", SHOULDER_GRAVEL))
+    out_edge = g.saturate(g.mul(g.add(inside, g.mul(ragged, 0.2)), 10.0))
+    colour = g.lerp(
+        colour, gravel, g.mul(g.mul(out_edge, g.param("shoulder share", SHOULDER_SHARE)), wear)
+    )
     # Where the world's ground RVT covers it ("ground blend" 1), the last few cm fade into the
-    # ground's own colour, so the tarmac doesn't end on a line against sand or turf.
-    rim = g.saturate(g.mul(g.add(inside, g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
-    colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 0.0)))
-    leaves = g.saturate(g.mul(g.add(g.world_noise(0.07, 0.0, 1.0, 2), -0.8), 7.0))
-    leaves = g.mul(g.mul(leaves, g.lerp(g.const(0.2), g.const(1.0), edge)), some)
+    # ground's own colour, so rural tarmac doesn't end on a hard line against sand or turf.
+    width = g.mul(g.param("shoulder width", SHOULDER_WIDTH), -1.0)
+    rim = g.saturate(g.mul(g.add(g.add(inside, width), g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
+    colour = g.lerp(colour, _rvt_colour(g), g.mul(g.mul(rim, g.param("ground blend", 0.0)), wear))
+    leaf_noise = g.world_noise(0.07, 0.0, 1.0, 2)
+    leaves = g.saturate(
+        g.mul(g.add(leaf_noise, g.mul(g.param("leaf threshold", LEAF_THRESHOLD), -1.0)), 7.0)
+    )
+    leaves = g.mul(g.mul(leaves, g.lerp(g.const(0.05), g.const(1.0), edge)), some)
     # Once the road went dark, leaves at 0.11 read as pale ovals (v14): a shade off the tarmac, and
     # fewer of them (threshold 0.8, was 0.72).
     leaf_colour = g.mul(g.const((0.06, 0.04, 0.025)), g.world_noise(0.03, 0.6, 1.4, 2))
@@ -958,16 +1122,23 @@ def road_material():
     paint = g.mul(g.mul(stripe, dash), g.param("line", 0.0))
     paint = g.mul(paint, g.lerp(g.const(1.0), g.world_noise(0.05, 0.55, 1.0, 2), some))
     # A kept road's solid edge lines, 10 cm wide and 25 cm in from the tarmac's edge ("edge
-    # line" 0 on the climb's path): only where the wear is under about half.
+    # line" 0 on the climb's path): only where the wear is under about half, and broken cleanly
+    # at junction openings (`no_edge` in vertex colour G).
     lip = g.link(g.add(inside, 0.3), g.node(unreal.MaterialExpressionAbs))
     side = g.saturate(g.mul(g.add(lip, -0.05), -60.0))
-    side = g.mul(side, g.saturate(g.mul(g.add(wear, -0.55), -4.0)))
+    # Rural roads keep their edge lines too, the paint greyer with age (30 Nov review: without
+    # them the tarmac ended on the turf with nothing to read the road's width by).
+    cutoff = g.param("edge line wear", EDGE_LINE_WEAR)
+    side = g.mul(side, g.saturate(g.mul(g.add(wear, g.mul(cutoff, -1.0)), -4.0)))
+    side = g.mul(side, g.saturate(g.add(g.const(1.0), g.mul(no_edge, -1.0))))
     paint = g.op(unreal.MaterialExpressionMax, paint, g.mul(side, g.param("edge line", 0.0)))
+    # Branch mouths fade all paint lines out (`no_line` in vertex colour B) so lines never cross.
+    paint = g.mul(paint, g.saturate(g.add(g.const(1.0), g.mul(no_line, -1.0))))
     fresh_white = g.lerp(g.const(LINE_FRESH), g.const(LINE_WHITE), wear)
     colour = g.lerp(colour, fresh_white, paint)
     rough = g.lerp(rough, g.const(0.7), paint)
-    colour, rough = _wet_road(g, colour, rough)
-    g.output(colour, normal, rough, specular=0.2, ao=g.mask(masks, "r"))
+    colour, rough, normal = _wet_road(g, colour, rough, normal)
+    g.output(colour, normal, rough, specular=0.28, ao=g.mask(masks, "r"))
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
 
@@ -977,20 +1148,18 @@ def road_material():
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
 # (0.47, 0.42, 0.35) read chalky on the coast (v106), and 17% darker moved the sunlit path's
 # pixels only 2-4% (v108): it sits in the tonemapper's shoulder, so steps must be big.
-PATH_TINT = (0.3, 0.24, 0.16)
-# How much of the path's relief it keeps, the gravel's too: at 1 it printed a grid of blobs
-# down road_kept's and the Moor's paths (v102).
-PATH_RELIEF = 0.6
-PATH_EDGE_RELIEF = 0.3  # the loose edge's gravel relief: 1.0 printed coarse bumpy shoulders (v106)
-PATH_GRAVEL = 0.3  # the gravel patches' share of colour and relief
-PATH_GROUND_SHARE = 0.55  # the share of the path's colour from the ground beside it (g5l)
+PATH_TINT = (0.55, 0.40, 0.26)
+# Crisp compacted rocky dirt & gravel relief (upgraded to 4K Megascans rocky_forest_path).
+PATH_RELIEF = 0.85
+PATH_EDGE_RELIEF = 0.55
+PATH_GRAVEL = 0.42  # the gravel patches' share of colour and relief
+PATH_GROUND_SHARE = 0.18  # subtle biome tinting without washing out 4K dirt/pebble detail
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
 PATH_BANK_SHADE = 0.7  # 0.5 drew a dark band along the dunes' and the roundabout's tracks (v108)
-# Its loose edge: the gravel, darker. (0.54, 0.52, 0.49) read as a pale cream rim once the path
-# itself was darker (v109, the Moor).
-PATH_EDGE = (0.36, 0.31, 0.24)
+# Its loose edge: darker damp gravel matching rocky_forest_path (0.36 read bright peach).
+PATH_EDGE = (0.15, 0.12, 0.09)
 
 
 PATH_INSTANCE = "MI_ClimbPath"
@@ -1010,6 +1179,10 @@ def path_instance(parent):
         )
     if mi.get_editor_property("parent") != parent:
         unreal.MaterialEditingLibrary.set_material_instance_parent(mi, parent)
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(
+        mi, "ground blend", 0.0
+    )
+    unreal.MaterialEditingLibrary.update_material_instance(mi)
     unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
     return mi
 
@@ -1019,10 +1192,10 @@ def path_material():
     middle, its edges loose and darker. Opaque: a masked Nanite material's rasteriser shader
     overflows the shader compiler's stack on this machine (the v0.1.1 world build crash)."""
     g = lib.Graph("M_ClimbPath", f"{FOLDER}/Road")
-    d, n, m = (island.ms_texture("shared", "dirt_road", k) for k in ("D", "N", "M"))
+    d, n, m = (island.ms_texture("forest", "rocky_forest_path", k) for k in ("D", "N", "M"))
     gd, gn = (island.ms_texture("shared", "gravel_on_soil", k) for k in ("D", "N"))
-    # Two scales of the 0.87 m scan, so the tile doesn't print a grid down the path.
-    uv, uv2 = g.world_uv(140.0), g.world_uv(410.0, (0.37, 0.11))
+    # Two crisp scales of the 4K Megascans rocky_forest_path scan so no tiling grid shows.
+    uv, uv2 = g.world_uv(120.0), g.world_uv(290.0, (0.37, 0.11))
     mix = g.world_noise(0.01, 0.0, 1.0, 2)
     colour = g.lerp(
         g.mask(g.sample(d, uv), "rgb"), g.mask(g.sample(d, uv2), "rgb"), g.mul(mix, 0.5)
@@ -1075,8 +1248,10 @@ def path_material():
     # 15-30 cm was a ruled line on the dunes (v108): 20-55 cm, softer. 70 cm smeared a
     # green-brown band along the green islands' paths and didn't hide the sand's line (v116):
     # that line is the path bed's crease (make_world_level.PATH_SINK).
+    # Keep the outer dirt/gravel skirt textured rather than fading to flat blade-less green RVT
+    # (Claude v222/v224 QA: ground blend 1.0 created a translucent green halo on rural paths).
     rim = g.saturate(g.mul(g.add(g.add(inside, ragged), -0.2), -3.0))
-    colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 1.0)))
+    colour = g.lerp(colour, _rvt_colour(g), g.mul(rim, g.param("ground blend", 0.0)))
     # Past the edge, the road mesh's bank skirt runs down to the coarse ground: the ground's
     # colour with no blades on it, tilted to the sun, read as a bright lime lip on the Moor
     # (v93). Shaded like the grass carpet's floor beside it, in its own hue.
@@ -1084,7 +1259,7 @@ def path_material():
     bank = g.saturate(g.mul(out, 3.0))
     colour = g.lerp(colour, g.mul(colour, g.param("bank shade", PATH_BANK_SHADE)), bank)
     rough = g.lerp(rough, g.const(1.0), bank)
-    colour, rough = _wet_road(g, colour, rough, wet_rough=0.3)
+    colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.3)
     g.output(colour, normal, rough, specular=0.25, ao=g.mask(masks, "r"))
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
@@ -1099,6 +1274,13 @@ TRAIL_RUBBER = (0.045, 0.047, 0.052)  # 0.026-0.036 read as black tape beside th
 TRAIL_SHOULDER = 0.45  # m, each side
 TRAIL_YELLOW = (0.62, 0.4, 0.03)
 TRAIL_SLAB = 3.0  # m between saw-cut joints
+# Its surface: Poly Haven's brushed_concrete, world-mapped at two scales so neither repeats. As a
+# flat mottled constant it read as sterile grey slabs with no aggregate, wear or grime (v203,
+# Gemini 4/10). The scan averages (0.149, 0.127, 0.098) linear; dividing by that keeps
+# TRAIL_CONCRETE's tone and the scan's trowel marks, pits and stains.
+# At 260/410 cm its trowel swirls read a little coarse up close (Gemini v204); 190/330 tries finer.
+TRAIL_SCAN = ("brushed_concrete", 190.0, 330.0)  # source, cm per repeat for its two samples
+TRAIL_SCAN_MEAN = (0.149, 0.127, 0.098)
 TRAIL_DASH = (1.0, 4.0)  # m of yellow, m between dash starts
 # Galvanised steel for its posts, rails and swan-neck lamps.
 TRAIL_STEEL = (0.4, 0.41, 0.42)
@@ -1122,9 +1304,17 @@ def trail_material():
     coord = g.node(unreal.MaterialExpressionTextureCoordinate)
     across = g.link(g.mask(coord, "r"), g.node(unreal.MaterialExpressionAbs))
     along = g.mask(coord, "g")
-    # Concrete: mottled over metres, a fine broom grain, slabs a shade apart.
-    colour = g.mul(g.const(TRAIL_CONCRETE), g.world_noise(0.002, 0.9, 1.08, 3))
-    colour = g.mul(colour, g.world_noise(0.08, 0.94, 1.05, 2))
+    # Concrete: the scan at two scales, blended over metres so neither tiles, toned to
+    # TRAIL_CONCRETE, then mottled over metres.
+    source, near_cm, far_cm = TRAIL_SCAN
+    a = g.texture_set(source, near_cm)
+    b = g.texture_set(source, far_cm, offset=(0.37, 0.61))
+    scan = g.blend_sets(a, b, g.world_noise(0.0018, 0.0, 1.0, 2))
+    tone = tuple(c / m for c, m in zip(TRAIL_CONCRETE, TRAIL_SCAN_MEAN, strict=True))
+    colour = g.mul(scan["diff"], g.const(tone))
+    colour = g.mul(colour, g.world_noise(0.002, 0.88, 1.08, 3))
+    # Its relief, softened: a deck is trowelled smooth, not rough-cast.
+    normal = g.lerp(scan["nor"], g.const((0.0, 0.0, 1.0)), g.const(0.35))
     slab = g.link(g.mul(along, 1 / TRAIL_SLAB), g.node(unreal.MaterialExpressionFloor))
     # Each slab a shade apart: a sine hash of its index.
     hashed = g.link(g.mul(slab, 12.9898), g.node(unreal.MaterialExpressionSine))
@@ -1136,6 +1326,26 @@ def trail_material():
     near = g.op(unreal.MaterialExpressionMin, frac, g.add(g.mul(frac, -1.0), 1.0))
     joint = g.saturate(g.mul(g.add(g.mul(near, TRAIL_SLAB), -0.012), -150.0))
     colour = g.lerp(colour, g.mul(colour, 0.4), joint)
+    # Grime: dirt settles a hand's width either side of each joint and in a band along the
+    # shoulders where nobody rides, in blotches rather than a ruled line.
+    blotch = g.world_noise(0.012, 0.3, 1.0, 2)
+    by_joint = g.saturate(g.mul(g.add(g.mul(near, TRAIL_SLAB), -0.25), -4.0))
+    by_edge = g.saturate(g.mul(g.add(across, -(half - TRAIL_SHOULDER - 0.4)), 2.5))
+    grime = g.mul(g.saturate(g.add(g.mul(by_joint, 0.5), by_edge)), blotch)
+    colour = g.lerp(colour, g.mul(colour, g.const((0.62, 0.6, 0.55))), g.mul(grime, 0.55))
+    # Tyre polish down the middle half of each lane: a touch paler and smoother.
+    lane = g.saturate(
+        g.mul(
+            g.add(
+                g.link(
+                    g.add(across, -0.5 * (half - TRAIL_SHOULDER)),
+                    g.node(unreal.MaterialExpressionAbs),
+                ),
+                -0.35,
+            ),
+            -3.0,
+        )
+    )
     # The rubber shoulders, with a soft grain.
     edge = g.saturate(g.mul(g.add(across, -(half - TRAIL_SHOULDER)), 60.0))
     rubber = g.mul(g.const(TRAIL_RUBBER), g.world_noise(0.3, 0.85, 1.15, 1))
@@ -1143,16 +1353,23 @@ def trail_material():
     # Worn, dusty patches a few metres long: one flat tone read as tape (v97).
     rubber = g.mul(rubber, g.world_noise(0.05, 0.75, 1.3, 2))
     colour = g.lerp(colour, rubber, edge)
-    rough = g.lerp(g.const(0.82), g.const(0.95), edge)
+    rough = g.saturate(g.add(scan["rough"], g.mul(lane, -0.08)))
+    colour = g.mul(colour, g.add(g.mul(lane, 0.06), 1.0))
+    rough = g.lerp(rough, g.const(0.95), edge)
+    normal = g.lerp(normal, g.const((0.0, 0.0, 1.0)), edge)
     # The yellow dashed line down the middle, 10 cm wide.
     dash = g.link(g.mul(along, 1 / TRAIL_DASH[1]), g.node(unreal.MaterialExpressionFrac))
     dash = g.saturate(g.mul(g.add(dash, -TRAIL_DASH[0] / TRAIL_DASH[1]), -40.0))
     stripe = g.saturate(g.mul(g.add(across, -0.05), -60.0))
     paint = g.mul(stripe, dash)
+    # Worn, not fresh: chipped in fine flecks and thinned in patches a metre or so long, where
+    # tyres cross it (unworn paint, Gemini v204).
+    wear = g.mul(g.world_noise(0.15, 0.45, 1.25, 2), g.world_noise(0.01, 0.65, 1.1, 2))
+    paint = g.mul(paint, g.saturate(wear))
     colour = g.lerp(colour, g.const(TRAIL_YELLOW), paint)
     rough = g.lerp(rough, g.const(0.6), paint)
-    colour, rough = _wet_road(g, colour, rough, wet_rough=0.18)
-    g.output(colour, rough=rough, specular=0.25, metallic=0.0)
+    colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.18)
+    g.output(colour, normal, rough=rough, specular=0.25, metallic=0.0)
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
 
@@ -1166,17 +1383,51 @@ def steel_material():
     return g.finish()
 
 
-def fence_mesh_material():
-    """Warm emissive glass bulb for the harbour bikeway's swan-neck street lamps."""
-    g = lib.Graph("M_TrailGlow", f"{FOLDER}/Props")
-    g.output(
-        g.const((1.0, 0.84, 0.55)),
-        rough=0.15,
-        specular=0.5,
-        emissive=g.const((6.0, 4.2, 1.8)),
+# The lamps' switch (MPC_Grass "Lamps", 0 off to 1 lit): RidePawn's ApplyWeather sets it from the
+# sun's height, lit on a morning or an evening (the user, 30 Nov: "Can we turn the lamp lights on
+# in morning and evening times"). Off by default, as at midday; a lit lamp's glass glows warm,
+# an unlit one is pale glass.
+MPC_GRASS = f"{FOLDER}/Grass/MPC_Grass"
+
+
+def _lamps(g):
+    """MPC_Grass's "Lamps" in graph `g`, adding the scalar (at 0) if the collection lacks it;
+    None without the collection."""
+    if not unreal.EditorAssetLibrary.does_asset_exist(MPC_GRASS):
+        return None
+    mpc = unreal.load_asset(MPC_GRASS)
+    params = list(mpc.get_editor_property("scalar_parameters"))
+    if not any(str(p.get_editor_property("parameter_name")) == "Lamps" for p in params):
+        param = unreal.CollectionScalarParameter()
+        param.set_editor_property("parameter_name", "Lamps")
+        param.set_editor_property("default_value", 0.0)
+        mpc.set_editor_property("scalar_parameters", [*params, param])
+        unreal.EditorAssetLibrary.save_loaded_asset(mpc, only_if_is_dirty=False)
+    return g.node(
+        unreal.MaterialExpressionCollectionParameter, collection=mpc, parameter_name="Lamps"
     )
+
+
+def lamp_glass(name, glow, base=(1.0, 0.84, 0.55), rough=0.15):
+    """A lamp's glass: `base` and unlit by day, glowing warmly through UE5's physical exposure
+    (via EyeAdaptationInverse) as MPC_Grass's "Lamps" rises in morning/evening/storm."""
+    g = lib.Graph(name, f"{FOLDER}/Props")
+    lamps = _lamps(g)
+    # Normalise legacy linear RGB glow into post-exposure luminance (peak ~4.0 for clean bloom).
+    peak = max(max(glow), 1.0)
+    norm = tuple(c / peak * 4.2 for c in glow)
+    emissive = g.mul(g.const(norm), g.node(unreal.MaterialExpressionEyeAdaptationInverse))
+    if lamps is not None:
+        emissive = g.mul(emissive, g.lerp(g.const(0.0), g.const(1.0), lamps))
+    g.output(g.const(base), rough=rough, specular=0.5, emissive=emissive)
     g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()
+
+
+def fence_mesh_material():
+    """Warm emissive glass bulb for the harbour bikeway's swan-neck street lamps, lit by the
+    lamps' switch."""
+    return lamp_glass("M_TrailGlow", (6.0, 4.2, 1.8))
 
 
 # Its rail, cm: posts 6 cm round to 108 cm over the deck (60 cm into the ground), clean triple
@@ -1562,33 +1813,88 @@ def _features():
         return json.load(f)
 
 
+def _feature_shop_glass(folder):
+    """The city kits' street and window glass ("warm_glass"): bays 1.5 m wide along the kit's
+    UV u (metres along each face) with thin dark mullions, a room behind each bay, about half
+    lit warm, and pale blinds part-way down some, per storey of 3.5 m in world height. A plain
+    dark glossy pane read as a flat beige mirror of the sunlit street (v166 feat_city_avenue's
+    shopfronts, Gemini: "blank flat beige rectangles")."""
+    g = lib.Graph("M_FeatureWarmGlass", folder)
+
+    def unary(cls, a):
+        return g.link(a, g.node(cls))
+
+    uv = g.node(unreal.MaterialExpressionTextureCoordinate)
+    world = g.node(unreal.MaterialExpressionWorldPosition)
+    bayf = g.mul(g.mask(uv, "r"), 1.0 / 1.5)
+    storeyf = g.mul(g.mask(world, "b"), 1.0 / 350.0)
+    bay = unary(unreal.MaterialExpressionFloor, bayf)
+    fu = unary(unreal.MaterialExpressionFrac, bayf)
+    storey = unary(unreal.MaterialExpressionFloor, storeyf)
+    fz = unary(unreal.MaterialExpressionFrac, storeyf)
+    seed = g.add(g.mul(bay, 12.9898), g.mul(storey, 78.233))
+    rnd = unary(
+        unreal.MaterialExpressionFrac,
+        g.mul(unary(unreal.MaterialExpressionSine, seed), 43758.5453),
+    )
+    rnd2 = unary(unreal.MaterialExpressionFrac, g.mul(rnd, 7.13))
+    edge = g.op(
+        unreal.MaterialExpressionMin, fu, g.add(g.mul(fu, -1.0), 1.0)
+    )  # 0 at a mullion, 0.5 mid-bay
+    mull = g.add(g.mul(g.saturate(g.mul(g.add(edge, -0.035), 200.0)), -1.0), 1.0)
+    # Blinds on bays with rnd2 above "Blind share", down from the storey's top to 1 - 0.6 rnd2
+    # of it. Half the bays at 0.42 read as a black-and-white barcode in the sun (v168), and 0.20
+    # still clipped in direct sun on feat_city_avenue (v173); keep blinds dark behind glossy glass.
+    has_blind = g.saturate(g.mul(g.add(rnd2, g.mul(g.param("Blind share", 0.85), -1.0)), 40.0))
+    blind = g.mul(g.saturate(g.mul(g.add(fz, g.add(g.mul(rnd2, 0.6), -1.0)), 40.0)), has_blind)
+    lit = g.mul(g.saturate(g.mul(g.add(rnd, -0.45), 10.0)), g.add(g.mul(rnd2, 0.6), 0.4))
+    room = g.lerp(g.const((0.014, 0.016, 0.020)), g.const((0.032, 0.026, 0.020)), lit)
+    colour = g.lerp(room, g.mask(g.param("Blind colour", (0.055, 0.052, 0.048)), "rgb"), blind)
+    colour = g.lerp(colour, g.const((0.025, 0.025, 0.028)), mull)
+    glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.08)), lit)
+    glow = g.mul(glow, g.add(g.mul(g.op(unreal.MaterialExpressionMax, blind, mull), -1.0), 1.0))
+    rough = g.lerp(g.lerp(g.const(0.04), g.const(0.28), blind), g.const(0.4), mull)
+    g.output(colour, rough=rough, specular=g.param("Glass specular", 0.85), emissive=glow)
+    return g.finish(two_sided=True)
+
+
 def feature_materials():
     """features.json's paints as instances of one plain, two-sided master (thin blades, cables
     and open girders show either face), built before the level loads like the other dressing.
     Returns {slot name: instance}, empty without features."""
+    out = {}
+    for _ in feature_material_steps(out):
+        pass
+    return out
+
+
+def feature_material_steps(out):
+    """feature_materials() across frames: fills `out`, yielding after each graph material. All
+    of them with the road's and the dressing's in one frame (about 6 minutes of compiles) failed
+    the Vulkan bindless-descriptor assert (h9t_user_notes_v206, 30 Nov), as one-frame imports
+    had (engine notes)."""
     spec = _features()
     if not spec:
-        return {}
+        return
     folder = f"{LEVEL.rsplit('/', 1)[0]}/Features"
     g = lib.Graph("M_FeaturePaint", folder)
     colour = g.param("colour", (0.5, 0.5, 0.5))
     g.output(colour, rough=g.param("rough", 0.6), metallic=g.param("metal", 0.0), specular=0.4)
     master = g.finish(two_sided=True)
-    gw = lib.Graph("M_FeatureWarmGlass", folder)
-    gw.output(
-        gw.const((0.95, 0.72, 0.36)),
-        rough=0.14,
-        specular=0.6,
-        emissive=gw.const((2.2, 1.35, 0.48)),
-    )
-    warm_glass = gw.finish(two_sided=True)
-    out = {}
+    yield
+    warm_glass = _feature_shop_glass(folder)
+    yield
     for slot, (r, gr, b, rough, metal) in spec["paints"].items():
         if slot == "concrete":
             out[slot] = _feature_concrete(folder)
+            yield
             continue
         if slot == "warm_glass":
             out[slot] = warm_glass
+            continue
+        if slot == "asphalt":
+            out[slot] = _feature_asphalt(folder)
+            yield
             continue
         out[slot] = lib.instance(
             f"MI_Feature_{slot}",
@@ -1599,7 +1905,7 @@ def feature_materials():
         )
     for slot, (source, metres, tint) in spec.get("textures", {}).items():
         out[slot] = _feature_textured(slot, source, metres, tint, folder)
-    return out
+        yield
 
 
 def _feature_textured(slot, source, metres, tint, folder):
@@ -1626,8 +1932,10 @@ def _feature_concrete(folder):
     g = lib.Graph("M_FeatureConcrete", folder)
     world = g.node(unreal.MaterialExpressionWorldPosition)
     face = g.node(unreal.MaterialExpressionVertexNormalWS)
-    tex = lib.texture("concrete_pavement_diff_2k")
-    rough_tex = lib.texture("concrete_pavement_rough_2k", "mask")
+    # brushed_concrete, not concrete_pavement: the pavement scan is a grid of pavers, which ran
+    # diagonally across every sidewalk not on a world axis (v203, Gemini).
+    tex = lib.texture("brushed_concrete_diff_2k")
+    rough_tex = lib.texture("brushed_concrete_rough_2k", "mask")
     # Each axis' weight: the normal's share along it, sharpened so the seams stay narrow.
     square = g.mul(face, face)
     weights = g.mul(square, square)
@@ -1642,17 +1950,87 @@ def _feature_concrete(folder):
         colour = c if colour is None else g.add(colour, c)
         rough = r if rough is None else g.add(rough, r)
     # Weathering over metres: some slabs a shade darker, as cast concrete is.
+    # Toned to about 0.12 linear, as concrete_pavement under (0.58, 0.6, 0.64) was, so sunlit
+    # city podiums don't clip white (v173: 9.17%), and from the scan's brown toward grey.
     colour = g.mul(colour, g.world_noise(0.0025, 0.75, 1.05, 3))
-    colour = g.mul(colour, g.mask(g.param("Tint", (0.92, 0.96, 1.04)), "rgb"))
+    colour = g.mul(colour, g.mask(g.param("Tint", (0.84, 0.93, 1.07)), "rgb"))
     g.output(colour, rough=g.saturate(g.add(rough, 0.1)), specular=0.4)
     return g.finish(two_sided=True)
 
 
+# The city's streets (make_features' "asphalt" slot). A flat 0.045 paint read as one featureless
+# greybox slab under the downtown towers (v166, Gemini's QA, 27 Nov). The tiles' own UVs are
+# face-planar, so this is the ridden roads' Megascans asphalt mapped from the world, with
+# their cracked stretches, hard-edged repairs and weathering, a shade greyer than the bike path,
+# and wet in the rain like them. No paint: the avenues' dashes are meshes of their own.
+CITY_ASPHALT_DARKEN = 0.19
+
+
+def _feature_asphalt(folder):
+    g = lib.Graph("M_FeatureAsphalt", folder)
+    tile = island.tile_cm("urban", "asphalt_road")
+    d, n, m = (island.ms_texture("urban", "asphalt_road", k) for k in ("D", "N", "M"))
+    uv = g.world_uv(tile)
+    masks = g.sample(m, uv, "masks")
+    colour = g.mask(g.sample(d, uv), "rgb")
+    colour = g.op(unreal.MaterialExpressionMin, colour, g.const(ROAD_SPECK_CLAMP))
+    normal = g.mask(g.sample(n, uv, "normal"), "rgb")
+    ctile = island.tile_cm("shared", "cracked_asphalt")
+    cd, cn = (island.ms_texture("shared", "cracked_asphalt", k) for k in ("D", "N"))
+    cuv = g.world_uv(ctile, (0.21, 0.47))
+    cracked = g.mul(g.saturate(g.mul(g.add(g.world_noise(0.004, -1.0, 2.0, 3), -0.4), 1.5)), 0.45)
+    colour = g.lerp(colour, g.mul(g.mask(g.sample(cd, cuv), "rgb"), 0.9), cracked)
+    normal = g.lerp(normal, g.mask(g.sample(cn, cuv, "normal"), "rgb"), cracked)
+    # Repairs: hard-edged blocks on a 1.6 m grid of world cells, as on the ridden roads.
+    world = g.node(unreal.MaterialExpressionWorldPosition)
+    cell = g.mul(g.link(g.mul(world, 1 / 160), g.node(unreal.MaterialExpressionFloor)), 160.0)
+    noise = g.node(
+        unreal.MaterialExpressionNoise,
+        scale=0.004,
+        quality=2,
+        levels=1,
+        output_min=0.0,
+        output_max=1.0,
+    )
+    g.link(cell, noise, "World Position")
+    patch = g.saturate(g.mul(g.add(noise, -0.84), 40.0))
+    colour = g.lerp(colour, g.mul(colour, 0.8), patch)
+    colour = g.mul(colour, g.world_noise(0.001, 0.85, 1.12, 3))
+    colour = g.mul(colour, g.world_noise(0.0003, 0.9, 1.08, 2))
+    colour = g.mul(colour, g.param("darken", CITY_ASPHALT_DARKEN))
+    colour = g.mul(colour, g.param("warm", ROAD_WARM))
+    rough = g.op(unreal.MaterialExpressionMax, g.mask(masks, "g"), g.const(0.88))
+    colour, rough, normal = _wet_road(g, colour, rough, normal)
+    g.output(colour, normal, rough, specular=0.28, ao=g.mask(masks, "r"))
+    return g.finish(two_sided=True)
+
+
 def _feature_mesh(name, folder):
-    """feat_<name>.gltf from the source, imported with Nanite off (thin parts: cables, lattice)."""
+    """feat_<name>.gltf from the source, imported with Nanite off (thin parts: cables, lattice),
+    and whether it was imported now. Each version of the file goes in a folder of its own, named
+    by its hash, and is reused while it stands: a reimport over the old assets replaced the mesh
+    but kept its textures and materials, so v167's darkened brick never reached the engine (the
+    walk-ups' Textures still dated from v166)."""
+    path = f"{SRC}/feat_{name}.gltf"
+    with open(path, "rb") as f:
+        digest = hashlib.sha1(f.read()).hexdigest()[:10]
+    dest = f"{folder}/v{digest}"
+    lib_ = unreal.EditorAssetLibrary
+    if lib_.does_directory_exist(dest):
+        for asset in lib_.list_assets(dest, recursive=True):
+            if f"/SM_feat_{name}." in asset or asset.endswith(f"/SM_feat_{name}"):
+                mesh = unreal.load_asset(asset)
+                if isinstance(mesh, unreal.StaticMesh) and all(
+                    m.get_editor_property("material_interface") is not None
+                    for m in mesh.get_editor_property("static_materials")
+                ):
+                    return mesh, False
+        # Half-saved folder from a crashed import (e.g. StaticMeshes without Materials/Textures):
+        # clear it so Interchange re-imports the mesh together with its materials and textures.
+        lib_.delete_directory(dest)
     task = unreal.AssetImportTask()
-    task.filename = f"{SRC}/feat_{name}.gltf"
-    task.destination_path = folder
+    task.filename = path
+    task.destination_path = dest
     task.destination_name = f"SM_feat_{name}"
     task.replace_existing = True
     task.automated = True
@@ -1663,8 +2041,9 @@ def _feature_mesh(name, folder):
         for a in map(unreal.load_asset, task.get_editor_property("imported_object_paths"))
         if isinstance(a, unreal.StaticMesh)
     )
-    assets.save_loaded_asset(mesh, False)
-    return mesh
+    # The textures and materials too, so a later session can reuse the folder.
+    lib_.save_directory(dest, only_if_is_dirty=True, recursive=True)
+    return mesh, True
 
 
 def _slots(mesh, paints):
@@ -1678,6 +2057,85 @@ def _slots(mesh, paints):
     return out
 
 
+def _prune_hashed_features(folder, used_hashed):
+    """Remove superseded v<10-hex> kit folders under `folder` so albedo/kit iterations don't
+    accumulate unboundedly on disk."""
+    rel = folder.removeprefix("/Game/").lstrip("/")
+    root = os.path.join(unreal.Paths.project_content_dir(), rel)
+    if not os.path.isdir(root):
+        return
+    lib_ = unreal.EditorAssetLibrary
+    pruned = 0
+    for entry in sorted(os.listdir(root)):
+        if (
+            len(entry) == 11
+            and entry[0] == "v"
+            and all(c in "0123456789abcdef" for c in entry[1:])
+            and entry not in used_hashed
+            and os.path.isdir(os.path.join(root, entry))
+            and lib_.delete_directory(f"{folder}/{entry}")
+        ):
+            pruned += 1
+    if pruned:
+        log(f"features: pruned {pruned} superseded hashed kit folders")
+
+
+def _file_sha1(paths):
+    h = hashlib.sha1()
+    found = False
+    for p in paths:
+        if os.path.isfile(p):
+            found = True
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+    return h.hexdigest()[:12] if found else None
+
+
+def _stamps_path():
+    return os.path.join(unreal.Paths.project_saved_dir(), "oc_dress_stamps.json")
+
+
+def _load_stamps():
+    try:
+        with open(_stamps_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_stamp(key, digest):
+    if not digest:
+        return
+    data = _load_stamps()
+    data[f"{LEVEL}:{key}"] = digest
+    with open(_stamps_path(), "w") as f:
+        json.dump(data, f, indent=1)
+
+
+def _stage_hashes():
+    return {
+        "trees": _file_sha1([f"{SRC}/trees.json", f"{SRC}/trees_far.json"]),
+        "features": _file_sha1([f"{SRC}/features.json"]),
+        "roads": _file_sha1([f"{SRC}/routes.json"]),
+    }
+
+
+def _turf_blade(folder):
+    """MI_Blade for blades placed as features, on the town's parkway: with no road fold, as
+    the parkway sits inside the town's fold map (make_world_level.town_strips), which folds the
+    ground's own blades under it. One per build."""
+    if folder not in _TURF:
+        parent = unreal.load_asset("/Game/Climb/Blades/MI_Blade")
+        _TURF[folder] = lib.instance(
+            "MI_BladeTurf", parent, folder, scalars={"Road clear": -1.0, "Road lean": 0.0}
+        )
+    return _TURF[folder]
+
+
+_TURF = {}
+
+
 def features(paints):
     """features.json (make_features.py): the bridges, harbour, wind farm, power lines and rock
     formations. Kit meshes and the Megascans rocks go into instanced groups; the turbines'
@@ -1687,11 +2145,25 @@ def features(paints):
         log("features: none")
         return
     folder = f"{LEVEL.rsplit('/', 1)[0]}/Features"
-    meshes, materials = {}, {}
+    meshes, materials, used_hashed = {}, {}, set()
     for key, source in spec["meshes"].items():
         if source.startswith("gltf:"):
-            mesh = _feature_mesh(source[5:], folder)
-            materials[mesh.get_path_name()] = _slots(mesh, paints)
+            mesh, fresh = _feature_mesh(source[5:], folder)
+            parts = mesh.get_path_name().split("/")
+            for part in parts:
+                if len(part) == 11 and part[0] == "v":
+                    used_hashed.add(part)
+                    break
+            if fresh:
+                # Spread fresh imports over frames: a kit brings up to ~30 textures, and every
+                # kit imported in one frame failed the Vulkan bindless-descriptor assert, as the
+                # city's 780 street meshes had (h4h_kit_reimport_v169, h4a_city_v166).
+                yield
+                yield
+            # Self-contained PBR glTF kits (606 Bloomingdale & Alpine Chalets) embed their own
+            # BaseColor/Normal/ORM/Emissive maps; keep their imported materials untouched.
+            if not source[5:].startswith(("606_", "alpine_chalet_")):
+                materials[mesh.get_path_name()] = _slots(mesh, paints)
         else:
             mesh = unreal.load_asset(source)
             if mesh is None:
@@ -1699,6 +2171,25 @@ def features(paints):
                 continue
             if source.startswith("/Engine/"):  # the quay's cubes: concrete
                 materials[mesh.get_path_name()] = {0: paints["concrete"]}
+            if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
+                materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
+            # The bus shelter's panes are translucent, which Nanite can't draw ("Invalid material
+            # [glass] used on Nanite static mesh [bus_stop_LOD0]", the user's log, 1 Dec): draw
+            # the shelter without Nanite so its glass stays see-through. It's a few hundred tris.
+            if source.endswith("/bus_stop/bus_stop_LOD0"):
+                nanite = mesh.get_editor_property("nanite_settings")
+                if nanite.enabled:
+                    nanite.enabled = False
+                    mesh.set_editor_property("nanite_settings", nanite)
+                    unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+                    unreal.log("CLIMB features: bus_stop_LOD0 off Nanite for its glass")
+            # The city's iron street lamps: the bulb and its glass lit by the lamps' switch.
+            if source.endswith("/old_street_lamp/Bulb"):
+                materials[mesh.get_path_name()] = {0: lamp_glass("M_LampBulb", (9.0, 6.0, 2.4))}
+            if source.endswith("/old_street_lamp/Glass_cover"):
+                materials[mesh.get_path_name()] = {
+                    0: lamp_glass("M_LampGlass", (2.2, 1.5, 0.7), base=(0.82, 0.78, 0.7), rough=0.3)
+                }
         meshes[key] = mesh
     groups = {name: lib.Instances(f"Features/{name}") for name in spec["groups"]}
     count = 0
@@ -1738,6 +2229,50 @@ def features(paints):
         spin.set_editor_property("rotation_rate", unreal.Rotator(rate, 0.0, 0.0))  # roll: about X
         spin.set_editor_property("rotation_in_local_space", True)
     log(f"features: {count} placed, {len(spec['spin'])} rotors")
+    _prune_hashed_features(folder, used_hashed)
+
+
+def _snap_stretches_to_nodes(centre, raw_stretches, network):
+    """Snaps every region transition (after index 0) onto the nearest named road-graph node
+    along `centre` so every route's region boundaries align cleanly with road junctions."""
+    if not network or not raw_stretches or len(centre) < 2:
+        runs, at = [], 0.0
+        for name, metres in raw_stretches:
+            runs.append((name, at))
+            at += float(metres)
+        return runs
+    nodes = [n for n in network.get("nodes", ()) if n.get("named")]
+    hits = []
+    for n in nodes:
+        nx, ny = n["xyz"][0], n["xyz"][1]
+        in_zone, best_d, best_m = False, 65.0**2, 0.0
+        for i in range(0, len(centre), 10):
+            d = (centre[i][0] - nx) ** 2 + (centre[i][1] - ny) ** 2
+            if d <= 65.0**2:
+                if not in_zone or d < best_d:
+                    in_zone, best_d, best_m = True, d, float(i)
+            elif in_zone:
+                hits.append(best_m)
+                in_zone, best_d = False, 65.0**2
+        if in_zone:
+            hits.append(best_m)
+    hits.sort()
+    runs, at, total = [], 0.0, float(len(centre))
+    for idx, (name, metres) in enumerate(raw_stretches):
+        if idx == 0:
+            snapped = 0.0
+        else:
+            prev_m = runs[-1][1]
+            cands = [h for h in hits if prev_m + 250.0 < h < total - 250.0]
+            best = min(cands, key=lambda h: abs(h - at)) if cands else at
+            snapped = best if abs(best - at) <= 2500.0 else at
+            if snapped <= prev_m + 250.0 or snapped >= total - 250.0:
+                at += float(metres)
+                continue
+        if not runs or runs[-1][0] != name:
+            runs.append((name, snapped))
+        at += float(metres)
+    return runs
 
 
 def track():
@@ -1750,13 +2285,67 @@ def track():
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
     rides = info.get("rides") or ([info["ride"]] if info.get("ride") else [None])
+    net = routes.get("network")
     others = [
-        _track(f"DA_Route_{r['key']}", routes["routes"][r["key"]], r, info) for r in rides[1:]
+        _track(f"DA_Route_{r['key']}", routes["routes"][r["key"]], r, info, network_ref=net)
+        for r in rides[1:]
     ]
-    _track("DA_RideTrack", routes["island"], rides[0], info, others)
+    _track("DA_RideTrack", routes["island"], rides[0], info, others, net, network_ref=net)
 
 
-def _track(asset, centre, ride, info, others=()):
+def _network(t, net):
+    """routes.json's "network" on the default track, for the rider's own routes (RouteGraph.h):
+    the junctions, and each road and turn as a run of NetPoints at the rider's line."""
+    points = []
+
+    def run(xyz):
+        first = len(points)
+        points.extend(unreal.Vector(x * 100, y * 100, z * 100 - 6) for x, y, z in xyz)
+        return first, len(xyz)
+
+    nodes = []
+    for n in net["nodes"]:
+        node = unreal.RideNetNode()
+        node.set_editor_property("id", n["id"])
+        node.set_editor_property("name", n["name"])
+        node.set_editor_property("named", bool(n["named"]))
+        x, y, z = n["xyz"]
+        node.set_editor_property("position", unreal.Vector(x * 100, y * 100, z * 100 - 6))
+        nodes.append(node)
+    index, roads = {}, []
+    for i, r in enumerate(net["roads"]):
+        index[r["id"]] = i
+        road = unreal.RideNetRoad()
+        road.set_editor_property("a", r["a"])
+        road.set_editor_property("b", r["b"])
+        first, count = run(r["xyz"])
+        road.set_editor_property("first", first)
+        road.set_editor_property("count", count)
+        road.set_editor_property("islands", list(r["islands"]))
+        roads.append(road)
+    turns = []
+    for tn in net["turns"]:
+        turn = unreal.RideNetTurn()
+        turn.set_editor_property("node", tn["node"])
+        turn.set_editor_property("from_road", index[tn["from"]])
+        turn.set_editor_property("from_b", tn["from_end"] == "b")
+        turn.set_editor_property("to_road", index[tn["to"]])
+        turn.set_editor_property("to_a", tn["to_end"] == "a")
+        first, count = run(tn["xyz"])
+        turn.set_editor_property("first", first)
+        turn.set_editor_property("count", count)
+        turns.append(turn)
+    t.set_editor_property("net_nodes", nodes)
+    t.set_editor_property("net_roads", roads)
+    t.set_editor_property("net_turns", turns)
+    t.set_editor_property("net_points", points)
+    log(
+        f"track network: {len(nodes)} junctions, {len(roads)} roads, {len(turns)} turns, "
+        f"{len(points)} points"
+    )
+
+
+def _track(asset, centre, ride, info, others=(), network=None, network_ref=None):
     cls = unreal.load_class(None, "/Script/VeloverseUE.RideTrack")
     factory = unreal.DataAssetFactory()
     factory.set_editor_property("data_asset_class", cls)
@@ -1788,16 +2377,19 @@ def _track(asset, centre, ride, info, others=()):
         t.set_editor_property("title", ride["title"])
         t.set_editor_property("blurb", ride["blurb"])
         t.set_editor_property("weather", [])
-        # info.json gives each stretch's length; the track wants where each starts.
-        runs, start = [], 0.0
-        for name, metres in ride["stretches"]:
+        # Snap each region transition onto its nearest named road-graph node.
+        runs = []
+        for name, start in _snap_stretches_to_nodes(
+            centre, ride["stretches"], network_ref or network
+        ):
             run = unreal.RideStretch()
             run.set_editor_property("name", name)
             run.set_editor_property("metres", start)
             runs.append(run)
-            start += float(metres)
         t.set_editor_property("stretches", runs)
         t.set_editor_property("start_at", ride.get("start", ""))
+    if network is not None:
+        _network(t, network)
     assets.save_loaded_asset(t, False)
     log(f"track {asset}: {len(centre)} m, {ride['title'] + ' loop' if ride else 'out and back'}")
     return t
@@ -1890,23 +2482,39 @@ def main():
     if STAGE == "stills":
         yield from stills(open_level())
         return
+    global ONLY
     if ONLY is not None and (STAGE != "dress" or set(ONLY) - set(ONLY_GROUPS)):
         raise RuntimeError(f"only {ONLY}: a dress stage of {sorted(ONLY_GROUPS)}")
+    hashes = _stage_hashes()
+    if STAGE == "dress" and ONLY is not None and "trees" not in ONLY:
+        stamps = _load_stamps()
+        prev_trees = stamps.get(f"{LEVEL}:trees")
+        if prev_trees and hashes["trees"] and prev_trees != hashes["trees"]:
+            log("stale trees.json detected — auto-including trees in dress")
+            ONLY = set(ONLY) | {"trees"}
     if STAGE == "dress":
         island.FOLDER = FOLDER
         road = path = trail = rounds = water = horizon = dressing = paints = None
-        if _want("roads"):  # the materials before the level loads: no compile with them in view
+        # The materials before the level loads (no compile with them in view), a frame apart:
+        # all in one frame failed a Vulkan bindless-descriptor assert (h9t, 30 Nov).
+        if _want("roads"):
             road = road_material()
+            yield
             path = path_instance(path_material()) if _has_paths() else None
             if os.environ.get("OC_PATH") == "road":  # bisecting: the path pieces as road
                 path = None
+            yield
             trail = trail_materials() if _has_trail() else None
+            yield
             rounds = roundabout_materials() if _has_roundabouts() else None
             water = sea_material()
             horizon = far_material()
+            yield
             dressing = dressing_materials()
+            yield
         if _want("features"):
-            paints = feature_materials()
+            paints = {}
+            yield from feature_material_steps(paints)
         yield
         world = undress()
     else:
@@ -1917,7 +2525,9 @@ def main():
         water = sea_material()
         horizon = far_material()
         dressing = dressing_materials()
-        paints = feature_materials()
+        yield
+        paints = {}
+        yield from feature_material_steps(paints)
         yield
         world = fresh_level(ground)
     yield
@@ -1928,11 +2538,13 @@ def main():
     if _want("roads"):
         yield from _dress_roads(road, path, trail, rounds, dressing, water, horizon)
         save(world)
+        _save_stamp("roads", hashes["roads"])
         yield
     if paints:
-        features(paints)
+        yield from features(paints)
         yield
         save(world)
+        _save_stamp("features", hashes["features"])
         yield
     # The trees last, saved on their own: thousands of actors on top of a fresh landscape
     # got the editor killed for memory as it saved them all together.
@@ -1940,6 +2552,7 @@ def main():
         trees()
         yield
         save(world)
+        _save_stamp("trees", hashes["trees"])
     if STILLS_TOO:
         yield from stills(world)
 

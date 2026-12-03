@@ -41,6 +41,8 @@ public:
 		double Elapsed = 0.0;    // seconds into it
 		TOptional<double> Gap;   // seconds behind (+) or ahead (-) of the best, when there is one
 		TOptional<double> Best;  // the best time
+		TOptional<double> GhostMetres; // absolute track metres of the PR ghost right now
+		double GhostWatts = 0.0;       // PR ghost's average watts for pedaling pose
 	};
 	// The segment the rider is on, or the next within Reach metres.
 	TOptional<FLive> Live(double DistanceM, double Reach = 600.0) const;

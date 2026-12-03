@@ -30,6 +30,17 @@ int main()
 	Check(Sweet.Steps[1].Label == "On 1/3" && Sweet.Steps[2].Label == "Rest 1/3", "repeats are labelled", 0.0);
 	Check(Sweet.Tss() > 40.0 && Sweet.Tss() < 80.0, "sweet spot 3x10 is a middling load", Sweet.Tss());
 
+	// A ramp test is scored to the step a rider at FTP fails (4/3 of FTP), not to its last step.
+	for (const FWorkout& W : Library)
+	{
+		if (W.bRampTest)
+		{
+			Check(W.IntensityFactor() < 1.05, "a ramp test's IF is one a rider can hold", W.IntensityFactor());
+			Check(W.Tss() > 20.0 && W.Tss() < 60.0, "a ramp test's TSS is a short hard ride", W.Tss());
+			Check(W.RiddenSeconds() < W.Seconds(), "a ramp test ends before its last step", W.RiddenSeconds() / 60.0);
+		}
+	}
+
 	// The player: targets, ramps, step changes, skipping and the end.
 	FWorkout Two{"Two", "", {WorkoutBuild::Ramp(100, 0.5, 1.0), WorkoutBuild::Steady(60, 1.2), WorkoutBuild::Free(30)}};
 	FWorkoutPlayer P(Two);
@@ -67,7 +78,7 @@ int main()
 	Check(Z.has_value(), ".zwo reads", 0.0);
 	if (Z)
 	{
-		Check(Z->Name == "Test &amp; more" && Z->Description == "Short one", ".zwo name and description", 0.0);
+		Check(Z->Name == "Test & more" && Z->Description == "Short one", ".zwo name and description", 0.0);
 		Check(Z->Steps.size() == 10, ".zwo: warm up, steady, 3 x on and off, free, cool down", double(Z->Steps.size()));
 		Check(Near(Z->Steps[0].Start, 0.40) && Near(Z->Steps[0].End, 0.70), ".zwo warm up ramps", Z->Steps[0].End);
 		Check(Near(Z->Steps[1].Start, 0.88) && Near(Z->Steps[1].Cadence, 90.0), ".zwo steady with cadence", 0.88);
@@ -97,6 +108,51 @@ int main()
 	Check(Bare && Near(Bare->Steps[0].Start, 0.5), ".erg without an FTP uses the rider's", Bare ? Bare->Steps[0].Start : 0.0);
 	Check(!WorkoutImport::Read("w.txt", Erg, 250.0) && !WorkoutImport::Read("w.zwo", "<x/>", 250.0),
 	      "other files and empty workouts don't read", 0.0);
+
+	// The builder: blocks save as a .zwo that reads back as the same steps.
+	{
+		std::vector<FDraftBlock> Blocks = {WorkoutDraft::Make(EDraftKind::WarmUp), WorkoutDraft::Make(EDraftKind::Intervals),
+		                                   WorkoutDraft::Make(EDraftKind::Steady), WorkoutDraft::Make(EDraftKind::Ramp),
+		                                   WorkoutDraft::Make(EDraftKind::Free), WorkoutDraft::Make(EDraftKind::CoolDown)};
+		Blocks[1].Power = 1.05;
+		const std::string Name = "Tom & Jo's <hard> \"one\"";
+		const FWorkout Made = WorkoutDraft::Expand(Name, Blocks);
+		const std::string File = WorkoutDraft::Zwo(Name, "Made in the builder", Blocks);
+		const auto Back = WorkoutImport::Read("mine.zwo", File, 250.0);
+		Check(Back.has_value(), "a saved workout reads back", 0.0);
+		if (Back)
+		{
+			Check(Back->Name == Name, "its name survives the escaping", 0.0);
+			Check(Back->Description == "Made in the builder", "and its description", 0.0);
+			bool Same = Back->Steps.size() == Made.Steps.size();
+			for (std::size_t I = 0; Same && I < Made.Steps.size(); ++I)
+			{
+				const FWorkoutStep &A = Made.Steps[I], &B = Back->Steps[I];
+				Same = Near(A.Seconds, B.Seconds) && Near(A.Start, B.Start, 1e-3) && Near(A.End, B.End, 1e-3) &&
+				       A.bFree == B.bFree && A.Label == B.Label;
+			}
+			Check(Same, "the same steps, labels and all", double(Back->Steps.size()));
+			Check(Near(Back->Tss(), Made.Tss(), 0.5), "and the same load", Back->Tss());
+		}
+		const std::vector<FDraftBlock> Again = WorkoutDraft::FromWorkout(Made);
+		bool Kept = Again.size() == Blocks.size();
+		for (std::size_t I = 0; Kept && I < Blocks.size(); ++I)
+		{
+			Kept = Again[I].Kind == Blocks[I].Kind && Near(Again[I].Length(), Blocks[I].Length()) &&
+			       (Blocks[I].Kind == EDraftKind::Free || Near(Again[I].Power, Blocks[I].Power));
+		}
+		Check(Kept, "a workout comes back as the blocks that made it", double(Again.size()));
+		Check(Again[1].Repeats == 4 && Near(Again[1].OffSeconds, 180.0), "intervals regroup", Again[1].Repeats);
+		for (const FWorkout& W : Library)
+		{
+			const FWorkout Copy = WorkoutDraft::Expand(W.Name, WorkoutDraft::FromWorkout(W));
+			Check(Near(Copy.Seconds(), W.Seconds()) && Near(Copy.Tss(), W.Tss(), 0.5),
+			      ("an edited copy of " + W.Name + " rides the same").c_str(), Copy.Tss());
+		}
+		Check(Near(Blocks[1].Length(), 4 * (300.0 + 180.0)), "intervals last their repeats", Blocks[1].Length());
+		Check(WorkoutDraft::FileStem("a/b:c?") == "a_b_c_", "file names lose their slashes", 0.0);
+		Check(WorkoutDraft::FileStem("  ") == "My workout", "an empty name gets one", 0.0);
+	}
 
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;

@@ -31,11 +31,37 @@ struct FWorkoutStep
 	}
 };
 
+enum class EWorkoutCategory
+{
+	Endurance,
+	SweetSpot,
+	Threshold,
+	Vo2Sprints,
+	Tests,
+	Recovery,
+};
+
+inline const char* WorkoutCategoryName(EWorkoutCategory Cat)
+{
+	switch (Cat)
+	{
+	case EWorkoutCategory::Endurance: return "Endurance";
+	case EWorkoutCategory::SweetSpot: return "Sweet spot";
+	case EWorkoutCategory::Threshold: return "Threshold";
+	case EWorkoutCategory::Vo2Sprints: return "VO2 & sprints";
+	case EWorkoutCategory::Tests: return "Tests";
+	case EWorkoutCategory::Recovery: return "Recovery";
+	}
+	return "Endurance";
+}
+
 struct FWorkout
 {
 	std::string Name;
 	std::string Description;
 	std::vector<FWorkoutStep> Steps;
+	EWorkoutCategory Category = EWorkoutCategory::Endurance;
+	bool bRampTest = false;
 
 	double Seconds() const
 	{
@@ -47,12 +73,54 @@ struct FWorkout
 		return Sum;
 	}
 
-	// The training load the workout would be ridden exactly: TSS from its normalized power,
-	// sampled once a second as the ride log does. Free steps count as 50% of FTP.
-	double Tss() const
+	// The steps a rider actually rides. A ramp test ends at failure, not at its last step: with FTP
+	// taken as 75% of the best minute, a rider at their FTP fails once a step passes 4/3 of it, so
+	// the steps above that are left out of its time, IF and TSS (the 30 steps run to 214%).
+	std::vector<FWorkoutStep> RiddenSteps() const
+	{
+		if (!bRampTest)
+		{
+			return Steps;
+		}
+		std::vector<FWorkoutStep> Out;
+		for (const FWorkoutStep& S : Steps)
+		{
+			if (S.bFree || std::max(S.Start, S.End) <= 4.0 / 3.0 + 1e-9)
+			{
+				Out.push_back(S);
+			}
+		}
+		return Out;
+	}
+
+	double RiddenSeconds() const
+	{
+		double Sum = 0.0;
+		for (const FWorkoutStep& S : RiddenSteps())
+		{
+			Sum += S.Seconds;
+		}
+		return Sum;
+	}
+
+	double PeakShare() const
+	{
+		double Peak = 0.0;
+		for (const FWorkoutStep& S : Steps)
+		{
+			if (!S.bFree)
+			{
+				Peak = std::max(Peak, std::max(S.Start, S.End));
+			}
+		}
+		return Peak;
+	}
+
+	// Normalized power share of FTP (Intensity Factor, IF) if ridden exactly.
+	double IntensityFactor() const
 	{
 		std::vector<double> Shares;
-		for (const FWorkoutStep& S : Steps)
+		for (const FWorkoutStep& S : RiddenSteps())
 		{
 			for (double T = 0.5; T < S.Seconds; T += 1.0)
 			{
@@ -75,8 +143,15 @@ struct FWorkout
 				++Count;
 			}
 		}
-		const double If = std::pow(Fourth / Count, 0.25);
-		return Shares.size() * If * If / 3600.0 * 100.0;
+		return std::pow(Fourth / Count, 0.25);
+	}
+
+	// The training load the workout would be ridden exactly: TSS from its normalized power,
+	// sampled once a second as the ride log does. Free steps count as 50% of FTP.
+	double Tss() const
+	{
+		const double If = IntensityFactor();
+		return RiddenSeconds() * If * If / 3600.0 * 100.0;
 	}
 };
 
@@ -118,25 +193,28 @@ inline std::vector<FWorkout> BuiltInWorkouts()
 {
 	using namespace WorkoutBuild;
 	std::vector<FWorkout> Out;
-	auto Add = [&](std::string Name, std::string Description) -> std::vector<FWorkoutStep>&
+	auto Add = [&](std::string Name, std::string Description, EWorkoutCategory Cat, bool bRamp = false)
+	    -> std::vector<FWorkoutStep>&
 	{
-		Out.push_back({std::move(Name), std::move(Description), {}});
+		Out.push_back({std::move(Name), std::move(Description), {}, Cat, bRamp});
 		return Out.back().Steps;
 	};
 	auto WarmUp = [](std::vector<FWorkoutStep>& S, double Minutes = 10.0)
 	{ S.push_back(Ramp(Minutes * 60.0, 0.45, 0.75, "Warm up")); };
 	auto CoolDown = [](std::vector<FWorkoutStep>& S, double Minutes = 5.0)
-	{ S.push_back(Ramp(Minutes * 60.0, 0.65, 0.45, "Cool down")); };
+	{ S.push_back(Ramp(Minutes * 60.0, 0.55, 0.40, "Cool down")); };
 
 	{
-		auto& S = Add("Sweet spot 3x10", "Three 10-minute blocks just under threshold: the most fitness for the time.");
+		auto& S = Add("Sweet spot 3x10", "Three 10-minute blocks just under threshold: the most fitness for the time.",
+		              EWorkoutCategory::SweetSpot);
 		WarmUp(S);
 		Repeat(S, 3, 600, 0.90, 300, 0.55, 90, false);
 		S.push_back(Steady(300, 0.55, "Easy"));
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("VO2 max 5x3", "Five hard 3-minute efforts with equal rest, to lift the ceiling.");
+		auto& S = Add("VO2 max 5x3", "Five hard 3-minute efforts with equal rest, to lift the ceiling.",
+		              EWorkoutCategory::Vo2Sprints);
 		WarmUp(S);
 		S.push_back(Steady(60, 1.05, "Opener"));
 		S.push_back(Steady(180, 0.55, "Easy"));
@@ -144,18 +222,20 @@ inline std::vector<FWorkout> BuiltInWorkouts()
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("Threshold 2x20", "Two 20-minute efforts at FTP. Hard, steady, and the classic test of form.");
+		auto& S = Add("Threshold 2x20", "Two 20-minute efforts at FTP. Hard, steady, and the classic test of form.",
+		              EWorkoutCategory::Threshold);
 		WarmUp(S, 12);
 		Repeat(S, 2, 1200, 0.97, 300, 0.55, 90, false);
 		S.push_back(Steady(300, 0.55, "Easy"));
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("Over-unders", "Four 8-minute blocks swinging over and under threshold every 2 minutes.");
+		auto& S = Add("Over-unders", "Four 8-minute blocks swinging over and under threshold every 2 minutes.",
+		              EWorkoutCategory::Threshold);
 		WarmUp(S);
 		for (int I = 1; I <= 4; ++I)
 		{
-			const std::string Of = " " + std::to_string(I) + "/4";
+			const std::string Of = " " + std::to_string(I) + "/" + std::to_string(4);
 			for (int J = 0; J < 2; ++J)
 			{
 				S.push_back(Steady(120, 0.92, "Under" + Of));
@@ -169,7 +249,8 @@ inline std::vector<FWorkout> BuiltInWorkouts()
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("Endurance hour", "An hour in zone 2 with a few cadence drills. Easy enough to talk.");
+		auto& S = Add("Endurance hour", "An hour in zone 2 with a few cadence drills. Easy enough to talk.",
+		              EWorkoutCategory::Endurance);
 		WarmUp(S, 8);
 		for (int I = 0; I < 4; ++I)
 		{
@@ -180,14 +261,16 @@ inline std::vector<FWorkout> BuiltInWorkouts()
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("Sprints 6x15s", "Short all-out sprints with long rests, then a steady tempo block.");
+		auto& S = Add("Sprints 6x15s", "Short all-out sprints with long rests, then a steady tempo block.",
+		              EWorkoutCategory::Vo2Sprints);
 		WarmUp(S);
 		Repeat(S, 6, 15, 2.0, 165, 0.50, 110);
 		S.push_back(Steady(600, 0.80, "Tempo"));
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("Ramp test", "One-minute steps up until you can't hold the power. Your FTP is 75% of the best minute.");
+		auto& S = Add("Ramp test", "One-minute steps up until you can't hold the power. Your FTP is 75% of the best minute.",
+		              EWorkoutCategory::Tests, true);
 		S.push_back(Steady(300, 0.40, "Warm up"));
 		for (int I = 0; I < 30; ++I)
 		{
@@ -196,7 +279,7 @@ inline std::vector<FWorkout> BuiltInWorkouts()
 		CoolDown(S);
 	}
 	{
-		auto& S = Add("Recovery spin", "Thirty easy minutes to loosen the legs.");
+		auto& S = Add("Recovery spin", "Thirty easy minutes to loosen the legs.", EWorkoutCategory::Recovery);
 		S.push_back(Steady(1800, 0.50, "Easy", 90));
 	}
 	return Out;
@@ -217,6 +300,41 @@ inline std::string Trim(const std::string& S)
 	const auto B = S.find_first_not_of(" \t\r\n");
 	const auto E = S.find_last_not_of(" \t\r\n");
 	return B == std::string::npos ? std::string() : S.substr(B, E - B + 1);
+}
+
+// XML's five named entities and numeric ones below 128, as the .zwo writer escapes them.
+inline std::string Unescape(const std::string& S)
+{
+	std::string Out;
+	for (std::size_t I = 0; I < S.size(); ++I)
+	{
+		const std::size_t Semi = S[I] == '&' ? S.find(';', I) : std::string::npos;
+		if (Semi == std::string::npos || Semi - I > 6)
+		{
+			Out += S[I];
+			continue;
+		}
+		const std::string E = S.substr(I + 1, Semi - I - 1);
+		char C = 0;
+		if (E == "amp") C = '&';
+		else if (E == "lt") C = '<';
+		else if (E == "gt") C = '>';
+		else if (E == "quot") C = '"';
+		else if (E == "apos") C = '\'';
+		else if (E.size() > 1 && E[0] == '#' && std::isdigit(static_cast<unsigned char>(E[1])))
+		{
+			const int N = std::atoi(E.c_str() + 1);
+			C = N > 0 && N < 128 ? char(N) : 0;
+		}
+		if (!C)
+		{
+			Out += S[I];
+			continue;
+		}
+		Out += C;
+		I = Semi;
+	}
+	return Out;
 }
 
 // An XML element as the .zwo reader needs it: its name, its attributes, and whether it closes.
@@ -306,11 +424,11 @@ inline std::vector<FTag> Tags(const std::string& Xml)
 			{
 				break;
 			}
-			Tag.Attributes.push_back({Key, Body.substr(Q + 1, Close - Q - 1)});
+			Tag.Attributes.push_back({Key, Unescape(Body.substr(Q + 1, Close - Q - 1))});
 			P = Close + 1;
 		}
 		const std::size_t Next = Xml.find('<', I);
-		Tag.Text = Trim(Xml.substr(I, (Next == std::string::npos ? Xml.size() : Next) - I));
+		Tag.Text = Unescape(Trim(Xml.substr(I, (Next == std::string::npos ? Xml.size() : Next) - I)));
 		Out.push_back(std::move(Tag));
 	}
 	return Out;
@@ -477,24 +595,275 @@ inline std::optional<FWorkout> Read(const std::string& FileName, const std::stri
 	std::optional<FWorkout> W = Ends(".zwo")                      ? Zwo(Text)
 	                            : Ends(".erg") || Ends(".mrc")    ? ErgMrc(Text, RiderFtp)
 	                                                              : std::nullopt;
-	if (W && W->Name.empty())
+	if (W)
 	{
-		const std::size_t Slash = FileName.find_last_of("/\\");
-		const std::string Base = FileName.substr(Slash == std::string::npos ? 0 : Slash + 1);
-		W->Name = Base.substr(0, Base.size() - 4);
+		if (W->Name.empty())
+		{
+			const std::size_t Slash = FileName.find_last_of("/\\");
+			const std::string Base = FileName.substr(Slash == std::string::npos ? 0 : Slash + 1);
+			W->Name = Base.substr(0, Base.size() - 4);
+		}
+		const double Peak = W->PeakShare();
+		const double If = W->IntensityFactor();
+		const std::string LowName = Lower(W->Name);
+		if (LowName.find("ramp") != std::string::npos || LowName.find("ftp") != std::string::npos ||
+		    LowName.find("test") != std::string::npos)
+		{
+			W->Category = EWorkoutCategory::Tests;
+			W->bRampTest = LowName.find("ramp") != std::string::npos;
+		}
+		else if (Peak <= 0.60)
+		{
+			W->Category = EWorkoutCategory::Recovery;
+		}
+		else if (Peak >= 1.12)
+		{
+			W->Category = EWorkoutCategory::Vo2Sprints;
+		}
+		else if (Peak >= 0.95)
+		{
+			W->Category = EWorkoutCategory::Threshold;
+		}
+		else if (Peak >= 0.84 || If >= 0.80)
+		{
+			W->Category = EWorkoutCategory::SweetSpot;
+		}
+		else
+		{
+			W->Category = EWorkoutCategory::Endurance;
+		}
 	}
 	return W;
 }
 } // namespace WorkoutImport
 
+// ---- Making your own -----------------------------------------------------------------------
+
+// The workout builder's blocks: what the rider edits, each one a .zwo element when saved.
+enum class EDraftKind
+{
+	WarmUp,    // a ramp from Power to Power2
+	Steady,    // Power
+	Intervals, // Repeats of OnSeconds at Power and OffSeconds at Power2
+	Ramp,      // Power to Power2, mid-workout
+	Free,      // no target
+	CoolDown,  // a ramp from Power down to Power2
+};
+
+struct FDraftBlock
+{
+	EDraftKind Kind = EDraftKind::Steady;
+	double Seconds = 600.0; // the block's length; intervals take theirs from the repeats
+	double Power = 0.65;    // share of FTP
+	double Power2 = 0.5;    // a ramp's end, or the intervals' rest
+	int Repeats = 5;
+	double OnSeconds = 180.0;
+	double OffSeconds = 120.0;
+
+	double Length() const { return Kind == EDraftKind::Intervals ? Repeats * (OnSeconds + OffSeconds) : Seconds; }
+};
+
+namespace WorkoutDraft
+{
+inline const char* KindName(EDraftKind K)
+{
+	switch (K)
+	{
+	case EDraftKind::WarmUp: return "Warm up";
+	case EDraftKind::Steady: return "Steady";
+	case EDraftKind::Intervals: return "Intervals";
+	case EDraftKind::Ramp: return "Ramp";
+	case EDraftKind::Free: return "Free ride";
+	case EDraftKind::CoolDown: return "Cool down";
+	}
+	return "Steady";
+}
+
+// A new block of that kind, with values a rider would start from.
+inline FDraftBlock Make(EDraftKind K)
+{
+	FDraftBlock B;
+	B.Kind = K;
+	switch (K)
+	{
+	case EDraftKind::WarmUp: B.Seconds = 600.0; B.Power = 0.45; B.Power2 = 0.70; break;
+	case EDraftKind::Steady: B.Seconds = 1200.0; B.Power = 0.70; break;
+	case EDraftKind::Intervals: B.Repeats = 4; B.OnSeconds = 300.0; B.Power = 1.0; B.OffSeconds = 180.0; B.Power2 = 0.55; break;
+	case EDraftKind::Ramp: B.Seconds = 300.0; B.Power = 0.60; B.Power2 = 0.90; break;
+	case EDraftKind::Free: B.Seconds = 600.0; break;
+	case EDraftKind::CoolDown: B.Seconds = 600.0; B.Power = 0.55; B.Power2 = 0.40; break;
+	}
+	return B;
+}
+
+// The workout the blocks make, steps labelled as the .zwo reader labels them, so a saved
+// workout reads back the same.
+inline FWorkout Expand(const std::string& Name, const std::vector<FDraftBlock>& Blocks)
+{
+	using namespace WorkoutBuild;
+	FWorkout W;
+	W.Name = Name;
+	// A copy of the ramp test ("Ramp test (mine)") is still ridden to failure.
+	W.bRampTest = WorkoutImport::Lower(Name).find("ramp test") != std::string::npos;
+	for (const FDraftBlock& B : Blocks)
+	{
+		switch (B.Kind)
+		{
+		case EDraftKind::WarmUp: W.Steps.push_back(Ramp(B.Seconds, B.Power, B.Power2, "Warm up")); break;
+		case EDraftKind::CoolDown: W.Steps.push_back(Ramp(B.Seconds, B.Power, B.Power2, "Cool down")); break;
+		case EDraftKind::Ramp: W.Steps.push_back(Ramp(B.Seconds, B.Power, B.Power2, "Ramp")); break;
+		case EDraftKind::Steady: W.Steps.push_back(Steady(B.Seconds, B.Power, "Steady")); break;
+		case EDraftKind::Free: W.Steps.push_back(Free(B.Seconds)); break;
+		case EDraftKind::Intervals:
+			Repeat(W.Steps, std::max(B.Repeats, 1), B.OnSeconds, B.Power, B.OffSeconds, B.Power2);
+			break;
+		}
+	}
+	W.Steps.erase(std::remove_if(W.Steps.begin(), W.Steps.end(), [](const FWorkoutStep& S) { return S.Seconds <= 0.0; }),
+	              W.Steps.end());
+	return W;
+}
+
+inline std::string Escape(const std::string& S)
+{
+	std::string Out;
+	for (const char C : S)
+	{
+		switch (C)
+		{
+		case '&': Out += "&amp;"; break;
+		case '<': Out += "&lt;"; break;
+		case '>': Out += "&gt;"; break;
+		case '"': Out += "&quot;"; break;
+		default: Out += C;
+		}
+	}
+	return Out;
+}
+
+// The blocks as a .zwo file, which Zwift and most other apps can also read.
+inline std::string Zwo(const std::string& Name, const std::string& Description, const std::vector<FDraftBlock>& Blocks)
+{
+	auto Num = [](double V, int Places)
+	{
+		std::ostringstream O;
+		O.setf(std::ios::fixed);
+		O.precision(Places);
+		O << V;
+		return O.str();
+	};
+	auto Share = [&](double V) { return "\"" + Num(V, 3) + "\""; };
+	auto Secs = [&](double V) { return "\"" + Num(std::round(V), 0) + "\""; };
+	std::string X = "<workout_file>\n";
+	X += "    <author>Veloverse</author>\n";
+	X += "    <name>" + Escape(Name) + "</name>\n";
+	X += "    <description>" + Escape(Description) + "</description>\n";
+	X += "    <sportType>bike</sportType>\n";
+	X += "    <workout>\n";
+	for (const FDraftBlock& B : Blocks)
+	{
+		X += "        ";
+		switch (B.Kind)
+		{
+		case EDraftKind::WarmUp:
+		case EDraftKind::CoolDown:
+		case EDraftKind::Ramp:
+			X += std::string(B.Kind == EDraftKind::WarmUp ? "<Warmup" : B.Kind == EDraftKind::CoolDown ? "<Cooldown" : "<Ramp") +
+			     " Duration=" + Secs(B.Seconds) + " PowerLow=" + Share(B.Power) + " PowerHigh=" + Share(B.Power2) + "/>";
+			break;
+		case EDraftKind::Steady: X += "<SteadyState Duration=" + Secs(B.Seconds) + " Power=" + Share(B.Power) + "/>"; break;
+		case EDraftKind::Free: X += "<FreeRide Duration=" + Secs(B.Seconds) + "/>"; break;
+		case EDraftKind::Intervals:
+			X += "<IntervalsT Repeat=\"" + std::to_string(std::max(B.Repeats, 1)) + "\" OnDuration=" + Secs(B.OnSeconds) +
+			     " OffDuration=" + Secs(B.OffSeconds) + " OnPower=" + Share(B.Power) + " OffPower=" + Share(B.Power2) + "/>";
+			break;
+		}
+		X += "\n";
+	}
+	X += "    </workout>\n</workout_file>\n";
+	return X;
+}
+
+// Blocks for a workout, so any workout can be edited as a copy: runs of "On i/n" and
+// "Rest i/n" steps that repeat the same values come back as one intervals block. Cadence
+// targets aren't kept.
+inline std::vector<FDraftBlock> FromWorkout(const FWorkout& W)
+{
+	std::vector<FDraftBlock> Out;
+	const std::vector<FWorkoutStep>& S = W.Steps;
+	auto IsOn = [](const FWorkoutStep& T) { return T.Label.rfind("On ", 0) == 0 && T.Start == T.End; };
+	auto IsRest = [](const FWorkoutStep& T) { return T.Label.rfind("Rest ", 0) == 0 && T.Start == T.End; };
+	for (std::size_t I = 0; I < S.size();)
+	{
+		if (IsOn(S[I]))
+		{
+			FDraftBlock B = Make(EDraftKind::Intervals);
+			B.OnSeconds = S[I].Seconds;
+			B.Power = S[I].Start;
+			const bool bRest = I + 1 < S.size() && IsRest(S[I + 1]);
+			B.OffSeconds = bRest ? S[I + 1].Seconds : 0.0;
+			B.Power2 = bRest ? S[I + 1].Start : B.Power2;
+			B.Repeats = 0;
+			const std::size_t Stride = bRest ? 2 : 1;
+			while (I + Stride - 1 < S.size() && IsOn(S[I]) && S[I].Seconds == B.OnSeconds && S[I].Start == B.Power &&
+			       (!bRest || (IsRest(S[I + 1]) && S[I + 1].Seconds == B.OffSeconds && S[I + 1].Start == B.Power2)))
+			{
+				++B.Repeats;
+				I += Stride;
+			}
+			Out.push_back(B);
+			continue;
+		}
+		const FWorkoutStep& T = S[I++];
+		FDraftBlock B;
+		B.Seconds = T.Seconds;
+		B.Power = T.Start;
+		B.Power2 = T.End;
+		B.Kind = T.bFree                ? EDraftKind::Free
+		         : T.Label == "Warm up"   ? EDraftKind::WarmUp
+		         : T.Label == "Cool down" ? EDraftKind::CoolDown
+		         : T.Start == T.End       ? EDraftKind::Steady
+		                                  : EDraftKind::Ramp;
+		Out.push_back(B);
+	}
+	return Out;
+}
+
+// A name safe to save as a file on any system: letters, digits, spaces, '-' and '_'.
+inline std::string FileStem(const std::string& Name)
+{
+	std::string Out;
+	for (const char C : Name)
+	{
+		const unsigned char U = static_cast<unsigned char>(C);
+		Out += std::isalnum(U) || C == ' ' || C == '-' || C == '_' ? C : '_';
+	}
+	const std::string T = WorkoutImport::Trim(Out);
+	return T.empty() ? "My workout" : T.substr(0, 60);
+}
+} // namespace WorkoutDraft
+
 // ---- Riding --------------------------------------------------------------------------------
+
+// Per-block execution stats accumulated while riding a workout, for the Finish Workout summary.
+struct FWorkoutBlockStat
+{
+	double TargetSum = 0.0;       // watt-seconds of target
+	double ActualSum = 0.0;       // watt-seconds of actual power
+	double Seconds = 0.0;         // ridden seconds in this block
+	double OnTargetSeconds = 0.0; // seconds within +/- 4% of target
+
+	double TargetAvg() const { return Seconds > 0.0 ? TargetSum / Seconds : 0.0; }
+	double ActualAvg() const { return Seconds > 0.0 ? ActualSum / Seconds : 0.0; }
+	double Compliance() const { return Seconds > 0.0 ? OnTargetSeconds / Seconds : 0.0; }
+};
 
 // Where a ride is in its workout, by riding seconds.
 class FWorkoutPlayer
 {
 public:
 	FWorkoutPlayer() = default;
-	explicit FWorkoutPlayer(FWorkout In) : W(std::move(In)) {}
+	explicit FWorkoutPlayer(FWorkout In) : W(std::move(In)), Stats(W.Steps.size()) {}
 
 	const FWorkout& Workout() const { return W; }
 	bool Active() const { return !W.Steps.empty(); }
@@ -505,6 +874,57 @@ public:
 	double InStep() const { return InStepSeconds; }
 	double StepLeft() const { return Step() ? Step()->Seconds - InStepSeconds : 0.0; }
 	double Elapsed() const { return Clock; }
+	const std::vector<FWorkoutBlockStat>& BlockStats() const { return Stats; }
+	const std::vector<double>& ActualTrace10s() const { return Trace10s; }
+
+	double OverallCompliance() const
+	{
+		double Sec = 0.0, On = 0.0;
+		for (std::size_t I = 0; I < Stats.size() && I < W.Steps.size(); ++I)
+		{
+			if (!W.Steps[I].bFree && Stats[I].Seconds > 0.0)
+			{
+				Sec += Stats[I].Seconds;
+				On += Stats[I].OnTargetSeconds;
+			}
+		}
+		return Sec > 0.0 ? On / Sec : 0.0;
+	}
+
+	void RecordSample(double Dt, double ActualWatts, double Ftp, double Bias)
+	{
+		if (!Active() || Done() || Dt <= 0.0)
+		{
+			return;
+		}
+		if (Index < Stats.size())
+		{
+			const std::optional<double> Tgt = Target(Ftp, Bias);
+			FWorkoutBlockStat& B = Stats[Index];
+			B.Seconds += Dt;
+			B.ActualSum += ActualWatts * Dt;
+			if (Tgt && *Tgt > 1.0)
+			{
+				B.TargetSum += (*Tgt) * Dt;
+				if (std::abs(ActualWatts / (*Tgt) - 1.0) <= 0.04)
+				{
+					B.OnTargetSeconds += Dt;
+				}
+			}
+			else
+			{
+				B.OnTargetSeconds += Dt;
+			}
+		}
+		BucketWatts += ActualWatts * Dt;
+		BucketSeconds += Dt;
+		while (BucketSeconds >= 10.0)
+		{
+			Trace10s.push_back(BucketWatts / BucketSeconds);
+			BucketWatts = 0.0;
+			BucketSeconds = 0.0;
+		}
+	}
 
 	void Tick(double Dt)
 	{
@@ -536,6 +956,16 @@ public:
 		}
 	}
 
+	// End the workout now (e.g., reaching exhaustion on an FTP Ramp Test), keeping recorded stats.
+	void FinishEarly()
+	{
+		if (Active() && !Done())
+		{
+			Index = W.Steps.size();
+			InStepSeconds = 0.0;
+		}
+	}
+
 	// The watts to hold now, with the rider's own adjustment (Bias, a share: 0.05 is 5% harder);
 	// none on a free step or after the end.
 	std::optional<double> Target(double Ftp, double Bias = 0.0) const
@@ -553,5 +983,9 @@ private:
 	std::size_t Index = 0;
 	double InStepSeconds = 0.0;
 	double Clock = 0.0;
+	std::vector<FWorkoutBlockStat> Stats;
+	std::vector<double> Trace10s;
+	double BucketWatts = 0.0;
+	double BucketSeconds = 0.0;
 };
 } // namespace Veloverse

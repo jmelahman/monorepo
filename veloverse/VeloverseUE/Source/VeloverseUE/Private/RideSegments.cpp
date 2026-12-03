@@ -145,6 +145,21 @@ TOptional<FRideSegments::FLive> FRideSegments::Live(double DistanceM, double Rea
 			if (Ghost)
 			{
 				L.Gap = Veloverse::GhostGap(*Ghost, T.Into(), T.Elapsed());
+				if (T.Elapsed() < Ghost->Seconds)
+				{
+					const double Along = FMath::Clamp(Ghost->MetresAt(T.Elapsed()), 0.0, L.Length);
+					double GM = S.Start + Along;
+					if (bClosed && TrackLength > 0.0)
+					{
+						GM = FMath::Fmod(GM, TrackLength);
+						if (GM < 0.0)
+						{
+							GM += TrackLength;
+						}
+					}
+					L.GhostMetres = GM;
+				}
+				L.GhostWatts = Ghost->AverageWatts;
 			}
 			return L; // on one: that's the one
 		}

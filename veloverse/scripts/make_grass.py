@@ -80,7 +80,7 @@ def _strip(part, base, yaw, height, width, lean, segments, u, taper=2.2):
 
 
 def _seed_stalk(part, rng, base, height):
-    """A thin stem above the blades with a spindle-shaped head, marked by u = SEED_HEAD."""
+    """A thin stem above the blades with a spike of florets for a head, marked by u = SEED_HEAD."""
     yaw = rng.uniform(0, math.tau)
     lean = rng.uniform(0.05, 0.25)
     _strip(part, base, yaw, height, 0.35, lean, 4, rng.uniform(0.0, 0.9), taper=8.0)
@@ -89,17 +89,44 @@ def _seed_stalk(part, rng, base, height):
         base[1] + math.sin(yaw) * lean * height,
         height,
     )
-    length, width = rng.uniform(5.0, 9.0), rng.uniform(1.2, 2.0)
-    for turn in (0.0, math.pi / 2):
-        side = (math.cos(yaw + turn), math.sin(yaw + turn), 0.0)
-        normal = (-side[1], side[0], 0.0)
+    # The head is a spike of small florets up a thin axis, each turned from the last by the
+    # golden angle, not one crossed spindle: two big quads read as flat pink diamonds on the Moor
+    # (v193, Gemini 3/10).
+    length = rng.uniform(5.0, 9.0)
+    z0, z1 = top[2] - length * 0.45, top[2] + length * 0.55
+    side = (math.cos(yaw), math.sin(yaw), 0.0)
+    ids = [
+        part.vertex(p, (-side[1], side[0], 0.0), (SEED_HEAD, v), (SEED_HEAD, v, 0.0, 1.0))
+        for p, v in (
+            ((top[0] - side[0] * 0.15, top[1] - side[1] * 0.15, z0), 0.7),
+            ((top[0] + side[0] * 0.15, top[1] + side[1] * 0.15, z0), 0.7),
+            ((top[0] + side[0] * 0.05, top[1] + side[1] * 0.05, z1), 1.0),
+            ((top[0] - side[0] * 0.05, top[1] - side[1] * 0.05, z1), 1.0),
+        )
+    ]
+    part.quad(*ids)
+    florets = rng.randint(9, 13)
+    turn = rng.uniform(0, math.tau)
+    for j in range(florets):
+        f = (j + rng.uniform(0.0, 0.6)) / florets
+        at = z0 + length * 0.9 * f
+        size = rng.uniform(1.0, 1.7) * (1.0 - 0.45 * f)  # smaller toward the tip
+        wide = size * rng.uniform(0.5, 0.7)
+        turn += 2.39996
+        out = (math.cos(turn), math.sin(turn))
+        across = (-out[1], out[0])
+        tilt = math.radians(rng.uniform(20.0, 40.0))  # held up and out from the axis
+        dx, dz = math.sin(tilt) * size, math.cos(tilt) * size
+        mx, my, mz = top[0] + out[0] * dx * 0.5, top[1] + out[1] * dx * 0.5, at + dz * 0.5
+        normal = (out[0] * math.cos(tilt), out[1] * math.cos(tilt), -math.sin(tilt))
+        v0 = 0.7 + 0.28 * f
         ids = [
             part.vertex(p, normal, (SEED_HEAD, v), (SEED_HEAD, v, 0.0, 1.0))
             for p, v in (
-                ((top[0], top[1], top[2] - length * 0.45), 0.7),
-                ((top[0] + side[0] * width / 2, top[1] + side[1] * width / 2, top[2]), 0.85),
-                ((top[0], top[1], top[2] + length * 0.55), 1.0),
-                ((top[0] - side[0] * width / 2, top[1] - side[1] * width / 2, top[2]), 0.85),
+                ((top[0], top[1], at), v0),
+                ((mx + across[0] * wide / 2, my + across[1] * wide / 2, mz), v0 + 0.01),
+                ((top[0] + out[0] * dx, top[1] + out[1] * dx, at + dz), v0 + 0.02),
+                ((mx - across[0] * wide / 2, my - across[1] * wide / 2, mz), v0 + 0.01),
             )
         ]
         part.quad(*ids)

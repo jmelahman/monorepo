@@ -20,12 +20,18 @@ install -d -o ue4 -g ue4 "$snap/Content/Menu/Cursors"
 install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Cursors/*.png "$snap/Content/Menu/Cursors/"
 # The icon font (the menus' and HUD's icons are its glyphs), whatever make_menu_map last copied.
 install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Fonts/Lucide.ttf "$repo"/VeloverseUE/Fonts/Lucide-LICENSE.txt "$snap/Content/Menu/"
+# Ambient & rolling Freesound loops (staged as NonUFS via DefaultGame.ini).
+if [ -d "$repo/VeloverseUE/Content/Audio" ]; then
+	install -d -o ue4 -g ue4 "$snap/Content/Audio"
+	install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Content/Audio/* "$snap/Content/Audio/"
+fi
 echo "snapshot $(du -sh "$snap" | cut -f1) at $(date +%H:%M)"
 OC_PKG_PROJECT=$snap OC_PKG_OUT=/workspace/ue/out/package_snap OC_PKG_LOG=/workspace/ue/package_snap.log \
 	bash "$(dirname "$0")/package.sh"
-# The notes ride along: how to install and run it, and what's new, plus the HTTPS phone BLE bridge.
+# The notes ride along: how to install and run it, and what's new.
 cp "$(dirname "$0")/../docs/release-notes.md" /workspace/ue/out/package_snap/README.md
-install -m 755 "$(dirname "$0")/phone_bridge_https.py" /workspace/ue/out/package_snap/phone_bridge_https.py
+# Free the 23 GB snapshot before tarring package_snap so tight disks never run out mid-gzip.
+rm -rf "$snap"
 name=/workspace/ue/out/veloverse-linux-$(date +%Y%m%d-%H%M).tar.gz
 tar -C /workspace/ue/out -czf "$name" package_snap
 echo "artifact $name ($(du -sh "$name" | cut -f1))"

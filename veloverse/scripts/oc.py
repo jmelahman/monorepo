@@ -337,8 +337,17 @@ def restart_clean(ns):
     state = ensure_editor(ns.boot_timeout)
     write_level_env()
     say("restarting the editor onto the empty map")
-    code = wait(submit("restart", {}), 60)
+    # A just-started editor takes minutes to pick up its first job, so wait as long as a boot.
+    # A restart left queued after giving up would quit a later editor mid-step (30 Nov: three
+    # piled up behind a booting editor and cascaded), so withdraw it.
+    jid = submit("restart", {})
+    code = wait(jid, max(60, ns.boot_timeout))
     if code != OK:
+        try:
+            os.remove(f"{JOBS}/{jid}.json")
+            say(f"withdrew {jid}, which never started")
+        except FileNotFoundError:
+            pass  # it started after all
         sys.exit(code)
     deadline = time.time() + ns.boot_timeout
     while time.time() < deadline:
@@ -527,7 +536,9 @@ def cmd_stop(ns):
         return OK
     open(f"{DIR}/stop", "w").close()
     os.chmod(f"{DIR}/stop", 0o666)
-    code = wait(submit("stop", {}), 60)
+    # A booting editor (the supervisor restarting one that died on its way out, as at 18:04 on
+    # 27 Nov) takes the stop only once it's up: a fixed 60 s failed h3c_v166_retry.
+    code = wait(submit("stop", {}), max(60.0, ns.boot_timeout))
     if code != OK:
         say("stop failed")
         return code
@@ -543,8 +554,37 @@ def cmd_stop(ns):
     return OK
 
 
+def known_views():
+    """The view names OC_SRC offers (info.json's and features.json's), or None if unreadable."""
+    src = os.environ.get("OC_SRC")
+    if not src:
+        return None
+    names = set()
+    try:
+        with open(f"{src}/info.json") as f:
+            info = json.load(f)
+        names |= {v[0] for v in info.get("views", [])}
+        if os.path.exists(f"{src}/features.json"):
+            with open(f"{src}/features.json") as f:
+                names |= {v[0] for v in json.load(f).get("views", [])}
+    except (OSError, ValueError, TypeError, IndexError):
+        return None
+    return names
+
+
 def shots(ns):
-    return [s for s in (getattr(ns, "shots", None) or "").split(",") if s] or None
+    """The --shots list, less any view OC_SRC lacks: a renamed view (feat_sidewalk, h4b on 27
+    Nov) failed a whole look after the build instead of losing one still."""
+    want = [s for s in (getattr(ns, "shots", None) or "").split(",") if s]
+    names = known_views() if want else None
+    if names:
+        missing = [s for s in want if s not in names]
+        if missing:
+            say(f"skipping unknown views: {', '.join(missing)}")
+            want = [s for s in want if s in names]
+            if not want:  # None would shoot every view
+                raise SystemExit("none of --shots is a view of OC_SRC")
+    return want or None
 
 
 def main(argv=None):

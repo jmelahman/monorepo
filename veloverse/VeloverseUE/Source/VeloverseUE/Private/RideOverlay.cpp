@@ -247,9 +247,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		return Layer;
 	}
 	const URideTrack& Track = *Pawn->Track;
-	const FPainter P{Geometry, Out, Layer, Local.Y / 720.f};
-	const float W = Local.X / P.S; // the frame's width in canvas units: 1280 at 16:9
-	const float H = 720.f;
+	const float HudMul = FMath::Clamp(Pawn->Profile.HudScale / 100.f, 0.7f, 1.25f) * 0.9f;
+	const FPainter P{Geometry, Out, Layer, (Local.Y / 720.f) * HudMul};
+	const float W = Local.X / P.S; // the frame's width in canvas units (1280 at 16:9, 100% scale)
+	const float H = Local.Y / P.S;
 	const float Here = Track.Wrap(static_cast<float>(Pawn->Distance)) / 100.f;
 	// The rider's HUD colour, picked on the profile page.
 	const FLinearColor Accent = Pawn->Profile.Accent();
@@ -264,8 +265,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	// The panels, unless the rider has put them away (H).
 	if (Pawn->Profile.bHud)
 	{
-		// A workout takes the power panel's corner and the road ahead's (see "The workout" below).
-		const bool bWorkout = Pawn->Workout.Active();
+		// A workout takes the power panel's corner and the road ahead's (see "The workout" below),
+		// and hands the normal HUD back as soon as the workout finishes.
+		const bool bWorkout = Pawn->Workout.Active() && !Pawn->Workout.Done();
 
 		// ---- Top left: power ------------------------------------------------------------------------
 		if (!bWorkout)
@@ -280,9 +282,11 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const float BadgeW = P.Width(Badge, BadgeFont) + 14.f;
 			P.Round(X + Wide - 16.f - BadgeW, Y + 11.f, BadgeW, 18.f, 6.f, ZoneColour);
 			P.Text(X + Wide - 16.f - 7.f, Y + 25.f, Badge, BadgeFont, BadgeText, EAlign::Right);
-			const float Number = P.Text(X + 16.f, Y + 86.f, FString::Printf(TEXT("%.0f"), Watts), P.Font("Black", 60.f, -0.02f), Ink);
-			P.Text(X + 16.f + Number + 4.f, Y + 86.f, TEXT("W"), P.Font("Bold", 22.f), Ink);
-			const float Gap = 3.f, Bar = (Wide - 32.f - 6.f * Gap) / 7.f, Foot = Y + 116.f;
+			const float Number = P.Text(X + 16.f, Y + 82.f, FString::Printf(TEXT("%.0f"), Watts), P.Font("Black", 58.f, -0.02f), Ink);
+			P.Text(X + 16.f + Number + 4.f, Y + 82.f, TEXT("W"), P.Font("Bold", 22.f), Ink);
+			const float Wkg = Watts / FMath::Max(Pawn->Profile.WeightKg, 30.f);
+			P.Text(X + 16.f, Y + 101.f, FString::Printf(TEXT("%.2f W/kg"), Wkg), P.Font("Bold", 13.f, 0.04f), Dim);
+			const float Gap = 3.f, Bar = (Wide - 32.f - 6.f * Gap) / 7.f, Foot = Y + 118.f;
 			for (int32 I = 0; I < 7; ++I)
 			{
 				const float Tall = I == Zone ? 9.f : 5.f;
@@ -381,6 +385,31 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						       Ink, EAlign::Centre);
 					}
 				}
+				if (Pawn->PacerActive())
+				{
+					const float PacerM = static_cast<float>(Pawn->PacerLeaderMetres());
+					const float PacerAdj = (bClosed && PacerM < From) ? (PacerM + LengthM) : PacerM;
+					const float PacerX = XOf(PacerAdj);
+					if (PacerX >= PX && PacerX <= PX + PW)
+					{
+						P.Round(PacerX - 4.5f, YOf(HeightAt(PacerM)) - 4.5f, 9.f, 9.f, 4.5f, Accent, Hex(0x141414), 1.5f);
+					}
+				}
+				if (Pawn->Profile.bPrGhost)
+				{
+					if (const TOptional<FRideSegments::FLive> Seg = Pawn->Segments.Live(Here);
+					    Seg && Seg->bOn && Seg->GhostMetres)
+					{
+						const float GhostM = static_cast<float>(*Seg->GhostMetres);
+						const float GhostAdj = (bClosed && GhostM < From) ? (GhostM + LengthM) : GhostM;
+						const float GhostX = XOf(GhostAdj);
+						if (GhostX >= PX && GhostX <= PX + PW)
+						{
+							P.Round(GhostX - 4.5f, YOf(HeightAt(GhostM)) - 4.5f, 9.f, 9.f, 4.5f, Hex(0x38D9FF),
+							        Hex(0x141414), 1.5f);
+						}
+					}
+				}
 				if (RiderX >= PX && RiderX <= PX + PW)
 				{
 					P.Rect(RiderX - 1.f, PY + 4.f, 2.f, PH - 5.f, FLinearColor::White);
@@ -439,7 +468,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				const float B = Stretches.IsValidIndex(I + 1) ? Stretches[I + 1].Metres : LengthM;
 				const float Wd = Usable * FMath::Max(B - A, 0.f) / FMath::Max(LengthM, 1.f);
 				const bool bHere = I == In || (In == INDEX_NONE && I == 0);
-				P.Round(Sx, Foot - (bHere ? 9.f : 5.f), Wd, bHere ? 9.f : 5.f, 2.f, bHere ? Accent : Hex(0xF4F1EA, 0.25f));
+				// Each stretch in its island's colour, as on the menus' maps (the 1 Dec QA notes); the one
+				// you're in taller and full strength.
+				const FLinearColor Isle = Stretches.IsValidIndex(I) ? VeloverseMenu::IslandColour(Stretches[I].Name) : Accent;
+				P.Round(Sx, Foot - (bHere ? 9.f : 5.f), Wd, bHere ? 9.f : 5.f, 2.f, WithAlpha(Isle, bHere ? 1.f : 0.7f));
 				Sx += Wd + Gap;
 			}
 			// Where you are along it, a tick through the bar.
@@ -482,36 +514,39 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				                                                               : FString::Printf(TEXT("%.0f to %.0f W"), A, B);
 			};
 
-			// Left: the block.
+			// Left: the block (compact 236-unit width; key hints live on the top-right intervals panel).
 			{
-				const float X = 20.f, Y = 20.f, Wide = 300.f, X0 = X + 18.f, Right = X + Wide - 18.f, Inner = Right - X0;
-				P.Panel(X, Y, Wide, bDone ? 96.f : 268.f, 14.f);
+				const float X = 20.f, Y = 20.f, Wide = 236.f, X0 = X + 16.f, Right = X + Wide - 16.f, Inner = Right - X0;
+				P.Panel(X, Y, Wide, bDone ? 96.f : 244.f, 14.f);
 				if (bDone)
 				{
 					P.Text(X0, Y + 28.f, TEXT("DONE"), Label, Accent);
-					P.Text(X0, Y + 60.f, TEXT("Workout done"), P.Font("Bold", 24.f), Ink);
-					P.Text(X0, Y + 80.f, TEXT("Ride on, or end it from the menu"), Soft, Dim);
+					P.Text(X0, Y + 58.f, TEXT("Workout done"), P.Font("Bold", 22.f), Ink);
+					P.Text(X0, Y + 78.f, P.Fit(TEXT("Ride on, or end from menu"), Soft, Inner), Soft, Dim);
 				}
 				else
 				{
 					const FLinearColor ZoneColour = Target ? Hex(ZoneHex[Pawn->Zone(static_cast<float>(*Target))]) : Ink;
-					P.Text(X0, Y + 32.f, Name(*Step).ToUpper(), P.Font("Black", 12.f, 0.16f), ZoneColour);
-					P.Text(Right, Y + 36.f, Short(Total - Player.Elapsed()), P.Font("Bold", 26.f), Ink, EAlign::Right);
+					const FString TimeLeftStr = Short(Total - Player.Elapsed());
+					const float TimeW = P.Width(TimeLeftStr, P.Font("Bold", 22.f));
+					P.Text(X0, Y + 30.f, P.Fit(Name(*Step).ToUpper(), P.Font("Black", 12.f, 0.14f), Inner - TimeW - 8.f),
+					       P.Font("Black", 12.f, 0.14f), ZoneColour);
+					P.Text(Right, Y + 34.f, TimeLeftStr, P.Font("Bold", 22.f), Ink, EAlign::Right);
 					FString Share = Step->bFree ? FString(TEXT("Ride the road"))
 					                : FMath::IsNearlyEqual(Step->Start, Step->End)
 					                    ? FString::Printf(TEXT("%.0f%% FTP"), Step->Start * Scale * 100.0)
 					                    : FString::Printf(TEXT("%.0f to %.0f%% FTP"), Step->Start * Scale * 100.0, Step->End * Scale * 100.0);
-					P.Text(X0, Y + 54.f, Share, Soft, Dim);
+					P.Text(X0, Y + 52.f, Share, Soft, Dim);
 
-					P.Text(X0, Y + 84.f, TEXT("TARGET"), Label, Dim);
+					P.Text(X0, Y + 80.f, TEXT("TARGET"), Label, Dim);
 					if (Target)
 					{
-						const float Num = P.Text(X0, Y + 140.f, FString::Printf(TEXT("%.0f"), *Target), P.Font("Black", 64.f, -0.02f), Ink);
-						P.Text(X0 + Num + 6.f, Y + 140.f, TEXT("W"), P.Font("Bold", 24.f), Dim);
+						const float Num = P.Text(X0, Y + 132.f, FString::Printf(TEXT("%.0f"), *Target), P.Font("Black", 56.f, -0.02f), Ink);
+						P.Text(X0 + Num + 6.f, Y + 132.f, TEXT("W"), P.Font("Bold", 22.f), Dim);
 					}
 					else
 					{
-						P.Text(X0, Y + 132.f, TEXT("Free ride"), P.Font("Bold", 36.f), Ink);
+						P.Text(X0, Y + 126.f, TEXT("Free ride"), P.Font("Bold", 32.f), Ink);
 					}
 
 					// You, against it: the last 3 s, green inside 4% either side.
@@ -519,54 +554,36 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const bool bOnIt = FMath::Abs(Off) <= 0.04;
 					const FLinearColor Yours = !Target ? Ink : bOnIt ? Hex(0x7FD69A) : Off < 0.0 ? Hex(0xF7D046) : Hex(0xFF9A3C);
 					const float Mid = X0 + Inner * 0.5f;
-					P.Text(X0, Y + 168.f, TEXT("YOU · 3 S"), Label, Dim);
-					P.Text(X0, Y + 200.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 32.f), Yours);
-					P.Text(Mid, Y + 168.f, TEXT("CADENCE"), Label, Dim);
-					const float Rpm = P.Text(Mid, Y + 200.f, FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm), P.Font("Bold", 32.f), Ink);
+					P.Text(X0, Y + 162.f, TEXT("YOU · 3 S"), Label, Dim);
+					P.Text(X0, Y + 192.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 28.f), Yours);
+					P.Text(Mid, Y + 162.f, TEXT("CADENCE"), Label, Dim);
+					const float Rpm = P.Text(Mid, Y + 192.f, FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm), P.Font("Bold", 28.f), Ink);
 					if (Step->Cadence > 0.0)
 					{
-						P.Text(Mid + Rpm + 6.f, Y + 200.f, FString::Printf(TEXT("/ %.0f"), Step->Cadence), Soft, Dim);
+						P.Text(Mid + Rpm + 4.f, Y + 192.f, FString::Printf(TEXT("/%.0f"), Step->Cadence), Soft, Dim);
 					}
 					if (Target)
 					{
 						// The bar spans 10% either side; the band is the middle 40% of it.
-						const float BarY = Y + 214.f;
+						const float BarY = Y + 206.f;
 						P.Round(X0, BarY, Inner, 8.f, 4.f, Faint);
 						P.Round(X0 + Inner * 0.3f, BarY, Inner * 0.4f, 8.f, 4.f, Hex(0x7FD69A, 0.35f));
 						P.Rect(X0 + Inner * 0.5f - 1.f, BarY - 3.f, 2.f, 14.f, Hex(0xF4F1EA, 0.7f));
 						const float At = X0 + Inner * FMath::Clamp(0.5f + static_cast<float>(Off) / 0.2f, 0.f, 1.f);
 						P.Round(At - 6.f, BarY - 2.f, 12.f, 12.f, 6.f, Yours, Hex(0x080A09, 0.8f), 2.f);
+						const FSlateFontInfo Micro = P.Font("Medium", 10.f);
+						P.Text(X0, BarY + 21.f, TEXT("Under"), Micro, Dim);
+						P.Text(X0 + Inner * 0.5f, BarY + 21.f, TEXT("On target"), Micro, Hex(0x7FD69A), EAlign::Centre);
+						P.Text(Right, BarY + 21.f, TEXT("Over"), Micro, Dim, EAlign::Right);
 					}
-
-					// The keys.
-					const FSlateFontInfo KeyFont = P.Font("Bold", 11.f);
-					float Kx = X0;
-					auto Key = [&](const TCHAR* Cap)
-					{
-						const float Kw = FMath::Max(18.f, P.Width(Cap, KeyFont) + 10.f);
-						P.Round(Kx, Y + 236.f, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
-						P.Text(Kx + Kw * 0.5f, Y + 249.f, Cap, KeyFont, Ink, EAlign::Centre);
-						Kx += Kw + 4.f;
-					};
-					auto Says = [&](const TCHAR* What)
-					{
-						Kx += 2.f + P.Text(Kx + 2.f, Y + 249.f, What, Soft, Dim) + 14.f;
-					};
-					Key(TEXT("["));
-					Key(TEXT("]"));
-					Says(TEXT("Intensity"));
-					Key(TEXT("N"));
-					Says(TEXT("Skip"));
-					Key(TEXT("E"));
-					Says(Pawn->bErg ? TEXT("ERG off") : TEXT("ERG on"));
 				}
 			}
 
 			// Top right: the plan, as blocks as tall as their target and coloured by zone, a cursor at
-			// now, and the next block with the time left in this one.
+			// now, the next block with the time left in this one, and the workout key hints below.
 			{
 				// 370 leaves the HUD's 28-unit gap to the stats panel at 1280 wide.
-				const float Wide = FMath::Min(370.f, W * 0.29f), Tall = 130.f, X = W - 20.f - Wide, Top = 20.f;
+				const float Wide = FMath::Min(370.f, W * 0.29f), Tall = bDone ? 130.f : 158.f, X = W - 20.f - Wide, Top = 20.f;
 				const float X0 = X + 16.f, Inner = Wide - 32.f, Right = X0 + Inner;
 				P.Panel(X, Top, Wide, Tall, 14.f);
 				float Cx = Right;
@@ -627,6 +644,29 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						P.Text(Nx, Line, TEXT("The finish"), Strong, Ink);
 					}
 					P.Text(Right, Line + 1.f, Short(Player.StepLeft()), P.Font("Bold", 16.f), Ink, EAlign::Right);
+
+					// Workout key hints on one row across the foot of the intervals panel.
+					const FSlateFontInfo KeyFont = P.Font("Bold", 11.f);
+					float Kx = X0;
+					const float Ky = Top + 130.f;
+					auto Key = [&](const TCHAR* Cap)
+					{
+						const float Kw = FMath::Max(18.f, P.Width(Cap, KeyFont) + 10.f);
+						P.Round(Kx, Ky, Kw, 18.f, 4.f, Hex(0xF4F1EA, 0.14f));
+						P.Text(Kx + Kw * 0.5f, Ky + 13.f, Cap, KeyFont, Ink, EAlign::Centre);
+						Kx += Kw + 4.f;
+					};
+					auto Says = [&](const TCHAR* What)
+					{
+						Kx += 2.f + P.Text(Kx + 2.f, Ky + 13.f, What, Soft, Dim) + 14.f;
+					};
+					Key(TEXT("["));
+					Key(TEXT("]"));
+					Says(TEXT("Intensity"));
+					Key(TEXT("N"));
+					Says(TEXT("Skip"));
+					Key(TEXT("E"));
+					Says(Pawn->bErg ? TEXT("ERG off") : TEXT("ERG on"));
 				}
 				else
 				{
@@ -636,6 +676,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		}
 
 		// ---- Top middle: the ride so far -------------------------------------------------------------
+		const float CenterLeftEnd = 20.f + (bWorkout ? 236.f : 220.f) + 18.f;
+		const float CenterRightStart = W - 20.f - (bWorkout ? FMath::Min(370.f, W * 0.29f) : 220.f) - 18.f;
+		const float MaxCenterW = FMath::Max(220.f, CenterRightStart - CenterLeftEnd);
+		float CenterBottom = 74.f;
 		{
 			struct FItem
 			{
@@ -672,7 +716,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			{
 				DigitW = FMath::Max(DigitW, P.Width(FString::Chr(C), Value));
 			}
-			auto Figures = [&](const FString& Text, const float* DrawX, float DrawY)
+			auto Figures = [&](const FString& Text, const float* DrawX, float DrawY, const FLinearColor& Col = Ink)
 			{
 				float Run = 0.f;
 				FString Rest;
@@ -680,7 +724,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				{
 					if (DrawX && !Rest.IsEmpty())
 					{
-						P.Text(*DrawX + Run, DrawY, Rest, Value, Ink);
+						P.Text(*DrawX + Run, DrawY, Rest, Value, Col);
 					}
 					Run += P.Width(Rest, Value);
 					Rest.Reset();
@@ -696,7 +740,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					if (DrawX)
 					{
 						const FString Digit = FString::Chr(C);
-						P.Text(*DrawX + Run + (DigitW - P.Width(Digit, Value)) * 0.5f, DrawY, Digit, Value, Ink);
+						P.Text(*DrawX + Run + (DigitW - P.Width(Digit, Value)) * 0.5f, DrawY, Digit, Value, Col);
 					}
 					Run += DigitW;
 				}
@@ -704,49 +748,93 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				return Run;
 			};
 			TArray<float> Widths, Rooms;
-			float Total = 44.f + 28.f * (Items.Num() - 1);
 			for (const FItem& Item : Items)
 			{
 				Rooms.Add(FMath::Max(Figures(Item.Room, nullptr, 0.f), Figures(Item.Value, nullptr, 0.f)));
 				const float V = Rooms.Last() + (Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit));
 				Widths.Add(FMath::Max(P.Width(Item.Label, Label), V));
-				Total += Widths.Last();
 			}
-			// Level with the power and route panels, between them.
-			const float Tall = 54.f, Y = 20.f;
-			float X = (W - Total) * 0.5f;
-			P.Panel(X, Y, Total, Tall, 12.f);
-			X += 22.f;
-			for (int32 I = 0; I < Items.Num(); ++I)
+			const float PadX = 22.f, GapX = 28.f;
+			auto RowWidth = [&](int32 From, int32 To)
 			{
-				const FItem& Item = Items[I];
-				const float Mid = X + Widths[I] * 0.5f;
-				P.Text(Mid, Y + 19.f, Item.Label, Label, Dim, EAlign::Centre);
-				const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
-				const float Left = Mid - (Rooms[I] + UW) * 0.5f;
-				const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
-				Figures(Item.Value, &VX, Y + 43.f);
-				if (!Item.Unit.IsEmpty())
+				float Sum = PadX * 2.f + GapX * FMath::Max(To - From - 1, 0);
+				for (int32 I = From; I < To; ++I)
 				{
-					P.Text(Left + Rooms[I] + 3.f, Y + 43.f, Item.Unit, Unit, Ink);
+					Sum += Widths[I];
 				}
-				X += Widths[I] + 28.f;
+				return Sum;
+			};
+			// Wrap into two balanced rows on narrower screens so it never collides with either side panel.
+			const float SingleW = RowWidth(0, Items.Num());
+			const bool bWrap = SingleW > MaxCenterW && Items.Num() >= 4;
+			const int32 Split = bWrap ? (Items.Num() + 1) / 2 : Items.Num();
+			const float Row1W = RowWidth(0, Split);
+			const float Row2W = bWrap ? RowWidth(Split, Items.Num()) : 0.f;
+			const float PanelW = FMath::Max(Row1W, Row2W);
+			const float RowStep = 48.f;
+			const float Tall = bWrap ? (54.f + RowStep) : 54.f;
+			const float Y = 20.f;
+			CenterBottom = Y + Tall;
+			// Prefer true screen centre when it fits cleanly between both side panels; otherwise
+			// centre within the corridor between them.
+			const float IdealX = (W - PanelW) * 0.5f;
+			const float X0 = (IdealX >= CenterLeftEnd && IdealX + PanelW <= CenterRightStart)
+			                     ? IdealX
+			                     : CenterLeftEnd + (MaxCenterW - PanelW) * 0.5f;
+			P.Panel(X0, Y, PanelW, Tall, 12.f);
+			auto DrawRow = [&](int32 From, int32 To, float RowW, float RowY)
+			{
+				float X = X0 + (PanelW - RowW) * 0.5f + PadX;
+				for (int32 I = From; I < To; ++I)
+				{
+					const FItem& Item = Items[I];
+					const float Mid = X + Widths[I] * 0.5f;
+					P.Text(Mid, RowY + 19.f, Item.Label, Label, Dim, EAlign::Centre);
+					const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
+					const float Left = Mid - (Rooms[I] + UW) * 0.5f;
+					const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
+					const FLinearColor ValCol = FCString::Strcmp(Item.Label, TEXT("HEART")) == 0 ? Hex(0xFF6B6B) : Ink;
+					Figures(Item.Value, &VX, RowY + 43.f, ValCol);
+					if (!Item.Unit.IsEmpty())
+					{
+						P.Text(Left + Rooms[I] + 3.f, RowY + 43.f, Item.Unit, Unit, Ink);
+					}
+					X += Widths[I] + GapX;
+				}
+			};
+			DrawRow(0, Split, Row1W, Y);
+			if (bWrap)
+			{
+				DrawRow(Split, Items.Num(), Row2W, Y + RowStep);
 			}
 		}
 
 		// ---- Under the ride: the segment -------------------------------------------------------------
 		// A climb coming up, the effort on it against the best (the ghost), or for a while after the top,
-		// how it went.
+		// how it went. Hidden during a structured workout so it doesn't clutter the workout HUD.
+		float PacerTop = CenterBottom + 8.f;
+		if (!bWorkout)
 		{
 			const FSlateFontInfo Label = P.Font("Bold", 11.f, 0.08f);
 			const FSlateFontInfo Name = P.Font("Bold", 16.f);
 			const FSlateFontInfo Soft = P.Font("Medium", 13.f);
 			const FLinearColor Ahead = Hex(0x3CCB7F), Behind = Hex(0xF0503C), Gold = Hex(0xF7D046);
-			const float Wide = 420.f, Tall = 50.f, X = (W - Wide) * 0.5f, Y = 82.f;
+			const float Wide = FMath::Clamp(MaxCenterW, 240.f, 420.f);
+			const float Tall = 50.f;
+			const float IdealX = (W - Wide) * 0.5f;
+			const float X = (IdealX >= CenterLeftEnd && IdealX + Wide <= CenterRightStart)
+			                    ? IdealX
+			                    : CenterLeftEnd + (MaxCenterW - Wide) * 0.5f;
+			const float Y = CenterBottom + 8.f;
+			const float MaxNameW = FMath::Max(80.f, Wide * 0.48f);
 			const TArray<FSegmentResult>& Results = Pawn->Segments.Results();
 			const FSegmentResult* Recent =
 				Results.Num() && Pawn->Elapsed - Results.Last().FinishedAt < 10.0 ? &Results.Last() : nullptr;
 			const TOptional<FRideSegments::FLive> Live = Pawn->Segments.Live(Pawn->Distance / 100.0);
+			if (Recent || Live)
+			{
+				PacerTop = Y + Tall + 8.f;
+			}
 			auto Time = [](double Seconds)
 			{
 				const int32 S = FMath::FloorToInt32(Seconds);
@@ -757,7 +845,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				P.Panel(X, Y, Wide, Tall, 12.f);
 				const bool bPr = Recent->Ranking.Pr(Recent->Effort.Seconds) || Recent->Ranking.Of == 1; // a first time sets the best
 				P.Text(X + 16.f, Y + 19.f, bPr ? TEXT("NEW BEST") : TEXT("SEGMENT DONE"), Label, bPr ? Gold : Dim);
-				P.Text(X + 16.f, Y + 41.f, Recent->Name, Name, Ink);
+				P.Text(X + 16.f, Y + 41.f, P.Fit(Recent->Name, Name, MaxNameW), Name, Ink);
 				FString Line = FString::Printf(TEXT("%s · %.0f W"), *Time(Recent->Effort.Seconds), Recent->Effort.AverageWatts);
 				if (bPr && Recent->Ranking.PreviousBest)
 				{
@@ -796,13 +884,50 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			{
 				P.Panel(X, Y, Wide, Tall, 12.f);
 				P.Text(X + 16.f, Y + 19.f, FString::Printf(TEXT("SEGMENT IN %s"), *Km(static_cast<float>(Live->ToGo)).ToUpper()), Label, Accent);
-				P.Text(X + 16.f, Y + 41.f, Live->Name, Name, Ink);
+				P.Text(X + 16.f, Y + 41.f, P.Fit(Live->Name, Name, MaxNameW), Name, Ink);
 				FString Line = FString::Printf(TEXT("%s at %.1f%%"), *Km(static_cast<float>(Live->Length)), Live->Grade * 100.0);
 				if (Live->Best)
 				{
 					Line += FString::Printf(TEXT(" · best %s"), *Time(*Live->Best));
 				}
 				P.Text(X + Wide - 16.f, Y + 41.f, Line, Soft, Dim, EAlign::Right);
+			}
+		}
+
+		// ---- Under telemetry / segment: RoboPacer pill (when active) --------------------------------
+		if (Pawn->PacerActive())
+		{
+			const double GapM = Pawn->PacerGapM();
+			const float LeadIn = Pawn->PacerLeadInSeconds();
+			const bool bLeadIn = LeadIn > 0.f;
+			const bool bSweet = bLeadIn || FMath::Abs(GapM) <= 15.0;
+			const bool bDraft = !bLeadIn && Pawn->PacerDraft() > 0.08f;
+			const FString GapTxt = FMath::Abs(GapM) < 1.0
+			                           ? FString(TEXT("ON WHEEL"))
+			                           : FString::Printf(TEXT("%+.0f m"), GapM);
+			const FString Body = FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
+			const FSlateFontInfo PF = P.Font("Bold", 13.f, 0.06f);
+			const FString TagTxt = bLeadIn ? FString::Printf(TEXT("ASSIST %ds"), FMath::CeilToInt(LeadIn))
+			                               : (bDraft ? FString(TEXT("DRAFT")) : FString());
+			const float TagW = TagTxt.IsEmpty() ? 0.f : (P.Width(TagTxt, P.Font("Bold", 11.f)) + 20.f);
+			const float PillW = P.Width(Body, PF) + 32.f + (TagW > 0.f ? TagW + 8.f : 0.f);
+			const float IdealPx = (W - PillW) * 0.5f;
+			const float PillX = (IdealPx >= CenterLeftEnd && IdealPx + PillW <= CenterRightStart)
+			                        ? IdealPx
+			                        : CenterLeftEnd + (MaxCenterW - PillW) * 0.5f;
+			const float PillY = PacerTop;
+			P.Panel(PillX, PillY, PillW, 32.f, 10.f);
+			if (bSweet)
+			{
+				P.Round(PillX, PillY, PillW, 32.f, 10.f, FLinearColor(0.f, 0.f, 0.f, 0.f),
+				        FLinearColor(Accent.R, Accent.G, Accent.B, 0.65f), 1.5f);
+			}
+			P.Text(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
+			if (TagW > 0.f)
+			{
+				const float Dx = PillX + PillW - 12.f - TagW;
+				P.Round(Dx, PillY + 6.f, TagW, 20.f, 6.f, Accent);
+				P.Text(Dx + TagW * 0.5f, PillY + 20.f, TagTxt, P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
 			}
 		}
 	}
@@ -834,18 +959,36 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	{
 		PaintDock(P, Dock, Accent);
 	}
-	// ---- Route-switch streaming curtain: hides grass/Nanite pop-in while the new route settles ----
+	// ---- Route-switch streaming curtain: holds until landscape grass actually settles, then fades out ----
 	if (Pawn->RouteLoadTimer > 0.f)
 	{
-		const float Alpha = FMath::Clamp(Pawn->RouteLoadTimer / 0.65f, 0.f, 1.f);
-		const float Progress = 1.f - FMath::Clamp(Pawn->RouteLoadTimer / ARidePawn::RouteLoadDuration, 0.f, 1.f);
+		const float Alpha = Pawn->bRouteLoadSettling ? 1.f : FMath::Clamp(Pawn->RouteLoadTimer / 0.65f, 0.f, 1.f);
+		const float T = Pawn->RouteLoadElapsed;
+		// Smooth asymptotic fill while grass streams in, snapping cleanly to 100% as it fades out.
+		const float Progress = Pawn->bRouteLoadSettling
+		    ? FMath::Clamp(0.10f + 0.84f * (1.f - FMath::Exp(-T * 0.55f)), 0.08f, 0.94f)
+		    : 1.f;
 		P.Rect(0.f, 0.f, W, H, Hex(0x0B0E0D, 0.96f * Alpha));
 		const FString Title = Pawn->RouteLoadTitle.IsEmpty() ? FString(TEXT("Loading route")) : Pawn->RouteLoadTitle;
-		P.Text(W * 0.5f, H * 0.45f, Title, P.Serif(38.f), WithAlpha(Ink, Alpha), EAlign::Centre);
-		const float BarW = 280.f, BarH = 5.f;
-		const float BarX = (W - BarW) * 0.5f, BarY = H * 0.45f + 28.f;
+		P.Text(W * 0.5f, H * 0.44f, Title, P.Serif(38.f), WithAlpha(Ink, Alpha), EAlign::Centre);
+		const float BarW = 320.f, BarH = 6.f;
+		const float BarX = (W - BarW) * 0.5f, BarY = H * 0.44f + 30.f;
 		P.Round(BarX, BarY, BarW, BarH, 3.f, Hex(0xF4F1EA, 0.14f * Alpha));
-		P.Round(BarX, BarY, BarW * FMath::Clamp(Progress, 0.06f, 1.f), BarH, 3.f, WithAlpha(Accent, Alpha));
+		const float FillW = BarW * Progress;
+		P.Round(BarX, BarY, FillW, BarH, 3.f, WithAlpha(Accent, Alpha));
+		if (Pawn->bRouteLoadSettling)
+		{
+			// Subtle travelling shimmer along the active bar so the rider sees live loading progress.
+			const float ShimmerW = 64.f;
+			const float Phase = FMath::Fmod(T * 1.15f, 1.f);
+			const float Sx = BarX + FMath::Max(0.f, FillW - ShimmerW) * Phase;
+			P.Round(Sx, BarY, FMath::Min(ShimmerW, FillW), BarH, 3.f, Hex(0xFFFFFF, 0.35f * Alpha));
+		}
+		const TCHAR* StageText = !Pawn->bRouteLoadSettling     ? TEXT("Ready")
+		                       : Pawn->RouteLoadElapsed < 0.7f ? TEXT("Positioning on route...")
+		                       : Pawn->RouteLoadLastGrass <= 0 ? TEXT("Streaming terrain & foliage...")
+		                                                       : TEXT("Growing roadside grass...");
+		P.Text(W * 0.5f, BarY + 30.f, StageText, P.Font("Medium", 15.f), WithAlpha(VeloverseMenu::Soft, 0.85f * Alpha), EAlign::Centre);
 	}
 	return P.Layer;
 }

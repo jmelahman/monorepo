@@ -220,8 +220,9 @@ CANOPY_NEAR = {}
 # road's verges, which x1.6 only thinned; the flowers and herbs stay as they were.
 GRASS_THIN = 2.0
 GRASS_DENSE = 1.5  # every row's density: x1.5 filled road_kept's and the gate's thin verges (g5)
-# The dry layers: other layers' grass thins out where these outweigh the layer by 0.25 or more.
-DRY_LAYERS = ("Desert", "Sand", "Verge")
+# The dry/bare layers: other layers' grass thins out where these outweigh the layer by 0.25+.
+# Includes "Snow" so green summer grass tufts never sprout through Frostholm's snowpack.
+DRY_LAYERS = ("Desert", "Sand", "Verge", "Snow")
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
 # blades' fade (_distance_fade) and the canopy colour with grass.CullDistanceScale.
@@ -725,6 +726,11 @@ class Ground:
                     # (a flat 0.5 cut-off bared road_kept's and ride_03's, v102).
                     lead = g.op(unreal.MaterialExpressionSubtract, share, layer_weight)
                     weight = g.mul(weight, g.saturate(g.add(g.mul(lead, -2.0), 1.5)))
+            if layer != "Snow" and "Snow" in SURFACES:
+                # Zero summer grass once Snow reaches 32% (DRY_LAYERS alone waits until >87%).
+                snow = g.node(unreal.MaterialExpressionLandscapeLayerSample, parameter_name="Snow")
+                no_snow = g.saturate(g.mul(g.add(g.const(0.32), g.mul(snow, -1.0)), 6.0))
+                weight = g.mul(weight, no_snow)
             g.link(weight, out, name)
         return g.finish()
 
@@ -766,6 +772,28 @@ PLANT_SLUG_LOOK = {
     "wild_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
     # v26: untinted it read as a pale grey-green wash on the shaded floor (QA, v25).
     "kikuyu_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
+    # Harbour Town / Coast shrubs (G6): low translucency & specular so backlit park shrubs
+    # don't blow out white on sunlit lawns (g9l_skyline_verify).
+    "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    "boxwood": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    # Arctic mountain willows on Vael's sunlit scree slopes: tame pale albedo & backlit glow.
+    "downy_willow": {
+        "Tint": (0.45, 0.52, 0.35),
+        "TranslucencyTint": (0.02, 0.03, 0.01),
+        "Specular": 0.05,
+    },
+    "dwarf_willow": {
+        "Tint": (0.50, 0.56, 0.38),
+        "TranslucencyTint": (0.02, 0.03, 0.01),
+        "Specular": 0.05,
+    },
+    # Woodland ferns (plans/white-fronds.md): tame backlit translucency & specular so sunlit
+    # rosettes on Forest floor keep rich green instead of blowing out cream/white.
+    "fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "lady_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "common_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "bracken_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
 }
 PROP_LOOK = {
     "tundra_boulder": {"Tint": (0.3, 0.29, 0.26), "Moss amount": 1.0},
@@ -781,9 +809,19 @@ PROP_LOOK = {
     "fallen_tree": {"Tint": (1.0, 1.0, 1.0)},
     "granite_cliff_rivav": {"Tint": (1.0, 1.0, 1.0)},
     "massive_tundra_rock_formation": {"Tint": (1.0, 1.0, 1.0)},
+    # G6 Chicago Lakefront Trail furniture: trash cans as dark charcoal park steel (v145). The
+    # bench's scan is near-black wood (0.035 linear); v145's 0.42 tint left it a black block on the
+    # lakefront promenade in the evening rides (v206, 0.3 km), so it's lifted to weathered timber.
+    "park_bench_wood": {"Tint": (2.6, 2.4, 2.2)},
+    "street_trash_can": {"Tint": (0.32, 0.35, 0.38)},
     # The birch's leaves read neon lime against the beech (G3): dark olive + low translucency
     # sits them naturally beside the beech without backlit glow (g8e_birch_leaf: olive winner).
     "birch_leaf": {"Tint": (0.30, 0.34, 0.26), "TranslucencyTint": (0.06, 0.08, 0.04)},
+    # Neutral, so a --prop-param trial on them (h9a, 30 Nov: saved before the editor crashed) is
+    # undone by the next look or build.
+    "pine_leaf": {"Tint": (1.0, 1.0, 1.0)},
+    "windpine_leaf": {"Tint": (1.0, 1.0, 1.0)},
+    "birch_bark": {"Tint": (1.0, 1.0, 1.0)},
 }
 
 
@@ -810,10 +848,15 @@ def _master_texture(g, param, kind, default):
 # map; elsewhere nothing is hidden. "Road clear" is the road's half width plus the plant's reach.
 ROAD_DIST = f"{SRC}/road_dist.png"
 ROAD_DIST_NEAR, ROAD_DIST_SIZE = 16.0, 4096  # m, texels: as make_world_level.py writes it
-# The blades' 0.05 m puts them just past the tarmac's skirt (1.75 + 0.2 m less their lean): at
-# 0.35 a flat rim showed between the tarmac and the grass, and 1.8 m hugs the edge with none on
-# the tarmac or Vael's gravel path (g3p_clear, 24 Nov).
-ROAD_REACH = {"blade": 0.05, "plant": 0.6, "prop": 1.5}
+# The fold's own map at half the spacing (make_world_level.fine_distance): at 7 m the blend of
+# texels pointing at different centres put blades on junctions and bared turf beside them (v163).
+ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
+# The town's own fold map at 0.875 m (make_world_level.town_distance): at 3.5 m, blades grew in
+# the middle of the 1.2 m front walks (v168).
+ROAD_TOWN = f"{SRC}/road_town.png"
+# Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
+# rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
+ROAD_REACH = {"blade": 0.08, "plant": 0.45, "prop": 1.5}
 
 
 def _map_texture(path):
@@ -837,6 +880,33 @@ def _map_texture(path):
         assets.save_loaded_asset(tex, False)
         unreal._oc_maps = done | {name}
     return tex
+
+
+def _town_length(g, base):
+    """(the town map's scaled distance / ROAD_DIST_NEAR, 1 inside its bounds and 0 outside) at
+    the instance's base, or None without a town map."""
+    tex = _map_texture(ROAD_TOWN)
+    if tex is None:
+        return None
+    with open(f"{SRC}/road_town.json") as f:
+        meta = json.load(f)
+    (cols, rows), texel = meta["size"], meta["texel"] * 100.0
+    ox, oy = (v * 100.0 for v in meta["origin"])
+    two = unreal.MaterialExpressionConstant2Vector
+    rel = g.op(unreal.MaterialExpressionSubtract, g.mask(base, "rg"), g.node(two, r=ox, g=oy))
+    uv = g.op(unreal.MaterialExpressionDivide, rel, g.node(two, r=texel * cols, g=texel * rows))
+    uv = g.add(uv, g.node(two, r=0.5 / cols, g=0.5 / rows))
+    sample = g.sample(tex, uv, "linear")
+    sample.set_editor_property(
+        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+    )
+    sample.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
+    sample.set_editor_property("const_mip_value", 0)
+    # Inside: the nearest of the four bounds, in uv, is positive.
+    low = g.op(unreal.MaterialExpressionMin, uv, g.add(g.mul(uv, -1.0), 1.0))
+    edge = g.op(unreal.MaterialExpressionMin, g.mask(low, "r"), g.mask(low, "g"))
+    inside = g.saturate(g.mul(edge, 10000.0))
+    return g.mask(sample, "r"), inside
 
 
 def _road_texture():
@@ -877,9 +947,11 @@ def _distance_fade(g, base):
     grass has no per-instance fade of its own."""
     camera = g.node(unreal.MaterialExpressionCameraPositionWS)
     far = g.op(unreal.MaterialExpressionDistance, base, camera)
-    end = g.mul(g.param("Fade end", 4000.0), _grass_reach(g))
+    end = g.mul(g.param("Fade end", 7500.0), _grass_reach(g))
     rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
-    start = g.mul(end, g.add(g.mul(rnd, 0.4), 0.55))
+    # Wide progressive fade: each blade starts shrinking between 25% and 75% of Fade end (~19-56 m)
+    # and finishes at Fade end (75 m), eliminating the stark ~30 m pop-in line.
+    start = g.mul(end, g.add(g.mul(rnd, 0.50), 0.25))
     span = g.op(
         unreal.MaterialExpressionMax,
         g.op(unreal.MaterialExpressionSubtract, end, start),
@@ -936,7 +1008,8 @@ def _road_fold(g, kind, offset=None):
     """The world position offset for `kind`'s master ("blade", "plant" or "prop"): `offset` (or
     none), turned into a fold to the plant's base where its base is on a road, and for grass and
     plants, toward their cull distance (_distance_fade)."""
-    tex = _road_texture()
+    fine = os.path.exists(ROAD_FINE)
+    tex = _map_texture(ROAD_FINE) if fine else _road_texture()
     base = _instance_base(g)
     fold = g.op(
         unreal.MaterialExpressionSubtract, base, g.node(unreal.MaterialExpressionWorldPosition)
@@ -949,11 +1022,14 @@ def _road_fold(g, kind, offset=None):
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
     spacing, half = info["spacing"], (info["size"] - 1) / 2
-    texel = (half + 0.5) / ROAD_DIST_SIZE
+    texels = ROAD_DIST_SIZE
+    if fine:  # texel j at (j - (size - 1)) * spacing / 2
+        spacing, half, texels = spacing / 2, info["size"] - 1, ROAD_FINE_SIZE
+    texel = (half + 0.5) / texels
     shift = g.node(unreal.MaterialExpressionConstant2Vector, r=texel, g=texel)
     # Divide, not multiply by the reciprocal: HLSL constants are written with 8 decimals, so
     # 1 / (700 * 4096) became 3.5e-7, 0.35% out, which moved the road 17 m at x = 4.7 km.
-    size = g.const(float(spacing * ROAD_DIST_SIZE))
+    size = g.const(float(spacing * texels))
     uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(base, "rg"), size), shift)
     sample = g.sample(tex, uv, "linear")
     sample.set_editor_property(
@@ -976,9 +1052,19 @@ def _road_fold(g, kind, offset=None):
     far = g.mul(
         g.link(g.saturate(g.mul(near, 4.0)), g.node(unreal.MaterialExpressionOneMinus)), 100.0
     )
+    # Use exact affine-linear RG offset length on all straight/curved roads (eliminating 3.5 m
+    # grid scalloping parallel to shoulders) while max(..., A) preserves full grass in junction
+    # wedges where opposing RG vectors cancel toward zero.
+    if fine:
+        length = g.op(unreal.MaterialExpressionMax, length, g.mask(sample, "a"))
+    town = _town_length(g, base)
+    if town is not None:
+        length = g.lerp(length, *town)
     metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
-    hide = g.saturate(g.mul(g.add(clear, g.mul(metres, -1.0)), 4.0))
+    # Fold 100% flat for metres <= clear (0% grass on curved Vael dirt trails) and taper smoothly
+    # upward over 35 cm outside clear so shoulders transition naturally without a hedge wall.
+    hide = g.saturate(g.mul(g.add(g.add(clear, 0.35), g.mul(metres, -1.0)), 2.85))
     g.road_metres, g.road_sample, g.road_uv = metres, sample, uv  # for the "Road debug" colours
     if kind == "blade":
         # Blades rooted within "Road lean span" m of the clearing lean toward the road, up to
@@ -1005,7 +1091,7 @@ def _road_fold(g, kind, offset=None):
         rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
         spread = g.param("Road lean spread", 0.7)
         share = g.add(g.add(g.mul(spread, -1.0), 1.0), g.mul(g.mul(spread, 2.0), rnd))
-        tilt = g.mul(g.mul(g.param("Road lean", 0.35), near_edge), share)
+        tilt = g.mul(g.mul(g.param("Road lean", 0.12), near_edge), share)
         swing = g.mul(
             g.param("Road lean swing", 0.8),
             g.add(g.link(g.mul(rnd, 13.7), g.node(unreal.MaterialExpressionFrac)), -0.5),
@@ -1144,7 +1230,9 @@ BLADE_LOOK = {
     "Root colour": (0.03, 0.07, 0.012),
     # v32: (0.16, 0.3, 0.05) bleached to white in full sun past 10 m.
     # v34: a little darker and less yellow: v33 was one lime in full sun.
-    "Tip colour": (0.075, 0.125, 0.03),
+    # v209: deeper still (h9z's "deep" beat the base and a less translucent trial): Gemini read
+    # v207 and v208's sunlit grass as "bleached pale lime".
+    "Tip colour": (0.06, 0.11, 0.022),
     "Gradient": 0.5,
     # Over tens of metres the field drifts toward this multiplier. v34: toward a duller, cooler
     # green (was a yellower (1.15, 1.05, 0.7)), so the meadow mixes two greens.
@@ -1152,7 +1240,7 @@ BLADE_LOOK = {
     # v33: more spread between blades and clumps: v32 was one even lime.
     "Blade variation": 0.8,
     "Variation": 0.4,
-    "Dry share": 0.25,
+    "Dry share": 0.12,  # v209: was 0.25; straw blades read as yellow in the sun
     "Dry colour": (0.3, 0.26, 0.1),
     # v32: (0.35, 0.28, 0.14) glowed like cotton.
     "Seed colour": (0.14, 0.11, 0.06),
@@ -1177,10 +1265,15 @@ HEATH_LOOK = {
     "Variation": 0.6,
     "Dry share": 0.35,
     "Dry colour": (0.32, 0.25, 0.11),
-    # (0.3, 0.09, 0.22) bleached to pale magenta in full sun.
-    "Seed colour": (0.15, 0.04, 0.12),
+    # (0.3, 0.09, 0.22) bleached to pale magenta in full sun; (0.15, 0.04, 0.12) still read neon
+    # pink on the Moor (h9a, 30 Nov).
+    "Seed colour": (0.07, 0.035, 0.055),
     "Translucency": (0.1, 0.1, 0.03),
     "Wind": 1.5,
+    # Heath cushions/tussocks are scaled 0.8-1.85x (much wider than meadow blades); push their
+    # clearing out from 2.15 m to 2.65 m and tame Road lean so they stay off the Moor's asphalt.
+    "Road clear": 2.05,
+    "Road lean": 0.08,
 }
 # The instance for a blade mesh, by the first word of its slug.
 BLADE_INSTANCES = {"blade": ("MI_Blade", {}), "heath": ("MI_Heath", HEATH_LOOK)}
@@ -1626,15 +1719,27 @@ def op_ride_track():
 
 def op_road_look():
     """Rebuilds only the road's looks: M_ClimbRoad, M_ClimbPath (when the source has dirt-path
-    pieces) and the level's road instance with info.json's road_look. Run on the empty map: the
+    pieces), the level's road instance with info.json's road_look, M_Trail, the sea and the
+    features' concrete. Run on the empty map: the
     level's road meshes keep these asset paths, so its next load shows the new look."""
     yield
     cw = _old_build()
     road = cw.road_material()
     notes = [f"rebuilt {road.get_path_name()}"]
     if cw._has_paths():
-        notes.append(f"rebuilt {cw.path_material().get_path_name()}")
+        pmat = cw.path_material()
+        cw.path_instance(pmat)
+        notes.append(f"rebuilt {pmat.get_path_name()} + MI_ClimbPath")
     notes.append(f"rebuilt {cw.road_instance(road).get_path_name()}")
+    # The town's paving: the trail's deck and the features' concrete (sidewalks, drives, quay).
+    if cw._has_trail():
+        notes.append(f"rebuilt {cw.trail_material().get_path_name()}")
+    sea = cw.sea_material()
+    if sea is not None:
+        notes.append(f"rebuilt {sea.get_path_name()}")
+    if cw._features():
+        folder = f"{cw.LEVEL.rsplit('/', 1)[0]}/Features"
+        notes.append(f"rebuilt {cw._feature_concrete(folder).get_path_name()}")
     return {"notes": notes}
 
 
@@ -2009,7 +2114,12 @@ def _level_actors(cls):
 # sky_warm 0.25: under the crowns the plain blue sky fill turned any litter violet, even a pure
 # red tint read mauve (g7p). 0.5 read brown there but turned the shaded grass olive in Greenwood
 # and the Moor (v133); 0.25 keeps it green and most of the floor's warmth (g7t).
+# temp 5000: the asphalt scan is neutral (R/B 1.08) but the 16-degree sun through the atmosphere lit
+# the road brown (1.67) and the grass chartreuse. 5000 K took the road to 1.2-1.4 and kept the
+# low sun's long shadows; a 21-degree sun did the same colour but shortened them (Gemini's pick,
+# out/qa/v198_light2, 30 Nov). The material's own darken/warm only moved it to 1.64.
 LIGHT_LOOK = {
+    "temp": 5000,
     "sun": 6.0,
     "sky": 1.6,
     "sky_warm": 0.25,
@@ -2673,7 +2783,9 @@ def op_look(
     return result
 
 
-VARIANT_KINDS = ("ground", "blade", "plant", "post", "path")
+VARIANT_KINDS = ("ground", "blade", "plant", "post", "path", "road")
+# The material instances a "path." or "road." variant sets: the dirt path's and the asphalt's.
+VARIANT_MIS = {"path": f"{FOLDER}/Road/MI_ClimbPath", "road": f"{GROUND}/{ROAD_INSTANCE}"}
 
 
 def _variant_split(params):
@@ -2692,7 +2804,7 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
     """{name: params}: each set in turn and shot into <stills>/<name>, in the one editor, then put
     back as the look had them. A param is the ground instance's, or "blade.", "plant." or "post."
     then a name for MI_Blade, every plant's MI or the post volume (`--post` keys), or "path."
-    for the dirt path's MI_ClimbPath. A 3-way A/B
+    or "road." for the dirt path's MI_ClimbPath or the asphalt's road instance. A 3-way A/B
     costs one restart and one look's setup, not three (23 Nov: a look was ~6 min, 4 of them
     setup); Gemini's grid sweeps (23 Nov) are a variant per cell. Each variant's post goes on
     the look's own; the next look resets it (`_post_reset`)."""
@@ -2707,24 +2819,30 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
                 before[k] = list(_rgba(edit.get_material_instance_vector_parameter_value(mi, k)))
             else:
                 before[k] = edit.get_material_instance_scalar_parameter_value(mi, k)
-    path_mi = unreal.load_asset(f"{FOLDER}/Road/MI_ClimbPath")
-    path_before = {}
+    # Each "path."/"road." variant's MI and its values before the look, to put back after.
+    own_mis, own_before = {}, {}
     for params in variants.values():
-        for k, v in _variant_split(params)["path"].items():
-            if path_mi is None:
-                raise RuntimeError("path. variants: no MI_ClimbPath (build the roads first)")
-            if isinstance(v, (list, tuple)) and len(v) > 1:
-                now = edit.get_material_instance_vector_parameter_value(path_mi, k)
-                path_before[k] = list(_rgba(now))
-            else:
-                path_before[k] = edit.get_material_instance_scalar_parameter_value(path_mi, k)
+        for kind in VARIANT_MIS:
+            for k, v in _variant_split(params)[kind].items():
+                if kind not in own_mis:
+                    own_mis[kind] = unreal.load_asset(VARIANT_MIS[kind])
+                    if own_mis[kind] is None:
+                        missing = VARIANT_MIS[kind]
+                        raise RuntimeError(f"{kind}. variants: no {missing} (build the roads)")
+                    own_before[kind] = {}
+                own = own_mis[kind]
+                if isinstance(v, (list, tuple)) and len(v) > 1:
+                    now = edit.get_material_instance_vector_parameter_value(own, k)
+                    own_before[kind][k] = list(_rgba(now))
+                else:
+                    own_before[kind][k] = edit.get_material_instance_scalar_parameter_value(own, k)
     files = []
     try:
         for name, params in variants.items():
             parts = _variant_split(params)
             _set_params(mi, {**before, **parts["ground"]})
-            if path_before:
-                _set_params(path_mi, {**path_before, **parts["path"]}, False)
+            for kind, own in own_mis.items():
+                _set_params(own, {**own_before[kind], **parts[kind]}, False)
             _blade_instances(params={**(blade_params or {}), **parts["blade"]})
             _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})}, False)
             if parts["plant"]:
@@ -2746,7 +2864,7 @@ def _ground_variants(variants, shots, out, blade_params=None, plant_params=None,
         _blade_instances(params=blade_params)
         _plant_params({**_road_look("plant"), **PLANT_LOOK, **(plant_params or {})}, False)
         _set_params(mi, before)
-        if path_before:
-            _set_params(path_mi, path_before, False)
+        for kind, own in own_mis.items():
+            _set_params(own, own_before[kind], False)
         unreal.SystemLibrary.execute_console_command(None, "r.VT.Flush")
     return files

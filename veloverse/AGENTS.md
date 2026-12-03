@@ -77,7 +77,7 @@ history, not instructions; don't work from them.
 ## Building the world
 
 The generators are numpy scripts in `scripts/`. Run them with
-`uv run -q --no-project --with numpy --with scipy --with pillow python -I`, only while the editor
+`uv run -q --no-project --with numpy --with scipy --with pillow --with shapely python -I`, only while the editor
 isn't importing, and never as a "check".
 
 1. `make_chain.py` → `/workspace/ue/world_gen/hub`: the islands, their heights and the roads.
@@ -97,14 +97,14 @@ DONE, FAILED, CRASHED, TIMEOUT or NO EDITOR. Point every command at the hub with
 export OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World \
        OC_STILLS=/workspace/ue/out/hub_stills_vNN
 set -o pipefail; cd /workspace/ue
-scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --timeout 2400 \
+scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-stills --timeout 900 \
   && scripts/oc.py restart && scripts/oc.py build-level --timeout 10800
 ```
 
 | Command | What it does | Time |
 | --- | --- | --- |
 | `look ... --shots a,b` | Sets material and post parameters without a rebuild, then takes stills. Use it to try values. | seconds per still |
-| `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 4 with grass |
+| `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 10 with grass |
 | `build-level` | The whole level from `OC_SRC`, ending with a still per view | about 30 min |
 | `probe out/qa/X.py` | A read-only script inside the editor | seconds |
 | `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and `docs/engine-notes.md` | |

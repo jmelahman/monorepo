@@ -1,5 +1,13 @@
 #include "RidePawn.h"
+#include "TrainingPlan.h"
+#include "UObject/Package.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "ProceduralMeshComponent.h"
 #include "RideAudio.h"
+#include "RideWorldLife.h"
 #include "GameFramework/GameUserSettings.h"
 
 #include "BleTrainer.h"
@@ -19,7 +27,14 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "ImageUtils.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Components/WidgetComponent.h"
+#include "Engine/Canvas.h"
+#include "CanvasItem.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Widgets/Layout/SDPIScaler.h"
+#include "UObject/UObjectIterator.h"
 #include "SceneManagement.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
@@ -70,12 +85,13 @@ constexpr float GradeSpan = 800.f; // cm over which the camera's pitch follows t
 // The eyes moved 22.8 cm up the bike to the rider's (40.8 cm ahead of the bottom bracket, from 18),
 // so the camera stays put over the bike with the aim 22.8 cm further along the same line.
 constexpr float ChaseBack = 532.8f;
+constexpr float ChasePullMax = 160.f; // cm the camera drops back at speed, at Motion Medium
 constexpr float ChaseAim = 162.f;
 constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
 // The grass's reach at 100% on the slider: 1.25 of its own distance, the old 125% (the user, 15 Nov;
 // the default was 150% until then). Profiles saved before keep their reach (RideRecord.cpp).
-constexpr float GrassStandard = 1.25f;
+constexpr float GrassStandard = 3.2f; // default 100% reach (~1.7x cockpit / ~1.9x chase vs prior 1.875 / 2.2 cap)
 constexpr float ChaseGrassReach = 1.3f; // the grass reach from behind, times the rider's setting
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
@@ -86,13 +102,17 @@ const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass
 // and 18 cm ahead of the bottom bracket; over the Blender bike the camera is CockpitCamera.
 const FVector CockpitEye(-45.f, 0.f, -38.f);
 // Over the Blender bike: the camera in the bike's frame (cm, from the ground under the bottom
-// bracket), where rider/README.md's Cockpit action is made to be seen from.
-const FVector CockpitCamera(-27.f, 0.f, 112.f);
+// bracket). Raised to 126 cm (from 112 cm) with CockpitTilt -4.5 deg so the bars sit cleanly
+// low in the frame on flats and only the handlebars + computer remain visible on steep climbs.
+const FVector CockpitCamera(-27.f, 0.f, 126.f);
 // The Blender bike's origin is the road under the rider's eyes, with its bottom bracket 40.8 cm
 // behind them: the Pedal effort's eye point, (0.408, 0, 1.375) m from the bottom bracket's ground
 // (rider/README.md). Before the rider, the eyes were a guess at 18 cm ahead and 150 cm up.
 const FVector PartsOrigin(-40.8f, 0.f, 0.f);
-constexpr float CockpitTilt = -8.f;
+// The rear wheel's contact patch, cm along the bike from RoadPos: under the rear hub (bike/README.md).
+constexpr float RearContactX = -40.8f - 40.195f;
+// The rider's eyes and over-the-bars views look this far below the road's grade.
+constexpr float CockpitTilt = -4.5f;
 
 // A mesh by path, or none when it isn't in the project: no warning for a bike not yet made.
 UStaticMesh* MeshAt(const TCHAR* Path)
@@ -112,9 +132,9 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 	if (TimeOfDay >= 1 && TimeOfDay <= 3)
 	{
 		// Morning, Midday, Evening. Morning and evening differ in the air and colour too
-		// (DaylightFor); the evening's sun sits lower, for longer shadows. Below about 3 degrees the
-		// atmosphere turned it red (the Sunset preset, removed 23 Nov).
-		static constexpr float Heights[3] = {10.f, 40.f, 7.f};
+		// (DaylightFor); evening sits lower (6.5 deg, 1 Dec: "later and warmer") for deeper golden
+		// shadows while staying above the ~3 deg red-atmosphere cutoff.
+		static constexpr float Heights[3] = {10.f, 40.f, 6.5f};
 		static constexpr float Turns[3] = {-70.f, 0.f, 70.f}; // degrees round from the route's own sun
 		W.Elevation = Heights[TimeOfDay - 1];
 		Azimuth += Turns[TimeOfDay - 1];
@@ -132,8 +152,12 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		// An overcast: soft shadows from a sun about twice as strong, against the sky, as the rain's.
 		// 25000 lux against a 0.8 sky drew clear-day shadows (out/qa/cloudy1), and 2500 against 2.5
 		// still drew them dark and crisp (cloudy2).
-		W.Lux = 1200.f;
-		W.Sky = 3.f;
+		// The cloud deck is lit from above, so its light still follows the sun's height: a midday
+		// overcast about twice as bright as one at seven degrees (the user, 27 Nov: brighter, and
+		// more by the time of day).
+		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.8f, 1.5f), W.Elevation);
+		W.Lux = 1200.f * Day;
+		W.Sky = 3.f * Day;
 		W.Fog = 0.025f;
 		W.Rain = W.Wet = 0.f;
 	}
@@ -142,9 +166,10 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 		// Under rain cloud the light is nearly all sky. The sky light is captured from the atmosphere,
 		// which the sun lights, so dimming the sun dims the sky with it and the shadows keep their
 		// contrast (out/qa/rain8, rain9): the sky's own multiplier has to carry the shift.
-		W.Lux = 800.f;
-		W.Sky = 3.f;
-		W.Fog = 0.08f;
+		const float Day = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.95f, 1.5f), W.Elevation);
+		W.Lux = 900.f * Day;
+		W.Sky = 5.5f * Day;
+		W.Fog = 0.035f; // 0.08 swallowed the road past 25 m into a dark wall (Gemini, 27 Nov)
 		W.Rain = W.Wet = 1.f;
 	}
 }
@@ -172,8 +197,9 @@ FDaylight DaylightFor(int32 TimeOfDay, float Elevation)
 	}
 	if (TimeOfDay == 3)
 	{
-		// 4300 K with a (1, 0.86, 0.72) sky turned everything one orange (out/qa/daytime, 23 Nov).
-		return {4700.f, FLinearColor(1.0f, 0.93f, 0.84f), 2.8f, 1.5f, FColor(255, 236, 214), 0.f};
+		// Later, warmer golden-hour evening (1 Dec): 3900 K amber sun at 6.5 deg paired with cool
+		// dusk sky fill (0.86, 0.90, 1.0) so sunlit faces glow golden while shadows stay cool blue.
+		return {3900.f, FLinearColor(0.86f, 0.90f, 1.0f), 3.0f, 1.5f, FColor(255, 224, 192), 0.f};
 	}
 	// The route's own sky and midday: by the sun's height, as before.
 	const bool bLow = Elevation <= 16.f;
@@ -209,7 +235,9 @@ void ARidePawn::CameraLook(FPostProcessSettings& Look)
 	Look.bOverride_BloomThreshold = true;
 	Look.BloomThreshold = 1.2f;
 	Look.bOverride_WhiteTemp = true;
-	Look.WhiteTemp = 5750.f;
+	// 5000 K, as the editor's stills (oc_climb.LIGHT_LOOK): the low sun lit the neutral asphalt
+	// brown and the grass chartreuse at 5750 (out/qa/v198_light2, 30 Nov).
+	Look.WhiteTemp = 5000.f;
 	Look.bOverride_ColorContrast = true;
 	Look.ColorContrast = FVector4(1.14f, 1.14f, 1.14f, 1.f);
 	Look.bOverride_FilmSlope = true;
@@ -232,7 +260,7 @@ void ARidePawn::CameraLook(FPostProcessSettings& Look)
 	Look.SceneFringeIntensity = 0.25f;
 }
 
-const TArray<FString> ARidePawn::TrainerSources = {TEXT("keyboard"), TEXT("sim"), TEXT("ble")};
+const TArray<FString> ARidePawn::TrainerSources = {TEXT("sim"), TEXT("ble")};
 
 bool ARidePawn::Automated()
 {
@@ -241,7 +269,7 @@ bool ARidePawn::Automated()
 	FString Text;
 	return FParse::Value(Line, TEXT("RideStart="), Unused) || FParse::Value(Line, TEXT("RideFrom="), Text) ||
 	       FParse::Value(Line, TEXT("RideWatts="), Unused) || FParse::Value(Line, TEXT("RideShots="), Text) ||
-	       FParse::Param(Line, TEXT("RideNoMenu"));
+	       FParse::Value(Line, TEXT("RideClip="), Text) || FParse::Param(Line, TEXT("RideNoMenu"));
 }
 
 ARidePawn::ARidePawn()
@@ -271,6 +299,13 @@ ARidePawn::ARidePawn()
 	Rain->SetUsingAbsoluteScale(true);
 	Rain->SetCastShadow(false);
 	Rain->bDisallowNanite = true; // M_Rain is BLEND_Additive, which Nanite does not support
+
+	RainParticles = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RainParticles"));
+	RainParticles->SetupAttachment(Camera);
+	RainParticles->SetUsingAbsoluteLocation(true);
+	RainParticles->SetUsingAbsoluteRotation(true);
+	RainParticles->SetUsingAbsoluteScale(true);
+	RainParticles->SetCastShadow(false);
 	Rain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Rain->SetMobility(EComponentMobility::Movable);
 
@@ -307,21 +342,21 @@ ARidePawn::ARidePawn()
 	Cockpit->SetMobility(EComponentMobility::Movable);
 	Cockpit->SetVisibility(false);
 
-	// Auto-headlight under the out-front computer mount: fades on during Evening rides and in
-	// Greenwood's darker canopy.
+	// The headlight under the out-front computer mount: on with the street lamps (UpdateHeadlight),
+	// its brightness scaled to the scene's exposure to stay clearly visible on the road ahead.
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-7.f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-4.5f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
-	Headlight->SetLightColor(FLinearColor(1.0f, 0.97f, 0.92f));
-	Headlight->SetInnerConeAngle(14.f);
-	Headlight->SetOuterConeAngle(36.f);
-	Headlight->SetAttenuationRadius(3500.f);
-	Headlight->SetSourceRadius(2.5f);
-	Headlight->SetVolumetricScatteringIntensity(0.25f);
+	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
+	Headlight->SetInnerConeAngle(10.f);
+	Headlight->SetOuterConeAngle(32.f);
+	Headlight->SetAttenuationRadius(6000.f);
+	Headlight->SetSourceRadius(3.5f);
+	Headlight->SetVolumetricScatteringIntensity(0.45f);
 	Headlight->SetCastShadows(false);
 	Headlight->SetVisibility(false);
 
@@ -345,9 +380,15 @@ void ARidePawn::BeginPlay()
 		{
 			if (URideTrack* Loaded = Other.LoadSynchronous(); Loaded && Loaded->Length() > 0.f)
 			{
+				if (Loaded->Title.Equals(TEXT("Twin Peaks: Vael & Frostholm"), ESearchCase::IgnoreCase))
+				{
+					continue; // retired so the 8 built-in routes fit on the Routes page without scrolling
+				}
 				Routes.Add(Loaded);
 			}
 		}
+		LevelRoutes = Routes.Num();
+		LoadCustomRoutes();
 		// The route chosen last, kept through "Back to the start", which reloads the level; else
 		// -RideRoute=TITLE.
 		FString Wanted = ChosenRoute;
@@ -368,6 +409,17 @@ void ARidePawn::BeginPlay()
 	}
 	Bike->SetStaticMesh(MeshAt(BikeMesh));
 	Cockpit->SetStaticMesh(MeshAt(CockpitMesh));
+	if (UMaterialInterface* DropMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_RainDrop.M_RainDrop")))
+	{
+		RainField.Init(RainParticles, DropMat);
+		bUseRainParticles = true;
+		Rain->SetVisibility(false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE 3D rain: active (M_RainDrop)"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE 3D rain: M_RainDrop not found, using legacy rain shell"));
+	}
 	MakeBikeParts();
 	MakeRider();
 	ReadCommandLine();
@@ -385,6 +437,8 @@ void ARidePawn::BeginPlay()
 	Segments.Reset();
 	FindWeather();
 	ApplyWeather();
+	SetupPacer();
+	SetupPrGhost();
 	Place();
 	PlaceRain(0.f);
 }
@@ -417,17 +471,211 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 	{
 		return Out;
 	}
+	const float LenM = On->Length() / 100.f;
+	auto ElevM = [On](float M) -> float { return On->Point(On->Wrap(M * 100.f), 0.f).Z / 100.f; };
+
+	// Combine named road-graph junctions AND region transitions along the route so riders can
+	// start at any named node or region entry, deduplicating entries within 220 m.
+	struct FStartHit
+	{
+		FString Name;
+		FString RawName;
+		float Metres = 0.f;
+		bool bRegion = false;
+		bool bMerged = false;
+	};
+	TArray<FStartHit> Hits;
+	const TArray<FRideNetNode>* NetNodes =
+	    (Routes.IsValidIndex(0) && Routes[0] && !Routes[0]->NetNodes.IsEmpty())
+	        ? &Routes[0]->NetNodes
+	        : (!On->NetNodes.IsEmpty() ? &On->NetNodes : nullptr);
+	if (NetNodes && On->Centre.Num() > 1 && LenM > 50.f)
+	{
+		constexpr float NearSq = 6500.f * 6500.f; // 65 m in cm
+		const int32 StepIdx = FMath::Max(1, FMath::RoundToInt32(1000.f / FMath::Max(On->Step, 1.f)));
+		for (const FRideNetNode& Node : *NetNodes)
+		{
+			if (!Node.bNamed || Node.Name.IsEmpty())
+			{
+				continue;
+			}
+			bool bIn = false;
+			float BestDistSq = NearSq;
+			float BestM = 0.f;
+			for (int32 I = 0; I < On->Centre.Num(); I += StepIdx)
+			{
+				const float DistSq = FVector::DistSquared2D(On->Centre[I], Node.Position);
+				if (DistSq <= NearSq)
+				{
+					if (!bIn || DistSq < BestDistSq)
+					{
+						bIn = true;
+						BestDistSq = DistSq;
+						BestM = I * On->Step / 100.f;
+					}
+				}
+				else if (bIn)
+				{
+					Hits.Add({Node.Name, Node.Name, BestM, false, false});
+					bIn = false;
+					BestDistSq = NearSq;
+				}
+			}
+			if (bIn)
+			{
+				Hits.Add({Node.Name, Node.Name, BestM, false, false});
+			}
+		}
+	}
 	const TArray<FRideStretch>& Stretches = On->Stretches;
+	for (int32 I = 0; I < Stretches.Num(); ++I)
+	{
+		const FRideStretch& Stretch = Stretches[I];
+		if (Stretch.Name.IsEmpty() || (I > 0 && Stretch.Name == Stretches[I - 1].Name))
+		{
+			continue;
+		}
+		Hits.Add({Stretch.Name, Stretch.Name, Stretch.Metres, true, false});
+	}
+	if (!Hits.IsEmpty())
+	{
+		Hits.Sort([](const FStartHit& A, const FStartHit& B) {
+			if (!FMath::IsNearlyEqual(A.Metres, B.Metres, 1.f))
+			{
+				return A.Metres < B.Metres;
+			}
+			return A.bRegion && !B.bRegion;
+		});
+		// Deduplicate close hits (< 220 m) and wrap-around start/end duplicates, merging a
+		// coinciding node + region into "Node (Region)" at most once (never stacking).
+		TArray<FStartHit> Clean;
+		for (const FStartHit& H : Hits)
+		{
+			if (H.Metres > LenM - 150.f && !Clean.IsEmpty() && Clean[0].Metres < 150.f &&
+			    (Clean[0].RawName == H.RawName || Clean[0].Name == H.Name))
+			{
+				continue;
+			}
+			if (!Clean.IsEmpty() && FMath::Abs(H.Metres - Clean.Last().Metres) < 220.f)
+			{
+				if (!Clean.Last().bMerged && H.bRegion != Clean.Last().bRegion)
+				{
+					const FString& NodeName = H.bRegion ? Clean.Last().RawName : H.RawName;
+					const FString& RegName = H.bRegion ? H.RawName : Clean.Last().RawName;
+					Clean.Last().Name = NodeName.Contains(RegName)
+					                        ? NodeName
+					                        : FString::Printf(TEXT("%s (%s)"), *NodeName, *RegName);
+					Clean.Last().bRegion = true;
+					Clean.Last().bMerged = true;
+				}
+				continue;
+			}
+			Clean.Add(H);
+		}
+		if (!Clean.IsEmpty())
+		{
+			if (Clean[0].Metres <= 120.f)
+			{
+				Clean[0].Metres = 0.f;
+			}
+			else
+			{
+				Clean.Insert({TEXT("Start"), TEXT("Start"), 0.f, false, false}, 0);
+			}
+			for (int32 I = 0; I < Clean.Num(); ++I)
+			{
+				float PickM = Clean[I].Metres;
+				if (I > 0 && PickM > 150.f)
+				{
+					const float PrevM = Out.Last().Metres + 120.f;
+					const float NextM = (I + 1 < Clean.Num()) ? Clean[I + 1].Metres - 150.f : LenM - 150.f;
+					const float Lo = FMath::Max(PrevM, PickM - 150.f);
+					const float Hi = FMath::Min(NextM, PickM + 150.f);
+					if (Hi > Lo + 25.f)
+					{
+						float BestM = PickM, BestScore = TNumericLimits<float>::Max();
+						for (float M = FMath::CeilToFloat(Lo / 25.f) * 25.f; M <= Hi; M += 25.f)
+						{
+							const float GNow = FMath::Abs((ElevM(M + 50.f) - ElevM(M)) / 50.f);
+							const float Score = GNow * 200.f + FMath::Abs(M - PickM) * 0.02f;
+							if (Score < BestScore)
+							{
+								BestScore = Score;
+								BestM = M;
+							}
+						}
+						PickM = BestM;
+					}
+				}
+				Out.Add({Clean[I].Name, PickM});
+			}
+			return Out;
+		}
+	}
+
 	if (Stretches.IsEmpty() || Stretches[0].Metres > 0.f)
 	{
 		Out.Add({TEXT("Start"), 0.f});
 	}
-	for (const FRideStretch& Stretch : Stretches)
+	for (int32 I = 0; I < Stretches.Num(); ++I)
 	{
-		if (Stretch.Metres * 100.f < On->Length())
+		const FRideStretch& Stretch = Stretches[I];
+		if (Stretch.Metres >= LenM)
 		{
-			Out.Add({Stretch.Name, Stretch.Metres});
+			continue;
 		}
+		float PickM = Stretch.Metres;
+		// Place region/biome starts at an elevation-neutral spot with a ~250-300 m flat/easy
+		// ride-in before the climb begins, rather than mid-climb or right at the base (1 Dec).
+		if (I > 0 && Stretch.Metres > 100.f)
+		{
+			const float PrevM = Out.Num() > 0 ? Out.Last().Metres + 150.f : 100.f;
+			const float NextM = (I + 1 < Stretches.Num()) ? Stretches[I + 1].Metres - 250.f : LenM - 250.f;
+			const float Lo = FMath::Max(PrevM, Stretch.Metres - 650.f);
+			const float Hi = FMath::Min(NextM, Stretch.Metres + 650.f);
+			if (Hi > Lo + 50.f)
+			{
+				float BestM = Stretch.Metres;
+				float BestScore = TNumericLimits<float>::Max();
+				for (float M = FMath::CeilToFloat(Lo / 25.f) * 25.f; M <= Hi; M += 25.f)
+				{
+					const float Z0 = ElevM(M);
+					const float GNow = (ElevM(M + 50.f) - Z0) / 50.f;
+					// Check the full 250 m lead-in so the rider gets a genuine flat/easy spin-up
+					// before hitting any steep gradient.
+					float LeadMax = 0.f;
+					float LeadSum = 0.f;
+					for (int32 K = 0; K < 5; ++K)
+					{
+						const float Gk = (ElevM(M + (K + 1) * 50.f) - ElevM(M + K * 50.f)) / 50.f;
+						LeadMax = FMath::Max(LeadMax, FMath::Abs(Gk));
+						LeadSum += FMath::Abs(Gk);
+					}
+					const float LeadAvg = LeadSum / 5.f;
+					const float AfterLead = ElevM(M + 700.f) - ElevM(M + 250.f);
+					float Score = FMath::Abs(GNow) * 140.f + LeadAvg * 160.f;
+					Score += FMath::Max(0.f, LeadMax - 0.022f) * 500.f;
+					Score += FMath::Abs(M - Stretch.Metres) * 0.006f;
+					// Prefer being ahead of an upcoming climb (starting after the 250 m lead-in)
+					// rather than dropping downhill after a crest.
+					if (AfterLead < -6.f)
+					{
+						Score += 6.f;
+					}
+					else if (AfterLead > 6.f && LeadMax <= 0.025f)
+					{
+						Score -= 3.5f;
+					}
+					if (Score < BestScore)
+					{
+						BestScore = Score;
+						BestM = M;
+					}
+				}
+				PickM = BestM;
+			}
+		}
+		Out.Add({Stretch.Name, PickM});
 	}
 	return Out;
 }
@@ -450,6 +698,10 @@ void ARidePawn::UseStart(int32 Index)
 		RiddenBefore = Ridden(); // the ride goes on from there
 		if (!Automated())
 		{
+			bRouteLoadSettling = true;
+			RouteLoadElapsed = 0.f;
+			RouteLoadStable = 0.f;
+			RouteLoadLastGrass = -1;
 			RouteLoadTimer = RouteLoadDuration;
 			RouteLoadTitle = Track ? Track->Title : FString(TEXT("Loading route"));
 		}
@@ -460,8 +712,12 @@ void ARidePawn::UseStart(int32 Index)
 	Segments.Reset(bStarted);
 	ResetMotion();
 	ApplyWeather();
+	SetupPacer();
 	Place();
 	PlaceRain(0.f);
+	// Defer grass.FlushCache until 4 rendered frames after the teleport so UE5's LastFrameCameras
+	// points at the new island/route (flushing on the same frame builds grass at the old camera).
+	GrassFlushCountdown = 4;
 }
 
 float ARidePawn::DefaultStart() const
@@ -479,23 +735,35 @@ float ARidePawn::DefaultStart() const
 	return 0.f;
 }
 
-void ARidePawn::UseRoute(int32 Index)
+void ARidePawn::UseRoute(int32 Index, bool bReversed)
 {
-	if (!Routes.IsValidIndex(Index) || Routes[Index] == Track)
+	if (!Routes.IsValidIndex(Index))
 	{
 		return;
 	}
+	if (Index == RouteIndex() && bReversed == bRouteReversed && Track != nullptr)
+	{
+		return;
+	}
+	URideTrack* NextTrack = bReversed ? Routes[Index]->Reversed(this) : Routes[Index].Get();
 	if (bStarted)
 	{
 		// Mid-ride: the ride goes on along the new route from its start, its segments and all.
 		RiddenBefore = Ridden();
-		RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(", then ") + Routes[Index]->Title;
+		RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(", then ") + NextTrack->Title;
 		bChangedRoute = true;
 	}
-	Track = Routes[Index];
+	ActiveRouteIndex = Index;
+	bRouteReversed = bReversed;
+	ReversedTrack = bReversed ? NextTrack : nullptr;
+	Track = NextTrack;
 	ChosenRoute = Track->Title;
 	if (!Automated())
 	{
+		bRouteLoadSettling = true;
+		RouteLoadElapsed = 0.f;
+		RouteLoadStable = 0.f;
+		RouteLoadLastGrass = -1;
 		RouteLoadTimer = RouteLoadDuration;
 		RouteLoadTitle = Track->Title;
 	}
@@ -519,8 +787,36 @@ void ARidePawn::UseRoute(int32 Index)
 	}
 	ResetMotion();
 	ApplyWeather();
+	SetupPacer();
 	Place();
 	PlaceRain(0.f);
+	// Defer grass.FlushCache until 4 rendered frames after the teleport so UE5's LastFrameCameras
+	// points at the new island/route (flushing on the same frame builds grass at the old camera).
+	GrassFlushCountdown = 4;
+}
+
+int64 ARidePawn::CountResidentGrass() const
+{
+	int64 Total = 0;
+	const UWorld* W = GetWorld();
+	if (!W)
+	{
+		return 0;
+	}
+	for (TObjectIterator<UHierarchicalInstancedStaticMeshComponent> It; It; ++It)
+	{
+		const UHierarchicalInstancedStaticMeshComponent* Comp = *It;
+		if (!Comp || Comp->GetWorld() != W)
+		{
+			continue;
+		}
+		const AActor* Owner = Comp->GetOwner();
+		if (Owner && Owner->GetClass() && Owner->GetClass()->GetName().Contains(TEXT("Landscape")))
+		{
+			Total += Comp->GetInstanceCount();
+		}
+	}
+	return Total;
 }
 
 float ARidePawn::TrackLength() const { return Track ? Track->Length() : 0.f; }
@@ -546,10 +842,20 @@ void ARidePawn::Tick(float Dt)
 					}
 					static constexpr float Scales[4] = {100.f, 75.f, 67.f, 50.f};
 					V->SetResolutionScaleValueEx(Scales[FMath::Clamp(Profile.Upscaling, 0, 3)]);
-					V->ApplySettings(false);
+					// Non-resolution only so reloading the level after a ride does not force
+					// the window back into UGameUserSettings's saved FullscreenMode.
+					V->ApplyNonResolutionSettings();
 				}
 			}
 			UseGrassReach();
+		}
+	}
+	if (GrassFlushCountdown > 0 && !bPaused)
+	{
+		if (--GrassFlushCountdown == 0 && GEngine && GetWorld())
+		{
+			UseGrassReach();
+			GEngine->Exec(GetWorld(), TEXT("grass.FlushCache"));
 		}
 	}
 	TurnKitPreview(Dt);
@@ -572,7 +878,7 @@ void ARidePawn::Tick(float Dt)
 	{
 		return;
 	}
-	if (!bPaused && !bFinished)
+	if (bStarted && !bPaused && !bFinished)
 	{
 		Ride(Dt);
 	}
@@ -585,6 +891,8 @@ void ARidePawn::Tick(float Dt)
 		ReleaseTrainer();
 	}
 	Place();
+	PlacePacer();
+	PlacePrGhost(Dt);
 	PlaceRain(Dt);
 	Automate(Dt);
 	WeatherClock += Dt;
@@ -614,6 +922,11 @@ void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		Audio->Stop();
 		Audio = nullptr;
+	}
+	if (WorldLife)
+	{
+		WorldLife->Shutdown();
+		WorldLife = nullptr;
 	}
 	if (bStarted && !bRideSaved)
 	{
@@ -798,15 +1111,16 @@ void ARidePawn::UseGrassReach()
 	// reaches further there.
 	const float Share = Profile.Grass / 100.f * GrassStandard * (View() == ERideView::Chase ? ChaseGrassReach : 1.f);
 	GrassViewScale = FMath::Max(ViewScale->GetFloat(), 0.1f);
-	Reach->Set(FMath::Min(Share / GrassViewScale, 2.2f), ECVF_SetByCode);
+	const float AppliedReach = FMath::Min(Share / GrassViewScale, 5.5f);
+	Reach->Set(AppliedReach, ECVF_SetByCode);
 	// The blades shrink away over the last stretch before their cull, and the ground takes their
-	// colour from there (MPC_Grass "Reach", oc_climb.py): both move with the cull. Before 14 Nov
-	// the fade was fixed, so a reach over 100% only culled blades that had already shrunk away.
+	// colour from there (MPC_Grass "Reach", oc_climb.py): both move with the cull. Sync MPC_Grass
+	// to AppliedReach * GrassViewScale so blades always shrink away before culling even when clamped.
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, GrassCollection))
 	{
 		if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Collection))
 		{
-			Values->SetScalarParameterValue(TEXT("Reach"), Share);
+			Values->SetScalarParameterValue(TEXT("Reach"), AppliedReach * GrassViewScale);
 		}
 	}
 }
@@ -865,7 +1179,11 @@ void ARidePawn::ReadCommandLine()
 	FParse::Value(Line, TEXT("RideFtp="), Ftp);
 	bSway = FParse::Param(Line, TEXT("RideSway"));
 	Ftp = FMath::Max(Ftp, 50.f);
+#if UE_BUILD_SHIPPING
+	FString Source = TEXT("ble");
+#else
 	FString Source = TrainerSources[0];
+#endif
 	FParse::Value(Line, TEXT("RideTrainer="), Source);
 	UseTrainer(TrainerSources.Contains(Source) ? Source : TrainerSources[0]);
 	FString WorkoutName;
@@ -882,6 +1200,14 @@ void ARidePawn::ReadCommandLine()
 		if (!Workout.Active())
 		{
 			UE_LOG(LogTemp, Warning, TEXT("RIDE no workout matches %s"), *WorkoutName);
+		}
+		else
+		{
+			float SkipSec = 0.f;
+			if (FParse::Value(Line, TEXT("RideWorkoutSkip="), SkipSec) && SkipSec > 0.f)
+			{
+				Workout.Tick(static_cast<double>(SkipSec));
+			}
 		}
 	}
 	float Watts = 0.f;
@@ -905,6 +1231,50 @@ void ARidePawn::ReadCommandLine()
 	{
 		ShotDir = FPaths::ProjectSavedDir() / TEXT("Ride");
 	}
+	if (FParse::Value(Line, TEXT("RideClip="), ClipDir))
+	{
+		FParse::Value(Line, TEXT("RideClipStart="), ClipStart);
+		FParse::Value(Line, TEXT("RideClipFrames="), ClipFrames);
+		FParse::Value(Line, TEXT("RideClipMenu="), ClipMenu);
+		int32 HudFlag = 1;
+		if (FParse::Value(Line, TEXT("RideClipHud="), HudFlag))
+		{
+			bClipHud = (HudFlag != 0);
+			Profile.bHud = bClipHud;
+		}
+		if (!ClipMenu.IsEmpty())
+		{
+			bClipHud = true;
+		}
+		FString DroneSpec;
+		if (FParse::Value(Line, TEXT("RideDrone="), DroneSpec, false))
+		{
+			TArray<FString> V;
+			DroneSpec.ParseIntoArray(V, TEXT(","));
+			if (V.Num() == 12)
+			{
+				bDrone = true;
+				FParse::Value(Line, TEXT("RideDroneDelay="), DroneDelay);
+				DroneEye0 = FVector(FCString::Atof(*V[0]), FCString::Atof(*V[1]), FCString::Atof(*V[2])) * 100.f;
+				DroneTgt0 = FVector(FCString::Atof(*V[3]), FCString::Atof(*V[4]), FCString::Atof(*V[5])) * 100.f;
+				DroneEye1 = FVector(FCString::Atof(*V[6]), FCString::Atof(*V[7]), FCString::Atof(*V[8])) * 100.f;
+				DroneTgt1 = FVector(FCString::Atof(*V[9]), FCString::Atof(*V[10]), FCString::Atof(*V[11])) * 100.f;
+			}
+		}
+		FString CineSpec;
+		if (FParse::Value(Line, TEXT("RideCine="), CineSpec, false))
+		{
+			TArray<FString> V;
+			CineSpec.ParseIntoArray(V, TEXT(","));
+			if (V.Num() >= 5)
+			{
+				CineMode = V[0].Equals(TEXT("flyby"), ESearchCase::IgnoreCase) ? 2 : 1;
+				CineOffset = FVector(FCString::Atof(*V[1]), FCString::Atof(*V[2]), FCString::Atof(*V[3])) * 100.f;
+				CineLookZ = FCString::Atof(*V[4]) * 100.f;
+				CineFov = V.Num() >= 6 ? FCString::Atof(*V[5]) : 0.f;
+			}
+		}
+	}
 }
 
 TOptional<double> ARidePawn::WorkoutTarget() const
@@ -917,6 +1287,8 @@ void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 {
 	Workout = Veloverse::FWorkoutPlayer(Chosen);
 	WorkoutBias = 0.f;
+	bWorkoutDoneShown = false;
+	SetupPacer(); // disable RoboPacers during structured workouts
 	UE_LOG(LogTemp, Display, TEXT("RIDE workout %hs: %d steps, %.0f min"), Chosen.Name.c_str(),
 	       static_cast<int32>(Chosen.Steps.size()), Chosen.Seconds() / 60.0);
 }
@@ -924,10 +1296,237 @@ void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 void ARidePawn::EndWorkout()
 {
 	Workout = Veloverse::FWorkoutPlayer();
+	WorkoutBias = 0.f;
+	bWorkoutDoneShown = false;
 	if (Trainer)
 	{
 		Trainer->SetTargetPower(TOptional<double>());
 	}
+	SetupPacer(false);
+}
+
+void ARidePawn::FinishRampTestEarly()
+{
+	if (!Workout.Active() || Workout.Done())
+	{
+		return;
+	}
+	Workout.FinishEarly();
+	bWorkoutDoneShown = true;
+	if (!Profile.ActivePlanId.IsEmpty())
+	{
+		const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
+		if (const Veloverse::FTrainingPlan* Pl =
+		        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Profile.ActivePlanId)))
+		{
+			for (int32 Idx = 0; Idx < static_cast<int32>(Pl->Sessions.size()); ++Idx)
+			{
+				if (!Profile.IsPlanSessionDone(Idx) && Pl->Sessions[Idx].Workout == Workout.Workout().Name)
+				{
+					Profile.SetPlanSessionDone(Idx, true);
+					Profile.Save();
+					break;
+				}
+			}
+		}
+	}
+	ReleaseTrainer();
+	if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
+	{
+		Pc->ShowWorkoutDone();
+	}
+}
+
+FString ARidePawn::CustomRoutesFile() { return FRideProfile::Folder() / TEXT("CustomRoutes.json"); }
+
+const Veloverse::FRoadNetwork& ARidePawn::RoadNetwork()
+{
+	if (!Net)
+	{
+		Net = Routes.IsValidIndex(0) && Routes[0] ? Routes[0]->Network() : Veloverse::FRoadNetwork();
+		UE_LOG(LogTemp, Display, TEXT("RIDE road network: %d junctions, %d roads, %d turns"),
+		       static_cast<int32>(Net->Nodes.size()), static_cast<int32>(Net->Roads.size()),
+		       static_cast<int32>(Net->Turns.size()));
+	}
+	return *Net;
+}
+
+std::optional<Veloverse::FRouteLine> ARidePawn::PlanRoute(const TArray<FString>& Stops, bool bLoop, int32* Stuck)
+{
+	std::vector<std::string> Ids;
+	for (const FString& S : Stops)
+	{
+		Ids.push_back(TCHAR_TO_UTF8(*S));
+	}
+	const Veloverse::FRoadNetwork& Roads = RoadNetwork();
+	size_t At = 0;
+	const std::optional<Veloverse::FRoutePlan> Plan = Roads.Plan(Ids, bLoop, &At);
+	if (!Plan)
+	{
+		if (Stuck)
+		{
+			// Plan counts repeated stops once; map its index back onto Stops.
+			int32 Distinct = -1, Index = 0;
+			for (int32 I = 0; I < Stops.Num(); ++I)
+			{
+				Distinct += (I == 0 || Stops[I] != Stops[I - 1]) ? 1 : 0;
+				if (Distinct == static_cast<int32>(At))
+				{
+					Index = I;
+					break;
+				}
+				Index = I;
+			}
+			*Stuck = Index;
+		}
+		return std::nullopt;
+	}
+	return Roads.Line(*Plan);
+}
+
+FString ARidePawn::StopsBlurb(const TArray<FString>& Stops, bool bLoop)
+{
+	TArray<FString> Names;
+	for (const FString& S : Stops)
+	{
+		const Veloverse::FNetNode* N = RoadNetwork().Node(TCHAR_TO_UTF8(*S));
+		const FString Name = N ? FString(UTF8_TO_TCHAR(N->Name.c_str())) : S;
+		if (Names.IsEmpty() || Names.Last() != Name)
+		{
+			Names.Add(Name);
+		}
+	}
+	if (Names.Num() > 1 && bLoop && Names.Last() == Names[0])
+	{
+		Names.Pop();
+	}
+	FString Line;
+	for (int32 I = 0; I < Names.Num(); ++I)
+	{
+		Line += (I == 0 ? TEXT("") : I == Names.Num() - 1 ? TEXT(" and ") : TEXT(", ")) + Names[I];
+	}
+	return Line + (bLoop ? TEXT(", and round to the start.") : TEXT(", one way."));
+}
+
+int32 ARidePawn::AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop)
+{
+	const std::optional<Veloverse::FRouteLine> Line = PlanRoute(Stops, bLoop);
+	if (!Line || Line->Points.size() < 2 || !Routes.IsValidIndex(0))
+	{
+		return INDEX_NONE;
+	}
+	// A title no route has yet.
+	FString Name = Title.TrimStartAndEnd().IsEmpty() ? FString(TEXT("My route")) : Title.TrimStartAndEnd();
+	const FString Base = Name;
+	for (int32 N = 2; Routes.ContainsByPredicate([&](const URideTrack* R) { return R && R->Title == Name; }); ++N)
+	{
+		Name = FString::Printf(TEXT("%s %d"), *Base, N);
+	}
+	URideTrack* Made = Routes[0]->Along(this, *Line, bLoop, Name, StopsBlurb(Stops, bLoop));
+	Routes.Add(Made);
+	CustomRoutes.Add({Name, Stops, bLoop, GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString(), Made});
+	WriteCustomRoutes();
+	UE_LOG(LogTemp, Display, TEXT("RIDE saved route %s: %.1f km through %d stops"), *Name, Line->Metres / 1000.0,
+	       Stops.Num());
+	return Routes.Num() - 1;
+}
+
+void ARidePawn::DeleteCustomRoute(int32 Index)
+{
+	if (!IsCustomRoute(Index) || Routes[Index] == Track)
+	{
+		return;
+	}
+	// By its track: routes that can't be ridden here stay in the file but not in Routes.
+	const URideTrack* Gone = Routes[Index];
+	CustomRoutes.RemoveAll([Gone](const FCustomRoute& R) { return R.Track.Get() == Gone; });
+	Routes.RemoveAt(Index);
+	WriteCustomRoutes();
+}
+
+void ARidePawn::LoadCustomRoutes()
+{
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *CustomRoutesFile()))
+	{
+		return;
+	}
+	// {"version": 1, "routes": [...]}; the first saves were the bare list.
+	TArray<TSharedPtr<FJsonValue>> Items;
+	TSharedPtr<FJsonObject> File;
+	const TArray<TSharedPtr<FJsonValue>>* Listed = nullptr;
+	if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), File) && File.IsValid() &&
+	    File->TryGetArrayField(TEXT("routes"), Listed))
+	{
+		Items = *Listed;
+	}
+	else if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Items))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE can't read %s"), *CustomRoutesFile());
+		return;
+	}
+	const FString Here = GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString();
+	for (const TSharedPtr<FJsonValue>& Item : Items)
+	{
+		const TSharedPtr<FJsonObject>* O;
+		if (!Item.IsValid() || !Item->TryGetObject(O))
+		{
+			continue;
+		}
+		FCustomRoute R;
+		(*O)->TryGetStringField(TEXT("title"), R.Title);
+		(*O)->TryGetBoolField(TEXT("loop"), R.bLoop);
+		if (!(*O)->TryGetStringField(TEXT("world"), R.World))
+		{
+			R.World = Here;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Stops;
+		if ((*O)->TryGetArrayField(TEXT("stops"), Stops))
+		{
+			for (const TSharedPtr<FJsonValue>& S : *Stops)
+			{
+				R.Stops.Add(S->AsString());
+			}
+		}
+		const std::optional<Veloverse::FRouteLine> Line =
+			R.World == Here ? PlanRoute(R.Stops, R.bLoop) : std::optional<Veloverse::FRouteLine>();
+		if (!Line || Line->Points.size() < 2)
+		{
+			// Kept in the file, for its own level or in case the roads come back; not offered.
+			UE_LOG(LogTemp, Warning, TEXT("RIDE route %s has no way through its stops"), *R.Title);
+			CustomRoutes.Add(R);
+			continue;
+		}
+		R.Track = Routes[0]->Along(this, *Line, R.bLoop, R.Title, StopsBlurb(R.Stops, R.bLoop));
+		Routes.Add(R.Track.Get());
+		CustomRoutes.Add(R);
+	}
+}
+
+void ARidePawn::WriteCustomRoutes() const
+{
+	TArray<TSharedPtr<FJsonValue>> Items;
+	for (const FCustomRoute& R : CustomRoutes)
+	{
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("title"), R.Title);
+		O->SetBoolField(TEXT("loop"), R.bLoop);
+		O->SetStringField(TEXT("world"), R.World);
+		TArray<TSharedPtr<FJsonValue>> Stops;
+		for (const FString& S : R.Stops)
+		{
+			Stops.Add(MakeShared<FJsonValueString>(S));
+		}
+		O->SetArrayField(TEXT("stops"), Stops);
+		Items.Add(MakeShared<FJsonValueObject>(O));
+	}
+	TSharedPtr<FJsonObject> File = MakeShared<FJsonObject>();
+	File->SetNumberField(TEXT("version"), 1);
+	File->SetArrayField(TEXT("routes"), Items);
+	FString Text;
+	FJsonSerializer::Serialize(File.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(CustomRoutesFile()), true);
+	FFileHelper::SaveStringToFile(Text, *CustomRoutesFile(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 FString ARidePawn::WorkoutsFolder() { return FRideProfile::Folder() / TEXT("Workouts"); }
@@ -960,18 +1559,20 @@ TArray<Veloverse::FWorkout> ARidePawn::WorkoutLibrary(float RiderFtp)
 
 void ARidePawn::UseTrainer(const FString& Source)
 {
-	TrainerSource = Source;
-	if (Source == TEXT("sim"))
+	// Keyboard and Simulated are combined under "sim" (FSimulatedLink wraps FKeyboardTrainer).
+	const FString Normalized = (Source == TEXT("keyboard")) ? FString(TEXT("sim")) : Source;
+	TrainerSource = Normalized;
+	if (Normalized == TEXT("sim"))
 	{
 		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FSimulatedLink>(&Legs));
 		return;
 	}
-	if (Source == TEXT("phone"))
+	if (Normalized == TEXT("phone"))
 	{
 		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FPhoneLink>());
 		return;
 	}
-	if (Source == TEXT("ble"))
+	if (Normalized == TEXT("ble"))
 	{
 		Trainer = MakeUnique<FBleTrainer>(
 		    MakeUnique<FCompositeBleLink>(MakeUnique<FBlueZLink>(), MakeUnique<FPhoneLink>()));
@@ -1052,6 +1653,24 @@ void ARidePawn::Automate(float Dt)
 		if (APlayerController* Player = GetController<APlayerController>())
 		{
 			Player->ConsoleCommand(TEXT("ProfileGPU"));
+		}
+	}
+	if (!ClipMenu.IsEmpty() && !bClipMenuOpened && Elapsed >= FMath::Max(0.5f, ClipStart - 1.5f))
+	{
+		bClipMenuOpened = true;
+		if (ARidePlayerController* PC = GetController<ARidePlayerController>())
+		{
+			PC->OpenClipMenu(ClipMenu);
+		}
+	}
+	if (ClipFrames > 0 && !ClipDir.IsEmpty() && Elapsed >= ClipStart && ClipFrame < ClipFrames)
+	{
+		const FString File = ClipDir / FString::Printf(TEXT("f_%05d.png"), ClipFrame++);
+		FScreenshotRequest::RequestScreenshot(File, bClipHud, false);
+		if (ClipFrame == ClipFrames)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE clip done: %d frames in %s"), ClipFrames, *ClipDir);
+			QuitAt = Elapsed + 0.5f;
 		}
 	}
 	if (BurstAt >= 0.f && Elapsed >= BurstAt && BurstLeft > 0)
@@ -1197,14 +1816,48 @@ void ARidePawn::Ride(float Dt)
 	Trainer->Tick(Dt);
 	Reading = Trainer->Read();
 	Grade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
-	Trainer->SetGrade(Grade * Profile.Difficulty / 100.f);
+	const bool bSlopeFlat = Workout.Active() && !Workout.Done() && WorkoutMode == EWorkoutTrainerMode::Slope;
+	Trainer->SetGrade(bSlopeFlat ? 0.f : Grade * Profile.Difficulty / 100.f);
 	if (Workout.Active())
 	{
+		const bool bWasDone = Workout.Done();
+		if (!bWasDone)
+		{
+			Workout.RecordSample(Dt, Reading.Watts, Ftp, WorkoutBias);
+		}
 		Workout.Tick(Dt);
-		const TOptional<double> Target = bErg ? WorkoutTarget() : TOptional<double>();
+		const TOptional<double> Target =
+		    (bErg && WorkoutMode == EWorkoutTrainerMode::Erg) ? WorkoutTarget() : TOptional<double>();
 		if (Target != Trainer->TargetPower())
 		{
 			Trainer->SetTargetPower(Target);
+		}
+		if (!bWasDone && Workout.Done() && !bWorkoutDoneShown)
+		{
+			bWorkoutDoneShown = true;
+			if (!Profile.ActivePlanId.IsEmpty())
+			{
+				const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
+				if (const Veloverse::FTrainingPlan* Pl =
+				        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Profile.ActivePlanId)))
+				{
+					// Out-of-order completion: check off the first undone session matching this workout.
+					for (int32 Idx = 0; Idx < static_cast<int32>(Pl->Sessions.size()); ++Idx)
+					{
+						if (!Profile.IsPlanSessionDone(Idx) && Pl->Sessions[Idx].Workout == Workout.Workout().Name)
+						{
+							Profile.SetPlanSessionDone(Idx, true);
+							Profile.Save();
+							break;
+						}
+					}
+				}
+			}
+			ReleaseTrainer();
+			if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
+			{
+				Pc->ShowWorkoutDone();
+			}
 		}
 	}
 	const float Before = Track->Height(Track->Wrap(static_cast<float>(Distance)));
@@ -1212,7 +1865,25 @@ void ARidePawn::Ride(float Dt)
 	for (float Left = Dt; Left > 0.f; Left -= PhysicsStep)
 	{
 		const float H = FMath::Min(Left, PhysicsStep);
-		Speed = Veloverse::Step(Rider, Speed, Reading.Watts, Grade, H);
+		const bool bPacerOn = PacerActive();
+		if (bPacerOn && RouteLoadTimer <= 0.f)
+		{
+			// Pass unshifted lane so PacerGroup doesn't feedback-oscillate against its own PlayerPassOffsetCm.
+			const float PlayerLane = -Track->KeepLeft * (1.f - DirtCenterBlend);
+			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
+			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
+		}
+		Veloverse::FRider EffRider = Rider;
+		if (bPacerOn)
+		{
+			EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
+		}
+		Speed = Veloverse::Step(EffRider, Speed, Reading.Watts, Grade, H);
+		if (bPacerOn && Pacer.LeadInRemaining() > 0.0 && RouteLoadTimer <= 0.f && Reading.Watts > 10.0)
+		{
+			// 10-second RoboPacer roll-in assist: help match the Lead Pacer's speed once pedalling.
+			Speed = FMath::Max(Speed, static_cast<float>(Pacer.LeaderSpeedMs()));
+		}
 		Distance += static_cast<double>(Speed) * 100.0 * H;
 	}
 	Elapsed += Dt;
@@ -1244,10 +1915,15 @@ void ARidePawn::Ride(float Dt)
 void ARidePawn::ResetMotion()
 {
 	bHeadSet = false;
+	bFrameYawSet = false;
 	Apex = 0.f;
+	Wander = 0.f;
 	Motion = 0.f;
 	Sway = 0.f;
 	RockAmp = 0.f;
+	SmoothFtpRatio = 0.f;
+	BikeLiftSm = 0.f;
+	BikeJudderSm = 0.f;
 	Lean = 0.f;
 	SteerCurve = 0.f;
 	Steer = 0.f;
@@ -1258,6 +1934,7 @@ void ARidePawn::ResetMotion()
 	GazeLead = 0.f;
 	PostureZ = 0.f;
 	FovBoost = 0.f;
+	ChasePull = 0.f;
 }
 
 void ARidePawn::Place()
@@ -1279,9 +1956,10 @@ void ARidePawn::Place()
 		// The start screen's view keeps the game's exposure; -RideBackdropEv= stops it up or down.
 		float Ev = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideBackdropEv="), Ev);
+		BackdropEv = bBackdrop ? Ev : 0.f;
 		FPostProcessSettings Plain;
 		CameraLook(Plain);
-		Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + (bBackdrop ? Ev : 0.f);
+		Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
 		// The board's stills were taken with the editor's 90-degree lens; riding, the rider's own.
 		if (bBackdrop && bBoardView)
 		{
@@ -1310,20 +1988,37 @@ void ARidePawn::Place()
 	const float Curve = CurvatureAt(S);
 	const float AheadCurve = CurvatureAt(On->Wrap(S + 1800.f));
 	const bool bMoves = Moves() && !bBackdrop;
+	const bool bMotionOn = bMoves && Profile.MotionLevel() > 0;
+	float ApexSlope = 0.f;
 	if (Dt > 0.f)
 	{
-		// Into a bend the rider takes its inside, up to 40 cm, more the tighter it is (30 cm on a
-		// 40 m radius), and drifts back out of it over a couple of seconds.
-		const float Want = bMoves ? FMath::Clamp(Curve * 1200.f, -40.f, 40.f) : 0.f;
-		Apex = FMath::Lerp(Apex, Want, 1.f - FMath::Exp(-Dt / 1.5f));
+		// Into a bend the rider takes a smooth inside line (up to 28 cm), eased by forward travel
+		// distance (18 m constant) rather than wall-clock time so slow climbs never crab-walk, and
+		// blending current + 12 m ahead curvature smoothly to avoid S-bend snaps. Disabled when
+		// Motion is Off so the bike holds its exact lane line.
+		const float Soon = CurvatureAt(On->Wrap(S + 1200.f));
+		const float Bend = 0.5f * Curve + 0.5f * Soon;
+		const float Want = bMotionOn ? FMath::Clamp(Bend * 1800.f, -28.f, 28.f) : 0.f;
+		const float Ds = FMath::Max(Speed, 0.f) * Dt * 100.f;
+		const float PrevApex = Apex;
+		if (Ds > 0.1f)
+		{
+			Apex = FMath::Lerp(Apex, Want, 1.f - FMath::Exp(-Ds / 1800.f));
+			ApexSlope = FMath::Clamp((Apex - PrevApex) / Ds, -0.08f, 0.08f);
+		}
 		Motion = FMath::Lerp(Motion, bMoves ? 1.f : 0.f, 1.f - FMath::Exp(-Dt / 0.6f));
+		// The lane wander rides the straights only, and the Motion level scales it (Off holds the line).
+		const float Straight = 1.f - FMath::GetMappedRangeValueClamped(FVector2f(0.004f, 0.012f), FVector2f(0.f, 1.f), FMath::Abs(Bend));
+		Wander = FMath::Lerp(Wander, Straight * FMath::Clamp(Profile.BikeSway / 100.f, 0.f, 1.f), 1.f - FMath::Exp(-Dt / 0.8f));
 	}
-	const FVector RoadPos = On->Point(S, RideLine(*On, S), 0.f);
+	const float PassShift = (!bBackdrop && Pacer.Active()) ? Pacer.PlayerPassOffsetCm() : 0.f;
+	const FVector RoadPos = On->Point(S, RideLine(*On, S) + PassShift, 0.f);
 	const FVector Eye = RoadPos + FVector(0.f, 0.f, EyeHeight);
-	// Along the rider's own line, not at the centreline: aiming there turned the view inward by
-	// atan(KeepLeft / LookAhead), 4° at 45 cm, so the road never looked straight ahead. The line
-	// ahead wanders too, so the view turns gently as it does.
-	const FVector Ahead = On->Point(On->Wrap(S + LookAhead), RideLine(*On, On->Wrap(S + LookAhead)), EyeHeight);
+	// Project the instantaneous lateral apex velocity onto Ahead so the bike steers along its true
+	// curved trajectory (atan(dApex/ds)) instead of sliding sideways parallel to the road tangent.
+	const FVector Ahead = On->Point(
+	    On->Wrap(S + LookAhead),
+	    RideLine(*On, On->Wrap(S + LookAhead)) + PassShift + ApexSlope * FMath::Min(LookAhead, 600.f), EyeHeight);
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Ahead.Y - Eye.Y, Ahead.X - Eye.X));
 	const float Rise = On->Height(On->Wrap(S + GradeSpan)) - On->Height(S);
 	float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Rise, GradeSpan)) * 0.6f - 3.f;
@@ -1349,7 +2044,9 @@ void ARidePawn::Place()
 		// Pedalling: match actual trainer cadence smoothly (tau = 0.25s), coasting legs to a stop
 		// when watts/cadence drop to zero; on keyboard/sim without a cadence sensor, estimate a
 		// realistic cadence from watts and grade rather than a fixed 85 RPM.
-		const bool bMoving = bMoves && !bPaused && !bFinished && Speed > 0.3f;
+		// Note: do NOT gate on bMoves (camera-sway flag, false in Dolly/Steady view), or Dolly
+		// forces SmoothCadence=0 and triggers the coasting freehub continuously while pedaling.
+		const bool bMoving = bStarted && !bOnBackdrop && !bPaused && !bFinished && Speed > 0.3f;
 		float TargetRpm = 0.f;
 		if (bMoving)
 		{
@@ -1395,34 +2092,103 @@ void ARidePawn::Place()
 			AState.Speed = Speed;
 			AState.Watts = static_cast<float>(Reading.Watts);
 			AState.Cadence = SmoothCadence;
+			AState.ListenerPos = Camera ? Camera->GetComponentLocation() : GetActorLocation();
+			AState.ListenerRight = Camera ? Camera->GetRightVector() : GetActorRightVector();
+			AState.ListenerForward = Camera ? Camera->GetForwardVector() : GetActorForwardVector();
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
-			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor")) ||
-			                  StretchName.Contains(TEXT("Sands"));
-			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || StretchName.Contains(TEXT("Harbour")) ||
-			                  AState.AltitudeM < 32.f;
-			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood")) || StretchName.Contains(TEXT("Harbour")) ||
-			                       StretchName.Contains(TEXT("Coast"));
+			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
+			// Anticipate BOTH entering and exiting dirt 40 m ahead so the rider drifts smoothly
+			// into the center before gravel and back into the right lane before lined asphalt.
+			bool bWantCenter = AState.bOffRoad;
+			if (Track && Track->Stretches.Num() > 0)
+			{
+				const float AheadM = Track->Wrap(static_cast<float>(Distance) + 4000.f) / 100.f;
+				const FString* AheadStretch = &Track->Stretches[0].Name;
+				for (const FRideStretch& Stretch : Track->Stretches)
+				{
+					if (Stretch.Metres <= AheadM)
+					{
+						AheadStretch = &Stretch.Name;
+					}
+				}
+				bWantCenter = AheadStretch->Contains(TEXT("Vael")) || AheadStretch->Contains(TEXT("Moor"));
+			}
+			if (!bFrameYawSet)
+			{
+				// Snap immediately on spawn, teleport, or route load so rides starting on dirt begin centered.
+				DirtCenterBlend = AState.bOffRoad ? 1.f : 0.f;
+			}
+			else
+			{
+				const float TravelCm = FMath::Max(Speed, 0.f) * Dt * 100.f;
+				if (TravelCm > 0.1f)
+				{
+					DirtCenterBlend = FMath::Lerp(
+					    DirtCenterBlend, bWantCenter ? 1.f : 0.f, 1.f - FMath::Exp(-TravelCm / 2800.f));
+				}
+			}
+			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
+			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
+			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood"));
+			AState.bHarbour = bIsHarbor || StretchName.Contains(TEXT("Town"));
+			AState.bForest = StretchName.Contains(TEXT("Greenwood"));
+			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael")) ||
+			               StretchName.Contains(TEXT("Frost"));
+			AState.bDesert = StretchName.Contains(TEXT("Sands"));
 			AState.bActive = bStarted && !bPaused && !bFinished;
 			AState.MasterGain = Profile.MasterVolume / 100.f;
 			AState.BikeGain = Profile.BikeVolume / 100.f;
 			AState.AmbienceGain = Profile.AmbienceVolume / 100.f;
 			AState.Rain = CurrentRain;
 			AState.Wet = CurrentWet;
+			// Songbirds by the time of day: a chorus in the morning, the day's calls at midday,
+			// fewer in the evening and none once the sun is down. The town has no woodland birds
+			// except a brief morning chorus from its park trees (the user, 1 Dec: no bird sounds
+			// near the city unless it's morning).
+			{
+				const float Up = FMath::SmoothStep(-2.f, 4.f, SunHigh);
+				const float ByTime = DayPart == 1 ? 1.5f : DayPart == 3 ? 0.5f : 1.f;
+				const float Town = AState.bHarbour ? (DayPart == 1 ? 0.35f : 0.f) : 1.f;
+				AState.BirdLevel = Up * ByTime * Town;
+			}
 			Audio->Update(Dt, AState);
 
-			if (Headlight)
+			UpdateHeadlight(Dt, StretchName);
+			UpdateLampLights(Dt);
+			if (!WorldLife)
 			{
-				const bool bWantLight = !bOnBackdrop &&
-					(Profile.TimeOfDay == 3 || StretchName.Contains(TEXT("Greenwood")));
-				const float TargetAlpha = bWantLight ? 1.f : 0.f;
-				HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.6f));
-				const bool bDimWeather = Profile.Weather == 2 || Profile.Weather == 3;
-				const float PeakCandelas = bDimWeather ? 8000.f : 55000.f;
-				Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
-				Headlight->SetVisibility(HeadlightAlpha > 0.01f);
+				WorldLife = NewObject<URideWorldLife>(this);
+				WorldLife->Init(GetWorld(), this, GetActorLocation());
+			}
+			if (WorldLife)
+			{
+				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal);
 			}
 		}
-		if (RouteLoadTimer > 0.f)
+		if (bRouteLoadSettling && !bPaused)
+		{
+			RouteLoadElapsed += Dt;
+			RouteLoadTimer = RouteLoadDuration;
+			if (GrassFlushCountdown == 0 && RouteLoadElapsed >= 1.0f)
+			{
+				const int64 CurGrass = CountResidentGrass();
+				if (CurGrass > 0 && CurGrass == RouteLoadLastGrass)
+				{
+					RouteLoadStable += Dt;
+				}
+				else
+				{
+					RouteLoadStable = 0.f;
+					RouteLoadLastGrass = CurGrass;
+				}
+				if (RouteLoadStable >= 0.45f || (CurGrass == 0 && RouteLoadElapsed >= 2.8f) || RouteLoadElapsed >= 8.0f)
+				{
+					bRouteLoadSettling = false;
+					RouteLoadTimer = 0.65f; // smooth fade-out now that foliage has settled
+				}
+			}
+		}
+		else if (RouteLoadTimer > 0.f)
 		{
 			RouteLoadTimer = FMath::Max(0.f, RouteLoadTimer - Dt);
 		}
@@ -1430,7 +2196,16 @@ void ARidePawn::Place()
 		{
 			Crank = FMath::Fmod(Crank + 2.f * PI * Rpm / 60.f * Dt, 2.f * PI * 100.f);
 		}
-		const float Effort = bMoving ? FMath::Clamp(static_cast<float>(Reading.Watts) / 250.f, 0.4f, 1.4f) : 0.f;
+		// Smoothed FTP-relative effort curve (tau = 1.0s) so raw trainer power noise never jitters
+		// bike rock: calm in Zone 1-2 for computer focus, ramping through Tempo/VO2, distinct sprint throw.
+		const float RawFtpRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Ftp, 100.f) : 0.f;
+		SmoothFtpRatio = FMath::Lerp(SmoothFtpRatio, RawFtpRatio, 1.f - FMath::Exp(-Dt / 1.0f));
+		const float FtpRatio = SmoothFtpRatio;
+		const float Effort = bMoving
+		    ? (FtpRatio < 0.75f
+		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.12f, 0.32f), FtpRatio)
+		           : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.8f), FVector2f(0.32f, 1.65f), FtpRatio))
+		    : 0.f;
 		// The pedalling and the road's judder at a base of 60% of what they were before 14 Nov, at the
 		// user's request; the rider's settings (Rider: Head sway, Bike sway) scale them separately below.
 		const float Strength = 0.6f;
@@ -1442,39 +2217,56 @@ void ARidePawn::Place()
 		                   : Wkg < 3.f        ? FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 3.f), FVector2f(0.f, 1.f), Wkg)
 		                                      : FMath::GetMappedRangeValueClamped(FVector2f(3.f, 5.f), FVector2f(1.f, 2.f), Wkg);
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
-		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
-		// Torque- & grade-driven pedal rock (sin(Crank)) reaching +-1.5-2.8 deg on steep hard climbs,
-		// plus subtle counter-phase handlebar weave (+-0.4-1.0 deg) at crank frequency.
-		const float TorqueRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Rpm, 40.f) : 0.f;
-		const float BaseRock = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 6.f), FVector2f(0.f, 1.75f), TorqueRatio);
-		const float GradeRock = (Grade > 0.03f && TorqueRatio > 0.f)
+		// Rhythmic side-to-side bike rock + small, slightly delayed steering wiggle locked to
+		// live trainer cadence (Crank), scaled by pedal torque (85 / Rpm, clamped 0.75..1.45).
+		const float TorqueScale = (bMoving && Rpm > 20.f)
+		    ? FMath::Clamp(85.f / FMath::Clamp(Rpm, 45.f, 110.f), 0.75f, 1.45f)
+		    : 1.f;
+		// Zone-aware bike rock & handlebar weave:
+		// - Zone 1-2 (<=75% FTP): gentle rock (<=0.34 deg at 85 RPM) — calm for computer focus.
+		// - Tempo..VO2 (75-125% FTP): progressive rock (0.34-1.55 deg + climb grade).
+		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, +0.6 deg weave).
+		const float ZoneRock = FtpRatio < 0.75f
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.34f), FtpRatio)
+		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.34f, 1.55f), FtpRatio);
+		const float SprintBoost = FMath::GetMappedRangeValueClamped(FVector2f(1.25f, 2.10f), FVector2f(0.f, 2.45f), FtpRatio);
+		const float GradeRock = (Grade > 0.03f && FtpRatio > 0.05f)
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
-		      FMath::Clamp(TorqueRatio / 2.5f, 0.f, 1.f)
+		      FMath::Clamp(FtpRatio / 0.85f, 0.f, 1.2f)
 		    : 0.f;
-		const float RockWant = bMoving ? FMath::Clamp(BaseRock + GradeRock, 0.f, 2.8f) : 0.f;
-		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / 0.6f));
-		const float Vary = 0.85f + 0.2f * FMath::PerlinNoise1D(S / 900.f + 5.f);
-		const float CrankSin = FMath::Sin(Crank);
-		RawPedalRock = RockAmp * Vary * CrankSin + Sway * 0.12f * FMath::PerlinNoise1D(S / 300.f + 2.f);
-		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 2.7f), FVector2f(0.f, 0.95f), RockAmp);
-		SteerWeave = -BikeScale * WeaveAmp * CrankSin;
-		RawTurn = Sway * 0.12f * FMath::PerlinNoise1D(S / 600.f + 9.f);
-		// The road through the bike: a judder tied to the distance, so it quickens with the speed and
-		// stops with the bike. Noise over 0.6 m and 2.3 m (13 and 3.5 Hz at 30 km/h), about half a
-		// centimetre up and down and a sixth of a degree of nod at that speed, more going faster.
+		const float RockWant = bMoving
+		    ? FMath::Clamp((ZoneRock + GradeRock + SprintBoost) * TorqueScale, 0.f, 4.5f)
+		    : 0.f;
+		const float RockTau = RockWant > RockAmp ? 0.40f : 0.90f;
+		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / RockTau));
+		// Subtle slow cadence breath (~8% stroke-to-stroke variation, no Perlin jitter).
+		// Phase sync: Crank == 0 has the drive-side (right) crank horizontal forward (3 o'clock,
+		// peak right-leg downstroke), so -cos(Crank) leans the bike LEFT away from the pushing
+		// right leg and RIGHT away from the pushing left leg.
+		const float Breath = 0.92f + 0.08f * FMath::Sin(0.11f * Crank);
+		const float PushPhase = -FMath::Cos(Crank);
+		RawPedalBob = Sway * 0.65f * Breath * FMath::Abs(PushPhase);
+		RawPedalRock = RockAmp * Breath * PushPhase;
+		// Small, slightly delayed (~0.3 rad) steering wiggle damped by speed (gyroscopic stability:
+		// visible when grinding uphill at low speed, rock-steady on fast flats & descents).
+		const float SpeedDamp = 1.f / (1.f + FMath::Max(Speed, 0.f) / 8.f);
+		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 4.5f), FVector2f(0.f, 0.85f), RockAmp);
+		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * SpeedDamp * (-FMath::Cos(Crank - 0.30f));
+		RawTurn = 0.f;
+		// Subtle tarmac texture only (reduced stochastic roll/bob so the cadence rhythm stays clean).
 		const float Rough = Motion * FMath::Clamp(Speed / 8.f, 0.f, 1.4f) * Strength;
 		const float Fine = FMath::PerlinNoise1D(S / 60.f), Coarse = FMath::PerlinNoise1D(S / 230.f + 17.f);
-		RawRoadBob = Rough * (0.35f * Fine + 0.45f * Coarse);
-		RawRoadJudder = Rough * (0.12f * FMath::PerlinNoise1D(S / 60.f + 41.f) + 0.06f * Coarse);
-		RawRoadRoll = Rough * 0.1f * FMath::PerlinNoise1D(S / 90.f + 83.f);
+		RawRoadBob = Rough * (0.14f * Fine + 0.22f * Coarse);
+		RawRoadJudder = Rough * (0.06f * FMath::PerlinNoise1D(S / 60.f + 41.f) + 0.04f * Coarse);
+		RawRoadRoll = 0.f;
 		// Into a bend: full physical bike corner lean atan(v^2 k / g), up to +-13.5 deg.
 		const float LeanWant = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(Speed * Speed * Curve / 9.81f)), -13.5f, 13.5f) : 0.f;
 		Lean = FMath::Lerp(Lean, LeanWant, 1.f - FMath::Exp(-Dt / 0.35f));
-		// The fork turns to the bend's own angle, atan(wheelbase k), at most 3 degrees, plus
-		// counter-phase crank weave so the bars stay alive on climbs and sprints.
-		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * Curve)), -3.f, 3.f) : 0.f;
+		// Head-tube-corrected steering angle: atan(L * cos(phi) * k / sin(73 deg)), tiny at speed.
+		const float CosLean = FMath::Cos(FMath::DegreesToRadians(Lean));
+		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * CosLean * Curve / 0.956f)), -20.f, 20.f) : 0.f;
 		SteerCurve = FMath::Lerp(SteerCurve, Turning, 1.f - FMath::Exp(-Dt / 0.35f));
-		Steer = FMath::Clamp(SteerCurve + SteerWeave, -4.5f, 4.5f);
+		Steer = FMath::Clamp(SteerCurve + SteerWeave, -21.5f, 21.5f);
 		// A surge tips the head back a little and easing off lets it drop, about half a degree
 		// for each m/s gained a second, up to a degree and a half.
 		const float Gain = (LastSpeed >= 0.f && !bPaused && Dt > 1e-4f) ? (Speed - LastSpeed) / Dt : 0.f;
@@ -1503,16 +2295,28 @@ void ARidePawn::Place()
 		const float PostureWant = bCockpitActive ? (-4.f * Tuck * (1.f - ClimbUp) + 2.f * ClimbUp) : 0.f;
 		PostureZ = FMath::Lerp(PostureZ, PostureWant, 1.f - FMath::Exp(-Dt / 1.2f));
 		// Auto-lift head gaze when climbing in Over the bars (Cockpit) and Eyes views so the rider
-		// looks up the grade instead of down at the tarmac (+0 deg at <=2% to +6.5 deg at >=14%).
+		// looks up the grade instead of down at the tarmac (+0 deg at <=2% to +3.5 deg at >=14%,
+		// keeping only the handlebars + computer visible at the bottom edge on the steepest climbs).
 		const bool bClimbGazeView = Seen == ERideView::Cockpit || Seen == ERideView::Eyes;
 		const float ClimbPitchWant = (bClimbGazeView && Grade > 0.02f)
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.02f, 0.14f), FVector2f(0.f, 6.5f), Grade)
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.02f, 0.14f), FVector2f(0.f, 3.5f), Grade)
 		    : 0.f;
 		ClimbPitch = FMath::Lerp(ClimbPitch, ClimbPitchWant, 1.f - FMath::Exp(-Dt / 0.8f));
-		// Speed-responsive FOV widening (+0 at <=7 m/s to +6.5 deg at >=18 m/s, tau = 0.8s) in Cockpit & Chase.
-		const float FovWant = (bMoves && (Seen == ERideView::Cockpit || Seen == ERideView::Chase))
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(7.f, 18.f), FVector2f(0.f, 6.5f), Speed)
+		// Speed sense, tau = 0.8 s, scaled by the Motion setting (the user, 1 Dec: "combine it with
+		// the motion option"): 0 at <=4 m/s (14 km/h) to 1 at >=16 m/s (58 km/h); none at Off,
+		// half at Low, 1.5x at High. Over the bars the view widens, +10 deg at Medium (8 before the
+		// user's "increase the longitudinal pan/FOV ... a little", 1 Dec; 6.5 from 7 m/s before that). Behind, the camera mostly drops back,
+		// ChasePullMax cm, as a chase camera that can't quite keep up, with a third of the widening
+		// (the user: "it may not even be FOV but just longitudinal distance").
+		static constexpr float FovScale[4] = {0.f, 0.5f, 1.f, 1.5f};
+		const float SpeedSense = bMoves
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(4.f, 16.f), FVector2f(0.f, 1.f), Speed)
+		        * FovScale[Profile.MotionLevel()]
 		    : 0.f;
+		const float FovWant = Seen == ERideView::Cockpit ? 10.f * SpeedSense
+		    : Seen == ERideView::Chase ? 3.5f * SpeedSense : 0.f;
+		const float PullWant = Seen == ERideView::Chase ? ChasePullMax * SpeedSense : 0.f;
+		ChasePull = FMath::Lerp(ChasePull, PullWant, 1.f - FMath::Exp(-Dt / 0.8f));
 		FovBoost = Seen == ERideView::Steady ? 0.f : FMath::Lerp(FovBoost, FovWant, 1.f - FMath::Exp(-Dt / 0.8f));
 	}
 	else
@@ -1533,7 +2337,7 @@ void ARidePawn::Place()
 		const float Ease = 1.f - FMath::Exp(-Dt / 0.1f);
 		Head = FMath::Lerp(Head, Head + (Road - Head).GetNormalized(), Ease);
 		Head.Normalize();
-		if (bMoves)
+		if (bMotionOn)
 		{
 			const float ChaseEase = 1.f - FMath::Exp(-Dt / 0.25f);
 			ChaseYaw = FMath::UnwindDegrees(ChaseYaw + FMath::UnwindDegrees(Head.Yaw - ChaseYaw) * ChaseEase);
@@ -1579,6 +2383,27 @@ void ARidePawn::Place()
 	{
 		RiderArms->SetVisibility(Seen == ERideView::Cockpit && bParts && ArmsTilt >= 0.f);
 	}
+	if (bDrone)
+	{
+		if (Bike) Bike->SetVisibility(false, true);
+		if (Cockpit) Cockpit->SetVisibility(false);
+		if (RiderBody) RiderBody->SetVisibility(false);
+		if (RiderArms) RiderArms->SetVisibility(false);
+		if (BikeScreen) BikeScreen->SetVisibility(false);
+		const float Fps = FApp::GetFixedDeltaTime() > 1e-4 ? static_cast<float>(1.0 / FApp::GetFixedDeltaTime()) : 30.f;
+		const float DelayFrames = FMath::Max(0.f, DroneDelay) * Fps;
+		const float MoveSpan = FMath::Max(1.f, static_cast<float>(ClipFrames - 1) - DelayFrames);
+		const float RawU = (Elapsed < ClipStart + DroneDelay)
+		                       ? 0.f
+		                       : FMath::Clamp((static_cast<float>(ClipFrame) - DelayFrames) / MoveSpan, 0.f, 1.f);
+		// Gentle ease-in-out cubic so camera moves feel like a real cinema drone/dolly.
+		const float U = RawU * RawU * (3.f - 2.f * RawU);
+		const FVector DEye = FMath::Lerp(DroneEye0, DroneEye1, U);
+		const FVector DTgt = FMath::Lerp(DroneTgt0, DroneTgt1, U);
+		const FRotator DRot = (DTgt - DEye).Rotation();
+		SetActorLocationAndRotation(DEye, FRotator(DRot.Pitch, DRot.Yaw, 0.f));
+		return;
+	}
 	if (Seen == ERideView::Steady)
 	{
 		// Dolly/Trolley stays rock-steady along the smooth road spline with level horizon (Roll = 0)
@@ -1588,11 +2413,16 @@ void ARidePawn::Place()
 		Bike->SetWorldLocationAndRotation(RoadPos, Head.Quaternion());
 		return;
 	}
-	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), decoupled from head stabilization.
-	const float BikeLiftZ = BikeScale * (0.25f * RawPedalBob + RawRoadBob);
-	const float BikeJudder = BikeScale * RawRoadJudder;
+	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), low-passed (tau = 0.05s) so 17 Hz
+	// road noise doesn't buzz the handlebars against the neck-damped camera.
+	const float BodyEase = Dt > 0.f ? (1.f - FMath::Exp(-Dt / 0.05f)) : 1.f;
+	// Keep the bike's tires planted on the road (subtle surface texture only; no vertical pedal bounce).
+	BikeLiftSm = FMath::Lerp(BikeLiftSm, BikeScale * RawRoadBob, BodyEase);
+	BikeJudderSm = FMath::Lerp(BikeJudderSm, BikeScale * RawRoadJudder, BodyEase);
+	const float BikeLiftZ = BikeLiftSm;
+	const float BikeJudder = BikeJudderSm;
 	const float BikeLean = BikeScale * Lean;
-	const float BikeRock = BikeScale * (RawPedalRock + RawRoadRoll);
+	const float BikeRock = FMath::Clamp(BikeScale * (RawPedalRock + RawRoadRoll), -5.f, 5.f);
 	const float BikeRoll = FMath::Clamp(BikeLean + BikeRock, -22.f, 22.f);
 	// Head transfer function (scaled by Profile.HeadSway / 100.f): vestibular horizon stabilization
 	// (~27% of bike roll, capped at +-3.5 deg) + neck-filtered vertical lift/judder + surge.
@@ -1605,16 +2435,48 @@ void ARidePawn::Place()
 	const float HeadRoll = FMath::Clamp(HeadScale * 0.27f * RawHeadRollSrc, -3.5f, 3.5f);
 	const FVector ForwardRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
+	// True road grade pitch at the bike so the front wheel never dips into the tarmac.
+	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
+	// Frame heading from the smooth 10 m C2 B-spline tangent at the rear contact patch plus
+	// instantaneous lateral apex angle (avoids finite-differencing two 100 cm-offset Point()
+	// calls across a 98.8 cm wheelbase, which amplified 1 cm quantization into rhythmic full-bike
+	// fishtailing even on straight roads with Motion Off).
+	const float SRear = On->Wrap(S + RearContactX);
+	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
+	FVector RearCenterUnused;
+	float RearRoadYaw = 0.f;
+	On->At(SRear, RearCenterUnused, RearRoadYaw);
+	const float TargetFrameYaw = RearRoadYaw + FMath::RadiansToDegrees(FMath::Atan(ApexSlope));
+	if (!bFrameYawSet || Dt <= 0.f)
+	{
+		SmoothFrameYaw = TargetFrameYaw;
+		bFrameYawSet = true;
+	}
+	else
+	{
+		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
+		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
+	}
+	const float FrameYaw = SmoothFrameYaw;
+	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
+	// Road mesh top sits 2 cm below Track->Centre on asphalt (road_mesh.section) and an extra
+	// 2 cm lower on dirt paths (make_world_level.PATH_SINK): ground the tires flush so the bike's
+	// shadow never detaches on dirt or tarmac.
+	const float SurfaceDropCm = 2.0f + 2.0f * DirtCenterBlend;
+	BikeAt.Z = RoadPos.Z - SurfaceDropCm;
 	if (Seen != ERideView::Chase)
 	{
-		const FQuat BikeQuat = FRotator(Head.Pitch + BikeJudder, Head.Yaw, BikeRoll).Quaternion();
+		const FQuat BikeQuat = FRotator(Tip + BikeJudder, FrameYaw, BikeRoll).Quaternion();
 		// Suppress high-frequency head judder, gaze lead, turn, and roll during Free Look so
 		// mouse panning stays silky smooth and never fights the user's aim.
 		const float FreeScale = bFreeLook ? 0.f : 1.f;
 		const float ViewGaze = (Seen == ERideView::Cockpit && !bFreeLook) ? GazeLead : 0.f;
+		// Over the bars, anchor camera yaw to FrameYaw + ViewGaze so the bars never look crabbed
+		// relative to the road ahead in tight bends.
+		const float ViewBaseYaw = (Seen == ERideView::Cockpit && bParts) ? FrameYaw : Head.Yaw;
 		const FQuat HeadQuat =
 		    FRotator(Head.Pitch + FreeScale * (ClimbPitch + HeadSurgePitch + HeadJudder),
-		             Head.Yaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
+		             ViewBaseYaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
 		        .Quaternion();
 		const FQuat CamQuat = HeadQuat * FRotator(LookPitch + CockpitTilt, LookYaw, 0.f).Quaternion();
 		if (Seen == ERideView::Cockpit && bParts)
@@ -1623,11 +2485,17 @@ void ARidePawn::Place()
 			// horizon-stabilized, neck-damped (tau = 0.12s), and looks ahead into corners.
 			// Move the Camera (RootComponent) BEFORE Bike so UpdateChildTransforms never re-dirties
 			// Bike/BikeParts after PoseBike() on the same frame.
+			// The bike hangs forward from its rear contact patch on the ridden line (BikeAt above),
+			// so the back no longer swings out as it did when it yawed about RoadPos (1 Dec QA).
 			const FVector CameraInBike = PartsOrigin + CockpitCamera + FVector(0.f, 0.f, PostureZ);
-			const FVector CamPos = RoadPos + BikeQuat.RotateVector(CameraInBike) +
+			// The eye rides the bike's corner lean but not its pedal rock: rocking about the tyre
+			// swung the eye ~7 cm sideways each stroke, which read as nauseating lateral sway (the
+			// user, 1 Dec). The bars and frame still rock beneath the view.
+			const FQuat EyeFrame = FRotator(Tip + BikeJudder, FrameYaw, FMath::Clamp(BikeLean, -22.f, 22.f)).Quaternion();
+			const FVector CamPos = BikeAt + EyeFrame.RotateVector(CameraInBike) +
 			                       FVector(0.f, 0.f, HeadLiftZ) + ForwardRoad * (FreeScale * HeadSurgeOffset);
 			SetActorLocationAndRotation(CamPos, CamQuat.Rotator());
-			Bike->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, BikeLiftZ), BikeQuat);
+			Bike->SetWorldLocationAndRotation(BikeAt + FVector(0.f, 0.f, BikeLiftZ), BikeQuat);
 			PoseBike();
 			return;
 		}
@@ -1652,15 +2520,44 @@ void ARidePawn::Place()
 	// Behind: the bike on the road under the rider, leaning into the bend and tipped with the grade,
 	// while the chase camera uses spring-damped yaw lag (tau = 0.25s), smooth Aim without vertical
 	// road judder, subtle lateral Lean offset, and longitudinal surge lag.
-	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
 	const float ChaseBaseYaw = bFreeLook ? Head.Yaw : ChaseYaw;
 	const FRotator ChaseLook(Head.Pitch * ChaseGrade + LookPitch + ChaseTilt, ChaseBaseYaw + LookYaw, 0.f);
 	const FVector Aim = RoadPos + FVector(0.f, 0.f, ChaseAim) +
 	                    RightRoad * (bFreeLook ? 0.f : FMath::Clamp(BikeLean * 1.5f, -25.f, 25.f));
-	const FVector Back = Aim - ChaseLook.Vector() * ChaseBack + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
+	const FVector Back = Aim - ChaseLook.Vector() * (ChaseBack + ChasePull) + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
 	SetActorLocationAndRotation(Back, ChaseLook);
-	Bike->SetWorldLocationAndRotation(RoadPos, FRotator(Tip + BikeJudder, Head.Yaw, BikeRoll));
+	// Lift bike 3.5 cm so the tires kiss the rendered road mesh cleanly without sinking into asphalt.
+	Bike->SetWorldLocationAndRotation(BikeAt + FVector(0.f, 0.f, 3.5f), FRotator(Tip + BikeJudder, FrameYaw, BikeRoll));
 	PoseBike();
+	if (CineMode != 0)
+	{
+		FVector CamPos;
+		if (CineMode == 2)
+		{
+			if (!bCineAnchored && Elapsed >= FMath::Max(0.2f, ClipStart - 0.1f))
+			{
+				bCineAnchored = true;
+				CineAnchor = RoadPos + ForwardRoad * CineOffset.X + RightRoad * CineOffset.Y +
+				             FVector(0.f, 0.f, CineOffset.Z);
+			}
+			CamPos = bCineAnchored
+			             ? CineAnchor
+			             : (RoadPos + ForwardRoad * CineOffset.X + RightRoad * CineOffset.Y +
+			                FVector(0.f, 0.f, CineOffset.Z));
+		}
+		else
+		{
+			CamPos = RoadPos + ForwardRoad * CineOffset.X + RightRoad * CineOffset.Y +
+			         FVector(0.f, 0.f, CineOffset.Z);
+		}
+		const FVector Tgt = RoadPos + FVector(0.f, 0.f, CineLookZ);
+		const FRotator CRot = (Tgt - CamPos).Rotation();
+		SetActorLocationAndRotation(CamPos, FRotator(CRot.Pitch, CRot.Yaw, 0.f));
+		if (CineFov > 10.f && Camera)
+		{
+			Camera->SetFieldOfView(CineFov);
+		}
+	}
 }
 
 namespace
@@ -1735,6 +2632,141 @@ public:
 		const FLinearColor ZoneCol = Hex(ZoneHex[ZoneIdx]);
 
 		P.Rect(0.f, 0.f, W, H, Bg);
+
+		// Structured workout head-unit screens (in-block and 5-second next-block countdown).
+		if (R->Workout.Active() && !R->Workout.Done())
+		{
+			const Veloverse::FWorkoutPlayer& Player = R->Workout;
+			const Veloverse::FWorkout& Plan = Player.Workout();
+			const Veloverse::FWorkoutStep* Step = Player.Step();
+			if (Step)
+			{
+				const Veloverse::FWorkoutStep* Next = Player.NextStep();
+				const double Scale = 1.0 + R->WorkoutBias;
+				const double Left = Player.StepLeft();
+				const TOptional<double> Target = R->WorkoutTarget();
+				auto StepName = [](const Veloverse::FWorkoutStep& S)
+				{ return S.Label.empty() ? FString(TEXT("BLOCK")) : FString(UTF8_TO_TCHAR(S.Label.c_str())).ToUpper(); };
+				auto StepCol = [&](const Veloverse::FWorkoutStep& S)
+				{
+					if (S.bFree)
+					{
+						return Ink;
+					}
+					const int32 Z = FMath::Clamp(R->Zone(static_cast<float>(S.Start * Scale * R->Ftp)), 0, 6);
+					return Hex(ZoneHex[Z]);
+				};
+				auto FmtClock = [](double Sec)
+				{
+					const int32 S = FMath::Max(0, FMath::CeilToInt(Sec));
+					return FString::Printf(TEXT("%d:%02d"), S / 60, S % 60);
+				};
+				const FLinearColor DivCol(1.f, 1.f, 1.f, 0.14f);
+
+				// 5-second countdown screen before the next block begins.
+				if (Next && Left <= 5.0)
+				{
+					const FLinearColor NextCol = StepCol(*Next);
+					P.Border(2.f, 2.f, W - 4.f, H - 4.f, 12.f, NextCol, 4.f);
+					P.Text(14.f, 28.f, StepName(*Step), P.Font("Bold", 12.f, 0.10f), Muted);
+					P.Text(W - 14.f, 28.f, FmtClock(Left), P.Font("Bold", 13.f), NextCol, EAlign::Right);
+					P.Rect(12.f, 38.f, W - 24.f, 1.f, DivCol);
+
+					P.Text(W * 0.5f, 66.f, FString::Printf(TEXT("NEXT · %s IN"), *StepName(*Next)),
+					       P.Font("Bold", 11.f, 0.12f), Muted, EAlign::Centre);
+					const int32 SecLeft = FMath::Clamp(FMath::CeilToInt(Left), 1, 5);
+					P.Text(W * 0.5f, 162.f, FString::Printf(TEXT("%d"), SecLeft), P.Font("Black", 96.f), NextCol,
+					       EAlign::Centre);
+
+					P.Rect(12.f, 194.f, W - 24.f, 1.f, DivCol);
+					P.Rect(W * 0.5f, 202.f, 1.f, 66.f, DivCol);
+					const FString NextTgt = Next->bFree
+					                            ? FString(TEXT("FREE"))
+					                            : FString::Printf(TEXT("%.0f"), Next->Start * Scale * R->Ftp);
+					P.Text(W * 0.25f, 218.f, TEXT("TARGET"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.25f, 254.f, NextTgt, P.Font("Bold", 30.f), Ink, EAlign::Centre);
+					P.Text(W * 0.75f, 218.f, TEXT("FOR"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.75f, 254.f, FmtClock(Next->Seconds), P.Font("Bold", 30.f), Ink, EAlign::Centre);
+					return Layer + 10;
+				}
+
+				// Standard in-block workout screen.
+				const FLinearColor CurCol = StepCol(*Step);
+				const FLinearColor DarkInk(0.02f, 0.03f, 0.04f, 1.f);
+				P.Rect(0.f, 0.f, W, 36.f, CurCol);
+				P.Text(12.f, 24.f, StepName(*Step), P.Font("Black", 12.f, 0.10f), DarkInk);
+				P.Text(W - 12.f, 24.f, FmtClock(Left), P.Font("Black", 13.f), DarkInk, EAlign::Right);
+
+				P.Text(W * 0.5f, 58.f, TEXT("TARGET"), P.Font("Bold", 11.f, 0.14f), Muted, EAlign::Centre);
+				const FString TgtStr = Target ? FString::Printf(TEXT("%.0f"), *Target) : FString(TEXT("FREE"));
+				P.Text(W * 0.5f, 126.f, TgtStr, P.Font("Black", Target ? 68.f : 42.f, -0.02f), Ink, EAlign::Centre);
+
+				P.Rect(12.f, 144.f, W - 24.f, 1.f, DivCol);
+				const double Off = (Target && *Target > 1.0) ? static_cast<double>(Shown.Watts) / *Target - 1.0 : 0.0;
+				const FLinearColor WattsCol = !Target                        ? Ink
+				                              : FMath::Abs(Off) <= 0.04      ? Hex(0x7FD69A)
+				                              : Off < 0.0                    ? Hex(0xF7D046)
+				                                                             : Hex(0xFF9A3C);
+				if (Shown.Hr > 0)
+				{
+					// 3-column strip (3S W | RPM | BPM) when an HR sensor is connected.
+					P.Rect(W / 3.f, 152.f, 1.f, 62.f, DivCol);
+					P.Rect(W * 2.f / 3.f, 152.f, 1.f, 62.f, DivCol);
+					P.Text(W / 6.f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
+					P.Text(W / 6.f, 204.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 26.f), WattsCol,
+					       EAlign::Centre);
+					P.Text(W * 0.5f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
+					P.Text(W * 0.5f, 204.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 26.f), Ink,
+					       EAlign::Centre);
+					P.Text(W * 5.f / 6.f, 168.f, TEXT("BPM"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
+					P.Text(W * 5.f / 6.f, 204.f, FString::Printf(TEXT("%d"), Shown.Hr), P.Font("Bold", 26.f),
+					       Hex(0xFF6B6B), EAlign::Centre);
+				}
+				else
+				{
+					P.Rect(W * 0.5f, 152.f, 1.f, 62.f, DivCol);
+					P.Text(W * 0.25f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.25f, 206.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 34.f), WattsCol,
+					       EAlign::Centre);
+					P.Text(W * 0.75f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+					P.Text(W * 0.75f, 206.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 34.f), Ink,
+					       EAlign::Centre);
+				}
+
+				P.Rect(12.f, 224.f, W - 24.f, 1.f, DivCol);
+				// Mini zone-coloured workout profile across the bottom with white playhead.
+				const double Total = FMath::Max(Plan.Seconds(), 1.0);
+				double Peak = 1.1;
+				for (const Veloverse::FWorkoutStep& S : Plan.Steps)
+				{
+					Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End));
+				}
+				const float Px0 = 12.f, Pw = W - 24.f, Foot = H - 12.f, Room = 34.f, Col = 2.f;
+				size_t SIdx = 0;
+				double StepStart = 0.0;
+				for (float Bx = 0.f; Bx < Pw; Bx += Col)
+				{
+					const double T = (Bx + Col * 0.5f) / Pw * Total;
+					while (SIdx + 1 < Plan.Steps.size() && T >= StepStart + Plan.Steps[SIdx].Seconds)
+					{
+						StepStart += Plan.Steps[SIdx].Seconds;
+						++SIdx;
+					}
+					const Veloverse::FWorkoutStep& S = Plan.Steps[SIdx];
+					const double Share = S.bFree ? 0.5 : S.At(T - StepStart);
+					const float Bar = FMath::Max(3.f, static_cast<float>(Share / Peak) * Room);
+					const bool bPast = T < Player.Elapsed();
+					const int32 Z = FMath::Clamp(R->Zone(static_cast<float>(Share * R->Ftp)), 0, 6);
+					const FLinearColor BarCol = S.bFree ? FLinearColor(0.95f, 0.94f, 0.92f, 0.3f)
+					                                    : Hex(ZoneHex[Z], bPast ? 0.35f : 0.95f);
+					P.Rect(Px0 + Bx, Foot - Bar, Col, Bar, BarCol);
+				}
+				const float PlayX = Px0 + Pw * FMath::Clamp(static_cast<float>(Player.Elapsed() / Total), 0.f, 1.f);
+				P.Rect(PlayX - 1.f, Foot - Room - 2.f, 2.f, Room + 4.f, FLinearColor::White);
+				return Layer + 10;
+			}
+		}
+
 		// Top accent bar & elapsed ride clock
 		P.Rect(0.f, 0.f, W, 6.f, ZoneCol);
 		const int32 Sec = FMath::Max(0, FMath::FloorToInt(R->Elapsed));
@@ -1768,7 +2800,15 @@ public:
 		const float Pct = Shown.Grade;
 		const FLinearColor GradeCol = Pct >= 5.f ? FLinearColor(0.95f, 0.45f, 0.18f, 1.f)
 		                                         : (Pct <= -2.f ? FLinearColor(0.32f, 0.78f, 0.96f, 1.f) : Ink);
-		Cell(10.f, 138.f, U::bImperial ? TEXT("MPH") : TEXT("KM/H"), FString::Printf(TEXT("%.1f"), Spd), Ink);
+		// 2x2 telemetry grid: BPM (replaces Speed when HR sensor connected), Cadence, Grade, Distance.
+		if (Shown.Hr > 0)
+		{
+			Cell(10.f, 138.f, TEXT("BPM"), FString::Printf(TEXT("%d"), Shown.Hr), Hex(0xFF6B6B));
+		}
+		else
+		{
+			Cell(10.f, 138.f, U::bImperial ? TEXT("MPH") : TEXT("KM/H"), FString::Printf(TEXT("%.1f"), Spd), Ink);
+		}
 		Cell(104.f, 138.f, TEXT("RPM"), FString::Printf(TEXT("%d"), Shown.Rpm), Ink);
 		Cell(10.f, 208.f, TEXT("GRADE"), FString::Printf(TEXT("%+.1f%%"), Pct), GradeCol);
 		Cell(104.f, 208.f, U::bImperial ? TEXT("MI") : TEXT("KM"), FString::Printf(TEXT("%.1f"), Dist), Ink);
@@ -1781,7 +2821,7 @@ private:
 	// usual head unit field), and its zone follows it, so the bar doesn't flicker on each stroke.
 	struct FShown
 	{
-		int32 Watts = 0, Rpm = 0, Zone = 0;
+		int32 Watts = 0, Rpm = 0, Zone = 0, Hr = 0;
 		float Speed = 0.f, Grade = 0.f, Distance = 0.f;
 	};
 	void Sample(const ARidePawn& R) const
@@ -1808,6 +2848,7 @@ private:
 		Shown.Watts = FMath::RoundToInt(Mean);
 		Shown.Zone = FMath::Clamp(R.Zone(Mean), 0, 6);
 		Shown.Rpm = FMath::RoundToInt(R.Reading.CadenceRpm);
+		Shown.Hr = R.Reading.HeartRateBpm > 0.0 ? FMath::RoundToInt(R.Reading.HeartRateBpm) : 0;
 		Shown.Speed = static_cast<float>(U::Speed(R.Speed));
 		Shown.Grade = R.Grade * 100.f;
 		Shown.Distance = static_cast<float>(U::Long(R.Ridden() / 100.0));
@@ -1897,6 +2938,7 @@ void ARidePawn::MakeBikeParts()
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, *FString::Printf(TEXT("Bike%s"), BikePartNames[Part]));
 		C->SetMobility(EComponentMobility::Movable);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->bCastContactShadow = true;
 		C->SetStaticMesh(Meshes[Part]);
 		C->SetupAttachment(Bike);
 		C->SetRelativeLocation(PartsOrigin);
@@ -1912,8 +2954,13 @@ void ARidePawn::MakeBikeParts()
 		BikeScreen->SetRelativeLocation(FVector(55.806f, 0.f, 90.589f));
 		BikeScreen->SetRelativeRotation(
 			FRotationMatrix::MakeFromXZ(FVector(-0.54464f, 0.f, 0.83867f), FVector(0.83867f, 0.f, 0.54464f)).Rotator());
-		BikeScreen->SetRelativeScale3D(FVector(0.0255f));
-		BikeScreen->SetSlateWidget(SNew(SBikeComputerWidget).Pawn(this));
+		// Drawn at twice its layout size, so the native-resolution copy over it (DrawBikeScreen)
+		// has the detail to stay sharp; the quad keeps its size.
+		BikeScreen->SetDrawSize(FVector2D(200.f, 280.f) * BikeScreenDpi);
+		BikeScreen->SetRelativeScale3D(FVector(0.0255f / BikeScreenDpi));
+		BikeScreen->SetTickWhenOffscreen(true);
+		BikeScreen->SetSlateWidget(
+			SNew(SDPIScaler).DPIScale(BikeScreenDpi)[SNew(SBikeComputerWidget).Pawn(this)]);
 		BikeScreen->RequestRedraw();
 	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE bike: %d parts"), BikeParts.Num());
@@ -1956,12 +3003,17 @@ void ARidePawn::PoseBike()
 		// Crank 0, and turning the same way (rider/README.md). RiderAnim wraps [59..60] back to 0.
 		const float Turned = FMath::Fmod(FMath::Fmod(Crank, 2.f * PI) + 2.f * PI, 2.f * PI) / (2.f * PI);
 		const float At = Turned * RiderLoop;
-		SyncRiderPose(RiderBody, At, RiderEffort);
+		// The takes' pelvis rolls with the stroke (Easy +-0.9 deg, Pedal +-1.5, Hard +-2.7), so the
+		// Motion level caps the effort blend as it scales the bike's own roll: Off rides Easy, Low
+		// at most Pedal. Each take is a whole fit, so the hands and feet stay on the bike.
+		static constexpr float EffortCap[4] = {0.f, 1.f, 2.f, 2.f};
+		const float Effort = FMath::Min(RiderEffort, EffortCap[Profile.MotionLevel()]);
+		SyncRiderPose(RiderBody, At, Effort);
 		if (RiderArms)
 		{
 			// Over the bars the arms hold one pose: the take's elbows swing with the stroke while the
 			// bars, carried with the camera, stay put, and the hands read as shaking on them (15 Nov).
-			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : RiderEffort);
+			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : Effort);
 		}
 		if (RiderArms && bArmsCockpit && ArmsTilt == 0.f)
 		{
@@ -2043,6 +3095,341 @@ void ARidePawn::MakeRider()
 	       Mesh->GetRefSkeleton().GetNum(), Takes.Num(), Loop->GetPlayLength(),
 	       bArmsCockpit ? TEXT("Cockpit") : TEXT("Pedal"), ArmsTilt);
 	ApplyKit();
+}
+
+void ARidePawn::SetupPacer(bool bWithLeadIn)
+{
+	// Destroy any previous pacer visual components cleanly.
+	for (FPacerVisual& V : PacerVisuals)
+	{
+		if (V.Rider)
+		{
+			V.Rider->DestroyComponent();
+		}
+		for (TObjectPtr<UStaticMeshComponent>& Part : V.Parts)
+		{
+			if (Part)
+			{
+				Part->DestroyComponent();
+			}
+		}
+		if (V.Bike)
+		{
+			V.Bike->DestroyComponent();
+		}
+	}
+	PacerVisuals.Reset();
+	if (!Track || Profile.PacerMode <= 0 || Automated() || (Workout.Active() && !Workout.Done()))
+	{
+		Pacer.Reset();
+		return;
+	}
+	Veloverse::FPacerConfig Cfg;
+	Cfg.Mode = Profile.PacerMode;
+	Cfg.TargetWkg = Profile.PacerWkg;
+	Cfg.bDynamic = Profile.bPacerDynamic;
+	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
+	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn);
+
+	TArray<UStaticMesh*> PartMeshes;
+	for (const TCHAR* Name : BikePartNames)
+	{
+		if (UStaticMesh* PM = MeshAt(*FString::Printf(TEXT("/Game/Rider/Bike/SM_Bike_%s.SM_Bike_%s"), Name, Name)))
+		{
+			PartMeshes.Add(PM);
+		}
+	}
+	const bool bUseParts = PartMeshes.Num() == PartCount;
+	UStaticMesh* BMesh = bUseParts ? nullptr : MeshAt(BikeMesh);
+	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
+	TArray<UAnimSequence*> Takes;
+	for (const TCHAR* Path : RiderTakes)
+	{
+		if (UAnimSequence* Seq = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+		{
+			Takes.Add(Seq);
+		}
+	}
+	// Legacy SM_Bike has its bottom bracket at X = -18 cm; animated SM_Bike_* parts use PartsOrigin.
+	static const FVector LegacyBikeRiderOffset(-18.f, 0.f, 0.f);
+	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
+	PacerVisuals.Reserve(static_cast<int32>(All.size()));
+	for (size_t I = 0; I < All.size(); ++I)
+	{
+		const Veloverse::FPacerRider& R = All[I];
+		FPacerVisual V;
+		V.Bike = NewObject<UStaticMeshComponent>(this);
+		V.Bike->SetMobility(EComponentMobility::Movable);
+		V.Bike->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		V.Bike->SetStaticMesh(BMesh);
+		V.Bike->SetUsingAbsoluteLocation(true);
+		V.Bike->SetUsingAbsoluteRotation(true);
+		V.Bike->SetUsingAbsoluteScale(true);
+		V.Bike->RegisterComponent();
+
+		if (bUseParts)
+		{
+			V.Parts.Reserve(PartCount);
+			for (int32 Part = 0; Part < PartCount; ++Part)
+			{
+				UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+				C->SetMobility(EComponentMobility::Movable);
+				C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				C->SetStaticMesh(PartMeshes[Part]);
+				C->SetupAttachment(V.Bike);
+				C->SetRelativeLocation(PartsOrigin);
+				C->RegisterComponent();
+				V.Parts.Add(C);
+			}
+		}
+
+		if (RMesh)
+		{
+			V.Rider = NewObject<USkeletalMeshComponent>(this);
+			V.Rider->SetMobility(EComponentMobility::Movable);
+			V.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			V.Rider->SetSkeletalMesh(RMesh);
+			V.Rider->SetupAttachment(V.Bike);
+			V.Rider->SetRelativeLocation(bUseParts ? PartsOrigin : LegacyBikeRiderOffset);
+			if (Takes.Num() > 0)
+			{
+				V.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+				V.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
+				V.Rider->bEnableUpdateRateOptimizations = false;
+				V.Rider->AddTickPrerequisiteActor(this);
+			}
+			// RegisterComponent() creates the AnimInstance; configure Takes afterwards!
+			V.Rider->RegisterComponent();
+			if (Takes.Num() > 0)
+			{
+				if (URiderAnim* Anim = Cast<URiderAnim>(V.Rider->GetAnimInstance()))
+				{
+					Anim->Takes = Takes;
+				}
+			}
+			// Distinct jersey per pacer rider (Lead Pacer wears the glowing HUD accent color).
+			// SK_Rider kit material is MI_Rider_Kit (C1 = jersey, C2 = accent stripe).
+			const FLinearColor JerseyCol =
+			    R.bLeader ? Profile.Accent()
+			              : Veloverse::Kit::Jerseys[R.JerseyIdx % std::size(Veloverse::Kit::Jerseys)].Colour;
+			const FLinearColor AccentCol = R.bLeader ? FLinearColor(0.95f, 0.95f, 0.95f, 1.f) : Profile.Accent();
+			const int32 NumMats = V.Rider->GetNumMaterials();
+			for (int32 M = 0; M < NumMats; ++M)
+			{
+				if (UMaterialInterface* Base = V.Rider->GetMaterial(M))
+				{
+					const FString MatName = Base->GetName();
+					if (MatName.Contains(TEXT("MI_Rider_Kit")) || MatName.Contains(TEXT("MI_Rider_Body")))
+					{
+						if (UMaterialInstanceDynamic* Dyn = V.Rider->CreateDynamicMaterialInstance(M, Base))
+						{
+							Dyn->SetVectorParameterValue(TEXT("C1"), JerseyCol);
+							Dyn->SetVectorParameterValue(TEXT("C2"), AccentCol);
+						}
+					}
+				}
+			}
+		}
+		PacerVisuals.Add(V);
+	}
+	PlacePacer();
+	UE_LOG(LogTemp, Display, TEXT("RIDE pacer: mode %d, %d riders @ %.1f W/kg (%s)"), Cfg.Mode,
+	       PacerVisuals.Num(), Cfg.TargetWkg, Cfg.bDynamic ? TEXT("dynamic") : TEXT("steady"));
+}
+
+void ARidePawn::PlacePacer()
+{
+	if (!Track || PacerVisuals.IsEmpty())
+	{
+		return;
+	}
+	const bool bShow = bStarted && !bOnBackdrop && PacerActive();
+	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
+	const int32 Count = FMath::Min(PacerVisuals.Num(), static_cast<int32>(All.size()));
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const Veloverse::FPacerRider& R = All[I];
+		FPacerVisual& V = PacerVisuals[I];
+		if (V.Bike)
+		{
+			V.Bike->SetVisibility(bShow, true);
+			if (!bShow)
+			{
+				continue;
+			}
+			const float S = Track->Wrap(static_cast<float>(R.DistanceCm));
+			const float S1 = Track->bClosed ? S : FMath::Min(S, FMath::Max(Track->Length() - 250.f, 0.f));
+			const float S2 = Track->Wrap(S1 + 250.f);
+			const FVector Pos = Track->Point(S, R.LaneCm, 0.f);
+			const FVector P1 = Track->Point(S1, R.LaneCm, 0.f);
+			const FVector Next = Track->Point(S2, R.LaneCm, 0.f);
+			const FVector Dir = Next - P1;
+			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
+			const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
+			const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
+			V.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
+			if (V.Parts.Num() == PartCount)
+			{
+				const double Round = 2.0 * PI * WheelRadius;
+				const float Spin = static_cast<float>(FMath::Fmod(FMath::Max(0.0, R.DistanceCm), Round) / WheelRadius);
+				const auto TurnPart = [&](int32 Part, const FVector& Pivot, float Angle)
+				{
+					const FQuat Rot(FVector::YAxisVector, Angle);
+					V.Parts[Part]->SetRelativeLocationAndRotation(PartsOrigin + Pivot - Rot.RotateVector(Pivot), Rot);
+				};
+				TurnPart(BikeWheelFront, FrontHub, Spin);
+				TurnPart(BikeWheelRear, RearHub, Spin);
+				const float CrankRad = (R.PedalPhase / FMath::Max(RiderLoop, 0.01f)) * 2.f * PI;
+				PosePedals(V.Parts, PartsOrigin, CrankRad);
+			}
+		}
+		if (V.Rider)
+		{
+			const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),
+			                                                       static_cast<float>(R.Watts / 75.0));
+			SyncRiderPose(V.Rider, R.PedalPhase, Effort);
+		}
+	}
+}
+
+void ARidePawn::SetupPrGhost()
+{
+	if (PrGhostVisual.Rider)
+	{
+		PrGhostVisual.Rider->DestroyComponent();
+		PrGhostVisual.Rider = nullptr;
+	}
+	if (PrGhostVisual.Bike)
+	{
+		PrGhostVisual.Bike->DestroyComponent();
+		PrGhostVisual.Bike = nullptr;
+	}
+	if (Automated())
+	{
+		return;
+	}
+	UStaticMesh* BMesh = MeshAt(BikeMesh);
+	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
+	PrGhostVisual.Bike = NewObject<UStaticMeshComponent>(this);
+	PrGhostVisual.Bike->SetMobility(EComponentMobility::Movable);
+	PrGhostVisual.Bike->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PrGhostVisual.Bike->SetCastShadow(false);
+	PrGhostVisual.Bike->SetStaticMesh(BMesh);
+	PrGhostVisual.Bike->SetUsingAbsoluteLocation(true);
+	PrGhostVisual.Bike->SetUsingAbsoluteRotation(true);
+	PrGhostVisual.Bike->SetUsingAbsoluteScale(true);
+	PrGhostVisual.Bike->SetVisibility(false, true);
+	PrGhostVisual.Bike->RegisterComponent();
+
+	const FLinearColor HoloCyan(0.18f, 0.85f, 1.0f, 1.f);
+	const FLinearColor HoloAccent(0.75f, 0.96f, 1.0f, 1.f);
+	const FLinearColor HoloDeep(0.08f, 0.45f, 0.65f, 1.f);
+	for (int32 M = 0; M < PrGhostVisual.Bike->GetNumMaterials(); ++M)
+	{
+		if (UMaterialInterface* Base = PrGhostVisual.Bike->GetMaterial(M))
+		{
+			if (UMaterialInstanceDynamic* Dyn = PrGhostVisual.Bike->CreateDynamicMaterialInstance(M, Base))
+			{
+				Dyn->SetVectorParameterValue(TEXT("Colour"), HoloCyan);
+				Dyn->SetVectorParameterValue(TEXT("BaseColor"), HoloCyan);
+			}
+		}
+	}
+	TArray<UAnimSequence*> GhostTakes;
+	for (const TCHAR* Path : RiderTakes)
+	{
+		if (UAnimSequence* Seq = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+		{
+			GhostTakes.Add(Seq);
+		}
+	}
+	static const FVector LegacyBikeRiderOffset(-18.f, 0.f, 0.f);
+	if (RMesh)
+	{
+		PrGhostVisual.Rider = NewObject<USkeletalMeshComponent>(this);
+		PrGhostVisual.Rider->SetMobility(EComponentMobility::Movable);
+		PrGhostVisual.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		PrGhostVisual.Rider->SetCastShadow(false);
+		PrGhostVisual.Rider->SetSkeletalMesh(RMesh);
+		PrGhostVisual.Rider->SetupAttachment(PrGhostVisual.Bike);
+		PrGhostVisual.Rider->SetRelativeLocation(LegacyBikeRiderOffset);
+		if (GhostTakes.Num() > 0)
+		{
+			PrGhostVisual.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			PrGhostVisual.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
+			PrGhostVisual.Rider->bEnableUpdateRateOptimizations = false;
+			PrGhostVisual.Rider->AddTickPrerequisiteActor(this);
+		}
+		PrGhostVisual.Rider->SetVisibility(false);
+		PrGhostVisual.Rider->RegisterComponent();
+		if (GhostTakes.Num() > 0)
+		{
+			if (URiderAnim* Anim = Cast<URiderAnim>(PrGhostVisual.Rider->GetAnimInstance()))
+			{
+				Anim->Takes = GhostTakes;
+			}
+		}
+		for (int32 M = 0; M < PrGhostVisual.Rider->GetNumMaterials(); ++M)
+		{
+			if (UMaterialInterface* Base = PrGhostVisual.Rider->GetMaterial(M))
+			{
+				if (UMaterialInstanceDynamic* Dyn = PrGhostVisual.Rider->CreateDynamicMaterialInstance(M, Base))
+				{
+					Dyn->SetVectorParameterValue(TEXT("C1"), HoloCyan);
+					Dyn->SetVectorParameterValue(TEXT("C2"), HoloAccent);
+					Dyn->SetVectorParameterValue(TEXT("C3"), HoloDeep);
+					Dyn->SetVectorParameterValue(TEXT("C4"), HoloAccent);
+					Dyn->SetVectorParameterValue(TEXT("C5"), HoloDeep);
+					Dyn->SetVectorParameterValue(TEXT("C6"), HoloCyan);
+					Dyn->SetVectorParameterValue(TEXT("C7"), HoloAccent);
+					Dyn->SetVectorParameterValue(TEXT("Colour"), HoloCyan);
+				}
+			}
+		}
+	}
+}
+
+void ARidePawn::PlacePrGhost(float Dt)
+{
+	if (!Track || !PrGhostVisual.Bike)
+	{
+		return;
+	}
+	TOptional<FRideSegments::FLive> Seg;
+	if (Profile.bPrGhost && bStarted && !bOnBackdrop && !bFinished)
+	{
+		Seg = Segments.Live(Distance / 100.0);
+	}
+	const bool bShow = Seg.IsSet() && Seg->bOn && Seg->GhostMetres.IsSet();
+	PrGhostVisual.Bike->SetVisibility(bShow, true);
+	if (!bShow)
+	{
+		return;
+	}
+	// Offset outward from the player's lane on L_World (KeepLeft < 0) so the ghost stays clear of
+	// left-lane Pacer riders, and clamp safely inside the road edges for any track.
+	const float GhostLaneCm = FMath::Clamp(-Track->KeepLeft + (Track->KeepLeft < 0.f ? 52.f : -52.f), -135.f, 135.f);
+	const float S = Track->Wrap(static_cast<float>(*Seg->GhostMetres * 100.0));
+	const float S1 = Track->bClosed ? S : FMath::Min(S, FMath::Max(Track->Length() - 250.f, 0.f));
+	const float S2 = Track->Wrap(S1 + 250.f);
+	const FVector Pos = Track->Point(S, GhostLaneCm, 0.f);
+	const FVector P1 = Track->Point(S1, GhostLaneCm, 0.f);
+	const FVector Next = Track->Point(S2, GhostLaneCm, 0.f);
+	const FVector Dir = Next - P1;
+	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
+	const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
+	const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
+	PrGhostVisual.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
+	if (PrGhostVisual.Rider)
+	{
+		if (!bPaused && Dt > 0.f)
+		{
+			GhostPedalPhase += Dt;
+		}
+		const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),
+		                                                       static_cast<float>(Seg->GhostWatts / 75.0));
+		SyncRiderPose(PrGhostVisual.Rider, GhostPedalPhase, Effort);
+	}
 }
 
 namespace
@@ -2129,7 +3516,7 @@ void ARidePawn::MakeKitPreview()
 	}
 	StudioCapture->ShowOnlyComponent(StudioRider);
 	// Three-point light, on channel 1 only: a warm key high on the camera's left, a cool rim from
-	// behind for the outline, and soft fills from the front/right over a pure-black studio backdrop.
+	// behind for the outline, and soft fills from the front/right, before a grey backdrop (below).
 	// Candelas, for the capture's fixed exposure (StudioCapture's look, below).
 	auto Light = [this](ULocalLightComponent* L, const FVector& At, float Candelas, const FLinearColor& Colour, bool bShadow)
 	{
@@ -2163,6 +3550,38 @@ void ARidePawn::MakeKitPreview()
 	UPointLightComponent* FrontFill = NewObject<UPointLightComponent>(this, TEXT("StudioFrontFill"));
 	FrontFill->SetSourceRadius(50.f);
 	Light(FrontFill, FVector(280.f, 220.f, 160.f), 22.f, FLinearColor(1.f, 0.96f, 0.92f), false);
+	// A neutral grey backdrop (the user, 30 Nov: "make the Kit preview background like gray or
+	// something more neutral"; it was the capture's pure black): a plane square to the camera,
+	// 3.2 m behind the rider and wide enough to fill the frame as the turntable turns. It's on
+	// lighting channel 2 with its own shadowless light from the camera, so the rider's lights
+	// neither reach it nor throw shadows on it, and it falls off gently toward the corners.
+	if (UStaticMesh* PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")))
+	{
+		const FVector Ahead = (StudioAim - StudioEye).GetSafeNormal();
+		StudioBackdrop = NewObject<UStaticMeshComponent>(this, TEXT("StudioBackdrop"));
+		StudioBackdrop->SetStaticMesh(PlaneMesh);
+		StudioBackdrop->SetMobility(EComponentMobility::Movable);
+		StudioBackdrop->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		StudioBackdrop->SetVisibleInSceneCaptureOnly(true);
+		StudioBackdrop->SetCastShadow(false);
+		StudioBackdrop->SetLightingChannels(false, false, true);
+		StudioBackdrop->SetupAttachment(Studio);
+		StudioBackdrop->SetRelativeLocationAndRotation(StudioAim + Ahead * 320.f, FRotationMatrix::MakeFromZ(-Ahead).Rotator());
+		StudioBackdrop->SetRelativeScale3D(FVector(14.f, 14.f, 1.f));
+		if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			UMaterialInstanceDynamic* Grey = UMaterialInstanceDynamic::Create(Base, this);
+			Grey->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.32f, 0.32f, 0.32f));
+			StudioBackdrop->SetMaterial(0, Grey);
+		}
+		StudioBackdrop->RegisterComponent();
+		StudioCapture->ShowOnlyComponent(StudioBackdrop);
+		UPointLightComponent* Wash = NewObject<UPointLightComponent>(this, TEXT("StudioBackdropWash"));
+		Wash->SetSourceRadius(100.f);
+		Light(Wash, StudioEye + FVector(0.f, 0.f, 60.f), 90.f, FLinearColor(1.f, 1.f, 1.f), false);
+		Wash->SetAttenuationRadius(2400.f);
+		Wash->SetLightingChannels(false, false, true);
+	}
 
 	StudioTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("StudioTarget"));
 	StudioTarget->RenderTargetFormat = RTF_RGBA8; // sRGB, for the capture's tone-mapped colour
@@ -2305,11 +3724,36 @@ void ARidePawn::TurnKitPreview(float Dt)
 
 void ARidePawn::PlaceRain(float Dt)
 {
-	// Riding into rain, the drops come at the rider: they fall at about 7 m/s, so from the bike they
-	// slant in from ahead by atan(speed / 7), 40 degrees at 21 km/h. Eased so a surge doesn't twitch
-	// them; held at 55 degrees (35 km/h), past which the shells no longer cover the view.
+	if (bUseRainParticles)
+	{
+		Rain->SetVisibility(false);
+		const FVector CamPos = Camera->GetComponentLocation();
+		const FVector CamFwd = Camera->GetForwardVector();
+		const FVector FwdRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
+		const FVector BikeVel = (bStarted && !bOnBackdrop) ? (FwdRoad * (Speed * 100.f)) : FVector::ZeroVector;
+		const FVector RoadAt = Bike ? Bike->GetComponentLocation() : (CamPos - FVector(0.f, 0.f, 150.f));
+		TArray<FVector> SpraySources;
+		if (bStarted && !bOnBackdrop && Bike && Bike->IsVisible())
+		{
+			SpraySources.Add(Bike->GetComponentLocation() - FwdRoad * 65.f + FVector(0.f, 0.f, 12.f));
+		}
+		if (PacerActive())
+		{
+			for (const FPacerVisual& PV : PacerVisuals)
+			{
+				if (PV.Bike && PV.Bike->IsVisible())
+				{
+					SpraySources.Add(PV.Bike->GetComponentLocation() - PV.Bike->GetForwardVector() * 65.f + FVector(0.f, 0.f, 12.f));
+				}
+			}
+		}
+		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, CurrentRain, CurrentSnow, CurrentWet, SpraySources);
+		return;
+	}
+	// Legacy fallback if M_RainDrop has not been generated yet.
+	const float MaxTilt = CurrentSnow > 0.5f ? 28.f : 55.f;
 	const float Want = bStarted && !bOnBackdrop ? FMath::RadiansToDegrees(FMath::Atan(Speed / 7.f)) : 0.f;
-	RainTilt = Dt > 0.f ? FMath::FInterpTo(RainTilt, FMath::Min(Want, 55.f), Dt, 2.f) : 0.f;
+	RainTilt = Dt > 0.f ? FMath::FInterpTo(RainTilt, FMath::Min(Want, MaxTilt), Dt, 2.f) : 0.f;
 	if (!Rain->IsVisible())
 	{
 		return;
@@ -2337,8 +3781,10 @@ float ARidePawn::RideLine(const URideTrack& On, float S) const
 	// A slow, uneven wander across the lane over 20-50 m, mostly within 5-8 cm and about 15 cm at
 	// most; tied to the distance, so it stops when the bike does. Two sines up to 34 cm read as a
 	// weave (the user, 14 Nov). Plus the inside of the bend (Apex). Steady eases back to KeepLeft.
-	const float Drift = Motion * (12.f * FMath::PerlinNoise1D(S / 5200.f + 3.f) + 6.f * FMath::PerlinNoise1D(S / 1900.f + 11.f));
-	return -On.KeepLeft + Drift + Apex;
+	// Wander fades it out in bends, so the line holds the inside instead of weaving through it.
+	const float Drift = Motion * Wander * (12.f * FMath::PerlinNoise1D(S / 5200.f + 3.f) + 6.f * FMath::PerlinNoise1D(S / 1900.f + 11.f));
+	const float BaseLane = -On.KeepLeft * (1.f - DirtCenterBlend);
+	return BaseLane + Drift + Apex;
 }
 
 TArray<ERideView> ARidePawn::Views() const
@@ -2487,7 +3933,8 @@ void ARidePawn::Docking(APlayerController& Player)
 	}
 	float Mx = 0.f, My = 0.f;
 	const bool bOnScreen = Size.Y > 0.0 && Player.GetMousePosition(Mx, My);
-	const float K = bOnScreen ? 720.f / static_cast<float>(Size.Y) : 0.f;
+	const float HudMul = FMath::Clamp(Profile.HudScale / 100.f, 0.7f, 1.25f) * 0.9f;
+	const float K = bOnScreen ? 720.f / (static_cast<float>(Size.Y) * HudMul) : 0.f;
 	const FVector2f Now(Mx * K, My * K);
 	if (bOnScreen && MouseAt.X >= 0.f && FVector2f::Distance(Now, MouseAt) > 0.5f)
 	{
@@ -2495,7 +3942,7 @@ void ARidePawn::Docking(APlayerController& Player)
 	}
 	MouseAt = bOnScreen ? Now : FVector2f(-1.f, -1.f);
 	const Veloverse::FDockLayout L =
-		Veloverse::LayoutDock(static_cast<float>(Size.X) * K, 720.f, Dock.Shown);
+		Veloverse::LayoutDock(static_cast<float>(Size.X) * K, 720.f / HudMul, Dock.Shown);
 	DockHover = bOnScreen ? L.Hit(Now.X, Now.Y) : -1;
 	const bool bHeld = Player.IsInputKeyDown(EKeys::LeftMouseButton) || Player.IsInputKeyDown(EKeys::RightMouseButton);
 	if (Player.WasInputKeyJustPressed(EKeys::LeftMouseButton) || Player.WasInputKeyJustPressed(EKeys::RightMouseButton))
@@ -2599,7 +4046,8 @@ void ARidePawn::ApplyWeather()
 	// The automated stills keep the level's light, which is what they review, unless their profile
 	// names a time of day: then they ride the rider's sky, so QA can see the evening a rider picks.
 	const bool bQaSky = Automated() && Profile.TimeOfDay == 0;
-	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0);
+	const bool bAutoDay = !Automated() && Profile.TimeOfDay == 0;
+	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0 && !bAutoDay);
 	if (!Track || (Track->Weather.Num() == 0 && bQaSky))
 	{
 		return;
@@ -2619,30 +4067,84 @@ void ARidePawn::ApplyWeather()
 		W.Sky = 0.95f;
 		Azimuth = 110.f;
 	}
-	if (!bOwn)
+	int32 EffectiveDayPart = Profile.TimeOfDay;
+	if (bAutoDay)
+	{
+		// Dynamic daylight progression in Auto mode (the user, 1 Dec): a 75-minute ride glides
+		// smoothly from crisp morning (14 deg) -> bright midday (42 deg at ~28 min) -> warm
+		// golden-hour evening (10 deg at ~62 min) and wraps gently back toward morning.
+		const float Phase = FMath::Fmod(FMath::Max(0.f, Elapsed) / (75.f * 60.f), 1.f);
+		if (Phase < 0.38f)
+		{
+			const float T = FMath::SmoothStep(0.f, 0.38f, Phase);
+			W.Elevation = FMath::Lerp(14.f, 42.f, T);
+			Azimuth += FMath::Lerp(-65.f, 0.f, T);
+			EffectiveDayPart = T < 0.45f ? 1 : 2;
+		}
+		else if (Phase < 0.84f)
+		{
+			const float T = FMath::SmoothStep(0.38f, 0.84f, Phase);
+			W.Elevation = FMath::Lerp(42.f, 10.f, T);
+			Azimuth += FMath::Lerp(0.f, 65.f, T);
+			EffectiveDayPart = T > 0.60f ? 3 : 2;
+		}
+		else
+		{
+			const float T = FMath::SmoothStep(0.84f, 1.f, Phase);
+			W.Elevation = FMath::Lerp(10.f, 14.f, T);
+			Azimuth += FMath::Lerp(65.f, -65.f, T);
+			EffectiveDayPart = T < 0.5f ? 3 : 1;
+		}
+		if (Profile.Weather != 0)
+		{
+			Overrule(W, Azimuth, Profile.Weather, 0);
+		}
+	}
+	else if (!bOwn)
 	{
 		Overrule(W, Azimuth, Profile.Weather, Profile.TimeOfDay);
 	}
+	SunHigh = W.Elevation;
+	DayPart = bOwn ? 0 : EffectiveDayPart;
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
-	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : Profile.TimeOfDay, W.Elevation);
+	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
+	bool bInFrostholm = false;
+	if (Track && !Track->Stretches.IsEmpty())
+	{
+		const double LenM = FMath::Max(Track->Length() / 100.0, 1.0);
+		const double WrapM = FMath::Fmod(FMath::Fmod(Distance / 100.0, LenM) + LenM, LenM);
+		FString StretchName = Track->Stretches[0].Name;
+		for (const FRideStretch& Stretch : Track->Stretches)
+		{
+			if (Stretch.Metres <= WrapM)
+			{
+				StretchName = Stretch.Name;
+			}
+		}
+		bInFrostholm = StretchName.Contains(TEXT("Frost"));
+	}
+	CurrentSnow = (W.Rain > 0.001f && bInFrostholm) ? 1.f : 0.f;
+	const float EffWet = CurrentSnow > 0.5f ? W.Wet * 0.25f : W.Wet;
 	if (Track->Collection)
 	{
 		if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Track->Collection))
 		{
 			Values->SetScalarParameterValue(TEXT("Rain"), W.Rain);
-			Values->SetScalarParameterValue(TEXT("Wet"), W.Wet);
+			Values->SetScalarParameterValue(TEXT("Wet"), EffWet);
+			Values->SetScalarParameterValue(TEXT("Snow"), CurrentSnow);
 		}
 	}
 	CurrentRain = W.Rain;
-	CurrentWet = W.Wet;
-	// The shells cost a translucent pass over the whole screen: draw them only while it rains.
-	Rain->SetVisibility(W.Rain > 0.001f);
+	CurrentWet = EffWet;
+	// Legacy rain shells only draw if 3D RainParticles is not active.
+	Rain->SetVisibility(!bUseRainParticles && W.Rain > 0.001f);
 	const float ClearLux = W.Elevation <= 18.f ? 70000.f : 58000.f;
 	const float Cloud = FMath::Clamp(1.f - W.Lux / ClearLux, 0.f, 1.f);
 	const float Thick = FMath::Pow(Cloud, 1.5f);
 	if (Sun.IsValid())
 	{
 		Sun->SetIntensity(W.Lux);
+		SunLux = W.Lux;
 		Sun->SetVolumetricScatteringIntensity(D.Shafts);
 		Sun->SetUseTemperature(true);
 		Sun->SetTemperature(D.Temperature);
@@ -2667,6 +4169,26 @@ void ARidePawn::ApplyWeather()
 			UE_LOG(LogTemp, Display, TEXT("RIDE sun turned to %.1f high, %.0f round"), W.Elevation, Azimuth);
 		}
 	}
+	// The street and trail lamps (MPC_Grass "Lamps", climb_world's lamp glass): lit while the sun
+	// is low, so on a morning (10 degrees) and an evening (13) but not at midday (40), and half lit
+	// under a thick cloud. The user (30 Nov): "Can we turn the lamp lights on in morning and
+	// evening times."
+	{
+		const float Low = 1.f - FMath::SmoothStep(16.f, 24.f, W.Elevation);
+		const float Lamps = FMath::Max(Low, 0.5f * Thick);
+		if (!FMath::IsNearlyEqual(Lamps, LampsSet, 0.01f))
+		{
+			if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, GrassCollection))
+			{
+				if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Collection))
+				{
+					Values->SetScalarParameterValue(TEXT("Lamps"), Lamps);
+					LampsSet = Lamps;
+					UE_LOG(LogTemp, Display, TEXT("RIDE lamps %.2f at a sun %.1f high"), Lamps, W.Elevation);
+				}
+			}
+		}
+	}
 	// An overcast sky is grey-white to the zenith, not blue: thin Rayleigh scattering and thicken haze
 	// under cloud, while deepening clear/golden-hour sky luminance so it never washes pale white.
 	if (Atmosphere.IsValid())
@@ -2689,7 +4211,14 @@ void ARidePawn::ApplyWeather()
 	}
 	if (SkyLight.IsValid())
 	{
-		SkyLight->SetIntensity(W.Sky);
+		// At low sun (morning/evening, <=18 deg) under clear sky, the sky dome is dimmer while the
+		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
+		// fill smoothly at low sun so shaded riders and woods stay readable without flattening midday.
+		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
+		const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.15f;
+		float SkyMul = 1.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
+		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
 		SkyLight->SetLightColor(D.SkyTint);
 	}
 	if (Fog.IsValid())
@@ -2720,8 +4249,33 @@ void ARidePawn::ApplyWeather()
 		const float Ev = FMath::Log2((W.Lux + 8000.f * W.Sky) / 2.5f);
 		Post->Settings.bOverride_AutoExposureMinBrightness = true;
 		Post->Settings.bOverride_AutoExposureMaxBrightness = true;
-		Post->Settings.AutoExposureMinBrightness = Ev - 3.8f;
+		// Under cloud the sky term over-reads the light by stops (8000 lux a unit of a grey sky), and
+		// the floor held a rain morning near black with the headlight on (Gemini, 27 Nov): let the
+		// exposure open up to three stops further as the cloud thickens.
+		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 4.5f * Thick;
 		Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
+	}
+	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
+	// the land dim. Open up under cloud, most at midday and least at a low sun, so an overcast noon
+	// reads bright and its morning and evening keep their gloom. -RideCloudLift= sets the midday stop.
+	{
+		float Noon = 1.0f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideCloudLift="), Noon);
+		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.75f, 1.f), W.Elevation);
+		// Low-sun clear sky: +0.75 EV keeps sunlit morning asphalt unclipped while sky fill opens shade.
+		float Eve = 0.75f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
+		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
+		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
+		const float Lift = Noon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f);
+		if (Camera && !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f))
+		{
+			CloudLift = Lift;
+			FPostProcessSettings Plain;
+			CameraLook(Plain);
+			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
+			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud and evening lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
+		}
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known
 	// (LightBikeScreen).
@@ -2749,4 +4303,227 @@ void ARidePawn::LightBikeScreen(float Dt)
 	const float Gain = Exposure > 0.f ? FMath::FInterpTo(ShownScreenGain, Want, Dt, 8.f) : Want;
 	ShownScreenGain = Gain;
 	BikeScreen->SetTintColorAndOpacity(FLinearColor(Gain, Gain, Gain, 1.f));
+}
+
+void ARidePawn::DrawBikeScreen(UCanvas* Canvas) const
+{
+	// The screen in the scene is drawn at the screen percentage and upscaled with the world, which
+	// blurs its small text (the user, 1 Dec: "if its slightly blurry its much harder to read").
+	// So its render target is drawn again over it by the HUD at the display's own resolution,
+	// on the quad's projected corners. LightBikeScreen holds the scene copy at one brightness on
+	// the display; this copy is past the tone mapper, so it takes that brightness directly.
+	if (!Canvas || !BikeScreen || !BikeScreen->IsVisible())
+	{
+		return;
+	}
+	UTextureRenderTarget2D* Target = BikeScreen->GetRenderTarget();
+	if (!Target || !Target->GetResource())
+	{
+		return;
+	}
+	// The quad's corners in the component's space, as FWidget3DSceneProxy builds it: U runs to
+	// -Y and V to -Z about the pivot.
+	const FVector2D Size = BikeScreen->GetCurrentDrawSize();
+	const FVector2D Pivot = BikeScreen->GetPivot();
+	const FTransform& ToWorld = BikeScreen->GetComponentTransform();
+	FVector2D Corner[4];
+	const FVector2D Uv[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const FVector Local(0.f, Size.X * (Pivot.X - Uv[K].X), Size.Y * (Pivot.Y - Uv[K].Y));
+		const FVector OnScreen = Canvas->Project(ToWorld.TransformPosition(Local));
+		if (OnScreen.Z <= 0.f)
+		{
+			return; // behind the camera
+		}
+		Corner[K] = FVector2D(OnScreen.X, OnScreen.Y);
+	}
+	constexpr float Shown = 0.85f;
+	const FLinearColor Tint(Shown, Shown, Shown, 1.f);
+	TArray<FCanvasUVTri> Tris;
+	const int32 Fan[2][3] = {{0, 1, 2}, {0, 2, 3}};
+	for (const auto& F : Fan)
+	{
+		FCanvasUVTri& Tri = Tris.AddDefaulted_GetRef();
+		Tri.V0_Pos = Corner[F[0]], Tri.V0_UV = Uv[F[0]], Tri.V0_Color = Tint;
+		Tri.V1_Pos = Corner[F[1]], Tri.V1_UV = Uv[F[1]], Tri.V1_Color = Tint;
+		Tri.V2_Pos = Corner[F[2]], Tri.V2_UV = Uv[F[2]], Tri.V2_Color = Tint;
+	}
+	FCanvasTriangleItem Item(Tris, Target->GetResource());
+	Item.BlendMode = SE_BLEND_Opaque;
+	Canvas->DrawItem(Item);
+}
+
+void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
+{
+	if (!Headlight)
+	{
+		return;
+	}
+	if (!ExposureWatch.IsValid())
+	{
+		ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
+	}
+	const float Exposure = ExposureWatch->Get();
+	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
+	// Only switch the bike headlight on in low light (evening, overcast/rain, sun < 9 deg, or a
+	// genuinely dark scene), not as an always-on daytime light (user feedback, 1 Dec).
+	const float DarkThresh = 2200.f;
+	const bool bLowLight = (Profile.TimeOfDay == 3) || (Profile.Weather >= 2) || (SunHigh < 9.f) || (SceneLum < DarkThresh);
+	const bool bWantLight = !bOnBackdrop && bLowLight;
+	const float TargetAlpha = bWantLight ? 1.f : 0.f;
+	if (bWantLight != bHeadlightWanted)
+	{
+		bHeadlightWanted = bWantLight;
+		UE_LOG(LogTemp, Display, TEXT("RIDE headlight %s: lamps %.2f, sun %.1f, scene %.0f (dark under %.0f)%s"),
+		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SunHigh, SceneLum, DarkThresh,
+		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
+	}
+	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
+	// Tasteful 2,200 cd commuter beam (16,000 cd blew out foreground tarmac to pure white in dusk).
+	const float PeakCandelas = FMath::Max(0.f, 2200.f * HeadlightGain);
+	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
+	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
+	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
+	if (HeadlightAlpha > 0.99f && !bHeadlightLevelLogged)
+	{
+		bHeadlightLevelLogged = true;
+		UE_LOG(LogTemp, Display,
+		       TEXT("RIDE headlight level: %.0f cd (gain %.2f x sun %.0f lux), set %.0f, units %d, radius %.0f cm"),
+		       PeakCandelas, HeadlightGain, SunLux, Headlight->Intensity, (int32)Headlight->IntensityUnits,
+		       Headlight->AttenuationRadius);
+	}
+}
+
+void ARidePawn::UpdateLampLights(float Dt)
+{
+	// The lamps' bulbs: the trail's swan necks (M_TrailGlow) and the city's iron lamps
+	// (M_LampBulb), instances in the level's feature and trail groups. Retry every 5 s if none
+	// were streamed in yet (e.g. starting outside Harbor and riding into town).
+	if (!bLampsFound)
+	{
+		LampPickTimer -= Dt;
+		if (LampPickTimer > 0.f)
+		{
+			return;
+		}
+		LampPickTimer = 5.f;
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		{
+			TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(*It);
+			for (UInstancedStaticMeshComponent* Group : Groups)
+			{
+				const UMaterialInterface* Glass = Group ? Group->GetMaterial(0) : nullptr;
+				const FString Name = Glass ? Glass->GetName() : FString();
+				if (!Name.Contains(TEXT("M_TrailGlow")) && !Name.Contains(TEXT("M_LampBulb")))
+				{
+					continue;
+				}
+				const UStaticMesh* Mesh = Group->GetStaticMesh();
+				const FVector LocalCenter = Mesh ? Mesh->GetBoundingBox().GetCenter() : FVector::ZeroVector;
+				for (int32 I = 0; I < Group->GetInstanceCount(); ++I)
+				{
+					FTransform T;
+					if (Group->GetInstanceTransform(I, T, true))
+					{
+						LampBulbs.Add(T.TransformPosition(LocalCenter));
+					}
+				}
+			}
+		}
+		if (LampBulbs.IsEmpty())
+		{
+			return;
+		}
+		bLampsFound = true;
+		LampPickTimer = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideLampCd="), LampCandelas);
+		FParse::Value(FCommandLine::Get(), TEXT("RideHeadlightGain="), HeadlightGain);
+		constexpr int32 Lights = 10;
+		for (int32 I = 0; I < Lights && LampBulbs.Num() > 0; ++I)
+		{
+			USpotLightComponent* L = NewObject<USpotLightComponent>(this);
+			L->SetMobility(EComponentMobility::Movable);
+			L->SetupAttachment(RootComponent);
+			L->SetUsingAbsoluteLocation(true);
+			L->SetUsingAbsoluteRotation(true);
+			L->SetIntensityUnits(ELightUnits::Candelas);
+			L->SetIntensity(0.f);
+			// Warm, as the glass: an old sodium-ish white, not the headlight's cool LED.
+			L->SetLightColor(FLinearColor(1.0f, 0.78f, 0.52f));
+			L->SetInnerConeAngle(38.f);
+			L->SetOuterConeAngle(76.f);
+			L->SetAttenuationRadius(3200.f);
+			L->SetSourceRadius(12.f);
+			L->SetVolumetricScatteringIntensity(1.2f); // a glow in the rain and haze under each lamp
+			L->SetCastShadows(false);
+			L->SetVisibility(false);
+			L->SetWorldRotation(FRotator(-90.f, 0.f, 0.f));
+			L->RegisterComponent();
+			LampLights.Add(L);
+			LampLightOf.Add(INDEX_NONE);
+			LampLightAlpha.Add(0.f);
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE lamp lights: %d bulbs, %d lights at %.0f cd"), LampBulbs.Num(),
+		       LampLights.Num(), LampCandelas);
+	}
+	if (LampLights.Num() == 0)
+	{
+		return;
+	}
+	const float On = bOnBackdrop ? 0.f : FMath::Clamp(LampsSet, 0.f, 1.f);
+	// The nearest lamps within 90 m, picked four times a second. A light keeps its lamp while it
+	// stays among them, and a lamp fades in from 90 m to 60 m, so a swap at the edge doesn't pop.
+	constexpr float Reach = 9000.f, Full = 6000.f;
+	const FVector Here = GetActorLocation();
+	LampPickTimer -= Dt;
+	if (On > 0.f && LampPickTimer <= 0.f)
+	{
+		LampPickTimer = 0.25f;
+		TArray<TPair<float, int32>> Near;
+		for (int32 I = 0; I < LampBulbs.Num(); ++I)
+		{
+			const float D2 = FVector::DistSquared(LampBulbs[I], Here);
+			if (D2 < Reach * Reach)
+			{
+				Near.Emplace(D2, I);
+			}
+		}
+		Near.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key < B.Key; });
+		Near.SetNum(FMath::Min(Near.Num(), LampLights.Num()));
+		TSet<int32> Wanted;
+		for (const TPair<float, int32>& N : Near)
+		{
+			Wanted.Add(N.Value);
+		}
+		for (int32 L = 0; L < LampLights.Num(); ++L)
+		{
+			if (LampLightOf[L] != INDEX_NONE && !Wanted.Remove(LampLightOf[L]))
+			{
+				LampLightOf[L] = INDEX_NONE;
+			}
+		}
+		for (int32 L = 0; L < LampLights.Num() && Wanted.Num() > 0; ++L)
+		{
+			if (LampLightOf[L] == INDEX_NONE)
+			{
+				const int32 Lamp = *Wanted.CreateConstIterator();
+				Wanted.Remove(Lamp);
+				LampLightOf[L] = Lamp;
+				LampLightAlpha[L] = 0.f;
+				// Just under the glass, so the head doesn't catch the brightest of its own light.
+				LampLights[L]->SetWorldLocation(LampBulbs[Lamp] - FVector(0.f, 0.f, 25.f));
+			}
+		}
+	}
+	for (int32 L = 0; L < LampLights.Num(); ++L)
+	{
+		const int32 Lamp = LampLightOf[L];
+		const float Edge = Lamp == INDEX_NONE ? 0.f
+			: 1.f - FMath::SmoothStep(float(Full), float(Reach), float(FVector::Dist(LampBulbs[Lamp], Here)));
+		LampLightAlpha[L] = FMath::Lerp(LampLightAlpha[L], Lamp == INDEX_NONE ? 0.f : 1.f, 1.f - FMath::Exp(-Dt / 0.4f));
+		const float A = On * Edge * LampLightAlpha[L];
+		LampLights[L]->SetIntensity(LampCandelas * A);
+		LampLights[L]->SetVisibility(A > 0.01f);
+	}
 }

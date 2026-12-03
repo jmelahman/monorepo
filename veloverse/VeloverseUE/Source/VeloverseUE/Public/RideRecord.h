@@ -22,6 +22,7 @@ struct FRideProfile
 	// The settings that ride with the rider (the screen's own are in GameUserSettings.ini).
 	bool bImperial = false;    // miles, mph and feet (Units.h)
 	float Fov = 61.f;          // the view's width, degrees: a 20 mm lens
+	float HudScale = 100.f;    // on-screen HUD & dock scale, % of 0.90x base (70..125)
 	float Difficulty = 100.f;  // the share of the road's gradient the trainer gives, %
 	bool bErg = true;          // a workout's targets go to the trainer
 	int32 Weather = 0;         // 0 the route's own, 1 clear, 2 overcast, 3 rain
@@ -46,7 +47,7 @@ struct FRideProfile
 		BikeSway = BikeVals[I];
 		HeadSway = HeadVals[I];
 	}
-	int32 View = 0;            // ERideView: the eyes, over the bars, behind, or steady
+	int32 View = 2;            // ERideView: 0 Eyes, 1 Cockpit, 2 Chase (default third-person), 3 Steady
 	bool bHud = true;          // the ride's panels shown (the dock's H)
 	bool bBikeComputer = true; // optional out-front GPS cycling computer on the stem
 	bool bGraphs = false;      // power and heart rate across the foot of the screen (G)
@@ -56,6 +57,40 @@ struct FRideProfile
 	float AmbienceVolume = 100.f;// 0..100% coastal surf & park/forest birdsong
 	int32 GraphicsQuality = 2;   // 0 Low, 1 Medium, 2 High (default), 3 Epic; -1 custom
 	int32 Upscaling = 1;         // 0 Off (100%), 1 Quality (75%), 2 Balanced (67%), 3 Performance (50%)
+	int32 PacerMode = 0;         // 0 Off, 1 Solo, 2 Small group (5), 3 Peloton (10)
+	float PacerWkg = 2.0f;       // 1.0 .. 4.5 W/kg target for the RoboPacer
+	bool bPacerDynamic = true;   // true: +14% climbs / -12% descents; false: steady W/kg
+	bool bPrGhost = true;        // 3D HoloReplay ghost of your personal best on timed climbs
+	FString ActivePlanId;        // active multi-week TrainingPlan id (empty = none)
+	int32 ActivePlanDone = 0;    // legacy count (synced with ActivePlanMask for backward compatibility)
+	uint64 ActivePlanMask = 0;   // bitmask of completed sessions (supports out-of-order completion)
+	bool IsPlanSessionDone(int32 Idx) const { return Idx >= 0 && Idx < 64 && ((ActivePlanMask & (uint64{1} << Idx)) != 0); }
+	void SetPlanSessionDone(int32 Idx, bool bDone)
+	{
+		if (Idx >= 0 && Idx < 64)
+		{
+			if (bDone) ActivePlanMask |= (uint64{1} << Idx);
+			else ActivePlanMask &= ~(uint64{1} << Idx);
+			ActivePlanDone = PlanCompletedCount(64);
+		}
+	}
+	int32 PlanCompletedCount(int32 Total) const
+	{
+		int32 Count = 0;
+		for (int32 I = 0; I < FMath::Min(Total, 64); ++I)
+		{
+			if (IsPlanSessionDone(I)) ++Count;
+		}
+		return Count;
+	}
+	int32 NextPlanSession(int32 Total) const
+	{
+		for (int32 I = 0; I < FMath::Min(Total, 64); ++I)
+		{
+			if (!IsPlanSessionDone(I)) return I;
+		}
+		return Total;
+	}
 	// The rider's look (RiderKit.h): a swatch per part, -1 for the rider's own colour (Settings > Kit).
 	int32 Kit[Veloverse::Kit::Parts] = {-1, -1, -1, -1, -1, -1, -1, -1};
 
@@ -116,7 +151,20 @@ public:
 	static TArray<FRideEntry> History();
 	// One saved ride's samples, a second apart; empty if it can't be read.
 	static std::vector<Veloverse::FSample> LoadSamples(const FString& File);
-	static FString RidesFolder(); // ~/.config/Veloverse/Rides
+	static FString RidesFolder();  // ~/.config/Veloverse/Rides
+	static FString ImportFolder(); // ~/.config/Veloverse/Import (drop Zwift/Garmin .fit or .gpx here)
+
+	// Import .fit and .gpx rides from ImportFolder() (and ~/Documents/Zwift/Activities if present).
+	// Deduplicates by start timestamp so repeated imports never duplicate rides.
+	static int32 ImportRides(const FRideProfile& Profile, int32& OutSkipped);
+
+	// Export a saved ride to a .gpx file beside its .json/.fit; returns the .gpx path or "".
+	static FString ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started);
+
+	// Upload a saved ride's .fit file to Strava via API (if ~/.config/Veloverse/strava.json has a token),
+	// or open Strava's upload page + reveal the .fit file's folder when unconfigured.
+	static void UploadToStrava(const FString& RideJsonFile, const FString& RouteTitle,
+	                           TFunction<void(bool bOk, FString Message)> OnDone);
 
 private:
 	std::vector<Veloverse::FSample> Recorded;

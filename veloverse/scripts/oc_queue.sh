@@ -87,8 +87,12 @@ run)
 		# The oc server's own editor (ue_run.sh oc_server.py) stays up between jobs: not a build.
 		# Nor is a shell whose line queues a step (`oc_queue.sh add` with its heredoc): one that
 		# then ran the queue blocked its own runner for 20 minutes (g6s, 24 Nov).
+		# So is an editor job whose client has gone: a runner killed by its own timeout left
+		# h4g's look running in the editor, and the next step's restart would have cut it off.
 		while pgrep -af "scripts/oc.py |scripts/ue_run.sh|UnrealEditor-Cmd" |
-			grep -v -e oc_server.py -e "oc_queue.sh add" | grep -q .; do
+			grep -v -e oc_server.py -e "oc_queue.sh add" | grep -q . ||
+			compgen -G "$Q/../jobs/*.running" >/dev/null ||
+			compgen -G "$Q/../jobs/*.queued" >/dev/null; do
 			sleep 20 &
 			wait $!
 		done

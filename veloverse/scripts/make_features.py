@@ -19,6 +19,8 @@ weights.npz and world.json):
 It also draws features.png, the placements over the ground, to check by eye.
 """
 
+import base64
+import io
 import json
 import math
 import os
@@ -26,6 +28,8 @@ import shutil
 import sys
 
 import numpy as np
+import shapely
+import shapely.ops
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -34,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import itertools
 
 import gltf_writer
+import road_network
 
 PLAN = os.environ.get("OC_PLAN", "/workspace/ue/world_gen/hub")
 SRC = os.environ.get("OC_SRC", "/workspace/ue/world_gen/ride_hub")
@@ -42,6 +47,8 @@ MS = "/Game/Megascans"
 ROAD_HALF = 3.2  # m, make_island.ROAD_HALF: the bridge deck's road
 PAINTS = {
     "concrete": [0.42, 0.41, 0.38, 0.85, 0.0],
+    "joint": [0.16, 0.155, 0.145, 0.95, 0.0],  # the sidewalk's tooled joints
+    "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
     "steel": [0.36, 0.37, 0.38, 0.5, 0.8],
     "cable": [0.06, 0.06, 0.06, 0.6, 0.3],
@@ -50,9 +57,10 @@ PAINTS = {
     "navy": [0.03, 0.06, 0.16, 0.5, 0.0],
     "green": [0.04, 0.16, 0.08, 0.55, 0.0],
     "glass": [0.05, 0.07, 0.08, 0.1, 0.0],
-    "warm_glass": [0.95, 0.68, 0.32, 0.15, 0.0],
+    "warm_glass": [0.09, 0.11, 0.13, 0.12, 0.12],
     "copper": [0.18, 0.34, 0.28, 0.42, 0.72],
     "deck": [0.32, 0.25, 0.17, 0.85, 0.0],
+    "asphalt": [0.045, 0.045, 0.047, 0.92, 0.0],  # the city's streets
 }
 
 
@@ -60,18 +68,36 @@ def ms(biome, slug):
     return f"{MS}/{biome}/{slug}/SM_{slug}"
 
 
-# Rocks by biome: (Megascans key, its size m (index.json max_size), scale range, nearest to the
+WINTER_ROCKS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Rocks"
+WINTER_PROPS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Props"
+WINTER_TREES = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees"
+WINTER_GRASS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Grasses"
+COAST_CLIFFS = "/Game/Coast_Dunes_Environment_Set/Cliffs/Meshes"
+COAST_FENCES = "/Game/Coast_Dunes_Environment_Set/Fences/Meshes"
+COAST_DETAILS = "/Game/Coast_Dunes_Environment_Set/Details/Meshes"
+ROCK_PACK = "/Game/Rock_Pack/Mesh/Low"
+DZ_TREES = "/Game/DZ_Assets/DZ_Trees/Meshes"
+EURO_PROPS = "/Game/European_Col_Traffic_Props_vol2/Meshes"
+DEKO_PROPS = "/Game/Deko_MatrixDemo/City/Meshes"
+CITY_PROPS = "/Game/ModernCityEnvironment01/Meshes"
+MEADOW_FLOWERS = "/Game/PN_MeadowFlowers/Meshes/flowerMesh"
+COAST_FOLIAGE = "/Game/Coast_Dunes_Environment_Set/Foliage/Meshes"
+
+
+# Rocks by biome: (mesh path, its size m, scale range, nearest to the
 # road m, how many per km of road, wants steep ground, wants high ground).
 ROCKS = {
     "mountain": [
         (ms("mountain", "massive_tundra_rock_formation"), 26.0, (0.5, 1.1), 90, 2.0, 1, 1),
         (ms("mountain", "sharp_cliff"), 19.0, (0.6, 1.0), 70, 1.2, 1, 0),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8), 12, 6.0, 0, 0),
-        (ms("mountain", "limestone_rocks"), 2.3, (1.0, 2.4), 10, 6.0, 0, 0),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.5, 1.1), 20, 3.0, 0, 0),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8), 12, 5.0, 0, 0),
+        (ms("mountain", "limestone_rocks"), 2.3, (1.0, 2.4), 10, 5.0, 0, 0),
     ],
     "heath": [  # the moor's tors: tundra outcrops cut down, and boulders strewn about them
         (ms("mountain", "massive_tundra_rock_formation"), 26.0, (0.22, 0.42), 60, 2.5, 0, 1),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.7, 1.5), 12, 7.0, 0, 1),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.4, 0.9), 22, 2.5, 0, 1),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.7, 1.5), 12, 6.0, 0, 1),
         (ms("mountain", "icelandic_rock_plates"), 6.4, (0.6, 1.2), 25, 2.0, 0, 0),
     ],
     "forest": [
@@ -79,23 +105,22 @@ ROCKS = {
         (ms("forest", "nordic_forest_cluster_rock_medium"), 2.6, (1.0, 2.0), 10, 4.0, 0, 0),
         (ms("forest", "nordic_forest_cliff_large"), 13.3, (0.6, 1.0), 50, 0.8, 1, 0),
     ],
-    "desert": [
-        # Gap 6 (wf_70000, v59): at 30-58 m the mesas read as boulders and the 1.5-3.5 m
-        # boulders, six a km, as bricks on the sand. Mesas now stand 60-130 m across, 350 m out.
-        (ms("desert", "huge_canyon_sandstone_mesa"), 16.6, (3.6, 7.8), 350, 1.2, 0, 0),
-        (ms("desert", "canyon_sandstone_hoodoo"), 20.9, (0.8, 1.6), 70, 1.2, 0, 0),
-        (ms("desert", "desert_western_spire_layered_xl_04"), 27.9, (0.5, 0.9), 80, 0.8, 0, 0),
-        (ms("desert", "sandstone_rock_formation"), 3.6, (1.6, 3.6), 14, 4.0, 0, 0),
-        (ms("desert", "canyon_sandstone_boulder"), 1.0, (2.0, 4.0), 10, 2.5, 0, 0),
-        (ms("desert", "desert_western_cluster_rock_medium_05"), 3.0, (1.0, 2.0), 10, 3.0, 0, 0),
+    "snow": [
+        # Frostholm: ANGRY_MESH snow-capped boulders + dark volcanic crags (no mossy rocks!).
+        (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.7, 1.4), 120, 1.0, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (0.8, 1.6), 35, 2.5, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (0.9, 1.8), 14, 4.0, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.9, 1.8), 14, 4.0, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (1.0, 2.0), 12, 3.5, 0, 0),
     ],
     "meadow": [
         (ms("forest", "mossy_rocks"), 3.0, (0.8, 1.6), 15, 1.0, 0, 0),
     ],
-    "coast": [  # every island's shore (closed 360-degree boulders only; no 1-sided slabs)
-        (ms("coast", "nordic_beach_rock_formation"), 7.1, (0.7, 1.5), 25, 2.0, 0, 0),
-        (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, (0.9, 2.0), 14, 3.5, 0, 0),
-        (ms("coast", "nordic_beach_rocks"), 3.6, (0.8, 1.8), 12, 3.0, 0, 0),
+    "coast": [  # every island's shore (closed 360-degree boulders only; no 1-sided cliff shells)
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.6, 1.2), 24, 2.2, 0, 0),
+        (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.45, 0.9), 30, 1.4, 0, 0),
+        (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, (0.9, 2.0), 14, 3.0, 0, 0),
+        (ms("coast", "nordic_beach_rocks"), 3.6, (0.8, 1.8), 12, 2.5, 0, 0),
     ],
 }
 
@@ -170,6 +195,15 @@ class Biomes:
         )
         best = np.array(keys)[np.argmax(stack, axis=0)]
         return str(best[0]) if scalar else best
+
+    def share(self, name, x, y):
+        if name not in self.w:
+            return 0.0
+        col = float(x) / self.spacing + (self.n - 1) / 2
+        row = float(y) / self.spacing + (self.n - 1) / 2
+        return float(
+            ndimage.map_coordinates(self.w[name], [[row], [col]], order=1, mode="nearest")[0]
+        )
 
 
 # --- geometry ---------------------------------------------------------------------------
@@ -481,6 +515,15 @@ class Out:
 
     def add(self, group, key, x, y, z, yaw=0.0, scale=1.0, pitch=0.0, roll=0.0, mark=None):
         self.meshes.setdefault(key, key)
+        if key in MESH_OFF_PIVOT:  # stand the mesh's tree, not its pivot, at (x, y)
+            ox, oy = MESH_OFF_PIVOT[key]
+            sx, sy = (scale[0], scale[1]) if isinstance(scale, tuple) else (scale, scale)
+            c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+            x -= (ox * sx * c - oy * sy * s) / 100
+            y -= (ox * sx * s + oy * sy * c) / 100
+        if key in MESH_PIVOT_Z:  # lift centered-pivot meshes (e.g. Rock_Pack) so z is their base
+            sz = scale[2] if isinstance(scale, tuple) else scale
+            z += MESH_PIVOT_Z[key] * sz
         self.items.append(
             [
                 group,
@@ -506,8 +549,18 @@ class Road:
         # and every metre of road, for distances to it.
         self.line = np.array(r["island"], dtype=float)
         self.spans = r.get("bridges", [])
+        # The raised trail's runs, [(n, 4): x, y, road z, m over the ground] (make_world_level).
+        self.decks = [np.array(d, dtype=float) for d in r.get("decks", [])]
+        self.city_streets = (r.get("city") or {}).get("streets", [])
+        self.city_blocks = (r.get("city") or {}).get("blocks", [])
+        self.lakefront = r.get("lakefront", [])
+        shore = [np.array(run["xyz"], float)[:, :2] for run in self.lakefront]
+        self.shore = cKDTree(np.vstack(shore)) if shore else None
+        self.cliffs = r.get("cliffs", [])
         hub = r.get("routes", {}).get("harbour")
         self.hub = np.array(hub, dtype=float) if hub else None
+        ha = r.get("hub_asphalt")
+        self.hub_asphalt = np.array(ha, dtype=bool) if ha else None
         every = np.vstack(
             [self.line[::5, :3]] + [np.array(e, dtype=float)[::5, :3] for e in r.get("extra", [])]
         )
@@ -703,36 +756,38 @@ def rocks(out, g, bio, road, rng):
 # slope they need, how many at most, the faces (key, size m, scale range) and the scree.
 CLIFFS = {
     "mountain": (
-        0.36,
-        3200,
+        0.34,
+        5400,
         [
-            (ms("mountain", "sharp_cliff"), 18.9, (0.9, 1.8)),
-            (ms("mountain", "huge_icelandic_volcanic_cliff"), 15.6, (1.0, 2.2)),
-            (ms("coast", "granite_cliff_rivav"), 29.6, (0.7, 1.3)),
-            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.6, 1.2)),
+            (ms("mountain", "sharp_cliff"), 18.9, (1.0, 2.2)),
+            (ms("mountain", "huge_icelandic_volcanic_cliff"), 15.6, (1.1, 2.5)),
+            (ms("coast", "granite_cliff_rivav"), 29.6, (0.8, 1.5)),
+            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.7, 1.4)),
         ],
         [
             (ms("mountain", "volcanic_scree"), 2.2, (2.0, 4.2)),
             (ms("mountain", "limestone_rocks"), 2.9, (1.5, 3.2)),
         ],
     ),
-    "desert": (
-        0.40,
-        1400,
+    "snow": (
+        0.34,
+        4800,
         [
-            (ms("desert", "desert_western_cliff_layered_xl_14"), 25.7, (0.8, 1.6)),
-            (ms("desert", "desert_western_ledge_rock_layered_xl_01"), 22.6, (0.8, 1.5)),
-            (ms("desert", "desert_western_spire_layered_xl_04"), 27.9, (0.5, 1.0)),
+            (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.9, 1.8)),
+            (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (1.1, 2.2)),
+            (ms("coast", "granite_cliff_rivav"), 29.6, (0.8, 1.5)),
         ],
-        [(ms("desert", "desert_western_cluster_rock_medium_05"), 3.0, (1.2, 2.5))],
+        [
+            (f"{WINTER_ROCKS}/SM_Rock_12", 2.6, (0.8, 1.5)),
+        ],
     ),
     "heath": (
         0.35,
-        2800,
+        4500,
         [
             (ms("mountain", "icelandic_rock_plates"), 6.4, (1.5, 3.0)),
-            (ms("coast", "granite_cliff_rivav"), 29.6, (0.5, 1.0)),
-            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.28, 0.55)),
+            (ms("coast", "granite_cliff_rivav"), 29.6, (0.6, 1.2)),
+            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.35, 0.7)),
         ],
         [(ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8))],
     ),
@@ -756,20 +811,23 @@ STACKS = [
 STACK_FOOT = [
     (ms("coast", "nordic_beach_rock_formation"), 7.1, 3.0, (1.0, 2.0)),
     (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, 1.9, (1.2, 2.6)),
-    (ms("coast", "large_nordic_coastal_cliff"), 6.5, 2.2, (1.5, 3.0)),
 ]
 # Rock on the sea cliffs' faces: coastal cliffs scaled to the face's height, base in the
 # water, facing the sea, packed along the shore. volcanic_dolerite_cliff is one-sided and read
 # as floating shards from the road above (feat_pch_coast, v141), so only closed cliff scans go here.
+# Not large_nordic_coastal_cliff: it's a low one-sided slab, 6.5 m wide, 2.9 deep and only 2.2 m
+# tall (its Fab metadata; this list had 4.5). Scaled up to fill a 25 m face, it lay along the
+# foot 30 m long, jutting 14 m out over the drop with its pale open back showing (the user, 1 Dec:
+# floating rocks "parallel to the cliff edge and only extended outwards"; v215 sea_cliffs).
 SEA_FACES = [
     (ms("coast", "granite_cliff_rivav"), 29.6, 16.7),
     (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9),
-    (ms("coast", "large_nordic_coastal_cliff"), 6.5, 4.5),
 ]
-SEA_FACES_MOST = 1500
+SEA_FACES_MOST = 3600
 STACK_OUT = (30.0, 250.0)
 STACK_TOP = (12.0, 150.0)
 STACK_MOST = 90
+RING = [i * math.pi / 4 for i in range(8)]  # bearings a rock's footprint is sampled at
 STACK_BIOMES = ("meadow", "heath", "mountain")  # not "town": the harbour stays clear
 CLIFF_STEP = 3  # ground samples (7 m) between candidates
 
@@ -809,9 +867,10 @@ def cliffs(out, g, bio, road, rng, taken):
     for tx, ty, tr in taken:
         claim(tx, ty, tr)
     counts = {}
-    # Prioritize slopes closest to the road (with jitter) so valley walls beside the rider
-    # are densely dressed with rock faces rather than spending the budget 1.5 km away.
-    order = np.argsort(near + rng.uniform(0.0, 140.0, len(near)))
+    # Prioritize steep canyon walls (slope > 0.65) and slopes closest to the road so dramatic
+    # faces like feat_turbines' canyon get rock meshes before the biome budget runs out (G5).
+    steep_bonus = np.where(slope > 0.65, -220.0, 0.0)
+    order = np.argsort(near + steep_bonus + rng.uniform(0.0, 140.0, len(near)))
     for k in order:
         biome = str(kinds[k])
         if biome not in CLIFFS:
@@ -820,6 +879,11 @@ def cliffs(out, g, bio, road, rng, taken):
         if slope[k] < need or counts.get(biome, 0) >= most:
             continue
         mesh, size, (s0, s1) = faces[rng.integers(len(faces))]
+        # Flat horizontal rock plates read as protruding shelves on vertical canyon walls
+        # (feat_turbines, v144): swap to a vertical cliff face when slope > 1.0.
+        if slope[k] > 1.0 and "icelandic_rock_plates" in mesh and len(faces) > 1:
+            vert = [f for f in faces if "icelandic_rock_plates" not in f[0]]
+            mesh, size, (s0, s1) = vert[rng.integers(len(vert))]
         scale = rng.uniform(s0, s1) * (1 + 0.4 * min(slope[k] - need, 1))
         r = size * scale * 0.5
         if near[k] < r + 7 or not free(x[k], y[k], r):
@@ -827,8 +891,13 @@ def cliffs(out, g, bio, road, rng, taken):
         claim(x[k], y[k], r)
         counts[biome] = counts.get(biome, 0) + 1
         # Facing downhill (the aspect), give or take; sunk by about a third into the slope.
+        # Clamp `base` to within 0.25 * size * scale of the center height: on steep canyon walls
+        # (slope 2..4 in feat_turbines), min(g.z(x±r, y±r)) dropped 40-60 m below the center and
+        # buried every cliff face completely underground (G5).
         down = math.degrees(math.atan2(-gy[k], -gx[k]))
-        base = float(min(g.z(x[k] + dx, y[k] + dy) for dx in (-r, r) for dy in (-r, r)))
+        cz = float(g.z(x[k], y[k]))
+        low = float(min(g.z(x[k] + dx, y[k] + dy) for dx in (-r, r) for dy in (-r, r)))
+        base = max(low, cz - size * scale * 0.25)
         out.add(
             "Cliffs",
             mesh,
@@ -893,16 +962,31 @@ def sea_stacks(out, g, bio, road, rng):
         keep = road.dist(px, py) < CLIFF_REACH
         keep &= np.isin(bio.best(px, py), STACK_BIOMES)
         px, py = px[keep], py[keep]
-        for k in rng.permutation(len(px)):
+        # Nearest the road first, jittered by a hash of the spot, and each stack's draws seeded
+        # by where it stands: a road moved on one island no longer reshuffles every coast's stacks
+        # (v214's new Vael climb emptied the sea_cliffs view, 1 Dec).
+        jitter = np.modf(np.abs(np.sin(px * 12.9898 + py * 78.233)) * 43758.5453)[0]
+        for k in np.argsort(road.dist(px, py) + 120.0 * jitter, kind="stable"):
             if counts[kind] >= most:
                 break
-            mesh, size, tall, (s0, s1) = meshes[rng.integers(len(meshes))]
-            scale = rng.uniform(s0, s1)
+            own = np.random.default_rng([SEED, 41, int(px[k]) & 0xFFFFFF, int(py[k]) & 0xFFFFFF])
+            mesh, size, tall, (s0, s1) = meshes[own.integers(len(meshes))]
+            scale = own.uniform(s0, s1)
             r = size * scale * 0.5
             if road.dist(px[k : k + 1], py[k : k + 1])[0] < r + 15:
                 continue
             if any(math.hypot(px[k] - qx, py[k] - qy) < 1.2 * (r + qr) for qx, qy, qr in placed):
                 continue
+            base = float(g.z(px[k], py[k])) - tall * scale * sink
+            if kind == "foot":
+                # On the lowest ground under it, so no side hangs over the drop to the sea; and
+                # none where that ground falls away by over half its height, as it's on the face
+                # rather than at its foot (v215: 35 of 85 foot rocks hung over a 2 m+ gap).
+                ring = [g.z(px[k] + r * math.cos(a), py[k] + r * math.sin(a)) for a in RING]
+                low = min(float(z) for z in ring)
+                if base - low > 0.5 * tall * scale:
+                    continue
+                base = min(base, low - tall * scale * sink)
             placed.append((px[k], py[k], r))
             counts[kind] += 1
             out.add(
@@ -910,11 +994,11 @@ def sea_stacks(out, g, bio, road, rng):
                 mesh,
                 px[k],
                 py[k],
-                g.z(px[k], py[k]) - tall * scale * sink,
-                rng.uniform(0, 360),
+                base,
+                own.uniform(0, 360),
                 scale,
-                rng.uniform(-4, 4),
-                rng.uniform(-4, 4),
+                own.uniform(-4, 4),
+                own.uniform(-4, 4),
                 mark=(150, 145, 140),
             )
     print(f"sea stacks: {counts}", flush=True)
@@ -946,14 +1030,14 @@ def sea_faces(out, g, bio, road, rng, taken):
         if len(placed) >= SEA_FACES_MOST:
             break
         mesh, size, tall = SEA_FACES[int(rng.integers(len(SEA_FACES)))]
-        scale = float(np.clip(top[k] / tall * rng.uniform(1.0, 1.25), 0.9, 4.5))
+        scale = float(np.clip(top[k] / tall * rng.uniform(1.12, 1.42), 0.95, 4.8))
         r = size * scale * 0.5
         if road.dist(x[k : k + 1], y[k : k + 1])[0] < r + 6:
             continue
         cx, cy = int(x[k] // cell), int(y[k] // cell)
         span = int(r // cell) + 3
         if any(
-            math.hypot(x[k] - qx, y[k] - qy) < 0.6 * (r + qr)
+            math.hypot(x[k] - qx, y[k] - qy) < 0.46 * (r + qr)
             for i in range(cx - span, cx + span + 1)
             for j in range(cy - span, cy + span + 1)
             for qx, qy, qr in grid.get((i, j), ())
@@ -1098,6 +1182,888 @@ def power_line(out, g, road, rng, taken, name, a, b, side, line=None):
     print(f"power line {name}: {len(towers)} pylons", flush=True)
 
 
+def _copy_kit_dir(out, subdir, name, albedo=None):
+    """Copies a self-contained Blender PBR glTF kit asset from SRC/<subdir>/feat_<name>.gltf.
+    `albedo` ({material name prefix: factor}) scales those materials' embedded base colour
+    textures in linear light (see CITY_KIT_ALBEDO)."""
+    kit_file = f"{SRC}/{subdir}/feat_{name}.gltf"
+    if not os.path.isfile(kit_file):
+        return False
+    dest = f"{SRC}/feat_{name}.gltf"
+    shutil.copyfile(kit_file, dest)
+    if albedo:
+        _scale_kit_albedo(dest, albedo)
+    _lobby_glass(dest)
+    out.meshes[name] = f"gltf:{name}"
+    return True
+
+
+# Brick variants of the walk-up kits, so a street isn't one red building cloned (v203
+# feat_harbour, Gemini 2/10: "an endless row of identical blocks"). Chicago's two- and
+# three-flats are red, buff (common) or dark brick, or greystone. Each is linear RGB times the
+# bricks' mean linear colour (_rebrick); the plain copy is the kit's red at 0.28, about
+# (0.041, 0.017, 0.012).
+KIT_BRICKS = {
+    "buff": (0.075, 0.058, 0.036),
+    "dark": (0.026, 0.015, 0.012),
+    "grey": (0.05, 0.049, 0.046),
+}
+
+
+def _rebrick(lin, colour):
+    """A brick texture (linear RGB) with its bricks recoloured to `colour` (their mean, linear)
+    and its grey mortar left as the red copy's (times CITY_KIT_ALBEDO["brick_"]). Bricks are
+    told from mortar by their warmth: a per-channel tint turned the mortar mint (offline, v204)."""
+    lum = lin @ np.array([0.2126, 0.7152, 0.0722])
+    warm = np.clip((lin[..., 0] - lin[..., 2]) / (lin[..., 0] + 1e-4) * 2.5 - 0.5, 0.0, 1.0)
+    mean = float((lum * warm).sum() / max(float(warm.sum()), 1e-6))
+    brick = lum[..., None] / mean * np.asarray(colour)
+    return lin * CITY_KIT_ALBEDO["brick_"] * (1 - warm[..., None]) + brick * warm[..., None]
+
+
+def _kit_variants(out, subdir, name):
+    """[name, then its brick variants' names] for a kit with brick_ materials, each copied as
+    feat_<name>_<variant>.gltf; just [name] for the others."""
+    names = [name]
+    if not name.startswith("chicago_walkup_"):
+        return names
+    for tag, rgb in KIT_BRICKS.items():
+        albedo = {**CITY_KIT_ALBEDO, "brick_": rgb}
+        src = f"{SRC}/{subdir}/feat_{name}.gltf"
+        dest = f"{SRC}/feat_{name}_{tag}.gltf"
+        if not os.path.isfile(src):
+            continue
+        shutil.copyfile(src, dest)
+        _scale_kit_albedo(dest, albedo)
+        _lobby_glass(dest)
+        out.meshes[f"{name}_{tag}"] = f"gltf:{name}_{tag}"
+        names.append(f"{name}_{tag}")
+    return names
+
+
+# The shop-window shader ("warm_glass") cuts glass into 1.5 m by 3.5 m rooms with pale blinds.
+# On the skyline towers' 6-8 m lobby panes that read as a black-and-white checkerboard, a
+# placeholder texture to Gemini (v203 feat_harbour, 2/10). Panes taller than this take the
+# tower's plain "glass" instead.
+LOBBY_PANE = 5.0  # m
+
+
+def _lobby_glass(path):
+    """Moves the warm_glass triangles taller than LOBBY_PANE in the glTF at `path` to a new
+    primitive on its "glass" material, when it has one."""
+    with open(path) as f:
+        doc = json.load(f)
+    names = [m.get("name") for m in doc.get("materials", [])]
+    if "warm_glass" not in names or "glass" not in names:
+        return
+    warm, glass = names.index("warm_glass"), names.index("glass")
+    blobs = [
+        base64.b64decode(b["uri"].split(",", 1)[1])
+        if b.get("uri", "").startswith("data:")
+        else None
+        for b in doc["buffers"]
+    ]
+
+    def read(i):
+        a = doc["accessors"][i]
+        v = doc["bufferViews"][a["bufferView"]]
+        n = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        dt = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}[a["componentType"]]
+        at = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.frombuffer(blobs[v["buffer"]], dt, a["count"] * n, at).reshape(-1, n)
+
+    extra, moved = bytearray(), 0
+
+    def add_indices(tris):
+        start = len(extra)
+        extra.extend(tris.astype(np.uint32).tobytes())
+        doc["bufferViews"].append(
+            {"buffer": len(doc["buffers"]), "byteOffset": start, "byteLength": len(extra) - start}
+        )
+        doc["accessors"].append(
+            {
+                "bufferView": len(doc["bufferViews"]) - 1,
+                "componentType": 5125,
+                "count": int(tris.size),
+                "type": "SCALAR",
+            }
+        )
+        return len(doc["accessors"]) - 1
+
+    for mesh in doc["meshes"]:
+        for prim in list(mesh["primitives"]):
+            if prim.get("material") != warm or "indices" not in prim:
+                continue
+            if (
+                blobs[doc["bufferViews"][doc["accessors"][prim["indices"]]["bufferView"]]["buffer"]]
+                is None
+            ):
+                continue
+            pos = read(prim["attributes"]["POSITION"])
+            tris = read(prim["indices"]).reshape(-1, 3)
+            ys = pos[tris][:, :, 1]
+            tall = ys.max(1) - ys.min(1) > LOBBY_PANE
+            if not tall.any():
+                continue
+            moved += int(tall.sum())
+            if tall.all():
+                prim["material"] = glass
+                continue
+            lobby = dict(prim, material=glass, indices=add_indices(tris[tall]))
+            prim["indices"] = add_indices(tris[~tall])
+            mesh["primitives"].append(lobby)
+    if not moved:
+        return
+    doc["buffers"].append(
+        {
+            "byteLength": len(extra),
+            "uri": "data:application/octet-stream;base64," + base64.b64encode(extra).decode(),
+        }
+    )
+    with open(path, "w") as f:
+        json.dump(doc, f)
+
+
+def _scale_kit_albedo(path, albedo):
+    """Scales the embedded (data URI) base colour PNG of each material in the glTF at `path`
+    whose name starts with a prefix of `albedo`, by its factor in linear light, or recoloured to
+    an RGB triple's brick colour (_rebrick)."""
+    with open(path) as f:
+        doc = json.load(f)
+    done = set()
+    for mat in doc.get("materials", []):
+        factor = next((v for k, v in albedo.items() if mat.get("name", "").startswith(k)), None)
+        tex = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if factor is None or tex is None:
+            continue
+        src = doc["textures"][tex["index"]]["source"]
+        image = doc["images"][src]
+        uri = image.get("uri", "")
+        if src in done or not uri.startswith("data:image/png;base64,"):
+            continue
+        done.add(src)
+        im = Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1])))
+        a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255.0
+        lin = a[..., :3] ** 2.2
+        lin = lin * factor if isinstance(factor, (int, float)) else _rebrick(lin, factor)
+        a[..., :3] = np.clip(lin, 0.0, 1.0) ** (1 / 2.2)
+        buf = io.BytesIO()
+        Image.fromarray(np.round(a * 255).astype(np.uint8), "RGBA").save(buf, "PNG")
+        image["uri"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    with open(path, "w") as f:
+        json.dump(doc, f)
+
+
+def bloomingdale_606(out, g, bio, road, rng, taken):
+    """Dresses Harbour Isle's urban parkway corridor with the 606 / Bloomingdale Trail elevated
+    viaduct kit (riveted steel-girder overpass spans, alternating weathered-brick & cast-concrete
+    4 m retaining walls with iron railings, and standalone trailside concrete planter benches)."""
+    has_span = _copy_kit_dir(out, "bloomingdale_kit", "606_overpass_span")
+    has_conc = _copy_kit_dir(out, "bloomingdale_kit", "606_retaining_wall_concrete")
+    has_brick = _copy_kit_dir(out, "bloomingdale_kit", "606_retaining_wall_brick")
+    has_planter = _copy_kit_dir(out, "bloomingdale_kit", "606_planter_box")
+    if not (has_span or has_conc or has_brick or has_planter):
+        return
+    out.group("Bloomingdale606", cull=0)
+    hx, hy = bio.world["landmarks"]["harbour"]
+    line = road.hub if road.hub is not None else road.line
+    n = len(line)
+    planters, walls, spans = 0, 0, 0
+    planter_spots = []
+    viaduct_view_pt = None
+
+    # 1. Standalone 606 concrete planter + cedar bench boxes along the Lakefront Trail parkway
+    if has_planter:
+        for k in range(35, min(1100, n), 34):
+            px, py = float(line[k, 0]), float(line[k, 1])
+            if math.hypot(px - hx, py - hy) > 1250:
+                continue
+            tx = float(line[min(k + 4, n - 1), 0] - line[max(k - 4, 0), 0])
+            ty = float(line[min(k + 4, n - 1), 1] - line[max(k - 4, 0), 1])
+            nt = math.hypot(tx, ty) or 1.0
+            nx, ny = -ty / nt, tx / nt
+            yaw0 = math.degrees(math.atan2(ty, tx))
+            road_in = float(g.at(g.inland, px, py))
+            for side in (-1.0, 1.0):
+                probe_x, probe_y = px + nx * side * 14.0, py + ny * side * 14.0
+                if float(g.at(g.inland, probe_x, probe_y)) < road_in:
+                    continue  # inland parkway side only
+                qx, qy = px + nx * side * 4.8, py + ny * side * 4.8
+                qz = float(g.z(qx, qy))
+                if (
+                    qz > 1.0
+                    and float(road.dist(qx, qy)) > 3.6
+                    and not any(math.hypot(qx - bx, qy - by) < 28.0 for bx, by in planter_spots)
+                ):
+                    byaw = yaw0 + (180.0 if side > 0 else 0.0)
+                    out.add("Bloomingdale606", "606_planter_box", qx, qy, qz - 0.03, byaw)
+                    planter_spots.append((qx, qy))
+                    planters += 1
+
+    # 2. Elevated 606 / Bloomingdale viaduct running parallel to the urban Lakefront corridor
+    #    (~21 m inland, right between the Lakefront Trail and Lake Shore Drive / skyline): only
+    #    where the plan has no raised trail of its own (deck_trail builds that).
+    if (has_conc or has_brick or has_span) and not road.decks:
+        seg_idx = 0
+        # Walk a clean ~420 m urban stretch along the harbour bay (k = 120..540 at 6 m step)
+        k = 120
+        while k < min(540, n - 10):
+            px, py = float(line[k, 0]), float(line[k, 1])
+            if math.hypot(px - hx, py - hy) > 1250:
+                k += 6
+                continue
+            tx = float(line[min(k + 4, n - 1), 0] - line[max(k - 4, 0), 0])
+            ty = float(line[min(k + 4, n - 1), 1] - line[max(k - 4, 0), 1])
+            nt = math.hypot(tx, ty) or 1.0
+            ux, uy = tx / nt, ty / nt
+            nx, ny = -uy, ux
+            yaw0 = math.degrees(math.atan2(uy, ux))
+            road_in = float(g.at(g.inland, px, py))
+            # Pick the inland side
+            side = 1.0 if float(g.at(g.inland, px + nx * 14.0, py + ny * 14.0)) >= road_in else -1.0
+            vx, vy = px + nx * side * 21.0, py + ny * side * 21.0
+            vz = float(g.z(vx, vy))
+            if vz < 1.0 or float(road.dist(vx, vy)) < 14.0:
+                k += 6
+                continue
+            # Every 11th segment (~66 m), drop a 14 m riveted steel-girder overpass bridge span
+            if has_span and seg_idx > 0 and seg_idx % 11 == 5:
+                out.add("Bloomingdale606", "606_overpass_span", vx, vy, vz - 0.05, yaw0)
+                taken.append((vx, vy, 9.0))
+                out.clear.append([round(vx, 1), round(vy, 1), 10.0])
+                spans += 1
+                if viaduct_view_pt is None:
+                    viaduct_view_pt = (vx, vy, vz, ux, uy, nx * side, ny * side)
+                seg_idx += 1
+                k += 18  # clear 14 m span + abutments
+                continue
+            wall_key = (
+                "606_retaining_wall_brick"
+                if (has_brick and seg_idx % 2 == 0)
+                else ("606_retaining_wall_concrete" if has_conc else "606_retaining_wall_brick")
+            )
+            # Place twin retaining walls (outer trail-facing + inner skyline-facing) 5.0 m apart
+            for wside, flip in ((-1.0, 0.0), (1.0, 180.0)):
+                wx, wy = vx + nx * side * wside * 2.5, vy + ny * side * wside * 2.5
+                wz = float(g.z(wx, wy))
+                if wz > 0.8:
+                    out.add("Bloomingdale606", wall_key, wx, wy, wz - 0.05, yaw0 + flip)
+                    walls += 1
+            taken.append((vx, vy, 3.8))
+            out.clear.append([round(vx, 1), round(vy, 1), 5.0])
+            seg_idx += 1
+            k += 6
+
+    if viaduct_view_pt is not None:
+        vx, vy, vz, ux, uy, ix, iy = viaduct_view_pt
+        eye = [vx - ux * 28.0 - ix * 14.0, vy - uy * 28.0 - iy * 14.0, vz + 4.5]
+        tgt = [vx + ux * 6.0, vy + uy * 6.0, vz + 3.2]
+        out.views.append(["feat_606", eye, tgt])
+    print(
+        f"bloomingdale_606: {spans} spans, {walls} retaining walls, {planters} planter boxes",
+        flush=True,
+    )
+
+
+# The raised trail (the user, 30 Nov: "a raised bike trail like the Bloomingdale Trail"): the
+# 606 kit's 6 m retaining walls DECK_WALL m either side of the deck's centre, their 5.2 m tops at
+# the deck; an 18.9 m riveted steel span wherever a city street passes under (one per
+# DECK_SPAN_LEN of the street and its sidewalks); a concrete slab under the road between them.
+DECK_WALL = 3.8
+DECK_WALL_LEN = 6.0
+DECK_WALL_TOP = 5.15  # m from a wall's base to its top
+DECK_SPAN_LEN = 18.9
+DECK_SPAN_TOP = 5.25
+DECK_SLAB = 3.9  # m half-width
+DECK_WALK = 2.5  # m of sidewalk each side of a street under a span
+DECK_KIT_RUN = 9  # walls in a row of one kit before it changes
+# Its planting beds (the user, 30 Nov: "there should be strips of grass along the sides and
+# trees/shrubs should mostly occlude the city"), as the 606's: turf from DECK_BED[0] m off the
+# centre (the trail's 1.75 m half and its rubber shoulder) to DECK_BED[1] (inside the walls, where
+# make_world_level's deck rails now stand), DECK_BED_UP m proud of the trail, under short blades,
+# prairie perennials and grasses, shrubs, and a small tree every DECK_TREE_EVERY m, alternating
+# sides; none on the steel spans, nor at the trail's lamps.
+DECK_BED = (2.0, 3.6)
+DECK_BED_UP = 0.04
+DECK_TREE_EVERY = 11.0
+DECK_SHRUB_EVERY = 3.0  # m along each side
+DECK_PRAIRIE = 1.2  # a square metre
+DECK_BLADES = 32.0  # a square metre (18 showed pale bed between them, Gemini v204)
+# Long, wild grass over the beds' outer part, as below the deck (the user, 1 Dec: "I thought we
+# were using the long, wild grass on the overpass, too?"): mid blades from DECK_LONG_FROM m off
+# the centre, and tall ones as well past DECK_TALL_FROM, so a short verge stays at the trail.
+DECK_LONG_FROM = 2.35
+DECK_TALL_FROM = 2.8
+DECK_LONG_BLADES = 9.0  # a square metre
+DECK_PRAIRIE_KINDS = [
+    (f"{MS}/shared/{k}/SM_{k}_Var{v}", sc)
+    for k, vs, sc in (
+        ("goldenrods", "ABCDEFGH", (0.8, 1.2)),
+        ("butterfly_weed", "ABCDEFGH", (0.9, 1.3)),
+        ("great_brome", "ABCDEFG", (0.9, 1.2)),
+        ("evening_primrose", "ABCDEF", (0.8, 1.1)),
+    )
+    for v in vs
+]
+DECK_SHRUBS = [f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_Var{v}" for v in "ABCDEFGHI"] + [
+    f"{MS}/shared/european_spindle/SM_european_spindle_Var{v}" for v in "ABCDEFGHIJ"
+]
+# Tree scans built away from their pivot (cm, at scale 1): their bounds' XY centre, from the
+# v202 lean probe (out/qa/v202_deck/tree_lean.py). Placed at the pivot, Birch stood 17 m off its
+# spot, so the deck's birches grew out of the trail (v201 feat_606_deck).
+MESH_OFF_PIVOT = {
+    "/Game/Trees/birch/Birch": (92.0, 1714.0),
+    "/Game/Trees/birch/Birch_21": (91.0, 770.0),
+    "/Game/Trees/birch/Birch_41": (-81.0, -1046.0),
+}
+# Centered-pivot meshes (m below pivot at scale 1, from out/qa/fab_curated.log): Out.add lifts
+# them by this * sz so rocks() and sea_cliffs() place their base, not their belly, at z.
+MESH_PIVOT_Z = {
+    f"{ROCK_PACK}/SM_Rock_A": 7.36,
+    f"{ROCK_PACK}/SM_Rock_B": 7.42,
+    f"{ROCK_PACK}/SM_Rock_C": 1.75,
+}
+# Real DZ_Trees Nanite broadleaf street/park trees (Oak ~18 m, Maple ~25 m, pivot Z=0 with
+# underground root skirt): replaces the old single-variant beech & white-trunk birches.
+URBAN_BROADLEAF = tuple(
+    ((f"{DZ_TREES}/Oak/SM_Oak_{i}",), -0.15) for i in (1, 4, 8, 12, 16)
+) + tuple(((f"{DZ_TREES}/Maple/SM_Maple_{i}",), -0.15) for i in (1, 5, 9, 13))
+DECK_TREES = tuple(((f"{DZ_TREES}/Oak/SM_Oak_{i}",), -0.15) for i in (1, 4, 8, 12, 16))
+
+# The wild belt at the deck's foot (the user, 30 Nov: "more of the longer, wild grass + trees on
+# the underpass such that the tops of their canopies are mostly visible and whats occulding the
+# buildings below"), on the ground either side between the walls and city.DECK_CLEAR, as the 606's
+# self-sown strip: broad trees every DECK_WILD_TREE_EVERY m a side, scaled so their crowns stand
+# past the deck's rails, over knee-to-waist grass and prairie. Not under the spans (the streets).
+DECK_WILD = (DECK_WALL + 0.6, 14.0)  # m off the deck's centre
+DECK_WILD_TREE_EVERY = 5.0
+DECK_WILD_BLADES = 7.0  # a square metre, tall and mid blades
+DECK_WILD_PRAIRIE = 0.7  # a square metre
+DECK_WILD_TREES = DECK_TREES  # below the deck too: their crowns rise past its rails
+# Beech spreads far wider than the birches it replaced: from the walls' foot its crowns closed
+# over the trail and the deck still was all leaves (v207). The wild trees stand back past
+# DECK_WILD_TREE_BACK m off the deck's centre, so a crown of about 0.35 its height reaches the
+# walls at most, and the beds' own trees are slimmed to DECK_TREE_SLIM of their height across.
+DECK_WILD_TREE_BACK = 9.0
+DECK_TREE_SLIM = 0.7
+
+
+def deck_wild(out, g, rng, at, beds, keep_off):
+    """The wild belt (DECK_WILD) along `beds` [(s0, s1)] m of a deck run, whose point, height,
+    lift and heading at s m `at` gives; nothing where `keep_off` (a shapely geometry) covers."""
+    counts = {"wild_trees": 0, "wild_prairie": 0, "wild_blades": 0}
+    lo, hi = DECK_WILD
+
+    def spots(s, side, off):
+        """The ground points at `s` along, `off` m out on `side`, and which are free."""
+        pts = []
+        for si, oi in zip(np.atleast_1d(s), np.atleast_1d(off), strict=True):
+            p, _, _, d = at(si)
+            pts.append(p + np.array([-d[1], d[0]]) * side * oi)
+        pts = np.array(pts).reshape(-1, 2)
+        free = ~shapely.contains_xy(keep_off, pts[:, 0], pts[:, 1])
+        return pts, g.z(pts[:, 0], pts[:, 1]), free
+
+    for s0, s1 in beds:
+        length = s1 - s0
+        for side in (-1.0, 1.0):
+            ss = np.arange(s0 + rng.uniform(0, DECK_WILD_TREE_EVERY), s1, DECK_WILD_TREE_EVERY)
+            ss = ss + rng.uniform(-1.5, 1.5, len(ss))
+            back = max(lo + 1.2, DECK_WILD_TREE_BACK)
+            pts, zs, free = spots(ss, side, rng.uniform(back, hi - 1.0, len(ss)))
+            for q, z, ok, s in zip(pts, zs, free, ss, strict=True):
+                if not ok:
+                    continue
+                _, zd, _, _ = at(s)
+                parts, sink = DECK_WILD_TREES[int(rng.integers(len(DECK_WILD_TREES)))]
+                # Scale 1 (DZ Oak) stands about 18 m; the crown's top 3-7 m over the deck.
+                lift = max(zd - float(z), 3.0)
+                sc = float(np.clip((lift + rng.uniform(3.0, 7.0)) / 18.0, 0.45, 0.95))
+                yaw = float(rng.uniform(0, 360))
+                for m in parts:
+                    out.add("DeckWild", m, q[0], q[1], float(z) + sink * sc, yaw, sc)
+                counts["wild_trees"] += 1
+            n = int(length * (hi - lo) * DECK_WILD_PRAIRIE)
+            pts, zs, free = spots(rng.uniform(s0, s1, n), side, rng.uniform(lo, hi, n))
+            for q, z in zip(pts[free], zs[free], strict=True):
+                m, (a, b) = DECK_PRAIRIE_KINDS[int(rng.integers(len(DECK_PRAIRIE_KINDS)))]
+                out.add(
+                    "DeckWild",
+                    m,
+                    q[0],
+                    q[1],
+                    float(z) - 0.03,
+                    rng.uniform(0, 360),
+                    rng.uniform(a, b) * 1.15,
+                )
+                counts["wild_prairie"] += 1
+            n = int(length * (hi - lo) * DECK_WILD_BLADES)
+            pts, zs, free = spots(rng.uniform(s0, s1, n), side, rng.uniform(lo, hi, n))
+            for q, z in zip(pts[free], zs[free], strict=True):
+                kind = "tall" if rng.random() < 0.45 else "mid"
+                v = "ABC"[int(rng.integers(3))]
+                out.add(
+                    "DeckWildTurf",
+                    f"/Game/Climb/Blades/blade_{kind}/blade_{kind}_{v}/StaticMeshes/SM_blade_{kind}_{v}",
+                    q[0],
+                    q[1],
+                    float(z) - 0.02,
+                    rng.uniform(0, 360),
+                    rng.uniform(0.8, 1.25),
+                )
+                counts["wild_blades"] += 1
+    return counts
+
+
+def deck_trail(out, g, road, taken, rng):
+    """The raised trail's walls, spans and slab from routes.json "decks" (see DECK_WALL)."""
+    if not road.decks:
+        return
+    import city as city_plan  # UNDER: how high the deck stands over a street
+
+    has_span = _copy_kit_dir(out, "bloomingdale_kit", "606_overpass_span")
+    kits = [
+        k
+        for k in ("606_retaining_wall_brick", "606_retaining_wall_concrete")
+        if _copy_kit_dir(out, "bloomingdale_kit", k)
+    ]
+    out.group("DeckTrail", cull=0)
+    out.group("DeckGarden", cull=0)
+    out.group("DeckTurf", cull=TURF_CULL, shadows=False)  # as TownTurf
+    out.group("DeckWild", cull=0)
+    out.group("DeckWildTurf", cull=TURF_CULL, shadows=False)
+    lamps = np.zeros((0, 2))
+    if os.path.exists(os.path.join(SRC, "trail.json")):
+        with open(os.path.join(SRC, "trail.json")) as f:
+            lamps = np.array([p[:2] for p in json.load(f).get("lamps", [])], float) / 100.0
+    lamps = cKDTree(lamps.reshape(-1, 2)) if len(lamps) else None
+    streets = [
+        (shapely.LineString(np.asarray(t["line"])[:, :2]), float(t["width"]))
+        for t in road.city_streets
+    ]
+    # The wild belt keeps off the streets (and their walks) and the city's lots; its own stream,
+    # so it moves nothing placed before it.
+    keep_off = shapely.unary_union(
+        [street.buffer(width / 2 + 2.0) for street, width in streets]
+        + [shapely.Polygon(b["poly"]) for b in road.city_blocks]
+    )
+    wild_rng = np.random.default_rng([SEED, 31])
+    walls = spans = 0
+    planted = {}
+    for i, run in enumerate(road.decks):
+        xy, z, up = run[:, :2], run[:, 2], run[:, 3]
+        seg = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+        line = shapely.LineString(xy)
+
+        def at(s, seg=seg, xy=xy, z=z, up=up):
+            j = int(np.clip(np.searchsorted(seg, s), 1, len(seg) - 1))
+            t = (s - seg[j - 1]) / max(seg[j] - seg[j - 1], 1e-6)
+            p = xy[j - 1] + (xy[j] - xy[j - 1]) * t
+            d = xy[min(j + 2, len(xy) - 1)] - xy[max(j - 3, 0)]
+            d = d / (np.linalg.norm(d) or 1.0)
+            return p, z[j - 1] + (z[j] - z[j - 1]) * t, up[j - 1] + (up[j] - up[j - 1]) * t, d
+
+        # The spans: each street crossing, where the deck stands clear of it.
+        open_ = []
+        for street, width in streets:
+            cross = line.intersection(street)
+            for pt in getattr(cross, "geoms", [cross]):
+                if pt.is_empty or pt.geom_type != "Point":
+                    continue
+                sc = line.project(pt)
+                _, _, uc, d = at(sc)
+                if uc < city_plan.UNDER or not has_span:
+                    continue
+                # The street's own direction against the deck's widens what it needs.
+                sd = np.diff(np.asarray(street.coords)[:2], axis=0)[0]
+                u = sd / (np.linalg.norm(sd) or 1.0)
+                sin = abs(float(d[0] * u[1] - d[1] * u[0])) or 1.0
+                need = (width + 2 * DECK_WALK) / sin
+                count = max(1, math.ceil(need / DECK_SPAN_LEN))
+                half = count * DECK_SPAN_LEN / 2
+                open_.append((sc - half, sc + half))
+                for k in range(count):
+                    p, zk, _, d = at(sc - half + (k + 0.5) * DECK_SPAN_LEN)
+                    yaw = math.degrees(math.atan2(d[1], d[0]))
+                    out.add("DeckTrail", "606_overpass_span", p[0], p[1], zk - DECK_SPAN_TOP, yaw)
+                    taken.append((p[0], p[1], 10.0))
+                    spans += 1
+                if spans == 1:  # from the street, the span and the walls beyond it
+                    q = np.asarray(street.interpolate(street.project(pt) + 40.0).coords[0])
+                    eye = [*q, float(g.z(*q)) + 1.7]
+                    out.views.append(["feat_606", eye, [p[0], p[1], zk - 2.0]])
+        # The walls, in rows of one kit, both sides, wherever no span is.
+        for k, s in enumerate(np.arange(DECK_WALL_LEN / 2, seg[-1], DECK_WALL_LEN)):
+            if any(a - DECK_WALL_LEN / 2 < s < b + DECK_WALL_LEN / 2 for a, b in open_):
+                continue
+            p, zs, us, d = at(s)
+            if us < 1.0 or not kits:
+                continue
+            yaw = math.degrees(math.atan2(d[1], d[0]))
+            right = np.array([-d[1], d[0]])
+            kit = kits[(k // DECK_KIT_RUN) % len(kits)]
+            for side, flip in ((-1.0, 0.0), (1.0, 180.0)):
+                w = p + right * side * DECK_WALL
+                out.add("DeckTrail", kit, w[0], w[1], zs - DECK_WALL_TOP, yaw + flip)
+                walls += 1
+            taken.append((p[0], p[1], DECK_WALL + 1.0))
+            out.clear.append([round(float(p[0]), 1), round(float(p[1]), 1), DECK_WALL + 2.0])
+        # The slab under the road, from wall to wall, and its beds' turf either side.
+        mesh = gltf_writer.Mesh()
+        part = mesh.part("concrete")
+        pts = run[:, :3][::4]
+        o = pts[0]
+        local = [((x - o[0]) * 100, (y - o[1]) * 100, (zz - o[2]) * 100) for x, y, zz in pts]
+        w = DECK_SLAB * 100
+        sweep(part, local, [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
+        # Only where the deck stands up (us >= 1, as the walls), not on its spans.
+        beds = [
+            (a, b)
+            for a, b in edge_runs(up[::4] >= 1.0)
+            if b - a >= 2
+            and not any(lo < seg[::4][a] < hi or lo < seg[::4][b] < hi for lo, hi in open_)
+        ]
+        bed_in, bed_out, top = DECK_BED[0] * 100, DECK_BED[1] * 100, DECK_BED_UP * 100
+        for a, b in beds:
+            sub = local[a : b + 1]
+            for prof in (
+                [(bed_in, -3), (bed_in, top), (bed_out, top), (bed_out, -3)],
+                [(-bed_out, -3), (-bed_out, top), (-bed_in, top), (-bed_in, -3)],
+            ):
+                sweep(mesh.part("turf"), sub, prof, closed=True)
+        spans_s = [(seg[::4][a], seg[::4][b]) for a, b in beds]
+        got = deck_garden(out, rng, at, spans_s, lamps)
+        got |= deck_wild(out, g, wild_rng, at, spans_s, keep_off)
+        planted = {k: planted.get(k, 0) + v for k, v in got.items()}
+        out.gltf(f"deck_{i}", mesh)
+        out.add("DeckTrail", f"deck_{i}", o[0], o[1], o[2], mark=(150, 150, 160))
+        if i == 0:  # on the deck, looking along it
+            p, zs, _, d = at(min(300.0, seg[-1] / 2))
+            out.views.append(
+                ["feat_606_deck", [*(p - d * 12), zs + 1.6], [*(p + d * 40), zs + 1.0]]
+            )
+    print(
+        f"deck_trail: {len(road.decks)} runs, {walls} walls, {spans} spans, {planted}", flush=True
+    )
+
+
+def edge_runs(mask):
+    """[(a, b)] the inclusive index runs where `mask` holds."""
+    m = np.r_[False, np.asarray(mask, bool), False].astype(int)
+    d = np.diff(m)
+    return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1, strict=True))
+
+
+def deck_garden(out, rng, at, beds, lamps):
+    """The raised trail's planting (see DECK_BED): along `beds` [(s0, s1)] m of a deck run, whose
+    point, height, lift and heading at s m `at` gives."""
+    counts = {"trees": 0, "shrubs": 0, "prairie": 0, "blades": 0, "long_blades": 0}
+    width = DECK_BED[1] - DECK_BED[0]
+
+    def spot(s, side, off):
+        p, z, _, d = at(s)
+        right = np.array([-d[1], d[0]])
+        return p + right * side * off, z + DECK_BED_UP
+
+    def clear_of_lamps(q, r):
+        return lamps is None or lamps.query(q)[0] > r
+
+    for s0, s1 in beds:
+        length = s1 - s0
+        for k, s in enumerate(np.arange(s0 + DECK_TREE_EVERY / 2, s1, DECK_TREE_EVERY)):
+            side = 1.0 if k % 2 else -1.0
+            q, z = spot(s + rng.uniform(-2, 2), side, rng.uniform(2.9, 3.2))
+            if not clear_of_lamps(q, 3.0):
+                continue
+            parts, sink = DECK_TREES[int(rng.integers(len(DECK_TREES)))]
+            sc = float(rng.uniform(0.42, 0.55))
+            yaw = float(rng.uniform(0, 360))
+            wide = sc * DECK_TREE_SLIM
+            for m in parts:
+                out.add("DeckGarden", m, q[0], q[1], z + sink * sc, yaw, (wide, wide, sc))
+            counts["trees"] += 1
+        for side in (-1.0, 1.0):
+            for s in np.arange(s0 + rng.uniform(0, DECK_SHRUB_EVERY), s1, DECK_SHRUB_EVERY):
+                q, z = spot(s + rng.uniform(-0.8, 0.8), side, rng.uniform(2.9, 3.3))
+                if not clear_of_lamps(q, 1.2):
+                    continue
+                m = DECK_SHRUBS[int(rng.integers(len(DECK_SHRUBS)))]
+                out.add(
+                    "DeckGarden",
+                    m,
+                    q[0],
+                    q[1],
+                    z - 0.05,
+                    rng.uniform(0, 360),
+                    rng.uniform(0.9, 1.4),
+                )
+                counts["shrubs"] += 1
+            for s in rng.uniform(s0, s1, int(length * width * DECK_PRAIRIE)):
+                q, z = spot(s, side, rng.uniform(DECK_BED[0] + 0.2, DECK_BED[1] - 0.3))
+                if not clear_of_lamps(q, 0.6):
+                    continue
+                m, (lo, hi) = DECK_PRAIRIE_KINDS[int(rng.integers(len(DECK_PRAIRIE_KINDS)))]
+                out.add(
+                    "DeckGarden", m, q[0], q[1], z - 0.02, rng.uniform(0, 360), rng.uniform(lo, hi)
+                )
+                counts["prairie"] += 1
+            for s in rng.uniform(s0, s1, int(length * width * DECK_BLADES)):
+                q, z = spot(
+                    s, side, rng.uniform(DECK_BED[0], DECK_BED[1] - 0.05)
+                )  # to the kerb (v201)
+                v = "ABC"[int(rng.integers(3))]
+                sc = float(rng.uniform(0.7, 1.1))
+                out.add(
+                    "DeckTurf",
+                    PARK_BLADE.format(v, v),
+                    q[0],
+                    q[1],
+                    z - 0.01,
+                    rng.uniform(0, 360),
+                    sc,
+                )
+                counts["blades"] += 1
+            long_w = DECK_BED[1] - DECK_LONG_FROM
+            for s in rng.uniform(s0, s1, int(length * long_w * DECK_LONG_BLADES)):
+                off = rng.uniform(DECK_LONG_FROM, DECK_BED[1] - 0.05)
+                q, z = spot(s, side, off)
+                if not clear_of_lamps(q, 0.5):
+                    continue
+                kind = "tall" if off > DECK_TALL_FROM and rng.random() < 0.5 else "mid"
+                v = "ABC"[int(rng.integers(3))]
+                out.add(
+                    "DeckWildTurf",
+                    f"/Game/Climb/Blades/blade_{kind}/blade_{kind}_{v}/StaticMeshes/SM_blade_{kind}_{v}",
+                    q[0],
+                    q[1],
+                    z - 0.02,
+                    rng.uniform(0, 360),
+                    rng.uniform(0.8, 1.2),
+                )
+                counts["long_blades"] += 1
+    return counts
+
+
+# The Lakefront's edge (Chicago's lakefront steps; Gemini's plan review, 30 Nov): a concrete
+# promenade from the road's edge to make_world_level's REVET_IN, then four 0.6 m stone steps down
+# toward the water and a face below it. (across m to the water side, up m from the road.) It
+# starts at the trail's edge (1.75 m, a little under it): from 3.2 m it left a 1.45 m strip of
+# bare ground below both, a grassy trench beside the trail (the user's "depressions in the
+# gutter", v203 start_quay).
+REVETMENT = [
+    (1.7, -0.02),
+    (7.4, -0.02),
+    (7.4, -0.62),
+    (8.6, -0.62),
+    (8.6, -1.22),
+    (9.8, -1.22),
+    (9.8, -1.82),
+    (11.0, -1.82),
+    (11.0, -2.42),
+    (12.2, -2.42),
+    (12.2, -5.0),
+    (1.7, -5.0),
+]
+REVET_PIECE = 200.0  # m of steps to a mesh
+
+
+def revetment(out, road):
+    """The Lakefront's promenade and steps along routes.json "lakefront" (see REVETMENT)."""
+    if not road.lakefront:
+        return
+    out.group("Lakefront", cull=0)
+    pieces = 0
+    for run in road.lakefront:
+        xyz, side = np.array(run["xyz"], dtype=float), float(run["side"])
+        profile = [(side * a * 100, u * 100) for a, u in REVETMENT]
+        if side < 0:
+            profile = profile[::-1]
+        # Exact multiple of stride 3 so adjacent chunks share their end/start vertex (fixes the
+        # 2 m black gap every 200 m along the Chicago Lakefront promenade).
+        step = (int(REVET_PIECE) // 3) * 3
+        for a in range(0, len(xyz) - 3, step):
+            pts = xyz[a : a + step + 1 : 3]
+            if len(pts) < 2:
+                continue
+            o = pts[0]
+            local = [((x - o[0]) * 100, (y - o[1]) * 100, (z - o[2]) * 100) for x, y, z in pts]
+            mesh = gltf_writer.Mesh()
+            sweep(mesh.part("concrete"), local, profile, closed=True)
+            out.gltf(f"revet_{pieces}", mesh)
+            out.add("Lakefront", f"revet_{pieces}", o[0], o[1], o[2], mark=(200, 195, 180))
+            pieces += 1
+    print(f"revetment: {len(road.lakefront)} runs, {pieces} pieces", flush=True)
+
+
+# Big Sur's cliff faces (make_world_level's cliff_cut): rock slabs every CLIFF_EVERY m along a
+# cliff run, set CLIFF_SET m out from the road's centre (past the brink at 9.5-12 m), faces to
+# the sea, hiding the 7 m heightfield's smeared drop behind real scanned rock. Each slab stands
+# on the ground under it, sunk CLIFF_SINK m, and is sized to the drop so its top sits
+# CLIFF_TOP m under the shoulder: v199 set them from the road's height with a random size, and
+# where the cut falls 25-45 m to the sea they hung in the air (Gemini: sea_cliffs 1/10), while
+# the granite stood up to 23 m over the road. Short drops take the coastal slab, tall ones the
+# granite, and drops past one granite's reach stack a second under it.
+CLIFF_EVERY = (5, 13)  # m between crags, varied widely to break up any regular row
+CLIFF_YAW = 45.0  # degrees either way off square to the sea
+CLIFF_DROP_VARY = 3.5  # m: a slab's top falls up to this much further under the shoulder
+CLIFF_SET = 17.0
+CLIFF_SINK = 1.5
+CLIFF_TOP = 0.6
+CLIFF_MIN_DROP = 2.5
+# (mesh, face height m, scale range) by the drop they cover.
+# Closed 360-degree Rock_Pack monoliths for Big Sur sea cliffs (no 1-sided hollow shells or
+# repeating pale granite_cliff_rivav vertical streaks).
+CLIFF_SMALL = (f"{ROCK_PACK}/SM_Rock_C", 3.5, (0.85, 2.2))
+CLIFF_TALL = (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.65, 2.1))
+
+
+def _cliff_stack(drop):
+    """The (mesh, scale, base offset m) pieces that cover a face `drop` m tall, bottom first."""
+    mesh, h, (lo, hi) = CLIFF_SMALL
+    if drop <= h * hi:
+        return [(mesh, max(drop / h, lo), 0.0)]
+    mesh, h, (lo, hi) = CLIFF_TALL
+    pieces, base = [], 0.0
+    while drop - base > 0.5:
+        sc = min(max((drop - base) / h, lo), hi)
+        pieces.append((mesh, sc, base))
+        base += h * sc * 0.85
+    return pieces
+
+
+CLIFF_BURY = 0.4  # of a stacked slab's height under the face at its centre
+
+
+def _cliff_step_in(g, road, at, right, reach, bottom, mesh, sc):
+    """Where a stacked slab with its base at `bottom` m meets the cut face: out from the road
+    point `at` along `right`, no further than the foot slab's `reach`, the first spot whose ground
+    stands CLIFF_BURY of the slab's height over its base, so its back is in the face. Stacked
+    straight over the foot, as v200-v210 did, the upper slabs stood up to 33 m out from a face
+    that leans back toward the road (the user's QA, 1 Dec: "a lot of floating rocks along the
+    coast"; out/qa/float_rocks found 2,705 of them)."""
+    tall = (CLIFF_TALL if mesh == CLIFF_TALL[0] else CLIFF_SMALL)[1] * sc
+    want = bottom + CLIFF_BURY * tall
+    d = np.arange(10.0, reach + 0.25, 0.5)
+    px, py = at[0] + right[0] * d, at[1] + right[1] * d
+    under = np.nonzero(g.z(px, py) <= want)[0]
+    i = int(under[0]) if len(under) else len(d) - 1
+    while i < len(d) - 1 and float(road.dist(px[i], py[i])) < 10.0:
+        i += 1
+    if float(road.dist(px[i], py[i])) < 10.0 or float(g.z(px[i], py[i])) < bottom:
+        return None  # another road below it, or no face: left out rather than hung in the air
+    return float(px[i]), float(py[i])
+
+
+def sea_cliffs(out, g, road, rng, taken):
+    """Scanned cliff rock down Big Sur's cut faces, along routes.json "cliffs"."""
+    if not road.cliffs:
+        return
+    placed = 0
+    for run in road.cliffs:
+        xyz = np.array(run["xyz"], dtype=float)
+        side, cliff = float(run["side"]), np.array(run["cliff"], bool)
+        d = np.gradient(xyz[:, :2], axis=0)
+        d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+        right = np.column_stack([-d[:, 1], d[:, 0]]) * side
+        k = 0
+        while k < len(xyz):
+            k += int(rng.integers(CLIFF_EVERY[0], CLIFF_EVERY[1] + 1))
+            if k >= len(xyz) or not cliff[k]:
+                continue
+            reach = CLIFF_SET + float(rng.uniform(-3.0, 4.5))
+            x, y = xyz[k, :2] + right[k] * reach
+            if float(road.dist(x, y)) < 12.0:
+                continue
+            base = float(g.z(x, y)) - CLIFF_SINK
+            drop = float(xyz[k, 2]) - CLIFF_TOP - float(rng.uniform(0, CLIFF_DROP_VARY)) - base
+            if drop < CLIFF_MIN_DROP + CLIFF_SINK:
+                continue
+            turn = float(rng.uniform(-CLIFF_YAW, CLIFF_YAW))
+            yaw = math.degrees(math.atan2(right[k, 1], right[k, 0])) + turn
+            for mesh, sc, up in _cliff_stack(drop):
+                # Drawn before any skip so the rest of the world's rocks keep their places.
+                spin, pitch, roll = rng.uniform(-8, 8), rng.uniform(-6, 6), rng.uniform(-12, 12)
+                tall = (CLIFF_TALL if mesh == CLIFF_TALL[0] else CLIFF_SMALL)[1] * sc
+                if base + up + tall > float(xyz[k, 2]) - CLIFF_TOP:
+                    # Over the shoulder it walls off the sea from the road (v211 ride_cliffs:
+                    # stepped in to the brink, the top slabs stood metres over the lane).
+                    continue
+                px, py = x, y
+                if mesh == CLIFF_SMALL[0]:
+                    # A lone short-drop rock sits on the lowest ground under its footprint, and
+                    # none goes where that ground falls away by over half its height: centred on
+                    # the cut, 50 of 80 hung their seaward side over a 2 m+ gap (1 Dec).
+                    r = 3.6 * sc
+                    low = min(float(g.z(x + r * math.cos(a), y + r * math.sin(a))) for a in RING)
+                    if base - low > 0.5 * tall:
+                        continue
+                    base = min(base, low - CLIFF_SINK)
+                if up > 0:
+                    spot = _cliff_step_in(g, road, xyz[k], right[k], reach, base + up, mesh, sc)
+                    if spot is None:
+                        continue
+                    px, py = spot
+                out.add(
+                    "Cliffs",
+                    mesh,
+                    float(px),
+                    float(py),
+                    base + up,
+                    yaw + float(spin),
+                    sc,
+                    float(pitch),
+                    float(roll),
+                    mark=(100, 96, 92),
+                )
+                placed += 1
+            taken.append((float(x), float(y), 6.0))
+    print(f"sea cliffs: {len(road.cliffs)} runs, {placed} rock slabs", flush=True)
+
+
+RAIL_OUT = 3.65  # m from road centre: past M_MS_Prop's 3.25 m road-clear fold, right on shoulder
+RAIL_FOLLOW = 1.5  # m: keep rail flush with the smooth road elevation & grade (no stair-stepping)
+
+
+def _sidewalk_seg_mesh():
+    """14.5 m x 2.8 m concrete urban sidewalk slab (+6 cm crown, -40 cm buried skirt)."""
+    mesh = gltf_writer.Mesh()
+    conc = mesh.part("concrete")
+    box(conc, (0.0, 0.0, -17.0), (1450.0, 260.0, 46.0))
+    # Raised outer curb stone along the street-facing edge (-Y)
+    box(conc, (0.0, -138.0, -14.5), (1450.0, 22.0, 51.0))
+    return mesh
+
+
+def _driveway_pad_mesh():
+    """12.0 m x 3.2 m concrete driveway / front walkway (+6 cm crown, -45 cm buried skirt,
+    oriented along +X so pitch tilts cleanly down the building-to-sidewalk slope)."""
+    mesh = gltf_writer.Mesh()
+    conc = mesh.part("concrete")
+    box(conc, (0.0, 0.0, -19.5), (1200.0, 320.0, 51.0))
+    return mesh
+
+
+def _gravel_drive_seg_mesh():
+    """4.4 m x 2.4 m dark weathered-gravel hamlet driveway slab with gentle tapered shoulder
+    and deep buried skirt so it seats flush on slopes without looking like a bright box."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("gravel")
+    # Main dark gravel track (+14 cm crown, -40 cm buried skirt)
+    box(part, (0.0, 0.0, -13.0), (440.0, 220.0, 54.0))
+    # Slightly lower outer verge shoulders (+8 cm) so edges step down gently into grass/snow
+    box(part, (0.0, -125.0, -16.0), (440.0, 35.0, 48.0))
+    box(part, (0.0, 125.0, -16.0), (440.0, 35.0, 48.0))
+    return mesh
+
+
+def _yard_pad_mesh():
+    """5.6 m x 4.0 m dark weathered-gravel cottage entry & parking apron with buried skirt."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("gravel")
+    box(part, (0.0, 0.0, -13.0), (560.0, 400.0, 54.0))
+    return mesh
+
+
 def _copy_harbour_kit(out, name, fallback_fn):
     """Uses the high-craft Blender mesh from SRC/harbour_kit if present, else builds fallback."""
     kit_file = f"{SRC}/harbour_kit/feat_{name}.gltf"
@@ -1110,6 +2076,506 @@ def _copy_harbour_kit(out, name, fallback_fn):
     return False
 
 
+TOWN_CHUNK = 120  # m of Harbour Town street per mesh
+TOWN_JOINT = 1.5  # m between the sidewalk's tooled joints
+TOWN_SKIRT = 0.35  # m the slabs reach below their tops, hiding the ground's 7 m facets
+# The parkway between the curb and the sidewalk (Gemini, 30 Nov, out/qa/curb_4b): its own turf
+# strip, as the 7 m ground can't step up to the curb within its 2 m and left the curb's back
+# standing as a 30-40 cm wall (feat_street_walk, v193). Its edges sit PARK_RECESS under the
+# concrete either side, its middle crowned PARK_CROWN, with a PARK_EDGE soil seam at each edge;
+# short turf blades grow on it, PARK_BLADES a square metre.
+PARK_RECESS = 0.03
+PARK_CROWN = 0.025
+PARK_EDGE = 0.07
+PARK_BLADES = 24.0  # 5 left bare soil between the tufts (v199)
+# How far a turf clump's blades reach from its root, per unit of scale (26 cm clumps plus their
+# lean; 0.4 m at 1.2). Full-size clumps held that far back left a bare soil band at every kerb
+# (the user, 1 Dec: "too much grass missing"), and nearer, they grew out of the curb (30 Nov).
+# So the clumps shrink toward the concrete instead: each stands its own reach back, allowing
+# blades to lean a little over the edge as real turf does, down to CLUMP_EDGE from it.
+CLUMP_REACH = 0.33
+CLUMP_OVER = 0.8  # the share of its reach a clump keeps clear of the concrete
+CLUMP_EDGE = 0.06  # the nearest a clump's root comes to the concrete
+CLUMP_MIN = 0.3  # the smallest edge clump's scale
+CLUMP_BAND = 0.4  # the band beside the concrete that gets a second, small clump per sample
+
+
+def edge_scale(sc, edge):
+    """The scale a turf clump may grow to `edge` m from the concrete, or 0 to skip it."""
+    if edge < CLUMP_EDGE:
+        return 0.0
+    sc = min(sc, edge / (CLUMP_REACH * CLUMP_OVER))
+    return sc if sc >= CLUMP_MIN else 0.0
+
+
+# The turf's cull, as the landscape's far lawn row (biomes "Dirt"): at 70 m it popped in well
+# after every other grass (the user, 30 Nov).
+TURF_CULL = 15000
+# The front yards (the user, 30 Nov: "a lot of depressions in the ground" beside the street):
+# the 7 m ground under them is held down by the gutter's and sidewalk's clearance, and sat
+# 16-26 cm under the concrete for the first 10 m, so each lawn read as a pit between the walks.
+# They get the parkway's turf too, from the sidewalk's back to YARD_BACK m (past the houses'
+# fronts at 11-14 m), its back YARD_EDGE m sloping down into the ground; only where the ground
+# under it is within YARD_FIT m of the lawn's height (not at the street's tapered ends).
+YARD_BACK = 14.5
+YARD_EDGE = 0.8
+YARD_FIT = 0.45
+YARD_BOX = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+PARK_BLADE = "/Game/Climb/Blades/blade_short/blade_short_{}/StaticMeshes/SM_blade_short_{}"
+CUT_LIP = 0.2  # of the curb's rise left across a drive's cut: a ~3 cm lip, not flush (Gemini)
+
+
+def _rows(part, origin, path, normal, rows):
+    """Quads between profile rows swept along `path` ((k, 3) m): each row is (across (k,),
+    z (k,)) m, across along `normal` ((k, 2)); ordered street to inland over the top, so each
+    face points out of the profile."""
+    ox, oy, oz = origin
+    for j in range(len(rows) - 1):
+        (a0, z0), (a1, z1) = rows[j], rows[j + 1]
+        for i in range(len(path) - 1):
+            quad = []
+            for ii, a, z in ((i, a0, z0), (i + 1, a0, z0), (i + 1, a1, z1), (i, a1, z1)):
+                x, y = path[ii, :2] + normal[ii] * a[ii]
+                quad.append(((x - ox) * 100, (y - oy) * 100, (z[ii] - oz) * 100))
+            da, dz = a1[i] - a0[i], z1[i] - z0[i]
+            n = normal[i]
+            out = (-dz * n[0], -dz * n[1], da)
+            if abs(da) + abs(dz) < 1e-6:
+                continue
+            face(part, quad, out)
+
+
+def _slab(part, origin, a, b, half, z_at, lift=0.01, step=0.5):
+    """A concrete slab `half` m either side of the straight a -> b, its top at z_at(points)."""
+    a, b = np.asarray(a[:2], float), np.asarray(b[:2], float)
+    length = max(float(np.hypot(*(b - a))), 0.1)
+    u = (b - a) / length
+    n = np.array([-u[1], u[0]])
+    t = np.linspace(0.0, length, max(int(length / step), 1) + 1)
+    path = a + np.outer(t, u)
+    normal = np.tile(n, (len(t), 1))
+    ones = np.ones(len(t))
+    top = np.maximum(z_at(path + n * -half), z_at(path + n * half)) + lift
+    rows = [
+        (-half * ones, top - TOWN_SKIRT),
+        (-half * ones, top),
+        (half * ones, top),
+        (half * ones, top - TOWN_SKIRT),
+    ]
+    _rows(part, origin, np.column_stack([path, top]), normal, rows)
+
+
+TOWN_FLAT = "chicago_walkup_8m_3f"  # the town's detached lots' kit (see main_street)
+# The harbour row read as one building copied (Gemini v205/v206 feat_harbour: same heights,
+# widths and rooflines). Each house now takes a height from these, never its neighbour's, a width
+# a little either side of the kit's (the lots stand 10-11 m apart, the kit is 8.6 m wide), and a
+# setback of up to TOWN_SETBACK m behind the lot's front.
+TOWN_HEIGHTS = (0.93, 1.0, 1.08, 1.16)
+TOWN_WIDTHS = (0.96, 1.1)
+TOWN_SETBACK = 1.2  # m
+
+
+def main_street(out, g, road, rng, taken, street_trees):
+    """Harbour Town's main street on the ridden lakefront road, from routes.json's "town"
+    (make_world_level.py): the gutter pan and curb, cut at each drive; a scored sidewalk
+    behind a 2 m parkway; front walks and driveways; the houses and the parkway's trees.
+    Returns a cKDTree of the street's centre line, or None without a town."""
+    with open(os.path.join(SRC, "routes.json")) as f:
+        town = json.load(f).get("town")
+    if not town:
+        return None
+    xyz = np.array(town["xyz"], float)
+    s = np.array(town["s"], float)
+    nrm = np.array(town["normal"], float)
+    g0, g1 = town["gutter"]
+    c0, c1 = town["curb"]
+    w0, w1 = town["walk"]
+    fall, up = town["fall"], town["curb_up"]
+    lots = town["lots"]
+    near = cKDTree(xyz[:, :2])
+
+    def lot_z(z, d):
+        return z + 0.02 + up + fall * np.maximum(d - c1, 0.0)
+
+    def drive_z(p):
+        k = near.query(p)[1]
+        d = ((p - xyz[k, :2]) * nrm[k]).sum(1)
+        ramp = np.clip((d - c0) / (w0 - c0), 0.0, 1.0)
+        z = xyz[k, 2]
+        return z + 0.02 + (lot_z(z, d) - z - 0.02) * ramp
+
+    # The curb's height: flush across each drive's cut, rising over 0.6 m either side.
+    hc = np.ones(len(s))
+    for lot in lots:
+        if lot.get("cut"):
+            a, b = lot["cut"]
+            mid, half = (a + b) / 2, (b - a) / 2 - 0.6
+            hc = np.minimum(hc, np.clip((np.abs(s - mid) - half) / 0.6, 0.0, 1.0))
+    out.group("TownStreet", cull=60000, shadows=True)
+    z = xyz[:, 2]
+    one = np.ones(len(s))
+    curb_top = z + 0.02 + up * np.maximum(hc, CUT_LIP)
+    # Street to inland: the pan dished 3 cm, the curb's face, top and back, then the walk.
+    kerb = [
+        (g0 * one, z - 0.15),
+        (g0 * one, z + 0.02),
+        ((g0 + g1) / 2 * one, z - 0.01),
+        (g1 * one, z + 0.015),
+        ((g1 + 0.02) * one, curb_top),
+        (c1 * one, curb_top),
+        (c1 * one, curb_top - TOWN_SKIRT),
+    ]
+    walk_top = lot_z(z, (w0 + w1) / 2)
+
+    # The parkway's top across it, flaring at each cut down to the drive's apron (drive_z) so
+    # no turf edge stands over it.
+    def apron(d):
+        ramp = np.clip((d - c0) / (w0 - c0), 0.0, 1.0)
+        return z + 0.02 + (lot_z(z, d) - z - 0.02) * ramp
+
+    def park_z(d, lift=0.0):
+        full = lot_z(z, d) - PARK_RECESS + lift
+        return apron(d) + (full - apron(d)) * hc
+
+    pa, pb = c1 + 0.005, w0 - 0.005
+    pm = (pa + pb) / 2
+    soil_rows = (
+        [
+            (pa * one, park_z(pa) - TOWN_SKIRT),
+            (pa * one, park_z(pa)),
+            ((pa + PARK_EDGE) * one, park_z(pa + PARK_EDGE, 0.006)),
+        ],
+        [
+            ((pb - PARK_EDGE) * one, park_z(pb - PARK_EDGE, 0.006)),
+            (pb * one, park_z(pb)),
+            (pb * one, park_z(pb) - TOWN_SKIRT),
+        ],
+    )
+    turf_rows = [
+        ((pa + PARK_EDGE) * one, park_z(pa + PARK_EDGE, 0.006)),
+        (pm * one, park_z(pm, PARK_CROWN)),
+        ((pb - PARK_EDGE) * one, park_z(pb - PARK_EDGE, 0.006)),
+    ]
+    # The parkway's runs, between the drives (hc 0 over each drive's own width).
+    has = hc > 0.0
+    edges = np.flatnonzero(np.diff(np.r_[0, has.astype(int), 0]))
+    starts, ends = edges[::2], edges[1::2]
+    park_runs = [(max(a - 1, 0), min(b, len(s) - 1)) for a, b in zip(starts, ends, strict=True)]
+    walk = [
+        (w0 * one, lot_z(z, w0) - TOWN_SKIRT),
+        (w0 * one, lot_z(z, w0)),
+        (w1 * one, lot_z(z, w1)),
+        (w1 * one, lot_z(z, w1) - TOWN_SKIRT),
+    ]
+    # The yards' runs: where the ground under the band is near the lawn's height.
+    yb = YARD_BACK - YARD_EDGE
+    fits = np.ones(len(s), bool)
+    for d in np.linspace(w1 + 0.5, YARD_BACK, 5):
+        p = xyz[:, :2] + nrm * d
+        fits &= np.abs(g.z(p[:, 0], p[:, 1]) - lot_z(z, d)) < YARD_FIT
+    fits = ndimage.binary_opening(fits, iterations=3)
+    edges = np.flatnonzero(np.diff(np.r_[0, fits.astype(int), 0]))
+    yard_runs = list(zip(edges[::2], np.minimum(edges[1::2], len(s) - 1), strict=True))
+    yard_rows = [
+        ((w1 + 0.005) * one, lot_z(z, w1 + 0.005) - PARK_RECESS),
+        (yb * one, lot_z(z, yb) - PARK_RECESS),
+        (YARD_BACK * one, lot_z(z, YARD_BACK) - TOWN_SKIRT),
+    ]
+    chunks = 0
+    for i0 in range(0, len(s) - 1, TOWN_CHUNK):
+        i1 = min(i0 + TOWN_CHUNK, len(s) - 1) + 1
+        sl = slice(i0, i1)
+        origin = tuple(float(v) for v in xyz[i0])
+        mesh = gltf_writer.Mesh()
+        conc = mesh.part("concrete")
+        joint = mesh.part("joint")
+        for rows in (kerb, walk):
+            _rows(conc, origin, xyz[sl], nrm[sl], [(a[sl], b[sl]) for a, b in rows])
+        turf, soil = mesh.part("turf"), mesh.part("soil")
+        for a, b in park_runs:
+            a, b = max(a, i0), min(b, i1 - 1)
+            if b <= a:
+                continue
+            ps = slice(a, b + 1)
+            _rows(turf, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in turf_rows])
+            for rows in soil_rows:
+                _rows(soil, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in rows])
+        for a, b in yard_runs:
+            a, b = max(a, i0), min(b, i1 - 1)
+            if b > a:
+                ps = slice(a, b + 1)
+                _rows(turf, origin, xyz[ps], nrm[ps], [(u[ps], v[ps]) for u, v in yard_rows])
+        # Tooled expansion joints across the sidewalk, 18 mm wide, following the 2% cross-slope
+        # per corner so the inland side is never buried under the slab.
+        for sj in np.arange(math.ceil(s[i0] / TOWN_JOINT) * TOWN_JOINT, s[i1 - 1], TOWN_JOINT):
+            k = int(np.clip(np.searchsorted(s, sj), 1, len(s) - 1))
+            f = (sj - s[k - 1]) / max(s[k] - s[k - 1], 1e-6)
+            p = xyz[k - 1] + (xyz[k] - xyz[k - 1]) * f
+            n = nrm[k]
+            u = np.array([n[1], -n[0]]) * 0.009
+            ox, oy, oz = origin
+            quad = []
+            for a, du in ((w0 + 0.02, -1), (w0 + 0.02, 1), (w1 - 0.02, 1), (w1 - 0.02, -1)):
+                x, y = p[:2] + n * a + u * du
+                zz = float(lot_z(p[2], a)) + 0.005
+                quad.append(((x - ox) * 100, (y - oy) * 100, (zz - oz) * 100))
+            face(joint, quad, (0, 0, 1))
+        name = f"town_street_{chunks:02d}"
+        out.gltf(name, mesh)
+        out.add("TownStreet", name, *origin)
+        chunks += 1
+    # Short turf on the parkway, scattered at random over it (rows across it showed as stripes
+    # of tufts on bare soil in v199) at its top; not over the drives' flares, nor at the street
+    # trees and lamps.
+    out.group("TownTurf", cull=TURF_CULL, shadows=False)
+    posts = np.array([p[:2] for p in town["trees"] + town.get("lamps", [])]).reshape(-1, 2)
+    posts = cKDTree(posts) if len(posts) else None
+    inner = pb - pa
+    blades = 0
+
+    def along(si, lo=0, hi=None):
+        # Between the street's samples: snapped to the nearest one, the tufts stood in lines
+        # across the lawn with bare soil between (v201, the user's "spotty" harbour grass).
+        k = int(np.clip(np.searchsorted(s, si), max(lo, 1), len(s) - 1 if hi is None else hi))
+        f = float(np.clip((si - s[k - 1]) / max(s[k] - s[k - 1], 1e-6), 0.0, 1.0))
+        q = xyz[k - 1] + (xyz[k] - xyz[k - 1]) * f
+        n = nrm[k - 1] + (nrm[k] - nrm[k - 1]) * f
+        return k, q, n / max(float(np.hypot(*n[:2])), 1e-6)
+
+    for si in rng.uniform(s[0], s[-1], int((s[-1] - s[0]) * inner * PARK_BLADES)):
+        k, q, n = along(si)
+        # Over each drive's flare too, on the flare's own slope (hc between the samples, as the
+        # mesh has it): skipped wherever hc < 0.9, the flares showed as bare lime triangles
+        # (Gemini, v202). Only the drive itself stays bare.
+        h = float(np.interp(si, s, hc))
+        if h < 0.15:
+            continue
+        d0 = pa + rng.uniform(0.0, inner)
+        near_edge = min(d0 - pa, pb - d0) < CLUMP_BAND
+        for d in (d0, d0 + rng.uniform(-0.12, 0.12)) if near_edge else (d0,):
+            sc = edge_scale(float(rng.uniform(0.7, 1.1)), min(d - pa, pb - d))
+            if not sc:
+                continue
+            p = q[:2] + n[:2] * d
+            if posts is not None and posts.query(p)[0] < 0.5:
+                continue
+            crown = PARK_CROWN * max(0.0, 1 - abs(d - pm) / (pm - pa))
+            full = float(lot_z(q[2], d)) - PARK_RECESS + crown - 0.01
+            ramp = float(np.clip((d - c0) / (w0 - c0), 0.0, 1.0))
+            low = q[2] + 0.02 + (float(lot_z(q[2], d)) - q[2] - 0.02) * ramp
+            zb = float(low + (full - low) * h)
+            v = "ABC"[int(rng.integers(3))]
+            out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+            blades += 1
+    # And on the yards: off the walks, drives and houses (a lot's box, w along the street).
+    keep_off, paved = [], []
+    for lot in lots:
+        for key, wid in (("walk", town["walk_w"]), ("drive", town["drive_w"])):
+            if lot[key]:
+                seg = shapely.LineString([q[:2] for q in lot[key]])
+                paved.append(seg.buffer(wid / 2, cap_style="flat"))
+                keep_off.append(seg.buffer(wid / 2 + CLUMP_EDGE, cap_style="flat"))
+        k = near.query(lot["xyz"][:2])[1]
+        n, t = nrm[k], np.array([-nrm[k][1], nrm[k][0]])
+        c = np.asarray(lot["xyz"][:2], float)
+        corners = [c + t * lot["w"] / 2 * i + n * lot["d"] / 2 * j for i, j in YARD_BOX]
+        keep_off.append(shapely.Polygon(corners))
+    keep_off = shapely.union_all(keep_off)
+    paved = shapely.union_all(paved) if paved else None
+    shapely.prepare(keep_off)
+    if paved is not None:
+        shapely.prepare(paved)
+    for a, b in yard_runs:
+        for si in rng.uniform(s[a], s[b], int((s[b] - s[a]) * (yb - w1) * PARK_BLADES)):
+            k, q, n = along(si, a, b)
+            d0 = rng.uniform(w1, yb)
+            for d in (d0, d0 + rng.uniform(-0.12, 0.12)):
+                p = q[:2] + n[:2] * d
+                if shapely.contains_xy(keep_off, *p):
+                    continue
+                if posts is not None and posts.query(p)[0] < 0.5:
+                    continue
+                edge = d - w1
+                if paved is not None and edge > CLUMP_BAND:
+                    edge = min(edge, float(shapely.distance(paved, shapely.Point(p))))
+                if d != d0 and edge >= CLUMP_BAND:
+                    break  # the second, small clump only beside the concrete
+                sc = edge_scale(float(rng.uniform(0.8, 1.2)), edge)
+                if not sc:
+                    continue
+                zb = float(lot_z(q[2], d)) - PARK_RECESS - 0.01
+                v = "ABC"[int(rng.integers(3))]
+                out.add("TownTurf", PARK_BLADE.format(v, v), *p, zb, rng.uniform(0, 360), sc)
+                blades += 1
+    # Front walks and drives, one mesh, with scored expansion joints matching the sidewalk.
+    origin = tuple(float(v) for v in xyz[len(xyz) // 2])
+    mesh = gltf_writer.Mesh()
+    conc = mesh.part("concrete")
+    wjoint = mesh.part("joint")
+
+    def _slab_joints(a_xy, b_xy, half, z_fn, lift, spacing):
+        a2, b2 = np.asarray(a_xy, float), np.asarray(b_xy, float)
+        span = max(float(np.hypot(*(b2 - a2))), 0.1)
+        u = (b2 - a2) / span
+        n = np.array([-u[1], u[0]])
+        ox, oy, oz = origin
+        for t in np.arange(spacing, span - 0.35, spacing):
+            mid = a2 + u * t
+            zl = float(z_fn(np.array([mid - n * half]))[0])
+            zr = float(z_fn(np.array([mid + n * half]))[0])
+            zz = max(zl, zr) + lift + 0.005
+            quad = []
+            for side, du in (
+                (-half + 0.02, -0.009),
+                (-half + 0.02, 0.009),
+                (half - 0.02, 0.009),
+                (half - 0.02, -0.009),
+            ):
+                x, y = mid + n * side + u * du
+                quad.append(((x - ox) * 100, (y - oy) * 100, (zz - oz) * 100))
+            face(wjoint, quad, (0, 0, 1))
+
+    for lot in lots:
+        (ax, ay, az), (bx, by, bz) = lot["walk"]
+        length = max(math.hypot(bx - ax, by - ay), 0.1)
+
+        def walk_z(p, ax=ax, ay=ay, az=az, bx=bx, by=by, bz=bz, length=length):
+            t = np.clip(((p[:, 0] - ax) * (bx - ax) + (p[:, 1] - ay) * (by - ay)) / length**2, 0, 1)
+            return az + (bz - az) * t
+
+        _slab(conc, origin, (ax, ay), (bx, by), town["walk_w"] / 2, walk_z, lift=0.0)
+        _slab_joints((ax, ay), (bx, by), town["walk_w"] / 2, walk_z, 0.0, 1.5)
+        if lot["drive"]:
+            (ax, ay, _), (bx, by, _) = lot["drive"]
+            _slab(conc, origin, (ax, ay), (bx, by), town["drive_w"] / 2, drive_z, lift=0.004)
+            _slab_joints((ax, ay), (bx, by), town["drive_w"] / 2, drive_z, 0.004, 2.2)
+    out.gltf("town_walks", mesh)
+    out.add("TownStreet", "town_walks", *origin)
+    # The houses: the kits' own scale, facing the street. The detached harbour kits read as
+    # timbered Tudor cottages, not Chicago (v199): a lakefront greystone three-flat stands on
+    # each of their lots instead, its front where theirs was and its extra depth behind.
+    flat = (
+        TOWN_FLAT
+        if _copy_kit_dir(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT, CITY_KIT_ALBEDO)
+        else None
+    )
+    flats = _kit_variants(out, CITY_KITS[TOWN_FLAT][0], TOWN_FLAT) if flat else []
+    # The 15 m walk-ups stand on their own lots (make_world_level's TOWN_HOUSES), each in its
+    # brick variants: three facades in four bricks where the row was one three-flat.
+    wides = {}
+    for big in sorted({lot["kit"] for lot in lots if lot["kit"].startswith("chicago_walkup_15m")}):
+        if _copy_kit_dir(out, CITY_KITS[big][0], big, CITY_KIT_ALBEDO):
+            wides[big] = _kit_variants(out, CITY_KITS[big][0], big)
+    tier = -1
+    for lot in lots:
+        x, y, zb = lot["xyz"]
+        kit, depth, yaw = lot["kit"], lot["d"], lot["yaw"]
+        if flat and kit.startswith("harbour_house_"):
+            # The lot's yaw is atan2(n.x, -n.y), n pointing away from the street; the harbour
+            # kits face it with CITY_KITS' sign +1, the walk-ups with -1, so turned half round.
+            kit, depth, yaw = flat, CITY_KITS[flat][2], lot["yaw"] + 180.0
+            back = math.radians(lot["yaw"])
+            x += math.sin(back) * (depth - lot["d"]) / 2
+            y -= math.cos(back) * (depth - lot["d"]) / 2
+        base_kit = kit
+        if kit == flat:
+            kit = flats[int(rng.integers(len(flats)))]
+        big = kit in wides
+        if big:
+            # Fronts at the kits' -Y, as the three-flat's: turned half round from the lot's.
+            kit, yaw = wides[kit][int(rng.integers(len(wides[kit])))], lot["yaw"] + 180.0
+        elif kit.startswith("chicago_walkup_15m"):
+            continue  # its kit is missing
+        tier = (tier + 1 + int(rng.integers(len(TOWN_HEIGHTS) - 1))) % len(TOWN_HEIGHTS)
+        # The wide ones no wider than their lot: its side yard is 1.5-3 m.
+        wide = float(rng.uniform(TOWN_WIDTHS[0], 1.0 if big else TOWN_WIDTHS[1]))
+        back = math.radians(lot["yaw"])
+        set_back = float(rng.uniform(0.0, TOWN_SETBACK))
+        x += math.sin(back) * set_back
+        y -= math.cos(back) * set_back
+        # The kits' width is their X (CITY_KITS), both the walk-ups and the townhouse.
+        mark = (240, 175, 80)
+        out.add("HarbourTown", kit, x, y, zb, yaw, (wide, 1.0, TOWN_HEIGHTS[tier]), mark=mark)
+        # Wave 4c: Deko_MatrixDemo Nanite window AC units, wall lamps & facade banners.
+        if base_kit in _WALKUP_FACADE_SPEC:
+            _decorate_walkup_facade(
+                out,
+                "HarbourProps",
+                base_kit,
+                x,
+                y,
+                zb,
+                (-math.sin(back), math.cos(back)),
+                wide,
+                TOWN_HEIGHTS[tier],
+                rng,
+            )
+        # Spaced cafe patio tables in front of Chicago walk-up storefronts (Wave 3 streetscape).
+        if kit != "chicago_townhouse" and rng.random() < 0.35:
+            cx = x - math.sin(back) * (depth * 0.5 + 1.4)
+            cy = y + math.cos(back) * (depth * 0.5 + 1.4)
+            if float(road.dist(cx, cy)) > 5.0:
+                out.add(
+                    "HarbourProps",
+                    f"{CITY_PROPS}/SM_CafeTable01",
+                    cx,
+                    cy,
+                    float(g.z(cx, cy)) - 0.02,
+                    yaw,
+                    1.0,
+                )
+        reach = math.hypot(lot["w"], depth) / 2
+        taken.append((x, y, reach))
+        out.clear.append([round(x, 1), round(y, 1), round(reach + 2.0, 1)])
+    # Street trees in the parkway, smaller than the park's; grounded to actual terrain g.z and
+    # kept well clear of all ridden roads & junctions.
+    for k, (x, y, zt) in enumerate(town["trees"]):
+        if float(road.dist(x, y)) < 3.4:
+            continue
+        parts, z_off = street_trees[k % len(street_trees)]
+        sc = float(rng.uniform(0.45, 0.62))
+        yaw = float(rng.uniform(0, 360))
+        gz = min(float(g.z(x, y)), zt)
+        for mesh_path in parts:
+            out.add("HarbourTrees", mesh_path, x, y, gz + z_off * sc, yaw, sc)
+        out.add("HarbourClutter", f"{CITY_PROPS}/SM_UnderTrees01", x, y, gz + 0.02, yaw, 1.0)
+        taken.append((x, y, 1.5))
+    # Gemini's three signoff views: the saddle, down the sidewalk, and over the town's end.
+    houses = [lot for lot in lots if lot["kit"] != "chicago_townhouse"]
+    if houses:
+        k = int(near.query(houses[len(houses) // 3]["xyz"][:2])[1])
+        k2 = min(k + 24, len(s) - 1)
+        eye = xyz[k, :2] - nrm[k] * 1.4
+        aim = xyz[k2, :2] + nrm[k2] * 9.0
+        out.views.append(["feat_street_saddle", [*eye, xyz[k, 2] + 1.45], [*aim, xyz[k2, 2] + 2.2]])
+        k = int(near.query(houses[2 * len(houses) // 3]["xyz"][:2])[1])
+        k2 = min(k + 28, len(s) - 1)
+        mid = (w0 + w1) / 2
+        eye = xyz[k, :2] + nrm[k] * mid
+        aim = xyz[k2, :2] + nrm[k2] * (mid + 1.5)
+        out.views.append(
+            ["feat_street_walk", [*eye, walk_top[k] + 1.6], [*aim, walk_top[k2] + 1.2]]
+        )
+        # Low along the gutter, curb and parkway, for the user's "depressions in the gutter".
+        k = int(near.query(houses[len(houses) // 2]["xyz"][:2])[1])
+        k2 = min(k + 14, len(s) - 1)
+        eye = xyz[k, :2] + nrm[k] * 1.0
+        aim = xyz[k2, :2] + nrm[k2] * 2.6
+        out.views.append(["feat_gutter", [*eye, xyz[k, 2] + 1.3], [*aim, xyz[k2, 2]]])
+    k = int(np.searchsorted(s, s[-1] - 70.0))
+    k2 = int(np.searchsorted(s, s[-1] - 150.0))
+    eye = xyz[k, :2] - nrm[k] * 35.0
+    aim = xyz[k2, :2] + nrm[k2] * 20.0
+    out.views.append(["feat_street_end", [*eye, xyz[k, 2] + 22.0], [*aim, xyz[k2, 2] + 2.0]])
+    print(
+        f"main street: {chunks} street meshes, {len(lots)} houses, "
+        f"{sum(1 for lot in lots if lot['drive'])} drives, {len(town['trees'])} trees, "
+        f"{len(park_runs)} parkway runs with {blades} turf clumps",
+        flush=True,
+    )
+    return near
+
+
 def harbour(out, g, bio, road, rng, taken):
     """Piers into the bay with boats tied up beside them, more at anchor, a stone quay,
     a coastal harbour town along the waterfront & bike trail, dockside cranes/bollards,
@@ -1117,7 +2583,11 @@ def harbour(out, g, bio, road, rng, taken):
     out.group("Harbour", cull=0)
     out.group("Quay", cull=0)
     out.group("HarbourTown", cull=0)
+    out.group("HarbourTrees", cull=80000, shadows=True)
     out.group("HarbourProps", cull=38000, shadows=False)
+    out.group("Sidewalks", cull=55000, shadows=False)
+    out.gltf("town_sidewalk_seg", _sidewalk_seg_mesh())
+    out.gltf("town_driveway_pad", _driveway_pad_mesh())
     hx, hy = bio.world["landmarks"]["harbour"]
     for name, spec in BOATS.items():
         _copy_harbour_kit(out, f"boat_{name}", lambda s=spec: boat(*s))
@@ -1129,7 +2599,6 @@ def harbour(out, g, bio, road, rng, taken):
     )
     has_cargo = _copy_harbour_kit(out, "harbour_cargo", None)
     has_stall = _copy_harbour_kit(out, "harbour_market_stall", None)
-    has_planter = _copy_harbour_kit(out, "harbour_planter", None)
     has_lake_pav = _copy_harbour_kit(out, "lakefront_pavilion", None)
     has_boathouse = _copy_harbour_kit(out, "modern_boathouse", None)
     has_townhouse = _copy_harbour_kit(out, "chicago_townhouse", None)
@@ -1167,9 +2636,10 @@ def harbour(out, g, bio, road, rng, taken):
     ax, ay = -g.at(gx2, xs, ys), -g.at(gy2, xs, ys)
     norm = np.hypot(ax, ay) + 1e-6
     ax, ay = ax / norm, ay / norm
-    # The quay: the shore nearest the town (the bay's north side), concrete blocks along it.
-    order = np.argsort(ys)
-    quay = [(xs[i], ys[i]) for i in order if ys[i] < hy - 300 and abs(xs[i] - hx) < 420]
+    # The quay: rotation-invariant shore nearest the harbour town, concrete blocks along it.
+    d_harb = np.hypot(xs - hx, ys - hy)
+    order = np.argsort(d_harb)
+    quay = [(xs[i], ys[i]) for i in order if d_harb[i] < 1100.0][:120]
     for i, (x, y) in enumerate(quay):
         if i % 2:
             continue
@@ -1190,7 +2660,7 @@ def harbour(out, g, bio, road, rng, taken):
     piers = []
     for i in rng.permutation(len(quay)):
         x, y = quay[i]
-        if any(math.hypot(x - px, y - py) < 160 for px, py, *_ in piers) or road.dist(x, y) < 25:
+        if any(math.hypot(x - px, y - py) < 160 for px, py, *_ in piers) or road.dist(x, y) < 10:
             continue
         j = np.argmin(np.hypot(xs - x, ys - y))
         yaw = math.degrees(math.atan2(ay[j], ax[j]))
@@ -1290,14 +2760,23 @@ def harbour(out, g, bio, road, rng, taken):
     overlooks = []
     bench_spots = []
     lsd_segs = 0
-    park_shrubs = [
+    park_shrubs_lake = [
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarA",
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarC",
         f"{MS}/coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarD",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarC",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarD",
-        f"{MS}/coast/boxwood_wfypfa3ha/SM_boxwood_wfypfa3ha_VarE",
+        f"{MS}/urban/boxwood/SM_boxwood_VarC",
+        f"{MS}/urban/boxwood/SM_boxwood_VarD",
+        f"{MS}/urban/boxwood/SM_boxwood_VarE",
     ]
+    park_shrubs_inland = [
+        f"{MS}/urban/boxwood/SM_boxwood_VarC",
+        f"{MS}/urban/boxwood/SM_boxwood_VarD",
+        f"{MS}/urban/boxwood/SM_boxwood_VarE",
+    ]
+    # Real DZ_Trees Nanite Oak & Maple parkway trees (pivot Z=0 with underground root skirt).
+    parkway_trees = URBAN_BROADLEAF
+    parkway_tree_spots = []
+    town = main_street(out, g, road, rng, taken, parkway_trees)
     if has_houses or has_townhouse:
         house_specs = []
         if has_townhouse:
@@ -1312,9 +2791,14 @@ def harbour(out, g, bio, road, rng, taken):
                 ("harbour_house_d", 10.6, 6.0),
             ]
         line = road.hub if road.hub is not None else road.line
-        bench = ms("urban", "park_bench_wood")
-        planter = "harbour_planter" if has_planter else bench
+        bench = f"{EURO_PROPS}/SM_TP2_Bench"
+        bench_alt = f"{EURO_PROPS}/SM_TP2_Bench"
+        trash_can = f"{EURO_PROPS}/SM_TP2_Trashcan"
+        bollard = f"{EURO_PROPS}/SM_TP2_Bollard_1"
+        out.group("HarbourClutter", cull=35000, shadows=False)
+        revetment = ms("urban", "modular_concrete_median")
         stone_wall = ms("coast", "mossy_stone_wall")
+        revet_spots = []
         # Walk along the harbour road (both out from start and wrapping near end)
         # 14 m step ensures 20.4 m Lake Shore Drive segments overlap seamlessly on every curve.
         indices = list(range(25, min(1150, len(line)), 14)) + list(
@@ -1330,26 +2814,108 @@ def harbour(out, g, bio, road, rng, taken):
             nx, ny = -ty / norm_t, tx / norm_t
             yaw0 = math.degrees(math.atan2(ty, tx))
             road_in = float(g.at(g.inland, px, py))
+            in_town = town is not None and town.query([px, py])[0] < 12.0
             for side in (-1.0, 1.0):
                 probe_x, probe_y = px + nx * side * 14.0, py + ny * side * 14.0
                 is_lake_side = float(g.at(g.inland, probe_x, probe_y)) < road_in
-                # Lush Lincoln Park shrubs on BOTH sides of the bike path
+                if in_town and not is_lake_side:
+                    continue  # main_street dresses the town's side
+                # Lush Lincoln Park shrubs on BOTH sides of the bike path (manicured boxwood on the
+                # sunlit inland parkway side; hydrangeas + boxwood along the shaded lake edge).
+                shrub_pool = park_shrubs_lake if is_lake_side else park_shrubs_inland
                 for _ in range(2):
                     soff = rng.uniform(5.5, 18.0 if not is_lake_side else 11.5)
                     sx = px + nx * side * soff + rng.uniform(-5.0, 5.0)
                     sy = py + ny * side * soff + rng.uniform(-5.0, 5.0)
                     sz = float(g.z(sx, sy))
-                    if sz > 0.8 and float(road.dist(sx, sy)) > 4.2:
+                    # Not on the promenade and its steps (bushes grew out of the concrete, the
+                    # user, 30 Nov): the lake side's shrubs keep past REVETMENT's outer edge.
+                    on_steps = (
+                        is_lake_side
+                        and road.shore is not None
+                        and road.shore.query([sx, sy])[0] < REVETMENT[-2][0] + 1.5
+                    )
+                    if sz > 0.8 and float(road.dist(sx, sy)) > 4.2 and not on_steps:
                         out.add(
                             "HarbourProps",
-                            park_shrubs[int(rng.integers(len(park_shrubs)))],
+                            shrub_pool[int(rng.integers(len(shrub_pool)))],
                             sx,
                             sy,
                             sz - 0.05,
                             rng.uniform(0, 360),
                             float(rng.uniform(0.9, 1.45)),
                         )
+                # Lincoln Park / Lake Shore Drive parkway shade-tree allee lining the inland lawn
+                # strip between the Lakefront Trail and Lake Shore Drive (~26 m spacing) (G6).
+                if not is_lake_side and not any(
+                    math.hypot(px - tx0, py - ty0) < 26.0 for tx0, ty0 in parkway_tree_spots
+                ):
+                    toff = float(rng.uniform(13.5, 19.5))
+                    ptx = px + nx * side * toff + float(rng.uniform(-2.0, 2.0))
+                    pty = py + ny * side * toff + float(rng.uniform(-2.0, 2.0))
+                    ptz = float(g.z(ptx, pty))
+                    if ptz > 1.0 and float(road.dist(ptx, pty)) > 9.0:
+                        tparts, tz_off = parkway_trees[len(parkway_tree_spots) % len(parkway_trees)]
+                        tsc = float(rng.uniform(0.52, 0.72))
+                        tyaw = float(rng.uniform(0, 360))
+                        for tmesh in tparts:
+                            out.add(
+                                "HarbourTrees",
+                                tmesh,
+                                ptx,
+                                pty,
+                                ptz + tz_off * tsc,
+                                tyaw,
+                                tsc,
+                            )
+                        parkway_tree_spots.append((px, py))
                 if is_lake_side:
+                    # Chicago Lakefront concrete revetment seawall along the shoreline edge (G6).
+                    for roff in (6.0, 9.0, 12.0, 15.0, 18.0, 22.0):
+                        rx, ry = px + nx * side * roff, py + ny * side * roff
+                        rz = float(g.z(rx, ry))
+                        if rz <= 0.75:
+                            if rz > -1.0 and not any(
+                                math.hypot(rx - qx, ry - qy) < 5.5 for qx, qy in revet_spots
+                            ):
+                                out.add(
+                                    "HarbourProps",
+                                    revetment,
+                                    rx,
+                                    ry,
+                                    max(rz, -0.25) - 0.1,
+                                    yaw0,
+                                    1.2,
+                                )
+                                revet_spots.append((rx, ry))
+                            break
+                    # Lake-side park bench + bin pairs facing the water (~45 m spacing).
+                    # Clamp to trail height so benches never drop beneath the promenade deck.
+                    bx, by = px + nx * side * 3.8, py + ny * side * 3.8
+                    if (
+                        road.dist(bx, by) > 3.1
+                        and g.z(bx, by) > 0.9
+                        and not any(
+                            math.hypot(px - bx0, py - by0) < 42.0 for bx0, by0 in bench_spots
+                        )
+                    ):
+                        byaw = yaw0 + (0.0 if side < 0 else 180.0)
+                        bz = max(float(g.z(bx, by)), float(g.z(px, py))) - 0.02
+                        bmesh = bench if len(bench_spots) % 3 else bench_alt
+                        out.add("HarbourProps", bmesh, bx, by, bz, byaw, 1.0)
+                        tx2, ty2 = bx + (tx / norm_t) * 2.1, by + (ty / norm_t) * 2.1
+                        if g.z(tx2, ty2) > 0.8:
+                            tz = max(float(g.z(tx2, ty2)), float(g.z(px, py))) - 0.02
+                            out.add(
+                                "HarbourClutter",
+                                trash_can,
+                                tx2,
+                                ty2,
+                                tz,
+                                byaw,
+                                1.0,
+                            )
+                        bench_spots.append((px, py))
                     # Keep the lake side open park grass + shrubs + spaced boardwalk overlooks
                     if (
                         has_overlook
@@ -1361,30 +2927,55 @@ def harbour(out, g, bio, road, rng, taken):
                         if oz > 0.6 and float(road.dist(ox, oy)) > 6.0:
                             oyaw = yaw0 + (0.0 if side < 0 else 180.0)
                             out.add("HarbourTown", "lakefront_overlook", ox, oy, oz - 0.1, oyaw)
+                            # Pair of steel trail bollards flanking the overlook entrance.
+                            for bsign in (-1.6, 1.6):
+                                lx = px + nx * side * 3.0 + (tx / norm_t) * bsign
+                                ly = py + ny * side * 3.0 + (ty / norm_t) * bsign
+                                if g.z(lx, ly) > 0.8:
+                                    lz = max(float(g.z(lx, ly)), float(g.z(px, py))) - 0.02
+                                    out.add(
+                                        "HarbourClutter",
+                                        bollard,
+                                        lx,
+                                        ly,
+                                        lz,
+                                        yaw0,
+                                        1.0,
+                                    )
                             overlooks.append((px, py))
                             taken.append((ox, oy, 7.0))
                             out.clear.append([round(ox, 1), round(oy, 1), 8.0])
                     continue
 
-                # Inland side band 1 (4.8 m): spaced promenade bench or planter (~95 m+ apart)
-                bx, by = px + nx * side * 4.8, py + ny * side * 4.8
+                # Inland side band 1 (4.0 m): spaced park bench + trash can (~45 m apart, G6)
+                bx, by = px + nx * side * 4.0, py + ny * side * 4.0
                 if (
-                    road.dist(bx, by) > 3.6
+                    road.dist(bx, by) > 3.2
                     and g.z(bx, by) > 1.0
-                    and not any(math.hypot(px - bx0, py - by0) < 95.0 for bx0, by0 in bench_spots)
-                    and rng.random() < 0.55
+                    and not any(math.hypot(px - bx0, py - by0) < 42.0 for bx0, by0 in bench_spots)
+                    and rng.random() < 0.70
                 ):
-                    prop = bench if rng.random() < 0.65 else planter
-                    out.add(
-                        "HarbourProps",
-                        prop,
-                        bx,
-                        by,
-                        float(g.z(bx, by)) - 0.04,
-                        yaw0 + (0.0 if side < 0 else 180.0),
-                    )
+                    byaw = yaw0 + (0.0 if side < 0 else 180.0)
+                    bmesh = bench if len(bench_spots) % 3 else bench_alt
+                    out.add("HarbourProps", bmesh, bx, by, float(g.z(bx, by)) - 0.02, byaw, 1.0)
+                    if rng.random() < 0.6:
+                        tx2, ty2 = bx + (tx / norm_t) * 2.1, by + (ty / norm_t) * 2.1
+                        if g.z(tx2, ty2) > 0.9:
+                            out.add(
+                                "HarbourClutter",
+                                trash_can,
+                                tx2,
+                                ty2,
+                                float(g.z(tx2, ty2)) - 0.02,
+                                byaw,
+                                1.0,
+                            )
                     bench_spots.append((px, py))
 
+                # Bands 2 and 3, Lake Shore Drive and the buildings behind it, gave way to the
+                # main street (a 4-lane stub ending outside the town read as a dead end).
+                if town is not None:
+                    continue
                 # Inland side band 2 (38 m): 4-lane divided Lake Shore Drive highway!
                 if has_lsd:
                     lx, ly = px + nx * side * 38.0, py + ny * side * 38.0
@@ -1402,6 +2993,27 @@ def harbour(out, g, bio, road, rng, taken):
                         out.clear.append([round(lx, 1), round(ly, 1), 11.5])
                         taken.append((lx, ly, 9.5))
                         lsd_segs += 1
+                        # Continuous raised concrete sidewalk + curb pitched to the road grade
+                        swx, swy = px + nx * side * 50.5, py + ny * side * 50.5
+                        swz = float(g.z(swx, swy))
+                        if swz > 0.9:
+                            ux_s, uy_s = tx / norm_t, ty / norm_t
+                            sw_yaw = yaw0 + (0.0 if side > 0 else 180.0)
+                            sgn_s = 1.0 if side > 0 else -1.0
+                            z_a = float(g.z(swx - ux_s * sgn_s * 6.5, swy - uy_s * sgn_s * 6.5))
+                            z_b = float(g.z(swx + ux_s * sgn_s * 6.5, swy + uy_s * sgn_s * 6.5))
+                            sw_pitch = math.degrees(math.atan2(z_b - z_a, 13.0))
+                            out.add(
+                                "Sidewalks",
+                                "town_sidewalk_seg",
+                                swx,
+                                swy,
+                                0.5 * (z_a + z_b),
+                                sw_yaw,
+                                1.0,
+                                sw_pitch,
+                                0.0,
+                            )
 
                 # Inland side band 3 (58-82 m, across Lake Shore Drive): Chicago buildings!
                 if len(town_houses) >= 28:
@@ -1429,7 +3041,49 @@ def harbour(out, g, bio, road, rng, taken):
                 if any(math.hypot(cx - tx2, cy - ty2) < tr + reach + 2.0 for tx2, ty2, tr in taken):
                     continue
                 z_base = float(np.percentile(zs, 35))
-                out.add("HarbourTown", hname, cx, cy, z_base, yaw, mark=(240, 175, 80))
+                bscale = float(rng.uniform(0.85, 1.28))
+                out.add("HarbourTown", hname, cx, cy, z_base, yaw, bscale, mark=(240, 175, 80))
+                # Concrete driveway pitched cleanly from the building entrance to the sidewalk
+                dw_p0x, dw_p0y = px + nx * side * 50.5, py + ny * side * 50.5
+                dw_p1x, dw_p1y = px + nx * side * off, py + ny * side * off
+                dw_z0, dw_z1 = float(g.z(dw_p0x, dw_p0y)), float(g.z(dw_p1x, dw_p1y))
+                dw_span = max(4.0, abs(off - 50.5))
+                if min(dw_z0, dw_z1) > 0.9:
+                    dwx, dwy, dwz = (
+                        0.5 * (dw_p0x + dw_p1x),
+                        0.5 * (dw_p0y + dw_p1y),
+                        0.5 * (dw_z0 + dw_z1),
+                    )
+                    dw_yaw = math.degrees(math.atan2(dw_p1y - dw_p0y, dw_p1x - dw_p0x))
+                    dw_pitch = math.degrees(math.atan2(dw_z1 - dw_z0, dw_span))
+                    out.add(
+                        "Sidewalks",
+                        "town_driveway_pad",
+                        dwx,
+                        dwy,
+                        dwz,
+                        dw_yaw,
+                        (dw_span / 12.0, 1.0, 1.0),
+                        dw_pitch,
+                        0.0,
+                    )
+                    if len(town_houses) == 3:
+                        # QA camera looking right down the Harbour Town sidewalk & driveways
+                        ux_h, uy_h = tx / norm_t, ty / norm_t
+                        swx_v = px + nx * side * 50.5
+                        swy_v = py + ny * side * 50.5
+                        swz_v = float(g.z(swx_v, swy_v))
+                        out.views.append(
+                            [
+                                "feat_sidewalk",
+                                [swx_v - ux_h * 22.0, swy_v - uy_h * 22.0, swz_v + 2.4],
+                                [
+                                    swx_v + ux_h * 14.0 + nx * side * 5.0,
+                                    swy_v + uy_h * 14.0 + ny * side * 5.0,
+                                    swz_v + 1.8,
+                                ],
+                            ]
+                        )
                 town_houses.append((cx, cy, reach))
                 taken.append((cx, cy, reach))
                 out.clear.append([round(cx, 1), round(cy, 1), round(reach + 4.5, 1)])
@@ -1448,13 +3102,17 @@ def harbour(out, g, bio, road, rng, taken):
             wx, wy = qx - ax[j] * 4.0, qy - ay[j] * 4.0
             if road.dist(wx, wy) > 5.0 and g.z(wx, wy) > 0.8:
                 out.add("HarbourProps", stone_wall, wx, wy, float(g.z(wx, wy)) - 0.15, wyaw, 1.1)
-            # Dockside cargo crate/barrel clusters and market stalls near the quay apron
+            # Dockside cargo containers, crate clusters, and market stalls near the quay apron
             if has_cargo and i % 12 == 0:
                 cx, cy = qx - ax[j] * rng.uniform(7.5, 13.0), qy - ay[j] * rng.uniform(7.5, 13.0)
                 if road.dist(cx, cy) > 5.5 and g.z(cx, cy) > 1.0:
-                    prop_name = (
-                        "harbour_market_stall" if (has_stall and i % 24 == 0) else "harbour_cargo"
-                    )
+                    if i % 36 == 0:
+                        cidx = int(rng.integers(1, 5))
+                        prop_name = f"{DEKO_PROPS}/SM_ShippingContainer_A0{cidx}_N1"
+                    elif has_stall and i % 24 == 0:
+                        prop_name = "harbour_market_stall"
+                    else:
+                        prop_name = "harbour_cargo"
                     out.add(
                         "HarbourProps",
                         prop_name,
@@ -1463,6 +3121,31 @@ def harbour(out, g, bio, road, rng, taken):
                         float(g.z(cx, cy)) - 0.05,
                         wyaw + rng.uniform(-18, 18),
                     )
+                    if i % 36 == 0:
+                        # Nanite chain-link security fence + European barrier flanking cargo stacks
+                        ux_q, uy_q = -ay[j], ax[j]
+                        fx, fy = cx + ux_q * 4.2, cy + uy_q * 4.2
+                        if road.dist(fx, fy) > 5.0 and g.z(fx, fy) > 0.8:
+                            out.add(
+                                "HarbourProps",
+                                f"{DEKO_PROPS}/SM_Fence_ChainLink_A01_N1",
+                                fx,
+                                fy,
+                                float(g.z(fx, fy)) - 0.02,
+                                wyaw,
+                                1.0,
+                            )
+                        bx_q, by_q = cx - ux_q * 3.8, cy - uy_q * 3.8
+                        if road.dist(bx_q, by_q) > 5.0 and g.z(bx_q, by_q) > 0.8:
+                            out.add(
+                                "HarbourProps",
+                                f"{EURO_PROPS}/SM_TP2_Barrier_1",
+                                bx_q,
+                                by_q,
+                                float(g.z(bx_q, by_q)) - 0.02,
+                                wyaw + 90.0,
+                                1.0,
+                            )
                     quay_cargo += 1
         # Waterfront row of modern marina boathouses and lakefront pavilions standing
         # 18-34 m inland behind the quay (100% modern Chicago Lakefront marina vibe).
@@ -1741,7 +3424,8 @@ def preview(g, road, out):
     """features.png: the ground, the road, and every placement as a dot."""
     n = 2048
     step = g.n / n
-    h = g.h[:: round(step), :: round(step)]
+    every = max(1, round(step))  # a low-res smoke test's map is under 2048 samples
+    h = g.h[::every, ::every]
     img = np.zeros((*h.shape, 3), np.uint8)
     land = h > 0.3
     shade = np.clip(90 + h * 0.25, 60, 255)
@@ -1853,6 +3537,12 @@ TEXTURES = {
     "stone": ["japanese_stone_wall", 2.4, [1.0, 1.0, 1.0]],
     "siding": ["weathered_plank_siding", 1.8, [1.4, 1.35, 1.3]],
     "boards": ["dark_wooden_planks", 1.5, [1.0, 1.0, 1.0]],
+    # The town's parkway (main_street): turf under its blades, darker than the yards' as the
+    # blades' roots are (AGENTS.md rule 2), and the edger's soil seam along the concrete.
+    # (0.62, 0.66, 0.5) read tan between the blades (v199, Gemini 3/10): the blades' own green.
+    # (0.4, 0.6, 0.26) still read pale lime in the sun beside the darker blades (v201, Gemini).
+    "turf": ["leafy_grass", 1.0, [0.28, 0.43, 0.18]],
+    "soil": ["brown_mud", 0.8, [0.75, 0.7, 0.65]],
 }
 # Each island's hamlet: its stretch on the default ride, the walls and roof its cottages take,
 # and how many to try for.
@@ -1860,7 +3550,7 @@ HAMLETS = {
     "Greenwood": ("plaster", "slate", 7),
     "Vael": ("stone", "slate", 5),
     "The Moor": ("stone", "slate", 5),
-    "Red Sands": ("ochre", "clay", 6),
+    "Frostholm": ("stone", "slate", 6),
 }
 HAMLET_REACH = (30.0, 140.0)  # m from the road to the hamlet's middle
 HAMLET_SPREAD = 55.0  # m: the houses within this of the middle
@@ -2100,8 +3790,19 @@ def _hamlet_at(g, road, taken, rng, cx, cy, yaw0, want):
 
 def hamlets(out, g, bio, road, rng, taken):
     """A hamlet on each island off the harbour: the open, level spot off its road that fits the
-    most cottages, a barn among them."""
+    most cottages, a barn among them. Frostholm uses the bespoke Blender Alpine Chalet kit.
+    Each house gets a gravel/stone yard pad and terrain-following driveway to the main road."""
     out.group("Hamlets", cull=0)
+    out.group("HamletDriveways", cull=48000, shadows=False)
+    out.gltf("gravel_drive_seg", _gravel_drive_seg_mesh())
+    out.gltf("yard_pad", _yard_pad_mesh())
+    chalets = [
+        name
+        for name in ("alpine_chalet_a", "alpine_chalet_b", "alpine_chalet_c")
+        if _copy_kit_dir(out, "alpine_chalet_kit", name)
+    ]
+    road_xy = road.line[::4, :2]
+    drive_segs, yard_pads = 0, 0
     kinds = {}
     for island, (walls, roof, want) in HAMLETS.items():
         best, best_score = [], -1.0
@@ -2118,7 +3819,12 @@ def hamlets(out, g, bio, road, rng, taken):
                 off = rng.uniform(*HAMLET_REACH) * rng.choice((-1, 1))
                 nx, ny = -ty / (math.hypot(tx, ty) or 1), tx / (math.hypot(tx, ty) or 1)
                 cx, cy = px + nx * off, py + ny * off
-                if g.at(g.slope, cx, cy) > 0.12 or g.z(cx, cy) < 3 or g.at(g.inland, cx, cy) < 50:
+                max_sl = 0.28 if island == "Frostholm" else 0.12
+                if island == "Frostholm" and (
+                    bio.share("snow", cx, cy) < 0.96 or bio.share("snow", px, py) < 0.90
+                ):
+                    continue
+                if g.at(g.slope, cx, cy) > max_sl or g.z(cx, cy) < 3 or g.at(g.inland, cx, cy) < 50:
                     continue
                 placed = _hamlet_at(g, road, taken, rng, cx, cy, yaw0, want)
                 # The most houses, and of those the nearest the road, to be seen from it.
@@ -2128,25 +3834,161 @@ def hamlets(out, g, bio, road, rng, taken):
         if len(best) < 3:
             print(f"hamlet {island}: no room", flush=True)
             continue
-        for x, y, z, yaw, w, d, barn in best:
-            walls_here = "siding" if barn else walls
-            key = (walls_here, roof, round(w), round(d), barn)
-            if key not in kinds:
-                name = f"house_{len(kinds)}"
-                h = rng.uniform(380, 440) if barn else rng.uniform(300, 340)
-                out.gltf(name, cottage(rng, walls_here, roof, w * 100, d * 100, h, barn))
-                kinds[key] = name
-            out.add("Hamlets", kinds[key], x, y, z - 0.05, yaw, mark=(250, 140, 40))
+        for idx_h, (x, y, z, yaw, w, d, barn) in enumerate(best):
+            if island == "Frostholm" and chalets:
+                ch_key = chalets[idx_h % len(chalets)]
+                out.add("Hamlets", ch_key, x, y, z - 0.05, yaw, mark=(220, 240, 255))
+            else:
+                walls_here = "siding" if barn else walls
+                key = (walls_here, roof, round(w), round(d), barn)
+                if key not in kinds:
+                    name = f"house_{len(kinds)}"
+                    h = rng.uniform(380, 440) if barn else rng.uniform(300, 340)
+                    out.gltf(name, cottage(rng, walls_here, roof, w * 100, d * 100, h, barn))
+                    kinds[key] = name
+                out.add("Hamlets", kinds[key], x, y, z - 0.05, yaw, mark=(250, 140, 40))
             taken.append((x, y, math.hypot(w, d) / 2))
             # Its ground cleared of trees (climb_world.trees skips stems in out.clear), the
             # ones between the houses kept, as a hamlet in a wood keeps its garden trees.
             out.clear.append([round(x, 1), round(y, 1), round(math.hypot(w, d) / 2 + 4, 1)])
+            # Lived-in yard dressing around cottages: garden bench, firewood log, yard stones.
+            if not barn:
+                rad = math.radians(yaw)
+                fx, fy = math.cos(rad), math.sin(rad)
+                rx, ry = -fy, fx
+                bx, by = x + fx * (w * 0.5 + 2.2), y + fy * (w * 0.5 + 2.2)
+                if float(road.dist(bx, by)) > 5.0:
+                    bench = ms("urban", "park_bench_wood")
+                    out.meshes.setdefault("hamlet_bench", bench)
+                    out.add(
+                        "Hamlets", "hamlet_bench", bx, by, float(g.z(bx, by)) - 0.02, yaw + 90.0
+                    )
+                lx, ly = x + rx * (d * 0.5 + 1.4), y + ry * (d * 0.5 + 1.4)
+                if float(road.dist(lx, ly)) > 5.0:
+                    log_m = ms("forest", "fallen_log")
+                    out.meshes.setdefault("hamlet_log", log_m)
+                    out.add("Hamlets", "hamlet_log", lx, ly, float(g.z(lx, ly)) - 0.05, yaw, 0.28)
+                # Gravel entry & parking pad + terrain-following driveway to the main road
+                # (skip driveways whose straight path would clip through a neighboring house)
+                j_rd = int(np.argmin(np.hypot(road_xy[:, 0] - x, road_xy[:, 1] - y)))
+                rx_rd, ry_rd = float(road_xy[j_rd, 0]), float(road_xy[j_rd, 1])
+                ddx, ddy = rx_rd - x, ry_rd - y
+                dist_rd = math.hypot(ddx, ddy)
+                other_houses = [
+                    (ox, oy, math.hypot(ow, od) * 0.5 + 2.4)
+                    for j_o, (ox, oy, _, _, ow, od, _) in enumerate(best)
+                    if j_o != idx_h
+                ]
+                if 7.5 < dist_rd < 120.0:
+                    ux_d, uy_d = ddx / dist_rd, ddy / dist_rd
+                    dyaw = math.degrees(math.atan2(uy_d, ux_d))
+                    blocked = any(
+                        math.hypot((x + ux_d * tc) - ox, (y + uy_d * tc) - oy) < r_o
+                        for tc in np.arange(max(w, d) * 0.5 + 2.0, dist_rd - 2.0, 3.0)
+                        for ox, oy, r_o in other_houses
+                    )
+                    # Entry parking pad right beside the house facing the driveway
+                    px_p = x + ux_d * (max(w, d) * 0.5 + 2.4)
+                    py_p = y + uy_d * (max(w, d) * 0.5 + 2.4)
+                    pz_p = float(g.z(px_p, py_p))
+                    if not blocked and pz_p > 1.5 and float(road.dist(px_p, py_p)) > 3.2:
+                        out.add("HamletDriveways", "yard_pad", px_p, py_p, pz_p, dyaw)
+                        yard_pads += 1
+                    # Sweep terrain-pitched driveway slabs every 3.4 m from yard pad to road edge
+                    t_start = max(w, d) * 0.5 + 3.0
+                    t_end = dist_rd - 2.0
+                    t_cur = t_start
+                    while not blocked and t_cur < t_end:
+                        sx0 = x + ux_d * t_cur
+                        sy0 = y + uy_d * t_cur
+                        sx1 = x + ux_d * min(t_cur + 3.4, t_end)
+                        sy1 = y + uy_d * min(t_cur + 3.4, t_end)
+                        sz0, sz1 = float(g.z(sx0, sy0)), float(g.z(sx1, sy1))
+                        mx, my, mz = (sx0 + sx1) * 0.5, (sy0 + sy1) * 0.5, (sz0 + sz1) * 0.5
+                        seg_d = math.hypot(sx1 - sx0, sy1 - sy0)
+                        if mz > 1.2 and seg_d > 0.5 and float(road.dist(mx, my)) > 2.0:
+                            dpitch = math.degrees(math.atan2(sz1 - sz0, seg_d))
+                            out.add(
+                                "HamletDriveways",
+                                "gravel_drive_seg",
+                                mx,
+                                my,
+                                mz,
+                                dyaw,
+                                1.0,
+                                dpitch,
+                                0.0,
+                            )
+                            drive_segs += 1
+                        t_cur += 3.4
+                    # Low yard boundary: plowed snowbank on Frostholm, dry-stone wall elsewhere
+                    if island == "Frostholm":
+                        sp_m = ms("mountain", "snow_embankment")
+                        out.meshes.setdefault("hamlet_snowpile", sp_m)
+                        sx_s = px_p - uy_d * 3.4
+                        sy_s = py_p + ux_d * 3.4
+                        if float(road.dist(sx_s, sy_s)) > 4.0:
+                            out.add(
+                                "Hamlets",
+                                "hamlet_snowpile",
+                                sx_s,
+                                sy_s,
+                                float(g.z(sx_s, sy_s)) - 0.12,
+                                dyaw,
+                                0.9,
+                            )
+                    else:
+                        sw_m = ms("coast", "mossy_stone_wall")
+                        out.meshes.setdefault("hamlet_wall", sw_m)
+                        wx_s = px_p - uy_d * 3.6
+                        wy_s = py_p + ux_d * 3.6
+                        if float(road.dist(wx_s, wy_s)) > 4.5:
+                            out.add(
+                                "Hamlets",
+                                "hamlet_wall",
+                                wx_s,
+                                wy_s,
+                                float(g.z(wx_s, wy_s)) - 0.15,
+                                dyaw,
+                                0.85,
+                            )
+                stone_m = ms("mountain", "limestone_rocks")
+                out.meshes.setdefault("hamlet_stone", stone_m)
+                for si in range(3):
+                    ang = rad + (si - 1) * 0.65 + rng.uniform(-0.15, 0.15)
+                    sr = math.hypot(w, d) * 0.5 + rng.uniform(2.0, 4.5)
+                    sx, sy = x + math.cos(ang) * sr, y + math.sin(ang) * sr
+                    if float(road.dist(sx, sy)) > 5.0:
+                        out.add(
+                            "Hamlets",
+                            "hamlet_stone",
+                            sx,
+                            sy,
+                            float(g.z(sx, sy)) - 0.08,
+                            rng.uniform(0, 360),
+                            rng.uniform(0.22, 0.42),
+                        )
+                # Wave 5: European_Col rural village lantern near hamlet cottage entrances.
+                if rng.random() < 0.5:
+                    lx = x + math.cos(rad) * (math.hypot(w, d) * 0.5 + 3.2)
+                    ly = y + math.sin(rad) * (math.hypot(w, d) * 0.5 + 3.2)
+                    if float(road.dist(lx, ly)) > 4.2:
+                        out.add(
+                            "Hamlets",
+                            f"{EURO_PROPS}/SM_TP2_Lantern_1",
+                            lx,
+                            ly,
+                            float(g.z(lx, ly)) - 0.02,
+                            math.degrees(rad) + 180.0,
+                            0.55,
+                        )
         mx = float(np.mean([p[0] for p in best]))
         my = float(np.mean([p[1] for p in best]))
         view = road_view(out, g, road, (mx, my, g.z(mx, my) + 3), (30.0, 300.0), 90.0)
         if view:
             out.views.append([f"feat_hamlet_{island.split()[-1].lower()}", *view])
         print(f"hamlet {island}: {len(best)} houses round ({mx:.0f}, {my:.0f})", flush=True)
+    print(f"hamlet driveways: {yard_pads} yard pads, {drive_segs} driveway segments", flush=True)
 
 
 def tower(out, g, bio, road, rng, taken):
@@ -2158,9 +4000,16 @@ def tower(out, g, bio, road, rng, taken):
         for _ in range(900):
             k = int(rng.integers(first, last))
             px, py = road.line[k, :2]
-            d, a = rng.uniform(*TOWER_REACH), rng.uniform(0, 2 * math.pi)
+            d, a = rng.uniform(55.0, 260.0), rng.uniform(0, 2 * math.pi)
             x, y = px + d * math.cos(a), py + d * math.sin(a)
-            if road.dist(x, y) < TOWER_REACH[0] or g.at(g.slope, x, y) > 0.3 or g.z(x, y) < 10:
+            gz = float(g.z(x, y))
+            rz = float(road.line[k, 2])
+            if (
+                road.dist(x, y) < 45.0
+                or g.at(g.slope, x, y) > 0.32
+                or gz < 10
+                or abs(gz - rz) > 75.0
+            ):
                 continue
             if any(math.hypot(x - tx, y - ty) < tr + 6 for tx, ty, tr in taken):
                 continue
@@ -2218,7 +4067,17 @@ def roadside_dressing(out, g, bio, road, rng, taken):
     out.group("Roadside", cull=38000)
     line = road.line
     n = len(line)
-    # 1. Scenic mossy/dry stone walls running parallel to the road on Moor, Coast & Vael
+    # 1. Scenic mossy/dry stone walls running parallel to the road on Moor, Coast & Vael.
+    # Never double up next to an existing guardrail or fence (user QA: one or the other).
+    barriers = np.array(
+        [
+            [it[2] / 100.0, it[3] / 100.0]
+            for it in out.items
+            if "guardrail" in it[1].lower() or "fence" in it[1].lower()
+        ],
+        dtype=float,
+    ).reshape(-1, 2)
+    barrier_tree = cKDTree(barriers) if len(barriers) else None
     wall_moss = ms("coast", "mossy_stone_wall")
     wall_dry = ms("coast", "mossy_stone_wall")
     walls = 0
@@ -2244,6 +4103,7 @@ def roadside_dressing(out, g, bio, road, rng, taken):
                     wz > 2.0
                     and float(g.at(g.slope, wx, wy)) < 0.38
                     and road.dist(wx, wy) > 4.2
+                    and (barrier_tree is None or float(barrier_tree.query([wx, wy])[0]) > 8.5)
                     and not any(math.hypot(wx - tx2, wy - ty2) < tr + 2.5 for tx2, ty2, tr in taken)
                 ):
                     wyaw = math.degrees(math.atan2(ty, tx))
@@ -2273,10 +4133,14 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             (ms("mountain", "icelandic_rock_plates"), (0.6, 1.3), 0.16),
             (ms("forest", "mossy_rocks"), (0.6, 1.4), 0.14),
         ],
-        "desert": [
-            (ms("desert", "sandstone_rock_formation"), (1.0, 2.4), 0.18),
-            (ms("desert", "canyon_sandstone_boulder"), (1.3, 3.0), 0.18),
-            (ms("desert", "desert_western_cluster_rock_medium_05"), (0.9, 2.0), 0.16),
+        "snow": [
+            # Plowed snowbanks, ANGRY_MESH snow boulders & winter logs (no mossy rocks!)
+            (ms("mountain", "snow_embankment"), (0.7, 1.35), 0.42),
+            (ms("mountain", "rocky_snow_pile"), (0.8, 1.5), 0.32),
+            (f"{WINTER_ROCKS}/SM_Rock_11", (0.5, 1.0), 0.25),
+            (f"{WINTER_ROCKS}/SM_Rock_12", (0.5, 1.0), 0.25),
+            (f"{WINTER_ROCKS}/SM_Rock_18", (0.9, 1.8), 0.12),
+            (f"{WINTER_PROPS}/SM_Log_01", (0.7, 1.2), 0.10),
         ],
         "meadow": [
             (ms("forest", "mossy_rocks"), (0.6, 1.3), 0.15),
@@ -2290,7 +4154,7 @@ def roadside_dressing(out, g, bio, road, rng, taken):
         prob = {
             "mountain": 0.72,
             "heath": 0.68,
-            "desert": 0.72,
+            "snow": 0.85,
             "forest": 0.55,
             "meadow": 0.45,
         }.get(b, 0.5)
@@ -2301,24 +4165,33 @@ def roadside_dressing(out, g, bio, road, rng, taken):
         norm_t = math.hypot(tx, ty) or 1.0
         nx, ny = -ty / norm_t, tx / norm_t
         side = rng.choice((-1.0, 1.0))
-        off = rng.uniform(5.0, 24.0 if b in ("mountain", "desert", "heath") else 18.0)
+        off = rng.uniform(
+            4.2 if b == "snow" else 5.0,
+            14.0 if b == "snow" else (24.0 if b in ("mountain", "heath") else 18.0),
+        )
         x, y = px + nx * side * off, py + ny * side * off
         z = float(g.z(x, y))
-        if z < 1.5 or road.dist(x, y) < 4.4:
+        if z < 1.5 or road.dist(x, y) < (3.8 if b == "snow" else 4.4):
             continue
         mesh, (s0, s1), sink = specs[int(rng.integers(len(specs)))]
         sc = rng.uniform(s0, s1)
-        out.add(
-            "Roadside",
-            mesh,
-            x,
-            y,
-            z - sink * sc,
-            rng.uniform(0, 360),
-            sc,
-            rng.uniform(-6, 6),
-            rng.uniform(-6, 6),
-        )
+        if b == "snow" and "snow" in mesh:
+            # Align plowed snowbanks along the road tangent and pitch/roll to the local terrain
+            # slope so they hug Frostholm's hillsides instead of sticking out at random angles.
+            road_yaw = math.degrees(math.atan2(ty, tx))
+            yaw = road_yaw + (180.0 if rng.random() < 0.5 else 0.0) + rng.uniform(-12.0, 12.0)
+            rad = math.radians(yaw)
+            fx, fy = math.cos(rad), math.sin(rad)
+            rx, ry = -fy, fx
+            dz_f = float(g.z(x + fx * 1.5, y + fy * 1.5) - g.z(x - fx * 1.5, y - fy * 1.5)) / 3.0
+            dz_r = float(g.z(x + rx * 1.5, y + ry * 1.5) - g.z(x - rx * 1.5, y - ry * 1.5)) / 3.0
+            pitch = max(-24.0, min(24.0, math.degrees(math.atan(dz_f))))
+            roll = max(-24.0, min(24.0, -math.degrees(math.atan(dz_r))))
+        else:
+            yaw = rng.uniform(0, 360)
+            pitch = rng.uniform(-6, 6)
+            roll = rng.uniform(-6, 6)
+        out.add("Roadside", mesh, x, y, z - sink * sc, yaw, sc, pitch, roll)
         placed += 1
     print(f"roadside: {walls} wall pieces, {placed} verge boulders/logs", flush=True)
 
@@ -2675,124 +4548,1003 @@ def world_landmarks(out, g, bio, road, rng, taken):
     print(f"world_landmarks: {counts}", flush=True)
 
 
-def _copy_skyline_prop(out, name):
-    """Copies a handcrafted Blender skyscraper glTF from SRC/skyline_kit/ into SRC."""
-    kit_file = f"{SRC}/skyline_kit/feat_{name}.gltf"
-    if not os.path.exists(kit_file):
-        return False
-    shutil.copy2(kit_file, f"{SRC}/feat_{name}.gltf")
-    out.meshes[name] = f"gltf:{name}"
-    return True
+# The city (plans/city.md; the user, 27 Nov: "it's just skyscrapers on a grassy hillside"): the
+# grid city.py lays inside the 606 loop, from routes.json "city" (make_world_level.py graded its
+# ground and painted it bare). Asphalt streets between kerbed blocks whose edge is the sidewalk,
+# then buildings fronting every street: brick walk-ups in the low-rise skirt, mid-rises in the
+# collar, towers on podiums in the core. Each kit's street face is its local -Y unless noted.
+CITY_KITS = {
+    # name: (kit folder, width, depth, front sign (-1: -Y faces the street), height m)
+    "chicago_walkup_8m_3f": ("chicago_walkups_kit", 8.6, 13.6, -1, 12.9),
+    "chicago_walkup_15m_4f": ("chicago_walkups_kit", 15.6, 15.1, -1, 16.2),
+    "chicago_walkup_15m_5f": ("chicago_walkups_kit", 15.6, 15.6, -1, 19.4),
+    "chicago_townhouse": ("harbour_kit", 8.8, 13.9, 1, 12.6),
+    "skyline_midrise": ("skyline_kit", 29.4, 17.4, -1, 45.3),
+    "skyline_artdeco": ("skyline_kit", 25.4, 25.4, -1, 88.0),
+    "skyline_glass_tower": ("skyline_kit", 27.4, 23.4, -1, 96.4),
+    "skyline_supertall_stepped": ("skyline_kit", 34.4, 34.4, -1, 172.3),
+    "skyline_tapered_braced": ("skyline_kit", 31.6, 23.6, -1, 148.3),
+    "landmark_spire_tower": ("chicago_skyline_props", 42.0, 42.0, -1, 280.5),
+    "skyline_podium_base": ("chicago_skyline_props", 40.0, 34.2, -1, 15.7),
+}
+
+# Exact brick-wall coordinates (local metres, front wall at y = -wall_d / 2, outward = -Y) for
+# mounting Deko_MatrixDemo Nanite window AC units, wall lamps, and facade banners cleanly on
+# Chicago walk-ups without colliding with built-in fire escapes or storefront awnings.
+_WALKUP_FACADE_SPEC = {
+    "chicago_walkup_8m_3f": {
+        "wall_d": 12.0,
+        "win_xs": (-2.88, 2.88),
+        "floor_zs": (3.80, 7.05),
+        "lamp_xs": (1.85, 3.65),
+        "lamp_z": 2.45,
+        "banner_x": 3.75,
+    },
+    "chicago_walkup_15m_4f": {
+        "wall_d": 13.5,
+        "win_xs": (-5.40, 0.0, 2.70, 5.40),
+        "floor_zs": (3.80, 7.05, 10.30),
+        "lamp_xs": (-1.35, 1.35),
+        "lamp_z": 2.65,
+        "banner_x": 7.15,
+    },
+    "chicago_walkup_15m_5f": {
+        "wall_d": 14.0,
+        "win_xs": (-5.40, 0.0),
+        "floor_zs": (3.80, 7.05, 10.30, 13.55),
+        "lamp_xs": (-2.40, 2.40),
+        "lamp_z": 2.65,
+        "banner_x": 7.15,
+    },
+}
+_DEKO_AC_UNITS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_AC_Window_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_AC_Window_A02_N1",
+)
+_DEKO_WALL_LAMPS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_Lamp_Wall_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_Lamp_Wall_B01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_Lamp_Wall_C01_N1",
+)
+_DEKO_BANNERS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_BA_Banner_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_CA_Banner_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_RA_Banner_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_HA_Banner_A01_N1",
+)
+_DEKO_AWNINGS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_BA_Awning_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_BA_Awning_B01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_CA_Awning_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_CA_Awning_B01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_RA_Awning_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_HA_Awning_A01_N1",
+)
+_COMMERCIAL_FACADE_SPEC = {
+    "skyline_midrise": {
+        "wall_d": 17.2,
+        "awning_xs": (-10.5, -5.25, 0.0, 5.25, 10.5),
+        "awning_z": 3.55,
+        "lamp_xs": (-7.85, -2.6, 2.6, 7.85),
+        "lamp_z": 2.95,
+    },
+    "skyline_podium_base": {
+        "wall_d": 30.0,
+        "awning_xs": (-16.6, -11.9, 11.9, 16.6),
+        "awning_z": 3.65,
+        "lamp_xs": (-14.25, -9.5, 9.5, 14.25),
+        "lamp_z": 3.05,
+    },
+}
 
 
-def city_skyline(out, g, bio, road, rng, taken):
-    """Places a Chicago-inspired lakeside downtown skyline inland behind Harbour Isle's bike trail
-    and bay, stepping from supertall hero towers in the core down to Lake Shore Drive mid-rises
-    along the parkway edge (cull=0 so it reads across the bay and bridges)."""
-    out.group("Skyline", cull=0)
-    names = (
-        "skyline_supertall_stepped",
-        "skyline_tapered_braced",
-        "skyline_glass_tower",
-        "skyline_artdeco",
-        "skyline_midrise",
+def _decorate_commercial_facade(out, group, kind, cx, cy, z, face_dir, sx, sz, rng):
+    """Attach Deko_MatrixDemo Nanite storefront awnings & wall sconces to mid-rise/podium bays."""
+    spec = _COMMERCIAL_FACADE_SPEC.get(kind)
+    if spec is None:
+        return 0
+    fx, fy = float(face_dir[0]), float(face_dir[1])
+    lx_x, lx_y = -fy, fx
+    prop_yaw = math.degrees(math.atan2(-fx, fy))
+    half_d = spec["wall_d"] * 0.5
+    added = 0
+    awning_mesh = _DEKO_AWNINGS[int(rng.integers(len(_DEKO_AWNINGS)))]
+    aw_z = z + spec["awning_z"] * sz
+    for ax in spec["awning_xs"]:
+        if rng.random() < 0.72:
+            px = cx + lx_x * (ax * sx) + fx * half_d
+            py = cy + lx_y * (ax * sx) + fy * half_d
+            out.add(group, awning_mesh, px, py, aw_z, prop_yaw, (1.15, 1.0, 1.0))
+            added += 1
+    lamp_mesh = _DEKO_WALL_LAMPS[int(rng.integers(len(_DEKO_WALL_LAMPS)))]
+    lz = z + spec["lamp_z"] * sz
+    for lx in spec["lamp_xs"]:
+        px = cx + lx_x * (lx * sx) + fx * (half_d + 0.05)
+        py = cy + lx_y * (lx * sx) + fy * (half_d + 0.05)
+        out.add(group, lamp_mesh, px, py, lz, prop_yaw, 1.0)
+        added += 1
+    return added
+
+
+def _decorate_walkup_facade(out, group, kind, cx, cy, z, face_dir, sx, sz, rng):
+    """Attach Nanite window AC units, wall lamps, and vertical banners flush to a walk-up facade."""
+    spec = _WALKUP_FACADE_SPEC.get(kind)
+    if spec is None:
+        return 0
+    fx, fy = float(face_dir[0]), float(face_dir[1])
+    # Walk-up local -Y points along face_dir; local +X is (-fy, fx).
+    lx_x, lx_y = -fy, fx
+    # Deko props face outward along local +Y, so yaw rotates (0, 1) -> (fx, fy).
+    prop_yaw = math.degrees(math.atan2(-fx, fy))
+    half_d = spec["wall_d"] * 0.5
+    added = 0
+
+    # Upper-storey window AC units sitting flush on clear limestone sills (Z = fz + 0.64).
+    for fz in spec["floor_zs"]:
+        wz = z + (fz + 0.64) * sz
+        for wx in spec["win_xs"]:
+            if rng.random() < 0.34:
+                px = cx + lx_x * (wx * sx) + fx * half_d
+                py = cy + lx_y * (wx * sx) + fy * half_d
+                mesh = _DEKO_AC_UNITS[int(rng.integers(len(_DEKO_AC_UNITS)))]
+                out.add(group, mesh, px, py, wz, prop_yaw, float(rng.uniform(0.95, 1.05)))
+                added += 1
+
+    # Ground-floor architectural wall lamps flanking entry doors / storefront pilasters.
+    if rng.random() < 0.65:
+        lamp_mesh = _DEKO_WALL_LAMPS[int(rng.integers(len(_DEKO_WALL_LAMPS)))]
+        lamp_sc = float(rng.uniform(0.85, 1.0))
+        lz = z + spec["lamp_z"] * sz
+        for lx in spec["lamp_xs"]:
+            px = cx + lx_x * (lx * sx) + fx * half_d
+            py = cy + lx_y * (lx * sx) + fy * half_d
+            out.add(group, lamp_mesh, px, py, lz, prop_yaw, lamp_sc)
+            added += 1
+
+    # Vertical storefront banner projecting from an outer masonry pier above the ground floor.
+    if rng.random() < 0.35:
+        side_sign = -1.0 if rng.random() < 0.5 else 1.0
+        bx = side_sign * spec["banner_x"] * sx
+        px = cx + lx_x * bx + fx * half_d
+        py = cy + lx_y * bx + fy * half_d
+        bz = z + 4.45 * sz
+        banner_mesh = _DEKO_BANNERS[int(rng.integers(len(_DEKO_BANNERS)))]
+        # Banners project outward along local +X, which is prop_yaw + 90 deg.
+        out.add(group, banner_mesh, px, py, bz, prop_yaw + 90.0, float(rng.uniform(1.0, 1.15)))
+        added += 1
+
+    return added
+
+
+# The city kits' sunlit walls, darker in linear light as make_features copies them: brick clipped
+# to flat peach (v166, 1.4-1.8%), and limestone/concrete podiums clipped white on feat_city_avenue
+# (v173-v174, 7.2-9.2%; Gemini). Scaling in linear light keeps highlights under 1.0 in midday sun.
+CITY_KIT_ALBEDO = {"brick_": 0.28, "limestone_": 0.50, "concrete_": 0.56}
+CITY_ROW = {
+    # ring: [(kit, weight)] along a block's street faces
+    "skirt": [
+        ("chicago_walkup_8m_3f", 3),
+        ("chicago_walkup_15m_4f", 3),
+        ("chicago_walkup_15m_5f", 2),
+        ("chicago_townhouse", 3),
+    ],
+    "collar": [("skyline_midrise", 4), ("chicago_walkup_15m_5f", 2), ("skyline_artdeco", 1)],
+    # Round the core's podium towers: a street wall, so the downtown has no open plazas.
+    "core": [("skyline_midrise", 3), ("skyline_artdeco", 2)],
+}
+CITY_SIDE = {
+    # A core block's side streets: shallow enough to fit beside its podiums.
+    "core": [("chicago_walkup_15m_5f", 3), ("chicago_walkup_15m_4f", 1)],
+}
+CITY_TOWERS = [
+    ("skyline_glass_tower", 3),
+    ("skyline_artdeco", 2),
+    ("skyline_tapered_braced", 2),
+    ("skyline_supertall_stepped", 2),
+]
+CITY_CELL = 6.0  # m: the paving's facets, which follow the graded ground
+CITY_KERB = 0.15  # m the blocks' paving stands above the street
+PARK_TREE_AREA = 140.0  # m2 of a city park block per tree
+PARK_TREE_GAP = 7.0  # m: the least spacing between the park's trees
+CITY_CHUNK = 150.0  # m of street per slab
+CITY_TILE = 400.0  # m: the streets and paving are merged into meshes this square
+
+
+def _city_slab(part, origin, geom, g, lift):
+    """Paving over `geom` (a shapely polygon or multi), its top `lift` m over the ground in
+    CITY_CELL facets, with a skirt down TOWN_SKIRT round every edge (the kerb's face)."""
+    ox, oy, oz = origin
+    x0, y0, x1, y1 = geom.bounds
+    xs = np.arange(x0, x1 + CITY_CELL, CITY_CELL)
+    ys = np.arange(y0, y1 + CITY_CELL, CITY_CELL)
+    gx, gy = np.meshgrid(xs[:-1], ys[:-1])
+    cells = shapely.box(gx.ravel(), gy.ravel(), gx.ravel() + CITY_CELL, gy.ravel() + CITY_CELL)
+    cells = cells[shapely.intersects(cells, geom)]
+    pieces = shapely.intersection(cells, geom)
+
+    def cm(x, y, z):
+        return ((x - ox) * 100, (y - oy) * 100, (z - oz) * 100)
+
+    for piece in pieces:
+        for tri in shapely.constrained_delaunay_triangles(piece).geoms:
+            xy = np.array(tri.exterior.coords)[:3]
+            z = g.z(xy[:, 0], xy[:, 1]) + lift
+            face(part, [cm(*p, zz) for p, zz in zip(xy, z, strict=True)], (0, 0, 1))
+    polys = [geom] if geom.geom_type == "Polygon" else list(geom.geoms)
+    for poly in polys:
+        for ring in [poly.exterior, *poly.interiors]:
+            xy = np.array(ring.coords)
+            seg = np.hypot(*np.diff(xy, axis=0).T)
+            for (ax, ay), (bx, by), length in zip(xy[:-1], xy[1:], seg, strict=True):
+                n = max(int(length / CITY_CELL), 1)
+                t = np.linspace(0.0, 1.0, n + 1)
+                px, py = ax + (bx - ax) * t, ay + (by - ay) * t
+                z = g.z(px, py) + lift
+                for i in range(n):
+                    mx, my = (px[i] + px[i + 1]) / 2, (py[i] + py[i + 1]) / 2
+                    # Out of the slab: away from its inside, tested just beside the edge.
+                    nx, ny = -(by - ay) / length, (bx - ax) / length
+                    if poly.contains(shapely.Point(mx + nx * 0.05, my + ny * 0.05)):
+                        nx, ny = -nx, -ny
+                    quad = [
+                        cm(px[i], py[i], z[i]),
+                        cm(px[i + 1], py[i + 1], z[i + 1]),
+                        cm(px[i + 1], py[i + 1], z[i + 1] - TOWN_SKIRT),
+                        cm(px[i], py[i], z[i] - TOWN_SKIRT),
+                    ]
+                    face(part, quad, (nx, ny, 0.0))
+
+
+class _CityTiles:
+    """The city's ground meshes, merged by CITY_TILE square: one import per mesh, all in one
+    editor frame, so 700 street and block meshes overflowed Vulkan's bindless descriptors
+    (h4a_city_v166, 27 Nov)."""
+
+    def __init__(self, g):
+        self.g, self.tiles = g, {}
+
+    def at(self, x, y):
+        """(origin, mesh) of the tile holding (x, y)."""
+        key = (math.floor(x / CITY_TILE), math.floor(y / CITY_TILE))
+        if key not in self.tiles:
+            cx, cy = (key[0] + 0.5) * CITY_TILE, (key[1] + 0.5) * CITY_TILE
+            self.tiles[key] = ((cx, cy, float(self.g.z(cx, cy))), gltf_writer.Mesh())
+        return self.tiles[key]
+
+    def write(self, out):
+        for (i, j), (origin, mesh) in sorted(self.tiles.items()):
+            name = f"city_tile_{i + 50:03d}_{j + 50:03d}"
+            out.gltf(name, mesh)
+            out.add("CityStreets", name, *origin)
+        return len(self.tiles)
+
+
+def _city_streets(tiles, g, streets):
+    """The asphalt: each avenue whole, each street cut at the avenues it crosses, in chunks."""
+    avenues = shapely.unary_union(
+        [
+            shapely.LineString(t["line"]).buffer(t["width"] / 2, cap_style="flat")
+            for t in streets
+            if t["kind"] == "avenue"
+        ]
     )
-    has = {name: _copy_skyline_prop(out, name) for name in names}
-    if not any(has.values()):
-        return
-    hx, hy = bio.world["landmarks"]["harbour"]
-    # Downtown core sits cleanly inland (north) of the Lakefront Trail so the lake side stays
-    # 100% open water/park while the entire Chicago skyline rises on the city side.
-    cx0, cy0 = hx - 60.0, hy - 1460.0
-    radii = {
-        "skyline_supertall_stepped": 22.0,
-        "skyline_tapered_braced": 20.0,
-        "skyline_glass_tower": 18.0,
-        "skyline_artdeco": 17.0,
-        "skyline_midrise": 16.0,
-    }
-    placed = []
+    k = 0
+    for t in streets:
+        line = shapely.LineString(t["line"])
+        if t["kind"] != "avenue":
+            line = line.difference(avenues)
+        parts = [line] if line.geom_type == "LineString" else list(getattr(line, "geoms", []))
+        for part_line in parts:
+            if part_line.geom_type != "LineString" or part_line.length < 4.0:
+                continue
+            if t["kind"] != "avenue":
+                _city_crosswalks(tiles, g, part_line, t["width"], avenues)
+            n = max(math.ceil(part_line.length / CITY_CHUNK), 1)
+            for i in range(n):
+                a = np.array(part_line.interpolate(i / n, normalized=True).coords[0])
+                b = np.array(part_line.interpolate((i + 1) / n, normalized=True).coords[0])
+                origin, mesh = tiles.at(*((a + b) / 2))
+                _slab(
+                    mesh.part("asphalt"),
+                    origin,
+                    a,
+                    b,
+                    t["width"] / 2 + 0.3,
+                    lambda p: g.z(p[:, 0], p[:, 1]),
+                    lift=0.03,
+                    step=3.0,
+                )
+                if t["kind"] == "avenue":
+                    # The centre's dashes: 3 m on, 6 m off.
+                    white = mesh.part("white")
+                    length = float(np.hypot(*(b - a)))
+                    u = (b - a) / max(length, 1e-6)
+                    top = _street_top(g, np.array([-u[1], u[0]]), t["width"] / 2 + 0.3, 0.03)
+                    for s0 in np.arange(1.5, length - 3.0, 9.0):
+                        p0, p1 = a + u * s0, a + u * (s0 + 3.0)
+                        _slab(white, origin, p0, p1, 0.075, top, lift=0.02, step=1.5)
+                k += 1
+    return k
 
-    def try_place(kind, x, y, sc_xy, sc_z, yaw):
+
+# Continental crosswalks where a street meets an avenue: bars along the traffic, CITY_BAR wide
+# with an equal gap, CITY_CROSS long, set CITY_CROSS_IN back from the avenue's kerb line. The
+# streets ran clean into the avenues with no paint at all (v166, Gemini: "greybox").
+CITY_BAR = 0.6  # m
+CITY_CROSS = 3.0  # m
+CITY_CROSS_IN = 1.0  # m
+
+
+def _street_top(g, n, half, lift, shift=0.0):
+    """z_at for paint on a street slab across `n`, `half` m wide: the slab's own top (the higher
+    kerb edge) plus `lift`. Paint on its own ground sank under the slab on a cross-slope (v166's
+    avenue showed no dashes). `shift`: how far across the paint stands off the centre line."""
+
+    def z_at(p):
+        c = p - n * shift
+        lo, hi = c - n * half, c + n * half
+        return np.maximum(g.z(lo[:, 0], lo[:, 1]), g.z(hi[:, 0], hi[:, 1])) + lift
+
+    return z_at
+
+
+def _city_crosswalks(tiles, g, line, width, avenues):
+    xy = np.array(line.coords)[:, :2]
+    for end, nxt in ((xy[0], xy[1]), (xy[-1], xy[-2])):
+        if avenues.distance(shapely.Point(end)) > 1.0:
+            continue  # the city's edge, not a crossing
+        u = (nxt - end) / max(float(np.hypot(*(nxt - end))), 1e-6)
+        n = np.array([-u[1], u[0]])
+        origin, mesh = tiles.at(*end)
+        white = mesh.part("white")
+        half = width / 2
+        count = int((2 * half - CITY_BAR) // (2 * CITY_BAR)) + 1
+        span = (count - 1) * 2 * CITY_BAR
+        for k in range(count):
+            off = -span / 2 + k * 2 * CITY_BAR
+            p0 = end + u * CITY_CROSS_IN + n * off
+            _slab(
+                white,
+                origin,
+                p0,
+                p0 + u * CITY_CROSS,
+                CITY_BAR / 2,
+                _street_top(g, n, half + 0.3, 0.03, off),
+                lift=0.02,
+                step=1.5,
+            )
+
+
+def _pick(rng, pool):
+    names, weights = zip(*pool, strict=True)
+    w = np.array(weights, float)
+    return names[int(rng.choice(len(names), p=w / w.sum()))]
+
+
+# The lakefront park (Lincoln Park's groves and meadows): the 75 m lawn between the shore road
+# and the city's blocks ran bare the length of the harbour view (v199). Groves of
+# LAKE_PARK_GROVE m radius, one per LAKE_PARK_PER m2, fill the land outside the city, within
+# LAKE_PARK_REACH m of it and LAKE_PARK_SHORE m of the shore, near the harbour; open meadow
+# stays between them, with an odd lone tree.
+LAKE_PARK_REACH = 320.0
+LAKE_PARK_SHORE = 160.0
+LAKE_PARK_NEAR = 1500.0  # m from the harbour landmark
+LAKE_PARK_PER = 2200.0
+LAKE_PARK_GROVE = (14.0, 34.0)
+LAKE_PARK_STEP = 8.5  # m between a grove's trees
+LAKE_PARK_LONE = 0.025  # the share of meadow spots given a lone tree
+LAKE_PARK_ROAD = 10.0  # m clear of a ridden road's centre
+
+
+def lakefront_park(out, g, bio, road, rng, taken):
+    with open(os.path.join(SRC, "routes.json")) as f:
+        plan = json.load(f).get("city")
+    if not plan:
+        return
+    city_fp = shapely.Polygon(plan["footprint"])
+    hx, hy = bio.world["landmarks"]["harbour"]
+    region = (
+        city_fp.buffer(LAKE_PARK_REACH)
+        .difference(city_fp.buffer(2.0))
+        .intersection(shapely.Point(hx, hy).buffer(LAKE_PARK_NEAR))
+    )
+    if region.is_empty:
+        return
+    x0, y0, x1, y1 = region.bounds
+    gx, gy = np.meshgrid(np.arange(x0, x1, LAKE_PARK_STEP), np.arange(y0, y1, LAKE_PARK_STEP))
+    px = gx.ravel() + rng.uniform(-3.0, 3.0, gx.size)
+    py = gy.ravel() + rng.uniform(-3.0, 3.0, gy.size)
+    shapely.prepare(region)
+    inside = shapely.contains_xy(region, px, py) & (g.at(g.inland, px, py) < LAKE_PARK_SHORE)
+    px, py = px[inside], py[inside]
+    n_groves = int(region.area / LAKE_PARK_PER)
+    m = n_groves * 4
+    centres = np.column_stack([rng.uniform(x0, x1, m), rng.uniform(y0, y1, m)])
+    on = shapely.contains_xy(region, centres[:, 0], centres[:, 1])
+    centres = centres[on & (g.at(g.inland, centres[:, 0], centres[:, 1]) < LAKE_PARK_SHORE)]
+    radii = rng.uniform(*LAKE_PARK_GROVE, len(centres))
+    near = cKDTree(centres).query(np.column_stack([px, py]))
+    in_grove = near[0] < radii[near[1]]
+    keep = in_grove | (rng.random(px.size) < LAKE_PARK_LONE)
+    px, py = px[keep], py[keep]
+    pz = g.z(px, py)
+    ok = (pz > 1.0) & (road.dist(px, py) > LAKE_PARK_ROAD)
+    if taken:
+        tk = np.array(taken, float)
+        d, i = cKDTree(tk[:, :2]).query(np.column_stack([px, py]))
+        ok &= d > tk[i, 2] + 3.0
+    trees = URBAN_BROADLEAF
+    out.group("LakePark", cull=120000, shadows=True)
+    n = 0
+    for x, y, z in zip(px[ok], py[ok], pz[ok], strict=True):
+        parts, z_off = trees[int(rng.integers(len(trees)))]
+        sc = float(rng.uniform(0.55, 0.80))
+        yaw = float(rng.uniform(0, 360))
+        for mesh_path in parts:
+            out.add("LakePark", mesh_path, float(x), float(y), float(z) + z_off * sc, yaw, sc)
+        taken.append((float(x), float(y), 1.5))
+        n += 1
+    print(
+        f"lakefront park: {n} trees in {len(centres)} groves over {region.area / 1e6:.2f} km2",
+        flush=True,
+    )
+
+
+def city(out, g, rng, taken):
+    """The city from routes.json "city": streets, paving and buildings."""
+    with open(os.path.join(SRC, "routes.json")) as f:
+        plan = json.load(f).get("city")
+    if not plan:
+        return
+    import city as city_plan  # the plan's constants: one source for the walks and the yards
+
+    has = {k: _copy_kit_dir(out, v[0], k, CITY_KIT_ALBEDO) for k, v in CITY_KITS.items()}
+    variants = {k: _kit_variants(out, v[0], k) for k, v in CITY_KITS.items() if has[k]}
+    print(f"city kits: {sum(has.values())}/{len(has)}", flush=True)
+    origin0, u, v = (np.array(a, float) for a in plan["frame"])
+    out.group("CityStreets", cull=0, shadows=True)
+    out.group("City", cull=0, shadows=True)
+    out.group("CityRooftops", cull=50000, shadows=True)
+    roof_meshes = {
+        "roof_vent_a": ms(
+            "urban", "industrial_abandoned_factory_vent_air_metal_rusted_01_xeolffus"
+        ),
+        "roof_vent_b": ms("urban", "industrial_factory_component_vent_metal_rusty_09_yjjffcp"),
+        "roof_vent_c": ms("urban", "industrial_factory_component_vent_metal_rusty_10_yhtcden"),
+        "roof_chimney_a": ms(
+            "urban", "industrial_miscellaneous_chimney_pipe_metal_rusty_xiwcecxsc"
+        ),
+        "roof_chimney_b": ms(
+            "urban", "industrial_purification_plant_chimney_mixed_weathered_xmomdfo"
+        ),
+        "roof_duct_a": (
+            f"{MS}/urban/industrial_construction_ducts_set_cloth_modular_01_zctndbnjs"
+            "/zctndbnjs_LOD0_TIER0_000"
+        ),
+    }
+    for k, m in roof_meshes.items():
+        out.meshes.setdefault(k, m)
+    roof_keys = list(roof_meshes.keys())
+    n_roof = 0
+    tiles = _CityTiles(g)
+    streets = _city_streets(tiles, g, plan["streets"])
+
+    # Paving: each block's lot ground, the sidewalk being its kerbed edge.
+    blocks = []
+    for b in plan["blocks"]:
+        b = dict(b, poly=shapely.Polygon(b["poly"]))
+        blocks.append(b)
+        ground = city_plan.lot_ground(b)
+        if ground is None or ground.is_empty:
+            continue
+        c = ground.centroid
+        origin, mesh = tiles.at(c.x, c.y)
+        _city_slab(mesh.part("concrete"), origin, ground, g, 0.03 + CITY_KERB)
+    n_tiles = tiles.write(out)
+
+    # A park block was bare lawn between the towers (feat_city_avenue, v199): plant it as a
+    # city square, a loose grove of beech and birch kept off its sidewalk, with benches.
+    out.group("CityPark", cull=90000, shadows=True)
+    park_trees = tuple(parts for parts, _ in URBAN_BROADLEAF)
+    n_park = 0
+    for b in blocks:
+        if not b["park"]:
+            continue
+        inner = b["poly"].buffer(-(city_plan.WALK["avenue"] + 3.0))
+        if inner.is_empty:
+            continue
+        x0, y0, x1, y1 = inner.bounds
+        n = int(inner.area / PARK_TREE_AREA)
+        pts = np.column_stack([rng.uniform(x0, x1, n * 3), rng.uniform(y0, y1, n * 3)])
+        kept = []
+        for x, y in pts:
+            if len(kept) >= n or not inner.contains(shapely.Point(x, y)):
+                continue
+            if any(math.hypot(x - kx, y - ky) < PARK_TREE_GAP for kx, ky in kept):
+                continue
+            kept.append((x, y))
+            parts = park_trees[int(rng.integers(len(park_trees)))]
+            sc = float(rng.uniform(0.55, 0.80))
+            yaw = float(rng.uniform(0, 360))
+            for mesh_path in parts:
+                out.add("CityPark", mesh_path, x, y, float(g.z(x, y)) - 0.15 * sc, yaw, sc)
+            taken.append((x, y, 1.5))
+            n_park += 1
+    print(f"city parks: {n_park} trees", flush=True)
+
+    def place(kind, centre, face_dir, sx=1.0, sz=1.0):
+        """`kind` at `centre`, its street face toward `face_dir`; False if it won't fit."""
+        _, w, d, sign, _ = CITY_KITS[kind]
         if not has.get(kind):
             return False
-        if y > hy - 1180.0:
-            return False
-        z = float(g.z(x, y))
-        if z < 2.0 or float(g.at(g.inland, x, y)) < 140.0:
-            return False
-        r = radii[kind] * sc_xy
-        if float(road.dist(x, y)) < r + 32.0:
-            return False
-        if any(math.hypot(x - px, y - py) < pr + r + 8.0 for px, py, pr in placed):
-            return False
-        if any(math.hypot(x - tx, y - ty) < tr + r + 6.0 for tx, ty, tr in taken):
-            return False
-        # Ground using lowest corner of footprint so buried -10 m plinth sits cleanly
-        zs = [
-            float(g.z(x + dx, y + dy))
-            for dx in (-r * 0.65, r * 0.65)
-            for dy in (-r * 0.65, r * 0.65)
+        fx, fy = face_dir
+        # The kit's front (sign * Y) turned to face_dir: yaw from the local front vector.
+        yaw = math.degrees(math.atan2(-fx * sign, fy * sign)) if sign else 0.0
+        side = np.array([fy, -fx])
+        corners = [
+            centre + np.array(face_dir) * (dy * d / 2) + side * (dx * w * sx / 2)
+            for dx in (-1, 1)
+            for dy in (-1, 1)
         ]
-        z_base = min(zs)
-        out.add(
-            "Skyline",
-            kind,
-            x,
-            y,
-            z_base,
-            yaw,
-            (sc_xy, sc_xy, sc_z),
-            mark=(110, 175, 255),
-        )
-        placed.append((x, y, r))
-        taken.append((x, y, r + 4.0))
-        out.clear.append([round(x, 1), round(y, 1), round(r + 12.0, 1)])
+        zc = g.z(*np.array(corners).T)
+        if float(np.min(zc)) < 1.0:
+            return False
+        z = float(np.max(zc)) + 0.03 + CITY_KERB
+        mesh = variants[kind][int(rng.integers(len(variants[kind])))]
+        out.add("City", mesh, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
+        if kind in _WALKUP_FACADE_SPEC:
+            _decorate_walkup_facade(
+                out, "CityFurniture", kind, centre[0], centre[1], z, face_dir, sx, sz, rng
+            )
+        elif kind in _COMMERCIAL_FACADE_SPEC:
+            _decorate_commercial_facade(
+                out, "CityFurniture", kind, centre[0], centre[1], z, face_dir, sx, sz, rng
+            )
+        # Scatter Quixel HVAC vents, ducts & chimneys on flat-roofed walk-ups and mid-rise podiums.
+        h_roof = CITY_KITS[kind][4]
+        if kind.startswith("chicago_walkup_") or kind == "skyline_podium_base":
+            nonlocal n_roof
+            n_items = 2 if kind == "skyline_podium_base" else (1 if rng.random() < 0.7 else 2)
+            for _ in range(n_items):
+                rx = float(rng.uniform(-w * sx * 0.28, w * sx * 0.28))
+                ry = float(rng.uniform(-d * 0.28, d * 0.28))
+                rp = centre + side * rx + np.array(face_dir) * ry
+                rk = roof_keys[int(rng.integers(0, len(roof_keys)))]
+                rscale = float(rng.uniform(0.95, 1.35))
+                out.add(
+                    "CityRooftops",
+                    rk,
+                    rp[0],
+                    rp[1],
+                    z + h_roof * sz - 0.15,
+                    yaw + float(rng.choice([0.0, 90.0, 180.0, 270.0])),
+                    rscale,
+                )
+                n_roof += 1
+        r = math.hypot(w * sx, d) / 2
+        taken.append((float(centre[0]), float(centre[1]), r))
+        out.clear.append([round(float(centre[0]), 1), round(float(centre[1]), 1), round(r + 3, 1)])
         return True
 
-    # 1. Hero supertalls in the downtown core (Willis-style + Hancock-style anchors)
-    hero_spots = [
-        ("skyline_supertall_stepped", cx0 - 30.0, cy0 - 20.0, 1.05, 1.08),
-        ("skyline_tapered_braced", cx0 + 135.0, cy0 + 25.0, 1.02, 1.05),
-        ("skyline_supertall_stepped", cx0 - 180.0, cy0 + 40.0, 0.92, 0.88),
-        ("skyline_tapered_braced", cx0 + 265.0, cy0 - 30.0, 0.90, 0.86),
+    def local(p):
+        q = np.asarray(p, float) - origin0
+        return np.array([q @ u, q @ v])
+
+    def world(a, b_):
+        return origin0 + u * a + v * b_
+
+    counts = {}
+    core = np.array(plan["core"], float)
+    spire = min((b for b in blocks if b["ring"] == "core"), key=lambda b: b["dist"], default=None)
+    for b in blocks:
+        if b["park"]:
+            continue
+        poly = b["poly"]
+        room = poly.buffer(0.6)
+        loc = np.array([local(p) for p in poly.exterior.coords])
+        (a0, b0), (a1, b1) = loc.min(0), loc.max(0)
+        walk_u, walk_v = city_plan.WALK["street"], city_plan.WALK["avenue"]
+        # The four faces: (start, end along the face, the face's line, its outward direction).
+        faces = [
+            (world(a0, b0 + walk_v), u, a1 - a0, -v),  # the avenue below
+            (world(a1, b1 - walk_v), -u, a1 - a0, v),  # the avenue above
+            (world(a0 + walk_u, b1), -v, b1 - b0, -u),  # the street on the left
+            (world(a1 - walk_u, b0), v, b1 - b0, u),  # the street on the right
+        ]
+        built = []  # this block's podium footprints, which the street wall goes round
+        if b["ring"] == "core":
+            # Two towers on podiums fronting the lower avenue, the nearest block's the spire;
+            # then the street wall below fills the rest of the block's edge.
+            pd = CITY_KITS["skyline_podium_base"][2]
+            mid_v = b0 + walk_v + pd / 2
+            # Side by side at the block's middle, 1 m apart, so the side streets keep room
+            # for a row of walk-ups: 2 podiums (82 m) and 2 rows (about 31 m) fill 114 m.
+            half = CITY_KITS["skyline_podium_base"][1] / 2 + 0.5
+            for k, off in enumerate((-half, half)):
+                p = world((a0 + a1) / 2 + off, mid_v)
+                pw = CITY_KITS["skyline_podium_base"][1]
+                built.append(
+                    shapely.Polygon(
+                        [
+                            p + u * (su * pw / 2) + v * (sv * pd / 2)
+                            for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                        ]
+                    ).buffer(1.0)
+                )
+                if b is spire and k == 0:
+                    kind, sz = "landmark_spire_tower", 1.0
+                else:
+                    kind = _pick(rng, CITY_TOWERS)
+                    near = 1.0 - min(b["dist"] / city_plan.CORE, 1.0)
+                    sz = float(rng.uniform(0.85, 1.05) + 0.3 * near)
+                if place("skyline_podium_base", p, -v):
+                    counts["podium"] = counts.get("podium", 0) + 1
+                if place(kind, p, -v, 1.0, sz):
+                    counts[kind] = counts.get(kind, 0) + 1
+        pool = CITY_ROW[b["ring"]]
+        for start, along, length, out_dir in faces:
+            # The long faces run corner to corner; the short ones between their buildings.
+            long_face = abs(float(along @ u)) > 0.5
+            inset = 0.0 if long_face or b["ring"] == "core" else 16.0
+            at = inset
+            while at < length - inset:
+                kind = _pick(rng, pool if long_face else CITY_SIDE.get(b["ring"], pool))
+                _, w, d, _, _ = CITY_KITS[kind]
+                sx = float(rng.uniform(0.94, 1.06))
+                width = w * sx
+                if at + width > length - inset:
+                    break
+                c = start + along * (at + width / 2) - out_dir * (d / 2)
+                sz = (
+                    float(rng.uniform(0.9, 1.15))
+                    if b["ring"] == "skirt"
+                    else float(rng.uniform(0.9, 1.3))
+                    if b["ring"] == "core"
+                    else float(
+                        rng.uniform(0.6, 1.0)
+                        if kind == "skyline_artdeco"
+                        else rng.uniform(0.85, 1.2)
+                    )
+                )
+                fp = shapely.Polygon(
+                    [
+                        c + along * (sa * width / 2) + out_dir * (sd * d / 2)
+                        for sa, sd in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                    ]
+                )
+                clear = not any(fp.intersects(q) for q in built)
+                if clear and room.contains(fp) and place(kind, c, tuple(out_dir), sx, sz):
+                    built.append(fp)
+                    counts[kind] = counts.get(kind, 0) + 1
+                # A gangway between, or a party wall.
+                at += width + (float(rng.uniform(1.0, 2.5)) if rng.random() < 0.35 else 0.15)
+    # Street furniture along the city avenues & core/collar curbs (Quixel Megascans +
+    # ModernCityEnvironment01 Wave 4 urban props).
+    out.group("CityFurniture", cull=35000, shadows=True)
+    furn_meshes = {
+        "city_hydrant_a": ms("urban", "fire_hydrant_uh4ocfafa"),
+        "city_hydrant_b": ms("urban", "fire_hydrant_uiuhbegfa"),
+        "city_meter_a": ms("urban", "parking_meter_ujpkaadfa"),
+        "city_meter_b": ms("urban", "parking_meter_ujyvbgofa"),
+        "city_mailbox_a": ms("urban", "mailbox_uhcjaisfa"),
+        "city_mailbox_b": ms("urban", "mailbox_ujijbfhba"),
+        "city_sign_nostop": ms("urban", "no_stopping_road_sign_uiyvcgffa"),
+        "city_sign_park": ms("urban", "parking_road_sign_ui1lbhlbb"),
+        "city_trash": ms("urban", "street_trash_can"),
+        "city_bench": ms("urban", "park_bench_wood"),
+        "city_bollard": ms("urban", "metal_bollard"),
+        "city_bus_stop": "/Game/World/CityProps/bus_stop/bus_stop_LOD0",
+        "city_traffic_light": f"{CITY_PROPS}/SM_Traffic_Lamp_001",
+        "city_ped_lamp": f"{CITY_PROPS}/SM_Lamp_001",
+        "city_modern_bin": f"{CITY_PROPS}/SM_Bin_001",
+        "city_modern_bench_a": f"{CITY_PROPS}/SM_Bench01",
+        "city_modern_bench_b": f"{CITY_PROPS}/SM_Bench02",
+        "city_cafe_table": f"{CITY_PROPS}/SM_CafeTable01",
+        "city_street_clock": f"{DEKO_PROPS}/SM_BLDG_Prop_Clock_Standing_A01_N1",
+        "city_kiosk": f"{EURO_PROPS}/SM_TP2_Billboard",
+        "city_euro_bollard": f"{EURO_PROPS}/SM_TP2_Bollard_1",
+    }
+    for k, m in furn_meshes.items():
+        out.meshes.setdefault(k, m)
+    # Multi-part Fab city props (street lamps and parked cars; all sub-meshes share origin 0,0,0).
+    cp = "/Game/World/CityProps"
+    lamp_parts = [
+        f"{cp}/old_street_lamp/{p}" for p in ("Old_street_lamp", "Cage", "Glass_cover", "Bulb")
     ]
-    for kind, hx2, hy2, sxy, sz in hero_spots:
-        for _ in range(18):
-            jx, jy = hx2 + rng.normal(0, 28.0), hy2 + rng.normal(0, 28.0)
-            if try_place(kind, jx, jy, sxy, sz, float(rng.choice([0, 90, 180, 270]))):
-                break
+    car_assemblies = [
+        (
+            0.78,
+            [
+                f"{cp}/sedan_modern/{p}"
+                for p in (
+                    "sedan_car_body",
+                    "sedan_car_wheel_lb",
+                    "sedan_car_wheel_lf",
+                    "sedan_car_wheel_rb",
+                    "sedan_car_wheel_rf",
+                )
+            ],
+        ),
+        (
+            0.90,
+            [
+                f"{cp}/sedan_classic/{p}"
+                for p in (
+                    "Base_Car",
+                    "Car_hood",
+                    "Car_trunk",
+                    "CDoor_BL",
+                    "CDoor_BR",
+                    "CDoor_FL",
+                    "CDoor_FR",
+                    "C_WheelFL",
+                    "C_WheelFR",
+                    "C_Wheels_B",
+                )
+            ],
+        ),
+        (
+            0.90,
+            [
+                f"{cp}/taxi_classic/{p}"
+                for p in (
+                    "Taxi_base",
+                    "Taxi_Decal",
+                    "Taxi_Hood",
+                    "Taxi_trunk",
+                    "TDoor_BL",
+                    "TDoor_BR",
+                    "TDoor_FL",
+                    "TDoor_FR",
+                    "T_WheelFL",
+                    "T_WheelFR",
+                    "T_Wheels_B",
+                )
+            ],
+        ),
+        (
+            0.90,
+            [
+                f"{cp}/police_classic/{p}"
+                for p in (
+                    "Police_base",
+                    "Police_hood",
+                    "Police_trunk",
+                    "Police_light",
+                    "PDoor_BL",
+                    "PDoor_BR",
+                    "PDoor_FL",
+                    "PDoor_FR",
+                    "P_WheelFL",
+                    "P_WheelFR",
+                    "P_Wheels_B",
+                )
+            ],
+        ),
+    ]
+    for p in lamp_parts:
+        out.meshes.setdefault(p, p)
+    for _, parts in car_assemblies:
+        for p in parts:
+            out.meshes.setdefault(p, p)
+    n_furn = 0
+    n_cars = 0
+    n_lamps = 0
+    # A curb face runs along its block's bounding box, so where the shore cuts a block on the
+    # diagonal its props stood out on the lawn beyond, lamps, benches and parked cars 15-35 m
+    # from any street (feat_harbour, v199): each prop needs a street beside it.
+    kerbside = shapely.union_all(
+        [
+            shapely.LineString(np.asarray(t["line"])[:, :2]).buffer(float(t["width"]) / 2 + 4.0)
+            for t in plan["streets"]
+        ]
+    )
+    shapely.prepare(kerbside)
 
-    # 2. Inner high-rise cluster (glass towers + Art Deco towers)
-    inner_pool = ["skyline_glass_tower", "skyline_glass_tower", "skyline_artdeco"]
-    for _ in range(160):
-        if len(placed) >= 18:
-            break
-        x = cx0 + rng.normal(0, 210.0)
-        y = cy0 + rng.normal(0, 110.0)
-        kind = inner_pool[int(rng.integers(len(inner_pool)))]
-        sxy = float(rng.uniform(0.88, 1.15))
-        sz = float(rng.uniform(0.82, 1.22))
-        try_place(kind, x, y, sxy, sz, float(rng.choice([0, 90, 180, 270])) + rng.uniform(-8, 8))
+    def by_street(pt):
+        return kerbside.contains(shapely.Point(float(pt[0]), float(pt[1])))
 
-    # 3. Outer Lake Shore Drive mid-rises & shoulder towers framing the skyline edge
-    outer_pool = ["skyline_midrise", "skyline_midrise", "skyline_artdeco", "skyline_glass_tower"]
-    for _ in range(240):
-        if len(placed) >= 34:
-            break
-        x = cx0 + rng.uniform(-460.0, 460.0)
-        y = cy0 + rng.uniform(-180.0, 220.0)
-        kind = outer_pool[int(rng.integers(len(outer_pool)))]
-        sxy = float(rng.uniform(0.85, 1.18))
-        sz = float(rng.uniform(0.75, 1.15))
-        try_place(kind, x, y, sxy, sz, float(rng.choice([0, 90, 180, 270])) + rng.uniform(-10, 10))
+    for b in blocks:
+        if b["park"]:
+            continue
+        loc = np.array([local(p) for p in b["poly"].exterior.coords])
+        (a0, b0), (a1, b1) = loc.min(0), loc.max(0)
+        walk_u, walk_v = city_plan.WALK["street"], city_plan.WALK["avenue"]
+        curb_faces = [
+            (world(a0, b0 + 0.65), u, a1 - a0, -v, True),
+            (world(a1, b1 - 0.65), -u, a1 - a0, v, True),
+        ]
+        if b["ring"] in ("core", "collar"):
+            curb_faces.extend(
+                [
+                    (world(a0 + 0.65, b1), -v, b1 - b0, -u, False),
+                    (world(a1 - 0.65, b0), v, b1 - b0, u, False),
+                ]
+            )
+        for start, along, length, out_dir, is_ave in curb_faces:
+            if length < 24.0:
+                continue
+            yaw_out = math.degrees(math.atan2(out_dir[1], out_dir[0]))
+            yaw_along = math.degrees(math.atan2(along[1], along[0]))
 
-    if placed:
-        # Scenic skyline view looking from the harbourfront bay across the trail toward downtown
-        ex, ey = hx + 260.0, hy - 220.0
-        ez = max(float(g.z(ex, ey)), 0.0) + 18.0
-        out.views.append(["feat_skyline", [ex, ey, ez], [cx0, cy0, 68.0]])
-    print(f"city_skyline: {len(placed)} towers placed around ({cx0:.0f}, {cy0:.0f})", flush=True)
+            def put_prop(kind, s_pos, yaw, scale=1.0, start=start, along=along):
+                nonlocal n_furn
+                pt = start + along * s_pos
+                z_pt = float(g.z(pt[0], pt[1]))
+                if z_pt < 1.0 or not by_street(pt):
+                    return
+                out.add(
+                    "CityFurniture",
+                    kind,
+                    pt[0],
+                    pt[1],
+                    z_pt + 0.03 + CITY_KERB,
+                    yaw,
+                    scale,
+                )
+                n_furn += 1
+
+            # Corner props: hydrant near start corner, trash can & bollard pair at ends.
+            put_prop("city_hydrant_a" if rng.random() < 0.5 else "city_hydrant_b", 5.0, yaw_out)
+            put_prop("city_modern_bin" if rng.random() < 0.55 else "city_trash", 9.0, yaw_out)
+            if not is_ave and b["ring"] in ("core", "collar"):
+                # Pedestrian boulevard lamps along downtown side streets.
+                s_pl = 14.0
+                while s_pl < length - 12.0:
+                    put_prop("city_ped_lamp", s_pl, yaw_out)
+                    s_pl += 28.0
+            if is_ave:
+                if b["ring"] in ("core", "collar"):
+                    put_prop("city_traffic_light", 2.8, yaw_along + 180.0)
+                    put_prop("city_traffic_light", length - 2.8, yaw_along)
+                    if b["ring"] == "core" and rng.random() < 0.30:
+                        put_prop("city_street_clock", 13.5, yaw_out, scale=0.72)
+                else:
+                    put_prop("city_euro_bollard", 2.2, yaw_out, scale=0.85)
+                    put_prop("city_euro_bollard", length - 2.2, yaw_out, scale=0.85)
+                if rng.random() < 0.45:
+                    put_prop(
+                        "city_mailbox_a" if rng.random() < 0.5 else "city_mailbox_b",
+                        length - 7.5,
+                        yaw_out,
+                    )
+                # Parking meters, benches and road signs spaced cleanly along the avenue curb.
+                s_cur = 18.0
+                idx = 0
+                while s_cur < length - 14.0:
+                    if idx % 3 == 0:
+                        put_prop(
+                            "city_sign_nostop" if rng.random() < 0.5 else "city_sign_park",
+                            s_cur,
+                            yaw_along,
+                        )
+                    elif idx % 3 == 1 and b["ring"] in ("core", "collar"):
+                        put_prop(
+                            "city_meter_a" if rng.random() < 0.5 else "city_meter_b",
+                            s_cur,
+                            yaw_out,
+                        )
+                    elif rng.random() < 0.55:
+                        b_pick = rng.random()
+                        b_kind = (
+                            "city_modern_bench_a"
+                            if b_pick < 0.3
+                            else ("city_modern_bench_b" if b_pick < 0.55 else "city_bench")
+                        )
+                        put_prop(b_kind, s_cur, yaw_out + 90.0)
+                    s_cur += 18.0
+                    idx += 1
+                # Sidewalk cafe tables inset onto wide core/collar avenue sidewalks (~30% blocks).
+                if b["ring"] in ("core", "collar") and length >= 48.0 and rng.random() < 0.30:
+                    for frac in (0.30, 0.70):
+                        ct = start + along * (length * frac) - out_dir * 2.1
+                        zc_t = float(g.z(ct[0], ct[1]))
+                        if zc_t >= 1.0 and by_street(ct):
+                            out.add(
+                                "CityFurniture",
+                                "city_cafe_table",
+                                ct[0],
+                                ct[1],
+                                zc_t + 0.03 + CITY_KERB,
+                                yaw_along,
+                                1.0,
+                            )
+                            n_furn += 1
+                # Classic iron street lamps spaced every 26 m along avenue curbs.
+                s_lamp = 12.0
+                while s_lamp < length - 10.0:
+                    lp = start + along * s_lamp
+                    zl = float(g.z(lp[0], lp[1]))
+                    if zl >= 1.0 and by_street(lp):
+                        for p in lamp_parts:
+                            out.add(
+                                "CityFurniture",
+                                p,
+                                lp[0],
+                                lp[1],
+                                zl + 0.03 + CITY_KERB,
+                                yaw_out,
+                                1.15,
+                            )
+                        n_lamps += 1
+                    s_lamp += 26.0
+                # Bus shelter near the middle of ~35% of avenue blocks (inset onto sidewalk).
+                if length >= 55.0 and rng.random() < 0.35:
+                    bp = start + along * (length * 0.5) - out_dir * 1.45
+                    zb = float(g.z(bp[0], bp[1]))
+                    if zb >= 1.0 and by_street(bp):
+                        out.add(
+                            "CityFurniture",
+                            "city_bus_stop",
+                            bp[0],
+                            bp[1],
+                            zb + 0.03 + CITY_KERB,
+                            yaw_out,
+                            1.0,
+                        )
+                        n_furn += 1
+                elif b["ring"] == "core" and length >= 50.0 and rng.random() < 0.30:
+                    kp = start + along * (length * 0.5) - out_dir * 1.55
+                    zk = float(g.z(kp[0], kp[1]))
+                    if zk >= 1.0 and by_street(kp):
+                        out.add(
+                            "CityFurniture",
+                            "city_kiosk",
+                            kp[0],
+                            kp[1],
+                            zk + 0.03 + CITY_KERB,
+                            yaw_out + 90.0,
+                            0.70,
+                        )
+                        n_furn += 1
+                # Parallel-parked cars along the avenue curbside parking lane (1.8 m off curb);
+                # sample across the avenue width to match _street_top's flat deck on sloped blocks.
+                s_car = 16.0
+                while s_car < length - 14.0:
+                    if rng.random() < 0.42:
+                        cp_pt = start + along * s_car + out_dir * 1.85
+                        zc = max(
+                            float(g.z(cp_pt[0], cp_pt[1])),
+                            float(g.z(cp_pt[0] + out_dir[0] * 6.0, cp_pt[1] + out_dir[1] * 6.0)),
+                            float(g.z(cp_pt[0] + out_dir[0] * 12.0, cp_pt[1] + out_dir[1] * 12.0)),
+                        )
+                        if zc >= 1.0 and by_street(cp_pt):
+                            # Cars' length runs along local +Y -> rotate -90 deg to match along.
+                            sc_car, parts = car_assemblies[int(rng.integers(len(car_assemblies)))]
+                            car_yaw = yaw_along - 90.0 + (180.0 if rng.random() < 0.15 else 0.0)
+                            for p in parts:
+                                out.add(
+                                    "CityFurniture",
+                                    p,
+                                    cp_pt[0],
+                                    cp_pt[1],
+                                    zc + 0.03,
+                                    car_yaw,
+                                    sc_car,
+                                )
+                            n_cars += 1
+                    s_car += float(rng.uniform(11.0, 17.0))
+    total = sum(counts.values())
+    print(
+        f"city: {streets} street pieces in {n_tiles} tile meshes, {len(blocks)} blocks, "
+        f"{total} buildings {counts}, {n_furn} props, {n_lamps} lamps, {n_cars} cars, "
+        f"{n_roof} rooftop props"
+    )
+    # Views: the skyline over the bay, an avenue at street level, and the city from the 606.
+    hx, hy = core + v * 900.0
+    out.views.append(
+        ["feat_skyline", [hx, hy, float(g.z(hx, hy)) + 18.0], [*core, float(g.z(*core)) + 90.0]]
+    )
+    av = min(
+        (t for t in plan["streets"] if t["kind"] == "avenue"),
+        key=lambda t: float(np.hypot(*(np.mean(t["line"], axis=0) - core))),
+    )
+    p0, p1 = np.array(av["line"][0]), np.array(av["line"][-1])
+    eye = p0 + (p1 - p0) * 0.25
+    look = p0 + (p1 - p0) * 0.6  # 20 m up the avenue's far end, not 20 m above sea level
+    out.views.append(
+        ["feat_city_avenue", [*eye, float(g.z(*eye)) + 1.7], [*look, float(g.z(*look)) + 20.0]]
+    )
 
 
 def pch_coast(out, g, bio, road, rng, taken):
@@ -2805,12 +5557,14 @@ def pch_coast(out, g, bio, road, rng, taken):
         f"{MS}/coast/modular_metal_guardrail_kit/xb1icckdw_LOD0_TIER1_000",
         f"{MS}/coast/modular_metal_guardrail_kit/xb1icckdw_LOD0_TIER1_002",
     )
-    ms_dolerite = ms("coast", "volcanic_dolerite_cliff")
+    ms_dolerite = ms("coast", "large_nordic_coastal_cliff")
     ms_granite = ms("coast", "granite_cliff_rivav")
     ms_boulder = ms("coast", "nordic_beach_boulder_venjcjyqx")
     has_turnout = _copy_harbour_kit(out, "pch_turnout_wall", None)
     has_sign = _copy_harbour_kit(out, "pch_route_sign", None)
-    line = road.hub if road.hub is not None else road.line
+    # Walk the Grand Tour (covers both SW Big Sur peninsula and SE coastal bluffs) rather than
+    # only the short harbour loop, keeping guardrails strictly on coastal/temperate cliff stretches.
+    line = road.line
     n = len(line)
     hx, hy = bio.world["landmarks"]["harbour"]
     rails, turnouts, signs, cuts, boulders = 0, 0, 0, 0, 0
@@ -2820,10 +5574,12 @@ def pch_coast(out, g, bio, road, rng, taken):
     pch_view_added = False
     for k in range(30, n - 30, 3):
         px, py, pz = float(line[k, 0]), float(line[k, 1]), float(line[k, 2])
-        # Stay outside the Chicago Lakefront bay/trail zone
+        # Stay outside the Chicago Lakefront bay/trail zone and off snowy/alpine mountain passes
         if math.hypot(px - hx, py - hy) < 1550.0:
             continue
-        if pz < 5.5 or float(g.at(g.inland, px, py)) > 85.0:
+        if str(bio.best(px, py)) not in ("meadow", "forest", "heath"):
+            continue
+        if pz < 5.5 or float(g.at(g.inland, px, py)) > 135.0:
             continue
         tx = float(line[min(k + 3, n - 1), 0] - line[max(k - 3, 0), 0])
         ty = float(line[min(k + 3, n - 1), 1] - line[max(k - 3, 0), 1])
@@ -2834,29 +5590,90 @@ def pch_coast(out, g, bio, road, rng, taken):
         in_pos = float(g.at(g.inland, px + nx * 16.0, py + ny * 16.0))
         in_neg = float(g.at(g.inland, px - nx * 16.0, py - ny * 16.0))
         sea_side = 1.0 if in_pos < in_neg else -1.0
-        gx, gy = px + nx * sea_side * 3.9, py + ny * sea_side * 3.9
+        # The guardrail at the gravel shoulder's sea edge, 6.8 m out, short of make_world_level's
+        # cliff brink (CLIFF_IN 9.5 m); at 3.9 m it stood in the grass with no shoulder (v193).
+        # 5.4 m out (the user's QA, 1 Dec: "Guardrails should be mostly flat. Maybe need to move
+        # them closer to the road?"): on the shoulder's gravel by the lane, and at the road's own
+        # height and grade where the ground there is within RAIL_FOLLOW of it, so a run reads as
+        # one level line instead of stepping with the 7 m heightfield's bumps (up to 0.7 m).
+        gx, gy = px + nx * sea_side * RAIL_OUT, py + ny * sea_side * RAIL_OUT
         gz = float(g.z(gx, gy))
-        if gz < 4.0 or float(road.dist(gx, gy)) < 3.1:
+        if gz < 4.0 or float(road.dist(gx, gy)) < RAIL_OUT - 0.6:
             continue
-        # High headland scenic turnout parapet wall every ~650 m
+        on_road = abs(gz - (pz - 0.15)) < RAIL_FOLLOW
+        # High headland scenic turnout parapet wall + overlook bench every ~450 m (G6 Big Sur).
         if (
             has_turnout
-            and pz > 12.0
-            and len(turnout_spots) < 8
-            and not any(math.hypot(px - ox, py - oy) < 650.0 for ox, oy in turnout_spots)
+            and pz > 9.0
+            and len(turnout_spots) < 12
+            and not any(math.hypot(px - ox, py - oy) < 450.0 for ox, oy in turnout_spots)
         ):
-            tx2, ty2 = px + nx * sea_side * 5.2, py + ny * sea_side * 5.2
+            tx2, ty2 = px + nx * sea_side * 8.6, py + ny * sea_side * 8.6
             tz2 = float(g.z(tx2, ty2))
-            if tz2 > 10.0 and float(road.dist(tx2, ty2)) > 4.2:
+            if tz2 > 7.5 and float(road.dist(tx2, ty2)) > 7.6:
+                tyaw = yaw + (0.0 if sea_side < 0 else 180.0)
                 out.add(
                     "PCHCoast",
                     "pch_turnout_wall",
                     tx2,
                     ty2,
                     tz2 - 0.10,
-                    yaw + (0.0 if sea_side < 0 else 180.0),
+                    tyaw,
                     mark=(210, 195, 165),
                 )
+                # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean,
+                # flanked by Coast_Dunes weathered wooden coastal overlook fences.
+                utx, uty = tx / norm_t, ty / norm_t
+                bx2 = px + nx * sea_side * 7.4 + utx * 1.4
+                by2 = py + ny * sea_side * 7.4 + uty * 1.4
+                bz2 = float(g.z(bx2, by2))
+                if bz2 > 7.0 and float(road.dist(bx2, by2)) > 6.6:
+                    out.add(
+                        "PCHCoast", f"{EURO_PROPS}/SM_TP2_Bench", bx2, by2, bz2 - 0.02, tyaw, 1.0
+                    )
+                    rx2 = bx2 - utx * 2.2
+                    ry2 = by2 - uty * 2.2
+                    rz2 = float(g.z(rx2, ry2))
+                    if rz2 > 7.0:
+                        out.add(
+                            "PCHCoast",
+                            f"{EURO_PROPS}/SM_TP2_Trashcan",
+                            rx2,
+                            ry2,
+                            rz2 - 0.02,
+                            tyaw,
+                            1.0,
+                        )
+                for f_off in (-5.6, -2.2, 2.2, 5.6):
+                    fx2 = tx2 + utx * f_off
+                    fy2 = ty2 + uty * f_off
+                    fz2 = float(g.z(fx2, fy2))
+                    if fz2 > 7.0 and float(road.dist(fx2, fy2)) > 7.2:
+                        out.add(
+                            "PCHCoast",
+                            f"{COAST_FENCES}/SM_wooden_fence_A",
+                            fx2,
+                            fy2,
+                            fz2 - 0.06,
+                            yaw,
+                            1.0,
+                        )
+                # Wave 5: sun-bleached Coast_Dunes driftwood logs along coastal turnout edges.
+                for d_off in (-7.5, 7.5):
+                    dx2 = tx2 + utx * d_off
+                    dy2 = ty2 + uty * d_off
+                    dz2 = float(g.z(dx2, dy2))
+                    if dz2 > 5.0 and float(road.dist(dx2, dy2)) > 8.0:
+                        dw = f"{COAST_DETAILS}/SM_beach_driftwood_0{int(rng.integers(1, 7))}"
+                        out.add(
+                            "PCHCoast",
+                            dw,
+                            dx2,
+                            dy2,
+                            dz2 + 0.04,
+                            yaw + float(rng.uniform(-35.0, 35.0)),
+                            float(rng.uniform(0.85, 1.25)),
+                        )
                 turnout_spots.append((px, py))
                 taken.append((tx2, ty2, 5.5))
                 turnouts += 1
@@ -2883,7 +5700,7 @@ def pch_coast(out, g, bio, road, rng, taken):
                 ms_rails[rails % len(ms_rails)],
                 gx,
                 gy,
-                gz - 0.06,
+                (pz - 0.08 if on_road else gz) - 0.04,
                 yaw + (0.0 if sea_side > 0 else 180.0),
                 1.0,
                 rail_pitch,
@@ -2970,14 +5787,287 @@ def pch_coast(out, g, bio, road, rng, taken):
     )
 
 
+def _road_mark_bike_mesh():
+    """Crisp white thermoplastic cycle-path bicycle stencil centered at Y=0 with a bold forward
+    directional arrow along +X, elongated 2.2x along travel (+X) so it foreshortens cleanly
+    from a rider's low eye height, 2 mm thick and strictly within one 1.45 m lane."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("white")
+    z, t = 0.1, 0.2  # cm (2 mm thick, flush to tarmac)
+    sy, ex = 72.0, 2.2  # cm scale across lane; 2.2x elongation along travel (+X)
+    sx = sy * ex
+    bx = -0.35
+    for wy in (-0.44, 0.44):
+        for i in range(16):
+            a0 = 2.0 * math.pi * i / 16.0
+            a1 = 2.0 * math.pi * (i + 1) / 16.0
+            r = 0.25
+            p0 = ((bx + r * math.sin(a0)) * sx, (wy + r * math.cos(a0)) * sy)
+            p1 = ((bx + r * math.sin(a1)) * sx, (wy + r * math.cos(a1)) * sy)
+            mx, my = (p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5
+            seg_l = math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + 1.5
+            ang = math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0]))
+            box(part, (mx, my, z), (seg_l, 0.055 * sy, t), ang)
+    # Diamond frame across Y, handlebars & saddle
+    box(part, ((bx + 0.06) * sx, 0.0, z), (0.060 * sx, 0.72 * sy, t))
+    box(part, ((bx + 0.28) * sx, -0.04 * sy, z), (0.060 * sx, 0.54 * sy, t))
+    for sign in (1.0, -1.0):
+        dx = 0.36 * sx
+        dy = -sign * 0.24 * sy
+        box(
+            part,
+            ((bx + 0.17) * sx, sign * 0.24 * sy, z),
+            (math.hypot(dx, dy), 0.055 * sy, t),
+            math.degrees(math.atan2(dy, dx)),
+        )
+    box(part, ((bx + 0.42) * sx, 0.34 * sy, z), (0.060 * sx, 0.22 * sy, t))
+    box(part, ((bx + 0.36) * sx, -0.32 * sy, z), (0.070 * sx, 0.22 * sy, t))
+    # Forward directional arrow (+X along travel)
+    box(part, (0.72 * sx, 0.0, z), (0.76 * sx, 0.15 * sy, t))
+    for sign in (1.0, -1.0):
+        adx = 0.36 * sx
+        ady = -sign * 0.28 * sy
+        box(
+            part,
+            (1.06 * sx, sign * 0.16 * sy, z),
+            (math.hypot(adx, ady), 0.13 * sy, t),
+            math.degrees(math.atan2(ady, adx)),
+        )
+    return mesh
+
+
+def _road_mark_stop_bar_mesh():
+    """Horizontal white intersection stop bar + 5 zebra crosswalk bars, strictly inside the
+    3.5 m asphalt width (edge lines at +-145 cm, bars span +-140 cm / +-129 cm)."""
+    mesh = gltf_writer.Mesh()
+    part = mesh.part("white")
+    z, t = 0.1, 0.2  # cm
+    box(part, (0.0, 0.0, z), (40.0, 280.0, t))
+    for iy in (-112.0, -56.0, 0.0, 56.0, 112.0):
+        box(part, (125.0, iy, z), (135.0, 34.0, t))
+    return mesh
+
+
+# Junction markings (27 Nov, with Gemini's review of the junction pads): a yield line of shark
+# teeth across the way in at each minor road's mouth and at every roundabout entry, and the
+# centre line carried across in short dashes between the two roads that run straight through.
+# Each junction's paint is one mesh laid on its pad's plane, 2 mm proud of the tarmac.
+TEETH = (0.30, 0.45, 0.15)  # m: a tooth's base, its length towards the traffic, the gap
+TEETH_IN = 0.6  # m inside the pad from the mouth: the teeth's base line
+THROUGH_SLACK = 30.0  # degrees off straight that two roads can be and still run through
+THROUGH_DASH = (1.0, 1.0)  # m painted, m gap: shorter than the roads' 3 m dashes
+LINE_W = 0.12  # m: the roads' centre line (climb_world's stripe)
+EDGE_W, EDGE_IN = 0.10, 0.25  # m: the roads' solid edge line, and how far in from the tarmac
+EDGE_WEAR = 0.55  # the roads keep their edge lines only under this wear (climb_world)
+PAINT_UP = 0.004  # m over the pad's plane: pad tarmac sits at plane_z + 0, paint 4 mm proud
+
+
+def _pad_z(j, x, y):
+    z0, gx, gy = j["plane"]
+    cx, cy = j["xyz"][0], j["xyz"][1]
+    return z0 + gx * (x - cx) + gy * (y - cy) + PAINT_UP
+
+
+def _flat(part, j, origin, pts):
+    """A painted quad or triangle on junction `j`'s plane, from (x, y) m corners."""
+    ox, oy, oz = origin
+    corners = [((x - ox) * 100, (y - oy) * 100, (_pad_z(j, x, y) - oz) * 100) for x, y in pts]
+    quad_uv(part, corners, [(x, y) for x, y in pts], (0, 0, 1))
+
+
+def _strip(part, j, origin, line, w):
+    """A painted band `w` m wide along polyline `line` ((n, 2) m) on junction `j`'s plane."""
+    for q0, q1 in itertools.pairwise(line):
+        d = q1 - q0
+        nn = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-9) * (w / 2)
+        _flat(part, j, origin, [q0 - nn, q1 - nn, q1 + nn, q0 + nn])
+
+
+def _major_pair(mouths, round_):
+    """The main road's two mouths, those nearest opposite (into-yaws), and how far off
+    straight it runs in degrees; or None at a roundabout, where every road gives way."""
+    if round_ or len(mouths) < 2:
+        return None
+    return min(
+        (abs((mouths[a]["yaw"] - mouths[b]["yaw"]) % 360.0 - 180.0), a, b)
+        for a, b in itertools.combinations(range(len(mouths)), 2)
+    )
+
+
+def _perimeter_lines(j, mouths, island_r=0.0):
+    """The edge lines round junction `j`'s perimeter, (n, 2) m polylines: one per corner between
+    two asphalt roads next to each other round the pad, each from the one road's edge line to
+    the next's, leaving and arriving along the roads. Points that slightly graze outside the
+    curb polygon (e.g. tight urban corners like URB_W) are clamped inside the tarmac instead
+    of dropping the whole corner line."""
+    cx, cy = j["xyz"][0], j["xyz"][1]
+    ring = sorted(
+        range(len(mouths)),
+        key=lambda k: math.atan2(mouths[k]["xyz"][1] - cy, mouths[k]["xyz"][0] - cx),
+    )
+    pad = None
+    pad_in = None
+    pad_loose = None
+    if j.get("curb") and len(j["curb"]) >= 3:
+        raw_pad = shapely.Polygon([(x, y) for x, y, *_ in j["curb"]])
+        pad = raw_pad.buffer(0.05)
+        pad_loose = raw_pad.buffer(0.45)
+        inner = raw_pad.buffer(-0.12)
+        pad_in = inner if not inner.is_empty else raw_pad
+    lines = []
+    for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
+        if a == b:
+            continue
+        ma, mb = mouths[a], mouths[b]
+        if ma["surface"] != "asphalt" or mb["surface"] != "asphalt":
+            continue
+        ua = np.array([math.cos(math.radians(ma["yaw"])), math.sin(math.radians(ma["yaw"]))])
+        ub = np.array([math.cos(math.radians(mb["yaw"])), math.sin(math.radians(mb["yaw"]))])
+        # +n of travel in is the mouth's "right" side, clockwise round the pad: a corner runs
+        # from a's counter-clockwise ("left") edge to b's clockwise ("right") one.
+        na, nb = np.array([-ua[1], ua[0]]), np.array([-ub[1], ub[0]])
+        p0 = np.array(ma["xyz"][:2]) - na * (ma["half"] - EDGE_IN - EDGE_W / 2)
+        p1 = np.array(mb["xyz"][:2]) + nb * (mb["half"] - EDGE_IN - EDGE_W / 2)
+        chord = float(np.hypot(*(p1 - p0)))
+        if chord < 0.3:
+            continue
+        line = road_network.hermite(p0, ua, p1, -ub, max(int(chord * 3), 8))
+        if island_r > 0.0:
+            # Roundabout: never cut across the central island. Push any inward dip radially
+            # outside the island + edge clearance.
+            d_cen = np.hypot(line[:, 0] - cx, line[:, 1] - cy)
+            min_r = island_r + EDGE_IN + EDGE_W / 2 + 0.25
+            inside = d_cen < min_r
+            if inside.any():
+                ang = np.arctan2(line[inside, 1] - cy, line[inside, 0] - cx)
+                line = line.copy()
+                line[inside, 0] = cx + np.cos(ang) * min_r
+                line[inside, 1] = cy + np.sin(ang) * min_r
+        if pad is not None and not pad.contains(shapely.LineString(line)):
+            if not pad_loose.contains(shapely.LineString(line)):
+                continue
+            # Slightly outside curb (e.g. 1-30 cm on a tight corner): pull offending points
+            # onto the inset pad boundary so the line stays cleanly on tarmac.
+            line = line.copy()
+            for idx_pt in range(1, len(line) - 1):
+                pt = shapely.Point(line[idx_pt, 0], line[idx_pt, 1])
+                if not pad_in.contains(pt):
+                    near = shapely.ops.nearest_points(pad_in, pt)[0]
+                    line[idx_pt, 0], line[idx_pt, 1] = near.x, near.y
+        lines.append(line)
+    return lines
+
+
+def junction_markings(out):
+    """Give-way teeth and through dashes at each asphalt junction, from routes.json's
+    "junctions" (make_world_level.py)."""
+    path = os.path.join(SRC, "routes.json")
+    with open(path) as f:
+        junctions = json.load(f).get("junctions") or {}
+    rounds = []
+    if os.path.exists(os.path.join(SRC, "roundabouts.json")):
+        with open(os.path.join(SRC, "roundabouts.json")) as f:
+            rounds = [
+                (r["x"] / 100, r["y"] / 100, float(r.get("island", 1200.0)) / 100.0)
+                for r in json.load(f)
+            ]
+    out.group("JunctionMarks", cull=30000, shadows=False)
+    teeth, dashes, edges = 0, 0, 0
+    for node, j in sorted(junctions.items()):
+        if j["surface"] != "asphalt":
+            continue
+        mouths = [m for m in j["mouths"] if m["surface"] in ("asphalt", "trail")]
+        if len(mouths) < 2:
+            continue
+        island_r = 0.0
+        for rx, ry, rr in rounds:
+            if math.hypot(j["xyz"][0] - rx, j["xyz"][1] - ry) < 2.0:
+                island_r = rr
+                break
+        round_ = bool(j.get("round")) or island_r > 0.0
+        major_ = _major_pair(mouths, round_)
+        major = set(major_[1:]) if major_ else set()
+        pair = major_[1:] if major_ and major_[0] < THROUGH_SLACK else None
+        cx, cy = j["xyz"][0], j["xyz"][1]
+        origin = (cx, cy, _pad_z(j, cx, cy))
+        mesh = gltf_writer.Mesh()
+        part = mesh.part("white")
+        for k, m in enumerate(mouths):
+            if k in major:
+                continue
+            # Into the junction along u; the way in is the right-hand lane, +n of travel.
+            a = math.radians(m["yaw"])
+            u = np.array([math.cos(a), math.sin(a)])
+            n = np.array([-u[1], u[0]])
+            base = np.array(m["xyz"][:2]) + u * TEETH_IN
+            w, length, gap = TEETH
+            y = 0.15
+            while y + w <= m["half"] - 0.3:
+                b0, b1 = base + n * y, base + n * (y + w)
+                tip = base + n * (y + w / 2) - u * length
+                _flat(part, j, origin, [b0, b1, tip])
+                teeth += 1
+                y += w + gap
+        if pair is not None:
+            ma, mb = mouths[pair[0]], mouths[pair[1]]
+            ua = np.array([math.cos(math.radians(ma["yaw"])), math.sin(math.radians(ma["yaw"]))])
+            ub = np.array([math.cos(math.radians(mb["yaw"])), math.sin(math.radians(mb["yaw"]))])
+            p0, p1 = np.array(ma["xyz"][:2]), np.array(mb["xyz"][:2])
+            chord = float(np.hypot(*(p1 - p0)))
+            count = max(int(chord * 4), 8)
+            line = road_network.hermite(p0, ua, p1, -ub, count)
+            s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
+            on, off = THROUGH_DASH
+            total = float(s[-1])
+            # Centred so the gaps at each end match: the roads' own dashes end at the mouths.
+            start = ((total - on) % (on + off)) / 2
+            t = start
+            while t + on <= total - 0.05:
+                k0, k1 = np.searchsorted(s, [t, t + on])
+                seg = line[k0 : k1 + 1]
+                if len(seg) >= 2:
+                    _strip(part, j, origin, seg, LINE_W)
+                    dashes += 1
+                t += on + off
+        # The roads' solid edge lines run on round the pad's perimeter: from each road's edge line
+        # to the next road's round every corner. At a roundabout (e.g. J606_N), skip the Hermite
+        # chords (which cut across the circulating lane) and paint one clean circular edge ring
+        # around the central island instead.
+        if j.get("wear", 0.0) < EDGE_WEAR:
+            if round_ and island_r > 0.0:
+                r_ring = island_r + EDGE_IN + EDGE_W / 2
+                ang = np.linspace(0.0, 2.0 * math.pi, 73)
+                ring_line = np.column_stack([cx + np.cos(ang) * r_ring, cy + np.sin(ang) * r_ring])
+                _strip(part, j, origin, ring_line, EDGE_W)
+                edges += 1
+            elif not round_:
+                for line in _perimeter_lines(j, mouths):
+                    _strip(part, j, origin, line, EDGE_W)
+                    edges += 1
+        if not part.indices:
+            continue
+        name = f"junction_marks_{node.lower()}"
+        out.gltf(name, mesh)
+        out.add("JunctionMarks", name, *origin)
+    print(
+        f"junction_markings: {teeth} give-way teeth, {dashes} through dashes, "
+        f"{edges} perimeter edge lines",
+        flush=True,
+    )
+
+
 def road_markings(out, g, bio, road):
     """Paints thermoplastic cycle-path bike stencils, 'SLOW' warnings ahead of sharp bends,
     horizontal white stop/crosswalk bars at bridge/junction intersections, and 1 km roadside
     distance marker posts along Harbour Isle's Lakefront Trail and Coast road."""
     out.group("RoadMarkings", cull=38000, shadows=False)
-    has_bike = _copy_harbour_kit(out, "road_mark_bike", None)
+    out.gltf("road_mark_bike", _road_mark_bike_mesh())
+    out.gltf("road_mark_stop_bar", _road_mark_stop_bar_mesh())
+    has_bike = True
     has_slow = _copy_harbour_kit(out, "road_mark_slow", None)
-    has_stop = _copy_harbour_kit(out, "road_mark_stop_bar", None)
+    # Off (27 Nov): a full-width stop bar and zebra at a rural bridge's approach read as a
+    # stray T-bar across the road (v163, Gemini at BIGSUR); junction_markings paints the yields.
+    has_stop = False
     has_mile = _copy_harbour_kit(out, "road_mark_mile", None)
     if not (has_bike or has_slow or has_stop or has_mile):
         return
@@ -2998,20 +6088,63 @@ def road_markings(out, g, bio, road):
         pitch = math.degrees(math.atan2(tz, ds))
         return tx / ds, ty / ds, yaw, pitch
 
-    # 1. Lakefront Trail bike-lane stencils every 160 m + 1 km mileposts around the coast
+    # Strictly guard all pavement paintings (bike stencils, SLOW, stop bars) to asphalt only:
+    # never on dirt/sand/gravel paths (mountain/heath/desert), bridges, or the Lakefront Trail.
+    trail_pts = None
+    trail_path = os.path.join(SRC, "trail.json")
+    if os.path.exists(trail_path):
+        with open(trail_path) as f:
+            lamps = json.load(f).get("lamps", [])
+        if lamps:
+            trail_pts = cKDTree(np.array([[p[0] / 100.0, p[1] / 100.0] for p in lamps]))
+    bridge_pts = None
+    if road.spans:
+        b_xy = [road.line[a : b + 1, :2] for a, b in road.spans if b >= a]
+        if b_xy:
+            bridge_pts = cKDTree(np.vstack(b_xy))
+
+    with open(os.path.join(SRC, "routes.json")) as f:
+        pads = [
+            (
+                j["xyz"][0],
+                j["xyz"][1],
+                max(math.hypot(q[0] - j["xyz"][0], q[1] - j["xyz"][1]) for q in j["curb"]),
+            )
+            for j in (json.load(f).get("junctions") or {}).values()
+        ]
+
+    def is_asphalt(px, py, k_idx=None):
+        # Not on a junction's pad: it has its own paint (junction_markings).
+        if any(math.hypot(px - cx, py - cy) < r + 3.0 for cx, cy, r in pads):
+            return False
+        if (
+            k_idx is not None
+            and road.hub_asphalt is not None
+            and 0 <= k_idx < len(road.hub_asphalt)
+            and not bool(road.hub_asphalt[k_idx])
+        ):
+            return False
+        if bio.best(px, py) in ("mountain", "heath", "desert"):
+            return False
+        if trail_pts is not None and trail_pts.query([px, py])[0] < 24.0:
+            return False
+        return not (bridge_pts is not None and bridge_pts.query([px, py])[0] < 10.0)
+
+    # 1. Asphalt bike-lane stencils every 160 m near Harbour + 1 km mileposts around the coast
     for k in range(60, n - 60, 10):
         px, py, pz = float(line[k, 0]), float(line[k, 1]), float(line[k, 2])
         ux, uy, yaw, pitch = tangent_pitch(k)
         nx, ny = -uy, ux
         dist_h = math.hypot(px - hx, py - hy)
-        if has_bike and dist_h < 1500.0 and k % 160 == 60:
-            # Mesh carries -0.57 m Y offset & 0.76x scale so +1.35 m centers at +0.78 m in the lane
+        if has_bike and dist_h < 2200.0 and k % 160 == 60 and is_asphalt(px, py, k):
+            # Mesh is centered at Y=0 and elongated 2.2x along +X; +0.80 m centers in the right lane
+            # and pz - 0.018 sits 2 mm above the road_mesh tarmac top (pz - 0.020 m).
             out.add(
                 "RoadMarkings",
                 "road_mark_bike",
-                px + nx * 1.35,
-                py + ny * 1.35,
-                pz + 0.006,
+                px + nx * 0.80,
+                py + ny * 0.80,
+                pz - 0.018,
                 yaw,
                 1.0,
                 pitch,
@@ -3024,7 +6157,7 @@ def road_markings(out, g, bio, road):
             if mz > 0.8 and float(road.dist(mx, my)) > 3.6:
                 out.add("Waymarkers", "road_mark_mile", mx, my, mz - 0.05, yaw)
                 miles += 1
-        # 2. 'SLOW' pavement stencil strictly before tight turns, in the right-hand lane only
+        # 2. 'SLOW' pavement stencil strictly before tight turns on asphalt, in the right-hand lane
         if has_slow and k >= 45 and k < n - 30:
             _, _, yaw_prev, _ = tangent_pitch(k - 18)
             _, _, yaw_next, _ = tangent_pitch(k + 18)
@@ -3034,6 +6167,8 @@ def road_markings(out, g, bio, road):
             ):
                 kl = k - 25
                 lx, ly, lz = float(line[kl, 0]), float(line[kl, 1]), float(line[kl, 2])
+                if not is_asphalt(lx, ly, kl):
+                    continue
                 lux, luy, lyaw, lpitch = tangent_pitch(kl)
                 lnx, lny = -luy, lux
                 out.add(
@@ -3041,7 +6176,7 @@ def road_markings(out, g, bio, road):
                     "road_mark_slow",
                     lx + lnx * 1.45,
                     ly + lny * 1.45,
-                    lz + 0.006,
+                    lz - 0.018,
                     lyaw,
                     0.72,
                     lpitch,
@@ -3050,7 +6185,7 @@ def road_markings(out, g, bio, road):
                 slow_spots.append((px, py))
                 slows += 1
 
-    # 3. Horizontal white intersection stop/crosswalk bars at bridge approaches & route junctions
+    # 3. Horizontal white intersection stop/crosswalk bars at asphalt bridge approaches only
     if has_stop:
         for a, b in road.spans:
             for idx in (max(0, a - 14), min(len(road.line) - 1, b + 14)):
@@ -3059,6 +6194,8 @@ def road_markings(out, g, bio, road):
                     float(road.line[idx, 1]),
                     float(road.line[idx, 2]),
                 )
+                if not is_asphalt(px, py):
+                    continue
                 if any(math.hypot(px - sx, py - sy) < 40.0 for sx, sy in stop_spots):
                     continue
                 j0, j1 = max(0, idx - 3), min(len(road.line) - 1, idx + 3)
@@ -3073,7 +6210,7 @@ def road_markings(out, g, bio, road):
                     "road_mark_stop_bar",
                     px,
                     py,
-                    pz + 0.006,
+                    pz - 0.018,
                     yaw,
                     1.0,
                     pitch,
@@ -3358,6 +6495,179 @@ def tree_feet(out, g, road, rng):
     print(f"tree_feet: {placed} pieces")
 
 
+def fab_foliage(out, g, bio, road, rng, taken=None):
+    """3D wildflowers (PN_MeadowFlowers) on The Moor / meadows, coastal bluff grass + wild
+    roses (Coast_Dunes) along Big Sur & island shorelines, and frosted winter bushes + winter
+    grasses (ANGRY_MESH) in Frostholm. Keeps >=4.7 m off road centres (>=5.8 m on coast/rail
+    runs), avoids `taken` footprints & `town` biome, and gives 1.6-2.1 m bushes shadows + 250 m
+    cull so they never pop in shadowless."""
+    # Taller 0.6 m flower_02 rises above knee-high grass (weighted 2x vs 0.3 m flower_01/08).
+    flowers = [f"{MEADOW_FLOWERS}/flower_02_{v:02d}" for v in (1, 2, 3, 4)] * 2 + [
+        f"{MEADOW_FLOWERS}/flower_{k:02d}_{v:02d}" for k in (1, 8) for v in (1, 2, 3, 4)
+    ]
+    beach_grass = [f"{COAST_FOLIAGE}/SM_beach_grass_01_{v}" for v in (1, 2, 3, 4)]
+    beach_roses = [
+        f"{COAST_FOLIAGE}/SM_beach_rose_{v:02d}_with_{c}_flowers"
+        for v in (1, 2)
+        for c in ("pink", "white")
+    ]
+    out.group("FabWildflowers", cull=7000, shadows=False)
+    out.group("FabCoastFoliage", cull=9000, shadows=False)
+    out.group("FabBushes", cull=25000, shadows=True)
+
+    tk_arr = np.array(taken, float) if taken else None
+    tk_tree = cKDTree(tk_arr[:, :2]) if tk_arr is not None and len(tk_arr) else None
+
+    def clear_taken(xs, ys, pad=1.5):
+        if tk_tree is None:
+            return np.ones(len(xs), dtype=bool)
+        d, i = tk_tree.query(np.column_stack([xs, ys]))
+        return d > tk_arr[i, 2] + pad
+
+    pts = road.tree.data  # every 5 m along all roads
+    # Exclude Harbor urban lakefront & city core so wildflowers stay rural/coastal.
+    shore_d = road.shore.query(pts)[0] if road.shore is not None else np.full(len(pts), 999.0)
+    rural = shore_d > 55.0
+
+    # 1. 3D Meadow Wildflowers on The Moor (heath), meadows, and open forest verges.
+    rpts = pts[rural]
+    biomes = bio.best(rpts[:, 0], rpts[:, 1])
+    inland = g.at(g.inland, rpts[:, 0], rpts[:, 1])
+
+    # Organic wildflower clusters: denser on The Moor (heath) and meadows, lighter in forest.
+    n_flw = 0
+    for idx in range(0, len(rpts), 2):
+        b = biomes[idx]
+        if b not in ("heath", "meadow", "forest"):
+            continue
+        chance = 0.55 if b == "heath" else (0.35 if b == "meadow" else 0.14)
+        if rng.random() > chance:
+            continue
+        cx, cy = rpts[idx]
+        ang = rng.uniform(0, 2 * math.pi)
+        dist = rng.uniform(6.5, 18.0)
+        bx, by = cx + math.cos(ang) * dist, cy + math.sin(ang) * dist
+        # 10-20 stems per natural wildflower drift (Claude QA: drifts, not confetti)
+        k = int(rng.integers(10, 21))
+        ox = bx + rng.normal(0.0, 1.8, k)
+        oy = by + rng.normal(0.0, 1.8, k)
+        rd = road.dist(ox, oy)
+        oz = g.z(ox, oy)
+        sl = g.at(g.slope, ox, oy)
+        ok = (rd > 4.7) & (oz > 1.5) & (sl < 0.70) & clear_taken(ox, oy)
+        if not np.any(ok):
+            continue
+        # Pick 1-2 species per drift so patches read naturally instead of random confetti.
+        sp_a = flowers[int(rng.integers(len(flowers)))]
+        sp_b = flowers[int(rng.integers(len(flowers)))]
+        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            mesh = sp_a if rng.random() < 0.7 else sp_b
+            sc = float(rng.uniform(1.1, 1.65))
+            out.add(
+                "FabWildflowers",
+                mesh,
+                float(x),
+                float(y),
+                float(z) - 0.02,
+                float(rng.uniform(0, 360)),
+                sc,
+            )
+            n_flw += 1
+
+    # 2. Coastal bluff grass & wild beach roses near the sea (Big Sur cliffs & headlands).
+    n_cg, n_cr = 0, 0
+    coast_idx = np.where((inland < 95.0) & ~np.isin(biomes, ("snow", "desert", "town")))[0]
+    for idx in coast_idx[::2]:
+        cx, cy = rpts[idx]
+        # 3-6 beach grass tufts + occasional wild coastal rose bush per bluff sample
+        k = int(rng.integers(3, 7))
+        ang = rng.uniform(0, 2 * math.pi, k)
+        dist = rng.uniform(6.2, 24.0, k)
+        ox = cx + np.cos(ang) * dist
+        oy = cy + np.sin(ang) * dist
+        rd = road.dist(ox, oy)
+        oz = g.z(ox, oy)
+        sl = g.at(g.slope, ox, oy)
+        ok = (rd > 5.8) & (oz > 1.2) & (sl < 0.85) & clear_taken(ox, oy)
+        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            if rng.random() < 0.22:
+                mesh = beach_roses[int(rng.integers(len(beach_roses)))]
+                sc = float(rng.uniform(0.75, 1.25))
+                out.add(
+                    "FabBushes",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.05,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
+                n_cr += 1
+            else:
+                mesh = beach_grass[int(rng.integers(len(beach_grass)))]
+                sc = float(rng.uniform(0.8, 1.35))
+                out.add(
+                    "FabCoastFoliage",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.05,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
+                n_cg += 1
+
+    # 3. Frostholm winter bushes & winter grasses (ANGRY_MESH) along snowy roadsides.
+    winter_bushes = [f"{WINTER_TREES}/SM_Bush_A_{i:02d}" for i in range(1, 6)]
+    winter_grass = [f"{WINTER_GRASS}/SM_Grass_{g}_{i:02d}" for g in ("A", "B") for i in range(1, 5)]
+    n_wb, n_wg = 0, 0
+    snow_idx = np.where(biomes == "snow")[0]
+    for idx in snow_idx[::2]:
+        cx, cy = rpts[idx]
+        k = int(rng.integers(3, 6))
+        ang = rng.uniform(0, 2 * math.pi, k)
+        dist = rng.uniform(5.2, 19.0, k)
+        ox = cx + np.cos(ang) * dist
+        oy = cy + np.sin(ang) * dist
+        rd = road.dist(ox, oy)
+        oz = g.z(ox, oy)
+        sl = g.at(g.slope, ox, oy)
+        ok = (rd > 4.7) & (oz > 2.0) & (sl < 0.75) & clear_taken(ox, oy)
+        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            if rng.random() < 0.30:
+                mesh = winter_bushes[int(rng.integers(len(winter_bushes)))]
+                sc = float(rng.uniform(0.7, 1.3))
+                out.add(
+                    "FabBushes",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.04,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
+                n_wb += 1
+            else:
+                mesh = winter_grass[int(rng.integers(len(winter_grass)))]
+                sc = float(rng.uniform(0.8, 1.4))
+                out.add(
+                    "FabCoastFoliage",
+                    mesh,
+                    float(x),
+                    float(y),
+                    float(z) - 0.04,
+                    float(rng.uniform(0, 360)),
+                    sc,
+                )
+                n_wg += 1
+
+    print(
+        f"fab_foliage: {n_flw} wildflowers, {n_cg} coastal grass, {n_cr} beach roses, "
+        f"{n_wb} winter bushes, {n_wg} winter grass",
+        flush=True,
+    )
+
+
 def main():
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
@@ -3370,9 +6680,15 @@ def main():
     # Each kind its own stream (24 Nov), as the later ones already had: with one, a change to
     # the harbour moved every turbine, rock and cliff after it and spoiled A/Bs.
     harbour(out, g, bio, road, np.random.default_rng([SEED, 1]), taken)
-    city_skyline(out, g, bio, road, np.random.default_rng(SEED + 17), taken)
+    bloomingdale_606(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
+    deck_trail(out, g, road, taken, np.random.default_rng([SEED, 30]))
+    revetment(out, road)
+    city(out, g, np.random.default_rng(SEED + 17), taken)
+    lakefront_park(out, g, bio, road, np.random.default_rng(SEED + 24), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
+    sea_cliffs(out, g, road, np.random.default_rng(SEED + 23), taken)
     road_markings(out, g, bio, road)
+    junction_markings(out)
     farm = turbines(out, g, bio, road, np.random.default_rng([SEED, 2]), taken)
     # No pylons or power lines since 13 Nov (the AAA review: "out of register with a fantasy
     # world"); power_line() stays for a later setting that wants them.
@@ -3387,6 +6703,7 @@ def main():
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
+    fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
     birch_view(out, g, road)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:

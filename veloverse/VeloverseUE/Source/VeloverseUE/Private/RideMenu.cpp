@@ -89,6 +89,33 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		CostClock = CostGpu = 0.f;
 		CostFrames = 0;
 	}
+	if (bDemoCycleWorkouts && Current == ERideMenuPage::Workouts && Workouts.Num() >= 4)
+	{
+		// Lock directly to ARidePawn's captured clip frame so frame 0 always starts at the top
+		// option (Sweet spot 3x10) and holds ~1.0 s per workout at both 30 fps and 60 fps.
+		if (const ARidePawn* Pawn = Rider())
+		{
+			const int32 Total = FMath::Max(1, Pawn->ClipFrameTotal());
+			const float Frac = static_cast<float>(Pawn->ClipFrameIndex()) / static_cast<float>(Total);
+			WorkoutSelected = FMath::Clamp(static_cast<int32>(Frac * 2.5f), 0, 2);
+		}
+	}
+	if (bFirstLaunchQuality)
+	{
+		FirstLaunchClock += DeltaTime;
+		if (FirstLaunchClock < 2.2f)
+		{
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+	if (IoStatusTimer > 0.f)
+	{
+		IoStatusTimer = FMath::Max(0.f, IoStatusTimer - DeltaTime);
+		if (IoStatusTimer <= 0.f)
+		{
+			IoStatus.Reset();
+		}
+	}
 	RefreshClock += DeltaTime;
 	if (RefreshClock < 0.25f)
 	{
@@ -146,7 +173,29 @@ void URideMenu::Show(ERideMenuPage Page)
 		SurveyRoutes();
 		PendingRoute = Pawn ? Pawn->RouteIndex() : INDEX_NONE;
 		PendingStart = Pawn ? Pawn->StartIndex() : 0;
+		bPendingReverse = Pawn ? Pawn->bRouteReversed : false;
+		PreviewReversedTrack = nullptr;
+		PreviewReversedFor = INDEX_NONE;
+		RouteListScrollFor = INDEX_NONE; // open on the chosen route
+		RouteTab = Pawn && Pawn->IsCustomRoute(Pawn->RouteIndex()) ? 1 : 0;
 	}
+	if (Page == ERideMenuPage::Workouts)
+	{
+		SurveyRoutes();
+		if (Pawn)
+		{
+			ReadWorkouts(Pawn->Ftp);
+			WorkoutModeChoice = static_cast<int32>(Pawn->WorkoutMode);
+			WorkoutBiasChoice = Pawn->WorkoutBias;
+		}
+		WorkoutListScroll = 0.f;
+	}
+	if (Page == ERideMenuPage::WorkoutDone)
+	{
+		WorkoutDoneScroll = 0.f;
+	}
+	bDraftNaming = false;
+	bRouteNaming = false;
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -179,6 +228,7 @@ FString URideMenu::DefaultFocus() const
 	{
 	case ERideMenuPage::Start: return TEXT("ride");
 	case ERideMenuPage::Routes: return TEXT("start");
+	case ERideMenuPage::Workouts: return TEXT("wk_start");
 	case ERideMenuPage::Sensors: return TEXT("routes");
 	case ERideMenuPage::Settings:
 		return FString::Printf(TEXT("tab%d"), static_cast<int32>(Tab));
@@ -189,6 +239,9 @@ FString URideMenu::DefaultFocus() const
 		return Pawn && Pawn->bFinished ? TEXT("review") : TEXT("resume");
 	}
 	case ERideMenuPage::Summary: return TEXT("home");
+	case ERideMenuPage::WorkoutDone: return TEXT("wk_keep");
+	case ERideMenuPage::WorkoutBuilder: return TEXT("wb_save");
+	case ERideMenuPage::RouteBuilder: return RouteStops.IsEmpty() ? TEXT("rb_name") : TEXT("rb_save");
 	}
 	return FString();
 }
@@ -207,6 +260,7 @@ void URideMenu::GoBack()
 		}
 		Show(ERideMenuPage::Start);
 		break;
+	case ERideMenuPage::Workouts: Show(ERideMenuPage::Start); break;
 	case ERideMenuPage::Stats: Show(ERideMenuPage::Start); break;
 	case ERideMenuPage::Sensors: Show(Back); break;
 	case ERideMenuPage::Settings:
@@ -239,6 +293,15 @@ void URideMenu::GoBack()
 			Show(ERideMenuPage::Start);
 		}
 		break;
+	case ERideMenuPage::WorkoutDone:
+		if (ARidePawn* Pawn = Rider())
+		{
+			Pawn->EndWorkout();
+		}
+		Controller()->Resume();
+		break;
+	case ERideMenuPage::WorkoutBuilder: Show(ERideMenuPage::Workouts); break; // the draft is kept for next time
+	case ERideMenuPage::RouteBuilder: Show(ERideMenuPage::Routes); break;     // and so are the stops
 	}
 }
 
@@ -256,6 +319,254 @@ void URideMenu::ReadWorkouts(float RiderFtp)
 {
 	WorkoutsFtp = RiderFtp;
 	Workouts = ARidePawn::WorkoutLibrary(RiderFtp);
+}
+
+void URideMenu::OpenBuilder(const Veloverse::FWorkout* From)
+{
+	using namespace Veloverse;
+	if (From)
+	{
+		Draft = WorkoutDraft::FromWorkout(*From);
+		DraftName = UTF8_TO_TCHAR(From->Name.c_str()) + FString(TEXT(" (mine)"));
+	}
+	else if (Draft.empty())
+	{
+		Draft = {WorkoutDraft::Make(EDraftKind::WarmUp), WorkoutDraft::Make(EDraftKind::Intervals),
+		         WorkoutDraft::Make(EDraftKind::CoolDown)};
+		DraftName.Reset();
+	}
+	DraftSelected = FMath::Clamp(DraftSelected, 0, FMath::Max(static_cast<int32>(Draft.size()) - 1, 0));
+	if (From)
+	{
+		DraftSelected = 0;
+	}
+	Show(ERideMenuPage::WorkoutBuilder);
+}
+
+FString* URideMenu::Typing()
+{
+	if (Current == ERideMenuPage::WorkoutBuilder && bDraftNaming)
+	{
+		return &DraftName;
+	}
+	if (Current == ERideMenuPage::RouteBuilder && bRouteNaming)
+	{
+		return &RouteName;
+	}
+	return nullptr;
+}
+
+FVector2f URideMenu::OnMap(const FVector& Cm) const
+{
+	return MapScale > 0.f ? FVector2f(Cm.X * MapScale + MapX0, Cm.Y * MapScale + MapY0)
+	                      : FVector2f(Cm.X / 100.f, Cm.Y / 100.f);
+}
+
+void URideMenu::OpenRouteBuilder()
+{
+	ARidePawn* Pawn = Rider();
+	if (!Pawn || !Pawn->Routes.IsValidIndex(0) || !Pawn->Routes[0])
+	{
+		return;
+	}
+	if (NetMap.IsEmpty())
+	{
+		const URideTrack* Net = Pawn->Routes[0];
+		for (const FRideNetRoad& Road : Net->NetRoads)
+		{
+			TArray<FVector2f>& Line = NetMap.AddDefaulted_GetRef();
+			for (int32 I = Road.First; I < Road.First + Road.Count; I += 25)
+			{
+				Line.Add(OnMap(Net->NetPoints[I]));
+			}
+			if (Road.Count > 0)
+			{
+				Line.Add(OnMap(Net->NetPoints[Road.First + Road.Count - 1]));
+			}
+		}
+	}
+	// Stops the network no longer has (a level rebuilt since) are dropped.
+	RouteStops.RemoveAll([Pawn](const FString& Id) { return !Pawn->RoadNetwork().Node(TCHAR_TO_UTF8(*Id)); });
+	PlanDraftRoute();
+	Show(ERideMenuPage::RouteBuilder);
+}
+
+void URideMenu::PlanDraftRoute()
+{
+	RoutePreview = FRoutePreview();
+	HoverPinId.Reset();
+	bHoverValid = false;
+	HoverMap.Reset();
+	ARidePawn* Pawn = Rider();
+	if (!Pawn || RouteStops.Num() < 2)
+	{
+		return;
+	}
+	// If there's no way, the first stop it can't get on to, so the page can say which.
+	int32 Stuck = INDEX_NONE;
+	const std::optional<Veloverse::FRouteLine> Line = Pawn->PlanRoute(RouteStops, bRouteLoop, &Stuck);
+	if (!Line || Line->Points.size() < 2)
+	{
+		RoutePreview.Stuck = Stuck >= 1 ? Stuck : RouteStops.Num() - 1;
+		RoutePreview.bNoWayHome = bRouteLoop && Pawn->PlanRoute(RouteStops, false).has_value();
+		return;
+	}
+	FRoutePreview& R = RoutePreview;
+	R.bOk = true;
+	R.Km = static_cast<float>(Line->Metres / 1000.0);
+	R.Climb = static_cast<float>(Line->Climb);
+	const int32 N = static_cast<int32>(Line->Points.size());
+	constexpr int32 Columns = 240;
+	for (int32 I = 0; I < Columns; ++I)
+	{
+		const float H = static_cast<float>(Line->Points[FMath::Min(N - 1, I * (N - 1) / (Columns - 1))].Z);
+		R.Heights.Add(H);
+		R.Highest = FMath::Max(R.Highest, H);
+	}
+	for (const auto& [Name, Metres] : Line->Stretches)
+	{
+		const FString Island = UTF8_TO_TCHAR(Name.c_str());
+		const FString Shown = IslandColour(Island) == Muted ? FString(TEXT("The Coast")) : Island;
+		if (R.Islands.IsEmpty() || R.Islands.Last().Value != Shown)
+		{
+			R.Islands.Add({FMath::Clamp(static_cast<float>(Metres / FMath::Max(Line->Metres, 1.0)), 0.f, 1.f), Shown});
+		}
+	}
+	if (!R.Islands.IsEmpty())
+	{
+		R.Islands[0].Key = 0.f;
+	}
+	for (int32 I = 0; I < N; I += 25)
+	{
+		const Veloverse::FPoint3& Pt = Line->Points[I];
+		R.Map.Add(OnMap(FVector(Pt.X * 100.0, Pt.Y * 100.0, 0.0)));
+	}
+	const Veloverse::FPoint3& Last = bRouteLoop ? Line->Points[0] : Line->Points[N - 1];
+	R.Map.Add(OnMap(FVector(Last.X * 100.0, Last.Y * 100.0, 0.0)));
+	for (const double At : Line->StopMetres)
+	{
+		R.StopShares.Add(static_cast<float>(At / FMath::Max(Line->Metres, 1.0)));
+	}
+}
+
+// The name typed, or one from the stops: "Harbour Quay loop", or "Harbour Quay to Vael Bridgehead".
+FString URideMenu::RouteTitle() const
+{
+	const FString Typed = RouteName.TrimStartAndEnd();
+	if (!Typed.IsEmpty())
+	{
+		return Typed;
+	}
+	ARidePawn* Pawn = Rider();
+	auto NameOf = [Pawn](const FString& Id)
+	{
+		const Veloverse::FNetNode* N = Pawn ? Pawn->RoadNetwork().Node(TCHAR_TO_UTF8(*Id)) : nullptr;
+		return N ? FString(UTF8_TO_TCHAR(N->Name.c_str())) : Id;
+	};
+	if (RouteStops.IsEmpty())
+	{
+		return TEXT("My route");
+	}
+	if (RouteStops.Num() < 2)
+	{
+		return NameOf(RouteStops[0]) + (bRouteLoop ? TEXT(" loop") : TEXT(""));
+	}
+	if (bRouteLoop)
+	{
+		return NameOf(RouteStops[0]) + TEXT(" loop");
+	}
+	return NameOf(RouteStops[0]) + TEXT(" to ") + NameOf(RouteStops.Last());
+}
+
+void URideMenu::SaveRouteDraft(bool bStartRide)
+{
+	ARidePawn* Pawn = Rider();
+	if (!Pawn || !RoutePreview.bOk)
+	{
+		return;
+	}
+	const int32 Index = Pawn->AddCustomRoute(RouteTitle(), RouteStops, bRouteLoop);
+	if (Index == INDEX_NONE)
+	{
+		return;
+	}
+	SurveyRoutes();
+	RouteStops.Reset();
+	RouteName.Reset();
+	RoutePreview = FRoutePreview();
+	PendingRoute = Index;
+	PendingStart = 0;
+	if (bStartRide && !Pawn->bFinished && Controller())
+	{
+		Pawn->UseRoute(Index);
+		Pawn->UseStart(0);
+		Pawn->bStarted ? Controller()->Resume() : Controller()->Ride();
+		return;
+	}
+	// Opening the page stages the route being ridden: stage the new one, on its tab, after it.
+	Show(ERideMenuPage::Routes);
+	PendingRoute = Index;
+	PendingStart = 0;
+	RouteTab = 1;
+}
+
+// The name typed, or one the blocks suggest: "4 x 5 min at 100%", or "45 min endurance".
+FString URideMenu::DraftTitle() const
+{
+	using namespace Veloverse;
+	const FString Typed = DraftName.TrimStartAndEnd();
+	if (!Typed.IsEmpty())
+	{
+		return Typed;
+	}
+	for (const FDraftBlock& B : Draft)
+	{
+		if (B.Kind == EDraftKind::Intervals)
+		{
+			const FString On = B.OnSeconds < 60.0 ? FString::Printf(TEXT("%.0f s"), B.OnSeconds)
+			                                       : FString::Printf(TEXT("%.0f min"), B.OnSeconds / 60.0);
+			return FString::Printf(TEXT("%d x %s at %.0f%%"), B.Repeats, *On, B.Power * 100.0);
+		}
+	}
+	const FWorkout W = WorkoutDraft::Expand("", Draft);
+	return FString::Printf(TEXT("%.0f min %s"), W.Seconds() / 60.0,
+	                       W.PeakShare() <= 0.6 ? TEXT("recovery") : W.PeakShare() < 0.8 ? TEXT("endurance") : TEXT("tempo"));
+}
+
+// Saved beside the imported workouts, so it's in the library from now on (and in other apps).
+void URideMenu::SaveDraft()
+{
+	using namespace Veloverse;
+	ARidePawn* Pawn = Rider();
+	if (Draft.empty() || !Pawn)
+	{
+		return;
+	}
+	const FString Title = DraftTitle();
+	const std::string Name = TCHAR_TO_UTF8(*Title);
+	const FString Dir = ARidePawn::WorkoutsFolder();
+	IFileManager::Get().MakeDirectory(*Dir, true);
+	const FString Stem = UTF8_TO_TCHAR(WorkoutDraft::FileStem(Name).c_str());
+	FString Path = Dir / Stem + TEXT(".zwo");
+	for (int32 N = 2; IFileManager::Get().FileExists(*Path); ++N)
+	{
+		Path = Dir / FString::Printf(TEXT("%s %d.zwo"), *Stem, N);
+	}
+	const std::string Xml = WorkoutDraft::Zwo(Name, "Made in Veloverse's workout builder.", Draft);
+	if (!FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Xml.c_str()), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE couldn't save the workout to %s"), *Path);
+		return;
+	}
+	UE_LOG(LogTemp, Display, TEXT("RIDE saved workout %s"), *Path);
+	Draft.clear();
+	DraftName.Reset();
+	DraftSelected = 0;
+	Show(ERideMenuPage::Workouts); // reads the library again
+	WorkoutFilter = 0;
+	const int32 At = Workouts.IndexOfByPredicate([&](const FWorkout& W) { return W.Name == Name; });
+	WorkoutSelected = At == INDEX_NONE ? WorkoutSelected : At;
+	Focus = TEXT("wk_start");
 }
 
 // Steps the start page's workout through none and the library.
@@ -354,6 +665,40 @@ void URideMenu::MoveFocus(FVector2f Direction)
 FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
 	const FKey Key = Event.GetKey();
+	if (bFirstLaunchQuality)
+	{
+		if (FirstLaunchClock >= 1.4f && (Key == EKeys::Enter || Key == EKeys::SpaceBar || Key == EKeys::Escape ||
+		                                 Key == EKeys::Gamepad_FaceButton_Bottom || Key == EKeys::Gamepad_FaceButton_Right))
+		{
+			bFirstLaunchQuality = false;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		return FReply::Handled();
+	}
+	if (FString* Text = Typing())
+	{
+		// Typing the name: the letters come as characters, and these keys edit or leave it.
+		if (Key == EKeys::BackSpace)
+		{
+			Text->LeftChopInline(1);
+		}
+		else if (Key == EKeys::Escape || Key == EKeys::Enter || Key == EKeys::Tab || Key == EKeys::Up ||
+		         Key == EKeys::Down || Key == EKeys::Gamepad_FaceButton_Right)
+		{
+			bDraftNaming = false;
+			bRouteNaming = false;
+			if (Key != EKeys::Escape && Key != EKeys::Enter && Key != EKeys::Gamepad_FaceButton_Right)
+			{
+				return NativeOnKeyDown(Geometry, Event);
+			}
+		}
+		else
+		{
+			return FReply::Unhandled();
+		}
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return FReply::Handled();
+	}
 	if (Key == EKeys::Escape || Key == EKeys::P || Key == EKeys::Gamepad_Special_Right ||
 	    Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::BackSpace)
 	{
@@ -393,7 +738,7 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 	{
 		Press(Focus);
 	}
-	else if (Key == EKeys::Tab)
+	else if (Key == EKeys::Tab && !Hits.IsEmpty())
 	{
 		const int32 I = Hits.IndexOfByPredicate([&](const FHit& H) { return H.Key == Focus; });
 		const int32 Step = Event.IsShiftDown() ? -1 : 1;
@@ -414,6 +759,22 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 		MoveFocus(FVector2f(bLeft ? -1.f : bRight ? 1.f : 0.f, bUp ? -1.f : bDown ? 1.f : 0.f));
 	}
 	Invalidate(EInvalidateWidgetReason::Paint);
+	return FReply::Handled();
+}
+
+FReply URideMenu::NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event)
+{
+	FString* Text = Typing();
+	if (!Text)
+	{
+		return Super::NativeOnKeyChar(Geometry, Event);
+	}
+	const TCHAR Ch = Event.GetCharacter();
+	if (Ch >= 32 && Ch != 127 && Text->Len() < 48)
+	{
+		Text->AppendChar(Ch);
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
 	return FReply::Handled();
 }
 
@@ -481,8 +842,32 @@ FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEv
 {
 	if (Current == ERideMenuPage::Summary)
 	{
-		RidesFirst = FMath::Clamp(RidesFirst - FMath::RoundToInt32(Event.GetWheelDelta()), 0,
-		                          FMath::Max(History.Num() - 1, 0));
+		const FVector2f At = ToFrame(Geometry, Event.GetScreenSpacePosition());
+		if (At.X < 368.f)
+		{
+			RidesFirst = FMath::Clamp(RidesFirst - FMath::RoundToInt32(Event.GetWheelDelta()), 0,
+			                          FMath::Max(History.Num() - 1, 0));
+		}
+		else if (ReviewScrollMax > 0.f)
+		{
+			ReviewScroll = FMath::Clamp(ReviewScroll - Event.GetWheelDelta() * 72.f, 0.f, ReviewScrollMax);
+		}
+	}
+	else if (Current == ERideMenuPage::Stats && StatsScrollMax > 0.f)
+	{
+		StatsScroll = FMath::Clamp(StatsScroll - Event.GetWheelDelta() * 72.f, 0.f, StatsScrollMax);
+	}
+	else if (Current == ERideMenuPage::Routes && RouteListScrollMax > 0.f)
+	{
+		RouteListScroll = FMath::Clamp(RouteListScroll - Event.GetWheelDelta() * 72.f, 0.f, RouteListScrollMax);
+	}
+	else if (Current == ERideMenuPage::Workouts && WorkoutListScrollMax > 0.f)
+	{
+		WorkoutListScroll = FMath::Clamp(WorkoutListScroll - Event.GetWheelDelta() * 72.f, 0.f, WorkoutListScrollMax);
+	}
+	else if (Current == ERideMenuPage::WorkoutDone && WorkoutDoneScrollMax > 0.f)
+	{
+		WorkoutDoneScroll = FMath::Clamp(WorkoutDoneScroll - Event.GetWheelDelta() * 72.f, 0.f, WorkoutDoneScrollMax);
 	}
 	return FReply::Handled();
 }
@@ -532,13 +917,31 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	{
 	case ERideMenuPage::Start: PaintStart(C); break;
 	case ERideMenuPage::Routes: PaintRoutes(C); break;
+	case ERideMenuPage::Workouts: PaintWorkouts(C); break;
 	case ERideMenuPage::Sensors: PaintSensors(C); break;
 	case ERideMenuPage::Settings: PaintSettings(C); break;
 	case ERideMenuPage::Stats: PaintStats(C); break;
 	case ERideMenuPage::Pause: PaintPause(C); break;
 	case ERideMenuPage::Summary: PaintReview(C); break;
+	case ERideMenuPage::WorkoutDone: PaintWorkoutDone(C); break;
+	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
+	case ERideMenuPage::RouteBuilder: PaintRouteBuilder(C); break;
+	}
+	if (bFirstLaunchQuality && Current == ERideMenuPage::Start)
+	{
+		Hits.Reset();
+		PaintFirstLaunchQuality(C);
 	}
 	return P.Layer;
+}
+
+void URideMenu::ShowFirstLaunchQuality(const FString& GpuName, int32 Level)
+{
+	bFirstLaunchQuality = true;
+	FirstLaunchGpu = GpuName.IsEmpty() ? TEXT("your GPU") : GpuName;
+	FirstLaunchLevel = FMath::Clamp(Level, 0, 3);
+	FirstLaunchClock = 0.f;
+	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
 // ---- The start screen's still -------------------------------------------------------------------
@@ -812,6 +1215,21 @@ void URideMenu::SurveyRoutes()
 		{
 			S.Climb += FMath::Max(0.f, Track->Height(At) - Track->Height(At - 1000.f)) / 100.f;
 		}
+		// Sustained max grade & average uphill grade over 100 m windows (10000 cm) so single-vertex
+		// seam kinks don't inflate the displayed max grade.
+		double ClimbGradeSum = 0.0;
+		int32 ClimbGradeCount = 0;
+		for (float At = 10000.f; At < Length; At += 5000.f)
+		{
+			const float GradePct = (Track->Height(At) - Track->Height(At - 10000.f)) / 10000.f * 100.f;
+			S.MaxGrade = FMath::Max(S.MaxGrade, GradePct);
+			if (GradePct >= 1.0f)
+			{
+				ClimbGradeSum += GradePct;
+				++ClimbGradeCount;
+			}
+		}
+		S.AvgClimbGrade = ClimbGradeCount > 0 ? static_cast<float>(ClimbGradeSum / ClimbGradeCount) : 0.f;
 		constexpr int32 Columns = 240;
 		for (int32 I = 0; I < Columns; ++I)
 		{
@@ -878,6 +1296,12 @@ void URideMenu::WorkOutStats()
 	TMap<FString, double> Islands;
 	TSet<FString> Ridden;
 	TMap<FString, FClimbBest> Climbs;
+	AdvRides90.Reset();
+	for (auto& Z : PeriodZones)
+	{
+		Z = {};
+	}
+	int32 BackfillCount = 0;
 	for (const FRideEntry& E : History)
 	{
 		const double Km = E.Summary.Metres / 1000.0;
@@ -892,7 +1316,46 @@ void URideMenu::WorkOutStats()
 				T.Climbed += E.Summary.Climbed;
 				T.Kj += E.Summary.Kilojoules;
 				T.Tss += E.Summary.Tss;
+				for (int32 Z = 0; Z < 7; ++Z)
+				{
+					PeriodZones[P][Z] += E.Summary.ZoneSeconds[Z];
+				}
 			}
+		}
+		const int32 DaysAgoAdv = (Today - E.Started.GetDate()).GetDays();
+		if (DaysAgoAdv >= 0 && DaysAgoAdv < 90 && E.Summary.Seconds >= 300.0)
+		{
+			FAdvRide Ar;
+			Ar.Date = E.Started;
+			Ar.Route = E.Route;
+			Ar.Seconds = E.Summary.Seconds;
+			Ar.Ef = E.Summary.EfficiencyFactor;
+			Ar.Vi = E.Summary.VariabilityIndex;
+			Ar.If = E.Summary.Intensity;
+			Ar.Decoupling = E.Summary.AerobicDecoupling;
+			Ar.bHasDecoupling = E.Summary.bHasDecoupling;
+			// Backfill Pw:Hr decoupling for older saved rides with HR (capped to 24 rides).
+			if (!Ar.bHasDecoupling && E.Summary.AverageHeartRate > 30.0 && E.Summary.Seconds >= 600.0 &&
+			    BackfillCount < 24)
+			{
+				++BackfillCount;
+				const std::vector<Veloverse::FSample> Samples = FRideRecorder::LoadSamples(E.File);
+				if (!Samples.empty())
+				{
+					const Veloverse::FSummary Re = Veloverse::Summarize(Samples, E.Ftp > 0.f ? E.Ftp : 250.f);
+					Ar.Decoupling = Re.AerobicDecoupling;
+					Ar.bHasDecoupling = Re.bHasDecoupling;
+					if (Ar.Ef <= 0.0)
+					{
+						Ar.Ef = Re.EfficiencyFactor;
+					}
+					if (Ar.Vi <= 0.0)
+					{
+						Ar.Vi = Re.VariabilityIndex;
+					}
+				}
+			}
+			AdvRides90.Add(MoveTemp(Ar));
 		}
 		for (int32 W = 11; W >= 0; --W)
 		{
@@ -918,7 +1381,11 @@ void URideMenu::WorkOutStats()
 		// The island kilometres: the ride's distance shared out as its route's stretches are.
 		if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 		{
-			Ridden.Add(S->Title);
+			// Count a route as completed once a single ride covers at least 98% of its length.
+			if (S->Km > 0.f && Km >= S->Km * 0.98)
+			{
+				Ridden.Add(S->Title);
+			}
 			for (int32 I = 0; I < S->Islands.Num(); ++I)
 			{
 				const float End = I + 1 < S->Islands.Num() ? S->Islands[I + 1].Key : 1.f;
@@ -965,6 +1432,49 @@ void URideMenu::WorkOutStats()
 	RiddenRoutes = Ridden;
 	Climbs.GenerateValueArray(ClimbBests);
 	ClimbBests.Sort([](const FClimbBest& A, const FClimbBest& B) { return A.Seconds > B.Seconds; });
+
+	// Aggregate 90-day advanced metrics (oldest -> newest for trend charts).
+	AdvRides90.Sort([](const FAdvRide& A, const FAdvRide& B) { return A.Date < B.Date; });
+	AdvAvgDecoupling = 0.0;
+	AdvDecouplingCount = 0;
+	AdvAvgEf = 0.0;
+	AdvBestEf = 0.0;
+	int32 EfCount = 0;
+	AdvAvgVi = 0.0;
+	int32 ViCount = 0;
+	AdvAvgIf = 0.0;
+	int32 IfCount = 0;
+	for (const FAdvRide& Ar : AdvRides90)
+	{
+		if (Ar.bHasDecoupling)
+		{
+			AdvAvgDecoupling += Ar.Decoupling;
+			++AdvDecouplingCount;
+		}
+		if (Ar.Ef > 0.0)
+		{
+			AdvAvgEf += Ar.Ef;
+			AdvBestEf = FMath::Max(AdvBestEf, Ar.Ef);
+			++EfCount;
+		}
+		if (Ar.Vi > 0.5)
+		{
+			AdvAvgVi += Ar.Vi;
+			++ViCount;
+		}
+		if (Ar.If > 0.0)
+		{
+			AdvAvgIf += Ar.If;
+			++IfCount;
+		}
+	}
+	if (AdvDecouplingCount > 0) AdvAvgDecoupling /= AdvDecouplingCount;
+	if (EfCount > 0) AdvAvgEf /= EfCount;
+	if (ViCount > 0) AdvAvgVi /= ViCount;
+	if (IfCount > 0) AdvAvgIf /= IfCount;
+	AdvRampRate = Load.Fitness.size() >= 8
+	                  ? Load.Fitness.back() - Load.Fitness[Load.Fitness.size() - 8]
+	                  : 0.0;
 }
 
 // ---- A ride's review -----------------------------------------------------------------------------
@@ -977,6 +1487,7 @@ void URideMenu::ReviewRide(int32 Entry)
 	}
 	const FRideEntry& E = History[Entry];
 	Review = FReview();
+	ReviewScroll = 0.f;
 	Review.bValid = true;
 	Review.Entry = Entry;
 	Review.Route = E.Route.IsEmpty() ? FString(TEXT("Ride")) : E.Route;
@@ -988,15 +1499,12 @@ void URideMenu::ReviewRide(int32 Entry)
 	Review.Saved = E.File;
 	if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 	{
-		TArray<FString> Names = {TEXT("Harbour Isle")};
+		TArray<FString> Names;
 		for (const TPair<float, FString>& Island : S->Islands)
 		{
-			if (Island.Value != TEXT("The Coast"))
-			{
-				Names.AddUnique(Island.Value);
-			}
+			Names.AddUnique(IslandLabel(Island.Value));
 		}
-		Review.Islands = FString::Join(Names, TEXT(" and "));
+		Review.Islands = FString::Join(Names, TEXT(" · "));
 	}
 	FillReview(FRideRecorder::LoadSamples(E.File));
 	Review.Summary = E.Summary.Seconds > 0.0 ? E.Summary : Review.Summary;
@@ -1062,7 +1570,7 @@ void URideMenu::ReviewJustRidden()
 	const double RideM = Review.Summary.Metres;
 	if (S && S->Islands.Num() > 0 && RouteM > 0.0 && RideM > 0.0)
 	{
-		TArray<FString> Names = {TEXT("Harbour Isle")};
+		TArray<FString> Names;
 		for (int32 I = 0; I <= 200; ++I)
 		{
 			double M = Pawn->StartMetres + RideM * I / 200.0;
@@ -1078,12 +1586,9 @@ void URideMenu::ReviewJustRidden()
 			{
 				Review.IslandSpans.Add({I / 200.f, Name});
 			}
-			if (Name != TEXT("The Coast"))
-			{
-				Names.AddUnique(Name);
-			}
+			Names.AddUnique(IslandLabel(Name));
 		}
-		Review.Islands = FString::Join(Names, TEXT(" and "));
+		Review.Islands = FString::Join(Names, TEXT(" · "));
 	}
 }
 

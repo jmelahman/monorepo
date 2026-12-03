@@ -8,7 +8,7 @@ tag=${1:?usage: release.sh TAG}
 build=/workspace/ue/out/package/Linux
 out=/workspace/ue/out/release/$tag
 here=$(cd "$(dirname "$0")/.." && pwd)
-[ -x "$build/VeloverseUE.sh" ] || {
+[ -x "$build/Veloverse.sh" ] || {
 	echo "no build in $build; run scripts/package.sh first" >&2
 	exit 1
 }

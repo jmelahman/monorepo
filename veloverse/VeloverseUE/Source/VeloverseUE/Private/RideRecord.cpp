@@ -2,12 +2,18 @@
 
 #include "FitFile.h"
 #include "Progress.h"
+#include "RideImport.h"
+#include "StravaUpload.h"
 
+#include "Async/Async.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -52,6 +58,12 @@ TSharedRef<FJsonObject> SummaryJson(const Veloverse::FSummary& S)
 	O->SetNumberField(TEXT("average_ms"), S.AverageSpeed);
 	O->SetNumberField(TEXT("intensity"), S.Intensity);
 	O->SetNumberField(TEXT("tss"), S.Tss);
+	O->SetNumberField(TEXT("vi"), S.VariabilityIndex);
+	O->SetNumberField(TEXT("ef"), S.EfficiencyFactor);
+	if (S.bHasDecoupling)
+	{
+		O->SetNumberField(TEXT("decoupling_pct"), S.AerobicDecoupling);
+	}
 	TArray<TSharedPtr<FJsonValue>> Zones, Best;
 	for (const double Z : S.ZoneSeconds)
 	{
@@ -82,6 +94,18 @@ Veloverse::FSummary SummaryOf(const FJsonObject& O)
 	S.AverageSpeed = O.GetNumberField(TEXT("average_ms"));
 	S.Intensity = O.GetNumberField(TEXT("intensity"));
 	S.Tss = O.GetNumberField(TEXT("tss"));
+	double Opt = 0.0;
+	S.VariabilityIndex = O.TryGetNumberField(TEXT("vi"), Opt)
+	                         ? Opt
+	                         : (S.AverageWatts > 1.0 ? S.NormalizedWatts / S.AverageWatts : 0.0);
+	S.EfficiencyFactor = O.TryGetNumberField(TEXT("ef"), Opt)
+	                         ? Opt
+	                         : (S.AverageHeartRate > 1.0 ? S.NormalizedWatts / S.AverageHeartRate : 0.0);
+	if (O.TryGetNumberField(TEXT("decoupling_pct"), Opt))
+	{
+		S.AerobicDecoupling = Opt;
+		S.bHasDecoupling = true;
+	}
 	const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
 	if (O.TryGetArrayField(TEXT("zone_seconds"), Values))
 	{
@@ -174,6 +198,10 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.Fov = FMath::Clamp(static_cast<float>(Value), 45.f, 100.f);
 		}
+		if (O->TryGetNumberField(TEXT("hud_scale"), Value))
+		{
+			Profile.HudScale = FMath::Clamp(static_cast<float>(Value), 70.f, 125.f);
+		}
 		if (O->TryGetNumberField(TEXT("difficulty"), Value))
 		{
 			Profile.Difficulty = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
@@ -236,6 +264,29 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.Upscaling = FMath::Clamp(static_cast<int32>(Value), 0, 3);
 		}
+		if (O->TryGetNumberField(TEXT("pacer_mode"), Value))
+		{
+			Profile.PacerMode = FMath::Clamp(static_cast<int32>(Value), 0, 2);
+		}
+		if (O->TryGetNumberField(TEXT("pacer_wkg"), Value))
+		{
+			Profile.PacerWkg = FMath::Clamp(static_cast<float>(Value), 1.0f, 4.5f);
+		}
+		O->TryGetBoolField(TEXT("pacer_dynamic"), Profile.bPacerDynamic);
+		O->TryGetBoolField(TEXT("pr_ghost"), Profile.bPrGhost);
+		O->TryGetStringField(TEXT("active_plan"), Profile.ActivePlanId);
+		if (O->TryGetNumberField(TEXT("active_plan_done"), Value))
+		{
+			Profile.ActivePlanDone = FMath::Clamp(static_cast<int32>(Value), 0, 52);
+		}
+		if (O->TryGetNumberField(TEXT("active_plan_mask"), Value))
+		{
+			Profile.ActivePlanMask = static_cast<uint64>(FMath::Max(0.0, Value));
+		}
+		else if (Profile.ActivePlanDone > 0)
+		{
+			Profile.ActivePlanMask = (uint64{1} << Profile.ActivePlanDone) - 1;
+		}
 		const TSharedPtr<FJsonObject>* Kit = nullptr;
 		if (O->TryGetObjectField(TEXT("kit"), Kit) && Kit)
 		{
@@ -264,6 +315,7 @@ void FRideProfile::Save() const
 	O->SetBoolField(TEXT("imperial"), bImperial);
 	O->SetBoolField(TEXT("erg"), bErg);
 	O->SetNumberField(TEXT("fov"), Fov);
+	O->SetNumberField(TEXT("hud_scale"), HudScale);
 	O->SetNumberField(TEXT("difficulty"), Difficulty);
 	O->SetNumberField(TEXT("weather"), Weather);
 	O->SetNumberField(TEXT("time_of_day"), TimeOfDay);
@@ -281,6 +333,13 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("ambience_vol"), AmbienceVolume);
 	O->SetNumberField(TEXT("graphics_quality"), GraphicsQuality);
 	O->SetNumberField(TEXT("upscaling"), Upscaling);
+	O->SetNumberField(TEXT("pacer_mode"), PacerMode);
+	O->SetNumberField(TEXT("pacer_wkg"), PacerWkg);
+	O->SetBoolField(TEXT("pacer_dynamic"), bPacerDynamic);
+	O->SetBoolField(TEXT("pr_ghost"), bPrGhost);
+	O->SetStringField(TEXT("active_plan"), ActivePlanId);
+	O->SetNumberField(TEXT("active_plan_done"), ActivePlanDone);
+	O->SetNumberField(TEXT("active_plan_mask"), static_cast<double>(ActivePlanMask));
 	TSharedRef<FJsonObject> KitO = MakeShared<FJsonObject>();
 	for (int32 I = 0; I < Veloverse::Kit::Parts; ++I)
 	{
@@ -526,4 +585,315 @@ std::vector<Veloverse::FSample> FRideRecorder::LoadSamples(const FString& File)
 	Column(TEXT("east_m"), &Veloverse::FSample::East);
 	Column(TEXT("south_m"), &Veloverse::FSample::South);
 	return Out;
+}
+
+FString FRideRecorder::ImportFolder() { return FRideProfile::Folder() / TEXT("Import"); }
+
+int32 FRideRecorder::ImportRides(const FRideProfile& Profile, int32& OutSkipped)
+{
+	OutSkipped = 0;
+	IFileManager& Files = IFileManager::Get();
+	const FString ImpDir = ImportFolder();
+	Files.MakeDirectory(*ImpDir, true);
+	Files.MakeDirectory(*RidesFolder(), true);
+
+	// Scan ~/.config/Veloverse/Import AND ~/Documents/Zwift/Activities (if present).
+	TArray<TPair<FString, FString>> Sources;
+	Sources.Add({ImpDir, TEXT("Imported")});
+	const FString ZwiftDir = FPaths::Combine(FPlatformProcess::UserHomeDir(), TEXT("Documents"), TEXT("Zwift"), TEXT("Activities"));
+	if (Files.DirectoryExists(*ZwiftDir))
+	{
+		Sources.Add({ZwiftDir, TEXT("Zwift")});
+	}
+
+	const FTimespan FromUtc = FDateTime::Now() - FDateTime::UtcNow();
+	int32 Imported = 0;
+
+	for (const TPair<FString, FString>& Src : Sources)
+	{
+		// Case-insensitive scan so .FIT / .GPX from GPS head units are found on Linux too.
+		TArray<FString> AllFiles;
+		Files.FindFiles(AllFiles, *(Src.Key / TEXT("*")), true, false);
+		for (const FString& FileName : AllFiles)
+		{
+			const FString Ext = FPaths::GetExtension(FileName).ToLower();
+			if (Ext != TEXT("fit") && Ext != TEXT("gpx"))
+			{
+				continue;
+			}
+			// Skip Zwift's live in-progress activity temp files.
+			if (FileName.StartsWith(TEXT("inProgressActivity"), ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
+			const FString FullPath = Src.Key / FileName;
+			Veloverse::FImportedRide Ride;
+			bool bParsed = false;
+			TArray<uint8> RawFit;
+			if (Ext == TEXT("fit"))
+			{
+				if (FFileHelper::LoadFileToArray(RawFit, *FullPath) && RawFit.Num() > 14)
+				{
+					bParsed = Veloverse::ParseFitRide(RawFit.GetData(), static_cast<size_t>(RawFit.Num()), Ride);
+				}
+			}
+			else if (Ext == TEXT("gpx"))
+			{
+				FString XmlText;
+				if (FFileHelper::LoadFileToString(XmlText, *FullPath))
+				{
+					const FTCHARToUTF8 Utf8(*XmlText);
+					bParsed = Veloverse::ParseGpxRide(std::string(Utf8.Get(), Utf8.Length()), Ride);
+				}
+			}
+			if (!bParsed || Ride.Samples.size() < 30 || Ride.StartUnix <= 0)
+			{
+				++OutSkipped;
+				continue;
+			}
+
+			const FDateTime LocalStart = FDateTime::FromUnixTimestamp(Ride.StartUnix) + FromUtc;
+			const FString Base = RidesFolder() / LocalStart.ToString(TEXT("%Y%m%d-%H%M%S"));
+			const FString JsonPath = Base + TEXT(".json");
+			if (Files.FileExists(*JsonPath))
+			{
+				++OutSkipped;
+				continue;
+			}
+
+			FString Title = !Ride.Name.empty() ? FString(UTF8_TO_TCHAR(Ride.Name.c_str()))
+			                                   : FString::Printf(TEXT("%s · %s"), *Src.Value, *FPaths::GetBaseFilename(FileName));
+			const Veloverse::FSummary Sum = Veloverse::Summarize(Ride.Samples, Profile.Ftp);
+
+			TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+			O->SetNumberField(TEXT("version"), 1);
+			O->SetStringField(TEXT("started"), LocalStart.ToIso8601());
+			O->SetStringField(TEXT("route"), Title);
+			O->SetNumberField(TEXT("start_m"), 0.0);
+			O->SetNumberField(TEXT("ftp_w"), Profile.Ftp);
+			O->SetNumberField(TEXT("weight_kg"), Profile.WeightKg);
+			O->SetNumberField(TEXT("max_bpm"), Profile.MaxHeartRate);
+			O->SetNumberField(TEXT("xp"), 0);
+			O->SetObjectField(TEXT("summary"), SummaryJson(Sum));
+			TArray<TSharedPtr<FJsonValue>> CurveVals;
+			for (const double W : Veloverse::PowerCurve(Ride.Samples))
+			{
+				CurveVals.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(W)));
+			}
+			O->SetArrayField(TEXT("curve_w"), CurveVals);
+			O->SetArrayField(TEXT("climbs"), TArray<TSharedPtr<FJsonValue>>());
+			TSharedRef<FJsonObject> Columns = MakeShared<FJsonObject>();
+			auto PutCol = [&](const TCHAR* ColName, double Veloverse::FSample::*Field, double Scale)
+			{
+				TArray<TSharedPtr<FJsonValue>> Vals;
+				Vals.Reserve(Ride.Samples.size());
+				for (const Veloverse::FSample& S : Ride.Samples)
+				{
+					Vals.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(S.*Field * Scale) / Scale));
+				}
+				Columns->SetArrayField(ColName, Vals);
+			};
+			PutCol(TEXT("m"), &Veloverse::FSample::Metres, 10.0);
+			PutCol(TEXT("w"), &Veloverse::FSample::Watts, 1.0);
+			PutCol(TEXT("rpm"), &Veloverse::FSample::Cadence, 1.0);
+			PutCol(TEXT("bpm"), &Veloverse::FSample::HeartRate, 1.0);
+			PutCol(TEXT("ms"), &Veloverse::FSample::Speed, 100.0);
+			PutCol(TEXT("ele_m"), &Veloverse::FSample::Elevation, 10.0);
+			PutCol(TEXT("east_m"), &Veloverse::FSample::East, 10.0);
+			PutCol(TEXT("south_m"), &Veloverse::FSample::South, 10.0);
+			O->SetObjectField(TEXT("samples"), Columns);
+
+			if (WriteJson(JsonPath, O))
+			{
+				// Keep a .fit file alongside so imported rides can also be re-uploaded to Strava.
+				if (Ext == TEXT("fit") && RawFit.Num() > 0)
+				{
+					FFileHelper::SaveArrayToFile(RawFit, *(Base + TEXT(".fit")));
+				}
+				else
+				{
+					const std::vector<uint8_t> Fit = Veloverse::Fit::Activity(Ride.Samples, Sum, Ride.StartUnix, Profile.Ftp);
+					FFileHelper::SaveArrayToFile(TArrayView<const uint8>(Fit.data(), static_cast<int32>(Fit.size())),
+					                             *(Base + TEXT(".fit")));
+				}
+				++Imported;
+			}
+		}
+	}
+	return Imported;
+}
+
+FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started)
+{
+	const std::vector<Veloverse::FSample> Samples = LoadSamples(RideJsonFile);
+	if (Samples.empty())
+	{
+		return FString();
+	}
+	const FTimespan ToUtc = FDateTime::UtcNow() - FDateTime::Now();
+	const FDateTime ValidStart = Started.GetTicks() > 0 ? Started : FDateTime::Now();
+	const int64 StartUnix = (ValidStart + ToUtc).ToUnixTimestamp();
+	const std::string Xml = Veloverse::WriteGpxRide(TCHAR_TO_UTF8(*RouteTitle), StartUnix, Samples);
+	const FString GpxPath = FPaths::ChangeExtension(RideJsonFile, TEXT("gpx"));
+	if (!FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Xml.c_str()), *GpxPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		return FString();
+	}
+	return GpxPath;
+}
+
+void FRideRecorder::UploadToStrava(const FString& RideJsonFile, const FString& RouteTitle,
+                                   TFunction<void(bool bOk, FString Message)> OnDone)
+{
+	// Marshal callback to the Game Thread so UObject/URideMenu callers are always thread-safe.
+	auto Finish = [Cb = MoveTemp(OnDone)](bool bOk, const FString& Msg)
+	{
+		if (!Cb)
+		{
+			return;
+		}
+		if (IsInGameThread())
+		{
+			Cb(bOk, Msg);
+		}
+		else
+		{
+			AsyncTask(ENamedThreads::GameThread, [Cb, bOk, Msg]() { Cb(bOk, Msg); });
+		}
+	};
+
+	const FString FitPath = FPaths::ChangeExtension(RideJsonFile, TEXT("fit"));
+	if (RideJsonFile.IsEmpty() || !IFileManager::Get().FileExists(*FitPath))
+	{
+		Finish(false, TEXT("No .fit file found for this ride."));
+		return;
+	}
+
+	const FString ConfigPath = FRideProfile::Folder() / TEXT("strava.json");
+	const TSharedPtr<FJsonObject> Cfg = ReadJson(ConfigPath);
+	FString AccessToken, ClientId, ClientSecret, RefreshToken;
+	if (Cfg)
+	{
+		Cfg->TryGetStringField(TEXT("access_token"), AccessToken);
+		Cfg->TryGetStringField(TEXT("client_id"), ClientId);
+		Cfg->TryGetStringField(TEXT("client_secret"), ClientSecret);
+		Cfg->TryGetStringField(TEXT("refresh_token"), RefreshToken);
+	}
+
+	// If no Strava API token is configured yet, open Strava's upload page + reveal the .fit folder.
+	const Veloverse::Strava::EAuth Auth = Veloverse::Strava::ChooseAuth(
+	    TCHAR_TO_UTF8(*AccessToken), TCHAR_TO_UTF8(*ClientId), TCHAR_TO_UTF8(*ClientSecret), TCHAR_TO_UTF8(*RefreshToken));
+	if (Auth == Veloverse::Strava::EAuth::Browser)
+	{
+		FPlatformProcess::LaunchURL(TEXT("https://www.strava.com/upload/select"), nullptr, nullptr);
+		FPlatformProcess::ExploreFolder(*FPaths::GetPath(FitPath));
+		Finish(true, TEXT("Opened Strava upload & Rides folder (.fit ready)"));
+		return;
+	}
+
+	TArray<uint8> FitBytes;
+	if (!FFileHelper::LoadFileToArray(FitBytes, *FitPath) || FitBytes.Num() == 0)
+	{
+		Finish(false, TEXT("Could not read .fit file."));
+		return;
+	}
+
+	auto PostFit = [FitBytes = MoveTemp(FitBytes), FitName = FPaths::GetCleanFilename(FitPath), RouteTitle,
+	                Finish](const FString& Token) mutable
+	{
+		const std::vector<uint8_t> Fit(FitBytes.GetData(), FitBytes.GetData() + FitBytes.Num());
+		const std::vector<uint8_t> Bytes =
+		    Veloverse::Strava::UploadBody(TCHAR_TO_UTF8(*RouteTitle), TCHAR_TO_UTF8(*FitName), Fit);
+		TArray<uint8> Body(Bytes.data(), static_cast<int32>(Bytes.size()));
+		const FString Boundary = UTF8_TO_TCHAR(Veloverse::Strava::Boundary);
+
+		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+		Req->SetURL(TEXT("https://www.strava.com/api/v3/uploads"));
+		Req->SetVerb(TEXT("POST"));
+		Req->SetTimeout(30.f);
+		Req->SetHeader(TEXT("Authorization"), TEXT("Bearer ") + Token);
+		Req->SetHeader(TEXT("Content-Type"), TEXT("multipart/form-data; boundary=") + Boundary);
+		Req->SetContent(MoveTemp(Body));
+		Req->OnProcessRequestComplete().BindLambda(
+		    [Finish](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
+		    {
+			    if (!bConnected || !Resp.IsValid())
+			    {
+				    Finish(false, TEXT("Strava upload failed: no connection."));
+				    return;
+			    }
+			    const int32 Code = Resp->GetResponseCode();
+			    if (Code >= 200 && Code < 300)
+			    {
+				    TSharedPtr<FJsonObject> Obj;
+				    FString ErrStr;
+				    if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Resp->GetContentAsString()), Obj) && Obj &&
+				        Obj->TryGetStringField(TEXT("error"), ErrStr) && !ErrStr.IsEmpty())
+				    {
+					    Finish(false, TEXT("Strava error: ") + ErrStr);
+					    return;
+				    }
+				    Finish(true, TEXT("Uploaded to Strava!"));
+			    }
+			    else
+			    {
+				    Finish(false, FString::Printf(TEXT("Strava error HTTP %d"), Code));
+			    }
+		    });
+		Req->ProcessRequest();
+	};
+
+	// Refresh OAuth token first when refresh credentials are provided.
+	if (Auth == Veloverse::Strava::EAuth::Refresh)
+	{
+		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> RefReq = FHttpModule::Get().CreateRequest();
+		RefReq->SetURL(TEXT("https://www.strava.com/oauth/token"));
+		RefReq->SetVerb(TEXT("POST"));
+		RefReq->SetTimeout(20.f);
+		RefReq->SetHeader(TEXT("Content-Type"), TEXT("application/x-www-form-urlencoded"));
+		RefReq->SetContentAsString(UTF8_TO_TCHAR(Veloverse::Strava::RefreshForm(
+		    TCHAR_TO_UTF8(*ClientId), TCHAR_TO_UTF8(*ClientSecret), TCHAR_TO_UTF8(*RefreshToken)).c_str()));
+		RefReq->OnProcessRequestComplete().BindLambda(
+		    [ConfigPath, Cfg, AccessToken, PostFit = MoveTemp(PostFit), Finish](FHttpRequestPtr, FHttpResponsePtr Resp,
+		                                                                        bool bConnected) mutable
+		    {
+			    FString NewAccess, NewRefresh;
+			    if (bConnected && Resp.IsValid() && Resp->GetResponseCode() == 200)
+			    {
+				    TSharedPtr<FJsonObject> Obj;
+				    if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Resp->GetContentAsString()), Obj) && Obj)
+				    {
+					    Obj->TryGetStringField(TEXT("access_token"), NewAccess);
+					    Obj->TryGetStringField(TEXT("refresh_token"), NewRefresh);
+				    }
+			    }
+			    if (NewAccess.IsEmpty())
+			    {
+				    // A refresh that fails (offline Strava, a revoked app) can still upload with a
+				    // stored access token that hasn't expired; Strava's reply says if it has.
+				    if (!AccessToken.IsEmpty())
+				    {
+					    PostFit(AccessToken);
+					    return;
+				    }
+				    Finish(false, TEXT("Strava token refresh failed."));
+				    return;
+			    }
+			    if (Cfg)
+			    {
+				    Cfg->SetStringField(TEXT("access_token"), NewAccess);
+				    if (!NewRefresh.IsEmpty())
+				    {
+					    Cfg->SetStringField(TEXT("refresh_token"), NewRefresh);
+				    }
+				    WriteJson(ConfigPath, Cfg.ToSharedRef());
+			    }
+			    PostFit(NewAccess);
+		    });
+		RefReq->ProcessRequest();
+	}
+	else
+	{
+		PostFit(AccessToken);
+	}
 }

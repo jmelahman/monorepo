@@ -25,11 +25,15 @@ enum class ERideMenuPage : uint8
 {
 	Start,
 	Routes,
+	Workouts,
 	Sensors,
 	Settings,
 	Stats,
 	Pause,
-	Summary, // a ride's review: the one just ended, or any saved one
+	Summary,     // a ride's review: the one just ended, or any saved one
+	WorkoutDone, // structured workout completion summary
+	WorkoutBuilder, // making a workout of your own, saved as a .zwo
+	RouteBuilder,   // making a route of your own through the junctions on the map
 };
 
 enum class ERideSettingsTab : uint8
@@ -41,6 +45,7 @@ enum class ERideSettingsTab : uint8
 	Sounds,
 	Rider,
 	Kit,
+	Credits,
 	Count,
 };
 
@@ -52,6 +57,21 @@ class VELOVERSEUE_API URideMenu : public UUserWidget
 public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
+	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
+	// The workout builder, new (a warm up, intervals and a cool down) or as a copy of From.
+	void OpenBuilder(const Veloverse::FWorkout* From);
+	// The route builder, with the stops picked last time.
+	void OpenRouteBuilder();
+	// The route builder through these stops, as a loop (the menu tour).
+	void OpenRouteBuilder(const TArray<FString>& Stops)
+	{
+		RouteStops = Stops;
+		bRouteLoop = true;
+		OpenRouteBuilder();
+	}
+	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
+	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
+	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
 	ERideMenuPage Page() const { return Current; }
 
 	// The frame's painter and what a page needs while it paints; defined in RideMenu.cpp.
@@ -66,6 +86,7 @@ protected:
 	                          FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style,
 	                          bool bParentEnabled) const override;
 	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event) override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& Geometry, const FPointerEvent& Event) override;
@@ -99,7 +120,7 @@ private:
 	{
 		TWeakObjectPtr<const URideTrack> Track;
 		FString Title, Blurb;
-		float Km = 0.f, Climb = 0.f, Highest = 0.f;
+		float Km = 0.f, Climb = 0.f, Highest = 0.f, MaxGrade = 0.f, AvgClimbGrade = 0.f;
 		TArray<float> Heights;                 // metres, evenly along the route
 		TArray<TPair<float, FString>> Islands; // where each island's stretch starts, as shares of the route
 		TArray<FVector2f> Map;                 // the road in map pixels
@@ -165,6 +186,26 @@ private:
 		bool bRecent = false; // a PR in the last week
 	};
 	TArray<FClimbBest> ClimbBests;
+
+	// Advanced cycling analytics (last 90 days & per-period zone distribution).
+	struct FAdvRide
+	{
+		FDateTime Date;
+		FString Route;
+		double Seconds = 0.0;
+		double Ef = 0.0;          // Efficiency Factor: NP / AvgHR
+		double Vi = 0.0;          // Variability Index: NP / AvgW
+		double If = 0.0;          // Intensity Factor: NP / FTP
+		double Decoupling = 0.0;  // Aerobic Decoupling (Pw:Hr heart-rate drift %)
+		bool bHasDecoupling = false;
+	};
+	TArray<FAdvRide> AdvRides90; // chronological (oldest -> newest) for charts
+	double AdvAvgDecoupling = 0.0;
+	int32 AdvDecouplingCount = 0;
+	double AdvAvgEf = 0.0, AdvBestEf = 0.0;
+	double AdvAvgVi = 0.0, AdvAvgIf = 0.0;
+	double AdvRampRate = 0.0; // CTL delta over the last 7 days
+	std::array<std::array<double, 7>, 4> PeriodZones = {}; // 7 Coggan zones per Period (0..3)
 	void WorkOutStats();
 
 	// The review: one ride, drawn from its samples.
@@ -187,7 +228,11 @@ private:
 		FString BestNote[5];
 	};
 	FReview Review;
-	int32 RidesFirst = 0; // the review's ride list, scrolled
+	int32 RidesFirst = 0;                // the review's ride list, scrolled
+	mutable float ReviewScroll = 0.f;    // vertical scroll of the right-hand review pane
+	mutable float ReviewScrollMax = 0.f; // max scroll computed during PaintReview
+	mutable float StatsScroll = 0.f;     // vertical scroll of the stats page
+	mutable float StatsScrollMax = 0.f;  // max scroll computed during PaintStats
 	void ReviewRide(int32 Entry);
 	void ReviewJustRidden();
 	void FillReview(const std::vector<Veloverse::FSample>& Samples);
@@ -197,11 +242,71 @@ private:
 	ERideSettingsTab Tab = ERideSettingsTab::Graphics;
 	int32 PendingRoute = INDEX_NONE; // staged route selection in Routes page; applied only on Confirm
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
-	TArray<Veloverse::FWorkout> Workouts; // the library, for the start page's workout choice
+	bool bPendingReverse = false;    // staged reverse-direction toggle in Routes page
+	UPROPERTY(Transient) TObjectPtr<class URideTrack> PreviewReversedTrack;
+	int32 PreviewReversedFor = INDEX_NONE;
+	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own
+	TArray<Veloverse::FWorkout> Workouts; // the library, for the workouts page
 	float WorkoutsFtp = -1.f;             // the FTP the library was read with (files in watts need it)
+	int32 WorkoutFilter = 0;              // 0 All, 1..6 EWorkoutCategory + 1, 7 Training plans
+	int32 WorkoutSelected = 0;            // index into Workouts
+	int32 PlanSelected = 0;               // index into BuiltInPlans()
+	int32 WorkoutModeChoice = 0;          // 0 ERG, 1 Slope, 2 Terrain-matched
+	float WorkoutBiasChoice = 0.f;        // -0.50 .. +0.50
+	mutable float RouteListScroll = 0.f;          // vertical scroll of the routes list
+	mutable float RouteListScrollMax = 0.f;
+	mutable int32 RouteListScrollFor = INDEX_NONE; // the chosen route it last scrolled to show
+	mutable float WorkoutListScroll = 0.f;
+	mutable float WorkoutListScrollMax = 0.f;
+	mutable float WorkoutDoneScroll = 0.f;
+	mutable float WorkoutDoneScrollMax = 0.f;
+	std::vector<Veloverse::FDraftBlock> Draft; // the workout builder's blocks
+	FString DraftName;                         // empty: the builder suggests one
+	int32 DraftSelected = 0;                   // the block being edited
+	bool bDraftNaming = false;                 // keys type into the name
+	// The route builder: the junctions to ride through, in order, and what they make.
+	TArray<FString> RouteStops;
+	bool bRouteLoop = true;
+	FString RouteName;
+	bool bRouteNaming = false;
+	struct FRoutePreview
+	{
+		bool bOk = false; // a way through every stop
+		float Km = 0.f, Climb = 0.f, Highest = 0.f, MaxGrade = 0.f, AvgClimbGrade = 0.f;
+		TArray<float> Heights;                   // 240 columns along it
+		TArray<TPair<float, FString>> Islands;   // (share along it, island)
+		TArray<FVector2f> Map;                   // on the map, every 25 m
+		TArray<float> StopShares;                // where each stop comes, as shares
+		int32 Stuck = INDEX_NONE;                // the first stop there's no way on to
+		bool bNoWayHome = false;                 // a loop that rides one way but can't close
+	};
+	FRoutePreview RoutePreview;
+	TArray<TArray<FVector2f>> NetMap; // every road on the map, faint under the route
+	// Cached hover ghost preview on the route builder map (recomputed only when the hovered pin changes).
+	mutable FString HoverPinId;
+	mutable bool bHoverValid = false;
+	mutable float HoverDeltaKm = 0.f, HoverDeltaClimb = 0.f;
+	mutable TArray<FVector2f> HoverMap;
+	void PlanDraftRoute();
+	FString RouteTitle() const;
+	void SaveRouteDraft(bool bStartRide = false);
+	FVector2f OnMap(const FVector& Cm) const;
+	// The text the keys type into, if a name field is open.
+	FString* Typing();
+	bool bStatsAdvanced = false;          // Overview vs Advanced tab on Stats page
+	bool bDemoCycleWorkouts = false;      // trailer capture: cycle selected workout live
+	float DemoCycleClock = 0.f;
 	float RefreshClock = 0.f;
 	bool bWelcome = false;   // a first run: the rider's settings open before the start page
 	bool bFromStats = false; // the review was opened from the stats page
+	FString IoStatus;        // transient feedback banner for import / export / Strava upload
+	float IoStatusTimer = 0.f;
+	bool bStravaUploading = false;
+	void SetIoStatus(const FString& Msg, float Seconds = 6.f)
+	{
+		IoStatus = Msg;
+		IoStatusTimer = Seconds;
+	}
 	FString Version;
 	static bool bRoutesNext; // "Ride another route": the next start screen opens on the routes
 
@@ -211,6 +316,8 @@ private:
 	void LeaveRider();
 	void ReadWorkouts(float RiderFtp);
 	void StepWorkout(int32 Step);
+	FString DraftTitle() const;
+	void SaveDraft();
 	FString DefaultFocus() const;
 	void MoveFocus(FVector2f Direction);
 	const FHit* Find(const FString& Key) const;
@@ -219,10 +326,22 @@ private:
 
 	void PaintStart(FPaintContext& C) const;
 	void PaintRoutes(FPaintContext& C) const;
+	void PaintWorkouts(FPaintContext& C) const;
 	void PaintSensors(FPaintContext& C) const;
 	void PaintSettings(FPaintContext& C) const;
 	void PaintStats(FPaintContext& C) const;
+	void PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEdge, float TotalW, float ScrollTop,
+	                        float ScrollBottom, float ScrollH, float ScrollY) const;
 	void PaintPause(FPaintContext& C) const;
 	void PaintReview(FPaintContext& C) const;
+	void PaintWorkoutDone(FPaintContext& C) const;
+	void PaintWorkoutBuilder(FPaintContext& C) const;
+	void PaintRouteBuilder(FPaintContext& C) const;
+	void PaintFirstLaunchQuality(FPaintContext& C) const;
+
+	bool bFirstLaunchQuality = false;
+	FString FirstLaunchGpu;
+	int32 FirstLaunchLevel = 2;
+	float FirstLaunchClock = 0.f;
 	void PaintHeader(FPaintContext& C, const FString& Title) const;
 };

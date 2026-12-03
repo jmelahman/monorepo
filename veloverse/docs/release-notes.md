@@ -37,7 +37,7 @@ You need Linux x86-64 with a Vulkan GPU. The build is a tarball, `veloverse-linu
 
 ```sh
 tar -xzf veloverse-linux-<date>.tar.gz          # unpacks to package_snap/Linux
-cd package_snap/Linux && ./VeloverseUE.sh
+cd package_snap/Linux && ./Veloverse.sh
 ```
 
 The game folder can sit anywhere, and you can delete it to uninstall. Your profile, rides and
@@ -46,7 +46,7 @@ to start over.
 
 Extra arguments pass through to the game, for example:
 
-- `./VeloverseUE.sh -RideRoute="Woods and Peaks"` picks a route by its name.
+- `./Veloverse.sh -RideRoute="Woods and Peaks"` picks a route by its name.
 - `-RideFrom=Vael` starts on Vael. Any island on the route works, or "The Coast".
 - `-RideFtp=230` sets your FTP for one ride.
 
@@ -70,6 +70,26 @@ The start page sets up a ride:
 
 Video settings are on the start and pause menus: an overall quality, each scalability group,
 render scale, a frame-rate cap, VSync and the window.
+
+## New in this preview
+
+- **A lakefront start and a raised city trail.** Every route leaves the quay on a smoother
+  lakefront trail beside the water, then turns at a square junction onto a raised rail-trail
+  through the city, after Chicago's 606. Its deck is nearly level now (no stretch over about 4%),
+  with planted beds down both sides: turf, prairie grasses, shrubs and young birch and beech.
+- **A city instead of towers on a hillside.** Street grids of brick walk-ups and townhouses,
+  front yards, parkways, driveways, street trees, lamps and parked cars, with a skyline beyond.
+- **Fixes from the last QA ride:** level lawns beside the harbour street (no more pits), even
+  grass on both sides of it, no cars sunk in the road, no plants on the lakefront promenade, and
+  birches standing in their beds rather than on the trail.
+- **A lighter evening.** The evening sun sits a little higher and warmer than before.
+- **Lamps at dawn and dusk.** The street and trail lamps light on mornings, evenings and under
+  heavy cloud, and the bike's headlight comes on with them (and still in deep shade).
+- **A wild belt below the raised trail:** tall trees and long grass whose crowns rise past the
+  deck, and a paved lakefront promenade right up to the trail's edge.
+- **The eyes view looks 3 degrees higher**, as does the over-the-bars view.
+- **Menus:** routes list "Regions" rather than "Islands", the stats header lines up, and the Kit
+  preview stands before a neutral grey backdrop.
 
 ## New in 0.3.0
 
@@ -155,8 +175,11 @@ render scale, a frame-rate cap, VSync and the window.
   bests don't carry across.
 - The landscape is 7 m a sample, so far slopes are still a little coarse.
 - A precision warning about the sea plane may show in the log.
-- Performance is 32–44 fps at 1080p on a Radeon 890M (integrated) at the default settings. Low is
-  faster. There is no tuning yet.
+- Performance is 32–44 fps at 1080p on a Radeon 890M (integrated) at the default settings, and
+  much lower through the city (about 11 fps in offscreen test rides there). Low is faster. There
+  is no tuning yet.
+- The city is a first pass: its buildings repeat, some windows are placeholder textures, and the
+  trail's paving is plain.
 
 ## Credits
 

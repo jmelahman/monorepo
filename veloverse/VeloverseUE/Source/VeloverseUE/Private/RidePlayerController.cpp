@@ -58,9 +58,13 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 		}
 		return;
 	}
-	DetectQualityOnFirstLaunch();
-	UseCursor();
 	ShowStart();
+	if (bRestarting)
+	{
+		return;
+	}
+	UseCursor();
+	DetectQualityOnFirstLaunch();
 	if (FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourDir))
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourRide="), TourRide);
@@ -127,7 +131,19 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	const double Gb = double(Memory.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0);
 	const int32 Level = GRHIDeviceIsIntegrated ? 0 : Gb < 5.0 ? 1 : Gb < 9.0 ? 2 : 3;
 	Settings->SetOverallScalabilityLevel(Level);
-	Settings->ApplySettings(false);
+	Settings->ApplyNonResolutionSettings();
+	Settings->SaveSettings();
+	if (ARidePawn* Pawn = Rider())
+	{
+		Pawn->Profile.GraphicsQuality = Level;
+		Pawn->Profile.Upscaling = Level <= 0 ? 3 : Level == 1 ? 2 : 1;
+		Pawn->Profile.Save();
+	}
+	FString TourTmp;
+	if (Menu && !FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourTmp))
+	{
+		Menu->ShowFirstLaunchQuality(GRHIAdapterName, Level);
+	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE quality detected: %s, %s, %.1f GB, overall %d"), *GRHIAdapterName,
 	       GRHIDeviceIsIntegrated ? TEXT("integrated") : TEXT("dedicated"), Gb, Level);
 }
@@ -137,7 +153,7 @@ void ARidePlayerController::Tour()
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.
 	const TCHAR* Shots[] = {TEXT("start"), TEXT("routes"), TEXT("sensors"), TEXT("graphics"), TEXT("world"),
 		TEXT("riding"), TEXT("rider"), TEXT("stats"), TEXT("ride"), TEXT("pause"), TEXT("summary"),
-		TEXT("kit")}; // last, so the earlier shots keep their numbers
+		TEXT("kit"), TEXT("workouts"), TEXT("builder"), TEXT("builder_copy"), TEXT("route_builder"), TEXT("route_planned"), TEXT("restarted")}; // new ones last, so the earlier shots keep their numbers
 	constexpr int32 Riding = 8;
 	const int32 Page = TourStep / 2;
 	if (TourStep % 2 == 0)
@@ -179,6 +195,40 @@ void ARidePlayerController::Tour()
 	case 8: ShowPause(); break;
 	case 9: EndRide(); break;
 	case 10: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Kit); break;
+	case 11: Open(ERideMenuPage::Workouts); break;
+	case 12: Menu->OpenBuilder(nullptr); break;
+	case 13: Menu->OpenBuilder(Menu->TourWorkout()); break;
+	case 14: Menu->OpenRouteBuilder(TArray<FString>()); break;
+	case 15:
+	{
+		// Three junctions across the map, the quay first if there is one.
+		TArray<FString> Stops;
+		if (const ARidePawn* Pawn = Rider(); Pawn && Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0])
+		{
+			TArray<FString> Named;
+			for (const FRideNetNode& N : Pawn->Routes[0]->NetNodes)
+			{
+				if (N.bNamed)
+				{
+					Named.Add(N.Id);
+				}
+			}
+			for (const TCHAR* Want : {TEXT("QUAY"), TEXT("GW_C"), TEXT("MOOR_C")})
+			{
+				if (Named.Contains(Want))
+				{
+					Stops.Add(Want);
+				}
+			}
+			for (int32 I = 0; Stops.Num() < 3 && I < Named.Num(); I += FMath::Max(Named.Num() / 3, 1))
+			{
+				Stops.AddUnique(Named[I]);
+			}
+		}
+		Menu->OpenRouteBuilder(Stops);
+		break;
+	}
+	case 16: Restart(); break; // "Back to the start", timed in the log, then the start page again
 	default: Quit(); break;
 	}
 }
@@ -198,14 +248,52 @@ void ARidePlayerController::Open(ERideMenuPage Page)
 	Menu->Show(Page);
 	if (ARidePawn* Pawn = Rider())
 	{
-		// Keep the ride running in the background while browsing "Change route".
-		Pawn->bPaused = (Page != ERideMenuPage::Routes);
+		// Keep an active ride running in the background while browsing "Change route",
+		// but stay paused on pre-ride Choose a route so Elapsed/Pacer lead-in don't tick on the menu.
+		Pawn->bPaused = !Pawn->bStarted || (Page != ERideMenuPage::Routes);
 	}
 	SetShowMouseCursor(true);
 	FInputModeUIOnly Mode;
 	Mode.SetWidgetToFocus(Menu->TakeWidget());
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	SetInputMode(Mode);
+}
+
+void ARidePlayerController::OpenClipMenu(const FString& Name)
+{
+	if (Name.Equals(TEXT("workouts"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Workouts);
+		if (Menu)
+		{
+			Menu->SetDemoCycleWorkouts(true);
+		}
+	}
+	else if (Name.Equals(TEXT("routes"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Routes);
+	}
+	else if (Name.Equals(TEXT("stats_adv"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Stats);
+		if (Menu)
+		{
+			Menu->SetStatsAdvanced(true);
+		}
+	}
+	else if (Name.Equals(TEXT("stats"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Stats);
+		if (Menu)
+		{
+			Menu->SetStatsAdvanced(false);
+		}
+	}
+	if (ARidePawn* Pawn = Rider())
+	{
+		Pawn->bPaused = false;
+	}
+	SetShowMouseCursor(false);
 }
 
 void ARidePlayerController::Close()
@@ -281,9 +369,38 @@ void ARidePlayerController::EndRide()
 
 void ARidePlayerController::ShowSummary() { Open(ERideMenuPage::Summary); }
 
+void ARidePlayerController::ShowWorkoutDone() { Open(ERideMenuPage::WorkoutDone); }
+
 void ARidePlayerController::Restart()
 {
-	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
+	// The ride lives on the pawn (its components, recorder, trainer link, audio and world life), so a
+	// new pawn is a new ride, and the world, its grass and its streamed textures stay loaded. The old
+	// one saved its ride in EndRide and releases the trainer in EndPlay. A new pawn places itself at
+	// the chosen route's start in BeginPlay, as at launch; ChosenRoute and ChosenStart are static.
+	ARidePawn* Old = Rider();
+	UWorld* World = GetWorld();
+	const double Began = FPlatformTime::Seconds();
+	ARidePawn* Fresh = nullptr;
+	if (Old && World)
+	{
+		UClass* Class = Old->GetClass();
+		const FTransform Where = Old->GetActorTransform();
+		UnPossess();
+		Old->Destroy();
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Fresh = World->SpawnActor<ARidePawn>(Class, Where, Params);
+	}
+	if (!Fresh)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE restart: no new pawn, reloading the level"));
+		UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
+		return;
+	}
+	bRestarting = true;
+	Possess(Fresh);
+	bRestarting = false;
+	UE_LOG(LogTemp, Display, TEXT("RIDE restart: a new ride in %.2f s, no reload"), FPlatformTime::Seconds() - Began);
 }
 
 void ARidePlayerController::Quit() { UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false); }

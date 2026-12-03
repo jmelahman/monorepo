@@ -32,7 +32,9 @@ void UseNaniteDetail(const Scalability::FQualityLevels& Levels)
 {
 	if (IConsoleVariable* Edge = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.MaxPixelsPerEdge")))
 	{
-		Edge->Set(Levels.ViewDistanceQuality >= 3 ? 1.f : 2.f, ECVF_SetByCode);
+		// Full 1 px Nanite detail at High and Epic so mid-distance foliage doesn't collapse into blobs;
+		// 1.5 px on Low/Medium instead of coarse 2 px.
+		Edge->Set(Levels.ViewDistanceQuality >= 2 ? 1.f : 1.5f, ECVF_SetByCode);
 	}
 }
 
