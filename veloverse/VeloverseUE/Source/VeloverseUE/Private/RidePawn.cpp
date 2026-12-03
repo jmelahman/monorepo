@@ -2204,11 +2204,18 @@ void ARidePawn::Place()
 		                   : Wkg < 3.f        ? FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 3.f), FVector2f(0.f, 1.f), Wkg)
 		                                      : FMath::GetMappedRangeValueClamped(FVector2f(3.f, 5.f), FVector2f(1.f, 2.f), Wkg);
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
-		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
+		// Clean 1:2 Lissajous figure-eight pedal rhythm locked to live trainer cadence (Crank):
+		// - Roll & bar weave at 1x cadence (sin(Crank)), vertical stem dip at 2x cadence
+		//   (sin(2*Crank)), tracing a smooth figure-eight instead of stochastic Perlin jitter.
+		// - Scaled by pedal torque (85 / Rpm, clamped 0.75..1.45) so high-cadence spinning is
+		//   calmer while low-cadence grinding/climbing feels weightier.
+		const float TorqueScale = (bMoving && Rpm > 20.f)
+		    ? FMath::Clamp(85.f / FMath::Clamp(Rpm, 45.f, 110.f), 0.75f, 1.45f)
+		    : 1.f;
 		// Zone-aware bike rock & handlebar weave:
-		// - Zone 1-2 (<=75% FTP): gentle rock (<=0.34 deg) — alive yet easy to read the computer.
+		// - Zone 1-2 (<=75% FTP): gentle rock (<=0.34 deg at 85 RPM) — calm for computer focus.
 		// - Tempo..VO2 (75-125% FTP): progressive rock (0.34-1.55 deg + climb grade).
-		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, gentle +0.6 deg into-lean weave).
+		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, +0.6 deg weave).
 		const float ZoneRock = FtpRatio < 0.75f
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.34f), FtpRatio)
 		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.34f, 1.55f), FtpRatio);
@@ -2217,24 +2224,27 @@ void ARidePawn::Place()
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
 		      FMath::Clamp(FtpRatio / 0.85f, 0.f, 1.2f)
 		    : 0.f;
-		const float RockWant = bMoving ? FMath::Clamp(ZoneRock + GradeRock + SprintBoost, 0.f, 4.5f) : 0.f;
+		const float RockWant = bMoving
+		    ? FMath::Clamp((ZoneRock + GradeRock + SprintBoost) * TorqueScale, 0.f, 4.5f)
+		    : 0.f;
 		const float RockTau = RockWant > RockAmp ? 0.40f : 0.90f;
 		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / RockTau));
-		const float Vary = 0.85f + 0.2f * FMath::PerlinNoise1D(S / 900.f + 5.f);
+		// Subtle slow human cadence breath (no Perlin jitter) + clean 1x/2x figure-eight harmonics.
+		const float Breath = 0.94f + 0.06f * FMath::Sin(0.11f * Crank);
 		const float CrankSin = FMath::Sin(Crank);
-		RawPedalRock = RockAmp * Vary * CrankSin + Sway * 0.12f * FMath::PerlinNoise1D(S / 300.f + 2.f);
-		// Bars steer gently INTO the lean (matching real bike trail geometry) rather than counter-fishtailing.
+		const float Fig8Vert = FMath::Sin(2.f * Crank - 0.35f);
+		RawPedalBob = Sway * 0.85f * Breath * Fig8Vert;
+		RawPedalRock = RockAmp * Breath * CrankSin;
+		// Bars carve a subtle figure-eight slightly trailing the roll (matching real trail geometry).
 		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 4.5f), FVector2f(0.f, 0.60f), RockAmp);
-		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * CrankSin;
-		RawTurn = Sway * 0.12f * FMath::PerlinNoise1D(S / 600.f + 9.f);
-		// The road through the bike: a judder tied to the distance, so it quickens with the speed and
-		// stops with the bike. Noise over 0.6 m and 2.3 m (13 and 3.5 Hz at 30 km/h), about half a
-		// centimetre up and down and a sixth of a degree of nod at that speed, more going faster.
+		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * FMath::Sin(Crank - 0.25f);
+		RawTurn = 0.f;
+		// Subtle tarmac texture only (reduced stochastic roll/bob so the figure-eight stays clean).
 		const float Rough = Motion * FMath::Clamp(Speed / 8.f, 0.f, 1.4f) * Strength;
 		const float Fine = FMath::PerlinNoise1D(S / 60.f), Coarse = FMath::PerlinNoise1D(S / 230.f + 17.f);
-		RawRoadBob = Rough * (0.35f * Fine + 0.45f * Coarse);
-		RawRoadJudder = Rough * (0.12f * FMath::PerlinNoise1D(S / 60.f + 41.f) + 0.06f * Coarse);
-		RawRoadRoll = Rough * 0.1f * FMath::PerlinNoise1D(S / 90.f + 83.f);
+		RawRoadBob = Rough * (0.14f * Fine + 0.22f * Coarse);
+		RawRoadJudder = Rough * (0.06f * FMath::PerlinNoise1D(S / 60.f + 41.f) + 0.04f * Coarse);
+		RawRoadRoll = 0.f;
 		// Into a bend: full physical bike corner lean atan(v^2 k / g), up to +-13.5 deg.
 		const float LeanWant = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(Speed * Speed * Curve / 9.81f)), -13.5f, 13.5f) : 0.f;
 		Lean = FMath::Lerp(Lean, LeanWant, 1.f - FMath::Exp(-Dt / 0.35f));
@@ -2392,7 +2402,7 @@ void ARidePawn::Place()
 	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), low-passed (tau = 0.05s) so 17 Hz
 	// road noise doesn't buzz the handlebars against the neck-damped camera.
 	const float BodyEase = Dt > 0.f ? (1.f - FMath::Exp(-Dt / 0.05f)) : 1.f;
-	BikeLiftSm = FMath::Lerp(BikeLiftSm, BikeScale * (0.25f * RawPedalBob + RawRoadBob), BodyEase);
+	BikeLiftSm = FMath::Lerp(BikeLiftSm, BikeScale * (0.45f * RawPedalBob + RawRoadBob), BodyEase);
 	BikeJudderSm = FMath::Lerp(BikeJudderSm, BikeScale * RawRoadJudder, BodyEase);
 	const float BikeLiftZ = BikeLiftSm;
 	const float BikeJudder = BikeJudderSm;
