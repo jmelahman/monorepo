@@ -315,17 +315,16 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 	};
 
 	// 1. Woodland birds: only when actually near trees, below alpine treeline, and not raining.
-	if (BirdWood[0].Loaded() && ForestProx > 0.22f && SmoothRain < 0.25f && Cur.AltitudeM < 260.f &&
+	if (BirdWood[0].Loaded() && ForestProx > 0.25f && SmoothRain < 0.25f && Cur.AltitudeM < 240.f &&
 	    Cur.BirdLevel > 0.05f)
 	{
 		NextWoodBirdSec -= ChunkSec;
 		if (NextWoodBirdSec <= 0.f)
 		{
-			// Unhurried spacing, 14..32 s, sparser at speed: at 5.5..13.5 s the woods never went
-			// quiet ("too many birds", the 1 Dec QA notes).
-			const float SpeedSlow = FMath::Lerp(1.0f, 1.45f, FMath::Clamp((SmoothSpeed - 5.f) / 10.f, 0.f, 1.f));
-			const float DensityScale = FMath::Lerp(1.35f, 0.85f, FMath::Clamp((ForestProx - 0.22f) / 0.78f, 0.f, 1.f));
-			NextWoodBirdSec = (14.0f + 18.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale /
+			// Subtle, unhurried spacing (20..44 s), sparser at speed so birds feel atmospheric.
+			const float SpeedSlow = FMath::Lerp(1.0f, 1.55f, FMath::Clamp((SmoothSpeed - 5.f) / 10.f, 0.f, 1.f));
+			const float DensityScale = FMath::Lerp(1.35f, 0.85f, FMath::Clamp((ForestProx - 0.25f) / 0.75f, 0.f, 1.f));
+			NextWoodBirdSec = (20.0f + 24.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale /
 			                  FMath::Max(Cur.BirdLevel, 0.05f);
 
 			if (FActiveVoice* Voice = FindFreeVoice())
@@ -336,7 +335,7 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 				{
 					Pick = 0;
 				}
-				// Spawn 20..52 m away biased toward the actual tree direction so calls come from the woods.
+				// Spawn 34..78 m away biased toward the actual tree direction so calls sit naturally in the background.
 				FVector2D Dir2D;
 				if (ForestDir.SizeSquared() > 0.04f)
 				{
@@ -351,25 +350,26 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 					const float Ang = FwdAng + NextRand() * 2.1f;
 					Dir2D = FVector2D(FMath::Cos(Ang), FMath::Sin(Ang));
 				}
-				const float DistM = 20.f + 32.f * (0.5f + 0.5f * NextRand());
-				const float HeightM = 4.f + 10.f * (0.5f + 0.5f * NextRand());
+				const float DistM = 34.f + 44.f * (0.5f + 0.5f * NextRand());
+				const float HeightM = 6.f + 12.f * (0.5f + 0.5f * NextRand());
 				Voice->Clip = &BirdWood[Pick];
 				Voice->Pos = 0.0;
 				Voice->Rate = 0.94 + 0.13 * static_cast<double>(0.5f + 0.5f * NextRand());
-				Voice->BaseGain = 0.18f * FMath::Clamp(ForestProx * 1.25f, 0.35f, 1.f) * (1.f - SmoothRain * 3.f);
+				Voice->BaseGain = 0.08f * FMath::Clamp(ForestProx * 1.15f, 0.30f, 1.f) * (1.f - SmoothRain * 3.f);
 				Voice->WorldPos = Cur.ListenerPos + FVector(Dir2D.X * DistM * 100.f, Dir2D.Y * DistM * 100.f, HeightM * 100.f);
 				Voice->LpState = 0.f;
 			}
 		}
 	}
 
-	// 2. Coastal seagulls: only when genuinely close to ocean/harbor water, rare & atmospheric.
-	if (BirdGull[0].Loaded() && OceanProx > 0.35f && SmoothRain < 0.35f)
+	// 2. Coastal seagulls: strictly coastal/harbor at low elevation during daylight, rare & distant.
+	if (BirdGull[0].Loaded() && Cur.bCoastal && OceanProx > 0.35f && Cur.AltitudeM < 60.f &&
+	    Cur.BirdLevel > 0.05f && SmoothRain < 0.30f)
 	{
 		NextGullSec -= ChunkSec;
 		if (NextGullSec <= 0.f)
 		{
-			NextGullSec = 26.0f + 30.0f * (0.5f + 0.5f * NextRand());
+			NextGullSec = 34.0f + 34.0f * (0.5f + 0.5f * NextRand());
 			if (FActiveVoice* Voice = FindFreeVoice())
 			{
 				int32 Pick = static_cast<int32>(Rng & 1u);
@@ -381,12 +381,12 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 				                          ? FMath::Atan2(OceanDir.Y, OceanDir.X)
 				                          : FMath::Atan2(Cur.ListenerRight.Y, Cur.ListenerRight.X);
 				const float Ang = BaseAng + NextRand() * 0.75f; // +-43 deg over the water
-				const float DistM = 34.f + 42.f * (0.5f + 0.5f * NextRand());
-				const float HeightM = 12.f + 18.f * (0.5f + 0.5f * NextRand());
+				const float DistM = 50.f + 45.f * (0.5f + 0.5f * NextRand());
+				const float HeightM = 16.f + 22.f * (0.5f + 0.5f * NextRand());
 				Voice->Clip = &BirdGull[Pick];
 				Voice->Pos = 0.0;
 				Voice->Rate = 0.93 + 0.14 * static_cast<double>(0.5f + 0.5f * NextRand());
-				Voice->BaseGain = 0.22f * FMath::Clamp(OceanProx, 0.4f, 1.f) * (1.f - SmoothRain * 2.f);
+				Voice->BaseGain = 0.07f * FMath::Clamp(OceanProx, 0.35f, 1.f) * (1.f - SmoothRain * 2.5f);
 				Voice->WorldPos = Cur.ListenerPos + FVector(FMath::Cos(Ang) * DistM * 100.f,
 				                                            FMath::Sin(Ang) * DistM * 100.f, HeightM * 100.f);
 				Voice->LpState = 0.f;
@@ -440,13 +440,18 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	float TargetSurfFocus = 0.5f;
 	float TargetForestPan = 0.f;
 
+	const float AltAboveSeaM = FMath::Max(Cur.AltitudeM, 0.f);
+	// Ocean & surf fade out smoothly as you climb coastal cliffs (full <= 6 m, gone >= 75 m),
+	// and never play in mountain/alpine regions (Vael, Frostholm) even near fjords.
+	const float SurfAltAtten = SmoothStep01(75.f, 6.f, AltAboveSeaM);
+	const bool bAllowOcean = Cur.bCoastal || Cur.bHarbour || (Cur.bMoor && AltAboveSeaM < 45.f);
+
 	if (SoundField.Loaded())
 	{
 		SoundField.Sample(Cur.ListenerPos, OceanDistM, OceanDir, ForestProx, ForestDir);
-		const float AltAboveSeaM = FMath::Max(Cur.AltitudeM, 0.f);
-		const float Ocean3DM = FMath::Sqrt(OceanDistM * OceanDistM + (AltAboveSeaM * 1.15f) * (AltAboveSeaM * 1.15f));
-		// Smooth rolloff: full at shoreline (<= 15 m), completely silent beyond 250 m inland.
-		OceanProx = SmoothStep01(250.f, 15.f, Ocean3DM);
+		const float Ocean3DM = FMath::Sqrt(OceanDistM * OceanDistM + (AltAboveSeaM * 2.0f) * (AltAboveSeaM * 2.0f));
+		// Smooth rolloff: full at shoreline (<= 15 m), silent beyond 220 m inland or > 75 m up cliffs.
+		OceanProx = bAllowOcean ? (SmoothStep01(220.f, 15.f, Ocean3DM) * SurfAltAtten) : 0.f;
 		TargetSurfPan = FMath::Clamp(FVector2D::DotProduct(OceanDir, Right2D), -1.f, 1.f);
 		TargetSurfFocus = FMath::Lerp(0.45f, 0.88f, FMath::Clamp(Ocean3DM / 135.f, 0.f, 1.f));
 		TargetForestPan = FMath::Clamp(FVector2D::DotProduct(ForestDir, Right2D), -1.f, 1.f);
@@ -454,8 +459,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	else
 	{
 		// Fallback if sound_field.bin is unavailable.
-		OceanProx = Cur.bCoastal ? FMath::Clamp(1.f - Cur.AltitudeM / 55.f, 0.f, 1.f) : 0.f;
-		OceanDistM = FMath::Lerp(240.f, 20.f, OceanProx);
+		OceanProx = bAllowOcean ? SurfAltAtten : 0.f;
+		OceanDistM = FMath::Lerp(220.f, 20.f, OceanProx);
 		ForestProx = Cur.bForest ? 0.85f : (Cur.bParkOrForest ? 0.45f : 0.f);
 	}
 
@@ -522,7 +527,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 	const float Slew = 1.f - FMath::Exp(-6.f * InvSampleRate);
 	const float SlowSlew = 1.f - FMath::Exp(-1.8f * InvSampleRate);
-	const float PanSlew = 1.f - FMath::Exp(-5.f * InvSampleRate);
+	// Luxurious ~4.5 s crossfade between biome beds so transitions never feel abrupt.
+	const float BedSlew = 1.f - FMath::Exp(-0.22f * InvSampleRate);
+	const float PanSlew = 1.f - FMath::Exp(-3.5f * InvSampleRate);
 
 	for (int32 i = 0; i < NumFrames; ++i)
 	{
@@ -530,20 +537,20 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		SmoothSpeed += (TargetSpeed - SmoothSpeed) * Slew;
 		SmoothCoast += (TargetCoast - SmoothCoast) * Slew;
 		SmoothPedal += (TargetPedal - SmoothPedal) * Slew;
-		SmoothSurf += (TargetSurf - SmoothSurf) * SlowSlew;
+		SmoothSurf += (TargetSurf - SmoothSurf) * BedSlew;
 		SmoothSurfPan += (TargetSurfPan - SmoothSurfPan) * PanSlew;
 		SmoothSurfFocus += (TargetSurfFocus - SmoothSurfFocus) * PanSlew;
-		SmoothSurfDist += (OceanDistM - SmoothSurfDist) * SlowSlew;
-		SmoothBirds += (TargetBirds - SmoothBirds) * SlowSlew;
+		SmoothSurfDist += (OceanDistM - SmoothSurfDist) * BedSlew;
+		SmoothBirds += (TargetBirds - SmoothBirds) * BedSlew;
 		SmoothOffRoad += (TargetOffRoad - SmoothOffRoad) * SlowSlew;
-		SmoothRain += (TargetRain - SmoothRain) * SlowSlew;
-		SmoothWet += (TargetWet - SmoothWet) * SlowSlew;
+		SmoothRain += (TargetRain - SmoothRain) * BedSlew;
+		SmoothWet += (TargetWet - SmoothWet) * BedSlew;
 		SmoothWind += (TargetActive - SmoothWind) * SlowSlew;
-		SmoothHarbour += (TargetHarbour - SmoothHarbour) * SlowSlew;
-		SmoothForest += (TargetForest - SmoothForest) * SlowSlew;
+		SmoothHarbour += (TargetHarbour - SmoothHarbour) * BedSlew;
+		SmoothForest += (TargetForest - SmoothForest) * BedSlew;
 		SmoothForestPan += (TargetForestPan - SmoothForestPan) * PanSlew;
-		SmoothMoor += (TargetMoor - SmoothMoor) * SlowSlew;
-		SmoothDesert += (TargetDesert - SmoothDesert) * SlowSlew;
+		SmoothMoor += (TargetMoor - SmoothMoor) * BedSlew;
+		SmoothDesert += (TargetDesert - SmoothDesert) * BedSlew;
 
 		const float PL = NextPink(PinkL[0], PinkL[1], PinkL[2], PinkL[3], PinkL[4], PinkL[5], PinkL[6]);
 		const float PR = NextPink(PinkR[0], PinkR[1], PinkR[2], PinkR[3], PinkR[4], PinkR[5], PinkR[6]);
@@ -744,8 +751,10 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		}
 		if (SmoothHarbour > 0.005f || SmoothSurf > 0.005f)
 		{
-			// Air absorption: crisp surf at the water's edge, warmer muffled surf 150-240 m inland.
-			const float WaterCutoff = FMath::Lerp(8500.f, 1300.f, FMath::Clamp(SmoothSurfDist / 230.f, 0.f, 1.f));
+			// Air & elevation absorption: crisp surf at the water's edge, rolling off to a soft
+			// distant rumble as you climb coastal cliffs or ride inland.
+			const float EffWaterDist = SmoothSurfDist + AltAboveSeaM * 3.0f;
+			const float WaterCutoff = FMath::Lerp(8500.f, 850.f, FMath::Clamp(EffWaterDist / 230.f, 0.f, 1.f));
 			const float WaterAlpha = FMath::Clamp(TwoPi * WaterCutoff * InvSampleRate, 0.10f, 0.95f);
 			WaterAirLpL += WaterAlpha * (WaterL - WaterAirLpL);
 			WaterAirLpR += WaterAlpha * (WaterR - WaterAirLpR);
@@ -794,7 +803,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			WavAmbR += R * 0.34f * SmoothRain;
 		}
 
-		// 3D spatialized bird & gull one-shot voices (live distance attenuation + stereo pan + air absorption)
+		// 3D spatialized bird & gull one-shot voices (live distance attenuation + stereo pan + air absorption
+		// + smooth 0.22 s cosine fade-in/out envelope so calls never start or cut off abruptly).
+		constexpr double BirdFadeSamples = 0.22 * static_cast<double>(SampleRate);
 		for (int32 V = 0; V < NumActiveVoices; ++V)
 		{
 			FActiveVoice* Voice = ActiveMix[V].Voice;
@@ -802,7 +813,12 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			{
 				continue;
 			}
-			const float Raw = Voice->Clip->SampleAt(Voice->Pos);
+			const double ClipLen = static_cast<double>(Voice->Clip->Samples.Num());
+			const double EdgeDist = FMath::Min(Voice->Pos, ClipLen - 1.0 - Voice->Pos);
+			const float Env = EdgeDist < BirdFadeSamples
+			                      ? (0.5f - 0.5f * FMath::Cos(PI * FMath::Clamp(static_cast<float>(EdgeDist / BirdFadeSamples), 0.f, 1.f)))
+			                      : 1.f;
+			const float Raw = Voice->Clip->SampleAt(Voice->Pos) * Env;
 			Voice->Pos += Voice->Rate;
 			Voice->LpState += ActiveMix[V].LpAlpha * (Raw - Voice->LpState);
 			WavAmbL += Voice->LpState * ActiveMix[V].GainL;
