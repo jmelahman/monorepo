@@ -67,18 +67,28 @@ def ms(biome, slug):
     return f"{MS}/{biome}/{slug}/SM_{slug}"
 
 
-# Rocks by biome: (Megascans key, its size m (index.json max_size), scale range, nearest to the
+WINTER_ROCKS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Rocks"
+COAST_CLIFFS = "/Game/Coast_Dunes_Environment_Set/Cliffs/Meshes"
+ROCK_PACK = "/Game/Rock_Pack/Mesh/Low"
+DZ_TREES = "/Game/DZ_Assets/DZ_Trees/Meshes"
+EURO_PROPS = "/Game/European_Col_Traffic_Props_vol2/Meshes"
+DEKO_PROPS = "/Game/Deko_MatrixDemo/City/Meshes"
+
+
+# Rocks by biome: (mesh path, its size m, scale range, nearest to the
 # road m, how many per km of road, wants steep ground, wants high ground).
 ROCKS = {
     "mountain": [
         (ms("mountain", "massive_tundra_rock_formation"), 26.0, (0.5, 1.1), 90, 2.0, 1, 1),
         (ms("mountain", "sharp_cliff"), 19.0, (0.6, 1.0), 70, 1.2, 1, 0),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8), 12, 6.0, 0, 0),
-        (ms("mountain", "limestone_rocks"), 2.3, (1.0, 2.4), 10, 6.0, 0, 0),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.5, 1.1), 20, 3.0, 0, 0),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8), 12, 5.0, 0, 0),
+        (ms("mountain", "limestone_rocks"), 2.3, (1.0, 2.4), 10, 5.0, 0, 0),
     ],
     "heath": [  # the moor's tors: tundra outcrops cut down, and boulders strewn about them
         (ms("mountain", "massive_tundra_rock_formation"), 26.0, (0.22, 0.42), 60, 2.5, 0, 1),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.7, 1.5), 12, 7.0, 0, 1),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.4, 0.9), 22, 2.5, 0, 1),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.7, 1.5), 12, 6.0, 0, 1),
         (ms("mountain", "icelandic_rock_plates"), 6.4, (0.6, 1.2), 25, 2.0, 0, 0),
     ],
     "forest": [
@@ -87,21 +97,23 @@ ROCKS = {
         (ms("forest", "nordic_forest_cliff_large"), 13.3, (0.6, 1.0), 50, 0.8, 1, 0),
     ],
     "snow": [
-        # Frostholm: dark volcanic/tundra crags & snowbanks contrasting starkly against crisp snow.
+        # Frostholm: ANGRY_MESH snow-capped boulders + dark volcanic crags contrasting against snow.
         (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.7, 1.4), 120, 1.0, 0, 0),
-        (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.45, 0.95), 70, 1.4, 0, 0),
-        (ms("mountain", "sharp_cliff"), 18.0, (0.6, 1.2), 60, 1.0, 0, 0),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.2), 12, 3.5, 0, 0),
-        (ms("mountain", "rocky_snow_pile"), 3.2, (1.0, 2.2), 14, 3.0, 0, 0),
-        (ms("mountain", "snow_hill"), 4.0, (1.2, 2.6), 16, 2.5, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (0.8, 1.6), 35, 2.2, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (0.9, 1.8), 14, 3.5, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.9, 1.8), 14, 3.5, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (1.0, 2.0), 12, 3.0, 0, 0),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.2), 12, 2.5, 0, 0),
     ],
     "meadow": [
         (ms("forest", "mossy_rocks"), 3.0, (0.8, 1.6), 15, 1.0, 0, 0),
     ],
-    "coast": [  # every island's shore (closed 360-degree boulders only; no 1-sided slabs)
-        (ms("coast", "nordic_beach_rock_formation"), 7.1, (0.7, 1.5), 25, 2.0, 0, 0),
-        (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, (0.9, 2.0), 14, 3.5, 0, 0),
-        (ms("coast", "nordic_beach_rocks"), 3.6, (0.8, 1.8), 12, 3.0, 0, 0),
+    "coast": [  # every island's shore (closed 360-degree boulders & coastal cliff formations)
+        (f"{COAST_CLIFFS}/SM_beach_cliff_01_A", 9.4, (0.8, 1.5), 25, 2.0, 0, 0),
+        (f"{COAST_CLIFFS}/SM_beach_cliff_01_B", 7.8, (0.8, 1.5), 22, 2.0, 0, 0),
+        (f"{COAST_CLIFFS}/SM_beach_cliff_02_A", 16.4, (0.7, 1.3), 35, 1.4, 0, 0),
+        (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, (0.9, 2.0), 14, 3.0, 0, 0),
+        (ms("coast", "nordic_beach_rocks"), 3.6, (0.8, 1.8), 12, 2.5, 0, 0),
     ],
 }
 
@@ -752,11 +764,14 @@ CLIFFS = {
         4800,
         [
             (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.9, 1.8)),
-            (ms("mountain", "sharp_cliff"), 18.0, (0.9, 1.8)),
+            (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (1.1, 2.2)),
             (ms("coast", "granite_cliff_rivav"), 29.6, (0.8, 1.5)),
-            (ms("mountain", "icelandic_rock_plates"), 6.4, (1.4, 2.8)),
+            (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (1.4, 2.6)),
         ],
-        [(ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.0))],
+        [
+            (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.7, 1.5)),
+            (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (0.8, 1.6)),
+        ],
     ),
     "heath": (
         0.35,
@@ -1493,12 +1508,12 @@ MESH_OFF_PIVOT = {
     "/Game/Trees/birch/Birch_21": (91.0, 770.0),
     "/Game/Trees/birch/Birch_41": (-81.0, -1046.0),
 }
-BEECH = (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18)
-# The deck's trees, (meshes, root sink m at scale 1): beech alone. Its birches' white trunks
-# didn't belong on the raised trail (the user, 1 Dec: "get those trees with the white trunks off
-# the overpass"); beech is the one other broadleaf scan until a 606 street tree (honey locust,
-# serviceberry) comes from Fab.
-DECK_TREES = (BEECH,)
+# Real DZ_Trees Nanite broadleaf street/park trees (Oak ~18 m, Maple ~25 m, pivot Z=0 with
+# underground root skirt): replaces the old single-variant beech & white-trunk birches.
+URBAN_BROADLEAF = tuple(
+    ((f"{DZ_TREES}/Oak/SM_Oak_{i}",), -0.15) for i in (1, 4, 8, 12, 16)
+) + tuple(((f"{DZ_TREES}/Maple/SM_Maple_{i}",), -0.15) for i in (1, 5, 9, 13))
+DECK_TREES = tuple(((f"{DZ_TREES}/Oak/SM_Oak_{i}",), -0.15) for i in (1, 4, 8, 12, 16))
 
 # The wild belt at the deck's foot (the user, 30 Nov: "more of the longer, wild grass + trees on
 # the underpass such that the tops of their canopies are mostly visible and whats occulding the
@@ -1546,9 +1561,9 @@ def deck_wild(out, g, rng, at, beds, keep_off):
                     continue
                 _, zd, _, _ = at(s)
                 parts, sink = DECK_WILD_TREES[int(rng.integers(len(DECK_WILD_TREES)))]
-                # Scale 1 stands about 13 m; the crown's top 3-7 m over the deck.
+                # Scale 1 (DZ Oak) stands about 18 m; the crown's top 3-7 m over the deck.
                 lift = max(zd - float(z), 3.0)
-                sc = float(np.clip((lift + rng.uniform(3.0, 7.0)) / 13.0, 0.6, 1.25))
+                sc = float(np.clip((lift + rng.uniform(3.0, 7.0)) / 18.0, 0.45, 0.95))
                 yaw = float(rng.uniform(0, 360))
                 for m in parts:
                     out.add("DeckWild", m, q[0], q[1], float(z) + sink * sc, yaw, sc)
@@ -1746,7 +1761,7 @@ def deck_garden(out, rng, at, beds, lamps):
             if not clear_of_lamps(q, 3.0):
                 continue
             parts, sink = DECK_TREES[int(rng.integers(len(DECK_TREES)))]
-            sc = float(rng.uniform(0.5, 0.65))
+            sc = float(rng.uniform(0.42, 0.55))
             yaw = float(rng.uniform(0, 360))
             wide = sc * DECK_TREE_SLIM
             for m in parts:
@@ -2474,7 +2489,7 @@ def main_street(out, g, road, rng, taken, street_trees):
         if float(road.dist(x, y)) < 3.4:
             continue
         parts, z_off = street_trees[k % len(street_trees)]
-        sc = float(rng.uniform(0.58, 0.72))
+        sc = float(rng.uniform(0.45, 0.62))
         yaw = float(rng.uniform(0, 360))
         gz = min(float(g.z(x, y)), zt)
         for mesh_path in parts:
@@ -2713,16 +2728,8 @@ def harbour(out, g, bio, road, rng, taken):
         f"{MS}/urban/boxwood/SM_boxwood_VarD",
         f"{MS}/urban/boxwood/SM_boxwood_VarE",
     ]
-    # Real static beech & birch trees (no PVE SM_beech whose cards rotate to face the camera).
-    # Negative z_off sinks root collars cleanly into the lawn so trunks never float on slopes.
-    parkway_trees = (
-        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
-        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
-        (("/Game/Trees/birch/Birch",), -0.18),
-        (("/Game/Trees/birch/Birch_21",), -0.18),
-        (("/Game/Trees/birch/Birch_31",), -0.18),
-        (("/Game/Trees/birch/Birch_41",), -0.18),
-    )
+    # Real DZ_Trees Nanite Oak & Maple parkway trees (pivot Z=0 with underground root skirt).
+    parkway_trees = URBAN_BROADLEAF
     parkway_tree_spots = []
     town = main_street(out, g, road, rng, taken, parkway_trees)
     if has_houses or has_townhouse:
@@ -2739,9 +2746,9 @@ def harbour(out, g, bio, road, rng, taken):
                 ("harbour_house_d", 10.6, 6.0),
             ]
         line = road.hub if road.hub is not None else road.line
-        bench = ms("urban", "park_bench_wood")
-        trash_can = ms("urban", "street_trash_can")
-        bollard = ms("urban", "metal_bollard")
+        bench = f"{EURO_PROPS}/SM_TP2_Bench"
+        trash_can = f"{EURO_PROPS}/SM_TP2_Trashcan"
+        bollard = f"{EURO_PROPS}/SM_TP2_Bollard_1"
         revetment = ms("urban", "modular_concrete_median")
         stone_wall = ms("coast", "mossy_stone_wall")
         revet_spots = []
@@ -2802,7 +2809,7 @@ def harbour(out, g, bio, road, rng, taken):
                     ptz = float(g.z(ptx, pty))
                     if ptz > 1.0 and float(road.dist(ptx, pty)) > 9.0:
                         tparts, tz_off = parkway_trees[len(parkway_tree_spots) % len(parkway_trees)]
-                        tsc = float(rng.uniform(0.68, 0.90))
+                        tsc = float(rng.uniform(0.52, 0.72))
                         tyaw = float(rng.uniform(0, 360))
                         for tmesh in tparts:
                             out.add(
@@ -3042,13 +3049,17 @@ def harbour(out, g, bio, road, rng, taken):
             wx, wy = qx - ax[j] * 4.0, qy - ay[j] * 4.0
             if road.dist(wx, wy) > 5.0 and g.z(wx, wy) > 0.8:
                 out.add("HarbourProps", stone_wall, wx, wy, float(g.z(wx, wy)) - 0.15, wyaw, 1.1)
-            # Dockside cargo crate/barrel clusters and market stalls near the quay apron
+            # Dockside cargo containers, crate clusters, and market stalls near the quay apron
             if has_cargo and i % 12 == 0:
                 cx, cy = qx - ax[j] * rng.uniform(7.5, 13.0), qy - ay[j] * rng.uniform(7.5, 13.0)
                 if road.dist(cx, cy) > 5.5 and g.z(cx, cy) > 1.0:
-                    prop_name = (
-                        "harbour_market_stall" if (has_stall and i % 24 == 0) else "harbour_cargo"
-                    )
+                    if i % 36 == 0:
+                        cidx = int(rng.integers(1, 5))
+                        prop_name = f"{DEKO_PROPS}/SM_ShippingContainer_A0{cidx}_N1"
+                    elif has_stall and i % 24 == 0:
+                        prop_name = "harbour_market_stall"
+                    else:
+                        prop_name = "harbour_cargo"
                     out.add(
                         "HarbourProps",
                         prop_name,
@@ -4708,18 +4719,12 @@ def lakefront_park(out, g, bio, road, rng, taken):
         tk = np.array(taken, float)
         d, i = cKDTree(tk[:, :2]).query(np.column_stack([px, py]))
         ok &= d > tk[i, 2] + 3.0
-    trees = (
-        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
-        (("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"), -0.18),
-        (("/Game/Trees/birch/Birch",), -0.18),
-        (("/Game/Trees/birch/Birch_21",), -0.18),
-        (("/Game/Trees/birch/Birch_41",), -0.18),
-    )
+    trees = URBAN_BROADLEAF
     out.group("LakePark", cull=120000, shadows=True)
     n = 0
     for x, y, z in zip(px[ok], py[ok], pz[ok], strict=True):
         parts, z_off = trees[int(rng.integers(len(trees)))]
-        sc = float(rng.uniform(0.75, 1.1))
+        sc = float(rng.uniform(0.55, 0.80))
         yaw = float(rng.uniform(0, 360))
         for mesh_path in parts:
             out.add("LakePark", mesh_path, float(x), float(y), float(z) + z_off * sc, yaw, sc)
@@ -4786,12 +4791,7 @@ def city(out, g, rng, taken):
     # A park block was bare lawn between the towers (feat_city_avenue, v199): plant it as a
     # city square, a loose grove of beech and birch kept off its sidewalk, with benches.
     out.group("CityPark", cull=90000, shadows=True)
-    park_trees = (
-        ("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"),
-        ("/Game/Trees/birch/Birch",),
-        ("/Game/Trees/birch/Birch_21",),
-        ("/Game/Trees/beech/_Beech_Trunk_1", "/Game/Trees/beech/_Beech_Leaves_1"),
-    )
+    park_trees = tuple(parts for parts, _ in URBAN_BROADLEAF)
     n_park = 0
     for b in blocks:
         if not b["park"]:
@@ -4810,10 +4810,10 @@ def city(out, g, rng, taken):
                 continue
             kept.append((x, y))
             parts = park_trees[int(rng.integers(len(park_trees)))]
-            sc = float(rng.uniform(0.7, 1.0))
+            sc = float(rng.uniform(0.55, 0.80))
             yaw = float(rng.uniform(0, 360))
             for mesh_path in parts:
-                out.add("CityPark", mesh_path, x, y, float(g.z(x, y)) - 0.18 * sc, yaw, sc)
+                out.add("CityPark", mesh_path, x, y, float(g.z(x, y)) - 0.15 * sc, yaw, sc)
             taken.append((x, y, 1.5))
             n_park += 1
     print(f"city parks: {n_park} trees", flush=True)

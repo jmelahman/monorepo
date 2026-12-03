@@ -106,10 +106,58 @@ def tree_mesh(kind):
 # A kind with no meshes there falls back to a PVE tree ("spruce" is the old climb's name for the
 # pine); the snag has no stand-in and is left out.
 REAL_TREES = "/Game/Trees"
-TREE_HEIGHT = {"beech": 2000.0, "birch": 1500.0, "pine": 1800.0, "windpine": 1000.0, "snag": 800.0}
-TREE_FALLBACK = {"beech": "beech", "birch": "beech", "pine": "spruce", "windpine": "spruce"}
-TREE_ALIAS = {"spruce": "pine", "pine_snow": "pine", "windpine_snow": "windpine"}
+TREE_HEIGHT = {
+    "beech": 2000.0,
+    "birch": 1700.0,
+    "pine": 2000.0,
+    "windpine": 1200.0,
+    "pine_snow": 1800.0,
+    "windpine_snow": 1100.0,
+    "snag": 800.0,
+}
+TREE_FALLBACK = {
+    "beech": "beech",
+    "birch": "beech",
+    "pine": "spruce",
+    "windpine": "spruce",
+    "pine_snow": "spruce",
+    "windpine_snow": "spruce",
+}
+TREE_ALIAS = {"spruce": "pine"}
 SEPARATE_TREES = {"birch"}
+
+# Real Fab trees (DZ_Trees Nanite + ANGRY_MESH Winter): pivot Z=0 is the ground collar with an
+# underground root skirt (minZ -0.1 to -1.9 m), so base=0.0 and foot=(0.0, 0.0) plants them flush
+# on slopes without lifting the root skirt out of the ground.
+FAB_TREES = {
+    "pine": (
+        [f"/Game/DZ_Assets/DZ_Trees/Meshes/Fir/SM_Fir_{i}" for i in (1, 3, 5, 7, 9)]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Pine/SM_Pine_{i}" for i in (1, 3, 5, 7, 9)]
+    ),
+    "windpine": (
+        [
+            f"/Game/DZ_Assets/DZ_Trees/Meshes/Monterey_Cypress/SM_Monterey_Cypress_{i}"
+            for i in (1, 3, 5, 7)
+        ]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Monterey_Pine/SM_Monterey_Pine_{i}" for i in (1, 3, 5)]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Torrey_Pine/SM_Torrey_Pine_{i}" for i in (1, 3, 5)]
+    ),
+    "beech": (
+        [f"/Game/DZ_Assets/DZ_Trees/Meshes/Oak/SM_Oak_{i}" for i in (1, 4, 8, 12, 16)]
+        + [f"/Game/DZ_Assets/DZ_Trees/Meshes/Maple/SM_Maple_{i}" for i in (2, 6, 10, 14, 18)]
+    ),
+    "birch": [f"/Game/DZ_Assets/DZ_Trees/Meshes/Maple/SM_Maple_{i}" for i in (1, 5, 9, 13, 17)],
+    "pine_snow": [
+        f"/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees/SM_Tree_{g}_{i:02d}"
+        for g in ("A", "B", "C")
+        for i in (1, 3, 5)
+    ],
+    "windpine_snow": [
+        f"/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees/SM_Tree_{g}_{i:02d}"
+        for g in ("A", "C")
+        for i in (2, 4, 6)
+    ],
+}
 
 
 def tree_foot(group):
@@ -161,6 +209,20 @@ def tree_variants():
     lowest point, so its foot lands on the stem, and where its trunk stands (tree_foot)."""
     out = {}
     for kind, tall in TREE_HEIGHT.items():
+        found = []
+        for path in FAB_TREES.get(kind, ()):
+            if not unreal.EditorAssetLibrary.does_asset_exist(path):
+                continue
+            mesh = unreal.load_asset(path)
+            if isinstance(mesh, unreal.StaticMesh) and mesh.get_editor_property("static_materials"):
+                b = mesh.get_bounding_box()
+                above = max(b.max.z, 100.0)
+                found.append(([mesh], tall / above, 0.0, (0.0, 0.0)))
+        if found:
+            out[kind] = found
+            names = [m.get_name() for m in found[0][0]]
+            log(f"{kind}: {len(found)} Fab trees, e.g. {names} at x{found[0][1]:.2f}")
+            continue
         folder = f"{REAL_TREES}/{kind}"
         parts = []
         if unreal.EditorAssetLibrary.does_directory_exist(folder):
@@ -172,7 +234,6 @@ def tree_variants():
                 ):
                     parts.append(mesh)
         groups = [[m] for m in parts] if kind in SEPARATE_TREES else [parts] if parts else []
-        found = []
         for group in groups:
             boxes = [m.get_bounding_box() for m in group]
             low, high = min(b.min.z for b in boxes), max(b.max.z for b in boxes)
