@@ -2162,8 +2162,8 @@ void ARidePawn::Place()
 		const float FtpRatio = SmoothFtpRatio;
 		const float Effort = bMoving
 		    ? (FtpRatio < 0.75f
-		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.12f, 0.32f), FtpRatio)
-		           : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.8f), FVector2f(0.32f, 1.65f), FtpRatio))
+		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.18f, 0.48f), FtpRatio)
+		           : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.8f), FVector2f(0.48f, 1.65f), FtpRatio))
 		    : 0.f;
 		// The pedalling and the road's judder at a base of 60% of what they were before 14 Nov, at the
 		// user's request; the rider's settings (Rider: Head sway, Bike sway) scale them separately below.
@@ -2178,12 +2178,12 @@ void ARidePawn::Place()
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
 		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
 		// Zone-aware bike rock & handlebar weave:
-		// - Zone 1-2 (<=75% FTP): minimal rock (<=0.22 deg) for easy computer reading.
-		// - Tempo..VO2 (75-125% FTP): progressive rock (0.22-1.45 deg + climb grade).
+		// - Zone 1-2 (<=75% FTP): gentle rock (<=0.48 deg) — alive yet easy to read the computer.
+		// - Tempo..VO2 (75-125% FTP): progressive rock (0.48-1.55 deg + climb grade).
 		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, gentle +0.6 deg into-lean weave).
 		const float ZoneRock = FtpRatio < 0.75f
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.22f), FtpRatio)
-		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.22f, 1.45f), FtpRatio);
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.48f), FtpRatio)
+		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.48f, 1.55f), FtpRatio);
 		const float SprintBoost = FMath::GetMappedRangeValueClamped(FVector2f(1.25f, 2.10f), FVector2f(0.f, 2.45f), FtpRatio);
 		const float GradeRock = (Grade > 0.03f && FtpRatio > 0.05f)
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
