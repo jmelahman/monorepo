@@ -56,6 +56,7 @@
   nixpkgs.config.allowUnfree = true;
 
   environment.systemPackages = with pkgs; [
+    antigravity-cli
     bat
     claude-code
     ethtool
