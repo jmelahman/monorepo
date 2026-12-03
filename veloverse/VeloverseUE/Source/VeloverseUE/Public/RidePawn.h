@@ -398,6 +398,7 @@ private:
 	float RainTilt = 0.f; // degrees the rain slants from ahead, eased
 	float Motion = 0.f; // 0 steady to 1 moving, eased, so changing view doesn't jump the line
 	float Wander = 0.f; // the lane wander's share: 0 in a bend or with Motion Off, 1 on a straight
+	float DirtCenterBlend = 0.f; // 0 on asphalt (right lane), 1 on dirt/unlined paths (center)
 	bool Moves() const;
 	void ResetMotion();
 	// Cm right of the centreline the rider rides at S: KeepLeft, wandering with the distance.

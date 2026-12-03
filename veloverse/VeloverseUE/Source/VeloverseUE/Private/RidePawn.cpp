@@ -1823,7 +1823,7 @@ void ARidePawn::Ride(float Dt)
 		if (bPacerOn && RouteLoadTimer <= 0.f)
 		{
 			// Pass unshifted lane so PacerGroup doesn't feedback-oscillate against its own PlayerPassOffsetCm.
-			const float PlayerLane = -Track->KeepLeft;
+			const float PlayerLane = -Track->KeepLeft * (1.f - DirtCenterBlend);
 			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
 			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
 		}
@@ -2046,6 +2046,7 @@ void ARidePawn::Place()
 			AState.ListenerForward = Camera ? Camera->GetForwardVector() : GetActorForwardVector();
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
 			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
+			DirtCenterBlend = FMath::FInterpTo(DirtCenterBlend, AState.bOffRoad ? 1.f : 0.f, Dt, 1.5f);
 			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
 			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
 			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood"));
@@ -3663,7 +3664,8 @@ float ARidePawn::RideLine(const URideTrack& On, float S) const
 	// weave (the user, 14 Nov). Plus the inside of the bend (Apex). Steady eases back to KeepLeft.
 	// Wander fades it out in bends, so the line holds the inside instead of weaving through it.
 	const float Drift = Motion * Wander * (12.f * FMath::PerlinNoise1D(S / 5200.f + 3.f) + 6.f * FMath::PerlinNoise1D(S / 1900.f + 11.f));
-	return -On.KeepLeft + Drift + Apex;
+	const float BaseLane = -On.KeepLeft * (1.f - DirtCenterBlend);
+	return BaseLane + Drift + Apex;
 }
 
 TArray<ERideView> ARidePawn::Views() const

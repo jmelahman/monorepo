@@ -268,28 +268,29 @@ PRESETS["world"] = {
     "SIDE_FAR": True,
     "KEEP_GRASS": ("Grass", "Forest", "Forest floor", "Rock"),
     "GRASS": {
-        # Trimmed park/meadow turf: lush, plush dense short carpet without overgrown tall wheat
-        # stalks towering over the Chicago Lakefront Trail & metropolitan parkway (v81).
+        # Plush natural meadow turf: shorter procedural turf base + 3-4x denser broad-leaf
+        # Megascans clovers, dandelions, plantain, thyme, and real grass tufts (eliminating
+        # tall vertical "angel hair pasta" uniformity).
         "Grass": (
-            ("climb", "blade_short", 240.0, 3500, 7500, (0.55, 0.90)),
-            ("climb", "blade_mid", 170.0, 4500, 8500, (0.55, 0.92)),
-            ("climb", "blade_tall", 24.0, 4500, 8500, (0.50, 0.80)),
+            ("climb", "blade_short", 210.0, 3500, 7500, (0.45, 0.78)),
+            ("climb", "blade_mid", 95.0, 4500, 8500, (0.42, 0.70)),
+            ("climb", "blade_tall", 10.0, 4500, 8500, (0.45, 0.72)),
             # Sparse far-clump LOD reaching ~115 m base for seamless progressive fade.
-            ("climb", "blade_mid", 22.0, 5500, 11500, (1.15, 1.65)),
-            ("shared", "wheat_grass", 1.2, 2800, 4200),
-            ("shared", "tall_grass", 0.6, 3000, 4600),
-            ("shared", "ribbon_grass", 0.6, 2600, 4000),
-            ("shared", "clovers", 12.0, 1800, 2800),
-            ("shared", "clover_varieties", 6.0, 1800, 2800),
-            ("shared", "leafy_dandelions", 3.5, 1800, 2800),
-            ("shared", "yellow_flower", 0.45, 2200, 3500),
-            ("shared", "bermuda_buttercup", 0.35, 2200, 3500),
-            ("shared", "white_everlasting", 0.25, 2200, 3500),
-            ("shared", "white_windflower", 0.35, 2200, 3500),
-            ("shared", "thyme", 0.7, 1800, 2800),
-            ("shared", "ribwort_plantain", 0.5, 2200, 3500),
-            ("shared", "field_poppy", 0.12, 2500, 3800),
-            ("shared", "common_hemp_nettle", 0.12, 2500, 3800),
+            ("climb", "blade_mid", 22.0, 5500, 11500, (0.95, 1.40)),
+            ("shared", "wheat_grass", 4.5, 2800, 4500),
+            ("shared", "tall_grass", 2.8, 3000, 4800),
+            ("shared", "ribbon_grass", 2.4, 2600, 4200),
+            ("shared", "clovers", 32.0, 2000, 3400),
+            ("shared", "clover_varieties", 18.0, 2000, 3400),
+            ("shared", "leafy_dandelions", 10.0, 2000, 3400),
+            ("shared", "yellow_flower", 1.2, 2400, 3800),
+            ("shared", "bermuda_buttercup", 0.9, 2400, 3800),
+            ("shared", "white_everlasting", 0.7, 2400, 3800),
+            ("shared", "white_windflower", 0.9, 2400, 3800),
+            ("shared", "thyme", 3.0, 2000, 3400),
+            ("shared", "ribwort_plantain", 2.5, 2400, 3800),
+            ("shared", "field_poppy", 0.35, 2600, 4000),
+            ("shared", "common_hemp_nettle", 0.35, 2600, 4000),
         ),
         # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): plush, dense short-cut turf
         # with low clover and no tall meadow stalks or wildflowers.
@@ -307,20 +308,19 @@ PRESETS["world"] = {
             ("desert", "canyon_sandstone_boulder", 0.14, 9000, 12000, (0.8, 2.5)),
             ("desert", "rock_sandstone", 0.55, 6000, 8000, (0.8, 2.0)),
         ),
-        # The Moor's heath (gap 8): heather cushions and tussocks (MI_Heath), crowberry,
-        # lingonberry, sedge and cotton grass, taller turf volume, and stones.
+        # The Moor's heath (gap 8): dense woody crowberry/lingonberry scrub, tundra grass, sedge,
+        # and cotton grass breaking up the procedural heath tussocks so it reads as moorland.
         "Heath": (
-            ("climb", "heath_low", 240.0, 4000, 8000, (0.8, 1.4)),
-            ("climb", "heath_tuft", 95.0, 4000, 8000, (0.8, 1.4)),
+            ("climb", "heath_low", 190.0, 4000, 8000, (0.65, 1.15)),
+            ("climb", "heath_tuft", 65.0, 4000, 8000, (0.65, 1.15)),
             # Sparse far-heather LOD stretching Moor heather out to ~120 m base.
-            ("climb", "heath_tuft", 16.0, 5500, 12000, (1.25, 1.85)),
-            ("climb", "blade_short", 85.0, 3500, 7500, (0.7, 1.2)),
-            ("climb", "blade_mid", 28.0, 4000, 8000, (0.7, 1.1)),
-            ("mountain", "crowberry", 1.8, 3000, 4500),
-            ("forest", "lingonberry", 1.2, 2500, 4000),
-            ("shared", "tundra_grass", 4.0, 3000, 4500),
-            ("shared", "dense_flat_sedge", 1.0, 3000, 4500),
-            ("mountain", "cotton_grass", 0.8, 3000, 4500),
+            ("climb", "heath_tuft", 16.0, 5500, 12000, (1.10, 1.65)),
+            ("climb", "blade_short", 45.0, 3500, 7500, (0.50, 0.90)),
+            ("mountain", "crowberry", 7.5, 3200, 5000),
+            ("forest", "lingonberry", 5.5, 2800, 4500),
+            ("shared", "tundra_grass", 12.0, 3200, 5000),
+            ("shared", "dense_flat_sedge", 4.5, 3200, 5000),
+            ("mountain", "cotton_grass", 3.0, 3200, 5000),
             ("forest", "nordic_forest_rock_small", 0.5, 6000, 8000),
             ("mountain", "tundra_boulder", 0.05, 12000, 15000),
         ),
