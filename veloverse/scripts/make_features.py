@@ -68,6 +68,9 @@ def ms(biome, slug):
 
 
 WINTER_ROCKS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Rocks"
+WINTER_PROPS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Props"
+WINTER_TREES = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees"
+WINTER_GRASS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Grasses"
 COAST_CLIFFS = "/Game/Coast_Dunes_Environment_Set/Cliffs/Meshes"
 ROCK_PACK = "/Game/Rock_Pack/Mesh/Low"
 DZ_TREES = "/Game/DZ_Assets/DZ_Trees/Meshes"
@@ -100,13 +103,12 @@ ROCKS = {
         (ms("forest", "nordic_forest_cliff_large"), 13.3, (0.6, 1.0), 50, 0.8, 1, 0),
     ],
     "snow": [
-        # Frostholm: ANGRY_MESH snow-capped boulders + dark volcanic crags contrasting against snow.
+        # Frostholm: ANGRY_MESH snow-capped boulders + dark volcanic crags (no mossy rocks!).
         (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.7, 1.4), 120, 1.0, 0, 0),
-        (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (0.8, 1.6), 35, 2.2, 0, 0),
-        (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (0.9, 1.8), 14, 3.5, 0, 0),
-        (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.9, 1.8), 14, 3.5, 0, 0),
-        (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (1.0, 2.0), 12, 3.0, 0, 0),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.9, 2.2), 12, 2.5, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (0.8, 1.6), 35, 2.5, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (0.9, 1.8), 14, 4.0, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.9, 1.8), 14, 4.0, 0, 0),
+        (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (1.0, 2.0), 12, 3.5, 0, 0),
     ],
     "meadow": [
         (ms("forest", "mossy_rocks"), 3.0, (0.8, 1.6), 15, 1.0, 0, 0),
@@ -1901,8 +1903,9 @@ CLIFF_MIN_DROP = 2.5
 # (mesh, face height m, scale range) by the drop they cover.
 # Short drops: a closed beach rock (3.0 m tall), not the low one-sided coastal slab, which stood
 # half the 4.5 m assumed here and jutted out over the drop with its back open (see SEA_FACES).
-CLIFF_SMALL = (ms("coast", "nordic_beach_rock_formation"), 3.0, (0.8, 2.0))
-CLIFF_TALL = (ms("coast", "granite_cliff_rivav"), 16.7, (0.6, 2.4))
+# Coast_Dunes sculpted coastal cliffs (replaces repeating pale granite_cliff_rivav streaks).
+CLIFF_SMALL = (f"{COAST_CLIFFS}/SM_beach_cliff_01_A", 2.9, (0.9, 2.0))
+CLIFF_TALL = (f"{COAST_CLIFFS}/SM_beach_cliff_02_A", 6.5, (1.0, 2.4))
 
 
 def _cliff_stack(drop):
@@ -4042,11 +4045,13 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             (ms("forest", "mossy_rocks"), (0.6, 1.4), 0.14),
         ],
         "snow": [
-            # Plowed winter highway snowbanks & dark tundra boulders (sunk 0.40 m so no edges float;
-            # dropped spiky Y-up snow_pile_xeslbfbqx / snow_pile_xgxhcjxqx after v183 QA)
+            # Plowed snowbanks, ANGRY_MESH snow boulders & winter logs (no mossy rocks!)
             (ms("mountain", "snow_embankment"), (0.7, 1.35), 0.42),
             (ms("mountain", "rocky_snow_pile"), (0.8, 1.5), 0.32),
-            (ms("mountain", "tundra_boulder"), (0.7, 1.8), 0.24),
+            (f"{WINTER_ROCKS}/SM_Rock_11", (0.5, 1.0), 0.25),
+            (f"{WINTER_ROCKS}/SM_Rock_12", (0.5, 1.0), 0.25),
+            (f"{WINTER_ROCKS}/SM_Rock_18", (0.9, 1.8), 0.12),
+            (f"{WINTER_PROPS}/SM_Log_01", (0.7, 1.2), 0.10),
         ],
         "meadow": [
             (ms("forest", "mossy_rocks"), (0.6, 1.3), 0.15),
@@ -6141,10 +6146,10 @@ def fab_foliage(out, g, bio, road, rng):
         ang = rng.uniform(0, 2 * math.pi)
         dist = rng.uniform(4.2, 16.0)
         bx, by = cx + math.cos(ang) * dist, cy + math.sin(ang) * dist
-        # 4-8 stems per natural wildflower drift
-        k = int(rng.integers(4, 9))
-        ox = bx + rng.normal(0.0, 1.4, k)
-        oy = by + rng.normal(0.0, 1.4, k)
+        # 10-20 stems per natural wildflower drift (Claude QA: drifts, not confetti)
+        k = int(rng.integers(10, 21))
+        ox = bx + rng.normal(0.0, 1.8, k)
+        oy = by + rng.normal(0.0, 1.8, k)
         rd = road.dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
@@ -6202,8 +6207,44 @@ def fab_foliage(out, g, bio, road, rng):
                 sc,
             )
 
+    # 3. Frostholm winter bushes & winter grasses (ANGRY_MESH) along snowy roadsides.
+    winter_bushes = [f"{WINTER_TREES}/SM_Bush_A_{i:02d}" for i in range(1, 6)]
+    winter_grass = [f"{WINTER_GRASS}/SM_Grass_{g}_{i:02d}" for g in ("A", "B") for i in range(1, 5)]
+    n_wb, n_wg = 0, 0
+    snow_idx = np.where(biomes == "snow")[0]
+    for idx in snow_idx[::2]:
+        cx, cy = rpts[idx]
+        k = int(rng.integers(3, 6))
+        ang = rng.uniform(0, 2 * math.pi, k)
+        dist = rng.uniform(4.0, 18.0, k)
+        ox = cx + np.cos(ang) * dist
+        oy = cy + np.sin(ang) * dist
+        rd = road.dist(ox, oy)
+        oz = g.z(ox, oy)
+        sl = g.at(g.slope, ox, oy)
+        ok = (rd > 3.5) & (oz > 2.0) & (sl < 0.75)
+        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            if rng.random() < 0.30:
+                mesh = winter_bushes[int(rng.integers(len(winter_bushes)))]
+                sc = float(rng.uniform(0.7, 1.3))
+                n_wb += 1
+            else:
+                mesh = winter_grass[int(rng.integers(len(winter_grass)))]
+                sc = float(rng.uniform(0.8, 1.4))
+                n_wg += 1
+            out.add(
+                "FabCoastFoliage",
+                mesh,
+                float(x),
+                float(y),
+                float(z) - 0.04,
+                float(rng.uniform(0, 360)),
+                sc,
+            )
+
     print(
-        f"fab_foliage: {n_flw} wildflowers, {n_cg} coastal grass, {n_cr} beach roses",
+        f"fab_foliage: {n_flw} wildflowers, {n_cg} coastal grass, {n_cr} beach roses, "
+        f"{n_wb} winter bushes, {n_wg} winter grass",
         flush=True,
     )
 
