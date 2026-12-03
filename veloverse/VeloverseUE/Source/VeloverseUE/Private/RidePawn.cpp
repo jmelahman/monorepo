@@ -1975,15 +1975,17 @@ void ARidePawn::Place()
 	const float Curve = CurvatureAt(S);
 	const float AheadCurve = CurvatureAt(On->Wrap(S + 1800.f));
 	const bool bMoves = Moves() && !bBackdrop;
+	const bool bMotionOn = bMoves && Profile.MotionLevel() > 0;
 	float ApexSlope = 0.f;
 	if (Dt > 0.f)
 	{
 		// Into a bend the rider takes a smooth inside line (up to 28 cm), eased by forward travel
 		// distance (18 m constant) rather than wall-clock time so slow climbs never crab-walk, and
-		// blending current + 12 m ahead curvature smoothly to avoid S-bend snaps.
+		// blending current + 12 m ahead curvature smoothly to avoid S-bend snaps. Disabled when
+		// Motion is Off so the bike holds its exact lane line.
 		const float Soon = CurvatureAt(On->Wrap(S + 1200.f));
 		const float Bend = 0.5f * Curve + 0.5f * Soon;
-		const float Want = bMoves ? FMath::Clamp(Bend * 1800.f, -28.f, 28.f) : 0.f;
+		const float Want = bMotionOn ? FMath::Clamp(Bend * 1800.f, -28.f, 28.f) : 0.f;
 		const float Ds = FMath::Max(Speed, 0.f) * Dt * 100.f;
 		const float PrevApex = Apex;
 		if (Ds > 0.1f)
@@ -2204,12 +2206,12 @@ void ARidePawn::Place()
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
 		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
 		// Zone-aware bike rock & handlebar weave:
-		// - Zone 1-2 (<=75% FTP): gentle rock (<=0.48 deg) — alive yet easy to read the computer.
-		// - Tempo..VO2 (75-125% FTP): progressive rock (0.48-1.55 deg + climb grade).
+		// - Zone 1-2 (<=75% FTP): gentle rock (<=0.34 deg) — alive yet easy to read the computer.
+		// - Tempo..VO2 (75-125% FTP): progressive rock (0.34-1.55 deg + climb grade).
 		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, gentle +0.6 deg into-lean weave).
 		const float ZoneRock = FtpRatio < 0.75f
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.48f), FtpRatio)
-		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.48f, 1.55f), FtpRatio);
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.34f), FtpRatio)
+		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.34f, 1.55f), FtpRatio);
 		const float SprintBoost = FMath::GetMappedRangeValueClamped(FVector2f(1.25f, 2.10f), FVector2f(0.f, 2.45f), FtpRatio);
 		const float GradeRock = (Grade > 0.03f && FtpRatio > 0.05f)
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
@@ -2311,7 +2313,7 @@ void ARidePawn::Place()
 		const float Ease = 1.f - FMath::Exp(-Dt / 0.1f);
 		Head = FMath::Lerp(Head, Head + (Road - Head).GetNormalized(), Ease);
 		Head.Normalize();
-		if (bMoves)
+		if (bMotionOn)
 		{
 			const float ChaseEase = 1.f - FMath::Exp(-Dt / 0.25f);
 			ChaseYaw = FMath::UnwindDegrees(ChaseYaw + FMath::UnwindDegrees(Head.Yaw - ChaseYaw) * ChaseEase);
@@ -2410,16 +2412,14 @@ void ARidePawn::Place()
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
 	// True road grade pitch at the bike so the front wheel never dips into the tarmac.
 	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
-	// A bike turns about its rear wheel, which follows the ridden line while the front leads.
-	// Include ApexSlope across the 3 m chord so the frame turns smoothly into lateral apex shifts.
+	// Two-wheel kinematic alignment: place the rear contact patch on the smooth C2 ridden line
+	// and point the frame directly at the front contact patch one wheelbase (98.8 cm) ahead so
+	// both wheels track the curve cleanly with zero rear-wheel fishtailing.
 	const float SRear = On->Wrap(S + RearContactX);
-	const float SRearBack = On->Wrap(SRear - 150.f);
-	const float SRearFwd = On->Wrap(SRear + 150.f);
-	const float ApexLead = ApexSlope * 150.f;
+	const float SFront = On->Wrap(SRear + 98.8f);
 	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
-	const FVector RearBackPt = On->Point(SRearBack, RideLine(*On, SRearBack) + PassShift - ApexLead, 0.f);
-	const FVector RearFwdPt = On->Point(SRearFwd, RideLine(*On, SRearFwd) + PassShift + ApexLead, 0.f);
-	const float TargetFrameYaw = FMath::RadiansToDegrees(FMath::Atan2(RearFwdPt.Y - RearBackPt.Y, RearFwdPt.X - RearBackPt.X));
+	const FVector FrontTrack = On->Point(SFront, RideLine(*On, SFront) + PassShift + ApexSlope * 98.8f, 0.f);
+	const float TargetFrameYaw = FMath::RadiansToDegrees(FMath::Atan2(FrontTrack.Y - RearTrack.Y, FrontTrack.X - RearTrack.X));
 	if (!bFrameYawSet || Dt <= 0.f)
 	{
 		SmoothFrameYaw = TargetFrameYaw;
@@ -2428,8 +2428,9 @@ void ARidePawn::Place()
 	else
 	{
 		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
-		// Smooth over 0.08 s (now that URideTrack::At is C1 Catmull-Rom smooth) so fast bends never lag.
-		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
+		// C2 cubic B-spline makes TargetFrameYaw smooth already; light 0.04 s damping keeps
+		// turns crisp without crabbing or lagging the rear wheel.
+		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.04f)));
 	}
 	const float FrameYaw = SmoothFrameYaw;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));

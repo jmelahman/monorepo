@@ -40,22 +40,26 @@ void URideTrack::At(float S, FVector& OutPosition, float& OutYaw) const
 	const int32 I = bClosed ? FMath::Min(FMath::FloorToInt32(F), Centre.Num() - 1)
 	                        : FMath::Min(FMath::FloorToInt32(F), Centre.Num() - 2);
 	const float T = F - I;
-	// C1-continuous Catmull-Rom cubic spline across the 1 m polyline vertices so tight bends
-	// never jerk at every 1 m vertex kink.
+	// C2-continuous uniform cubic B-spline across the 1 m polyline vertices: smooths out
+	// 1 cm quantization zig-zag in routes.json with continuous position, tangent, AND curvature
+	// so neither the bike nor rear wheel ever jitters or fishtails at 1 m sample boundaries.
 	const FVector P0 = Centre[Index(I - 1)];
 	const FVector P1 = Centre[I];
 	const FVector P2 = Centre[Index(I + 1)];
 	const FVector P3 = Centre[Index(I + 2)];
+	const float U = 1.f - T;
 	const float T2 = T * T;
 	const float T3 = T2 * T;
-	OutPosition = 0.5f * ((2.f * P1) + (-P0 + P2) * T +
-	                      (2.f * P0 - 5.f * P1 + 4.f * P2 - P3) * T2 +
-	                      (-P0 + 3.f * P1 - 3.f * P2 + P3) * T3);
-	// Yaw from points a few metres either side, as coast_layout.CoastPath.at does, eased between
-	// one sample's and the next's: taken whole from sample I it turned in steps a metre apart, and
-	// with it the eye's keep-left offset.
-	const FVector Along = FMath::Lerp(Centre[Index(I + 3)] - Centre[Index(I - 2)],
-	                                  Centre[Index(I + 4)] - Centre[Index(I - 1)], T);
+	OutPosition = (U * U * U * P0 +
+	               (3.f * T3 - 6.f * T2 + 4.f) * P1 +
+	               (-3.f * T3 + 3.f * T2 + 3.f * T + 1.f) * P2 +
+	               T3 * P3) *
+	              (1.f / 6.f);
+	// Analytic C1-continuous tangent of the C2 cubic B-spline (zero piecewise-linear kinks).
+	const FVector Along = (-0.5f * U * U) * P0 +
+	                      (1.5f * T2 - 2.f * T) * P1 +
+	                      (-1.5f * T2 + T + 0.5f) * P2 +
+	                      (0.5f * T2) * P3;
 	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X));
 }
 
