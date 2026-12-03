@@ -2116,7 +2116,14 @@ void ARidePawn::Place()
 		{
 			Crank = FMath::Fmod(Crank + 2.f * PI * Rpm / 60.f * Dt, 2.f * PI * 100.f);
 		}
-		const float Effort = bMoving ? FMath::Clamp(static_cast<float>(Reading.Watts) / 250.f, 0.4f, 1.4f) : 0.f;
+		// FTP-relative effort curve: steady & calm in Zone 1-2 so the bike computer stays rock-solid,
+		// ramping progressively through Tempo/Threshold/VO2 and snapping alive in out-of-saddle sprints.
+		const float FtpRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Ftp, 100.f) : 0.f;
+		const float Effort = bMoving
+		    ? (FtpRatio < 0.75f
+		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.12f, 0.32f), FtpRatio)
+		           : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.8f), FVector2f(0.32f, 1.65f), FtpRatio))
+		    : 0.f;
 		// The pedalling and the road's judder at a base of 60% of what they were before 14 Nov, at the
 		// user's request; the rider's settings (Rider: Head sway, Bike sway) scale them separately below.
 		const float Strength = 0.6f;
@@ -2129,21 +2136,28 @@ void ARidePawn::Place()
 		                                      : FMath::GetMappedRangeValueClamped(FVector2f(3.f, 5.f), FVector2f(1.f, 2.f), Wkg);
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
 		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
-		// Torque- & grade-driven pedal rock (sin(Crank)) reaching +-1.5-2.8 deg on steep hard climbs,
-		// plus subtle counter-phase handlebar weave (+-0.4-1.0 deg) at crank frequency. The cockpit
-		// camera stays level (unaffected by pedal rock) via EyeFrame below.
+		// Zone-aware bike rock & handlebar weave:
+		// - Zone 1-2 (<=75% FTP): minimal rock (<=0.22 deg) & weave (<=0.08 deg) for easy computer reading.
+		// - Tempo..VO2 (75-125% FTP): progressive torque & grade rock (0.22-1.45 deg + climb grade).
+		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, 1.8 deg bar weave, snappy tau).
 		const float TorqueRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Rpm, 40.f) : 0.f;
-		const float BaseRock = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 6.f), FVector2f(0.f, 1.75f), TorqueRatio);
+		const float ZoneRock = FtpRatio < 0.75f
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.22f), FtpRatio)
+		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.22f, 1.45f), FtpRatio);
+		const float SprintBoost = FMath::GetMappedRangeValueClamped(FVector2f(1.25f, 2.10f), FVector2f(0.f, 2.45f), FtpRatio);
 		const float GradeRock = (Grade > 0.03f && TorqueRatio > 0.f)
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
-		      FMath::Clamp(TorqueRatio / 2.5f, 0.f, 1.f)
+		      FMath::Clamp(FtpRatio / 0.85f, 0.f, 1.2f)
 		    : 0.f;
-		const float RockWant = bMoving ? FMath::Clamp(BaseRock + GradeRock, 0.f, 2.8f) : 0.f;
-		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / 0.6f));
+		const float RockWant = bMoving ? FMath::Clamp(ZoneRock + GradeRock + SprintBoost, 0.f, 4.5f) : 0.f;
+		const float RockTau = FtpRatio > 1.25f ? 0.28f : 0.65f;
+		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / RockTau));
 		const float Vary = 0.85f + 0.2f * FMath::PerlinNoise1D(S / 900.f + 5.f);
 		const float CrankSin = FMath::Sin(Crank);
 		RawPedalRock = RockAmp * Vary * CrankSin + Sway * 0.12f * FMath::PerlinNoise1D(S / 300.f + 2.f);
-		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 2.7f), FVector2f(0.f, 0.95f), RockAmp);
+		const float WeaveAmp = RockAmp < 1.5f
+		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 1.5f), FVector2f(0.f, 0.60f), RockAmp)
+		    : FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.60f, 1.80f), RockAmp);
 		SteerWeave = -BikeScale * WeaveAmp * CrankSin;
 		RawTurn = Sway * 0.12f * FMath::PerlinNoise1D(S / 600.f + 9.f);
 		// The road through the bike: a judder tied to the distance, so it quickens with the speed and
