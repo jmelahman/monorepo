@@ -74,6 +74,7 @@ WINTER_TREES = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees"
 WINTER_GRASS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Grasses"
 COAST_CLIFFS = "/Game/Coast_Dunes_Environment_Set/Cliffs/Meshes"
 COAST_FENCES = "/Game/Coast_Dunes_Environment_Set/Fences/Meshes"
+COAST_DETAILS = "/Game/Coast_Dunes_Environment_Set/Details/Meshes"
 ROCK_PACK = "/Game/Rock_Pack/Mesh/Low"
 DZ_TREES = "/Game/DZ_Assets/DZ_Trees/Meshes"
 EURO_PROPS = "/Game/European_Col_Traffic_Props_vol2/Meshes"
@@ -3967,6 +3968,20 @@ def hamlets(out, g, bio, road, rng, taken):
                             rng.uniform(0, 360),
                             rng.uniform(0.22, 0.42),
                         )
+                # Wave 5: European_Col rural village lantern near hamlet cottage entrances.
+                if rng.random() < 0.5:
+                    lx = x + math.cos(rad) * (math.hypot(w, d) * 0.5 + 3.2)
+                    ly = y + math.sin(rad) * (math.hypot(w, d) * 0.5 + 3.2)
+                    if float(road.dist(lx, ly)) > 4.2:
+                        out.add(
+                            "Hamlets",
+                            f"{EURO_PROPS}/SM_TP2_Lantern_1",
+                            lx,
+                            ly,
+                            float(g.z(lx, ly)) - 0.02,
+                            math.degrees(rad) + 180.0,
+                            0.55,
+                        )
         mx = float(np.mean([p[0] for p in best]))
         my = float(np.mean([p[1] for p in best]))
         view = road_view(out, g, road, (mx, my, g.z(mx, my) + 3), (30.0, 300.0), 90.0)
@@ -5226,6 +5241,8 @@ def city(out, g, rng, taken):
         "city_modern_bench_b": f"{CITY_PROPS}/SM_Bench02",
         "city_cafe_table": f"{CITY_PROPS}/SM_CafeTable01",
         "city_street_clock": f"{DEKO_PROPS}/SM_BLDG_Prop_Clock_Standing_A01_N1",
+        "city_kiosk": f"{EURO_PROPS}/SM_TP2_Billboard",
+        "city_euro_bollard": f"{EURO_PROPS}/SM_TP2_Bollard_1",
     }
     for k, m in furn_meshes.items():
         out.meshes.setdefault(k, m)
@@ -5383,8 +5400,8 @@ def city(out, g, rng, taken):
                     if b["ring"] == "core" and rng.random() < 0.30:
                         put_prop("city_street_clock", 13.5, yaw_out, scale=0.72)
                 else:
-                    put_prop("city_bollard", 2.2, yaw_out)
-                    put_prop("city_bollard", length - 2.2, yaw_out)
+                    put_prop("city_euro_bollard", 2.2, yaw_out, scale=0.85)
+                    put_prop("city_euro_bollard", length - 2.2, yaw_out, scale=0.85)
                 if rng.random() < 0.45:
                     put_prop(
                         "city_mailbox_a" if rng.random() < 0.5 else "city_mailbox_b",
@@ -5466,12 +5483,31 @@ def city(out, g, rng, taken):
                             1.0,
                         )
                         n_furn += 1
-                # Parallel-parked cars along the avenue curbside parking lane (1.8 m off curb).
+                elif b["ring"] == "core" and length >= 50.0 and rng.random() < 0.30:
+                    kp = start + along * (length * 0.5) - out_dir * 1.55
+                    zk = float(g.z(kp[0], kp[1]))
+                    if zk >= 1.0 and by_street(kp):
+                        out.add(
+                            "CityFurniture",
+                            "city_kiosk",
+                            kp[0],
+                            kp[1],
+                            zk + 0.03 + CITY_KERB,
+                            yaw_out + 90.0,
+                            0.70,
+                        )
+                        n_furn += 1
+                # Parallel-parked cars along the avenue curbside parking lane (1.8 m off curb);
+                # sample across the avenue width to match _street_top's flat deck on sloped blocks.
                 s_car = 16.0
                 while s_car < length - 14.0:
                     if rng.random() < 0.42:
                         cp_pt = start + along * s_car + out_dir * 1.85
-                        zc = float(g.z(cp_pt[0], cp_pt[1]))
+                        zc = max(
+                            float(g.z(cp_pt[0], cp_pt[1])),
+                            float(g.z(cp_pt[0] + out_dir[0] * 6.0, cp_pt[1] + out_dir[1] * 6.0)),
+                            float(g.z(cp_pt[0] + out_dir[0] * 12.0, cp_pt[1] + out_dir[1] * 12.0)),
+                        )
                         if zc >= 1.0 and by_street(cp_pt):
                             # Cars' length runs along local +Y -> rotate -90 deg to match along.
                             sc_car, parts = car_assemblies[int(rng.integers(len(car_assemblies)))]
@@ -5482,7 +5518,7 @@ def city(out, g, rng, taken):
                                     p,
                                     cp_pt[0],
                                     cp_pt[1],
-                                    zc + 0.02,
+                                    zc + 0.03,
                                     car_yaw,
                                     sc_car,
                                 )
@@ -5621,6 +5657,22 @@ def pch_coast(out, g, bio, road, rng, taken):
                             fz2 - 0.06,
                             yaw,
                             1.0,
+                        )
+                # Wave 5: sun-bleached Coast_Dunes driftwood logs along coastal turnout edges.
+                for d_off in (-7.5, 7.5):
+                    dx2 = tx2 + utx * d_off
+                    dy2 = ty2 + uty * d_off
+                    dz2 = float(g.z(dx2, dy2))
+                    if dz2 > 5.0 and float(road.dist(dx2, dy2)) > 8.0:
+                        dw = f"{COAST_DETAILS}/SM_beach_driftwood_0{int(rng.integers(1, 7))}"
+                        out.add(
+                            "PCHCoast",
+                            dw,
+                            dx2,
+                            dy2,
+                            dz2 + 0.04,
+                            yaw + float(rng.uniform(-35.0, 35.0)),
+                            float(rng.uniform(0.85, 1.25)),
                         )
                 turnout_spots.append((px, py))
                 taken.append((tx2, ty2, 5.5))
