@@ -110,6 +110,9 @@ public:
 	UPROPERTY(EditAnywhere) TArray<FVector> NetPoints; // world cm, at the rider's line
 	// The network in metres, indexed; empty without one.
 	Veloverse::FRoadNetwork Network() const;
+	// Promote degree-3+ split junctions (<Base>_<digits>) over their degree-2 pass-through base pins.
+	void NormalizeSplitPins();
+	virtual void PostLoad() override;
 	// A new transient track along Line (metres) with this one's look: its rain, sun and keep-left.
 	URideTrack* Along(UObject* Outer, const Veloverse::FRouteLine& Line, bool bLoop, const FString& InTitle,
 	                  const FString& InBlurb) const;

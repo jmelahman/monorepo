@@ -125,6 +125,42 @@ public:
 			Leaving[Roads[R].A].push_back({static_cast<int>(R), true});
 			Leaving[Roads[R].B].push_back({static_cast<int>(R), false});
 		}
+		// Map any degree-2 base node (e.g. MOOR_E, MOOR_S, BIGSUR, GW_W, GW_N, VAEL_W) to its
+		// true degree-3+ split junction (<Base>_<digits>, e.g. MOOR_E_17) so loops and custom
+		// routes turn cleanly at the actual 3-way split instead of hitting a dead-end stub.
+		SplitAlias.clear();
+		for (const FNetNode& N : Nodes)
+		{
+			const auto Pos = N.Id.rfind('_');
+			if (Pos == std::string::npos || Pos == 0 || Pos + 1 >= N.Id.size())
+			{
+				continue;
+			}
+			bool bDigits = true;
+			for (size_t K = Pos + 1; K < N.Id.size(); ++K)
+			{
+				if (N.Id[K] < '0' || N.Id[K] > '9')
+				{
+					bDigits = false;
+					break;
+				}
+			}
+			if (!bDigits)
+			{
+				continue;
+			}
+			const std::string Base = N.Id.substr(0, Pos);
+			if (NodeAt.count(Base) && From(Base).size() == 2 && From(N.Id).size() >= 3)
+			{
+				SplitAlias[Base] = N.Id;
+			}
+		}
+	}
+
+	std::string CanonicalId(const std::string& Id) const
+	{
+		const auto It = SplitAlias.find(Id);
+		return It == SplitAlias.end() ? Id : It->second;
 	}
 
 	const FNetNode* Node(const std::string& Id) const
@@ -219,6 +255,10 @@ public:
 	// first stop it can't get on to (the last for a loop that can't close).
 	std::optional<FRoutePlan> Plan(std::vector<std::string> Stops, bool bLoop, size_t* Stuck = nullptr) const
 	{
+		for (std::string& S : Stops)
+		{
+			S = CanonicalId(S);
+		}
 		Stops.erase(std::unique(Stops.begin(), Stops.end()), Stops.end());
 		if (bLoop && Stops.size() > 1 && Stops.front() == Stops.back())
 		{
@@ -520,5 +560,6 @@ private:
 	std::map<std::tuple<int, bool, int, bool>, size_t> TurnAt;
 	std::map<std::string, size_t> NodeAt;
 	std::map<std::string, std::vector<FLeg>> Leaving;
+	std::map<std::string, std::string> SplitAlias;
 };
 } // namespace Veloverse

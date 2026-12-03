@@ -146,6 +146,68 @@ FRideWeather URideTrack::WeatherAt(float Metres) const
 	return W;
 }
 
+void URideTrack::NormalizeSplitPins()
+{
+	if (NetNodes.IsEmpty() || NetRoads.IsEmpty())
+	{
+		return;
+	}
+	TMap<FString, int32> Degree;
+	for (const FRideNetRoad& R : NetRoads)
+	{
+		Degree.FindOrAdd(R.A) += 1;
+		Degree.FindOrAdd(R.B) += 1;
+	}
+	TMap<FString, int32> NodeIndex;
+	for (int32 I = 0; I < NetNodes.Num(); ++I)
+	{
+		NodeIndex.Add(NetNodes[I].Id, I);
+	}
+	for (FRideNetNode& Split : NetNodes)
+	{
+		int32 Pos = INDEX_NONE;
+		if (!Split.Id.FindLastChar(TEXT('_'), Pos) || Pos <= 0 || Pos + 1 >= Split.Id.Len())
+		{
+			continue;
+		}
+		bool bDigits = true;
+		for (int32 K = Pos + 1; K < Split.Id.Len(); ++K)
+		{
+			if (!FChar::IsDigit(Split.Id[K]))
+			{
+				bDigits = false;
+				break;
+			}
+		}
+		if (!bDigits)
+		{
+			continue;
+		}
+		const FString BaseId = Split.Id.Left(Pos);
+		const int32* BaseIdx = NodeIndex.Find(BaseId);
+		if (!BaseIdx || Degree.FindRef(BaseId) != 2 || Degree.FindRef(Split.Id) < 3)
+		{
+			continue;
+		}
+		FRideNetNode& Base = NetNodes[*BaseIdx];
+		if (Base.bNamed)
+		{
+			Split.bNamed = true;
+			if (Split.Name.IsEmpty())
+			{
+				Split.Name = Base.Name;
+			}
+			Base.bNamed = false;
+		}
+	}
+}
+
+void URideTrack::PostLoad()
+{
+	Super::PostLoad();
+	NormalizeSplitPins();
+}
+
 Veloverse::FRoadNetwork URideTrack::Network() const
 {
 	Veloverse::FRoadNetwork Net;

@@ -222,6 +222,43 @@ int main()
 		      Way ? double(Way->size()) : -1.0);
 	}
 
+	// A degree-2 base node (MOOR_E) aliases to its degree-3 split junction (MOOR_E_17) so a loop
+	// MOOR_E -> MOOR_C -> MOOR_N closes directly at the 3-way split without detouring via MOOR_S.
+	{
+		FRoadNetwork Moor;
+		Moor.Nodes = {
+		    {"MOOR_E", "East Moor", true, {0, 0, 0}},
+		    {"MOOR_E_17", "East Moor", false, {36, 0, 0}},
+		    {"MOOR_C", "Moor Crossroads", true, {4000, 0, 0}},
+		    {"MOOR_N", "East Bridgehead", true, {2000, 3000, 0}},
+		    {"MOOR_S", "South Moor", true, {2000, -3000, 0}},
+		};
+		Moor.Roads = {
+		    Straight("MOOR_S", "MOOR_E", {2000, -3000, 0}, {0, 0, 0}),          // 0
+		    Straight("MOOR_E", "MOOR_E_17", {0, 0, 0}, {36, 0, 0}),             // 1
+		    Straight("MOOR_E_17", "MOOR_C", {36, 0, 0}, {4000, 0, 0}),          // 2
+		    Straight("MOOR_C", "MOOR_N", {4000, 0, 0}, {2000, 3000, 0}),        // 3
+		    Straight("MOOR_N", "MOOR_E_17", {2000, 3000, 0}, {36, 0, 0}),       // 4
+		    Straight("MOOR_C", "MOOR_S", {4000, 0, 0}, {2000, -3000, 0}),       // 5
+		};
+		Moor.Turns = {
+		    {"MOOR_E", 0, true, 1, true, {}},      {"MOOR_E", 1, false, 0, false, {}},
+		    {"MOOR_E_17", 1, true, 2, true, {}},   {"MOOR_E_17", 1, true, 4, false, {}},
+		    {"MOOR_E_17", 2, false, 1, false, {}}, {"MOOR_E_17", 2, false, 4, false, {}},
+		    {"MOOR_E_17", 4, true, 1, false, {}},  {"MOOR_E_17", 4, true, 2, true, {}},
+		    {"MOOR_C", 2, true, 3, true, {}},      {"MOOR_C", 2, true, 5, true, {}},
+		    {"MOOR_C", 3, false, 2, false, {}},    {"MOOR_C", 3, false, 5, true, {}},
+		    {"MOOR_C", 5, false, 2, false, {}},    {"MOOR_C", 5, false, 3, true, {}},
+		    {"MOOR_N", 3, true, 4, true, {}},      {"MOOR_N", 4, false, 3, false, {}},
+		    {"MOOR_S", 5, true, 0, true, {}},      {"MOOR_S", 0, false, 5, false, {}},
+		};
+		Moor.Index();
+		const auto Plan = Moor.Plan({"MOOR_E", "MOOR_C", "MOOR_N"}, true);
+		Check(Plan && Plan->Legs.size() == 3 && Plan->Legs[0] == FLeg{2, true} && Plan->Legs[1] == FLeg{3, true} &&
+		          Plan->Legs[2] == FLeg{4, true},
+		      "split junction loop skips South Moor detour", Plan ? double(Plan->Legs.size()) : -1.0);
+	}
+
 	std::printf(Failures ? "%d FAILED\n" : "all passed\n", Failures);
 	return Failures ? 1 : 0;
 }
