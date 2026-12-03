@@ -125,13 +125,16 @@ _cobra() {
 
 bindkey -e # enable emacs bindings
 
-# Ctrl+Left/Right word movement
+# Left/Right move a character (emacs-mode default). Don't bind ^[OD/^[OC:
+# those are the plain arrows in application cursor mode, which zle enables.
+
+# Alt+Left/Right and Ctrl+Left/Right move by word
+bindkey "^[[1;3D" backward-word # Alt+Left
+bindkey "^[[1;3C" forward-word  # Alt+Right
+bindkey "^[^[[D" backward-word  # Alt+Left (terminals that send ESC + arrow)
+bindkey "^[^[[C" forward-word   # Alt+Right (terminals that send ESC + arrow)
 bindkey "^[[1;5D" backward-word # Ctrl+Left
 bindkey "^[[1;5C" forward-word  # Ctrl+Right
-
-# Alternate keycodes for some terminals
-bindkey "^[OD" backward-word
-bindkey "^[OC" forward-word
 
 bindkey "\e[H" beginning-of-line # Home
 bindkey "\e[F" end-of-line       # End
