@@ -1148,13 +1148,12 @@ def road_material():
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
 # (0.47, 0.42, 0.35) read chalky on the coast (v106), and 17% darker moved the sunlit path's
 # pixels only 2-4% (v108): it sits in the tonemapper's shoulder, so steps must be big.
-PATH_TINT = (0.3, 0.24, 0.16)
-# How much of the path's relief it keeps, the gravel's too: at 1 it printed a grid of blobs
-# down road_kept's and the Moor's paths (v102).
-PATH_RELIEF = 0.6
-PATH_EDGE_RELIEF = 0.3  # the loose edge's gravel relief: 1.0 printed coarse bumpy shoulders (v106)
-PATH_GRAVEL = 0.3  # the gravel patches' share of colour and relief
-PATH_GROUND_SHARE = 0.55  # the share of the path's colour from the ground beside it (g5l)
+PATH_TINT = (0.48, 0.40, 0.30)
+# Crisp compacted rocky dirt & gravel relief (upgraded to 4K Megascans rocky_forest_path).
+PATH_RELIEF = 0.85
+PATH_EDGE_RELIEF = 0.55
+PATH_GRAVEL = 0.42  # the gravel patches' share of colour and relief
+PATH_GROUND_SHARE = 0.22  # subtle biome tinting without washing out 4K dirt/pebble detail
 # Its edge, m from the middle: the mesh's own (make_world_level.PATH_HALF), about 2.4 m across.
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
@@ -1194,10 +1193,10 @@ def path_material():
     middle, its edges loose and darker. Opaque: a masked Nanite material's rasteriser shader
     overflows the shader compiler's stack on this machine (the v0.1.1 world build crash)."""
     g = lib.Graph("M_ClimbPath", f"{FOLDER}/Road")
-    d, n, m = (island.ms_texture("shared", "dirt_road", k) for k in ("D", "N", "M"))
+    d, n, m = (island.ms_texture("forest", "rocky_forest_path", k) for k in ("D", "N", "M"))
     gd, gn = (island.ms_texture("shared", "gravel_on_soil", k) for k in ("D", "N"))
-    # Two scales of the 0.87 m scan, so the tile doesn't print a grid down the path.
-    uv, uv2 = g.world_uv(140.0), g.world_uv(410.0, (0.37, 0.11))
+    # Two crisp scales of the 4K Megascans rocky_forest_path scan so no tiling grid shows.
+    uv, uv2 = g.world_uv(120.0), g.world_uv(290.0, (0.37, 0.11))
     mix = g.world_noise(0.01, 0.0, 1.0, 2)
     colour = g.lerp(
         g.mask(g.sample(d, uv), "rgb"), g.mask(g.sample(d, uv2), "rgb"), g.mul(mix, 0.5)
