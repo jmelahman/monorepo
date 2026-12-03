@@ -2266,7 +2266,10 @@ def _snap_stretches_to_nodes(centre, raw_stretches, network):
             prev_m = runs[-1][1]
             cands = [h for h in hits if prev_m + 250.0 < h < total - 250.0]
             best = min(cands, key=lambda h: abs(h - at)) if cands else at
-            snapped = best if abs(best - at) <= 4500.0 else at
+            snapped = best if abs(best - at) <= 2500.0 else at
+            if snapped <= prev_m + 250.0 or snapped >= total - 250.0:
+                at += float(metres)
+                continue
         if not runs or runs[-1][0] != name:
             runs.append((name, snapped))
         at += float(metres)

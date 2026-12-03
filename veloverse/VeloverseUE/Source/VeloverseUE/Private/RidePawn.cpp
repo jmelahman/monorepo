@@ -475,8 +475,10 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 	struct FStartHit
 	{
 		FString Name;
+		FString RawName;
 		float Metres = 0.f;
 		bool bRegion = false;
+		bool bMerged = false;
 	};
 	TArray<FStartHit> Hits;
 	const TArray<FRideNetNode>* NetNodes =
@@ -510,14 +512,14 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 				}
 				else if (bIn)
 				{
-					Hits.Add({Node.Name, BestM, false});
+					Hits.Add({Node.Name, Node.Name, BestM, false, false});
 					bIn = false;
 					BestDistSq = NearSq;
 				}
 			}
 			if (bIn)
 			{
-				Hits.Add({Node.Name, BestM, false});
+				Hits.Add({Node.Name, Node.Name, BestM, false, false});
 			}
 		}
 	}
@@ -529,7 +531,7 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 		{
 			continue;
 		}
-		Hits.Add({Stretch.Name, Stretch.Metres, true});
+		Hits.Add({Stretch.Name, Stretch.Name, Stretch.Metres, true, false});
 	}
 	if (!Hits.IsEmpty())
 	{
@@ -540,32 +542,27 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 			}
 			return A.bRegion && !B.bRegion;
 		});
-		// Deduplicate close hits (< 220 m) and wrap-around start/end duplicates, preferring
-		// region names when a node and region transition coincide.
+		// Deduplicate close hits (< 220 m) and wrap-around start/end duplicates, merging a
+		// coinciding node + region into "Node (Region)" at most once (never stacking).
 		TArray<FStartHit> Clean;
 		for (const FStartHit& H : Hits)
 		{
-			if (H.Metres > LenM - 150.f && !Clean.IsEmpty() && Clean[0].Metres < 150.f && Clean[0].Name == H.Name)
+			if (H.Metres > LenM - 150.f && !Clean.IsEmpty() && Clean[0].Metres < 150.f &&
+			    (Clean[0].RawName == H.RawName || Clean[0].Name == H.Name))
 			{
 				continue;
 			}
 			if (!Clean.IsEmpty() && FMath::Abs(H.Metres - Clean.Last().Metres) < 220.f)
 			{
-				// When a named node and a region transition coincide, show "Node (Region)" unless
-				// the node name already contains the region name.
-				if (H.bRegion != Clean.Last().bRegion)
+				if (!Clean.Last().bMerged && H.bRegion != Clean.Last().bRegion)
 				{
-					const FString& NodeName = H.bRegion ? Clean.Last().Name : H.Name;
-					const FString& RegName = H.bRegion ? H.Name : Clean.Last().Name;
-					if (!NodeName.Contains(RegName))
-					{
-						Clean.Last().Name = FString::Printf(TEXT("%s (%s)"), *NodeName, *RegName);
-					}
-					else
-					{
-						Clean.Last().Name = NodeName;
-					}
+					const FString& NodeName = H.bRegion ? Clean.Last().RawName : H.RawName;
+					const FString& RegName = H.bRegion ? H.RawName : Clean.Last().RawName;
+					Clean.Last().Name = NodeName.Contains(RegName)
+					                        ? NodeName
+					                        : FString::Printf(TEXT("%s (%s)"), *NodeName, *RegName);
 					Clean.Last().bRegion = true;
+					Clean.Last().bMerged = true;
 				}
 				continue;
 			}
@@ -579,7 +576,7 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 			}
 			else
 			{
-				Clean.Insert({TEXT("Start"), 0.f, false}, 0);
+				Clean.Insert({TEXT("Start"), TEXT("Start"), 0.f, false, false}, 0);
 			}
 			for (int32 I = 0; I < Clean.Num(); ++I)
 			{
@@ -2085,28 +2082,35 @@ void ARidePawn::Place()
 			AState.ListenerForward = Camera ? Camera->GetForwardVector() : GetActorForwardVector();
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
 			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
-			// Look 45 m ahead for dirt transitions so the rider begins drifting smoothly into the
-			// center before reaching gravel, eased over travel distance (28 m constant) for a natural
-			// glide that never crab-walks at low speed.
+			// Anticipate BOTH entering and exiting dirt 40 m ahead so the rider drifts smoothly
+			// into the center before gravel and back into the right lane before lined asphalt.
 			bool bWantCenter = AState.bOffRoad;
-			if (!bWantCenter && Track && Track->Stretches.Num() > 0)
+			if (Track && Track->Stretches.Num() > 0)
 			{
-				const float AheadM = Track->Wrap(static_cast<float>(Distance) + 4500.f) / 100.f;
-				FString AheadStretch = Track->Stretches[0].Name;
+				const float AheadM = Track->Wrap(static_cast<float>(Distance) + 4000.f) / 100.f;
+				const FString* AheadStretch = &Track->Stretches[0].Name;
 				for (const FRideStretch& Stretch : Track->Stretches)
 				{
 					if (Stretch.Metres <= AheadM)
 					{
-						AheadStretch = Stretch.Name;
+						AheadStretch = &Stretch.Name;
 					}
 				}
-				bWantCenter = AheadStretch.Contains(TEXT("Vael")) || AheadStretch.Contains(TEXT("Moor"));
+				bWantCenter = AheadStretch->Contains(TEXT("Vael")) || AheadStretch->Contains(TEXT("Moor"));
 			}
-			const float TravelCm = FMath::Max(Speed, 0.f) * Dt * 100.f;
-			if (TravelCm > 0.1f)
+			if (!bFrameYawSet)
 			{
-				DirtCenterBlend = FMath::Lerp(
-				    DirtCenterBlend, bWantCenter ? 1.f : 0.f, 1.f - FMath::Exp(-TravelCm / 2800.f));
+				// Snap immediately on spawn, teleport, or route load so rides starting on dirt begin centered.
+				DirtCenterBlend = AState.bOffRoad ? 1.f : 0.f;
+			}
+			else
+			{
+				const float TravelCm = FMath::Max(Speed, 0.f) * Dt * 100.f;
+				if (TravelCm > 0.1f)
+				{
+					DirtCenterBlend = FMath::Lerp(
+					    DirtCenterBlend, bWantCenter ? 1.f : 0.f, 1.f - FMath::Exp(-TravelCm / 2800.f));
+				}
 			}
 			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
 			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
@@ -2184,8 +2188,8 @@ void ARidePawn::Place()
 		const float FtpRatio = SmoothFtpRatio;
 		const float Effort = bMoving
 		    ? (FtpRatio < 0.75f
-		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.18f, 0.48f), FtpRatio)
-		           : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.8f), FVector2f(0.48f, 1.65f), FtpRatio))
+		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.12f, 0.32f), FtpRatio)
+		           : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.8f), FVector2f(0.32f, 1.65f), FtpRatio))
 		    : 0.f;
 		// The pedalling and the road's judder at a base of 60% of what they were before 14 Nov, at the
 		// user's request; the rider's settings (Rider: Head sway, Bike sway) scale them separately below.
@@ -2424,7 +2428,8 @@ void ARidePawn::Place()
 	else
 	{
 		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
-		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.14f)));
+		// Smooth over 0.08 s (now that URideTrack::At is C1 Catmull-Rom smooth) so fast bends never lag.
+		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
 	}
 	const float FrameYaw = SmoothFrameYaw;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
