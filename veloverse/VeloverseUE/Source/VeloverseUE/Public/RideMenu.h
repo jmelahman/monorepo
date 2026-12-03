@@ -242,6 +242,9 @@ private:
 	ERideSettingsTab Tab = ERideSettingsTab::Graphics;
 	int32 PendingRoute = INDEX_NONE; // staged route selection in Routes page; applied only on Confirm
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
+	bool bPendingReverse = false;    // staged reverse-direction toggle in Routes page
+	UPROPERTY(Transient) TObjectPtr<class URideTrack> PreviewReversedTrack;
+	int32 PreviewReversedFor = INDEX_NONE;
 	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own
 	TArray<Veloverse::FWorkout> Workouts; // the library, for the workouts page
 	float WorkoutsFtp = -1.f;             // the FTP the library was read with (files in watts need it)

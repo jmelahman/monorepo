@@ -173,6 +173,9 @@ void URideMenu::Show(ERideMenuPage Page)
 		SurveyRoutes();
 		PendingRoute = Pawn ? Pawn->RouteIndex() : INDEX_NONE;
 		PendingStart = Pawn ? Pawn->StartIndex() : 0;
+		bPendingReverse = Pawn ? Pawn->bRouteReversed : false;
+		PreviewReversedTrack = nullptr;
+		PreviewReversedFor = INDEX_NONE;
 		RouteListScrollFor = INDEX_NONE; // open on the chosen route
 		RouteTab = Pawn && Pawn->IsCustomRoute(Pawn->RouteIndex()) ? 1 : 0;
 	}

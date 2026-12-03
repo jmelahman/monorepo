@@ -731,20 +731,28 @@ float ARidePawn::DefaultStart() const
 	return 0.f;
 }
 
-void ARidePawn::UseRoute(int32 Index)
+void ARidePawn::UseRoute(int32 Index, bool bReversed)
 {
-	if (!Routes.IsValidIndex(Index) || Routes[Index] == Track)
+	if (!Routes.IsValidIndex(Index))
 	{
 		return;
 	}
+	if (Index == RouteIndex() && bReversed == bRouteReversed && Track != nullptr)
+	{
+		return;
+	}
+	URideTrack* NextTrack = bReversed ? Routes[Index]->Reversed(this) : Routes[Index].Get();
 	if (bStarted)
 	{
 		// Mid-ride: the ride goes on along the new route from its start, its segments and all.
 		RiddenBefore = Ridden();
-		RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(", then ") + Routes[Index]->Title;
+		RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(", then ") + NextTrack->Title;
 		bChangedRoute = true;
 	}
-	Track = Routes[Index];
+	ActiveRouteIndex = Index;
+	bRouteReversed = bReversed;
+	ReversedTrack = bReversed ? NextTrack : nullptr;
+	Track = NextTrack;
 	ChosenRoute = Track->Title;
 	if (!Automated())
 	{

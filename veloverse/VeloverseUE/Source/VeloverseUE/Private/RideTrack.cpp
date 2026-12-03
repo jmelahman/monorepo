@@ -208,3 +208,52 @@ URideTrack* URideTrack::Along(UObject* Outer, const Veloverse::FRouteLine& Line,
 	}
 	return T;
 }
+
+URideTrack* URideTrack::Reversed(UObject* Outer) const
+{
+	URideTrack* T = NewObject<URideTrack>(Outer);
+	T->Title = Title + TEXT(" (Reverse)");
+	T->Blurb = Blurb;
+	T->Step = Step;
+	T->bClosed = bClosed;
+	T->KeepLeft = KeepLeft;
+	T->SunAzimuth = SunAzimuth;
+	T->StartAt = StartAt;
+	T->RainShell = RainShell;
+	T->Collection = Collection;
+	T->NetNodes = NetNodes;
+	T->NetRoads = NetRoads;
+	T->NetTurns = NetTurns;
+	T->NetPoints = NetPoints;
+	const int32 N = Centre.Num();
+	T->Centre.Reserve(N);
+	for (int32 I = N - 1; I >= 0; --I)
+	{
+		T->Centre.Add(Centre[I]);
+	}
+	const float TotalM = Length() / 100.f;
+	if (Stretches.Num() > 0 && TotalM > 0.f)
+	{
+		T->Stretches.Reserve(Stretches.Num());
+		for (int32 I = Stretches.Num() - 1; I >= 0; --I)
+		{
+			const float EndM = (I + 1 < Stretches.Num()) ? Stretches[I + 1].Metres : TotalM;
+			FRideStretch& S = T->Stretches.AddDefaulted_GetRef();
+			S.Name = Stretches[I].Name;
+			S.Metres = FMath::Clamp(TotalM - EndM, 0.f, TotalM);
+		}
+		T->Stretches.Sort([](const FRideStretch& A, const FRideStretch& B) { return A.Metres < B.Metres; });
+	}
+	if (Weather.Num() > 0 && TotalM > 0.f)
+	{
+		T->Weather.Reserve(Weather.Num());
+		for (int32 I = Weather.Num() - 1; I >= 0; --I)
+		{
+			FRideWeather W = Weather[I];
+			W.Metres = FMath::Clamp(TotalM - W.Metres, 0.f, TotalM);
+			T->Weather.Add(W);
+		}
+		T->Weather.Sort([](const FRideWeather& A, const FRideWeather& B) { return A.Metres < B.Metres; });
+	}
+	return T;
+}

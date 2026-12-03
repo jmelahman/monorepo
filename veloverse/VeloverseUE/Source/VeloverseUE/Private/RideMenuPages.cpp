@@ -783,37 +783,65 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		       Muted);
 	}
 
-	const URideTrack* PreviewTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
+	const URideTrack* BaseTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
+	if (bPendingReverse && BaseTrack)
+	{
+		if (M->PreviewReversedFor != Chosen || !M->PreviewReversedTrack)
+		{
+			M->PreviewReversedTrack = BaseTrack->Reversed(M);
+			M->PreviewReversedFor = Chosen;
+		}
+	}
+	const URideTrack* PreviewTrack = (bPendingReverse && M->PreviewReversedTrack) ? M->PreviewReversedTrack.Get() : BaseTrack;
 	const TArray<ARidePawn::FStart> Starts = Pawn->StartsFor(PreviewTrack);
 	const int32 StartAt = Starts.Num() > 0 ? FMath::Clamp(PendingStart, 0, Starts.Num() - 1) : 0;
-	if (Starts.Num() > 0)
 	{
 		Label(P, Dx, 520.f, TEXT("Start at"));
-		const FString Key = TEXT("startat");
-		const float SL = C.Lift(Key);
-		P.Round(Dx, 532.f, Dw, 48.f, 12.f, InkA(0.06f + 0.04f * SL));
-		P.Border(Dx, 532.f, Dw, 48.f, 12.f, InkA(0.14f + 0.1f * SL));
-		P.Icon(Icons::ChevronLeft, Dx + 14.f, 544.f, 24.f, Ink);
-		P.Icon(Icons::Chevron, Dx + Dw - 38.f, 544.f, 24.f, Ink);
-		const ARidePawn::FStart& Start = Starts[StartAt];
-		P.Text(Dx + Dw * 0.5f, Mid(556.f, 17.f),
-		       P.Fit(FString::Printf(TEXT("%s · %s"), *Start.Name, *U::Distance(Start.Metres)), P.Font("Bold", 17.f),
-		             Dw - 100.f),
-		       P.Font("Bold", 17.f), Ink, EAlign::Centre);
-		const int32 NumStarts = Starts.Num();
-		auto Step = [M, NumStarts](int32 By)
+		const float RevW = 122.f;
+		const float StartW = FMath::Max(120.f, Dw - RevW - 8.f);
+		if (Starts.Num() > 0)
 		{
-			if (NumStarts > 0)
+			const FString Key = TEXT("startat");
+			const float SL = C.Lift(Key);
+			P.Round(Dx, 532.f, StartW, 48.f, 12.f, InkA(0.06f + 0.04f * SL));
+			P.Border(Dx, 532.f, StartW, 48.f, 12.f, InkA(0.14f + 0.1f * SL));
+			P.Icon(Icons::ChevronLeft, Dx + 14.f, 544.f, 24.f, Ink);
+			P.Icon(Icons::Chevron, Dx + StartW - 38.f, 544.f, 24.f, Ink);
+			const ARidePawn::FStart& Start = Starts[StartAt];
+			P.Text(Dx + StartW * 0.5f, Mid(556.f, 17.f),
+			       P.Fit(FString::Printf(TEXT("%s · %s"), *Start.Name, *U::Distance(Start.Metres)), P.Font("Bold", 17.f),
+			             StartW - 84.f),
+			       P.Font("Bold", 17.f), Ink, EAlign::Centre);
+			const int32 NumStarts = Starts.Num();
+			auto Step = [M, NumStarts](int32 By)
 			{
-				M->PendingStart = ((M->PendingStart + By) % NumStarts + NumStarts) % NumStarts;
-			}
+				if (NumStarts > 0)
+				{
+					M->PendingStart = ((M->PendingStart + By) % NumStarts + NumStarts) % NumStarts;
+				}
+			};
+			C.Ring(Key, Dx, 532.f, StartW, 48.f, 12.f);
+			FHit& H = C.Hit(Key, Dx, 532.f, StartW, 48.f);
+			H.OnClick = [Step] { Step(1); };
+			H.OnLeft = [Step] { Step(-1); };
+			H.OnRight = [Step] { Step(1); };
+			C.Hit(TEXT("startprev"), Dx, 532.f, 56.f, 48.f).OnClick = [Step] { Step(-1); };
+		}
+		// Reverse route direction toggle button.
+		const float RevX = Dx + StartW + 8.f;
+		const FString RevKey = TEXT("route_reverse");
+		const float RL = C.Lift(RevKey);
+		const bool bRev = bPendingReverse;
+		P.Round(RevX, 532.f, RevW, 48.f, 12.f, bRev ? WithAlpha(C.Accent, 0.18f) : InkA(0.06f + 0.04f * RL));
+		P.Border(RevX, 532.f, RevW, 48.f, 12.f, bRev ? WithAlpha(C.Accent, 0.55f) : InkA(0.14f + 0.1f * RL));
+		P.Text(RevX + RevW * 0.5f, Mid(556.f, 16.f), bRev ? TEXT("Reverse ✓") : TEXT("Reverse"),
+		       P.Font("Bold", 16.f), bRev ? C.Accent : Ink, EAlign::Centre);
+		C.Ring(RevKey, RevX, 532.f, RevW, 48.f, 12.f);
+		C.Hit(RevKey, RevX, 532.f, RevW, 48.f).OnClick = [M]
+		{
+			M->bPendingReverse = !M->bPendingReverse;
+			M->PendingStart = 0;
 		};
-		C.Ring(Key, Dx, 532.f, Dw, 48.f, 12.f);
-		FHit& H = C.Hit(Key, Dx, 532.f, Dw, 48.f);
-		H.OnClick = [Step] { Step(1); };
-		H.OnLeft = [Step] { Step(-1); };
-		H.OnRight = [Step] { Step(1); };
-		C.Hit(TEXT("startprev"), Dx, 532.f, 56.f, 48.f).OnClick = [Step] { Step(-1); };
 	}
 	// RoboPacer & pack selector (Solo / 1 Pacer / Group (5) + tunable W/kg & Steady/Dynamic).
 	{
@@ -895,11 +923,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	         {
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 		         {
-			         const bool bChanged = Chosen != R->RouteIndex();
+			         const bool bChanged = Chosen != R->RouteIndex() || M->bPendingReverse != R->bRouteReversed;
 			         const bool bStartChanged = StartAt != R->StartIndex();
 			         if (bChanged)
 			         {
-				         R->UseRoute(Chosen);
+				         R->UseRoute(Chosen, M->bPendingReverse);
 			         }
 			         if (bChanged || bStartChanged)
 			         {
@@ -915,7 +943,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	         nullptr, 28.f, true, 14.f);
 	// A route of the rider's own can be copied into the builder or deleted (unless being ridden).
 	const bool bCustom = Pawn->IsCustomRoute(Chosen);
-	const bool bDeletable = bCustom && Pawn->Routes[Chosen] != Pawn->Track;
+	const bool bDeletable = bCustom && Chosen != Pawn->RouteIndex();
 	const int32 Btns = 1 + (bCustom ? 1 : 0) + (bDeletable ? 1 : 0);
 	const float SubW = (Dw - 10.f * (Btns - 1)) / Btns;
 	float SubX = Dx;

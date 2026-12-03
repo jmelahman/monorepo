@@ -113,6 +113,8 @@ public:
 	// A new transient track along Line (metres) with this one's look: its rain, sun and keep-left.
 	URideTrack* Along(UObject* Outer, const Veloverse::FRouteLine& Line, bool bLoop, const FString& InTitle,
 	                  const FString& InBlurb) const;
+	// A transient copy of this track running in the opposite direction (reversed Centre, Stretches, Weather).
+	URideTrack* Reversed(UObject* Outer) const;
 
 	float Length() const;
 	float Wrap(float S) const;

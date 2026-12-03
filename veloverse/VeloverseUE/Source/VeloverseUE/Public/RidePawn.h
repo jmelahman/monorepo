@@ -150,12 +150,15 @@ public:
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
 	// The level's routes, its default track first; Track is one of them.
 	UPROPERTY(Transient) TArray<TObjectPtr<URideTrack>> Routes;
-	// Rides Routes[Index] from its start. Mid-ride the ride carries on there: its time, distance,
-	// segments and recording go on, and it's saved under both routes' names.
-	void UseRoute(int32 Index);
+	// Rides Routes[Index] from its start (optionally reversed). Mid-ride the ride carries on there:
+	// its time, distance, segments and recording go on, and it's saved under both routes' names.
+	void UseRoute(int32 Index, bool bReversed = false);
 	bool bChangedRoute = false;
+	bool bRouteReversed = false;
+	int32 ActiveRouteIndex = INDEX_NONE;
+	UPROPERTY(Transient) TObjectPtr<URideTrack> ReversedTrack;
 	FString RideRoutes; // "Coast Loop, then Vael", once the route has changed
-	int32 RouteIndex() const { return Routes.IndexOfByKey(Track); }
+	int32 RouteIndex() const { return Routes.IsValidIndex(ActiveRouteIndex) ? ActiveRouteIndex : Routes.IndexOfByKey(Track); }
 
 	// Routes the rider made (CustomRoutesFile()): each rides as a transient track in Routes, after
 	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.
