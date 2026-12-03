@@ -2085,7 +2085,29 @@ void ARidePawn::Place()
 			AState.ListenerForward = Camera ? Camera->GetForwardVector() : GetActorForwardVector();
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
 			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
-			DirtCenterBlend = FMath::FInterpTo(DirtCenterBlend, AState.bOffRoad ? 1.f : 0.f, Dt, 1.5f);
+			// Look 45 m ahead for dirt transitions so the rider begins drifting smoothly into the
+			// center before reaching gravel, eased over travel distance (28 m constant) for a natural
+			// glide that never crab-walks at low speed.
+			bool bWantCenter = AState.bOffRoad;
+			if (!bWantCenter && Track && Track->Stretches.Num() > 0)
+			{
+				const float AheadM = Track->Wrap(static_cast<float>(Distance) + 4500.f) / 100.f;
+				FString AheadStretch = Track->Stretches[0].Name;
+				for (const FRideStretch& Stretch : Track->Stretches)
+				{
+					if (Stretch.Metres <= AheadM)
+					{
+						AheadStretch = Stretch.Name;
+					}
+				}
+				bWantCenter = AheadStretch.Contains(TEXT("Vael")) || AheadStretch.Contains(TEXT("Moor"));
+			}
+			const float TravelCm = FMath::Max(Speed, 0.f) * Dt * 100.f;
+			if (TravelCm > 0.1f)
+			{
+				DirtCenterBlend = FMath::Lerp(
+				    DirtCenterBlend, bWantCenter ? 1.f : 0.f, 1.f - FMath::Exp(-TravelCm / 2800.f));
+			}
 			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
 			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
 			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood"));
