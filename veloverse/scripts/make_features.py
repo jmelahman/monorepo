@@ -2017,8 +2017,8 @@ def sea_cliffs(out, g, road, rng, taken):
     print(f"sea cliffs: {len(road.cliffs)} runs, {placed} rock slabs", flush=True)
 
 
-RAIL_OUT = 5.4  # m from the road's centre to the guardrail (was 6.8)
-RAIL_FOLLOW = 0.6  # m: within this of the road's height, a rail takes the road's
+RAIL_OUT = 2.85  # m from the road's centre: right on the outer edge of the gravel shoulder
+RAIL_FOLLOW = 1.5  # m: keep rail flush with the smooth road elevation & grade (no stair-stepping)
 
 
 def _sidewalk_seg_mesh():
@@ -5372,7 +5372,7 @@ def pch_coast(out, g, bio, road, rng, taken):
                 ms_rails[rails % len(ms_rails)],
                 gx,
                 gy,
-                (pz - 0.15 if on_road else gz) - 0.06,
+                (pz - 0.08 if on_road else gz) - 0.04,
                 yaw + (0.0 if sea_side > 0 else 180.0),
                 1.0,
                 rail_pitch,
