@@ -470,8 +470,15 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 	const float LenM = On->Length() / 100.f;
 	auto ElevM = [On](float M) -> float { return On->Point(On->Wrap(M * 100.f), 0.f).Z / 100.f; };
 
-	// Prefer every named road-graph junction the route passes through (1 Dec, user: allow Start at
-	// on any node along the route, not just region transitions).
+	// Combine named road-graph junctions AND region transitions along the route so riders can
+	// start at any named node or region entry, deduplicating entries within 220 m.
+	struct FStartHit
+	{
+		FString Name;
+		float Metres = 0.f;
+		bool bRegion = false;
+	};
+	TArray<FStartHit> Hits;
 	const TArray<FRideNetNode>* NetNodes =
 	    (Routes.IsValidIndex(0) && Routes[0] && !Routes[0]->NetNodes.IsEmpty())
 	        ? &Routes[0]->NetNodes
@@ -480,12 +487,6 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 	{
 		constexpr float NearSq = 6500.f * 6500.f; // 65 m in cm
 		const int32 StepIdx = FMath::Max(1, FMath::RoundToInt32(1000.f / FMath::Max(On->Step, 1.f)));
-		struct FNodeHit
-		{
-			FString Name;
-			float Metres = 0.f;
-		};
-		TArray<FNodeHit> Hits;
 		for (const FRideNetNode& Node : *NetNodes)
 		{
 			if (!Node.bNamed || Node.Name.IsEmpty())
@@ -509,27 +510,51 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 				}
 				else if (bIn)
 				{
-					Hits.Add({Node.Name, BestM});
+					Hits.Add({Node.Name, BestM, false});
 					bIn = false;
 					BestDistSq = NearSq;
 				}
 			}
 			if (bIn)
 			{
-				Hits.Add({Node.Name, BestM});
+				Hits.Add({Node.Name, BestM, false});
 			}
 		}
-		Hits.Sort([](const FNodeHit& A, const FNodeHit& B) { return A.Metres < B.Metres; });
-		// Deduplicate close hits and wrap-around start/end duplicates.
-		TArray<FNodeHit> Clean;
-		for (const FNodeHit& H : Hits)
+	}
+	const TArray<FRideStretch>& Stretches = On->Stretches;
+	for (int32 I = 0; I < Stretches.Num(); ++I)
+	{
+		const FRideStretch& Stretch = Stretches[I];
+		if (Stretch.Name.IsEmpty() || (I > 0 && Stretch.Name == Stretches[I - 1].Name))
+		{
+			continue;
+		}
+		Hits.Add({Stretch.Name, Stretch.Metres, true});
+	}
+	if (!Hits.IsEmpty())
+	{
+		Hits.Sort([](const FStartHit& A, const FStartHit& B) {
+			if (!FMath::IsNearlyEqual(A.Metres, B.Metres, 1.f))
+			{
+				return A.Metres < B.Metres;
+			}
+			return A.bRegion && !B.bRegion;
+		});
+		// Deduplicate close hits (< 220 m) and wrap-around start/end duplicates, preferring
+		// region names when a node and region transition coincide.
+		TArray<FStartHit> Clean;
+		for (const FStartHit& H : Hits)
 		{
 			if (H.Metres > LenM - 150.f && !Clean.IsEmpty() && Clean[0].Metres < 150.f && Clean[0].Name == H.Name)
 			{
 				continue;
 			}
-			if (!Clean.IsEmpty() && FMath::Abs(H.Metres - Clean.Last().Metres) < 250.f)
+			if (!Clean.IsEmpty() && FMath::Abs(H.Metres - Clean.Last().Metres) < 220.f)
 			{
+				if (H.bRegion && !Clean.Last().bRegion)
+				{
+					Clean.Last() = H;
+				}
 				continue;
 			}
 			Clean.Add(H);
@@ -542,7 +567,7 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 			}
 			else
 			{
-				Clean.Insert({TEXT("Start"), 0.f}, 0);
+				Clean.Insert({TEXT("Start"), 0.f, false}, 0);
 			}
 			for (int32 I = 0; I < Clean.Num(); ++I)
 			{
@@ -575,7 +600,6 @@ TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
 		}
 	}
 
-	const TArray<FRideStretch>& Stretches = On->Stretches;
 	if (Stretches.IsEmpty() || Stretches[0].Metres > 0.f)
 	{
 		Out.Add({TEXT("Start"), 0.f});
