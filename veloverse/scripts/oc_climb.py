@@ -726,6 +726,11 @@ class Ground:
                     # (a flat 0.5 cut-off bared road_kept's and ride_03's, v102).
                     lead = g.op(unreal.MaterialExpressionSubtract, share, layer_weight)
                     weight = g.mul(weight, g.saturate(g.add(g.mul(lead, -2.0), 1.5)))
+            if layer != "Snow" and "Snow" in SURFACES:
+                # Zero summer grass once Snow reaches 32% (DRY_LAYERS alone waits until >87%).
+                snow = g.node(unreal.MaterialExpressionLandscapeLayerSample, parameter_name="Snow")
+                no_snow = g.saturate(g.mul(g.add(g.const(0.32), g.mul(snow, -1.0)), 6.0))
+                weight = g.mul(weight, no_snow)
             g.link(weight, out, name)
         return g.finish()
 
