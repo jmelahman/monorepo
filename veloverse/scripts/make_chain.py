@@ -60,6 +60,8 @@ NODE_NAMES = {
     "URB_W": "West Lakefront",
     "URB_E": "East Lakefront",
     "J606_N": "The Viaduct",
+    "LOOP": "Downtown Loop",
+    "NOB_HILL": "Harbor Heights",
     "BIGSUR": "Cliff Overlook",
     "GW_W": "Greenwood Fjord",
     "GW_C": "Greenwood Crossroads",
@@ -73,6 +75,8 @@ NODE_NAMES = {
     "PASS": "High Alpine Pass",
     "FJORD_N": "North Fjord Overlook",
     "FROST_S": "Frostholm Bridgehead",
+    "FROST_VAL": "Frostholm Valley",
+    "FROST_BAY": "Frostholm Pines",
     "FROST_E": "Frostholm Glacier",
 }
 
@@ -455,6 +459,8 @@ RAW_NODES = {
     "URB_W": (-1650.0, 4200.0),
     "URB_E": (1950.0, 3760.0),
     "J606_N": (200.0, 2300.0),
+    "LOOP": (200.0, 2950.0),
+    "NOB_HILL": (-1350.0, 2600.0),
     # Big Sur & Greenwood (Mainland West) — BIGSUR pushed right onto the outer southern cape
     "BIGSUR": (-4450.0, 6250.0),
     "GW_W": (-8400.0, 2250.0),
@@ -471,16 +477,22 @@ RAW_NODES = {
     "PASS": (-150.0, -4950.0),
     "FJORD_N": (-50.0, -6650.0),
     "FROST_S": (3050.0, -3550.0),
+    "FROST_VAL": (4550.0, -3300.0),
+    "FROST_BAY": (4350.0, -4250.0),
     "FROST_E": (5900.0, -4900.0),
 }
 
 # Edges: (node_a, node_b, kind, bow_m) — 100% planar road graph (every crossing is a real junction!)
 GRAPH_EDGES = [
-    # 606 & Harbour Urban Mini-Loop
+    # 606 & Harbour Urban Mini-Loop + Downtown Avenue Spine + Harbor Heights Urban Climb
     ("QUAY", "URB_W", "lakefront", 0.0),
     ("URB_W", "J606_N", "elevated", -40.0),
     ("J606_N", "URB_E", "elevated", -40.0),
     ("URB_E", "QUAY", "lakefront", 0.0),
+    ("QUAY", "LOOP", "land", 0.0),
+    ("LOOP", "J606_N", "land", 0.0),
+    ("URB_W", "NOB_HILL", "land", -100.0),
+    ("NOB_HILL", "J606_N", "land", -60.0),
     # Mainland Central Spine & Cross-Connectors (planar: no crossing edges!)
     ("J606_N", "GW_C", "land", 180.0),
     ("J606_N", "MOOR_C", "land", -180.0),
@@ -507,6 +519,10 @@ GRAPH_EDGES = [
     ("VAEL_W", "FJORD_N", "land", -680.0),
     ("FJORD_N", "FROST_E", "land", -650.0),
     ("FROST_E", "FROST_S", "land", -540.0),
+    ("FROST_S", "FROST_VAL", "land", 180.0),
+    ("FROST_VAL", "FROST_BAY", "land", 140.0),
+    ("FROST_BAY", "FROST_S", "land", 140.0),
+    ("FROST_VAL", "FROST_E", "land", 220.0),
     ("VAEL_S", "PASS", "land", 300.0),
     ("PASS", "FROST_S", "land", 300.0),
     ("VAEL_W", "PASS", "land", -260.0),
@@ -564,43 +580,18 @@ GRAPH_ROUTES = [
         ["QUAY", "URB_E", "MOOR_S", "MOOR_E", "MOOR_N", "MOOR_C", "J606_N", "URB_W", "QUAY"],
     ),
     (
-        "mainland_classic",
-        "Mainland Classic",
-        "One land loop through Harbor, the cliff coast, Greenwood and the Moor, with no bridges.",
-        ("Harbor Isle", "Greenwood", "The Moor"),
-        [
-            "QUAY",
-            "URB_W",
-            "BIGSUR",
-            "GW_W",
-            "GW_C",
-            "MOOR_C",
-            "MOOR_E",
-            "MOOR_S",
-            "URB_E",
-            "QUAY",
-        ],
+        "downtown_hills",
+        "Downtown & Harbor Heights",
+        "Through Downtown's skyscraper avenues, then over Harbor Heights' punchy urban hills.",
+        ("Harbor Isle",),
+        ["QUAY", "LOOP", "J606_N", "NOB_HILL", "URB_W", "QUAY"],
     ),
     (
-        "alpine_pass",
-        "Vael & Frostholm Pass",
-        "West Bridge to Vael, over the High Pass into snowy Frostholm, and back via East Bridge.",
-        ("Harbor Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
-        [
-            "QUAY",
-            "URB_W",
-            "J606_N",
-            "GW_C",
-            "GW_N",
-            "VAEL_S",
-            "PASS",
-            "FROST_S",
-            "MOOR_N",
-            "MOOR_C",
-            "J606_N",
-            "URB_E",
-            "QUAY",
-        ],
+        "frost_valley",
+        "Frostholm Snow Valley",
+        "A gentle, low-elevation snow loop through frosted pines and glacial fjord views.",
+        ("Frostholm",),
+        ["FROST_S", "FROST_VAL", "FROST_BAY", "FROST_S"],
     ),
     (
         "vael_high",
@@ -978,14 +969,20 @@ FEEL = {
     "vael": (0.075, 0.085, ()),
     # Frostholm: shorter, steeper 1.0-1.6 km @ 10-14% Nordic ramps separated by alpine shelves.
     "frostholm": (0.140, 0.125, ((1200.0, 16.0), (550.0, 5.0))),
+    # Frostholm Valley: gentle low-elevation winter snow rollers (<= 3.5%) without the alpine pass.
+    "frostholm_valley": (0.035, 0.035, ((1200.0, 3.5),)),
+    # Harbor Heights: punchy San Francisco-style urban hill rollers overlooking the bay.
+    "harbour_hill": (0.115, 0.110, ((450.0, 14.0),)),
 }
 NODE_REGION = {
     "QUAY": "harbour", "URB_W": "harbour", "URB_E": "harbour", "J606_N": "harbour",
+    "LOOP": "harbour", "NOB_HILL": "harbour_hill",
     "BIGSUR": "coast",
     "GW_W": "greenwood", "GW_C": "greenwood", "GW_N": "greenwood",
     "MOOR_S": "moor", "MOOR_E": "moor", "MOOR_C": "moor", "MOOR_N": "moor",
     "VAEL_S": "vael", "VAEL_W": "vael", "PASS": "vael",
     "FJORD_N": "frostholm", "FROST_S": "frostholm", "FROST_E": "frostholm",
+    "FROST_VAL": "frostholm_valley", "FROST_BAY": "frostholm_valley",
 }  # fmt: skip
 # Vael's long modest climbs (the user, 1 Dec): VAEL_S -> VAEL_W climbed 399 m in 4.2 km (9.5%) on
 # a bowed line. graded_line searches the terrain for a line near (grade), within (margin m) of
@@ -1001,6 +998,8 @@ def edge_regions(a, b, kind):
     """The regions at an edge's two ends. The cliff roads ride as the Coast all the way, except
     the Moor's own sea cliffs."""
     ra, rb = NODE_REGION.get(a, "harbour"), NODE_REGION.get(b, "harbour")
+    if "frostholm_valley" in (ra, rb):
+        return "frostholm_valley", "frostholm_valley"
     if kind == "coast" and "moor" not in (ra, rb):
         return "coast", "coast"
     if kind == "coast" and ra == "harbour":
