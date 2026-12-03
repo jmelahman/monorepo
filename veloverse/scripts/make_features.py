@@ -2476,6 +2476,7 @@ def main_street(out, g, road, rng, taken, street_trees):
             back = math.radians(lot["yaw"])
             x += math.sin(back) * (depth - lot["d"]) / 2
             y -= math.cos(back) * (depth - lot["d"]) / 2
+        base_kit = kit
         if kit == flat:
             kit = flats[int(rng.integers(len(flats)))]
         big = kit in wides
@@ -2494,6 +2495,20 @@ def main_street(out, g, road, rng, taken, street_trees):
         # The kits' width is their X (CITY_KITS), both the walk-ups and the townhouse.
         mark = (240, 175, 80)
         out.add("HarbourTown", kit, x, y, zb, yaw, (wide, 1.0, TOWN_HEIGHTS[tier]), mark=mark)
+        # Wave 4c: Deko_MatrixDemo Nanite window AC units, wall lamps & facade banners.
+        if base_kit in _WALKUP_FACADE_SPEC:
+            _decorate_walkup_facade(
+                out,
+                "HarbourProps",
+                base_kit,
+                x,
+                y,
+                zb,
+                (-math.sin(back), math.cos(back)),
+                wide,
+                TOWN_HEIGHTS[tier],
+                rng,
+            )
         # Spaced cafe patio tables in front of Chicago walk-up storefronts (Wave 3 streetscape).
         if kit != "chicago_townhouse" and rng.random() < 0.35:
             cx = x - math.sin(back) * (depth * 0.5 + 1.4)
@@ -4537,6 +4552,103 @@ CITY_KITS = {
     "landmark_spire_tower": ("chicago_skyline_props", 42.0, 42.0, -1, 280.5),
     "skyline_podium_base": ("chicago_skyline_props", 40.0, 34.2, -1, 15.7),
 }
+
+# Exact brick-wall coordinates (local metres, front wall at y = -wall_d / 2, outward = -Y) for
+# mounting Deko_MatrixDemo Nanite window AC units, wall lamps, and facade banners cleanly on
+# Chicago walk-ups without colliding with built-in fire escapes or storefront awnings.
+_WALKUP_FACADE_SPEC = {
+    "chicago_walkup_8m_3f": {
+        "wall_d": 12.0,
+        "win_xs": (-2.88, 2.88),
+        "floor_zs": (3.80, 7.05),
+        "lamp_xs": (1.85, 3.65),
+        "lamp_z": 2.45,
+        "banner_x": 3.75,
+    },
+    "chicago_walkup_15m_4f": {
+        "wall_d": 13.5,
+        "win_xs": (-5.40, 0.0, 2.70, 5.40),
+        "floor_zs": (3.80, 7.05, 10.30),
+        "lamp_xs": (-1.35, 1.35),
+        "lamp_z": 2.65,
+        "banner_x": 7.15,
+    },
+    "chicago_walkup_15m_5f": {
+        "wall_d": 14.0,
+        "win_xs": (-5.40, 0.0),
+        "floor_zs": (3.80, 7.05, 10.30, 13.55),
+        "lamp_xs": (-2.40, 2.40),
+        "lamp_z": 2.65,
+        "banner_x": 7.15,
+    },
+}
+_DEKO_AC_UNITS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_AC_Window_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_AC_Window_A02_N1",
+)
+_DEKO_WALL_LAMPS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_Lamp_Wall_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_Lamp_Wall_B01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_Lamp_Wall_C01_N1",
+)
+_DEKO_BANNERS = (
+    f"{DEKO_PROPS}/SM_BLDG_Prop_BA_Banner_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_CA_Banner_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_RA_Banner_A01_N1",
+    f"{DEKO_PROPS}/SM_BLDG_Prop_HA_Banner_A01_N1",
+)
+
+
+def _decorate_walkup_facade(out, group, kind, cx, cy, z, face_dir, sx, sz, rng):
+    """Attach Nanite window AC units, wall lamps, and vertical banners flush to a walk-up facade."""
+    spec = _WALKUP_FACADE_SPEC.get(kind)
+    if spec is None:
+        return 0
+    fx, fy = float(face_dir[0]), float(face_dir[1])
+    # Walk-up local -Y points along face_dir; local +X is (-fy, fx).
+    lx_x, lx_y = -fy, fx
+    # Deko props face outward along local +Y, so yaw rotates (0, 1) -> (fx, fy).
+    prop_yaw = math.degrees(math.atan2(-fx, fy))
+    half_d = spec["wall_d"] * 0.5
+    added = 0
+
+    # Upper-storey window AC units sitting flush on clear limestone sills (Z = fz + 0.64).
+    for fz in spec["floor_zs"]:
+        wz = z + (fz + 0.64) * sz
+        for wx in spec["win_xs"]:
+            if rng.random() < 0.34:
+                px = cx + lx_x * (wx * sx) + fx * half_d
+                py = cy + lx_y * (wx * sx) + fy * half_d
+                mesh = _DEKO_AC_UNITS[int(rng.integers(len(_DEKO_AC_UNITS)))]
+                out.add(group, mesh, px, py, wz, prop_yaw, float(rng.uniform(0.95, 1.05)))
+                added += 1
+
+    # Ground-floor architectural wall lamps flanking entry doors / storefront pilasters.
+    if rng.random() < 0.65:
+        lamp_mesh = _DEKO_WALL_LAMPS[int(rng.integers(len(_DEKO_WALL_LAMPS)))]
+        lamp_sc = float(rng.uniform(0.85, 1.0))
+        lz = z + spec["lamp_z"] * sz
+        for lx in spec["lamp_xs"]:
+            px = cx + lx_x * (lx * sx) + fx * half_d
+            py = cy + lx_y * (lx * sx) + fy * half_d
+            out.add(group, lamp_mesh, px, py, lz, prop_yaw, lamp_sc)
+            added += 1
+
+    # Vertical storefront banner projecting from an outer masonry pier above the ground floor.
+    if rng.random() < 0.35:
+        side_sign = -1.0 if rng.random() < 0.5 else 1.0
+        bx = side_sign * spec["banner_x"] * sx
+        px = cx + lx_x * bx + fx * half_d
+        py = cy + lx_y * bx + fy * half_d
+        bz = z + 4.45 * sz
+        banner_mesh = _DEKO_BANNERS[int(rng.integers(len(_DEKO_BANNERS)))]
+        # Banners project outward along local +X, which is prop_yaw + 90 deg.
+        out.add(group, banner_mesh, px, py, bz, prop_yaw + 90.0, float(rng.uniform(1.0, 1.15)))
+        added += 1
+
+    return added
+
+
 # The city kits' sunlit walls, darker in linear light as make_features copies them: brick clipped
 # to flat peach (v166, 1.4-1.8%), and limestone/concrete podiums clipped white on feat_city_avenue
 # (v173-v174, 7.2-9.2%; Gemini). Scaling in linear light keeps highlights under 1.0 in midday sun.
@@ -4913,6 +5025,10 @@ def city(out, g, rng, taken):
         z = float(np.max(zc)) + 0.03 + CITY_KERB
         mesh = variants[kind][int(rng.integers(len(variants[kind])))]
         out.add("City", mesh, centre[0], centre[1], z, yaw, (sx, 1.0, sz), mark=(200, 120, 90))
+        if kind in _WALKUP_FACADE_SPEC:
+            _decorate_walkup_facade(
+                out, "CityFurniture", kind, centre[0], centre[1], z, face_dir, sx, sz, rng
+            )
         # Scatter Quixel HVAC vents, ducts & chimneys on flat-roofed walk-ups and mid-rise podiums.
         h_roof = CITY_KITS[kind][4]
         if kind.startswith("chicago_walkup_") or kind == "skyline_podium_base":
@@ -5053,6 +5169,7 @@ def city(out, g, rng, taken):
         "city_modern_bench_a": f"{CITY_PROPS}/SM_Bench01",
         "city_modern_bench_b": f"{CITY_PROPS}/SM_Bench02",
         "city_cafe_table": f"{CITY_PROPS}/SM_CafeTable01",
+        "city_street_clock": f"{DEKO_PROPS}/SM_BLDG_Prop_Clock_Standing_A01_N1",
     }
     for k, m in furn_meshes.items():
         out.meshes.setdefault(k, m)
@@ -5207,6 +5324,8 @@ def city(out, g, rng, taken):
                 if b["ring"] in ("core", "collar"):
                     put_prop("city_traffic_light", 2.8, yaw_along + 180.0)
                     put_prop("city_traffic_light", length - 2.8, yaw_along)
+                    if b["ring"] == "core" and rng.random() < 0.30:
+                        put_prop("city_street_clock", 13.5, yaw_out, scale=0.72)
                 else:
                     put_prop("city_bollard", 2.2, yaw_out)
                     put_prop("city_bollard", length - 2.2, yaw_out)
