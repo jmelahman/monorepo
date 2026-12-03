@@ -606,7 +606,7 @@ def sea_material():
         g.node(unreal.MaterialExpressionNormalize),
     )
     swell = g.world_noise(0.0015, 0.0, 1.0, 3)
-    deep_col = g.lerp(g.const((0.005, 0.024, 0.042)), g.const((0.010, 0.048, 0.066)), swell)
+    deep_col = g.lerp(g.const((0.006, 0.020, 0.040)), g.const((0.011, 0.036, 0.058)), swell)
     colour = deep_col
     rough = g.lerp(g.const(0.04), g.const(0.11), swell)
 
@@ -641,7 +641,8 @@ def sea_material():
         # feat_harbour, Gemini). The shallows a little less saturated, too. Blue over green:
         # at G = B the Greenwood shore's broad shallows read green-teal (the user, 1 Dec; the
         # v214 sea there sampled G/B 0.87). Now G/B 0.68, the deep sea's own lean.
-        shallow_col = g.const((0.024, 0.082, 0.12))
+        # Cooler steel-blue Lake Michigan / Pacific shallows (less cyan/turquoise)
+        shallow_col = g.const((0.016, 0.052, 0.082))
         colour = g.lerp(shallow_col, deep_col, g.saturate(g.mul(depth, 5.0)))
         # Calm rolling white breaking surf hugging the shoreline (MaterialExpressionSine has
         # period=1.0, so keep time & spatial frequency low to avoid strobe/TSR flashing).
@@ -652,21 +653,21 @@ def sea_material():
             g.add(g.mul(g.link(wave_phase, g.node(unreal.MaterialExpressionSine)), 0.5), 0.5)
         )
         # Direct shoreline edge band + gentle rolling surf lines broken by organic foam noise
-        edge_band = g.saturate(g.mul(g.add(g.const(0.14), g.mul(shore_d, -1.0)), 7.0))
+        edge_band = g.saturate(g.mul(g.add(g.const(0.18), g.mul(shore_d, -1.0)), 6.0))
         surf_band = g.mul(
-            g.saturate(g.mul(g.add(g.const(0.30), g.mul(shore_d, -1.0)), 3.8)),
+            g.saturate(g.mul(g.add(g.const(0.36), g.mul(shore_d, -1.0)), 3.4)),
             g.mul(wave_crest, wave_crest),
         )
-        foam_raw = g.op(unreal.MaterialExpressionMax, edge_band, g.mul(surf_band, 0.65))
+        foam_raw = g.op(unreal.MaterialExpressionMax, edge_band, g.mul(surf_band, 0.78))
         foam = g.saturate(
             g.mul(
                 g.add(
                     g.mul(foam_raw, g.add(g.mul(foam_noise, 0.7), 0.45)), g.mul(fine_noise, -0.25)
                 ),
-                1.45,
+                1.55,
             )
         )
-        foam_col = g.const((0.72, 0.77, 0.80))
+        foam_col = g.const((0.78, 0.82, 0.85))
         colour = g.lerp(colour, foam_col, foam)
         rough = g.lerp(rough, g.const(0.78), foam)
 

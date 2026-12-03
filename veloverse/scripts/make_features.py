@@ -29,6 +29,7 @@ import sys
 
 import numpy as np
 import shapely
+import shapely.ops
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -5542,7 +5543,7 @@ THROUGH_DASH = (1.0, 1.0)  # m painted, m gap: shorter than the roads' 3 m dashe
 LINE_W = 0.12  # m: the roads' centre line (climb_world's stripe)
 EDGE_W, EDGE_IN = 0.10, 0.25  # m: the roads' solid edge line, and how far in from the tarmac
 EDGE_WEAR = 0.55  # the roads keep their edge lines only under this wear (climb_world)
-PAINT_UP = 0.022  # m over the pad's plane: its tarmac is 2 cm up, the paint 2 mm over that
+PAINT_UP = 0.004  # m over the pad's plane: pad tarmac sits at plane_z + 0, paint 4 mm proud
 
 
 def _pad_z(j, x, y):
@@ -5577,19 +5578,26 @@ def _major_pair(mouths, round_):
     )
 
 
-def _perimeter_lines(j, mouths):
+def _perimeter_lines(j, mouths, island_r=0.0):
     """The edge lines round junction `j`'s perimeter, (n, 2) m polylines: one per corner between
     two asphalt roads next to each other round the pad, each from the one road's edge line to
-    the next's, leaving and arriving along the roads. A corner whose line would leave the pad
-    (its curb outline) is skipped."""
+    the next's, leaving and arriving along the roads. Points that slightly graze outside the
+    curb polygon (e.g. tight urban corners like URB_W) are clamped inside the tarmac instead
+    of dropping the whole corner line."""
     cx, cy = j["xyz"][0], j["xyz"][1]
     ring = sorted(
         range(len(mouths)),
         key=lambda k: math.atan2(mouths[k]["xyz"][1] - cy, mouths[k]["xyz"][0] - cx),
     )
     pad = None
+    pad_in = None
+    pad_loose = None
     if j.get("curb") and len(j["curb"]) >= 3:
-        pad = shapely.Polygon([(x, y) for x, y, *_ in j["curb"]]).buffer(0.05)
+        raw_pad = shapely.Polygon([(x, y) for x, y, *_ in j["curb"]])
+        pad = raw_pad.buffer(0.05)
+        pad_loose = raw_pad.buffer(0.45)
+        inner = raw_pad.buffer(-0.12)
+        pad_in = inner if not inner.is_empty else raw_pad
     lines = []
     for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
         if a == b:
@@ -5608,8 +5616,28 @@ def _perimeter_lines(j, mouths):
         if chord < 0.3:
             continue
         line = road_network.hermite(p0, ua, p1, -ub, max(int(chord * 3), 8))
+        if island_r > 0.0:
+            # Roundabout: never cut across the central island. Push any inward dip radially
+            # outside the island + edge clearance.
+            d_cen = np.hypot(line[:, 0] - cx, line[:, 1] - cy)
+            min_r = island_r + EDGE_IN + EDGE_W / 2 + 0.25
+            inside = d_cen < min_r
+            if inside.any():
+                ang = np.arctan2(line[inside, 1] - cy, line[inside, 0] - cx)
+                line = line.copy()
+                line[inside, 0] = cx + np.cos(ang) * min_r
+                line[inside, 1] = cy + np.sin(ang) * min_r
         if pad is not None and not pad.contains(shapely.LineString(line)):
-            continue
+            if not pad_loose.contains(shapely.LineString(line)):
+                continue
+            # Slightly outside curb (e.g. 1-30 cm on a tight corner): pull offending points
+            # onto the inset pad boundary so the line stays cleanly on tarmac.
+            line = line.copy()
+            for idx_pt in range(1, len(line) - 1):
+                pt = shapely.Point(line[idx_pt, 0], line[idx_pt, 1])
+                if not pad_in.contains(pt):
+                    near = shapely.ops.nearest_points(pad_in, pt)[0]
+                    line[idx_pt, 0], line[idx_pt, 1] = near.x, near.y
         lines.append(line)
     return lines
 
@@ -5623,7 +5651,10 @@ def junction_markings(out):
     rounds = []
     if os.path.exists(os.path.join(SRC, "roundabouts.json")):
         with open(os.path.join(SRC, "roundabouts.json")) as f:
-            rounds = [(r["x"] / 100, r["y"] / 100) for r in json.load(f)]
+            rounds = [
+                (r["x"] / 100, r["y"] / 100, float(r.get("island", 1200.0)) / 100.0)
+                for r in json.load(f)
+            ]
     out.group("JunctionMarks", cull=30000, shadows=False)
     teeth, dashes, edges = 0, 0, 0
     for node, j in sorted(junctions.items()):
@@ -5632,9 +5663,12 @@ def junction_markings(out):
         mouths = [m for m in j["mouths"] if m["surface"] in ("asphalt", "trail")]
         if len(mouths) < 2:
             continue
-        round_ = bool(j.get("round")) or any(
-            math.hypot(j["xyz"][0] - x, j["xyz"][1] - y) < 2.0 for x, y in rounds
-        )
+        island_r = 0.0
+        for rx, ry, rr in rounds:
+            if math.hypot(j["xyz"][0] - rx, j["xyz"][1] - ry) < 2.0:
+                island_r = rr
+                break
+        round_ = bool(j.get("round")) or island_r > 0.0
         major_ = _major_pair(mouths, round_)
         major = set(major_[1:]) if major_ else set()
         pair = major_[1:] if major_ and major_[0] < THROUGH_SLACK else None
@@ -5680,13 +5714,18 @@ def junction_markings(out):
                     dashes += 1
                 t += on + off
         # The roads' solid edge lines run on round the pad's perimeter: from each road's edge line
-        # to the next road's round every corner, and straight across a side no road opens from,
-        # as at a real junction (the user, 27 Nov: lines inside the junctions, at least round the
-        # edge; Gemini: shoulders that stopped dead at every junction). Only where the roads
-        # keep edge lines, and not at a roundabout, whose ring the corners would cut across.
-        if j.get("wear", 0.0) < EDGE_WEAR and not round_:
-            for line in _perimeter_lines(j, mouths):
+        # to the next road's round every corner, and straight across a side no road opens from.
+        # At a roundabout (e.g. J606_N), draw both the outer corner edge lines (deflected cleanly
+        # around the island) and a continuous circular edge ring around the central island.
+        if j.get("wear", 0.0) < EDGE_WEAR:
+            for line in _perimeter_lines(j, mouths, island_r if round_ else 0.0):
                 _strip(part, j, origin, line, EDGE_W)
+                edges += 1
+            if round_ and island_r > 0.0:
+                r_ring = island_r + EDGE_IN + EDGE_W / 2
+                ang = np.linspace(0.0, 2.0 * math.pi, 73)
+                ring_line = np.column_stack([cx + np.cos(ang) * r_ring, cy + np.sin(ang) * r_ring])
+                _strip(part, j, origin, ring_line, EDGE_W)
                 edges += 1
         if not part.indices:
             continue

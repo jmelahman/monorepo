@@ -32,13 +32,16 @@ def road_pieces(
     spread=1.7,
     no_edge=None,
     no_line=None,
+    cross_slope=None,
 ):
     """The road as meshes, one per `piece` centreline points (a metre apart), each in world
     coordinates. `centre` is (x, y, z) in cm; UVs are in metres, u across and v along, for
     markings later. A closed road joins its end to its start. Vertex colour stores:
     - R: `wear`, 0 (kept like new) to 1 (old country tarmac); default 1;
     - G: `no_edge` ((left, right) masks, 0..1) breaking the solid edge line at junction mouths;
-    - B: `no_line` (0..1) fading all paint lines at branch ends so markings never intersect."""
+    - B: `no_line` (0..1) fading all paint lines at branch ends so markings never intersect.
+    `cross_slope` (per-point dz/doff along `side`) tilts the cross-section to meet sloped
+    junction pads flush with zero vertical step."""
     across = section(half, bank, spread)
     points = list(centre) + ([centre[0]] if closed else [])
     pieces = []
@@ -54,6 +57,7 @@ def road_pieces(
             nl = 0.0 if no_line is None else float(no_line[idx])
             ne_l = 0.0 if no_edge is None else float(no_edge[0][idx])
             ne_r = 0.0 if no_edge is None else float(no_edge[1][idx])
+            cs = 0.0 if cross_slope is None else float(cross_slope[idx])
             a = points[k - 1] if k > 0 else (points[-2] if closed else points[0])
             b = points[k + 1] if k + 1 < len(points) else (points[1] if closed else points[-1])
             dx, dy = b[0] - a[0], b[1] - a[1]
@@ -63,7 +67,11 @@ def road_pieces(
             rows.append(
                 [
                     part.vertex(
-                        (x + side[0] * off, y + side[1] * off, z + dz),
+                        (
+                            x + side[0] * off,
+                            y + side[1] * off,
+                            z + dz + cs * max(-half, min(half, off)),
+                        ),
                         (0, 0, 1),
                         (off / 100.0, k * 1.0),
                         (w, ne_l if off < 0 else (ne_r if off > 0 else 0.0), nl, 1.0),

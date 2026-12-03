@@ -1538,6 +1538,7 @@ def mesh_run(
     sand=None,
     lift=None,
     deck=None,
+    cross_slope=None,
 ):
     """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A
     bridge span where `deck` (a mask per point) holds is the raised trail's deck, built as the
@@ -1566,6 +1567,7 @@ def mesh_run(
                         None,
                         lift,
                         deck,
+                        cross_slope,
                     )
                 start = None
         return
@@ -1576,6 +1578,7 @@ def mesh_run(
             here = "trail" if deck is not None and deck[idxs[len(idxs) // 2]] else "bridge"
         run = [(x, y, z - sink) for x, y, z in (centre[k] for k in idxs)]
         worn = None if wear is None else [wear[k] for k in idxs]
+        cs = None if cross_slope is None else [float(cross_slope[k]) for k in idxs]
         path = here == "path"
         if path:
             up = [0.0] * len(idxs) if lift is None else [float(lift[k]) for k in idxs]
@@ -1585,7 +1588,9 @@ def mesh_run(
         # Asphalt roads get a gentler 2.4 (~22 deg) shoulder skirt so raised coastal/desert
         # stretches (ride_05_the coast) don't read as sharp triangular levees; paths keep 1.7.
         spread = PATH_SPREAD if path else 2.4
-        for piece in road_mesh.road_pieces(run, half, False, PIECE, bank, worn, spread):
+        for piece in road_mesh.road_pieces(
+            run, half, False, PIECE, bank, worn, spread, cross_slope=cs
+        ):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
 
@@ -2579,10 +2584,27 @@ def main():
         wear = road_wear(plan, e.xyz, e.bridge, closed=False)
         s = np.arange(n, dtype=float)
         lift = np.zeros(n)
+        cross_slope = np.zeros(n)
+        # Road tangent per point (matches road_mesh.road_pieces side vector: (dy, -dx) / len)
+        prev_xy = np.vstack([e.xyz[0:1, :2], e.xyz[:-1, :2]])
+        next_xy = np.vstack([e.xyz[1:, :2], e.xyz[-1:, :2]])
+        dxy = next_xy - prev_xy
+        if k0 + 1 < n:
+            dxy[k0] = e.xyz[k0 + 1, :2] - e.xyz[k0, :2]
+        if k1 - 1 >= 0:
+            dxy[k1] = e.xyz[k1, :2] - e.xyz[k1 - 1, :2]
+        dlen = np.maximum(np.hypot(dxy[:, 0], dxy[:, 1]), 1e-6)
+        side_x, side_y = dxy[:, 1] / dlen, -dxy[:, 0] / dlen
         for end, at in (("a", k0), ("b", k1)):
             node = e.a if end == "a" else e.b
             if node in pads and not pad_path[node]:
                 lift = np.maximum(lift, mi.smoothstep(10.0, 0.0, np.abs(s - at)))
+            if node in net.planes:
+                _z0, gx, gy = net.planes[node]
+                # Ease cross-slope over 12 m into the junction plane so road edges meet the pad
+                # flush at every mouth (fixes 5-8 cm scissors gaps at sloped Harbor junctions).
+                w_cs = mi.smoothstep(12.0, 0.0, np.abs(s - at))
+                cross_slope += w_cs * (gx * side_x + gy * side_y)
         each = ekind[eid]
         runs, start = [], k0
         for k in range(k0 + 1, k1 + 1):
@@ -2594,7 +2616,18 @@ def main():
             deck = None if raise_by[eid] is None else (raise_by[eid] > DECK_FILL) & ~e.bridge
             decked = e.bridge if deck is None else e.bridge | deck
             mesh_run(
-                centre, a, b, kind, edge_spans(decked), count, 0.0, wear, esand[eid], lift, deck
+                centre,
+                a,
+                b,
+                kind,
+                edge_spans(decked),
+                count,
+                0.0,
+                wear,
+                esand[eid],
+                lift,
+                deck,
+                cross_slope,
             )
     # Each junction's pad.
     pad_wear = {}
@@ -2605,7 +2638,9 @@ def main():
         for i, end in net.incident(n):
             e = net.edges[i]
             wear.append(road_wear(plan, e.xyz, e.bridge, closed=False)[0 if end == "a" else -1])
-        sink = PATH_SINK - 2 if pad_path[n] else -2.0  # the edges' +2 cm, less a path's sink
+        # road_mesh.section puts tarmac 2 cm below `centre` (+2 cm), so road tarmac sits at
+        # e.xyz.z + 0 cm (asphalt) or - PATH_SINK (path). Match exactly so there is no 2 cm lip.
+        sink = PATH_SINK if pad_path[n] else 0.0
         pad_wear[n] = float(np.mean(wear))
         mesh = net.pad_mesh(n, half, pad_wear[n], sink, BANK, PATH_SPREAD if pad_path[n] else 2.4)
         mesh.write(f"{OUT}/road_{surface}_{count[surface]:03d}.gltf")
@@ -2614,9 +2649,20 @@ def main():
         dressing = trail_dressing(line, trail_mask(plan, line), bridge_spans(bridge))
         for key, items in deck_rails(net, raise_by).items():
             dressing[key] += items
-        wide = unary_union([p.buffer(1.0) for p in pads.values()])
+        # Fill roundabout interior holes (shapely.Polygon(p.exterior)) so viaduct deck rails
+        # running to the node centre (e.g. J606_N) are stripped across the entire roundabout pad.
+        wide = unary_union([shapely.Polygon(p.exterior).buffer(1.5) for p in pads.values()])
         dressing["lamps"] = [
             q for q in dressing["lamps"] if not wide.contains(Point(q[0] / 100, q[1] / 100))
+        ]
+        dressing["posts"] = [
+            q for q in dressing["posts"] if not wide.contains(Point(q[0] / 100, q[1] / 100))
+        ]
+        dressing["spans"] = [
+            s
+            for s in dressing["spans"]
+            if not wide.contains(Point(s[0] / 100, s[1] / 100))
+            and not wide.contains(Point(s[3] / 100, s[4] / 100))
         ]
         if town is not None:
             # The town's own lamps light its street; the trail's on that side would stand in
