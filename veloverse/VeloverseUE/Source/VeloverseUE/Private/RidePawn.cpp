@@ -2460,9 +2460,9 @@ void ARidePawn::Place()
 	const float FrameYaw = SmoothFrameYaw;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
 	// Road mesh top sits 2 cm below Track->Centre on asphalt (road_mesh.section) and an extra
-	// 10 cm lower on dirt paths (make_world_level.PATH_SINK): ground the tires flush so the bike's
+	// 2 cm lower on dirt paths (make_world_level.PATH_SINK): ground the tires flush so the bike's
 	// shadow never detaches on dirt or tarmac.
-	const float SurfaceDropCm = 2.0f + 10.0f * DirtCenterBlend;
+	const float SurfaceDropCm = 2.0f + 2.0f * DirtCenterBlend;
 	BikeAt.Z = RoadPos.Z - SurfaceDropCm;
 	if (Seen != ERideView::Chase)
 	{

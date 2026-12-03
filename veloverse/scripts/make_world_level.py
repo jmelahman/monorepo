@@ -101,11 +101,9 @@ MIN_STRETCH = 1500.0  # m: shorter biome runs join neighbour (keeps Harbor & Coa
 # A route adds to the carved and meshed road if more than COVER_GAP of its metres lie over
 # COVER_FAR m from the routes already taken (covering()).
 COVER_FAR, COVER_GAP = 6.0, 200
-# The dirt path sits this far (cm) lower than the tarmac would, near flush with its bed (15 cm
-# under the line). Its bank skirt stays at about 30 degrees: laid at 15 (3.7) it barely softened
-# the sand's crease and its 3 m of skirt covered the grass's roots, a bare strip beside the
-# path (road_kept, v118).
-PATH_SINK, PATH_SPREAD = 10.0, 1.7
+# The dirt path sits 2 cm lower than tarmac (-4 cm total vs centre), staying 10 cm clear above
+# clear_points' -14 cm terrain bed so 7 m landscape triangles never poke through and bury dirt.
+PATH_SINK, PATH_SPREAD = 2.0, 1.7
 # The road's surface by stretch: asphalt near people, a compacted dirt path in the remote
 # country (the user, 11 Nov: "it should stay a path in the more remote regions").
 REMOTE = {"Mountain", "Heath", "Desert"}
@@ -354,7 +352,7 @@ def clear_road(h, line, below=0.1, rounds=8, closed=True):
     clear_points(h, p, np.tile(z, len(offsets)), below, rounds)
 
 
-def clear_points(h, p, z, below=0.1, rounds=8):
+def clear_points(h, p, z, below=0.14, rounds=8):
     """Drops the ground's cells under points `p` ((n, 2) m) until it's `below` m under `z`."""
     top = z - below
     c, r = p[:, 0] / SPACING + HALF, p[:, 1] / SPACING + HALF
