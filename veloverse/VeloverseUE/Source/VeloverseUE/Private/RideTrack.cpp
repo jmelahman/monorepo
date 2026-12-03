@@ -55,11 +55,18 @@ void URideTrack::At(float S, FVector& OutPosition, float& OutYaw) const
 	               (-3.f * T3 + 3.f * T2 + 3.f * T + 1.f) * P2 +
 	               T3 * P3) *
 	              (1.f / 6.f);
-	// Analytic C1-continuous tangent of the C2 cubic B-spline (zero piecewise-linear kinks).
-	const FVector Along = (-0.5f * U * U) * P0 +
-	                      (1.5f * T2 - 2.f * T) * P1 +
-	                      (-1.5f * T2 + T + 0.5f) * P2 +
-	                      (0.5f * T2) * P3;
+	// C2-continuous uniform cubic B-spline of 10 m chords for OutYaw: 5x less sensitive to
+	// 1 cm polyline quantization than a 2 m derivative, eliminating rhythmic 1 m lateral
+	// jogs in Point(S, Lateral) and bike FrameYaw on straight roads.
+	auto Chord = [this](int32 K)
+	{
+		return Centre[Index(K + 5)] - Centre[Index(K - 5)];
+	};
+	const FVector Along = (U * U * U * Chord(I - 1) +
+	                       (3.f * T3 - 6.f * T2 + 4.f) * Chord(I) +
+	                       (-3.f * T3 + 3.f * T2 + 3.f * T + 1.f) * Chord(I + 1) +
+	                       T3 * Chord(I + 2)) *
+	                      (1.f / 6.f);
 	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X));
 }
 

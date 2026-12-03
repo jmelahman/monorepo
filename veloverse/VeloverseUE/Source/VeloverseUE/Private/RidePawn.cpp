@@ -2423,14 +2423,16 @@ void ARidePawn::Place()
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
 	// True road grade pitch at the bike so the front wheel never dips into the tarmac.
 	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
-	// Two-wheel kinematic alignment: place the rear contact patch on the smooth C2 ridden line
-	// and point the frame directly at the front contact patch one wheelbase (98.8 cm) ahead so
-	// both wheels track the curve cleanly with zero rear-wheel fishtailing.
+	// Frame heading from the smooth 10 m C2 B-spline tangent at the rear contact patch plus
+	// instantaneous lateral apex angle (avoids finite-differencing two 100 cm-offset Point()
+	// calls across a 98.8 cm wheelbase, which amplified 1 cm quantization into rhythmic full-bike
+	// fishtailing even on straight roads with Motion Off).
 	const float SRear = On->Wrap(S + RearContactX);
-	const float SFront = On->Wrap(SRear + 98.8f);
 	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
-	const FVector FrontTrack = On->Point(SFront, RideLine(*On, SFront) + PassShift + ApexSlope * 98.8f, 0.f);
-	const float TargetFrameYaw = FMath::RadiansToDegrees(FMath::Atan2(FrontTrack.Y - RearTrack.Y, FrontTrack.X - RearTrack.X));
+	FVector RearCenterUnused;
+	float RearRoadYaw = 0.f;
+	On->At(SRear, RearCenterUnused, RearRoadYaw);
+	const float TargetFrameYaw = RearRoadYaw + FMath::RadiansToDegrees(FMath::Atan(ApexSlope));
 	if (!bFrameYawSet || Dt <= 0.f)
 	{
 		SmoothFrameYaw = TargetFrameYaw;
@@ -2439,9 +2441,7 @@ void ARidePawn::Place()
 	else
 	{
 		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
-		// C2 cubic B-spline makes TargetFrameYaw smooth already; light 0.04 s damping keeps
-		// turns crisp without crabbing or lagging the rear wheel.
-		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.04f)));
+		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
 	}
 	const float FrameYaw = SmoothFrameYaw;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
