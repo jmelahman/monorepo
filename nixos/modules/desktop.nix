@@ -127,6 +127,7 @@
       '';
     })
     pianobar
+    python3
     slurp
     waybar
     wl-clipboard
