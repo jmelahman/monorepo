@@ -73,6 +73,9 @@ ROCK_PACK = "/Game/Rock_Pack/Mesh/Low"
 DZ_TREES = "/Game/DZ_Assets/DZ_Trees/Meshes"
 EURO_PROPS = "/Game/European_Col_Traffic_Props_vol2/Meshes"
 DEKO_PROPS = "/Game/Deko_MatrixDemo/City/Meshes"
+CITY_PROPS = "/Game/ModernCityEnvironment01/Meshes"
+MEADOW_FLOWERS = "/Game/PN_MeadowFlowers/Meshes/flowerMesh"
+COAST_FOLIAGE = "/Game/Coast_Dunes_Environment_Set/Foliage/Meshes"
 
 
 # Rocks by biome: (mesh path, its size m, scale range, nearest to the
@@ -2747,8 +2750,10 @@ def harbour(out, g, bio, road, rng, taken):
             ]
         line = road.hub if road.hub is not None else road.line
         bench = f"{EURO_PROPS}/SM_TP2_Bench"
+        bench_alt = f"{CITY_PROPS}/SM_Bench01"
         trash_can = f"{EURO_PROPS}/SM_TP2_Trashcan"
         bollard = f"{EURO_PROPS}/SM_TP2_Bollard_1"
+        out.group("HarbourClutter", cull=35000, shadows=False)
         revetment = ms("urban", "modular_concrete_median")
         stone_wall = ms("coast", "mossy_stone_wall")
         revet_spots = []
@@ -2842,7 +2847,8 @@ def harbour(out, g, bio, road, rng, taken):
                                 )
                                 revet_spots.append((rx, ry))
                             break
-                    # Lake-side park bench + bollard pairs facing the water (~45 m spacing).
+                    # Lake-side park bench + bin pairs facing the water (~45 m spacing).
+                    # Clamp to trail height so benches never drop beneath the promenade deck.
                     bx, by = px + nx * side * 3.8, py + ny * side * 3.8
                     if (
                         road.dist(bx, by) > 3.1
@@ -2852,17 +2858,20 @@ def harbour(out, g, bio, road, rng, taken):
                         )
                     ):
                         byaw = yaw0 + (0.0 if side < 0 else 180.0)
-                        out.add("HarbourProps", bench, bx, by, float(g.z(bx, by)) - 0.04, byaw, 1.0)
+                        bz = max(float(g.z(bx, by)), float(g.z(px, py))) - 0.02
+                        bmesh = bench if len(bench_spots) % 3 else bench_alt
+                        out.add("HarbourProps", bmesh, bx, by, bz, byaw, 1.0)
                         tx2, ty2 = bx + (tx / norm_t) * 2.1, by + (ty / norm_t) * 2.1
                         if g.z(tx2, ty2) > 0.8:
+                            tz = max(float(g.z(tx2, ty2)), float(g.z(px, py))) - 0.02
                             out.add(
-                                "HarbourProps",
+                                "HarbourClutter",
                                 trash_can,
                                 tx2,
                                 ty2,
-                                float(g.z(tx2, ty2)) - 0.02,
+                                tz,
                                 byaw,
-                                1.6,
+                                1.0,
                             )
                         bench_spots.append((px, py))
                     # Keep the lake side open park grass + shrubs + spaced boardwalk overlooks
@@ -2881,14 +2890,15 @@ def harbour(out, g, bio, road, rng, taken):
                                 lx = px + nx * side * 3.0 + (tx / norm_t) * bsign
                                 ly = py + ny * side * 3.0 + (ty / norm_t) * bsign
                                 if g.z(lx, ly) > 0.8:
+                                    lz = max(float(g.z(lx, ly)), float(g.z(px, py))) - 0.02
                                     out.add(
-                                        "HarbourProps",
+                                        "HarbourClutter",
                                         bollard,
                                         lx,
                                         ly,
-                                        float(g.z(lx, ly)) - 0.03,
+                                        lz,
                                         yaw0,
-                                        1.05,
+                                        1.0,
                                     )
                             overlooks.append((px, py))
                             taken.append((ox, oy, 7.0))
@@ -2904,18 +2914,19 @@ def harbour(out, g, bio, road, rng, taken):
                     and rng.random() < 0.70
                 ):
                     byaw = yaw0 + (0.0 if side < 0 else 180.0)
-                    out.add("HarbourProps", bench, bx, by, float(g.z(bx, by)) - 0.04, byaw, 1.0)
+                    bmesh = bench if len(bench_spots) % 3 else bench_alt
+                    out.add("HarbourProps", bmesh, bx, by, float(g.z(bx, by)) - 0.02, byaw, 1.0)
                     if rng.random() < 0.6:
                         tx2, ty2 = bx + (tx / norm_t) * 2.1, by + (ty / norm_t) * 2.1
                         if g.z(tx2, ty2) > 0.9:
                             out.add(
-                                "HarbourProps",
+                                "HarbourClutter",
                                 trash_can,
                                 tx2,
                                 ty2,
                                 float(g.z(tx2, ty2)) - 0.02,
                                 byaw,
-                                1.6,
+                                1.0,
                             )
                     bench_spots.append((px, py))
 
@@ -6091,6 +6102,112 @@ def tree_feet(out, g, road, rng):
     print(f"tree_feet: {placed} pieces")
 
 
+def fab_foliage(out, g, bio, road, rng):
+    """3D wildflowers (PN_MeadowFlowers) on The Moor / meadows and coastal bluff grass + wild
+    roses (Coast_Dunes) along Big Sur & island shorelines. Placed via exact road.dist (>3 m)
+    with shadows=False and 70-90 m cull so nothing ever sprouts on tarmac or costs VSM shadows."""
+    flowers = [
+        f"{MEADOW_FLOWERS}/flower_{k:02d}_{v:02d}" for k in (1, 2, 5, 8) for v in (1, 2, 3, 4)
+    ]
+    beach_grass = [f"{COAST_FOLIAGE}/SM_beach_grass_01_{v}" for v in (1, 2, 3, 4)]
+    beach_roses = [
+        f"{COAST_FOLIAGE}/SM_beach_rose_{v:02d}_with_{c}_flowers"
+        for v in (1, 2)
+        for c in ("pink", "white")
+    ]
+    out.group("FabWildflowers", cull=7000, shadows=False)
+    out.group("FabCoastFoliage", cull=9000, shadows=False)
+
+    pts = road.tree.data  # every 5 m along all roads
+    # Exclude Harbor urban lakefront & city core so wildflowers stay rural/coastal.
+    shore_d = road.shore.query(pts)[0] if road.shore is not None else np.full(len(pts), 999.0)
+    rural = shore_d > 55.0
+
+    # 1. 3D Meadow Wildflowers on The Moor (heath), meadows, and open forest verges.
+    rpts = pts[rural]
+    biomes = bio.best(rpts[:, 0], rpts[:, 1])
+    inland = g.at(g.inland, rpts[:, 0], rpts[:, 1])
+
+    # Organic wildflower clusters: denser on The Moor (heath) and meadows, lighter in forest.
+    n_flw = 0
+    for idx in range(0, len(rpts), 2):
+        b = biomes[idx]
+        if b not in ("heath", "meadow", "forest"):
+            continue
+        chance = 0.55 if b == "heath" else (0.35 if b == "meadow" else 0.14)
+        if rng.random() > chance:
+            continue
+        cx, cy = rpts[idx]
+        ang = rng.uniform(0, 2 * math.pi)
+        dist = rng.uniform(4.2, 16.0)
+        bx, by = cx + math.cos(ang) * dist, cy + math.sin(ang) * dist
+        # 4-8 stems per natural wildflower drift
+        k = int(rng.integers(4, 9))
+        ox = bx + rng.normal(0.0, 1.4, k)
+        oy = by + rng.normal(0.0, 1.4, k)
+        rd = road.dist(ox, oy)
+        oz = g.z(ox, oy)
+        sl = g.at(g.slope, ox, oy)
+        ok = (rd > 3.0) & (oz > 1.5) & (sl < 0.70)
+        if not np.any(ok):
+            continue
+        # Pick 1-2 species per drift so patches read naturally instead of random confetti.
+        sp_a = flowers[int(rng.integers(len(flowers)))]
+        sp_b = flowers[int(rng.integers(len(flowers)))]
+        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            mesh = sp_a if rng.random() < 0.7 else sp_b
+            sc = float(rng.uniform(0.9, 1.45))
+            out.add(
+                "FabWildflowers",
+                mesh,
+                float(x),
+                float(y),
+                float(z) - 0.02,
+                float(rng.uniform(0, 360)),
+                sc,
+            )
+            n_flw += 1
+
+    # 2. Coastal bluff grass & wild beach roses near the sea (Big Sur cliffs & headlands).
+    n_cg, n_cr = 0, 0
+    coast_idx = np.where((inland < 95.0) & ~np.isin(biomes, ("snow", "desert")))[0]
+    for idx in coast_idx[::2]:
+        cx, cy = rpts[idx]
+        # 3-6 beach grass tufts + occasional wild coastal rose bush per bluff sample
+        k = int(rng.integers(3, 7))
+        ang = rng.uniform(0, 2 * math.pi, k)
+        dist = rng.uniform(3.5, 22.0, k)
+        ox = cx + np.cos(ang) * dist
+        oy = cy + np.sin(ang) * dist
+        rd = road.dist(ox, oy)
+        oz = g.z(ox, oy)
+        sl = g.at(g.slope, ox, oy)
+        ok = (rd > 3.2) & (oz > 1.2) & (sl < 0.85)
+        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            if rng.random() < 0.22:
+                mesh = beach_roses[int(rng.integers(len(beach_roses)))]
+                sc = float(rng.uniform(0.75, 1.25))
+                n_cr += 1
+            else:
+                mesh = beach_grass[int(rng.integers(len(beach_grass)))]
+                sc = float(rng.uniform(0.8, 1.35))
+                n_cg += 1
+            out.add(
+                "FabCoastFoliage",
+                mesh,
+                float(x),
+                float(y),
+                float(z) - 0.05,
+                float(rng.uniform(0, 360)),
+                sc,
+            )
+
+    print(
+        f"fab_foliage: {n_flw} wildflowers, {n_cg} coastal grass, {n_cr} beach roses",
+        flush=True,
+    )
+
+
 def main():
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
@@ -6126,6 +6243,7 @@ def main():
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
+    fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 21))
     birch_view(out, g, road)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
