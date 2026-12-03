@@ -1823,7 +1823,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const bool bSideCharts = TotalW >= 1160.f;
 	const float DistX = Margin;
 	const float DistY = CurY;
-	const float DistW = bSideCharts ? FMath::RoundToFloat((TotalW - Gap) * 0.505f) : TotalW;
+	const float DistW = bSideCharts ? FMath::RoundToFloat((TotalW - Gap) * 0.50f) : TotalW;
 	const float CurveX = bSideCharts ? (DistX + DistW + Gap) : Margin;
 	const float CurveY = bSideCharts ? CurY : (CurY + ChartH + Gap);
 	const float CurveW = bSideCharts ? (TotalW - Gap - DistW) : TotalW;
@@ -3726,7 +3726,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 {
 	const FPainter& P = C.P;
 	const ARidePawn* Pawn = C.Pawn;
-	const float Gap = 20.f;
+	const float Gap = 24.f;
 	const float WeightKg = Pawn && Pawn->Profile.WeightKg > 20.f ? Pawn->Profile.WeightKg : 80.f;
 
 	P.Out.PushClip(FSlateClippingZone(
@@ -3819,7 +3819,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 	}
 
 	// Row 1: Pw:Hr Heart-Rate Drift chart + Efficiency Factor trend (side-by-side >= 1160, else stacked).
-	const float Row1H = 352.f;
+	const float Row1H = 372.f;
 	const bool bSide = TotalW >= 1160.f;
 	const float LeftW = bSide ? FMath::RoundToFloat((TotalW - Gap) * 0.50f) : TotalW;
 	const float RightX = bSide ? (Margin + LeftW + Gap) : Margin;
@@ -3841,7 +3841,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 				DriftRides.Add(&Ar);
 			}
 		}
-		const float Gx = Margin + 68.f, Gw = FMath::Max(LeftW - 98.f, 160.f), Gy = CurY + 72.f, Gh = 224.f;
+		const float Gx = Margin + 68.f, Gw = FMath::Max(LeftW - 98.f, 160.f), Gy = CurY + 76.f, Gh = 238.f;
 		if (DriftRides.Num() == 0)
 		{
 			P.Text(Margin + LeftW * 0.5f, CurY + Row1H * 0.58f,
@@ -3906,7 +3906,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 				MaxEf = FMath::Max(MaxEf, Ar.Ef);
 			}
 		}
-		const float Gx = RightX + 68.f, Gw = FMath::Max(RightW - 98.f, 160.f), Gy = RightY + 72.f, Gh = 224.f;
+		const float Gx = RightX + 68.f, Gw = FMath::Max(RightW - 98.f, 160.f), Gy = RightY + 76.f, Gh = 238.f;
 		if (EfRides.Num() == 0)
 		{
 			P.Text(RightX + RightW * 0.5f, RightY + Row1H * 0.58f,
@@ -3949,7 +3949,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 
 	// Row 2: W/kg Peak Power Profile + 3-Zone Polarized/Pyramidal Distribution.
 	const float Row2Y = RightY + Row1H + Gap;
-	const float Row2H = 344.f;
+	const float Row2H = 352.f;
 	const float R2RightY = bSide ? Row2Y : (Row2Y + Row2H + Gap);
 
 	// Card 2A: W/kg Power Profile & Rider Phenotype.
@@ -4087,7 +4087,7 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		P.Text(Tx + 12.f, Mid(Ty + 15.f, 13.f), HoverTip, Tf, Ink);
 	}
 
-	const float ContentBottomUnscrolled = (R2RightY + ScrollY) + Row2H + 8.f;
+	const float ContentBottomUnscrolled = (R2RightY + ScrollY) + Row2H + 12.f;
 	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 	P.Out.PopClip();
 
