@@ -5714,19 +5714,20 @@ def junction_markings(out):
                     dashes += 1
                 t += on + off
         # The roads' solid edge lines run on round the pad's perimeter: from each road's edge line
-        # to the next road's round every corner, and straight across a side no road opens from.
-        # At a roundabout (e.g. J606_N), draw both the outer corner edge lines (deflected cleanly
-        # around the island) and a continuous circular edge ring around the central island.
+        # to the next road's round every corner. At a roundabout (e.g. J606_N), skip the Hermite
+        # chords (which cut across the circulating lane) and paint one clean circular edge ring
+        # around the central island instead.
         if j.get("wear", 0.0) < EDGE_WEAR:
-            for line in _perimeter_lines(j, mouths, island_r if round_ else 0.0):
-                _strip(part, j, origin, line, EDGE_W)
-                edges += 1
             if round_ and island_r > 0.0:
                 r_ring = island_r + EDGE_IN + EDGE_W / 2
                 ang = np.linspace(0.0, 2.0 * math.pi, 73)
                 ring_line = np.column_stack([cx + np.cos(ang) * r_ring, cy + np.sin(ang) * r_ring])
                 _strip(part, j, origin, ring_line, EDGE_W)
                 edges += 1
+            elif not round_:
+                for line in _perimeter_lines(j, mouths):
+                    _strip(part, j, origin, line, EDGE_W)
+                    edges += 1
         if not part.indices:
             continue
         name = f"junction_marks_{node.lower()}"
