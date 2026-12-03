@@ -1899,6 +1899,9 @@ void ARidePawn::ResetMotion()
 	Motion = 0.f;
 	Sway = 0.f;
 	RockAmp = 0.f;
+	SmoothFtpRatio = 0.f;
+	BikeLiftSm = 0.f;
+	BikeJudderSm = 0.f;
 	Lean = 0.f;
 	SteerCurve = 0.f;
 	Steer = 0.f;
@@ -2140,9 +2143,11 @@ void ARidePawn::Place()
 		{
 			Crank = FMath::Fmod(Crank + 2.f * PI * Rpm / 60.f * Dt, 2.f * PI * 100.f);
 		}
-		// FTP-relative effort curve: steady & calm in Zone 1-2 so the bike computer stays rock-solid,
-		// ramping progressively through Tempo/Threshold/VO2 and snapping alive in out-of-saddle sprints.
-		const float FtpRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Ftp, 100.f) : 0.f;
+		// Smoothed FTP-relative effort curve (tau = 1.0s) so raw trainer power noise never jitters
+		// bike rock: calm in Zone 1-2 for computer focus, ramping through Tempo/VO2, distinct sprint throw.
+		const float RawFtpRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Ftp, 100.f) : 0.f;
+		SmoothFtpRatio = FMath::Lerp(SmoothFtpRatio, RawFtpRatio, 1.f - FMath::Exp(-Dt / 1.0f));
+		const float FtpRatio = SmoothFtpRatio;
 		const float Effort = bMoving
 		    ? (FtpRatio < 0.75f
 		           ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.12f, 0.32f), FtpRatio)
@@ -2161,28 +2166,26 @@ void ARidePawn::Place()
 		RiderEffort = PinnedEffort >= 0.f ? EffortWant : FMath::Lerp(RiderEffort, EffortWant, 1.f - FMath::Exp(-Dt / 1.5f));
 		RawPedalBob = Sway * (0.9f * FMath::Sin(2.f * Crank) + 0.3f * FMath::Sin(0.37f * Crank + 1.f));
 		// Zone-aware bike rock & handlebar weave:
-		// - Zone 1-2 (<=75% FTP): minimal rock (<=0.22 deg) & weave (<=0.08 deg) for easy computer reading.
-		// - Tempo..VO2 (75-125% FTP): progressive torque & grade rock (0.22-1.45 deg + climb grade).
-		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, 1.8 deg bar weave, snappy tau).
-		const float TorqueRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Rpm, 40.f) : 0.f;
+		// - Zone 1-2 (<=75% FTP): minimal rock (<=0.22 deg) for easy computer reading.
+		// - Tempo..VO2 (75-125% FTP): progressive rock (0.22-1.45 deg + climb grade).
+		// - Sprint (>125% FTP): distinct out-of-saddle throw (up to 4.5 deg rock, gentle +0.6 deg into-lean weave).
 		const float ZoneRock = FtpRatio < 0.75f
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 0.75f), FVector2f(0.f, 0.22f), FtpRatio)
 		    : FMath::GetMappedRangeValueClamped(FVector2f(0.75f, 1.25f), FVector2f(0.22f, 1.45f), FtpRatio);
 		const float SprintBoost = FMath::GetMappedRangeValueClamped(FVector2f(1.25f, 2.10f), FVector2f(0.f, 2.45f), FtpRatio);
-		const float GradeRock = (Grade > 0.03f && TorqueRatio > 0.f)
+		const float GradeRock = (Grade > 0.03f && FtpRatio > 0.05f)
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.03f, 0.12f), FVector2f(0.f, 0.95f), Grade) *
 		      FMath::Clamp(FtpRatio / 0.85f, 0.f, 1.2f)
 		    : 0.f;
 		const float RockWant = bMoving ? FMath::Clamp(ZoneRock + GradeRock + SprintBoost, 0.f, 4.5f) : 0.f;
-		const float RockTau = FtpRatio > 1.25f ? 0.28f : 0.65f;
+		const float RockTau = RockWant > RockAmp ? 0.40f : 0.90f;
 		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / RockTau));
 		const float Vary = 0.85f + 0.2f * FMath::PerlinNoise1D(S / 900.f + 5.f);
 		const float CrankSin = FMath::Sin(Crank);
 		RawPedalRock = RockAmp * Vary * CrankSin + Sway * 0.12f * FMath::PerlinNoise1D(S / 300.f + 2.f);
-		const float WeaveAmp = RockAmp < 1.5f
-		    ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, 1.5f), FVector2f(0.f, 0.60f), RockAmp)
-		    : FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.60f, 1.80f), RockAmp);
-		SteerWeave = -BikeScale * WeaveAmp * CrankSin;
+		// Bars steer gently INTO the lean (matching real bike trail geometry) rather than counter-fishtailing.
+		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 4.5f), FVector2f(0.f, 0.60f), RockAmp);
+		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * CrankSin;
 		RawTurn = Sway * 0.12f * FMath::PerlinNoise1D(S / 600.f + 9.f);
 		// The road through the bike: a judder tied to the distance, so it quickens with the speed and
 		// stops with the bike. Noise over 0.6 m and 2.3 m (13 and 3.5 Hz at 30 km/h), about half a
@@ -2346,11 +2349,15 @@ void ARidePawn::Place()
 		Bike->SetWorldLocationAndRotation(RoadPos, Head.Quaternion());
 		return;
 	}
-	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), decoupled from head stabilization.
-	const float BikeLiftZ = BikeScale * (0.25f * RawPedalBob + RawRoadBob);
-	const float BikeJudder = BikeScale * RawRoadJudder;
+	// Bike chassis physics (scaled by Profile.BikeSway / 100.f), low-passed (tau = 0.05s) so 17 Hz
+	// road noise doesn't buzz the handlebars against the neck-damped camera.
+	const float BodyEase = Dt > 0.f ? (1.f - FMath::Exp(-Dt / 0.05f)) : 1.f;
+	BikeLiftSm = FMath::Lerp(BikeLiftSm, BikeScale * (0.25f * RawPedalBob + RawRoadBob), BodyEase);
+	BikeJudderSm = FMath::Lerp(BikeJudderSm, BikeScale * RawRoadJudder, BodyEase);
+	const float BikeLiftZ = BikeLiftSm;
+	const float BikeJudder = BikeJudderSm;
 	const float BikeLean = BikeScale * Lean;
-	const float BikeRock = BikeScale * (RawPedalRock + RawRoadRoll);
+	const float BikeRock = FMath::Clamp(BikeScale * (RawPedalRock + RawRoadRoll), -5.f, 5.f);
 	const float BikeRoll = FMath::Clamp(BikeLean + BikeRock, -22.f, 22.f);
 	// Head transfer function (scaled by Profile.HeadSway / 100.f): vestibular horizon stabilization
 	// (~27% of bike roll, capped at +-3.5 deg) + neck-filtered vertical lift/judder + surge.
@@ -2363,15 +2370,17 @@ void ARidePawn::Place()
 	const float HeadRoll = FMath::Clamp(HeadScale * 0.27f * RawHeadRollSrc, -3.5f, 3.5f);
 	const FVector ForwardRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
+	// True road grade pitch at the bike so the front wheel never dips into the tarmac.
+	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
 	// A bike turns about its rear wheel, which follows the ridden line while the front leads.
-	// Use a 3 m centered chord across the 1 m polyline vertices + exponential yaw smoothing so
-	// bends never chatter/wobble from 30 cm chord kinks while still eliminating drift (1 Dec).
+	// Include ApexSlope across the 3 m chord so the frame turns smoothly into lateral apex shifts.
 	const float SRear = On->Wrap(S + RearContactX);
 	const float SRearBack = On->Wrap(SRear - 150.f);
 	const float SRearFwd = On->Wrap(SRear + 150.f);
+	const float ApexLead = ApexSlope * 150.f;
 	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
-	const FVector RearBackPt = On->Point(SRearBack, RideLine(*On, SRearBack) + PassShift, 0.f);
-	const FVector RearFwdPt = On->Point(SRearFwd, RideLine(*On, SRearFwd) + PassShift, 0.f);
+	const FVector RearBackPt = On->Point(SRearBack, RideLine(*On, SRearBack) + PassShift - ApexLead, 0.f);
+	const FVector RearFwdPt = On->Point(SRearFwd, RideLine(*On, SRearFwd) + PassShift + ApexLead, 0.f);
 	const float TargetFrameYaw = FMath::RadiansToDegrees(FMath::Atan2(RearFwdPt.Y - RearBackPt.Y, RearFwdPt.X - RearBackPt.X));
 	if (!bFrameYawSet || Dt <= 0.f)
 	{
@@ -2388,14 +2397,17 @@ void ARidePawn::Place()
 	BikeAt.Z = RoadPos.Z;
 	if (Seen != ERideView::Chase)
 	{
-		const FQuat BikeQuat = FRotator(Head.Pitch + BikeJudder, FrameYaw, BikeRoll).Quaternion();
+		const FQuat BikeQuat = FRotator(Tip + BikeJudder, FrameYaw, BikeRoll).Quaternion();
 		// Suppress high-frequency head judder, gaze lead, turn, and roll during Free Look so
 		// mouse panning stays silky smooth and never fights the user's aim.
 		const float FreeScale = bFreeLook ? 0.f : 1.f;
 		const float ViewGaze = (Seen == ERideView::Cockpit && !bFreeLook) ? GazeLead : 0.f;
+		// Over the bars, anchor camera yaw to FrameYaw + ViewGaze so the bars never look crabbed
+		// relative to the road ahead in tight bends.
+		const float ViewBaseYaw = (Seen == ERideView::Cockpit && bParts) ? FrameYaw : Head.Yaw;
 		const FQuat HeadQuat =
 		    FRotator(Head.Pitch + FreeScale * (ClimbPitch + HeadSurgePitch + HeadJudder),
-		             Head.Yaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
+		             ViewBaseYaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
 		        .Quaternion();
 		const FQuat CamQuat = HeadQuat * FRotator(LookPitch + CockpitTilt, LookYaw, 0.f).Quaternion();
 		if (Seen == ERideView::Cockpit && bParts)
@@ -2410,7 +2422,7 @@ void ARidePawn::Place()
 			// The eye rides the bike's corner lean but not its pedal rock: rocking about the tyre
 			// swung the eye ~7 cm sideways each stroke, which read as nauseating lateral sway (the
 			// user, 1 Dec). The bars and frame still rock beneath the view.
-			const FQuat EyeFrame = FRotator(Head.Pitch + BikeJudder, FrameYaw, FMath::Clamp(BikeLean, -22.f, 22.f)).Quaternion();
+			const FQuat EyeFrame = FRotator(Tip + BikeJudder, FrameYaw, FMath::Clamp(BikeLean, -22.f, 22.f)).Quaternion();
 			const FVector CamPos = BikeAt + EyeFrame.RotateVector(CameraInBike) +
 			                       FVector(0.f, 0.f, HeadLiftZ) + ForwardRoad * (FreeScale * HeadSurgeOffset);
 			SetActorLocationAndRotation(CamPos, CamQuat.Rotator());
@@ -2439,7 +2451,6 @@ void ARidePawn::Place()
 	// Behind: the bike on the road under the rider, leaning into the bend and tipped with the grade,
 	// while the chase camera uses spring-damped yaw lag (tau = 0.25s), smooth Aim without vertical
 	// road judder, subtle lateral Lean offset, and longitudinal surge lag.
-	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
 	const float ChaseBaseYaw = bFreeLook ? Head.Yaw : ChaseYaw;
 	const FRotator ChaseLook(Head.Pitch * ChaseGrade + LookPitch + ChaseTilt, ChaseBaseYaw + LookYaw, 0.f);
 	const FVector Aim = RoadPos + FVector(0.f, 0.f, ChaseAim) +
