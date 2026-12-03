@@ -5005,7 +5005,8 @@ def city(out, g, rng, taken):
                     counts[kind] = counts.get(kind, 0) + 1
                 # A gangway between, or a party wall.
                 at += width + (float(rng.uniform(1.0, 2.5)) if rng.random() < 0.35 else 0.15)
-    # Street furniture along the city avenues & core/collar curbs (Quixel Megascans props).
+    # Street furniture along the city avenues & core/collar curbs (Quixel Megascans +
+    # ModernCityEnvironment01 Wave 4 urban props).
     out.group("CityFurniture", cull=35000, shadows=True)
     furn_meshes = {
         "city_hydrant_a": ms("urban", "fire_hydrant_uh4ocfafa"),
@@ -5020,6 +5021,12 @@ def city(out, g, rng, taken):
         "city_bench": ms("urban", "park_bench_wood"),
         "city_bollard": ms("urban", "metal_bollard"),
         "city_bus_stop": "/Game/World/CityProps/bus_stop/bus_stop_LOD0",
+        "city_traffic_light": f"{CITY_PROPS}/SM_Traffic_Lamp_001",
+        "city_ped_lamp": f"{CITY_PROPS}/SM_Lamp_001",
+        "city_modern_bin": f"{CITY_PROPS}/SM_Bin_001",
+        "city_modern_bench_a": f"{CITY_PROPS}/SM_Bench01",
+        "city_modern_bench_b": f"{CITY_PROPS}/SM_Bench02",
+        "city_cafe_table": f"{CITY_PROPS}/SM_CafeTable01",
     }
     for k, m in furn_meshes.items():
         out.meshes.setdefault(k, m)
@@ -5163,10 +5170,20 @@ def city(out, g, rng, taken):
 
             # Corner props: hydrant near start corner, trash can & bollard pair at ends.
             put_prop("city_hydrant_a" if rng.random() < 0.5 else "city_hydrant_b", 5.0, yaw_out)
-            put_prop("city_trash", 9.0, yaw_out)
+            put_prop("city_modern_bin" if rng.random() < 0.55 else "city_trash", 9.0, yaw_out)
+            if not is_ave and b["ring"] in ("core", "collar"):
+                # Pedestrian boulevard lamps along downtown side streets.
+                s_pl = 14.0
+                while s_pl < length - 12.0:
+                    put_prop("city_ped_lamp", s_pl, yaw_out)
+                    s_pl += 28.0
             if is_ave:
-                put_prop("city_bollard", 2.2, yaw_out)
-                put_prop("city_bollard", length - 2.2, yaw_out)
+                if b["ring"] in ("core", "collar"):
+                    put_prop("city_traffic_light", 2.8, yaw_along + 180.0)
+                    put_prop("city_traffic_light", length - 2.8, yaw_along)
+                else:
+                    put_prop("city_bollard", 2.2, yaw_out)
+                    put_prop("city_bollard", length - 2.2, yaw_out)
                 if rng.random() < 0.45:
                     put_prop(
                         "city_mailbox_a" if rng.random() < 0.5 else "city_mailbox_b",
@@ -5190,9 +5207,31 @@ def city(out, g, rng, taken):
                             yaw_out,
                         )
                     elif rng.random() < 0.55:
-                        put_prop("city_bench", s_cur, yaw_out + 90.0)
+                        b_pick = rng.random()
+                        b_kind = (
+                            "city_modern_bench_a"
+                            if b_pick < 0.3
+                            else ("city_modern_bench_b" if b_pick < 0.55 else "city_bench")
+                        )
+                        put_prop(b_kind, s_cur, yaw_out + 90.0)
                     s_cur += 18.0
                     idx += 1
+                # Sidewalk cafe tables inset onto wide core/collar avenue sidewalks (~30% blocks).
+                if b["ring"] in ("core", "collar") and length >= 48.0 and rng.random() < 0.30:
+                    for frac in (0.30, 0.70):
+                        ct = start + along * (length * frac) - out_dir * 2.1
+                        zc_t = float(g.z(ct[0], ct[1]))
+                        if zc_t >= 1.0 and by_street(ct):
+                            out.add(
+                                "CityFurniture",
+                                "city_cafe_table",
+                                ct[0],
+                                ct[1],
+                                zc_t + 0.03 + CITY_KERB,
+                                yaw_along,
+                                1.0,
+                            )
+                            n_furn += 1
                 # Classic iron street lamps spaced every 26 m along avenue curbs.
                 s_lamp = 12.0
                 while s_lamp < length - 10.0:
