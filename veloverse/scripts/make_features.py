@@ -4010,7 +4010,17 @@ def roadside_dressing(out, g, bio, road, rng, taken):
     out.group("Roadside", cull=38000)
     line = road.line
     n = len(line)
-    # 1. Scenic mossy/dry stone walls running parallel to the road on Moor, Coast & Vael
+    # 1. Scenic mossy/dry stone walls running parallel to the road on Moor, Coast & Vael.
+    # Never double up next to an existing guardrail or fence (user QA: one or the other).
+    barriers = np.array(
+        [
+            [it[2] / 100.0, it[3] / 100.0]
+            for it in out.items
+            if "guardrail" in it[1].lower() or "fence" in it[1].lower()
+        ],
+        dtype=float,
+    ).reshape(-1, 2)
+    barrier_tree = cKDTree(barriers) if len(barriers) else None
     wall_moss = ms("coast", "mossy_stone_wall")
     wall_dry = ms("coast", "mossy_stone_wall")
     walls = 0
@@ -4036,6 +4046,7 @@ def roadside_dressing(out, g, bio, road, rng, taken):
                     wz > 2.0
                     and float(g.at(g.slope, wx, wy)) < 0.38
                     and road.dist(wx, wy) > 4.2
+                    and (barrier_tree is None or float(barrier_tree.query([wx, wy])[0]) > 8.5)
                     and not any(math.hypot(wx - tx2, wy - ty2) < tr + 2.5 for tx2, ty2, tr in taken)
                 ):
                     wyaw = math.degrees(math.atan2(ty, tx))
