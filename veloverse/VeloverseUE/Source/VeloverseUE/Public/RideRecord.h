@@ -47,7 +47,7 @@ struct FRideProfile
 		BikeSway = BikeVals[I];
 		HeadSway = HeadVals[I];
 	}
-	int32 View = 0;            // ERideView: the eyes, over the bars, behind, or steady
+	int32 View = 2;            // ERideView: 0 Eyes, 1 Cockpit, 2 Chase (default third-person), 3 Steady
 	bool bHud = true;          // the ride's panels shown (the dock's H)
 	bool bBikeComputer = true; // optional out-front GPS cycling computer on the stem
 	bool bGraphs = false;      // power and heart rate across the foot of the screen (G)
