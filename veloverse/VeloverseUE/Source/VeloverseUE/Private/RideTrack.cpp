@@ -40,7 +40,17 @@ void URideTrack::At(float S, FVector& OutPosition, float& OutYaw) const
 	const int32 I = bClosed ? FMath::Min(FMath::FloorToInt32(F), Centre.Num() - 1)
 	                        : FMath::Min(FMath::FloorToInt32(F), Centre.Num() - 2);
 	const float T = F - I;
-	OutPosition = FMath::Lerp(Centre[I], Centre[Index(I + 1)], T);
+	// C1-continuous Catmull-Rom cubic spline across the 1 m polyline vertices so tight bends
+	// never jerk at every 1 m vertex kink.
+	const FVector P0 = Centre[Index(I - 1)];
+	const FVector P1 = Centre[I];
+	const FVector P2 = Centre[Index(I + 1)];
+	const FVector P3 = Centre[Index(I + 2)];
+	const float T2 = T * T;
+	const float T3 = T2 * T;
+	OutPosition = 0.5f * ((2.f * P1) + (-P0 + P2) * T +
+	                      (2.f * P0 - 5.f * P1 + 4.f * P2 - P3) * T2 +
+	                      (-P0 + 3.f * P1 - 3.f * P2 + P3) * T3);
 	// Yaw from points a few metres either side, as coast_layout.CoastPath.at does, eased between
 	// one sample's and the next's: taken whole from sample I it turned in steps a metre apart, and
 	// with it the eye's keep-left offset.

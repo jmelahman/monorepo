@@ -2402,7 +2402,7 @@ void ARidePawn::Place()
 	else
 	{
 		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
-		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
+		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.14f)));
 	}
 	const float FrameYaw = SmoothFrameYaw;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
