@@ -3741,9 +3741,10 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 	{
 		const bool bWrap = TotalW < 1040.f;
 		const int32 Cols = bWrap ? 2 : 4;
-		const float RowHt = 90.f;
-		const float Ht = bWrap ? RowHt * 2.f : 92.f;
+		const float RowHt = 104.f;
+		const float Ht = bWrap ? RowHt * 2.f : 112.f;
 		const float Cw = TotalW / static_cast<float>(Cols);
+		const float NumSz = FMath::Clamp(Cw * 0.145f, 26.f, 38.f);
 		C.Panel(Margin, CurY, TotalW, Ht, 16.f);
 
 		struct FKpi
@@ -3810,9 +3811,9 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 				HoverTip = Kpis[I].Tip;
 				HoverAt = FVector2f(Cx + Cw * 0.5f, Ry + CellH + 8.f);
 			}
-			P.Text(Cx + 24.f, Ry + 30.f, P.Fit(Kpis[I].Title, P.Font("Medium", 14.f), Cw - 40.f),
-			       P.Font("Medium", 14.f), Muted);
-			P.Text(Cx + 24.f, Ry + 72.f, Kpis[I].Val, P.Font("Bold", 34.f), Kpis[I].Col);
+			P.Text(Cx + 28.f, Ry + 40.f, P.Fit(Kpis[I].Title, P.Font("Medium", 15.f), Cw - 44.f),
+			       P.Font("Medium", 15.f), Muted);
+			P.Text(Cx + 28.f, Ry + 84.f, Kpis[I].Val, P.Font("Bold", NumSz), Kpis[I].Col);
 		}
 		CurY += Ht + Gap;
 	}
