@@ -2226,17 +2226,21 @@ void ARidePawn::Place()
 		    : 0.f;
 		const float RockTau = RockWant > RockAmp ? 0.40f : 0.90f;
 		RockAmp = FMath::Lerp(RockAmp, RockWant, 1.f - FMath::Exp(-Dt / RockTau));
-		// Subtle slow cadence breath (no Perlin jitter): rhythmic 1x bike rock + slightly delayed
-		// steering wiggle in time with the pedals; gentle 2x vertical bob stays on the head only.
-		const float Breath = 0.94f + 0.06f * FMath::Sin(0.11f * Crank);
-		const float CrankSin = FMath::Sin(Crank);
-		RawPedalBob = Sway * 0.65f * Breath * FMath::Sin(2.f * Crank);
-		RawPedalRock = RockAmp * Breath * CrankSin;
-		// Small, slightly delayed steering wiggle in time with the pedals (~14 deg phase lag).
-		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 4.5f), FVector2f(0.f, 0.60f), RockAmp);
-		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * FMath::Sin(Crank - 0.25f);
+		// Subtle slow cadence breath (~8% stroke-to-stroke variation, no Perlin jitter).
+		// Phase sync: Crank == 0 has the drive-side (right) crank horizontal forward (3 o'clock,
+		// peak right-leg downstroke), so -cos(Crank) leans the bike LEFT away from the pushing
+		// right leg and RIGHT away from the pushing left leg.
+		const float Breath = 0.92f + 0.08f * FMath::Sin(0.11f * Crank);
+		const float PushPhase = -FMath::Cos(Crank);
+		RawPedalBob = Sway * 0.65f * Breath * FMath::Abs(PushPhase);
+		RawPedalRock = RockAmp * Breath * PushPhase;
+		// Small, slightly delayed (~0.3 rad) steering wiggle damped by speed (gyroscopic stability:
+		// visible when grinding uphill at low speed, rock-steady on fast flats & descents).
+		const float SpeedDamp = 1.f / (1.f + FMath::Max(Speed, 0.f) / 8.f);
+		const float WeaveAmp = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 4.5f), FVector2f(0.f, 0.85f), RockAmp);
+		SteerWeave = FMath::Min(BikeScale, 1.f) * WeaveAmp * SpeedDamp * (-FMath::Cos(Crank - 0.30f));
 		RawTurn = 0.f;
-		// Subtle tarmac texture only (reduced stochastic roll/bob so the figure-eight stays clean).
+		// Subtle tarmac texture only (reduced stochastic roll/bob so the cadence rhythm stays clean).
 		const float Rough = Motion * FMath::Clamp(Speed / 8.f, 0.f, 1.4f) * Strength;
 		const float Fine = FMath::PerlinNoise1D(S / 60.f), Coarse = FMath::PerlinNoise1D(S / 230.f + 17.f);
 		RawRoadBob = Rough * (0.14f * Fine + 0.22f * Coarse);
@@ -2245,10 +2249,9 @@ void ARidePawn::Place()
 		// Into a bend: full physical bike corner lean atan(v^2 k / g), up to +-13.5 deg.
 		const float LeanWant = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(Speed * Speed * Curve / 9.81f)), -13.5f, 13.5f) : 0.f;
 		Lean = FMath::Lerp(Lean, LeanWant, 1.f - FMath::Exp(-Dt / 0.35f));
-		// The fork turns to the bend's own angle, atan(wheelbase k), plus counter-phase crank weave
-		// so the bars stay alive on climbs and sprints. It was capped at 3 degrees, short of what
-		// any bend under ~19 m radius needs, so the front tyre pointed outside its own path there.
-		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * Curve)), -20.f, 20.f) : 0.f;
+		// Head-tube-corrected steering angle: atan(L * cos(phi) * k / sin(73 deg)), tiny at speed.
+		const float CosLean = FMath::Cos(FMath::DegreesToRadians(Lean));
+		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * CosLean * Curve / 0.956f)), -20.f, 20.f) : 0.f;
 		SteerCurve = FMath::Lerp(SteerCurve, Turning, 1.f - FMath::Exp(-Dt / 0.35f));
 		Steer = FMath::Clamp(SteerCurve + SteerWeave, -21.5f, 21.5f);
 		// A surge tips the head back a little and easing off lets it drop, about half a degree
