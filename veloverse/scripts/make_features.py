@@ -113,10 +113,9 @@ ROCKS = {
     "meadow": [
         (ms("forest", "mossy_rocks"), 3.0, (0.8, 1.6), 15, 1.0, 0, 0),
     ],
-    "coast": [  # every island's shore (closed 360-degree boulders & coastal cliff formations)
-        (f"{COAST_CLIFFS}/SM_beach_cliff_01_A", 9.4, (0.8, 1.5), 25, 2.0, 0, 0),
-        (f"{COAST_CLIFFS}/SM_beach_cliff_01_B", 7.8, (0.8, 1.5), 22, 2.0, 0, 0),
-        (f"{COAST_CLIFFS}/SM_beach_cliff_02_A", 16.4, (0.7, 1.3), 35, 1.4, 0, 0),
+    "coast": [  # every island's shore (closed 360-degree boulders only; no 1-sided cliff shells)
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.6, 1.2), 24, 2.2, 0, 0),
+        (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.45, 0.9), 30, 1.4, 0, 0),
         (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, (0.9, 2.0), 14, 3.0, 0, 0),
         (ms("coast", "nordic_beach_rocks"), 3.6, (0.8, 1.8), 12, 2.5, 0, 0),
     ],
@@ -1903,9 +1902,10 @@ CLIFF_MIN_DROP = 2.5
 # (mesh, face height m, scale range) by the drop they cover.
 # Short drops: a closed beach rock (3.0 m tall), not the low one-sided coastal slab, which stood
 # half the 4.5 m assumed here and jutted out over the drop with its back open (see SEA_FACES).
-# Coast_Dunes sculpted coastal cliffs (replaces repeating pale granite_cliff_rivav streaks).
-CLIFF_SMALL = (f"{COAST_CLIFFS}/SM_beach_cliff_01_A", 2.9, (0.9, 2.0))
-CLIFF_TALL = (f"{COAST_CLIFFS}/SM_beach_cliff_02_A", 6.5, (1.0, 2.4))
+# Closed 360-degree Rock_Pack monoliths for Big Sur sea cliffs (no 1-sided hollow shells or
+# repeating pale granite_cliff_rivav vertical streaks).
+CLIFF_SMALL = (f"{ROCK_PACK}/SM_Rock_C", 3.5, (1.0, 2.2))
+CLIFF_TALL = (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.7, 1.8))
 
 
 def _cliff_stack(drop):
