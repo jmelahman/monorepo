@@ -460,7 +460,7 @@ RAW_NODES = {
     "URB_E": (1950.0, 3760.0),
     "J606_N": (200.0, 2300.0),
     "LOOP": (200.0, 2950.0),
-    "NOB_HILL": (-1350.0, 2600.0),
+    "NOB_HILL": (-2300.0, 3450.0),
     # Big Sur & Greenwood (Mainland West) — BIGSUR pushed right onto the outer southern cape
     "BIGSUR": (-4450.0, 6250.0),
     "GW_W": (-8400.0, 2250.0),
@@ -477,8 +477,8 @@ RAW_NODES = {
     "PASS": (-150.0, -4950.0),
     "FJORD_N": (-50.0, -6650.0),
     "FROST_S": (3050.0, -3550.0),
-    "FROST_VAL": (4550.0, -3300.0),
-    "FROST_BAY": (4350.0, -4250.0),
+    "FROST_VAL": (3450.0, -4550.0),
+    "FROST_BAY": (4350.0, -4850.0),
     "FROST_E": (5900.0, -4900.0),
 }
 
@@ -491,8 +491,8 @@ GRAPH_EDGES = [
     ("URB_E", "QUAY", "lakefront", 0.0),
     ("QUAY", "LOOP", "land", 0.0),
     ("LOOP", "J606_N", "land", 0.0),
-    ("URB_W", "NOB_HILL", "land", -100.0),
-    ("NOB_HILL", "J606_N", "land", -60.0),
+    ("URB_W", "NOB_HILL", "land", -220.0),
+    ("NOB_HILL", "J606_N", "land", 0.0),
     # Mainland Central Spine & Cross-Connectors (planar: no crossing edges!)
     ("J606_N", "GW_C", "land", 180.0),
     ("J606_N", "MOOR_C", "land", -180.0),
@@ -519,10 +519,10 @@ GRAPH_EDGES = [
     ("VAEL_W", "FJORD_N", "land", -680.0),
     ("FJORD_N", "FROST_E", "land", -650.0),
     ("FROST_E", "FROST_S", "land", -540.0),
-    ("FROST_S", "FROST_VAL", "land", 180.0),
-    ("FROST_VAL", "FROST_BAY", "land", 140.0),
-    ("FROST_BAY", "FROST_S", "land", 140.0),
-    ("FROST_VAL", "FROST_E", "land", 220.0),
+    # Clean, non-overlapping ~3.5 km Frostholm crit circuit off FROST_S (NW of FROST_E->FROST_S)
+    ("FROST_S", "FROST_VAL", "land", 0.0),
+    ("FROST_VAL", "FROST_BAY", "land", 0.0),
+    ("FROST_BAY", "FROST_S", "land", 0.0),
     ("VAEL_S", "PASS", "land", 300.0),
     ("PASS", "FROST_S", "land", 300.0),
     ("VAEL_W", "PASS", "land", -260.0),
@@ -603,7 +603,7 @@ GRAPH_ROUTES = [
     (
         "alpine_pass",
         "Vael & Frostholm Pass",
-        "Downtown to Vael over the High Pass, through Frostholm Valley, and home via East Bridge.",
+        "Downtown to Vael over the High Pass, across Frostholm, and home via East Bridge.",
         ("Harbor Isle", "Greenwood", "Vael", "Frostholm", "The Moor"),
         [
             "QUAY",
@@ -614,8 +614,6 @@ GRAPH_ROUTES = [
             "VAEL_S",
             "PASS",
             "FROST_E",
-            "FROST_VAL",
-            "FROST_BAY",
             "FROST_S",
             "MOOR_N",
             "MOOR_C",
@@ -634,9 +632,9 @@ GRAPH_ROUTES = [
     (
         "frost_round",
         "Frostholm Snow Loop",
-        "Plowed winter passes, glacial fjords, and the rolling Frostholm Valley snow pines.",
+        "Plowed winter passes and glacial fjords across Frostholm's alpine circuit.",
         ("Frostholm",),
-        ["FROST_S", "PASS", "FJORD_N", "FROST_E", "FROST_VAL", "FROST_BAY", "FROST_S"],
+        ["FROST_S", "PASS", "FJORD_N", "FROST_E", "FROST_S"],
     ),
 ]
 
