@@ -252,6 +252,7 @@ void ARidePlayerController::Open(ERideMenuPage Page)
 		// but stay paused on pre-ride Choose a route so Elapsed/Pacer lead-in don't tick on the menu.
 		Pawn->bPaused = !Pawn->bStarted || (Page != ERideMenuPage::Routes);
 	}
+	CurrentMouseCursor = EMouseCursor::Default;
 	SetShowMouseCursor(true);
 	FInputModeUIOnly Mode;
 	Mode.SetWidgetToFocus(Menu->TakeWidget());
@@ -325,6 +326,7 @@ void ARidePlayerController::RideInput()
 		return;
 	}
 	// The cursor stays for the dock, and the game still reads the keys and a held button's drag.
+	CurrentMouseCursor = EMouseCursor::Default;
 	SetShowMouseCursor(true);
 	FInputModeGameAndUI Mode;
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
