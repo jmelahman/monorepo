@@ -14,6 +14,7 @@
 #include <queue>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -102,7 +103,8 @@ struct FUpcomingJunction
 	FLeg InLeg;
 	double DistToJunctionM = 0.0;
 	std::vector<FTurnOption> Options; // sorted left-to-right (AngleDeg ascending)
-	int DefaultIndex = 0;
+	int DefaultIndex = 0;      // the option the route takes, else the straightest
+	bool bRouteKnown = false;  // whether the route ahead runs along one of the options
 };
 
 class FRoadNetwork
@@ -148,7 +150,10 @@ public:
 		// Map any degree-2 base node (e.g. MOOR_E, MOOR_S, BIGSUR, GW_W, GW_N, VAEL_W) to its
 		// true degree-3+ split junction (<Base>_<digits>, e.g. MOOR_E_17) so loops and custom
 		// routes turn cleanly at the actual 3-way split instead of hitting a dead-end stub.
+		// A base with more than one such split takes the nearest, so a saved stop means the same
+		// junction whatever order graph.json lists them in.
 		SplitAlias.clear();
+		std::map<std::string, double> AliasDist;
 		for (const FNetNode& N : Nodes)
 		{
 			const auto Pos = N.Id.rfind('_');
@@ -172,9 +177,84 @@ public:
 			const std::string Base = N.Id.substr(0, Pos);
 			if (NodeAt.count(Base) && From(Base).size() == 2 && From(N.Id).size() >= 3)
 			{
-				SplitAlias[Base] = N.Id;
+				const FPoint3& B = Nodes[NodeAt[Base]].At;
+				const double D = std::hypot(N.At.X - B.X, N.At.Y - B.Y);
+				const auto Was = AliasDist.find(Base);
+				if (Was == AliasDist.end() || D < Was->second || (D == Was->second && N.Id < SplitAlias[Base]))
+				{
+					SplitAlias[Base] = N.Id;
+					AliasDist[Base] = D;
+				}
 			}
 		}
+		// Every road point in a grid, to find the road under the rider without a full scan.
+		Grid.clear();
+		for (size_t R = 0; R < Roads.size(); ++R)
+		{
+			const auto& Pts = Roads[R].Points;
+			for (size_t I = 0; I < Pts.size(); ++I)
+			{
+				Grid[CellKey(Cell(Pts[I].X), Cell(Pts[I].Y))].push_back({static_cast<int>(R), I});
+			}
+		}
+	}
+
+	// A road point near the rider: the way along its road that runs with the heading, and which point.
+	struct FRoadHit
+	{
+		FLeg Leg;
+		size_t Index = 0;
+	};
+
+	// The road under a rider at Pos heading along unit (FwdX, FwdY): of the centre points within
+	// MaxDist across, no more than MaxRise above or below, whose road runs within acos(MinDot) of
+	// the heading either way, the nearest counting height too. Height keeps a deck and the road
+	// under it apart.
+	std::optional<FRoadHit> RoadUnder(FPoint3 Pos, double FwdX, double FwdY, double MaxDist, double MinDot,
+	                                  double MaxRise = 8.0) const
+	{
+		std::optional<FRoadHit> Best;
+		double BestScore = INFINITY;
+		const int64_t Reach = static_cast<int64_t>(std::ceil(MaxDist / CellSize));
+		const int64_t Cx = Cell(Pos.X), Cy = Cell(Pos.Y);
+		for (int64_t Gx = Cx - Reach; Gx <= Cx + Reach; ++Gx)
+		{
+			for (int64_t Gy = Cy - Reach; Gy <= Cy + Reach; ++Gy)
+			{
+				const auto It = Grid.find(CellKey(Gx, Gy));
+				if (It == Grid.end())
+				{
+					continue;
+				}
+				for (const auto& [R, I] : It->second)
+				{
+					const auto& Pts = Roads[static_cast<size_t>(R)].Points;
+					const double D = std::hypot(Pts[I].X - Pos.X, Pts[I].Y - Pos.Y);
+					const double Rise = std::abs(Pts[I].Z - Pos.Z);
+					const double Score = std::hypot(D, Rise);
+					if (D >= MaxDist || Rise > MaxRise || Score >= BestScore || Pts.size() < 2)
+					{
+						continue;
+					}
+					const size_t I0 = I > 3 ? I - 3 : 0;
+					const size_t I1 = std::min(Pts.size() - 1, I + 3);
+					const double Tx = Pts[I1].X - Pts[I0].X;
+					const double Ty = Pts[I1].Y - Pts[I0].Y;
+					const double TLen = std::hypot(Tx, Ty);
+					if (TLen < 1e-6)
+					{
+						continue;
+					}
+					const double Dot = (Tx * FwdX + Ty * FwdY) / TLen;
+					if (std::abs(Dot) > MinDot)
+					{
+						BestScore = Score;
+						Best = FRoadHit{{R, Dot > 0.0}, I};
+					}
+				}
+			}
+		}
+		return Best;
 	}
 
 	std::string CanonicalId(const std::string& Id) const
@@ -502,47 +582,14 @@ public:
 		FwdX /= FwdLen;
 		FwdY /= FwdLen;
 
-		int BestRoad = -1;
-		bool bBestFwd = true;
-		size_t BestIdx = 0;
-		double BestDist = 20.0; // max 20 m from road centreline
-		for (size_t R = 0; R < Roads.size(); ++R)
-		{
-			const auto& Pts = Roads[R].Points;
-			if (Pts.size() < 2)
-			{
-				continue;
-			}
-			for (size_t I = 0; I < Pts.size(); I += 2)
-			{
-				const double D = std::hypot(Pts[I].X - PosM.X, Pts[I].Y - PosM.Y);
-				if (D >= BestDist)
-				{
-					continue;
-				}
-				const size_t I0 = I > 3 ? I - 3 : 0;
-				const size_t I1 = std::min(Pts.size() - 1, I + 3);
-				const double Tx = Pts[I1].X - Pts[I0].X;
-				const double Ty = Pts[I1].Y - Pts[I0].Y;
-				const double TLen = std::hypot(Tx, Ty);
-				if (TLen < 1e-6)
-				{
-					continue;
-				}
-				const double Dot = (Tx * FwdX + Ty * FwdY) / TLen;
-				if (std::abs(Dot) > 0.45)
-				{
-					BestDist = D;
-					BestRoad = static_cast<int>(R);
-					bBestFwd = Dot > 0.0;
-					BestIdx = I;
-				}
-			}
-		}
-		if (BestRoad < 0)
+		const auto Hit = RoadUnder(PosM, FwdX, FwdY, 20.0, 0.45);
+		if (!Hit)
 		{
 			return std::nullopt;
 		}
+		const int BestRoad = Hit->Leg.Road;
+		const bool bBestFwd = Hit->Leg.bForward;
+		const size_t BestIdx = Hit->Index;
 
 		const FLeg InLeg{BestRoad, bBestFwd};
 		const auto& InPts = Roads[BestRoad].Points;
@@ -688,7 +735,8 @@ public:
 			return std::nullopt;
 		}
 
-		// Mark the option closest to AheadM as bOnRoute.
+		// The option the route ahead runs along is on route. When none is (the route ends here, or
+		// leaves these roads), none is marked and the default is the straightest.
 		size_t BestRoute = 0;
 		for (size_t I = 1; I < RouteDists.size(); ++I)
 		{
@@ -697,13 +745,10 @@ public:
 				BestRoute = I;
 			}
 		}
-		if (RouteDists[BestRoute] < 35.0)
+		Out.bRouteKnown = RouteDists[BestRoute] < 35.0;
+		if (Out.bRouteKnown)
 		{
 			Out.Options[BestRoute].bOnRoute = true;
-		}
-		else
-		{
-			Out.Options[0].bOnRoute = true;
 		}
 
 		// Sort left-to-right (most negative AngleDeg first).
@@ -712,10 +757,13 @@ public:
 		Out.DefaultIndex = 0;
 		for (size_t I = 0; I < Out.Options.size(); ++I)
 		{
-			if (Out.Options[I].bOnRoute)
+			const bool bBetter =
+				Out.bRouteKnown
+					? Out.Options[I].bOnRoute
+					: std::abs(Out.Options[I].AngleDeg) < std::abs(Out.Options[static_cast<size_t>(Out.DefaultIndex)].AngleDeg);
+			if (bBetter)
 			{
 				Out.DefaultIndex = static_cast<int>(I);
-				break;
 			}
 		}
 		return Out;
@@ -741,11 +789,69 @@ public:
 			Plan.Legs.insert(Plan.Legs.end(), Tail->begin(), Tail->end());
 			return Plan;
 		}
-		// Fallback if no closed return loop exists: ride onto ChosenLeg as an open route.
+		// No way back round into InLeg: ride on from ChosenLeg, taking the straightest turn onto a
+		// road not yet ridden at each junction, until the roads run out or it's OpenRunMetres long.
+		// The rider still gets the turn picker on the way, and ContinueFrom carries on past its end.
 		FRoutePlan Open;
 		Open.bClosed = false;
 		Open.Legs = {InLeg, ChosenLeg};
+		std::vector<bool> Ridden(Roads.size(), false);
+		Ridden[static_cast<size_t>(InLeg.Road)] = Ridden[static_cast<size_t>(ChosenLeg.Road)] = true;
+		double Run = RoadMetres[static_cast<size_t>(ChosenLeg.Road)];
+		while (Run < OpenRunMetres)
+		{
+			const auto Next = Straightest(Open.Legs.back(), &Ridden);
+			if (!Next)
+			{
+				break;
+			}
+			Ridden[static_cast<size_t>(Next->Road)] = true;
+			Run += RoadMetres[static_cast<size_t>(Next->Road)];
+			Open.Legs.push_back(*Next);
+		}
 		return Open;
+	}
+
+	static constexpr double OpenRunMetres = 10000.0;
+
+	// The turn out of leg In that goes on straightest, skipping roads marked in Skip.
+	std::optional<FLeg> Straightest(FLeg In, const std::vector<bool>* Skip = nullptr) const
+	{
+		const auto& IPts = Roads[static_cast<size_t>(In.Road)].Points;
+		if (IPts.size() < 2)
+		{
+			return std::nullopt;
+		}
+		const size_t ISpan = std::min<size_t>(20, IPts.size() - 1);
+		const FPoint3& A = In.bForward ? IPts[IPts.size() - 1 - ISpan] : IPts[ISpan];
+		const FPoint3& B = In.bForward ? IPts.back() : IPts.front();
+		const double ILen = std::max(1e-3, std::hypot(B.X - A.X, B.Y - A.Y));
+		const double FwdX = (B.X - A.X) / ILen, FwdY = (B.Y - A.Y) / ILen;
+		std::optional<FLeg> Best;
+		double BestDot = -2.0;
+		for (const FLeg Next : From(EndOf(In)))
+		{
+			if (!Turn(In, Next) || (Skip && (*Skip)[static_cast<size_t>(Next.Road)]))
+			{
+				continue;
+			}
+			const auto& NPts = Roads[static_cast<size_t>(Next.Road)].Points;
+			if (NPts.size() < 2)
+			{
+				continue;
+			}
+			const size_t Span = std::min<size_t>(30, NPts.size() - 1);
+			const FPoint3& P0 = Next.bForward ? NPts.front() : NPts.back();
+			const FPoint3& P1 = Next.bForward ? NPts[Span] : NPts[NPts.size() - 1 - Span];
+			const double Len = std::hypot(P1.X - P0.X, P1.Y - P0.Y);
+			const double Dot = Len > 1e-3 ? ((P1.X - P0.X) * FwdX + (P1.Y - P0.Y) * FwdY) / Len : 0.0;
+			if (Dot > BestDot)
+			{
+				BestDot = Dot;
+				Best = Next;
+			}
+		}
+		return Best;
 	}
 
 	// Continues riding past the end of a 1-way route at (PosM, FwdX/FwdY) by taking PreferredOut
@@ -762,76 +868,18 @@ public:
 		FwdX /= FwdLen;
 		FwdY /= FwdLen;
 
-		int BestRoad = -1;
-		bool bBestFwd = true;
-		double BestDist = 25.0;
-		for (size_t R = 0; R < Roads.size(); ++R)
-		{
-			const auto& Pts = Roads[R].Points;
-			if (Pts.size() < 2)
-			{
-				continue;
-			}
-			for (size_t I = 0; I < Pts.size(); I += 2)
-			{
-				const double D = std::hypot(Pts[I].X - PosM.X, Pts[I].Y - PosM.Y);
-				if (D >= BestDist)
-				{
-					continue;
-				}
-				const size_t I0 = I > 3 ? I - 3 : 0;
-				const size_t I1 = std::min(Pts.size() - 1, I + 3);
-				const double Tx = Pts[I1].X - Pts[I0].X;
-				const double Ty = Pts[I1].Y - Pts[I0].Y;
-				const double TLen = std::hypot(Tx, Ty);
-				if (TLen < 1e-6)
-				{
-					continue;
-				}
-				const double Dot = (Tx * FwdX + Ty * FwdY) / TLen;
-				if (std::abs(Dot) > 0.4)
-				{
-					BestDist = D;
-					BestRoad = static_cast<int>(R);
-					bBestFwd = Dot > 0.0;
-				}
-			}
-		}
-		if (BestRoad < 0)
+		const auto Hit = RoadUnder(PosM, FwdX, FwdY, 25.0, 0.4);
+		if (!Hit)
 		{
 			return std::nullopt;
 		}
-		const FLeg InLeg{BestRoad, bBestFwd};
+		const FLeg InLeg = Hit->Leg;
 		if (PreferredOut && Turn(InLeg, *PreferredOut))
 		{
 			return BranchFrom(InLeg, *PreferredOut);
 		}
-		const std::string EndId = EndOf(InLeg);
-		std::optional<FLeg> Straightest;
-		double BestDot = -2.0;
-		for (const FLeg Next : From(EndId))
-		{
-			if (!Turn(InLeg, Next))
-			{
-				continue;
-			}
-			const auto& NPts = Roads[Next.Road].Points;
-			if (NPts.size() < 2)
-			{
-				continue;
-			}
-			const size_t Span = std::min<size_t>(30, NPts.size() - 1);
-			const FPoint3& P0 = Next.bForward ? NPts[0] : NPts.back();
-			const FPoint3& P1 = Next.bForward ? NPts[Span] : NPts[NPts.size() - 1 - Span];
-			const double Len = std::hypot(P1.X - P0.X, P1.Y - P0.Y);
-			const double Dot = Len > 1e-3 ? ((P1.X - P0.X) * FwdX + (P1.Y - P0.Y) * FwdY) / Len : 0.0;
-			if (Dot > BestDot)
-			{
-				BestDot = Dot;
-				Straightest = Next;
-			}
-		}
-		return Straightest ? BranchFrom(InLeg, *Straightest) : std::nullopt;
+		const auto Next = Straightest(InLeg);
+		return Next ? BranchFrom(InLeg, *Next) : std::nullopt;
 	}
 
 private:
@@ -928,5 +976,10 @@ private:
 	std::map<std::string, size_t> NodeAt;
 	std::map<std::string, std::vector<FLeg>> Leaving;
 	std::map<std::string, std::string> SplitAlias;
+
+	static constexpr double CellSize = 25.0;
+	static int64_t Cell(double M) { return static_cast<int64_t>(std::floor(M / CellSize)); }
+	static int64_t CellKey(int64_t X, int64_t Y) { return (X << 32) ^ (Y & 0xffffffffLL); }
+	std::unordered_map<int64_t, std::vector<std::pair<int, size_t>>> Grid;
 };
 } // namespace Veloverse

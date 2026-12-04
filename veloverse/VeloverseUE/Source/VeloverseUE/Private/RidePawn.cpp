@@ -392,11 +392,18 @@ void ARidePawn::BeginPlay()
 		// -RideRoute=TITLE.
 		FString Wanted = ChosenRoute;
 		FParse::Value(FCommandLine::Get(), TEXT("RideRoute="), Wanted);
-		for (URideTrack* Route : Routes)
+		// A reversed route is chosen by its own title plus " (Reverse)", as Reversed() names it.
+		const FString ReverseTag = TEXT(" (Reverse)");
+		const bool bWantReversed = Wanted.EndsWith(ReverseTag, ESearchCase::IgnoreCase);
+		const FString WantedBase = bWantReversed ? Wanted.LeftChop(ReverseTag.Len()) : Wanted;
+		for (int32 I = 0; I < Routes.Num(); ++I)
 		{
-			if (!Wanted.IsEmpty() && Route->Title.Equals(Wanted, ESearchCase::IgnoreCase))
+			if (!WantedBase.IsEmpty() && Routes[I]->Title.Equals(WantedBase, ESearchCase::IgnoreCase))
 			{
-				Track = Route;
+				ActiveRouteIndex = I;
+				bRouteReversed = bWantReversed;
+				ReversedTrack = bWantReversed ? Routes[I]->Reversed(this) : nullptr;
+				Track = bWantReversed ? ReversedTrack.Get() : Routes[I].Get();
 			}
 		}
 		UE_LOG(LogTemp, Display, TEXT("RIDE route %s of %d: %.1f km"), *Track->Title, Routes.Num(),
@@ -464,6 +471,23 @@ TArray<ARidePawn::FStart> ARidePawn::Starts() const
 }
 
 TArray<ARidePawn::FStart> ARidePawn::StartsFor(const URideTrack* On) const
+{
+	if (!On)
+	{
+		return {};
+	}
+	if (const TArray<FStart>* Known = StartsCache.Find(FObjectKey(On)))
+	{
+		return *Known;
+	}
+	if (StartsCache.Num() > 64)
+	{
+		StartsCache.Reset(); // reversed and branched tracks are made afresh each time
+	}
+	return StartsCache.Add(FObjectKey(On), WorkOutStarts(On));
+}
+
+TArray<ARidePawn::FStart> ARidePawn::WorkOutStarts(const URideTrack* On) const
 {
 	TArray<FStart> Out;
 	if (!On)
@@ -740,7 +764,7 @@ void ARidePawn::UseRoute(int32 Index, bool bReversed)
 	{
 		return;
 	}
-	if (Index == RouteIndex() && bReversed == bRouteReversed && Track != nullptr)
+	if (Index == RouteIndex() && bReversed == bRouteReversed && Track != nullptr && !IsOffRoute())
 	{
 		return;
 	}
@@ -1997,6 +2021,17 @@ void ARidePawn::UpdateJunctionTurn()
 		TurnHover = -1;
 		return;
 	}
+	// A junction the route ahead doesn't match is offered only at a 1-way finish, where the choice
+	// is where to ride on (ContinueAfterFinish); elsewhere the track isn't on these roads.
+	const bool bNearFinish =
+		!Track->bClosed && Track->Length() - Distance <= (NextJ->DistToJunctionM + 60.0) * 100.0;
+	if (!NextJ->bRouteKnown && !bNearFinish)
+	{
+		UpcomingJunction.reset();
+		SelectedTurn = 0;
+		TurnHover = -1;
+		return;
+	}
 	const bool bSameJunction = UpcomingJunction.has_value() && UpcomingJunction->NodeId == NextJ->NodeId &&
 	                           UpcomingJunction->InLeg == NextJ->InLeg &&
 	                           UpcomingJunction->Options.size() == NextJ->Options.size();
@@ -2011,7 +2046,8 @@ void ARidePawn::UpdateJunctionTurn()
 	UpcomingJunction = std::move(NextJ);
 
 	// When arriving at the junction mouth with a non-default turn selected, splice seamlessly!
-	if (UpcomingJunction->DistToJunctionM <= 6.0 && SelectedTurn != UpcomingJunction->DefaultIndex)
+	if (UpcomingJunction->bRouteKnown && UpcomingJunction->DistToJunctionM <= 6.0 &&
+	    SelectedTurn != UpcomingJunction->DefaultIndex)
 	{
 		ExecuteJunctionTurn();
 	}
@@ -2061,12 +2097,10 @@ void ARidePawn::ExecuteJunctionTurn()
 	Distance = static_cast<double>(NewDistCm);
 	RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(" → ") + DestName;
 	bChangedRoute = true;
-	ActiveRouteIndex = INDEX_NONE;
-	bRouteReversed = false;
-	ReversedTrack = nullptr;
+	// ActiveRouteIndex, bRouteReversed and ChosenRoute keep naming the route left, so the Routes
+	// page still shows it and "Back to the start" goes back to it.
 	BranchedTrack = NewTrack;
 	Track = NewTrack;
-	ChosenRoute = Track->Title;
 	Segments.Use(*Track, true);
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
 	UpcomingJunction.reset();
@@ -2078,7 +2112,7 @@ void ARidePawn::ExecuteJunctionTurn()
 
 bool ARidePawn::ContinueAfterFinish()
 {
-	if (!Track || Track->Length() <= 0.f)
+	if (!Track || Track->Length() <= 0.f || ContinueFailedOn == FObjectKey(Track))
 	{
 		return false;
 	}
@@ -2099,8 +2133,11 @@ bool ARidePawn::ContinueAfterFinish()
 	}
 	const auto Plan = Graph.ContinueFrom({CurPosCm.X / 100.0, CurPosCm.Y / 100.0, CurPosCm.Z / 100.0},
 	                                     Tan.X, Tan.Y, Preferred);
+	// Tried once a track: with no way on (a dead end), the ride finishes at the end as usual.
+	ContinueFailedOn = FObjectKey(Track);
 	if (!Plan.has_value())
 	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE 1-way finished (%s): no road on from here"), *Track->Title);
 		return false;
 	}
 	const Veloverse::FRouteLine Line = Graph.Line(*Plan);
@@ -2120,21 +2157,27 @@ bool ARidePawn::ContinueAfterFinish()
 	const float NewDistCm = NewTrack->Nearest(CurPosCm);
 	StartMetres = NewDistCm / 100.f;
 	Distance = static_cast<double>(NewDistCm);
-	RideRoutes = (RideRoutes.IsEmpty() ? FinishedTitle : RideRoutes) + TEXT(" + Free Ride");
+	// Riding on from a free ride's own end is more of the same: no toast, no new name.
+	const bool bWasOffRoute = IsOffRoute();
+	if (!bWasOffRoute)
+	{
+		RideRoutes = (RideRoutes.IsEmpty() ? FinishedTitle : RideRoutes) + TEXT(" + Free Ride");
+	}
 	bChangedRoute = true;
-	ActiveRouteIndex = INDEX_NONE;
-	bRouteReversed = false;
-	ReversedTrack = nullptr;
+	// ActiveRouteIndex, bRouteReversed and ChosenRoute keep naming the route left, so the Routes
+	// page still shows it and "Back to the start" goes back to it.
 	BranchedTrack = NewTrack;
 	Track = NewTrack;
-	ChosenRoute = Track->Title;
 	Segments.Use(*Track, true);
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
 	UpcomingJunction.reset();
 	SelectedTurn = 0;
 	TurnHover = -1;
-	RouteCompleteTitle = FinishedTitle;
-	RouteCompleteTimer = 5.5f;
+	if (!bWasOffRoute)
+	{
+		RouteCompleteTitle = FinishedTitle;
+		RouteCompleteTimer = 5.5f;
+	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE 1-way finished (%s): continuing seamlessly on road network (%.1f km)"),
 	       *FinishedTitle, Track->Length() / 100000.f);
 	return true;
