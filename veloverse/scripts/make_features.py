@@ -1763,9 +1763,11 @@ def deck_trail(out, g, road, taken, rng):
         out_rb = np.array(
             [not road.in_roundabout(float(pt[0]), float(pt[1]), 18.0) for pt in pts], dtype=bool
         )
+        has_slab = False
         for a, b in edge_runs(out_rb):
             if b - a >= 1:
                 sweep(part, local[a : b + 1], [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
+                has_slab = True
         # Only where the deck stands up (us >= 1, as the walls), not on its spans or roundabouts.
         on_bed = (up[::4] >= 1.0) & out_rb
         beds = [
@@ -1786,8 +1788,9 @@ def deck_trail(out, g, road, taken, rng):
         got = deck_garden(out, rng, at, spans_s, lamps)
         got |= deck_wild(out, g, wild_rng, at, spans_s, keep_off)
         planted = {k: planted.get(k, 0) + v for k, v in got.items()}
-        out.gltf(f"deck_{i}", mesh)
-        out.add("DeckTrail", f"deck_{i}", o[0], o[1], o[2], mark=(150, 150, 160))
+        if has_slab or beds:
+            out.gltf(f"deck_{i}", mesh)
+            out.add("DeckTrail", f"deck_{i}", o[0], o[1], o[2], mark=(150, 150, 160))
         if i == 0:  # on the deck, looking along it
             p, zs, _, d = at(min(300.0, seg[-1] / 2))
             out.views.append(
