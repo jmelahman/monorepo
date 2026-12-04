@@ -2807,6 +2807,33 @@ def main():
             },
             f,
         )
+    # Filter stems against a 2 m densified KD-tree of EVERY road edge (plus elevated decks and
+    # roundabouts) so no forest tree ever stands on a road or overhangs a raised overpass.
+    road_pts = [e.xyz[::2, :2] * 100.0 for e in net.edges.values() if len(e.xyz)]
+    deck_pts = [
+        e.xyz[a : b + 1 : 2, :2] * 100.0
+        for eid, e in net.edges.items()
+        if raise_by[eid] is not None
+        for a, b in edge_spans(raise_by[eid] > DECK_FILL * 0.8)
+        if b - a > 10
+    ]
+    if stems and road_pts:
+        rtree = cKDTree(np.vstack(road_pts))
+        txy = np.array([[t[1], t[2]] for t in stems], dtype=float)
+        d_road, _ = rtree.query(txy)
+        keep = d_road >= 580.0
+        if deck_pts:
+            d_deck, _ = cKDTree(np.vstack(deck_pts)).query(txy)
+            keep &= d_deck >= 1150.0
+        if roundabouts:
+            for rb in roundabouts:
+                keep &= np.hypot(txy[:, 0] - rb["x"], txy[:, 1] - rb["y"]) >= (
+                    float(rb.get("island", 1200.0)) + 1800.0
+                )
+        dropped = int((~keep).sum())
+        if dropped:
+            stems = [t for t, ok in zip(stems, keep, strict=True) if ok]
+            print(f"trees cleared off roads/decks/roundabouts: {dropped}", flush=True)
     with open(f"{OUT}/trees.json", "w") as f:
         json.dump(stems, f)
     paint_litter(canopy_map(stems))
