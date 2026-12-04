@@ -1182,6 +1182,12 @@ def path_instance(parent):
     unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(
         mi, "ground blend", 0.0
     )
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(
+        mi, "ground share", PATH_GROUND_SHARE
+    )
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(
+        mi, "bank shade", PATH_BANK_SHADE
+    )
     unreal.MaterialEditingLibrary.update_material_instance(mi)
     unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
     return mi
