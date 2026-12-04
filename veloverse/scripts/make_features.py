@@ -769,14 +769,17 @@ def rocks(out, g, bio, road, rng):
                 if any(math.hypot(x - tx, y - ty) < r + tr for tx, ty, tr in taken):
                     continue
                 taken.append((x, y, r))
-                # Sunk by a sixth of its size, on the slope's lower side.
-                z = float(min(g.z(x + dx, y + dy) for dx in (-r, r) for dy in (-r, r)))
+                # Sink deeper on steep cliff slopes (sampling 8 rim points) so no boulder floats
+                # proud of Vael's steep mountain walls.
+                rim = [(-r, -r), (-r, 0), (-r, r), (0, -r), (0, r), (r, -r), (r, 0), (r, r)]
+                z = float(min(g.z(x + dx, y + dy) for dx, dy in rim))
+                sink_frac = 0.24 if slope > 0.35 else 0.14
                 out.add(
                     "Rocks",
                     mesh,
                     x,
                     y,
-                    z - size * scale * 0.12,
+                    z - size * scale * sink_frac,
                     rng.uniform(0, 360),
                     scale,
                     rng.uniform(-4, 4),
@@ -820,8 +823,8 @@ CLIFFS = {
         ],
     ),
     "heath": (
-        0.35,
-        4500,
+        0.22,
+        7500,
         [
             (ms("mountain", "icelandic_rock_plates"), 6.4, (1.5, 3.0)),
             (ms("coast", "granite_cliff_rivav"), 29.6, (0.6, 1.2)),
@@ -1749,18 +1752,22 @@ def deck_trail(out, g, road, taken, rng):
                 walls += 1
             taken.append((p[0], p[1], DECK_WALL + 1.0))
             out.clear.append([round(float(p[0]), 1), round(float(p[1]), 1), DECK_WALL + 2.0])
-        # The slab under the road, from wall to wall, and its beds' turf either side.
+        # The slab under the road, from wall to wall, trimmed outside roundabouts so no concrete
+        # deck wedge pokes into J606_N's carriageway.
         mesh = gltf_writer.Mesh()
         part = mesh.part("concrete")
         pts = run[:, :3][::4]
         o = pts[0]
         local = [((x - o[0]) * 100, (y - o[1]) * 100, (zz - o[2]) * 100) for x, y, zz in pts]
         w = DECK_SLAB * 100
-        sweep(part, local, [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
-        # Only where the deck stands up (us >= 1, as the walls), not on its spans or roundabouts.
-        on_bed = (up[::4] >= 1.0) & np.array(
+        out_rb = np.array(
             [not road.in_roundabout(float(pt[0]), float(pt[1]), 18.0) for pt in pts], dtype=bool
         )
+        for a, b in edge_runs(out_rb):
+            if b - a >= 1:
+                sweep(part, local[a : b + 1], [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
+        # Only where the deck stands up (us >= 1, as the walls), not on its spans or roundabouts.
+        on_bed = (up[::4] >= 1.0) & out_rb
         beds = [
             (a, b)
             for a, b in edge_runs(on_bed)
@@ -5039,7 +5046,7 @@ def lakefront_park(out, g, bio, road, rng, taken):
     )
 
 
-def city(out, g, rng, taken):
+def city(out, g, rng, taken, road):
     """The city from routes.json "city": streets, paving and buildings."""
     with open(os.path.join(SRC, "routes.json")) as f:
         plan = json.load(f).get("city")
@@ -5420,7 +5427,7 @@ def city(out, g, rng, taken):
                 nonlocal n_furn
                 pt = start + along * s_pos
                 z_pt = float(g.z(pt[0], pt[1]))
-                if z_pt < 1.0 or not by_street(pt):
+                if z_pt < 1.0 or not by_street(pt) or road.dist(float(pt[0]), float(pt[1])) < 3.4:
                     return
                 out.add(
                     "CityFurniture",
@@ -6732,7 +6739,7 @@ def main():
     bloomingdale_606(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
     deck_trail(out, g, road, taken, np.random.default_rng([SEED, 30]))
     revetment(out, road)
-    city(out, g, np.random.default_rng(SEED + 17), taken)
+    city(out, g, np.random.default_rng(SEED + 17), taken, road)
     lakefront_park(out, g, bio, road, np.random.default_rng(SEED + 24), taken)
     pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
     sea_cliffs(out, g, road, np.random.default_rng(SEED + 23), taken)
