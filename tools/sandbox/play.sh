@@ -10,8 +10,9 @@
 #   --bluetooth   expose the system D-Bus socket so BlueZ works (trainers,
 #                 heart-rate straps). This lets the game talk to every system
 #                 D-Bus service that policy allows.
-#   --x11         expose Xwayland too. X11 clients can read other X11 clients'
-#                 input and windows, so use it only when Wayland fails.
+#   --x11         use Xwayland instead of Wayland. X11 clients can read other
+#                 X11 clients' input and windows, so use it only when Wayland
+#                 fails.
 #   --shell       open a shell in the sandbox instead of the game
 #
 # The game sees, read-write: its own directory, at its real path, and a private
@@ -144,20 +145,32 @@ args=(
 	--setenv VK_DRIVER_FILES "$(printf '%s:' /run/opengl-driver/share/vulkan/icd.d/*.json | sed 's/:$//')"
 )
 
-# Wayland display
-if [[ -n ${WAYLAND_DISPLAY:-} && -S "$RUNDIR/$WAYLAND_DISPLAY" ]]; then
-	args+=(--ro-bind "$RUNDIR/$WAYLAND_DISPLAY" "$RUNDIR/$WAYLAND_DISPLAY"
-		--setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY")
+# Cursor themes (for libxcursor / libwayland-cursor fallback)
+if [[ -d /run/current-system/sw/share/icons ]]; then
+	args+=(--ro-bind /run/current-system/sw/share/icons /usr/share/icons
+		--setenv XCURSOR_PATH /usr/share/icons)
 fi
+[[ -n ${XCURSOR_THEME:-} ]] && args+=(--setenv XCURSOR_THEME "$XCURSOR_THEME")
+[[ -n ${XCURSOR_SIZE:-} ]] && args+=(--setenv XCURSOR_SIZE "$XCURSOR_SIZE")
+
+# Display: Wayland by default, or Xwayland when --x11 is requested.
+# Keep Wayland hidden under --x11 so SDL3 and wine actually use X11.
 if [[ $USE_X11 == 1 ]]; then
 	xnum="${DISPLAY#:}"
 	xnum="${xnum%%.*}"
 	args+=(--ro-bind "/tmp/.X11-unix/X$xnum" "/tmp/.X11-unix/X$xnum"
-		--setenv DISPLAY ":$xnum")
+		--setenv DISPLAY ":$xnum"
+		--setenv SDL_VIDEODRIVER x11
+		--setenv SDL_VIDEO_DRIVER x11)
 	[[ -n ${XAUTHORITY:-} && -f $XAUTHORITY ]] &&
 		args+=(--ro-bind "$XAUTHORITY" "$HOME/.Xauthority" --setenv XAUTHORITY "$HOME/.Xauthority")
 else
-	args+=(--setenv SDL_VIDEODRIVER wayland)
+	if [[ -n ${WAYLAND_DISPLAY:-} && -S "$RUNDIR/$WAYLAND_DISPLAY" ]]; then
+		args+=(--ro-bind "$RUNDIR/$WAYLAND_DISPLAY" "$RUNDIR/$WAYLAND_DISPLAY"
+			--setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY")
+	fi
+	args+=(--setenv SDL_VIDEODRIVER wayland
+		--setenv SDL_VIDEO_DRIVER wayland)
 fi
 
 # Audio (PulseAudio protocol; served by pipewire-pulse)
