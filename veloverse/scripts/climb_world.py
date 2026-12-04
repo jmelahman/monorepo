@@ -33,6 +33,7 @@ within OC_NEAR metres of the road (default 60); beyond that there are none.
 import contextlib
 import hashlib
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -104,8 +105,8 @@ def tree_mesh(kind):
 
 # The real trees import_trees.py brings into /Game/Trees/<kind> (14 Nov), each scaled to this
 # height in cm before the stem's own scale: the Fab packs come at whatever size they were made.
-# A kind with no meshes there falls back to a PVE tree ("spruce" is the old climb's name for the
-# pine); the snag has no stand-in and is left out.
+# A kind with no meshes there falls back to a PVE tree's static bake ("spruce" is the old climb's
+# name for the pine), a snow kind to its green kind first; the snag has no stand-in and is left out.
 REAL_TREES = "/Game/Trees"
 TREE_HEIGHT = {
     "beech": 2000.0,
@@ -249,11 +250,18 @@ def tree_variants():
             out[kind] = found
             names = [m.get_name() for m in found[0][0]]
             log(f"{kind}: {len(found)} real trees, e.g. {names} at x{found[0][1]:.2f}")
+        elif kind.removesuffix("_snow") in out:
+            # No winter pack: the snow kinds take the green ones' Fab trees.
+            out[kind] = out[kind.removesuffix("_snow")]
+            log(f"{kind}: no real tree, using {kind.removesuffix('_snow')}'s")
         elif kind in TREE_FALLBACK:
             path = tree_mesh(TREE_FALLBACK[kind])
             mesh = unreal.load_asset(path)
             if mesh is None:
                 raise RuntimeError(f"no {kind} mesh at {path}")
+            if not isinstance(mesh, unreal.StaticMesh):
+                # Skeletal PVE trees overflow the GPU skinning buffer (AGENTS.md).
+                raise RuntimeError(f"{kind} would fall back to skeletal {path}: run static-trees")
             out[kind] = [([mesh], 1.0, 0.0, (0.0, 0.0))]
             log(f"{kind}: no real tree, {path} ({type(mesh).__name__})")
     return out
@@ -2254,6 +2262,10 @@ def _snap_stretches_to_nodes(centre, raw_stretches, network):
             at += float(metres)
         return runs
     nodes = [n for n in network.get("nodes", ()) if n.get("named")]
+    # Metres along the centre at each point: the stretches are in metres, whatever the spacing.
+    along = [0.0]
+    for a, b in itertools.pairwise(centre):
+        along.append(along[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
     hits = []
     for n in nodes:
         nx, ny = n["xyz"][0], n["xyz"][1]
@@ -2262,14 +2274,14 @@ def _snap_stretches_to_nodes(centre, raw_stretches, network):
             d = (centre[i][0] - nx) ** 2 + (centre[i][1] - ny) ** 2
             if d <= 65.0**2:
                 if not in_zone or d < best_d:
-                    in_zone, best_d, best_m = True, d, float(i)
+                    in_zone, best_d, best_m = True, d, along[i]
             elif in_zone:
                 hits.append(best_m)
                 in_zone, best_d = False, 65.0**2
         if in_zone:
             hits.append(best_m)
     hits.sort()
-    runs, at, total = [], 0.0, float(len(centre))
+    runs, at, total = [], 0.0, along[-1]
     for idx, (name, metres) in enumerate(raw_stretches):
         if idx == 0:
             snapped = 0.0
@@ -2279,8 +2291,12 @@ def _snap_stretches_to_nodes(centre, raw_stretches, network):
             best = min(cands, key=lambda h: abs(h - at)) if cands else at
             snapped = best if abs(best - at) <= 2500.0 else at
             if snapped <= prev_m + 250.0 or snapped >= total - 250.0:
-                at += float(metres)
-                continue
+                # No junction to snap to: keep the region where it falls, unsnapped.
+                snapped = at
+                if not prev_m < at < total:
+                    print(f"OC stretch {name} at {at:.0f} m, past the {total:.0f} m route: dropped")
+                    at += float(metres)
+                    continue
         if not runs or runs[-1][0] != name:
             runs.append((name, snapped))
         at += float(metres)

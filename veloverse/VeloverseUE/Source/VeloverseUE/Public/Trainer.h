@@ -67,7 +67,8 @@ public:
 		{
 			Watts += (*Target - Watts) * (1.0 - FMath::Exp(-Dt / 1.5));
 		}
-		const double EffRate = Watts >= 600.0 ? 400.0 : Rate;
+		// Big efforts step faster, but never slower than the set rate.
+		const double EffRate = Watts >= 600.0 ? FMath::Max(Rate, 400.0) : Rate;
 		Watts = FMath::Clamp(Watts + Direction * EffRate * Dt, 0.0, 3000.0);
 	}
 	virtual FTrainerReading Read() const override
