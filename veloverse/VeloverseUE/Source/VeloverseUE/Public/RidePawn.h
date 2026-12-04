@@ -443,6 +443,9 @@ private:
 	void MouseLook(APlayerController& Player);
 	float QuitAt = -1.f;
 	float ProfileAt = -1.f;
+	// -RideExecAt=SECONDS -RideExec="cmd|cmd": console commands for a test ride, run once there.
+	float ExecAt = -1.f;
+	FString ExecCommands;
 	// Free look stutter tests: -RideFreeLook=SECONDS turns free look on and sweeps the view +-80
 	// degrees once per SECONDS; -RideFrameLog logs each frame's view beside the bike and rider.
 	float SweepPeriod = 0.f;
