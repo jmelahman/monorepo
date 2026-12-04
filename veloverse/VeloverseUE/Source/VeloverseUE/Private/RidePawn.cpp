@@ -91,7 +91,7 @@ constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
 // The grass's reach at 100% on the slider: 1.25 of its own distance, the old 125% (the user, 15 Nov;
 // the default was 150% until then). Profiles saved before keep their reach (RideRecord.cpp).
-constexpr float GrassStandard = 3.2f; // default 100% reach (~1.7x cockpit / ~1.9x chase vs prior 1.875 / 2.2 cap)
+constexpr float GrassStandard = 2.6f; // stays safely under UE5's hard 16M GPU-Scene instance cap while keeping ~1.4x reach
 constexpr float ChaseGrassReach = 1.3f; // the grass reach from behind, times the rider's setting
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
@@ -1065,7 +1065,7 @@ void ARidePawn::ApplyKit()
 	{
 		StudioParts[2]->SetVisibility(Profile.bBikeComputer);
 	}
-	UE_LOG(LogTemp, Display, TEXT("RIDE kit: %d colours set"), Set);
+	UE_LOG(LogTemp, Verbose, TEXT("RIDE kit: %d colours set"), Set);
 }
 
 void ARidePawn::UseSettings()
