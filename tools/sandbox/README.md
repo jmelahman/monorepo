@@ -24,7 +24,7 @@ play --name veloverse ~/Games/package_snap/Linux/Veloverse.sh
 | `--name NAME` | Names the private home. The default is the game directory's name, which is too generic for Unreal builds (`Linux`, `Windows`). |
 | `--wine` | Runs the launcher under wine even if it isn't a `.exe`. |
 | `--bluetooth` | Exposes the system D-Bus socket, so BlueZ works for trainers and heart-rate straps (Veloverse's `-RideTrainer=ble`). |
-| `--x11` | Exposes Xwayland too, for games that fail on Wayland. |
+| `--x11` | Uses Xwayland instead of Wayland, for games that fail on Wayland (e.g. SDL3/Unreal cursor bugs). |
 | `--shell` | Opens a shell in the sandbox instead of the game, to see what it sees. |
 
 ## What the game can reach
