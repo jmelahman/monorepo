@@ -1198,6 +1198,11 @@ void ARidePawn::ReadCommandLine()
 		UE_CLOG(!bStartGiven, LogTemp, Warning, TEXT("RIDE no stretch %s to start from"), *From);
 	}
 	FParse::Value(Line, TEXT("RideProfileAt="), ProfileAt);
+	if (FParse::Value(Line, TEXT("RideExec="), ExecCommands, false))
+	{
+		ExecAt = 30.f;
+		FParse::Value(Line, TEXT("RideExecAt="), ExecAt);
+	}
 	Profile = FRideProfile::Load();
 	// For test rides: the time of day (1 morning, 2 midday, 3 evening) without touching the profile.
 	FParse::Value(Line, TEXT("RideTimeOfDay="), Profile.TimeOfDay);
@@ -1683,6 +1688,20 @@ void ARidePawn::Automate(float Dt)
 		if (APlayerController* Player = GetController<APlayerController>())
 		{
 			Player->ConsoleCommand(TEXT("ProfileGPU"));
+		}
+	}
+	if (ExecAt >= 0.f && Elapsed >= ExecAt)
+	{
+		ExecAt = -1.f;
+		if (APlayerController* Player = GetController<APlayerController>())
+		{
+			TArray<FString> Commands;
+			ExecCommands.ParseIntoArray(Commands, TEXT("|"));
+			for (const FString& Command : Commands)
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE exec: %s"), *Command);
+				Player->ConsoleCommand(Command.TrimStartAndEnd());
+			}
 		}
 	}
 	if (!ClipMenu.IsEmpty() && !bClipMenuOpened && Elapsed >= FMath::Max(0.5f, ClipStart - 1.5f))
