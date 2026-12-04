@@ -589,8 +589,14 @@ class Road:
                 g_data = json.load(f)
             for ge in g_data.get("edges", []):
                 arr = np.asarray(ge.get("xyz", []), dtype=float)
-                if len(arr) and arr.shape[1] >= 3:
-                    parts.append(arr[::2, :3])
+                if len(arr) >= 2 and arr.shape[1] >= 3:
+                    # Densify graph edges to <= 2 m so road.dist() never misses a chord midpoint.
+                    seg = np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))
+                    s = np.concatenate([[0.0], np.cumsum(seg)])
+                    n_sub = max(2, math.ceil(s[-1] / 2.0) + 1)
+                    st = np.linspace(0.0, s[-1], n_sub)
+                    dense = np.column_stack([np.interp(st, s, arr[:, k]) for k in range(3)])
+                    parts.append(dense)
         every = np.vstack(parts)
         self.tree = cKDTree(every[:, :2])
         self.z = every[:, 2]  # the deck's height at each point, above the ground where raised
