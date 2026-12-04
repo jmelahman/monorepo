@@ -363,7 +363,7 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 	}
 
 	// 2. Coastal seagulls: strictly coastal/harbor at low elevation during daylight, rare & distant.
-	if (BirdGull[0].Loaded() && Cur.bCoastal && OceanProx > 0.35f && Cur.AltitudeM < 60.f &&
+	if (BirdGull[0].Loaded() && Cur.bCoastal && !Cur.bMoor && OceanProx > 0.35f && Cur.AltitudeM < 60.f &&
 	    Cur.BirdLevel > 0.05f && SmoothRain < 0.30f)
 	{
 		NextGullSec -= ChunkSec;
@@ -442,9 +442,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 	const float AltAboveSeaM = FMath::Max(Cur.AltitudeM, 0.f);
 	// Ocean & surf fade out smoothly as you climb coastal cliffs (full <= 6 m, gone >= 75 m),
-	// and never play in mountain/alpine regions (Vael, Frostholm) even near fjords.
+	// and never play in mountain/snow regions (Vael, Frostholm) even near fjords.
 	const float SurfAltAtten = SmoothStep01(75.f, 6.f, AltAboveSeaM);
-	const bool bAllowOcean = Cur.bCoastal || Cur.bHarbour || (Cur.bMoor && AltAboveSeaM < 45.f);
+	const bool bAllowOcean = Cur.bCoastal || Cur.bHarbour;
 
 	if (SoundField.Loaded())
 	{
