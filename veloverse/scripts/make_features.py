@@ -561,11 +561,43 @@ class Road:
         self.hub = np.array(hub, dtype=float) if hub else None
         ha = r.get("hub_asphalt")
         self.hub_asphalt = np.array(ha, dtype=bool) if ha else None
-        every = np.vstack(
-            [self.line[::5, :3]] + [np.array(e, dtype=float)[::5, :3] for e in r.get("extra", [])]
-        )
+        self.roundabouts = []
+        rb_path = os.path.join(SRC, "roundabouts.json")
+        if os.path.exists(rb_path):
+            with open(rb_path) as f:
+                self.roundabouts = [
+                    (
+                        float(rb["x"]) / 100.0,
+                        float(rb["y"]) / 100.0,
+                        float(rb.get("island", 1200.0)) / 100.0,
+                    )
+                    for rb in json.load(f)
+                ]
+        # Build a dense (<= 2 m) road KD-tree covering every route AND every edge in hub/graph.json
+        # so roadside rocks/walls and deck trees never intrude onto switchbacks or branch roads.
+        parts = [self.line[::2, :3]] + [
+            np.array(e, dtype=float)[::2, :3] for e in r.get("extra", []) if len(e)
+        ]
+        for rv in r.get("routes", {}).values():
+            arr = np.array(rv, dtype=float)
+            if len(arr) and arr.shape[1] >= 3:
+                parts.append(arr[::2, :3])
+        plan_dir = os.environ.get("OC_PLAN", os.path.join(os.path.dirname(SRC), "hub"))
+        g_path = os.path.join(plan_dir, "graph.json")
+        if os.path.exists(g_path):
+            with open(g_path) as f:
+                g_data = json.load(f)
+            for ge in g_data.get("edges", []):
+                arr = np.asarray(ge.get("xyz", []), dtype=float)
+                if len(arr) and arr.shape[1] >= 3:
+                    parts.append(arr[::2, :3])
+        every = np.vstack(parts)
         self.tree = cKDTree(every[:, :2])
         self.z = every[:, 2]  # the deck's height at each point, above the ground where raised
+        self.all_xy = every[:, :2]
+
+    def in_roundabout(self, x, y, pad=18.0):
+        return any(math.hypot(x - rx, y - ry) < isl + pad for rx, ry, isl in self.roundabouts)
 
     def dist(self, x, y):
         d, _ = self.tree.query(np.column_stack([np.ravel(x), np.ravel(y)]))
@@ -1540,12 +1572,11 @@ DECK_WILD_TREE_EVERY = 5.0
 DECK_WILD_BLADES = 7.0  # a square metre, tall and mid blades
 DECK_WILD_PRAIRIE = 0.7  # a square metre
 DECK_WILD_TREES = DECK_TREES  # below the deck too: their crowns rise past its rails
-# Beech spreads far wider than the birches it replaced: from the walls' foot its crowns closed
-# over the trail and the deck still was all leaves (v207). The wild trees stand back past
-# DECK_WILD_TREE_BACK m off the deck's centre, so a crown of about 0.35 its height reaches the
-# walls at most, and the beds' own trees are slimmed to DECK_TREE_SLIM of their height across.
-DECK_WILD_TREE_BACK = 9.0
-DECK_TREE_SLIM = 0.7
+# Beech/Oak spreads far wider than the birches it replaced: keep wild trees well outside the
+# retaining walls (12.5 m off centerline) and slimmed horizontally so crowns frame the 606
+# overpass without ever crossing over the rails into the rider's camera.
+DECK_WILD_TREE_BACK = 12.5
+DECK_TREE_SLIM = 0.78
 
 
 def deck_wild(out, g, rng, at, beds, keep_off):
@@ -1576,12 +1607,13 @@ def deck_wild(out, g, rng, at, beds, keep_off):
                     continue
                 _, zd, _, _ = at(s)
                 parts, sink = DECK_WILD_TREES[int(rng.integers(len(DECK_WILD_TREES)))]
-                # Scale 1 (DZ Oak) stands about 18 m; the crown's top 3-7 m over the deck.
+                # Scale 1 (DZ Oak) stands about 18 m; frame the deck without overhanging it.
                 lift = max(zd - float(z), 3.0)
-                sc = float(np.clip((lift + rng.uniform(3.0, 7.0)) / 18.0, 0.45, 0.95))
+                sc = float(np.clip((lift + rng.uniform(2.0, 5.0)) / 18.0, 0.40, 0.72))
+                wide = sc * DECK_TREE_SLIM
                 yaw = float(rng.uniform(0, 360))
                 for m in parts:
-                    out.add("DeckWild", m, q[0], q[1], float(z) + sink * sc, yaw, sc)
+                    out.add("DeckWild", m, q[0], q[1], float(z) + sink * sc, yaw, (wide, wide, sc))
                 counts["wild_trees"] += 1
             n = int(length * (hi - lo) * DECK_WILD_PRAIRIE)
             pts, zs, free = spots(rng.uniform(s0, s1, n), side, rng.uniform(lo, hi, n))
@@ -1641,12 +1673,15 @@ def deck_trail(out, g, road, taken, rng):
         (shapely.LineString(np.asarray(t["line"])[:, :2]), float(t["width"]))
         for t in road.city_streets
     ]
-    # The wild belt keeps off the streets (and their walks) and the city's lots; its own stream,
-    # so it moves nothing placed before it.
-    keep_off = shapely.unary_union(
+    # The wild belt keeps off the streets (and their walks), city lots, roundabouts, and all
+    # raised deck corridors so wild trees/shrubs never land on J606_N roundabout or any roadway.
+    keep_geoms = (
         [street.buffer(width / 2 + 2.0) for street, width in streets]
         + [shapely.Polygon(b["poly"]) for b in road.city_blocks]
+        + [shapely.Point(rx, ry).buffer(isl + 20.0) for rx, ry, isl in road.roundabouts]
+        + [shapely.LineString(d[:, :2]).buffer(6.0) for d in road.decks if len(d) >= 2]
     )
+    keep_off = shapely.unary_union(keep_geoms)
     wild_rng = np.random.default_rng([SEED, 31])
     walls = spans = 0
     planted = {}
@@ -1692,12 +1727,12 @@ def deck_trail(out, g, road, taken, rng):
                     q = np.asarray(street.interpolate(street.project(pt) + 40.0).coords[0])
                     eye = [*q, float(g.z(*q)) + 1.7]
                     out.views.append(["feat_606", eye, [p[0], p[1], zk - 2.0]])
-        # The walls, in rows of one kit, both sides, wherever no span is.
+        # The walls, in rows of one kit, both sides, wherever no span is (and outside roundabouts).
         for k, s in enumerate(np.arange(DECK_WALL_LEN / 2, seg[-1], DECK_WALL_LEN)):
             if any(a - DECK_WALL_LEN / 2 < s < b + DECK_WALL_LEN / 2 for a, b in open_):
                 continue
             p, zs, us, d = at(s)
-            if us < 1.0 or not kits:
+            if us < 1.0 or not kits or road.in_roundabout(float(p[0]), float(p[1]), 17.5):
                 continue
             yaw = math.degrees(math.atan2(d[1], d[0]))
             right = np.array([-d[1], d[0]])
@@ -1716,10 +1751,13 @@ def deck_trail(out, g, road, taken, rng):
         local = [((x - o[0]) * 100, (y - o[1]) * 100, (zz - o[2]) * 100) for x, y, zz in pts]
         w = DECK_SLAB * 100
         sweep(part, local, [(-w, -3), (-w, -60), (w, -60), (w, -3)], closed=True)
-        # Only where the deck stands up (us >= 1, as the walls), not on its spans.
+        # Only where the deck stands up (us >= 1, as the walls), not on its spans or roundabouts.
+        on_bed = (up[::4] >= 1.0) & np.array(
+            [not road.in_roundabout(float(pt[0]), float(pt[1]), 18.0) for pt in pts], dtype=bool
+        )
         beds = [
             (a, b)
-            for a, b in edge_runs(up[::4] >= 1.0)
+            for a, b in edge_runs(on_bed)
             if b - a >= 2
             and not any(lo < seg[::4][a] < hi or lo < seg[::4][b] < hi for lo, hi in open_)
         ]
@@ -1770,21 +1808,12 @@ def deck_garden(out, rng, at, beds, lamps):
 
     for s0, s1 in beds:
         length = s1 - s0
-        for k, s in enumerate(np.arange(s0 + DECK_TREE_EVERY / 2, s1, DECK_TREE_EVERY)):
-            side = 1.0 if k % 2 else -1.0
-            q, z = spot(s + rng.uniform(-2, 2), side, rng.uniform(2.9, 3.2))
-            if not clear_of_lamps(q, 3.0):
-                continue
-            parts, sink = DECK_TREES[int(rng.integers(len(DECK_TREES)))]
-            sc = float(rng.uniform(0.42, 0.55))
-            yaw = float(rng.uniform(0, 360))
-            wide = sc * DECK_TREE_SLIM
-            for m in parts:
-                out.add("DeckGarden", m, q[0], q[1], z + sink * sc, yaw, (wide, wide, sc))
-            counts["trees"] += 1
+        # Keep tall oak trees off the narrow 3 m raised deck beds (their branches overhung the
+        # rider's lane and collided with the camera); trees stand in DeckWild outside the walls,
+        # while the deck beds carry low manicured shrubs, prairie flowers, and grasses.
         for side in (-1.0, 1.0):
             for s in np.arange(s0 + rng.uniform(0, DECK_SHRUB_EVERY), s1, DECK_SHRUB_EVERY):
-                q, z = spot(s + rng.uniform(-0.8, 0.8), side, rng.uniform(2.9, 3.3))
+                q, z = spot(s + rng.uniform(-0.8, 0.8), side, rng.uniform(3.0, 3.35))
                 if not clear_of_lamps(q, 1.2):
                     continue
                 m = DECK_SHRUBS[int(rng.integers(len(DECK_SHRUBS)))]
@@ -1795,7 +1824,7 @@ def deck_garden(out, rng, at, beds, lamps):
                     q[1],
                     z - 0.05,
                     rng.uniform(0, 360),
-                    rng.uniform(0.9, 1.4),
+                    rng.uniform(0.65, 1.05),
                 )
                 counts["shrubs"] += 1
             for s in rng.uniform(s0, s1, int(length * width * DECK_PRAIRIE)):
@@ -4102,7 +4131,8 @@ def roadside_dressing(out, g, bio, road, rng, taken):
                 if (
                     wz > 2.0
                     and float(g.at(g.slope, wx, wy)) < 0.38
-                    and road.dist(wx, wy) > 4.2
+                    and road.dist(wx, wy) > 5.2
+                    and not road.in_roundabout(wx, wy, 18.0)
                     and (barrier_tree is None or float(barrier_tree.query([wx, wy])[0]) > 8.5)
                     and not any(math.hypot(wx - tx2, wy - ty2) < tr + 2.5 for tx2, ty2, tr in taken)
                 ):
@@ -4166,15 +4196,28 @@ def roadside_dressing(out, g, bio, road, rng, taken):
         nx, ny = -ty / norm_t, tx / norm_t
         side = rng.choice((-1.0, 1.0))
         off = rng.uniform(
-            4.2 if b == "snow" else 5.0,
-            14.0 if b == "snow" else (24.0 if b in ("mountain", "heath") else 18.0),
+            5.2 if b == "snow" else 5.8,
+            14.5 if b == "snow" else (24.0 if b in ("mountain", "heath") else 18.0),
         )
         x, y = px + nx * side * off, py + ny * side * off
         z = float(g.z(x, y))
-        if z < 1.5 or road.dist(x, y) < (3.8 if b == "snow" else 4.4):
-            continue
         mesh, (s0, s1), sink = specs[int(rng.integers(len(specs)))]
         sc = rng.uniform(s0, s1)
+        # Keep rock footprints completely clear of every road edge (including switchbacks & new
+        # branches) and roundabouts.
+        rock_r = (
+            2.6
+            if (
+                "SM_Rock_11" in mesh
+                or "SM_Rock_12" in mesh
+                or "SM_Rock_18" in mesh
+                or "limestone" in mesh
+            )
+            else 1.8
+        )
+        min_clear = max(4.8, 2.8 + rock_r * sc)
+        if z < 1.5 or road.dist(x, y) < min_clear or road.in_roundabout(x, y, 18.0):
+            continue
         if b == "snow" and "snow" in mesh:
             # Align plowed snowbanks along the road tangent and pitch/roll to the local terrain
             # slope so they hug Frostholm's hillsides instead of sticking out at random angles.

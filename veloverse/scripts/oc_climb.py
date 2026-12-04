@@ -854,9 +854,9 @@ ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
 # The town's own fold map at 0.875 m (make_world_level.town_distance): at 3.5 m, blades grew in
 # the middle of the 1.2 m front walks (v168).
 ROAD_TOWN = f"{SRC}/road_town.png"
-# Clear the asphalt shoulder completely without leaving a bare verge strip (g9s_road_clear_blade:
-# rc215 won on ride_03_the coast & feat_pch_coast: 1.75 + 0.40 = 2.15 m blades, 2.50 m plants).
-ROAD_REACH = {"blade": 0.08, "plant": 0.45, "prop": 1.5}
+# Clear the asphalt & dirt road shoulders cleanly without leaving a ~0.5 m bare verge gap
+# on narrow Moor/Vael dirt paths (1.2 m half-width scaled 1.46x in road_dist).
+ROAD_REACH = {"blade": 0.02, "plant": 0.14, "prop": 1.35}
 
 
 def _map_texture(path):
@@ -1062,9 +1062,9 @@ def _road_fold(g, kind, offset=None):
         length = g.lerp(length, *town)
     metres = g.add(g.mul(length, ROAD_DIST_NEAR), far)
     clear = g.param("Road clear", info["road_half"] + ROAD_REACH[kind])
-    # Fold 100% flat for metres <= clear (0% grass on curved Vael dirt trails) and taper smoothly
-    # upward over 35 cm outside clear so shoulders transition naturally without a hedge wall.
-    hide = g.saturate(g.mul(g.add(g.add(clear, 0.35), g.mul(metres, -1.0)), 2.85))
+    # Fold 100% flat for metres <= clear (0% grass on roads) and taper smoothly upward over 18 cm
+    # outside clear so Moor/Vael grass hugs the dirt road edge without a ~0.5 m bare strip.
+    hide = g.saturate(g.mul(g.add(g.add(clear, 0.18), g.mul(metres, -1.0)), 5.55))
     g.road_metres, g.road_sample, g.road_uv = metres, sample, uv  # for the "Road debug" colours
     if kind == "blade":
         # Blades rooted within "Road lean span" m of the clearing lean toward the road, up to
