@@ -466,10 +466,11 @@ def rvt_volume():
     for proxy in actors.get_all_level_actors():
         if isinstance(proxy, unreal.LandscapeProxy):
             proxy.set_editor_property("runtime_virtual_textures", [rvt])
-            # Keep landscape proxies spatially loaded so LoadMap doesn't allocate the whole 28 km
-            # world's heightfields/weightmaps/grass maps in RAM at startup.
+            # Root ALandscape MUST stay always-loaded (holds material & grass types), while
+            # ALandscapeStreamingProxy tiles stay spatially loaded so startup RAM stays low.
             with contextlib.suppress(Exception):
-                proxy.set_editor_property("is_spatially_loaded", True)
+                is_tile = isinstance(proxy, unreal.LandscapeStreamingProxy)
+                proxy.set_editor_property("is_spatially_loaded", is_tile)
     # From the source, not the actor: under world partition the landscape's own bounds are empty.
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
