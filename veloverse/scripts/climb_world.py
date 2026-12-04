@@ -30,6 +30,7 @@ plugin's Nanite-assembly trees) can't be instanced, so it is placed as an actor 
 within OC_NEAR metres of the road (default 60); beyond that there are none.
 """
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -467,7 +468,8 @@ def rvt_volume():
             proxy.set_editor_property("runtime_virtual_textures", [rvt])
             # Keep landscape terrain tiles always loaded so ground never pops in after distant trees
             # when transitioning biomes (grass is still strictly culled locally around the camera).
-            proxy.set_is_spatially_loaded(False)
+            with contextlib.suppress(Exception):
+                proxy.set_editor_property("is_spatially_loaded", False)
     # From the source, not the actor: under world partition the landscape's own bounds are empty.
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
