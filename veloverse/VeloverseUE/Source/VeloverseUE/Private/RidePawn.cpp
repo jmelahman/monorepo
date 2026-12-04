@@ -102,9 +102,9 @@ const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass
 // and 18 cm ahead of the bottom bracket; over the Blender bike the camera is CockpitCamera.
 const FVector CockpitEye(-45.f, 0.f, -38.f);
 // Over the Blender bike: the camera in the bike's frame (cm, from the ground under the bottom
-// bracket). Raised to 126 cm (from 112 cm) with CockpitTilt -4.5 deg so the bars sit cleanly
-// low in the frame on flats and only the handlebars + computer remain visible on steep climbs.
-const FVector CockpitCamera(-27.f, 0.f, 126.f);
+// bracket). Tuned to 120 cm with CockpitTilt -5.5 deg so the bottom of the handlebars stays
+// visible when level and only the bars + computer remain visible on the steepest grades.
+const FVector CockpitCamera(-27.f, 0.f, 120.f);
 // The Blender bike's origin is the road under the rider's eyes, with its bottom bracket 40.8 cm
 // behind them: the Pedal effort's eye point, (0.408, 0, 1.375) m from the bottom bracket's ground
 // (rider/README.md). Before the rider, the eyes were a guess at 18 cm ahead and 150 cm up.
@@ -112,7 +112,7 @@ const FVector PartsOrigin(-40.8f, 0.f, 0.f);
 // The rear wheel's contact patch, cm along the bike from RoadPos: under the rear hub (bike/README.md).
 constexpr float RearContactX = -40.8f - 40.195f;
 // The rider's eyes and over-the-bars views look this far below the road's grade.
-constexpr float CockpitTilt = -4.5f;
+constexpr float CockpitTilt = -5.5f;
 
 // A mesh by path, or none when it isn't in the project: no warning for a bike not yet made.
 UStaticMesh* MeshAt(const TCHAR* Path)
@@ -1713,11 +1713,16 @@ void ARidePawn::ReadKeys()
 	const bool Up = Player->IsInputKeyDown(EKeys::Up) || Player->IsInputKeyDown(EKeys::W);
 	const bool Down = Player->IsInputKeyDown(EKeys::Down) || Player->IsInputKeyDown(EKeys::S);
 	Legs.Direction = (Up ? 1 : 0) - (Down ? 1 : 0);
-	if (bStarted && !bPaused && !Automated())
+	const ARidePlayerController* RidePC = Cast<ARidePlayerController>(Player);
+	const bool bMenuOpen = RidePC && RidePC->InMenu();
+	if (bStarted && !bPaused && !bMenuOpen && !Automated())
 	{
 		Docking(*Player);
 	}
-	MouseLook(*Player);
+	if (!bMenuOpen)
+	{
+		MouseLook(*Player);
+	}
 	if (Workout.Active() && !bPaused)
 	{
 		if (Player->WasInputKeyJustPressed(EKeys::RightBracket))
