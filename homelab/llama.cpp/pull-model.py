@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --script --no-managed-python
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["huggingface_hub"]

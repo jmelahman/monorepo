@@ -91,6 +91,7 @@
     ripgrep
     tree
     unzip
+    uv
     zsh
   ];
 
