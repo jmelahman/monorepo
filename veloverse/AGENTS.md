@@ -27,7 +27,7 @@ detail in `docs/engine-notes.md`.
 
 One level, `/Game/World/L_World`. Harbour Isle, the coast and harbour town, sits in the middle,
 and four islands hang off it on bridges: **Greenwood** (forest), **Vael** (mountain), **The
-Moor** (heath) and **Red Sands** (desert).
+Moor** (heath) and **Frostholm** (snow).
 
 **The Coast** (23 Nov, the user): Harbour Isle should feel like Chicago's urban trails, the 606
 (Bloomingdale Trail) or the Lakefront Trail, then turn into Big Sur coastal riding (Highway 1's
@@ -231,11 +231,10 @@ These came from the old laptop. Keep the ones that protect data; re-test the siz
 ## Standing constraints
 
 - **Git:**
-  - Work in the worktree `/workspace/.claude/worktrees/segments/veloverse`, on branch
-    `kanban/opencycle/unreal-cont-segments`.
-  - Bring work into `/workspace/veloverse` (`kanban/opencycle/unreal-cont`) with
-    `git merge --ff-only`, and only when no build is running: the editor reads the scripts
-    there. Never edit or commit the main tree during a build.
+  - Work in `/workspace/veloverse`, on branch `kanban/opencycle/unreal-cont` (the segments
+    worktree is gone).
+  - The editor reads the scripts there, so never edit or commit them during a build; use a
+    worktree for longer work and `git merge --ff-only` it back when no build is running.
   - Commit only your own paths: `git add -- <paths> && git commit -m ... -- <paths>`.
   - Use Conventional Commits with scope `veloverse`, ending with
     `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
