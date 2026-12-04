@@ -761,6 +761,8 @@ void ARidePawn::UseRoute(int32 Index, bool bReversed)
 	SelectedTurn = 0;
 	TurnHover = -1;
 	TurnCooldownMetres = 0.0;
+	RouteCompleteTimer = 0.f;
+	RouteCompleteTitle.Reset();
 	Track = NextTrack;
 	ChosenRoute = Track->Title;
 	if (!Automated())
@@ -1920,7 +1922,15 @@ void ARidePawn::Ride(float Dt)
 	const FVector At = Track->Point(Track->Wrap(static_cast<float>(Distance)), -Track->KeepLeft, 0.f);
 	Recorder.Tick(Dt, Ridden() / 100.0, Reading.Watts, Reading.CadenceRpm, Reading.HeartRateBpm, Speed,
 	              Track->Height(Track->Wrap(static_cast<float>(Distance))) / 100.0, At.X / 100.0, At.Y / 100.0);
-	if (!Track->bClosed && Distance >= Track->Length())
+	if (RouteCompleteTimer > 0.f)
+	{
+		RouteCompleteTimer = FMath::Max(0.f, RouteCompleteTimer - Dt);
+	}
+	if (!Track->bClosed && Distance >= Track->Length() - 400.0 && !Automated() && ContinueAfterFinish())
+	{
+		// Seamlessly continued past the 1-way finish onto the road network.
+	}
+	else if (!Track->bClosed && Distance >= Track->Length())
 	{
 		Distance = static_cast<double>(Track->Length());
 		Speed = 0.f;
@@ -1981,15 +1991,6 @@ void ARidePawn::UpdateJunctionTurn()
 	}
 	auto NextJ = Graph.FindUpcomingJunction({PosCm.X / 100.0, PosCm.Y / 100.0, PosCm.Z / 100.0},
 	                                        Tan.X, Tan.Y, AheadM, 200.0);
-	// Never offer a junction turn past the finish line of a 1-way route.
-	if (NextJ.has_value() && !Track->bClosed)
-	{
-		const double RemRouteM = (static_cast<double>(Track->Length()) - Distance) / 100.0;
-		if (RemRouteM <= NextJ->DistToJunctionM + 10.0)
-		{
-			NextJ.reset();
-		}
-	}
 	if (!NextJ.has_value())
 	{
 		UpcomingJunction.reset();
@@ -2074,6 +2075,70 @@ void ARidePawn::ExecuteJunctionTurn()
 	TurnHover = -1;
 	UE_LOG(LogTemp, Display, TEXT("RIDE junction turn: branched toward %s (%.1f km, %s)"), *DestName,
 	       Track->Length() / 100000.f, Track->bClosed ? TEXT("loop") : TEXT("open"));
+}
+
+bool ARidePawn::ContinueAfterFinish()
+{
+	if (!Track || Track->Length() <= 0.f)
+	{
+		return false;
+	}
+	const Veloverse::FRoadNetwork& Graph = RoadNetwork();
+	if (Graph.Roads.empty())
+	{
+		return false;
+	}
+	const float CurS = FMath::Clamp(static_cast<float>(Distance), 0.f, Track->Length());
+	const FVector CurPosCm = Track->Point(CurS, 0.f, 0.f);
+	const FVector PrevCm = Track->Point(FMath::Max(0.f, CurS - 600.f), 0.f, 0.f);
+	const FVector Tan = CurPosCm - PrevCm;
+	std::optional<Veloverse::FLeg> Preferred;
+	if (UpcomingJunction.has_value() && SelectedTurn >= 0 &&
+	    SelectedTurn < static_cast<int32>(UpcomingJunction->Options.size()))
+	{
+		Preferred = UpcomingJunction->Options[SelectedTurn].OutLeg;
+	}
+	const auto Plan = Graph.ContinueFrom({CurPosCm.X / 100.0, CurPosCm.Y / 100.0, CurPosCm.Z / 100.0},
+	                                     Tan.X, Tan.Y, Preferred);
+	if (!Plan.has_value())
+	{
+		return false;
+	}
+	const Veloverse::FRouteLine Line = Graph.Line(*Plan);
+	if (Line.Points.size() < 2)
+	{
+		return false;
+	}
+	const FString FinishedTitle = Track->Title;
+	URideTrack* NewTrack = Track->Along(this, Line, Plan->bClosed, TEXT("Free Ride"),
+	                                    FString::Printf(TEXT("Continuing after %s"), *FinishedTitle));
+	if (!NewTrack || NewTrack->Length() <= 0.f)
+	{
+		return false;
+	}
+	NewTrack->Weather = Track->Weather;
+	RiddenBefore = Ridden();
+	const float NewDistCm = NewTrack->Nearest(CurPosCm);
+	StartMetres = NewDistCm / 100.f;
+	Distance = static_cast<double>(NewDistCm);
+	RideRoutes = (RideRoutes.IsEmpty() ? FinishedTitle : RideRoutes) + TEXT(" + Free Ride");
+	bChangedRoute = true;
+	ActiveRouteIndex = INDEX_NONE;
+	bRouteReversed = false;
+	ReversedTrack = nullptr;
+	BranchedTrack = NewTrack;
+	Track = NewTrack;
+	ChosenRoute = Track->Title;
+	Segments.Use(*Track, true);
+	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
+	UpcomingJunction.reset();
+	SelectedTurn = 0;
+	TurnHover = -1;
+	RouteCompleteTitle = FinishedTitle;
+	RouteCompleteTimer = 5.5f;
+	UE_LOG(LogTemp, Display, TEXT("RIDE 1-way finished (%s): continuing seamlessly on road network (%.1f km)"),
+	       *FinishedTitle, Track->Length() / 100000.f);
+	return true;
 }
 
 void ARidePawn::ResetMotion()

@@ -748,6 +748,92 @@ public:
 		return Open;
 	}
 
+	// Continues riding past the end of a 1-way route at (PosM, FwdX/FwdY) by taking PreferredOut
+	// (if valid) or the straightest valid outgoing leg from the finish junction, returning a
+	// seamless loop plan via BranchFrom().
+	std::optional<FRoutePlan> ContinueFrom(FPoint3 PosM, double FwdX, double FwdY,
+	                                       std::optional<FLeg> PreferredOut = std::nullopt) const
+	{
+		const double FwdLen = std::hypot(FwdX, FwdY);
+		if (Roads.empty() || FwdLen < 1e-6)
+		{
+			return std::nullopt;
+		}
+		FwdX /= FwdLen;
+		FwdY /= FwdLen;
+
+		int BestRoad = -1;
+		bool bBestFwd = true;
+		double BestDist = 25.0;
+		for (size_t R = 0; R < Roads.size(); ++R)
+		{
+			const auto& Pts = Roads[R].Points;
+			if (Pts.size() < 2)
+			{
+				continue;
+			}
+			for (size_t I = 0; I < Pts.size(); I += 2)
+			{
+				const double D = std::hypot(Pts[I].X - PosM.X, Pts[I].Y - PosM.Y);
+				if (D >= BestDist)
+				{
+					continue;
+				}
+				const size_t I0 = I > 3 ? I - 3 : 0;
+				const size_t I1 = std::min(Pts.size() - 1, I + 3);
+				const double Tx = Pts[I1].X - Pts[I0].X;
+				const double Ty = Pts[I1].Y - Pts[I0].Y;
+				const double TLen = std::hypot(Tx, Ty);
+				if (TLen < 1e-6)
+				{
+					continue;
+				}
+				const double Dot = (Tx * FwdX + Ty * FwdY) / TLen;
+				if (std::abs(Dot) > 0.4)
+				{
+					BestDist = D;
+					BestRoad = static_cast<int>(R);
+					bBestFwd = Dot > 0.0;
+				}
+			}
+		}
+		if (BestRoad < 0)
+		{
+			return std::nullopt;
+		}
+		const FLeg InLeg{BestRoad, bBestFwd};
+		if (PreferredOut && Turn(InLeg, *PreferredOut))
+		{
+			return BranchFrom(InLeg, *PreferredOut);
+		}
+		const std::string EndId = EndOf(InLeg);
+		std::optional<FLeg> Straightest;
+		double BestDot = -2.0;
+		for (const FLeg Next : From(EndId))
+		{
+			if (!Turn(InLeg, Next))
+			{
+				continue;
+			}
+			const auto& NPts = Roads[Next.Road].Points;
+			if (NPts.size() < 2)
+			{
+				continue;
+			}
+			const size_t Span = std::min<size_t>(30, NPts.size() - 1);
+			const FPoint3& P0 = Next.bForward ? NPts[0] : NPts.back();
+			const FPoint3& P1 = Next.bForward ? NPts[Span] : NPts[NPts.size() - 1 - Span];
+			const double Len = std::hypot(P1.X - P0.X, P1.Y - P0.Y);
+			const double Dot = Len > 1e-3 ? ((P1.X - P0.X) * FwdX + (P1.Y - P0.Y) * FwdY) / Len : 0.0;
+			if (Dot > BestDot)
+			{
+				BestDot = Dot;
+				Straightest = Next;
+			}
+		}
+		return Straightest ? BranchFrom(InLeg, *Straightest) : std::nullopt;
+	}
+
 private:
 	// From the end of the road the turn comes off, along its connector, to the mouth of the next.
 	double ConnectorMetres(const FNetTurn& T) const

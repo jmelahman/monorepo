@@ -954,6 +954,19 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		P.Text(X + Wide * 0.5f, Y + 20.f, Text, Font, Ink, EAlign::Centre);
 	}
 
+	// ---- 1-way route complete celebration toast (continuing free ride) ---------------------------
+	if (Pawn->RouteCompleteTimer > 0.f && !ARidePawn::Automated())
+	{
+		const float A = FMath::Clamp(Pawn->RouteCompleteTimer / 0.8f, 0.f, 1.f);
+		const FString Banner = FString::Printf(TEXT("✓  %s Complete  ·  Continuing ride"), *Pawn->RouteCompleteTitle);
+		const FSlateFontInfo BFont = P.Font("Bold", 13.f);
+		const float BW = P.Width(Banner, BFont) + 36.f, BH = 38.f;
+		const float BX = (W - BW) * 0.5f, BY = 92.f;
+		P.Round(BX, BY, BW, BH, 19.f, Hex(0x0E1110, 0.86f * A));
+		P.Border(BX, BY, BW, BH, 19.f, WithAlpha(Accent, 0.9f * A));
+		P.Text(BX + BW * 0.5f, BY + 24.f, Banner, BFont, WithAlpha(Accent, A), EAlign::Centre);
+	}
+
 	// ---- Junction turn selector: centred above the dock when approaching a multi-way junction ----
 	if (Pawn->UpcomingJunction.has_value() && !Pawn->bFinished && !ARidePawn::Automated())
 	{
