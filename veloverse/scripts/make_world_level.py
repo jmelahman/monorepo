@@ -2825,11 +2825,13 @@ def main():
         if deck_pts:
             d_deck, _ = cKDTree(np.vstack(deck_pts)).query(txy)
             keep &= d_deck >= 1150.0
-        if roundabouts:
-            for rb in roundabouts:
-                keep &= np.hypot(txy[:, 0] - rb["x"], txy[:, 1] - rb["y"]) >= (
-                    float(rb.get("island", 1200.0)) + 1800.0
-                )
+        rb_path = f"{OUT}/roundabouts.json"
+        if os.path.exists(rb_path):
+            with open(rb_path) as f:
+                for rb in json.load(f):
+                    keep &= np.hypot(txy[:, 0] - rb["x"], txy[:, 1] - rb["y"]) >= (
+                        float(rb.get("island", 1200.0)) + 1800.0
+                    )
         dropped = int((~keep).sum())
         if dropped:
             stems = [t for t, ok in zip(stems, keep, strict=True) if ok]
