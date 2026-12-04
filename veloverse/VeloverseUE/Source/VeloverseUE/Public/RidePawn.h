@@ -170,6 +170,10 @@ public:
 	void UpdateJunctionTurn();
 	void SelectTurnDelta(int32 Delta);
 	void ExecuteJunctionTurn();
+	// Seamlessly continues riding onto the road network after finishing a 1-way route.
+	bool ContinueAfterFinish();
+	float RouteCompleteTimer = 0.f;
+	FString RouteCompleteTitle;
 
 	// Routes the rider made (CustomRoutesFile()): each rides as a transient track in Routes, after
 	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.

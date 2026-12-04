@@ -276,6 +276,10 @@ int main()
 			          Br->Legs[1] == Up->Options[0].OutLeg,
 			      "BranchFrom builds a closed loop onto chosen turn", Br ? double(Br->Legs.size()) : -1.0);
 		}
+		// Continuing past the end of a 1-way route arriving at MOOR_C along road 2 builds a closed continuation.
+		const auto Cont = Moor.ContinueFrom({3995, 0, 0}, 1.0, 0.0);
+		Check(Cont.has_value() && Cont->bClosed && Cont->Legs.size() >= 3 && Cont->Legs[0] == FLeg{2, true},
+		      "ContinueFrom seamlessly continues past a 1-way route finish", Cont ? double(Cont->Legs.size()) : -1.0);
 	}
 
 	std::printf(Failures ? "%d FAILED\n" : "all passed\n", Failures);
