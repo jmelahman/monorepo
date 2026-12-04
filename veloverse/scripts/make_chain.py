@@ -1238,6 +1238,50 @@ def open_greenwood_coast(h, land, which, edge_map):
     return out
 
 
+STEM_GAP, STEM_MAX = 12.0, 80.0  # m: roads within STEM_GAP of each other this far out share a stem
+
+
+def stem_split(xy_a, xy_b):
+    """How far two polylines leaving one point run together (within STEM_GAP), and the last
+    shared point on the first."""
+    run, last = 0.0, xy_a[0]
+    for i in range(1, len(xy_a)):
+        near = xy_b[: min(len(xy_b), i * 3 + 50)]
+        if np.min(np.linalg.norm(near - xy_a[i], axis=1)) > STEM_GAP:
+            break
+        run += float(np.linalg.norm(xy_a[i] - xy_a[i - 1]))
+        last = xy_a[i]
+    return run, last
+
+
+def part_stems(nodes, raw_edges, build):
+    """A node pushed onto a cape or a shore can leave two of its roads routed out to it along the
+    same line, so riders ride out, turn on the spot and ride back over the same tarmac (BIGSUR's
+    630 m and MOOR_S's 632 m, 4 Dec). Move such a node back to where its roads part, and route
+    every road that meets it again. `build(a, b)` routes the edge (a, b) from `nodes`."""
+    for _ in range(3):
+        moved = False
+        for k in nodes:
+            legs = [
+                (xy if a == k else xy[::-1])
+                for (a, b), (xy, br) in raw_edges.items()
+                if k in (a, b) and not br
+            ]
+            best = (0.0, None)
+            for i in range(len(legs)):
+                for j in range(i + 1, len(legs)):
+                    run, at = stem_split(legs[i], legs[j])
+                    best = max(best, (run, at), key=lambda r: r[0])
+            if best[0] > STEM_MAX:
+                print(f"stem at {k}: {best[0]:.0f} m shared, node moved to where they part")
+                nodes[k] = np.asarray(best[1], dtype=np.float64)
+                for a, b in [e for e in raw_edges if k in e]:
+                    raw_edges[(a, b)] = build(a, b)
+                moved = True
+        if not moved:
+            return
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     h, land, which, weights, _cliff, inland = terrain()
@@ -1259,15 +1303,23 @@ def main():
     # Build all 26 intersecting road edges
     raw_edges = {}
     kinds = {}
-    all_shores = []
-    for idx, (a, b, kind, bow) in enumerate(GRAPH_EDGES):
+    shores_of = {}
+    spec = {(a, b): (idx, kind, bow) for idx, (a, b, kind, bow) in enumerate(GRAPH_EDGES)}
+
+    def build(a, b):
+        idx, kind, bow = spec[(a, b)]
         on_shore = (a in SHORE_NODES, b in SHORE_NODES)
         xy, br, shores = build_edge_xy(
             nodes[a], nodes[b], kind, bow, h, land, inland, idx, on_shore, SWITCHBACKS.get((a, b))
         )
-        raw_edges[(a, b)] = (xy, br)
+        shores_of[(a, b)] = shores
+        return xy, br
+
+    for a, b, kind, _bow in GRAPH_EDGES:
+        raw_edges[(a, b)] = build(a, b)
         kinds[(a, b)] = kind
-        all_shores.extend(shores)
+    part_stems(nodes, raw_edges, build)
+    all_shores = [p for shores in shores_of.values() for p in shores]
 
     h = landings(h, land, all_shores)
     added = keep_land(land, list(raw_edges.values()))
