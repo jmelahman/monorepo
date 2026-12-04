@@ -313,15 +313,14 @@ GRASS = {
     # across and 25 cm tall; v19-v29 drew them up to 2.8 times that, as sparse reeds).
     "Forest": (
         # v32: blade grass (make_grass.py) for volume, after the user's Folkvangr shot: no ground
-        # showing, shin high in the woods. v31's three-times-denser scans closed the cover but
-        # stayed short, flat cards. Low graphics may thin it (grass.DensityScale); tune for Epic.
-        ("climb", "blade_short", 160.0, 2500, 4000, (0.8, 1.3)),
-        ("climb", "blade_mid", 120.0, 3000, 5000, (0.8, 1.3)),
-        ("climb", "blade_tall", 16.0, 3000, 5000, (0.7, 1.1)),
-        ("shared", "grass_clumps", 20.0, 2000, 3000, (1.2, 2.0)),
-        ("shared", "clovers", 26.0, 1500, 2500, (1.0, 1.6)),
-        ("shared", "clover_varieties", 14.0, 1500, 2500, (1.0, 1.6)),
-        ("shared", "leafy_dandelions", 15.0, 1500, 2500),
+        # showing, shin high in the woods. Match Grass cull_end (7500..8500) so _set_fade_ends()
+        # never clamps MI_Blade's Fade end down to 56 m across the whole world.
+        ("climb", "blade_short", 150.0, 4000, 7500, (0.8, 1.3)),
+        ("climb", "blade_mid", 110.0, 4500, 8500, (0.8, 1.3)),
+        ("climb", "blade_tall", 16.0, 4500, 8500, (0.7, 1.1)),
+        ("shared", "clovers", 26.0, 1500, 3000, (1.0, 1.6)),
+        ("shared", "clover_varieties", 14.0, 1500, 3000, (1.0, 1.6)),
+        ("shared", "leafy_dandelions", 15.0, 1500, 3000),
         # 12 Nov Fab: woodland herbs in the patches.
         ("forest", "wood_sorrel", 3.0, 2000, 3500),
         ("shared", "herb_robert", 1.0, 2000, 3500),
@@ -332,23 +331,24 @@ GRASS = {
     "Forest floor": (
         # 12 Nov Fab: the low cover a broadleaf floor has, so the litter isn't bare: ivy, sorrel,
         # lingonberry, periwinkle and brambles, with moss mounds, mushrooms and cones.
+        # Larger shrubs & ferns load far out (110-165 m base) so they never bounce/pop in mid-range.
         ("forest", "english_ivy", 1.5, 3000, 4500),
         ("forest", "wood_sorrel", 2.0, 2000, 3500),
-        ("forest", "lingonberry", 1.5, 2500, 4000),
+        ("forest", "lingonberry", 1.5, 9500, 14500),
         ("shared", "lesser_periwinkle", 1.0, 2500, 4000),
-        ("shared", "blackberry", 0.25, 4000, 6000),
+        ("shared", "blackberry", 0.25, 11000, 16500),
         # No icelandic_moss_clusters: on the open litter (v131) they stood as pale yellow lumps a
         # metre across, read as sponges, and took the eye from the deadfall (g7m false colour).
         ("forest", "nordic_forest_ledge_moss_small_02", 0.1, 6000, 8000),
         ("forest", "bolete_mushrooms", 0.4, 1500, 2500),
         ("forest", "puffball_mushrooms", 0.4, 1500, 2500),
         ("forest", "small_pine_cones", 1.0, 1500, 2500),
-        ("shared", "fern", 1.6, 4000, 6000),
-        ("shared", "lady_fern", 1.0, 4000, 6000),
-        ("shared", "common_fern", 1.0, 4000, 6000),
-        ("mountain", "alpine_bearberry", 2.0, 3000, 4500),
-        ("desert", "dry_grass", 1.0, 3000, 4500),
-        ("desert", "dead_shrubs", 0.3, 4000, 6000),
+        ("shared", "fern", 1.6, 11000, 16500),
+        ("shared", "lady_fern", 1.0, 11000, 16500),
+        ("shared", "common_fern", 1.0, 11000, 16500),
+        ("mountain", "alpine_bearberry", 2.0, 9500, 14500),
+        ("desert", "dry_grass", 1.0, 4000, 6500),
+        ("desert", "dead_shrubs", 0.3, 11000, 16500),
         # A few tufts through the litter, so the patches' edges aren't a hard line (and Vael's
         # roadside forest floor isn't bare).
         ("climb", "blade_short", 45.0, 2500, 4000, (0.6, 1.0)),
@@ -949,21 +949,25 @@ def _distance_fade(g, base):
     far = g.op(unreal.MaterialExpressionDistance, base, camera)
     end = g.mul(g.param("Fade end", 7500.0), _grass_reach(g))
     rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
-    # Wide progressive fade: each blade starts shrinking between 25% and 75% of Fade end (~19-56 m)
-    # and finishes at Fade end (75 m), eliminating the stark ~30 m pop-in line.
-    start = g.mul(end, g.add(g.mul(rnd, 0.50), 0.25))
+    # Progressive per-instance stagger on BOTH end (62..100%) and start (45% of inst_end) with a
+    # cubic smoothstep (3t^2 - 2t^3) so grass and shrubs feather in organically with zero hard
+    # cutoff line and zero visible "bouncing" pop-in.
+    inst_end = g.mul(end, g.add(g.mul(rnd, 0.38), 0.62))
+    start = g.mul(inst_end, 0.45)
     span = g.op(
         unreal.MaterialExpressionMax,
-        g.op(unreal.MaterialExpressionSubtract, end, start),
+        g.op(unreal.MaterialExpressionSubtract, inst_end, start),
         g.const(1.0),
     )
-    return g.saturate(
+    t = g.saturate(
         g.op(
             unreal.MaterialExpressionDivide,
             g.op(unreal.MaterialExpressionSubtract, far, start),
             span,
         )
     )
+    t2 = g.mul(t, t)
+    return g.mul(t2, g.add(g.const(3.0), g.mul(t, -2.0)))
 
 
 def _road_metres(g, tex, xy):
