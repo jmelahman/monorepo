@@ -99,4 +99,51 @@ struct FDockReveal
 	}
 	bool Visible() const { return Shown > 0.f; }
 };
+
+// The junction turn selector bar: centred above the dock (or bottom graphs) when approaching a
+// multi-way junction, so RidePawn (mouse hit-testing) and RideOverlay (painting) share one layout.
+struct FTurnBarLayout
+{
+	static constexpr int MaxOptions = 6;
+	static constexpr float HeaderH = 24.f, PillW = 148.f, PillH = 44.f, Gap = 8.f, Pad = 10.f;
+
+	int Count = 0;
+	FDockBox Panel;
+	std::array<FDockBox, MaxOptions> Pills{};
+
+	int Hit(float X, float Y) const
+	{
+		for (int I = 0; I < Count; ++I)
+		{
+			if (Pills[I].Contains(X, Y))
+			{
+				return I;
+			}
+		}
+		return -1;
+	}
+};
+
+inline FTurnBarLayout LayoutTurnBar(float W, float H, int Count, float DockShown, bool bGraphs)
+{
+	FTurnBarLayout T;
+	T.Count = std::clamp(Count, 0, FTurnBarLayout::MaxOptions);
+	if (T.Count <= 0)
+	{
+		return T;
+	}
+	const float Wide =
+		T.Count * FTurnBarLayout::PillW + (T.Count - 1) * FTurnBarLayout::Gap + 2.f * FTurnBarLayout::Pad;
+	const float Tall = FTurnBarLayout::HeaderH + FTurnBarLayout::PillH + 2.f * FTurnBarLayout::Pad;
+	const float DockClear = H - (FDockLayout::Margin + FDockLayout::Tall) * std::clamp(DockShown, 0.f, 1.f);
+	const float BaseY = bGraphs ? std::min(DockClear, H - FDockLayout::GraphsTall) : DockClear;
+	T.Panel = {(W - Wide) * 0.5f, BaseY - 14.f - Tall, Wide, Tall};
+	const float PillY = T.Panel.Y + FTurnBarLayout::Pad + FTurnBarLayout::HeaderH;
+	for (int I = 0; I < T.Count; ++I)
+	{
+		T.Pills[I] = {T.Panel.X + FTurnBarLayout::Pad + I * (FTurnBarLayout::PillW + FTurnBarLayout::Gap), PillY,
+		              FTurnBarLayout::PillW, FTurnBarLayout::PillH};
+	}
+	return T;
+}
 } // namespace Veloverse

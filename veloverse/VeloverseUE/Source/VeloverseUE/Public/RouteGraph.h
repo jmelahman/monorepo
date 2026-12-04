@@ -85,6 +85,26 @@ struct FRouteLine
 	double Climb = 0.0;
 };
 
+struct FTurnOption
+{
+	FLeg OutLeg;
+	std::string DestId;
+	std::string DestName;
+	double AngleDeg = 0.0; // signed in UE XY: negative = left, ~0 = straight, positive = right
+	double GradePct = 0.0; // average grade (%) over the first ~120 m of OutLeg
+	bool bOnRoute = false;
+};
+
+struct FUpcomingJunction
+{
+	std::string NodeId;
+	std::string NodeName;
+	FLeg InLeg;
+	double DistToJunctionM = 0.0;
+	std::vector<FTurnOption> Options; // sorted left-to-right (AngleDeg ascending)
+	int DefaultIndex = 0;
+};
+
 class FRoadNetwork
 {
 public:
@@ -465,6 +485,267 @@ public:
 			At += M;
 		}
 		return Out;
+	}
+
+	// Finds an upcoming multi-way junction within MaxDistM ahead of (PosM, FwdX/FwdY).
+	// AheadM holds a handful of upcoming points from the active track (e.g. +25..+90 m) to
+	// identify which outgoing turn matches the rider's current route.
+	std::optional<FUpcomingJunction> FindUpcomingJunction(FPoint3 PosM, double FwdX, double FwdY,
+	                                                      const std::vector<FPoint3>& AheadM,
+	                                                      double MaxDistM = 200.0) const
+	{
+		const double FwdLen = std::hypot(FwdX, FwdY);
+		if (Roads.empty() || FwdLen < 1e-6)
+		{
+			return std::nullopt;
+		}
+		FwdX /= FwdLen;
+		FwdY /= FwdLen;
+
+		int BestRoad = -1;
+		bool bBestFwd = true;
+		size_t BestIdx = 0;
+		double BestDist = 20.0; // max 20 m from road centreline
+		for (size_t R = 0; R < Roads.size(); ++R)
+		{
+			const auto& Pts = Roads[R].Points;
+			if (Pts.size() < 2)
+			{
+				continue;
+			}
+			for (size_t I = 0; I < Pts.size(); I += 2)
+			{
+				const double D = std::hypot(Pts[I].X - PosM.X, Pts[I].Y - PosM.Y);
+				if (D >= BestDist)
+				{
+					continue;
+				}
+				const size_t I0 = I > 3 ? I - 3 : 0;
+				const size_t I1 = std::min(Pts.size() - 1, I + 3);
+				const double Tx = Pts[I1].X - Pts[I0].X;
+				const double Ty = Pts[I1].Y - Pts[I0].Y;
+				const double TLen = std::hypot(Tx, Ty);
+				if (TLen < 1e-6)
+				{
+					continue;
+				}
+				const double Dot = (Tx * FwdX + Ty * FwdY) / TLen;
+				if (std::abs(Dot) > 0.45)
+				{
+					BestDist = D;
+					BestRoad = static_cast<int>(R);
+					bBestFwd = Dot > 0.0;
+					BestIdx = I;
+				}
+			}
+		}
+		if (BestRoad < 0)
+		{
+			return std::nullopt;
+		}
+
+		const FLeg InLeg{BestRoad, bBestFwd};
+		const auto& InPts = Roads[BestRoad].Points;
+		double RemM = 0.0;
+		if (bBestFwd)
+		{
+			for (size_t I = BestIdx + 1; I < InPts.size(); ++I)
+			{
+				RemM += std::hypot(InPts[I].X - InPts[I - 1].X, InPts[I].Y - InPts[I - 1].Y);
+			}
+		}
+		else
+		{
+			for (size_t I = BestIdx; I > 0; --I)
+			{
+				RemM += std::hypot(InPts[I].X - InPts[I - 1].X, InPts[I].Y - InPts[I - 1].Y);
+			}
+		}
+		if (RemM > MaxDistM)
+		{
+			return std::nullopt;
+		}
+
+		const std::string NodeId = EndOf(InLeg);
+		std::vector<FLeg> OutLegs;
+		for (const FLeg Next : From(NodeId))
+		{
+			if (Turn(InLeg, Next) != nullptr)
+			{
+				OutLegs.push_back(Next);
+			}
+		}
+		if (OutLegs.size() < 2)
+		{
+			return std::nullopt;
+		}
+
+		// Incoming tangent over the last ~20 m of InLeg.
+		double InTx = FwdX, InTy = FwdY;
+		{
+			const size_t N = InPts.size();
+			const size_t Span = std::min<size_t>(20, N - 1);
+			const FPoint3& A = bBestFwd ? InPts[N - 1 - Span] : InPts[Span];
+			const FPoint3& B = bBestFwd ? InPts[N - 1] : InPts[0];
+			const double Len = std::hypot(B.X - A.X, B.Y - A.Y);
+			if (Len > 1e-3)
+			{
+				InTx = (B.X - A.X) / Len;
+				InTy = (B.Y - A.Y) / Len;
+			}
+		}
+
+		auto ResolveDest = [&](FLeg Leg) -> std::pair<std::string, std::string>
+		{
+			FLeg Cur = Leg;
+			for (int Hop = 0; Hop < 4; ++Hop)
+			{
+				const std::string Id = EndOf(Cur);
+				const FNetNode* Nd = Node(Id);
+				if (Nd && Nd->bNamed && !Nd->Name.empty())
+				{
+					return {Id, Nd->Name};
+				}
+				// Walk through unnamed split nodes along the first valid continuation.
+				bool bMoved = false;
+				for (const FLeg Cand : From(Id))
+				{
+					if (Turn(Cur, Cand) != nullptr)
+					{
+						Cur = Cand;
+						bMoved = true;
+						break;
+					}
+				}
+				if (!bMoved)
+				{
+					return {Id, Nd && !Nd->Name.empty() ? Nd->Name : Id};
+				}
+			}
+			const std::string Id = EndOf(Cur);
+			const FNetNode* Nd = Node(Id);
+			return {Id, Nd && !Nd->Name.empty() ? Nd->Name : Id};
+		};
+
+		FUpcomingJunction Out;
+		Out.NodeId = NodeId;
+		const FNetNode* JNode = Node(NodeId);
+		Out.NodeName = (JNode && !JNode->Name.empty()) ? JNode->Name : NodeId;
+		Out.InLeg = InLeg;
+		Out.DistToJunctionM = RemM;
+
+		constexpr double RadToDeg = 180.0 / 3.14159265358979323846;
+		std::vector<double> RouteDists;
+		for (const FLeg Next : OutLegs)
+		{
+			const auto& NPts = Roads[Next.Road].Points;
+			if (NPts.size() < 2)
+			{
+				continue;
+			}
+			const size_t N = NPts.size();
+			const size_t Span = std::min<size_t>(30, N - 1);
+			const FPoint3& P0 = Next.bForward ? NPts[0] : NPts[N - 1];
+			const FPoint3& P1 = Next.bForward ? NPts[Span] : NPts[N - 1 - Span];
+			double OutTx = P1.X - P0.X;
+			double OutTy = P1.Y - P0.Y;
+			const double OutLen = std::hypot(OutTx, OutTy);
+			double Angle = 0.0;
+			if (OutLen > 1e-3)
+			{
+				OutTx /= OutLen;
+				OutTy /= OutLen;
+				const double Cross = InTx * OutTy - InTy * OutTx;
+				const double Dot = InTx * OutTx + InTy * OutTy;
+				Angle = std::atan2(Cross, Dot) * RadToDeg;
+			}
+			const size_t GSpan = std::min<size_t>(120, N - 1);
+			const FPoint3& PG = Next.bForward ? NPts[GSpan] : NPts[N - 1 - GSpan];
+			const double GHoriz = std::max(1.0, std::hypot(PG.X - P0.X, PG.Y - P0.Y));
+			const double GradePct = 100.0 * (PG.Z - P0.Z) / GHoriz;
+
+			auto [DestId, DestName] = ResolveDest(Next);
+			FTurnOption Opt;
+			Opt.OutLeg = Next;
+			Opt.DestId = std::move(DestId);
+			Opt.DestName = std::move(DestName);
+			Opt.AngleDeg = Angle;
+			Opt.GradePct = GradePct;
+			Out.Options.push_back(std::move(Opt));
+
+			// Distance from a sample point ~35 m into Next to AheadM to detect the active route.
+			const size_t SIdx = std::min<size_t>(35, N - 1);
+			const FPoint3& Probe = Next.bForward ? NPts[SIdx] : NPts[N - 1 - SIdx];
+			double MinD = INFINITY;
+			for (const FPoint3& A : AheadM)
+			{
+				MinD = std::min(MinD, std::hypot(A.X - Probe.X, A.Y - Probe.Y));
+			}
+			RouteDists.push_back(MinD);
+		}
+		if (Out.Options.size() < 2)
+		{
+			return std::nullopt;
+		}
+
+		// Mark the option closest to AheadM as bOnRoute.
+		size_t BestRoute = 0;
+		for (size_t I = 1; I < RouteDists.size(); ++I)
+		{
+			if (RouteDists[I] < RouteDists[BestRoute])
+			{
+				BestRoute = I;
+			}
+		}
+		if (RouteDists[BestRoute] < 35.0)
+		{
+			Out.Options[BestRoute].bOnRoute = true;
+		}
+		else
+		{
+			Out.Options[0].bOnRoute = true;
+		}
+
+		// Sort left-to-right (most negative AngleDeg first).
+		std::sort(Out.Options.begin(), Out.Options.end(),
+		          [](const FTurnOption& A, const FTurnOption& B) { return A.AngleDeg < B.AngleDeg; });
+		Out.DefaultIndex = 0;
+		for (size_t I = 0; I < Out.Options.size(); ++I)
+		{
+			if (Out.Options[I].bOnRoute)
+			{
+				Out.DefaultIndex = static_cast<int>(I);
+				break;
+			}
+		}
+		return Out;
+	}
+
+	// Builds a seamless continuing route plan starting with [InLeg, ChosenLeg, ...] that loops back
+	// smoothly into InLeg so the rider can branch at any junction without teleporting.
+	std::optional<FRoutePlan> BranchFrom(FLeg InLeg, FLeg ChosenLeg) const
+	{
+		if (!Turn(InLeg, ChosenLeg))
+		{
+			return std::nullopt;
+		}
+		const std::vector<std::string> Targets = {StartOf(ChosenLeg), StartOf(InLeg)};
+		double Metres = 0.0;
+		size_t Got = 0;
+		if (auto Tail = Search(Targets, ChosenLeg, InLeg, Metres, Got))
+		{
+			FRoutePlan Plan;
+			Plan.bClosed = true;
+			Plan.Legs.reserve(1 + Tail->size());
+			Plan.Legs.push_back(InLeg);
+			Plan.Legs.insert(Plan.Legs.end(), Tail->begin(), Tail->end());
+			return Plan;
+		}
+		// Fallback if no closed return loop exists: ride onto ChosenLeg as an open route.
+		FRoutePlan Open;
+		Open.bClosed = false;
+		Open.Legs = {InLeg, ChosenLeg};
+		return Open;
 	}
 
 private:

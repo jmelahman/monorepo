@@ -954,6 +954,12 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		P.Text(X + Wide * 0.5f, Y + 20.f, Text, Font, Ink, EAlign::Centre);
 	}
 
+	// ---- Junction turn selector: centred above the dock when approaching a multi-way junction ----
+	if (Pawn->UpcomingJunction.has_value() && !Pawn->bFinished && !ARidePawn::Automated())
+	{
+		PaintTurnBar(P, W, H, Dock.Shown, Accent);
+	}
+
 	// ---- Bottom middle: the dock, over everything ------------------------------------------------
 	if (Dock.Shown > 0.f)
 	{
@@ -1138,5 +1144,81 @@ void URideOverlay::PaintDock(const FPainter& P, const Veloverse::FDockLayout& L,
 		P.Text(X + 12.f, Y + 18.5f, Each.Name, Font, Hex(0xF4F1EA, A));
 		P.Round(X + 12.f + NameW + 8.f, Y + 6.f, KeyW, 16.f, 4.f, Hex(0xF4F1EA, 0.16f * A));
 		P.Text(X + 12.f + NameW + 8.f + KeyW * 0.5f, Y + 18.f, Each.Key, KeyFont, Hex(0xF4F1EA, 0.85f * A), EAlign::Centre);
+	}
+}
+
+void URideOverlay::PaintTurnBar(const FPainter& P, float W, float H, float DockShown,
+                                const FLinearColor& Accent) const
+{
+	const ARidePawn* Pawn = Rider();
+	if (!Pawn || !Pawn->UpcomingJunction.has_value())
+	{
+		return;
+	}
+	const Veloverse::FUpcomingJunction& J = *Pawn->UpcomingJunction;
+	const Veloverse::FTurnBarLayout T =
+		Veloverse::LayoutTurnBar(W, H, static_cast<int>(J.Options.size()), DockShown, Pawn->Profile.bGraphs);
+	if (T.Count <= 0)
+	{
+		return;
+	}
+	// Outer frosted card
+	P.Round(T.Panel.X, T.Panel.Y, T.Panel.W, T.Panel.H, 16.f, Hex(0x0E1110, 0.84f));
+	P.Border(T.Panel.X, T.Panel.Y, T.Panel.W, T.Panel.H, 16.f, Hex(0xF4F1EA, 0.16f));
+
+	// Header: "<Junction Name> · <Dist> m" on left, "← / →  turn" hint on right
+	const FSlateFontInfo HeadFont = P.Font("Bold", 11.f);
+	const FSlateFontInfo HintFont = P.Font("Regular", 10.f);
+	const FString JName = UTF8_TO_TCHAR(J.NodeName.c_str());
+	const int32 DistM = FMath::Max(0, FMath::RoundToInt(J.DistToJunctionM));
+	const FString Head = FString::Printf(TEXT("%s  ·  %d m"), *JName.ToUpper(), DistM);
+	const float HeaderY = T.Panel.Y + Veloverse::FTurnBarLayout::Pad + 14.f;
+	P.Text(T.Panel.X + Veloverse::FTurnBarLayout::Pad + 4.f, HeaderY, Head, HeadFont, Hex(0xF4F1EA, 0.90f));
+	P.Text(T.Panel.X + T.Panel.W - Veloverse::FTurnBarLayout::Pad - 4.f, HeaderY, TEXT("← / →  or click"), HintFont,
+	       Hex(0xF4F1EA, 0.52f), EAlign::Right);
+
+	// Turn option pills (sorted left-to-right by AngleDeg)
+	const FSlateFontInfo DirFont = P.Font("Bold", 12.f);
+	const FSlateFontInfo SubFont = P.Font("Regular", 10.f);
+	for (int32 I = 0; I < T.Count; ++I)
+	{
+		const Veloverse::FTurnOption& Opt = J.Options[I];
+		const Veloverse::FDockBox& Box = T.Pills[I];
+		const bool bSel = Pawn->SelectedTurn == I;
+		const bool bHover = Pawn->TurnHover == I;
+
+		const FLinearColor Fill = bSel    ? WithAlpha(Accent, 0.28f)
+		                        : bHover  ? Hex(0xF4F1EA, 0.14f)
+		                                  : Hex(0xF4F1EA, 0.06f);
+		const FLinearColor Edge = bSel    ? WithAlpha(Accent, 0.92f)
+		                        : bHover  ? Hex(0xF4F1EA, 0.35f)
+		                                  : Hex(0xF4F1EA, 0.12f);
+		P.Round(Box.X, Box.Y, Box.W, Box.H, 10.f, Fill);
+		P.Border(Box.X, Box.Y, Box.W, Box.H, 10.f, Edge);
+
+		const TCHAR* Arrow = Opt.AngleDeg < -20.0 ? TEXT("←") : Opt.AngleDeg > 20.0 ? TEXT("→") : TEXT("↑");
+		FString Dest = UTF8_TO_TCHAR(Opt.DestName.c_str());
+		if (Dest.Len() > 14)
+		{
+			Dest = Dest.Left(13) + TEXT("…");
+		}
+		const FString Line1 = FString::Printf(TEXT("%s  %s"), Arrow, *Dest);
+		const FLinearColor MainCol = bSel ? WithAlpha(Accent, 1.f) : Hex(0xF4F1EA, 0.92f);
+		P.Text(Box.X + Box.W * 0.5f, Box.Y + 19.f, Line1, DirFont, MainCol, EAlign::Centre);
+
+		FString Sub;
+		if (Opt.bOnRoute)
+		{
+			Sub = FMath::Abs(Opt.GradePct) >= 1.5
+				? FString::Printf(TEXT("Route · %+.0f%%"), Opt.GradePct)
+				: FString(TEXT("On route"));
+		}
+		else
+		{
+			Sub = FMath::Abs(Opt.GradePct) >= 1.5
+				? FString::Printf(TEXT("Turn · %+.0f%%"), Opt.GradePct)
+				: FString(TEXT("Turn off"));
+		}
+		P.Text(Box.X + Box.W * 0.5f, Box.Y + 35.f, Sub, SubFont, Hex(0xF4F1EA, bSel ? 0.85f : 0.58f), EAlign::Centre);
 	}
 }
