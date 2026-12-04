@@ -88,27 +88,26 @@ COAST_FOLIAGE = "/Game/Coast_Dunes_Environment_Set/Foliage/Meshes"
 # road m, how many per km of road, wants steep ground, wants high ground).
 ROCKS = {
     "mountain": [
-        (ms("mountain", "massive_tundra_rock_formation"), 26.0, (0.5, 1.1), 90, 2.0, 1, 1),
-        (ms("mountain", "sharp_cliff"), 19.0, (0.6, 1.0), 70, 1.2, 1, 0),
-        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.5, 1.1), 20, 3.0, 0, 0),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8), 12, 5.0, 0, 0),
+        # Closed 360-degree rock & boulder meshes only (no 1-sided cliff shells with open backs).
+        (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.55, 1.15), 55, 2.2, 1, 1),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.55, 1.15), 20, 3.5, 0, 0),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8), 12, 5.5, 0, 0),
         (ms("mountain", "limestone_rocks"), 2.3, (1.0, 2.4), 10, 5.0, 0, 0),
     ],
-    "heath": [  # the moor's tors: tundra outcrops cut down, and boulders strewn about them
-        (ms("mountain", "massive_tundra_rock_formation"), 26.0, (0.22, 0.42), 60, 2.5, 0, 1),
-        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.4, 0.9), 22, 2.5, 0, 1),
-        (ms("mountain", "tundra_boulder"), 2.9, (0.7, 1.5), 12, 6.0, 0, 1),
-        (ms("mountain", "icelandic_rock_plates"), 6.4, (0.6, 1.2), 25, 2.0, 0, 0),
+    "heath": [  # Moor tors & boulders: closed 360-degree rocks only (no open backs/undersides)
+        (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.35, 0.75), 45, 2.5, 0, 1),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.4, 0.9), 22, 3.5, 0, 1),
+        (ms("mountain", "tundra_boulder"), 2.9, (0.7, 1.5), 12, 7.0, 0, 1),
+        (ms("mountain", "limestone_rocks"), 2.3, (0.8, 1.8), 16, 4.0, 0, 0),
     ],
     "forest": [
         (ms("forest", "mossy_rocks"), 3.0, (1.0, 2.2), 10, 5.0, 0, 0),
         (ms("forest", "nordic_forest_cluster_rock_medium"), 2.6, (1.0, 2.0), 10, 4.0, 0, 0),
-        (ms("forest", "nordic_forest_cliff_large"), 13.3, (0.6, 1.0), 50, 0.8, 1, 0),
+        (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.45, 0.85), 40, 1.0, 1, 0),
     ],
     "snow": [
-        # Frostholm: ANGRY_MESH snow-capped boulders + dark volcanic crags (no mossy rocks!).
-        (ms("mountain", "huge_icelandic_volcanic_cliff"), 29.0, (0.7, 1.4), 120, 1.0, 0, 0),
-        (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (0.8, 1.6), 35, 2.5, 0, 0),
+        # Frostholm: closed 360-degree ANGRY_MESH snow-capped boulders (no 1-sided cliff shells).
+        (f"{WINTER_ROCKS}/SM_Rock_01", 10.9, (0.8, 1.6), 35, 3.0, 0, 0),
         (f"{WINTER_ROCKS}/SM_Rock_11", 5.5, (0.9, 1.8), 14, 4.0, 0, 0),
         (f"{WINTER_ROCKS}/SM_Rock_12", 5.2, (0.9, 1.8), 14, 4.0, 0, 0),
         (f"{WINTER_ROCKS}/SM_Rock_Group_01", 4.4, (1.0, 2.0), 12, 3.5, 0, 0),
@@ -826,9 +825,11 @@ CLIFFS = {
         0.22,
         7500,
         [
-            (ms("mountain", "icelandic_rock_plates"), 6.4, (1.5, 3.0)),
-            (ms("coast", "granite_cliff_rivav"), 29.6, (0.6, 1.2)),
-            (ms("mountain", "massive_tundra_rock_formation"), 26.4, (0.35, 0.7)),
+            # Closed 360-degree rock outcrops only so Moor hillsides never expose hollow backs
+            # or pale undersides of 1-sided Megascans plates/cliffs.
+            (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.45, 1.0)),
+            (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.55, 1.2)),
+            (ms("coast", "huge_nordic_coastal_cliff"), 13.7, (0.5, 1.0)),
         ],
         [(ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.8))],
     ),
