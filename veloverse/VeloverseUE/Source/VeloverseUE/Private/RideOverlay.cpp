@@ -958,7 +958,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	if (Pawn->RouteCompleteTimer > 0.f && !ARidePawn::Automated())
 	{
 		const float A = FMath::Clamp(Pawn->RouteCompleteTimer / 0.8f, 0.f, 1.f);
-		const FString Banner = FString::Printf(TEXT("✓  %s Complete  ·  Continuing ride"), *Pawn->RouteCompleteTitle);
+		const FString Banner = FString::Printf(TEXT("✓  %s Complete"), *Pawn->RouteCompleteTitle);
 		const FSlateFontInfo BFont = P.Font("Bold", 13.f);
 		const float BW = P.Width(Banner, BFont) + 36.f, BH = 38.f;
 		const float BX = (W - BW) * 0.5f, BY = 92.f;
