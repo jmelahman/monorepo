@@ -91,8 +91,7 @@ constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
 // The grass's reach at 100% on the slider: 1.25 of its own distance, the old 125% (the user, 15 Nov;
 // the default was 150% until then). Profiles saved before keep their reach (RideRecord.cpp).
-constexpr float GrassStandard = 2.45f; // +31% reach over 1.875 while keeping instances (~8M) & payload (~60M) well under UE5's 16M/128M GPU-Scene caps
-constexpr float ChaseGrassReach = 1.15f; // gentle boost from behind without overflowing GPU-Scene payload buffer
+constexpr float GrassStandard = 2.55f; // +36% reach over 1.875, uniform across views, safely under UE5's 16M/128M GPU-Scene caps
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
 // down so the bars, hoods and computer sit in the bottom third with the horizon in the top third
@@ -1114,9 +1113,9 @@ void ARidePawn::UseGrassReach()
 	{
 		return;
 	}
-	// From behind the camera stands higher and sees more of the ground ahead, so the carpet
-	// reaches further there.
-	const float Share = Profile.Grass / 100.f * GrassStandard * (View() == ERideView::Chase ? ChaseGrassReach : 1.f);
+	// Keep grass reach identical across views so switching between first- and third-person (V)
+	// never mutates grass.CullDistanceScale and triggers a landscape grass cache rebuild hitch.
+	const float Share = Profile.Grass / 100.f * GrassStandard;
 	GrassViewScale = FMath::Max(ViewScale->GetFloat(), 0.1f);
 	const float AppliedReach = FMath::Min(Share / GrassViewScale, 3.1f);
 	Reach->Set(AppliedReach, ECVF_SetByCode);
@@ -4049,7 +4048,6 @@ void ARidePawn::CycleView()
 	const int32 Next = (All.IndexOfByKey(View()) + 1) % All.Num();
 	Profile.View = static_cast<int32>(All[Next]);
 	Profile.Save();
-	UseGrassReach(); // the chase view reaches further
 }
 
 void ARidePawn::SetFreeLook(bool bOn)
