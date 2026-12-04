@@ -1,6 +1,6 @@
 // 3D world-space rain, Frostholm snow, road splashes, and pack tyre spray.
-// Replaces the scrolling camera-locked rain cylinder shell with 1,600+ independent world-space
-// particles rendered in a single UProceduralMeshComponent draw call (~0.15 ms, zero tiling).
+// Replaces the scrolling camera-locked rain cylinder shell with 4,500 world-space drops and 180
+// splashes in one UProceduralMeshComponent draw call, its whole mesh re-uploaded every frame.
 #pragma once
 
 #include "CoreMinimal.h"

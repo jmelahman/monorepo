@@ -6763,7 +6763,7 @@ def main():
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
-    fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 21), taken)
+    fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 25), taken)
     birch_view(out, g, road)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:

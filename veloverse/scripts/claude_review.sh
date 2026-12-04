@@ -16,7 +16,7 @@ fi
 }
 out=$1 what=$2
 shift 2
-CLAUDE=${CLAUDE:-/usr/local/bin/claude}
+CLAUDE=${CLAUDE:-$(command -v claude || echo /usr/local/bin/claude)}
 limit=${CLAUDE_TIMEOUT:-300}
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
@@ -72,5 +72,5 @@ model=()
 [ -n "${CLAUDE_MODEL:-}" ] && model=(--model "$CLAUDE_MODEL")
 mkdir -p "$(dirname "$out")"
 timeout "$limit" "$CLAUDE" -p --permission-mode plan --allowedTools Read --add-dir "$dir" \
-	"${model[@]}" -- "$prompt" >"$out"
+	${model[@]+"${model[@]}"} -- "$prompt" >"$out"
 echo "claude review in $out"

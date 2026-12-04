@@ -14,7 +14,10 @@ import unreal
 
 
 def main():
-    root = os.environ.get("OC_INSPECT_PATH", "/Game")
+    # A pack's folder, never all of /Game: loading every mesh in the project runs out of RAM.
+    root = os.environ.get("OC_INSPECT_PATH", "")
+    if not root or root.rstrip("/") == "/Game":
+        raise SystemExit("set OC_INSPECT_PATH to a pack's folder, e.g. /Game/DZ_Assets")
     reg = unreal.AssetRegistryHelpers.get_asset_registry()
     assets = reg.get_assets_by_path(root, recursive=True)
     meshes = []
@@ -23,6 +26,7 @@ def main():
             continue
         sm = ad.get_asset()
         if not sm:
+            print(f"FAB_INSPECT skipped {ad.package_name}: failed to load")
             continue
         pkg = str(ad.package_name)
         b = sm.get_bounding_box()
