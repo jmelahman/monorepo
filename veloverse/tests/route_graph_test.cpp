@@ -282,6 +282,85 @@ int main()
 		      "ContinueFrom seamlessly continues past a 1-way route finish", Cont ? double(Cont->Legs.size()) : -1.0);
 	}
 
+	// A road W -> J forks at J to N and S; a deck runs 5 m to its side and 12 m above it, J2 a
+	// junction at the deck's end. A rider on the deck, 2 m off its centre (so nearer the low road
+	// across), must find the deck, not the fork below.
+	{
+		FRoadNetwork Deck;
+		Deck.Nodes = {{"W", "West", true, {-500, 0, 0}},     {"J", "Fork", true, {0, 0, 0}},
+		              {"N", "North", true, {0, 800, 0}},      {"S", "South", true, {0, -800, 0}},
+		              {"U", "Deck West", true, {-600, 5, 12}}, {"J2", "Deck End", true, {1500, 5, 12}},
+		              {"V1", "Deck North", true, {1500, 800, 12}}, {"V2", "Deck South", true, {1500, -800, 12}}};
+		Deck.Roads = {Straight("W", "J", {-500, 0, 0}, {0, 0, 0}),          // 0
+		              Straight("J", "N", {0, 0, 0}, {0, 800, 0}),           // 1
+		              Straight("J", "S", {0, 0, 0}, {0, -800, 0}),          // 2
+		              Straight("U", "J2", {-600, 5, 12}, {1500, 5, 12}),    // 3
+		              Straight("J2", "V1", {1500, 5, 12}, {1500, 800, 12}), // 4
+		              Straight("J2", "V2", {1500, 5, 12}, {1500, -800, 12})};
+		AllTurns(Deck);
+		const std::vector<FPoint3> Ahead = {{-125, 5, 12}, {-100, 5, 12}, {-50, 5, 12}};
+		const auto Up = Deck.FindUpcomingJunction({-150, 3, 12}, 1.0, 0.0, Ahead, 200.0);
+		Check(!Up.has_value(), "a fork under a deck isn't offered to a rider on it", Up ? Up->DistToJunctionM : -1.0);
+		const auto Low = Deck.FindUpcomingJunction({-150, 1, 0}, 1.0, 0.0, Ahead, 200.0);
+		Check(Low.has_value() && Low->NodeId == "J", "the rider on the road below gets the fork",
+		      Low ? Low->DistToJunctionM : -1.0);
+		// The route ahead runs along the deck, so none of the fork's options is on route: none is
+		// marked, and the default is the straightest.
+		if (Low)
+		{
+			bool bAny = false;
+			for (const FTurnOption& O : Low->Options)
+			{
+				bAny = bAny || O.bOnRoute;
+			}
+			Check(!Low->bRouteKnown && !bAny, "an unmatched route marks no option on route", double(Low->DefaultIndex));
+		}
+	}
+
+	// W -> J forks to K, which runs on to a dead end L, and to M, which is a dead end itself: no
+	// way leads back round. Branching to K rides on to L instead of stopping at K.
+	{
+		FRoadNetwork Spur;
+		Spur.Nodes = {{"W", "West", true, {-500, 0, 0}}, {"J", "Fork", true, {0, 0, 0}},
+		              {"K", "Bend", true, {600, 300, 0}},  {"L", "Cove", true, {1600, 300, 0}},
+		              {"M", "Point", true, {600, -300, 0}}, {"K2", "Cliff", true, {600, 1300, 0}}};
+		Spur.Roads = {Straight("W", "J", {-500, 0, 0}, {0, 0, 0}),        // 0
+		              Straight("J", "K", {0, 0, 0}, {600, 300, 0}),       // 1
+		              Straight("K", "L", {600, 300, 0}, {1600, 300, 0}),  // 2
+		              Straight("J", "M", {0, 0, 0}, {600, -300, 0}),      // 3
+		              Straight("K", "K2", {600, 300, 0}, {600, 1300, 0})}; // 4
+		AllTurns(Spur);
+		const auto Br = Spur.BranchFrom({0, true}, {1, true});
+		Check(Br && !Br->bClosed && Br->Legs.size() == 3 && Br->Legs[2] == FLeg{2, true},
+		      "a branch with no way back rides on along the straightest road", Br ? double(Br->Legs.size()) : -1.0);
+		// At the dead end there's nothing to continue on to.
+		const auto End = Spur.ContinueFrom({1598, 300, 0}, 1.0, 0.0);
+		Check(!End.has_value(), "ContinueFrom stops at a dead end", End ? double(End->Legs.size()) : -1.0);
+	}
+
+	// A degree-2 base with two splits named after it takes the nearer, whatever the order.
+	{
+		for (const bool bFarFirst : {true, false})
+		{
+			FRoadNetwork Alias;
+			const FNetNode Far{"E_9", "", false, {900, 0, 0}};
+			const FNetNode Close{"E_17", "", false, {40, 0, 0}};
+			Alias.Nodes = {{"E", "East", true, {0, 0, 0}}, bFarFirst ? Far : Close, bFarFirst ? Close : Far,
+			               {"A", "A", true, {40, 500, 0}}, {"B", "B", true, {900, 500, 0}},
+			               {"C", "C", true, {900, -500, 0}}};
+			Alias.Roads = {Straight("E", "E_17", {0, 0, 0}, {40, 0, 0}),
+			               Straight("E", "E_9", {0, 0, 0}, {900, 0, 0}),
+			               Straight("E_17", "A", {40, 0, 0}, {40, 500, 0}),
+			               Straight("E_17", "C", {40, 0, 0}, {900, -500, 0}),
+			               Straight("E_9", "B", {900, 0, 0}, {900, 500, 0}),
+			               Straight("E_9", "C", {900, 0, 0}, {900, -500, 0})};
+			AllTurns(Alias);
+			Check(Alias.CanonicalId("E") == "E_17", bFarFirst ? "a split alias takes the nearer (far listed first)"
+			                                                  : "a split alias takes the nearer (near listed first)",
+			      0.0);
+		}
+	}
+
 	std::printf(Failures ? "%d FAILED\n" : "all passed\n", Failures);
 	return Failures ? 1 : 0;
 }

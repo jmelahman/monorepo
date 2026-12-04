@@ -16,6 +16,7 @@
 #include "Dock.h"
 #include "Styling/SlateBrush.h"
 #include "RouteGraph.h"
+#include "UObject/ObjectKey.h"
 #include "RidePawn.generated.h"
 
 class UCameraComponent;
@@ -159,6 +160,9 @@ public:
 	UPROPERTY(Transient) TObjectPtr<URideTrack> ReversedTrack;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> BranchedTrack;
 	FString RideRoutes; // "Coast Loop, then Vael", once the route has changed
+	// Off the route after a junction turn or past a 1-way finish: Track is BranchedTrack, while
+	// ActiveRouteIndex, bRouteReversed and ChosenRoute still name the route it left.
+	bool IsOffRoute() const { return BranchedTrack != nullptr; }
 	int32 RouteIndex() const { return Routes.IsValidIndex(ActiveRouteIndex) ? ActiveRouteIndex : Routes.IndexOfByKey(Track); }
 
 	// Approaching a multi-way junction: the rider can choose Left / Straight / Right (A/D, arrows,
@@ -172,6 +176,7 @@ public:
 	void ExecuteJunctionTurn();
 	// Seamlessly continues riding onto the road network after finishing a 1-way route.
 	bool ContinueAfterFinish();
+	FObjectKey ContinueFailedOn; // the open track ContinueAfterFinish found no way on from
 	float RouteCompleteTimer = 0.f;
 	FString RouteCompleteTitle;
 
@@ -212,7 +217,11 @@ public:
 		float Metres = 0.f;
 	};
 	TArray<FStart> Starts() const;
+	// The places a track can start at. Tracks don't change once made, so it's worked out once a
+	// track: the Routes page asks every frame.
 	TArray<FStart> StartsFor(const URideTrack* On) const;
+	mutable TMap<FObjectKey, TArray<FStart>> StartsCache;
+	TArray<FStart> WorkOutStarts(const URideTrack* On) const;
 	int32 StartIndex() const;
 	// Moves the rider to Starts()[Index]; mid-ride, the ride carries on from there.
 	void UseStart(int32 Index);
@@ -461,7 +470,7 @@ private:
 	// Street lamp downward spotlight intensity (-RideLampCd=): 40,000 cd (~1,480 lux at 5.2 m)
 	// reads as a warm pool on wet storm/evening asphalt under physical exposure.
 	float LampCandelas = 40000.f; // -RideLampCd=
-	// Headlight intensity scale (-RideHeadlightGain=, default 1.0 -> 16,000 cd).
+	// Headlight intensity scale (-RideHeadlightGain=): its peak is 2,200 cd x gain.
 	float HeadlightGain = 1.f;
 	float SunLux = 0.f; // the sun's lux as ApplyWeather last set it
 	bool bHeadlightLevelLogged = false;

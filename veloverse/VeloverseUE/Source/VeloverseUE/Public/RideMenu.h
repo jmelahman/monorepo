@@ -245,6 +245,9 @@ private:
 	bool bPendingReverse = false;    // staged reverse-direction toggle in Routes page
 	UPROPERTY(Transient) TObjectPtr<class URideTrack> PreviewReversedTrack;
 	int32 PreviewReversedFor = INDEX_NONE;
+	// The track the Routes page previews: Routes[Chosen], reversed if bPendingReverse. PendingStart
+	// indexes its StartsFor list.
+	const class URideTrack* PreviewTrack(const class ARidePawn* Pawn, int32 Chosen);
 	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own
 	TArray<Veloverse::FWorkout> Workouts; // the library, for the workouts page
 	float WorkoutsFtp = -1.f;             // the FTP the library was read with (files in watts need it)

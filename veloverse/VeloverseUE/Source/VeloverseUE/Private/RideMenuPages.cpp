@@ -392,6 +392,25 @@ void URideMenu::PaintStart(FPaintContext& C) const
 
 // ---- Choosing a route ----------------------------------------------------------------------------
 
+const URideTrack* URideMenu::PreviewTrack(const ARidePawn* Pawn, int32 Chosen)
+{
+	if (!Pawn)
+	{
+		return nullptr;
+	}
+	const URideTrack* Base = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
+	if (!bPendingReverse || !Base)
+	{
+		return Base;
+	}
+	if (PreviewReversedFor != Chosen || !PreviewReversedTrack)
+	{
+		PreviewReversedTrack = Base->Reversed(this);
+		PreviewReversedFor = Chosen;
+	}
+	return PreviewReversedTrack;
+}
+
 void URideMenu::PaintRoutes(FPaintContext& C) const
 {
 	const FPainter& P = C.P;
@@ -686,7 +705,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			P.Lines(Run, C.Accent, 3.7f);
 		}
 		// Where it starts (follows the staged PendingStart on the previewed route).
-		const URideTrack* MapTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
+		// The map draws the route forward, so a reversed start is mirrored onto it.
+		const URideTrack* MapTrack = M->PreviewTrack(Pawn, Chosen);
 		const TArray<ARidePawn::FStart> Places = Pawn->StartsFor(MapTrack);
 		const int32 MapStartIdx = Places.Num() > 0 ? FMath::Clamp(PendingStart, 0, Places.Num() - 1) : 0;
 		const float Length = MapTrack ? MapTrack->Length() : 0.f;
@@ -696,7 +716,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		if (Road.Num() > 0 && Length > 0.f)
 		{
 			const float StartM = Places.IsValidIndex(MapStartIdx) ? Places[MapStartIdx].Metres : 0.f;
-			const float Share = FMath::Clamp(StartM * 100.f / Length, 0.f, 1.f);
+			const float Along = FMath::Clamp(StartM * 100.f / Length, 0.f, 1.f);
+			const float Share = bPendingReverse ? 1.f - Along : Along;
 			StartFrom = FMath::RoundToInt32(Share * (Road.Num() - 1));
 			StartAt = Road[StartFrom];
 			bHasStartAt = true;
@@ -720,7 +741,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			const int32 From = StartFrom;
 			const FVector2f At = StartAt;
 			// The way round: an arrowhead a little along the road from the start.
-			const int32 To = (From + FMath::Max(Road.Num() / 30, 2)) % Road.Num();
+			const int32 Ahead = FMath::Max(Road.Num() / 30, 2) * (bPendingReverse ? -1 : 1);
+			const int32 To = ((From + Ahead) % Road.Num() + Road.Num()) % Road.Num();
 			const FVector2f Along = (Road[To] - At).GetSafeNormal();
 			if (!Along.IsNearlyZero())
 			{
@@ -783,17 +805,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		       Muted);
 	}
 
-	const URideTrack* BaseTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
-	if (bPendingReverse && BaseTrack)
-	{
-		if (M->PreviewReversedFor != Chosen || !M->PreviewReversedTrack)
-		{
-			M->PreviewReversedTrack = BaseTrack->Reversed(M);
-			M->PreviewReversedFor = Chosen;
-		}
-	}
-	const URideTrack* PreviewTrack = (bPendingReverse && M->PreviewReversedTrack) ? M->PreviewReversedTrack.Get() : BaseTrack;
-	const TArray<ARidePawn::FStart> Starts = Pawn->StartsFor(PreviewTrack);
+	const TArray<ARidePawn::FStart> Starts = Pawn->StartsFor(M->PreviewTrack(Pawn, Chosen));
 	const int32 StartAt = Starts.Num() > 0 ? FMath::Clamp(PendingStart, 0, Starts.Num() - 1) : 0;
 	{
 		Label(P, Dx, 520.f, TEXT("Start at"));
@@ -837,10 +849,19 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		P.Text(RevX + RevW * 0.5f, Mid(556.f, 16.f), bRev ? TEXT("Reverse ✓") : TEXT("Reverse"),
 		       P.Font("Bold", 16.f), bRev ? C.Accent : Ink, EAlign::Centre);
 		C.Ring(RevKey, RevX, 532.f, RevW, 48.f, 12.f);
-		C.Hit(RevKey, RevX, 532.f, RevW, 48.f).OnClick = [M]
+		// Flipping keeps the same place to start at where the other way has it, else its start.
+		C.Hit(RevKey, RevX, 532.f, RevW, 48.f).OnClick = [M, Chosen]
 		{
+			const ARidePawn* R = M->Rider();
+			const TArray<ARidePawn::FStart> Was = R ? R->StartsFor(M->PreviewTrack(R, Chosen)) : TArray<ARidePawn::FStart>();
+			const FString Place = Was.IsValidIndex(M->PendingStart) && M->PendingStart > 0 ? Was[M->PendingStart].Name : FString();
 			M->bPendingReverse = !M->bPendingReverse;
 			M->PendingStart = 0;
+			if (R && !Place.IsEmpty())
+			{
+				const TArray<ARidePawn::FStart> Now = R->StartsFor(M->PreviewTrack(R, Chosen));
+				M->PendingStart = FMath::Max(0, Now.IndexOfByPredicate([&Place](const ARidePawn::FStart& S) { return S.Name == Place; }));
+			}
 		};
 	}
 	// RoboPacer & pack selector (Solo / 1 Pacer / Group (5) + tunable W/kg & Steady/Dynamic).
@@ -923,8 +944,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	         {
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 		         {
-			         const bool bChanged = Chosen != R->RouteIndex() || M->bPendingReverse != R->bRouteReversed;
-			         const bool bStartChanged = StartAt != R->StartIndex();
+			         // Off the route after a turn, StartIndex() is into the free ride's own starts, so
+			         // only picking a start (other than the first) takes the rider back onto the route.
+			         const bool bStartChanged = R->IsOffRoute() ? StartAt != 0 : StartAt != R->StartIndex();
+			         const bool bChanged = Chosen != R->RouteIndex() || M->bPendingReverse != R->bRouteReversed ||
+			                               (R->IsOffRoute() && bStartChanged);
 			         if (bChanged)
 			         {
 				         R->UseRoute(Chosen, M->bPendingReverse);
@@ -1031,14 +1055,16 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			P.Text(Ex + Ew * Q / 4.f, Ey + Eh + 28.f, U::Distance(S->Km * 1000.0 * Q / 4.0, 0),
 			       P.Font("Medium", 13.f), Muted, Q == 0 ? EAlign::Left : Q == 4 ? EAlign::Right : EAlign::Centre);
 		}
-		const URideTrack* ProfTrack = Pawn->Routes.IsValidIndex(Chosen) ? Pawn->Routes[Chosen].Get() : Pawn->Track.Get();
+		// The profile is drawn forward too; a reversed start is mirrored onto it.
+		const URideTrack* ProfTrack = M->PreviewTrack(Pawn, Chosen);
 		const TArray<ARidePawn::FStart> ProfPlaces = Pawn->StartsFor(ProfTrack);
 		const int32 ProfStartIdx = ProfPlaces.Num() > 0 ? FMath::Clamp(PendingStart, 0, ProfPlaces.Num() - 1) : 0;
 		const float Length = ProfTrack ? ProfTrack->Length() : 0.f;
 		if (Length > 0.f)
 		{
 			const float StartM = ProfPlaces.IsValidIndex(ProfStartIdx) ? ProfPlaces[ProfStartIdx].Metres : Pawn->StartMetres;
-			const float Sx = Ex + Ew * FMath::Clamp(StartM * 100.f / Length, 0.f, 1.f);
+			const float Along = FMath::Clamp(StartM * 100.f / Length, 0.f, 1.f);
+			const float Sx = Ex + Ew * (bPendingReverse ? 1.f - Along : Along);
 			P.Dashed({FVector2f(Sx, Ey - 8.f), FVector2f(Sx, Ey + Eh)}, C.Accent, 1.6f, 4.f, 4.f);
 			P.Disc(Sx, Ey - 8.f, 5.f, C.Accent);
 		}
