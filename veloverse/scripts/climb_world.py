@@ -465,6 +465,9 @@ def rvt_volume():
     for proxy in actors.get_all_level_actors():
         if isinstance(proxy, unreal.LandscapeProxy):
             proxy.set_editor_property("runtime_virtual_textures", [rvt])
+            # Keep landscape terrain tiles always loaded so ground never pops in after distant trees
+            # when transitioning biomes (grass is still strictly culled locally around the camera).
+            proxy.set_is_spatially_loaded(False)
     # From the source, not the actor: under world partition the landscape's own bounds are empty.
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)

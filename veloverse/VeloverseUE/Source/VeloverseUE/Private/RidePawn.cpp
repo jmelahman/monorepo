@@ -2324,22 +2324,63 @@ void ARidePawn::Place()
 			AState.ListenerRight = Camera ? Camera->GetRightVector() : GetActorRightVector();
 			AState.ListenerForward = Camera ? Camera->GetForwardVector() : GetActorForwardVector();
 			AState.AltitudeM = GetActorLocation().Z / 100.f;
-			AState.bOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
-			// Anticipate BOTH entering and exiting dirt 40 m ahead so the rider drifts smoothly
-			// into the center before gravel and back into the right lane before lined asphalt.
-			bool bWantCenter = AState.bOffRoad;
-			if (Track && Track->Stretches.Num() > 0)
+			// Detect actual road surface (dirt SM_road_path vs paved asphalt/bridge/trail) via a
+			// downward line trace instead of guessing from biome name, so painted asphalt approaches
+			// in Vael/Moor stay in the right lane with asphalt tire sound.
+			auto ProbeDirtSurface = [&](const FVector& AtCm, bool bFallback) -> bool
 			{
-				const float AheadM = Track->Wrap(static_cast<float>(Distance) + 4000.f) / 100.f;
-				const FString* AheadStretch = &Track->Stretches[0].Name;
-				for (const FRideStretch& Stretch : Track->Stretches)
+				UWorld* W = GetWorld();
+				if (!W)
 				{
-					if (Stretch.Metres <= AheadM)
+					return bFallback;
+				}
+				FHitResult Hit;
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(RoadSurface), false, this);
+				const FVector Start(AtCm.X, AtCm.Y, AtCm.Z + 120.f);
+				const FVector End(AtCm.X, AtCm.Y, AtCm.Z - 260.f);
+				if (W->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+				{
+					if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Hit.GetComponent()))
 					{
-						AheadStretch = &Stretch.Name;
+						if (const UStaticMesh* SM = SMC->GetStaticMesh())
+						{
+							const FString MName = SM->GetName();
+							if (MName.Contains(TEXT("road_path")))
+							{
+								return true;
+							}
+							if (MName.Contains(TEXT("road_asphalt")) || MName.Contains(TEXT("road_bridge")) ||
+							    MName.Contains(TEXT("road_trail")) || MName.Contains(TEXT("junction")))
+							{
+								return false;
+							}
+						}
+						if (const UMaterialInterface* Mat = SMC->GetMaterial(0))
+						{
+							const FString MatName = Mat->GetName();
+							if (MatName.Contains(TEXT("ClimbPath")))
+							{
+								return true;
+							}
+							if (MatName.Contains(TEXT("Road")) || MatName.Contains(TEXT("Trail")))
+							{
+								return false;
+							}
+						}
 					}
 				}
-				bWantCenter = AheadStretch->Contains(TEXT("Vael")) || AheadStretch->Contains(TEXT("Moor"));
+				return bFallback;
+			};
+			const bool bBiomeOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
+			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
+			AState.bOffRoad = ProbeDirtSurface(BikeRoadCm, bBiomeOffRoad);
+			// Anticipate entering/exiting dirt 22 m ahead on the actual road mesh so the rider
+			// drifts smoothly to center for dirt and back into the right lane for painted asphalt.
+			bool bWantCenter = AState.bOffRoad;
+			if (Track && Track->Length() > 0.f)
+			{
+				const FVector AheadCm = Track->Point(Track->Wrap(static_cast<float>(Distance) + 2200.f), 0.f, 0.f);
+				bWantCenter = ProbeDirtSurface(AheadCm, AState.bOffRoad);
 			}
 			if (!bFrameYawSet)
 			{
