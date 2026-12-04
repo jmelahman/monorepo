@@ -164,6 +164,9 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   variant alone with `look --no-stills` once the base is on disk. Swap (30 Nov): the user
   added an 8 GB `/swapfile` (priority 10) on the host beside the 4 GB zram (priority 100);
   swap is the host's, so add it there, not inside the container.
+  The same squeeze hits a `look` run on the editor that just ran `build-level` (v244, 4 Dec:
+  "Killed" 2 min into the look, with the build already saved). Put a `restart` between
+  `build-level --no-stills` and its `look`.
 - `rebuild-ground` deletes `MI_WorldGround` and `M_WorldGround` before it builds them, so an
   error in `Ground.build` leaves none, and every later `look` fails with "no
   /Game/World/MI_WorldGround" (`g5g`/`g5h`, 24 Nov). Rerun a fixed `rebuild-ground` before
