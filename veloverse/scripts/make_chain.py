@@ -560,10 +560,10 @@ GRAPH_ROUTES = [
     ),
     (
         "urban_606",
-        "Harbor & Downtown Loop",
-        "Lakefront trail, Harbor Heights hills, the Viaduct, and Downtown's skyscraper avenue.",
+        "Harbor & Viaduct Loop",
+        "Quay to West Lakefront, across the elevated 606 Viaduct, and back along East Lakefront.",
         ("Harbor Isle",),
-        ["QUAY", "URB_W", "NOB_HILL", "J606_N", "LOOP", "QUAY"],
+        ["QUAY", "URB_W", "J606_N", "URB_E", "QUAY"],
     ),
     (
         "greenwood_fig8",
