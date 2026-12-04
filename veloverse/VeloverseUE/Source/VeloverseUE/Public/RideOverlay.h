@@ -61,4 +61,6 @@ private:
 	const FClimb* ClimbAt(float Metres, bool& bOn, float& Start, float& Top, float Reach) const;
 	void PaintGraphs(const VeloversePaint::FPainter& P, float W, float H) const;
 	void PaintDock(const VeloversePaint::FPainter& P, const Veloverse::FDockLayout& L, const FLinearColor& Accent) const;
+	void PaintTurnBar(const VeloversePaint::FPainter& P, float W, float H, float DockShown,
+	                  const FLinearColor& Accent) const;
 };

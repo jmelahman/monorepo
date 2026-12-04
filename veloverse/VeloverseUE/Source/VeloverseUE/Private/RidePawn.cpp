@@ -756,6 +756,11 @@ void ARidePawn::UseRoute(int32 Index, bool bReversed)
 	ActiveRouteIndex = Index;
 	bRouteReversed = bReversed;
 	ReversedTrack = bReversed ? NextTrack : nullptr;
+	BranchedTrack = nullptr;
+	UpcomingJunction.reset();
+	SelectedTurn = 0;
+	TurnHover = -1;
+	TurnCooldownMetres = 0.0;
 	Track = NextTrack;
 	ChosenRoute = Track->Title;
 	if (!Automated())
@@ -1717,6 +1722,17 @@ void ARidePawn::ReadKeys()
 	const bool bMenuOpen = RidePC && RidePC->InMenu();
 	if (bStarted && !bPaused && !bMenuOpen && !Automated())
 	{
+		if (UpcomingJunction.has_value() && !bFinished)
+		{
+			if (Player->WasInputKeyJustPressed(EKeys::Left) || Player->WasInputKeyJustPressed(EKeys::A))
+			{
+				SelectTurnDelta(-1);
+			}
+			else if (Player->WasInputKeyJustPressed(EKeys::Right) || Player->WasInputKeyJustPressed(EKeys::D))
+			{
+				SelectTurnDelta(1);
+			}
+		}
 		Docking(*Player);
 	}
 	if (!bMenuOpen)
@@ -1908,6 +1924,7 @@ void ARidePawn::Ride(float Dt)
 	{
 		Distance = static_cast<double>(Track->Length());
 		Speed = 0.f;
+		UpcomingJunction.reset();
 		EndRide();
 		ARidePlayerController* Rides = GetController<ARidePlayerController>();
 		if (Rides && !Automated())
@@ -1915,6 +1932,148 @@ void ARidePawn::Ride(float Dt)
 			Rides->ShowSummary();
 		}
 	}
+	else
+	{
+		UpdateJunctionTurn();
+	}
+}
+
+void ARidePawn::SelectTurnDelta(int32 Delta)
+{
+	if (!UpcomingJunction.has_value() || UpcomingJunction->Options.empty())
+	{
+		return;
+	}
+	const int32 N = static_cast<int32>(UpcomingJunction->Options.size());
+	SelectedTurn = FMath::Clamp(SelectedTurn + Delta, 0, N - 1);
+}
+
+void ARidePawn::UpdateJunctionTurn()
+{
+	if (!bStarted || bPaused || bFinished || !Track || Track->Length() <= 0.f || Automated())
+	{
+		UpcomingJunction.reset();
+		return;
+	}
+	const double RiddenM = Ridden() / 100.0;
+	if (RiddenM < TurnCooldownMetres)
+	{
+		UpcomingJunction.reset();
+		return;
+	}
+	const Veloverse::FRoadNetwork& Graph = RoadNetwork();
+	if (Graph.Roads.empty())
+	{
+		UpcomingJunction.reset();
+		return;
+	}
+	const float CurS = Track->Wrap(static_cast<float>(Distance));
+	const FVector PosCm = Track->Point(CurS, 0.f, 0.f);
+	const FVector Tan =
+		Track->Point(Track->Wrap(CurS + 300.f), 0.f, 0.f) - Track->Point(Track->Wrap(CurS - 300.f), 0.f, 0.f);
+	// Sample upcoming track points to identify which outgoing leg matches our active route.
+	std::vector<Veloverse::FPoint3> AheadM;
+	for (float StepM : {25.f, 45.f, 70.f, 100.f, 140.f, 190.f, 240.f})
+	{
+		const float S2 = Track->Wrap(static_cast<float>(Distance) + StepM * 100.f);
+		const FVector P2 = Track->Point(S2, 0.f, 0.f);
+		AheadM.push_back({P2.X / 100.0, P2.Y / 100.0, P2.Z / 100.0});
+	}
+	auto NextJ = Graph.FindUpcomingJunction({PosCm.X / 100.0, PosCm.Y / 100.0, PosCm.Z / 100.0},
+	                                        Tan.X, Tan.Y, AheadM, 200.0);
+	// Never offer a junction turn past the finish line of a 1-way route.
+	if (NextJ.has_value() && !Track->bClosed)
+	{
+		const double RemRouteM = (static_cast<double>(Track->Length()) - Distance) / 100.0;
+		if (RemRouteM <= NextJ->DistToJunctionM + 10.0)
+		{
+			NextJ.reset();
+		}
+	}
+	if (!NextJ.has_value())
+	{
+		UpcomingJunction.reset();
+		SelectedTurn = 0;
+		TurnHover = -1;
+		return;
+	}
+	const bool bSameJunction = UpcomingJunction.has_value() && UpcomingJunction->NodeId == NextJ->NodeId &&
+	                           UpcomingJunction->InLeg == NextJ->InLeg &&
+	                           UpcomingJunction->Options.size() == NextJ->Options.size();
+	if (!bSameJunction)
+	{
+		SelectedTurn = NextJ->DefaultIndex;
+	}
+	else
+	{
+		SelectedTurn = FMath::Clamp(SelectedTurn, 0, static_cast<int32>(NextJ->Options.size()) - 1);
+	}
+	UpcomingJunction = std::move(NextJ);
+
+	// When arriving at the junction mouth with a non-default turn selected, splice seamlessly!
+	if (UpcomingJunction->DistToJunctionM <= 6.0 && SelectedTurn != UpcomingJunction->DefaultIndex)
+	{
+		ExecuteJunctionTurn();
+	}
+}
+
+void ARidePawn::ExecuteJunctionTurn()
+{
+	if (!UpcomingJunction.has_value() || !Track)
+	{
+		return;
+	}
+	const int32 N = static_cast<int32>(UpcomingJunction->Options.size());
+	if (SelectedTurn < 0 || SelectedTurn >= N)
+	{
+		return;
+	}
+	const Veloverse::FTurnOption& Chosen = UpcomingJunction->Options[SelectedTurn];
+	const Veloverse::FRoadNetwork& Graph = RoadNetwork();
+	const auto Plan = Graph.BranchFrom(UpcomingJunction->InLeg, Chosen.OutLeg);
+	if (!Plan.has_value())
+	{
+		UpcomingJunction.reset();
+		return;
+	}
+	const Veloverse::FRouteLine Line = Graph.Line(*Plan);
+	if (Line.Points.size() < 2)
+	{
+		UpcomingJunction.reset();
+		return;
+	}
+	const FString DestName = UTF8_TO_TCHAR(Chosen.DestName.c_str());
+	const FString NewTitle = FString::Printf(TEXT("Turn to %s"), *DestName);
+	const FString NewBlurb = FString::Printf(TEXT("Branched at %s toward %s"),
+	                                         UTF8_TO_TCHAR(UpcomingJunction->NodeName.c_str()), *DestName);
+	const FVector CurPosCm = Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f);
+	URideTrack* NewTrack = Track->Along(this, Line, Plan->bClosed, NewTitle, NewBlurb);
+	if (!NewTrack || NewTrack->Length() <= 0.f)
+	{
+		UpcomingJunction.reset();
+		return;
+	}
+	NewTrack->Weather = Track->Weather;
+	// Preserve continuous ridden distance and seamlessly splice onto the exact current position.
+	RiddenBefore = Ridden();
+	const float NewDistCm = NewTrack->Nearest(CurPosCm);
+	StartMetres = NewDistCm / 100.f;
+	Distance = static_cast<double>(NewDistCm);
+	RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(" → ") + DestName;
+	bChangedRoute = true;
+	ActiveRouteIndex = INDEX_NONE;
+	bRouteReversed = false;
+	ReversedTrack = nullptr;
+	BranchedTrack = NewTrack;
+	Track = NewTrack;
+	ChosenRoute = Track->Title;
+	Segments.Use(*Track, true);
+	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
+	UpcomingJunction.reset();
+	SelectedTurn = 0;
+	TurnHover = -1;
+	UE_LOG(LogTemp, Display, TEXT("RIDE junction turn: branched toward %s (%.1f km, %s)"), *DestName,
+	       Track->Length() / 100000.f, Track->bClosed ? TEXT("loop") : TEXT("open"));
 }
 
 void ARidePawn::ResetMotion()
@@ -3949,23 +4108,36 @@ void ARidePawn::Docking(APlayerController& Player)
 	const Veloverse::FDockLayout L =
 		Veloverse::LayoutDock(static_cast<float>(Size.X) * K, 720.f / HudMul, Dock.Shown);
 	DockHover = bOnScreen ? L.Hit(Now.X, Now.Y) : -1;
+	const Veloverse::FTurnBarLayout TurnLayout =
+		(UpcomingJunction.has_value() && !bFinished)
+			? Veloverse::LayoutTurnBar(static_cast<float>(Size.X) * K, 720.f / HudMul,
+			                           static_cast<int>(UpcomingJunction->Options.size()), Dock.Shown, Profile.bGraphs)
+			: Veloverse::FTurnBarLayout{};
+	TurnHover = (bOnScreen && TurnLayout.Count > 0) ? TurnLayout.Hit(Now.X, Now.Y) : -1;
 	const bool bHeld = Player.IsInputKeyDown(EKeys::LeftMouseButton) || Player.IsInputKeyDown(EKeys::RightMouseButton);
 	if (Player.WasInputKeyJustPressed(EKeys::LeftMouseButton) || Player.WasInputKeyJustPressed(EKeys::RightMouseButton))
 	{
-		bPressOnDock = DockHover >= 0;
-		if (bPressOnDock && Player.WasInputKeyJustPressed(EKeys::LeftMouseButton))
+		bPressOnDock = DockHover >= 0 || TurnHover >= 0;
+		if (Player.WasInputKeyJustPressed(EKeys::LeftMouseButton))
 		{
-			PressDock(static_cast<EDock>(DockHover));
+			if (TurnHover >= 0 && UpcomingJunction.has_value())
+			{
+				SelectedTurn = TurnHover;
+			}
+			else if (DockHover >= 0)
+			{
+				PressDock(static_cast<EDock>(DockHover));
+			}
 		}
 	}
 	else if (!bHeld)
 	{
 		bPressOnDock = false;
 	}
-	Dock.Tick(Dt, DockHover >= 0 || bPressOnDock);
-	// The cursor goes with the dock, and while a drag turns the head.
+	Dock.Tick(Dt, DockHover >= 0 || TurnHover >= 0 || bPressOnDock);
+	// The cursor goes with the dock (or turn bar), and while a drag turns the head.
 	const bool bDragging = bHeld && !bPressOnDock;
-	Player.CurrentMouseCursor = Dock.Visible() && !bDragging ? EMouseCursor::Default : EMouseCursor::None;
+	Player.CurrentMouseCursor = (Dock.Visible() || TurnHover >= 0) && !bDragging ? EMouseCursor::Default : EMouseCursor::None;
 }
 
 bool ARidePawn::Backdrop(const URideTrack*& On, double& At) const

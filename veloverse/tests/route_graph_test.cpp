@@ -257,6 +257,25 @@ int main()
 		Check(Plan && Plan->Legs.size() == 3 && Plan->Legs[0] == FLeg{2, true} && Plan->Legs[1] == FLeg{3, true} &&
 		          Plan->Legs[2] == FLeg{4, true},
 		      "split junction loop skips South Moor detour", Plan ? double(Plan->Legs.size()) : -1.0);
+
+		// Approaching MOOR_C along road 2 (MOOR_E_17 -> MOOR_C, heading +X) within 150 m:
+		// road 5 goes to South Moor (Y = -3000, left in UE XY: AngleDeg < 0) and
+		// road 3 goes to East Bridgehead (Y = +3000, right in UE XY: AngleDeg > 0).
+		const std::vector<FPoint3> AheadToNorth = {{3980, 30, 0}, {3950, 75, 0}, {3900, 150, 0}};
+		const auto Up = Moor.FindUpcomingJunction({3900, 0, 0}, 1.0, 0.0, AheadToNorth, 200.0);
+		Check(Up.has_value() && Up->NodeId == "MOOR_C" && Up->Options.size() == 2 && Near(Up->DistToJunctionM, 100.0, 3.0),
+		      "upcoming junction detects MOOR_C at ~100 m with 2 turns", Up ? Up->DistToJunctionM : -1.0);
+		if (Up && Up->Options.size() == 2)
+		{
+			Check(Up->Options[0].DestId == "MOOR_S" && Up->Options[0].AngleDeg < 0.0 &&
+			          Up->Options[1].DestId == "MOOR_N" && Up->Options[1].AngleDeg > 0.0 && Up->DefaultIndex == 1,
+			      "turn options sorted left-to-right with active route marked default", double(Up->DefaultIndex));
+			// Branching left onto South Moor (Options[0]) builds a valid closed loop starting [InLeg, ChosenLeg, ...].
+			const auto Br = Moor.BranchFrom(Up->InLeg, Up->Options[0].OutLeg);
+			Check(Br.has_value() && Br->bClosed && Br->Legs.size() >= 3 && Br->Legs[0] == Up->InLeg &&
+			          Br->Legs[1] == Up->Options[0].OutLeg,
+			      "BranchFrom builds a closed loop onto chosen turn", Br ? double(Br->Legs.size()) : -1.0);
+		}
 	}
 
 	std::printf(Failures ? "%d FAILED\n" : "all passed\n", Failures);

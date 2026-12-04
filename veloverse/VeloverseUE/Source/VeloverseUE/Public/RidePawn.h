@@ -157,8 +157,19 @@ public:
 	bool bRouteReversed = false;
 	int32 ActiveRouteIndex = INDEX_NONE;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> ReversedTrack;
+	UPROPERTY(Transient) TObjectPtr<URideTrack> BranchedTrack;
 	FString RideRoutes; // "Coast Loop, then Vael", once the route has changed
 	int32 RouteIndex() const { return Routes.IsValidIndex(ActiveRouteIndex) ? ActiveRouteIndex : Routes.IndexOfByKey(Track); }
+
+	// Approaching a multi-way junction: the rider can choose Left / Straight / Right (A/D, arrows,
+	// or clicking a turn pill on the HUD) before reaching the junction mouth to branch seamlessly.
+	std::optional<Veloverse::FUpcomingJunction> UpcomingJunction;
+	int32 SelectedTurn = 0;
+	int32 TurnHover = -1;
+	double TurnCooldownMetres = 0.0;
+	void UpdateJunctionTurn();
+	void SelectTurnDelta(int32 Delta);
+	void ExecuteJunctionTurn();
 
 	// Routes the rider made (CustomRoutesFile()): each rides as a transient track in Routes, after
 	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.
