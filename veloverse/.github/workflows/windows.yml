@@ -1,5 +1,5 @@
 # The Windows build, on the self-hosted Windows runner (docs/windows-build.md).
-# A push to main that touches the C++ compiles it; a v* tag, or a manual run with
+# A push to master that touches the C++ compiles it; a v* tag, or a manual run with
 # mode "package", cooks the game and its installer. Never on pull_request: the
 # repository is public and the runner is a machine of ours.
 name: windows
@@ -7,7 +7,7 @@ name: windows
 on:
   push:
     branches:
-      - main
+      - master
     paths:
       - VeloverseUE/Source/**
       - VeloverseUE/VeloverseUE.uproject
