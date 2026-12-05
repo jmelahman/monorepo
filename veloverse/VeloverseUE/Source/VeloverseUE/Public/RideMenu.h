@@ -301,7 +301,6 @@ private:
 	bool bDemoCycleWorkouts = false;      // trailer capture: cycle selected workout live
 	float DemoCycleClock = 0.f;
 	float RefreshClock = 0.f;
-	bool bWelcome = false;   // a first run: the rider's settings open before the start page
 	bool bFromStats = false; // the review was opened from the stats page
 	FString IoStatus;        // transient feedback banner for import / export / Strava upload
 	float IoStatusTimer = 0.f;
@@ -344,6 +343,9 @@ private:
 	void PaintWorkoutBuilder(FPaintContext& C) const;
 	void PaintRouteBuilder(FPaintContext& C) const;
 	void PaintFirstLaunchQuality(FPaintContext& C) const;
+	void PaintSetUp(FPaintContext& C) const; // the first run's welcome: FTP, weight, max heart rate
+	// One of the rider's sliders (RiderSlides: FTP, weight, max heart rate, bike) at X..X+Wd.
+	void PaintRiderSlider(FPaintContext& C, int32 Which, float X, float Cy, float Wd) const;
 
 	bool bFirstLaunchQuality = false;
 	FString FirstLaunchGpu;

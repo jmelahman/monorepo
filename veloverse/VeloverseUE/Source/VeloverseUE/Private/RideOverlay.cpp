@@ -1005,7 +1005,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		}
 		const TCHAR* StageText = !Pawn->bRouteLoadSettling     ? TEXT("Ready")
 		                       : Pawn->RouteLoadElapsed < 0.7f ? TEXT("Positioning on route...")
-		                       : Pawn->RouteLoadLastGrass <= 0 ? TEXT("Streaming terrain & foliage...")
+		                       : Pawn->RouteLoadLastGrass <= 0 ? TEXT("Loading terrain & foliage...")
 		                                                       : TEXT("Growing roadside grass...");
 		P.Text(W * 0.5f, BarY + 30.f, StageText, P.Font("Medium", 15.f), WithAlpha(VeloverseMenu::Soft, 0.85f * Alpha), EAlign::Centre);
 	}

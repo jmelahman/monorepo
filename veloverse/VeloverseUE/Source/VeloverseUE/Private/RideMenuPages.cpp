@@ -199,6 +199,35 @@ void Apply()
 	Video()->ApplySettings(false);
 	Video()->SaveSettings();
 }
+
+// The rider's numbers, on Settings -> Rider and the first run's welcome alike.
+struct FRiderSlide
+{
+	const TCHAR* Key;
+	const TCHAR* Name;
+	const TCHAR* Hint;
+	float Lo, Hi, Step;
+	float FRideProfile::*Field; // or nullptr: the max heart rate, an int
+	bool bTenths;               // shown to 0.1, else whole
+	const TCHAR* Unit;
+	bool bMass; // kilograms, shown and stepped in pounds under imperial
+};
+const FRiderSlide RiderSlides[] = {
+	{TEXT("ftp"), TEXT("FTP"), TEXT("The power you can hold for an hour"), 100.f, 450.f, 5.f, &FRideProfile::Ftp, false,
+	 TEXT("W"), false},
+	{TEXT("weight"), TEXT("Weight"), TEXT("Sets how hard the climbs feel"), 40.f, 150.f, 0.5f,
+	 &FRideProfile::WeightKg, true, TEXT("kg"), true},
+	{TEXT("maxhr"), TEXT("Max heart rate"), TEXT("Sets the heart-rate zones"), 150.f, 215.f, 1.f, nullptr, false,
+	 TEXT("bpm"), false},
+	{TEXT("bike"), TEXT("Bike"), TEXT("The bike's weight"), 6.f, 20.f, 0.5f, &FRideProfile::BikeKg, true, TEXT("kg"),
+	 true},
+};
+// The welcome asks for the first three; a hint for a rider who doesn't know the number.
+const TCHAR* const SetUpHints[] = {
+	TEXT("The power you can hold for an hour. If unsure, about 2.5 W per kg"),
+	TEXT("Without the bike. Sets how hard the climbs feel"),
+	TEXT("Sets your heart-rate zones. If unsure, 220 minus your age"),
+};
 } // namespace
 
 // ---- Shared --------------------------------------------------------------------------------------
@@ -346,7 +375,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			else
 			{
 				P.Text(Px + 22.f, Py + 58.f, P.Fit(PTitle, P.Font("Bold", 22.f), Pw - 44.f), P.Font("Bold", 22.f), Ink);
-				P.Text(Px + 22.f, Py + 84.f, FString::Printf(TEXT("All %d sessions completed!"), TotalS),
+				P.Text(Px + 22.f, Py + 84.f, FString::Printf(TEXT("All %d sessions completed"), TotalS),
 				       P.Font("Medium", 14.f), Soft);
 				C.Button(TEXT("pick_new_plan"), Px + 22.f, Py + 98.f, Pw - 44.f, 36.f, TEXT("Browse training plans"),
 				         EButton::Outline,
@@ -371,7 +400,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 	};
 	const TArray<FItem> Items = {
 		{TEXT("routes"), Icons::Route, TEXT("Choose a route"),
-		 Route ? FString::Printf(TEXT("Now: %s"), *Route->Title) : FString::Printf(TEXT("%d routes across the regions"), Surveys.Num()),
+		 Route ? FString::Printf(TEXT("Now: %s"), *Route->Title) : FString::Printf(TEXT("%d routes"), Surveys.Num()),
 		 [M] { M->Show(ERideMenuPage::Routes); }},
 		{TEXT("workouts"), Icons::Workout, TEXT("Workouts"),
 		 FString::Printf(TEXT("%d structured workouts · ERG, slope & free"), Workouts.Num()),
@@ -391,7 +420,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		 [M] { M->Show(ERideMenuPage::Stats); }},
 		{TEXT("settings"), Icons::Gear, TEXT("Settings"), TEXT("Rider, graphics, units"),
 		 [M] { M->Show(ERideMenuPage::Settings); }},
-		{TEXT("quit"), Icons::Leave, TEXT("Quit"), TEXT("Back to the desktop"), [M] { M->Controller()->Quit(); }},
+		{TEXT("quit"), Icons::Leave, TEXT("Quit"), TEXT("Exit to desktop"), [M] { M->Controller()->Quit(); }},
 	};
 	float Y = 398.f;
 	for (const FItem& Item : Items)
@@ -648,7 +677,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	{
 		P.Text(Margin + 24.f, ListTop + 48.f, TEXT("No routes of your own yet"), P.Font("Bold", 20.f), Ink);
 		P.Wrap(Margin + 24.f, ListTop + 82.f, ListW - 48.f, 24.f,
-		       TEXT("Pick junctions on the map and the route builder joins them into a ride."), P.Font("Medium", 16.f),
+		       TEXT("Pick junctions on the map to build a route."), P.Font("Medium", 16.f),
 		       Muted, 3);
 		if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
 		{
@@ -1157,7 +1186,7 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 	{
 		const float Hy = Y + 24.f + 14.f;
 		P.Icon(Icons::Bluetooth, X + 32.f, Hy - 10.f, 20.f, Sky);
-		const float Hw = P.Text(X + 64.f, Mid(Hy, 16.f), bKeyboard ? TEXT("Riding on the keyboard") : TEXT("Looking for devices"),
+		const float Hw = P.Text(X + 64.f, Mid(Hy, 16.f), bKeyboard ? TEXT("Riding with the keyboard") : TEXT("Looking for devices"),
 		                        P.Font("Medium", 16.f), Muted);
 		if (!bKeyboard)
 		{
@@ -1187,7 +1216,7 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 		P.Rect(X + 32.f, Ry, Wd - 64.f, 1.f, InkA(0.08f));
 		Tile(Icons::Trainer, Muted);
 		P.Text(X + 100.f, Ry + 34.f, TEXT("Nothing found yet"), P.Font("Bold", 19.f), Ink);
-		P.Text(X + 100.f, Ry + 56.f, TEXT("Wake your trainer by pedaling, and put your heart-rate strap on"),
+		P.Text(X + 100.f, Ry + 56.f, TEXT("Pedal to wake your trainer and put on your heart-rate strap"),
 		       P.Font("Medium", 14.f), Muted);
 	}
 	for (int32 I = 0; !bKeyboard && I < FMath::Min(Sensors.Num(), 5); ++I)
@@ -1289,7 +1318,7 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 	if (Pawn)
 	{
 		const bool bSim = Pawn->TrainerSource == ARidePawn::TrainerSources[0];
-		const FString Link = bSim ? TEXT("Riding the simulated trainer · use Bluetooth")
+		const FString Link = bSim ? TEXT("Simulated trainer on · use Bluetooth")
 		                          : TEXT("No trainer? Ride a simulated one");
 		const FSlateFontInfo F = P.Font("Medium", 13.f);
 		const float Lw = P.Width(Link, F) + 8.f, Ly = Y + 96.f;
@@ -1393,7 +1422,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	if (Tab == ERideSettingsTab::Graphics && V)
 	{
 		const int32 Overall = V->GetOverallScalabilityLevel();
-		Choice(TEXT("overall"), Row(TEXT("Quality"), Overall < 0 ? TEXT("Custom: set in Detail") : TEXT("Every detail at once")),
+		Choice(TEXT("overall"), Row(TEXT("Quality"), Overall < 0 ? TEXT("Custom, set in Detail") : TEXT("Sets every detail setting at once")),
 		       Qualities(), Overall,
 		       [Edit](int32 I)
 		       {
@@ -1412,8 +1441,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		Choice(TEXT("scale"),
 		       Row(TEXT("Upscaling"),
-		           ScaleAt == 0 ? FString(TEXT("Renders every pixel: the sharpest, and the slowest"))
-		                        : FString::Printf(TEXT("Renders %d%% of the pixels and TSR sharpens them back up"),
+		           ScaleAt == 0 ? FString(TEXT("Full resolution. Sharpest, but the slowest"))
+		                        : FString::Printf(TEXT("Renders at %d%% resolution and upscales with TSR"),
 		                                          Scales[ScaleAt])),
 		       {TEXT("Off"), TEXT("Quality"), TEXT("Balanced"), TEXT("Performance")}, ScaleAt,
 		       [Edit](int32 I)
@@ -1429,7 +1458,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			CapAt = FMath::IsNearlyEqual(Cap, Caps[I], 0.5f) ? I : CapAt;
 		}
-		Choice(TEXT("cap"), Row(TEXT("Frame rate cap"), TEXT("Holds the frame rate down to keep it steady")),
+		Choice(TEXT("cap"), Row(TEXT("Frame rate cap"), TEXT("Caps the frame rate to keep it steady")),
 		       {TEXT("30"), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("None")}, CapAt,
 		       [](int32 I)
 		       {
@@ -1447,14 +1476,14 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		                                           EWindowMode::Windowed};
 		const int32 ModeAt = FMath::Max(0, static_cast<int32>(
 			std::find(std::begin(Modes), std::end(Modes), V->GetFullscreenMode()) - std::begin(Modes)) % 3);
-		Choice(TEXT("window"), Row(TEXT("Display"), TEXT("Borderless switches away quickest")),
+		Choice(TEXT("window"), Row(TEXT("Display"), TEXT("Borderless switches apps fastest")),
 		       {TEXT("Fullscreen"), TEXT("Borderless"), TEXT("Windowed")}, ModeAt,
 		       [](int32 I)
 		       {
 			       Video()->SetFullscreenMode(Modes[I]);
 			       Apply();
 		       });
-		Choice(TEXT("fps"), Row(TEXT("Frame rate counter"), TEXT("Frames per second, in the ride's corner")),
+		Choice(TEXT("fps"), Row(TEXT("Frame rate counter"), TEXT("Shows FPS in the corner while you ride")),
 		       {TEXT("Off"), TEXT("On")}, Pawn->Profile.bFps ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bFps = I == 1; }); });
 	}
@@ -1469,9 +1498,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			void (UGameUserSettings::*Set)(int32);
 		};
 		static const FGroup Groups[6] = {
-			{TEXT("view"), TEXT("View distance"), TEXT("How far the trees and rocks reach"),
+			{TEXT("view"), TEXT("View distance"), TEXT("How far away trees and rocks are drawn"),
 			 &UGameUserSettings::GetViewDistanceQuality, &UGameUserSettings::SetViewDistanceQuality},
-			{TEXT("shadows"), TEXT("Shadows"), TEXT("Their sharpness and reach"), &UGameUserSettings::GetShadowQuality,
+			{TEXT("shadows"), TEXT("Shadows"), TEXT("Their sharpness and draw distance"), &UGameUserSettings::GetShadowQuality,
 			 &UGameUserSettings::SetShadowQuality},
 			{TEXT("gi"), TEXT("Lighting"), TEXT("Light bounced from the ground and leaves"),
 			 &UGameUserSettings::GetGlobalIlluminationQuality, &UGameUserSettings::SetGlobalIlluminationQuality},
@@ -1494,7 +1523,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		if (Pawn)
 		{
-			Slide(TEXT("grass"), Row(TEXT("Grass reach"), TEXT("How far the blades grow before the ground takes over")),
+			Slide(TEXT("grass"), Row(TEXT("Grass reach"), TEXT("How far away grass is drawn")),
 			      &FRideProfile::Grass, 20.f, 160.f, 5.f, TEXT("%"));
 		}
 	}
@@ -1502,10 +1531,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	{
 		const int32 Weather = Pawn->Profile.Weather;
 		Choice(TEXT("weather"),
-		       Row(TEXT("Weather"), TEXT("The route's own clears, clouds over and rains as you ride")),
+		       Row(TEXT("Weather"), TEXT("The route's own weather, changing as you ride")),
 		       {TEXT("Route's own"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")}, Weather,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); });
-		Choice(TEXT("time"), Row(TEXT("Time of day"), TEXT("Where the sun sits while you ride")),
+		Choice(TEXT("time"), Row(TEXT("Time of day"), TEXT("Sets the sun and light while you ride")),
 		       {TEXT("Route's own"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")}, Pawn->Profile.TimeOfDay,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); });
 	}
@@ -1515,15 +1544,15 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       {TEXT("Metric"), TEXT("Imperial")}, U::bImperial ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bImperial = I == 1; }); });
 		Slide(TEXT("difficulty"),
-		      Row(TEXT("Climb difficulty"), TEXT("The share of the road's gradient the trainer gives you")),
+		      Row(TEXT("Climb difficulty"), TEXT("How much of each climb's gradient your trainer gives you")),
 		      &FRideProfile::Difficulty, 0.f, 100.f, 5.f, TEXT("%"));
-		Choice(TEXT("erg"), Row(TEXT("ERG in workouts"), TEXT("The trainer holds each step's power for you; E switches it mid-ride")),
+		Choice(TEXT("erg"), Row(TEXT("ERG in workouts"), TEXT("The trainer holds each step's power. Press E to toggle mid-ride")),
 		       {TEXT("On"), TEXT("Off")}, Pawn->bErg ? 0 : 1,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bErg = I == 0; }); });
-		Choice(TEXT("prghost"), Row(TEXT("Climb PR ghost"), TEXT("Race a 3D holographic ghost of your personal best on timed climbs")),
+		Choice(TEXT("prghost"), Row(TEXT("Climb PR ghost"), TEXT("Race a ghost of your personal best on timed climbs")),
 		       {TEXT("On"), TEXT("Off")}, Pawn->Profile.bPrGhost ? 0 : 1,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bPrGhost = I == 0; }); });
-		Slide(TEXT("fov"), Row(TEXT("Field of view"), TEXT("How much of the road you see across the screen; wider feels faster")),
+		Slide(TEXT("fov"), Row(TEXT("Field of view"), TEXT("How wide your view is. Wider feels faster")),
 		      &FRideProfile::Fov, 45.f, 100.f, 1.f, TEXT("°"));
 		Slide(TEXT("look"), Row(TEXT("Look speed"), TEXT("How fast the mouse turns your head")),
 		      &FRideProfile::LookSpeed, 25.f, 400.f, 25.f, TEXT("%"));
@@ -1532,83 +1561,26 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	}
 	else if (Tab == ERideSettingsTab::Sounds && Pawn)
 	{
-		Slide(TEXT("mastervol"), Row(TEXT("Master volume"), TEXT("Overall sound level for the ride")),
+		Slide(TEXT("mastervol"), Row(TEXT("Master volume"), TEXT("Overall ride volume")),
 		      &FRideProfile::MasterVolume, 0.f, 100.f, 5.f, TEXT("%"));
 		Slide(TEXT("bikevol"),
-		      Row(TEXT("Bike & wind"), TEXT("Wind rush, tire hum, freehub coasting ratchet and chain")),
+		      Row(TEXT("Bike & wind"), TEXT("Wind, tires, freehub and chain")),
 		      &FRideProfile::BikeVolume, 0.f, 100.f, 5.f, TEXT("%"));
 		Slide(TEXT("ambvol"),
-		      Row(TEXT("Nature ambience"), TEXT("Rain, coastal ocean surf and park or forest birdsong")),
+		      Row(TEXT("Nature ambience"), TEXT("Rain, ocean surf and birds")),
 		      &FRideProfile::AmbienceVolume, 0.f, 100.f, 5.f, TEXT("%"));
 	}
 	else if (Tab == ERideSettingsTab::Rider && Pawn)
 	{
-		if (bWelcome || NeedsSetUp())
+		for (int32 I = 0; I < UE_ARRAY_COUNT(RiderSlides); ++I)
 		{
-			P.Wrap(Left, Y + 8.f, FMath::Min(Right - Left, 900.f), 24.f,
-			       TEXT("Welcome to Veloverse. Set your FTP, weight and max heart rate first: they set how hard the "
-			            "climbs are, your power and heart-rate zones, and the workouts."),
-			       P.Font("Medium", 17.f), C.Accent, 2);
-			Y += 56.f;
+			PaintRiderSlider(C, I, Right - SliderW, Row(RiderSlides[I].Name, RiderSlides[I].Hint), SliderW);
 		}
-		struct FSlide
-		{
-			const TCHAR* Key;
-			const TCHAR* Name;
-			const TCHAR* Hint;
-			float Lo, Hi, Step;
-			float FRideProfile::*Field; // or nullptr: the max heart rate, an int
-			bool bTenths; // shown to 0.1, else whole
-			const TCHAR* Unit;
-			bool bMass; // kilograms, shown and stepped in pounds under imperial
-		};
-		static const FSlide Slides[] = {
-			{TEXT("ftp"), TEXT("FTP"), TEXT("The power you can hold for an hour"), 100.f, 450.f, 5.f, &FRideProfile::Ftp,
-			 false, TEXT("W"), false},
-			{TEXT("weight"), TEXT("Weight"), TEXT("Yours: it sets how hard the climbs are"), 40.f, 150.f, 0.5f,
-			 &FRideProfile::WeightKg, true, TEXT("kg"), true},
-			{TEXT("maxhr"), TEXT("Max heart rate"), TEXT("Sets the heart-rate zones"), 150.f, 215.f, 1.f, nullptr,
-			 false, TEXT("bpm"), false},
-			{TEXT("bike"), TEXT("Bike"), TEXT("The bike's weight"), 6.f, 20.f, 0.5f, &FRideProfile::BikeKg,
-			 true, TEXT("kg"), true},
-		};
-		for (const FSlide& S : Slides)
-		{
-			const float Cy = Row(S.Name, S.Hint);
-			const float Value = S.Field ? Pawn->Profile.*(S.Field) : static_cast<float>(Pawn->Profile.MaxHeartRate);
-			const FSlide* Sp = &S;
-			// Under imperial a weight steps by a pound and is kept in kilograms.
-			const bool bPounds = S.bMass && U::bImperial;
-			auto Write = [Edit, Sp, bPounds](float NewValue)
-			{
-				NewValue = bPounds ? static_cast<float>(U::Kilos(FMath::RoundToFloat(static_cast<float>(U::Mass(NewValue)))))
-				                   : FMath::RoundToFloat(NewValue / Sp->Step) * Sp->Step;
-				NewValue = FMath::Clamp(NewValue, Sp->Lo, Sp->Hi);
-				Edit([Sp, NewValue](FRideProfile& Pr)
-				     {
-					     if (Sp->Field)
-					     {
-						     Pr.*(Sp->Field) = NewValue;
-					     }
-					     else
-					     {
-						     Pr.MaxHeartRate = FMath::RoundToInt32(NewValue);
-					     }
-				     });
-			};
-			C.Slider(S.Key, Right - SliderW, Cy, SliderW, (Value - S.Lo) / (S.Hi - S.Lo),
-			         bPounds     ? FString::Printf(TEXT("%.0f %s"), U::Mass(Value), U::MassUnit())
-			         : S.bTenths ? FString::Printf(TEXT("%.1f %s"), Value, S.Unit)
-			                     : FString::Printf(TEXT("%.0f %s"), Value, S.Unit),
-			         [Write, Sp](float Share) { Write(FMath::Lerp(Sp->Lo, Sp->Hi, Share)); },
-			         [Write, Sp, Value, bPounds](int32 By)
-			         { Write(bPounds ? static_cast<float>(U::Kilos(U::Mass(Value) + By)) : Value + By * Sp->Step); });
-		}
-		Choice(TEXT("motion"), Row(TEXT("Motion"), TEXT("How much the bike and camera move as you pedal and lean, and the view widens with speed")),
+		Choice(TEXT("motion"), Row(TEXT("Motion"), TEXT("Camera sway, bike lean and speed zoom")),
 		       {TEXT("Off"), TEXT("Low"), TEXT("Medium"), TEXT("High")}, Pawn->Profile.MotionLevel(),
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.SetMotionLevel(I); }); });
 		// The HUD's colour: any of them, from the start.
-		const float Cy = Row(TEXT("HUD color"), TEXT("The accent across the HUD and menus"));
+		const float Cy = Row(TEXT("HUD color"), TEXT("Accent color for the HUD and menus"));
 		const auto& Themes = Veloverse::Themes();
 		float X = Right - Themes.size() * 52.f + 8.f;
 		for (const Veloverse::FTheme& Theme : Themes)
@@ -1638,11 +1610,6 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 				       P.Font("Medium", 13.f), Muted, EAlign::Centre);
 			}
 			X += 52.f;
-		}
-		if (NeedsSetUp())
-		{
-			C.Button(TEXT("done"), Right - 220.f, 940.f, 220.f, 56.f, TEXT("Done"), EButton::Primary,
-			         [M] { M->LeaveRider(); }, Icons::Check);
 		}
 	}
 	else if (Tab == ERideSettingsTab::Kit && Pawn)
@@ -1718,8 +1685,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		static const TCHAR* GithubUrl = TEXT("https://github.com/veloverse/veloverse");
 
 		P.Wrap(Left, Y + 14.f, InnerW, 24.f,
-		       TEXT("Veloverse is an open-world indoor cycling simulator built for realistic roads, "
-		            "smart-trainer control, structured workouts, and distraction-free riding."),
+		       TEXT("An open-world indoor cycling simulator with "
+		                   "smart-trainer control and structured workouts."),
 		       P.Font("Medium", 17.f), Soft, 3);
 		Y += 78.f;
 
@@ -1741,7 +1708,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		const FCreditRow Credits[] = {
 			{TEXT("Engine & Rendering"), TEXT("Unreal Engine 5 (Nanite, Lumen, Virtual Shadow Maps, TSR)")},
 			{TEXT("Environment & Foliage Assets"),
-			 TEXT("Quixel Megascans and Fab creators — terrain surfaces, coastal cliffs, rocks, flora, and trees")},
+			 TEXT("Quixel Megascans and Fab creators (terrain, cliffs, rocks, flora and trees)")},
 			{TEXT("Typography"), TEXT("Source Serif 4 and Inter (SIL Open Font License 1.1)")},
 			{TEXT("Audio & Soundscapes"), TEXT("Procedural bike/tire synthesis and CC0 ambient biome sound beds")},
 			{TEXT("Cycling Standards"), TEXT("Bluetooth FTMS / CPS / CSC / HRS, Garmin FIT, GPX, and Zwift ZWO")},
@@ -2166,7 +2133,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	const float ColTries = Br, ColW = Br - 70.f, ColBest = ColW - 76.f;
 	if (ClimbBests.Num() == 0)
 	{
-		P.Wrap(ClmX + 28.f, ClmY + 88.f, ClmW - 56.f, 24.f, TEXT("Ride a route with a climb to set a time on it."),
+		P.Wrap(ClmX + 28.f, ClmY + 88.f, ClmW - 56.f, 24.f, TEXT("Ride a route with a climb to set a time."),
 		       P.Font("Medium", 16.f), Muted);
 	}
 	else
@@ -2200,7 +2167,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	}
 	if (History.Num() == 0)
 	{
-		P.Text(DistX + DistW * 0.5f, DistY + ChartH * 0.52f, TEXT("No rides yet: your first one starts the charts."),
+		P.Text(DistX + DistW * 0.5f, DistY + ChartH * 0.52f, TEXT("No rides yet. Finish one to start the charts."),
 		       P.Font("Medium", 17.f), Muted, EAlign::Centre);
 	}
 
@@ -2230,7 +2197,7 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	const bool bFinished = Pawn && Pawn->bFinished;
 	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
 	const float Wd = 560.f, X = (C.W - Wd) * 0.5f;
-	const int32 Buttons = bFinished ? 4 : (bRampActive ? 6 : 5);
+	const int32 Buttons = bFinished ? 5 : (bRampActive ? 7 : 6);
 	const float H = 196.f + Buttons * 70.f + 24.f;
 	const float Y = (1080.f - H) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.88f);
@@ -2273,6 +2240,9 @@ void URideMenu::PaintPause(FPaintContext& C) const
 		}
 		Add(TEXT("end"), TEXT("End and save"), EButton::Outline, [M] { M->Controller()->EndRide(); }, Icons::Stats);
 	}
+	// A trainer that drops out mid-ride, or a strap put on late, is found again from here.
+	Add(TEXT("trainer"), TEXT("Trainer and sensors"), EButton::Outline, [M] { M->Show(ERideMenuPage::Sensors); },
+	    Icons::Bluetooth);
 	Add(TEXT("settings"), TEXT("Settings"), EButton::Outline, [M] { M->Show(ERideMenuPage::Settings); }, Icons::Gear);
 	// Restarting reloads the level, so an unfinished ride is dropped: say so.
 	Add(TEXT("home"), bFinished ? TEXT("Back to the start") : TEXT("Leave without saving"), EButton::Outline,
@@ -2305,7 +2275,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	P.Text(72.f, ListTop + 42.f, TEXT("Past rides"), P.Font("Bold", 18.f), Ink);
 	if (History.Num() == 0)
 	{
-		P.Wrap(72.f, ListTop + 82.f, 252.f, 22.f, TEXT("No rides kept yet: rides over 30 seconds are saved."),
+		P.Wrap(72.f, ListTop + 82.f, 252.f, 22.f, TEXT("No rides saved yet. Rides over 30 seconds are kept."),
 		       P.Font("Medium", 15.f), Muted);
 	}
 	const int32 Shown = bAfterRide ? 12 : 11;
@@ -2466,7 +2436,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	if (Review.bJustRidden)
 	{
 		Saved = Pawn && Pawn->bRideSaved && !Review.Saved.IsEmpty() ? TEXT("Saved to your rides")
-			: S.Seconds < FRideRecorder::MinSeconds                ? TEXT("Under 30 seconds, so not kept.")
+			: S.Seconds < FRideRecorder::MinSeconds                ? TEXT("Not saved (under 30 seconds)")
 			                                                        : TEXT("Not saved.");
 	}
 	if (Review.Xp > 0)
@@ -3115,7 +3085,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				P.Round(Dx, BarY, FMath::Max(Dw * static_cast<float>(DoneS) / TotalS, 10.f), 10.f, 5.f, C.Accent);
 			}
 			P.Text(Dx, BarY + 28.f,
-			       bEnrolled ? FString::Printf(TEXT("Progress: %d of %d completed · click any session to ride or check off"),
+			       bEnrolled ? FString::Printf(TEXT("%d of %d done · click a session to ride or check it off"),
 			                                   DoneS, TotalS)
 			                 : FString::Printf(TEXT("%d weeks · %d structured sessions"), Pl.Weeks, TotalS),
 			       P.Font("Bold", 14.f), bEnrolled ? C.Accent : Muted);
@@ -3497,9 +3467,9 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	const float ModeY = StatY + 56.f;
 	Label(P, Dx0, ModeY, TEXT("Trainer mode"));
 	static const TCHAR* const ModeTitles[3] = {TEXT("ERG"), TEXT("Slope"), TEXT("Terrain-matched")};
-	static const TCHAR* const ModeDesc[3] = {TEXT("Trainer holds each block's target watts automatically."),
+	static const TCHAR* const ModeDesc[3] = {TEXT("The trainer holds each block's target power."),
 	                                         TEXT("Flat 0% resistance; shift gears to hit each target."),
-	                                         TEXT("Climbs and descents stay on; targets on the HUD.")};
+	                                         TEXT("Road gradients stay on; targets show on the HUD.")};
 	const float ModeCardGap = 14.f;
 	const float ModeCardW = (DInner - 2.f * ModeCardGap) / 3.f;
 	const float ModeCardH = 104.f;
@@ -3769,7 +3739,7 @@ void URideMenu::PaintWorkoutDone(FPaintContext& C) const
 		const float NewFtp = FMath::RoundToFloat(static_cast<float>(LiveSummary.Best[1] * 0.75));
 		P.Text(Rx0 + 16.f, InsY + 28.f, FString::Printf(TEXT("Estimated FTP: %.0f W (75%% of best 1 min)"), NewFtp),
 		       P.Font("Bold", 16.f), C.Accent);
-		P.Text(Rx0 + 16.f, InsY + 52.f, FString::Printf(TEXT("Current profile FTP is %.0f W."), Pawn->Ftp),
+		P.Text(Rx0 + 16.f, InsY + 52.f, FString::Printf(TEXT("Current FTP is %.0f W."), Pawn->Ftp),
 		       P.Font("Medium", 14.f), Soft);
 		C.Button(TEXT("wk_apply_ftp"), Rx0 + 16.f, InsY + 66.f, 220.f, 40.f,
 		         FString::Printf(TEXT("Update FTP to %.0f W"), NewFtp), EButton::Primary,
@@ -3784,11 +3754,11 @@ void URideMenu::PaintWorkoutDone(FPaintContext& C) const
 	{
 		const FString Note =
 		    Compliance >= 90.0
-		        ? FString::Printf(TEXT("Locked in: %.0f%% on target across the session. Strong pacing."), Compliance)
+		        ? FString::Printf(TEXT("%.0f%% on target. Well paced across the session."), Compliance)
 		    : Compliance >= 75.0
-		        ? FString::Printf(TEXT("Solid work: %.0f%% on target. Keep cadence steady on the harder blocks."),
+		        ? FString::Printf(TEXT("%.0f%% on target. Hold a steady cadence on the hard blocks."),
 		                          Compliance)
-		        : FString::Printf(TEXT("%.0f%% on target. Try trimming intensity 5%% next time if blocks felt steep."),
+		        : FString::Printf(TEXT("%.0f%% on target. If blocks felt too hard, lower intensity 5%% next time."),
 		                          Compliance);
 		P.Wrap(Rx0 + 16.f, InsY + 26.f, RInner - 32.f, 22.f, Note, P.Font("Medium", 15.f), Soft, 2);
 	}
@@ -4286,7 +4256,7 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 		const float L = C.Lift(TEXT("wb_name"));
 		P.Round(Margin, NameY, NameW, NameH, 12.f, InkA(bOn ? 0.10f : 0.05f + 0.05f * L));
 		P.Border(Margin, NameY, NameW, NameH, 12.f, bOn ? C.Accent : InkA(0.16f + 0.08f * L), bOn ? 2.f : 1.f);
-		Label(P, Margin + 18.f, NameY + 22.f, bOn ? TEXT("Name: type, then Enter") : TEXT("Name"),
+		Label(P, Margin + 18.f, NameY + 22.f, bOn ? TEXT("Type a name, then press Enter") : TEXT("Name"),
 		      bOn ? C.Accent : Muted, EAlign::Left, 11.f);
 		const FSlateFontInfo F = P.Font("Bold", 21.f);
 		const bool bTyped = !DraftName.IsEmpty();
@@ -4441,7 +4411,7 @@ void URideMenu::PaintWorkoutBuilder(FPaintContext& C) const
 	C.Panel(Ex, BodyTop, Ew, BodyBottom - BodyTop, 16.f, 0.80f);
 	if (Count == 0)
 	{
-		P.Text(Ex + Ew * 0.5f, (BodyTop + BodyBottom) * 0.5f, TEXT("Add a warm up, some intervals and a cool down."),
+		P.Text(Ex + Ew * 0.5f, (BodyTop + BodyBottom) * 0.5f, TEXT("Add a warm-up, intervals and a cool-down."),
 		       P.Font("Medium", 17.f), Muted, EAlign::Centre);
 		return;
 	}
@@ -4710,7 +4680,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	}
 	if (Net->NetNodes.IsEmpty())
 	{
-		P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f, TEXT("This world has no roads to make routes over yet."),
+		P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f, TEXT("This world has no roads for routes yet."),
 		       P.Font("Medium", 18.f), Muted, EAlign::Centre);
 		return;
 	}
@@ -4917,7 +4887,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 		const float L = C.Lift(TEXT("rb_name"));
 		P.Round(Ex, Y, Ew, NameH, 12.f, InkA(bOn ? 0.10f : 0.05f + 0.05f * L));
 		P.Border(Ex, Y, Ew, NameH, 12.f, bOn ? C.Accent : InkA(0.16f + 0.08f * L), bOn ? 2.f : 1.f);
-		Label(P, Ex + 18.f, Y + 22.f, bOn ? TEXT("Name: type, then Enter") : TEXT("Name"), bOn ? C.Accent : Muted,
+		Label(P, Ex + 18.f, Y + 22.f, bOn ? TEXT("Type a name, then press Enter") : TEXT("Name"), bOn ? C.Accent : Muted,
 		      EAlign::Left, 11.f);
 		const FSlateFontInfo F = P.Font("Bold", 21.f);
 		const bool bTyped = !RouteName.IsEmpty();
@@ -5045,8 +5015,8 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	else
 	{
 		P.Wrap(Ex, RowsTop + 34.f, Ew, 26.f,
-		       TEXT("Pick junctions on the map in the order to ride them. Two or more make a route; a loop comes "
-		            "back round to the first."),
+		       TEXT("Click junctions in the order you'll ride them. Two or more "
+		                   "make a route; a loop returns to the start."),
 		       P.Font("Medium", 17.f), Soft, 3);
 	}
 	// A loop's way home gets a row of its own, so the stops' distances add up to the total.
@@ -5127,8 +5097,8 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	// Why it can't be ridden yet.
 	if (R.Stuck != INDEX_NONE && RouteStops.IsValidIndex(R.Stuck))
 	{
-		const FString Why = R.bNoWayHome ? TEXT("There's no way from the last stop back round to the first. Try one way.")
-		                          : FString::Printf(TEXT("There's no way on to %s from the stop before it."),
+		const FString Why = R.bNoWayHome ? TEXT("No road connects the last stop to the first. Try one way.")
+		                          : FString::Printf(TEXT("No road to %s from the previous stop."),
 		                                            *NameOf(RouteStops[R.Stuck]));
 		P.Text(Ex, ListBottom + 26.f, P.Fit(Why, P.Font("Medium", 16.f), Ew), P.Font("Medium", 16.f), Hex(0xF0503C));
 	}
@@ -5213,8 +5183,8 @@ void URideMenu::PaintFirstLaunchQuality(FPaintContext& C) const
 		P.Round(X + 44.f, BarY, BarW, 10.f, 5.f, InkA(0.12f));
 		P.Round(X + 44.f, BarY, FMath::Max(16.f, BarW * Smooth), 10.f, 5.f, C.Accent);
 		P.Text(X + 44.f, Y + 228.f,
-		       Frac < 0.55f ? TEXT("Checking GPU capabilities and video memory...")
-		                    : TEXT("Selecting optimal quality and upscaling preset..."),
+		       Frac < 0.55f ? TEXT("Checking GPU and video memory...")
+		                    : TEXT("Choosing quality and upscaling preset..."),
 		       P.Font("Medium", 15.f), Muted);
 		return;
 	}
@@ -5223,11 +5193,11 @@ void URideMenu::PaintFirstLaunchQuality(FPaintContext& C) const
 	P.Text(X + 44.f, Y + 84.f, FString::Printf(TEXT("Graphics set to %s"), Preset), P.Serif(40.f), Ink);
 	const FString Body = FirstLaunchLevel <= 1
 	    ? FString::Printf(
-	          TEXT("Chosen intentionally for smooth riding on %s. Visuals look much sharper at High or Epic — "
-	               "feel free to try higher settings anytime in Settings -> Graphics."),
+	          TEXT("Picked for smooth riding on %s. For sharper visuals, "
+	                      "try High or Epic in Settings › Graphics."),
 	          *FirstLaunchGpu)
 	    : FString::Printf(
-	          TEXT("Tuned for %s. You can fine-tune detail, shadows, or upscaling anytime in Settings -> Graphics."),
+	          TEXT("Set for %s. Adjust detail, shadows or upscaling in Settings › Graphics."),
 	          *FirstLaunchGpu);
 	P.Wrap(X + 44.f, Y + 128.f, Wd - 88.f, 26.f, Body, P.Font("Medium", 17.f), Soft, 4);
 
@@ -5243,4 +5213,84 @@ void URideMenu::PaintFirstLaunchQuality(FPaintContext& C) const
 		         M->Show(ERideMenuPage::Settings);
 	         },
 	         Icons::Gear);
+}
+
+void URideMenu::PaintRiderSlider(FPaintContext& C, int32 Which, float X, float Cy, float Wd) const
+{
+	const ARidePawn* Pawn = C.Pawn;
+	if (!Pawn)
+	{
+		return;
+	}
+	URideMenu* M = &C.Menu;
+	const FRiderSlide* Sp = &RiderSlides[Which];
+	const float Value = Sp->Field ? Pawn->Profile.*(Sp->Field) : static_cast<float>(Pawn->Profile.MaxHeartRate);
+	// Under imperial a weight steps by a pound and is kept in kilograms.
+	const bool bPounds = Sp->bMass && U::bImperial;
+	auto Write = [M, Sp, bPounds](float NewValue)
+	{
+		NewValue = bPounds ? static_cast<float>(U::Kilos(FMath::RoundToFloat(static_cast<float>(U::Mass(NewValue)))))
+		                   : FMath::RoundToFloat(NewValue / Sp->Step) * Sp->Step;
+		NewValue = FMath::Clamp(NewValue, Sp->Lo, Sp->Hi);
+		if (ARidePawn* R = M->Rider())
+		{
+			FRideProfile Changed = R->Profile;
+			if (Sp->Field)
+			{
+				Changed.*(Sp->Field) = NewValue;
+			}
+			else
+			{
+				Changed.MaxHeartRate = FMath::RoundToInt32(NewValue);
+			}
+			R->SetProfile(Changed);
+		}
+	};
+	C.Slider(Sp->Key, X, Cy, Wd, (Value - Sp->Lo) / (Sp->Hi - Sp->Lo),
+	         bPounds       ? FString::Printf(TEXT("%.0f %s"), U::Mass(Value), U::MassUnit())
+	         : Sp->bTenths ? FString::Printf(TEXT("%.1f %s"), Value, Sp->Unit)
+	                       : FString::Printf(TEXT("%.0f %s"), Value, Sp->Unit),
+	         [Write, Sp](float Share) { Write(FMath::Lerp(Sp->Lo, Sp->Hi, Share)); },
+	         [Write, Sp, Value, bPounds](int32 By)
+	         { Write(bPounds ? static_cast<float>(U::Kilos(U::Mass(Value) + By)) : Value + By * Sp->Step); });
+}
+
+// The first run's welcome: the three numbers the climbs, zones and workouts are set from, over
+// the start screen until the rider carries on. They're saved as they move.
+void URideMenu::PaintSetUp(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	Shade(P, C.W, 0.72f);
+
+	constexpr float Wd = 840.f, RowH = 100.f, SliderW = 340.f;
+	constexpr float H = 236.f + 3.f * RowH + 104.f;
+	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
+	const float Left = X + 48.f, Right = X + Wd - 48.f;
+	C.Panel(X, Y, Wd, H, 20.f, 0.94f);
+
+	P.Text(Left, Y + 50.f, TEXT("BEFORE YOUR FIRST RIDE"), P.Font("Bold", 14.f), C.Accent);
+	P.Text(Left, Y + 104.f, TEXT("Welcome to Veloverse"), P.Serif(44.f), Ink);
+	P.Wrap(Left, Y + 148.f, Right - Left, 26.f,
+	       TEXT("They set how hard the climbs feel, your training zones and "
+	                   "your workouts. Change them anytime in Settings."),
+	       P.Font("Medium", 17.f), Soft, 2);
+
+	float Ry = Y + 220.f;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const float Cy = Ry + RowH * 0.5f;
+		const float TextW = Right - Left - SliderW - 32.f;
+		P.Text(Left, Cy - 16.f, RiderSlides[I].Name, P.Font("Bold", 20.f), Ink);
+		P.Wrap(Left, Cy + 10.f, TextW, 20.f, SetUpHints[I], P.Font("Medium", 15.f), Muted, 2);
+		PaintRiderSlider(C, I, Right - SliderW, Cy, SliderW);
+		if (I < 2)
+		{
+			P.Rect(Left, Ry + RowH, Right - Left, 1.f, InkA(0.08f));
+		}
+		Ry += RowH;
+	}
+
+	C.Button(TEXT("su_done"), Right - 260.f, Y + H - 84.f, 260.f, 56.f, TEXT("Start riding"), EButton::Primary,
+	         [M] { M->FinishSetUp(); }, Icons::Check);
 }
