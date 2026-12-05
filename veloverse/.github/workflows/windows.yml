@@ -1,0 +1,54 @@
+# The Windows build, on the self-hosted Windows runner (docs/windows-build.md).
+# A push to main that touches the C++ compiles it; a v* tag, or a manual run with
+# mode "package", cooks the game and its installer. Never on pull_request: the
+# repository is public and the runner is a machine of ours.
+name: windows
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - VeloverseUE/Source/**
+      - VeloverseUE/VeloverseUE.uproject
+      - scripts/windows/**
+      - .github/workflows/windows.yml
+    tags:
+      - v*
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: compile (the C++ only) or package (cook, archive and installer)
+        type: choice
+        options:
+          - compile
+          - package
+        default: compile
+      version:
+        description: Version for the installer and the output folder
+        type: string
+        default: dev
+
+permissions: {}
+
+# One build at a time: the runner's workspace, DDC and engine are shared.
+concurrency:
+  group: windows-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: [self-hosted, Windows, X64]
+    # A cold cook of the whole world on a VM takes hours.
+    timeout-minutes: 720
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: powershell
+        env:
+          MODE: ${{ github.ref_type == 'tag' && 'package' || inputs.mode || 'compile' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}
+        run: scripts\windows\build.ps1 -Mode $env:MODE -Version $env:VERSION
