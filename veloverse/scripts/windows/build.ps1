@@ -39,9 +39,12 @@ function Invoke-Checked([string] $What, [scriptblock] $Block) {
 	if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
 }
 
+# -NoUBA: as the runner's account (NETWORK SERVICE), which can't list the user profile that the
+# launcher installs the engine under, the build accelerator sees no engine headers
+# ("Cannot open include file: 'EngineSharedPCH.h'"). Plain MSVC finds them (tested 5 Dec).
 if ($Mode -eq 'compile') {
 	Invoke-Checked 'compile Veloverse Win64 Development' {
-		& "$Batch\Build.bat" Veloverse Win64 Development "-Project=$Repo\Veloverse\Veloverse.uproject" -WaitMutex -NoHotReload
+		& "$Batch\Build.bat" Veloverse Win64 Development "-Project=$Repo\Veloverse\Veloverse.uproject" -WaitMutex -NoHotReload -NoUBA
 	}
 	exit 0
 }
@@ -102,7 +105,7 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Invoke-Checked 'BuildCookRun Win64' {
 	& "$Batch\RunUAT.bat" BuildCookRun "-project=$Proj\Veloverse.uproject" -platform=Win64 `
 		-clientconfig=Development -build -cook -stage -pak -prereqs -archive "-archivedirectory=$Out" `
-		-nop4 -utf8output -unattended
+		-nop4 -utf8output -unattended -ubtargs=-NoUBA
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\docs\release-notes.md" "$Out\Windows\README.md"
