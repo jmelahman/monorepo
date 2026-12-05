@@ -4446,6 +4446,17 @@ void ARidePawn::ApplyWeather()
 		Overrule(W, Azimuth, Profile.Weather, Profile.TimeOfDay);
 	}
 	SunHigh = W.Elevation;
+	// Lumen's cached lighting holds EV N-12 to N+8 unclipped, N the ini's 6 (DefaultEngine.ini).
+	// Frostholm's snow under a clear midday sun metered EV 14.9, and the engine printed its red
+	// clipping warning over the ride (p4_midday vael_15000, 5 Dec). A sun of 20000 lux or more
+	// takes 8 (EV -4 to 16); overcast, rain and dusk keep the ini's range and its dark end.
+	static IConsoleVariable* PreExposure =
+		IConsoleManager::Get().FindConsoleVariable(TEXT("r.EyeAdaptation.CachedLightingPreExposure"));
+	static const float IniPreExposure = PreExposure ? PreExposure->GetFloat() : 6.f;
+	if (PreExposure)
+	{
+		PreExposure->Set(W.Lux >= 20000.f ? FMath::Max(IniPreExposure, 8.f) : IniPreExposure, ECVF_SetByCode);
+	}
 	DayPart = bOwn ? 0 : EffectiveDayPart;
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
 	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
