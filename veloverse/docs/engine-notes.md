@@ -110,6 +110,15 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
 - **Far canopy:** "Grass canopy start/span/share" on MI_ClimbGround tints the Grass layer's
   ground toward the blades' colour past the cull.
 
+- **Packages build grass maps at runtime** (`grass.GrassMap.UseRuntimeGeneration=1` in
+  DefaultEngine.ini, 4 Dec). The cook kept serialized maps for 1 tile in 5, and a cooked game
+  without runtime generation never rebuilds missing maps, so the package grew no landscape grass
+  while the editor and the uncooked `-game` were full. It must be set before the cook (it also
+  compiles the weight-export shaders): setting it with `-ExecCmds` on an old package does nothing.
+  Check a package with `-RideExec="grass.DumpGrassData"` (`-RideExecAt=SECONDS`, default 30,
+  commands split on `|`). `-ExecCmds` sets cvars at SetByConsole, which pins them against the
+  pawn's SetByCode. `r.GPUScene.MaxInstances` is a dummy cvar in this engine.
+
 ## Importing Fab assets
 
 New downloads land in `/workspace/ue/fab/<biome>/<slug>/` (the asset agent's `MANIFEST.tsv`).
