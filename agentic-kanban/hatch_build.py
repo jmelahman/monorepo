@@ -40,6 +40,10 @@ class GoBinaryBuildHook(BuildHookInterface):
                 f"-X github.com/jmelahman/kanban/internal/docker.BuiltinImage={devcontainer_image} "
                 "-s -w"
             )
+            env = os.environ.copy()
+            # Pure Go: a static binary, so the manylinux tag holds and it runs
+            # anywhere (including NixOS, which has no /lib64/ld-linux-x86-64.so.2).
+            env["CGO_ENABLED"] = "0"
             subprocess.check_call(  # noqa: S603
                 [
                     "go",
@@ -50,6 +54,7 @@ class GoBinaryBuildHook(BuildHookInterface):
                     "-o",
                     binary_name,
                 ],
+                env=env,
             )
 
         build_data["shared_scripts"] = {binary_name: binary_name}

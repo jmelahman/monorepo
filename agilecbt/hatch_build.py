@@ -33,6 +33,10 @@ class GoBinaryBuildHook(BuildHookInterface):
         if not os.path.exists(binary_name):
             print(f"Building Go binary '{binary_name}'...")
             ldflags = f"-X github.com/jmelahman/agilecbt/cmd/server.version={version} -s -w"
+            env = os.environ.copy()
+            # Pure Go: a static binary, so the manylinux tag holds and it runs
+            # anywhere (including NixOS, which has no /lib64/ld-linux-x86-64.so.2).
+            env["CGO_ENABLED"] = "0"
             subprocess.check_call(  # noqa: S603
                 [
                     "go",
@@ -43,6 +47,7 @@ class GoBinaryBuildHook(BuildHookInterface):
                     "-o",
                     binary_name,
                 ],
+                env=env,
             )
 
         build_data["shared_scripts"] = {binary_name: binary_name}
