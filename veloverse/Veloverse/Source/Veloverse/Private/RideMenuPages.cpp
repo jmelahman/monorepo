@@ -224,7 +224,7 @@ const FRiderSlide RiderSlides[] = {
 };
 // The welcome asks for the first three; a hint for a rider who doesn't know the number.
 const TCHAR* const SetUpHints[] = {
-	TEXT("The power you can hold for an hour. Unsure? Keep the suggestion: 2.2 W/kg, at least 180 W"),
+	TEXT("The power you can hold for an hour. Don't know it? 180 W is common for new riders"),
 	TEXT("Without the bike. Sets how hard the climbs feel"),
 	TEXT("Sets your heart-rate zones. If unsure, 220 minus your age"),
 };
