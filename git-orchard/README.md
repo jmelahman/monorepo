@@ -206,6 +206,7 @@ With the [GitHub CLI](https://cli.github.com) installed, it stores the App's cli
 The App and its key are yours; git-orchard runs no service.
 
 The action mints a short-lived token from the App's installation for `owner` (default: the monorepo's owner).
+It pushes only the subtrees whose upstream `owner` holds, so subtrees under several owners (say your account and an organization) take one step each, each with an App installed there.
 Alternatively, pass `token`, e.g. a fine-grained token with "Contents" and "Workflows" read and write on the upstreams; GitHub refuses pushes that change `.github/workflows` without the latter.
 Either way, GitHub remotes in the manifest are rewritten to use the token.
 `changed-since` defaults to the start of the pushed range; set it empty to push every subtree.
