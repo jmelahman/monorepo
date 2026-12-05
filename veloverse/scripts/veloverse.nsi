@@ -1,6 +1,7 @@
 ; Veloverse Windows Installer (NSIS)
 ; Build on Linux or Windows once Unreal has packaged the Windows/ directory:
 ;   makensis -DSRC_DIR=/path/to/Windows -DVERSION=0.8.4 scripts/veloverse.nsi
+; scripts/windows/build.ps1 does this on the Windows runner, with -DOUT_FILE to place the setup.
 !include "MUI2.nsh"
 
 !ifndef VERSION
@@ -10,8 +11,12 @@
   !define SRC_DIR "..\out\Windows"
 !endif
 
+!ifndef OUT_FILE
+  !define OUT_FILE "Veloverse-Setup-${VERSION}.exe"
+!endif
+
 Name "Veloverse ${VERSION}"
-OutFile "Veloverse-Setup-${VERSION}.exe"
+OutFile "${OUT_FILE}"
 Unicode True
 InstallDir "$LOCALAPPDATA\Programs\Veloverse"
 InstallDirRegKey HKCU "Software\Veloverse" "InstallDir"
@@ -33,6 +38,11 @@ SetCompressor /SOLID lzma
 Section "Veloverse" SecMain
   SetOutPath "$INSTDIR"
   File /r "${SRC_DIR}\*.*"
+
+  ; Epic's prerequisites (the VC++ runtime), staged by BuildCookRun -prereqs. It asks for elevation
+  ; itself, and does nothing when they're already installed.
+  IfFileExists "$INSTDIR\Engine\Extras\Redist\en-us\UEPrereqSetup_x64.exe" 0 +2
+    ExecWait '"$INSTDIR\Engine\Extras\Redist\en-us\UEPrereqSetup_x64.exe" /quiet /norestart'
 
   WriteRegStr HKCU "Software\Veloverse" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse" "DisplayName" "Veloverse"
