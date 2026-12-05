@@ -14,6 +14,11 @@
 #                 X11 clients' input and windows, so use it only when Wayland
 #                 fails.
 #   --shell       open a shell in the sandbox instead of the game
+#   --forward-port PORT
+#                 make the game's TCP PORT reachable at 127.0.0.1:PORT on the
+#                 host (repeatable). Inbound only: the game still has no route
+#                 out. Relayed by socat over a unix socket, so the sandbox keeps
+#                 its own network namespace.
 #
 # The game sees, read-write: its own directory, at its real path, and a private
 # $HOME in ${XDG_DATA_HOME:-~/.local/share}/play/<name>. Read-only: /nix/store,
@@ -30,6 +35,7 @@ USE_BT=0
 NAME=""
 FORCE_WINE=0
 SHELL_MODE=0
+PORTS=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--x11)
@@ -52,8 +58,17 @@ while [[ $# -gt 0 ]]; do
 		SHELL_MODE=1
 		shift
 		;;
+	--forward-port)
+		port="${2:?--forward-port needs a value}"
+		if ! [[ $port =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then
+			echo "bad port: $port" >&2
+			exit 2
+		fi
+		PORTS+=("$port")
+		shift 2
+		;;
 	-h | --help)
-		echo "usage: play [--name NAME] [--wine] [--bluetooth] [--x11] [--shell] <launcher> [args...]"
+		echo "usage: play [--name NAME] [--wine] [--bluetooth] [--x11] [--shell] [--forward-port PORT]... <launcher> [args...]"
 		exit 0
 		;;
 	--)
@@ -69,7 +84,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ $# -lt 1 ]]; then
-	echo "usage: play [--name NAME] [--wine] [--bluetooth] [--x11] [--shell] <launcher> [args...]" >&2
+	echo "usage: play [--name NAME] [--wine] [--bluetooth] [--x11] [--shell] [--forward-port PORT]... <launcher> [args...]" >&2
 	exit 2
 fi
 
@@ -206,5 +221,60 @@ fi
 
 echo "sandbox: game dir  = $GAME_DIR" >&2
 echo "sandbox: home      = $SBHOME" >&2
-echo "sandbox: network   = none" >&2
-exec bwrap "${args[@]}" -- "${cmd[@]}"
+
+if [[ ${#PORTS[@]} -eq 0 ]]; then
+	echo "sandbox: network   = none" >&2
+	exec bwrap "${args[@]}" -- "${cmd[@]}"
+fi
+
+# Port forwarding. The sandbox keeps its own network namespace; for each port, a
+# socat inside listens on a unix socket and connects to the game on the
+# sandbox's loopback, and a socat on the host listens on 127.0.0.1:PORT and
+# connects to that socket. Connections only go host -> game.
+FWD_DIR="$(mktemp -d "$RUNDIR/play-fwd.XXXXXX")"
+host_relays=()
+cleanup() {
+	if ((${#host_relays[@]})); then
+		kill "${host_relays[@]}" 2>/dev/null || true
+	fi
+	rm -rf -- "$FWD_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+for port in "${PORTS[@]}"; do
+	"$SOCAT" "-lpplay-fwd-$port" \
+		"TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" \
+		"UNIX-CONNECT:$FWD_DIR/$port.sock" &
+	host_relays+=("$!")
+done
+sleep 0.2
+for pid in "${host_relays[@]}"; do
+	kill -0 "$pid" 2>/dev/null || {
+		echo "sandbox: could not listen on a forwarded port (already in use?)" >&2
+		exit 1
+	}
+done
+
+# Inside: start a relay per port, then exec the game. LD_LIBRARY_PATH is for the
+# game's prebuilt binaries, so keep it away from socat.
+# shellcheck disable=SC2016 # expanded by the inner shell
+inner='for p in $PLAY_PORTS; do
+	"$COREUTILS/env" -u LD_LIBRARY_PATH "$SOCAT" \
+		"UNIX-LISTEN:/run/play-fwd/$p.sock,fork,unlink-early" "TCP:127.0.0.1:$p" &
+done
+exec "$@"'
+echo "sandbox: network   = none (inbound forwards only)" >&2
+args+=(--bind "$FWD_DIR" /run/play-fwd
+	--setenv PLAY_PORTS "${PORTS[*]}"
+	--setenv SOCAT "$SOCAT"
+	--setenv COREUTILS "$COREUTILS")
+
+for port in "${PORTS[@]}"; do
+	echo "sandbox: forward   = 127.0.0.1:$port -> game:$port" >&2
+done
+# Run bwrap as a job so a signal to play runs the traps right away; bash would
+# hold them until a foreground child exits. --die-with-parent then stops the
+# sandbox. The explicit <&0 keeps the terminal as stdin for --shell.
+bwrap "${args[@]}" -- "$SH" -c "$inner" play "${cmd[@]}" <&0 &
+wait "$!"
