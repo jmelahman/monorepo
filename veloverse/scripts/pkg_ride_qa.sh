@@ -51,14 +51,35 @@ for entry in "${routes[@]}"; do
 		shotdir=$OUT/shots_$name
 		rm -rf "$home" "$shotdir" && mkdir -p "$home/.config" "$shotdir" && chown -R ue4:ue4 "$home" "$shotdir"
 		# shellcheck disable=SC2024 # the log is written as the caller
-		timeout "$(awk -v l="$last" 'BEGIN { printf "%d", l + 120 }')" sudo -u ue4 \
+		sudo -u ue4 \
 			env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 			"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 			-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts="${OC_WATTS:-300}" \
 			-RideQuality="${OC_QUALITY:-2}" -RideShots="$shots" -RideShotDir="$shotdir" \
 			${OC_TIME:+-RideTimeOfDay="$OC_TIME"} -log -stdout \
-			>"$OUT/$name.log" 2>&1 </dev/null
-		status=$?
+			>"$OUT/$name.log" 2>&1 </dev/null &
+		run=$!
+		# A watchdog instead of timeout: a run still going at the limit has hung (load hangs and
+		# mid-ride freezes, 5 Dec), so every thread's stack goes to NAME.hang.txt before it's killed.
+		limit=$(awk -v l="$last" 'BEGIN { printf "%d", l + 120 }')
+		waited=0
+		while kill -0 "$run" 2>/dev/null && [ "$waited" -lt "$limit" ]; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+		if kill -0 "$run" 2>/dev/null; then
+			game=$(pgrep -u ue4 -x "$(basename "$GAME")" | head -1)
+			if [ -n "$game" ] && command -v gdb >/dev/null; then
+				timeout 120 gdb -p "$game" -batch -nx -ex "set pagination off" -ex "thread apply all bt 30" \
+					>"$OUT/$name.hang.txt" 2>&1 || true
+			fi
+			[ -n "$game" ] && kill -9 "$game" 2>/dev/null
+			wait "$run"
+			status=124
+		else
+			wait "$run"
+			status=$?
+		fi
 		n=0
 		for f in "$shotdir"/ride_*.png; do
 			[ -e "$f" ] || continue
