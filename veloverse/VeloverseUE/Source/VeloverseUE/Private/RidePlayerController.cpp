@@ -153,7 +153,7 @@ void ARidePlayerController::Tour()
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.
 	const TCHAR* Shots[] = {TEXT("start"), TEXT("routes"), TEXT("sensors"), TEXT("graphics"), TEXT("world"),
 		TEXT("riding"), TEXT("rider"), TEXT("stats"), TEXT("ride"), TEXT("pause"), TEXT("summary"),
-		TEXT("kit"), TEXT("workouts"), TEXT("builder"), TEXT("builder_copy"), TEXT("route_builder"), TEXT("route_planned"), TEXT("restarted")}; // new ones last, so the earlier shots keep their numbers
+		TEXT("kit"), TEXT("workouts"), TEXT("builder"), TEXT("builder_copy"), TEXT("route_builder"), TEXT("route_planned"), TEXT("restarted"), TEXT("no_trainer")}; // new ones last, so the earlier shots keep their numbers
 	constexpr int32 Riding = 8;
 	const int32 Page = TourStep / 2;
 	if (TourStep % 2 == 0)
@@ -229,6 +229,7 @@ void ARidePlayerController::Tour()
 		break;
 	}
 	case 16: Restart(); break; // "Back to the start", timed in the log, then the start page again
+	case 17: Menu->StartRide(); break; // a fresh profile has no trainer: the warning
 	default: Quit(); break;
 	}
 }

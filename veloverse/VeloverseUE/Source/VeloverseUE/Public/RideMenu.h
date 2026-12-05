@@ -72,6 +72,8 @@ public:
 	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
 	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
 	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
+	// Starts the ride, or first warns that no trainer is sending power (once a session).
+	void StartRide();
 	ERideMenuPage Page() const { return Current; }
 
 	// The frame's painter and what a page needs while it paints; defined in RideMenu.cpp.
@@ -346,6 +348,10 @@ private:
 	void PaintSetUp(FPaintContext& C) const; // the first run's welcome: FTP, weight, max heart rate
 	// One of the rider's sliders (RiderSlides: FTP, weight, max heart rate, bike) at X..X+Wd.
 	void PaintRiderSlider(FPaintContext& C, int32 Which, float X, float Cy, float Wd) const;
+
+	void PaintNoTrainer(FPaintContext& C) const; // StartRide's warning
+	bool bNoTrainer = false;       // the warning is up
+	bool bNoTrainerWaived = false; // "Ride anyway" was chosen this session
 
 	bool bFirstLaunchQuality = false;
 	FString FirstLaunchGpu;

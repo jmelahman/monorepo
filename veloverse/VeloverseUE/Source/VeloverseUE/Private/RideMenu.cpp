@@ -100,6 +100,10 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 			WorkoutSelected = FMath::Clamp(static_cast<int32>(Frac * 2.5f), 0, 2);
 		}
 	}
+	if (bNoTrainer)
+	{
+		Invalidate(EInvalidateWidgetReason::Paint); // its status follows the trainer's search
+	}
 	if (bFirstLaunchQuality)
 	{
 		FirstLaunchClock += DeltaTime;
@@ -503,7 +507,7 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 	{
 		Pawn->UseRoute(Index);
 		Pawn->UseStart(0);
-		Pawn->bStarted ? Controller()->Resume() : Controller()->Ride();
+		Pawn->bStarted ? Controller()->Resume() : StartRide();
 		return;
 	}
 	// Opening the page stages the route being ridden: stage the new one, on its tab, after it.
@@ -676,6 +680,13 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 			bFirstLaunchQuality = false;
 			Invalidate(EInvalidateWidgetReason::Paint);
 		}
+		return FReply::Handled();
+	}
+	if (bNoTrainer && (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right))
+	{
+		bNoTrainer = false;
+		Focus = DefaultFocus();
+		Invalidate(EInvalidateWidgetReason::Paint);
 		return FReply::Handled();
 	}
 	if (FString* Text = Typing())
@@ -930,7 +941,12 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
 	case ERideMenuPage::RouteBuilder: PaintRouteBuilder(C); break;
 	}
-	if (bFirstLaunchQuality && Current == ERideMenuPage::Start)
+	if (bNoTrainer)
+	{
+		Hits.Reset();
+		PaintNoTrainer(C);
+	}
+	else if (bFirstLaunchQuality && Current == ERideMenuPage::Start)
 	{
 		Hits.Reset();
 		PaintFirstLaunchQuality(C);
