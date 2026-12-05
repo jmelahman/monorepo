@@ -5330,12 +5330,28 @@ void URideMenu::PaintNoTrainer(FPaintContext& C) const
 	       Ink);
 	P.Wrap(X + 44.f, Y + 128.f, Wd - 88.f, 26.f,
 	       bLive ? TEXT("You're ready to ride.")
-	             : TEXT("Without one, your bike won't move. Wake your trainer by pedalling, or pair it "
-	                    "in Trainer and sensors."),
+	             : TEXT("Pedal to wake a trainer you've paired before, or pair a new one. You can also "
+	                    "ride now and connect it later."),
 	       P.Font("Medium", 17.f), Soft, 3);
 	P.Icon(Icons::Bluetooth, X + 44.f, Y + 198.f, 20.f, bLive ? Sky : Muted);
-	P.Text(X + 72.f, Mid(Y + 208.f, 16.f), P.Fit(Status, P.Font("Bold", 16.f), Wd - 116.f), P.Font("Bold", 16.f),
-	       Ink);
+	// Searching, the dots count up so the line reads as live.
+	const FString Live =
+	    bLive ? Status : Status + FString::ChrN(1 + static_cast<int32>(FPlatformTime::Seconds() * 2.0) % 3, TEXT('.'));
+	P.Text(X + 72.f, Mid(Y + 208.f, 16.f), P.Fit(Live, P.Font("Bold", 16.f), Wd - 116.f), P.Font("Bold", 16.f), Ink);
+
+	// A pressed-by-mistake way out, besides Esc.
+	{
+		const FSlateFontInfo F = P.Font("Medium", 15.f);
+		const float Cw = P.Width(TEXT("Cancel"), F) + 24.f, Cx = X + Wd - 28.f - Cw, Cy = Y + 24.f;
+		const float L = C.Lift(TEXT("nt_cancel"));
+		P.Text(Cx + 12.f, Mid(Cy + 18.f, 15.f), TEXT("Cancel"), F, L > 0.f ? Ink : Muted);
+		C.Ring(TEXT("nt_cancel"), Cx, Cy, Cw, 36.f, 18.f);
+		C.Hit(TEXT("nt_cancel"), Cx, Cy, Cw, 36.f).OnClick = [M]
+		{
+			M->bNoTrainer = false;
+			M->Focus = M->DefaultFocus();
+		};
+	}
 
 	const float By = Y + H - 84.f;
 	const float Gap = 14.f, BtnW = (Wd - 88.f - Gap) * 0.5f;
@@ -5351,8 +5367,7 @@ void URideMenu::PaintNoTrainer(FPaintContext& C) const
 		         {
 			         M->bNoTrainer = false;
 			         M->Show(ERideMenuPage::Sensors);
-		         },
-		         Icons::Bluetooth);
+		         });
 	}
 	C.Button(TEXT("nt_anyway"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, bLive ? TEXT("Back") : TEXT("Ride anyway"),
 	         EButton::Outline,
