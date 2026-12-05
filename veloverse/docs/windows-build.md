@@ -95,8 +95,17 @@ It's the libvirt domain `windows` on amber, from `windows-vm-create` in
 `nixos/modules/windows-vm.nix`: 10 vCPUs as one socket (Windows 11 Home uses only one socket, so
 the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB disk.
 
-- **Memory:** the VM's memory is shared memfd and can't balloon, so a build can use all 32 GiB.
-  Stop the host's Unreal editor and llama-server first, or the host runs out.
+- **Running it:** it doesn't autostart, so the runner is online only while you run the VM:
+  `virsh -c qemu:///system start windows`, and
+  `virsh -c qemu:///system shutdown windows --mode agent` when it's done building. The runner's
+  service starts with Windows.
+- **Memory:** it holds all 32 GiB from boot until shutdown, idle or not: Windows touches its
+  memory soon after boot, and the shared memfd backing never gives any back. Stop the host's
+  Unreal editor and llama-server before you start it, or the host runs out.
+- **CPU:** up to 10 of the host's 16 threads, at half the default weight, so the host's own work
+  wins when both are busy.
+- **Disk:** the qcow2 in `/var/lib/libvirt/images` is sparse. It grows as the guest writes, up to
+  500 GiB, and doesn't shrink, while the host's root filesystem has less than that free.
 - **Clock:** the virtual RTC runs on UTC (`<clock offset='utc'>`) and Windows reads it that way
   (`RealTimeIsUniversal=1`), with `w32time` set to Automatic. With the RTC on host local time and
   the guest in another time zone, the clock was hours off after a boot, and GitHub refused the
