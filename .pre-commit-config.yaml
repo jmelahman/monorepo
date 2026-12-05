@@ -66,7 +66,7 @@ repos:
   # complete config. pinsync keeps rev at the version in uv.lock, which
   # .venv/bin runs.
   - repo: https://github.com/jmelahman/git-orchard
-    rev: 095bda1bf9f6dd8656f6fa4bd213ff9e3ab73ee1 # frozen: v1.7.0
+    rev: b54f22b825d839bdfb0f7e7e3d2856103835e3b1 # frozen: v1.7.1
     hooks:
       - id: git-orchard-sync
 
