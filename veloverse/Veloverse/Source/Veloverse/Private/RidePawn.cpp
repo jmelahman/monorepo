@@ -963,6 +963,7 @@ void ARidePawn::Tick(float Dt)
 		LogFrame(Dt); // what the last frame drew, before this one moves anything
 	}
 	ReadKeys();
+	PhoneRemote(Dt);
 	if (SweepPeriod > 0.f && bStarted)
 	{
 		LookYawTarget = 80.f * FMath::Sin(2.f * PI * float(Elapsed) / SweepPeriod);
@@ -4225,7 +4226,7 @@ void ARidePawn::CycleView()
 	const TArray<ERideView> All = Views();
 	const int32 Next = (All.IndexOfByKey(View()) + 1) % All.Num();
 	Profile.View = static_cast<int32>(All[Next]);
-	Profile.Save();
+	SaveProfile();
 }
 
 void ARidePawn::SetFreeLook(bool bOn)
@@ -4284,6 +4285,142 @@ void ARidePawn::PressDock(Veloverse::EDock Button)
 		}
 		break;
 	default: break;
+	}
+}
+
+void ARidePawn::PhoneRemote(float Dt)
+{
+	namespace U = Veloverse::Units;
+	for (const FString& Cmd : Veloverse::PhoneBridge::TakeCommands())
+	{
+		PhoneCommand(Cmd);
+	}
+	PhoneStateTimer -= Dt;
+	if (PhoneStateTimer > 0.f || !Veloverse::PhoneBridge::Watching())
+	{
+		return;
+	}
+	PhoneStateTimer = 0.2f;
+	auto Quote = [](const FString& In)
+	{
+		return TEXT("\"") + In.Replace(TEXT("\\"), TEXT("\\\\")).Replace(TEXT("\""), TEXT("\\\"")) + TEXT("\"");
+	};
+	TArray<FString> Fields;
+	Fields.Add(FString::Printf(TEXT("\"on\":%s,\"paused\":%s,\"done\":%s"), bStarted ? TEXT("true") : TEXT("false"),
+	                           bPaused ? TEXT("true") : TEXT("false"), bFinished ? TEXT("true") : TEXT("false")));
+	Fields.Add(FString::Printf(TEXT("\"t\":%.1f,\"w\":%.0f,\"rpm\":%.0f,\"hr\":%.0f,\"ftp\":%.0f"), Elapsed,
+	                           Reading.Watts, Reading.CadenceRpm, FMath::Max(0.0, Reading.HeartRateBpm), Ftp));
+	Fields.Add(FString::Printf(TEXT("\"imp\":%s,\"spd\":%.1f,\"grade\":%.1f,\"dist\":%.2f"),
+	                           U::bImperial ? TEXT("true") : TEXT("false"), U::Speed(Speed), Grade * 100.f,
+	                           U::Long(Ridden() / 100.0)));
+	Fields.Add(FString::Printf(TEXT("\"view\":%d,\"hud\":%s,\"diff\":%.0f"), static_cast<int32>(View()),
+	                           Profile.bHud ? TEXT("true") : TEXT("false"), Profile.Difficulty));
+	if (Track && Track->Length() > 0.f)
+	{
+		// The route, how far along it the rider is, and its height profile for the phone's strip.
+		const float Len = Track->Length();
+		const float Along = FMath::Fmod(static_cast<float>(FMath::Max(Distance, 0.0)), Len);
+		TArray<FString> Heights;
+		for (int32 I = 0; I < 64; ++I)
+		{
+			Heights.Add(FString::Printf(TEXT("%.0f"), Track->Height(Len * I / 63.f) / 100.f));
+		}
+		Fields.Add(FString::Printf(TEXT("\"route\":%d,\"title\":%s,\"len\":%.2f,\"at\":%.4f,\"profile\":[%s]"),
+		                           RouteIndex(), *Quote(Track->Title), U::Long(Len / 100.0), Along / Len,
+		                           *FString::Join(Heights, TEXT(","))));
+	}
+	TArray<FString> Titles;
+	for (const URideTrack* R : Routes)
+	{
+		Titles.Add(Quote(R ? R->Title : FString()));
+	}
+	Fields.Add(FString::Printf(TEXT("\"routes\":[%s]"), *FString::Join(Titles, TEXT(","))));
+	if (Workout.Active() && !Workout.Done())
+	{
+		const Veloverse::FWorkout& Plan = Workout.Workout();
+		TArray<FString> Steps;
+		for (const Veloverse::FWorkoutStep& S : Plan.Steps)
+		{
+			Steps.Add(FString::Printf(TEXT("[%.0f,%.3f,%.3f,%d,%s]"), S.Seconds, S.Start, S.End, S.bFree ? 1 : 0,
+			                          *Quote(UTF8_TO_TCHAR(S.Label.c_str()))));
+		}
+		const TOptional<double> Target = WorkoutTarget();
+		Fields.Add(FString::Printf(TEXT("\"wo\":{\"name\":%s,\"i\":%d,\"left\":%.1f,\"in\":%.1f,\"tgt\":%.0f,\"bias\":%.2f,"
+		                                "\"erg\":%s,\"steps\":[%s]}"),
+		                           *Quote(UTF8_TO_TCHAR(Plan.Name.c_str())), static_cast<int32>(Workout.StepIndex()),
+		                           Workout.StepLeft(), Workout.InStep(), Target ? *Target : -1.0, WorkoutBias,
+		                           bErg ? TEXT("true") : TEXT("false"), *FString::Join(Steps, TEXT(","))));
+	}
+	Veloverse::PhoneBridge::PublishState(TEXT("{") + FString::Join(Fields, TEXT(",")) + TEXT("}"));
+}
+
+// A command from the phone's bike computer: the same as the dock's button or the key.
+void ARidePawn::PhoneCommand(const FString& Cmd)
+{
+	ARidePlayerController* Rides = GetController<ARidePlayerController>();
+	FString Name, Arg;
+	if (!Cmd.Split(TEXT(":"), &Name, &Arg))
+	{
+		Name = Cmd;
+	}
+	const int32 N = FCString::Atoi(*Arg);
+	UE_LOG(LogTemp, Display, TEXT("PHONE: %s"), *Cmd);
+	if (Name == TEXT("pause") && Rides && bStarted && !bPaused && !bFinished)
+	{
+		Rides->ShowPause();
+	}
+	else if (Name == TEXT("resume") && Rides && bStarted && bPaused && !bFinished)
+	{
+		Rides->Resume();
+	}
+	else if (Name == TEXT("view"))
+	{
+		CycleView();
+	}
+	else if (Name == TEXT("hud"))
+	{
+		Profile.bHud = !Profile.bHud;
+		SaveProfile();
+	}
+	else if (Name == TEXT("diff"))
+	{
+		Profile.Difficulty = FMath::Clamp(Profile.Difficulty + N, 0.f, 100.f);
+		SaveProfile();
+	}
+	else if (Name == TEXT("route") && Routes.IsValidIndex(N) && bStarted && !bFinished && N != RouteIndex())
+	{
+		UseRoute(N);
+		UseStart(0);
+		if (bPaused && Rides)
+		{
+			Rides->Resume();
+		}
+	}
+	else if (Workout.Active() && !Workout.Done())
+	{
+		if (Name == TEXT("skip"))
+		{
+			Workout.Skip();
+		}
+		else if (Name == TEXT("bias"))
+		{
+			WorkoutBias = FMath::Clamp(WorkoutBias + N / 100.f, -0.5f, 0.5f);
+		}
+		else if (Name == TEXT("erg"))
+		{
+			bErg = !bErg;
+			Profile.bErg = bErg;
+			SaveProfile();
+		}
+	}
+}
+
+void ARidePawn::SaveProfile() const
+{
+	// Test rides share the player's profile file, so the settings they change stay in memory.
+	if (!Automated())
+	{
+		Profile.Save();
 	}
 }
 

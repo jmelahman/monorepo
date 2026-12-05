@@ -495,6 +495,12 @@ private:
 
 	static void CameraLook(FPostProcessSettings& Look);
 	void ReadKeys();
+	// The phone as a second bike computer and remote (PhoneLink.h): publishes the ride's state a few
+	// times a second while a phone is watching, and carries out its commands.
+	void PhoneRemote(float Dt);
+	void PhoneCommand(const FString& Cmd);
+	void SaveProfile() const; // Profile.Save(), skipped on automated test rides
+	float PhoneStateTimer = 0.f;
 	void Ride(float Dt);
 	void Place();
 	void PlaceRain(float Dt);

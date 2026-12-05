@@ -35,6 +35,16 @@ private:
 	TUniquePtr<FImpl> Impl;
 };
 
+// The phone as a second bike computer and remote: the pawn publishes the ride's state (JSON) a few
+// times a second, the bridge hands it to the phone in each POST /ble reply, and the commands the
+// phone sends in its "cmds" come back to the pawn.
+namespace Veloverse::PhoneBridge
+{
+void PublishState(const FString& Json);
+TArray<FString> TakeCommands();
+bool Watching(); // a phone has polled within the last few seconds
+} // namespace Veloverse::PhoneBridge
+
 // Runs a primary radio link (BlueZ) alongside FPhoneLink: whenever a phone is active, it owns
 // the session; otherwise BlueZ runs as normal.
 class FCompositeBleLink : public IBleLink

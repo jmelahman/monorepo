@@ -3,7 +3,7 @@
 
 Android Chrome requires HTTPS for Web Bluetooth on LAN IPs. Run this script alongside
 Veloverse.sh, then open the printed https://<LAN_IP>:8443 URL on your phone (accept the
-one-time self-signed certificate warning) and tap "Connect Trainer".
+one-time self-signed certificate warning) and tap "Pair" by Smart trainer.
 """
 
 import http.server
@@ -112,7 +112,7 @@ def main():
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     print("Veloverse Phone Bridge (HTTPS) ready!")
     print(f"  Open on your phone: https://{ip}:{HTTPS_PORT}")
-    print("  (Accept the self-signed certificate warning once, then tap Connect Trainer)")
+    print("  (Accept the self-signed certificate warning once, then tap Pair by Smart trainer)")
     srv.serve_forever()
 
 

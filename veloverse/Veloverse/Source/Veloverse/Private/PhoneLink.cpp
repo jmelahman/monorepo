@@ -40,82 +40,226 @@ THIRD_PARTY_INCLUDES_END
 namespace
 {
 // Single-file mobile Web Bluetooth bridge page served at GET /.
+// (Adjacent literals: MSVC caps a single string literal at 16 KB.)
 static const char* const PhoneBridgeHtml = R"HTML(<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<meta name="theme-color" content="#0d1016">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<title>Veloverse Phone Bridge</title>
+<title>Veloverse</title>
 <style>
-  :root{--bg:#0d1016;--card:#171b24;--bdr:#283040;--txt:#eef2f7;--mut:#9aa5b8;--acc:#4da3ff;--ok:#3fb950;--err:#f85149}
-  *{box-sizing:border-box}
-  body{margin:0;padding:18px;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-  h1{margin:0 0 4px;font-size:22px}
-  .sub{color:var(--mut);font-size:13px;margin-bottom:16px}
-  .card{background:var(--card);border:1px solid var(--bdr);border-radius:12px;padding:16px;margin-bottom:14px}
-  .row{display:flex;gap:10px;flex-wrap:wrap}
-  button{flex:1;min-width:140px;padding:14px 16px;border-radius:10px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:var(--acc);color:#08101c}
-  button.sec{background:#263042;color:var(--txt)}
-  button:disabled{opacity:.5}
-  .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}
-  .mval{font-size:32px;font-weight:700;letter-spacing:-0.02em}
-  .mlbl{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
-  .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;margin-right:6px;margin-top:6px;background:#232a38;color:var(--mut)}
-  .pill.ok{background:rgba(63,185,80,.18);color:var(--ok)}
-  .pill.err{background:rgba(248,81,73,.18);color:var(--err)}
-  #log{font-family:ui-monospace,monospace;font-size:11px;color:var(--mut);max-height:140px;overflow:auto;white-space:pre-wrap}
+:root{--ink:#F9FAFC;--mut:#9AA4B2;--soft:#C4CCD8;--card:#111418;--chip:#10161C;--btn:#1C232C;--face:#040506;--line:#1B2028;--acc:#FFAD50;--ok:#34D399;--hr:#FF6B6B}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#000;color:var(--ink);font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+button{font-family:inherit;border:0;cursor:pointer;color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+.scr{min-height:100dvh;display:none;flex-direction:column;gap:12px;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 18px)}
+.scr.on{display:flex}
+.lbl{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--mut)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:999px;background:var(--chip);font-size:12px;font-weight:500;color:var(--soft)}
+.dot{width:8px;height:8px;border-radius:50%;background:#4B5563;flex:none}
+.face{flex:1;display:flex;flex-direction:column;gap:10px;background:var(--face);border:1px solid var(--line);border-radius:28px;padding:16px 14px 14px;box-shadow:inset 0 0 0 6px #0A0C0F;min-height:0}
+.rule{height:1px;background:rgba(255,255,255,.1)}
+.big{text-align:center;line-height:1;padding:2px 0 4px;white-space:nowrap}
+.big b{font-size:min(96px,24vw);font-weight:700;letter-spacing:-.03em}
+.big i{font-style:normal;font-size:min(32px,8vw);font-weight:700;color:var(--mut)}
+.zbar{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;padding:0 4px}
+.zbar span{height:10px;border-radius:4px;background:#1C222A}
+.cells{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.cell{background:var(--card);border-radius:14px;padding:11px 14px;min-height:80px;display:flex;flex-direction:column;justify-content:space-between}
+.cell b{font-size:40px;font-weight:700;line-height:1}
+.route{text-align:left;background:var(--card);border-radius:14px;padding:12px 14px 10px;display:flex;flex-direction:column;gap:6px;width:100%}
+.step{display:flex;align-items:center;gap:10px;background:var(--chip);border-radius:18px;padding:8px}
+.sq{width:52px;height:52px;border-radius:14px;background:var(--btn);display:flex;align-items:center;justify-content:center;flex:none}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.act{height:64px;border-radius:16px;background:var(--chip);font-size:13px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.act.hot{background:var(--acc);color:#1A0F02}
+.seg{display:inline-flex;background:var(--chip);border-radius:999px;padding:3px}
+.seg button{height:26px;padding:0 12px;border-radius:999px;background:none;font-size:12px;font-weight:700;color:var(--mut)}
+.seg button.on{background:var(--btn);color:var(--ink)}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;flex-direction:column;justify-content:flex-end;z-index:5}
+.sheet.on{display:flex}
+.sheet>div{background:#0B0E12;border-top:1px solid var(--line);border-radius:24px 24px 0 0;padding:10px 14px calc(env(safe-area-inset-bottom) + 24px);display:flex;flex-direction:column;gap:8px;max-height:85dvh;overflow:auto}
+.ritem{display:flex;justify-content:space-between;align-items:center;min-height:56px;padding:0 16px;border-radius:14px;background:var(--card);font-size:15px;font-weight:700;text-align:left}
+.ritem.cur{background:#1A1610;outline:1px solid rgba(255,173,80,.45)}
+.ritem em{font-style:normal;font-size:12px;letter-spacing:.08em;color:var(--acc)}
+.pair{display:flex;align-items:center;gap:14px;background:var(--chip);border-radius:18px;padding:14px 14px 14px 16px}
+.pair .ic{width:44px;height:44px;border-radius:12px;background:var(--btn);display:flex;align-items:center;justify-content:center;flex:none}
+.pair .go{height:44px;min-width:92px;padding:0 16px;border-radius:12px;font-size:15px;font-weight:700;background:var(--acc);color:#1A0F02}
+.pair .go.off{background:var(--btn);color:var(--ink)}
+.check{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;background:var(--face);border:1px solid var(--line);border-radius:18px;padding:14px 8px;text-align:center}
+.check b{display:block;font-size:30px;font-weight:700}
+.cta{height:56px;border-radius:16px;background:var(--acc);color:#1A0F02;font-size:17px;font-weight:700}
+.note{margin:0;text-align:center;font-size:13px;line-height:1.4;color:var(--mut)}
+#log{font-family:ui-monospace,monospace;font-size:11px;color:var(--mut);max-height:120px;overflow:auto;white-space:pre-wrap;margin-top:8px}
+.wbar{display:flex;justify-content:space-between;align-items:center;height:52px;padding:0 20px;color:#05070A;background:#94A3B8}
+.wbar b{font-size:15px;font-weight:900;letter-spacing:.1em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blocks{position:relative;height:88px;margin:0 14px 16px;display:flex;align-items:flex-end;gap:2px}
+.blocks span{border-radius:3px 3px 0 0;min-width:1px}
+.wait{background:#1A1610;color:var(--acc);border-radius:14px;padding:10px 14px;font-size:13px;font-weight:500;text-align:center;display:none}
 </style>
 </head>
 <body>
-<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-  <h1>Veloverse Phone Bridge</h1>
-  <button id="btnInstall" class="sec" style="flex:0 0 auto;min-width:auto;padding:8px 12px;font-size:13px;display:none">Install App</button>
-</div>
-<div class="sub">Connect your trainer &amp; HR strap via phone Bluetooth &rarr; streams live to Veloverse.</div>
 
-<div class="card">
-  <div class="row">
-    <button id="btnTrainer">Connect Trainer</button>
-    <button id="btnHR" class="sec">Connect Heart Rate</button>
+<!-- Connect: pair the trainer and strap, see that they read, then open the computer -->
+<section id="scConnect" class="scr on" style="gap:16px;padding-top:calc(env(safe-area-inset-top) + 40px)">
+  <div style="display:flex;flex-direction:column;gap:8px;padding:0 4px">
+    <div class="row"><span class="lbl" style="font-size:13px;letter-spacing:.14em">VELOVERSE</span>
+      <button id="btnInstall" class="pill" style="display:none">Install app</button></div>
+    <h1 style="margin:0;font-size:32px;font-weight:700;line-height:1.15">Pair your bike</h1>
+    <p style="margin:0;font-size:15px;line-height:1.45;color:var(--soft)">Your phone talks to the trainer and strap over Bluetooth, and shows your ride as the bike computer does.</p>
   </div>
-  <div style="margin-top:8px">
-    <span id="stBridge" class="pill">Bridge: ready</span>
-    <span id="stTrainer" class="pill">Trainer: disconnected</span>
-    <span id="stHR" class="pill">HR: disconnected</span>
+  <div id="found" style="display:flex;align-items:center;gap:10px;background:var(--chip);border:1px solid var(--line);border-radius:16px;padding:14px 16px">
+    <span class="dot" id="foundDot" style="width:10px;height:10px"></span>
+    <div><div style="font-size:15px;font-weight:700" id="foundText">Looking for Veloverse…</div>
+      <div style="font-size:13px;color:var(--mut)" id="foundHost"></div></div>
   </div>
-</div>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <div class="pair">
+      <span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFAD50" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 17.5V14l-3-3 4-3 2 3h2"/></svg></span>
+      <div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:700">Smart trainer</div>
+        <div style="font-size:13px;color:var(--mut)" id="trSub">Not connected</div></div>
+      <button class="go" id="btnTrainer">Pair</button>
+    </div>
+    <div class="pair">
+      <span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FF6B6B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>
+      <div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:700">Heart rate</div>
+        <div style="font-size:13px;color:var(--mut)" id="hrSub">Optional</div></div>
+      <button class="go" id="btnHR">Pair</button>
+    </div>
+  </div>
+  <div class="check">
+    <div><b id="cW">--</b><span class="lbl" style="font-size:11px">WATTS</span></div>
+    <div><b id="cR">--</b><span class="lbl" style="font-size:11px">RPM</span></div>
+    <div><b id="cH" style="color:var(--hr)">--</b><span class="lbl" style="font-size:11px">BPM</span></div>
+  </div>
+  <details style="color:var(--mut);font-size:13px;padding:0 4px"><summary>Details</summary><div id="log">Ready.</div></details>
+  <div style="flex:1"></div>
+  <button class="cta" id="btnOpen">Open bike computer</button>
+  <p class="note">Keep this screen on while you ride. Add it to your home screen to open it in one tap. Pairing is optional: the computer works as a remote on its own.</p>
+</section>
 
-<div class="card metrics">
-  <div><div class="mval" id="mWatts">0</div><div class="mlbl">Watts</div></div>
-  <div><div class="mval" id="mCad">0</div><div class="mlbl">RPM</div></div>
-  <div><div class="mval" id="mHR">--</div><div class="mlbl">BPM</div></div>
-</div>
+<!-- The bike computer: the same face as the one on the stem -->
+<section id="scRide" class="scr">
+  <div class="row" style="height:32px;padding:0 2px">
+    <div style="display:flex;gap:6px">
+      <button class="pill" id="pTr"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg><span id="pTrT">Trainer</span></button>
+      <button class="pill" id="pHr"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Strap</button>
+    </div>
+    <div class="seg mode"><button data-m="ride" class="on">Ride</button><button data-m="wo">Workout</button></div>
+  </div>
+  <div class="wait"></div>
+  <div class="face">
+    <div class="row" style="align-items:baseline;padding:0 4px">
+      <span style="display:inline-flex;align-items:center;gap:8px"><span class="dot linkDot"></span><span class="lbl" style="font-size:13px;letter-spacing:.14em">VELOVERSE</span></span>
+      <span style="font-size:16px;font-weight:700" class="clock">--:--</span>
+    </div>
+    <div class="rule"></div>
+    <div class="row" style="align-items:baseline;padding:2px 4px 0">
+      <span class="lbl" style="font-size:14px;letter-spacing:.14em">POWER</span>
+      <span style="font-size:16px;font-weight:700" id="zName">Z1</span>
+    </div>
+    <div class="big"><b id="vW">--</b><i> W</i></div>
+    <div class="zbar" id="zBar"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="cells">
+      <div class="cell"><span class="lbl" id="uSpd">KM/H</span><b id="vSpd">--</b></div>
+      <div class="cell"><span class="lbl">RPM</span><b id="vRpm">--</b></div>
+      <div class="cell"><span class="lbl">GRADE</span><b id="vGr">--</b></div>
+      <div class="cell"><span class="lbl">BPM</span><b id="vHr" style="color:var(--hr)">--</b></div>
+    </div>
+    <button class="route" id="btnRoute" aria-label="Change route" style="margin-top:auto">
+      <div class="row" style="width:100%">
+        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0" class="lbl"><span id="rTitle" style="color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">ROUTE</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFAD50" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span style="font-size:14px;font-weight:700;white-space:nowrap" id="rDist">--</span>
+      </div>
+      <svg width="100%" height="44" viewBox="0 0 330 44" preserveAspectRatio="none" aria-hidden="true">
+        <path id="pFill" d="" fill="#1C222A"/><path id="pLine" d="" fill="none" stroke="#4B5563" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+        <rect id="pDone" x="0" y="0" width="0" height="44" fill="rgba(255,173,80,0.10)"/>
+)HTML"
+R"HTML(        <line id="pAt" x1="0" y1="0" x2="0" y2="44" stroke="#FFAD50" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      </svg>
+    </button>
+  </div>
+  <div class="step">
+    <button class="sq" data-cmd="diff:-5" aria-label="Easier"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+    <div style="flex:1;text-align:center"><div class="lbl" style="font-size:11px">TRAINER DIFFICULTY</div><div style="font-size:24px;font-weight:700" id="vDiff">--</div></div>
+    <button class="sq" data-cmd="diff:5" aria-label="Harder"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg></button>
+  </div>
+  <div class="acts">
+    <button class="act pause"></button>
+    <button class="act" data-cmd="view"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg><span id="vView">View</span></button>
+    <button class="act" data-cmd="hud"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg><span id="vHud">HUD</span></button>
+  </div>
+</section>
 
-<div class="card">
-  <div id="log">Ready. Tap "Connect Trainer" above.</div>
-</div>
+<!-- The workout: the step's target big, the plan below it -->
+<section id="scWo" class="scr">
+  <div class="row" style="height:32px;padding:0 2px">
+    <span style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0" id="woName">Workout</span>
+    <div class="seg mode"><button data-m="ride">Ride</button><button data-m="wo" class="on">Workout</button></div>
+  </div>
+  <div class="wait"></div>
+  <div class="face" style="padding:0;gap:0;overflow:hidden">
+    <div class="wbar" id="wBar"><b id="wStep">STEP</b><span style="font-size:18px;font-weight:900" id="wLeft">--:--</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;padding:18px 16px 6px">
+      <span class="lbl" style="font-size:13px;letter-spacing:.14em">TARGET</span>
+      <span style="font-size:min(112px,28vw);font-weight:900;letter-spacing:-.03em;line-height:1.05" id="wTgt">--</span>
+      <span style="font-size:14px;font-weight:500;color:var(--mut)" id="wPct"></span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 14px;text-align:center">
+      <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">3S W</span><b id="wW" style="font-size:34px">--</b></div>
+      <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">RPM</span><b id="wR" style="font-size:34px">--</b></div>
+      <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">BPM</span><b id="wH" style="font-size:34px;color:var(--hr)">--</b></div>
+    </div>
+    <div style="flex:1"></div>
+    <div class="row lbl" style="padding:0 14px 6px"><span id="wNext" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">NEXT</span><span id="wTime" style="white-space:nowrap">--</span></div>
+    <div class="blocks" id="wBlocks"></div>
+  </div>
+  <div class="step">
+    <button class="sq" data-cmd="bias:-5" aria-label="Easier by 5 percent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+    <div style="flex:1;text-align:center"><div class="lbl" style="font-size:11px">INTENSITY</div><div style="font-size:24px;font-weight:700" id="wInt">100%</div></div>
+    <button class="sq" data-cmd="bias:5" aria-label="Harder by 5 percent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg></button>
+  </div>
+  <div class="acts">
+    <button class="act pause"></button>
+    <button class="act" data-cmd="skip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/></svg>Skip step</button>
+    <button class="act" data-cmd="erg"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span id="wErg">ERG</span></button>
+  </div>
+</section>
+
+<!-- Switch route -->
+<div class="sheet" id="sheet"><div>
+  <span style="align-self:center;width:40px;height:4px;border-radius:2px;background:#2A313B"></span>
+  <div class="row" style="padding:6px 4px 2px"><span style="font-size:20px;font-weight:700">Switch route</span>
+    <button class="sq" id="btnClose" style="width:44px;height:44px;border-radius:12px" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <p style="margin:0 4px 4px;font-size:13px;line-height:1.4;color:var(--mut)">Your ride carries on: time, distance and the workout keep going.</p>
+  <div id="rList" style="display:flex;flex-direction:column;gap:8px"></div>
+</div></div>
 
 <script>
 const UUID_FTMS = 0x1826, UUID_IBD = 0x2AD2, UUID_CP = 0x2AD9;
 const UUID_CPS  = 0x1818, UUID_CPM = 0x2A63;
 const UUID_HRS  = 0x180D, UUID_HRM = 0x2A37;
+const ZONES = ['#94A3B8','#38BDF8','#34D399','#FBBF24','#FB923C','#F87171','#C084FC'];
+const TOPS = [0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
+const VIEWS = ['Eyes', 'Cockpit', 'Chase', 'Steady'];
 
 let trainerName = "", strapName = "", cpChar = null, wakeLock = null;
 let trainerDev = null, strapDev = null;
-let queue = [], sending = false, writeBusy = false;
+let queue = [], cmds = [], sending = false, writeBusy = false;
+let S = null, lastOk = 0, screen = 'connect', mode = 'auto', samples = [];
 
 const $ = id => document.getElementById(id);
+const all = sel => document.querySelectorAll(sel);
 function log(msg) {
   const el = $('log');
   el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent.slice(0, 2000);
-}
-function setPill(id, text, cls) {
-  const el = $(id); el.textContent = text; el.className = 'pill ' + (cls || '');
 }
 function toHex(dv) {
   let s = '';
@@ -133,38 +277,42 @@ function previewIBD(dv) {
   let o = 2;
   if (!(flags & 0x0001)) o += 2;
   if (flags & 0x0002) o += 2;
-  if (flags & 0x0004) { if (o + 2 <= dv.byteLength) $('mCad').textContent = Math.round(dv.getUint16(o, true) * 0.5); o += 2; }
+  if (flags & 0x0004) { if (o + 2 <= dv.byteLength) $('cR').textContent = Math.round(dv.getUint16(o, true) * 0.5); o += 2; }
   if (flags & 0x0008) o += 2;
   if (flags & 0x0010) o += 3;
   if (flags & 0x0020) o += 2;
-  if (flags & 0x0040) { if (o + 2 <= dv.byteLength) $('mWatts').textContent = dv.getInt16(o, true); o += 2; }
+  if (flags & 0x0040) { if (o + 2 <= dv.byteLength) $('cW').textContent = dv.getInt16(o, true); o += 2; }
 }
 function previewCPM(dv) {
-  if (dv.byteLength >= 4) $('mWatts').textContent = dv.getInt16(2, true);
+  if (dv.byteLength >= 4) $('cW').textContent = dv.getInt16(2, true);
 }
 function previewHRM(dv) {
   if (dv.byteLength < 2) return;
   const f = dv.getUint8(0);
-  $('mHR').textContent = (f & 1) && dv.byteLength >= 3 ? dv.getUint16(1, true) : dv.getUint8(1);
+  $('cH').textContent = (f & 1) && dv.byteLength >= 3 ? dv.getUint16(1, true) : dv.getUint8(1);
 }
 async function keepAwake() {
-  try { if ('wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } } catch {}
 }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screen !== 'connect') keepAwake(); });
 
+// One POST a quarter second carries the sensors' notifications and the computer's commands to the
+// game, and brings back the trainer's next control-point write and the ride's state.
 async function flush() {
   if (sending) return;
-  if (!queue.length && !trainerName && !strapName) return;
   sending = true;
   const events = queue.splice(0, 32);
+  const sent = cmds.splice(0, cmds.length);
   try {
     const res = await fetch('ble', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ trainer: trainerName, strap: strapName, events })
+      body: JSON.stringify({ trainer: trainerName, strap: strapName, events, cmds: sent })
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    setPill('stBridge', 'Bridge: live', 'ok');
     const data = await res.json();
+    lastOk = Date.now();
+    if (data.state && data.state.t !== undefined) onState(data.state);
     if (data.write && cpChar && !writeBusy) {
       writeBusy = true;
       try {
@@ -174,26 +322,47 @@ async function flush() {
       } finally { writeBusy = false; }
     }
   } catch (e) {
-    setPill('stBridge', 'Bridge: offline', 'err');
+    // Lost commands are stale by the time the link's back: drop them rather than replay them.
   } finally {
     sending = false;
   }
 }
 setInterval(flush, 250);
 
+function send(cmd) {
+  cmds.push(cmd);
+  if (navigator.vibrate) navigator.vibrate(10);
+  flush();
+}
+
+// ---- Connect ----
+function paintSensors() {
+  const tOn = !!trainerName, hOn = !!strapName;
+  $('trSub').textContent = tOn ? trainerName + ' · connected' : 'Not connected';
+  $('trSub').style.color = tOn ? 'var(--ok)' : 'var(--mut)';
+  $('btnTrainer').textContent = tOn ? 'Forget' : 'Pair';
+  $('btnTrainer').classList.toggle('off', tOn);
+  $('hrSub').textContent = hOn ? strapName + ' · connected' : 'Optional';
+  $('hrSub').style.color = hOn ? 'var(--ok)' : 'var(--mut)';
+  $('btnHR').textContent = hOn ? 'Forget' : 'Pair';
+  $('btnHR').classList.toggle('off', hOn);
+  $('pTrT').textContent = tOn ? trainerName.split(' ')[0] : 'Trainer';
+  $('pTr').style.color = tOn ? 'var(--ok)' : 'var(--mut)';
+  $('pHr').style.color = hOn ? 'var(--hr)' : 'var(--mut)';
+  if (!tOn) $('cW').textContent = $('cR').textContent = '--';
+  if (!hOn) $('cH').textContent = '--';
+}
+
 $('btnTrainer').onclick = async () => {
   if (trainerDev && trainerDev.gatt && trainerDev.gatt.connected) {
     trainerDev.gatt.disconnect();
     trainerDev = null; trainerName = ""; cpChar = null;
-    $('btnTrainer').textContent = 'Connect Trainer';
-    setPill('stTrainer', 'Trainer: disconnected', '');
-    log('Trainer disconnected');
-    flush();
+    paintSensors(); log('Trainer disconnected'); flush();
     return;
   }
   if (!navigator.bluetooth) {
     log('Web Bluetooth unavailable. On Android Chrome open https://<PC_IP>:8443 directly (served by Veloverse). On iOS use Bluefy browser.');
-    setPill('stTrainer', 'No Web Bluetooth', 'err');
+    $('trSub').textContent = 'This browser has no Bluetooth: see Details';
     return;
   }
   try {
@@ -203,14 +372,10 @@ $('btnTrainer').onclick = async () => {
       optionalServices: [UUID_FTMS, UUID_CPS, UUID_HRS]
     });
     trainerDev = dev;
-    trainerName = dev.name || 'Smart Trainer';
-    setPill('stTrainer', 'Connecting ' + trainerName + '...', '');
-    log('Selected ' + trainerName);
+    $('trSub').textContent = 'Connecting ' + (dev.name || 'trainer') + '…';
+    log('Selected ' + (dev.name || 'Smart Trainer'));
     dev.addEventListener('gattserverdisconnected', () => {
-      cpChar = null; trainerName = "";
-      $('btnTrainer').textContent = 'Connect Trainer';
-      setPill('stTrainer', 'Trainer: disconnected', 'err');
-      log('Trainer disconnected');
+      cpChar = null; trainerName = ""; paintSensors(); log('Trainer disconnected');
     });
     const server = await dev.gatt.connect();
     let gotAny = false;
@@ -234,7 +399,8 @@ $('btnTrainer').onclick = async () => {
     } catch {}
     if (!gotAny) {
       const cps = await server.getPrimaryService(UUID_CPS);
-      const cpm = await cps.getCharacteristic(UUID_CPM);
+)HTML"
+R"HTML(      const cpm = await cps.getCharacteristic(UUID_CPM);
       await cpm.startNotifications();
       cpm.addEventListener('characteristicvaluechanged', e => {
         previewCPM(e.target.value);
@@ -242,12 +408,11 @@ $('btnTrainer').onclick = async () => {
       });
       log('Cycling Power Service ready');
     }
-    setPill('stTrainer', 'Trainer: ' + trainerName, 'ok');
-    $('btnTrainer').textContent = 'Disconnect Trainer';
-    flush();
+    trainerName = dev.name || 'Smart Trainer';
+    paintSensors(); flush();
   } catch (e) {
     log('Trainer connect error: ' + e);
-    setPill('stTrainer', 'Trainer: error', 'err');
+    paintSensors();
   }
 };
 
@@ -255,24 +420,15 @@ $('btnHR').onclick = async () => {
   if (strapDev && strapDev.gatt && strapDev.gatt.connected) {
     strapDev.gatt.disconnect();
     strapDev = null; strapName = "";
-    $('btnHR').textContent = 'Connect Heart Rate';
-    setPill('stHR', 'HR: disconnected', '');
-    log('HR disconnected');
-    flush();
+    paintSensors(); log('HR disconnected'); flush();
     return;
   }
-  if (!navigator.bluetooth) { log('Web Bluetooth unavailable.'); return; }
+  if (!navigator.bluetooth) { log('Web Bluetooth unavailable.'); $('hrSub').textContent = 'This browser has no Bluetooth'; return; }
   try {
     await keepAwake();
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [UUID_HRS] }] });
     strapDev = dev;
-    strapName = dev.name || 'HR Strap';
-    dev.addEventListener('gattserverdisconnected', () => {
-      strapName = "";
-      $('btnHR').textContent = 'Connect Heart Rate';
-      setPill('stHR', 'HR: disconnected', 'err');
-      log('HR disconnected');
-    });
+    dev.addEventListener('gattserverdisconnected', () => { strapName = ""; paintSensors(); log('HR disconnected'); });
     const server = await dev.gatt.connect();
     const hrs = await server.getPrimaryService(UUID_HRS);
     const hrm = await hrs.getCharacteristic(UUID_HRM);
@@ -281,14 +437,197 @@ $('btnHR').onclick = async () => {
       previewHRM(e.target.value);
       queue.push({ c: UUID_HRM, hex: toHex(e.target.value) });
     });
-    setPill('stHR', 'HR: ' + strapName, 'ok');
-    $('btnHR').textContent = 'Disconnect Heart Rate';
-    log('HR ready: ' + strapName);
-    flush();
+    strapName = dev.name || 'HR Strap';
+    paintSensors(); log('HR ready: ' + strapName); flush();
   } catch (e) {
     log('HR connect error: ' + e);
   }
 };
+
+// ---- Screens ----
+function show(name) {
+  screen = name;
+  $('scConnect').classList.toggle('on', name === 'connect');
+  $('scRide').classList.toggle('on', name === 'ride');
+  $('scWo').classList.toggle('on', name === 'wo');
+  if (name !== 'connect') keepAwake();
+  paintControls(); paintNumbers();
+}
+function pickScreen() {
+  if (screen === 'connect') return;
+  const want = mode !== 'ride' && S && S.wo ? 'wo' : 'ride';
+  if (want !== screen) show(want);
+}
+$('btnOpen').onclick = () => { mode = 'auto'; show('ride'); pickScreen(); };
+$('pTr').onclick = $('pHr').onclick = () => show('connect');
+all('.mode button').forEach(b => b.onclick = () => { mode = b.dataset.m; show(mode === 'wo' && S && S.wo ? 'wo' : 'ride'); });
+all('[data-cmd]').forEach(b => b.onclick = () => send(b.dataset.cmd));
+all('.act.pause').forEach(b => b.onclick = () => { if (S && S.on && !S.done) send(S.paused ? 'resume' : 'pause'); });
+$('btnRoute').onclick = () => { if (S && S.routes && S.routes.length) { paintRoutes(); $('sheet').classList.add('on'); } };
+$('btnClose').onclick = () => $('sheet').classList.remove('on');
+$('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').classList.remove('on'); };
+
+// ---- The ride's state ----
+function onState(st) {
+  S = st;
+  const now = Date.now();
+  samples.push([now, st.w || 0]);
+  while (samples.length && now - samples[0][0] > 3000) samples.shift();
+  pickScreen();
+  paintControls();
+}
+function zoneOf(w) {
+  const ftp = (S && S.ftp) || 200;
+  let z = 0;
+  while (z < 6 && w >= TOPS[z] * ftp) z++;
+  return z;
+}
+function mmss(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+}
+function linkLive() { return Date.now() - lastOk < 2000; }
+
+// The buttons follow each reply; the numbers (below) are held a second, as the stem computer's are.
+function paintControls() {
+  const live = linkLive() && S;
+  all('.linkDot').forEach(d => d.style.background = live ? 'var(--ok)' : '#4B5563');
+  let wait = '';
+  if (!linkLive()) wait = 'Not reaching Veloverse: is the game running on this Wi-Fi?';
+  else if (!S) wait = 'Connected. Start a ride on the PC to see it here.';
+  else if (!S.on) wait = 'Waiting for the ride to start';
+  else if (S.done) wait = 'Ride finished';
+  all('.wait').forEach(w => { w.textContent = wait; w.style.display = wait ? 'block' : 'none'; });
+  if (!S) return;
+  const can = S.on && !S.done;
+  all('.act.pause').forEach(b => {
+    b.disabled = !can;
+    b.classList.toggle('hot', !!S.paused);
+    b.innerHTML = S.paused
+      ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>Resume'
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>Pause';
+  });
+  $('vView').textContent = VIEWS[S.view] || 'View';
+  $('vHud').textContent = S.hud ? 'HUD on' : 'HUD off';
+  $('vHud').parentElement.style.color = S.hud ? 'var(--ink)' : 'var(--mut)';
+  $('vDiff').textContent = Math.round(S.diff) + '%';
+  $('btnRoute').disabled = !can;
+  all('.mode').forEach(m => m.style.visibility = S.wo ? 'visible' : 'hidden');
+  if (S.wo) {
+    $('woName').textContent = S.wo.name;
+    $('wInt').textContent = Math.round((1 + S.wo.bias) * 100) + '%';
+    $('wErg').textContent = S.wo.erg ? 'ERG on' : 'ERG off';
+    $('wErg').parentElement.style.color = S.wo.erg ? 'var(--ok)' : 'var(--mut)';
+  }
+  if ($('sheet').classList.contains('on')) paintRoutes();
+}
+
+function paintRoutes() {
+  const list = $('rList');
+  list.textContent = '';
+  S.routes.forEach((title, i) => {
+    const b = document.createElement('button');
+    b.className = 'ritem' + (i === S.route ? ' cur' : '');
+    const t = document.createElement('span'); t.textContent = title;
+    b.appendChild(t);
+    if (i === S.route) { const m = document.createElement('em'); m.textContent = 'RIDING'; b.appendChild(m); }
+    else b.onclick = () => { send('route:' + i); $('sheet').classList.remove('on'); };
+    list.appendChild(b);
+  });
+}
+
+let profileKey = '';
+function paintProfile() {
+  const p = S.profile || [];
+  const key = S.route + ':' + p.length;
+  if (key !== profileKey && p.length > 1) {
+    profileKey = key;
+    const lo = Math.min(...p), hi = Math.max(...p), span = Math.max(hi - lo, 20);
+    const pts = p.map((h, i) => (i * 330 / (p.length - 1)).toFixed(1) + ' ' + (40 - (h - lo) / span * 34).toFixed(1));
+    $('pLine').setAttribute('d', 'M' + pts.join(' L'));
+    $('pFill').setAttribute('d', 'M' + pts.join(' L') + ' L330 44 L0 44 Z');
+  }
+  const x = Math.max(0, Math.min(1, S.at || 0)) * 330;
+  $('pDone').setAttribute('width', x);
+  $('pAt').setAttribute('x1', x); $('pAt').setAttribute('x2', x);
+}
+
+function paintNumbers() {
+  all('.clock').forEach(c => c.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  if (!S) return;
+  const fresh = linkLive();
+  const w3 = samples.length ? samples.reduce((a, s) => a + s[1], 0) / samples.length : 0;
+  const z = zoneOf(w3);
+  const dash = v => fresh && S.on ? v : '--';
+  $('vW').textContent = dash(Math.round(w3));
+  $('vW').style.color = w3 > 0 ? ZONES[z] : 'var(--ink)';
+  $('zName').textContent = 'Z' + (z + 1);
+  $('zName').style.color = ZONES[z];
+  all('#zBar span').forEach((s, i) => s.style.background = i <= z && w3 > 0 ? ZONES[i] : '#1C222A');
+  $('uSpd').textContent = S.imp ? 'MPH' : 'KM/H';
+  $('vSpd').textContent = dash(S.spd.toFixed(1));
+  $('vRpm').textContent = dash(Math.round(S.rpm));
+  $('vGr').textContent = dash(S.grade.toFixed(1) + '%');
+  $('vGr').style.color = S.grade >= 5 ? '#FB923C' : S.grade <= -2 ? '#38BDF8' : 'var(--ink)';
+  $('vHr').textContent = S.hr > 0 ? dash(Math.round(S.hr)) : '--';
+  if (S.title !== undefined) {
+    $('rTitle').textContent = S.title.toUpperCase();
+    $('rDist').textContent = S.dist.toFixed(1) + ' / ' + S.len.toFixed(1) + (S.imp ? ' mi' : ' km');
+    paintProfile();
+  }
+  if (S.wo) paintWorkout(w3);
+}
+
+function paintWorkout(w3) {
+  const wo = S.wo, steps = wo.steps, ftp = S.ftp || 200;
+  const st = steps[wo.i];
+  if (!st) return;
+  const free = st[3] === 1 || wo.tgt < 0;
+  const col = free ? '#94A3B8' : ZONES[zoneOf(wo.tgt)];
+  $('wBar').style.background = col;
+  $('wStep').textContent = (st[4] || ('Step ' + (wo.i + 1))).toUpperCase();
+  $('wLeft').textContent = mmss(wo.left);
+  $('wTgt').textContent = free ? 'FREE' : Math.round(wo.tgt);
+  $('wPct').textContent = free ? 'Ride the road' : Math.round(wo.tgt / ftp * 100) + '% of FTP · ' + Math.round(ftp) + ' W FTP';
+  $('wW').textContent = Math.round(w3);
+  const off = free ? 0 : Math.abs(w3 - wo.tgt) / Math.max(wo.tgt, 1);
+  $('wW').style.color = free ? 'var(--ink)' : off <= 0.05 ? '#34D399' : off <= 0.10 ? '#FBBF24' : '#F87171';
+  $('wR').textContent = Math.round(S.rpm);
+  $('wH').textContent = S.hr > 0 ? Math.round(S.hr) : '--';
+  const nx = steps[wo.i + 1];
+  $('wNext').textContent = nx ? 'NEXT · ' + (nx[4] || 'Step ' + (wo.i + 2)).toUpperCase() : 'LAST STEP';
+  const total = steps.reduce((a, s) => a + s[0], 0);
+  const done = steps.slice(0, wo.i).reduce((a, s) => a + s[0], 0) + wo.in;
+  $('wTime').textContent = mmss(done) + ' / ' + mmss(total);
+  const box = $('wBlocks');
+  const key = wo.name + ':' + steps.length;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.textContent = '';
+    const top = Math.max(1.2, ...steps.map(s => Math.max(s[1], s[2])));
+    steps.forEach(s => {
+      const e = document.createElement('span');
+      const h = s[3] ? 0.3 : Math.max(s[1], s[2]) / top;
+      e.style.cssText = `flex:${s[0]} 1 0;height:${Math.max(8, h * 100)}%;background:${s[3] ? '#2A313B' : ZONES[zoneOf(s[1] * ftp)]}`;
+      box.appendChild(e);
+    });
+    const ph = document.createElement('span');
+    ph.id = 'wHead';
+    ph.style.cssText = 'position:absolute;top:-4px;bottom:0;width:2px;background:#fff;border-radius:1px';
+    box.appendChild(ph);
+  }
+  $('wHead').style.left = (total > 0 ? done / total * 100 : 0) + '%';
+}
+setInterval(() => { paintNumbers(); paintControls(); }, 1000);
+
+// ---- Connect screen: is the game there? ----
+$('foundHost').textContent = location.host;
+setInterval(() => {
+  const ok = linkLive();
+  $('foundDot').style.background = ok ? 'var(--ok)' : '#4B5563';
+  $('foundText').textContent = ok ? 'Found Veloverse on this Wi-Fi' : 'Looking for Veloverse…';
+}, 500);
 
 let deferredPrompt = null;
 if ('serviceWorker' in navigator) {
@@ -297,7 +636,7 @@ if ('serviceWorker' in navigator) {
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   deferredPrompt = e;
-  $('btnInstall').style.display = 'inline-block';
+  $('btnInstall').style.display = 'inline-flex';
 });
 $('btnInstall').onclick = async () => {
   if (!deferredPrompt) return;
@@ -306,19 +645,20 @@ $('btnInstall').onclick = async () => {
   deferredPrompt = null;
   $('btnInstall').style.display = 'none';
 };
+paintSensors();
 </script>
 </body>
 </html>
 )HTML";
 
 static const char* const PhoneBridgeManifest = R"JSON({
-  "name": "Veloverse Phone Bridge",
+  "name": "Veloverse Bike Computer",
   "short_name": "Veloverse",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0d1016",
-  "theme_color": "#0d1016",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
       "src": "icon.svg",
@@ -330,9 +670,9 @@ static const char* const PhoneBridgeManifest = R"JSON({
 })JSON";
 
 static const char* const PhoneBridgeIconSvg = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="40" fill="#0d1016"/>
-  <circle cx="58" cy="126" r="28" fill="none" stroke="#4da3ff" stroke-width="10"/>
-  <circle cx="134" cy="126" r="28" fill="none" stroke="#4da3ff" stroke-width="10"/>
+  <rect width="192" height="192" rx="40" fill="#000000"/>
+  <circle cx="58" cy="126" r="28" fill="none" stroke="#FFAD50" stroke-width="10"/>
+  <circle cx="134" cy="126" r="28" fill="none" stroke="#FFAD50" stroke-width="10"/>
   <path d="M58 126 L88 76 L124 76 L134 126 M88 76 L96 126 L58 126 M112 58 L130 58" fill="none" stroke="#eef2f7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>)SVG";
 
@@ -572,7 +912,33 @@ static int BindListenSocket(int32 StartPort, int32& OutPort, int32 MaxTries = 11
 	return -1;
 }
 #endif
+
+// The ride's state for the phone's bike computer and the phone's commands back (PhoneLink.h's
+// Veloverse::PhoneBridge): the game thread writes one and reads the other, the bridge thread the
+// reverse.
+FCriticalSection RemoteLock;
+std::string RemoteState = "{}";
+TArray<FString> RemoteCommands;
+std::atomic<double> RemotePollWall{-100.0};
 } // namespace
+
+namespace Veloverse::PhoneBridge
+{
+void PublishState(const FString& Json)
+{
+	FTCHARToUTF8 Utf8(*Json);
+	FScopeLock Guard(&RemoteLock);
+	RemoteState.assign(Utf8.Get(), Utf8.Length());
+}
+
+TArray<FString> TakeCommands()
+{
+	FScopeLock Guard(&RemoteLock);
+	return MoveTemp(RemoteCommands);
+}
+
+bool Watching() { return FPlatformTime::Seconds() - RemotePollWall.load() < 5.0; }
+} // namespace Veloverse::PhoneBridge
 
 struct FPhoneLink::FImpl : public FRunnable
 {
@@ -642,12 +1008,25 @@ struct FPhoneLink::FImpl : public FRunnable
 
 	void HandlePostBle(const std::string& Body, std::string& OutJson)
 	{
-		LastSeenWall.store(FPlatformTime::Seconds());
+		RemotePollWall.store(FPlatformTime::Seconds());
 		FString JsonStr = UTF8_TO_TCHAR(Body.c_str());
 		TSharedPtr<FJsonObject> Root;
 		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonStr);
 		if (FJsonSerializer::Deserialize(Reader, Root) && Root.IsValid())
 		{
+			const TArray<TSharedPtr<FJsonValue>>* Cmds = nullptr;
+			if (Root->TryGetArrayField(TEXT("cmds"), Cmds) && Cmds)
+			{
+				FScopeLock Guard(&RemoteLock);
+				for (const TSharedPtr<FJsonValue>& Val : *Cmds)
+				{
+					FString Cmd;
+					if (Val.IsValid() && Val->TryGetString(Cmd) && Cmd.Len() <= 64 && RemoteCommands.Num() < 32)
+					{
+						RemoteCommands.Add(Cmd);
+					}
+				}
+			}
 			FScopeLock Guard(&Lock);
 			FString TName, SName;
 			if (Root->TryGetStringField(TEXT("trainer"), TName))
@@ -659,7 +1038,14 @@ struct FPhoneLink::FImpl : public FRunnable
 				StrapName = SName;
 			}
 			const TArray<TSharedPtr<FJsonValue>>* Events = nullptr;
-			if (Root->TryGetArrayField(TEXT("events"), Events) && Events)
+			const bool bHasEvents = Root->TryGetArrayField(TEXT("events"), Events) && Events && Events->Num() > 0;
+			if (!TrainerName.IsEmpty() || !StrapName.IsEmpty() || bHasEvents)
+			{
+				// Only a phone with a trainer or strap takes over the sensors: one that's just the
+				// remote leaves the PC's own Bluetooth riding.
+				LastSeenWall.store(FPlatformTime::Seconds());
+			}
+			if (bHasEvents)
 			{
 				for (const TSharedPtr<FJsonValue>& Val : *Events)
 				{
@@ -708,14 +1094,17 @@ struct FPhoneLink::FImpl : public FRunnable
 				Outgoing.erase(Outgoing.begin());
 			}
 		}
+		std::string State;
+		{
+			FScopeLock Guard(&RemoteLock);
+			State = RemoteState;
+		}
+		OutJson = "{\"state\":" + State;
 		if (!NextWrite.empty())
 		{
-			OutJson = "{\"write\":\"" + ToHex(NextWrite) + "\"}";
+			OutJson += ",\"write\":\"" + ToHex(NextWrite) + "\"";
 		}
-		else
-		{
-			OutJson = "{}";
-		}
+		OutJson += "}";
 	}
 
 	std::string BuildResponse(const std::string& Req, size_t HeaderEnd, size_t ContentLen)
