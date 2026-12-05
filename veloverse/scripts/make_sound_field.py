@@ -1,4 +1,4 @@
-"""Generate VeloverseUE/Content/Audio/sound_field.bin: a compact 2D spatial sound field
+"""Generate Veloverse/Content/Audio/sound_field.bin: a compact 2D spatial sound field
 for directional & proximity-based ocean surf, harbor water, forest wind, and 3D birdsong.
 
 Reads /workspace/ue/world_gen/ride_hub/{height.r16, canopy.png, info.json} and writes
@@ -23,7 +23,7 @@ from scipy import ndimage
 
 WORLD_DIR = "/workspace/ue/world_gen/ride_hub"
 OUT_PATHS = [
-    "/workspace/.claude/worktrees/verge/veloverse/VeloverseUE/Content/Audio/sound_field.bin",
+    "/workspace/.claude/worktrees/verge/veloverse/Veloverse/Content/Audio/sound_field.bin",
     "/workspace/ue/VeloverseUE/Content/Audio/sound_field.bin",
 ]
 GRID_N = 768

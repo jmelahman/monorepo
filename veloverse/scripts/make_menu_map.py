@@ -7,7 +7,7 @@ cropped to the land, and beside it how world positions land on it.
                             name sits at its labels entry, in px
     Content/Menu/SourceSerif4-Semibold.ttf and SourceSerif-OFL.txt, Inter-*.ttf and Inter-OFL.txt
                             the titles' serif, the sans for everything else, and their
-                            licences, copied from VeloverseUE/Fonts
+                            licences, copied from Veloverse/Fonts
     Content/Menu/Lucide.ttf and Lucide-LICENSE.txt
                             the icons' font, cut to the glyphs RideMenuStyle.h's Icons use
 
@@ -27,7 +27,7 @@ OUT = os.environ.get("OC_MENU") or "/workspace/ue/VeloverseUE/Content/Menu"
 WIDTH = 1232
 PAD = 120  # heightmap pixels of sea kept round the land
 COAST = "The Coast"
-FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VeloverseUE", "Fonts")
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Veloverse", "Fonts")
 
 
 # Slightly exaggerated biome palette for the satellite map: unmistakable per-region identity

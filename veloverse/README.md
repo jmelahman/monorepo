@@ -12,11 +12,12 @@ history. See [LICENSE](LICENSE).
 
 ## Where things live
 
-Git holds the source: `scripts/`, the module in `VeloverseUE/Source`, the project file and its
+Git holds the source: `scripts/`, the module in `Veloverse/Source`, the project file and its
 `Default*.ini`, and `tests/`. The working project is `/workspace/ue`, outside git, because its
 `Content/`, `assets_gen/`, downloads and renders run to tens of gigabytes. It reaches the source
-through symlinks: `scripts`, `README.md`, `VeloverseUE/VeloverseUE.uproject`, `VeloverseUE/Source`
-and `VeloverseUE/Config/Default{Engine,Game,Input}.ini`.
+through symlinks: `scripts`, `README.md`, and in its `VeloverseUE/` project the
+`VeloverseUE.uproject`, `Source` and `Config/Default{Engine,Game,Input,Scalability}.ini` link to
+the repo's `Veloverse/`. The project and module keep the name VeloverseUE.
 
 ## Reproducing the world
 

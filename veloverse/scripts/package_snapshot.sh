@@ -13,17 +13,17 @@ tar -h -C /workspace/ue/VeloverseUE --exclude ./Saved --exclude ./DerivedDataCac
 # Straight from the repo: config files the live project doesn't link (DefaultScalability.ini went
 # unpackaged that way), the cursors and the icon font, read as loose files from Content/Menu.
 repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P) # scripts/ is linked from /workspace/ue
-for f in "$repo"/VeloverseUE/Config/*.ini; do
+for f in "$repo"/Veloverse/Config/*.ini; do
 	[ -e "$snap/Config/${f##*/}" ] || install -o ue4 -g ue4 -m 644 "$f" "$snap/Config/"
 done
 install -d -o ue4 -g ue4 "$snap/Content/Menu/Cursors"
-install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Cursors/*.png "$snap/Content/Menu/Cursors/"
+install -o ue4 -g ue4 -m 644 "$repo"/Veloverse/Cursors/*.png "$snap/Content/Menu/Cursors/"
 # The icon font (the menus' and HUD's icons are its glyphs), whatever make_menu_map last copied.
-install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Fonts/Lucide.ttf "$repo"/VeloverseUE/Fonts/Lucide-LICENSE.txt "$snap/Content/Menu/"
+install -o ue4 -g ue4 -m 644 "$repo"/Veloverse/Fonts/Lucide.ttf "$repo"/Veloverse/Fonts/Lucide-LICENSE.txt "$snap/Content/Menu/"
 # Ambient & rolling Freesound loops (staged as NonUFS via DefaultGame.ini).
-if [ -d "$repo/VeloverseUE/Content/Audio" ]; then
+if [ -d "$repo/Veloverse/Content/Audio" ]; then
 	install -d -o ue4 -g ue4 "$snap/Content/Audio"
-	install -o ue4 -g ue4 -m 644 "$repo"/VeloverseUE/Content/Audio/* "$snap/Content/Audio/"
+	install -o ue4 -g ue4 -m 644 "$repo"/Veloverse/Content/Audio/* "$snap/Content/Audio/"
 fi
 echo "snapshot $(du -sh "$snap" | cut -f1) at $(date +%H:%M)"
 OC_PKG_PROJECT=$snap OC_PKG_OUT=/workspace/ue/out/package_snap OC_PKG_LOG=/workspace/ue/package_snap.log \

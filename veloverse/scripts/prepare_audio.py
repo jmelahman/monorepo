@@ -1,4 +1,4 @@
-"""Build seamless 44.1 kHz 16-bit stereo WAV loops for VeloverseUE/Content/Audio from the
+"""Build seamless 44.1 kHz 16-bit stereo WAV loops for Veloverse/Content/Audio from the
 curated Freesound downloads in /workspace/ue/fab/audio, plus a compiled CREDITS.txt."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from scipy import signal
 from scipy.io import wavfile
 
 SRC = "/workspace/ue/fab/audio"
-OUT = "/workspace/.claude/worktrees/verge/veloverse/VeloverseUE/Content/Audio"
+OUT = "/workspace/.claude/worktrees/verge/veloverse/Veloverse/Content/Audio"
 TARGET_SR = 44100
 
 

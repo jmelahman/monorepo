@@ -1,4 +1,4 @@
-// Checks RidePhysics.h without the engine: g++ -std=c++20 -I../VeloverseUE/Source/VeloverseUE/Public.
+// Checks RidePhysics.h without the engine: g++ -std=c++20 -I../Veloverse/Source/VeloverseUE/Public.
 // Run with tests/run.sh.
 #include "RidePhysics.h"
 

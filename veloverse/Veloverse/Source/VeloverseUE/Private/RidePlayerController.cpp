@@ -77,7 +77,7 @@ void ARidePlayerController::UseCursor()
 {
 	// Our arrow, in the HUD's off-white with a dark edge, for the system's: a hardware cursor, so it
 	// moves at the mouse's rate however low the frame rate. Content/Menu/Cursors/Arrow.png and
-	// Arrow@2x.png (VeloverseUE/Cursors, staged by scripts/package_snapshot.sh); the engine picks the
+	// Arrow@2x.png (Veloverse/Cursors, staged by scripts/package_snapshot.sh); the engine picks the
 	// size nearest the screen's scale. Without them the system's arrow stays.
 	UGameViewportClient* Viewport = GEngine ? GEngine->GameViewport : nullptr;
 	const bool bSet = Viewport && Viewport->SetHardwareCursor(EMouseCursor::Default, TEXT("Menu/Cursors/Arrow"), FVector2D(1.5 / 24.0, 1.5 / 24.0));

@@ -17,8 +17,9 @@
 #            each listing to download by hand into $ROOT/fab/<biome>/<slug>.
 #
 # Every stage runs in the image, as `bash -c` in $ROOT with the [env] below plus its own `env`,
-# its commands in order, stopping at the first that fails. scripts/ and VeloverseUE/ in $ROOT are
-# this repository's (the image's compose.yaml mounts and links them).
+# its commands in order, stopping at the first that fails. scripts/ in $ROOT, and the source and
+# config in $ROOT/VeloverseUE/, are this repository's (its Veloverse/; the image's compose.yaml
+# mounts and links them).
 
 [env]
 ROOT = "/workspace/ue"

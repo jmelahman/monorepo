@@ -25,7 +25,7 @@ from scipy.io import wavfile
 UE_BIN = "/home/ue4/UnrealEngine/Engine/Binaries/Linux/UnrealEditor"
 PROJECT = "/workspace/ue/VeloverseUE/VeloverseUE.uproject"
 MAP = "/Game/World/L_World"
-AUDIO_DIR = "/workspace/veloverse/VeloverseUE/Content/Audio"
+AUDIO_DIR = "/workspace/veloverse/Veloverse/Content/Audio"
 FAB_AUDIO = "/workspace/ue/fab/audio"
 FONT_DIR = "/workspace/ue/VeloverseUE/Content/Menu"
 OUT_ROOT = "/workspace/ue/out/trailer"
