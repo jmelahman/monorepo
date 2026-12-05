@@ -488,7 +488,8 @@ def cmd_static_trees(ns):
 # The source maps the blade, plant and prop materials read (oc_climb._map_texture). Only
 # rebuild-ground --rebuild-grass imports them, so a build after a road change folded the grass
 # along the old roads and grew it on the new tarmac (Greenwood 15.1 km, p4_midday, 5 Dec).
-MAPS = ("road_dist", "road_fine", "road_town", "canopy")
+# Not canopy.png: no material reads it since it hung the grass build (g7f, v130).
+MAPS = ("road_dist", "road_fine", "road_town")
 MAP_ASSETS = os.environ.get("OC_MAP_ASSETS") or "/workspace/ue/Veloverse/Content/Climb/Road"
 
 

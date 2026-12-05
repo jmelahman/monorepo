@@ -57,11 +57,12 @@ def test_stale_maps():
     src, assets = tmp_path / "src", tmp_path / "assets"
     src.mkdir()
     assets.mkdir()
-    for name in ("road_fine", "canopy"):
+    for name in ("road_fine", "road_town", "canopy"):
         (assets / f"{name}.uasset").write_text("")
         (src / f"{name}.png").write_text("")
     os.utime(src / "road_fine.png", (2e9, 2e9))  # edited after its import
-    os.utime(src / "canopy.png", (1e9, 1e9))
+    os.utime(src / "road_town.png", (1e9, 1e9))
+    os.utime(src / "canopy.png", (2e9, 2e9))  # no material reads it
     (src / "road_dist.png").write_text("")  # never imported
     assert oc.stale_maps(str(src), str(assets)) == ["road_dist", "road_fine"]
 
