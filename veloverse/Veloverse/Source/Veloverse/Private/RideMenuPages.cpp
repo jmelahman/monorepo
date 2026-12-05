@@ -5277,6 +5277,22 @@ void URideMenu::PaintSetUp(FPaintContext& C) const
 
 	P.Text(Left, Y + 50.f, TEXT("BEFORE YOUR FIRST RIDE"), P.Font("Bold", 14.f), C.Accent);
 	P.Text(Left, Y + 104.f, TEXT("Welcome to Veloverse"), P.Serif(44.f), Ink);
+	// Units first, so the weight below reads in the rider's own (kg or lb).
+	{
+		const TArray<FString> Units = {TEXT("Metric"), TEXT("Imperial")};
+		const float UnitsW = C.SegmentedWidth(Units, 15.f, 96.f);
+		C.Segmented(TEXT("su_units"), Right - UnitsW, Y + 66.f, Units, U::bImperial ? 1 : 0,
+		            [M](int32 I)
+		            {
+			            if (ARidePawn* R = M->Rider())
+			            {
+				            FRideProfile Changed = R->Profile;
+				            Changed.bImperial = I == 1;
+				            R->SetProfile(Changed);
+			            }
+		            },
+		            42.f, 15.f, 96.f);
+	}
 	P.Wrap(Left, Y + 148.f, Right - Left, 26.f,
 	       TEXT("Three numbers to fit the ride to you. Change them anytime in Settings."),
 	       P.Font("Medium", 17.f), Soft, 2);
