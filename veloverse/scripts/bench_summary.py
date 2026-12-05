@@ -1,7 +1,7 @@
 """Summarises bench.sh's and pkg_bench.sh's CSVs: frame, game, render and GPU times after a
 warm-up, as mean and percentiles. --table prints one Markdown row per CSV instead, with the
-hitches (frames over 50 and 100 ms). Usage: python3 bench_summary.py out/bench/*.csv
-[--skip=300] [--table]"""
+hitches (frames over twice the median, and over 100 ms).
+Usage: python3 bench_summary.py out/bench/*.csv [--skip=300] [--table]"""
 
 import csv
 import sys
@@ -47,7 +47,7 @@ def column(header, data, name):
 if table:
     print(
         "| run | frames | fps mean | frame p50 / p95 / p99 ms | GPU p50 / p95 | game p95 "
-        "| render p95 | >50 ms | >100 ms |"
+        "| render p95 | >2x p50 | >100 ms |"
     )
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 
@@ -70,7 +70,7 @@ for path in paths:
             f"| {pct(frame, 50):.1f} / {pct(frame, 95):.1f} / {pct(frame, 99):.1f} "
             f"| {pct(gpu, 50):.1f} / {pct(gpu, 95):.1f} | {pct(game, 95):.1f} "
             f"| {pct(render, 95):.1f} "
-            f"| {sum(v > 50 for v in frame)} | {sum(v > 100 for v in frame)} |"
+            f"| {sum(v > 2 * pct(frame, 50) for v in frame)} | {sum(v > 100 for v in frame)} |"
         )
         continue
     print(f"{path}: {len(data)} frames after skipping {skip}")
