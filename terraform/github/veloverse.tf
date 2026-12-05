@@ -30,28 +30,13 @@ locals {
     for name in local.veloverse_names :
     name => merge(local.defaults, lookup(local.veloverse_overrides, name, {}))
   }
-
-  veloverse_existing = [for r in data.github_organization.veloverse.repositories : split("/", r)[1]]
-  veloverse_adopted = {
-    for name, repo in local.veloverse_repositories : name => repo
-    if contains(local.veloverse_existing, name)
-  }
 }
 
-# Not github_repositories: search refuses an organization with no
-# repositories yet. Archived ones stay in the list, so they're adopted rather
-# than created again.
-data "github_organization" "veloverse" {
-  provider = github.veloverse
-  name     = "Veloverse"
-}
-
-import {
-  for_each = local.veloverse_adopted
-  provider = github.veloverse
-  to       = github_repository.veloverse[each.key]
-  id       = each.key
-}
+# Unlike repositories.tf, existing repositories aren't adopted automatically:
+# search refuses an organization with no repositories, and the organization
+# data source needs a token that can read members' emails. Terraform creates
+# these repositories; to adopt one made by hand, add import blocks for its
+# github_repository and github_repository_vulnerability_alerts.
 
 resource "github_repository" "veloverse" {
   provider = github.veloverse
@@ -94,13 +79,6 @@ resource "github_repository" "veloverse" {
     prevent_destroy = true
     ignore_changes  = [template]
   }
-}
-
-import {
-  for_each = local.veloverse_adopted
-  provider = github.veloverse
-  to       = github_repository_vulnerability_alerts.veloverse[each.key]
-  id       = each.key
 }
 
 resource "github_repository_vulnerability_alerts" "veloverse" {
