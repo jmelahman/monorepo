@@ -4,7 +4,7 @@ A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows.
 `.github/workflows/windows.yml` runs `scripts/windows/build.ps1` on it in two modes:
 
 - **compile**: builds the C++ module, Win64 Development, straight from the checkout. It needs no
-  Content and takes minutes. It runs on every push to `main` that touches `VeloverseUE/Source`, the
+  Content and takes minutes. It runs on every push to `master` that touches `VeloverseUE/Source`, the
   `.uproject` or the Windows build itself.
 - **package**: pulls `VeloverseUE/` from R2 into a persistent workspace, lays the checkout's
   Source, Config, `.uproject`, cursors, icon font and audio over it, as `package_snapshot.sh`
@@ -47,17 +47,19 @@ Fab's licence forbids republishing the Megascans outside a game.
 
    The script hands the key to rclone through the environment, so it never reaches a config file
    or the job log. Keep it off GitHub: the runner reads it from disk.
-7. **Runner:** in the repository, go to Settings, Actions, Runners, New self-hosted runner,
-   Windows x64. Follow its download steps into `C:\actions-runner` (a short path), then configure
-   it as a service:
+7. **Runner:** register it with the organisation. Go to github.com/Veloverse, Settings, Actions,
+   Runners, New runner, New self-hosted runner, Windows x64. Follow its download steps into
+   `C:\actions-runner` (a short path), then configure it as a service:
 
    ```
-   .\config.cmd --url https://github.com/<owner>/<repo> --token <token> `
+   .\config.cmd --url https://github.com/Veloverse --token <token> `
        --runasservice --work C:\actions-runner\_work
    ```
 
-   The workflow asks for `[self-hosted, Windows, X64]`, the labels every Windows runner gets, so
-   don't register a second Windows runner with the repository.
+   Organisation runners don't serve public repositories by default. In Settings, Actions, Runner
+   groups, Default, allow public repositories, and limit the group to `Veloverse/Veloverse`. The
+   workflow asks for `[self-hosted, Windows, X64]`, the labels every Windows runner gets, so give
+   the organisation only one Windows runner.
 
    The service runs as `NETWORK SERVICE` unless you give it an account. Let that account write to
    `C:\veloverse` and `C:\actions-runner`, and read `C:\veloverse\r2.env`.
@@ -74,9 +76,13 @@ Fab's licence forbids republishing the Megascans outside a game.
 9. **Defender (optional, but much faster):** exclude `C:\veloverse`, `C:\actions-runner` and the
    engine folder from real-time scanning. Cooking writes hundreds of thousands of files.
 10. **Approvals (required):** the repository is public, and pull requests from forks could otherwise
-    run code on this VM. In Settings, Actions, General, under "Approval for running fork pull request
-    workflows from contributors", choose **Require approval for all external contributors**. The
-    workflow itself never runs on `pull_request`, but a fork could add a workflow that does.
+    run code on this VM. The workflow itself never runs on `pull_request`, but a fork could add a
+    workflow that does. Terraform's GitHub provider can't set this, so set it once with:
+
+    ```
+    gh api -X PUT repos/Veloverse/Veloverse/actions/permissions/fork-pr-contributor-approval \
+        -f approval_policy=all_external_contributors
+    ```
 
 ## First runs
 
@@ -87,14 +93,3 @@ Fab's licence forbids republishing the Megascans outside a game.
 2. Run it with mode `package` and version `dev`. The first run pulls the full Content and builds a
    cold DDC, so it takes hours. Later runs fetch only what changed.
 3. Install `C:\veloverse\out\dev\Veloverse-Setup-dev.exe` and ride.
-
-## Moving to the veloverse organisation
-
-When the repository moves to `github.com/veloverse`, register the runner with the organisation
-instead:
-
-1. Run `.\config.cmd remove --token <removal token>` from the old runner page.
-2. Configure it again with `--url https://github.com/veloverse` and a token from the organisation's
-   Settings, Actions, Runners page.
-3. Organisation runners don't serve public repositories by default. In the runner group's settings,
-   allow public repositories and limit the group to the Veloverse repository.
