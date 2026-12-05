@@ -23,10 +23,22 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # The action from this checkout, so the mirror runs the git-orchard
+      # committed with it. Each step pushes the subtrees its owner holds.
       - name: Mirror subtrees
-        uses: jmelahman/git-orchard@095bda1bf9f6dd8656f6fa4bd213ff9e3ab73ee1
+        uses: ./git-orchard # zizmor: ignore[self-repository]
         with:
           # Created and stored by `git orchard github-app`; the App is
           # installed on the mirror repositories.
           app-client-id: ${{ vars.ORCHARD_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ORCHARD_APP_PRIVATE_KEY }}
+      # A private App installs only on its own account, so the Veloverse
+      # organisation has its own: `git orchard github-app --org Veloverse
+      # --no-secrets`, its ID and key stored under these names by hand.
+      - name: Mirror the Veloverse organisation's subtrees
+        if: ${{ !cancelled() && vars.VELOVERSE_ORCHARD_APP_CLIENT_ID != '' }}
+        uses: ./git-orchard # zizmor: ignore[self-repository]
+        with:
+          owner: Veloverse
+          app-client-id: ${{ vars.VELOVERSE_ORCHARD_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.VELOVERSE_ORCHARD_APP_PRIVATE_KEY }}

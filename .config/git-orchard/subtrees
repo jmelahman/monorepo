@@ -170,6 +170,11 @@
 	remote = git@github.com:jmelahman/write
 	branch = master
 	shared = design
+[subtree "veloverse"]
+	remote = git@github.com:Veloverse/Veloverse.git
+	branch = master
+	shared = base
+	shared = shell
 [subtree "vinder"]
 	remote = git@github.com:jmelahman/vinder.git
 	branch = master
