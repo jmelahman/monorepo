@@ -2,6 +2,8 @@
 
 import importlib.util
 import os
+import pathlib
+import tempfile
 
 spec = importlib.util.spec_from_file_location(
     "oc", os.path.join(os.path.dirname(__file__), "oc.py")
@@ -48,6 +50,20 @@ def test_only_needs_the_dress_stage():
             assert e.code == 2
         else:
             raise AssertionError(argv)
+
+
+def test_stale_maps():
+    tmp_path = pathlib.Path(tempfile.mkdtemp())
+    src, assets = tmp_path / "src", tmp_path / "assets"
+    src.mkdir()
+    assets.mkdir()
+    for name in ("road_fine", "canopy"):
+        (assets / f"{name}.uasset").write_text("")
+        (src / f"{name}.png").write_text("")
+    os.utime(src / "road_fine.png", (2e9, 2e9))  # edited after its import
+    os.utime(src / "canopy.png", (1e9, 1e9))
+    (src / "road_dist.png").write_text("")  # never imported
+    assert oc.stale_maps(str(src), str(assets)) == ["road_dist", "road_fine"]
 
 
 if __name__ == "__main__":

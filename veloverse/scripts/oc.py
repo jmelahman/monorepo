@@ -485,12 +485,39 @@ def cmd_static_trees(ns):
     return wait(submit("static-trees", {}), ns.timeout)
 
 
+# The source maps the blade, plant and prop materials read (oc_climb._map_texture). Only
+# rebuild-ground --rebuild-grass imports them, so a build after a road change folded the grass
+# along the old roads and grew it on the new tarmac (Greenwood 15.1 km, p4_midday, 5 Dec).
+MAPS = ("road_dist", "road_fine", "road_town", "canopy")
+MAP_ASSETS = os.environ.get("OC_MAP_ASSETS") or "/workspace/ue/Veloverse/Content/Climb/Road"
+
+
+def stale_maps(src, assets=MAP_ASSETS):
+    """The maps in `src` newer than their imports in `assets` (or never imported)."""
+    stale = []
+    for name in MAPS:
+        png, asset = f"{src}/{name}.png", f"{assets}/{name}.uasset"
+        if os.path.exists(png) and (
+            not os.path.exists(asset) or os.path.getmtime(png) > os.path.getmtime(asset)
+        ):
+            stale.append(name)
+    return stale
+
+
 def cmd_build_level(ns):
     """The whole level from world_gen/climb (run make_climb.py first): each stage on a freshly
     restarted editor, since the ground stage deletes L_Hero and the dress stage loads it."""
     if ns.only and ns.stage != "dress":
         # The ground stage starts a fresh level: everything --only leaves out would be lost.
         print("--only needs --stage dress", file=sys.stderr)
+        return 2
+    stale = [] if ns.stale_maps_ok else stale_maps(os.environ.get("OC_SRC") or "")
+    if stale:
+        print(
+            f"{', '.join(stale)} changed since the materials imported them: run "
+            "rebuild-ground --rebuild-grass first (or pass --stale-maps-ok)",
+            file=sys.stderr,
+        )
         return 2
     for stage in [ns.stage] if ns.stage else ("ground", "dress"):
         restart_clean(ns)
@@ -690,6 +717,11 @@ def main(argv=None):
         "--only",
         help="with --stage dress: rebuild only these groups (roads, features, trees; comma "
         "separated) and leave the rest standing",
+    )
+    s.add_argument(
+        "--stale-maps-ok",
+        action="store_true",
+        help="build even though a road or canopy map is newer than its imported texture",
     )
     add("static-trees", cmd_static_trees, help="static Nanite copies of the PVE trees")
     add("ride-track", cmd_ride_track, help="rewrite the level's DA_RideTrack only")
