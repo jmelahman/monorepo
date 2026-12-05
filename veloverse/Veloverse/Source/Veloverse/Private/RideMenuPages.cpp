@@ -1417,7 +1417,12 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		auto Write = [Edit, Field, Lo, Hi, Step](float NewValue)
 		{
 			NewValue = FMath::Clamp(FMath::RoundToFloat(NewValue / Step) * Step, Lo, Hi);
-			Edit([Field, NewValue](FRideProfile& Pr) { Pr.*Field = NewValue; });
+			Edit([Field, NewValue](FRideProfile& Pr)
+			     {
+				     Pr.*Field = NewValue;
+				     // The Detail tab's grass reach is the rider's own graphics setting too.
+				     Pr.bTuneGraphics = Pr.bTuneGraphics && Field != &FRideProfile::Grass;
+			     });
 		};
 		C.Slider(Key, Right - SliderW, Cy, SliderW, (Value - Lo) / (Hi - Lo), FString::Printf(TEXT("%.0f%s"), Value, Unit),
 		         [Write, Lo, Hi](float Share) { Write(FMath::Lerp(Lo, Hi, Share)); },
@@ -1433,7 +1438,11 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       {
 			       Video()->SetOverallScalabilityLevel(I);
 			       Apply();
-			       Edit([I](FRideProfile& Pr) { Pr.GraphicsQuality = I; });
+			       Edit([I](FRideProfile& Pr)
+			            {
+				            Pr.GraphicsQuality = I;
+				            Pr.bTuneGraphics = false; // the rider's choice from now on
+			            });
 		       });
 		// TSR's presets: the share of the screen's pixels it renders before sharpening them back up.
 		static const int32 Scales[4] = {100, 75, 67, 50};
@@ -1454,7 +1463,11 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       {
 			       Video()->SetResolutionScaleValueEx(Scales[I]);
 			       Apply();
-			       Edit([I](FRideProfile& Pr) { Pr.Upscaling = I; });
+			       Edit([I](FRideProfile& Pr)
+			            {
+				            Pr.Upscaling = I;
+				            Pr.bTuneGraphics = false;
+			            });
 		       });
 		static const float Caps[5] = {30.f, 60.f, 90.f, 120.f, 0.f};
 		const float Cap = V->GetFrameRateLimit();
@@ -1465,17 +1478,19 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		Choice(TEXT("cap"), TEXT("Frame rate cap"), TEXT("Caps the frame rate to keep it steady"),
 		       {TEXT("30"), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("None")}, CapAt,
-		       [](int32 I)
+		       [Edit](int32 I)
 		       {
 			       Video()->SetFrameRateLimit(Caps[I]);
 			       Apply();
+			       Edit([](FRideProfile& Pr) { Pr.bTuneGraphics = false; });
 		       });
 		Choice(TEXT("vsync"), TEXT("VSync"), TEXT("No tearing, a little more latency"), {TEXT("Off"), TEXT("On")},
 		       V->IsVSyncEnabled() ? 1 : 0,
-		       [](int32 I)
+		       [Edit](int32 I)
 		       {
 			       Video()->SetVSyncEnabled(I == 1);
 			       Apply();
+			       Edit([](FRideProfile& Pr) { Pr.bTuneGraphics = false; });
 		       });
 		static const EWindowMode::Type Modes[3] = {EWindowMode::Fullscreen, EWindowMode::WindowedFullscreen,
 		                                           EWindowMode::Windowed};
@@ -1483,10 +1498,11 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			std::find(std::begin(Modes), std::end(Modes), V->GetFullscreenMode()) - std::begin(Modes)) % 3);
 		Choice(TEXT("window"), TEXT("Display"), TEXT("Borderless switches apps fastest"),
 		       {TEXT("Fullscreen"), TEXT("Borderless"), TEXT("Windowed")}, ModeAt,
-		       [](int32 I)
+		       [Edit](int32 I)
 		       {
 			       Video()->SetFullscreenMode(Modes[I]);
 			       Apply();
+			       Edit([](FRideProfile& Pr) { Pr.bTuneGraphics = false; });
 		       });
 		Choice(TEXT("fps"), TEXT("Frame rate counter"), TEXT("Shows FPS in the corner while you ride"),
 		       {TEXT("Off"), TEXT("On")}, Pawn->Profile.bFps ? 1 : 0,
@@ -1520,10 +1536,11 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			const auto Set = G.Set;
 			Choice(G.Key, G.Name, G.Hint, Qualities(), (V->*G.Get)(),
-			       [Set](int32 I)
+			       [Set, Edit](int32 I)
 			       {
 				       (Video()->*Set)(I);
 				       Apply();
+				       Edit([](FRideProfile& Pr) { Pr.bTuneGraphics = false; });
 			       });
 		}
 		if (Pawn)
@@ -5208,14 +5225,9 @@ void URideMenu::PaintFirstLaunchQuality(FPaintContext& C) const
 
 	const TCHAR* Preset = QualityNames[FMath::Clamp(FirstLaunchLevel, 0, 3)];
 	P.Text(X + 44.f, Y + 84.f, FString::Printf(TEXT("Graphics set to %s"), Preset), P.Serif(40.f), Ink);
-	const FString Body = FirstLaunchLevel <= 1
-	    ? FString::Printf(
-	          TEXT("Picked for smooth riding on %s. For sharper visuals, "
-	                      "try High or Epic in Settings › Graphics."),
-	          *FirstLaunchGpu)
-	    : FString::Printf(
-	          TEXT("Set for %s. Adjust detail, shadows or upscaling in Settings › Graphics."),
-	          *FirstLaunchGpu);
+	const FString Body = FString::Printf(
+	    TEXT("A first guess for %s. Your first ride checks the frame rate and adjusts it to stay smooth."),
+	    *FirstLaunchGpu);
 	P.Wrap(X + 44.f, Y + 128.f, Wd - 88.f, 26.f, Body, P.Font("Medium", 17.f), Soft, 4);
 
 	const float By = Y + H - 84.f;

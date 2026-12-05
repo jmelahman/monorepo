@@ -116,7 +116,8 @@ bool ARidePlayerController::TourChangeRoute()
 void ARidePlayerController::DetectQualityOnFirstLaunch()
 {
 	// The first launch picks the graphics quality from the GPU, so a laptop doesn't start on Epic: an
-	// integrated GPU starts on Low, a dedicated one by its memory. Not the engine's hardware benchmark:
+	// integrated GPU starts on Medium, a dedicated one by its memory. The first rides then tune it to
+	// the frame rate they measure (ARidePawn::TuneGraphics). Not the engine's hardware benchmark:
 	// its GPU test lost the device (VK_ERROR_DEVICE_LOST) on an AMD Phoenix iGPU under RADV and took the
 	// game down before the menu. A rider who has saved their own settings keeps them, and the choice is
 	// saved, so it runs once.
@@ -129,14 +130,15 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	FTextureMemoryStats Memory;
 	RHIGetTextureMemoryStats(Memory);
 	const double Gb = double(Memory.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0);
-	const int32 Level = GRHIDeviceIsIntegrated ? 0 : Gb < 5.0 ? 1 : Gb < 9.0 ? 2 : 3;
+	const int32 Level = GRHIDeviceIsIntegrated ? 1 : Gb < 5.0 ? 1 : Gb < 9.0 ? 2 : 3;
 	Settings->SetOverallScalabilityLevel(Level);
 	Settings->ApplyNonResolutionSettings();
 	Settings->SaveSettings();
 	if (ARidePawn* Pawn = Rider())
 	{
 		Pawn->Profile.GraphicsQuality = Level;
-		Pawn->Profile.Upscaling = Level <= 0 ? 3 : Level == 1 ? 2 : 1;
+		Pawn->Profile.Upscaling = Veloverse::UpscalingFor(Level);
+		Pawn->Profile.bTuneGraphics = true;
 		Pawn->Profile.Save();
 	}
 	FString TourTmp;

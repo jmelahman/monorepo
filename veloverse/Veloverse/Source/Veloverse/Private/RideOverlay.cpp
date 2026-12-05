@@ -967,6 +967,18 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		P.Text(BX + BW * 0.5f, BY + 24.f, Banner, BFont, WithAlpha(Accent, A), EAlign::Centre);
 	}
 
+	// ---- The automatic graphics quality's note when it changes the preset (ARidePawn::TuneGraphics) ----
+	if (Pawn->GraphicsNoteTimer > 0.f)
+	{
+		const float A = FMath::Clamp(Pawn->GraphicsNoteTimer / 0.8f, 0.f, 1.f);
+		const FSlateFontInfo NFont = P.Font("Bold", 13.f);
+		const float NW = P.Width(Pawn->GraphicsNote, NFont) + 36.f, NH = 38.f;
+		const float NX = (W - NW) * 0.5f, NY = Pawn->RouteCompleteTimer > 0.f ? 140.f : 92.f;
+		P.Round(NX, NY, NW, NH, 19.f, Hex(0x0E1110, 0.86f * A));
+		P.Border(NX, NY, NW, NH, 19.f, Hex(0xF4F1EA, 0.12f * A));
+		P.Text(NX + NW * 0.5f, NY + 24.f, Pawn->GraphicsNote, NFont, WithAlpha(Ink, A), EAlign::Centre);
+	}
+
 	// ---- Junction turn selector: centred above the dock when approaching a multi-way junction ----
 	if (Pawn->UpcomingJunction.has_value() && !Pawn->bFinished && !ARidePawn::Automated())
 	{

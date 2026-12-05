@@ -11,6 +11,7 @@
 #include "RideRecord.h"
 #include "Trainer.h"
 #include "Progress.h"
+#include "QualityTuner.h"
 #include "RideSegments.h"
 #include "Workout.h"
 #include "Dock.h"
@@ -179,6 +180,14 @@ public:
 	FObjectKey ContinueFailedOn; // the open track ContinueAfterFinish found no way on from
 	float RouteCompleteTimer = 0.f;
 	FString RouteCompleteTitle;
+	// The automatic graphics quality: the first rides measure the frame rate and step the preset to
+	// hold about 30 fps (QualityTuner.h), with a note on the HUD when it changes.
+	Veloverse::FQualityTuner Tuner;
+	bool bTuneTest = false; // -RideTune: tune in an automated ride too, from its -RideQuality
+	float GraphicsNoteTimer = 0.f;
+	FString GraphicsNote;
+	void TuneGraphics(float Dt);
+	void ApplyGraphics(); // the profile's preset and upscaling
 
 	// Routes the rider made (CustomRoutesFile()): each rides as a transient track in Routes, after
 	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.

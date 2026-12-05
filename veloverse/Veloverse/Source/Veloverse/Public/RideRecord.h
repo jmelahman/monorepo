@@ -69,6 +69,7 @@ struct FRideProfile
 	float AmbienceVolume = 100.f;// 0..100% coastal surf & park/forest birdsong
 	int32 GraphicsQuality = 2;   // 0 Low, 1 Medium, 2 High (default), 3 Epic; -1 custom
 	int32 Upscaling = 1;         // 0 Off (100%), 1 Quality (75%), 2 Balanced (67%), 3 Performance (50%)
+	bool bTuneGraphics = false;  // the first rides still tune GraphicsQuality to the frame rate (QualityTuner.h)
 	int32 PacerMode = 0;         // 0 Off, 1 Solo, 2 Small group (5), 3 Peloton (10)
 	float PacerWkg = 2.0f;       // 1.0 .. 4.5 W/kg target for the RoboPacer
 	bool bPacerDynamic = true;   // true: +14% climbs / -12% descents; false: steady W/kg

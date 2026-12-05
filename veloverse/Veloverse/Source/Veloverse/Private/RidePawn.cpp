@@ -1,4 +1,5 @@
 #include "RidePawn.h"
+#include "Misc/App.h"
 #include "TrainingPlan.h"
 #include "UObject/Package.h"
 #include "Dom/JsonObject.h"
@@ -851,6 +852,81 @@ int64 ARidePawn::CountResidentGrass() const
 
 float ARidePawn::TrackLength() const { return Track ? Track->Length() : 0.f; }
 
+void ARidePawn::ApplyGraphics()
+{
+	if (UGameUserSettings* V = UGameUserSettings::GetGameUserSettings())
+	{
+		if (Profile.GraphicsQuality >= 0)
+		{
+			V->SetOverallScalabilityLevel(FMath::Clamp(Profile.GraphicsQuality, 0, 3));
+		}
+		static constexpr float Scales[4] = {100.f, 75.f, 67.f, 50.f};
+		V->SetResolutionScaleValueEx(Scales[FMath::Clamp(Profile.Upscaling, 0, 3)]);
+		// Non-resolution only so reloading the level after a ride does not force
+		// the window back into UGameUserSettings's saved FullscreenMode.
+		V->ApplyNonResolutionSettings();
+	}
+}
+
+// Steps the preset while the first rides measure the frame rate, once the route has loaded. Stops
+// for good when it settles, when Low can't hold it, or when the rider sets the graphics themselves
+// (Settings clears bTuneGraphics).
+void ARidePawn::TuneGraphics(float Dt)
+{
+	if (!(Profile.bTuneGraphics || bTuneTest) || bRouteLoadSettling || RouteLoadTimer > 0.f)
+	{
+		return;
+	}
+	int32 Quality = Profile.GraphicsQuality;
+	if (bTuneTest && Automated())
+	{
+		Quality = UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel();
+	}
+	if (Quality < 0)
+	{
+		Profile.bTuneGraphics = bTuneTest = false; // custom detail: the rider's own
+		return;
+	}
+	const Veloverse::ETune Verdict = Tuner.Add(Dt);
+	if (Verdict == Veloverse::ETune::Hold)
+	{
+		return;
+	}
+	static const TCHAR* const Names[4] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic")};
+	const int32 To = Verdict == Veloverse::ETune::Down ? Quality - 1
+	                 : Verdict == Veloverse::ETune::Up  ? Quality + 1
+	                                                    : Quality;
+	UE_LOG(LogTemp, Display, TEXT("RIDE tune: slow frames %.1f fps on %s, %s"), Tuner.SlowFps, Names[Quality],
+	       Verdict == Veloverse::ETune::Settled ? TEXT("settled")
+	       : To < 0 || To > 3                   ? TEXT("no preset further, settled")
+	                                            : *FString::Printf(TEXT("to %s"), Names[To]));
+	if (Verdict == Veloverse::ETune::Settled || To < 0 || To > 3)
+	{
+		Profile.bTuneGraphics = bTuneTest = false;
+		if (!Automated())
+		{
+			Profile.Save();
+		}
+		return;
+	}
+	Profile.GraphicsQuality = To;
+	Profile.Upscaling = Veloverse::UpscalingFor(To);
+	ApplyGraphics();
+	if (UGameUserSettings* V = UGameUserSettings::GetGameUserSettings())
+	{
+		V->SaveSettings();
+	}
+	UseGrassReach();
+	if (!Automated())
+	{
+		Profile.Save();
+	}
+	GraphicsNote = Verdict == Veloverse::ETune::Down
+	    ? FString::Printf(TEXT("Graphics lowered to %s for a smoother ride"), Names[To])
+	    : FString::Printf(TEXT("Graphics raised to %s: your GPU has room"), Names[To]);
+	GraphicsNoteTimer = 5.5f;
+}
+
 void ARidePawn::Tick(float Dt)
 {
 	Super::Tick(Dt);
@@ -864,18 +940,7 @@ void ARidePawn::Tick(float Dt)
 			// on frame 0 and spawn 251M whole-world grass instances during LoadMap.
 			if (!Automated())
 			{
-				if (UGameUserSettings* V = UGameUserSettings::GetGameUserSettings())
-				{
-					if (Profile.GraphicsQuality >= 0)
-					{
-						V->SetOverallScalabilityLevel(FMath::Clamp(Profile.GraphicsQuality, 0, 3));
-					}
-					static constexpr float Scales[4] = {100.f, 75.f, 67.f, 50.f};
-					V->SetResolutionScaleValueEx(Scales[FMath::Clamp(Profile.Upscaling, 0, 3)]);
-					// Non-resolution only so reloading the level after a ride does not force
-					// the window back into UGameUserSettings's saved FullscreenMode.
-					V->ApplyNonResolutionSettings();
-				}
+				ApplyGraphics();
 			}
 			UseGrassReach();
 		}
@@ -1207,6 +1272,7 @@ void ARidePawn::ReadCommandLine()
 	// For test rides: the time of day (1 morning, 2 midday, 3 evening) without touching the profile.
 	FParse::Value(Line, TEXT("RideTimeOfDay="), Profile.TimeOfDay);
 	FParse::Value(Line, TEXT("RideWeather="), Profile.Weather);
+	bTuneTest = FParse::Param(Line, TEXT("RideTune"));
 	Ftp = Profile.Ftp;
 	Rider.MassKg = Profile.WeightKg + Profile.BikeKg;
 	UseSettings();
@@ -1965,6 +2031,14 @@ void ARidePawn::Ride(float Dt)
 	if (RouteCompleteTimer > 0.f)
 	{
 		RouteCompleteTimer = FMath::Max(0.f, RouteCompleteTimer - Dt);
+	}
+	if (GraphicsNoteTimer > 0.f)
+	{
+		GraphicsNoteTimer = FMath::Max(0.f, GraphicsNoteTimer - Dt);
+	}
+	if (!Automated() || bTuneTest)
+	{
+		TuneGraphics(FApp::GetDeltaTime()); // the real frame time, whatever the ride's clock
 	}
 	if (!Track->bClosed && Distance >= Track->Length() - 400.0 && !Automated() && ContinueAfterFinish())
 	{

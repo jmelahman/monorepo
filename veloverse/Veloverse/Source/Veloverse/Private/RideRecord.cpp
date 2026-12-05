@@ -247,6 +247,7 @@ FRideProfile FRideProfile::Load()
 		O->TryGetBoolField(TEXT("bike_computer"), Profile.bBikeComputer);
 		O->TryGetBoolField(TEXT("graphs"), Profile.bGraphs);
 		O->TryGetBoolField(TEXT("fps"), Profile.bFps);
+		O->TryGetBoolField(TEXT("tune_graphics"), Profile.bTuneGraphics);
 		if (O->TryGetNumberField(TEXT("master_vol"), Value))
 		{
 			Profile.MasterVolume = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
@@ -337,6 +338,7 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("ambience_vol"), AmbienceVolume);
 	O->SetNumberField(TEXT("graphics_quality"), GraphicsQuality);
 	O->SetNumberField(TEXT("upscaling"), Upscaling);
+	O->SetBoolField(TEXT("tune_graphics"), bTuneGraphics);
 	O->SetNumberField(TEXT("pacer_mode"), PacerMode);
 	O->SetNumberField(TEXT("pacer_wkg"), PacerWkg);
 	O->SetBoolField(TEXT("pacer_dynamic"), bPacerDynamic);
