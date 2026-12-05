@@ -30,7 +30,9 @@ Fab's licence forbids republishing the Megascans outside a game.
    ask for, and the .NET desktop build tools.
 4. **Unreal Engine 5.8:** install it from the Epic Games Launcher, or build it from source. The
    default path is `C:\Program Files\Epic Games\UE_5.8`; set `UE_ROOT` (step 8) if yours differs.
-   The Linux box uses Epic's container image, so keep the two on the same 5.8 release.
+   The Linux box uses Epic's container image, so keep the two on the same 5.8 release. The launcher
+   may put it under your profile (`C:\Users\<you>\Epic Games\UE_5.8`, as on our VM), which the
+   runner's account can't read until you grant it: `icacls "<engine>" /grant "*S-1-5-20:(OI)(CI)RX"` (S-1-5-20 is `NETWORK SERVICE`).
 5. **Tools:** in PowerShell, run
    `winget install Git.Git Rclone.Rclone NSIS.NSIS`, and put NSIS on `PATH` (or leave it in
    `C:\Program Files (x86)\NSIS`, where the build also looks).
@@ -47,7 +49,10 @@ Fab's licence forbids republishing the Megascans outside a game.
 
    The script hands the key to rclone through the environment, so it never reaches a config file
    or the job log. Keep it off GitHub: the runner reads it from disk.
-7. **Runner:** register it with the organisation. Go to github.com/Veloverse, Settings, Actions,
+7. **Runner:** register it with the organisation. On our VM, unpack the runner into
+   `C:\actions-runner`, then run `scripts/windows/register-runner.sh` on the host (it needs gh's
+   `admin:org` scope). It does the rest of this step through the guest agent and never prints the
+   token. By hand: go to github.com/Veloverse, Settings, Actions,
    Runners, New runner, New self-hosted runner, Windows x64. Follow its download steps into
    `C:\actions-runner` (a short path), then configure it as a service:
 
@@ -83,6 +88,24 @@ Fab's licence forbids republishing the Megascans outside a game.
     gh api -X PUT repos/Veloverse/Veloverse/actions/permissions/fork-pr-contributor-approval \
         -f approval_policy=all_external_contributors
     ```
+
+## Our VM
+
+It's the libvirt domain `windows` on amber, from `windows-vm-create` in
+`nixos/modules/windows-vm.nix`: 10 vCPUs as one socket (Windows 11 Home uses only one socket, so
+the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB disk.
+
+- **Memory:** the VM's memory is shared memfd and can't balloon, so a build can use all 32 GiB.
+  Stop the host's Unreal editor and llama-server first, or the host runs out.
+- **Clock:** the virtual RTC runs on UTC (`<clock offset='utc'>`) and Windows reads it that way
+  (`RealTimeIsUniversal=1`), with `w32time` set to Automatic. With the RTC on host local time and
+  the guest in another time zone, the clock was hours off after a boot, and GitHub refused the
+  runner's session ("The token is not valid until ...").
+- **Guest agent:** the `org.qemu.guest_agent.0` channel and qemu-ga let the host run commands in
+  the guest as SYSTEM: `python3 -I scripts/windows/vm_exec.py [TIMEOUT_S] < script.ps1`.
+- **Isolation:** the repository is public, so the VM shares no host folders, and QEMU runs as
+  root. Don't add a writable share; if the Content should come from the host instead of R2, make
+  it a read-only virtiofs share.
 
 ## First runs
 
