@@ -222,9 +222,10 @@ const FRiderSlide RiderSlides[] = {
 	{TEXT("bike"), TEXT("Bike"), TEXT("The bike's weight"), 6.f, 20.f, 0.5f, &FRideProfile::BikeKg, true, TEXT("kg"),
 	 true},
 };
-// The welcome asks for the first three; a hint for a rider who doesn't know the number.
+// The welcome asks for the first three; a hint for a rider who doesn't know the number. The FTP's
+// is written in PaintSetUp, from the weight above it.
 const TCHAR* const SetUpHints[] = {
-	TEXT("The power you can hold for an hour. Don't know it? 180 W is common for new riders"),
+	TEXT(""),
 	TEXT("Without the bike. Sets how hard the climbs feel"),
 	TEXT("Sets your heart-rate zones. If unsure, 220 minus your age"),
 };
@@ -5303,7 +5304,16 @@ void URideMenu::PaintSetUp(FPaintContext& C) const
 		const float Cy = Ry + RowH * 0.5f;
 		const float TextW = Right - Left - SliderW - 32.f;
 		P.Text(Left, Cy - 16.f, RiderSlides[I].Name, P.Font("Bold", 20.f), Ink);
-		P.Wrap(Left, Cy + 10.f, TextW, 20.f, SetUpHints[I], P.Font("Medium", 15.f), Muted, 2);
+		FString Hint = SetUpHints[I];
+		if (I == 0)
+		{
+			const ARidePawn* R = M->Rider();
+			const float Kg = R && R->Profile.WeightKg > 20.f ? R->Profile.WeightKg : 80.f;
+			Hint = FString::Printf(
+			    TEXT("The power you can hold for an hour. If you don't know, %d W is a rough estimate"),
+			    FMath::RoundToInt(SuggestedFtp(Kg)));
+		}
+		P.Wrap(Left, Cy + 10.f, TextW, 20.f, Hint, P.Font("Medium", 15.f), Muted, 2);
 		PaintRiderSlider(C, I, Right - SliderW, Cy, SliderW);
 		if (I < 2)
 		{
