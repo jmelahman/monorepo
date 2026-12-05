@@ -1214,11 +1214,9 @@ void ARidePawn::ReadCommandLine()
 	FParse::Value(Line, TEXT("RideFtp="), Ftp);
 	bSway = FParse::Param(Line, TEXT("RideSway"));
 	Ftp = FMath::Max(Ftp, 50.f);
-#if UE_BUILD_SHIPPING
-	FString Source = TEXT("ble");
-#else
-	FString Source = TrainerSources[0];
-#endif
+	// A real trainer by default, in every build (the user, 4 Dec: "default real training"); test
+	// rides (-RideWatts, -RideShots, ...) pedal the simulated one. -RideTrainer= picks either.
+	FString Source = Automated() ? TrainerSources[0] : FString(TEXT("ble"));
 	FParse::Value(Line, TEXT("RideTrainer="), Source);
 	UseTrainer(TrainerSources.Contains(Source) ? Source : TrainerSources[0]);
 	FString WorkoutName;

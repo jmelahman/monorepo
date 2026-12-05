@@ -19,6 +19,8 @@
 
 #if PLATFORM_LINUX
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -382,6 +384,52 @@ std::string ToHex(const Veloverse::Ble::Bytes& Data)
 	return Out;
 }
 
+#if PLATFORM_LINUX
+// The interfaces' own IPv4 addresses, best first: a private LAN range on a physical-looking
+// interface, then any other non-loopback one. Container and VM bridges (docker0, br-*, virbr*,
+// veth*) come last: a phone can't reach them.
+static FString BestInterfaceIp()
+{
+	ifaddrs* List = nullptr;
+	if (getifaddrs(&List) != 0)
+	{
+		return FString();
+	}
+	FString Best;
+	int BestRank = -1;
+	for (ifaddrs* It = List; It; It = It->ifa_next)
+	{
+		if (!It->ifa_addr || It->ifa_addr->sa_family != AF_INET || !(It->ifa_flags & IFF_UP) ||
+		    (It->ifa_flags & IFF_LOOPBACK))
+		{
+			continue;
+		}
+		const uint32 Ip = ntohl(reinterpret_cast<sockaddr_in*>(It->ifa_addr)->sin_addr.s_addr);
+		const std::string Name = It->ifa_name ? It->ifa_name : "";
+		const bool bVirtual = Name.rfind("docker", 0) == 0 || Name.rfind("br-", 0) == 0 ||
+		                      Name.rfind("virbr", 0) == 0 || Name.rfind("veth", 0) == 0;
+		const bool bPrivate = (Ip >> 24) == 10 || (Ip >> 16) == 0xC0A8 || (Ip >> 20) == 0xAC1;
+		const bool bLinkLocal = (Ip >> 16) == 0xA9FE;
+		const int Rank = bVirtual || bLinkLocal ? 0 : (bPrivate ? 2 : 1);
+		if (Rank > BestRank)
+		{
+			char Buf[INET_ADDRSTRLEN] = {};
+			if (inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(It->ifa_addr)->sin_addr, Buf,
+			              sizeof(Buf)))
+			{
+				Best = UTF8_TO_TCHAR(Buf);
+				BestRank = Rank;
+			}
+		}
+	}
+	freeifaddrs(List);
+	return Best;
+}
+#endif
+
+// The address a phone on the same network can reach. The route to a public address names the
+// LAN interface; with no default route (offline, or a VPN or firewall in the way) the
+// interfaces themselves are listed. "localhost" only when there is no network at all.
 FString DetectLanIp()
 {
 #if PLATFORM_LINUX
@@ -396,7 +444,9 @@ FString DetectLanIp()
 		{
 			sockaddr_in Local{};
 			socklen_t Len = sizeof(Local);
-			if (getsockname(Fd, reinterpret_cast<sockaddr*>(&Local), &Len) == 0)
+			if (getsockname(Fd, reinterpret_cast<sockaddr*>(&Local), &Len) == 0 &&
+			    Local.sin_addr.s_addr != htonl(INADDR_ANY) &&
+			    (ntohl(Local.sin_addr.s_addr) >> 24) != 127)
 			{
 				char Buf[INET_ADDRSTRLEN] = {};
 				if (inet_ntop(AF_INET, &Local.sin_addr, Buf, sizeof(Buf)))
@@ -407,6 +457,11 @@ FString DetectLanIp()
 			}
 		}
 		close(Fd);
+	}
+	const FString FromInterfaces = BestInterfaceIp();
+	if (!FromInterfaces.IsEmpty())
+	{
+		return FromInterfaces;
 	}
 #endif
 	return TEXT("localhost");
