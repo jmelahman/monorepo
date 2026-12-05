@@ -5272,8 +5272,7 @@ void URideMenu::PaintSetUp(FPaintContext& C) const
 	P.Text(Left, Y + 50.f, TEXT("BEFORE YOUR FIRST RIDE"), P.Font("Bold", 14.f), C.Accent);
 	P.Text(Left, Y + 104.f, TEXT("Welcome to Veloverse"), P.Serif(44.f), Ink);
 	P.Wrap(Left, Y + 148.f, Right - Left, 26.f,
-	       TEXT("They set how hard the climbs feel, your training zones and "
-	                   "your workouts. Change them anytime in Settings."),
+	       TEXT("Three numbers to fit the ride to you. Change them anytime in Settings."),
 	       P.Font("Medium", 17.f), Soft, 2);
 
 	float Ry = Y + 220.f;
