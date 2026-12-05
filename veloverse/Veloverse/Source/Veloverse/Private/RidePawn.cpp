@@ -877,11 +877,14 @@ void ARidePawn::TuneGraphics(float Dt)
 	{
 		return;
 	}
-	int32 Quality = Profile.GraphicsQuality;
-	if (bTuneTest && Automated())
+	if (bTuneTest && Automated() && !bTuneSeeded)
 	{
-		Quality = UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel();
+		// A test ride starts from its -RideQuality preset, read once: after the tuner sets an
+		// upscaling, the engine reads the mix back as custom (-1).
+		Profile.GraphicsQuality = UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel();
+		bTuneSeeded = true;
 	}
+	const int32 Quality = Profile.GraphicsQuality;
 	if (Quality < 0)
 	{
 		Profile.bTuneGraphics = bTuneTest = false; // custom detail: the rider's own

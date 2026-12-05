@@ -184,6 +184,7 @@ public:
 	// hold about 30 fps (QualityTuner.h), with a note on the HUD when it changes.
 	Veloverse::FQualityTuner Tuner;
 	bool bTuneTest = false; // -RideTune: tune in an automated ride too, from its -RideQuality
+	bool bTuneSeeded = false; // the test ride's starting preset has been read
 	float GraphicsNoteTimer = 0.f;
 	FString GraphicsNote;
 	void TuneGraphics(float Dt);
