@@ -109,7 +109,6 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
   limit on building here, not on the world.
 - **Far canopy:** "Grass canopy start/span/share" on MI_ClimbGround tints the Grass layer's
   ground toward the blades' colour past the cull.
-
 - **Packages build grass maps at runtime** (`grass.GrassMap.UseRuntimeGeneration=1` in
   DefaultEngine.ini, 4 Dec). The cook kept serialized maps for 1 tile in 5, and a cooked game
   without runtime generation never rebuilds missing maps, so the package grew no landscape grass
