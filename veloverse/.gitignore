@@ -5,3 +5,10 @@ __pycache__/
 # Local planning artifacts
 plans/
 .claude/settings.local.json
+
+# Generated: QA stills, Blender kit output (scripts/build_*_kit.py), and the
+# Freesound beds prepare_audio.py makes (credited in Content/Audio/CREDITS.txt, kept off
+# the public repo).
+/out/
+/assets/
+/Veloverse/Content/Audio/*.wav
