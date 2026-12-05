@@ -14,6 +14,15 @@ res=${OC_RES:-1920x1080}
 ride=(-RideWatts="${1:-220}" -RideShots="${2:-10,40,80}" -RideStart="${3:-0}" -RideShotDir="$OUT")
 [ -n "${OC_TOUR:-}" ] && ride=(-RideTour="$OUT")
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
+# The engine saves the live scalability to the editor's GameUserSettings.ini as the game exits, so
+# a test ride on another preset (or one the graphics suggestion stepped) would leave it for the
+# next on-screen play.sh. Put the player's copy back afterwards.
+gus=/workspace/ue/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
+if [ -f "$gus" ]; then
+	gus_keep=$(mktemp)
+	cp -p "$gus" "$gus_keep"
+	trap 'cp -p "$gus_keep" "$gus"; rm -f "$gus_keep"' EXIT
+fi
 cvars=${OC_CVARS:+-dpcvars=${OC_CVARS//;/,}}
 # shellcheck disable=SC2024,SC2086 # the log is written as the caller; cvars is empty or one word
 timeout "${OC_TIMEOUT:-900}" sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 \
