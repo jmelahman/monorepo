@@ -1,0 +1,69 @@
+#!/bin/bash
+# QA rides in the packaged game (out/package_snap): launches each route from a point every
+# OC_STEP km (default 2.5), rides at OC_WATTS (default 300) and takes HUD stills at OC_SHOTS seconds
+# (default "6,15"), offscreen at 1920x1080 on a fresh HOME. Keeps the stills as
+# out/pkg_qa/<tag>/<route>_<metres>_<n>.png, each run's log, and runs.txt with each shot's km,
+# the texture pool and any errors.
+#   scripts/pkg_ride_qa.sh TAG
+#   OC_ROUTES="grand" OC_STEP=1000 OC_WATTS=1500 OC_SHOTS="10,25,40,55" scripts/pkg_ride_qa.sh TAG
+# OC_STEP above the route's length rides it once from the start. Stop the editor first.
+set -u
+tag=${1:?usage: pkg_ride_qa.sh TAG}
+GAME=/workspace/ue/out/package_snap/Linux/VeloverseUE/Binaries/Linux/VeloverseUE
+OUT=/workspace/ue/out/pkg_qa/$tag
+[ -x "$GAME" ] || {
+	echo "no package at $GAME"
+	exit 1
+}
+if pgrep -x UnrealEditor >/dev/null || pgrep -x VeloverseUE >/dev/null; then
+	echo "another Unreal is running"
+	exit 1
+fi
+mkdir -p "$OUT" && chmod a+rwx "$OUT"
+
+# key, title, length in km (as in pkg_bench.sh)
+routes=(
+	"harbor|Harbor & Viaduct Loop|8.9"
+	"greenwood|Greenwood Forest Loop|25.4"
+	"moor|Moor & Sea Cliffs|19.5"
+	"vael|Vael Alpine Loop|18.9"
+	"frostholm|Frostholm Snow Loop|16.1"
+	"grand|The Grand Tour|74.0"
+	"mainland|Mainland Classic|51.5"
+	"pass|Vael & Frostholm Pass|40.4"
+)
+want=" ${OC_ROUTES:-harbor greenwood moor vael frostholm grand mainland pass} "
+step=${OC_STEP:-2.5}
+shots=${OC_SHOTS:-6,15}
+last=${shots##*,}
+
+for entry in "${routes[@]}"; do
+	IFS='|' read -r key title km <<<"$entry"
+	[[ $want == *" $key "* ]] || continue
+	while read -r -u 3 metres; do
+		name=${key}_$(printf %05d "$metres")
+		home=$OUT/home_$name
+		shotdir=$OUT/shots_$name
+		rm -rf "$home" "$shotdir" && mkdir -p "$home/.config" "$shotdir" && chown -R ue4:ue4 "$home" "$shotdir"
+		# shellcheck disable=SC2024 # the log is written as the caller
+		timeout "$(awk -v l="$last" 'BEGIN { printf "%d", l + 120 }')" sudo -u ue4 \
+			env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+			"$GAME" VeloverseUE -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
+			-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts="${OC_WATTS:-300}" \
+			-RideQuality="${OC_QUALITY:-2}" -RideShots="$shots" -RideShotDir="$shotdir" -log -stdout \
+			>"$OUT/$name.log" 2>&1 </dev/null
+		status=$?
+		n=0
+		for f in "$shotdir"/ride_*.png; do
+			[ -e "$f" ] || continue
+			mv "$f" "$OUT/${name}_$(basename "$f" .png | cut -c6-).png"
+			n=$((n + 1))
+		done
+		rm -rf "$home" "$shotdir"
+		{
+			echo "$name exit $status, $n stills"
+			grep -a -oE "RIDE shot .*" "$OUT/$name.log" | sed -E 's|RIDE shot [^ ]*/|  |'
+			grep -a -E "Fatal|Ensure|Error:|Assertion" "$OUT/$name.log" | cut -c1-200 | head -5
+		} | tee -a "$OUT/runs.txt"
+	done 3< <(awk -v k="$km" -v s="$step" 'BEGIN { for (m = 0; m < k * 1000; m += s * 1000) printf "%d\n", m }')
+done
