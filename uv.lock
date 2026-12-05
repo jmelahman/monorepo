@@ -3,6 +3,20 @@ revision = 5
 requires-python = ">=3.13"
 
 [[package]]
+name = "agentic-kanban"
+version = "1.10.2"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/ab/77e404583741ce03acbff0160a85e9eb3c6a104135e88d10e0f8aff00dee/agentic_kanban-1.10.2-py3-none-any.whl", hash = "sha256:9d5153d3217ba3e14694d5c94cc2f4d8c5ecca9e390043ecc3344cc71e2d01fa", size = 18078903, upload-time = "2026-11-02T19:04:27.12Z" },
+    { url = "https://files.pythonhosted.org/packages/37/80/054f530564369e12c5fa5e46b250a869479d5a78a6689085ce8aeae6c3b2/agentic_kanban-1.10.2-py3-none-macosx_11_0_arm64.whl", hash = "sha256:63d9856c1c91cd660fd1e902529743fc926f98db2667c87d1025a0a6dde33bd6", size = 17599378, upload-time = "2026-11-02T19:04:30.121Z" },
+    { url = "https://files.pythonhosted.org/packages/52/87/015bacfab4150a4d10c6529bced61515bff16266650d83df759da95518e3/agentic_kanban-1.10.2-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:fbaef33393cfe6b7102b87b671f8f8510e7ae79051d7cc2f5bb9f6a4d5964d78", size = 18147831, upload-time = "2026-11-02T19:04:32.363Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/5a/1b6ebd4b22ef7b0423fb1af5cc7e31a24f320a87abe8d375605fdad177ac/agentic_kanban-1.10.2-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:72b4d607b8402248c9f25d38e011ca87c9da0882da1bde792b023b1192181f6c", size = 17027207, upload-time = "2026-11-02T19:04:35.19Z" },
+    { url = "https://files.pythonhosted.org/packages/00/26/fe40f737ca84262debfe28acca6d4cb0682a4ad0cbd712fbafc6b9f343f7/agentic_kanban-1.10.2-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:ebbbefa55018d56a6b1f3b399d147874f2240c6b30edc8e8fa679b572f14c6e7", size = 18078922, upload-time = "2026-11-02T19:04:37.445Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/e6/889cf49967d14429fca678ca981838330030095335ca829c1a3f8cfd375d/agentic_kanban-1.10.2-py3-none-win_amd64.whl", hash = "sha256:60330d3c2fb61aa1f40753844c0a8e5674ffe9ec9295b2617034115fb229a2a1", size = 18223110, upload-time = "2026-11-02T19:04:39.818Z" },
+    { url = "https://files.pythonhosted.org/packages/05/e7/238b87410901de67bae05575a32c1fc36ecc1be878b91148b13d3c153692/agentic_kanban-1.10.2-py3-none-win_arm64.whl", hash = "sha256:cfef560c00c3b909363303e415fdab234fee0fbed3159b0c5c9b801cc3504823", size = 17056325, upload-time = "2026-11-02T19:04:42.192Z" },
+]
+
+[[package]]
 name = "beautifulsoup4"
 version = "4.15.0"
 source = { registry = "https://pypi.org/simple" }
@@ -91,6 +105,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "agentic-kanban" },
     { name = "beautifulsoup4" },
     { name = "git-orchard" },
     { name = "hatchling" },
@@ -108,6 +123,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agentic-kanban", specifier = ">=1.8.2" },
     { name = "beautifulsoup4", specifier = ">=4.13.0" },
     { name = "git-orchard", specifier = ">=1.3.0" },
     { name = "hatchling", specifier = ">=1.27.0" },
