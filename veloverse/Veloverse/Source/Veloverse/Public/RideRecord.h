@@ -10,9 +10,17 @@
 
 #include <vector>
 
+// The FTP the welcome suggests for a rider's weight: 2.2 W per kg, and at least 180 W, to the
+// FTP slider's 5 W. Set low, so a beginner who doesn't know their number isn't given workouts and
+// climbs they can't hold.
+inline float SuggestedFtp(float WeightKg)
+{
+	return FMath::Max(180.f, FMath::RoundToFloat(2.2f * WeightKg / 5.f) * 5.f);
+}
+
 struct FRideProfile
 {
-	float Ftp = 250.f;     // W
+	float Ftp = 180.f;     // W: SuggestedFtp of the weight below
 	float WeightKg = 80.f; // the rider
 	float BikeKg = 10.f;
 	int64 Xp = 0;                // points from every ride, toward levels (Progress.h)

@@ -224,7 +224,7 @@ const FRiderSlide RiderSlides[] = {
 };
 // The welcome asks for the first three; a hint for a rider who doesn't know the number.
 const TCHAR* const SetUpHints[] = {
-	TEXT("The power you can hold for an hour. If unsure, about 2.5 W per kg"),
+	TEXT("The power you can hold for an hour. Unsure? Keep the suggestion: 2.2 W/kg, at least 180 W"),
 	TEXT("Without the bike. Sets how hard the climbs feel"),
 	TEXT("Sets your heart-rate zones. If unsure, 220 minus your age"),
 };
@@ -5235,6 +5235,12 @@ void URideMenu::PaintRiderSlider(FPaintContext& C, int32 Which, float X, float C
 		if (ARidePawn* R = M->Rider())
 		{
 			FRideProfile Changed = R->Profile;
+			// In the welcome, an FTP still at the suggestion for the old weight follows the new one.
+			if (Sp->Field == &FRideProfile::WeightKg && M->NeedsSetUp() &&
+			    FMath::IsNearlyEqual(Changed.Ftp, SuggestedFtp(Changed.WeightKg)))
+			{
+				Changed.Ftp = SuggestedFtp(NewValue);
+			}
 			if (Sp->Field)
 			{
 				Changed.*(Sp->Field) = NewValue;
