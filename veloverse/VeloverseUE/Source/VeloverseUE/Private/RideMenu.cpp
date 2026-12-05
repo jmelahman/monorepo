@@ -139,8 +139,8 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 void URideMenu::Show(ERideMenuPage Page)
 {
 	ARidePawn* Pawn = Rider();
-	// A first run asks for the rider's FTP and weight before anything else, once.
-	if (Page == ERideMenuPage::Start && !bWelcome && !FRideProfile::Saved())
+	// A first run asks for the rider's FTP, weight and max heart rate before anything else, once.
+	if (Page == ERideMenuPage::Start && !bWelcome && NeedsSetUp())
 	{
 		bWelcome = true;
 		Page = ERideMenuPage::Settings;
@@ -213,9 +213,9 @@ void URideMenu::Show(ERideMenuPage Page)
 void URideMenu::SetTab(ERideSettingsTab Now)
 {
 	// A first run's profile is kept as the rider leaves its tab, so the welcome shows once.
-	if (ARidePawn* Pawn = Rider(); Pawn && Tab == ERideSettingsTab::Rider && Now != Tab && !FRideProfile::Saved())
+	if (Tab == ERideSettingsTab::Rider && Now != Tab)
 	{
-		Pawn->SetProfile(Pawn->Profile);
+		FinishSetUp();
 	}
 	Tab = Now;
 	Focus = DefaultFocus();
@@ -308,11 +308,25 @@ void URideMenu::GoBack()
 // Leaving the rider's settings: a first run's profile is kept as it stands, so the welcome shows once.
 void URideMenu::LeaveRider()
 {
-	if (ARidePawn* Pawn = Rider(); Pawn && !FRideProfile::Saved())
-	{
-		Pawn->SetProfile(Pawn->Profile);
-	}
+	FinishSetUp();
 	Show(Back);
+}
+
+bool URideMenu::NeedsSetUp() const
+{
+	const ARidePawn* Pawn = Rider();
+	return Pawn ? !Pawn->Profile.bSetUp : !FRideProfile::Saved();
+}
+
+// The welcome is done: the rider's values as they stand are kept, and it won't show again.
+void URideMenu::FinishSetUp()
+{
+	if (ARidePawn* Pawn = Rider(); Pawn && !Pawn->Profile.bSetUp)
+	{
+		FRideProfile Changed = Pawn->Profile;
+		Changed.bSetUp = true;
+		Pawn->SetProfile(Changed);
+	}
 }
 
 void URideMenu::ReadWorkouts(float RiderFtp)
@@ -1599,6 +1613,25 @@ void URideMenu::FillReview(const std::vector<Veloverse::FSample>& Samples)
 	Review.Traces = Veloverse::Traces(Samples, 240);
 	Review.HeartSeconds = Veloverse::HeartZoneSeconds(Samples, Review.MaxHeartRate);
 	Review.Cadence = Veloverse::CadenceHistogram(Samples, 60.0, 110.0, 5.0);
+	// The chart's curve: 40 durations a step apart in log time from 5 s to an hour (or the ride),
+	// so it bends as the efforts do instead of joining five dots with straight lines (the user, 4 Dec:
+	// "the power curve is linear").
+	// The chart's dots (5 s, 1, 5, 20 and 60 min) are among the durations, so the line meets them.
+	Review.Curve.Reset();
+	const int32 Longest = FMath::Min(3600, static_cast<int32>(Samples.size()));
+	TArray<int32> Durations = {5, 60, 300, 1200, 3600};
+	for (int32 I = 0; I <= 40; ++I)
+	{
+		Durations.AddUnique(FMath::RoundToInt32(5.0 * FMath::Pow(720.0, I / 40.0)));
+	}
+	Durations.Sort();
+	for (const int32 Sec : Durations)
+	{
+		if (Sec <= Longest)
+		{
+			Review.Curve.Add(FVector2D(Sec, Veloverse::BestAverage(Samples, static_cast<std::size_t>(Sec))));
+		}
+	}
 	// Against the rides before it: a best ever, or the best in 90 days.
 	const Veloverse::FCurve Curve = Veloverse::PowerCurve(Samples);
 	Veloverse::FCurve Ever = {}, Recent = {};

@@ -18,12 +18,16 @@ struct FRideProfile
 	int64 Xp = 0;                // points from every ride, toward levels (Progress.h)
 	FString Theme = TEXT("Ember"); // the HUD colour, one of the unlocked Progress.h themes
 	int32 MaxHeartRate = 190;      // bpm, for heart-rate zones (RideReview.h)
+	// The rider has been through the welcome (FTP, weight, max heart rate) once. Its own flag, not
+	// the profile file: first-launch quality detection saves the profile before the welcome, and a
+	// profile from an older build never had the welcome.
+	bool bSetUp = false;
 
 	// The settings that ride with the rider (the screen's own are in GameUserSettings.ini).
 	bool bImperial = false;    // miles, mph and feet (Units.h)
 	float Fov = 61.f;          // the view's width, degrees: a 20 mm lens
 	float HudScale = 100.f;    // on-screen HUD & dock scale, % of 0.90x base (70..125)
-	float Difficulty = 100.f;  // the share of the road's gradient the trainer gives, %
+	float Difficulty = 50.f;   // the share of the road's gradient the trainer gives, %
 	bool bErg = true;          // a workout's targets go to the trainer
 	int32 Weather = 0;         // 0 the route's own, 1 clear, 2 overcast, 3 rain
 	int32 TimeOfDay = 0;       // 0 the route's own, 1 morning, 2 midday, 3 evening

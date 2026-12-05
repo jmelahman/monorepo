@@ -194,6 +194,7 @@ FRideProfile FRideProfile::Load()
 		}
 		O->TryGetBoolField(TEXT("imperial"), Profile.bImperial);
 		O->TryGetBoolField(TEXT("erg"), Profile.bErg);
+		O->TryGetBoolField(TEXT("set_up"), Profile.bSetUp);
 		if (O->TryGetNumberField(TEXT("fov"), Value))
 		{
 			Profile.Fov = FMath::Clamp(static_cast<float>(Value), 45.f, 100.f);
@@ -202,7 +203,9 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.HudScale = FMath::Clamp(static_cast<float>(Value), 70.f, 125.f);
 		}
-		if (O->TryGetNumberField(TEXT("difficulty"), Value))
+		// A profile from before the welcome (no "set_up") holds the old 100% default, not a choice:
+		// it starts again at 50%.
+		if (O->TryGetNumberField(TEXT("difficulty"), Value) && O->HasField(TEXT("set_up")))
 		{
 			Profile.Difficulty = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
 		}
@@ -314,6 +317,7 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("max_bpm"), MaxHeartRate);
 	O->SetBoolField(TEXT("imperial"), bImperial);
 	O->SetBoolField(TEXT("erg"), bErg);
+	O->SetBoolField(TEXT("set_up"), bSetUp);
 	O->SetNumberField(TEXT("fov"), Fov);
 	O->SetNumberField(TEXT("hud_scale"), HudScale);
 	O->SetNumberField(TEXT("difficulty"), Difficulty);

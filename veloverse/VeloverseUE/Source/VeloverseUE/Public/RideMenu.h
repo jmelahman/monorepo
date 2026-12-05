@@ -221,6 +221,7 @@ private:
 		int32 Xp = 0;
 		Veloverse::FSummary Summary;
 		Veloverse::FTraces Traces;
+		TArray<FVector2D> Curve; // (seconds, best average watts) at log-spaced durations, for the chart
 		TArray<TPair<float, FString>> IslandSpans; // where each island starts, as shares of the ride
 		std::array<double, 5> HeartSeconds = {};
 		Veloverse::FCadenceBands Cadence;
@@ -317,6 +318,8 @@ private:
 	ARidePawn* Rider() const;
 	void GoBack();
 	void LeaveRider();
+	bool NeedsSetUp() const; // the welcome hasn't been done: FTP, weight and max heart rate
+	void FinishSetUp();
 	void ReadWorkouts(float RiderFtp);
 	void StepWorkout(int32 Step);
 	FString DraftTitle() const;

@@ -55,6 +55,62 @@ void Stat(const FPainter& P, float X, float Y, const FString& Value, const FStri
 	Label(P, X, Y + 28.f, Name);
 }
 
+// A smooth line through points in X order: a monotone cubic (Fritsch-Carlson), so it never
+// overshoots between them the way a plain spline would, sampled every Step px. Power curves only
+// fall with duration, and drawn as straight segments they read as a stack of lines.
+TArray<FVector2f> Smooth(const TArray<FVector2f>& Pts, float Step = 3.f)
+{
+	const int32 N = Pts.Num();
+	if (N < 3)
+	{
+		return Pts;
+	}
+	TArray<float> D, M;
+	D.SetNum(N - 1);
+	M.SetNum(N);
+	for (int32 I = 0; I < N - 1; ++I)
+	{
+		D[I] = (Pts[I + 1].Y - Pts[I].Y) / FMath::Max(Pts[I + 1].X - Pts[I].X, 1e-3f);
+	}
+	M[0] = D[0];
+	M[N - 1] = D[N - 2];
+	for (int32 I = 1; I < N - 1; ++I)
+	{
+		M[I] = D[I - 1] * D[I] <= 0.f ? 0.f : (D[I - 1] + D[I]) * 0.5f;
+	}
+	for (int32 I = 0; I < N - 1; ++I)
+	{
+		if (FMath::IsNearlyZero(D[I]))
+		{
+			M[I] = M[I + 1] = 0.f;
+			continue;
+		}
+		const float A = M[I] / D[I], B = M[I + 1] / D[I], R = A * A + B * B;
+		if (R > 9.f)
+		{
+			const float T = 3.f / FMath::Sqrt(R);
+			M[I] = T * A * D[I];
+			M[I + 1] = T * B * D[I];
+		}
+	}
+	TArray<FVector2f> Out;
+	for (int32 I = 0; I < N - 1; ++I)
+	{
+		const FVector2f P0 = Pts[I], P1 = Pts[I + 1];
+		const float H = FMath::Max(P1.X - P0.X, 1e-3f);
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt32(H / Step));
+		for (int32 K = 0; K < Steps; ++K)
+		{
+			const float T = K / static_cast<float>(Steps), T2 = T * T, T3 = T2 * T;
+			const float Y = (2 * T3 - 3 * T2 + 1) * P0.Y + (T3 - 2 * T2 + T) * H * M[I] + (-2 * T3 + 3 * T2) * P1.Y +
+			                (T3 - T2) * H * M[I + 1];
+			Out.Add(FVector2f(P0.X + T * H, Y));
+		}
+	}
+	Out.Add(Pts.Last());
+	return Out;
+}
+
 // Values evenly across X..X+Wd, Lo at the bottom of the box and Hi at its top.
 template <typename T>
 TArray<FVector2f> Plot(const T& Values, int32 N, float X, float Y, float Wd, float H, double Lo, double Hi,
@@ -1089,26 +1145,6 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 	PaintHeader(C, TEXT("Trainer and sensors"));
 	const ITrainer* T = Pawn ? Pawn->CurrentTrainer() : nullptr;
 
-#if !UE_BUILD_SHIPPING
-	// Where power comes from, for testing without a trainer: only Bluetooth ships.
-	if (Pawn)
-	{
-		const TArray<FString> Options = {TEXT("Simulated"), TEXT("Bluetooth")};
-		const float Wd = C.SegmentedWidth(Options, 15.f, 110.f);
-		Label(P, C.W - 64.f - Wd, 40.f, TEXT("Source (development builds)"));
-		C.Segmented(TEXT("source"), C.W - 64.f - Wd, 50.f, Options,
-		            ARidePawn::TrainerSources.IndexOfByKey(Pawn->TrainerSource),
-		            [M](int32 I)
-		            {
-			            if (ARidePawn* R = M->Rider(); R && ARidePawn::TrainerSources.IsValidIndex(I))
-			            {
-				            R->UseTrainer(ARidePawn::TrainerSources[I]);
-			            }
-		            },
-		            40.f, 15.f, 110.f);
-	}
-#endif
-
 	const float Wd = 880.f, X = (C.W - Wd) * 0.5f;
 	float Y = 200.f;
 	const TArray<FSensor> Sensors = T ? T->Sensors() : TArray<FSensor>();
@@ -1246,6 +1282,28 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 	C.Button(TEXT("routes"), X + Wd - Bw, Y, Bw, 68.f, Cta, EButton::Primary,
 	         [M, bBefore] { bBefore ? M->Show(ERideMenuPage::Routes) : M->GoBack(); },
 	         bBefore ? Icons::Arrow : nullptr, 26.f, true, 14.f, true);
+
+#if !UE_BUILD_SHIPPING
+	// The simulated trainer, for testing without one: a quiet link at the foot of the page, not a
+	// switch at its top (the user, 4 Dec: "make the simulated trainer a little harder to find").
+	if (Pawn)
+	{
+		const bool bSim = Pawn->TrainerSource == ARidePawn::TrainerSources[0];
+		const FString Link = bSim ? TEXT("Riding the simulated trainer · use Bluetooth")
+		                          : TEXT("No trainer? Ride a simulated one");
+		const FSlateFontInfo F = P.Font("Medium", 13.f);
+		const float Lw = P.Width(Link, F) + 8.f, Ly = Y + 96.f;
+		const float L = C.Lift(TEXT("sim_link"));
+		P.Text(X, Mid(Ly + 12.f, 13.f), Link, F, bSim ? Soft : InkA(0.32f + 0.4f * L));
+		C.Hit(TEXT("sim_link"), X - 4.f, Ly, Lw, 24.f).OnClick = [M, bSim]
+		{
+			if (ARidePawn* R = M->Rider())
+			{
+				R->UseTrainer(ARidePawn::TrainerSources[bSim ? 1 : 0]);
+			}
+		};
+	}
+#endif
 }
 
 // ---- Settings ------------------------------------------------------------------------------------
@@ -1485,11 +1543,11 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	}
 	else if (Tab == ERideSettingsTab::Rider && Pawn)
 	{
-		if (bWelcome || !FRideProfile::Saved())
+		if (bWelcome || NeedsSetUp())
 		{
 			P.Wrap(Left, Y + 8.f, FMath::Min(Right - Left, 900.f), 24.f,
-			       TEXT("Welcome to Veloverse. Set your FTP and weight first: your weight sets how hard the climbs are, "
-			            "and FTP sets the power zones, the workouts and the training load."),
+			       TEXT("Welcome to Veloverse. Set your FTP, weight and max heart rate first: they set how hard the "
+			            "climbs are, your power and heart-rate zones, and the workouts."),
 			       P.Font("Medium", 17.f), C.Accent, 2);
 			Y += 56.f;
 		}
@@ -1509,10 +1567,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			 false, TEXT("W"), false},
 			{TEXT("weight"), TEXT("Weight"), TEXT("Yours: it sets how hard the climbs are"), 40.f, 150.f, 0.5f,
 			 &FRideProfile::WeightKg, true, TEXT("kg"), true},
-			{TEXT("bike"), TEXT("Bike"), TEXT("The bike's weight"), 6.f, 20.f, 0.5f, &FRideProfile::BikeKg,
-			 true, TEXT("kg"), true},
 			{TEXT("maxhr"), TEXT("Max heart rate"), TEXT("Sets the heart-rate zones"), 150.f, 215.f, 1.f, nullptr,
 			 false, TEXT("bpm"), false},
+			{TEXT("bike"), TEXT("Bike"), TEXT("The bike's weight"), 6.f, 20.f, 0.5f, &FRideProfile::BikeKg,
+			 true, TEXT("kg"), true},
 		};
 		for (const FSlide& S : Slides)
 		{
@@ -1581,7 +1639,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			}
 			X += 52.f;
 		}
-		if (!FRideProfile::Saved())
+		if (NeedsSetUp())
 		{
 			C.Button(TEXT("done"), Right - 220.f, 940.f, 220.f, 56.f, TEXT("Done"), EButton::Primary,
 			         [M] { M->LeaveRider(); }, Icons::Check);
@@ -1950,7 +2008,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 				Out.Add(FVector2f(CurveXOf(Veloverse::CurveDurations[I]), Base - static_cast<float>(Curve[I] / Top) * Ch));
 			}
 		}
-		return Out;
+		return Smooth(Out);
 	};
 	P.Dashed(CurveLine(CurveAll), Muted, 2.f, 6.f, 4.f);
 	const TArray<FVector2f> Recent = CurveLine(Curve90);
@@ -2431,7 +2489,11 @@ void URideMenu::PaintReview(FPaintContext& C) const
 
 	// Scrollable right-hand detail viewport (totals, traces, power zones, HR/cadence, best efforts).
 	const float DetailW = FMath::Max(RightEdge - X0, 420.f);
-	const float ScrollTop = bAfterRide ? 176.f : 216.f;
+	// In the history the date and XP line sits under the title (baseline ~200): the totals start
+	// 32 px lower than they used to, so the viewport's top no longer clips their figures (the user,
+	// 4 Dec: "the top bar is clipped by the timestamp + xp element").
+	const float HistoryDrop = bAfterRide ? 0.f : 32.f;
+	const float ScrollTop = bAfterRide ? 176.f : 222.f;
 	const float ScrollBottom = 1044.f;
 	const float ScrollH = ScrollBottom - ScrollTop;
 	const float ScrollY = FMath::Clamp(ReviewScroll, 0.f, FMath::Max(ReviewScrollMax, 0.f));
@@ -2462,7 +2524,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const int32 TotalCols = bWrapTotals ? 4 : 8;
 	const float Tcw = DetailW / static_cast<float>(TotalCols);
 	const float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
-	float CurY = (bAfterRide ? 214.f : 234.f) - ScrollY;
+	float CurY = (bAfterRide ? 214.f : 234.f) + HistoryDrop - ScrollY;
 
 	// FTP auto-detection banner on newly finished rides when 95% of 20-min best exceeds current FTP by >= 3 W.
 	float FtpBannerShift = 0.f;
@@ -2505,7 +2567,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		const int32 RowIdx = I / TotalCols;
 		Stat(P, X0 + Col * Tcw, CurY + RowIdx * 76.f, Row[I].Value, Row[I].Unit, Row[I].Name, StatSz);
 	}
-	const float TracesTop = (bWrapTotals ? 364.f : 288.f) + FtpBannerShift - ScrollY;
+	const float TracesTop = (bWrapTotals ? 364.f : 288.f) + FtpBannerShift + HistoryDrop - ScrollY;
 
 	// The traces along the ride.
 	const float Tx = X0, Tw2 = DetailW;
@@ -2801,13 +2863,18 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			}
 		}
 		TArray<FVector2f> Pts;
-		for (int32 I = 0; I < 5; ++I)
+		for (const FVector2D& D : Review.Curve)
+		{
+			Pts.Add(FVector2f(CurveXOf(D.X), Base - static_cast<float>(FMath::Min(D.Y / Top, 1.0)) * Ch));
+		}
+		for (int32 I = 0; I < 5 && Review.Curve.Num() == 0; ++I) // a ride with no samples on disk
 		{
 			if (S.Best[I] > 0.0)
 			{
 				Pts.Add(FVector2f(CurveXOf(Ticks[I]), Base - static_cast<float>(S.Best[I] / Top) * Ch));
 			}
 		}
+		Pts = Smooth(Pts);
 		if (Pts.Num() >= 2)
 		{
 			P.Area(Pts, Base, WithAlpha(C.Accent, 0.16f));
