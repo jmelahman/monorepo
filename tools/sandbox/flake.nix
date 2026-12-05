@@ -39,13 +39,14 @@
 
       play = pkgs.writeShellApplication {
         name = "play";
-        runtimeInputs = [ pkgs.bubblewrap pkgs.coreutils pkgs.gnused wine ];
+        runtimeInputs = [ pkgs.bubblewrap pkgs.coreutils pkgs.gnused pkgs.socat wine ];
         text = ''
           LIBPATH="${pkgs.lib.makeLibraryPath runtimeLibs}"
           LOADER="${pkgs.glibc}/lib/ld-linux-x86-64.so.2"
           WINE_BIN="${wine}/bin"
           SH="${pkgs.bash}/bin/sh"
           COREUTILS="${pkgs.coreutils}/bin"
+          SOCAT="${pkgs.socat}/bin/socat"
           ${builtins.readFile ./play.sh}
         '';
       };
