@@ -31,16 +31,19 @@ locals {
     name => merge(local.defaults, lookup(local.veloverse_overrides, name, {}))
   }
 
+  veloverse_existing = [for r in data.github_organization.veloverse.repositories : split("/", r)[1]]
   veloverse_adopted = {
     for name, repo in local.veloverse_repositories : name => repo
-    if contains(data.github_repositories.veloverse.names, name)
+    if contains(local.veloverse_existing, name)
   }
 }
 
-data "github_repositories" "veloverse" {
-  provider         = github.veloverse
-  query            = "org:Veloverse fork:true"
-  results_per_page = 100
+# Not github_repositories: search refuses an organization with no
+# repositories yet. Archived ones stay in the list, so they're adopted rather
+# than created again.
+data "github_organization" "veloverse" {
+  provider = github.veloverse
+  name     = "Veloverse"
 }
 
 import {
