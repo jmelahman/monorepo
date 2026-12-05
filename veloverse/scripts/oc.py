@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -456,9 +457,55 @@ def cmd_stills(ns):
     return run("stills", {"shots": shots(ns)}, ns)
 
 
+CONTENT = os.environ.get("OC_CONTENT") or "/workspace/ue/Veloverse/Content"
+GROUND_BACKUP = os.environ.get("OC_GROUND_BACKUP") or "/workspace/ue/out/oc/ground_backup"
+
+
+def ground_files(level=None, content=CONTENT):
+    """The level's ground material and instance on disk, named as oc_climb._ground_names names
+    them: L_Hero's /Game/Climb/M_ClimbGround, any other level's M_<name>Ground beside it."""
+    level = level or os.environ.get("OC_LEVEL") or "/Game/Climb/L_Hero"
+    folder, name = level.rsplit("/", 1)
+    if level.lower() == "/game/climb/l_hero":
+        stems = ("M_ClimbGround", "MI_ClimbGround")
+    else:
+        stem = name.removeprefix("L_")
+        stems = (f"M_{stem}Ground", f"MI_{stem}Ground")
+    folder = content + folder.removeprefix("/Game")
+    return [f"{folder}/{s}.uasset" for s in stems]
+
+
+def backup_ground(files, backup=GROUND_BACKUP):
+    """Copies the ground's files aside: op_rebuild_ground deletes both before it builds the new
+    ones, and an editor crash between the two left the world on WorldGridMaterial (zd11, zd13)."""
+    os.makedirs(backup, exist_ok=True)
+    for f in files:
+        if os.path.exists(f):
+            shutil.copy2(f, os.path.join(backup, os.path.basename(f)))
+
+
+def restore_ground(files, backup=GROUND_BACKUP):
+    """Puts back any of the ground's files the rebuild deleted and didn't save again, with
+    their owner; returns the names restored."""
+    restored = []
+    for f in files:
+        saved = os.path.join(backup, os.path.basename(f))
+        if not os.path.exists(f) and os.path.exists(saved):
+            shutil.copy2(saved, f)
+            st = os.stat(saved)
+            os.chown(f, st.st_uid, st.st_gid)
+            restored.append(os.path.basename(f))
+    return restored
+
+
 def cmd_rebuild_ground(ns):
     restart_clean(ns)  # no landscape is loaded on a fresh editor: the one safe time to rebuild
+    files = ground_files()
+    backup_ground(files)
     code = wait(submit("rebuild-ground", {"rebuild_grass": ns.rebuild_grass}), ns.timeout)
+    restored = restore_ground(files)
+    if restored:
+        print(f"restored {', '.join(restored)} from {GROUND_BACKUP}: the rebuild didn't save them")
     if code != OK or ns.no_stills:
         return code
     return wait(submit("stills", {"shots": shots(ns)}), ns.timeout)

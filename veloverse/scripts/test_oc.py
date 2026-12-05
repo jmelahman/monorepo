@@ -67,6 +67,25 @@ def test_stale_maps():
     assert oc.stale_maps(str(src), str(assets)) == ["road_dist", "road_fine"]
 
 
+def test_ground_backup_restores_a_deleted_ground():
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    content, backup = tmp / "Content", tmp / "backup"
+    files = oc.ground_files("/Game/World/L_World", str(content))
+    assert files == [
+        f"{content}/World/M_WorldGround.uasset",
+        f"{content}/World/MI_WorldGround.uasset",
+    ]
+    assert oc.ground_files("/Game/Climb/L_Hero", "/C")[0] == "/C/Climb/M_ClimbGround.uasset"
+    (content / "World").mkdir(parents=True)
+    for f in files:
+        pathlib.Path(f).write_text("old")
+    oc.backup_ground(files, str(backup))
+    os.remove(files[0])  # deleted, then the editor crashed
+    pathlib.Path(files[1]).write_text("new")  # saved again
+    assert oc.restore_ground(files, str(backup)) == ["M_WorldGround.uasset"]
+    assert [pathlib.Path(f).read_text() for f in files] == ["old", "new"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
