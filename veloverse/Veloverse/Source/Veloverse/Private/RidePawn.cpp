@@ -868,14 +868,25 @@ void ARidePawn::ApplyGraphics()
 	}
 }
 
-// Steps the preset while the first rides measure the frame rate, once the route has loaded. Stops
-// for good when it settles, when Low can't hold it, or when the rider sets the graphics themselves
-// (Settings clears bTuneGraphics).
+// Offers a preset while the first rides measure the frame rate, once the route has loaded. Stops
+// when it settles, when Low can't hold it, when the rider keeps their preset, or when they set the
+// graphics themselves (Settings clears bTuneGraphics; its "Graphics suggestions" sets it again).
 void ARidePawn::TuneGraphics(float Dt)
 {
-	if (!(Profile.bTuneGraphics || bTuneTest) || bRouteLoadSettling || RouteLoadTimer > 0.f)
+	if (!(Profile.bTuneGraphics || bTuneTest))
 	{
+		GraphicsOffer = -1; // the rider set the graphics, or turned the suggestions off, in Settings
+		bTunerIdle = true;
 		return;
+	}
+	if (bTunerIdle)
+	{
+		Tuner.Restart(); // suggestions back on: measure afresh
+		bTunerIdle = false;
+	}
+	if (bRouteLoadSettling || RouteLoadTimer > 0.f || GraphicsOffer >= 0)
+	{
+		return; // (an offer waits for its answer before the next measurement)
 	}
 	if (bTuneTest && Automated() && !bTuneSeeded)
 	{
@@ -895,21 +906,53 @@ void ARidePawn::TuneGraphics(float Dt)
 	{
 		return;
 	}
-	static const TCHAR* const Names[4] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic")};
 	const int32 To = Verdict == Veloverse::ETune::Down ? Quality - 1
 	                 : Verdict == Veloverse::ETune::Up  ? Quality + 1
 	                                                    : Quality;
-	UE_LOG(LogTemp, Display, TEXT("RIDE tune: slow frames %.1f fps on %s, %s"), Tuner.SlowFps, Names[Quality],
+	UE_LOG(LogTemp, Display, TEXT("RIDE tune: slow frames %.1f fps on %s, %s"), Tuner.SlowFps, QualityName(Quality),
 	       Verdict == Veloverse::ETune::Settled ? TEXT("settled")
 	       : To < 0 || To > 3                   ? TEXT("no preset further, settled")
-	                                            : *FString::Printf(TEXT("to %s"), Names[To]));
+	                                            : *FString::Printf(TEXT("offering %s"), QualityName(To)));
 	if (Verdict == Veloverse::ETune::Settled || To < 0 || To > 3)
 	{
 		Profile.bTuneGraphics = bTuneTest = false;
-		if (!Automated())
-		{
-			Profile.Save();
-		}
+		SaveProfile();
+		return;
+	}
+	GraphicsOffer = To;
+	GraphicsOfferFps = static_cast<float>(Tuner.SlowFps);
+	GraphicsOfferTimer = 15.f;
+	if (Automated())
+	{
+		AnswerGraphicsOffer(true); // a -RideTune test ride takes every offer, to test the steps
+	}
+}
+
+const TCHAR* ARidePawn::QualityName(int32 Quality)
+{
+	static const TCHAR* const Names[4] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic")};
+	return Names[FMath::Clamp(Quality, 0, 3)];
+}
+
+// The rider's answer to the graphics offer, from the HUD card's keys, the pause page or the phone.
+// Keeping the preset ends the suggestions; Settings > Graphics turns them back on.
+void ARidePawn::AnswerGraphicsOffer(bool bAccept)
+{
+	if (GraphicsOffer < 0)
+	{
+		return;
+	}
+	const int32 To = GraphicsOffer;
+	GraphicsOffer = -1;
+	GraphicsOfferTimer = 0.f;
+	UE_LOG(LogTemp, Display, TEXT("RIDE tune: the rider %s %s"), bAccept ? TEXT("took") : TEXT("declined"), QualityName(To));
+	if (!bAccept)
+	{
+		Profile.bTuneGraphics = bTuneTest = false;
+		SaveProfile();
+		GraphicsNote = FString::Printf(TEXT("Keeping %s. Graphics suggestions are off (Settings > Graphics)"),
+		                               QualityName(Profile.GraphicsQuality));
+		GraphicsNoteTimer = 5.5f;
 		return;
 	}
 	Profile.GraphicsQuality = To;
@@ -920,14 +963,10 @@ void ARidePawn::TuneGraphics(float Dt)
 		V->SaveSettings();
 	}
 	UseGrassReach();
-	if (!Automated())
-	{
-		Profile.Save();
-	}
-	GraphicsNote = Verdict == Veloverse::ETune::Down
-	    ? FString::Printf(TEXT("Graphics lowered to %s for a smoother ride"), Names[To])
-	    : FString::Printf(TEXT("Graphics raised to %s: your GPU has room"), Names[To]);
-	GraphicsNoteTimer = 5.5f;
+	SaveProfile();
+	Tuner.Restart();
+	GraphicsNote = FString::Printf(TEXT("Graphics set to %s"), QualityName(To));
+	GraphicsNoteTimer = 4.f;
 }
 
 void ARidePawn::Tick(float Dt)
@@ -1845,6 +1884,17 @@ void ARidePawn::ReadKeys()
 				SelectTurnDelta(1);
 			}
 		}
+		if (GraphicsOffer >= 0 && GraphicsOfferTimer > 0.f)
+		{
+			if (Player->WasInputKeyJustPressed(EKeys::Enter))
+			{
+				AnswerGraphicsOffer(true);
+			}
+			else if (Player->WasInputKeyJustPressed(EKeys::BackSpace))
+			{
+				AnswerGraphicsOffer(false);
+			}
+		}
 		Docking(*Player);
 	}
 	if (!bMenuOpen)
@@ -2035,6 +2085,10 @@ void ARidePawn::Ride(float Dt)
 	if (RouteCompleteTimer > 0.f)
 	{
 		RouteCompleteTimer = FMath::Max(0.f, RouteCompleteTimer - Dt);
+	}
+	if (GraphicsOfferTimer > 0.f && !bPaused)
+	{
+		GraphicsOfferTimer = FMath::Max(0.f, GraphicsOfferTimer - Dt);
 	}
 	if (GraphicsNoteTimer > 0.f)
 	{
@@ -4315,6 +4369,11 @@ void ARidePawn::PhoneRemote(float Dt)
 	                           U::Long(Ridden() / 100.0)));
 	Fields.Add(FString::Printf(TEXT("\"view\":%d,\"hud\":%s,\"diff\":%.0f"), static_cast<int32>(View()),
 	                           Profile.bHud ? TEXT("true") : TEXT("false"), Profile.Difficulty));
+	if (GraphicsOffer >= 0)
+	{
+		Fields.Add(FString::Printf(TEXT("\"gfx\":{\"from\":\"%s\",\"to\":\"%s\",\"fps\":%.0f}"),
+		                           QualityName(Profile.GraphicsQuality), QualityName(GraphicsOffer), GraphicsOfferFps));
+	}
 	if (Track && Track->Length() > 0.f)
 	{
 		// The route, how far along it the rider is, and its height profile for the phone's strip.
@@ -4386,6 +4445,10 @@ void ARidePawn::PhoneCommand(const FString& Cmd)
 	{
 		Profile.Difficulty = FMath::Clamp(Profile.Difficulty + N, 0.f, 100.f);
 		SaveProfile();
+	}
+	else if (Name == TEXT("gfx"))
+	{
+		AnswerGraphicsOffer(N == 1);
 	}
 	else if (Name == TEXT("route") && Routes.IsValidIndex(N) && bStarted && !bFinished && N != RouteIndex())
 	{

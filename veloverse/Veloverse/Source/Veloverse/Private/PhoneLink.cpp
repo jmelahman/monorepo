@@ -102,6 +102,12 @@ button:disabled{opacity:.4;cursor:default}
 .wbar b{font-size:15px;font-weight:900;letter-spacing:.1em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .blocks{position:relative;height:88px;margin:0 14px 16px;display:flex;align-items:flex-end;gap:2px}
 .blocks span{border-radius:3px 3px 0 0;min-width:1px}
+.gfx{display:none;flex-direction:column;gap:10px;background:#14161A;border:1px solid var(--acc);border-radius:14px;padding:12px 14px}
+.gfx.on{display:flex}
+.gfxT{font-size:14px;font-weight:600;line-height:1.35}
+.gfxB{display:flex;gap:8px}
+.gfxB button{flex:1;height:44px;border-radius:12px;background:#1F2329;color:var(--ink);font-size:15px;font-weight:700}
+.gfxB .gYes{background:var(--acc);color:#1A0F02}
 .wait{background:#1A1610;color:var(--acc);border-radius:14px;padding:10px 14px;font-size:13px;font-weight:500;text-align:center;display:none}
 </style>
 </head>
@@ -155,6 +161,7 @@ button:disabled{opacity:.4;cursor:default}
     <div class="seg mode"><button data-m="ride" class="on">Ride</button><button data-m="wo">Workout</button></div>
   </div>
   <div class="wait"></div>
+  <div class="gfx"><div class="gfxT"></div><div class="gfxB"><button class="gYes" data-cmd="gfx:1">Switch</button><button class="gNo" data-cmd="gfx:0">Keep</button></div></div>
   <div class="face">
     <div class="row" style="align-items:baseline;padding:0 4px">
       <span style="display:inline-flex;align-items:center;gap:8px"><span class="dot linkDot"></span><span class="lbl" style="font-size:13px;letter-spacing:.14em">VELOVERSE</span></span>
@@ -181,8 +188,7 @@ button:disabled{opacity:.4;cursor:default}
       <svg width="100%" height="44" viewBox="0 0 330 44" preserveAspectRatio="none" aria-hidden="true">
         <path id="pFill" d="" fill="#1C222A"/><path id="pLine" d="" fill="none" stroke="#4B5563" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
         <rect id="pDone" x="0" y="0" width="0" height="44" fill="rgba(255,173,80,0.10)"/>
-)HTML"
-R"HTML(        <line id="pAt" x1="0" y1="0" x2="0" y2="44" stroke="#FFAD50" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <line id="pAt" x1="0" y1="0" x2="0" y2="44" stroke="#FFAD50" stroke-width="2" vector-effect="non-scaling-stroke"/>
       </svg>
     </button>
   </div>
@@ -205,6 +211,7 @@ R"HTML(        <line id="pAt" x1="0" y1="0" x2="0" y2="44" stroke="#FFAD50" stro
     <div class="seg mode"><button data-m="ride">Ride</button><button data-m="wo" class="on">Workout</button></div>
   </div>
   <div class="wait"></div>
+  <div class="gfx"><div class="gfxT"></div><div class="gfxB"><button class="gYes" data-cmd="gfx:1">Switch</button><button class="gNo" data-cmd="gfx:0">Keep</button></div></div>
   <div class="face" style="padding:0;gap:0;overflow:hidden">
     <div class="wbar" id="wBar"><b id="wStep">STEP</b><span style="font-size:18px;font-weight:900" id="wLeft">--:--</span></div>
     <div style="display:flex;flex-direction:column;align-items:center;padding:18px 16px 6px">
@@ -213,7 +220,8 @@ R"HTML(        <line id="pAt" x1="0" y1="0" x2="0" y2="44" stroke="#FFAD50" stro
       <span style="font-size:14px;font-weight:500;color:var(--mut)" id="wPct"></span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 14px;text-align:center">
-      <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">3S W</span><b id="wW" style="font-size:34px">--</b></div>
+)HTML"
+R"HTML(      <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">3S W</span><b id="wW" style="font-size:34px">--</b></div>
       <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">RPM</span><b id="wR" style="font-size:34px">--</b></div>
       <div class="cell" style="min-height:0;padding:12px 4px"><span class="lbl" style="font-size:11px">BPM</span><b id="wH" style="font-size:34px;color:var(--hr)">--</b></div>
     </div>
@@ -399,8 +407,7 @@ $('btnTrainer').onclick = async () => {
     } catch {}
     if (!gotAny) {
       const cps = await server.getPrimaryService(UUID_CPS);
-)HTML"
-R"HTML(      const cpm = await cps.getCharacteristic(UUID_CPM);
+      const cpm = await cps.getCharacteristic(UUID_CPM);
       await cpm.startNotifications();
       cpm.addEventListener('characteristicvaluechanged', e => {
         previewCPM(e.target.value);
@@ -500,6 +507,14 @@ function paintControls() {
   else if (S.done) wait = 'Ride finished';
   all('.wait').forEach(w => { w.textContent = wait; w.style.display = wait ? 'block' : 'none'; });
   if (!S) return;
+  // The game's graphics suggestion, answered here or on the PC (ARidePawn::AnswerGraphicsOffer).
+  all('.gfx').forEach(g => {
+    g.classList.toggle('on', !!S.gfx);
+    if (!S.gfx) return;
+    g.querySelector('.gfxT').textContent = `Graphics: ${S.gfx.fps} fps on ${S.gfx.from}. Switch to ${S.gfx.to}?`;
+    g.querySelector('.gYes').textContent = 'Use ' + S.gfx.to;
+    g.querySelector('.gNo').textContent = 'Keep ' + S.gfx.from;
+  });
   const can = S.on && !S.done;
   all('.act.pause').forEach(b => {
     b.disabled = !can;
@@ -532,7 +547,8 @@ function paintRoutes() {
     const t = document.createElement('span'); t.textContent = title;
     b.appendChild(t);
     if (i === S.route) { const m = document.createElement('em'); m.textContent = 'RIDING'; b.appendChild(m); }
-    else b.onclick = () => { send('route:' + i); $('sheet').classList.remove('on'); };
+)HTML"
+R"HTML(    else b.onclick = () => { send('route:' + i); $('sheet').classList.remove('on'); };
     list.appendChild(b);
   });
 }

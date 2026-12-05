@@ -967,7 +967,35 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		P.Text(BX + BW * 0.5f, BY + 24.f, Banner, BFont, WithAlpha(Accent, A), EAlign::Centre);
 	}
 
-	// ---- The automatic graphics quality's note when it changes the preset (ARidePawn::TuneGraphics) ----
+	// ---- The graphics offer (ARidePawn::TuneGraphics): a card that doesn't stop the ride ----
+	if (Pawn->GraphicsOffer >= 0 && Pawn->GraphicsOfferTimer > 0.f && !Pawn->bPaused)
+	{
+		const float A = FMath::Clamp(Pawn->GraphicsOfferTimer / 0.8f, 0.f, 1.f) *
+		                FMath::Clamp((15.f - Pawn->GraphicsOfferTimer) / 0.3f, 0.f, 1.f);
+		const bool bDown = Pawn->GraphicsOffer < Pawn->Profile.GraphicsQuality;
+		const FString Title = bDown
+		    ? FString::Printf(TEXT("Running at %.0f fps on %s"), Pawn->GraphicsOfferFps,
+		                      ARidePawn::QualityName(Pawn->Profile.GraphicsQuality))
+		    : FString::Printf(TEXT("Your GPU has room: %.0f fps on %s"), Pawn->GraphicsOfferFps,
+		                      ARidePawn::QualityName(Pawn->Profile.GraphicsQuality));
+		const FString Ask = FString::Printf(TEXT("Switch to %s for a %s ride?"), ARidePawn::QualityName(Pawn->GraphicsOffer),
+		                                    bDown ? TEXT("smoother") : TEXT("sharper"));
+		const FString Keys = FString::Printf(TEXT("Enter  switch      Backspace  keep %s"),
+		                                     ARidePawn::QualityName(Pawn->Profile.GraphicsQuality));
+		const FSlateFontInfo TFont = P.Font("Bold", 15.f), SFont = P.Font("Medium", 14.f), KFont = P.Font("Bold", 12.f);
+		const float CW = FMath::Max3(P.Width(Title, TFont), P.Width(Ask, SFont), P.Width(Keys, KFont)) + 48.f;
+		const float CH = 104.f, CX = (W - CW) * 0.5f;
+		const float CY = Pawn->RouteCompleteTimer > 0.f ? 140.f : 92.f;
+		P.Round(CX, CY, CW, CH, 16.f, Hex(0x0E1110, 0.9f * A));
+		P.Border(CX, CY, CW, CH, 16.f, WithAlpha(Accent, 0.7f * A));
+		P.Text(CX + 24.f, CY + 32.f, Title, TFont, WithAlpha(Ink, A));
+		P.Text(CX + 24.f, CY + 58.f, Ask, SFont, WithAlpha(Ink, 0.8f * A));
+		P.Text(CX + 24.f, CY + 86.f, Keys, KFont, WithAlpha(Accent, A));
+		// How long the card stays, as a line along its foot.
+		P.Rect(CX + 16.f, CY + CH - 4.f, (CW - 32.f) * (Pawn->GraphicsOfferTimer / 15.f), 2.f, WithAlpha(Accent, 0.5f * A));
+	}
+
+	// ---- The note when the graphics change, or the rider keeps them (ARidePawn::AnswerGraphicsOffer) ----
 	if (Pawn->GraphicsNoteTimer > 0.f)
 	{
 		const float A = FMath::Clamp(Pawn->GraphicsNoteTimer / 0.8f, 0.f, 1.f);

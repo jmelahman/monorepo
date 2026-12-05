@@ -180,9 +180,16 @@ public:
 	FObjectKey ContinueFailedOn; // the open track ContinueAfterFinish found no way on from
 	float RouteCompleteTimer = 0.f;
 	FString RouteCompleteTitle;
-	// The automatic graphics quality: the first rides measure the frame rate and step the preset to
-	// hold about 30 fps (QualityTuner.h), with a note on the HUD when it changes.
+	// The graphics suggestion: the first rides measure the frame rate (QualityTuner.h) and offer a
+	// preset that holds about 30 fps. The rider decides (the user, 5 Dec): a HUD card that doesn't
+	// stop the ride, the same choice on the pause and finish page, and on the phone.
 	Veloverse::FQualityTuner Tuner;
+	int32 GraphicsOffer = -1;       // the preset offered and not yet answered, or -1
+	bool bTunerIdle = false;        // suggestions were off: restart the tuner when they come back on
+	float GraphicsOfferFps = 0.f;   // the slow frames' fps that prompted it
+	float GraphicsOfferTimer = 0.f; // s the HUD card still shows; the offer stays after it goes
+	void AnswerGraphicsOffer(bool bAccept);
+	static const TCHAR* QualityName(int32 Quality);
 	bool bTuneTest = false; // -RideTune: tune in an automated ride too, from its -RideQuality
 	bool bTuneSeeded = false; // the test ride's starting preset has been read
 	float GraphicsNoteTimer = 0.f;

@@ -1507,6 +1507,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		Choice(TEXT("fps"), TEXT("Frame rate counter"), TEXT("Shows FPS in the corner while you ride"),
 		       {TEXT("Off"), TEXT("On")}, Pawn->Profile.bFps ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bFps = I == 1; }); });
+		Choice(TEXT("suggest"), TEXT("Graphics suggestions"), TEXT("Offers a preset that suits your frame rate as you ride"),
+		       {TEXT("Off"), TEXT("On")}, Pawn->Profile.bTuneGraphics ? 1 : 0,
+		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bTuneGraphics = I == 1; }); });
 	}
 	else if (Tab == ERideSettingsTab::Detail && V)
 	{
@@ -2232,7 +2235,8 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
 	const float Wd = 560.f, X = (C.W - Wd) * 0.5f;
 	const int32 Buttons = bFinished ? 5 : (bRampActive ? 7 : 6);
-	const float H = 196.f + Buttons * 70.f + 24.f;
+	const int32 Offer = Pawn ? Pawn->GraphicsOffer : -1; // the graphics suggestion, still unanswered
+	const float H = 196.f + Buttons * 70.f + 24.f + (Offer >= 0 ? 116.f : 0.f);
 	const float Y = (1080.f - H) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.88f);
 	P.Text(X + 40.f, Y + 84.f, bFinished ? TEXT("Finished") : TEXT("Paused"), P.Serif(56.f), Ink);
@@ -2253,6 +2257,31 @@ void URideMenu::PaintPause(FPaintContext& C) const
 		C.Button(Key, X + 40.f, By, Wd - 80.f, 58.f, Text, Style, MoveTemp(Click), Icon);
 		By += 70.f;
 	};
+	if (Offer >= 0)
+	{
+		const int32 Now = Pawn->Profile.GraphicsQuality;
+		P.Text(X + 40.f, By + 18.f,
+		       FString::Printf(TEXT("Graphics: %.0f fps on %s. Switch to %s?"), Pawn->GraphicsOfferFps,
+		                       ARidePawn::QualityName(Now), ARidePawn::QualityName(Offer)),
+		       P.Font("Bold", 17.f), Ink);
+		const float Half = (Wd - 80.f - 12.f) * 0.5f;
+		auto Answer = [M](bool bAccept)
+		{
+			return [M, bAccept]
+			{
+				if (ARidePawn* R = M->Rider())
+				{
+					R->AnswerGraphicsOffer(bAccept);
+				}
+			};
+		};
+		C.Button(TEXT("gfx_yes"), X + 40.f, By + 40.f, Half, 58.f,
+		         FString::Printf(TEXT("Switch to %s"), ARidePawn::QualityName(Offer)), EButton::Outline, Answer(true),
+		         Icons::Gear);
+		C.Button(TEXT("gfx_no"), X + 40.f + Half + 12.f, By + 40.f, Half, 58.f,
+		         FString::Printf(TEXT("Keep %s"), ARidePawn::QualityName(Now)), EButton::Outline, Answer(false), nullptr);
+		By += 116.f;
+	}
 	if (bFinished)
 	{
 		Add(TEXT("review"), TEXT("Review the ride"), EButton::Primary, [M] { M->Controller()->EndRide(); }, Icons::Stats);

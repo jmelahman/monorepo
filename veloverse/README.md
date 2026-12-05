@@ -75,7 +75,7 @@ Veloverse is approaching 1.0. It runs on Linux today, built from source (see [Bu
 
 Launch a packaged Linux build with `scripts/game.sh`. Without a trainer, use `W`/`Up` to add watts and `S`/`Down` to reduce them. `Esc`, `P`, or `Space` pauses the ride.
 
-The renderer uses Nanite, Lumen, and virtual shadow maps. On your first rides the game tunes its graphics preset to your frame rate automatically, and the video settings page exposes overall quality, individual scalability groups, render scale, frame-rate cap, and VSync.
+The renderer uses Nanite, Lumen, and virtual shadow maps. On your first rides the game watches your frame rate and suggests a better preset without stopping the ride (you choose, or turn the suggestions off), and the video settings page exposes overall quality, individual scalability groups, render scale, frame-rate cap, and VSync.
 
 ## Building from source
 
