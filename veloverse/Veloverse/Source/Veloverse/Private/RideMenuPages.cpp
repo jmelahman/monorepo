@@ -4830,7 +4830,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	// The pins: a junction to add; the last stop again takes it off. Stops show their number.
 	const FString LastStop = RouteStops.IsEmpty() ? FString() : RouteStops.Last();
 	FString HotId, HotName;
-	FVector2f HotAt;
+	FVector2f HotAt = FVector2f::ZeroVector;
 	for (int32 I = 0; I < Net->NetNodes.Num(); ++I)
 	{
 		const FRideNetNode& N = Net->NetNodes[I];

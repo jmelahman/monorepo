@@ -1,4 +1,5 @@
 #include "Modules/ModuleManager.h"
+#include "FileFont.h"
 
 #include "Containers/Ticker.h"
 #include "HAL/IConsoleManager.h"
@@ -22,7 +23,7 @@ FSlateFontInfo MenuFont(const TCHAR* File, float Px)
 {
 	// Px is the CSS size; Slate's are points at 96 DPI. The engine's Roboto if the file isn't there.
 	const FString Path = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("Menu") / File);
-	return FPaths::FileExists(Path) ? FSlateFontInfo(Path, Px * 0.75f) : FCoreStyle::GetDefaultFontStyle("Bold", Px * 0.75f);
+	return FPaths::FileExists(Path) ? FileFont(Path, Px * 0.75f) : FCoreStyle::GetDefaultFontStyle("Bold", Px * 0.75f);
 }
 
 // Nanite's detail follows the view distance preset: two pixels an edge below Epic, the engine's one

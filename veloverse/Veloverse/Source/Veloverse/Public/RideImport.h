@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -270,11 +271,39 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 	}
 }
 
+// Reads up to Out.size() integers from S, each after the next separator in Seps (as std::sscanf's
+// "%d-%d" would, without MSVC's C4996 warning). Returns how many it read.
+inline int ReadInts(const char* S, const char* Seps, std::initializer_list<int*> Out)
+{
+	int Got = 0;
+	for (int* V : Out)
+	{
+		if (Got > 0)
+		{
+			if (*S != Seps[Got - 1])
+			{
+				break;
+			}
+			++S;
+		}
+		char* End = nullptr;
+		const long X = std::strtol(S, &End, 10);
+		if (End == S)
+		{
+			break;
+		}
+		*V = static_cast<int>(X);
+		S = End;
+		++Got;
+	}
+	return Got;
+}
+
 // Parse ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SSZ" or with "+HH:MM" / "-HH:MM" offset) into UTC Unix seconds.
 inline int64_t ParseIso8601Utc(const std::string& S)
 {
 	int Y = 0, Mo = 0, D = 0, H = 0, Mi = 0, Se = 0;
-	if (std::sscanf(S.c_str(), "%d-%d-%dT%d:%d:%d", &Y, &Mo, &D, &H, &Mi, &Se) < 6)
+	if (ReadInts(S.c_str(), "--T::", {&Y, &Mo, &D, &H, &Mi, &Se}) < 6)
 	{
 		return 0;
 	}
@@ -292,7 +321,7 @@ inline int64_t ParseIso8601Utc(const std::string& S)
 		if (SignPos != std::string::npos)
 		{
 			int TzH = 0, TzM = 0;
-			if (std::sscanf(S.c_str() + SignPos + 1, "%d:%d", &TzH, &TzM) >= 1)
+			if (ReadInts(S.c_str() + SignPos + 1, ":", {&TzH, &TzM}) >= 1)
 			{
 				const int64_t Sign = (S[SignPos] == '-') ? -1 : 1;
 				TzOffsetSec = Sign * (TzH * 3600 + TzM * 60);

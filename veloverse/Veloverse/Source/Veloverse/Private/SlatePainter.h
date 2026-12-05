@@ -5,6 +5,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "FileFont.h"
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Fonts/FontMeasure.h"
@@ -81,7 +82,7 @@ struct FPainter
 	{
 		const FString File = SansFile(Face);
 		FSlateFontInfo F = File.IsEmpty() ? FCoreStyle::GetDefaultFontStyle(Face, Px * 0.75f * S)
-		                                  : FSlateFontInfo(File, Px * 0.75f * S);
+		                                  : FileFont(File, Px * 0.75f * S);
 		F.LetterSpacing = FMath::RoundToInt32(Tracking * 1000.f);
 		return F;
 	}
@@ -93,7 +94,7 @@ struct FPainter
 		{
 			return Font("Bold", Px);
 		}
-		return FSlateFontInfo(SerifFile(), Px * 0.75f * S);
+		return FileFont(SerifFile(), Px * 0.75f * S);
 	}
 
 	FPaintGeometry At(float X, float Y, float W, float H) const
@@ -328,7 +329,7 @@ struct FPainter
 		{
 			return;
 		}
-		Text(X, Y + Size, Glyph, FSlateFontInfo(File, Size * 0.75f * S), Colour);
+		Text(X, Y + Size, Glyph, FileFont(File, Size * 0.75f * S), Colour);
 	}
 };
 
