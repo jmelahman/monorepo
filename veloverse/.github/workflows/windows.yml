@@ -9,8 +9,8 @@ on:
     branches:
       - master
     paths:
-      - VeloverseUE/Source/**
-      - VeloverseUE/VeloverseUE.uproject
+      - Veloverse/Source/**
+      - Veloverse/Veloverse.uproject
       - scripts/windows/**
       - .github/workflows/windows.yml
     tags:
@@ -47,7 +47,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Build
-        shell: powershell
+        # Windows' default execution policy (Restricted) refuses the step's own script file, so
+        # bypass it for this process only. A custom shell skips the runner's wrapper: build.ps1
+        # stops on errors itself, and -File exits non-zero when it throws.
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
         env:
           MODE: ${{ github.ref_type == 'tag' && 'package' || inputs.mode || 'compile' }}
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}

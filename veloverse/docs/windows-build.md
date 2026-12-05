@@ -4,9 +4,9 @@ A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows.
 `.github/workflows/windows.yml` runs `scripts/windows/build.ps1` on it in two modes:
 
 - **compile**: builds the C++ module, Win64 Development, straight from the checkout. It needs no
-  Content and takes minutes. It runs on every push to `master` that touches `VeloverseUE/Source`, the
+  Content and takes minutes. It runs on every push to `master` that touches `Veloverse/Source`, the
   `.uproject` or the Windows build itself.
-- **package**: pulls `VeloverseUE/` from R2 into a persistent workspace, lays the checkout's
+- **package**: pulls `Veloverse/` from R2 into a persistent workspace, lays the checkout's
   Source, Config, `.uproject`, cursors, icon font and audio over it, as `package_snapshot.sh`
   does, runs BuildCookRun for Win64 and wraps the result in the NSIS installer. It runs for a `v*`
   tag, or when you start the workflow by hand with mode `package` (Actions, windows, Run workflow).

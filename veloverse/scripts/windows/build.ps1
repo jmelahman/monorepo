@@ -6,7 +6,7 @@ Builds Veloverse for Windows on the self-hosted runner (docs/windows-build.md).
 -Mode compile builds the game module (Win64 Development) straight from the checkout; it needs
 only the engine and Visual Studio, no Content.
 
--Mode package pulls Content from R2 into $env:VELOVERSE_WORK\VeloverseUE (default C:\veloverse;
+-Mode package pulls Content from R2 into $env:VELOVERSE_WORK\Veloverse (default C:\veloverse;
 later runs fetch changes only), lays this checkout's Source, Config, .uproject, cursors, icon font
 and audio over it the way package_snapshot.sh does, then BuildCookRun -platform=Win64 archives
 the game to $env:VELOVERSE_WORK\out\<version>\Windows and makensis wraps it in
@@ -40,14 +40,14 @@ function Invoke-Checked([string] $What, [scriptblock] $Block) {
 }
 
 if ($Mode -eq 'compile') {
-	Invoke-Checked 'compile VeloverseUE Win64 Development' {
-		& "$Batch\Build.bat" VeloverseUE Win64 Development "-Project=$Repo\VeloverseUE\VeloverseUE.uproject" -WaitMutex -NoHotReload
+	Invoke-Checked 'compile Veloverse Win64 Development' {
+		& "$Batch\Build.bat" Veloverse Win64 Development "-Project=$Repo\Veloverse\Veloverse.uproject" -WaitMutex -NoHotReload
 	}
 	exit 0
 }
 
 # ---- package ---------------------------------------------------------------------------------
-$Proj = Join-Path $Work 'VeloverseUE'
+$Proj = Join-Path $Work 'Veloverse'
 $Out = Join-Path $Work "out\$Version"
 New-Item -ItemType Directory -Force -Path $Proj, (Join-Path $Work 'ddc') | Out-Null
 
@@ -68,7 +68,7 @@ $env:RCLONE_CONFIG_R2_ACCESS_KEY_ID = $r2['R2_ACCESS_KEY_ID']
 $env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = $r2['R2_SECRET_ACCESS_KEY']
 $env:RCLONE_CONFIG_R2_ENDPOINT = "https://$($r2['R2_ACCOUNT_ID']).r2.cloudflarestorage.com"
 $env:RCLONE_CONFIG_R2_NO_CHECK_BUCKET = 'true'
-$remote = "r2:$($r2['R2_BUCKET'])/ue/VeloverseUE"
+$remote = "r2:$($r2['R2_BUCKET'])/ue/Veloverse"
 $r2 = $null
 # Only the project: the generators' inputs (assets_gen, textures) stay on the Linux box. Source and
 # Config come from this checkout below, so the code matches the commit; Content is whatever
@@ -84,14 +84,14 @@ Remove-Item Env:RCLONE_CONFIG_R2_ACCESS_KEY_ID, Env:RCLONE_CONFIG_R2_SECRET_ACCE
 
 # The checkout over it. /MIR on Source so a file deleted in git leaves the build too.
 Write-Host '== overlay the checkout'
-robocopy "$Repo\VeloverseUE\Source" "$Proj\Source" /MIR /NJH /NJS /NFL /NDL /NP | Out-Null
+robocopy "$Repo\Veloverse\Source" "$Proj\Source" /MIR /NJH /NJS /NFL /NDL /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy Source failed with $LASTEXITCODE" }
 New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Audio" | Out-Null
-Copy-Item -Force "$Repo\VeloverseUE\Config\*.ini" "$Proj\Config\"
-Copy-Item -Force "$Repo\VeloverseUE\VeloverseUE.uproject" "$Proj\"
-Copy-Item -Force "$Repo\VeloverseUE\Cursors\*.png" "$Proj\Content\Menu\Cursors\"
-Copy-Item -Force "$Repo\VeloverseUE\Fonts\Lucide.ttf", "$Repo\VeloverseUE\Fonts\Lucide-LICENSE.txt" "$Proj\Content\Menu\"
-Copy-Item -Force "$Repo\VeloverseUE\Content\Audio\*" "$Proj\Content\Audio\"
+Copy-Item -Force "$Repo\Veloverse\Config\*.ini" "$Proj\Config\"
+Copy-Item -Force "$Repo\Veloverse\Veloverse.uproject" "$Proj\"
+Copy-Item -Force "$Repo\Veloverse\Cursors\*.png" "$Proj\Content\Menu\Cursors\"
+Copy-Item -Force "$Repo\Veloverse\Fonts\Lucide.ttf", "$Repo\Veloverse\Fonts\Lucide-LICENSE.txt" "$Proj\Content\Menu\"
+Copy-Item -Force "$Repo\Veloverse\Content\Audio\*" "$Proj\Content\Audio\"
 $global:LASTEXITCODE = 0
 
 # A fresh archive folder, so an old build's files never ship with this one.
@@ -100,11 +100,11 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 [Environment]::SetEnvironmentVariable('UE-LocalDataCachePath', (Join-Path $Work 'ddc'), 'Process')
 # -prereqs stages Epic's prerequisites installer (the VC++ runtime), which the NSIS installer runs.
 Invoke-Checked 'BuildCookRun Win64' {
-	& "$Batch\RunUAT.bat" BuildCookRun "-project=$Proj\VeloverseUE.uproject" -platform=Win64 `
+	& "$Batch\RunUAT.bat" BuildCookRun "-project=$Proj\Veloverse.uproject" -platform=Win64 `
 		-clientconfig=Development -build -cook -stage -pak -prereqs -archive "-archivedirectory=$Out" `
 		-nop4 -utf8output -unattended
 }
-if (-not (Test-Path "$Out\Windows\VeloverseUE.exe")) { throw "no VeloverseUE.exe in $Out\Windows" }
+if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\docs\release-notes.md" "$Out\Windows\README.md"
 
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
