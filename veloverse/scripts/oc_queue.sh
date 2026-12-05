@@ -19,7 +19,7 @@
 # (the oc server's own editor doesn't count).
 set -u
 Q=/workspace/ue/out/oc/queue
-# Steps start in the live checkout here; on the pod (scripts/pod_queue.sh), which has none, in /workspace/ue.
+# Steps start in the live checkout, or in /workspace/ue where there is none.
 home=/workspace/veloverse
 [ -d "$home" ] || home=/workspace/ue
 mkdir -p "$Q/done" "$Q/failed"
