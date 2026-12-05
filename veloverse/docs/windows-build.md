@@ -15,8 +15,14 @@ The code comes from the commit, but the Content comes from whatever `scripts/r2_
 sent from the Linux box. Push before you tag.
 
 Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, and
-`Veloverse-Setup-<version>.exe` is the installer. Nothing is uploaded: the repository is public, and
-Fab's licence forbids republishing the Megascans outside a game.
+`Veloverse-Setup-<version>.exe` is the installer (NSIS: a per-user install with shortcuts and an
+uninstaller). A package run uploads the installer as the run's artifact, kept 30 days. A `v*` tag
+also attaches it to a **draft** release named after the version, with `docs/release-notes.md` as
+its notes. Install and check it, then publish the draft on GitHub. The repository is public, so
+anyone signed in can download the artifact, and anyone can download a published release. Both carry
+only the installer, the game as Fab's licence allows it, never the raw assets. A release file must
+be under 2 GiB: past that the release job fails, and the artifact still has the installer. The
+installer isn't code-signed yet, so SmartScreen asks players to choose "Run anyway".
 
 ## Setting up the VM
 

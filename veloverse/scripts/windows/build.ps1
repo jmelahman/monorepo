@@ -118,3 +118,7 @@ Invoke-Checked 'makensis' {
 }
 $size = '{0:N1} GB' -f ((Get-ChildItem -Recurse -File $Out | Measure-Object Length -Sum).Sum / 1GB)
 Write-Host "built $Out ($size): Windows\ and Veloverse-Setup-$Version.exe"
+# The workflow uploads the installer as an artifact, and on a tag as a draft release.
+if ($env:GITHUB_OUTPUT) {
+	[IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$Version`ninstaller=$Out\Veloverse-Setup-$Version.exe`n")
+}
