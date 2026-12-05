@@ -279,8 +279,8 @@ public:
 	FTrainerReading Reading;
 	float ClimbedMetres = 0.f;
 	double Joules = 0.0;
-	// Power zones as shares of FTP (-RideFtp=, the profile's, 180 W new), Coggan's seven: Zone gives 0..6.
-	float Ftp = 180.f;
+	// Power zones as shares of FTP (-RideFtp=, the profile's, 175 W new), Coggan's seven: Zone gives 0..6.
+	float Ftp = 175.f;
 	int32 Zone(float Watts) const;
 	float ZoneSeconds[7] = {};
 	FString TrainerName() const;

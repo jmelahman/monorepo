@@ -223,7 +223,7 @@ const FRiderSlide RiderSlides[] = {
 	 true},
 };
 // The welcome asks for the first three; a hint for a rider who doesn't know the number. The FTP's
-// is written in PaintSetUp, from the weight above it, and says no more than 200 W.
+// is written in PaintSetUp, from the weight above it.
 const TCHAR* const SetUpHints[] = {
 	TEXT(""),
 	TEXT("Without the bike. Sets how hard the climbs feel"),
@@ -5311,7 +5311,7 @@ void URideMenu::PaintSetUp(FPaintContext& C) const
 			const float Kg = R && R->Profile.WeightKg > 20.f ? R->Profile.WeightKg : 80.f;
 			Hint = FString::Printf(
 			    TEXT("The power you can hold for an hour. If you don't know, %d W is a rough estimate"),
-			    FMath::RoundToInt(FMath::Min(SuggestedFtp(Kg), 200.f)));
+			    FMath::RoundToInt(SuggestedFtp(Kg)));
 		}
 		P.Wrap(Left, Cy + 10.f, TextW, 20.f, Hint, P.Font("Medium", 15.f), Muted, 2);
 		PaintRiderSlider(C, I, Right - SliderW, Cy, SliderW);
