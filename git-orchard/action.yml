@@ -17,7 +17,9 @@ inputs:
   owner:
     description: >-
       Owner of the upstream repositories, whose installation of the App is
-      used. Defaults to this repository's owner.
+      used. Defaults to this repository's owner. With an App, only subtrees
+      whose upstream this owner holds are pushed; mirror to several owners
+      with one step each.
     required: false
     default: ${{ github.repository_owner }}
   token:
@@ -72,27 +74,30 @@ runs:
         GOWORK: "off"
         GOFLAGS: -mod=readonly
 
-    # Scope the App's token to the manifest's upstreams under owner.
+    # Scope the App's token, and the push, to the manifest's upstreams under
+    # owner. Another owner's subtrees are left to a step of their own.
     - id: repos
       if: ${{ inputs.app-client-id != '' }}
       name: List upstreams
       shell: bash
       run: |
-        repos=()
-        while read -r _ remote _; do
+        repos=() prefixes=()
+        while read -r prefix remote _; do
           if [[ $remote =~ ^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+)/([^/]+)$ ]]; then
             if [ "${BASH_REMATCH[2],,}" = "${OWNER,,}" ]; then
               repos+=("${BASH_REMATCH[3]%.git}")
+              prefixes+=("$prefix")
               continue
             fi
           fi
-          echo "::warning::$remote isn't a GitHub repository owned by $OWNER; the App's token can't push to it"
+          echo "::notice::skipping $prefix: $remote isn't a GitHub repository owned by $OWNER"
         done < <("$RUNNER_TEMP/git-orchard" list)
         if [ "${#repos[@]}" -eq 0 ]; then
           echo "::error::no upstreams in the manifest are owned by $OWNER; set owner"
           exit 1
         fi
         (IFS=,; echo "list=${repos[*]}") >> "$GITHUB_OUTPUT"
+        echo "prefixes=${prefixes[*]}" >> "$GITHUB_OUTPUT"
       env:
         OWNER: ${{ inputs.owner }}
     - id: app
@@ -110,16 +115,24 @@ runs:
       shell: bash
       run: |
         echo "::add-mask::$TOKEN"
+        # Empty with a token: every subtree. Prefixes hold no spaces.
+        read -r -a prefixes <<<"$PREFIXES"
         if [ "$REF_TYPE" = tag ]; then
+          if [ "${#prefixes[@]}" -gt 0 ] && [[ " $PREFIXES " != *" ${REF_NAME%/*} "* ]]; then
+            echo "::notice::$REF_NAME belongs to a subtree outside $OWNER; not pushing it"
+            exit 0
+          fi
           "$RUNNER_TEMP/git-orchard" push --tag "$REF_NAME"
         else
-          "$RUNNER_TEMP/git-orchard" push --changed-since "$CHANGED_SINCE"
+          "$RUNNER_TEMP/git-orchard" push --changed-since "$CHANGED_SINCE" "${prefixes[@]}"
         fi
       env:
         TOKEN: ${{ steps.app.outputs.token || inputs.token }}
         REF_TYPE: ${{ github.ref_type }}
         REF_NAME: ${{ github.ref_name }}
         CHANGED_SINCE: ${{ inputs.changed-since }}
+        PREFIXES: ${{ steps.repos.outputs.prefixes }}
+        OWNER: ${{ inputs.owner }}
         # Set through the environment so the token is never written to disk.
         GIT_CONFIG_COUNT: "2"
         GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.app.outputs.token || inputs.token }}@github.com/.insteadOf
