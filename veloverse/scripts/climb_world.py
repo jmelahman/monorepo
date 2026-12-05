@@ -615,6 +615,12 @@ def sea_material():
     # Full chop to 150 m, a fifth of it by 1.2 km: far off the sea reads as sky, not texture.
     calm = g.lerp(g.const(1.0), g.const(0.2), g.saturate(g.mul(g.add(far, -15000.0), 1.0 / 105000)))
     slopes = g.mul(slopes, calm)
+    # Low and Medium have no Lumen reflections: the near-mirror sea reflects the sky light's
+    # cubemap and half-res SSR through every wave, as hard white stripes (Low) or glitter (Medium;
+    # the user's QA, 4 Dec: "water looks poor on lower quality", out/qa/zc1_water). There the waves
+    # are calmer and the surface a little rougher, so the sky spreads into a sheen. Material quality
+    # follows the shading tier: Low is 0, Medium 2, High and Epic 1.
+    slopes = g.mul(slopes, _by_quality(g, 1.0, low=0.3, medium=0.4))
     normal = g.link(
         g.op(unreal.MaterialExpressionAppendVector, slopes, g.const(1.0)),
         g.node(unreal.MaterialExpressionNormalize),
@@ -685,8 +691,18 @@ def sea_material():
         colour = g.lerp(colour, foam_col, foam)
         rough = g.lerp(rough, g.const(0.78), foam)
 
+    rough = g.add(rough, _by_quality(g, 0.0, low=0.14, medium=0.12))
     g.output(colour, normal=normal, rough=rough, specular=0.5)
     return g.finish()
+
+
+def _by_quality(g, high, low, medium):
+    """A constant that differs by material quality level (High and Epic take `high`)."""
+    switch = g.node(unreal.MaterialExpressionQualitySwitch)
+    g.link(g.const(high), switch, "Default")
+    g.link(g.const(low), switch, "Low")
+    g.link(g.const(medium), switch, "Medium")
+    return switch
 
 
 def far_files():
