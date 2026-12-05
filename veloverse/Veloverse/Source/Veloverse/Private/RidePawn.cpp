@@ -2605,12 +2605,20 @@ void ARidePawn::Place()
 			// Songbirds by the time of day: a chorus in the morning, the day's calls at midday,
 			// fewer in the evening and none once the sun is down. The town has no woodland birds
 			// except a brief morning chorus from its park trees (the user, 1 Dec: no bird sounds
-			// near the city unless it's morning).
+			// near the city unless it's morning). And by place (the user, 5 Dec: Frostholm should
+			// have "the occasional bird or two"): Greenwood's woods are the songbird country; the
+			// heath and the mountains hear fewer, and snow country one call every few minutes,
+			// with no dawn chorus.
 			{
 				const float Up = FMath::SmoothStep(-2.f, 4.f, SunHigh);
-				const float ByTime = DayPart == 1 ? 1.5f : DayPart == 3 ? 0.5f : 1.f;
+				const bool bSnow = StretchName.Contains(TEXT("Frost"));
+				const float ByTime = DayPart == 1 ? (bSnow ? 1.f : 1.5f) : DayPart == 3 ? 0.5f : 1.f;
 				const float Town = AState.bHarbour ? (DayPart == 1 ? 0.35f : 0.f) : 1.f;
-				AState.BirdLevel = Up * ByTime * Town;
+				const float Place = bSnow                                 ? 0.12f
+				                    : StretchName.Contains(TEXT("Vael"))  ? 0.35f
+				                    : StretchName.Contains(TEXT("Moor"))  ? 0.5f
+				                                                          : 1.f;
+				AState.BirdLevel = Up * ByTime * Town * Place;
 			}
 			Audio->Update(Dt, AState);
 
