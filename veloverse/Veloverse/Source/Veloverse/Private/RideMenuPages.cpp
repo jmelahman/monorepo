@@ -2704,8 +2704,9 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		}
 	}
 	// The distance under the traces: the start, each quarter and the end, finer on a short ride.
+	// A ride that never moved gets the start alone, not five "0.00 km" ticks.
 	const int32 Places = U::Long(Tr.Metres) < 2.0 ? 2 : 1;
-	for (int32 Q = 0; Q <= 4; ++Q)
+	for (int32 Q = 0; Q <= (Tr.Metres >= 10.0 ? 4 : 0); ++Q)
 	{
 		P.Text(Gx + Gw * Q / 4.f, TracesTop + 402.f, U::Distance(Tr.Metres * Q / 4.0, Q == 0 ? 0 : Places),
 		       P.Font("Medium", 12.f), Muted, Q == 0 ? EAlign::Left : Q == 4 ? EAlign::Right : EAlign::Centre);
@@ -2762,10 +2763,17 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		ZoneMost = FMath::Max(ZoneMost, Z);
 		ZoneAll += Z;
 	}
+	// Time at 0 W counts as Z1 (coasting), but a ride with no power at all (no trainer, no meter)
+	// would read as 100% recovery: say so instead of drawing it.
+	const bool bNoPower = S.MaxWatts <= 0.0;
+	if (bNoPower)
+	{
+		P.Text(Px + 24.f, Py + 76.f, TEXT("No power recorded on this ride."), P.Font("Medium", 14.f), Muted);
+	}
 	const bool bCompactZones = Pw < 400.f;
 	const float BarX = Px + (bCompactZones ? 142.f : 156.f);
 	const float BarW = FMath::Max(50.f, Pw - (bCompactZones ? 142.f + 122.f : 156.f + 136.f));
-	for (int32 Z = 0; Z < 7; ++Z)
+	for (int32 Z = 0; Z < (bNoPower ? 0 : 7); ++Z)
 	{
 		const float Zy = Py + 68.f + Z * 32.f;
 		const FLinearColor Colour = Hex(ZoneHex[Z]);
