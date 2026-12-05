@@ -1376,22 +1376,26 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	const float InnerW = FMath::Max(Right - Left, 320.f);
 	// Scale sliders horizontally with the section width so narrow viewports never collide with labels.
 	const float SliderW = FMath::Clamp(InnerW * 0.44f, 240.f, 560.f);
-	const float HintMaxW = FMath::Max(140.f, InnerW - SliderW - 36.f);
 	P.Text(Left, 222.f, Names[static_cast<int32>(Tab)], P.Serif(36.f), Ink);
 	float Y = 250.f;
-	auto Row = [&](const FString& Name, const FString& Hint)
+	// A setting's name and hint, cut to the room the control on its right leaves (a slider unless
+	// said otherwise).
+	auto Row = [&](const FString& Name, const FString& Hint, float ControlW = 0.f)
 	{
+		const float TextMaxW = FMath::Max(140.f, InnerW - (ControlW > 0.f ? ControlW : SliderW) - 36.f);
 		const float Cy = Y + 46.f;
-		P.Text(Left, Cy - 4.f, P.Fit(Name, P.Font("Bold", 20.f), HintMaxW), P.Font("Bold", 20.f), Ink);
-		P.Text(Left, Cy + 22.f, P.Fit(Hint, P.Font("Medium", 15.f), HintMaxW), P.Font("Medium", 15.f), Muted);
+		P.Text(Left, Cy - 4.f, P.Fit(Name, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
+		P.Text(Left, Cy + 22.f, P.Fit(Hint, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
 		P.Rect(Left, Y + 92.f, Right - Left, 1.f, InkA(0.08f));
 		Y += 92.f;
 		return Cy;
 	};
-	auto Choice = [&](const FString& Key, float Cy, const TArray<FString>& Options, int32 Chosen,
-	                  TFunction<void(int32)> Pick)
+	// A row whose control is a segmented choice, which is as wide as its options.
+	auto Choice = [&](const FString& Key, const FString& Name, const FString& Hint, const TArray<FString>& Options,
+	                  int32 Chosen, TFunction<void(int32)> Pick)
 	{
 		const float Wd = C.SegmentedWidth(Options, 15.f, 96.f);
+		const float Cy = Row(Name, Hint, Wd);
 		C.Segmented(Key, Right - Wd, Cy - 26.f, Options, Chosen, MoveTemp(Pick), 42.f, 15.f, 96.f);
 	};
 	UGameUserSettings* V = Video();
@@ -1423,7 +1427,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	if (Tab == ERideSettingsTab::Graphics && V)
 	{
 		const int32 Overall = V->GetOverallScalabilityLevel();
-		Choice(TEXT("overall"), Row(TEXT("Quality"), Overall < 0 ? TEXT("Custom, set in Detail") : TEXT("Sets every detail setting at once")),
+		Choice(TEXT("overall"), TEXT("Quality"), Overall < 0 ? TEXT("Custom, set in Detail") : TEXT("Sets every detail setting at once"),
 		       Qualities(), Overall,
 		       [Edit](int32 I)
 		       {
@@ -1441,10 +1445,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			ScaleAt = FMath::Abs(Percent - Scales[I]) < FMath::Abs(Percent - Scales[ScaleAt]) ? I : ScaleAt;
 		}
 		Choice(TEXT("scale"),
-		       Row(TEXT("Upscaling"),
+		       TEXT("Upscaling"),
 		           ScaleAt == 0 ? FString(TEXT("Full resolution. Sharpest, but the slowest"))
 		                        : FString::Printf(TEXT("Renders at %d%% resolution and upscales with TSR"),
-		                                          Scales[ScaleAt])),
+		                                          Scales[ScaleAt]),
 		       {TEXT("Off"), TEXT("Quality"), TEXT("Balanced"), TEXT("Performance")}, ScaleAt,
 		       [Edit](int32 I)
 		       {
@@ -1459,14 +1463,14 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			CapAt = FMath::IsNearlyEqual(Cap, Caps[I], 0.5f) ? I : CapAt;
 		}
-		Choice(TEXT("cap"), Row(TEXT("Frame rate cap"), TEXT("Caps the frame rate to keep it steady")),
+		Choice(TEXT("cap"), TEXT("Frame rate cap"), TEXT("Caps the frame rate to keep it steady"),
 		       {TEXT("30"), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("None")}, CapAt,
 		       [](int32 I)
 		       {
 			       Video()->SetFrameRateLimit(Caps[I]);
 			       Apply();
 		       });
-		Choice(TEXT("vsync"), Row(TEXT("VSync"), TEXT("No tearing, a little more latency")), {TEXT("Off"), TEXT("On")},
+		Choice(TEXT("vsync"), TEXT("VSync"), TEXT("No tearing, a little more latency"), {TEXT("Off"), TEXT("On")},
 		       V->IsVSyncEnabled() ? 1 : 0,
 		       [](int32 I)
 		       {
@@ -1477,14 +1481,14 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		                                           EWindowMode::Windowed};
 		const int32 ModeAt = FMath::Max(0, static_cast<int32>(
 			std::find(std::begin(Modes), std::end(Modes), V->GetFullscreenMode()) - std::begin(Modes)) % 3);
-		Choice(TEXT("window"), Row(TEXT("Display"), TEXT("Borderless switches apps fastest")),
+		Choice(TEXT("window"), TEXT("Display"), TEXT("Borderless switches apps fastest"),
 		       {TEXT("Fullscreen"), TEXT("Borderless"), TEXT("Windowed")}, ModeAt,
 		       [](int32 I)
 		       {
 			       Video()->SetFullscreenMode(Modes[I]);
 			       Apply();
 		       });
-		Choice(TEXT("fps"), Row(TEXT("Frame rate counter"), TEXT("Shows FPS in the corner while you ride")),
+		Choice(TEXT("fps"), TEXT("Frame rate counter"), TEXT("Shows FPS in the corner while you ride"),
 		       {TEXT("Off"), TEXT("On")}, Pawn->Profile.bFps ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bFps = I == 1; }); });
 	}
@@ -1515,7 +1519,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		for (const FGroup& G : Groups)
 		{
 			const auto Set = G.Set;
-			Choice(G.Key, Row(G.Name, G.Hint), Qualities(), (V->*G.Get)(),
+			Choice(G.Key, G.Name, G.Hint, Qualities(), (V->*G.Get)(),
 			       [Set](int32 I)
 			       {
 				       (Video()->*Set)(I);
@@ -1532,25 +1536,25 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	{
 		const int32 Weather = Pawn->Profile.Weather;
 		Choice(TEXT("weather"),
-		       Row(TEXT("Weather"), TEXT("The route's own weather, changing as you ride")),
+		       TEXT("Weather"), TEXT("The route's own weather, changing as you ride"),
 		       {TEXT("Route's own"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")}, Weather,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); });
-		Choice(TEXT("time"), Row(TEXT("Time of day"), TEXT("Sets the sun and light while you ride")),
+		Choice(TEXT("time"), TEXT("Time of day"), TEXT("Sets the sun and light while you ride"),
 		       {TEXT("Route's own"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")}, Pawn->Profile.TimeOfDay,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); });
 	}
 	else if (Tab == ERideSettingsTab::Ride && Pawn)
 	{
-		Choice(TEXT("units"), Row(TEXT("Units"), TEXT("Distance, speed and climbing")),
+		Choice(TEXT("units"), TEXT("Units"), TEXT("Distance, speed and climbing"),
 		       {TEXT("Metric"), TEXT("Imperial")}, U::bImperial ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bImperial = I == 1; }); });
 		Slide(TEXT("difficulty"),
 		      Row(TEXT("Climb difficulty"), TEXT("How much of each climb's gradient your trainer gives you")),
 		      &FRideProfile::Difficulty, 0.f, 100.f, 5.f, TEXT("%"));
-		Choice(TEXT("erg"), Row(TEXT("ERG in workouts"), TEXT("The trainer holds each step's power. Press E to toggle mid-ride")),
+		Choice(TEXT("erg"), TEXT("ERG in workouts"), TEXT("The trainer holds each step's power. Press E to toggle mid-ride"),
 		       {TEXT("On"), TEXT("Off")}, Pawn->bErg ? 0 : 1,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bErg = I == 0; }); });
-		Choice(TEXT("prghost"), Row(TEXT("Climb PR ghost"), TEXT("Race a ghost of your personal best on timed climbs")),
+		Choice(TEXT("prghost"), TEXT("Climb PR ghost"), TEXT("Race a ghost of your personal best on timed climbs"),
 		       {TEXT("On"), TEXT("Off")}, Pawn->Profile.bPrGhost ? 0 : 1,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bPrGhost = I == 0; }); });
 		Slide(TEXT("fov"), Row(TEXT("Field of view"), TEXT("How wide your view is. Wider feels faster")),
@@ -1577,12 +1581,12 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			PaintRiderSlider(C, I, Right - SliderW, Row(RiderSlides[I].Name, RiderSlides[I].Hint), SliderW);
 		}
-		Choice(TEXT("motion"), Row(TEXT("Motion"), TEXT("Camera sway, bike lean and speed zoom")),
+		Choice(TEXT("motion"), TEXT("Motion"), TEXT("Camera sway, bike lean and speed zoom"),
 		       {TEXT("Off"), TEXT("Low"), TEXT("Medium"), TEXT("High")}, Pawn->Profile.MotionLevel(),
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.SetMotionLevel(I); }); });
 		// The HUD's colour: any of them, from the start.
-		const float Cy = Row(TEXT("HUD color"), TEXT("Accent color for the HUD and menus"));
 		const auto& Themes = Veloverse::Themes();
+		const float Cy = Row(TEXT("HUD color"), TEXT("Accent color for the HUD and menus"), Themes.size() * 52.f);
 		float X = Right - Themes.size() * 52.f + 8.f;
 		for (const Veloverse::FTheme& Theme : Themes)
 		{
@@ -1618,7 +1622,16 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		// The rider on a turntable at the left, in what they wear; at the right a row of swatches per
 		// part, each named by the one under the pointer, else the one worn.
 		namespace K = Veloverse::Kit;
-		constexpr float CardW = 520.f, CardTop = 262.f, CardH = 706.f;
+		// The swatches keep their size; the card gives up width to them and the names on narrow
+		// screens, keeping its shape (the preview renders at 520 x 706).
+		int32 MostSwatches = 0;
+		for (int32 Part = 0; Part < K::Parts; ++Part)
+		{
+			MostSwatches = FMath::Max(MostSwatches, K::Part(Part).Swatches.Num());
+		}
+		constexpr float CardTop = 262.f, NamesMinW = 180.f;
+		const float CardW = FMath::Clamp(InnerW - 48.f - NamesMinW - MostSwatches * 44.f, 240.f, 520.f);
+		const float CardH = CardW * 706.f / 520.f;
 		if (const FSlateBrush* Shot = Pawn->KitPreview(16.f * P.S))
 		{
 			P.Image(Left, CardTop, CardW, CardH, Shot);
@@ -1629,7 +1642,6 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		P.Border(Left, CardTop, CardW, CardH, 16.f, InkA(0.1f));
 		const float RowLeft = Left + CardW + 48.f;
-		const float SwatchesW = 8 * 44.f;
 		constexpr float RowH = 70.f;
 		float RowY = 232.f;
 		for (int32 Part = 0; Part < K::Parts; ++Part)
@@ -1646,8 +1658,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			}
 			const float Cy = RowY + RowH * 0.5f;
 			const FSlateFontInfo HintFont = P.Font("Medium", 13.5f);
-			P.Text(RowLeft, Cy - 4.f, Kp.Name, P.Font("Bold", 17.f), Ink);
-			P.Text(RowLeft, Cy + 16.f, P.Fit(FString::Printf(TEXT("%s: %s"), *Named, Kp.Hint), HintFont, Right - SwatchesW - 24.f - RowLeft),
+			// The name and hint stop short of this part's own swatches.
+			const float TextMaxW = FMath::Max(0.f, Right - Kp.Swatches.Num() * 44.f - 24.f - RowLeft);
+			P.Text(RowLeft, Cy - 4.f, P.Fit(Kp.Name, P.Font("Bold", 17.f), TextMaxW), P.Font("Bold", 17.f), Ink);
+			P.Text(RowLeft, Cy + 16.f, P.Fit(FString::Printf(TEXT("%s: %s"), *Named, Kp.Hint), HintFont, TextMaxW),
 			       HintFont, Muted);
 			P.Rect(RowLeft, RowY + RowH, Right - RowLeft, 1.f, InkA(0.08f));
 			RowY += RowH;
@@ -1671,10 +1685,12 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			const float Cy = RowY + RowH * 0.5f;
 			const FSlateFontInfo HintFont = P.Font("Medium", 14.f);
-			P.Text(RowLeft, Cy - 4.f, TEXT("Bike computer"), P.Font("Bold", 18.f), Ink);
-			P.Text(RowLeft, Cy + 18.f, TEXT("Out-front GPS head unit with live ride telemetry"), HintFont, Muted);
 			const TArray<FString> Opts = {TEXT("Off"), TEXT("On")};
 			const float CompSw = C.SegmentedWidth(Opts, 15.f, 88.f);
+			const float TextMaxW = FMath::Max(0.f, Right - CompSw - 24.f - RowLeft);
+			P.Text(RowLeft, Cy - 4.f, P.Fit(TEXT("Bike computer"), P.Font("Bold", 18.f), TextMaxW), P.Font("Bold", 18.f), Ink);
+			P.Text(RowLeft, Cy + 18.f, P.Fit(TEXT("Out-front GPS head unit with live ride telemetry"), HintFont, TextMaxW),
+			       HintFont, Muted);
 			C.Segmented(TEXT("kitcomputer"), Right - CompSw, Cy - 20.f, Opts, Pawn->Profile.bBikeComputer ? 1 : 0,
 			            [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bBikeComputer = I == 1; }); }, 40.f, 15.f,
 			            88.f);
