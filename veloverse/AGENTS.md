@@ -243,19 +243,12 @@ These came from the old laptop. Keep the ones that protect data; re-test the siz
   enable the Epic MCP plugin.
 - **Lint and tests:** `uvx -q ruff check`, `ruff format` (line length 100), and
   `uvx -q --with pytest pytest -q scripts/test_oc.py`.
+- **Cloud:** none. The user dropped the Runpod pods and the R2 bucket (5 Dec); everything builds
+  on this machine.
 - **Credentials:**
-  - Runpod key: source `/home/ue4/.env` only inside scripts, and never print it.
   - The fal key is in `~/.config/opencycle/fal.key`.
-  - R2 key (read/write, bucket `veloverse-sync` only): `~/.config/opencycle/r2.env`, sourced by
-    `scripts/r2_sync.sh`. Never print it. The bucket must stay private (Fab's licence). It
-    deletes objects 30 days after upload; `r2_sync.sh push` re-sends any that expired.
   - The GitHub/ghcr token must never pass through Claude. Don't look for other credentials.
   - Never send the user's email anywhere.
-- **Runpod:**
-  - Quote prices before creating anything, and ask before spending over $10.
-  - No pods are running.
-  - A pod gets the project with `scripts/r2_sync.sh pull`, not over SSH from here: the route to
-    the pod's datacenter was ~0.9 MB/s, while R2 takes uploads at ~8 MiB/s.
 - **Files:**
   - No stray .py files in `/workspace/ue`. Probes go in `out/qa`, temp files in the scratchpad.
   - Don't delete `/workspace/ue/out` without the user's OK.
