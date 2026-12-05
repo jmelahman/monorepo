@@ -86,8 +86,8 @@ void ARidePlayerController::UseCursor()
 
 bool ARidePlayerController::TourChangeRoute()
 {
-	ARidePawn* Pawn = Rider();
-	if (TourRoute < 0 || TourChange > 2 || !Pawn || Pawn->Elapsed < TourRide * 0.5f)
+	ARidePawn* RiderPawn = Rider();
+	if (TourRoute < 0 || TourChange > 2 || !RiderPawn || RiderPawn->Elapsed < TourRide * 0.5f)
 	{
 		return false;
 	}
@@ -103,11 +103,11 @@ bool ARidePlayerController::TourChangeRoute()
 	}
 	else
 	{
-		const FString Was = Pawn->Track ? Pawn->Track->Title : FString();
-		Pawn->UseRoute(TourRoute);
+		const FString Was = RiderPawn->Track ? RiderPawn->Track->Title : FString();
+		RiderPawn->UseRoute(TourRoute);
 		Resume();
-		UE_LOG(LogTemp, Display, TEXT("RIDE tour changed route at %.0f s: %s to %s (%s)"), Pawn->Elapsed, *Was,
-		       Pawn->Track ? *Pawn->Track->Title : TEXT("none"), *Pawn->RideRoutes);
+		UE_LOG(LogTemp, Display, TEXT("RIDE tour changed route at %.0f s: %s to %s (%s)"), RiderPawn->Elapsed, *Was,
+		       RiderPawn->Track ? *RiderPawn->Track->Title : TEXT("none"), *RiderPawn->RideRoutes);
 	}
 	++TourChange;
 	return true;
@@ -134,12 +134,12 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	Settings->SetOverallScalabilityLevel(Level);
 	Settings->ApplyNonResolutionSettings();
 	Settings->SaveSettings();
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
-		Pawn->Profile.GraphicsQuality = Level;
-		Pawn->Profile.Upscaling = Veloverse::UpscalingFor(Level);
-		Pawn->Profile.bTuneGraphics = true;
-		Pawn->Profile.Save();
+		RiderPawn->Profile.GraphicsQuality = Level;
+		RiderPawn->Profile.Upscaling = Veloverse::UpscalingFor(Level);
+		RiderPawn->Profile.bTuneGraphics = true;
+		RiderPawn->Profile.Save();
 	}
 	FString TourTmp;
 	if (Menu && !FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourTmp))
@@ -161,8 +161,8 @@ void ARidePlayerController::Tour()
 	if (TourStep % 2 == 0)
 	{
 		// The ride is shot near its end, once there's some of it to summarize.
-		const ARidePawn* Pawn = Rider();
-		if (Page == Riding && Pawn && Pawn->Elapsed < TourRide)
+		const ARidePawn* RiderPawn = Rider();
+		if (Page == Riding && RiderPawn && RiderPawn->Elapsed < TourRide)
 		{
 			TourChangeRoute();
 			return;
@@ -205,10 +205,10 @@ void ARidePlayerController::Tour()
 	{
 		// Three junctions across the map, the quay first if there is one.
 		TArray<FString> Stops;
-		if (const ARidePawn* Pawn = Rider(); Pawn && Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0])
+		if (const ARidePawn* RiderPawn = Rider(); RiderPawn && RiderPawn->Routes.IsValidIndex(0) && RiderPawn->Routes[0])
 		{
 			TArray<FString> Named;
-			for (const FRideNetNode& N : Pawn->Routes[0]->NetNodes)
+			for (const FRideNetNode& N : RiderPawn->Routes[0]->NetNodes)
 			{
 				if (N.bNamed)
 				{
@@ -249,11 +249,11 @@ void ARidePlayerController::Open(ERideMenuPage Page)
 		Menu->AddToViewport(10);
 	}
 	Menu->Show(Page);
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
 		// Keep an active ride running in the background while browsing "Change route",
 		// but stay paused on pre-ride Choose a route so Elapsed/Pacer lead-in don't tick on the menu.
-		Pawn->bPaused = !Pawn->bStarted || (Page != ERideMenuPage::Routes);
+		RiderPawn->bPaused = !RiderPawn->bStarted || (Page != ERideMenuPage::Routes);
 	}
 	CurrentMouseCursor = EMouseCursor::Default;
 	SetShowMouseCursor(true);
@@ -293,9 +293,9 @@ void ARidePlayerController::OpenClipMenu(const FString& Name)
 			Menu->SetStatsAdvanced(false);
 		}
 	}
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
-		Pawn->bPaused = false;
+		RiderPawn->bPaused = false;
 	}
 	SetShowMouseCursor(false);
 }
@@ -306,17 +306,17 @@ void ARidePlayerController::Close()
 	{
 		Menu->RemoveFromParent();
 	}
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
-		Pawn->bPaused = false;
+		RiderPawn->bPaused = false;
 	}
 	RideInput();
 }
 
 void ARidePlayerController::RideInput()
 {
-	const ARidePawn* Pawn = Rider();
-	if (!Pawn || !Pawn->bStarted || Pawn->bFreeLook || ARidePawn::Automated())
+	const ARidePawn* RiderPawn = Rider();
+	if (!RiderPawn || !RiderPawn->bStarted || RiderPawn->bFreeLook || ARidePawn::Automated())
 	{
 		SetShowMouseCursor(false);
 		FInputModeGameOnly Mode;
@@ -345,19 +345,19 @@ void ARidePlayerController::ShowRoutes() { Open(ERideMenuPage::Routes); }
 
 void ARidePlayerController::Ride()
 {
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
-		if (!Pawn->bStarted && !ARidePawn::Automated())
+		if (!RiderPawn->bStarted && !ARidePawn::Automated())
 		{
-			Pawn->RouteLoadTimer = ARidePawn::RouteLoadDuration;
-			Pawn->RouteLoadTitle = Pawn->Track ? Pawn->Track->Title : FString(TEXT("Loading route"));
+			RiderPawn->RouteLoadTimer = ARidePawn::RouteLoadDuration;
+			RiderPawn->RouteLoadTitle = RiderPawn->Track ? RiderPawn->Track->Title : FString(TEXT("Loading route"));
 		}
-		Pawn->bStarted = true;
+		RiderPawn->bStarted = true;
 	}
 	Close();
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
-		Pawn->Dock.Moved(); // shown at the off, so the rider learns it's there
+		RiderPawn->Dock.Moved(); // shown at the off, so the rider learns it's there
 	}
 }
 
@@ -365,9 +365,9 @@ void ARidePlayerController::Resume() { Close(); }
 
 void ARidePlayerController::EndRide()
 {
-	if (ARidePawn* Pawn = Rider())
+	if (ARidePawn* RiderPawn = Rider())
 	{
-		Pawn->EndRide();
+		RiderPawn->EndRide();
 	}
 	ShowSummary();
 }

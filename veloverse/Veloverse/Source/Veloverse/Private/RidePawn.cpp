@@ -841,8 +841,8 @@ int64 ARidePawn::CountResidentGrass() const
 		{
 			continue;
 		}
-		const AActor* Owner = Comp->GetOwner();
-		if (Owner && Owner->GetClass() && Owner->GetClass()->GetName().Contains(TEXT("Landscape")))
+		const AActor* CompOwner = Comp->GetOwner();
+		if (CompOwner && CompOwner->GetClass() && CompOwner->GetClass()->GetName().Contains(TEXT("Landscape")))
 		{
 			Total += Comp->GetInstanceCount();
 		}

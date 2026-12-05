@@ -8,7 +8,7 @@
 namespace
 {
 constexpr int32 SampleRate = 44100;
-constexpr int32 NumChannels = 2;
+constexpr int32 OutChannels = 2;
 constexpr float InvSampleRate = 1.f / static_cast<float>(SampleRate);
 constexpr float TwoPi = 6.28318530718f;
 constexpr float MaxOceanDistM = 510.f;
@@ -42,7 +42,7 @@ void URideAudio::Start(AActor* Owner)
 	}
 	Wave = NewObject<USoundWaveProcedural>(this);
 	Wave->SetSampleRate(SampleRate);
-	Wave->NumChannels = NumChannels;
+	Wave->NumChannels = OutChannels;
 	Wave->Duration = INDEFINITELY_LOOPING_DURATION;
 	Wave->SoundGroup = SOUNDGROUP_Default;
 	Wave->bLooping = false;
@@ -408,7 +408,7 @@ void URideAudio::Update(float Dt, const FRideAudioState& State)
 	}
 
 	// Keep ~100 ms buffered ahead of the audio thread so frame hitches never cause clicks.
-	const int32 BytesPerFrame = NumChannels * static_cast<int32>(sizeof(int16));
+	const int32 BytesPerFrame = OutChannels * static_cast<int32>(sizeof(int16));
 	const int32 TargetBytes = (SampleRate / 10) * BytesPerFrame; // 100 ms
 	const int32 Queued = Wave->GetAvailableAudioByteCount();
 	if (Queued >= TargetBytes)
@@ -424,7 +424,7 @@ void URideAudio::Update(float Dt, const FRideAudioState& State)
 
 void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 {
-	OutPcm.SetNumUninitialized(NumFrames * NumChannels);
+	OutPcm.SetNumUninitialized(NumFrames * OutChannels);
 
 	const float ChunkSec = static_cast<float>(NumFrames) * InvSampleRate;
 	const FVector2D Right2D = FVector2D(Cur.ListenerRight.X, Cur.ListenerRight.Y).GetSafeNormal();
