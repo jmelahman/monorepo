@@ -892,7 +892,9 @@ void ARidePawn::TuneGraphics(float Dt)
 	{
 		// A test ride starts from its -RideQuality preset, read once: after the tuner sets an
 		// upscaling, the engine reads the mix back as custom (-1).
-		Profile.GraphicsQuality = UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel();
+		int32 Start = 3; // RidePlayerController's default for test rides
+		FParse::Value(FCommandLine::Get(), TEXT("RideQuality="), Start);
+		Profile.GraphicsQuality = FMath::Clamp(Start, 0, 3);
 		bTuneSeeded = true;
 	}
 	const int32 Quality = Profile.GraphicsQuality;
@@ -958,9 +960,10 @@ void ARidePawn::AnswerGraphicsOffer(bool bAccept)
 	Profile.GraphicsQuality = To;
 	Profile.Upscaling = Veloverse::UpscalingFor(To);
 	ApplyGraphics();
-	if (UGameUserSettings* V = UGameUserSettings::GetGameUserSettings())
+	UGameUserSettings* V = UGameUserSettings::GetGameUserSettings();
+	if (V && !Automated())
 	{
-		V->SaveSettings();
+		V->SaveSettings(); // (a test ride's offers stay in memory, as its profile changes do)
 	}
 	UseGrassReach();
 	SaveProfile();
