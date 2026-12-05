@@ -315,7 +315,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		}
 		P.Icon(Icons::Arrow, 618.f + 6.f * L, 318.f, 32.f, C.OnAccent, 2.4f);
 		C.Ring(Key, 120.f, 292.f, 560.f, 84.f, 14.f);
-		C.Hit(Key, 120.f, 292.f, 560.f, 84.f).OnClick = [M] { M->Controller()->Ride(); };
+		C.Hit(Key, 120.f, 292.f, 560.f, 84.f).OnClick = [M] { M->StartRide(); };
 	}
 
 	// Active Training Plan quick-launch card (to the right of the primary menu on wide screens).
@@ -363,7 +363,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 							         R->Profile.bErg = true;
 							         R->StartWorkout(W);
 							         R->WorkoutBias = 0.f;
-							         M->Controller()->Ride();
+							         M->StartRide();
 							         return;
 						         }
 					         }
@@ -1047,7 +1047,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				         R->SetupPacer();
 			         }
 		         }
-		         bRiding ? M->Controller()->Resume() : M->Controller()->Ride();
+		         bRiding ? M->Controller()->Resume() : M->StartRide();
 	         },
 	         nullptr, 28.f, true, 14.f);
 	// A route of the rider's own can be copied into the builder or deleted (unless being ridden).
@@ -3137,7 +3137,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 								         }
 								         R->StartWorkout(W);
 								         R->WorkoutBias = 0.f;
-								         M->Controller()->Ride();
+								         M->StartRide();
 								         return;
 							         }
 						         }
@@ -3251,7 +3251,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 							}
 							R->StartWorkout(W);
 							R->WorkoutBias = 0.f;
-							M->Controller()->Ride();
+							M->StartRide();
 							return;
 						}
 					}
@@ -3559,7 +3559,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			         Pawn->Profile.bErg = Pawn->bErg;
 			         Pawn->StartWorkout(M->Workouts[SelIdx]);
 			         Pawn->WorkoutBias = M->WorkoutBiasChoice;
-			         M->Controller()->Ride();
+			         M->StartRide();
 		         }
 	         },
 	         Icons::Arrow);
@@ -5292,4 +5292,77 @@ void URideMenu::PaintSetUp(FPaintContext& C) const
 
 	C.Button(TEXT("su_done"), Right - 260.f, Y + H - 84.f, 260.f, 56.f, TEXT("Start riding"), EButton::Primary,
 	         [M] { M->FinishSetUp(); }, Icons::Check);
+}
+
+// ---- No trainer ---------------------------------------------------------------------------------
+
+void URideMenu::StartRide()
+{
+	const ARidePawn* Pawn = Rider();
+	bool bLive = false;
+	TrainerStatus(Pawn, bLive);
+	// The simulated trainer is chosen on purpose, and sends no sensors to count as live.
+	const bool bSim = Pawn && Pawn->TrainerSource == ARidePawn::TrainerSources[0];
+	if (Pawn && !Pawn->bStarted && !bLive && !bSim && !bNoTrainerWaived)
+	{
+		bNoTrainer = true;
+		Focus = TEXT("nt_pair");
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return;
+	}
+	bNoTrainer = false;
+	Controller()->Ride();
+}
+
+void URideMenu::PaintNoTrainer(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	Shade(P, C.W, 0.72f);
+
+	constexpr float Wd = 660.f, H = 330.f;
+	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
+	C.Panel(X, Y, Wd, H, 20.f, 0.94f);
+
+	bool bLive = false;
+	const FString Status = TrainerStatus(C.Pawn, bLive);
+	P.Text(X + 44.f, Y + 84.f, bLive ? TEXT("Trainer connected") : TEXT("No trainer connected"), P.Serif(40.f),
+	       Ink);
+	P.Wrap(X + 44.f, Y + 128.f, Wd - 88.f, 26.f,
+	       bLive ? TEXT("You're ready to ride.")
+	             : TEXT("Without one, your bike won't move. Wake your trainer by pedalling, or pair it "
+	                    "in Trainer and sensors."),
+	       P.Font("Medium", 17.f), Soft, 3);
+	P.Icon(Icons::Bluetooth, X + 44.f, Y + 198.f, 20.f, bLive ? Sky : Muted);
+	P.Text(X + 72.f, Mid(Y + 208.f, 16.f), P.Fit(Status, P.Font("Bold", 16.f), Wd - 116.f), P.Font("Bold", 16.f),
+	       Ink);
+
+	const float By = Y + H - 84.f;
+	const float Gap = 14.f, BtnW = (Wd - 88.f - Gap) * 0.5f;
+	if (bLive)
+	{
+		C.Button(TEXT("nt_pair"), X + 44.f, By, BtnW, 52.f, TEXT("Ride"), EButton::Primary,
+		         [M] { M->StartRide(); }, Icons::Arrow);
+	}
+	else
+	{
+		C.Button(TEXT("nt_pair"), X + 44.f, By, BtnW, 52.f, TEXT("Pair a trainer"), EButton::Primary,
+		         [M]
+		         {
+			         M->bNoTrainer = false;
+			         M->Show(ERideMenuPage::Sensors);
+		         },
+		         Icons::Bluetooth);
+	}
+	C.Button(TEXT("nt_anyway"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, bLive ? TEXT("Back") : TEXT("Ride anyway"),
+	         EButton::Outline,
+	         [M, bLive]
+	         {
+		         M->bNoTrainer = false;
+		         if (!bLive)
+		         {
+			         M->bNoTrainerWaived = true;
+			         M->StartRide();
+		         }
+	         });
 }
