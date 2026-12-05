@@ -1,13 +1,16 @@
 { pkgs, ... }:
 
-# A Windows 11 VM under libvirt, for the Epic Games Launcher: Fab's "UE only"
-# listings download only through it (or the Fab plugin in a Windows editor).
+# A Windows 11 VM under libvirt: the Epic Games Launcher (Fab's "UE only"
+# listings download only through it) and Veloverse's self-hosted Windows runner
+# (veloverse/docs/windows-build.md).
 #
 # `windows-vm-create ~/Downloads/Win11_*.iso` defines and boots the VM; open it
-# in virt-manager. The host's ~/fab is shared into the guest over virtiofs.
-# After Windows installs, run virtio-win-guest-tools.exe from the second CD
-# drive, install WinFsp (https://winfsp.dev), and start the "VirtIO-FS
-# Service": ~/fab then shows up as Z:.
+# in virt-manager. After Windows installs, run virtio-win-guest-tools.exe from
+# the second CD drive: it installs qemu-ga, which lets the host run commands in
+# the guest (veloverse/scripts/windows/vm_exec.py).
+#
+# It shares no host folder: the runner builds a public repository. Shared
+# memory stays so a read-only virtiofs share can be added later.
 let
   name = "windows";
 in
@@ -35,8 +38,6 @@ in
           exit 1
         fi
         iso=$(realpath "$1")
-        share="$HOME/fab"
-        mkdir -p "$share"
         export LIBVIRT_DEFAULT_URI=qemu:///system
 
         # The NAT network the VM uses. Pi-hole (a rootless Docker container)
@@ -63,20 +64,28 @@ in
 
         # SATA disk and e1000e NIC so Windows setup needs no extra drivers;
         # the virtio-win CD is attached for the guest tools afterwards.
-        # Shared memory is what virtiofs needs.
+        # Windows 11 Home uses one socket, so the vCPUs are cores and threads
+        # of one. The RTC runs on UTC; set RealTimeIsUniversal=1 in the guest,
+        # or its clock is off by the time zones' difference after each boot.
+        # The VM's CPU weight is half the host's default.
+        # The disk is sparse and may be bigger than the host's free space:
+        # watch df on / as the guest fills it.
         virt-install \
           --name ${name} \
           --osinfo win11 \
           --boot uefi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=yes \
           --tpm backend.type=emulator,backend.version=2.0,model=tpm-crb \
-          --vcpus 8 \
-          --memory 16384 \
+          --vcpus 10,sockets=1,cores=5,threads=2 \
+          --xml ./cputune/shares=512 \
+          --memory 32768 \
           --memorybacking source.type=memfd,access.mode=shared \
-          --disk size=250,format=qcow2,bus=sata \
+          --disk size=500,format=qcow2,bus=sata \
+          --check disk_size=off \
           --cdrom "$iso" \
           --disk ${pkgs.virtio-win.src},device=cdrom,bus=sata \
           --network network=default,model=e1000e \
-          --filesystem "source=$share,target=fab,driver.type=virtiofs" \
+          --channel unix,target.type=virtio,target.name=org.qemu.guest_agent.0 \
+          --clock offset=utc \
           --graphics spice \
           --video qxl \
           --noautoconsole
