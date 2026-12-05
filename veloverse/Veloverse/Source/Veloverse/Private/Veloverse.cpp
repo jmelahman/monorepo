@@ -107,4 +107,4 @@ public:
 	}
 };
 
-IMPLEMENT_PRIMARY_GAME_MODULE(FVeloverseModule, VeloverseUE, "VeloverseUE");
+IMPLEMENT_PRIMARY_GAME_MODULE(FVeloverseModule, Veloverse, "Veloverse");
