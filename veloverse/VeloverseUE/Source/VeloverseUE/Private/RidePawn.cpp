@@ -1438,7 +1438,7 @@ FString ARidePawn::StopsBlurb(const TArray<FString>& Stops, bool bLoop)
 	{
 		Line += (I == 0 ? TEXT("") : I == Names.Num() - 1 ? TEXT(" and ") : TEXT(", ")) + Names[I];
 	}
-	return Line + (bLoop ? TEXT(", and round to the start.") : TEXT(", one way."));
+	return Line + (bLoop ? TEXT(", back to the start.") : TEXT(", one way."));
 }
 
 int32 ARidePawn::AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop)
@@ -2097,7 +2097,7 @@ void ARidePawn::ExecuteJunctionTurn()
 	}
 	const FString DestName = UTF8_TO_TCHAR(Chosen.DestName.c_str());
 	const FString NewTitle = FString::Printf(TEXT("Turn to %s"), *DestName);
-	const FString NewBlurb = FString::Printf(TEXT("Branched at %s toward %s"),
+	const FString NewBlurb = FString::Printf(TEXT("Turned at %s toward %s"),
 	                                         UTF8_TO_TCHAR(UpcomingJunction->NodeName.c_str()), *DestName);
 	const FVector CurPosCm = Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f);
 	URideTrack* NewTrack = Track->Along(this, Line, Plan->bClosed, NewTitle, NewBlurb);

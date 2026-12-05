@@ -139,14 +139,6 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 void URideMenu::Show(ERideMenuPage Page)
 {
 	ARidePawn* Pawn = Rider();
-	// A first run asks for the rider's FTP, weight and max heart rate before anything else, once.
-	if (Page == ERideMenuPage::Start && !bWelcome && NeedsSetUp())
-	{
-		bWelcome = true;
-		Page = ERideMenuPage::Settings;
-		Tab = ERideSettingsTab::Rider;
-		UE_LOG(LogTemp, Display, TEXT("RIDE first run: the rider's settings first"));
-	}
 	// "Ride another route" reloads the level; its start screen opens on the routes.
 	if (Page == ERideMenuPage::Start && bRoutesNext)
 	{
@@ -212,11 +204,6 @@ void URideMenu::Show(ERideMenuPage Page)
 
 void URideMenu::SetTab(ERideSettingsTab Now)
 {
-	// A first run's profile is kept as the rider leaves its tab, so the welcome shows once.
-	if (Tab == ERideSettingsTab::Rider && Now != Tab)
-	{
-		FinishSetUp();
-	}
 	Tab = Now;
 	Focus = DefaultFocus();
 }
@@ -226,7 +213,7 @@ FString URideMenu::DefaultFocus() const
 {
 	switch (Current)
 	{
-	case ERideMenuPage::Start: return TEXT("ride");
+	case ERideMenuPage::Start: return NeedsSetUp() ? TEXT("su_ftp") : TEXT("ride");
 	case ERideMenuPage::Routes: return TEXT("start");
 	case ERideMenuPage::Workouts: return TEXT("wk_start");
 	case ERideMenuPage::Sensors: return TEXT("routes");
@@ -305,10 +292,8 @@ void URideMenu::GoBack()
 	}
 }
 
-// Leaving the rider's settings: a first run's profile is kept as it stands, so the welcome shows once.
 void URideMenu::LeaveRider()
 {
-	FinishSetUp();
 	Show(Back);
 }
 
@@ -326,7 +311,11 @@ void URideMenu::FinishSetUp()
 		FRideProfile Changed = Pawn->Profile;
 		Changed.bSetUp = true;
 		Pawn->SetProfile(Changed);
+		UE_LOG(LogTemp, Display, TEXT("RIDE first run: set up at FTP %.0f W, %.1f kg, max HR %d"), Changed.Ftp,
+		       Changed.WeightKg, Changed.MaxHeartRate);
 	}
+	Focus = DefaultFocus(); // the start screen's, now the welcome has gone
+	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
 void URideMenu::ReadWorkouts(float RiderFtp)
@@ -945,6 +934,12 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	{
 		Hits.Reset();
 		PaintFirstLaunchQuality(C);
+	}
+	// A first run's welcome, over the start screen (after the graphics prompt) until it's done.
+	else if (Current == ERideMenuPage::Start && NeedsSetUp())
+	{
+		Hits.Reset();
+		PaintSetUp(C);
 	}
 	return P.Layer;
 }
