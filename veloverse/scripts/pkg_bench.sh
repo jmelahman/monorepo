@@ -1,0 +1,88 @@
+#!/bin/bash
+# Benches the packaged game (out/package_snap): rides each route from points along it at a held
+# power, offscreen at 1920x1080 and uncapped, and keeps the CSV profiler's frame, game, render and
+# GPU times, the peak RAM and the load time: out/pkg_bench/<tag>/q<preset>_<route>_<metres>.{csv,log}.
+# Each run starts on a fresh HOME, so no saved settings or first-launch prompt get in.
+#   scripts/pkg_bench.sh TAG                    presets 0 and 2, every route at 25% and 65%
+#   OC_PRESETS="2" OC_ROUTES="greenwood moor" OC_FRACS="0.5" OC_FRAMES=1500 scripts/pkg_bench.sh TAG
+# Then: python3 scripts/bench_summary.py --table out/pkg_bench/TAG/*.csv
+# Stop the editor first (one Unreal at a time). The local GPU is the Ryzen's 780M: compare runs
+# with each other, not with a gaming GPU's numbers.
+set -u
+tag=${1:?usage: pkg_bench.sh TAG}
+GAME=/workspace/ue/out/package_snap/Linux/VeloverseUE/Binaries/Linux/VeloverseUE
+OUT=/workspace/ue/out/pkg_bench/$tag
+CSVDIR=/workspace/ue/out/package_snap/Linux/VeloverseUE/Saved/Profiling/CSV
+[ -x "$GAME" ] || {
+	echo "no package at $GAME"
+	exit 1
+}
+if pgrep -x UnrealEditor >/dev/null || pgrep -x VeloverseUE >/dev/null; then
+	echo "another Unreal is running"
+	exit 1
+fi
+mkdir -p "$OUT" && chmod a+rwx "$OUT"
+
+# key, title, length in km (the routes' info.json; the game logs the exact length)
+routes=(
+	"harbor|Harbor & Viaduct Loop|8.9"
+	"greenwood|Greenwood Forest Loop|25.4"
+	"moor|Moor & Sea Cliffs|19.5"
+	"vael|Vael Alpine Loop|18.9"
+	"frostholm|Frostholm Snow Loop|16.1"
+	"grand|The Grand Tour|74.0"
+	"mainland|Mainland Classic|51.5"
+	"pass|Vael & Frostholm Pass|40.4"
+)
+want=" ${OC_ROUTES:-harbor greenwood moor vael frostholm grand mainland pass} "
+
+for preset in ${OC_PRESETS:-0 2}; do
+	for entry in "${routes[@]}"; do
+		IFS='|' read -r key title km <<<"$entry"
+		[[ $want == *" $key "* ]] || continue
+		for frac in ${OC_FRACS:-0.25 0.65}; do
+			metres=$(awk -v k="$km" -v f="$frac" 'BEGIN { printf "%d", k * f * 1000 }')
+			name=q${preset}_${key}_$metres
+			home=$OUT/home_$name
+			rm -rf "$home" && mkdir -p "$home/.config" && chown -R ue4:ue4 "$home"
+			start=$(date +%s.%N)
+			# shellcheck disable=SC2024 # the log is written as the caller
+			timeout "${OC_TIMEOUT:-600}" sudo -u ue4 env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+				"$GAME" VeloverseUE -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
+				-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts=250 -RideQuality="$preset" \
+				-csvCaptureFrames="${OC_FRAMES:-1800}" -ExitAfterCsvProfiling -csvGpuStats \
+				-ExecCmds="t.MaxFPS 0, r.VSync 0" -log -stdout \
+				>"$OUT/$name.log" 2>&1 </dev/null &
+			pid=$!
+			# Peak resident memory of the game, sampled twice a second.
+			peak=0
+			while kill -0 "$pid" 2>/dev/null; do
+				rss=$(ps -C VeloverseUE -o rss= 2>/dev/null | sort -n | tail -1)
+				[ -n "$rss" ] && [ "$rss" -gt "$peak" ] && peak=$rss
+				sleep 0.5
+			done
+			wait "$pid"
+			status=$?
+			secs=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN { printf "%.0f", e - s }')
+			# A packaged game writes its CSVs into the package's own Saved folder.
+			csv=$(find "$CSVDIR" -name '*.csv' -newermt "@${start%.*}" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+			# Load: the log's first line to the route being set up, by the log's own clock.
+			load=$(grep -a -oE "^\[[0-9.]+-[0-9.]+:[0-9]+\]" "$OUT/$name.log" | head -1)
+			ready=$(grep -a -m1 "RIDE route" "$OUT/$name.log" | grep -oE "^\[[0-9.]+-[0-9.]+:[0-9]+\]")
+			load=$(python3 -I -c '
+import sys, datetime as d
+f = lambda s: d.datetime.strptime(s.strip("[]"), "%Y.%m.%d-%H.%M.%S:%f")
+print(f"load {(f(sys.argv[2]) - f(sys.argv[1])).total_seconds():.1f} s")' "$load" "$ready" 2>/dev/null)
+			got=$(grep -a -m1 -oE "RIDE route .* of [0-9]+" "$OUT/$name.log" | cut -c12-)
+			echo "$name exit $status after ${secs}s, peak RAM $((peak / 1024)) MB${load:+, $load}; route: ${got:-?}" |
+				tee -a "$OUT/runs.txt"
+			if [ -n "$csv" ]; then
+				cp "$csv" "$OUT/$name.csv"
+			else
+				echo "  no CSV" | tee -a "$OUT/runs.txt"
+				grep -a -E "Fatal|Ensure|Error:" "$OUT/$name.log" | head -5
+			fi
+			rm -rf "$home"
+		done
+	done
+done
