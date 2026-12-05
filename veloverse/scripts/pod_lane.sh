@@ -31,9 +31,8 @@ if [ -n "$sha" ]; then
 	echo "== $(date +%T) source at ${sha:0:8}"
 	src=$(mktemp -d)
 	trap 'rm -rf "$src"' EXIT
-	# The repo's Veloverse/ is the project's VeloverseUE/ on the pod.
 	git -C /workspace archive "$sha:veloverse" -- scripts README.md Veloverse/Source Veloverse/Config \
-		Veloverse/VeloverseUE.uproject | tar -x -C "$src" --transform 's,^Veloverse/,VeloverseUE/,'
+		Veloverse/Veloverse.uproject | tar -x -C "$src"
 	rsync -a --no-owner --no-group -e "${ssh_cmd[*]}" "$src/" "root@$host:/workspace/ue/"
 fi
 

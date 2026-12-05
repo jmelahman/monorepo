@@ -9,7 +9,7 @@
 class URideOverlay;
 
 UCLASS()
-class VELOVERSEUE_API ARideHUD : public AHUD
+class VELOVERSE_API ARideHUD : public AHUD
 {
 	GENERATED_BODY()
 

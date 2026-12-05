@@ -50,7 +50,7 @@ enum class ERideSettingsTab : uint8
 };
 
 UCLASS()
-class VELOVERSEUE_API URideMenu : public UUserWidget
+class VELOVERSE_API URideMenu : public UUserWidget
 {
 	GENERATED_BODY()
 

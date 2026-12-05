@@ -6,7 +6,7 @@ set -u
 for ue in "${OC_UE:-}" "$HOME/.cache/opencycle-neural/ue" /workspace/ue; do
 	game="$ue/out/package/Linux/Veloverse.sh"
 	if [ -n "$ue" ] && [ -x "$game" ]; then
-		echo "playing the build of $(date -r "$ue/out/package/Linux/VeloverseUE/Binaries/Linux/VeloverseUE" '+%a %d %b %H:%M')"
+		echo "playing the build of $(date -r "$ue/out/package/Linux/Veloverse/Binaries/Linux/Veloverse" '+%a %d %b %H:%M')"
 		exec "$game" "$@"
 	fi
 done

@@ -17,7 +17,7 @@ class URideMenu;
 enum class ERideMenuPage : uint8;
 
 UCLASS()
-class VELOVERSEUE_API ARidePlayerController : public APlayerController
+class VELOVERSE_API ARidePlayerController : public APlayerController
 {
 	GENERATED_BODY()
 

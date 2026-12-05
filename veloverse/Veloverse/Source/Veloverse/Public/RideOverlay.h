@@ -20,7 +20,7 @@ struct FPainter;
 }
 
 UCLASS()
-class VELOVERSEUE_API URideOverlay : public UUserWidget
+class VELOVERSE_API URideOverlay : public UUserWidget
 {
 	GENERATED_BODY()
 

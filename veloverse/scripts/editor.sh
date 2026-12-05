@@ -7,5 +7,5 @@ cd /workspace/ue || exit 1
 sudo -u ue4 env HOME=/home/ue4 UE-LocalDataCachePath=/workspace/ddc XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
 	WAYLAND_DISPLAY="$WAYLAND_DISPLAY" SDL_VIDEO_DRIVER=wayland VK_ICD_FILENAMES="$VK_ICD_FILENAMES" \
 	setsid nohup /home/ue4/UnrealEngine/Engine/Binaries/Linux/UnrealEditor \
-	/workspace/ue/VeloverseUE/VeloverseUE.uproject -log >editor.log 2>&1 </dev/null &
+	/workspace/ue/Veloverse/Veloverse.uproject -log >editor.log 2>&1 </dev/null &
 echo "editor starting; log in /workspace/ue/editor.log"

@@ -1,14 +1,14 @@
 #!/bin/bash
 # Packages a frozen copy of the project, so a release cooks while the editor keeps building and
-# saving the live one: copies VeloverseUE (less Saved and the DDC) to /workspace/ue/snap, packages
+# saving the live one: copies Veloverse (less Saved and the DDC) to /workspace/ue/snap, packages
 # that with package.sh into out/package_snap, and tars it as out/veloverse-linux-<time>.tar.gz.
 # Take the snapshot when no build is saving (the queue between steps, or during rides).
 set -eu
-snap=/workspace/ue/snap/VeloverseUE
+snap=/workspace/ue/snap/Veloverse
 rm -rf "$snap" && install -d -o ue4 -g ue4 "$snap"
 # -h: Source, Config and the .uproject are links into the repo, and a copied link would build
 # whatever the source is when the compile reaches it, edits in progress and all.
-tar -h -C /workspace/ue/VeloverseUE --exclude ./Saved --exclude ./DerivedDataCache -cf - . |
+tar -h -C /workspace/ue/Veloverse --exclude ./Saved --exclude ./DerivedDataCache -cf - . |
 	sudo -u ue4 tar -C "$snap" -xf -
 # Straight from the repo: config files the live project doesn't link (DefaultScalability.ini went
 # unpackaged that way), the cursors and the icon font, read as loose files from Content/Menu.

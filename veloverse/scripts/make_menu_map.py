@@ -23,7 +23,7 @@ import numpy as np
 from PIL import Image
 
 HUB = os.environ.get("OC_HUB") or "/workspace/ue/world_gen/ride_hub"
-OUT = os.environ.get("OC_MENU") or "/workspace/ue/VeloverseUE/Content/Menu"
+OUT = os.environ.get("OC_MENU") or "/workspace/ue/Veloverse/Content/Menu"
 WIDTH = 1232
 PAD = 120  # heightmap pixels of sea kept round the land
 COAST = "The Coast"

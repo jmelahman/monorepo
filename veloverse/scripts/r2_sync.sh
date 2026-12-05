@@ -37,10 +37,10 @@ remote=r2:$R2_BUCKET/ue
 # the caches and logs a machine rebuilds for itself. Of fab_prep only the JSON, which the look reads;
 # its textures are already imported into Content.
 filters=(
-	--filter '- /VeloverseUE/Intermediate/**' --filter '- /VeloverseUE/Saved/**'
-	--filter '- /VeloverseUE/DerivedDataCache/**' --filter '- *.log' --filter '- __pycache__/**'
+	--filter '- /Veloverse/Intermediate/**' --filter '- /Veloverse/Saved/**'
+	--filter '- /Veloverse/DerivedDataCache/**' --filter '- *.log' --filter '- __pycache__/**'
 	--filter '+ /scripts/**' --filter '+ /assets_gen/**' --filter '+ /textures/**'
-	--filter '+ /assets_ph/**' --filter '+ /VeloverseUE/**' --filter '+ /fab_prep/*.json'
+	--filter '+ /assets_ph/**' --filter '+ /Veloverse/**' --filter '+ /fab_prep/*.json'
 	--filter '+ /fab_prep/**/*.json' --filter '- *'
 )
 case ${1:-} in

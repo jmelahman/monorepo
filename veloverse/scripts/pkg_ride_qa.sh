@@ -9,13 +9,17 @@
 # OC_STEP above the route's length rides it once from the start. Stop the editor first.
 set -u
 tag=${1:?usage: pkg_ride_qa.sh TAG}
-GAME=/workspace/ue/out/package_snap/Linux/VeloverseUE/Binaries/Linux/VeloverseUE
+PKG=/workspace/ue/out/package_snap/Linux
+GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
+# A snapshot from before the project's rename (4 Dec 2026) is named VeloverseUE.
+[ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
+	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
 OUT=/workspace/ue/out/pkg_qa/$tag
 [ -x "$GAME" ] || {
 	echo "no package at $GAME"
 	exit 1
 }
-if pgrep -x UnrealEditor >/dev/null || pgrep -x VeloverseUE >/dev/null; then
+if pgrep -x UnrealEditor >/dev/null || pgrep -x "$(basename "$GAME")" >/dev/null; then
 	echo "another Unreal is running"
 	exit 1
 fi
@@ -48,7 +52,7 @@ for entry in "${routes[@]}"; do
 		# shellcheck disable=SC2024 # the log is written as the caller
 		timeout "$(awk -v l="$last" 'BEGIN { printf "%d", l + 120 }')" sudo -u ue4 \
 			env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
-			"$GAME" VeloverseUE -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
+			"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 			-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts="${OC_WATTS:-300}" \
 			-RideQuality="${OC_QUALITY:-2}" -RideShots="$shots" -RideShotDir="$shotdir" -log -stdout \
 			>"$OUT/$name.log" 2>&1 </dev/null

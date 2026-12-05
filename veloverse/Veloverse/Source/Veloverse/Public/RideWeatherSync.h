@@ -10,7 +10,7 @@
 class URideTrack;
 
 UCLASS()
-class VELOVERSEUE_API ARideWeatherSync : public AActor
+class VELOVERSE_API ARideWeatherSync : public AActor
 {
 	GENERATED_BODY()
 

@@ -27,7 +27,7 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\VeloverseUE.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Veloverse.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Veloverse"
 !insertmacro MUI_PAGE_FINISH
 
@@ -51,9 +51,9 @@ Section "Veloverse" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Veloverse"
-  CreateShortcut "$SMPROGRAMS\Veloverse\Veloverse.lnk" "$INSTDIR\VeloverseUE.exe"
+  CreateShortcut "$SMPROGRAMS\Veloverse\Veloverse.lnk" "$INSTDIR\Veloverse.exe"
   CreateShortcut "$SMPROGRAMS\Veloverse\Uninstall Veloverse.lnk" "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Veloverse.lnk" "$INSTDIR\VeloverseUE.exe"
+  CreateShortcut "$DESKTOP\Veloverse.lnk" "$INSTDIR\Veloverse.exe"
 SectionEnd
 
 Section "Uninstall"

@@ -11,14 +11,18 @@
 # with each other, not with a gaming GPU's numbers.
 set -u
 tag=${1:?usage: pkg_bench.sh TAG}
-GAME=/workspace/ue/out/package_snap/Linux/VeloverseUE/Binaries/Linux/VeloverseUE
+PKG=/workspace/ue/out/package_snap/Linux
+GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
+# A snapshot from before the project's rename (4 Dec 2026) is named VeloverseUE.
+[ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
+	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
 OUT=/workspace/ue/out/pkg_bench/$tag
-CSVDIR=/workspace/ue/out/package_snap/Linux/VeloverseUE/Saved/Profiling/CSV
+CSVDIR=${GAME%/Binaries/*}/Saved/Profiling/CSV
 [ -x "$GAME" ] || {
 	echo "no package at $GAME"
 	exit 1
 }
-if pgrep -x UnrealEditor >/dev/null || pgrep -x VeloverseUE >/dev/null; then
+if pgrep -x UnrealEditor >/dev/null || pgrep -x "$(basename "$GAME")" >/dev/null; then
 	echo "another Unreal is running"
 	exit 1
 fi
@@ -49,7 +53,7 @@ for preset in ${OC_PRESETS:-0 2}; do
 			start=$(date +%s.%N)
 			# shellcheck disable=SC2024 # the log is written as the caller
 			timeout "${OC_TIMEOUT:-600}" sudo -u ue4 env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
-				"$GAME" VeloverseUE -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
+				"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 				-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts=250 -RideQuality="$preset" \
 				-csvCaptureFrames="${OC_FRAMES:-1800}" -ExitAfterCsvProfiling -csvGpuStats \
 				-ExecCmds="t.MaxFPS 0, r.VSync 0" ${OC_CVARS:+-RideCVars="$OC_CVARS"} -log -stdout \
@@ -58,7 +62,7 @@ for preset in ${OC_PRESETS:-0 2}; do
 			# Peak resident memory of the game, sampled twice a second.
 			peak=0
 			while kill -0 "$pid" 2>/dev/null; do
-				rss=$(ps -C VeloverseUE -o rss= 2>/dev/null | sort -n | tail -1)
+				rss=$(ps -C "$(basename "$GAME")" -o rss= 2>/dev/null | sort -n | tail -1)
 				[ -n "$rss" ] && [ "$rss" -gt "$peak" ] && peak=$rss
 				sleep 0.5
 			done

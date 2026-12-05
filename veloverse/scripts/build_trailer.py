@@ -23,11 +23,11 @@ from scipy import signal
 from scipy.io import wavfile
 
 UE_BIN = "/home/ue4/UnrealEngine/Engine/Binaries/Linux/UnrealEditor"
-PROJECT = "/workspace/ue/VeloverseUE/VeloverseUE.uproject"
+PROJECT = "/workspace/ue/Veloverse/Veloverse.uproject"
 MAP = "/Game/World/L_World"
 AUDIO_DIR = "/workspace/veloverse/Veloverse/Content/Audio"
 FAB_AUDIO = "/workspace/ue/fab/audio"
-FONT_DIR = "/workspace/ue/VeloverseUE/Content/Menu"
+FONT_DIR = "/workspace/ue/Veloverse/Content/Menu"
 OUT_ROOT = "/workspace/ue/out/trailer"
 DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Pulse.wav")
 TARGET_SR = 48000

@@ -9,7 +9,7 @@
 #include "RideChart.generated.h"
 
 UCLASS()
-class VELOVERSEUE_API URideChart : public UUserWidget
+class VELOVERSE_API URideChart : public UUserWidget
 {
 	GENERATED_BODY()
 

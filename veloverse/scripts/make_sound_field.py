@@ -24,7 +24,7 @@ from scipy import ndimage
 WORLD_DIR = "/workspace/ue/world_gen/ride_hub"
 OUT_PATHS = [
     "/workspace/.claude/worktrees/verge/veloverse/Veloverse/Content/Audio/sound_field.bin",
-    "/workspace/ue/VeloverseUE/Content/Audio/sound_field.bin",
+    "/workspace/ue/Veloverse/Content/Audio/sound_field.bin",
 ]
 GRID_N = 768
 MAX_OCEAN_DIST_M = 510.0

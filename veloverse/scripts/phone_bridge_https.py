@@ -2,7 +2,7 @@
 """HTTPS proxy for the Veloverse Phone BLE Bridge (port 8443 -> 127.0.0.1:8765).
 
 Android Chrome requires HTTPS for Web Bluetooth on LAN IPs. Run this script alongside
-VeloverseUE.sh, then open the printed https://<LAN_IP>:8443 URL on your phone (accept the
+Veloverse.sh, then open the printed https://<LAN_IP>:8443 URL on your phone (accept the
 one-time self-signed certificate warning) and tap "Connect Trainer".
 """
 

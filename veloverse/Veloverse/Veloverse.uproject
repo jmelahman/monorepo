@@ -5,7 +5,7 @@
 	"Description": "Veloverse: an open cycling sim",
 	"Modules": [
 		{
-			"Name": "VeloverseUE",
+			"Name": "Veloverse",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"
 		},

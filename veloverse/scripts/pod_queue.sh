@@ -38,10 +38,10 @@ add)
 		tar=/workspace/ue/out/lane/src_${sha:0:12}.tar
 		if ! on_pod "test -s $tar"; then
 			on_pod "mkdir -p /workspace/ue/out/lane && cat > $tar.tmp && mv $tar.tmp $tar" < <(git -C /workspace archive \
-				"$sha:veloverse" -- scripts README.md Veloverse/Source Veloverse/Config Veloverse/VeloverseUE.uproject)
+				"$sha:veloverse" -- scripts README.md Veloverse/Source Veloverse/Config Veloverse/Veloverse.uproject)
 		fi
-		# The repo's Veloverse/ unpacks as the pod project's VeloverseUE/. After the header comments, so a "# needs:" line still reads first.
-		body=$(awk -v t="$tar" '!done && !/^#/ {print "tar -xf " t " -C /workspace/ue --no-same-owner --transform s,^Veloverse/,VeloverseUE/,"; done=1} {print}' <<<"$body")
+		# After the header comments, so a "# needs:" line still reads first.
+		body=$(awk -v t="$tar" '!done && !/^#/ {print "tar -xf " t " -C /workspace/ue --no-same-owner"; done=1} {print}' <<<"$body")
 	fi
 	# A reused name starts fresh, so `wait` doesn't find the last attempt's result.
 	on_pod "for d in done failed skipped; do [ -e $Q/\$d/$name.sh ] && mv $Q/\$d/$name.sh $Q/\$d/$name.\$(date +%s).txt; done; true"

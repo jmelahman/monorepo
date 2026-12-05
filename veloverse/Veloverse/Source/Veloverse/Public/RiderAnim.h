@@ -28,7 +28,7 @@ struct FRiderAnimProxy : public FAnimInstanceProxy
 };
 
 UCLASS(Transient, NotBlueprintable)
-class VELOVERSEUE_API URiderAnim : public UAnimInstance
+class VELOVERSE_API URiderAnim : public UAnimInstance
 {
 	GENERATED_BODY()
 

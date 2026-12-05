@@ -2390,7 +2390,7 @@ def _network(t, net):
 
 
 def _track(asset, centre, ride, info, others=(), network=None, network_ref=None):
-    cls = unreal.load_class(None, "/Script/VeloverseUE.RideTrack")
+    cls = unreal.load_class(None, "/Script/Veloverse.RideTrack")
     factory = unreal.DataAssetFactory()
     factory.set_editor_property("data_asset_class", cls)
     t = lib.fresh(asset, RIDE, cls, factory)

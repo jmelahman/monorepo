@@ -72,7 +72,7 @@ struct FRideNetTurn
 };
 
 UCLASS(BlueprintType)
-class VELOVERSEUE_API URideTrack : public UDataAsset
+class VELOVERSE_API URideTrack : public UDataAsset
 {
 	GENERATED_BODY()
 

@@ -5,7 +5,7 @@
 #include "RideGameMode.generated.h"
 
 UCLASS()
-class VELOVERSEUE_API ARideGameMode : public AGameModeBase
+class VELOVERSE_API ARideGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
 

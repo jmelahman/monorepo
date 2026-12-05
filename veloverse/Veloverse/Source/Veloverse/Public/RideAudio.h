@@ -36,7 +36,7 @@ struct FRideAudioState
 };
 
 UCLASS()
-class VELOVERSEUE_API URideAudio : public UObject
+class VELOVERSE_API URideAudio : public UObject
 {
 	GENERATED_BODY()
 

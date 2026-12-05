@@ -1,8 +1,8 @@
 using UnrealBuildTool;
 
-public class VeloverseUE : ModuleRules
+public class Veloverse : ModuleRules
 {
-	public VeloverseUE(ReadOnlyTargetRules Target) : base(Target)
+	public Veloverse(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		// Each file keeps its drawing helpers in an anonymous namespace, and some share names.

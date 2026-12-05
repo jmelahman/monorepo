@@ -54,7 +54,7 @@ enum class ERideView : uint8
 };
 
 UCLASS()
-class VELOVERSEUE_API ARidePawn : public APawn
+class VELOVERSE_API ARidePawn : public APawn
 {
 	GENERATED_BODY()
 

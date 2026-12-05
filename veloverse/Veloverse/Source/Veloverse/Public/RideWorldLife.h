@@ -13,7 +13,7 @@ class UProceduralMeshComponent;
 class UWorld;
 
 UCLASS()
-class VELOVERSEUE_API URideWorldLife : public UObject
+class VELOVERSE_API URideWorldLife : public UObject
 {
 	GENERATED_BODY()
 
