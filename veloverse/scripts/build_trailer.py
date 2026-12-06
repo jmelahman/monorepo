@@ -160,6 +160,9 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSway",
+            # Raised behind and out over the guardrail on the sea side, looking down past the
+            # rider at the steepest 5% to the water (the plain chase sat low and saw a hillside).
+            "-RideCine=track,-7.5,-4.0,3.4,0.6,62",
         ],
         settle_sec=6.0,
     ),
@@ -185,15 +188,16 @@ SHOTS: list[Shot] = [
         story_dur=2.2,
         story_pos="top",
     ),
-    # Act 4: west of the city looking east, the drone rises and drifts so the towers stand against
-    # the sun setting over the sea (the evening sun lights from +X), widening as the title lands.
+    # Act 4: low among the western towers looking up at them against the sun setting over the sea
+    # (the evening sun lights from +X), the drone climbs to 520 m over the whole city, the harbour
+    # and the sea as the title lands (the user: "more of the world like the previous cut").
     Shot(
         "15_finale_skyline",
         3 * BAR,
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=1250,2350,110.0,2100,2560,140.0,1200,2800,240.0,3000,2600,20.0",
+            "-RideDrone=1500,2450,40.0,2100,2560,150.0,900,2700,520.0,3400,2600,0.0",
         ],
         settle_sec=4.5,
         fade_in=0.60,
