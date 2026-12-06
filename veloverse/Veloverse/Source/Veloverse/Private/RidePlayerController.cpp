@@ -283,6 +283,8 @@ void ARidePlayerController::OpenClipMenu(const FString& Name)
 		if (Menu)
 		{
 			Menu->SetStatsAdvanced(true);
+			// The year, not this month: the demo history may end before the month began.
+			Menu->Period = 2;
 		}
 	}
 	else if (Name.Equals(TEXT("stats"), ESearchCase::IgnoreCase))
@@ -291,6 +293,7 @@ void ARidePlayerController::OpenClipMenu(const FString& Name)
 		if (Menu)
 		{
 			Menu->SetStatsAdvanced(false);
+			Menu->Period = 2;
 		}
 	}
 	if (ARidePawn* RiderPawn = Rider())

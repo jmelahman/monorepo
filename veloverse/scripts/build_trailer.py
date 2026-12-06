@@ -217,14 +217,15 @@ SHOTS: list[Shot] = [
         story_dur=3.1,
         story_pos="top",
     ),
-    # Act 4: from the quay, up and back over the moored boats at golden hour, into the title card.
+    # Act 4: from the quay, up and out over the moored boats at golden hour, into the title card.
+    # (Backing away inland flew into a tower: zd46.)
     Shot(
         "15_finale_harbour",
         6 * BAR,
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=2160,2880,10.0,2600,3200,2.0,1960,2620,70.0,2600,3250,0.0",
+            "-RideDrone=2160,2880,10.0,2600,3200,2.0,2260,2960,55.0,2720,3320,0.0",
         ],
         settle_sec=4.5,
         fade_in=0.60,
