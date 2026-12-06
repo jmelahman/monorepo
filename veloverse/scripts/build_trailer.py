@@ -62,17 +62,19 @@ class Shot:
 # evening bridge crossing; interesting places over straight roads; fewer cuts after the drop; a
 # longer ride from behind out to the coast; no workouts menu or stats page; an outro with the
 # skyscrapers against the sun setting over the ocean.
-#    0.00 -  3.38 s: the wheels in the dark wood before the Vael bridge (graded dark, pushing in)
-#    3.38 -  6.90 s: the bridge at evening from low behind, into the sunset over the sea
+#    0.00 -  3.38 s: the wheels in the evening wood before the bridge (exposed up, pushing in)
+#    3.38 -  6.90 s: the bridge at evening, close from low behind, into the sun's glitter on the sea
 #    6.90 - 11.48 s: the cockpit down the straight by the Frostholm bridge, to the drop
-#   11.48 - 15.51 s: the drop: four 1.0 s cockpit cuts (snow, harbour lamps, rain, the lakefront)
-#   15.51 - 21.59 s: out of Greenwood along the shore, the bay opening ahead, by day from behind
-#   21.59 - 25.13 s: a rainy workout
+#   11.48 - 15.51 s: the drop: four 1.0 s cockpit cuts (the lakefront skyline, snow, harbour
+#                    lamps, rain)
+#   15.51 - 20.54 s: down Harbour Isle's coast road to the sea stacks, by day from behind
+#   20.54 - 25.13 s: a rainy workout
 #   25.13 - 30.50 s: over the harbour to the lighthouse, the skyline across the bay, the title
 # Every cut, in the cut's time at the default music offset, on a measured onset of the track. The
 # bridge hands to the ride on the swell after the loud hit at 6.40 (the user, 5 Dec: the cut on
-# the hit itself felt "half a second early"). After the drop the hits come every 0.255 s, and the
-# four cockpit cuts take four of them each, 1.0 s (the user: "1.2s max").
+# the hit itself felt "half a second early"), and the chain ticks from about 10 s. After the drop
+# the hits come every 0.255 s, and the four cockpit cuts take four of them each, 1.0 s (the user:
+# "1.2s max").
 CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 20.54, 25.13, 30.50)
 
 
@@ -94,6 +96,9 @@ SHOTS: list[Shot] = [
             # Three-quarter from ahead of the drive side in the dark wood before the bridge, through
             # the verge's grass (the user, 5 Dec: "It should probably be in the dark forest still").
             "-RideCine=track,2.3,2.7,0.55,0.45,40",
+            # The camera meters the bright evening sky, and the wood read near black (the user,
+            # 5 Dec: "too dark"). Open it 3 stops in the engine; a lift in the grade banded.
+            "-RideEveningLift=3.0",
         ],
         settle_sec=5.0,
         fade_in=1.4,
@@ -159,11 +164,10 @@ SHOTS: list[Shot] = [
         ["-RideStart=10050", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
         settle_sec=5.0,
     ),
-    # Out of Greenwood's trees along the shore with the bay opening ahead, by day, from the plain
-    # chase (the user, 5 Dec: like the 26 Nov cut's, "3rd-person not cinematic", the Big Sur
-    # descent's ground was broken).
+    # Down a green coast road toward the sea by day, from the plain chase (the user, 5 Dec:
+    # "3rd-person not cinematic"; the Big Sur descent's ground was broken).
     Shot(
-        "10_greenwood_bay",
+        "10_coast_descent",
         span(7),
         [
             # Harbour Isle's coast road curving down to the sea stacks (the user, 5 Dec: the
@@ -359,7 +363,7 @@ def build_soundtrack(
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
         elif s.name == "04_mc_lakefront":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name == "10_greenwood_bay":
+        elif s.name == "10_coast_descent":
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.40, fi=0.3, fo=0.3)
             add_bed(wind_rush, t, s.seconds + 0.2, 0.50, fi=0.1, fo=0.2)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.08, fo=0.15)
