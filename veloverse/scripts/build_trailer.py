@@ -90,28 +90,22 @@ SHOTS: list[Shot] = [
         "01_wheels_dark",
         span(0),
         [
-            # The Big Sur coast road (Gemini, 6 Dec): clean tarmac and a guardrail. In the wood
-            # before the bridge the verge's grass crossed the road edge and the tyres read as sunk
-            # into the ground (the user, 6 Dec).
+            # Backlit low-angle Big Sur silhouette (v2 mood in the 5 Dec world): crisp rider/bike
+            # silhouette against the dusk sky, wildflowers on the bank, heading right to left into
+            # the bridge with clean framing.
             "-RideStart=12600",
-            "-RideWatts=200",
+            "-RideWatts=220",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # A low warm sun ahead-left over the water rims the tyres and legs in gold.
-            "-RideSunYaw=240",
-            "-RideSunPitch=8",
-            # Three-quarter from behind on the sea side, at knee height, across the rider to the
-            # flowered bank: on his left, he rides right to left into the bridge's direction
-            # without a mirror, which would put him in the wrong lane (the user, 6 Dec). Lower,
-            # the camera stood in the verge's grass and its blades hid the tyres.
-            "-RideCine=track,-2.3,-2.7,0.95,0.5,40",
+            "-RideSunYaw=155",
+            "-RideSunPitch=7",
+            "-RideCine=track,1.65,-1.05,0.48,0.62,54",
         ],
         settle_sec=5.0,
         fade_in=1.4,
         push=0.18,
-        # A light vignette, not the old darkening grade (the user, 5 Dec).
-        vignette=0.5,
+        vignette=0.4,
         story_text="An open world to ride indoors.",
         story_start=0.0,
         story_dur=3.2,
@@ -123,18 +117,15 @@ SHOTS: list[Shot] = [
         span(1),
         [
             "-RideStart=26950",
-            "-RideWatts=200",
+            "-RideWatts=220",
             "-RideView=2",
-            # A warm evening (the user, 6 Dec: "I didn't want a morning shot"), the sun low
-            # behind-left so it rakes the deck and throws the rider's shadow on the barrier, not
-            # into the lens.
+            # Low evening sun over the bay so the water shimmers gold behind the silhouetted rider
+            # and sweeping telephoto bridge cables (v2 drama in the 5 Dec world).
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideSunYaw=-30",
-            "-RideSunPitch=9",
-            # Further back and more side-on than Gemini's rear-left quarter (the user, 6 Dec), so
-            # the rider rides across the frame with the cables, the bay and Vael's peaks behind.
-            "-RideCine=track,-8,-6,2.8,1.3,50",
+            "-RideSunYaw=142",
+            "-RideSunPitch=7",
+            "-RideCine=track,6.5,-13.5,5.0,1.0,36",
         ],
         settle_sec=5.0,
     ),
@@ -167,9 +158,17 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
     ),
     Shot(
-        "06_mc_harbor_eve",
+        "06_mc_bridge_eve",
         span(5),
-        ["-RideStart=1030", "-RideWatts=230", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
+        [
+            "-RideStart=26950",
+            "-RideWatts=240",
+            "-RideView=1",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideSunYaw=115",
+            "-RideSunPitch=8",
+        ],
         settle_sec=5.0,
     ),
     Shot(
@@ -193,14 +192,10 @@ SHOTS: list[Shot] = [
         "10_coast_descent",
         span(7),
         [
-            # Down through Greenwood's shore wood, trees on both sides, out into the bay and a right
-            # bend (the user, 6 Dec: "trees on both sides, down a hill, and into a sharp turn on
-            # the coast"; Gemini's pick). Haze hides the far shore's floating trees.
-            "-RideStart=19500",
-            "-RideWatts=200",
-            "-RideFogMul=1.6",
-            # Trees past 800 m hung over the far shore as ghosts in the haze (the user, 6 Dec:
-            # "fix the floating trees"); the shore's own rock stacks stay.
+            # Greenwood's sunlit coastal S-bend (v2's 22080 in the 5 Dec world): lush grass,
+            # wildflowers, dappled trees and open blue ocean left with a clean horizon.
+            "-RideStart=22080",
+            "-RideWatts=240",
             "-RideTreeCull=800",
             "-RideView=2",
             "-RideTimeOfDay=2",
@@ -245,8 +240,11 @@ SHOTS: list[Shot] = [
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideSunYaw=343",
-            "-RideDrone=3640,1975,42,2050,2650,70,3560,2040,32,2050,2650,60",
+            "-RideSunYaw=348",
+            "-RideSunPitch=5",
+            "-RideFogMul=0.55",
+            "-RideTreeCull=900",
+            "-RideDrone=3850,2250,24,1950,2750,28,3960,2350,38,1950,2750,24",
         ],
         settle_sec=4.5,
         fade_in=0.60,
@@ -446,12 +444,12 @@ def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) 
     sdraw = ImageDraw.Draw(scrim)
     bbox = sdraw.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    pad_x, pad_y = round(90 * scale), round(38 * scale)
+    pad_x, pad_y = round(64 * scale), round(28 * scale)
     x0 = cx - tw / 2
     sdraw.rounded_rectangle(
         [x0 - pad_x, y - pad_y, x0 + tw + pad_x, y + th + pad_y],
-        radius=round(48 * scale),
-        fill=(6, 8, 7, 190),
+        radius=round(40 * scale),
+        fill=(6, 8, 7, 95),
     )
     scrim = scrim.filter(ImageFilter.GaussianBlur(radius=round(34 * scale)))
 
