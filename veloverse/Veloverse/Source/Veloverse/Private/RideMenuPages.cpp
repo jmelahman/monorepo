@@ -1324,7 +1324,8 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 		const FSlateFontInfo F = P.Font("Medium", 13.f);
 		const float Lw = P.Width(Link, F) + 8.f, Ly = Y + 96.f;
 		const float L = C.Lift(TEXT("sim_link"));
-		P.Text(X, Mid(Ly + 12.f, 13.f), Link, F, bSim ? Soft : InkA(0.32f + 0.4f * L));
+		// Faint at rest, like the other secondary text: 32% ink was too faint (Gemini's QA, 5 Dec).
+		P.Text(X, Mid(Ly + 12.f, 13.f), Link, F, bSim ? Soft : Faint * (1.f - L) + Ink * L);
 		C.Hit(TEXT("sim_link"), X - 4.f, Ly, Lw, 24.f).OnClick = [M, bSim]
 		{
 			if (ARidePawn* R = M->Rider())
