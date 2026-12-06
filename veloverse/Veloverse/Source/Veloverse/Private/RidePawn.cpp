@@ -4927,20 +4927,25 @@ void ARidePawn::ApplyWeather()
 		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
 		SkyLight->SetLightColor(D.SkyTint);
 	}
+	// For captures: thin (or thicken) the haze and the low mist, e.g. so peaks against a low sun
+	// keep their shape (the teaser's bridge, 5 Dec).
+	static float FogMul = 1.f;
+	static const bool bFogMul = FParse::Value(FCommandLine::Get(), TEXT("RideFogMul="), FogMul);
+	(void)bFogMul;
 	if (Fog.IsValid())
 	{
-		Fog->SetFogDensity(W.Fog);
+		Fog->SetFogDensity(W.Fog * FogMul);
 		Fog->SetVolumetricFog(true);
 		Fog->SetStartDistance(0.f);
 		Fog->SetFogHeightFalloff(0.02f);
 		Fog->SetVolumetricFogAlbedo(D.FogTint);
 		// The second fog's height is from the fog actor's.
 		const float MistOffset = MistBase - Fog->GetComponentLocation().Z;
-		if (!FMath::IsNearlyEqual(Fog->SecondFogData.FogDensity, D.Mist)
+		if (!FMath::IsNearlyEqual(Fog->SecondFogData.FogDensity, D.Mist * FogMul)
 			|| !FMath::IsNearlyEqual(Fog->SecondFogData.FogHeightOffset, MistOffset, 1.f))
 		{
 			FExponentialHeightFogData Mist;
-			Mist.FogDensity = D.Mist;
+			Mist.FogDensity = D.Mist * FogMul;
 			Mist.FogHeightFalloff = MistFalloff;
 			Mist.FogHeightOffset = MistOffset;
 			Fog->SetSecondFogData(Mist);
