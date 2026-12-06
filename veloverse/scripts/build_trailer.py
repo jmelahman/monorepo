@@ -63,12 +63,12 @@ class Shot:
 # evening bridge crossing; interesting places over straight roads; fewer cuts after the drop; a
 # longer ride from behind out to the coast; no workouts menu or stats page; an outro with the
 # skyscrapers against the sun setting over the ocean.
-#    0.00 -  3.38 s: the wheels in the evening wood before the bridge (exposed up, pushing in)
-#    3.38 -  6.90 s: the bridge in the morning, close from low behind, toward Vael's sunlit peaks
+#    0.00 -  3.38 s: the wheels on the Big Sur coast road in the evening (pushing in)
+#    3.38 -  6.90 s: the bridge in the evening, from behind-left, toward Vael's peaks
 #    6.90 - 11.48 s: the cockpit down the straight by the Frostholm bridge, to the drop
 #   11.48 - 15.51 s: the drop: four 1.0 s cockpit cuts (the lakefront skyline, snow, harbour
 #                    lamps, rain)
-#   15.51 - 20.54 s: down Harbour Isle's coast road to the sea stacks, by day from behind
+#   15.51 - 20.54 s: down out of Greenwood's shore wood into the bay, by day from behind
 #   20.54 - 25.13 s: a rainy workout
 #   25.13 - 30.50 s: over the harbour to the lighthouse, the skyline across the bay, the title
 # Every cut, in the cut's time at the default music offset, on a measured onset of the track. The
@@ -89,17 +89,20 @@ SHOTS: list[Shot] = [
         "01_wheels_dark",
         span(0),
         [
-            "-RideStart=26150",
-            "-RideWatts=285",
+            # The Big Sur coast road (Gemini, 6 Dec): clean tarmac and a guardrail. In the wood
+            # before the bridge the verge's grass crossed the road edge and the tyres read as sunk
+            # into the ground (the user, 6 Dec).
+            "-RideStart=12600",
+            "-RideWatts=200",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Three-quarter from ahead of the drive side in the dark wood before the bridge, through
-            # the verge's grass (the user, 5 Dec: "It should probably be in the dark forest still").
+            # A low warm sun ahead-left over the water rims the wheels and throws the spokes'
+            # shadows across the road.
+            "-RideSunYaw=240",
+            "-RideSunPitch=8",
+            # Three-quarter from ahead of the drive side.
             "-RideCine=track,2.3,2.7,0.55,0.45,40",
-            # The camera meters the bright evening sky, and the wood read near black (the user,
-            # 5 Dec: "too dark"). Open it 3 stops in the engine; a lift in the grade banded.
-            "-RideEveningLift=3.0",
         ],
         settle_sec=5.0,
         fade_in=1.4,
@@ -113,21 +116,22 @@ SHOTS: list[Shot] = [
         story_pos="center",
     ),
     Shot(
-        "02_bridge_morn",
+        "02_bridge_eve",
         span(1),
         [
             "-RideStart=26950",
-            "-RideWatts=290",
+            "-RideWatts=200",
             "-RideView=2",
-            "-RideTimeOfDay=1",
+            # A warm evening (the user, 6 Dec: "I didn't want a morning shot"), the sun low
+            # behind-left so it rakes the deck and throws the rider's shadow on the barrier, not
+            # into the lens.
+            "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Low, close and behind off the deck's edge, toward Vael's peaks in the morning. The
-            # evening take shot into the sun: its glitter on the water had no source in the frame
-            # and the haze flattened the peaks (the user, 5 Dec: "do a 180 and use the opposite
-            # time of day"). A sun 20 deg up, behind-left, rakes the peaks and lights the rider.
             "-RideSunYaw=-30",
-            "-RideSunPitch=20",
-            "-RideCine=track,-15,-9,2.4,1.1,48",
+            "-RideSunPitch=9",
+            # Rear-left quarter just above the deck: the cables and road lead into Vael's peaks
+            # (Gemini, 6 Dec).
+            "-RideCine=track,-5,-2.6,2.1,1.4,55",
         ],
         settle_sec=5.0,
     ),
@@ -184,17 +188,19 @@ SHOTS: list[Shot] = [
         "10_coast_descent",
         span(7),
         [
-            # Harbour Isle's coast road curving down to the sea stacks (the user, 5 Dec: the
-            # Greenwood shore was flat; "the 3rd-person downhill location can be better").
-            "-RideStart=6380",
-            "-RideWatts=265",
+            # Down through Greenwood's shore wood, trees on both sides, out into the bay and a right
+            # bend (the user, 6 Dec: "trees on both sides, down a hill, and into a sharp turn on
+            # the coast"; Gemini's pick). Haze hides the far shore's floating trees.
+            "-RideStart=19500",
+            "-RideWatts=200",
+            "-RideFogMul=1.6",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
             "-RideMotion=1",  # the handlebars' motion on Low (the user, 5 Dec)
         ],
-        settle_sec=9.2,
+        settle_sec=5.0,
     ),
     Shot(
         "13_workout_rain",
@@ -365,7 +371,7 @@ def build_soundtrack(
         if s.name == "01_wheels_dark":
             add_bed("tire_asphalt.wav", t, s.seconds + 0.2, 0.60, fi=1.2, fo=0.25)
             add_bed(freehub, t + 0.3, 2.4, 0.42, fi=0.6, fo=0.4)
-        elif s.name == "02_bridge_morn":
+        elif s.name == "02_bridge_eve":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.50, fi=0.25, fo=0.25)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.2, fo=0.2)
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.26, fi=0.4, fo=0.3)
