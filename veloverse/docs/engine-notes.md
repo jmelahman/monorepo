@@ -87,6 +87,11 @@ where the two differ. The old plans are in `docs/archive/`, for history only.
   - "Road clear" is the road's half width plus a reach per kind: blades 0.35 m, plants 0.6 m,
     props 1.5 m.
   - `out/qa/road_dist_check.py` decodes the map across the road at each view.
+  - **New road maps need a reimport, not a rebuild.** `build-level` doesn't reimport
+    `road_dist.png` or `road_fine.png`, and `rebuild-grass` trips the Vulkan bindless assert,
+    so the fold ran on stale maps (zd43). `probe out/qa/reimport_road_maps.py` on the empty map
+    (after a restart) reimports the two textures with `_map_texture`'s settings, and the
+    materials pick them up uncompiled (zd45, 5 Dec).
   - M_Blade's "Road debug", "Road debug sample" and "Road debug uv" (0..1) colour the blades
     by the decoded distance, the raw texel and the UV. Raise `--post ev` about 4 so the colours
     don't clip in the sun.
