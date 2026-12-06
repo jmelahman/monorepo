@@ -56,36 +56,43 @@ class Shot:
     push: float = 0.0  # a slow zoom in over the shot, as a fraction of the frame
 
 
-# 30.34 s beat-locked teaser v3 (18.5 bars), shot in the 5 Dec world. Starts are metres along
+# 30.5 s beat-locked teaser v3, shot in the 5 Dec world. Starts are metres along
 # the Grand Tour (Harbor 0-2000, Coast -14700, Greenwood -27150, Vael -40550, Frostholm -53950,
 # Moor -63450, Coast -71950, Harbor). The user (5 Dec): open dark on the wheels, into a wide
 # evening bridge crossing; interesting places over straight roads; fewer cuts after the drop; a
-# longer coastal descent from behind; no workouts menu or stats page; an outro with the
+# longer ride from behind out to the coast; no workouts menu or stats page; an outro with the
 # skyscrapers against the sun setting over the ocean.
-#   0.00 - 11.48 s (7 bars): the wheels on the bridge deck (graded dark, pushing in) to 3.38 s,
-#                            the bridge seen side-on from over the water to the reverbed hit at
-#                            6.40 s, then the cockpit down the straight by the Frostholm bridge
-#   Bars  7..11   (11.48 - 18.04 s): the drop: four one-bar cockpit cuts (snow, harbour lamps,
-#                                  rain on the coast, the lakefront skyline)
-#   Bars 11..14   (18.04 - 22.96 s): Big Sur's descent at evening from behind
-#   Bars 14..15.5 (22.96 - 25.42 s): a rainy workout
-#   Bars 15.5..18.5 (25.42 - 30.34 s): the skyline against the sunset over the sea, into the title
-# The intro's two cuts land on the music's hits before the drop (in the cut's time, at the default
-# offset): a light one, then the loudest with the long reverb tail (the user, 5 Dec: "a little
-# reverb ... could match that transition"), so the ride starts on it.
-INTRO_HITS = (3.38, 6.40)
+#    0.00 -  3.38 s: the wheels in the dark wood before the Vael bridge (graded dark, pushing in)
+#    3.38 -  6.90 s: the bridge at evening from low behind, into the sunset over the sea
+#    6.90 - 11.48 s: the cockpit down the straight by the Frostholm bridge, to the drop
+#   11.48 - 15.51 s: the drop: four 1.0 s cockpit cuts (snow, harbour lamps, rain, the lakefront)
+#   15.51 - 21.59 s: out of Greenwood along the shore, the bay opening ahead, by day from behind
+#   21.59 - 25.13 s: a rainy workout
+#   25.13 - 30.50 s: over the harbour to the lighthouse, the skyline across the bay, the title
+# Every cut, in the cut's time at the default music offset, on a measured onset of the track. The
+# bridge hands to the ride on the swell after the loud hit at 6.40 (the user, 5 Dec: the cut on
+# the hit itself felt "half a second early"). After the drop the hits come every 0.255 s, and the
+# four cockpit cuts take four of them each, 1.0 s (the user: "1.2s max").
+CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 21.59, 25.13, 30.50)
+
+
+def span(i: int) -> float:
+    """The length of shot i, from cut i to cut i + 1."""
+    return CUTS[i + 1] - CUTS[i]
+
 
 SHOTS: list[Shot] = [
     Shot(
         "01_wheels_dark",
-        INTRO_HITS[0],
+        span(0),
         [
-            "-RideStart=26600",
+            "-RideStart=26150",
             "-RideWatts=285",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Three-quarter from ahead of the drive side, on the deck (no verge to hide the tyres).
+            # Three-quarter from ahead of the drive side in the dark wood before the bridge, through
+            # the verge's grass (the user, 5 Dec: "It should probably be in the dark forest still").
             "-RideCine=track,2.3,2.7,0.55,0.45,40",
         ],
         settle_sec=5.0,
@@ -100,21 +107,25 @@ SHOTS: list[Shot] = [
     ),
     Shot(
         "02_bridge_eve",
-        INTRO_HITS[1] - INTRO_HITS[0],
+        span(1),
         [
             "-RideStart=26950",
             "-RideWatts=290",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Side-on from 26 m out over the water and 12 m up, looking over the parapet, long lens.
-            "-RideCine=track,0.0,-26.0,12.0,0.8,26",
+            # Low and behind on the seaward side, so the rider rides on into the sunset over the
+            # open water with Vael's peaks across the bay (the user, 5 Dec: the side-on shot was
+            # "too birds eye ... should see more of the sunset over the ocean ... with the
+            # mountain in the backdrop"). The sun is set over the water, not at the route's yaw.
+            "-RideSunYaw=125",
+            "-RideCine=track,-28.8,-8.3,3.5,1.2,50",
         ],
         settle_sec=5.0,
     ),
     Shot(
         "03_cockpit_green",
-        7 * BAR - INTRO_HITS[1],
+        span(2),
         [
             "-RideStart=53250",
             "-RideWatts=300",
@@ -128,48 +139,47 @@ SHOTS: list[Shot] = [
     # interesting places matter more than straight roads), with no sway.
     Shot(
         "04_mc_frostholm",
-        BAR,
+        span(3),
         ["-RideStart=40265", "-RideWatts=310", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "05_mc_harbor_eve",
-        BAR,
+        span(4),
         ["-RideStart=1030", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "08_mc_rain",
-        BAR,
+        span(5),
         ["-RideStart=10050", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
         settle_sec=5.0,
     ),
     Shot(
         "09_mc_lakefront",
-        BAR,
+        span(6),
         ["-RideStart=72675", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
+    # Out of Greenwood's trees along the shore with the bay opening ahead, by day, from the plain
+    # chase (the user, 5 Dec: like the 26 Nov cut's, "3rd-person not cinematic", the Big Sur
+    # descent's ground was broken).
     Shot(
-        "10_coast_descent",
-        3 * BAR,
+        "10_greenwood_bay",
+        span(7),
         [
-            "-RideStart=67450",
-            "-RideWatts=240",
+            "-RideStart=22080",
+            "-RideWatts=265",
             "-RideView=2",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
-            # Raised behind on the land side, looking down across the rider and the guardrail to
-            # the water at the steepest 5% (the plain chase sat low and saw a hillside).
-            "-RideCine=track,-7.5,4.5,3.4,0.6,62",
         ],
-        settle_sec=6.0,
+        settle_sec=9.2,
     ),
-    # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s, clean & uncluttered)
     Shot(
         "13_workout_rain",
-        1.5 * BAR,
+        span(8),
         [
             "-RideStart=110",
             "-RideWatts=225",
@@ -183,21 +193,25 @@ SHOTS: list[Shot] = [
         settle_sec=4.5,
         hud=True,
         fade_in=0.3,
+        # The card lands once the countdown is on screen and clears before the cut (it covered
+        # most of the old 2.5 s shot, which read as half a second).
         story_text="Structured workouts. Built in.",
-        story_start=0.15,
-        story_dur=2.2,
+        story_start=0.5,
+        story_dur=2.6,
         story_pos="center",
     ),
-    # Act 4: low among the western towers looking up at them against the sun setting over the sea
-    # (the evening sun lights from +X), the drone climbs to 520 m over the whole city, the harbour
-    # and the sea as the title lands (the user: "more of the world like the previous cut").
+    # The outro: over the harbour's rooftops, easing down toward the lighthouse on the bay's south
+    # point with the skyscrapers across the water against the sunset (the user, 5 Dec: "the
+    # outro should have the skyscrapers in the distance. Maybe around the lighthouse section of
+    # the harbor?"). The sun is set behind the skyline.
     Shot(
-        "15_finale_skyline",
-        3 * BAR,
+        "15_finale_lighthouse",
+        span(9),
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=1500,2450,40.0,2100,2560,150.0,900,2700,520.0,3400,2600,0.0",
+            "-RideSunYaw=343",
+            "-RideDrone=3640,1975,42,2050,2650,70,3560,2040,32,2050,2650,60",
         ],
         settle_sec=4.5,
         fade_in=0.60,
@@ -234,6 +248,9 @@ def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) 
         "-windowed",
         f"-resx={width}",
         f"-resy={height}",
+        # Without it the engine clamps the window to the (absent) display and every frame came
+        # out 888x500 whatever -resx asked for (5 Dec).
+        "-ForceRes",
         "-nosplash",
         "-Benchmark",
         f"-FPS={fps}",
@@ -330,7 +347,7 @@ def build_soundtrack(
         elif s.name == "03_cockpit_green":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.62, fi=0.2, fo=0.3)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.48, fi=0.15, fo=0.2)
-            add_bed(freehub, t + 0.8, 2.0, 0.36, fi=0.2, fo=0.3)
+            add_bed(freehub, t + 0.6, 2.0, 0.36, fi=0.2, fo=0.3)
         elif (
             s.name.startswith("04_mc_")
             or s.name.startswith("05_mc_")
@@ -342,15 +359,15 @@ def build_soundtrack(
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
         elif s.name == "09_mc_lakefront":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name == "10_coast_descent":
+        elif s.name == "10_greenwood_bay":
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.40, fi=0.3, fo=0.3)
-            add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.1, fo=0.2)
+            add_bed(wind_rush, t, s.seconds + 0.2, 0.50, fi=0.1, fo=0.2)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.08, fo=0.15)
             add_bed(freehub, t + 0.4, 2.0, 0.40, fi=0.15, fo=0.3)
         elif s.name == "13_workout_rain":
             add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.4, 0.68, fi=0.2, fo=0.5)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.38, fi=0.15, fo=0.3)
-        elif s.name == "15_finale_skyline":
+        elif s.name == "15_finale_lighthouse":
             add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.6, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.6, fo=2.2)
         t += s.seconds
