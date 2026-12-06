@@ -77,7 +77,7 @@ class Shot:
 # the hit itself felt "half a second early"), and the chain ticks from about 10 s. After the drop
 # the hits come every 0.255 s, and the four cockpit cuts take four of them each, 1.0 s (the user:
 # "1.2s max").
-CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 20.54, 25.13, 30.50)
+CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.22, 13.20, 13.97, 14.73, 15.48, 16.49, 19.54, 25.13, 30.50)
 
 
 def span(i: int) -> float:
@@ -117,15 +117,18 @@ SHOTS: list[Shot] = [
         span(1),
         [
             "-RideStart=26950",
-            "-RideWatts=220",
+            "-RideWatts=195",
             "-RideView=2",
             # Low evening sun over the bay so the water shimmers gold behind the silhouetted rider
-            # and sweeping telephoto bridge cables (v2 drama in the 5 Dec world).
+            # and sweeping telephoto bridge cables (v2 drama in the 5 Dec world). Disable Lumen
+            # screen-probe temporal accumulation so the tracking camera leaves no ghosting behind
+            # the rear wheel on the concrete walkway.
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSunYaw=142",
             "-RideSunPitch=7",
             "-RideCine=track,6.5,-13.5,5.0,1.0,36",
+            "-ExecCmds=r.Lumen.ScreenProbeGather.Temporal 0",
         ],
         settle_sec=5.0,
     ),
@@ -136,33 +139,60 @@ SHOTS: list[Shot] = [
             # Greenwood's meadow edge by day: knee-high grass and flowers under spreading trees, the
             # sea glimpsed left (the user, 6 Dec: "a grassy meadow/forest in the day").
             "-RideStart=23300",
-            "-RideWatts=220",
+            "-RideWatts=185",
             "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
         ],
         settle_sec=5.0,
     ),
-    # The drop: one-bar cockpit cuts between places that look unlike each other (the user, 5 Dec:
-    # interesting places matter more than straight roads), with no sway.
+    # The drop: six beat-locked cockpit cuts across distinct biomes and weather, with Low motion
+    # and no sway.
     Shot(
         "04_mc_lakefront",
         span(3),
-        ["-RideStart=72675", "-RideWatts=230", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=72675", "-RideWatts=185", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "05_mc_frostholm",
         span(4),
-        ["-RideStart=40265", "-RideWatts=240", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=40265", "-RideWatts=195", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "06_mc_bridge_eve",
+        "06_mc_vael_morn",
         span(5),
         [
+            "-RideStart=29200",
+            "-RideWatts=190",
+            "-RideView=1",
+            "-RideTimeOfDay=1",
+            "-RideSunPitch=24",
+            "-RideSunYaw=110",
+            "-RideWeather=1",
+        ],
+        settle_sec=5.0,
+    ),
+    Shot(
+        "07_mc_moor",
+        span(6),
+        [
+            "-RideStart=62950",
+            "-RideWatts=185",
+            "-RideView=1",
+            "-RideTimeOfDay=2",
+            "-RideSunPitch=16",
+            "-RideWeather=1",
+        ],
+        settle_sec=5.0,
+    ),
+    Shot(
+        "08_mc_bridge_eve",
+        span(7),
+        [
             "-RideStart=26950",
-            "-RideWatts=240",
+            "-RideWatts=195",
             "-RideView=1",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
@@ -172,71 +202,63 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
     ),
     Shot(
-        "08_mc_rain",
-        span(6),
+        "09_mc_rain",
+        span(8),
         [
-            "-RideStart=10050",
-            "-RideWatts=230",
+            # Rain on the harbour promenade with illuminated streetlamps and wet reflections.
+            "-RideStart=1030",
+            "-RideWatts=185",
             "-RideView=1",
-            "-RideTimeOfDay=2",
+            "-RideTimeOfDay=3",
             "-RideWeather=3",
-            # The default rain shell, soft and grey (the user, 5 Dec: the 3D drops are WIP, "too
-            # blue and thick vs hazy").
             "-RideRainShell",
         ],
         settle_sec=5.0,
     ),
-    # Down a green coast road toward the sea by day, from the plain chase (the user, 5 Dec:
-    # "3rd-person not cinematic"; the Big Sur descent's ground was broken).
+    # Emerging from Greenwood's wooded hill into the coastal right-hand bend, showcasing bike lean.
     Shot(
         "10_coast_descent",
-        span(7),
+        span(9),
         [
-            # Greenwood's sunlit coastal S-bend (v2's 22080 in the 5 Dec world): lush grass,
-            # wildflowers, dappled trees and open blue ocean left with a clean horizon.
-            "-RideStart=22080",
-            "-RideWatts=240",
+            "-RideStart=19535",
+            "-RideWatts=195",
+            "-RideFogMul=2.6",
+            "-RideSunPitch=34",
             "-RideTreeCull=800",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSway",
-            "-RideMotion=1",  # the handlebars' motion on Low (the user, 5 Dec)
+            "-RideMotion=1",
         ],
         settle_sec=5.0,
     ),
     Shot(
         "13_workout_rain",
-        span(8),
+        span(10),
         [
             "-RideStart=110",
-            "-RideWatts=225",
+            "-RideWatts=195",
             "-RideView=1",
             "-RideTimeOfDay=3",
             "-RideWeather=3",
             "-RideWorkout=Sweet spot",
             "-RideWorkoutSkip=593",
-            "-RideSway",
-            "-RideMotion=1",  # the handlebars' motion on Low (the user, 5 Dec)
-            "-RideRainShell",  # the default rain, not the WIP 3D drops (the user, 5 Dec)
+            "-RideMotion=1",
+            "-RideRainShell",
         ],
         settle_sec=4.5,
         hud=True,
         fade_in=0.3,
-        # The card lands once the countdown is on screen and clears before the cut (it covered
-        # most of the old 2.5 s shot, which read as half a second).
         story_text="Structured workouts. Built in.",
         story_start=0.6,
-        story_dur=3.5,
+        story_dur=3.8,
         story_pos="center",
     ),
-    # The outro: over the harbour's rooftops, easing down toward the lighthouse on the bay's south
-    # point with the skyscrapers across the water against the sunset (the user, 5 Dec: "the
-    # outro should have the skyscrapers in the distance. Maybe around the lighthouse section of
-    # the harbor?"). The sun is set behind the skyline.
+    # The outro: over the open bay toward the sunset, lighthouse on the right point and skyline
+    # across the water, with the title over the golden shimmer.
     Shot(
         "15_finale_lighthouse",
-        span(9),
+        span(11),
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
@@ -390,9 +412,10 @@ def build_soundtrack(
             or s.name.startswith("05_mc_")
             or s.name.startswith("06_mc_")
             or s.name.startswith("07_mc_")
+            or s.name.startswith("08_mc_")
         ) and not s.name.endswith("lakefront"):
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
-        elif s.name == "08_mc_rain":
+        elif s.name == "09_mc_rain":
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
         elif s.name == "04_mc_lakefront":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
