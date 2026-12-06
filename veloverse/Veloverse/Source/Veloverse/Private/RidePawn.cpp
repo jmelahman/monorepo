@@ -1327,6 +1327,9 @@ void ARidePawn::ReadCommandLine()
 	ApplyKit(); // the rider was dressed before the profile was read, in the export's own colours
 	FParse::Value(Line, TEXT("RideFtp="), Ftp);
 	bSway = FParse::Param(Line, TEXT("RideSway"));
+	// For captures: the motion level (0 Off, 1 Low, 2 Medium, 3 High) without touching the profile.
+	int32 MotionLevel = 0;
+	if (FParse::Value(Line, TEXT("RideMotion="), MotionLevel)) { Profile.SetMotionLevel(MotionLevel); }
 	Ftp = FMath::Max(Ftp, 50.f);
 	// A real trainer by default, in every build (the user, 4 Dec: "default real training"); test
 	// rides (-RideWatts, -RideShots, ...) pedal the simulated one. -RideTrainer= picks either.

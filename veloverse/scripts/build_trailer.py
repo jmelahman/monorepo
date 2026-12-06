@@ -53,6 +53,7 @@ class Shot:
     story_pos: str = "upper"  # "upper" | "center" | "bottom"
     story_fade: float = 0.45  # the card's fade in: the shot's own fade_in to rise with it
     dark: bool = False  # graded down and vignetted: the opening's low-key look
+    vignette: float = 0.0  # a vignette alone, its angle in radians (ffmpeg's default is pi/5)
     push: float = 0.0  # a slow zoom in over the shot, as a fraction of the frame
 
 
@@ -103,6 +104,8 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
         fade_in=1.4,
         push=0.18,
+        # A light vignette, not the old darkening grade (the user, 5 Dec).
+        vignette=0.5,
         story_text="An open world to ride indoors.",
         story_start=0.0,
         story_dur=3.2,
@@ -178,6 +181,7 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
+            "-RideMotion=1",  # the handlebars' motion on Low (the user, 5 Dec)
         ],
         settle_sec=9.2,
     ),
@@ -193,6 +197,7 @@ SHOTS: list[Shot] = [
             "-RideWorkout=Sweet spot",
             "-RideWorkoutSkip=593",
             "-RideSway",
+            "-RideMotion=1",  # the handlebars' motion on Low (the user, 5 Dec)
         ],
         settle_sec=4.5,
         hud=True,
@@ -476,6 +481,8 @@ def assemble(
             )
         if s.dark:
             base_vf.append("eq=gamma=0.95:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
+        elif s.vignette > 0:
+            base_vf.append(f"vignette=angle={s.vignette:.3f}")
         if s.fade_in > 0:
             base_vf.append(f"fade=t=in:st=0:d={s.fade_in:.2f}")
         if s.fade_out > 0 and not s.title_overlay:
