@@ -42,6 +42,9 @@ step=${OC_STEP:-2.5}
 shots=${OC_SHOTS:-6,15}
 last=${shots##*,}
 
+# The container's OOM kills so far: a ride the kernel killed for memory reads "out of memory",
+# not as a hang or a crash (5 Dec: nine kills, with the rest of the machine holding 28 GB).
+oom_kills() { awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0; }
 for entry in "${routes[@]}"; do
 	IFS='|' read -r key title km <<<"$entry"
 	[[ $want == *" $key "* ]] || continue
@@ -59,6 +62,7 @@ for entry in "${routes[@]}"; do
 			${OC_TIME:+-RideTimeOfDay="$OC_TIME"} -log -stdout \
 			>"$OUT/$name.log" 2>&1 </dev/null &
 		run=$!
+		ooms=$(oom_kills)
 		# A watchdog instead of timeout: a run still going at the limit has hung (load hangs and
 		# mid-ride freezes, 5 Dec), so every thread's stack goes to NAME.hang.txt before it's killed.
 		limit=$(awk -v l="$last" 'BEGIN { printf "%d", l + 120 }')
@@ -89,6 +93,7 @@ for entry in "${routes[@]}"; do
 		rm -rf "$home" "$shotdir"
 		{
 			echo "$name exit $status, $n stills"
+			[ "$(oom_kills)" -gt "$ooms" ] && echo "  out of memory: the kernel killed it (MemAvailable $(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB now)"
 			grep -a -oE "RIDE shot .*" "$OUT/$name.log" | sed -E 's|RIDE shot [^ ]*/|  |'
 			grep -a -E "Fatal|Ensure|Error:|Assertion" "$OUT/$name.log" | cut -c1-200 | head -5
 		} | tee -a "$OUT/runs.txt"
