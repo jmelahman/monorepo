@@ -98,13 +98,15 @@ SHOTS: list[Shot] = [
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # A low warm sun ahead-left over the water rims the wheels and throws the spokes'
-            # shadows across the road.
-            "-RideSunYaw=240",
+            # A low warm sun from behind-left keeps the sky gold over the sea stacks and throws
+            # the bike's shadow forward along the road (ahead-left, the sky behind the stacks went
+            # grey and the rider dark).
+            "-RideSunYaw=300",
             "-RideSunPitch=8",
-            # Three-quarter from ahead of the drive side, at knee height: lower, the camera stood
-            # in the verge's grass and its blades hid the tyres.
-            "-RideCine=track,2.3,2.7,0.95,0.5,40",
+            # Three-quarter from behind on the landward side, at knee height, past the rider to the
+            # guardrail, the sea and its stacks (the user, 6 Dec). Lower, the camera stood in the
+            # verge's grass and its blades hid the tyres.
+            "-RideCine=track,-2.3,2.7,0.95,0.5,40",
         ],
         settle_sec=5.0,
         fade_in=1.4,
