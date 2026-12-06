@@ -3,373 +3,1309 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Veloverse</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<meta name="description" content="A free, open-source cycling simulator for smart trainers: five islands, 37 roads and a coast road above the sea, built in Unreal Engine 5.">
-<meta property="og:title" content="Veloverse">
-<meta property="og:description" content="A free, open-source cycling simulator for smart trainers, built in Unreal Engine 5.">
-<meta property="og:image" content="img/coast.jpg">
+<title>Veloverse — Open-world indoor cycling</title>
+<meta name="description" content="A free, open-source open-world cycling simulator built in Unreal Engine 5. Five connected islands, 37 roads, dynamic weather, structured ERG workouts, and a Wi-Fi phone bike computer.">
+<meta property="og:title" content="Veloverse — Open-world indoor cycling">
+<meta property="og:description" content="Five connected islands, dynamic weather, structured workouts, and real physics for smart trainers. Built in Unreal Engine 5.">
+<meta property="og:image" content="img/hero-poster.jpg">
+<meta name="theme-color" content="#090c0b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-/* Layout: a film-dark page. A full-bleed ride loop opens it, then the islands as an
-   off-centre mosaic, the routes as distance bars in the game's own region colours, the
-   training tools beside the phone computer, and how to ride it.
-   One dark look on purpose: it's the game's own menu ground, and the stills read best on it. */
 :root {
-  --night: #0e1110;        /* the in-game panel ground */
-  --panel: #161a18;
-  --ink: #f4f1ea;          /* the in-game ink */
-  --ink-2: #b4b6ae;
-  --ink-3: #8a8d86;
-  --line: rgba(244, 241, 234, 0.12);
-  --ember: #ffad50;        /* the default rider theme, "Ember" */
-  --ember-ink: #1c1306;
-  /* Region colours, as the game's maps and charts draw them */
-  --harbor: #e08b5a; --coast: #5bb5c9; --greenwood: #4e9a5b;
-  --vael: #d9d4cc; --moor: #a77bc0; --frostholm: #dceeff;
+  --bg: #090c0b;
+  --surface: #121715;
+  --surface-2: #19201d;
+  --glass: rgba(13, 17, 15, 0.72);
+  --ink: #f5f2eb;
+  --ink-2: #b2b5ad;
+  --ink-3: #7f847c;
+  --line: rgba(245, 242, 235, 0.11);
+  --line-hi: rgba(245, 242, 235, 0.24);
+  --ember: #ffad50;
+  --ember-hi: #ffc278;
+  --ember-ink: #1a1105;
 
-  --display: "Source Serif 4", "Source Serif Pro", Georgia, serif;
+  /* In-game biome palette */
+  --harbor: #e08b5a;
+  --coast: #5bb5c9;
+  --greenwood: #54a862;
+  --vael: #d9d4cc;
+  --moor: #b084cc;
+  --frostholm: #a9d6ff;
+
+  --display: "Fraunces", Georgia, serif;
   --text: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --r: 10px;
-  --wrap: 1180px;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --r: 14px;
+  --wrap: 1220px;
   color-scheme: dark;
 }
+
 * { box-sizing: border-box; }
-html { background: var(--night); }
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+}
 body {
-  margin: 0; background: var(--night); color: var(--ink);
-  font: 400 1.0625rem/1.6 var(--text);
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 1rem/1.6 var(--text);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 img, video { max-width: 100%; display: block; }
 a { color: inherit; }
-h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; }
+button { font: inherit; color: inherit; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0; text-wrap: balance; }
 p { margin: 0; text-wrap: pretty; }
-.wrap {
-  max-width: var(--wrap); margin-inline: auto;
-  padding-left: max(20px, env(safe-area-inset-left, 0px));
-  padding-right: max(20px, env(safe-area-inset-right, 0px));
-}
-:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; border-radius: 6px; }
 
-/* Buttons: full pill for actions, 10px for pictures. */
+.wrap {
+  max-width: var(--wrap);
+  margin-inline: auto;
+  padding-inline: max(22px, env(safe-area-inset-left, 0px));
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font: 500 0.74rem/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ember);
+}
+.eyebrow::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+/* Buttons */
 .btn {
-  display: inline-flex; align-items: center; gap: 0.6em; min-height: 46px;
-  padding: 0 1.25rem; border-radius: 999px; border: 1px solid transparent;
-  font: 600 0.95rem/1 var(--text); text-decoration: none; cursor: pointer;
-  transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  min-height: 48px;
+  padding: 0 1.4rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font: 600 0.94rem/1 var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 160ms var(--ease), background-color 180ms var(--ease), border-color 180ms var(--ease), box-shadow 180ms var(--ease);
 }
 .btn:active { transform: scale(0.97); }
-.btn-primary { background: var(--ember); color: var(--ember-ink); }
-.btn-primary:hover { background: #ffbd73; }
-.btn-quiet { background: rgba(14, 17, 16, 0.45); color: var(--ink); border-color: rgba(244, 241, 234, 0.35); }
-.btn-quiet:hover { background: rgba(14, 17, 16, 0.7); }
-.btn svg { width: 14px; height: 14px; fill: currentColor; }
-
-/* Top bar */
-.top {
-  position: absolute; inset: 0 0 auto; z-index: 2;
-  padding-top: calc(env(safe-area-inset-top, 0px) + 18px);
+.btn-primary {
+  background: var(--ember);
+  color: var(--ember-ink);
+  box-shadow: 0 8px 30px rgba(255, 173, 80, 0.22);
 }
-.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.mark { font: 600 1.45rem/1 var(--display); text-decoration: none; letter-spacing: -0.01em; }
-.top nav { display: flex; gap: 1.5rem; font-size: 0.9rem; font-weight: 500; }
-.top nav a { text-decoration: none; color: var(--ink-2); }
-.top nav a:hover { color: var(--ink); }
+.btn-primary:hover {
+  background: var(--ember-hi);
+  box-shadow: 0 10px 36px rgba(255, 173, 80, 0.34);
+}
+.btn-glass {
+  background: rgba(15, 20, 18, 0.52);
+  border-color: rgba(245, 242, 235, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.btn-glass:hover {
+  background: rgba(25, 32, 29, 0.78);
+  border-color: rgba(245, 242, 235, 0.45);
+}
+.btn svg { width: 15px; height: 15px; fill: currentColor; flex: none; }
 
-/* Hero: the ride loop, text bottom-left over a scrim */
-.hero { position: relative; height: clamp(540px, 82vh, 880px); overflow: hidden; background: #060807; }
-.hero video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.hero::after {
-  content: ""; position: absolute; inset: 0;
+/* Floating Navigation */
+.nav {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 40;
+  padding-block: calc(env(safe-area-inset-top, 0px) + 14px) 14px;
+  transition: background-color 260ms var(--ease), border-color 260ms var(--ease), backdrop-filter 260ms var(--ease);
+  border-bottom: 1px solid transparent;
+}
+.nav.scrolled {
+  background: rgba(9, 12, 11, 0.82);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom-color: var(--line);
+}
+.nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+.brand {
+  font: 600 1.4rem/1 var(--display);
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ember);
+  box-shadow: 0 0 14px var(--ember);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 1.75rem;
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+.nav-links a {
+  text-decoration: none;
+  color: var(--ink-2);
+  transition: color 160ms var(--ease);
+}
+.nav-links a:hover { color: var(--ink); }
+.nav-cta {
+  min-height: 36px;
+  padding: 0 1rem;
+  font-size: 0.84rem;
+}
+
+/* Full-Viewport Cinema Hero */
+.hero {
+  position: relative;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: #050706;
+}
+.hero-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.01);
+}
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   background:
-    linear-gradient(to top, rgba(14, 17, 16, 1) 0%, rgba(14, 17, 16, 0.72) 30%, rgba(14, 17, 16, 0) 62%),
-    linear-gradient(to bottom, rgba(14, 17, 16, 0.65) 0%, rgba(14, 17, 16, 0) 22%);
+    radial-gradient(ellipse 80% 60% at 22% 82%, rgba(9, 12, 11, 0.82) 0%, rgba(9, 12, 11, 0) 70%),
+    linear-gradient(to top, var(--bg) 0%, rgba(9, 12, 11, 0.72) 24%, rgba(9, 12, 11, 0.14) 55%, rgba(9, 12, 11, 0.55) 100%);
 }
-.hero-copy { position: absolute; inset: auto 0 0; z-index: 1; padding-bottom: clamp(2rem, 6vh, 4rem); }
-.hero h1 { font-size: clamp(2.6rem, 6.2vw, 5.25rem); line-height: 1.04; letter-spacing: -0.02em; max-width: 13ch; }
-.hero p { margin-top: 1.1rem; max-width: 46ch; color: var(--ink-2); font-size: clamp(1.02rem, 1.4vw, 1.18rem); }
-.hero p strong { color: var(--ink); font-weight: 500; }
-.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.75rem; }
+.hero-content {
+  position: relative;
+  z-index: 2;
+  padding-top: 8rem;
+  padding-bottom: clamp(2.2rem, 5vh, 3.8rem);
+}
+.hero-grid {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2rem;
+}
+.hero-copy { max-width: 680px; }
+.hero h1 {
+  margin-top: 0.9rem;
+  font-size: clamp(2.9rem, 6.8vw, 5.8rem);
+  line-height: 1.01;
+  letter-spacing: -0.025em;
+}
+.hero-sub {
+  margin-top: 1.15rem;
+  max-width: 50ch;
+  color: var(--ink-2);
+  font-size: clamp(1.02rem, 1.4vw, 1.18rem);
+  line-height: 1.55;
+}
+.hero-sub strong { color: var(--ink); font-weight: 500; }
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  margin-top: 1.85rem;
+}
+.loop-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.95rem;
+  border-radius: 999px;
+  background: rgba(9, 12, 11, 0.58);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(10px);
+  font: 500 0.75rem/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color 160ms var(--ease), color 160ms var(--ease);
+}
+.loop-toggle:hover { border-color: var(--line-hi); color: var(--ink); }
+
+/* Telemetry Bar */
+.telemetry {
+  position: relative;
+  z-index: 2;
+  border-top: 1px solid var(--line);
+  background: rgba(9, 12, 11, 0.76);
+  backdrop-filter: blur(14px);
+}
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.stat {
+  padding: 1.1rem 1rem;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.stat:first-child { padding-left: 0; }
+.stat:last-child { border-right: 0; padding-right: 0; }
+.stat b {
+  font: 500 clamp(1.1rem, 1.7vw, 1.38rem)/1.1 var(--mono);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.stat span {
+  font: 500 0.7rem/1.2 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
 
 /* Sections */
-section { padding-block: clamp(4.5rem, 10vw, 8rem); }
-.lede { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 1.5rem 4rem; align-items: end; }
-h2 { font-size: clamp(2rem, 3.8vw, 3.1rem); line-height: 1.08; letter-spacing: -0.015em; }
-.lede p { color: var(--ink-2); max-width: 58ch; }
+section {
+  padding-block: clamp(5rem, 10vw, 8.5rem);
+  position: relative;
+}
+.sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem 3rem;
+}
+.sec-head h2 {
+  margin-top: 0.7rem;
+  font-size: clamp(2.1rem, 4.2vw, 3.4rem);
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+}
+.sec-head p {
+  max-width: 48ch;
+  color: var(--ink-2);
+  font-size: 1.02rem;
+}
 
-/* The islands mosaic */
-.harbor { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 1.25rem; margin-top: 3rem; }
-.harbor figure:first-child { grid-row: span 2; }
-figure { margin: 0; }
-.shot { border-radius: var(--r); overflow: hidden; background: var(--panel); }
-.shot img { width: 100%; height: 100%; object-fit: cover; aspect-ratio: 16 / 9; transition: transform 600ms var(--ease-out); }
-figure:hover .shot img { transform: scale(1.015); }
-figcaption { margin-top: 0.7rem; font-size: 0.92rem; color: var(--ink-2); display: flex; gap: 0.6rem; align-items: baseline; }
-figcaption b { color: var(--ink); font-weight: 600; white-space: nowrap; }
-.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; transform: translateY(1px); background: var(--c); }
-.harbor .tall .shot img { aspect-ratio: auto; }
-.harbor .tall { display: flex; flex-direction: column; }
-.harbor .tall .shot { flex: 1; }
-.islands { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.25rem; margin-top: 2.5rem; }
-.islands .shot img { aspect-ratio: 4 / 5; }
-.islands figcaption { flex-direction: column; gap: 0.2rem; }
-.islands figcaption span { display: flex; gap: 0.55rem; align-items: baseline; }
-.weather { margin-top: 3rem; color: var(--ink-2); max-width: 64ch; }
+/* Interactive Archipelago Stage */
+.stage-wrap {
+  margin-top: 2.75rem;
+  display: grid;
+  gap: 1.25rem;
+}
+.stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+}
+.stage-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.03);
+  transition: opacity 550ms var(--ease), transform 900ms var(--ease);
+}
+.stage-img.active {
+  opacity: 1;
+  transform: scale(1);
+}
+.stage-overlay {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to top, rgba(9, 12, 11, 0.92) 0%, rgba(9, 12, 11, 0.35) 34%, rgba(9, 12, 11, 0) 65%);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: clamp(1.25rem, 3.5vw, 2.75rem);
+}
+.stage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+.stage-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.38rem 0.8rem;
+  border-radius: 999px;
+  background: rgba(9, 12, 11, 0.65);
+  border: 1px solid var(--line-hi);
+  backdrop-filter: blur(10px);
+  font: 500 0.74rem/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--c, var(--ember));
+  flex: none;
+}
+.stage-title {
+  margin-top: 0.75rem;
+  font-size: clamp(1.7rem, 3.2vw, 2.6rem);
+  line-height: 1.08;
+}
+.stage-desc {
+  margin-top: 0.55rem;
+  max-width: 52ch;
+  color: var(--ink-2);
+  font-size: 0.98rem;
+}
+.stage-specs {
+  display: flex;
+  gap: 1.4rem;
+  padding: 0.85rem 1.2rem;
+  border-radius: 12px;
+  background: rgba(9, 12, 11, 0.68);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+.stage-specs div { display: flex; flex-direction: column; gap: 0.2rem; }
+.stage-specs dt {
+  font: 500 0.66rem/1 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.stage-specs dd {
+  margin: 0;
+  font: 500 0.92rem/1.1 var(--mono);
+  color: var(--ink);
+}
 
-/* Routes */
-.routes { border-top: 1px solid var(--line); }
-.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin-top: 2rem; font-size: 0.85rem; color: var(--ink-2); }
-.legend span { display: inline-flex; align-items: center; gap: 0.45rem; }
-.route-list { list-style: none; margin: 2.25rem 0 0; padding: 0; display: grid; gap: 1.6rem; }
-.route { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) 5.5rem; gap: 0.4rem 1.5rem; align-items: center; }
-.route h3 { font: 600 1.02rem/1.3 var(--text); }
-.route .blurb { grid-column: 1 / -1; grid-row: 2; font-size: 0.88rem; color: var(--ink-3); max-width: 70ch; }
-.bar { display: flex; height: 10px; gap: 2px; width: var(--w); }
-.bar i { display: block; height: 100%; border-radius: 2px; flex: var(--f) 1 0; background: var(--c); }
-.km { font: 500 1.02rem/1 var(--text); font-variant-numeric: tabular-nums; text-align: right; }
-.km small { font-size: 0.75em; color: var(--ink-3); margin-left: 0.15em; }
-.routes .note { margin-top: 2.25rem; color: var(--ink-2); max-width: 62ch; }
+.biome-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+.biome-tab {
+  position: relative;
+  text-align: left;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: background-color 180ms var(--ease), border-color 180ms var(--ease), transform 180ms var(--ease);
+}
+.biome-tab:hover {
+  background: var(--surface-2);
+  border-color: var(--line-hi);
+  transform: translateY(-2px);
+}
+.biome-tab[aria-selected="true"] {
+  background: var(--surface-2);
+  border-color: var(--c);
+  box-shadow: inset 0 2px 0 var(--c);
+}
+.biome-tab strong {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font: 600 0.92rem/1.2 var(--text);
+}
+.biome-tab small {
+  font: 400 0.78rem/1.3 var(--text);
+  color: var(--ink-3);
+}
 
-/* Training */
-.train { border-top: 1px solid var(--line); }
-.train-grid { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 3rem 5rem; align-items: center; }
-.feats { display: grid; gap: 1.6rem; margin-top: 2.25rem; }
-.feats h3 { font: 600 1.02rem/1.35 var(--text); }
-.feats p { margin-top: 0.3rem; color: var(--ink-2); font-size: 0.98rem; max-width: 56ch; }
-.phones { display: flex; gap: 1.25rem; justify-content: center; align-items: flex-start; }
-.phones img { width: min(46%, 250px); border-radius: 22px; border: 1px solid var(--line); }
-.phones img:last-child { margin-top: 3.5rem; }
-.phones-cap { margin-top: 1.1rem; text-align: center; font-size: 0.9rem; color: var(--ink-3); }
+/* Atmosphere & Daylight Switcher */
+.mood-section {
+  border-top: 1px solid var(--line);
+  padding-block: clamp(4.5rem, 9vw, 7.5rem);
+}
+.mood-card {
+  margin-top: 2.5rem;
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  min-height: clamp(360px, 52vw, 560px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+.mood-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 550ms var(--ease);
+}
+.mood-bg.active { opacity: 1; }
+.mood-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(9, 12, 11, 0.9) 0%, rgba(9, 12, 11, 0.25) 48%, rgba(9, 12, 11, 0.5) 100%);
+}
+.mood-pills {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+.mood-pill {
+  padding: 0.55rem 1.05rem;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 242, 235, 0.22);
+  background: rgba(9, 12, 11, 0.56);
+  backdrop-filter: blur(12px);
+  font: 500 0.84rem/1 var(--text);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all 180ms var(--ease);
+}
+.mood-pill:hover { color: var(--ink); border-color: rgba(245, 242, 235, 0.45); }
+.mood-pill[aria-pressed="true"] {
+  background: var(--ember);
+  color: var(--ember-ink);
+  border-color: var(--ember);
+  font-weight: 600;
+}
+.mood-copy {
+  position: relative;
+  z-index: 2;
+  max-width: 560px;
+}
+.mood-copy h3 {
+  font-size: clamp(1.5rem, 2.8vw, 2.2rem);
+  line-height: 1.12;
+}
+.mood-copy p {
+  margin-top: 0.6rem;
+  color: var(--ink-2);
+}
 
-/* Ride it */
-.get { border-top: 1px solid var(--line); }
-.get-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-top: 3rem; }
-.get-grid h3 { font: 600 1.02rem/1.35 var(--text); }
-.get-grid p { margin-top: 0.45rem; color: var(--ink-2); font-size: 0.98rem; }
+/* Interactive Route Explorer */
+.routes-section { border-top: 1px solid var(--line); }
+.route-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 2rem;
+}
+.filter-btn {
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: 500 0.84rem/1 var(--text);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all 160ms var(--ease);
+}
+.filter-btn:hover { border-color: var(--line-hi); color: var(--ink); }
+.filter-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+.routes-layout {
+  margin-top: 1.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4.5fr);
+  gap: 2rem;
+  align-items: start;
+}
+.route-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.65rem;
+}
+.route-item {
+  width: 100%;
+  text-align: left;
+  padding: 1rem 1.2rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(0, 12.5rem) minmax(0, 1fr) 4.6rem;
+  gap: 0.5rem 1.25rem;
+  align-items: center;
+  transition: background-color 160ms var(--ease), border-color 160ms var(--ease);
+}
+.route-item:hover { background: var(--surface-2); border-color: var(--line-hi); }
+.route-item[aria-selected="true"] {
+  background: var(--surface-2);
+  border-color: var(--ember);
+}
+.route-name { font: 600 0.96rem/1.25 var(--text); }
+.bar {
+  display: flex;
+  height: 9px;
+  gap: 2px;
+  width: var(--w);
+}
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  flex: var(--f) 1 0;
+  background: var(--c);
+}
+.km {
+  font: 500 0.95rem/1 var(--mono);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.km small { color: var(--ink-3); font-size: 0.78em; margin-left: 0.15em; }
+
+.route-card {
+  position: sticky;
+  top: 5.5rem;
+  padding: 1.75rem;
+  border-radius: 16px;
+  background: linear-gradient(160deg, var(--surface-2) 0%, var(--surface) 100%);
+  border: 1px solid var(--line-hi);
+}
+.route-card h3 {
+  margin-top: 0.65rem;
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+.route-card-stats {
+  margin-top: 1.25rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding-block: 1rem;
+  border-block: 1px solid var(--line);
+}
+.route-card-stats b {
+  display: block;
+  font: 500 1.15rem/1.1 var(--mono);
+}
+.route-card-stats span {
+  font: 500 0.68rem/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+.route-card-blurb {
+  margin-top: 1.1rem;
+  color: var(--ink-2);
+  font-size: 0.95rem;
+}
+.route-breakdown {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(9, 12, 11, 0.55);
+  border: 1px solid var(--line);
+  font: 500 0.76rem/1 var(--mono);
+  color: var(--ink-2);
+}
+
+/* Interactive Cockpit & Companion Showcase */
+.cockpit-section { border-top: 1px solid var(--line); }
+.mode-switch {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.mode-btn {
+  padding: 0.55rem 1.2rem;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  font: 600 0.86rem/1 var(--text);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all 180ms var(--ease);
+}
+.mode-btn[aria-selected="true"] {
+  background: var(--ember);
+  color: var(--ember-ink);
+}
+
+.cockpit-stage {
+  margin-top: 2.25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 7.5fr) minmax(0, 3.5fr);
+  gap: 2rem;
+  align-items: center;
+}
+.screen-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line-hi);
+  background: var(--surface);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+}
+.screen-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+}
+.screen-frame img.active { opacity: 1; }
+
+.phone-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+}
+.phone-frame {
+  position: relative;
+  width: min(100%, 260px);
+  aspect-ratio: 9 / 19.2;
+  border-radius: 34px;
+  padding: 8px;
+  background: linear-gradient(145deg, #2a322e, #101412);
+  border: 1px solid var(--line-hi);
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.65);
+}
+.phone-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 26px;
+  overflow: hidden;
+  background: #080a09;
+}
+.phone-inner img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+}
+.phone-inner img.active { opacity: 1; }
+.phone-cap {
+  font-size: 0.86rem;
+  color: var(--ink-3);
+  text-align: center;
+  max-width: 28ch;
+}
+
+.feature-strip {
+  margin-top: 2.25rem;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+.feat-card {
+  padding: 1.25rem;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.feat-card h3 {
+  font: 600 0.98rem/1.3 var(--text);
+}
+.feat-card p {
+  margin-top: 0.45rem;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+
+/* Finale CTA */
+.finale {
+  position: relative;
+  padding-block: clamp(6rem, 12vw, 10rem);
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+.finale-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.48;
+}
+.finale-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 50%, rgba(9, 12, 11, 0.35) 0%, rgba(9, 12, 11, 0.92) 85%),
+    linear-gradient(to bottom, var(--bg) 0%, transparent 25%, var(--bg) 100%);
+}
+.finale-inner {
+  position: relative;
+  z-index: 2;
+  max-width: 680px;
+  margin-inline: auto;
+}
+.finale h2 {
+  margin-top: 0.9rem;
+  font-size: clamp(2.6rem, 6vw, 4.6rem);
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+}
+.finale p {
+  margin: 1.1rem auto 0;
+  max-width: 48ch;
+  color: var(--ink-2);
+  font-size: 1.06rem;
+}
+.finale-pills {
+  margin-top: 1.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.finale-actions {
+  margin-top: 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.85rem;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  padding-block: 2rem calc(2rem + env(safe-area-inset-bottom, 0px));
+  font-size: 0.84rem;
+  color: var(--ink-3);
+}
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
 kbd {
-  font: 500 0.8em/1 var(--text); padding: 0.2em 0.45em; border-radius: 5px;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  font: 500 0.82em/1 var(--mono);
+  padding: 0.18em 0.45em;
+  border-radius: 5px;
+  border: 1px solid var(--line-hi);
+  background: var(--surface-2);
+  color: var(--ink);
 }
-.get .actions { margin-top: 3rem; }
-.soon { align-self: center; color: var(--ink-3); font-size: 0.92rem; }
 
-footer { border-top: 1px solid var(--line); padding-block: 2.5rem calc(2.5rem + env(safe-area-inset-bottom, 0px)); color: var(--ink-3); font-size: 0.88rem; }
-footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; }
-footer p { max-width: 70ch; }
-
-/* The teaser */
+/* Teaser Cinema Modal */
 dialog {
-  width: min(1100px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: var(--r);
-  background: #060807; color: var(--ink); overflow: visible;
+  width: min(1140px, calc(100vw - 28px));
+  padding: 0;
+  border: 1px solid var(--line-hi);
+  border-radius: 16px;
+  background: #050706;
+  color: var(--ink);
+  overflow: visible;
+  box-shadow: 0 36px 120px rgba(0, 0, 0, 0.85);
 }
-dialog::backdrop { background: rgba(6, 8, 7, 0.86); }
-dialog[open] { animation: rise 240ms var(--ease-out); }
-dialog video { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r); }
-.close {
-  position: absolute; top: -52px; right: 0; min-height: 44px;
-  background: none; border: 0; color: var(--ink); font: 500 0.95rem var(--text); cursor: pointer;
+dialog::backdrop {
+  background: rgba(5, 7, 6, 0.88);
+  backdrop-filter: blur(8px);
 }
-@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+dialog[open] { animation: modalIn 240ms var(--ease); }
+dialog video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 15px;
+}
+.modal-close {
+  position: absolute;
+  top: -50px;
+  right: 0;
+  min-height: 40px;
+  padding: 0 1rem;
+  border-radius: 999px;
+  background: rgba(20, 26, 23, 0.85);
+  border: 1px solid var(--line-hi);
+  font: 500 0.86rem/1 var(--text);
+  cursor: pointer;
+}
+.modal-close:hover { background: var(--surface-2); }
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
 
-@media (max-width: 900px) {
-  .lede, .train-grid { grid-template-columns: minmax(0, 1fr); }
-  .harbor { grid-template-columns: minmax(0, 1fr); }
-  .harbor figure:first-child { grid-row: auto; }
-  .harbor .tall .shot img { aspect-ratio: 16 / 9; }
-  .islands { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .get-grid { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
-  .top nav { display: none; }
+/* Responsive */
+@media (max-width: 1024px) {
+  .biome-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .routes-layout { grid-template-columns: minmax(0, 1fr); }
+  .route-card { position: static; }
+  .cockpit-stage { grid-template-columns: minmax(0, 1fr); }
+  .feature-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 640px) {
-  .route { grid-template-columns: minmax(0, 1fr) auto; }
-  .route .bar { grid-column: 1 / -1; grid-row: 2; }
-  .route .blurb { grid-row: 3; }
-  .phones img:last-child { margin-top: 2rem; }
+@media (max-width: 760px) {
+  .nav-links { display: none; }
+  .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat { border-right: 0; border-bottom: 1px solid var(--line); padding: 0.85rem 0; }
+  .stat:last-child { grid-column: 1 / -1; border-bottom: 0; }
+  .hero-grid { flex-direction: column; align-items: flex-start; }
+  .biome-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .route-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .route-item .bar { grid-column: 1 / -1; grid-row: 2; }
+  .feature-strip { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 </style>
 </head>
 <body>
 
+<nav class="nav" id="nav" aria-label="Primary">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
+    <div class="nav-links">
+      <a href="#world">World</a>
+      <a href="#atmosphere">Atmosphere</a>
+      <a href="#routes">Routes</a>
+      <a href="#cockpit">Training</a>
+      <a href="#play">Play</a>
+    </div>
+    <a class="btn btn-glass nav-cta" href="https://github.com/Veloverse">GitHub</a>
+  </div>
+</nav>
+
 <header class="hero" id="top">
-  <video id="loop" autoplay muted loop playsinline preload="auto" poster="img/hero-poster.jpg"
-         aria-label="A rider crossing the harbour bridge at sunset, then riding the cockpit view at dawn, dusk, in fog and in rain">
+  <video class="hero-video" id="hero-loop" autoplay muted loop playsinline preload="auto" poster="img/hero-poster.jpg"
+         aria-label="Veloverse gameplay loop showing a sunset bridge crossing, forest roads, snow passes, coastal rain, and a golden bay">
     <source src="media/hero-loop.mp4" type="video/mp4">
   </video>
-  <div class="top">
-    <div class="wrap">
-      <a class="mark" href="#top">Veloverse</a>
-      <nav aria-label="Sections">
-        <a href="#world">The world</a>
-        <a href="#routes">Routes</a>
-        <a href="#training">Training</a>
-        <a href="#ride">Ride it</a>
-      </nav>
+  <div class="hero-scrim" aria-hidden="true"></div>
+
+  <div class="hero-content">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <span class="eyebrow">Unreal Engine 5 · Free &amp; Open Source</span>
+        <h1>An open world to ride indoors.</h1>
+        <p class="hero-sub">
+          <strong>Clip into a smart trainer or ride with a keyboard.</strong>
+          Cross bridges between five islands—from lakefront city trails and cliffside coast roads to alpine cols and snow passes.
+        </p>
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" id="open-teaser">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+            Watch the teaser
+          </button>
+          <a class="btn btn-glass" href="#world">Explore the islands</a>
+        </div>
+      </div>
+      <button class="loop-toggle" type="button" id="loop-toggle" aria-pressed="false">
+        Pause loop
+      </button>
     </div>
   </div>
-  <div class="hero-copy">
-    <div class="wrap">
-      <h1>An open world to ride indoors.</h1>
-      <p><strong>Veloverse is a free, open-source cycling simulator.</strong> Five islands joined by bridges, from a lakefront city trail to a coast road on the cliffs, built in Unreal Engine 5.</p>
-      <div class="actions">
-        <button class="btn btn-primary" type="button" id="play-teaser">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-          Watch the teaser
-        </button>
-        <a class="btn btn-quiet" href="#ride">How to ride it</a>
-      </div>
+
+  <div class="telemetry">
+    <div class="wrap telemetry-grid">
+      <div class="stat"><b>5 Islands</b><span>One connected world</span></div>
+      <div class="stat"><b>37 Roads</b><span>22 junctions · No flat crossings</span></div>
+      <div class="stat"><b>73.4 km</b><span>The Grand Tour loop</span></div>
+      <div class="stat"><b>FTMS + ERG</b><span>Smart trainer &amp; keyboard</span></div>
+      <div class="stat"><b>MIT License</b><span>Free · Linux now, Win 1.0</span></div>
     </div>
   </div>
 </header>
 
 <main>
-<section id="world">
-  <div class="wrap">
-    <div class="lede">
-      <h2>Five islands, one road network</h2>
-      <p>Harbor Isle sits in the middle: a lakefront city whose trails follow Chicago's Lakefront Trail and the 606, before the road climbs onto a coast of cliffs, guardrails and turnouts above the sea. Bridges carry you out to four more islands, each with its own climbs.</p>
-    </div>
-
-    <div class="harbor">
-      <figure class="tall">
-        <div class="shot"><img src="img/coast.jpg" alt="Two-lane road along the coast, with a guardrail on the left above the sea, pale sea stacks offshore and woods climbing the hill on the right" loading="lazy"></div>
-        <figcaption><span class="swatch" style="--c: var(--coast)"></span><b>The Coast</b> Cliffs, sea stacks and a guardrail all the way.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/harbor-960.jpg" alt="Lakefront path with a yellow centre line, a curved street lamp, the lake on the left and brick apartments behind trees on the right" loading="lazy"></div>
-        <figcaption><span class="swatch" style="--c: var(--harbor)"></span><b>Harbor</b> The lakefront trail.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/trail-960.jpg" alt="Elevated rail trail with white railings, lilies and shrubs on both sides and city blocks beyond" loading="lazy"></div>
-        <figcaption><span class="swatch" style="--c: var(--harbor)"></span><b>The 606</b> An elevated rail trail over the city.</figcaption>
-      </figure>
-    </div>
-
-    <div class="islands">
-      <figure>
-        <div class="shot"><img src="img/greenwood-960.jpg" alt="Road through broadleaf forest with a white guardrail and tall roadside grass" loading="lazy"></div>
-        <figcaption><span><span class="swatch" style="--c: var(--greenwood)"></span><b>Greenwood</b></span>Forest, with short, punchy climbs.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/vael-960.jpg" alt="Alpine meadow between pines on rocky slopes, pale peaks behind" loading="lazy"></div>
-        <figcaption><span><span class="swatch" style="--c: var(--vael)"></span><b>Vael</b></span>Long alpine cols under a 1,100 m summit.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/moor-960.jpg" alt="Dirt track across heath with white flowers, rocky hills and wind turbines on the skyline" loading="lazy"></div>
-        <figcaption><span><span class="swatch" style="--c: var(--moor)"></span><b>The Moor</b></span>Open heath and rolling climbs to the sea cliffs.</figcaption>
-      </figure>
-      <figure>
-        <div class="shot"><img src="img/frostholm-960.jpg" alt="Dark road curving between snowbanks and frosted shrubs below snowy rock" loading="lazy"></div>
-        <figcaption><span><span class="swatch" style="--c: var(--frostholm)"></span><b>Frostholm</b></span>Snow, steep ramps and plowed passes.</figcaption>
-      </figure>
-    </div>
-
-    <p class="weather">The day turns from sunrise to night as you ride, and your headlight comes on after dark. Rain wets the road and throws spray off your tyres, snow falls on Frostholm, and the sound changes from forest to sea to town.</p>
-  </div>
-</section>
-
-<section class="routes" id="routes">
-  <div class="wrap">
-    <div class="lede">
-      <h2>Eight routes, or make your own</h2>
-      <p>Ride any route forwards or in reverse, start from any of the 22 junctions, or choose your turn at each fork as you go. The bars show which islands each route crosses, in the colours the game's maps use.</p>
-    </div>
-    <div class="legend" aria-hidden="true">
-      <span><span class="swatch" style="--c: var(--harbor)"></span>Harbor</span>
-      <span><span class="swatch" style="--c: var(--coast)"></span>The Coast</span>
-      <span><span class="swatch" style="--c: var(--greenwood)"></span>Greenwood</span>
-      <span><span class="swatch" style="--c: var(--vael)"></span>Vael</span>
-      <span><span class="swatch" style="--c: var(--moor)"></span>The Moor</span>
-      <span><span class="swatch" style="--c: var(--frostholm)"></span>Frostholm</span>
-    </div>
-    <ol class="route-list" id="route-list"></ol>
-  </div>
-</section>
-
-<section class="train" id="training">
-  <div class="wrap train-grid">
-    <div>
-      <h2>Train in it, too</h2>
-      <div class="feats">
+  <section id="world">
+    <div class="wrap">
+      <div class="sec-head">
         <div>
-          <h3>Real physics on a smart trainer</h3>
-          <p>Speed comes from your power, weight and the grade, and your trainer feels the climbs. About 28 km/h at 220 W on the flat.</p>
+          <span class="eyebrow">The Archipelago</span>
+          <h2>Five islands. Every road connected.</h2>
         </div>
-        <div>
-          <h3>Structured workouts</h3>
-          <p>Intervals in ERG mode from a workout library, or your own blocks saved as Zwift .zwo files. Training plans, FTP detection and a finish summary.</p>
+        <p>Start at Harbor Isle's waterfront trails, climb onto a Big Sur-style cliff road above the sea, or cross the bridges to four distinct islands. Pick any turn at any fork.</p>
+      </div>
+
+      <div class="stage-wrap">
+        <div class="stage" id="biome-stage" aria-live="polite">
+          <img class="stage-img active" data-biome="coast" src="img/coast-descent.jpg" alt="Two-lane coastal road curving above the blue bay with white guardrail and lush grass">
+          <img class="stage-img" data-biome="harbor" src="img/lakefront-1600.jpg" alt="Lakefront city trail along the water with skyscrapers ahead and shaded park trees" loading="lazy">
+          <img class="stage-img" data-biome="greenwood" src="img/mood-forest.jpg" alt="Greenwood forest asphalt road lined with knee-high grass, wildflowers, and sunlit broadleaf trees" loading="lazy">
+          <img class="stage-img" data-biome="vael" src="img/vael-960.jpg" alt="Vael alpine meadow flanked by pines leading toward snowy peaks" loading="lazy">
+          <img class="stage-img" data-biome="moor" src="img/moor-1600.jpg" alt="The Moor dirt road winding past wildflowers, boulders, and coastal bluffs" loading="lazy">
+          <img class="stage-img" data-biome="frostholm" src="img/frostholm-1600.jpg" alt="Dark plowed road curving between deep snowbanks and frosted pines in Frostholm" loading="lazy">
+
+          <div class="stage-overlay">
+            <div class="stage-meta">
+              <div>
+                <span class="stage-tag" id="stage-tag"><span class="swatch" style="--c: var(--coast)"></span>The Coast</span>
+                <h3 class="stage-title" id="stage-title">Cliffs, guardrails &amp; coastal bends</h3>
+                <p class="stage-desc" id="stage-desc">Sweep out of wooded descents onto sea cliffs high above the water, with pale offshore stacks and leaning coastal turns.</p>
+              </div>
+              <dl class="stage-specs" id="stage-specs">
+                <div><dt>Surface</dt><dd>Asphalt</dd></div>
+                <div><dt>Terrain</dt><dd>Rolling cliffs</dd></div>
+                <div><dt>Character</dt><dd>Big Sur</dd></div>
+              </dl>
+            </div>
+          </div>
         </div>
-        <div>
-          <h3>Pacers and ghosts</h3>
-          <p>Ride with RoboPacers at the W/kg you set, with drafting, or race a ghost of your best effort on a timed climb.</p>
-        </div>
-        <div>
-          <h3>Your rides, kept</h3>
-          <p>History, stats and charts. Import FIT, GPX and Zwift rides, export GPX, and upload to Strava.</p>
+
+        <div class="biome-tabs" role="tablist" aria-label="Select a region">
+          <button class="biome-tab" role="tab" aria-selected="true" data-biome="coast" style="--c: var(--coast)">
+            <strong><span class="swatch" style="--c: var(--coast)"></span>The Coast</strong>
+            <small>Sea cliffs &amp; bends</small>
+          </button>
+          <button class="biome-tab" role="tab" aria-selected="false" data-biome="harbor" style="--c: var(--harbor)">
+            <strong><span class="swatch" style="--c: var(--harbor)"></span>Harbor</strong>
+            <small>Lakefront &amp; the 606</small>
+          </button>
+          <button class="biome-tab" role="tab" aria-selected="false" data-biome="greenwood" style="--c: var(--greenwood)">
+            <strong><span class="swatch" style="--c: var(--greenwood)"></span>Greenwood</strong>
+            <small>Forest &amp; kickers</small>
+          </button>
+          <button class="biome-tab" role="tab" aria-selected="false" data-biome="vael" style="--c: var(--vael)">
+            <strong><span class="swatch" style="--c: var(--vael)"></span>Vael</strong>
+            <small>1,100 m alpine cols</small>
+          </button>
+          <button class="biome-tab" role="tab" aria-selected="false" data-biome="moor" style="--c: var(--moor)">
+            <strong><span class="swatch" style="--c: var(--moor)"></span>The Moor</strong>
+            <small>Open heath &amp; dirt</small>
+          </button>
+          <button class="biome-tab" role="tab" aria-selected="false" data-biome="frostholm" style="--c: var(--frostholm)">
+            <strong><span class="swatch" style="--c: var(--frostholm)"></span>Frostholm</strong>
+            <small>Snow passes</small>
+          </button>
         </div>
       </div>
     </div>
-    <figure>
-      <div class="phones">
-        <img src="img/phone_ride.jpg" alt="Phone bike computer showing 247 W in zone 4, 32.4 km/h, 88 rpm, 5.8% grade and 142 bpm, with the route profile and pause, camera and HUD buttons" loading="lazy">
-        <img src="img/phone_workout.jpg" alt="Phone bike computer in a Sweet Spot 3x10 workout with a 225 W target, interval blocks, intensity buttons, skip step and an ERG switch" loading="lazy">
-      </div>
-      <figcaption class="phones-cap">Your phone becomes a second bike computer and remote. Open the page the game serves on your Wi-Fi; there's nothing to install.</figcaption>
-    </figure>
-  </div>
-</section>
+  </section>
 
-<section class="get" id="ride">
-  <div class="wrap">
-    <div class="lede">
-      <h2>Ride it</h2>
-      <p>Veloverse is close to 1.0. It runs on Linux today, and a Windows build is on the way.</p>
-    </div>
-    <div class="get-grid">
-      <div>
-        <h3>With a smart trainer</h3>
-        <p>Pair a Bluetooth FTMS trainer for ERG and grade, plus a power meter and a heart-rate strap. On Linux they pair directly; anywhere else, pair them through your phone.</p>
+  <section class="mood-section" id="atmosphere">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">Dynamic World</span>
+          <h2>Living light, rain &amp; sound</h2>
+        </div>
+        <p>The sun arcs from dawn through golden hour to nightfall—when street lamps glow and your headlight switches on. Rain wets the tarmac and throws spray off your tyres.</p>
       </div>
-      <div>
-        <h3>With a keyboard</h3>
-        <p>No trainer needed to try it. <kbd>W</kbd> adds watts, <kbd>S</kbd> takes them away, and <kbd>A</kbd> <kbd>D</kbd> pick the turn at a fork. <kbd>Esc</kbd> pauses.</p>
-      </div>
-      <div>
-        <h3>On your machine</h3>
-        <p>It uses Nanite, Lumen and virtual shadow maps. On your first rides the game watches the frame rate and suggests a better preset without stopping you.</p>
+
+      <div class="mood-card">
+        <img class="mood-bg active" data-mood="bridge" src="img/mood-bridge.jpg" alt="Golden hour over a suspension bridge with mountains behind">
+        <img class="mood-bg" data-mood="forest" src="img/mood-forest.jpg" alt="Bright midday sun filtering through Greenwood forest trees" loading="lazy">
+        <img class="mood-bg" data-mood="rain" src="img/mood-rain.jpg" alt="Rain falling over wet reflective coastal asphalt with puddles" loading="lazy">
+        <img class="mood-bg" data-mood="sunset" src="img/mood-sunset.jpg" alt="Golden sunset shimmering across the bay toward the lighthouse and skyline" loading="lazy">
+        <div class="mood-scrim" aria-hidden="true"></div>
+
+        <div class="mood-pills" role="group" aria-label="Choose atmosphere">
+          <button class="mood-pill" type="button" aria-pressed="true" data-mood="bridge">Golden Hour</button>
+          <button class="mood-pill" type="button" aria-pressed="false" data-mood="forest">Midday Forest</button>
+          <button class="mood-pill" type="button" aria-pressed="false" data-mood="rain">Coastal Rain</button>
+          <button class="mood-pill" type="button" aria-pressed="false" data-mood="sunset">Harbor Dusk</button>
+        </div>
+
+        <div class="mood-copy" aria-live="polite">
+          <h3 id="mood-title">Raking golden light across the bay</h3>
+          <p id="mood-desc">Powered by Unreal Engine 5 Nanite, Lumen, and virtual shadow maps. Directional audio shifts naturally from birdsong in the woods to ocean surf and harbour bells.</p>
+        </div>
       </div>
     </div>
-    <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/Veloverse">Source on GitHub</a>
-      <span class="soon">Downloads arrive on itch.io with 1.0.</span>
+  </section>
+
+  <section class="routes-section" id="routes">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">Route Explorer</span>
+          <h2>Eight built-in loops, or ride free</h2>
+        </div>
+        <p>Ride any route forward or in reverse, spawn at any of the 22 junctions, or build your own loop. Select a route to inspect its island breakdown.</p>
+      </div>
+
+      <div class="route-filters" role="group" aria-label="Filter routes by distance">
+        <button class="filter-btn" type="button" aria-pressed="true" data-filter="all">All routes (8)</button>
+        <button class="filter-btn" type="button" aria-pressed="false" data-filter="epic">Epic 40+ km</button>
+        <button class="filter-btn" type="button" aria-pressed="false" data-filter="mid">Mid 15–30 km</button>
+        <button class="filter-btn" type="button" aria-pressed="false" data-filter="quick">Quick &lt;15 km</button>
+      </div>
+
+      <div class="routes-layout">
+        <ol class="route-list" id="route-list"></ol>
+        <aside class="route-card" id="route-card" aria-live="polite">
+          <span class="eyebrow">Selected Route</span>
+          <h3 id="rc-title">The Grand Tour</h3>
+          <div class="route-card-stats">
+            <div><b id="rc-km">73.4 km</b><span>Distance</span></div>
+            <div><b id="rc-time">~2h 37m</b><span>At 220 W</span></div>
+            <div><b id="rc-regions">6 regions</b><span>Crossed</span></div>
+          </div>
+          <p class="route-card-blurb" id="rc-blurb"></p>
+          <div class="route-breakdown" id="rc-breakdown"></div>
+        </aside>
+      </div>
     </div>
-  </div>
-</section>
+  </section>
+
+  <section class="cockpit-section" id="cockpit">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">Cockpit &amp; Companion</span>
+          <h2>Real physics. Structured training.</h2>
+        </div>
+        <div class="mode-switch" role="tablist" aria-label="View mode">
+          <button class="mode-btn" role="tab" aria-selected="true" data-mode="ride">Free Ride</button>
+          <button class="mode-btn" role="tab" aria-selected="false" data-mode="workout">ERG Workout</button>
+        </div>
+      </div>
+
+      <div class="cockpit-stage">
+        <div class="screen-frame">
+          <img class="active" data-mode="ride" src="img/hud-ride.jpg" alt="Over-the-bars cockpit view with stem-mounted bike computer showing power, heart rate, cadence, and grade">
+          <img data-mode="workout" src="img/hud-workout.jpg" alt="Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown" loading="lazy">
+        </div>
+        <div class="phone-wrap">
+          <div class="phone-frame">
+            <div class="phone-inner">
+              <img class="active" data-mode="ride" src="img/phone_ride.jpg" alt="Phone companion in ride mode showing 247 W, speed, cadence, grade, heart rate, elevation profile, and camera controls">
+              <img data-mode="workout" src="img/phone_workout.jpg" alt="Phone companion in Sweet Spot workout mode with interval blocks, intensity controls, and ERG toggle" loading="lazy">
+            </div>
+          </div>
+          <p class="phone-cap" id="phone-cap">Zero-install Wi-Fi bike computer &amp; remote—and a Bluetooth bridge for trainers and HR straps.</p>
+        </div>
+      </div>
+
+      <div class="feature-strip">
+        <div class="feat-card">
+          <h3>Bluetooth FTMS &amp; ERG</h3>
+          <p>Speed comes from power, weight, and grade. Your smart trainer feels every climb—or holds exact interval targets in ERG mode.</p>
+        </div>
+        <div class="feat-card">
+          <h3>Workouts &amp; .zwo</h3>
+          <p>Built-in workout library, multi-week training plans, FTP auto-detection, and custom blocks saved as Zwift <code>.zwo</code> files.</p>
+        </div>
+        <div class="feat-card">
+          <h3>Pacers &amp; 3D Ghosts</h3>
+          <p>Draft behind RoboPacers at your chosen W/kg, or chase a 3D ghost of your personal best on timed climb segments.</p>
+        </div>
+        <div class="feat-card">
+          <h3>Open Data &amp; Strava</h3>
+          <p>Keep your full ride history and charts locally. Import FIT, GPX, and Zwift rides, export GPX, and upload straight to Strava.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="finale" id="play">
+    <img class="finale-bg" src="img/mood-sunset.jpg" alt="" aria-hidden="true" loading="lazy">
+    <div class="finale-scrim" aria-hidden="true"></div>
+    <div class="wrap finale-inner">
+      <span class="eyebrow">Approaching 1.0</span>
+      <h2>Ride Veloverse.</h2>
+      <p>Free and open source under the MIT license. Runs on Linux today, with Windows builds arriving for 1.0. Try it with a smart trainer or just <kbd>W</kbd> <kbd>S</kbd> <kbd>A</kbd> <kbd>D</kbd> on a keyboard.</p>
+      <div class="finale-pills">
+        <span class="chip">Linux Today</span>
+        <span class="chip">Windows Coming in 1.0</span>
+        <span class="chip">Bluetooth FTMS</span>
+        <span class="chip">Keyboard Playable</span>
+      </div>
+      <div class="finale-actions">
+        <a class="btn btn-primary" href="https://github.com/Veloverse">View source on GitHub</a>
+        <button class="btn btn-glass" type="button" id="open-teaser-2">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+          Watch the teaser
+        </button>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <p>Veloverse is free and open source under the MIT licence. Megascans and other Fab content have their own licence and aren't in the repository.</p>
+    <p>Veloverse is free and open source under the MIT license. Megascans and Fab content are governed by their own licenses and are not in the repository.</p>
     <a href="#top">Back to top</a>
   </div>
 </footer>
 
-<dialog id="teaser" aria-label="Veloverse teaser">
-  <button class="close" type="button" id="close-teaser">Close</button>
+<dialog id="teaser-modal" aria-label="Veloverse 30-second teaser">
+  <button class="modal-close" type="button" id="close-teaser">Close (Esc)</button>
   <video id="teaser-video" controls playsinline preload="none" poster="img/hero-poster.jpg">
     <source src="media/teaser-720p.mp4" type="video/mp4">
   </video>
 </dialog>
 
 <script>
-// Distances as the game lists them; the stretches are each route's islands in riding order
-// (metres, from world_gen/ride_hub/info.json), drawn as shares of the route.
+// Sticky frosted nav
+const nav = document.getElementById("nav");
+const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 36);
+window.addEventListener("scroll", onScroll, { passive: true });
+onScroll();
+
+// Hero loop playback & reduced motion
+const heroLoop = document.getElementById("hero-loop");
+const loopToggle = document.getElementById("loop-toggle");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let userPaused = false;
+
+function syncHeroLoop() {
+  if (reducedMotion.matches || userPaused) {
+    heroLoop.pause();
+    loopToggle.textContent = "Play loop";
+    loopToggle.setAttribute("aria-pressed", "true");
+  } else {
+    heroLoop.play().catch(() => {});
+    loopToggle.textContent = "Pause loop";
+    loopToggle.setAttribute("aria-pressed", "false");
+  }
+}
+loopToggle.addEventListener("click", () => { userPaused = !userPaused; syncHeroLoop(); });
+reducedMotion.addEventListener?.("change", syncHeroLoop);
+syncHeroLoop();
+
+// Interactive Archipelago Biome Stage
+const BIOMES = {
+  coast: {
+    name: "The Coast", color: "var(--coast)",
+    title: "Cliffs, guardrails & coastal bends",
+    desc: "Sweep out of wooded descents onto sea cliffs high above the water, with pale offshore stacks and leaning coastal turns.",
+    specs: [["Surface", "Asphalt"], ["Terrain", "Rolling cliffs"], ["Character", "Big Sur"]]
+  },
+  harbor: {
+    name: "Harbor", color: "var(--harbor)",
+    title: "Lakefront trails & the elevated 606",
+    desc: "Roll out beside the skyline on Chicago-inspired waterfront paths, curved street lamps, and an elevated urban rail trail.",
+    specs: [["Surface", "Concrete & asphalt"], ["Terrain", "Fast & flat"], ["Character", "Lakefront"]]
+  },
+  greenwood: {
+    name: "Greenwood", color: "var(--greenwood)",
+    title: "Sunlit forest roads & punchy kickers",
+    desc: "Tall broadleaf canopy, dappled shadows across dark tarmac, knee-high meadow grass, and short rolling climbs.",
+    specs: [["Surface", "Asphalt"], ["Terrain", "Punchy rollers"], ["Character", "Broadleaf"]]
+  },
+  vael: {
+    name: "Vael", color: "var(--vael)",
+    title: "Long alpine cols under a 1,100 m peak",
+    desc: "Climb through pine valleys and wildflower meadows into granite switchbacks beneath towering snow-dusted summits.",
+    specs: [["Surface", "Dirt & asphalt"], ["Terrain", "Long HC climbs"], ["Character", "Alpine"]]
+  },
+  moor: {
+    name: "The Moor", color: "var(--moor)",
+    title: "Open heath, boulders & sea bluffs",
+    desc: "Wide skies, warm dirt tracks lined with wildflowers, rocky ridges, and sweeping coastal views out to the cliffs.",
+    specs: [["Surface", "Dirt path"], ["Terrain", "Exposed rollers"], ["Character", "Highland"]]
+  },
+  frostholm: {
+    name: "Frostholm", color: "var(--frostholm)",
+    title: "Plowed winter passes & steep ramps",
+    desc: "Dark roads carved between deep snowbanks and frosted evergreens, with falling snow and sharp high-altitude ramps.",
+    specs: [["Surface", "Plowed track"], ["Terrain", "Steep ramps"], ["Character", "Winter"]]
+  }
+};
+
+const stageImgs = document.querySelectorAll(".stage-img");
+const biomeTabs = document.querySelectorAll(".biome-tab");
+const stageTag = document.getElementById("stage-tag");
+const stageTitle = document.getElementById("stage-title");
+const stageDesc = document.getElementById("stage-desc");
+const stageSpecs = document.getElementById("stage-specs");
+
+function selectBiome(key) {
+  const b = BIOMES[key];
+  if (!b) return;
+  stageImgs.forEach(img => img.classList.toggle("active", img.dataset.biome === key));
+  biomeTabs.forEach(tab => tab.setAttribute("aria-selected", String(tab.dataset.biome === key)));
+  stageTag.innerHTML = `<span class="swatch" style="--c: ${b.color}"></span>${b.name}`;
+  stageTitle.textContent = b.title;
+  stageDesc.textContent = b.desc;
+  stageSpecs.innerHTML = b.specs.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+}
+biomeTabs.forEach(tab => tab.addEventListener("click", () => selectBiome(tab.dataset.biome)));
+
+// Interactive Atmosphere Switcher
+const MOODS = {
+  bridge: {
+    title: "Raking golden light across the bay",
+    desc: "Powered by Unreal Engine 5 Nanite, Lumen, and virtual shadow maps. Directional audio shifts naturally from birdsong in the woods to ocean surf and harbour bells."
+  },
+  forest: {
+    title: "High sun through dappled canopy",
+    desc: "Wind gusts bend knee-high roadside grass and wildflowers while dappled shadows slide across the bars as you climb."
+  },
+  rain: {
+    title: "Wet tarmac, puddles & tyre spray",
+    desc: "Dynamic weather brings rain streaks, reflective puddles, road splashes, and wet tyre sound—plus falling snow across Frostholm."
+  },
+  sunset: {
+    title: "Harbor dusk & glowing street lamps",
+    desc: "As the sun drops behind the skyline, waterfront lamps throw warm pools of light and your bike's headlight switches on automatically."
+  }
+};
+const moodBgs = document.querySelectorAll(".mood-bg");
+const moodPills = document.querySelectorAll(".mood-pill");
+const moodTitle = document.getElementById("mood-title");
+const moodDesc = document.getElementById("mood-desc");
+
+moodPills.forEach(btn => btn.addEventListener("click", () => {
+  const key = btn.dataset.mood;
+  moodBgs.forEach(img => img.classList.toggle("active", img.dataset.mood === key));
+  moodPills.forEach(p => p.setAttribute("aria-pressed", String(p === btn)));
+  moodTitle.textContent = MOODS[key].title;
+  moodDesc.textContent = MOODS[key].desc;
+}));
+
+// Interactive Route Explorer
 const ROUTES = [
   ["The Grand Tour", 73.4, "Every region on both landmasses: Harbor, the cliff coast, Greenwood, Vael, Frostholm and the Moor.",
     [["harbor", 2000], ["coast", 12700], ["greenwood", 12450], ["vael", 13400], ["frostholm", 13400], ["moor", 9500], ["coast", 8500], ["harbor", 2050]]],
@@ -386,49 +1322,111 @@ const ROUTES = [
   ["Frostholm Snow Loop", 16.1, "Plowed winter passes and glacial fjords.",
     [["frostholm", 1800], ["vael", 2700], ["frostholm", 11550]]],
   ["Harbor & Viaduct Loop", 8.9, "The quay, the West Lakefront, the elevated 606 and back along the East Lakefront.",
-    [["harbor", 8900]]],
+    [["harbor", 8900]]]
 ];
-const NAMES = { harbor: "Harbor", coast: "The Coast", greenwood: "Greenwood", vael: "Vael", moor: "The Moor", frostholm: "Frostholm" };
-const list = document.getElementById("route-list");
+const REGION_NAMES = { harbor: "Harbor", coast: "The Coast", greenwood: "Greenwood", vael: "Vael", moor: "The Moor", frostholm: "Frostholm" };
 const longest = Math.max(...ROUTES.map(r => r[1]));
-for (const [title, km, blurb, stretches] of ROUTES) {
-  const li = document.createElement("li");
-  li.className = "route";
-  const islands = [...new Set(stretches.map(s => NAMES[s[0]]))].join(", ");
-  li.innerHTML =
-    `<h3></h3><div class="bar" role="img" style="--w:${(km / longest * 100).toFixed(1)}%"></div>` +
-    `<div class="km">${km.toFixed(1)}<small>km</small></div><p class="blurb"></p>`;
-  li.querySelector("h3").textContent = title;
-  li.querySelector(".blurb").textContent = blurb;
-  const bar = li.querySelector(".bar");
-  bar.setAttribute("aria-label", `${km} km through ${islands}`);
-  for (const [key, m] of stretches) {
-    const i = document.createElement("i");
-    i.style.setProperty("--c", `var(--${key})`);
-    i.style.setProperty("--f", m);
-    i.title = NAMES[key];
-    bar.append(i);
-  }
-  list.append(li);
+const routeList = document.getElementById("route-list");
+const filterBtns = document.querySelectorAll(".filter-btn");
+let activeFilter = "all";
+let selectedIdx = 0;
+
+function formatEstTime(km) {
+  const mins = Math.round((km / 28) * 60);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `~${h}h ${String(m).padStart(2, "0")}m` : `~${m}m`;
 }
 
-// The hero loop stays still for people who asked for less motion.
-const loop = document.getElementById("loop");
-const still = matchMedia("(prefers-reduced-motion: reduce)");
-const syncMotion = () => { if (still.matches) { loop.pause(); loop.removeAttribute("autoplay"); } else { loop.play().catch(() => {}); } };
-syncMotion();
-still.addEventListener?.("change", syncMotion);
+function renderRouteCard(idx) {
+  const [title, km, blurb, stretches] = ROUTES[idx];
+  const totals = {};
+  for (const [k, m] of stretches) totals[k] = (totals[k] || 0) + m;
+  const regions = Object.entries(totals).sort((a, b) => b[1] - a[1]);
+  document.getElementById("rc-title").textContent = title;
+  document.getElementById("rc-km").textContent = `${km.toFixed(1)} km`;
+  document.getElementById("rc-time").textContent = formatEstTime(km);
+  document.getElementById("rc-regions").textContent = `${regions.length} ${regions.length === 1 ? "region" : "regions"}`;
+  document.getElementById("rc-blurb").textContent = blurb;
+  document.getElementById("rc-breakdown").innerHTML = regions
+    .map(([k, m]) => `<span class="chip"><span class="swatch" style="--c: var(--${k})"></span>${REGION_NAMES[k]} ${(m / 1000).toFixed(1)} km</span>`)
+    .join("");
+}
 
-// The teaser plays in a dialog, with sound, from the button press.
-const dlg = document.getElementById("teaser");
-const teaser = document.getElementById("teaser-video");
-document.getElementById("play-teaser").addEventListener("click", () => {
-  dlg.showModal();
-  teaser.play().catch(() => {});
-});
-document.getElementById("close-teaser").addEventListener("click", () => dlg.close());
-dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
-dlg.addEventListener("close", () => teaser.pause());
+function renderRoutes() {
+  routeList.innerHTML = "";
+  const visible = ROUTES.map((r, i) => ({ r, i })).filter(({ r }) => {
+    if (activeFilter === "epic") return r[1] >= 40;
+    if (activeFilter === "mid") return r[1] >= 15 && r[1] < 40;
+    if (activeFilter === "quick") return r[1] < 15;
+    return true;
+  });
+  if (!visible.some(v => v.i === selectedIdx) && visible.length) selectedIdx = visible[0].i;
+
+  for (const { r: [title, km, , stretches], i } of visible) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "route-item";
+    btn.setAttribute("aria-selected", String(i === selectedIdx));
+    btn.innerHTML =
+      `<span class="route-name"></span>` +
+      `<span class="bar" style="--w:${(km / longest * 100).toFixed(1)}%"></span>` +
+      `<span class="km">${km.toFixed(1)}<small>km</small></span>`;
+    btn.querySelector(".route-name").textContent = title;
+    const bar = btn.querySelector(".bar");
+    for (const [key, m] of stretches) {
+      const seg = document.createElement("i");
+      seg.style.setProperty("--c", `var(--${key})`);
+      seg.style.setProperty("--f", m);
+      bar.append(seg);
+    }
+    btn.addEventListener("click", () => {
+      selectedIdx = i;
+      renderRoutes();
+      renderRouteCard(i);
+    });
+    li.append(btn);
+    routeList.append(li);
+  }
+  renderRouteCard(selectedIdx);
+}
+
+filterBtns.forEach(btn => btn.addEventListener("click", () => {
+  activeFilter = btn.dataset.filter;
+  filterBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+  renderRoutes();
+}));
+renderRoutes();
+
+// Interactive Cockpit & Companion Mode Switch
+const modeBtns = document.querySelectorAll(".mode-btn");
+const cockpitImgs = document.querySelectorAll(".screen-frame img, .phone-inner img");
+const phoneCap = document.getElementById("phone-cap");
+const CAPS = {
+  ride: "Zero-install Wi-Fi bike computer & remote—and a Bluetooth bridge for trainers and HR straps.",
+  workout: "Live ERG targets, interval countdowns, ±5% intensity nudges, and step skip right from your bars."
+};
+modeBtns.forEach(btn => btn.addEventListener("click", () => {
+  const mode = btn.dataset.mode;
+  modeBtns.forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+  cockpitImgs.forEach(img => img.classList.toggle("active", img.dataset.mode === mode));
+  phoneCap.textContent = CAPS[mode];
+}));
+
+// Teaser Cinema Modal
+const modal = document.getElementById("teaser-modal");
+const teaserVid = document.getElementById("teaser-video");
+function openTeaser() {
+  modal.showModal();
+  teaserVid.currentTime = 0;
+  teaserVid.play().catch(() => {});
+}
+document.getElementById("open-teaser").addEventListener("click", openTeaser);
+document.getElementById("open-teaser-2").addEventListener("click", openTeaser);
+document.getElementById("close-teaser").addEventListener("click", () => modal.close());
+modal.addEventListener("click", e => { if (e.target === modal) modal.close(); });
+modal.addEventListener("close", () => teaserVid.pause());
 </script>
 </body>
 </html>
