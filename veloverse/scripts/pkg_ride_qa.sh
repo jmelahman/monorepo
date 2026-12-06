@@ -8,6 +8,7 @@
 #   OC_ROUTES="grand" OC_STEP=1000 OC_WATTS=1500 OC_SHOTS="10,25,40,55" scripts/pkg_ride_qa.sh TAG
 # OC_STEP above the route's length rides it once from the start. OC_TIME sets the light (0 the
 # level's own, which is night on most routes; 1 morning, 2 midday, 3 evening). Stop the editor first.
+# OC_CVARS="r.SSR.Quality=1" sets console variables for the ride (-RideCVars).
 set -u
 tag=${1:?usage: pkg_ride_qa.sh TAG}
 PKG=/workspace/ue/out/package_snap/Linux
@@ -59,7 +60,7 @@ for entry in "${routes[@]}"; do
 			"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 			-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts="${OC_WATTS:-300}" \
 			-RideQuality="${OC_QUALITY:-2}" -RideShots="$shots" -RideShotDir="$shotdir" \
-			${OC_TIME:+-RideTimeOfDay="$OC_TIME"} -log -stdout \
+			${OC_TIME:+-RideTimeOfDay="$OC_TIME"} ${OC_CVARS:+-RideCVars="$OC_CVARS"} -log -stdout \
 			>"$OUT/$name.log" 2>&1 </dev/null &
 		run=$!
 		ooms=$(oom_kills)
