@@ -62,26 +62,31 @@ class Shot:
 # evening bridge crossing; interesting places over straight roads; fewer cuts after the drop; a
 # longer coastal descent from behind; no workouts menu or stats page; an outro with the
 # skyscrapers against the sun setting over the ocean.
-#   Bars  0..7    ( 0.00 - 11.48 s): the wheels on the bridge deck (graded dark, pushing in), the
-#                                  rider crossing the bridge seen side-on from over the water,
-#                                  then the cockpit down the green straight by the Frostholm bridge
+#   0.00 - 11.48 s (7 bars): the wheels on the bridge deck (graded dark, pushing in) to 3.38 s,
+#                            the bridge seen side-on from over the water to the reverbed hit at
+#                            6.40 s, then the cockpit down the straight by the Frostholm bridge
 #   Bars  7..11   (11.48 - 18.04 s): the drop: four one-bar cockpit cuts (snow, harbour lamps,
 #                                  rain on the coast, the lakefront skyline)
 #   Bars 11..14   (18.04 - 22.96 s): Big Sur's descent at evening from behind
 #   Bars 14..15.5 (22.96 - 25.42 s): a rainy workout
 #   Bars 15.5..18.5 (25.42 - 30.34 s): the skyline against the sunset over the sea, into the title
+# The intro's two cuts land on the music's hits before the drop (in the cut's time, at the default
+# offset): a light one, then the loudest with the long reverb tail (the user, 5 Dec: "a little
+# reverb ... could match that transition"), so the ride starts on it.
+INTRO_HITS = (3.38, 6.40)
+
 SHOTS: list[Shot] = [
     Shot(
         "01_wheels_dark",
-        2.5 * BAR,
+        INTRO_HITS[0],
         [
             "-RideStart=26600",
             "-RideWatts=285",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Beside the drive side on the deck (flat, no verge to hide the tyres), tracking.
-            "-RideCine=track,0.0,2.4,0.4,0.4,42",
+            # Three-quarter from ahead of the drive side, on the deck (no verge to hide the tyres).
+            "-RideCine=track,2.3,2.7,0.55,0.45,40",
         ],
         settle_sec=5.0,
         fade_in=1.4,
@@ -89,13 +94,13 @@ SHOTS: list[Shot] = [
         push=0.18,
         story_text="An open world to ride indoors.",
         story_start=0.0,
-        story_dur=3.4,
+        story_dur=3.2,
         story_fade=1.4,
         story_pos="center",
     ),
     Shot(
         "02_bridge_eve",
-        2.5 * BAR,
+        INTRO_HITS[1] - INTRO_HITS[0],
         [
             "-RideStart=26950",
             "-RideWatts=290",
@@ -109,7 +114,7 @@ SHOTS: list[Shot] = [
     ),
     Shot(
         "03_cockpit_green",
-        2 * BAR,
+        7 * BAR - INTRO_HITS[1],
         [
             "-RideStart=53250",
             "-RideWatts=300",
