@@ -418,7 +418,13 @@ void ARidePawn::BeginPlay()
 	}
 	Bike->SetStaticMesh(MeshAt(BikeMesh));
 	Cockpit->SetStaticMesh(MeshAt(CockpitMesh));
-	if (UMaterialInterface* DropMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_RainDrop.M_RainDrop")))
+	// -RideRainShell keeps the rain shell, the default before the 3D drops, which are still in
+	// progress (the user, 5 Dec: "The new rain is WIP").
+	static const bool bRainShell = FParse::Param(FCommandLine::Get(), TEXT("RideRainShell"));
+	UMaterialInterface* DropMat = bRainShell
+		? nullptr
+		: LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_RainDrop.M_RainDrop"));
+	if (DropMat)
 	{
 		RainField.Init(RainParticles, DropMat);
 		bUseRainParticles = true;

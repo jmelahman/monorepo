@@ -61,6 +61,20 @@ static int32 TreeSwayCm()
 	return Cm;
 }
 
+// For captures: trees past this many metres aren't drawn. Across the water at a low sun the haze
+// hides the far hills but not their trees, which float as specks (the teaser's bridge, 5 Dec).
+// -RideTreeCull=<m>; 0, the default, draws them all.
+static int32 TreeCullCm()
+{
+	static const int32 Cm = []
+	{
+		float Metres = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideTreeCull="), Metres);
+		return FMath::Max(0, FMath::RoundToInt32(Metres * 100.f));
+	}();
+	return Cm;
+}
+
 static bool IsTree(const UInstancedStaticMeshComponent* Scatter)
 {
 	const UStaticMesh* Mesh = Scatter->GetStaticMesh();
@@ -69,7 +83,7 @@ static bool IsTree(const UInstancedStaticMeshComponent* Scatter)
 
 struct FScatterCount
 {
-	int32 Thinned = 0, Instances = 0, Trees = 0;
+	int32 Thinned = 0, Instances = 0, Trees = 0, Culled = 0;
 };
 
 static void PrepareScatter(UInstancedStaticMeshComponent* Scatter, FScatterCount& Count)
@@ -91,12 +105,17 @@ static void PrepareScatter(UInstancedStaticMeshComponent* Scatter, FScatterCount
 		Scatter->SetWorldPositionOffsetDisableDistance(TreeSwayCm());
 		++Count.Trees;
 	}
+	if (TreeCullCm() > 0 && IsTree(Scatter))
+	{
+		Scatter->SetCullDistances(0, TreeCullCm());
+		++Count.Culled;
+	}
 }
 
 static void LogScatter(const TCHAR* When, const FScatterCount& Count)
 {
-	UE_LOG(LogTemp, Display, TEXT("RIDE scatter %s: %d components thin with quality (%d instances), %d tree groups sway to %d m"),
-	       When, Count.Thinned, Count.Instances, Count.Trees, TreeSwayCm() / 100);
+	UE_LOG(LogTemp, Display, TEXT("RIDE scatter %s: %d components thin with quality (%d instances), %d tree groups sway to %d m, %d culled at %d m"),
+	       When, Count.Thinned, Count.Instances, Count.Trees, TreeSwayCm() / 100, Count.Culled, TreeCullCm() / 100);
 }
 
 void ARideGameMode::ThinScatterWithQuality(UWorld* World)
