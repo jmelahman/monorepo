@@ -239,3 +239,11 @@ When the time comes: measure on a real gaming GPU (a pod or a packaged build), n
 laptop editor. Levers that keep the look: TSR at a lower screen percentage, haze, the far canopy
 tint instead of far blades, Nanite and occlusion culling, HLODs, and terrain that hides cull
 edges.
+- **World Partition streams after StartPlay** (5 Dec): a pass over components at StartPlay sees
+  none of the scatter in a packaged game ("0 components"), so Foliage quality never thinned it.
+  `ARideGameMode` reruns the pass on `FWorldDelegates::LevelAddedToWorld` for each cell.
+- **WPO disable distance:** none of our instanced meshes set one, so every tree's wind ran in
+  Nanite's programmable raster and invalidated shadow pages out to the horizon. Trees now stop at
+  150 m (`-RideTreeSway=`). Not plants or props: their WPO folds them off the road.
+- **A hung packaged ride** (`pkg_ride_qa.sh`) leaves `NAME.hang.txt`, gdb's backtrace of every
+  thread, before it's killed (gdb installed 5 Dec with apt).
