@@ -186,7 +186,7 @@ SHOTS: list[Shot] = [
         story_text="Structured workouts. Built in.",
         story_start=0.15,
         story_dur=2.2,
-        story_pos="top",
+        story_pos="center",
     ),
     # Act 4: low among the western towers looking up at them against the sun setting over the sea
     # (the evening sun lights from +X), the drone climbs to 520 m over the whole city, the harbour
