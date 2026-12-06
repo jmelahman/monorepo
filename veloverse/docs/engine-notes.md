@@ -247,3 +247,6 @@ edges.
   150 m (`-RideTreeSway=`). Not plants or props: their WPO folds them off the road.
 - **A hung packaged ride** (`pkg_ride_qa.sh`) leaves `NAME.hang.txt`, gdb's backtrace of every
   thread, before it's killed (gdb installed 5 Dec with apt).
+- **Check for OOM kills before calling it a hang** (5 Dec): `oom_kill` in
+  `/sys/fs/cgroup/memory.events` counts the kernel's kills in this container. The machine's
+  other tenants (shared memory outside the container) can leave the game under 10 GB.
