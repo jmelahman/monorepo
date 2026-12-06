@@ -1,10 +1,10 @@
 # Veloverse
 
-**An open-world cycling game built in Unreal Engine 5.**
+**An open-world cycling simulator built in Unreal Engine 5.**
 
 Roll out along the lakefront trail at dawn, climb past the coast road's guardrail above the sea, or take on the 73 km Grand Tour across five connected islands. Ride through rain on dark tarmac, punchy forest climbs, alpine cols, and snow on Frostholm's steep ramps.
 
-Veloverse is a free, open-source cycling game and indoor-training app. Clip into a Bluetooth smart trainer, or ride with the keyboard to try it.
+Veloverse is a free, open-source cycling simulator and indoor-training app. Clip into a Bluetooth smart trainer, or ride with the keyboard to try it.
 
 ![Two-lane coastal road curving above blue water with a white guardrail on the left and a grassy hillside dotted with boulders, trees, and red wildflowers on the right](docs/readme/ride_01_the_coast.jpg)
 

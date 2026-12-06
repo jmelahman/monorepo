@@ -76,7 +76,7 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
         fade_in=0.6,
-        story_text="An open world to ride on your trainer.",
+        story_text="An open world to ride indoors.",
         story_start=0.5,
         story_dur=2.4,
         story_pos="upper",
