@@ -4,15 +4,18 @@
 set -u
 UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
+# SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).
+script="$1"
+[[ $script == /* ]] || script="/workspace/ue/scripts/$script"
 vars=()
 while IFS='=' read -r name _; do vars+=("$name=${!name}"); done < <(env | grep '^OC_')
 # OC_EDITOR=1 runs the script in the whole editor, rendering offscreen, rather than the commandlet:
 # a landscape's material permutations and grass maps are only made where there is a renderer. The
 # script should end with unreal.SystemLibrary.quit_editor().
 if [ -n "${OC_EDITOR:-}" ]; then
-	run=("$UE/UnrealEditor" "$PROJECT" -RenderOffscreen -ExecutePythonScript="/workspace/ue/scripts/$1")
+	run=("$UE/UnrealEditor" "$PROJECT" -RenderOffscreen -ExecutePythonScript="$script")
 else
-	run=("$UE/UnrealEditor-Cmd" "$PROJECT" -run=pythonscript -script="/workspace/ue/scripts/$1")
+	run=("$UE/UnrealEditor-Cmd" "$PROJECT" -run=pythonscript -script="$script")
 fi
 # OC_UE_ARGS adds Unreal options, split on spaces, e.g. a cap on shader compilers where memory is
 # short: -ini:Engine:[DevOptions.Shaders]:PercentageUnusedShaderCompilingThreads=83

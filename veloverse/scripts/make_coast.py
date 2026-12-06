@@ -561,11 +561,9 @@ def rain_material():
     uv2 = g.add(g.add(g.mul(coords, 1.8), off2), g.mul(fall2, time))
     s1 = g.mask(g.sample(streaks, uv1, "mask"), "r")
     s2 = g.mask(g.sample(streaks, uv2, "mask"), "r")
-    # Sharpen individual drops (s^2) and keep additive strength restrained so rain reads as
-    # crisp atmospheric falling streaks rather than a milky white screen curtain (1 Dec QA).
-    s1 = g.mul(s1, s1)
-    s2 = g.mul(s2, s2)
-    rain_streak = g.saturate(g.add(g.mul(s1, 0.55), g.mul(s2, 0.40)))
+    # Soft, unsharpened streaks: the user (5 Dec) wants the rain hazy, not thick and blue. Squaring
+    # them (1 Dec) cut their strength about 4x, so the shell showed nothing at all.
+    rain_streak = g.saturate(g.add(g.mul(s1, 0.65), g.mul(s2, 0.45)))
 
     # Frostholm snow flurries: slow, gentle meandering drift with wider soft snow motes.
     snow_scale = g.node(unreal.MaterialExpressionConstant2Vector, r=2.4, g=0.55)
@@ -586,11 +584,13 @@ def rain_material():
     near_fade = g.saturate(
         g.mul(g.add(g.op(unreal.MaterialExpressionDistance, cam, wpos), -220.0), 1.0 / 200.0)
     )
-    strength = g.lerp(g.const(0.048), g.const(0.11), snowing)
+    # 0.07 is the 26 Nov teaser's rain; 0.2 read as a bright curtain (out/qa/rain5).
+    strength = g.lerp(g.const(0.07), g.const(0.11), snowing)
     fade = g.node(unreal.MaterialExpressionDepthFade, fade_distance_default=150.0)
     g.link(g.mul(g.mul(g.mul(precip, raining), near_fade), strength), fade, "Opacity")
     inverse = g.node(unreal.MaterialExpressionEyeAdaptationInverse)
-    tint = g.lerp(g.const((0.62, 0.68, 0.78)), g.const((0.90, 0.93, 0.98)), snowing)
+    # A near-neutral grey: a blue cast reads as a filter, not as rain catching the sky.
+    tint = g.lerp(g.const((0.64, 0.66, 0.69)), g.const((0.90, 0.93, 0.98)), snowing)
     glow = g.mul(g.mul(tint, fade), inverse)
     g.output(None, None, None, None, None, glow)
     g.material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)

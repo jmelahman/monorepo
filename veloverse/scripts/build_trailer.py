@@ -64,7 +64,7 @@ class Shot:
 # longer ride from behind out to the coast; no workouts menu or stats page; an outro with the
 # skyscrapers against the sun setting over the ocean.
 #    0.00 -  3.38 s: the wheels in the evening wood before the bridge (exposed up, pushing in)
-#    3.38 -  6.90 s: the bridge at evening, close from low behind, into the sun's glitter on the sea
+#    3.38 -  6.90 s: the bridge in the morning, close from low behind, toward Vael's sunlit peaks
 #    6.90 - 11.48 s: the cockpit down the straight by the Frostholm bridge, to the drop
 #   11.48 - 15.51 s: the drop: four 1.0 s cockpit cuts (the lakefront skyline, snow, harbour
 #                    lamps, rain)
@@ -113,18 +113,20 @@ SHOTS: list[Shot] = [
         story_pos="center",
     ),
     Shot(
-        "02_bridge_eve",
+        "02_bridge_morn",
         span(1),
         [
             "-RideStart=26950",
             "-RideWatts=290",
             "-RideView=2",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=1",
             "-RideWeather=1",
-            # Low, close and behind off the deck's edge, looking past the rider down the sun's
-            # glitter on the open water with Vael's peaks behind (the user, 5 Dec: "a little closer
-            # and needs an angle with more sunset over the ocean"). The sun is set over the water.
-            "-RideSunYaw=115",
+            # Low, close and behind off the deck's edge, toward Vael's peaks in the morning. The
+            # evening take shot into the sun: its glitter on the water had no source in the frame
+            # and the haze flattened the peaks (the user, 5 Dec: "do a 180 and use the opposite
+            # time of day"). A sun 20 deg up, behind-left, rakes the peaks and lights the rider.
+            "-RideSunYaw=-30",
+            "-RideSunPitch=20",
             "-RideCine=track,-15,-9,2.4,1.1,48",
         ],
         settle_sec=5.0,
@@ -164,7 +166,16 @@ SHOTS: list[Shot] = [
     Shot(
         "08_mc_rain",
         span(6),
-        ["-RideStart=10050", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
+        [
+            "-RideStart=10050",
+            "-RideWatts=275",
+            "-RideView=1",
+            "-RideTimeOfDay=2",
+            "-RideWeather=3",
+            # The default rain shell, soft and grey (the user, 5 Dec: the 3D drops are WIP, "too
+            # blue and thick vs hazy").
+            "-RideRainShell",
+        ],
         settle_sec=5.0,
     ),
     # Down a green coast road toward the sea by day, from the plain chase (the user, 5 Dec:
@@ -198,6 +209,7 @@ SHOTS: list[Shot] = [
             "-RideWorkoutSkip=593",
             "-RideSway",
             "-RideMotion=1",  # the handlebars' motion on Low (the user, 5 Dec)
+            "-RideRainShell",  # the default rain, not the WIP 3D drops (the user, 5 Dec)
         ],
         settle_sec=4.5,
         hud=True,
@@ -349,7 +361,7 @@ def build_soundtrack(
         if s.name == "01_wheels_dark":
             add_bed("tire_asphalt.wav", t, s.seconds + 0.2, 0.60, fi=1.2, fo=0.25)
             add_bed(freehub, t + 0.3, 2.4, 0.42, fi=0.6, fo=0.4)
-        elif s.name == "02_bridge_eve":
+        elif s.name == "02_bridge_morn":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.50, fi=0.25, fo=0.25)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.2, fo=0.2)
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.26, fi=0.4, fo=0.3)
