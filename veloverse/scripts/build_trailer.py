@@ -77,7 +77,7 @@ class Shot:
 # the hit itself felt "half a second early"), and the chain ticks from about 10 s. After the drop
 # the hits come every 0.255 s, and the four cockpit cuts take four of them each, 1.0 s (the user:
 # "1.2s max").
-CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 16.52, 17.53, 20.54, 25.13, 30.50)
+CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 16.52, 17.53, 20.17, 25.13, 30.50)
 
 
 def span(i: int) -> float:
@@ -137,9 +137,9 @@ SHOTS: list[Shot] = [
         "03_cockpit_green",
         span(2),
         [
-            # Greenwood's meadow edge by day: knee-high grass and flowers under spreading trees, the
-            # sea glimpsed left (the user, 6 Dec: "a grassy meadow/forest in the day").
-            "-RideStart=23300",
+            # Greenwood forest road by day: dense knee-high green grass with subtle wildflowers
+            # under tall sunlit trees and dappled shadows.
+            "-RideStart=25500",
             "-RideWatts=185",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -207,11 +207,11 @@ SHOTS: list[Shot] = [
         "09_mc_rain",
         span(8),
         [
-            # Rain on the harbour promenade passing right under an illuminated streetlamp.
-            "-RideStart=1046",
+            # Coastal rain with dense grass, wet reflective puddles, guardrail, and cliffs.
+            "-RideStart=10050",
             "-RideWatts=185",
             "-RideView=1",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=2",
             "-RideWeather=3",
             "-RideRainShell",
         ],
@@ -240,8 +240,8 @@ SHOTS: list[Shot] = [
         "13_workout_rain",
         span(10),
         [
-            # Harbor promenade in evening rain: cement seawall to the left, park grass to the right.
-            "-RideStart=110",
+            # Grassy coastal approach to Harbor in evening rain with dense 3D grass and wet tarmac.
+            "-RideStart=71000",
             "-RideWatts=195",
             "-RideView=1",
             "-RideTimeOfDay=3",
