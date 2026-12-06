@@ -160,9 +160,9 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSway",
-            # Raised behind and out over the guardrail on the sea side, looking down past the
-            # rider at the steepest 5% to the water (the plain chase sat low and saw a hillside).
-            "-RideCine=track,-7.5,-4.0,3.4,0.6,62",
+            # Raised behind on the land side, looking down across the rider and the guardrail to
+            # the water at the steepest 5% (the plain chase sat low and saw a hillside).
+            "-RideCine=track,-7.5,4.5,3.4,0.6,62",
         ],
         settle_sec=6.0,
     ),
