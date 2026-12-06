@@ -101,8 +101,9 @@ SHOTS: list[Shot] = [
             "-RideSunYaw=155",
             "-RideSunPitch=7",
             "-RideCine=track,1.65,-1.05,0.48,0.62,54",
+            "-ExecCmds=r.Streaming.FullyLoadUsedTextures 1",
         ],
-        settle_sec=5.0,
+        settle_sec=6.0,
         fade_in=1.4,
         push=0.18,
         vignette=0.4,
@@ -126,7 +127,7 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSunYaw=142",
-            "-RideSunPitch=7",
+            "-RideSunPitch=18",
             "-RideCine=track,6.5,-13.5,5.0,1.0,36",
             "-ExecCmds=r.Lumen.DiffuseIndirect.Allow 0,r.MotionBlurQuality 0",
         ],
@@ -161,28 +162,29 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
     ),
     Shot(
-        "06_mc_vael_morn",
+        "06_mc_greenwood",
         span(5),
         [
-            "-RideStart=29200",
+            # Sunlit Greenwood asphalt between snow and Moor, with lush grass and wildflowers.
+            "-RideStart=22500",
             "-RideWatts=190",
             "-RideView=1",
-            "-RideTimeOfDay=1",
-            "-RideSunPitch=24",
-            "-RideSunYaw=110",
+            "-RideTimeOfDay=2",
+            "-RideSunPitch=42",
+            "-RideTreeCull=900",
             "-RideWeather=1",
         ],
         settle_sec=5.0,
     ),
     Shot(
-        "07_mc_greenwood",
+        "07_mc_moor",
         span(6),
         [
-            # Deep Greenwood asphalt curving under dappled trees with wildflowers and bay glimpse.
-            "-RideStart=24825",
-            "-RideWatts=190",
+            "-RideStart=62950",
+            "-RideWatts=185",
             "-RideView=1",
             "-RideTimeOfDay=2",
+            "-RideSunPitch=16",
             "-RideWeather=1",
         ],
         settle_sec=5.0,
@@ -215,22 +217,21 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Emerging from Greenwood's wooded hill into the coastal right-hand bend, fast & high motion
-    # to sell the bike lean mechanic.
+    # Emerging from Greenwood's wooded hill into the coastal right-hand bend, smooth lean without
+    # excess pedaling sway.
     Shot(
         "10_coast_descent",
         span(9),
         [
             "-RideStart=19535",
-            "-RideWatts=350",
+            "-RideWatts=210",
             "-RideFogMul=2.6",
             "-RideSunPitch=34",
             "-RideTreeCull=800",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSway",
-            "-RideMotion=3",
+            "-RideMotion=1",
         ],
         settle_sec=5.0,
     ),
@@ -238,8 +239,8 @@ SHOTS: list[Shot] = [
         "13_workout_rain",
         span(10),
         [
-            # Grassy coastal approach to Harbor in evening rain so lush 3D grass frames the road.
-            "-RideStart=71000",
+            # Harbor promenade in evening rain: cement seawall to the left, park grass to the right.
+            "-RideStart=110",
             "-RideWatts=195",
             "-RideView=1",
             "-RideTimeOfDay=3",
