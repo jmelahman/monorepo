@@ -101,7 +101,7 @@ SHOTS: list[Shot] = [
             "-RideSunYaw=155",
             "-RideSunPitch=7",
             "-RideCine=track,1.65,-1.05,0.48,0.62,54",
-            "-ExecCmds=r.Streaming.FullyLoadUsedTextures 1",
+            "-ExecCmds=r.Streaming.FullyLoadUsedTextures 1,grass.CullDistanceScale 2.5",
         ],
         settle_sec=6.0,
         fade_in=1.4,
