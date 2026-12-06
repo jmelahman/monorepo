@@ -174,7 +174,7 @@ SHOTS: list[Shot] = [
             "-RideTreeCull=900",
             "-RideWeather=1",
         ],
-        settle_sec=5.0,
+        settle_sec=9.0,
     ),
     Shot(
         "07_mc_moor",
