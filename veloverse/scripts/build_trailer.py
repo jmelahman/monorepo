@@ -98,22 +98,18 @@ SHOTS: list[Shot] = [
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # A low warm sun from behind-left keeps the sky gold over the sea stacks and throws
-            # the bike's shadow forward along the road (ahead-left, the sky behind the stacks went
-            # grey and the rider dark).
-            "-RideSunYaw=300",
+            # A low warm sun ahead-left over the water rims the tyres and legs in gold.
+            "-RideSunYaw=240",
             "-RideSunPitch=8",
-            # Three-quarter from behind on the landward side, at knee height, past the rider to the
-            # guardrail, the sea and its stacks (the user, 6 Dec). Lower, the camera stood in the
-            # verge's grass and its blades hid the tyres.
-            "-RideCine=track,-2.3,2.7,0.95,0.5,40",
+            # Three-quarter from behind on the sea side, at knee height, across the rider to the
+            # flowered bank: on his left, he rides right to left into the bridge's direction
+            # without a mirror, which would put him in the wrong lane (the user, 6 Dec). Lower,
+            # the camera stood in the verge's grass and its blades hid the tyres.
+            "-RideCine=track,-2.3,-2.7,0.95,0.5,40",
         ],
         settle_sec=5.0,
         fade_in=1.4,
         push=0.18,
-        # Mirrored so the rider heads left, as on the bridge that follows (the user, 6 Dec: "more
-        # continuity with the next scene"). The drivetrain then reads on the left side.
-        mirror=True,
         # A light vignette, not the old darkening grade (the user, 5 Dec).
         vignette=0.5,
         story_text="An open world to ride indoors.",
