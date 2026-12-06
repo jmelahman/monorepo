@@ -470,7 +470,7 @@ def assemble(
                 f":d=1:s={width}x{height}:fps=60"
             )
         if s.dark:
-            base_vf.append("eq=gamma=0.94:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
+            base_vf.append("eq=gamma=1.5:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
         if s.fade_in > 0:
             base_vf.append(f"fade=t=in:st=0:d={s.fade_in:.2f}")
         if s.fade_out > 0 and not s.title_overlay:
