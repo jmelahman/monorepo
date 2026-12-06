@@ -4,7 +4,7 @@
 #   JOB    an oc.py job inside a step ended (DONE, FAILED, CRASHED, TIMEOUT, NO EDITOR); a
 #          restart or stop that went fine isn't news
 #   BEAT   every BEAT seconds: the step, its age, its last log line and the stills so far
-#   STALL  nothing has moved for STALL seconds: no step log, editor log or new still
+#   STALL  nothing has moved for STALL seconds: no step log, editor log or new output in out/
 # A hang is noticed in minutes, and the STEP and JOB times show where iteration slowed.
 # Usage: oc_watch.sh [BEAT_S=600] [STALL_S=480]
 set -u
@@ -15,7 +15,13 @@ EDITOR_LOG=/workspace/ue/out/oc/editor.log
 step="" started=0 last_beat=$(date +%s) stalled=0 seen=0 sig="" changed=$(date +%s) first=1
 
 mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
-newest_still() { find /workspace/ue/out -maxdepth 5 -name '*.png' -mmin -$((STALL / 60)) -print -quit 2>/dev/null; }
+# Any output written lately: stills, a package's tarball as it's gzipped, packaged rides' logs and
+# bench CSVs. Not out/oc, where oc.py's "running" lines go on through a hang. Stills alone made
+# every package step's gzip a STALL (5 Dec, twice).
+newest_still() {
+	find /workspace/ue/out -maxdepth 4 -path /workspace/ue/out/oc -prune -o -type f \
+		-mmin -$((STALL / 60)) -print -quit 2>/dev/null
+}
 
 while true; do
 	now=$(date +%s)
