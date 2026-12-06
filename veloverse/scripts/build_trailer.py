@@ -62,7 +62,8 @@ class Shot:
 # stats page.
 #   Bars  0..7  ( 0.00 - 11.48 s): hook: the wheels in Greenwood's evening shade (graded dark,
 #                                pushing in), out across the cable-stayed bridge, then the
-#                                cockpit down the Moor's 650 m straight
+#                                cockpit down Big Sur's green straight (the Moor's straight is
+#                                a brown track over grey rock)
 #   Bars  7..10 (11.48 - 16.40 s): the drop: six half-bar cockpit match cuts, one per place
 #   Bars 10..14 (16.40 - 22.96 s): Frostholm descent from behind, workouts menu, a rainy workout
 #   Bars 14..18 (22.96 - 29.52 s): harbour pull-back at golden hour into the title card
@@ -76,8 +77,8 @@ SHOTS: list[Shot] = [
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Low beside the drive side, tracking: the wheels, cranks and chain fill the frame.
-            "-RideCine=track,0.0,1.1,0.32,0.38,38",
+            # Low beside the drive side, tracking: both wheels, the cranks and the chain.
+            "-RideCine=track,0.05,1.75,0.38,0.42,44",
         ],
         settle_sec=5.0,
         fade_in=1.4,
@@ -106,7 +107,7 @@ SHOTS: list[Shot] = [
         "03_cockpit_green",
         2 * BAR,
         [
-            "-RideStart=60350",
+            "-RideStart=69200",
             "-RideWatts=300",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -118,9 +119,9 @@ SHOTS: list[Shot] = [
     # the settle and the shot) and flat, with no sway, so the bars, the bike computer and the
     # vanishing point hold still while the world changes around them (the user, 5 Dec).
     Shot(
-        "04_mc_bigsur",
+        "04_mc_frostholm",
         HALF_BAR,
-        ["-RideStart=69200", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=53250", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
@@ -469,7 +470,7 @@ def assemble(
                 f":d=1:s={width}x{height}:fps=60"
             )
         if s.dark:
-            base_vf.append("eq=gamma=0.78:saturation=0.85:contrast=1.08,vignette=angle=PI/3.2")
+            base_vf.append("eq=gamma=0.94:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
         if s.fade_in > 0:
             base_vf.append(f"fade=t=in:st=0:d={s.fade_in:.2f}")
         if s.fade_out > 0 and not s.title_overlay:
