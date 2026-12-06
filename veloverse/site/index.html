@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Veloverse</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="A free, open-source cycling game for smart trainers: five islands, 37 roads and a coast road above the sea, built in Unreal Engine 5.">
+<meta property="og:title" content="Veloverse">
+<meta property="og:description" content="A free, open-source cycling game for smart trainers, built in Unreal Engine 5.">
+<meta property="og:image" content="img/coast.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
+<style>
+/* Layout: a film-dark page. A full-bleed ride loop opens it, then the islands as an
+   off-centre mosaic, the routes as distance bars in the game's own region colours, the
+   training tools beside the phone computer, and how to ride it.
+   One dark look on purpose: it's the game's own menu ground, and the stills read best on it. */
+:root {
+  --night: #0e1110;        /* the in-game panel ground */
+  --panel: #161a18;
+  --ink: #f4f1ea;          /* the in-game ink */
+  --ink-2: #b4b6ae;
+  --ink-3: #8a8d86;
+  --line: rgba(244, 241, 234, 0.12);
+  --ember: #ffad50;        /* the default rider theme, "Ember" */
+  --ember-ink: #1c1306;
+  /* Region colours, as the game's maps and charts draw them */
+  --harbor: #e08b5a; --coast: #5bb5c9; --greenwood: #4e9a5b;
+  --vael: #d9d4cc; --moor: #a77bc0; --frostholm: #dceeff;
+
+  --display: "Source Serif 4", "Source Serif Pro", Georgia, serif;
+  --text: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --r: 10px;
+  --wrap: 1180px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--night); }
+body {
+  margin: 0; background: var(--night); color: var(--ink);
+  font: 400 1.0625rem/1.6 var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+img, video { max-width: 100%; display: block; }
+a { color: inherit; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; }
+p { margin: 0; text-wrap: pretty; }
+.wrap {
+  max-width: var(--wrap); margin-inline: auto;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; border-radius: 4px; }
+
+/* Buttons: full pill for actions, 10px for pictures. */
+.btn {
+  display: inline-flex; align-items: center; gap: 0.6em; min-height: 46px;
+  padding: 0 1.25rem; border-radius: 999px; border: 1px solid transparent;
+  font: 600 0.95rem/1 var(--text); text-decoration: none; cursor: pointer;
+  transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: var(--ember); color: var(--ember-ink); }
+.btn-primary:hover { background: #ffbd73; }
+.btn-quiet { background: rgba(14, 17, 16, 0.45); color: var(--ink); border-color: rgba(244, 241, 234, 0.35); }
+.btn-quiet:hover { background: rgba(14, 17, 16, 0.7); }
+.btn svg { width: 14px; height: 14px; fill: currentColor; }
+
+/* Top bar */
+.top {
+  position: absolute; inset: 0 0 auto; z-index: 2;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 18px);
+}
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.mark { font: 600 1.45rem/1 var(--display); text-decoration: none; letter-spacing: -0.01em; }
+.top nav { display: flex; gap: 1.5rem; font-size: 0.9rem; font-weight: 500; }
+.top nav a { text-decoration: none; color: var(--ink-2); }
+.top nav a:hover { color: var(--ink); }
+
+/* Hero: the ride loop, text bottom-left over a scrim */
+.hero { position: relative; height: clamp(540px, 82vh, 880px); overflow: hidden; background: #060807; }
+.hero video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hero::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(to top, rgba(14, 17, 16, 1) 0%, rgba(14, 17, 16, 0.72) 30%, rgba(14, 17, 16, 0) 62%),
+    linear-gradient(to bottom, rgba(14, 17, 16, 0.65) 0%, rgba(14, 17, 16, 0) 22%);
+}
+.hero-copy { position: absolute; inset: auto 0 0; z-index: 1; padding-bottom: clamp(2rem, 6vh, 4rem); }
+.hero h1 { font-size: clamp(2.6rem, 6.2vw, 5.25rem); line-height: 1.04; letter-spacing: -0.02em; max-width: 13ch; }
+.hero p { margin-top: 1.1rem; max-width: 46ch; color: var(--ink-2); font-size: clamp(1.02rem, 1.4vw, 1.18rem); }
+.hero p strong { color: var(--ink); font-weight: 500; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.75rem; }
+
+/* Sections */
+section { padding-block: clamp(4.5rem, 10vw, 8rem); }
+.lede { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 1.5rem 4rem; align-items: end; }
+h2 { font-size: clamp(2rem, 3.8vw, 3.1rem); line-height: 1.08; letter-spacing: -0.015em; }
+.lede p { color: var(--ink-2); max-width: 58ch; }
+
+/* The islands mosaic */
+.harbor { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 1.25rem; margin-top: 3rem; }
+.harbor figure:first-child { grid-row: span 2; }
+figure { margin: 0; }
+.shot { border-radius: var(--r); overflow: hidden; background: var(--panel); }
+.shot img { width: 100%; height: 100%; object-fit: cover; aspect-ratio: 16 / 9; transition: transform 600ms var(--ease-out); }
+figure:hover .shot img { transform: scale(1.015); }
+figcaption { margin-top: 0.7rem; font-size: 0.92rem; color: var(--ink-2); display: flex; gap: 0.6rem; align-items: baseline; }
+figcaption b { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; transform: translateY(1px); background: var(--c); }
+.harbor .tall .shot img { aspect-ratio: auto; }
+.harbor .tall { display: flex; flex-direction: column; }
+.harbor .tall .shot { flex: 1; }
+.islands { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.25rem; margin-top: 2.5rem; }
+.islands .shot img { aspect-ratio: 4 / 5; }
+.islands figcaption { flex-direction: column; gap: 0.2rem; }
+.islands figcaption span { display: flex; gap: 0.55rem; align-items: baseline; }
+.weather { margin-top: 3rem; color: var(--ink-2); max-width: 64ch; }
+
+/* Routes */
+.routes { border-top: 1px solid var(--line); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin-top: 2rem; font-size: 0.85rem; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 0.45rem; }
+.route-list { list-style: none; margin: 2.25rem 0 0; padding: 0; display: grid; gap: 1.6rem; }
+.route { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) 5.5rem; gap: 0.4rem 1.5rem; align-items: center; }
+.route h3 { font: 600 1.02rem/1.3 var(--text); }
+.route .blurb { grid-column: 1 / -1; grid-row: 2; font-size: 0.88rem; color: var(--ink-3); max-width: 70ch; }
+.bar { display: flex; height: 10px; gap: 2px; width: var(--w); }
+.bar i { display: block; height: 100%; border-radius: 2px; flex: var(--f) 1 0; background: var(--c); }
+.km { font: 500 1.02rem/1 var(--text); font-variant-numeric: tabular-nums; text-align: right; }
+.km small { font-size: 0.75em; color: var(--ink-3); margin-left: 0.15em; }
+.routes .note { margin-top: 2.25rem; color: var(--ink-2); max-width: 62ch; }
+
+/* Training */
+.train { border-top: 1px solid var(--line); }
+.train-grid { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 3rem 5rem; align-items: center; }
+.feats { display: grid; gap: 1.6rem; margin-top: 2.25rem; }
+.feats h3 { font: 600 1.02rem/1.35 var(--text); }
+.feats p { margin-top: 0.3rem; color: var(--ink-2); font-size: 0.98rem; max-width: 56ch; }
+.phones { display: flex; gap: 1.25rem; justify-content: center; align-items: flex-start; }
+.phones img { width: min(46%, 250px); border-radius: 22px; border: 1px solid var(--line); }
+.phones img:last-child { margin-top: 3.5rem; }
+.phones-cap { margin-top: 1.1rem; text-align: center; font-size: 0.9rem; color: var(--ink-3); }
+
+/* Ride it */
+.get { border-top: 1px solid var(--line); }
+.get-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-top: 3rem; }
+.get-grid h3 { font: 600 1.02rem/1.35 var(--text); }
+.get-grid p { margin-top: 0.45rem; color: var(--ink-2); font-size: 0.98rem; }
+kbd {
+  font: 500 0.8em/1 var(--text); padding: 0.2em 0.45em; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+}
+.get .actions { margin-top: 3rem; }
+.soon { align-self: center; color: var(--ink-3); font-size: 0.92rem; }
+
+footer { border-top: 1px solid var(--line); padding-block: 2.5rem calc(2.5rem + env(safe-area-inset-bottom, 0px)); color: var(--ink-3); font-size: 0.88rem; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; }
+footer p { max-width: 70ch; }
+
+/* The teaser */
+dialog {
+  width: min(1100px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: var(--r);
+  background: #060807; color: var(--ink); overflow: visible;
+}
+dialog::backdrop { background: rgba(6, 8, 7, 0.86); }
+dialog[open] { animation: rise 240ms var(--ease-out); }
+dialog video { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r); }
+.close {
+  position: absolute; top: -52px; right: 0; min-height: 44px;
+  background: none; border: 0; color: var(--ink); font: 500 0.95rem var(--text); cursor: pointer;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 900px) {
+  .lede, .train-grid { grid-template-columns: minmax(0, 1fr); }
+  .harbor { grid-template-columns: minmax(0, 1fr); }
+  .harbor figure:first-child { grid-row: auto; }
+  .harbor .tall .shot img { aspect-ratio: 16 / 9; }
+  .islands { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .get-grid { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
+  .top nav { display: none; }
+}
+@media (max-width: 640px) {
+  .route { grid-template-columns: minmax(0, 1fr) auto; }
+  .route .bar { grid-column: 1 / -1; grid-row: 2; }
+  .route .blurb { grid-row: 3; }
+  .phones img:last-child { margin-top: 2rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="hero" id="top">
+  <video id="loop" autoplay muted loop playsinline preload="auto" poster="img/hero-poster.jpg"
+         aria-label="A rider crossing the harbour bridge at sunset, then riding the cockpit view at dawn, dusk, in fog and in rain">
+    <source src="media/hero-loop.mp4" type="video/mp4">
+  </video>
+  <div class="top">
+    <div class="wrap">
+      <a class="mark" href="#top">Veloverse</a>
+      <nav aria-label="Sections">
+        <a href="#world">The world</a>
+        <a href="#routes">Routes</a>
+        <a href="#training">Training</a>
+        <a href="#ride">Ride it</a>
+      </nav>
+    </div>
+  </div>
+  <div class="hero-copy">
+    <div class="wrap">
+      <h1>An open world to ride on your trainer.</h1>
+      <p><strong>Veloverse is a free, open-source cycling game.</strong> Five islands joined by bridges, from a lakefront city trail to a coast road on the cliffs, built in Unreal Engine 5.</p>
+      <div class="actions">
+        <button class="btn btn-primary" type="button" id="play-teaser">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+          Watch the teaser
+        </button>
+        <a class="btn btn-quiet" href="#ride">How to ride it</a>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="world">
+  <div class="wrap">
+    <div class="lede">
+      <h2>Five islands, one road network</h2>
+      <p>Harbor Isle sits in the middle: a lakefront city whose trails follow Chicago's Lakefront Trail and the 606, before the road climbs onto a coast of cliffs, guardrails and turnouts above the sea. Bridges carry you out to four more islands, each with its own climbs.</p>
+    </div>
+
+    <div class="harbor">
+      <figure class="tall">
+        <div class="shot"><img src="img/coast.jpg" alt="Two-lane road along the coast, with a guardrail on the left above the sea, pale sea stacks offshore and woods climbing the hill on the right" loading="lazy"></div>
+        <figcaption><span class="swatch" style="--c: var(--coast)"></span><b>The Coast</b> Cliffs, sea stacks and a guardrail all the way.</figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="img/harbor-960.jpg" alt="Lakefront path with a yellow centre line, a curved street lamp, the lake on the left and brick apartments behind trees on the right" loading="lazy"></div>
+        <figcaption><span class="swatch" style="--c: var(--harbor)"></span><b>Harbor</b> The lakefront trail.</figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="img/trail-960.jpg" alt="Elevated rail trail with white railings, lilies and shrubs on both sides and city blocks beyond" loading="lazy"></div>
+        <figcaption><span class="swatch" style="--c: var(--harbor)"></span><b>The 606</b> An elevated rail trail over the city.</figcaption>
+      </figure>
+    </div>
+
+    <div class="islands">
+      <figure>
+        <div class="shot"><img src="img/greenwood-960.jpg" alt="Road through broadleaf forest with a white guardrail and tall roadside grass" loading="lazy"></div>
+        <figcaption><span><span class="swatch" style="--c: var(--greenwood)"></span><b>Greenwood</b></span>Forest, with short, punchy climbs.</figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="img/vael-960.jpg" alt="Alpine meadow between pines on rocky slopes, pale peaks behind" loading="lazy"></div>
+        <figcaption><span><span class="swatch" style="--c: var(--vael)"></span><b>Vael</b></span>Long alpine cols under a 1,100 m summit.</figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="img/moor-960.jpg" alt="Dirt track across heath with white flowers, rocky hills and wind turbines on the skyline" loading="lazy"></div>
+        <figcaption><span><span class="swatch" style="--c: var(--moor)"></span><b>The Moor</b></span>Open heath and rolling climbs to the sea cliffs.</figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="img/frostholm-960.jpg" alt="Dark road curving between snowbanks and frosted shrubs below snowy rock" loading="lazy"></div>
+        <figcaption><span><span class="swatch" style="--c: var(--frostholm)"></span><b>Frostholm</b></span>Snow, steep ramps and plowed passes.</figcaption>
+      </figure>
+    </div>
+
+    <p class="weather">The day turns from sunrise to night as you ride, and your headlight comes on after dark. Rain wets the road and throws spray off your tyres, snow falls on Frostholm, and the sound changes from forest to sea to town.</p>
+  </div>
+</section>
+
+<section class="routes" id="routes">
+  <div class="wrap">
+    <div class="lede">
+      <h2>Eight routes, or make your own</h2>
+      <p>Ride any route forwards or in reverse, start from any of the 22 junctions, or choose your turn at each fork as you go. The bars show which islands each route crosses, in the colours the game's maps use.</p>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><span class="swatch" style="--c: var(--harbor)"></span>Harbor</span>
+      <span><span class="swatch" style="--c: var(--coast)"></span>The Coast</span>
+      <span><span class="swatch" style="--c: var(--greenwood)"></span>Greenwood</span>
+      <span><span class="swatch" style="--c: var(--vael)"></span>Vael</span>
+      <span><span class="swatch" style="--c: var(--moor)"></span>The Moor</span>
+      <span><span class="swatch" style="--c: var(--frostholm)"></span>Frostholm</span>
+    </div>
+    <ol class="route-list" id="route-list"></ol>
+  </div>
+</section>
+
+<section class="train" id="training">
+  <div class="wrap train-grid">
+    <div>
+      <h2>Train in it, too</h2>
+      <div class="feats">
+        <div>
+          <h3>Real physics on a smart trainer</h3>
+          <p>Speed comes from your power, weight and the grade, and your trainer feels the climbs. About 28 km/h at 220 W on the flat.</p>
+        </div>
+        <div>
+          <h3>Structured workouts</h3>
+          <p>Intervals in ERG mode from a workout library, or your own blocks saved as Zwift .zwo files. Training plans, FTP detection and a finish summary.</p>
+        </div>
+        <div>
+          <h3>Pacers and ghosts</h3>
+          <p>Ride with RoboPacers at the W/kg you set, with drafting, or race a ghost of your best effort on a timed climb.</p>
+        </div>
+        <div>
+          <h3>Your rides, kept</h3>
+          <p>History, stats and charts. Import FIT, GPX and Zwift rides, export GPX, and upload to Strava.</p>
+        </div>
+      </div>
+    </div>
+    <figure>
+      <div class="phones">
+        <img src="img/phone_ride.jpg" alt="Phone bike computer showing 247 W in zone 4, 32.4 km/h, 88 rpm, 5.8% grade and 142 bpm, with the route profile and pause, camera and HUD buttons" loading="lazy">
+        <img src="img/phone_workout.jpg" alt="Phone bike computer in a Sweet Spot 3x10 workout with a 225 W target, interval blocks, intensity buttons, skip step and an ERG switch" loading="lazy">
+      </div>
+      <figcaption class="phones-cap">Your phone becomes a second bike computer and remote. Open the page the game serves on your Wi-Fi; there's nothing to install.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="get" id="ride">
+  <div class="wrap">
+    <div class="lede">
+      <h2>Ride it</h2>
+      <p>Veloverse is close to 1.0. It runs on Linux today, and a Windows build is on the way.</p>
+    </div>
+    <div class="get-grid">
+      <div>
+        <h3>With a smart trainer</h3>
+        <p>Pair a Bluetooth FTMS trainer for ERG and grade, plus a power meter and a heart-rate strap. On Linux they pair directly; anywhere else, pair them through your phone.</p>
+      </div>
+      <div>
+        <h3>With a keyboard</h3>
+        <p>No trainer needed to try it. <kbd>W</kbd> adds watts, <kbd>S</kbd> takes them away, and <kbd>A</kbd> <kbd>D</kbd> pick the turn at a fork. <kbd>Esc</kbd> pauses.</p>
+      </div>
+      <div>
+        <h3>On your machine</h3>
+        <p>It uses Nanite, Lumen and virtual shadow maps. On your first rides the game watches the frame rate and suggests a better preset without stopping you.</p>
+      </div>
+    </div>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/Veloverse">Source on GitHub</a>
+      <span class="soon">Downloads arrive on itch.io with 1.0.</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Veloverse is free and open source under the MIT licence. Megascans and other Fab content have their own licence and aren't in the repository.</p>
+    <a href="#top">Back to top</a>
+  </div>
+</footer>
+
+<dialog id="teaser" aria-label="Veloverse teaser">
+  <button class="close" type="button" id="close-teaser">Close</button>
+  <video id="teaser-video" controls playsinline preload="none" poster="img/hero-poster.jpg">
+    <source src="media/teaser-720p.mp4" type="video/mp4">
+  </video>
+</dialog>
+
+<script>
+// Distances as the game lists them; the stretches are each route's islands in riding order
+// (metres, from world_gen/ride_hub/info.json), drawn as shares of the route.
+const ROUTES = [
+  ["The Grand Tour", 73.4, "Every region on both landmasses: Harbor, the cliff coast, Greenwood, Vael, Frostholm and the Moor.",
+    [["harbor", 2000], ["coast", 12700], ["greenwood", 12450], ["vael", 13400], ["frostholm", 13400], ["moor", 9500], ["coast", 8500], ["harbor", 2050]]],
+  ["Mainland Classic", 51.5, "Downtown, Harbor Heights, the Big Sur coast, Greenwood and the Moor in one loop.",
+    [["harbor", 3800], ["coast", 14250], ["greenwood", 9000], ["coast", 5000], ["moor", 9950], ["coast", 8450], ["harbor", 2100]]],
+  ["Vael & Frostholm Pass", 40.4, "Downtown to Vael over the High Pass, across Frostholm, and home by the East Bridge.",
+    [["harbor", 2950], ["greenwood", 7500], ["vael", 5200], ["frostholm", 11900], ["moor", 7250], ["harbor", 5600]]],
+  ["Greenwood Forest Loop", 25.4, "Forest rollers and valley junctions on the western mainland.",
+    [["greenwood", 2250], ["coast", 9600], ["greenwood", 13700]]],
+  ["Moor & Sea Cliffs", 19.5, "From the East Bridgehead across the Moor plateau to the sea cliffs.",
+    [["moor", 6200], ["coast", 4850], ["moor", 8700]]],
+  ["Vael Alpine Loop", 18.9, "Granite climbs, pine valleys and the High Pass under Vael's summit.",
+    [["vael", 11700], ["frostholm", 2950], ["vael", 4300]]],
+  ["Frostholm Snow Loop", 16.1, "Plowed winter passes and glacial fjords.",
+    [["frostholm", 1800], ["vael", 2700], ["frostholm", 11550]]],
+  ["Harbor & Viaduct Loop", 8.9, "The quay, the West Lakefront, the elevated 606 and back along the East Lakefront.",
+    [["harbor", 8900]]],
+];
+const NAMES = { harbor: "Harbor", coast: "The Coast", greenwood: "Greenwood", vael: "Vael", moor: "The Moor", frostholm: "Frostholm" };
+const list = document.getElementById("route-list");
+const longest = Math.max(...ROUTES.map(r => r[1]));
+for (const [title, km, blurb, stretches] of ROUTES) {
+  const li = document.createElement("li");
+  li.className = "route";
+  const islands = [...new Set(stretches.map(s => NAMES[s[0]]))].join(", ");
+  li.innerHTML =
+    `<h3></h3><div class="bar" role="img" style="--w:${(km / longest * 100).toFixed(1)}%"></div>` +
+    `<div class="km">${km.toFixed(1)}<small>km</small></div><p class="blurb"></p>`;
+  li.querySelector("h3").textContent = title;
+  li.querySelector(".blurb").textContent = blurb;
+  const bar = li.querySelector(".bar");
+  bar.setAttribute("aria-label", `${km} km through ${islands}`);
+  for (const [key, m] of stretches) {
+    const i = document.createElement("i");
+    i.style.setProperty("--c", `var(--${key})`);
+    i.style.setProperty("--f", m);
+    i.title = NAMES[key];
+    bar.append(i);
+  }
+  list.append(li);
+}
+
+// The hero loop stays still for people who asked for less motion.
+const loop = document.getElementById("loop");
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const syncMotion = () => { if (still.matches) { loop.pause(); loop.removeAttribute("autoplay"); } else { loop.play().catch(() => {}); } };
+syncMotion();
+still.addEventListener?.("change", syncMotion);
+
+// The teaser plays in a dialog, with sound, from the button press.
+const dlg = document.getElementById("teaser");
+const teaser = document.getElementById("teaser-video");
+document.getElementById("play-teaser").addEventListener("click", () => {
+  dlg.showModal();
+  teaser.play().catch(() => {});
+});
+document.getElementById("close-teaser").addEventListener("click", () => dlg.close());
+dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+dlg.addEventListener("close", () => teaser.pause());
+</script>
+</body>
+</html>
