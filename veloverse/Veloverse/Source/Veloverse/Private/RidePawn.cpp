@@ -2386,14 +2386,17 @@ float ARidePawn::GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg
 		return GroundLiftSm;
 	}
 	const FRotator Frame(TipDeg, FrameYaw, 0.f);
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(TyreGround), false, this);
-	float Sink = 0.f;
+	// Trace complex triangles so curved/sloped road and bridge meshes return their exact surface Z
+	// instead of their coarse simple bounding hull.
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TyreGround), true, this);
+	bool bHit = false;
+	float Lift = -1e6f;
 	for (const float X : {RearContactX, FrontContactX})
 	{
 		const FVector Contact = BikeAt + Frame.RotateVector(FVector(X, 0.f, 0.f));
 		FHitResult Hit;
-		if (!W->LineTraceSingleByChannel(Hit, Contact + FVector(0.f, 0.f, 30.f),
-		                                 Contact - FVector(0.f, 0.f, 10.f), ECC_Visibility, Params))
+		if (!W->LineTraceSingleByChannel(Hit, Contact + FVector(0.f, 0.f, 60.f),
+		                                 Contact - FVector(0.f, 0.f, 40.f), ECC_Visibility, Params))
 		{
 			continue;
 		}
@@ -2403,14 +2406,17 @@ float ARidePawn::GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg
 		{
 			const UStaticMesh* SM = SMC->GetStaticMesh();
 			const FString Name = SM ? SM->GetName() : FString();
-			bGround = Name.Contains(TEXT("road")) || Name.Contains(TEXT("junction"));
+			bGround = Name.Contains(TEXT("road"), ESearchCase::IgnoreCase) ||
+			          Name.Contains(TEXT("junction"), ESearchCase::IgnoreCase) ||
+			          Name.Contains(TEXT("bridge"), ESearchCase::IgnoreCase);
 		}
 		if (bGround)
 		{
-			Sink = FMath::Max(Sink, static_cast<float>(Hit.ImpactPoint.Z - Contact.Z));
+			bHit = true;
+			Lift = FMath::Max(Lift, static_cast<float>(Hit.ImpactPoint.Z - Contact.Z) + 0.5f);
 		}
 	}
-	const float Target = FMath::Clamp(Sink, 0.f, 15.f);
+	const float Target = bHit ? FMath::Clamp(Lift, -15.f, 25.f) : 0.f;
 	GroundLiftSm = Dt > 0.f ? FMath::Lerp(GroundLiftSm, Target, 1.f - FMath::Exp(-Dt / 0.1f)) : Target;
 	return GroundLiftSm;
 }
@@ -2585,7 +2591,7 @@ void ARidePawn::Place()
 					return bFallback;
 				}
 				FHitResult Hit;
-				FCollisionQueryParams Params(SCENE_QUERY_STAT(RoadSurface), false, this);
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(RoadSurface), true, this);
 				const FVector Start(AtCm.X, AtCm.Y, AtCm.Z + 120.f);
 				const FVector End(AtCm.X, AtCm.Y, AtCm.Z - 260.f);
 				if (W->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
@@ -2595,12 +2601,14 @@ void ARidePawn::Place()
 						if (const UStaticMesh* SM = SMC->GetStaticMesh())
 						{
 							const FString MName = SM->GetName();
-							if (MName.Contains(TEXT("road_path")))
+							if (MName.Contains(TEXT("road_path"), ESearchCase::IgnoreCase))
 							{
 								return true;
 							}
-							if (MName.Contains(TEXT("road_asphalt")) || MName.Contains(TEXT("road_bridge")) ||
-							    MName.Contains(TEXT("road_trail")) || MName.Contains(TEXT("junction")))
+							if (MName.Contains(TEXT("road_asphalt"), ESearchCase::IgnoreCase) ||
+							    MName.Contains(TEXT("road_bridge"), ESearchCase::IgnoreCase) ||
+							    MName.Contains(TEXT("road_trail"), ESearchCase::IgnoreCase) ||
+							    MName.Contains(TEXT("junction"), ESearchCase::IgnoreCase))
 							{
 								return false;
 							}
@@ -2608,11 +2616,12 @@ void ARidePawn::Place()
 						if (const UMaterialInterface* Mat = SMC->GetMaterial(0))
 						{
 							const FString MatName = Mat->GetName();
-							if (MatName.Contains(TEXT("ClimbPath")))
+							if (MatName.Contains(TEXT("ClimbPath"), ESearchCase::IgnoreCase))
 							{
 								return true;
 							}
-							if (MatName.Contains(TEXT("Road")) || MatName.Contains(TEXT("Trail")))
+							if (MatName.Contains(TEXT("Road"), ESearchCase::IgnoreCase) ||
+							    MatName.Contains(TEXT("Trail"), ESearchCase::IgnoreCase))
 							{
 								return false;
 							}
@@ -2621,7 +2630,8 @@ void ARidePawn::Place()
 				}
 				return bFallback;
 			};
-			const bool bBiomeOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor"));
+			const bool bBiomeOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor")) ||
+			                           StretchName.Contains(TEXT("Frost"));
 			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
 			AState.bOffRoad = ProbeDirtSurface(BikeRoadCm, bBiomeOffRoad);
 			// Anticipate entering/exiting dirt 22 m ahead on the actual road mesh so the rider
@@ -3054,8 +3064,8 @@ void ARidePawn::Place()
 	                    RightRoad * (bFreeLook ? 0.f : FMath::Clamp(BikeLean * 1.5f, -25.f, 25.f));
 	const FVector Back = Aim - ChaseLook.Vector() * (ChaseBack + ChasePull) + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
 	SetActorLocationAndRotation(Back, ChaseLook);
-	// Lift bike 3.5 cm so the tires kiss the rendered road mesh cleanly without sinking into asphalt.
-	Bike->SetWorldLocationAndRotation(BikeAt + FVector(0.f, 0.f, 3.5f), FRotator(Tip + BikeJudder, FrameYaw, BikeRoll));
+	// GroundTyres() already places BikeAt.Z flush (+0.5 cm) on the complex road/bridge triangle.
+	Bike->SetWorldLocationAndRotation(BikeAt, FRotator(Tip + BikeJudder, FrameYaw, BikeRoll));
 	PoseBike();
 	if (CineMode != 0)
 	{
