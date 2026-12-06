@@ -693,9 +693,12 @@ def paint_band(x, y, h, slope, d, w, inland, cut=None):
     wooded = wooded + w["heath"] * mi.smoothstep(0.66, 0.72, n(200, 6))
     wooded = wooded + lakefront_park * mi.smoothstep(0.54, 0.68, n(180, 9))
     wooded = np.clip(wooded, 0, 1) * (1 - alpine)
-    # A wood's path has a grassy margin where the light gets in: forest to the path left its dark
-    # bare floor in a band where the road fold clears the understory (Vael, v93).
-    wooded = wooded * (1 - shoulder)
+    # A wood's road has a grassy margin where the light gets in: forest to the path left its dark
+    # bare floor in a band where the road fold clears the understory (Vael, v93). The margin was
+    # the shoulder alone, 0.9 m that the fold flattens, so forest roads had no blades at all
+    # (Greenwood's start, 5 Dec): it runs 3-6 m past the tarmac, ragged, before the woods' floor.
+    margin = mi.ROAD_HALF + 3.0 + 3.0 * n(25, 10)
+    wooded = wooded * mi.smoothstep(margin - 1.5, margin + 1.5, d)
     soft = (1 - rock) * (1 - snow) * (1 - face) * (1 - shoulder * dry)
     out = {
         "Sand": soft * beach,
