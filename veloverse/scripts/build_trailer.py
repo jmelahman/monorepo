@@ -1,9 +1,9 @@
-"""Capture and assemble the Veloverse 36.08s cinema teaser v2 (1080p or 4K60 master).
+"""Capture and assemble the Veloverse 36.08s cinema teaser v3 (1080p or 4K60 master).
 
 Usage:
   uv run -q --no-project --with numpy --with scipy --with pillow --with imageio-ffmpeg \\
     python -I scripts/build_trailer.py [--master] [--assemble-only] \\
-    [--shots 09_mc_bridge_eve,13_ui_stats_basic] [--music /path/to/track.wav] [--music-offset 26.16]
+    [--shots 09_mc_coast_eve,14_ui_stats_basic] [--music /path/to/track.wav] [--music-offset 26.16]
 """
 
 from __future__ import annotations
@@ -53,20 +53,20 @@ class Shot:
     story_pos: str = "upper"  # "upper" | "center" | "bottom"
 
 
-# 36.08 s beat-locked cinema teaser v2 (22 bars total, ZERO face close-ups, ZERO UI zoompan):
-#   Bars  0..6  ( 0.00 -  9.84 s): Hook & build (wheel-cam, epic bridge vista, cockpit carve)
-#   Bars  6..9  ( 9.84 - 14.76 s): SUB-BASS DROP -> 6 half-bar (0.82 s) biome/weather match-cuts!
-#   Bars  9..11 (14.76 - 18.04 s): Wide Moor silhouette + golden-hour Harbour fly-by
-#   Bars 11..14 (18.04 - 22.96 s): Evening Rain Workout Cockpit (3..2..1 countdown + HUD)
-#   Bars 14..16 (22.96 - 26.24 s): Basic Overview Stats UI (steady, crisp, zero tearing)
-#   Bars 16..22 (26.24 - 36.08 s): Golden-hour Harbour pull-back & clean Veloverse title card
+# 36.08 s beat-locked teaser v3 (22 bars), shot in the 5 Dec world. Starts are metres along the
+# Grand Tour (Harbor 0-2000, Coast -14700, Greenwood -27150, Vael -40550, Frostholm -53950,
+# Moor -63450, Coast -71950, Harbor), each at a still view that already reads well.
+#   Bars  0..6  ( 0.00 -  9.84 s): hook: Big Sur cliffs, Vael at dusk, a cockpit carve
+#   Bars  6..9  ( 9.84 - 14.76 s): the drop: six half-bar cockpit match cuts, one per place
+#   Bars  9..11 (14.76 - 18.04 s): Frostholm descent from behind
+#   Bars 11..16 (18.04 - 26.24 s): workouts menu, a rainy workout, the stats page
+#   Bars 16..22 (26.24 - 36.08 s): harbour pull-back at golden hour into the title card
 SHOTS: list[Shot] = [
-    # Act 1 — The Hook (6 bars = 9.84 s)
     Shot(
-        "01_wheel_bigsur",
+        "01_bigsur_cliffs",
         2 * BAR,
         [
-            "-RideStart=20410",
+            "-RideStart=68395",
             "-RideWatts=285",
             "-RideView=2",
             "-RideTimeOfDay=2",
@@ -76,16 +76,16 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
         fade_in=0.6,
-        story_text="An immersive cycling experience.",
+        story_text="An open world to ride on your trainer.",
         story_start=0.5,
         story_dur=2.4,
         story_pos="upper",
     ),
     Shot(
-        "02_bridge_epic",
+        "02_vael_dusk",
         2 * BAR,
         [
-            "-RideStart=3050",
+            "-RideStart=33880",
             "-RideWatts=290",
             "-RideView=2",
             "-RideTimeOfDay=3",
@@ -108,93 +108,56 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # Act 2A — THE DROP: 6 rapid half-bar (0.82 s) OVER-THE-BARS match-cuts on FLAT + STRAIGHT
-    # sections (|grade| <= 0.6%, no -RideSway) so the bars & bike computer stay locked in X and Y!
+    # The drop: half-bar cockpit cuts on flat, near-straight road (no sway), so the bars and the
+    # bike computer hold still while the world changes around them.
     Shot(
-        "04_mc_harbour_eve",
+        "04_mc_606_morn",
         HALF_BAR,
-        [
-            "-RideStart=80",
-            "-RideWatts=265",
-            "-RideView=1",
-            "-RideTimeOfDay=3",
-            "-RideWeather=1",
-        ],
+        ["-RideStart=280", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=1", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "05_mc_bigsur_mid",
+        "05_mc_harbor_eve",
         HALF_BAR,
-        [
-            "-RideStart=22460",
-            "-RideWatts=270",
-            "-RideView=1",
-            "-RideTimeOfDay=2",
-            "-RideWeather=1",
-        ],
+        ["-RideStart=1030", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "06_mc_greenwood_mid",
+        "06_mc_greenwood",
         HALF_BAR,
-        [
-            "-RideStart=11670",
-            "-RideWatts=265",
-            "-RideView=1",
-            "-RideTimeOfDay=2",
-            "-RideWeather=1",
-        ],
+        ["-RideStart=20955", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "07_mc_harbour_morn",
+        "07_mc_moor",
         HALF_BAR,
-        [
-            "-RideStart=80",
-            "-RideWatts=265",
-            "-RideView=1",
-            "-RideTimeOfDay=1",
-            "-RideWeather=1",
-        ],
+        ["-RideStart=58730", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "08_mc_rain",
         HALF_BAR,
-        [
-            "-RideStart=24000",
-            "-RideWatts=275",
-            "-RideView=1",
-            "-RideTimeOfDay=2",
-            "-RideWeather=3",
-        ],
+        ["-RideStart=8380", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
         settle_sec=5.0,
     ),
     Shot(
-        "09_mc_bridge_eve",
+        "09_mc_coast_eve",
         HALF_BAR,
-        [
-            "-RideStart=3190",
-            "-RideWatts=290",
-            "-RideView=1",
-            "-RideTimeOfDay=3",
-            "-RideWeather=1",
-        ],
+        ["-RideStart=68395", "-RideWatts=290", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
         settle_sec=5.0,
     ),
-    # Act 2B — Release of Speed: 2-bar 3rd-Person Chase carving into Greenwood's coastal S-bend.
     Shot(
-        "10_greenwood_chase",
+        "10_frostholm_chase",
         2 * BAR,
         [
-            "-RideStart=22080",
+            "-RideStart=47280",
             "-RideWatts=265",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
         ],
-        settle_sec=9.2,
+        settle_sec=6.0,
     ),
     # Act 3A — Pick a Workout: live cycling Workouts library UI (2.5 bars = 4.10 s, silky fades)
     Shot(
@@ -239,7 +202,7 @@ SHOTS: list[Shot] = [
         "14_ui_stats_basic",
         2.5 * BAR,
         [
-            "-RideStart=20430",
+            "-RideStart=1030",
             "-RideWatts=200",
             "-RideView=2",
             "-RideTimeOfDay=3",
@@ -255,14 +218,14 @@ SHOTS: list[Shot] = [
         story_dur=3.1,
         story_pos="top",
     ),
-    # Act 4 — Continuous golden-hour Harbour ocean pull-back (city framed out) into Veloverse card.
+    # Act 4: from the quay, up and back over the moored boats at golden hour, into the title card.
     Shot(
         "15_finale_harbour",
         6 * BAR,
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=-60,1820,24.0,1800,2050,12.0,-185,1760,56.0,1800,2050,10.0",
+            "-RideDrone=2160,2880,10.0,2600,3200,2.0,1960,2620,70.0,2600,3250,0.0",
         ],
         settle_sec=4.5,
         fade_in=0.60,
@@ -669,7 +632,7 @@ def main() -> None:
     ap.add_argument(
         "--master",
         action="store_true",
-        help="Render 4K 60fps master (default: 1080p 30->60fps teaser v2)",
+        help="Render 4K 60fps master (default: 1080p 30->60fps teaser v3)",
     )
     ap.add_argument(
         "--assemble-only",
@@ -691,7 +654,7 @@ def main() -> None:
     args = ap.parse_args()
 
     width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
-    tag = "teaser_v2_4k60" if args.master else "teaser_v2_1080p60"
+    tag = "teaser_v3_4k60" if args.master else "teaser_v3_1080p60"
     clips_dir = os.path.join(OUT_ROOT, tag)
     os.makedirs(clips_dir, exist_ok=True)
 
