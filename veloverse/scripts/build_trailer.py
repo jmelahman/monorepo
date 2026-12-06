@@ -65,7 +65,7 @@ class Shot:
 # skyscrapers against the sun setting over the ocean.
 #    0.00 -  3.38 s: the wheels on the Big Sur coast road in the evening (pushing in)
 #    3.38 -  6.90 s: the bridge in the evening, from behind-left, toward Vael's peaks
-#    6.90 - 11.48 s: the cockpit down the straight by the Frostholm bridge, to the drop
+#    6.90 - 11.48 s: the cockpit along Greenwood's meadow edge by day, to the drop
 #   11.48 - 15.51 s: the drop: four 1.0 s cockpit cuts (the lakefront skyline, snow, harbour
 #                    lamps, rain)
 #   15.51 - 20.54 s: down out of Greenwood's shore wood into the bay, by day from behind
@@ -101,8 +101,9 @@ SHOTS: list[Shot] = [
             # shadows across the road.
             "-RideSunYaw=240",
             "-RideSunPitch=8",
-            # Three-quarter from ahead of the drive side.
-            "-RideCine=track,2.3,2.7,0.55,0.45,40",
+            # Three-quarter from ahead of the drive side, at knee height: lower, the camera stood
+            # in the verge's grass and its blades hid the tyres.
+            "-RideCine=track,2.3,2.7,0.95,0.5,40",
         ],
         settle_sec=5.0,
         fade_in=1.4,
@@ -129,9 +130,9 @@ SHOTS: list[Shot] = [
             "-RideWeather=1",
             "-RideSunYaw=-30",
             "-RideSunPitch=9",
-            # Rear-left quarter just above the deck: the cables and road lead into Vael's peaks
-            # (Gemini, 6 Dec).
-            "-RideCine=track,-5,-2.6,2.1,1.4,55",
+            # Further back and more side-on than Gemini's rear-left quarter (the user, 6 Dec), so
+            # the rider rides across the frame with the cables, the bay and Vael's peaks behind.
+            "-RideCine=track,-8,-6,2.8,1.3,50",
         ],
         settle_sec=5.0,
     ),
@@ -139,7 +140,9 @@ SHOTS: list[Shot] = [
         "03_cockpit_green",
         span(2),
         [
-            "-RideStart=53250",
+            # Greenwood's meadow edge by day: knee-high grass and flowers under spreading trees, the
+            # sea glimpsed left (the user, 6 Dec: "a grassy meadow/forest in the day").
+            "-RideStart=23300",
             "-RideWatts=220",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -194,6 +197,9 @@ SHOTS: list[Shot] = [
             "-RideStart=19500",
             "-RideWatts=200",
             "-RideFogMul=1.6",
+            # Trees past 800 m hung over the far shore as ghosts in the haze (the user, 6 Dec:
+            # "fix the floating trees"); the shore's own rock stacks stay.
+            "-RideTreeCull=800",
             "-RideView=2",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
