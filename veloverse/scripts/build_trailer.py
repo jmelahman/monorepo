@@ -136,7 +136,7 @@ SHOTS: list[Shot] = [
         span(2),
         [
             "-RideStart=53250",
-            "-RideWatts=300",
+            "-RideWatts=220",
             "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
@@ -148,19 +148,19 @@ SHOTS: list[Shot] = [
     Shot(
         "04_mc_lakefront",
         span(3),
-        ["-RideStart=72675", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=72675", "-RideWatts=230", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "05_mc_frostholm",
         span(4),
-        ["-RideStart=40265", "-RideWatts=310", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=40265", "-RideWatts=240", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "06_mc_harbor_eve",
         span(5),
-        ["-RideStart=1030", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
+        ["-RideStart=1030", "-RideWatts=230", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
@@ -168,7 +168,7 @@ SHOTS: list[Shot] = [
         span(6),
         [
             "-RideStart=10050",
-            "-RideWatts=275",
+            "-RideWatts=230",
             "-RideView=1",
             "-RideTimeOfDay=2",
             "-RideWeather=3",
@@ -282,6 +282,10 @@ def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) 
         f"-RideClipHud={1 if shot.hud else 0}",
         *shot.extra_args,
     ]
+    # Every shot rides with the handlebar motion on Low (the user, 5 Dec): on the default the bars
+    # rocked with each stroke and the dappled shadows under the trees swung with them.
+    if not any(a.startswith("-RideMotion=") for a in shot.extra_args):
+        cmd.append("-RideMotion=1")
     log_path = os.path.join(clips_dir, f"{shot.name}.log")
     print(f"[capture] {shot.name}: {frames} frames @ {width}x{height} {fps}fps ...", flush=True)
     with open(log_path, "wb") as lf:
