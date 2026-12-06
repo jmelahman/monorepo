@@ -55,6 +55,7 @@ class Shot:
     dark: bool = False  # graded down and vignetted: the opening's low-key look
     vignette: float = 0.0  # a vignette alone, its angle in radians (ffmpeg's default is pi/5)
     push: float = 0.0  # a slow zoom in over the shot, as a fraction of the frame
+    mirror: bool = False  # flipped left to right before the text, to set the direction of travel
 
 
 # 30.5 s beat-locked teaser v3, shot in the 5 Dec world. Starts are metres along
@@ -108,6 +109,9 @@ SHOTS: list[Shot] = [
         settle_sec=5.0,
         fade_in=1.4,
         push=0.18,
+        # Mirrored so the rider heads left, as on the bridge that follows (the user, 6 Dec: "more
+        # continuity with the next scene"). The drivetrain then reads on the left side.
+        mirror=True,
         # A light vignette, not the old darkening grade (the user, 5 Dec).
         vignette=0.5,
         story_text="An open world to ride indoors.",
@@ -501,6 +505,8 @@ def assemble(
         shot_dir = os.path.join(clips_dir, s.name)
         seg_out = os.path.join(clips_dir, f"{s.name}.mp4")
         base_vf = [f"scale={width}:{height}:flags=lanczos", "fps=60"]
+        if s.mirror:
+            base_vf.append("hflip")
         if s.push > 0:
             n_frames = max(1, round(s.seconds * 60))
             base_vf.append(
