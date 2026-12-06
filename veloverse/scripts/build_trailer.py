@@ -234,7 +234,7 @@ SHOTS: list[Shot] = [
             "-RideSway",
             "-RideMotion=2",
         ],
-        settle_sec=5.5,
+        settle_sec=6.0,
     ),
     Shot(
         "13_workout_rain",
