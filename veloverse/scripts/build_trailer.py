@@ -347,12 +347,12 @@ def build_soundtrack(
     wind_rush = os.path.join(FAB_AUDIO, "bike/wind/air_rush/267899__chemicatz__air_rush.wav")
     t = 0.0
     for s in shots:
-        if s.name == "01_wheel_bigsur":
+        if s.name == "01_bigsur_cliffs":
             add_bed("tire_asphalt.wav", t, s.seconds + 0.2, 0.55, fi=0.5, fo=0.25)
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.3, 0.48, fi=0.6, fo=0.3)
-        elif s.name == "02_bridge_epic":
+        elif s.name == "02_vael_meadow":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.45, fi=0.25, fo=0.25)
-            add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.42, fi=0.25, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.42, fi=0.2, fo=0.2)
         elif s.name == "03_cockpit_carve":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.62, fi=0.2, fo=0.3)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.48, fi=0.15, fo=0.2)
@@ -366,9 +366,9 @@ def build_soundtrack(
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
         elif s.name == "08_mc_rain":
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
-        elif s.name == "09_mc_bridge_eve":
+        elif s.name == "09_mc_coast_eve":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name == "10_greenwood_chase":
+        elif s.name == "10_frostholm_chase":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.1, fo=0.2)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.08, fo=0.15)
             add_bed(freehub, t + 0.4, 2.0, 0.40, fi=0.15, fo=0.3)
