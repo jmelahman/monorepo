@@ -56,7 +56,8 @@ class Shot:
 # 36.08 s beat-locked teaser v3 (22 bars), shot in the 5 Dec world. Starts are metres along the
 # Grand Tour (Harbor 0-2000, Coast -14700, Greenwood -27150, Vael -40550, Frostholm -53950,
 # Moor -63450, Coast -71950, Harbor), each at a still view that already reads well.
-#   Bars  0..6  ( 0.00 -  9.84 s): hook: Big Sur cliffs, Vael at dusk, a cockpit carve
+#   Bars  0..6  ( 0.00 -  9.84 s): hook: Big Sur cliffs, the Vael meadow, a cockpit carve
+#                                (the plain chase camera: placed offsets hit trees and shade)
 #   Bars  6..9  ( 9.84 - 14.76 s): the drop: six half-bar cockpit match cuts, one per place
 #   Bars  9..11 (14.76 - 18.04 s): Frostholm descent from behind
 #   Bars 11..16 (18.04 - 26.24 s): workouts menu, a rainy workout, the stats page
@@ -72,7 +73,6 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
-            "-RideCine=track,1.55,0.85,0.38,0.48,58",
         ],
         settle_sec=5.0,
         fade_in=0.6,
@@ -82,16 +82,15 @@ SHOTS: list[Shot] = [
         story_pos="upper",
     ),
     Shot(
-        "02_vael_dusk",
+        "02_vael_meadow",
         2 * BAR,
         [
             "-RideStart=33880",
             "-RideWatts=290",
             "-RideView=2",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSway",
-            "-RideCine=track,6.5,13.5,5.0,1.0,36",
         ],
         settle_sec=5.0,
     ),
