@@ -1,4 +1,4 @@
-"""Capture and assemble the Veloverse 29.52 s cinema teaser v3 (1080p or 4K60 master).
+"""Capture and assemble the Veloverse 30.34 s cinema teaser v3 (1080p or 4K60 master).
 
 Usage:
   uv run -q --no-project --with numpy --with scipy --with pillow --with imageio-ffmpeg \\
@@ -51,55 +51,59 @@ class Shot:
     story_start: float = 0.5
     story_dur: float = 2.2
     story_pos: str = "upper"  # "upper" | "center" | "bottom"
+    story_fade: float = 0.45  # the card's fade in: the shot's own fade_in to rise with it
     dark: bool = False  # graded down and vignetted: the opening's low-key look
     push: float = 0.0  # a slow zoom in over the shot, as a fraction of the frame
 
 
-# 29.52 s beat-locked teaser v3 (18 bars), shot in the 5 Dec world. Starts are metres along the
-# Grand Tour (Harbor 0-2000, Coast -14700, Greenwood -27150, Vael -40550, Frostholm -53950,
-# Moor -63450, Coast -71950, Harbor). The user (5 Dec): open dark, close on the bike and its
-# wheels, into an evening bridge crossing; the cockpit shot on a straight green road; 30 s; no
-# stats page.
-#   Bars  0..7  ( 0.00 - 11.48 s): hook: the wheels in Greenwood's evening shade (graded dark,
-#                                pushing in), out across the cable-stayed bridge, then the
-#                                cockpit down Big Sur's green straight (the Moor's straight is
-#                                a brown track over grey rock)
-#   Bars  7..10 (11.48 - 16.40 s): the drop: six half-bar cockpit match cuts, one per place
-#   Bars 10..14 (16.40 - 22.96 s): Frostholm descent from behind, workouts menu, a rainy workout
-#   Bars 14..18 (22.96 - 29.52 s): harbour pull-back at golden hour into the title card
+# 30.34 s beat-locked teaser v3 (18.5 bars), shot in the 5 Dec world. Starts are metres along
+# the Grand Tour (Harbor 0-2000, Coast -14700, Greenwood -27150, Vael -40550, Frostholm -53950,
+# Moor -63450, Coast -71950, Harbor). The user (5 Dec): open dark on the wheels, into a wide
+# evening bridge crossing; interesting places over straight roads; fewer cuts after the drop; a
+# longer coastal descent from behind; no workouts menu or stats page; an outro with the
+# skyscrapers against the sun setting over the ocean.
+#   Bars  0..7    ( 0.00 - 11.48 s): the wheels on the bridge deck (graded dark, pushing in), the
+#                                  rider crossing the bridge seen side-on from over the water,
+#                                  then the cockpit down the green straight by the Frostholm bridge
+#   Bars  7..11   (11.48 - 18.04 s): the drop: four one-bar cockpit cuts (snow, harbour lamps,
+#                                  rain on the coast, the lakefront skyline)
+#   Bars 11..14   (18.04 - 22.96 s): Big Sur's descent at evening from behind
+#   Bars 14..15.5 (22.96 - 25.42 s): a rainy workout
+#   Bars 15.5..18.5 (25.42 - 30.34 s): the skyline against the sunset over the sea, into the title
 SHOTS: list[Shot] = [
     Shot(
         "01_wheels_dark",
         2.5 * BAR,
         [
-            "-RideStart=26150",
+            "-RideStart=26600",
             "-RideWatts=285",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Low beside the drive side, tracking: both wheels, the cranks and the chain.
-            "-RideCine=track,0.05,1.75,0.38,0.42,44",
+            # Beside the drive side on the deck (flat, no verge to hide the tyres), tracking.
+            "-RideCine=track,0.0,1.3,0.6,0.42,40",
         ],
         settle_sec=5.0,
         fade_in=1.4,
         dark=True,
         push=0.18,
         story_text="An open world to ride indoors.",
-        story_start=1.3,
-        story_dur=2.4,
-        story_pos="upper",
+        story_start=0.0,
+        story_dur=3.4,
+        story_fade=1.4,
+        story_pos="center",
     ),
     Shot(
         "02_bridge_eve",
         2.5 * BAR,
         [
-            "-RideStart=26800",
+            "-RideStart=26950",
             "-RideWatts=290",
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Ahead and to the left on the deck, looking back: the rider with the cables behind.
-            "-RideCine=track,4.5,-2.2,1.3,1.1,50",
+            # Side-on from 30 m out over the water and 7 m up (clear of the parapet), long lens.
+            "-RideCine=track,0.0,-30.0,7.0,1.0,30",
         ],
         settle_sec=5.0,
     ),
@@ -107,7 +111,7 @@ SHOTS: list[Shot] = [
         "03_cockpit_green",
         2 * BAR,
         [
-            "-RideStart=69200",
+            "-RideStart=53250",
             "-RideWatts=300",
             "-RideView=1",
             "-RideTimeOfDay=2",
@@ -115,78 +119,44 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
     ),
-    # The drop: half-bar cockpit cuts, each where the road runs straight (under 5 deg of turn over
-    # the settle and the shot) and flat, with no sway, so the bars, the bike computer and the
-    # vanishing point hold still while the world changes around them (the user, 5 Dec).
+    # The drop: one-bar cockpit cuts between places that look unlike each other (the user, 5 Dec:
+    # interesting places matter more than straight roads), with no sway.
     Shot(
         "04_mc_frostholm",
-        HALF_BAR,
-        ["-RideStart=53250", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        BAR,
+        ["-RideStart=40265", "-RideWatts=310", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "05_mc_harbor_eve",
-        HALF_BAR,
+        BAR,
         ["-RideStart=1030", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "06_mc_greenwood",
-        HALF_BAR,
-        ["-RideStart=23325", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
-        settle_sec=5.0,
-    ),
-    Shot(
-        "07_mc_lakefront",
-        HALF_BAR,
-        ["-RideStart=72675", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
-        settle_sec=5.0,
-    ),
-    Shot(
         "08_mc_rain",
-        HALF_BAR,
+        BAR,
         ["-RideStart=10050", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
         settle_sec=5.0,
     ),
     Shot(
-        "09_mc_coast_eve",
-        HALF_BAR,
-        ["-RideStart=69700", "-RideWatts=290", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
+        "09_mc_lakefront",
+        BAR,
+        ["-RideStart=72675", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "10_frostholm_chase",
-        1.5 * BAR,
+        "10_coast_descent",
+        3 * BAR,
         [
-            "-RideStart=47280",
-            "-RideWatts=265",
+            "-RideStart=67450",
+            "-RideWatts=240",
             "-RideView=2",
-            "-RideTimeOfDay=2",
+            "-RideTimeOfDay=3",
             "-RideWeather=1",
             "-RideSway",
         ],
         settle_sec=6.0,
-    ),
-    # Act 3A — Pick a Workout: live cycling Workouts library UI (2.5 bars = 4.10 s, silky fades)
-    Shot(
-        "12_ui_workouts",
-        1.5 * BAR,
-        [
-            "-RideStart=95",
-            "-RideWatts=200",
-            "-RideView=2",
-            "-RideTimeOfDay=3",
-            "-RideWeather=1",
-            "-RideClipMenu=workouts",
-        ],
-        settle_sec=4.5,
-        hud=True,
-        fade_in=0.55,
-        fade_out=0.55,
-        story_text="Structured workouts. Built in.",
-        story_start=0.35,
-        story_dur=1.8,
-        story_pos="top",
     ),
     # Act 3B — Ride It: Evening Rain Workout Countdown (3 bars = 4.92 s, clean & uncluttered)
     Shot(
@@ -204,16 +174,21 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=4.5,
         hud=True,
+        fade_in=0.3,
+        story_text="Structured workouts. Built in.",
+        story_start=0.15,
+        story_dur=2.2,
+        story_pos="top",
     ),
-    # Act 4: from the quay, up and out over the moored boats at golden hour, into the title card.
-    # (Backing away inland flew into a tower: zd46.)
+    # Act 4: west of the city looking east, the drone rises and drifts so the towers stand against
+    # the sun setting over the sea (the evening sun lights from +X), widening as the title lands.
     Shot(
-        "15_finale_harbour",
-        3.5 * BAR,
+        "15_finale_skyline",
+        3 * BAR,
         [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideDrone=2160,2880,10.0,2600,3200,2.0,2260,2960,55.0,2720,3320,0.0",
+            "-RideDrone=1250,2350,110.0,2100,2560,140.0,1200,2800,240.0,3000,2600,20.0",
         ],
         settle_sec=4.5,
         fade_in=0.60,
@@ -304,7 +279,7 @@ def build_soundtrack(
     shots: list[Shot],
     out_wav: str,
     music_path: str | None = None,
-    music_offset: float = 6.95,
+    music_offset: float = 6.86,
 ) -> None:
     total_sec = sum(s.seconds for s in shots)
     n_total = round(total_sec * TARGET_SR)
@@ -356,18 +331,17 @@ def build_soundtrack(
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
         elif s.name == "08_mc_rain":
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
-        elif s.name == "09_mc_coast_eve":
+        elif s.name == "09_mc_lakefront":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
-        elif s.name == "10_frostholm_chase":
+        elif s.name == "10_coast_descent":
+            add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.40, fi=0.3, fo=0.3)
             add_bed(wind_rush, t, s.seconds + 0.2, 0.72, fi=0.1, fo=0.2)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.50, fi=0.08, fo=0.15)
             add_bed(freehub, t + 0.4, 2.0, 0.40, fi=0.15, fo=0.3)
-        elif s.name == "12_ui_workouts":
-            add_bed("bed_harbour_lake.wav", t - 0.1, s.seconds + 0.3, 0.28, fi=0.2, fo=0.3)
         elif s.name == "13_workout_rain":
             add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.4, 0.68, fi=0.2, fo=0.5)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.38, fi=0.15, fo=0.3)
-        elif s.name == "15_finale_harbour":
+        elif s.name == "15_finale_skyline":
             add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.6, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.6, fo=2.2)
         t += s.seconds
@@ -397,7 +371,7 @@ def build_soundtrack(
 
 def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) -> None:
     scale = height / 1080.0
-    px = 60 if len(text) > 28 else 68
+    px = 78 if len(text) > 28 else 86
     font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(px * scale))
     cx = width // 2
     y_frac = {"top": 0.04, "upper": 0.18, "center": 0.43, "bottom": 0.78}.get(pos, 0.18)
@@ -412,13 +386,14 @@ def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) 
     sdraw.rounded_rectangle(
         [x0 - pad_x, y - pad_y, x0 + tw + pad_x, y + th + pad_y],
         radius=round(48 * scale),
-        fill=(6, 8, 7, 155),
+        fill=(6, 8, 7, 190),
     )
     scrim = scrim.filter(ImageFilter.GaussianBlur(radius=round(34 * scale)))
 
     draw = ImageDraw.Draw(scrim)
     off = max(2, round(3 * scale))
-    draw.text((x0 + off, y + off), text, font=font, fill=(6, 8, 7, 220))
+    for dx, dy in ((off, off), (-off // 2, off), (off, -off // 2)):
+        draw.text((x0 + dx, y + dy), text, font=font, fill=(6, 8, 7, 235))
     draw.text((x0, y), text, font=font, fill=(248, 244, 236, 255))
     scrim.save(out_png)
 
@@ -470,7 +445,7 @@ def assemble(
                 f":d=1:s={width}x{height}:fps=60"
             )
         if s.dark:
-            base_vf.append("eq=gamma=1.5:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
+            base_vf.append("eq=gamma=0.95:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
         if s.fade_in > 0:
             base_vf.append(f"fade=t=in:st=0:d={s.fade_in:.2f}")
         if s.fade_out > 0 and not s.title_overlay:
@@ -516,11 +491,11 @@ def assemble(
             card_png = os.path.join(clips_dir, f"card_{s.name}.png")
             make_story_card(s.story_text, s.story_pos, width, height, card_png)
             t_in = s.story_start
-            t_out = max(t_in + 0.6, s.story_start + s.story_dur - 0.45)
+            t_out = max(t_in + s.story_fade + 0.3, s.story_start + s.story_dur - 0.45)
             f_complex = (
                 f"[0:v]{','.join(base_vf)}[bg];"
                 f"[1:v]format=rgba,"
-                f"fade=t=in:st={t_in:.2f}:d=0.45:alpha=1,"
+                f"fade=t=in:st={t_in:.2f}:d={s.story_fade:.2f}:alpha=1,"
                 f"fade=t=out:st={t_out:.2f}:d=0.45:alpha=1[ov];"
                 f"[bg][ov]overlay=0:0:shortest=1[v]"
             )
@@ -641,7 +616,7 @@ def main() -> None:
     ap.add_argument(
         "--music-offset",
         type=float,
-        default=6.95,
+        default=6.86,
         help="Start offset (seconds) into the music track for beat-drop alignment",
     )
     args = ap.parse_args()
