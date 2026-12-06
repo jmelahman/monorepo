@@ -110,9 +110,9 @@ SHOTS: list[Shot] = [
     # The drop: half-bar cockpit cuts on flat, near-straight road (no sway), so the bars and the
     # bike computer hold still while the world changes around them.
     Shot(
-        "04_mc_606_morn",
+        "04_mc_vael",
         HALF_BAR,
-        ["-RideStart=280", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=1", "-RideWeather=1"],
+        ["-RideStart=33880", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
