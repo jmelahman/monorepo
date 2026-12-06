@@ -93,7 +93,7 @@ SHOTS: list[Shot] = [
             # Backlit low-angle Big Sur silhouette (v2 mood in the 5 Dec world): crisp rider/bike
             # silhouette against the dusk sky, wildflowers on the bank, heading right to left into
             # the bridge with clean framing.
-            "-RideStart=12600",
+            "-RideStart=12580",
             "-RideWatts=220",
             "-RideView=2",
             "-RideTimeOfDay=3",
