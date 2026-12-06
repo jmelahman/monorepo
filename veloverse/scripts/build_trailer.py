@@ -56,8 +56,9 @@ class Shot:
 # 36.08 s beat-locked teaser v3 (22 bars), shot in the 5 Dec world. Starts are metres along the
 # Grand Tour (Harbor 0-2000, Coast -14700, Greenwood -27150, Vael -40550, Frostholm -53950,
 # Moor -63450, Coast -71950, Harbor), each at a still view that already reads well.
-#   Bars  0..6  ( 0.00 -  9.84 s): hook: Big Sur cliffs, the Vael meadow, a cockpit carve
-#                                (the plain chase camera: placed offsets hit trees and shade)
+#   Bars  0..6  ( 0.00 -  9.84 s): hook: chase shots on the Big Sur cliffs and the Moor, then a
+#                                cockpit carve (the plain chase camera: placed offsets hit trees;
+#                                Vael's meadow sits in its valley's shade at any hour)
 #   Bars  6..9  ( 9.84 - 14.76 s): the drop: six half-bar cockpit match cuts, one per place
 #   Bars  9..11 (14.76 - 18.04 s): Frostholm descent from behind
 #   Bars 11..16 (18.04 - 26.24 s): workouts menu, a rainy workout, the stats page
@@ -82,10 +83,10 @@ SHOTS: list[Shot] = [
         story_pos="upper",
     ),
     Shot(
-        "02_vael_meadow",
+        "02_moor_chase",
         2 * BAR,
         [
-            "-RideStart=33880",
+            "-RideStart=58400",
             "-RideWatts=290",
             "-RideView=2",
             "-RideTimeOfDay=2",
@@ -110,9 +111,9 @@ SHOTS: list[Shot] = [
     # The drop: half-bar cockpit cuts on flat, near-straight road (no sway), so the bars and the
     # bike computer hold still while the world changes around them.
     Shot(
-        "04_mc_vael",
+        "04_mc_bridge",
         HALF_BAR,
-        ["-RideStart=33880", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=27000", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
@@ -351,7 +352,7 @@ def build_soundtrack(
         if s.name == "01_bigsur_cliffs":
             add_bed("tire_asphalt.wav", t, s.seconds + 0.2, 0.55, fi=0.5, fo=0.25)
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.3, 0.48, fi=0.6, fo=0.3)
-        elif s.name == "02_vael_meadow":
+        elif s.name == "02_moor_chase":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.45, fi=0.25, fo=0.25)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.42, fi=0.2, fo=0.2)
         elif s.name == "03_cockpit_carve":
