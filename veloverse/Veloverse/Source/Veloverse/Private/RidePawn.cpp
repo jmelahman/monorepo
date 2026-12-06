@@ -4788,6 +4788,14 @@ void ARidePawn::ApplyWeather()
 	{
 		Azimuth = SunYaw;
 	}
+	// And its height in degrees, so an evening shot in a wood can lift the sun over the canopy and
+	// keep the evening's colour (the trailer's opening, 5 Dec: at 6.5 deg the bike read as black).
+	static float SunPitch = 0.f;
+	static const bool bSunPitch = FParse::Value(FCommandLine::Get(), TEXT("RideSunPitch="), SunPitch);
+	if (bSunPitch)
+	{
+		W.Elevation = SunPitch;
+	}
 	SunHigh = W.Elevation;
 	// Lumen's cached lighting holds EV N-12 to N+8 unclipped, N the ini's 6 (DefaultEngine.ini).
 	// Frostholm's snow under a clear midday sun metered EV 14.9, and the engine printed its red

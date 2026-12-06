@@ -73,7 +73,7 @@ class Shot:
 # bridge hands to the ride on the swell after the loud hit at 6.40 (the user, 5 Dec: the cut on
 # the hit itself felt "half a second early"). After the drop the hits come every 0.255 s, and the
 # four cockpit cuts take four of them each, 1.0 s (the user: "1.2s max").
-CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 21.59, 25.13, 30.50)
+CUTS = (0.0, 3.38, 6.90, 7 * BAR, 12.48, 13.48, 14.50, 15.51, 20.54, 25.13, 30.50)
 
 
 def span(i: int) -> float:
@@ -97,7 +97,6 @@ SHOTS: list[Shot] = [
         ],
         settle_sec=5.0,
         fade_in=1.4,
-        dark=True,
         push=0.18,
         story_text="An open world to ride indoors.",
         story_start=0.0,
@@ -114,12 +113,11 @@ SHOTS: list[Shot] = [
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Low and behind on the seaward side, so the rider rides on into the sunset over the
-            # open water with Vael's peaks across the bay (the user, 5 Dec: the side-on shot was
-            # "too birds eye ... should see more of the sunset over the ocean ... with the
-            # mountain in the backdrop"). The sun is set over the water, not at the route's yaw.
-            "-RideSunYaw=125",
-            "-RideCine=track,-28.8,-8.3,3.5,1.2,50",
+            # Low, close and behind off the deck's edge, looking past the rider down the sun's
+            # glitter on the open water with Vael's peaks behind (the user, 5 Dec: "a little closer
+            # and needs an angle with more sunset over the ocean"). The sun is set over the water.
+            "-RideSunYaw=115",
+            "-RideCine=track,-15,-9,2.4,1.1,48",
         ],
         settle_sec=5.0,
     ),
@@ -138,27 +136,27 @@ SHOTS: list[Shot] = [
     # The drop: one-bar cockpit cuts between places that look unlike each other (the user, 5 Dec:
     # interesting places matter more than straight roads), with no sway.
     Shot(
-        "04_mc_frostholm",
+        "04_mc_lakefront",
         span(3),
+        ["-RideStart=72675", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        settle_sec=5.0,
+    ),
+    Shot(
+        "05_mc_frostholm",
+        span(4),
         ["-RideStart=40265", "-RideWatts=310", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
-        "05_mc_harbor_eve",
-        span(4),
+        "06_mc_harbor_eve",
+        span(5),
         ["-RideStart=1030", "-RideWatts=265", "-RideView=1", "-RideTimeOfDay=3", "-RideWeather=1"],
         settle_sec=5.0,
     ),
     Shot(
         "08_mc_rain",
-        span(5),
-        ["-RideStart=10050", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
-        settle_sec=5.0,
-    ),
-    Shot(
-        "09_mc_lakefront",
         span(6),
-        ["-RideStart=72675", "-RideWatts=270", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
+        ["-RideStart=10050", "-RideWatts=275", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=3"],
         settle_sec=5.0,
     ),
     # Out of Greenwood's trees along the shore with the bay opening ahead, by day, from the plain
@@ -168,7 +166,9 @@ SHOTS: list[Shot] = [
         "10_greenwood_bay",
         span(7),
         [
-            "-RideStart=22080",
+            # Harbour Isle's coast road curving down to the sea stacks (the user, 5 Dec: the
+            # Greenwood shore was flat; "the 3rd-person downhill location can be better").
+            "-RideStart=6380",
             "-RideWatts=265",
             "-RideView=2",
             "-RideTimeOfDay=2",
@@ -196,8 +196,8 @@ SHOTS: list[Shot] = [
         # The card lands once the countdown is on screen and clears before the cut (it covered
         # most of the old 2.5 s shot, which read as half a second).
         story_text="Structured workouts. Built in.",
-        story_start=0.5,
-        story_dur=2.6,
+        story_start=0.6,
+        story_dur=3.5,
         story_pos="center",
     ),
     # The outro: over the harbour's rooftops, easing down toward the lighthouse on the bay's south
@@ -347,17 +347,17 @@ def build_soundtrack(
         elif s.name == "03_cockpit_green":
             add_bed(wind_rush, t, s.seconds + 0.2, 0.62, fi=0.2, fo=0.3)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.48, fi=0.15, fo=0.2)
-            add_bed(freehub, t + 0.6, 2.0, 0.36, fi=0.2, fo=0.3)
+            add_bed(freehub, t + 3.1, 1.75, 0.36, fi=0.2, fo=0.35)
         elif (
             s.name.startswith("04_mc_")
             or s.name.startswith("05_mc_")
             or s.name.startswith("06_mc_")
             or s.name.startswith("07_mc_")
-        ):
+        ) and not s.name.endswith("lakefront"):
             add_bed("tire_asphalt.wav", t, s.seconds, 0.44, fi=0.06, fo=0.06)
         elif s.name == "08_mc_rain":
             add_bed("bed_rain.wav", t, s.seconds + 0.1, 0.62, fi=0.06, fo=0.08)
-        elif s.name == "09_mc_lakefront":
+        elif s.name == "04_mc_lakefront":
             add_bed(wind_rush, t, s.seconds + 0.1, 0.52, fi=0.06, fo=0.08)
         elif s.name == "10_greenwood_bay":
             add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.40, fi=0.3, fo=0.3)
