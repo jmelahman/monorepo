@@ -1848,8 +1848,11 @@ void ARidePawn::Automate(float Dt)
 		FScreenshotRequest::RequestScreenshot(File, true, false);
 		// The texture pool, for the engine's "TEXTURE STREAMING POOL OVER" warning (the user, 15 Nov).
 		const IRenderAssetStreamingManager& Pool = IStreamingManager::Get().GetTextureStreamingManager();
-		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s at t=%.1f km=%.3f, texture pool %lld MB, wants %lld, over %lld"), *File, Elapsed,
-		       Distance / 100000.0, Pool.GetPoolSize() >> 20, Pool.GetRequiredPoolSize() >> 20, Pool.GetMemoryOverBudget() >> 20);
+		// Where it stands (m), to find a still's ground in the world maps.
+		const FVector At = GetActorLocation() / 100.0;
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s at t=%.1f km=%.3f x=%.0f y=%.0f m, texture pool %lld MB, wants %lld, over %lld"), *File,
+		       Elapsed, Distance / 100000.0, At.X, At.Y, Pool.GetPoolSize() >> 20, Pool.GetRequiredPoolSize() >> 20,
+		       Pool.GetMemoryOverBudget() >> 20);
 		if (++NextShot == ShotTimes.Num())
 		{
 			QuitAt = Elapsed + 2.f;
