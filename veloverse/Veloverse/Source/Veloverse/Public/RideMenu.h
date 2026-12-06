@@ -58,6 +58,7 @@ public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
+	void SetStatsPeriod(int32 P) { Period = FMath::Clamp(P, 0, 3); } // week, month, year, all time
 	// The workout builder, new (a warm up, intervals and a cool down) or as a copy of From.
 	void OpenBuilder(const Veloverse::FWorkout* From);
 	// The route builder, with the stops picked last time.
