@@ -238,6 +238,19 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   first match, `tar` dies of SIGPIPE, and the pipeline fails: h9zh_package (1 Dec) failed
   "package lacks the binary" on a good package. List into a file first, or use `grep -c`.
 
+## Trailer captures
+
+`scripts/build_trailer.py` captures each shot with its own `-game -RenderOffscreen` run.
+
+- Pass `-ForceRes` with `-resx`/`-resy`. Offscreen there is no display to fit, and without it
+  the engine clamped every frame to 888x500, whatever size was asked for (fixed 5 Dec).
+- `-RideSunYaw=` sets the light's yaw outright for a shot (the sun sits at yaw - 180), so a shot
+  can put the sun behind the skyline or over the sea.
+- The bike's height comes from the ride line, which missed the road mesh by a few cm, so the
+  tyres sank in close shots. `ARidePawn::GroundTyres` traces the road or landscape under both
+  contact patches and lifts the bike out of the deeper one, at most 15 cm.
+- Name probe scripts `*_probe.py`, not `*_test.py`: the repo's pytest hook collects `out/qa`.
+
 ## Performance (for later)
 
 When the time comes: measure on a real gaming GPU (a pod or a packaged build), never in the
