@@ -81,7 +81,7 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=3",
             "-RideWeather=1",
             # Beside the drive side on the deck (flat, no verge to hide the tyres), tracking.
-            "-RideCine=track,0.0,1.3,0.6,0.42,40",
+            "-RideCine=track,0.0,2.4,0.4,0.4,42",
         ],
         settle_sec=5.0,
         fade_in=1.4,
@@ -102,8 +102,8 @@ SHOTS: list[Shot] = [
             "-RideView=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            # Side-on from 30 m out over the water and 7 m up (clear of the parapet), long lens.
-            "-RideCine=track,0.0,-30.0,7.0,1.0,30",
+            # Side-on from 26 m out over the water and 12 m up, looking over the parapet, long lens.
+            "-RideCine=track,0.0,-26.0,12.0,0.8,26",
         ],
         settle_sec=5.0,
     ),
