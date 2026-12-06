@@ -111,6 +111,8 @@ const FVector CockpitCamera(-27.f, 0.f, 120.f);
 const FVector PartsOrigin(-40.8f, 0.f, 0.f);
 // The rear wheel's contact patch, cm along the bike from RoadPos: under the rear hub (bike/README.md).
 constexpr float RearContactX = -40.8f - 40.195f;
+// The front wheel's contact patch: the rear's plus the 98.8 cm wheelbase (bike/README.md).
+constexpr float FrontContactX = RearContactX + 98.8f;
 // The rider's eyes and over-the-bars views look this far below the road's grade.
 constexpr float CockpitTilt = -5.5f;
 
@@ -2363,6 +2365,47 @@ void ARidePawn::ResetMotion()
 	ChasePull = 0.f;
 }
 
+// The ride line's height misses the rendered road's crown, camber and bridge decks by a few cm, so
+// the tyres sank into the surface in close shots (5 Dec, the user: "the wheels are in the ground").
+// Trace the road mesh (or bare landscape) under both contact patches and lift the bike out of
+// whichever sinks deeper. Lifts only, at most 15 cm, eased so a seam never makes it hop.
+float ARidePawn::GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg, float Dt)
+{
+	UWorld* W = GetWorld();
+	if (!W)
+	{
+		return GroundLiftSm;
+	}
+	const FRotator Frame(TipDeg, FrameYaw, 0.f);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TyreGround), false, this);
+	float Sink = 0.f;
+	for (const float X : {RearContactX, FrontContactX})
+	{
+		const FVector Contact = BikeAt + Frame.RotateVector(FVector(X, 0.f, 0.f));
+		FHitResult Hit;
+		if (!W->LineTraceSingleByChannel(Hit, Contact + FVector(0.f, 0.f, 30.f),
+		                                 Contact - FVector(0.f, 0.f, 10.f), ECC_Visibility, Params))
+		{
+			continue;
+		}
+		const UPrimitiveComponent* Comp = Hit.GetComponent();
+		bool bGround = Comp && Comp->GetClass()->GetName().Contains(TEXT("Landscape"));
+		if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp))
+		{
+			const UStaticMesh* SM = SMC->GetStaticMesh();
+			const FString Name = SM ? SM->GetName() : FString();
+			bGround = Name.Contains(TEXT("road")) || Name.Contains(TEXT("junction"));
+		}
+		if (bGround)
+		{
+			Sink = FMath::Max(Sink, static_cast<float>(Hit.ImpactPoint.Z - Contact.Z));
+		}
+	}
+	const float Target = FMath::Clamp(Sink, 0.f, 15.f);
+	GroundLiftSm = Dt > 0.f ? FMath::Lerp(GroundLiftSm, Target, 1.f - FMath::Exp(-Dt / 0.1f)) : Target;
+	return GroundLiftSm;
+}
+
 void ARidePawn::Place()
 {
 	if (!Track || Track->Length() <= 0.f)
@@ -2939,6 +2982,7 @@ void ARidePawn::Place()
 	// shadow never detaches on dirt or tarmac.
 	const float SurfaceDropCm = 2.0f + 2.0f * DirtCenterBlend;
 	BikeAt.Z = RoadPos.Z - SurfaceDropCm;
+	BikeAt.Z += GroundTyres(BikeAt, FrameYaw, Tip, Dt);
 	if (Seen != ERideView::Chase)
 	{
 		const FQuat BikeQuat = FRotator(Tip + BikeJudder, FrameYaw, BikeRoll).Quaternion();
@@ -4735,6 +4779,14 @@ void ARidePawn::ApplyWeather()
 	else if (!bOwn)
 	{
 		Overrule(W, Azimuth, Profile.Weather, Profile.TimeOfDay);
+	}
+	// A trailer shot's own sun: -RideSunYaw= sets the light's yaw outright (the sun sits opposite,
+	// at yaw - 180), so a capture can set the sun behind a skyline or over a bay.
+	static float SunYaw = TNumericLimits<float>::Max();
+	static const bool bSunYaw = FParse::Value(FCommandLine::Get(), TEXT("RideSunYaw="), SunYaw);
+	if (bSunYaw)
+	{
+		Azimuth = SunYaw;
 	}
 	SunHigh = W.Elevation;
 	// Lumen's cached lighting holds EV N-12 to N+8 unclipped, N the ini's 6 (DefaultEngine.ini).

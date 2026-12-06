@@ -446,6 +446,8 @@ private:
 	float SmoothFtpRatio = 0.f; // smoothed watts / FTP so trainer noise never jitters bike rock
 	float BikeLiftSm = 0.f; // low-pass bike vertical bounce (tau = 0.05s) so bars don't buzz at 17 Hz
 	float BikeJudderSm = 0.f; // low-pass bike pitch judder (tau = 0.05s)
+	float GroundLiftSm = 0.f; // cm the tyres are lifted onto the rendered road, eased
+	float GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg, float Dt);
 	bool Moves() const;
 	void ResetMotion();
 	// Cm right of the centreline the rider rides at S: KeepLeft, wandering with the distance.
