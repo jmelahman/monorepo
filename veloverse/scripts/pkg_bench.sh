@@ -6,6 +6,7 @@
 #   scripts/pkg_bench.sh TAG                    presets 0 and 2, every route at 25% and 65%
 #   OC_PRESETS="2" OC_ROUTES="greenwood moor" OC_FRACS="0.5" OC_FRAMES=1500 scripts/pkg_bench.sh TAG
 #   OC_CVARS="r.ScreenPercentage=75,r.Nanite.MaxPixelsPerEdge=2" sets console variables over the preset.
+#   OC_ARGS="-RideTreeSway=0" adds game arguments (split on spaces).
 # Then: python3 scripts/bench_summary.py --table out/pkg_bench/TAG/*.csv
 # Stop the editor first (one Unreal at a time). The local GPU is the Ryzen's 780M: compare runs
 # with each other, not with a gaming GPU's numbers.
@@ -17,6 +18,7 @@ GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
 [ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
 	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
 OUT=/workspace/ue/out/pkg_bench/$tag
+read -ra extra <<<"${OC_ARGS:-}"
 CSVDIR=${GAME%/Binaries/*}/Saved/Profiling/CSV
 [ -x "$GAME" ] || {
 	echo "no package at $GAME"
@@ -56,7 +58,7 @@ for preset in ${OC_PRESETS:-0 2}; do
 				"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 				-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts=250 -RideQuality="$preset" \
 				-csvCaptureFrames="${OC_FRAMES:-1800}" -ExitAfterCsvProfiling -csvGpuStats \
-				-ExecCmds="t.MaxFPS 0, r.VSync 0" ${OC_CVARS:+-RideCVars="$OC_CVARS"} -log -stdout \
+				-ExecCmds="t.MaxFPS 0, r.VSync 0" ${OC_CVARS:+-RideCVars="$OC_CVARS"} "${extra[@]}" -log -stdout \
 				>"$OUT/$name.log" 2>&1 </dev/null &
 			pid=$!
 			# Peak resident memory of the game, sampled twice a second.

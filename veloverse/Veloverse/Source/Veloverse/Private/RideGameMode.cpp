@@ -17,7 +17,14 @@ ARideGameMode::ARideGameMode()
 void ARideGameMode::StartPlay()
 {
 	ThinScatterWithQuality(GetWorld());
+	LevelAdded = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ARideGameMode::OnLevelAdded);
 	Super::StartPlay();
+}
+
+void ARideGameMode::EndPlay(const EEndPlayReason::Type Reason)
+{
+	FWorldDelegates::LevelAddedToWorld.Remove(LevelAdded);
+	Super::EndPlay(Reason);
 }
 
 // Plants and stones thin; the kit's props share their batches (stone lanterns, paper lanterns, fences,
@@ -39,25 +46,96 @@ static bool IsPlant(const UHierarchicalInstancedStaticMeshComponent* Scatter)
 	return Name.StartsWith(TEXT("V_tuft")) || Name.StartsWith(TEXT("V_ajisai"));
 }
 
+// How far trees sway: past it Nanite draws them without their wind (WPO), which spares the
+// programmable raster and the shadow cache's invalidations for every distant tree. Only trees:
+// plants and props fold away from the road by WPO and would stand up on the tarmac without it.
+// -RideTreeSway=<m> sets it (0 sways them to the horizon).
+static int32 TreeSwayCm()
+{
+	static const int32 Cm = []
+	{
+		float Metres = 150.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideTreeSway="), Metres);
+		return FMath::Max(0, FMath::RoundToInt32(Metres * 100.f));
+	}();
+	return Cm;
+}
+
+static bool IsTree(const UInstancedStaticMeshComponent* Scatter)
+{
+	const UStaticMesh* Mesh = Scatter->GetStaticMesh();
+	return Mesh && Mesh->GetPathName().Contains(TEXT("Trees/"));
+}
+
+struct FScatterCount
+{
+	int32 Thinned = 0, Instances = 0, Trees = 0;
+};
+
+static void PrepareScatter(UInstancedStaticMeshComponent* Scatter, FScatterCount& Count)
+{
+	UHierarchicalInstancedStaticMeshComponent* Thins = Cast<UHierarchicalInstancedStaticMeshComponent>(Scatter);
+	if (Thins && Thins->InstanceEndCullDistance > 0 && IsPlant(Thins))
+	{
+#if WITH_EDITOR
+		Thins->bCanEnableDensityScaling = true;
+#endif
+		Thins->bEnableDensityScaling = true;
+		// foliage.DensityScale applies from here on, and again whenever the setting changes.
+		Thins->UpdateDensityScaling();
+		++Count.Thinned;
+		Count.Instances += Thins->GetInstanceCount();
+	}
+	if (TreeSwayCm() > 0 && Scatter->GetWorldPositionOffsetDisableDistance() == 0 && IsTree(Scatter))
+	{
+		Scatter->SetWorldPositionOffsetDisableDistance(TreeSwayCm());
+		++Count.Trees;
+	}
+}
+
+static void LogScatter(const TCHAR* When, const FScatterCount& Count)
+{
+	UE_LOG(LogTemp, Display, TEXT("RIDE scatter %s: %d components thin with quality (%d instances), %d tree groups sway to %d m"),
+	       When, Count.Thinned, Count.Instances, Count.Trees, TreeSwayCm() / 100);
+}
+
 void ARideGameMode::ThinScatterWithQuality(UWorld* World)
 {
-	int32 Components = 0, Instances = 0;
-	for (TObjectIterator<UHierarchicalInstancedStaticMeshComponent> It; It; ++It)
+	FScatterCount Count;
+	for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
 	{
-		UHierarchicalInstancedStaticMeshComponent* Scatter = *It;
-		if (Scatter->GetWorld() != World || Scatter->InstanceEndCullDistance <= 0 || !IsPlant(Scatter))
+		if (It->GetWorld() == World)
+		{
+			PrepareScatter(*It, Count);
+		}
+	}
+	LogScatter(TEXT("at the start"), Count);
+}
+
+void ARideGameMode::OnLevelAdded(ULevel* Level, UWorld* World)
+{
+	if (!Level || World != GetWorld())
+	{
+		return;
+	}
+	// Streamed cells arrive by the hundred: log the running total now and then, not each cell.
+	static FScatterCount Total;
+	static double LastLog = 0.0;
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!Actor)
 		{
 			continue;
 		}
-#if WITH_EDITOR
-		Scatter->bCanEnableDensityScaling = true;
-#endif
-		Scatter->bEnableDensityScaling = true;
-		// foliage.DensityScale applies from here on, and again whenever the setting changes.
-		Scatter->UpdateDensityScaling();
-		++Components;
-		Instances += Scatter->GetInstanceCount();
+		TInlineComponentArray<UInstancedStaticMeshComponent*> Scatter(Actor);
+		for (UInstancedStaticMeshComponent* Each : Scatter)
+		{
+			PrepareScatter(Each, Total);
+		}
 	}
-	UE_LOG(LogTemp, Display, TEXT("RIDE scatter thins with quality: %d components, %d instances"), Components,
-	       Instances);
+	if (FPlatformTime::Seconds() - LastLog > 5.0)
+	{
+		LastLog = FPlatformTime::Seconds();
+		LogScatter(TEXT("streamed in so far"), Total);
+	}
 }
