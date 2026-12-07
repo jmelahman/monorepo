@@ -318,9 +318,14 @@ void ARidePlayerController::Close()
 
 void ARidePlayerController::RideInput()
 {
+	UGameViewportClient* Viewport = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	const ARidePawn* RiderPawn = Rider();
 	if (!RiderPawn || !RiderPawn->bStarted || RiderPawn->bFreeLook || ARidePawn::Automated())
 	{
+		if (Viewport)
+		{
+			Viewport->SetMouseCaptureMode(EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown);
+		}
 		SetShowMouseCursor(false);
 		FInputModeGameOnly Mode;
 		Mode.SetConsumeCaptureMouseDown(false);
@@ -331,7 +336,11 @@ void ARidePlayerController::RideInput()
 		}
 		return;
 	}
-	// The cursor stays for the dock, and the game still reads the keys and a held button's drag.
+	// The cursor stays free for the dock, while click-and-drag outside the dock still turns the head.
+	if (Viewport)
+	{
+		Viewport->SetMouseCaptureMode(EMouseCaptureMode::CaptureDuringMouseDown);
+	}
 	CurrentMouseCursor = EMouseCursor::Default;
 	SetShowMouseCursor(true);
 	FInputModeGameAndUI Mode;
