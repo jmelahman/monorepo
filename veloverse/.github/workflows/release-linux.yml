@@ -120,10 +120,9 @@ jobs:
             tmp_key=$(mktemp)
             printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
             sign_key="$tmp_key"
-          elif [ -r /home/jamison/.config/veloverse/release-signing-pq.json ]; then
-            sign_key="/home/jamison/.config/veloverse/release-signing-pq.json"
           else
-            sign_key="/home/jamison/.config/veloverse/release-signing.key"
+            echo "missing VELOVERSE_SIGN_KEY_JSON secret in the release environment" >&2
+            exit 1
           fi
 
           # Sign latest.json (require ML-DSA-65 unless using a legacy PEM key).

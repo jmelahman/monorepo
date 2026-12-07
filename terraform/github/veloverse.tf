@@ -159,6 +159,56 @@ resource "github_repository_environment_deployment_policy" "veloverse_release_ma
   branch_pattern = "master"
 }
 
+# Hybrid Ed25519 + ML-DSA-65 release signing key for the `release` environment.
+# OpenTofu only ever sees ciphertext encrypted with GitHub's environment public key:
+#
+#   export TF_VAR_veloverse_sign_key_json=$(
+#     gh secret set VELOVERSE_SIGN_KEY_JSON --env release --no-store -R Veloverse/Veloverse \
+#       < ~/.config/veloverse/release-signing-pq.json
+#   )
+#   tofu apply
+variable "veloverse_sign_key_json" {
+  description = "VELOVERSE_SIGN_KEY_JSON for Veloverse/Veloverse `release` environment, encrypted by `gh secret set --env release --no-store`."
+  type        = string
+  sensitive   = true
+  default     = "AA=="
+}
+
+data "github_actions_environment_public_key" "veloverse_release" {
+  provider = github.veloverse
+
+  repository  = github_repository.veloverse["Veloverse"].name
+  environment = github_repository_environment.veloverse_release.environment
+}
+
+data "github_actions_environment_secrets" "veloverse_release" {
+  provider = github.veloverse
+
+  name        = github_repository.veloverse["Veloverse"].name
+  environment = github_repository_environment.veloverse_release.environment
+}
+
+resource "github_actions_environment_secret" "veloverse_sign_key_json" {
+  provider = github.veloverse
+
+  repository      = github_repository.veloverse["Veloverse"].name
+  environment     = github_repository_environment.veloverse_release.environment
+  secret_name     = "VELOVERSE_SIGN_KEY_JSON"
+  key_id          = data.github_actions_environment_public_key.veloverse_release.key_id
+  encrypted_value = var.veloverse_sign_key_json
+
+  lifecycle {
+    precondition {
+      condition = (
+        var.veloverse_sign_key_json != "AA==" ||
+        contains(data.github_actions_environment_secrets.veloverse_release.secrets[*].name, "VELOVERSE_SIGN_KEY_JSON")
+      )
+      error_message = "Set TF_VAR_veloverse_sign_key_json to create the secret; see veloverse.tf."
+    }
+    ignore_changes = [key_id, encrypted_value]
+  }
+}
+
 # As in repositories.tf: admins bypass, so the mirror's pushes still land.
 resource "github_repository_ruleset" "veloverse_default_branch" {
   provider = github.veloverse
