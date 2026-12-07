@@ -40,7 +40,7 @@ cp "$here/.ai/release-notes.md" "$out/NOTES.md"
 cp "$here/docs/install.sh" "$out/update.sh"
 if [ -r "$sign_key" ]; then
 	pub_b64=$("$here/scripts/release_sign.sh" pubkey "$sign_key")
-	sed -i "s|^PUBKEY_ED25519=.*|PUBKEY_ED25519=\"\${VELOVERSE_PUBKEY_ED25519:-$pub_b64}\"|" "$out/update.sh"
+	sed -i "s|^[[:space:]]*local PUBKEY_ED25519=.*|\tlocal PUBKEY_ED25519=\"\${VELOVERSE_PUBKEY_ED25519:-$pub_b64}\"|" "$out/update.sh"
 fi
 chmod +x "$out/update.sh"
 

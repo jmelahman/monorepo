@@ -28,9 +28,8 @@ THIRD_PARTY_INCLUDES_END
 namespace
 {
 constexpr const TCHAR* DefaultManifestUrl = TEXT("https://veloverse.app/releases/latest.json");
-// Base64-encoded 32-byte Ed25519 public key (set once the release signing key is generated with
-// scripts/release_sign.sh keygen). Empty skips signature verification during pre-release bring-up.
-constexpr const TCHAR* EmbeddedPubKeyEd25519 = TEXT("");
+// Base64-encoded 32-byte Ed25519 public key for verifying veloverse.app/releases/latest.json.
+constexpr const TCHAR* EmbeddedPubKeyEd25519 = TEXT("YOw5bExT/1OXKZC83ECUrEIttZFNl4yee3+QZ9tbIn8=");
 
 #if PLATFORM_LINUX
 // Process-wide lock fd so level travel or URideMenu recreation never drops or leaks the flock.
