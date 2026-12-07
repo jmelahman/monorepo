@@ -238,9 +238,9 @@ button { font: inherit; color: inherit; }
   margin-top: 0.9rem;
 }
 .hero-alt {
-  margin-top: 0.75rem;
   font-size: 0.84rem;
   color: var(--muted);
+  margin-left: 0.25rem;
 }
 .hero-alt a, .hero-alt button {
   background: none;
@@ -590,8 +590,8 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
               Watch trailer
             </button>
             <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
+            <span class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest">Download for Windows</a></span>
           </div>
-          <p class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest">Download for Windows</a></p>
         </div>
 
         <!-- Windows primary: big primary Download button, no curl pipe -->
@@ -606,8 +606,8 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
               Watch trailer
             </button>
             <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
+            <span class="hero-alt">Windows 10/11 (x64) · <button type="button" id="show-linux">Install on Linux</button></span>
           </div>
-          <p class="hero-alt">Windows 10/11 (x64) · <button type="button" id="show-linux">Install on Linux</button></p>
         </div>
       </div>
 
@@ -705,7 +705,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 <dialog id="teaser-modal" aria-label="Veloverse 30-second teaser">
   <button class="modal-close" type="button" id="close-teaser">Close (Esc)</button>
   <video id="teaser-video" controls playsinline preload="none" poster="img/hero-poster.jpg">
-    <source src="media/teaser-720p.mp4" type="video/mp4">
+    <source src="media/teaser-1080p.mp4" type="video/mp4">
   </video>
 </dialog>
 
