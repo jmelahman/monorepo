@@ -1,8 +1,8 @@
 # The Windows build, on the self-hosted Windows runner (.ai/windows-build.md).
 # A push to master that touches the C++ compiles it; a v* tag, or a manual run with
-# mode "package", cooks the game and its installer, and uploads the installer as the
-# run's artifact. A tag also attaches it to a draft release, to check and publish by
-# hand. Never on pull_request: the repository is public and the runner is a machine of ours.
+# mode "package", cooks the game, zips and splits it into < 1.8 GiB parts, and attaches
+# them to the tag's GitHub Release. Never on pull_request: the repository is public and
+# the runner is a machine of ours.
 name: windows
 
 on:
@@ -19,14 +19,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: compile (the C++ only) or package (cook, archive and installer)
+        description: compile (the C++ only) or package (cook, archive and split parts)
         type: choice
         options:
           - compile
           - package
         default: compile
       version:
-        description: Version for the installer and the output folder
+        description: Version for the output folder and zip parts
         type: string
         default: dev
 
@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 720
     outputs:
       version: ${{ steps.build.outputs.version }}
-      installer: ${{ steps.build.outputs.installer }}
+      parts_dir: ${{ steps.build.outputs.parts_dir }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -60,62 +60,52 @@ jobs:
           MODE: ${{ github.ref_type == 'tag' && 'package' || inputs.mode || 'compile' }}
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}
         run: scripts\windows\build.ps1 -Mode $env:MODE -Version $env:VERSION
-      # On a public repository any signed-in GitHub user can download it, until it expires.
-      - name: Upload the installer
-        if: steps.build.outputs.installer != ''
+      - name: Upload Windows release metadata
+        if: steps.build.outputs.parts_dir != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Veloverse-Setup-${{ steps.build.outputs.version }}.exe
-          path: ${{ steps.build.outputs.installer }}
-          archive: false
-          if-no-files-found: error
+          name: windows-platform-${{ steps.build.outputs.version }}
+          path: ${{ steps.build.outputs.parts_dir }}/windows-platform.json
           retention-days: 30
 
   # Only this job can write to the repository, and it runs no code from the checkout.
   release:
     needs: build
-    if: github.ref_type == 'tag' && needs.build.outputs.installer != ''
+    if: github.ref_type == 'tag' && needs.build.outputs.parts_dir != ''
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 120
     permissions:
       contents: write
     steps:
-      - name: Attach the installer to a draft release
+      - name: Attach Windows split parts to the release
         shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.build.outputs.version }}
-          INSTALLER: ${{ needs.build.outputs.installer }}
+          PARTS_DIR: ${{ needs.build.outputs.parts_dir }}
         run: |
           $ErrorActionPreference = 'Stop'
           $api = "https://api.github.com/repos/$env:REPO"
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $file = Get-Item -LiteralPath $env:INSTALLER
-          if ($file.Length -ge 2GB) {
-            throw ("{0} is {1:N2} GiB, and a release file must be under 2 GiB. The run's artifact has it." -f $file.Name, ($file.Length / 1GB))
-          }
-          # build.ps1 put docs/release-notes.md beside the game.
-          $notes = Join-Path $file.DirectoryName 'Windows\README.md'
-          $body = if (Test-Path $notes) { Get-Content -Raw $notes } else { '' }
-          # A rerun reuses the draft it made, and replaces its installer.
           $rel = @(Invoke-RestMethod -Headers $h "$api/releases?per_page=100") | Where-Object { $_.tag_name -eq $env:TAG } | Select-Object -First 1
           if (-not $rel) {
-            $req = @{ tag_name = $env:TAG; name = "Veloverse $env:VERSION"; body = $body; draft = $true } | ConvertTo-Json
+            $req = @{ tag_name = $env:TAG; name = "Veloverse $env:VERSION"; draft = $true } | ConvertTo-Json
             $rel = Invoke-RestMethod -Method Post -Headers $h -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($req)) "$api/releases"
           }
-          foreach ($old in @($rel.assets | Where-Object { $_.name -eq $file.Name })) {
-            Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($old.id)" | Out-Null
-          }
-          # curl.exe streams the file. The token goes in a header file, off the command line.
           $hdr = New-TemporaryFile
           try {
             [IO.File]::WriteAllText($hdr.FullName, "Authorization: Bearer $env:GH_TOKEN`n")
-            $url = "https://uploads.github.com/repos/$env:REPO/releases/$($rel.id)/assets?name=$([uri]::EscapeDataString($file.Name))"
-            $out = & curl.exe --silent --show-error --fail-with-body -X POST -H "@$($hdr.FullName)" -H 'Content-Type: application/octet-stream' -T $file.FullName $url
-            if ($LASTEXITCODE -ne 0) { throw "upload failed (curl exit $LASTEXITCODE): $out" }
+            foreach ($file in Get-ChildItem -File $env:PARTS_DIR) {
+              foreach ($old in @($rel.assets | Where-Object { $_.name -eq $file.Name })) {
+                Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($old.id)" | Out-Null
+              }
+              $url = "https://uploads.github.com/repos/$env:REPO/releases/$($rel.id)/assets?name=$([uri]::EscapeDataString($file.Name))"
+              $out = & curl.exe --silent --show-error --fail-with-body -X POST -H "@$($hdr.FullName)" -H 'Content-Type: application/octet-stream' -T $file.FullName $url
+              if ($LASTEXITCODE -ne 0) { throw "upload failed for $($file.Name) (curl exit $LASTEXITCODE): $out" }
+            }
           } finally {
             Remove-Item -Force $hdr.FullName
           }
-          Write-Host "Draft release for $env:TAG has $($file.Name). Check it, then publish it on GitHub."
+          Write-Host "Uploaded Windows release parts for $env:TAG."

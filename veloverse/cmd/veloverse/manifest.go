@@ -211,27 +211,31 @@ func validateManifest(m *Manifest, allowLocalHTTP bool) error {
 	if !versionRe.MatchString(m.Version) {
 		return fmt.Errorf("invalid manifest version %q", m.Version)
 	}
-	rel, ok := m.Platforms["linux-x86_64"]
-	if !ok || len(rel.Parts) == 0 {
-		return fmt.Errorf("manifest has no linux-x86_64 parts")
+	if len(m.Platforms) == 0 {
+		return fmt.Errorf("manifest has no platforms")
 	}
-	if rel.ArchiveSHA256 != "" && !sha256Re.MatchString(rel.ArchiveSHA256) {
-		return fmt.Errorf("invalid archive_sha256 %q", rel.ArchiveSHA256)
-	}
-	if rel.Launcher != nil {
-		if err := validatePart(*rel.Launcher, allowLocalHTTP); err != nil {
-			return fmt.Errorf("launcher: %w", err)
+	for plat, rel := range m.Platforms {
+		if len(rel.Parts) == 0 {
+			return fmt.Errorf("manifest platform %q has no parts", plat)
 		}
-	}
-	seen := make(map[string]struct{}, len(rel.Parts))
-	for _, p := range rel.Parts {
-		if err := validatePart(p, allowLocalHTTP); err != nil {
-			return err
+		if rel.ArchiveSHA256 != "" && !sha256Re.MatchString(rel.ArchiveSHA256) {
+			return fmt.Errorf("invalid archive_sha256 %q for %s", rel.ArchiveSHA256, plat)
 		}
-		if _, dup := seen[p.Name]; dup {
-			return fmt.Errorf("duplicate part name %q", p.Name)
+		if rel.Launcher != nil {
+			if err := validatePart(*rel.Launcher, allowLocalHTTP); err != nil {
+				return fmt.Errorf("%s launcher: %w", plat, err)
+			}
 		}
-		seen[p.Name] = struct{}{}
+		seen := make(map[string]struct{}, len(rel.Parts))
+		for _, p := range rel.Parts {
+			if err := validatePart(p, allowLocalHTTP); err != nil {
+				return err
+			}
+			if _, dup := seen[p.Name]; dup {
+				return fmt.Errorf("duplicate part name %q", p.Name)
+			}
+			seen[p.Name] = struct{}{}
+		}
 	}
 	return nil
 }

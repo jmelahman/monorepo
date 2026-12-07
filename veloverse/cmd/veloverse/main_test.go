@@ -174,7 +174,7 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 	if err := run([]string{"--install"}); err != nil {
 		t.Fatalf("install 0.9.0 failed: %v", err)
 	}
-	if got := readSymlinkVersion(root, "current"); got != "0.9.0" {
+	if got := readActiveVersion(root, "current"); got != "0.9.0" {
 		t.Fatalf("current = %q, want 0.9.0", got)
 	}
 
@@ -183,10 +183,10 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 	if err := run([]string{"--update"}); err != nil {
 		t.Fatalf("upgrade 1.0.0 failed: %v", err)
 	}
-	if got := readSymlinkVersion(root, "current"); got != "1.0.0" {
+	if got := readActiveVersion(root, "current"); got != "1.0.0" {
 		t.Fatalf("current = %q, want 1.0.0", got)
 	}
-	if got := readSymlinkVersion(root, "previous"); got != "0.9.0" {
+	if got := readActiveVersion(root, "previous"); got != "0.9.0" {
 		t.Fatalf("previous = %q, want 0.9.0", got)
 	}
 
@@ -200,7 +200,7 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 	if err := run([]string{"--rollback"}); err != nil {
 		t.Fatalf("rollback failed: %v", err)
 	}
-	if got := readSymlinkVersion(root, "current"); got != "0.9.0" {
+	if got := readActiveVersion(root, "current"); got != "0.9.0" {
 		t.Fatalf("after rollback current = %q, want 0.9.0", got)
 	}
 }

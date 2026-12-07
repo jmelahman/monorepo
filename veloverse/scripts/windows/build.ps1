@@ -57,33 +57,34 @@ New-Item -ItemType Directory -Force -Path $Proj, (Join-Path $Work 'ddc') | Out-N
 # R2 -> the workspace. rclone reads the remote from the environment, so the key never reaches a
 # config file or the log.
 $envFile = if ($env:R2_ENV) { $env:R2_ENV } else { Join-Path $HOME '.config\opencycle\r2.env' }
-if (-not (Test-Path $envFile)) { throw "no R2 credentials at $envFile; set R2_ENV" }
-$r2 = @{}
-foreach ($line in Get-Content $envFile) {
-	if ($line -match '^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$') { $r2[$Matches[1]] = $Matches[2].Trim().Trim('"', "'") }
+if (Test-Path $envFile) {
+	$r2 = @{}
+	foreach ($line in Get-Content $envFile) {
+		if ($line -match '^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$') { $r2[$Matches[1]] = $Matches[2].Trim().Trim('"', "'") }
+	}
+	foreach ($k in 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET') {
+		if (-not $r2.ContainsKey($k)) { throw "$envFile has no $k" }
+	}
+	$env:RCLONE_CONFIG_R2_TYPE = 's3'
+	$env:RCLONE_CONFIG_R2_PROVIDER = 'Cloudflare'
+	$env:RCLONE_CONFIG_R2_ACCESS_KEY_ID = $r2['R2_ACCESS_KEY_ID']
+	$env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = $r2['R2_SECRET_ACCESS_KEY']
+	$env:RCLONE_CONFIG_R2_ENDPOINT = "https://$($r2['R2_ACCOUNT_ID']).r2.cloudflarestorage.com"
+	$env:RCLONE_CONFIG_R2_NO_CHECK_BUCKET = 'true'
+	$remote = "r2:$($r2['R2_BUCKET'])/ue/Veloverse"
+	$r2 = $null
+	Invoke-Checked 'pull Content from R2' {
+		rclone copy $remote $Proj --fast-list --transfers 32 --multi-thread-streams 8 `
+			--filter '- /Intermediate/**' --filter '- /Saved/**' --filter '- /DerivedDataCache/**' `
+			--filter '- /Source/**' --filter '- /Config/**' --filter '- *.log' `
+			--stats 1m --stats-one-line -v
+	}
+	Remove-Item Env:RCLONE_CONFIG_R2_ACCESS_KEY_ID, Env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+} elseif (Test-Path "$Proj\Content") {
+	Write-Host "== skipping R2 pull (no $envFile; using local $Proj\Content)"
+} else {
+	throw "no R2 credentials at $envFile and no local Content at $Proj\Content"
 }
-foreach ($k in 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET') {
-	if (-not $r2.ContainsKey($k)) { throw "$envFile has no $k" }
-}
-$env:RCLONE_CONFIG_R2_TYPE = 's3'
-$env:RCLONE_CONFIG_R2_PROVIDER = 'Cloudflare'
-$env:RCLONE_CONFIG_R2_ACCESS_KEY_ID = $r2['R2_ACCESS_KEY_ID']
-$env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = $r2['R2_SECRET_ACCESS_KEY']
-$env:RCLONE_CONFIG_R2_ENDPOINT = "https://$($r2['R2_ACCOUNT_ID']).r2.cloudflarestorage.com"
-$env:RCLONE_CONFIG_R2_NO_CHECK_BUCKET = 'true'
-$remote = "r2:$($r2['R2_BUCKET'])/ue/Veloverse"
-$r2 = $null
-# Only the project: the generators' inputs (assets_gen, textures) stay on the Linux box. Source and
-# Config come from this checkout below, so the code matches the commit; Content is whatever
-# r2_sync.sh last pushed. copy, not sync: the bucket expires objects 30 days after upload, and a
-# sync would delete whatever had expired there since the last push.
-Invoke-Checked 'pull Content from R2' {
-	rclone copy $remote $Proj --fast-list --transfers 32 --multi-thread-streams 8 `
-		--filter '- /Intermediate/**' --filter '- /Saved/**' --filter '- /DerivedDataCache/**' `
-		--filter '- /Source/**' --filter '- /Config/**' --filter '- *.log' `
-		--stats 1m --stats-one-line -v
-}
-Remove-Item Env:RCLONE_CONFIG_R2_ACCESS_KEY_ID, Env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
 
 # The checkout over it. /MIR on Source so a file deleted in git leaves the build too.
 Write-Host '== overlay the checkout'
@@ -110,14 +111,68 @@ Invoke-Checked 'BuildCookRun Win64' {
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
 
-$makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
-if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
-if (-not (Test-Path $makensis)) { throw 'makensis not found; install NSIS' }
-Invoke-Checked 'makensis' {
-	& $makensis "-DSRC_DIR=$Out\Windows" "-DVERSION=$Version" "-DOUT_FILE=$Out\Veloverse-Setup-$Version.exe" "$Repo\scripts\veloverse.nsi"
+# Pack Windows\ into a zip and split into < 1.8 GiB parts so every asset stays under GitHub
+# Releases' 2 GiB single-file limit (consumed by veloverse-windows-x86_64.exe).
+$zipName = "Veloverse-$Version-windows-x86_64.zip"
+$zipPath = Join-Path $Out $zipName
+$partsDir = Join-Path $Out 'parts'
+New-Item -ItemType Directory -Force -Path $partsDir | Out-Null
+Write-Host "== packing $zipName"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory("$Out\Windows", $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+$archiveSha = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+$totalBytes = (Get-Item $zipPath).Length
+$unpackedBytes = (Get-ChildItem -Recurse -File "$Out\Windows" | Measure-Object Length -Sum).Sum
+
+$chunkSize = 1800MB
+$inStream = [System.IO.File]::OpenRead($zipPath)
+$partList = @()
+$buf = New-Object byte[] (4MB)
+$idx = 0
+try {
+	while ($inStream.Position -lt $inStream.Length) {
+		$suffix = [char]([int][char]'a' + [math]::Floor($idx / 26)) + [char]([int][char]'a' + ($idx % 26))
+		$pName = "$zipName.part-$suffix"
+		$pPath = Join-Path $partsDir $pName
+		$outStream = [System.IO.File]::Create($pPath)
+		$written = 0L
+		try {
+			while ($written -lt $chunkSize -and $inStream.Position -lt $inStream.Length) {
+				$want = [int][math]::Min($buf.Length, $chunkSize - $written)
+				$n = $inStream.Read($buf, 0, $want)
+				if ($n -le 0) { break }
+				$outStream.Write($buf, 0, $n)
+				$written += $n
+			}
+		} finally {
+			$outStream.Close()
+		}
+		$pSha = (Get-FileHash -Algorithm SHA256 $pPath).Hash.ToLower()
+		$partList += [ordered]@{ name = $pName; sha256 = $pSha; bytes = $written }
+		$idx++
+	}
+} finally {
+	$inStream.Close()
 }
-$size = '{0:N1} GB' -f ((Get-ChildItem -Recurse -File $Out | Measure-Object Length -Sum).Sum / 1GB)
-Write-Host "built $Out ($size): Windows\ and Veloverse-Setup-$Version.exe"
+Remove-Item -Force $zipPath
+
+$shaLines = $partList | ForEach-Object { "$($_.sha256)  $($_.name)" }
+[IO.File]::WriteAllLines((Join-Path $partsDir 'SHA256SUMS-windows.txt'), $shaLines)
+$meta = [ordered]@{
+	archive = $zipName
+	archive_sha256 = $archiveSha
+	total_bytes = $totalBytes
+	unpacked_bytes = $unpackedBytes
+	parts = $partList
+}
+$meta | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $partsDir 'windows-platform.json')
+
+$size = '{0:N1} GB' -f ($totalBytes / 1GB)
+Write-Host "built $Out ($size in $($partList.Count) parts): $partsDir"
+if ($env:GITHUB_OUTPUT) {
+	Add-Content $env:GITHUB_OUTPUT "version=$Version"
+	Add-Content $env:GITHUB_OUTPUT "parts_dir=$partsDir"
+}
 # The workflow uploads the installer as an artifact, and on a tag as a draft release.
 if ($env:GITHUB_OUTPUT) {
 	[IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$Version`ninstaller=$Out\Veloverse-Setup-$Version.exe`n")

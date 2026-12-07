@@ -72,6 +72,10 @@ jobs:
             -o "$host_launcher" \
             ./cmd/veloverse
           chmod a+rX "$host_launcher"
+          GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
+            -trimpath -ldflags="-s -w" \
+            -o "$UE_DIR/ci-launcher-win-$GITHUB_RUN_ID.exe" \
+            ./cmd/veloverse
 
           docker run --rm --user root \
             -v "$host_repo:/workspace/veloverse:ro" \
@@ -86,6 +90,7 @@ jobs:
             '
 
           cp "$host_launcher" "$UE_DIR/out/release/$TAG/veloverse-linux-x86_64"
+          mv "$UE_DIR/ci-launcher-win-$GITHUB_RUN_ID.exe" "$UE_DIR/out/release/$TAG/veloverse-windows-x86_64.exe"
 
       - name: Sign manifest, verify with launcher, and publish GitHub Release
         env:
@@ -141,6 +146,7 @@ jobs:
             "$rel_dir/latest.json"
             "$rel_dir/latest.json.sig"
             "$rel_dir/veloverse-linux-x86_64"
+            "$rel_dir/veloverse-windows-x86_64.exe"
           )
           extra_flags=()
           if [[ $TAG == *-* ]]; then
