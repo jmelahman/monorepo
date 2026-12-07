@@ -1,3 +1,8 @@
+# GitHub Pages hero loop (~2.8 MB) and 720p teaser (~6.7 MB) are over
+# check-added-large-files' 500 KB limit and cannot use Git LFS under
+# branch-based /docs publishing.
+exclude: ^docs/media/.*\.mp4$
+
 hide_status: [passed, skipped]
 
 repos:
