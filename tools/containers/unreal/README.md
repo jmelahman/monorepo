@@ -8,7 +8,7 @@ base image's Mesa doesn't support the local AMD Strix GPU.
 `ue4` is Epic's legacy account name and is used by the Unreal Engine 5 image too.
 
 veloverse's kanban sessions run in it: `veloverse/.config/kanban/config.toml` names
-the image and adds the GPU, display, Unreal checkout (`~/.cache/opencycle-neural/ue`
+the image and adds the GPU, display, Unreal checkout (`~/.cache/opencycle`
 at `/workspace/ue`) and shader-cache mounts.
 
 ## Build it
