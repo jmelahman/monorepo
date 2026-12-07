@@ -33,7 +33,8 @@ EOF
 	exit 2
 }
 
-refresh_bar() { pkill -RTMIN+9 -x waybar || true; }
+# NixOS wraps Waybar, so its process is named .waybar-wrapped.
+refresh_bar() { pkill -RTMIN+9 -x '\.?waybar(-wrapped)?' || true; }
 
 notify() {
 	echo "$1" >&2
@@ -78,7 +79,7 @@ connect() {
 	# Leave the old tunnel first, so the API calls go out the real interface.
 	nmcli connection down "$con" >/dev/null 2>&1 || true
 
-	if ! list=$(server_list); then
+	if ! list=$(server_list) || [ -z "$list" ]; then
 		notify "Couldn't fetch PIA's server list."
 		return 1
 	fi
@@ -138,7 +139,10 @@ EOF
 	)
 	nmcli connection delete "$con" >/dev/null 2>&1 || true
 	nmcli connection delete "$iface" >/dev/null 2>&1 || true
-	nmcli connection import type wireguard file "$run/$iface.conf" >/dev/null
+	if ! nmcli connection import type wireguard file "$run/$iface.conf" >/dev/null; then
+		notify "NetworkManager couldn't import the PIA connection."
+		return 1
+	fi
 	rm -f "$run/$iface.conf"
 
 	# - dns-priority < 0: use only PIA's resolvers while up, so lookups don't
@@ -176,14 +180,17 @@ disconnect() {
 }
 
 pick() {
-	local choice id
-	choice=$(server_list |
-		jq -r '.regions[] | select(.offline | not) | "\(.name) (\(.id))"' |
+	local list choice id
+	if ! list=$(server_list) || [ -z "$list" ]; then
+		notify "Couldn't fetch PIA's server list."
+		return 1
+	fi
+	choice=$(jq -r '.regions[] | select(.offline | not) | "\(.name) (\(.id))"' <<<"$list" |
 		sort | wmenu -i -l 20 -p "PIA region") || return 0
 	id=${choice##*(}
 	id=${id%)}
 	[ -n "$id" ] || return 0
-	echo "$id" >"$state/region"
+	# connect saves the region once it has connected.
 	connect "$id"
 }
 
@@ -219,7 +226,8 @@ locked() {
 		notify "Already busy; try again in a moment."
 		exit 1
 	fi
-	trap 'rm -f "$run/connecting"; refresh_bar' EXIT
+	# Also drop the key-bearing config if a connect failed partway.
+	trap 'rm -f "$run/connecting" "$run/$iface.conf"; refresh_bar' EXIT
 	"$@"
 }
 
