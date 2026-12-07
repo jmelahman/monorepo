@@ -247,7 +247,7 @@ func run(args []string) error {
 	newLauncherPath := ""
 	if rel.Launcher != nil {
 		dlLauncher := filepath.Join(dlDir, rel.Launcher.Name)
-		client := newSecureHTTPClient(0, allowLocal)
+		client := newSecureHTTPClient(0, allowLocal, nil)
 		if err := downloadVerifiedPart(client, *rel.Launcher, dlLauncher, 1, 1); err != nil {
 			return fmt.Errorf("download launcher: %w", err)
 		}
@@ -278,18 +278,31 @@ func run(args []string) error {
 
 	// Safe swap: if finalDir already exists (e.g. --force reinstall of same version), move it
 	// aside BEFORE moving staging into place so `current` is never left dangling on crash.
+	// Retry renames briefly to tolerate Windows Defender scanning newly extracted binaries.
+	renameWithRetry := func(src, dst string) error {
+		var lastErr error
+		for attempt := 0; attempt < 6; attempt++ {
+			if err := os.Rename(src, dst); err == nil {
+				return nil
+			} else {
+				lastErr = err
+				time.Sleep(500 * time.Millisecond)
+			}
+		}
+		return lastErr
+	}
 	finalDir := filepath.Join(versionsDir, manifest.Version)
 	oldAside := ""
 	if _, err := os.Stat(finalDir); err == nil {
 		oldAside = filepath.Join(versionsDir, fmt.Sprintf(".old-%s-%d", manifest.Version, os.Getpid()))
 		_ = os.RemoveAll(oldAside)
-		if err := os.Rename(finalDir, oldAside); err != nil {
+		if err := renameWithRetry(finalDir, oldAside); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(staging, finalDir); err != nil {
+	if err := renameWithRetry(staging, finalDir); err != nil {
 		if oldAside != "" {
-			_ = os.Rename(oldAside, finalDir)
+			_ = renameWithRetry(oldAside, finalDir)
 		}
 		return err
 	}
@@ -330,11 +343,20 @@ func run(args []string) error {
 	releaseLock(installLock)
 	installLock = nil
 
-	fmt.Printf("Installed Veloverse %s -> %s\n", manifest.Version, filepath.Join(root, "current"))
-	if !strings.Contains(":"+os.Getenv("PATH")+":", ":"+binDir+":") {
-		fmt.Printf("Note: %s is not in your PATH. Add it or run: %s\n", binDir, filepath.Join(binDir, "veloverse"))
-	} else {
-		fmt.Println("Run 'veloverse' to ride.")
+	fmt.Printf("Installed Veloverse %s -> %s\n", manifest.Version, finalDir)
+	inPath := false
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.Clean(p) == filepath.Clean(binDir) {
+			inPath = true
+			break
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if !inPath {
+			fmt.Printf("Note: %s is not in your PATH. Add it or run: %s\n", binDir, filepath.Join(binDir, "veloverse"))
+		} else {
+			fmt.Println("Run 'veloverse' to ride.")
+		}
 	}
 
 	if relaunch {

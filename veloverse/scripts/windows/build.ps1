@@ -129,9 +129,10 @@ $inStream = [System.IO.File]::OpenRead($zipPath)
 $partList = @()
 $buf = New-Object byte[] (4MB)
 $idx = 0
+$baseUrl = "https://github.com/Veloverse/Veloverse/releases/download/$Version"
 try {
 	while ($inStream.Position -lt $inStream.Length) {
-		$suffix = [char]([int][char]'a' + [math]::Floor($idx / 26)) + [char]([int][char]'a' + ($idx % 26))
+		$suffix = "{0}{1}" -f [char](97 + [math]::Floor($idx / 26)), [char](97 + ($idx % 26))
 		$pName = "$zipName.part-$suffix"
 		$pPath = Join-Path $partsDir $pName
 		$outStream = [System.IO.File]::Create($pPath)
@@ -148,7 +149,7 @@ try {
 			$outStream.Close()
 		}
 		$pSha = (Get-FileHash -Algorithm SHA256 $pPath).Hash.ToLower()
-		$partList += [ordered]@{ name = $pName; sha256 = $pSha; bytes = $written }
+		$partList += [ordered]@{ name = $pName; url = "$baseUrl/$pName"; sha256 = $pSha; bytes = $written }
 		$idx++
 	}
 } finally {
@@ -156,8 +157,9 @@ try {
 }
 Remove-Item -Force $zipPath
 
+$utf8NoBom = [Text.UTF8Encoding]::new($false)
 $shaLines = $partList | ForEach-Object { "$($_.sha256)  $($_.name)" }
-[IO.File]::WriteAllLines((Join-Path $partsDir 'SHA256SUMS-windows.txt'), $shaLines)
+[IO.File]::WriteAllLines((Join-Path $partsDir 'SHA256SUMS-windows.txt'), $shaLines, $utf8NoBom)
 $meta = [ordered]@{
 	archive = $zipName
 	archive_sha256 = $archiveSha
@@ -165,7 +167,7 @@ $meta = [ordered]@{
 	unpacked_bytes = $unpackedBytes
 	parts = $partList
 }
-$meta | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $partsDir 'windows-platform.json')
+[IO.File]::WriteAllText((Join-Path $partsDir 'windows-platform.json'), ($meta | ConvertTo-Json -Depth 4), $utf8NoBom)
 
 # Build the tiny (~4 MB) NSIS setup wizard wrapping the static Go launcher (which downloads
 # and verifies the split parts above).
@@ -191,6 +193,8 @@ if ($go -and (Test-Path $makensis)) {
 	Invoke-Checked 'makensis' {
 		& $makensis "-DLAUNCHER_EXE=$launcherExe" "-DVERSION=$verClean" "-DOUT_FILE=$setupOut" "$Repo\scripts\veloverse.nsi"
 	}
+} elseif ($Version -match '^v') {
+	throw "release tag $Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
 } else {
 	Write-Host "== skipping NSIS setup (go='$go', makensis='$makensis')"
 }

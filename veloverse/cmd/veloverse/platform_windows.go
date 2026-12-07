@@ -18,6 +18,13 @@ const platformKey = "windows-x86_64"
 var (
 	kernel32               = syscall.NewLazyDLL("kernel32.dll")
 	procGetDiskFreeSpaceEx = kernel32.NewProc("GetDiskFreeSpaceExW")
+	procLockFileEx         = kernel32.NewProc("LockFileEx")
+	procUnlockFileEx       = kernel32.NewProc("UnlockFileEx")
+)
+
+const (
+	lockfileFailImmediately = 0x00000001
+	lockfileExclusiveLock   = 0x00000002
 )
 
 func defaultInstallRoot() string {
@@ -108,13 +115,26 @@ func acquireLockWait(lockPath string, timeout time.Duration) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return nil, err
 	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
 	deadline := time.Now().Add(timeout)
+	var ov syscall.Overlapped
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
-		if err == nil {
+		r1, _, _ := procLockFileEx.Call(
+			f.Fd(),
+			uintptr(lockfileExclusiveLock|lockfileFailImmediately),
+			0,
+			1,
+			0,
+			uintptr(unsafe.Pointer(&ov)),
+		)
+		if r1 != 0 {
 			return f, nil
 		}
 		if time.Now().After(deadline) {
+			f.Close()
 			return nil, fmt.Errorf("timed out waiting for lock %s", lockPath)
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -125,9 +145,9 @@ func releaseLock(f *os.File) {
 	if f == nil {
 		return
 	}
-	name := f.Name()
+	var ov syscall.Overlapped
+	_, _, _ = procUnlockFileEx.Call(f.Fd(), 0, 1, 0, uintptr(unsafe.Pointer(&ov)))
 	_ = f.Close()
-	_ = os.Remove(name)
 }
 
 func checkDiskSpace(dir string, needBytes int64) error {
