@@ -97,9 +97,6 @@ button { font: inherit; color: inherit; }
   background: var(--accent);
   box-shadow: 0 0 14px rgba(232, 122, 61, 0.8);
 }
-.nav-links { display: flex; align-items: center; gap: 1.75rem; font-size: 0.9rem; color: var(--muted); }
-.nav-links a { text-decoration: none; transition: color 0.2s; }
-.nav-links a:hover { color: var(--ink); }
 
 /* Buttons */
 .btn {
@@ -541,7 +538,6 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
   .sec-head { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 720px) {
-  .nav-links { display: none; }
   .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat { border-right: 0; border-bottom: 1px solid var(--line); padding: 0.8rem 0; }
   .hero-grid { flex-direction: column; align-items: flex-start; }
@@ -559,11 +555,6 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 <nav class="nav" id="nav" aria-label="Primary">
   <div class="wrap nav-inner">
     <a class="brand" href="#top"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
-    <div class="nav-links">
-      <a href="#world">World</a>
-      <a href="#training">Training</a>
-      <a href="https://github.com/Veloverse/Veloverse">GitHub</a>
-    </div>
     <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
   </div>
 </nav>
