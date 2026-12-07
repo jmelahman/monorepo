@@ -28,7 +28,7 @@
 <meta name="theme-color" content="#0a0e0c">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root {
   --bg: #0a0e0c;
@@ -42,7 +42,7 @@
   --accent: #e87a3d;
   --accent-hi: #f59456;
   --gold: #f0c27b;
-  --display: "Instrument Serif", Georgia, serif;
+  --display: "Fraunces", Georgia, serif;
   --text: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --max: 1280px;
@@ -228,8 +228,9 @@ button { font: inherit; color: inherit; }
 }
 .hero h1 {
   margin: 0;
-  font: 400 clamp(3rem, 7vw, 5.5rem)/0.95 var(--display);
-  letter-spacing: -0.015em;
+  font: 500 clamp(2.85rem, 6.2vw, 4.9rem)/0.98 var(--display);
+  font-variation-settings: "opsz" 72, "SOFT" 40;
+  letter-spacing: -0.025em;
   text-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
 }
 .hero-sub {
