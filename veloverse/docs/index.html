@@ -498,6 +498,37 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   font-size: 0.84rem;
   color: var(--muted);
 }
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2rem;
+}
+.metric-card {
+  padding: 1.25rem 1.35rem;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.metric-card .eyebrow {
+  margin-bottom: 0.45rem;
+  font-size: 0.68rem;
+}
+.metric-card h3 {
+  margin: 0 0 0.4rem;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 1.22rem;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.metric-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
 
 /* Sunset Finale */
 .finale {
@@ -586,6 +617,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 @media (max-width: 960px) {
   .carousel-pills { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cockpit-stage { grid-template-columns: minmax(0, 1fr); }
+  .metrics-grid { grid-template-columns: minmax(0, 1fr); }
   .sec-head { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 720px) {
@@ -711,10 +743,10 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
     <div class="wrap">
       <div class="sec-head">
         <div>
-          <span class="eyebrow">Smart Trainer &amp; Zero-Install Companion App</span>
-          <h2>Structured ERG workouts.</h2>
+          <span class="eyebrow">Workouts, Companion App &amp; Analytics</span>
+          <h2>Train smarter, track every ride.</h2>
         </div>
-        <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO workouts and FIT/GPX export.</p>
+        <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO/MRC workouts and built-in training analytics.</p>
       </div>
 
       <div class="cockpit-stage">
@@ -728,6 +760,24 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
             </div>
           </div>
           <p class="phone-cap">Zero-install companion app — Wi-Fi bike computer, ERG remote, and Bluetooth bridge for trainers and HR straps.</p>
+        </div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <span class="eyebrow">90-Day Training Load</span>
+          <h3>Fitness, fatigue &amp; form</h3>
+          <p>Follow your fitness, fatigue, and form trends over 90 days alongside ride history, climb bests, and island completion — all stored locally on your machine.</p>
+        </div>
+        <div class="metric-card">
+          <span class="eyebrow">NP · IF · TSS · Pw:Hr</span>
+          <h3>Deep power &amp; HR metrics</h3>
+          <p>Coggan 7-zone breakdowns, 5 s to 60 min best-effort power curve, Variability Index, Efficiency Factor, aerobic decoupling, and a built-in FTP ramp test.</p>
+        </div>
+        <div class="metric-card">
+          <span class="eyebrow">PR Ghosts · Strava · FIT</span>
+          <h3>Segments &amp; open export</h3>
+          <p>Race a ghost of your personal best on timed climbs and flat sprints, then upload straight to Strava or export standard .fit and .gpx files.</p>
         </div>
       </div>
     </div>
