@@ -3,6 +3,7 @@
     ./hardware-configuration.nix
     ../../modules/desktop.nix
     ../../modules/server.nix
+    ../../modules/veloverse-runner.nix
     ../../modules/windows-vm.nix
   ];
 

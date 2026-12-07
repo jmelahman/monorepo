@@ -1,4 +1,4 @@
-# Linux release build and publish on the self-hosted Linux runner (scripts/linux/register-runner.sh).
+# Linux release build and publish on the self-hosted NixOS runner (nixos/modules/veloverse-runner.nix).
 # Triggers on a v* tag push or manual workflow_dispatch. Never on pull_request: the repository is
 # public and the runner is a machine of ours.
 name: release-linux
@@ -16,7 +16,7 @@ on:
 
 permissions: {}
 
-# One Linux package at a time: the UE workspace and DDC are shared.
+# One Linux package at a time: the UE container and DDC are shared.
 concurrency:
   group: linux-release
   cancel-in-progress: false
@@ -34,17 +34,65 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Package, split, and sign Linux release
+      - name: Package and split inside UE container
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           REPO: ${{ github.repository }}
+          CONTAINER: ${{ env.VELOVERSE_UE_CONTAINER || 'kanban-opencycle-unreal-cont' }}
+        run: |
+          set -euo pipefail
+          if docker exec "$CONTAINER" pgrep -x UnrealEditor >/dev/null 2>&1; then
+            echo "UnrealEditor is running inside $CONTAINER; close it before building a release" >&2
+            exit 1
+          fi
+
+          ci_repo="/tmp/veloverse-ci-$GITHUB_RUN_ID"
+          ci_snap="/workspace/ue/snap-ci-$GITHUB_RUN_ID"
+          cleanup() {
+            docker exec "$CONTAINER" rm -rf "$ci_repo" "$ci_snap" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker exec "$CONTAINER" rm -rf "$ci_repo" "$ci_snap"
+          docker exec "$CONTAINER" mkdir -p "$ci_repo"
+          docker cp . "$CONTAINER:$ci_repo"
+
+          # Hardlink snapshot of /workspace/ue/Veloverse overlaid with this exact tagged checkout,
+          # so we never mutate the live project or working tree.
+          docker exec \
+            -e CI_REPO="$ci_repo" \
+            -e CI_SNAP="$ci_snap" \
+            -e TAG="$TAG" \
+            -e REPO="$REPO" \
+            "$CONTAINER" bash -euo pipefail -c '
+              cp -al /workspace/ue/Veloverse "$CI_SNAP"
+              rm -rf "$CI_SNAP/Source" "$CI_SNAP/Config" "$CI_SNAP/Veloverse.uproject"
+              cp -a "$CI_REPO/Veloverse/Source" "$CI_SNAP/Source"
+              cp -a "$CI_REPO/Veloverse/Config" "$CI_SNAP/Config"
+              cp -a "$CI_REPO/Veloverse/Veloverse.uproject" "$CI_SNAP/Veloverse.uproject"
+              if [ -d "$CI_REPO/Veloverse/Content/Audio" ]; then
+                install -d -o ue4 -g ue4 "$CI_SNAP/Content/Audio"
+                install -o ue4 -g ue4 -m 644 "$CI_REPO"/Veloverse/Content/Audio/* "$CI_SNAP/Content/Audio/"
+              fi
+              chown -R ue4:ue4 "$CI_SNAP/Source" "$CI_SNAP/Config" "$CI_SNAP/Veloverse.uproject"
+              OC_PKG_PROJECT="$CI_SNAP" "$CI_REPO/scripts/package.sh"
+              VELOVERSE_ALLOW_UNSIGNED=1 "$CI_REPO/scripts/release.sh" "$TAG" "$REPO"
+            '
+
+          rm -rf "$RUNNER_TEMP/release"
+          docker cp "$CONTAINER:/workspace/ue/out/release/$TAG" "$RUNNER_TEMP/release"
+
+      - name: Sign manifest and publish GitHub Release
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGN_KEY_PEM: ${{ secrets.VELOVERSE_SIGN_KEY_PEM }}
         run: |
           set -euo pipefail
-          if pgrep -x UnrealEditor >/dev/null 2>&1; then
-            echo "UnrealEditor is running; close it before running a Linux release build" >&2
-            exit 1
-          fi
+          rel_dir="$RUNNER_TEMP/release"
+          ver="${TAG#v}"
+
           tmp_key=""
           cleanup() {
             if [ -n "$tmp_key" ]; then
@@ -56,20 +104,15 @@ jobs:
             tmp_key=$(mktemp)
             chmod 600 "$tmp_key"
             printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
-            export VELOVERSE_SIGN_KEY="$tmp_key"
+            sign_key="$tmp_key"
+          else
+            sign_key="$HOME/.config/veloverse/release-signing.key"
           fi
-          scripts/package.sh
-          scripts/release.sh "$TAG" "$REPO"
 
-      - name: Publish GitHub Release
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          rel_dir="/workspace/ue/out/release/$TAG"
-          ver="${TAG#v}"
+          scripts/release_sign.sh sign "$rel_dir/latest.json" "$sign_key"
+          pub=$(scripts/release_sign.sh pubkey "$sign_key")
+          scripts/release_sign.sh verify "$rel_dir/latest.json" "$pub"
+
           assets=(
             "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
             "$rel_dir/SHA256SUMS"
