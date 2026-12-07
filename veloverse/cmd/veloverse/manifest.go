@@ -87,7 +87,7 @@ func pubKeyMLDSA65() string {
 	return base64.StdEncoding.EncodeToString(embeddedPubKeyMLDSA65Bytes)
 }
 
-func newSecureHTTPClient(timeout time.Duration, allowLocalHTTP bool) *http.Client {
+func newSecureHTTPClient(timeout time.Duration, allowLocalHTTP bool, onGitHubURL func(*url.URL)) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.ResponseHeaderTimeout = 30 * time.Second
 	return &http.Client{
@@ -99,9 +99,21 @@ func newSecureHTTPClient(timeout time.Duration, allowLocalHTTP bool) *http.Clien
 			}
 			u := req.URL
 			if u.Scheme == "https" {
+				if onGitHubURL != nil && strings.EqualFold(u.Hostname(), "github.com") {
+					cp := *u
+					cp.RawQuery = ""
+					cp.Fragment = ""
+					onGitHubURL(&cp)
+				}
 				return nil
 			}
 			if allowLocalHTTP && u.Scheme == "http" && u.Hostname() == "127.0.0.1" {
+				if onGitHubURL != nil {
+					cp := *u
+					cp.RawQuery = ""
+					cp.Fragment = ""
+					onGitHubURL(&cp)
+				}
 				return nil
 			}
 			return fmt.Errorf("refusing insecure redirect to %s", u.Redacted())
@@ -132,15 +144,22 @@ func fetchAndVerifyManifest(rawURL, edPub, pqPub string, allowLocalHTTP bool) (*
 	if edPub == "" {
 		return nil, fmt.Errorf("Ed25519 verification key is empty (failing closed)")
 	}
-	client := newSecureHTTPClient(30*time.Second, allowLocalHTTP)
-	raw, finalURL, err := fetchBytesWithURL(client, rawURL, 1<<20)
+	// Track the last github.com URL before redirecting to the signed CDN (release-assets.githubusercontent.com)
+	// so appending ".sig" resolves the exact same release tag without corrupting CDN query params.
+	var resolvedBaseURL *url.URL
+	client := newSecureHTTPClient(30*time.Second, allowLocalHTTP, func(u *url.URL) {
+		resolvedBaseURL = u
+	})
+	raw, _, err := fetchBytesWithURL(client, rawURL, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
 	}
 
-	// Fetch .sig relative to the resolved finalURL (after any /releases/latest redirect) so
-	// manifest and signature cannot race across two different releases.
-	sigURL := finalURL.String() + ".sig"
+	sigBase := rawURL
+	if resolvedBaseURL != nil {
+		sigBase = resolvedBaseURL.String()
+	}
+	sigURL := sigBase + ".sig"
 	sigRaw, _, err := fetchBytesWithURL(client, sigURL, 256<<10)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest signature: %w", err)

@@ -154,6 +154,7 @@ jobs:
           fi
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
+            gh release edit "$TAG" --draft=false --repo "$REPO"
           else
             gh release create "$TAG" "${assets[@]}" \
               "${extra_flags[@]}" \

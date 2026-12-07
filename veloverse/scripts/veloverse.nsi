@@ -42,15 +42,17 @@ Section "Veloverse" SecMain
   File "/oname=veloverse.exe" "${LAUNCHER_EXE}"
 
   ; Download, verify (Ed25519 + ML-DSA-65 + SHA-256), and extract the latest Windows build.
+  ; Passing "$INSTDIR\." avoids Windows' trailing `\"` escape quirk if the user picked a drive root.
   DetailPrint "Downloading and verifying Veloverse ${VERSION}..."
-  ExecWait '"$INSTDIR\veloverse.exe" --install --dir "$INSTDIR"' $0
+  ExecWait '"$INSTDIR\veloverse.exe" --install --dir "$INSTDIR\."' $0
   IntCmp $0 0 +3
     MessageBox MB_ICONSTOP "Veloverse download/install failed (exit code $0). Check your connection and try again."
     Abort
 
   ; Epic's prerequisites (VC++ runtime), staged by BuildCookRun -prereqs inside versions/<ver>.
+  ; Use ExecShellWait "runas" so Windows prompts for UAC elevation when needed.
   IfFileExists "$INSTDIR\versions\${VERSION}\Engine\Extras\Redist\en-us\UEPrereqSetup_x64.exe" 0 +2
-    ExecWait '"$INSTDIR\versions\${VERSION}\Engine\Extras\Redist\en-us\UEPrereqSetup_x64.exe" /quiet /norestart'
+    ExecShellWait "runas" "$INSTDIR\versions\${VERSION}\Engine\Extras\Redist\en-us\UEPrereqSetup_x64.exe" "/quiet /norestart"
 
   WriteRegStr HKCU "Software\Veloverse" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse" "DisplayName" "Veloverse"
@@ -67,7 +69,15 @@ SectionEnd
 Section "Uninstall"
   Delete "$DESKTOP\Veloverse.lnk"
   RMDir /r "$SMPROGRAMS\Veloverse"
-  RMDir /r "$INSTDIR"
+  ; Remove only known Veloverse files/folders so picking a shared folder like D:\Games is safe.
+  RMDir /r "$INSTDIR\versions"
+  RMDir /r "$INSTDIR\.download"
+  Delete "$INSTDIR\veloverse.exe"
+  Delete "$INSTDIR\current.txt"
+  Delete "$INSTDIR\previous.txt"
+  Delete "$INSTDIR\.install.lock"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Veloverse"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse"
 SectionEnd

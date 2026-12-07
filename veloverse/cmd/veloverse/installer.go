@@ -40,7 +40,7 @@ func downloadParts(dlDir string, parts []Part, allowLocalHTTP bool) ([]string, e
 	if err := os.MkdirAll(dlDir, 0o755); err != nil {
 		return nil, err
 	}
-	client := newSecureHTTPClient(0, allowLocalHTTP)
+	client := newSecureHTTPClient(0, allowLocalHTTP, nil)
 	paths := make([]string, 0, len(parts))
 
 	for i, part := range parts {
