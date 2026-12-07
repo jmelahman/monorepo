@@ -441,8 +441,8 @@ private:
 	float ChaseYaw = 0.f;
 	float RainTilt = 0.f; // degrees the rain slants from ahead, eased
 	float Motion = 0.f; // 0 steady to 1 moving, eased, so changing view doesn't jump the line
-	float Wander = 0.f; // the lane wander's share: 0 in a bend or with Motion Off, 1 on a straight
 	float DirtCenterBlend = 0.f; // 0 on asphalt (right lane), 1 on dirt/unlined paths (center)
+	float TrailLaneBlend = 0.f; // 1 on concrete trails (M_Trail, 45 cm rubber shoulder -> 65 cm midpoint)
 	float SmoothFtpRatio = 0.f; // smoothed watts / FTP so trainer noise never jitters bike rock
 	float BikeLiftSm = 0.f; // low-pass bike vertical bounce (tau = 0.05s) so bars don't buzz at 17 Hz
 	float BikeJudderSm = 0.f; // low-pass bike pitch judder (tau = 0.05s)
