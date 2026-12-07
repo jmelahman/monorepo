@@ -1932,14 +1932,24 @@ def op_rebuild_ground(rebuild_grass=False):
     map (see _guard_rebuild). Saved grass types are reused: building them takes over ten
     minutes, on one core."""
     _guard_rebuild()
+    # Import large 4K/8K road fold maps one per tick and flush the render thread between them;
+    # reimporting them inside _plant_master() back-to-back with material compilation tripped
+    # UE 5.8's VulkanBindlessDescriptorManager.cpp:1269 assert.
+    for map_path in (ROAD_DIST, ROAD_FINE, ROAD_TOWN):
+        if os.path.exists(map_path):
+            _map_texture(map_path)
+            yield 15
     _plant_master()
+    yield 10
     _prop_master()
+    yield 10
     _plant_params(PLANT_LOOK)
     _plant_params(PLANT_SLUG_LOOK)
     _prop_params(PROP_LOOK)
     _tree_look()
     yield 20
     blade = _blade_master()
+    yield 10
     if rebuild_grass or not assets.does_directory_exist(f"{BLADES}/heath_low"):
         yield from _blades(blade)
     yield from _warm_grass_meshes()
