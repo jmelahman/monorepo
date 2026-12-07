@@ -14,8 +14,8 @@
 set -euo pipefail
 
 main() {
-	local MANIFEST_URL="${VELOVERSE_MANIFEST_URL:-https://veloverse.app/releases/latest.json}"
-	# Base64-encoded 32-byte Ed25519 public key for verifying veloverse.app/releases/latest.json.
+	local MANIFEST_URL="${VELOVERSE_MANIFEST_URL:-https://github.com/Veloverse/Veloverse/releases/latest/download/latest.json}"
+	# Base64-encoded 32-byte Ed25519 public key for verifying latest.json.
 	local PUBKEY_ED25519="${VELOVERSE_PUBKEY_ED25519:-YOw5bExT/1OXKZC83ECUrEIttZFNl4yee3+QZ9tbIn8=}"
 	local INSTALL_ROOT="${VELOVERSE_HOME:-$HOME/.local/share/veloverse}"
 	local BIN_DIR="${VELOVERSE_BIN_DIR:-$HOME/.local/bin}"

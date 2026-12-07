@@ -1,8 +1,8 @@
 // Non-blocking release update checker and atomic in-place upgrade launcher.
-// Fetches https://veloverse.app/releases/latest.json (plus optional Ed25519 signature in
-// latest.json.sig verified via UE's bundled OpenSSL), compares semver against ProjectVersion,
-// and hands off the actual download + atomic symlink swap to the bundled update.sh helper after
-// releasing ~/.config/Veloverse/running.lock (flock).
+// Fetches https://github.com/Veloverse/Veloverse/releases/latest/download/latest.json (plus
+// Ed25519 signature in latest.json.sig verified via UE's bundled OpenSSL), compares semver against
+// ProjectVersion, and hands off the actual download + atomic symlink swap to the bundled update.sh
+// helper after releasing ~/.config/Veloverse/running.lock (flock).
 #pragma once
 
 #include "CoreMinimal.h"

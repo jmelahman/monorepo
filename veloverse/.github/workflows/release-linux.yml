@@ -1,0 +1,86 @@
+# Linux release build and publish on the self-hosted Linux runner (scripts/linux/register-runner.sh).
+# Triggers on a v* tag push or manual workflow_dispatch. Never on pull_request: the repository is
+# public and the runner is a machine of ours.
+name: release-linux
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.9.0 or v1.0.0)
+        type: string
+        required: true
+
+permissions: {}
+
+# One Linux package at a time: the UE workspace and DDC are shared.
+concurrency:
+  group: linux-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, Linux, X64]
+    environment: release
+    permissions:
+      contents: write
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Package, split, and sign Linux release
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+          SIGN_KEY_PEM: ${{ secrets.VELOVERSE_SIGN_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          if pgrep -x UnrealEditor >/dev/null 2>&1; then
+            echo "UnrealEditor is running; close it before running a Linux release build" >&2
+            exit 1
+          fi
+          tmp_key=""
+          cleanup() {
+            if [ -n "$tmp_key" ]; then
+              rm -f "$tmp_key"
+            fi
+          }
+          trap cleanup EXIT
+          if [ -n "$SIGN_KEY_PEM" ]; then
+            tmp_key=$(mktemp)
+            chmod 600 "$tmp_key"
+            printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
+            export VELOVERSE_SIGN_KEY="$tmp_key"
+          fi
+          scripts/package.sh
+          scripts/release.sh "$TAG" "$REPO"
+
+      - name: Publish GitHub Release
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rel_dir="/workspace/ue/out/release/$TAG"
+          ver="${TAG#v}"
+          assets=(
+            "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
+            "$rel_dir/SHA256SUMS"
+            "$rel_dir/latest.json"
+            "$rel_dir/latest.json.sig"
+          )
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --repo "$REPO" \
+              --title "Veloverse $ver" \
+              --notes-file "$rel_dir/NOTES.md"
+          fi

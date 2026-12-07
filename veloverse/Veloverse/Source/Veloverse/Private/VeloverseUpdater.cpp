@@ -27,8 +27,9 @@ THIRD_PARTY_INCLUDES_END
 
 namespace
 {
-constexpr const TCHAR* DefaultManifestUrl = TEXT("https://veloverse.app/releases/latest.json");
-// Base64-encoded 32-byte Ed25519 public key for verifying veloverse.app/releases/latest.json.
+constexpr const TCHAR* DefaultManifestUrl =
+    TEXT("https://github.com/Veloverse/Veloverse/releases/latest/download/latest.json");
+// Base64-encoded 32-byte Ed25519 public key for verifying latest.json.
 constexpr const TCHAR* EmbeddedPubKeyEd25519 = TEXT("YOw5bExT/1OXKZC83ECUrEIttZFNl4yee3+QZ9tbIn8=");
 
 #if PLATFORM_LINUX
