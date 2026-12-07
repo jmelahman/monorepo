@@ -6,8 +6,10 @@ Builds Veloverse for Windows on the self-hosted runner (.ai/windows-build.md).
 -Mode compile builds the game module (Win64 Development) straight from the checkout; it needs
 only the engine and Visual Studio, no Content.
 
--Mode package pulls Content from R2 into $env:VELOVERSE_WORK\Veloverse (default C:\veloverse;
-later runs fetch changes only), lays this checkout's Source, Config, .uproject, cursors, icon font
+-Mode package mirrors Content from the host's read-only virtiofs share ($env:CONTENT_SHARE,
+default V:\) into $env:VELOVERSE_WORK\Veloverse\Content (default C:\veloverse; later runs copy
+changes only), or pulls it from R2 when R2_ENV names a credentials file, or else uses the Content
+already there. It then lays this checkout's Source, Config, .uproject, cursors, icon font
 and audio over it the way package_snapshot.sh does, then BuildCookRun -platform=Win64 archives
 the game to $env:VELOVERSE_WORK\out\<version>\Windows and makensis wraps it in
 Veloverse-Setup-<version>.exe beside it.
@@ -15,6 +17,7 @@ Veloverse-Setup-<version>.exe beside it.
 Runner environment (the runner's .env file or the machine's environment):
   UE_ROOT         the engine, holding Engine\Build\BatchFiles (default C:\Program Files\Epic Games\UE_5.8)
   VELOVERSE_WORK  the persistent workspace (default C:\veloverse)
+  CONTENT_SHARE   the host's Content, mounted read-only (default V:\)
   R2_ENV          the R2 credentials file, KEY=VALUE lines as r2_sync.sh reads them
                   (default %USERPROFILE%\.config\opencycle\r2.env). Use a read-only key.
 #>
@@ -54,10 +57,18 @@ $Proj = Join-Path $Work 'Veloverse'
 $Out = Join-Path $Work "out\$Version"
 New-Item -ItemType Directory -Force -Path $Proj, (Join-Path $Work 'ddc') | Out-Null
 
-# R2 -> the workspace. rclone reads the remote from the environment, so the key never reaches a
-# config file or the log.
+# The host's share comes first: R2 was retired on 5 Dec. robocopy /MIR copies only changed files and
+# drops ones deleted on the host; the overlay below puts the checkout's files back.
+$share = if ($env:CONTENT_SHARE) { $env:CONTENT_SHARE } else { 'V:\' }
 $envFile = if ($env:R2_ENV) { $env:R2_ENV } else { Join-Path $HOME '.config\opencycle\r2.env' }
-if (Test-Path $envFile) {
+if (Test-Path (Join-Path $share 'World')) {
+	Write-Host "== mirror Content from $share"
+	robocopy $share "$Proj\Content" /MIR /MT:16 /R:2 /W:5 /NJH /NFL /NDL /NP
+	if ($LASTEXITCODE -ge 8) { throw "robocopy Content from $share failed with $LASTEXITCODE" }
+	$global:LASTEXITCODE = 0
+} elseif (Test-Path $envFile) {
+	# R2 -> the workspace. rclone reads the remote from the environment, so the key never reaches a
+	# config file or the log.
 	$r2 = @{}
 	foreach ($line in Get-Content $envFile) {
 		if ($line -match '^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$') { $r2[$Matches[1]] = $Matches[2].Trim().Trim('"', "'") }
@@ -83,7 +94,7 @@ if (Test-Path $envFile) {
 } elseif (Test-Path "$Proj\Content") {
 	Write-Host "== skipping R2 pull (no $envFile; using local $Proj\Content)"
 } else {
-	throw "no R2 credentials at $envFile and no local Content at $Proj\Content"
+	throw "no Content share at $share, no R2 credentials at $envFile and no local Content at $Proj\Content"
 }
 
 # The checkout over it. /MIR on Source so a file deleted in git leaves the build too.
