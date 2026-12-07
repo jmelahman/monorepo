@@ -50,7 +50,7 @@ jobs:
 
           # Run an ephemeral UE container mounting this exact tagged checkout read-only,
           # the shared UE project cache (/workspace/ue), and the DDC volume (/workspace/ddc).
-          docker run --rm \
+          docker run --rm --user root \
             -v "$GITHUB_WORKSPACE:/workspace/veloverse:ro" \
             -v "$UE_DIR:/workspace/ue" \
             -v "$UE_DDC:/workspace/ddc" \
