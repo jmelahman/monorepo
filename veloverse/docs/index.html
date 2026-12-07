@@ -243,10 +243,22 @@ button { font: inherit; color: inherit; }
   gap: 0.75rem;
   margin-top: 0.9rem;
 }
-.hero-note {
-  font-size: 0.82rem;
+.hero-alt {
+  margin-top: 0.75rem;
+  font-size: 0.84rem;
   color: var(--muted);
 }
+.hero-alt a, .hero-alt button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: rgba(243, 241, 234, 0.82);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.hero-alt a:hover, .hero-alt button:hover { color: var(--ink); }
+[hidden] { display: none !important; }
 .loop-toggle {
   flex-shrink: 0;
   min-height: 36px;
@@ -575,18 +587,36 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
           Clip into a Bluetooth smart trainer or ride with a keyboard across five connected islands—from lakefront city trails and coastal cliffs to alpine cols and snow passes.
         </p>
 
-        <div class="install-bar" role="region" aria-label="Linux install command">
-          <code data-install-cmd>curl -fsSL https://veloverse.app/install.sh | sh</code>
-          <button class="install-copy" type="button" data-copy-btn>Copy</button>
+        <!-- Linux primary: curl | sh front and center -->
+        <div id="hero-linux">
+          <div class="install-bar" role="region" aria-label="Linux install command">
+            <code data-install-cmd>curl -fsSL https://veloverse.app/install.sh | sh</code>
+            <button class="install-copy" type="button" data-copy-btn>Copy</button>
+          </div>
+          <div class="hero-actions">
+            <button class="btn btn-glass" type="button" data-open-teaser>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+              Watch trailer
+            </button>
+            <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
+          </div>
+          <p class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest">Download for Windows</a></p>
         </div>
 
-        <div class="hero-actions">
-          <button class="btn btn-primary" type="button" id="open-teaser">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-            Watch trailer
-          </button>
-          <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse/releases/latest">Windows installer</a>
-          <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
+        <!-- Windows primary: big primary Download button, no curl pipe -->
+        <div id="hero-windows" hidden>
+          <div class="hero-actions" style="margin-top:0">
+            <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases/latest">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+              Download for Windows
+            </a>
+            <button class="btn btn-glass" type="button" data-open-teaser>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+              Watch trailer
+            </button>
+            <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
+          </div>
+          <p class="hero-alt">Windows 10/11 (x64) · <button type="button" id="show-linux">Install on Linux</button></p>
         </div>
       </div>
 
@@ -802,6 +832,19 @@ document.addEventListener("keydown", e => {
 });
 schedule();
 
+// OS-aware primary install CTA (Windows gets primary Download button; Linux gets curl | sh)
+const isWindows = /Win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent);
+const heroLinux = document.getElementById("hero-linux");
+const heroWindows = document.getElementById("hero-windows");
+if (isWindows) {
+  heroLinux.hidden = true;
+  heroWindows.hidden = false;
+}
+document.getElementById("show-linux").addEventListener("click", () => {
+  heroWindows.hidden = true;
+  heroLinux.hidden = false;
+});
+
 // Teaser modal
 const modal = document.getElementById("teaser-modal");
 const teaserVid = document.getElementById("teaser-video");
@@ -810,7 +853,7 @@ function openTeaser() {
   teaserVid.currentTime = 0;
   teaserVid.play().catch(() => {});
 }
-document.getElementById("open-teaser").addEventListener("click", openTeaser);
+document.querySelectorAll("[data-open-teaser]").forEach(el => el.addEventListener("click", openTeaser));
 document.getElementById("close-teaser").addEventListener("click", () => modal.close());
 modal.addEventListener("click", e => { if (e.target === modal) modal.close(); });
 modal.addEventListener("close", () => teaserVid.pause());
