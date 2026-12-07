@@ -498,6 +498,47 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   color: var(--muted);
 }
 
+/* Sunset Finale */
+.finale {
+  position: relative;
+  border-top: 1px solid var(--line);
+  padding: clamp(4.5rem, 9vw, 7rem) 0;
+  text-align: center;
+  overflow: hidden;
+  isolation: isolate;
+}
+.finale-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.34;
+  z-index: -2;
+}
+.finale-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(10, 14, 12, 0.38), rgba(10, 14, 12, 0.94) 76%);
+  z-index: -1;
+}
+.finale h2 {
+  margin: 0.35rem 0 0.85rem;
+  font: 500 clamp(2.6rem, 5.5vw, 4.4rem)/0.98 var(--display);
+  font-variation-settings: "opsz" 72, "SOFT" 40;
+}
+.finale p {
+  margin: 0 auto 1.75rem;
+  max-width: 48ch;
+  color: rgba(243, 241, 234, 0.84);
+}
+.finale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
 /* Footer */
 footer {
   border-top: 1px solid var(--line);
@@ -689,6 +730,24 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
       </div>
     </div>
   </section>
+
+  <section class="finale">
+    <img class="finale-bg" src="img/mood-sunset.jpg" alt="" aria-hidden="true" loading="lazy">
+    <div class="finale-scrim" aria-hidden="true"></div>
+    <div class="wrap">
+      <span class="eyebrow">Free &amp; Open Source</span>
+      <h2>Ride Veloverse.</h2>
+      <p>MIT licensed with no subscriptions. Ride on Linux or Windows with a Bluetooth smart trainer or keyboard.</p>
+      <div class="finale-actions">
+        <a class="btn btn-primary" href="#top" id="finale-download">Get Veloverse</a>
+        <button class="btn btn-glass" type="button" data-open-teaser>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+          Watch trailer
+        </button>
+        <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer>
@@ -830,6 +889,9 @@ const heroWindows = document.getElementById("hero-windows");
 if (isWindows) {
   heroLinux.hidden = true;
   heroWindows.hidden = false;
+  const finaleDl = document.getElementById("finale-download");
+  finaleDl.href = "https://github.com/Veloverse/Veloverse/releases/latest";
+  finaleDl.textContent = "Download for Windows";
 }
 document.getElementById("show-linux").addEventListener("click", () => {
   heroWindows.hidden = true;
