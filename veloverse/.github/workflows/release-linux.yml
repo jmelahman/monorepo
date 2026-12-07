@@ -48,31 +48,42 @@ jobs:
             exit 1
           fi
 
-          # Run an ephemeral UE container mounting this exact tagged checkout read-only,
-          # the shared UE project cache (/workspace/ue), and the DDC volume (/workspace/ddc).
+          # Stage this tagged checkout under $UE_DIR (already shared between host & Docker daemon,
+          # avoiding systemd PrivateTmp/namespace visibility issues with $GITHUB_WORKSPACE).
+          host_repo="$UE_DIR/ci-repo-$GITHUB_RUN_ID"
+          cleanup() {
+            rm -rf "$host_repo"
+          }
+          trap cleanup EXIT
+          rm -rf "$host_repo"
+          mkdir -p "$host_repo"
+          tar --exclude='.git' -cf - . | tar -xf - -C "$host_repo"
+
+          # Run an ephemeral UE container mounting the shared UE project cache (/workspace/ue)
+          # and the DDC volume (/workspace/ddc).
           docker run --rm --user root \
-            -v "$GITHUB_WORKSPACE:/workspace/veloverse:ro" \
             -v "$UE_DIR:/workspace/ue" \
             -v "$UE_DDC:/workspace/ddc" \
             -e TAG="$TAG" \
             -e REPO="$REPO" \
             -e RUN_ID="$GITHUB_RUN_ID" \
             "$UE_IMAGE" bash -euo pipefail -c '
+              ci_repo="/workspace/ue/ci-repo-$RUN_ID"
               ci_snap="/workspace/ue/snap-ci-$RUN_ID"
               trap "rm -rf \"$ci_snap\"" EXIT
               rm -rf "$ci_snap"
               cp -al /workspace/ue/Veloverse "$ci_snap"
               rm -rf "$ci_snap/Source" "$ci_snap/Config" "$ci_snap/Veloverse.uproject"
-              cp -a /workspace/veloverse/Veloverse/Source "$ci_snap/Source"
-              cp -a /workspace/veloverse/Veloverse/Config "$ci_snap/Config"
-              cp -a /workspace/veloverse/Veloverse/Veloverse.uproject "$ci_snap/Veloverse.uproject"
-              if [ -d /workspace/veloverse/Veloverse/Content/Audio ]; then
+              cp -a "$ci_repo/Veloverse/Source" "$ci_snap/Source"
+              cp -a "$ci_repo/Veloverse/Config" "$ci_snap/Config"
+              cp -a "$ci_repo/Veloverse/Veloverse.uproject" "$ci_snap/Veloverse.uproject"
+              if [ -d "$ci_repo/Veloverse/Content/Audio" ]; then
                 install -d -o ue4 -g ue4 "$ci_snap/Content/Audio"
-                install -o ue4 -g ue4 -m 644 /workspace/veloverse/Veloverse/Content/Audio/* "$ci_snap/Content/Audio/"
+                install -o ue4 -g ue4 -m 644 "$ci_repo"/Veloverse/Content/Audio/* "$ci_snap/Content/Audio/"
               fi
               chown -R ue4:ue4 "$ci_snap/Source" "$ci_snap/Config" "$ci_snap/Veloverse.uproject"
-              OC_PKG_PROJECT="$ci_snap" /workspace/veloverse/scripts/package.sh
-              VELOVERSE_ALLOW_UNSIGNED=1 /workspace/veloverse/scripts/release.sh "$TAG" "$REPO"
+              OC_PKG_PROJECT="$ci_snap" "$ci_repo/scripts/package.sh"
+              VELOVERSE_ALLOW_UNSIGNED=1 "$ci_repo/scripts/release.sh" "$TAG" "$REPO"
             '
 
       - name: Sign manifest and publish GitHub Release
