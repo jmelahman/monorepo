@@ -33,6 +33,7 @@
       gh
       git
       gnutar
+      go
       openssl
       procps
       python3

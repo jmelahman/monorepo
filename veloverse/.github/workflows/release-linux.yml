@@ -104,11 +104,18 @@ jobs:
           pub=$(scripts/release_sign.sh pubkey "$sign_key")
           scripts/release_sign.sh verify "$rel_dir/latest.json" "$pub"
 
+          # Build the static zero-dependency Go launcher/updater binary.
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath -ldflags="-s -w" \
+            -o "$rel_dir/veloverse-linux-x86_64" \
+            ./cmd/veloverse
+
           assets=(
             "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
             "$rel_dir/SHA256SUMS"
             "$rel_dir/latest.json"
             "$rel_dir/latest.json.sig"
+            "$rel_dir/veloverse-linux-x86_64"
           )
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber

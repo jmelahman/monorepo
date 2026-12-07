@@ -376,11 +376,16 @@ bool FVeloverseUpdater::LaunchUpgrade()
 	FPaths::CollapseRelativeDirectories(Norm);
 	Norm.RemoveFromEnd(TEXT("/"));
 
-	const FString Script = Norm / TEXT("update.sh");
+	// Prefer the static Go updater binary (veloverse-updater), falling back to update.sh.
+	FString UpdaterBin = Norm / TEXT("veloverse-updater");
+	if (!FPaths::FileExists(UpdaterBin))
+	{
+		UpdaterBin = Norm / TEXT("update.sh");
+	}
 	const FString Parent = FPaths::GetPath(Norm);
 	const bool bVersionedInstall = FPaths::GetCleanFilename(Parent) == TEXT("versions");
 
-	if (!bVersionedInstall || !FPaths::FileExists(Script))
+	if (!bVersionedInstall || !FPaths::FileExists(UpdaterBin))
 	{
 		StatusText = TEXT("Manual install detected — download latest release from browser");
 		if (!NotesUrl.IsEmpty())
@@ -395,8 +400,8 @@ bool FVeloverseUpdater::LaunchUpgrade()
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(UpdateLogPath), true);
 	const FString LockPath = LockFilePath();
 
-	// Spawn update.sh directly via fork + setsid + execv (no shell quoting or UE arg splitting).
-	const FTCHARToUTF8 ScriptUtf8(*Script);
+	// Spawn updater directly via fork + setsid + execv (no shell quoting or UE arg splitting).
+	const FTCHARToUTF8 ScriptUtf8(*UpdaterBin);
 	const FTCHARToUTF8 RootUtf8(*InstallRoot);
 	const FTCHARToUTF8 LockUtf8(*LockPath);
 	const FTCHARToUTF8 LogUtf8(*UpdateLogPath);
@@ -430,7 +435,7 @@ bool FVeloverseUpdater::LaunchUpgrade()
 
 	State = EVeloverseUpdateState::Launching;
 	StatusText = FString::Printf(TEXT("Upgrading to v%s..."), *LatestVersion);
-	UE_LOG(LogTemp, Display, TEXT("UPDATER spawned %s (pid %d); exiting for atomic swap"), *Script, (int32)Pid);
+	UE_LOG(LogTemp, Display, TEXT("UPDATER spawned %s (pid %d); exiting for atomic swap"), *UpdaterBin, (int32)Pid);
 	FPlatformMisc::RequestExit(false);
 	return true;
 #else
