@@ -143,7 +143,7 @@ $idx = 0
 $baseUrl = "https://github.com/Veloverse/Veloverse/releases/download/$Version"
 try {
 	while ($inStream.Position -lt $inStream.Length) {
-		$suffix = "{0}{1}" -f [char](97 + [math]::Floor($idx / 26)), [char](97 + ($idx % 26))
+		$suffix = "{0}{1}" -f [char](97 + [int][math]::Floor($idx / 26)), [char](97 + ($idx % 26))
 		$pName = "$zipName.part-$suffix"
 		$pPath = Join-Path $partsDir $pName
 		$outStream = [System.IO.File]::Create($pPath)
