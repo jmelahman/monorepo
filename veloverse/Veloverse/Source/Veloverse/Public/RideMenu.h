@@ -12,6 +12,7 @@
 #include "Blueprint/UserWidget.h"
 #include "RideRecord.h"
 #include "Styling/SlateBrush.h"
+#include "VeloverseUpdater.h"
 #include "Workout.h"
 #include "RideMenu.generated.h"
 
@@ -314,6 +315,7 @@ private:
 		IoStatusTimer = Seconds;
 	}
 	FString Version;
+	FVeloverseUpdater Updater;
 	static bool bRoutesNext; // "Ride another route": the next start screen opens on the routes
 
 	ARidePlayerController* Controller() const;

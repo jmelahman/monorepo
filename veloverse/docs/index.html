@@ -879,6 +879,79 @@ dialog video {
   cursor: pointer;
 }
 .modal-close:hover { background: var(--surface-2); }
+#download-modal {
+  max-width: 640px;
+  width: min(92vw, 640px);
+  border: 1px solid var(--line-hi);
+  border-radius: 20px;
+  padding: 2rem;
+  background: rgba(18, 24, 21, 0.96);
+  color: var(--ink);
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.65);
+  overflow: visible;
+}
+#download-modal::backdrop {
+  background: rgba(7, 10, 9, 0.78);
+  backdrop-filter: blur(8px);
+}
+#download-modal h3 {
+  font: 600 1.65rem/1.15 var(--display);
+  margin: 0.35rem 0 0.75rem;
+}
+#download-modal p {
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.55;
+  margin: 0 0 1rem;
+}
+.cmd-box {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: rgba(8, 12, 10, 0.85);
+  border: 1px solid var(--line-hi);
+  margin: 0.75rem 0 1.15rem;
+}
+.cmd-box code {
+  flex: 1;
+  font: 500 0.88rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--gold);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.cmd-copy {
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-hi);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  font: 500 0.8rem/1 var(--text);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.cmd-copy:hover { background: rgba(255, 255, 255, 0.16); }
+.dl-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0 0 1.25rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.dl-meta div {
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+}
+.dl-meta b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 0.15rem; }
+.dl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
 @keyframes modalIn {
   from { opacity: 0; transform: translateY(10px) scale(0.98); }
   to { opacity: 1; transform: none; }
@@ -921,7 +994,7 @@ dialog video {
       <a href="#cockpit">Training</a>
       <a href="#play">Play</a>
     </div>
-    <a class="btn btn-glass nav-cta" href="https://github.com/Veloverse">GitHub</a>
+    <button class="btn btn-primary nav-cta" type="button" data-open-download>Download</button>
   </div>
 </nav>
 
@@ -942,11 +1015,13 @@ dialog video {
           Cross bridges between five islands—from lakefront city trails and cliffside coast roads to alpine cols and snow passes.
         </p>
         <div class="hero-actions">
-          <button class="btn btn-primary" type="button" id="open-teaser">
+          <button class="btn btn-primary" type="button" data-open-download>
+            Download for Linux
+          </button>
+          <button class="btn btn-glass" type="button" id="open-teaser">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
             Watch the teaser
           </button>
-          <a class="btn btn-glass" href="#world">Explore the islands</a>
         </div>
       </div>
       <button class="loop-toggle" type="button" id="loop-toggle" aria-pressed="false">
@@ -1162,7 +1237,8 @@ dialog video {
         <span class="chip">Keyboard Playable</span>
       </div>
       <div class="finale-actions">
-        <a class="btn btn-primary" href="https://github.com/Veloverse">View source on GitHub</a>
+        <button class="btn btn-primary" type="button" data-open-download>Download for Linux</button>
+        <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">View source on GitHub</a>
         <button class="btn btn-glass" type="button" id="open-teaser-2">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
           Watch the teaser
@@ -1184,6 +1260,27 @@ dialog video {
   <video id="teaser-video" controls playsinline preload="none" poster="img/hero-poster.jpg">
     <source src="media/teaser-720p.mp4" type="video/mp4">
   </video>
+</dialog>
+
+<dialog id="download-modal" aria-label="Download and install Veloverse">
+  <button class="modal-close" type="button" id="close-download">Close (Esc)</button>
+  <span class="eyebrow">Linux x86-64 · Vulkan</span>
+  <h3>Install Veloverse</h3>
+  <p>Installs into <code>~/.local/share/veloverse</code> with a <code>veloverse</code> command, desktop launcher, SHA-256 verification, and built-in atomic in-place upgrades.</p>
+  <div class="cmd-box">
+    <code id="install-cmd">curl -fsSL https://veloverse.app/install.sh | bash</code>
+    <button class="cmd-copy" type="button" id="copy-install">Copy</button>
+  </div>
+  <div class="dl-meta">
+    <div><b>In-place upgrades</b>Upgrade from the main menu or run <code>veloverse --update</code> (<code>--rollback</code> to revert).</div>
+    <div><b>Your rides stay safe</b>Profiles, rides, workouts, and segment bests live in <code>~/.config/Veloverse</code>.</div>
+    <div><b>Requirements</b>Linux x86-64, Vulkan GPU, <code>python3</code>/<code>curl</code>/<code>xz</code>, and ~12 GB free during install.</div>
+    <div><b>Windows</b>Native Windows installer arrives with 1.0.</div>
+  </div>
+  <div class="dl-actions">
+    <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases">GitHub Releases</a>
+    <a class="btn btn-glass" href="install.sh">Inspect install.sh</a>
+  </div>
 </dialog>
 
 <script>
@@ -1427,6 +1524,25 @@ document.getElementById("open-teaser-2").addEventListener("click", openTeaser);
 document.getElementById("close-teaser").addEventListener("click", () => modal.close());
 modal.addEventListener("click", e => { if (e.target === modal) modal.close(); });
 modal.addEventListener("close", () => teaserVid.pause());
+
+// Download Modal
+const dlModal = document.getElementById("download-modal");
+document.querySelectorAll("[data-open-download]").forEach(el => {
+  el.addEventListener("click", () => dlModal.showModal());
+});
+document.getElementById("close-download").addEventListener("click", () => dlModal.close());
+dlModal.addEventListener("click", e => { if (e.target === dlModal) dlModal.close(); });
+const copyBtn = document.getElementById("copy-install");
+copyBtn.addEventListener("click", async () => {
+  const cmd = document.getElementById("install-cmd").textContent;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    copyBtn.textContent = "Copied!";
+    setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+  } catch {
+    copyBtn.textContent = "Select & copy";
+  }
+});
 </script>
 </body>
 </html>

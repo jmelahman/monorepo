@@ -473,7 +473,24 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			M->Show(ERideMenuPage::Summary);
 		};
 	}
-	P.Text(120.f, 1040.f, TEXT("Veloverse ") + Version, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
+	const FString VerLabel = TEXT("Veloverse ") + Version;
+	P.Text(120.f, 1040.f, VerLabel, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
+	if (Updater.HasUpdate())
+	{
+		const float VerRight = 120.f + P.Width(VerLabel, P.Font("Medium", 14.f)) + 20.f;
+		const FString UpLabel = FString::Printf(TEXT("Upgrade to v%s & Restart"), *Updater.GetLatestVersion());
+		const float UpW = C.ButtonWidth(UpLabel, 14.f, true, 16.f);
+		C.Button(TEXT("start_upgrade"), VerRight, 1018.f, UpW, 34.f, UpLabel, EButton::Primary,
+		         [M] { M->Updater.LaunchUpgrade(); }, Icons::Arrow, 14.f, false, 10.f);
+		if (!Updater.GetNotesUrl().IsEmpty())
+		{
+			const float NotesW = C.ButtonWidth(TEXT("Release notes"), 14.f, true, 14.f);
+			const FString NotesUrl = Updater.GetNotesUrl();
+			C.Button(TEXT("start_upgrade_notes"), VerRight + UpW + 10.f, 1018.f, NotesW, 34.f, TEXT("Release notes"),
+			         EButton::Outline, [NotesUrl] { FPlatformProcess::LaunchURL(*NotesUrl, nullptr, nullptr); },
+			         Icons::Globe, 14.f, false, 10.f);
+		}
+	}
 }
 
 // ---- Choosing a route ----------------------------------------------------------------------------
@@ -1728,15 +1745,49 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       P.Font("Medium", 17.f), Soft, 3);
 		Y += 78.f;
 
-		// Quick links to documentation / graphics tuning guide and GitHub repository.
+		// Quick links to documentation / graphics tuning guide, GitHub repository, and in-place updates.
 		const float BtnGap = 14.f;
 		const float DocsW = C.ButtonWidth(TEXT("Documentation & tuning guide"), 16.f, true, 22.f);
 		const float GhW = C.ButtonWidth(TEXT("GitHub repository"), 16.f, true, 22.f);
+		const bool bHasUp = Updater.HasUpdate();
+		const bool bRidingNow = Pawn && Pawn->bStarted;
+		const FString UpBtnLabel = bHasUp
+		                               ? (bRidingNow ? TEXT("Finish ride to upgrade")
+		                                             : FString::Printf(TEXT("Upgrade to v%s"), *Updater.GetLatestVersion()))
+		                               : TEXT("Check for updates");
+		const float UpW = C.ButtonWidth(UpBtnLabel, 16.f, true, 22.f);
 		C.Button(TEXT("cred_docs"), Left, Y, DocsW, 48.f, TEXT("Documentation & tuning guide"), EButton::Primary,
 		         [] { FPlatformProcess::LaunchURL(DocsUrl, nullptr, nullptr); }, Icons::Globe, 16.f, false, 12.f);
 		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 48.f, TEXT("GitHub repository"), EButton::Outline,
 		         [] { FPlatformProcess::LaunchURL(GithubUrl, nullptr, nullptr); }, Icons::Arrow, 16.f, false, 12.f);
-		Y += 78.f;
+		C.Button(
+		    TEXT("cred_update"), Left + DocsW + BtnGap + GhW + BtnGap, Y, UpW, 48.f, UpBtnLabel,
+		    (bHasUp && !bRidingNow) ? EButton::Primary : EButton::Outline,
+		    [M, bHasUp, bRidingNow]
+		    {
+			    if (bHasUp)
+			    {
+				    if (!bRidingNow)
+				    {
+					    M->Updater.LaunchUpgrade();
+				    }
+			    }
+			    else
+			    {
+				    M->Updater.CheckForUpdates(M->Version);
+			    }
+		    },
+		    Icons::Arrow, 16.f, false, 12.f);
+		Y += 64.f;
+		if (!Updater.GetStatusText().IsEmpty())
+		{
+			P.Text(Left, Y + 12.f, Updater.GetStatusText(), P.Font("Medium", 14.f), Muted);
+			Y += 26.f;
+		}
+		else
+		{
+			Y += 14.f;
+		}
 
 		struct FCreditRow
 		{

@@ -108,7 +108,7 @@ Invoke-Checked 'BuildCookRun Win64' {
 		-nop4 -utf8output -unattended -ubtargs=-NoUBA
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
-Copy-Item -Force "$Repo\docs\release-notes.md" "$Out\Windows\README.md"
+Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
 
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
 if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }

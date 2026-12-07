@@ -45,6 +45,10 @@ void URideMenu::NativeOnInitialized()
 	{
 		Version = TEXT("dev");
 	}
+	Updater.AcquireRunningLock();
+#if !WITH_EDITOR
+	Updater.CheckForUpdates(Version);
+#endif
 	ReadMap();
 }
 
