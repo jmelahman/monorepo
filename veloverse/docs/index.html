@@ -502,7 +502,24 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
-  margin-top: 2rem;
+  margin-top: 1.5rem;
+}
+.stats-sec {
+  padding-top: clamp(2rem, 4vw, 3rem);
+}
+.stats-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
+}
+.stats-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .metric-card {
   padding: 1.25rem 1.35rem;
@@ -743,10 +760,10 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
     <div class="wrap">
       <div class="sec-head">
         <div>
-          <span class="eyebrow">Workouts, Companion App &amp; Analytics</span>
-          <h2>Train smarter, track every ride.</h2>
+          <span class="eyebrow">Smart Trainer &amp; Zero-Install Companion App</span>
+          <h2>Structured ERG workouts.</h2>
         </div>
-        <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO/MRC workouts and built-in training analytics.</p>
+        <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO/MRC workouts and live interval controls.</p>
       </div>
 
       <div class="cockpit-stage">
@@ -761,6 +778,22 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
           </div>
           <p class="phone-cap">Zero-install companion app — Wi-Fi bike computer, ERG remote, and Bluetooth bridge for trainers and HR straps.</p>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="stats-sec" id="stats">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">Built-In Training Analytics</span>
+          <h2>Track your progress.</h2>
+        </div>
+        <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, island completion, and timed climb PRs — no subscription or cloud lock-in.</p>
+      </div>
+
+      <div class="stats-frame">
+        <img src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, islands ridden, and timed climb bests" loading="lazy">
       </div>
 
       <div class="metrics-grid">
