@@ -2,8 +2,9 @@
 
 # Self-hosted Linux GitHub Actions runner for Veloverse/Veloverse releases
 # (veloverse/.github/workflows/release-linux.yml). Runs as jamison so it can
-# reach rootless Docker (`kanban-opencycle-unreal-cont`) and the host's Ed25519
-# release signing key (~/.config/veloverse/release-signing.key).
+# reach rootless Docker (`ghcr.io/jmelahman/unreal-devcontainer:latest`),
+# `/home/jamison/.cache/opencycle`, and the host's Ed25519 release signing key
+# (~/.config/veloverse/release-signing.key).
 #
 # One-time setup before `nixos-rebuild switch`:
 #   veloverse/scripts/linux/register-runner.sh
@@ -20,7 +21,9 @@
     extraLabels = [ "X64" ];
     extraEnvironment = {
       DOCKER_HOST = "unix:///run/user/1000/docker.sock";
-      VELOVERSE_UE_CONTAINER = "kanban-opencycle-unreal-cont";
+      VELOVERSE_UE_IMAGE = "ghcr.io/jmelahman/unreal-devcontainer:latest";
+      VELOVERSE_UE_DIR = "/home/jamison/.cache/opencycle";
+      VELOVERSE_UE_DDC_VOLUME = "opencycle-ue-ddc";
     };
     extraPackages = with pkgs; [
       coreutils
@@ -30,6 +33,7 @@
       git
       gnutar
       openssl
+      procps
       python3
       xz
     ];

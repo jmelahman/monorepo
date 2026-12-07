@@ -16,7 +16,7 @@ on:
 
 permissions: {}
 
-# One Linux package at a time: the UE container and DDC are shared.
+# One Linux package at a time: the UE project cache and DDC are shared.
 concurrency:
   group: linux-release
   cancel-in-progress: false
@@ -38,59 +38,53 @@ jobs:
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           REPO: ${{ github.repository }}
-          CONTAINER: ${{ env.VELOVERSE_UE_CONTAINER || 'kanban-opencycle-unreal-cont' }}
+          UE_IMAGE: ${{ env.VELOVERSE_UE_IMAGE || 'ghcr.io/jmelahman/unreal-devcontainer:latest' }}
+          UE_DIR: ${{ env.VELOVERSE_UE_DIR || '/home/jamison/.cache/opencycle' }}
+          UE_DDC: ${{ env.VELOVERSE_UE_DDC_VOLUME || 'opencycle-ue-ddc' }}
         run: |
           set -euo pipefail
-          if docker exec "$CONTAINER" pgrep -x UnrealEditor >/dev/null 2>&1; then
-            echo "UnrealEditor is running inside $CONTAINER; close it before building a release" >&2
+          if pgrep -x UnrealEditor >/dev/null 2>&1; then
+            echo "UnrealEditor is running; close it before building a release" >&2
             exit 1
           fi
 
-          ci_repo="/tmp/veloverse-ci-$GITHUB_RUN_ID"
-          ci_snap="/workspace/ue/snap-ci-$GITHUB_RUN_ID"
-          cleanup() {
-            docker exec "$CONTAINER" rm -rf "$ci_repo" "$ci_snap" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-
-          docker exec "$CONTAINER" rm -rf "$ci_repo" "$ci_snap"
-          docker exec "$CONTAINER" mkdir -p "$ci_repo"
-          docker cp . "$CONTAINER:$ci_repo"
-
-          # Hardlink snapshot of /workspace/ue/Veloverse overlaid with this exact tagged checkout,
-          # so we never mutate the live project or working tree.
-          docker exec \
-            -e CI_REPO="$ci_repo" \
-            -e CI_SNAP="$ci_snap" \
+          # Run an ephemeral UE container mounting this exact tagged checkout read-only,
+          # the shared UE project cache (/workspace/ue), and the DDC volume (/workspace/ddc).
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace/veloverse:ro" \
+            -v "$UE_DIR:/workspace/ue" \
+            -v "$UE_DDC:/workspace/ddc" \
             -e TAG="$TAG" \
             -e REPO="$REPO" \
-            "$CONTAINER" bash -euo pipefail -c '
-              cp -al /workspace/ue/Veloverse "$CI_SNAP"
-              rm -rf "$CI_SNAP/Source" "$CI_SNAP/Config" "$CI_SNAP/Veloverse.uproject"
-              cp -a "$CI_REPO/Veloverse/Source" "$CI_SNAP/Source"
-              cp -a "$CI_REPO/Veloverse/Config" "$CI_SNAP/Config"
-              cp -a "$CI_REPO/Veloverse/Veloverse.uproject" "$CI_SNAP/Veloverse.uproject"
-              if [ -d "$CI_REPO/Veloverse/Content/Audio" ]; then
-                install -d -o ue4 -g ue4 "$CI_SNAP/Content/Audio"
-                install -o ue4 -g ue4 -m 644 "$CI_REPO"/Veloverse/Content/Audio/* "$CI_SNAP/Content/Audio/"
+            -e RUN_ID="$GITHUB_RUN_ID" \
+            "$UE_IMAGE" bash -euo pipefail -c '
+              ci_snap="/workspace/ue/snap-ci-$RUN_ID"
+              trap "rm -rf \"$ci_snap\"" EXIT
+              rm -rf "$ci_snap"
+              cp -al /workspace/ue/Veloverse "$ci_snap"
+              rm -rf "$ci_snap/Source" "$ci_snap/Config" "$ci_snap/Veloverse.uproject"
+              cp -a /workspace/veloverse/Veloverse/Source "$ci_snap/Source"
+              cp -a /workspace/veloverse/Veloverse/Config "$ci_snap/Config"
+              cp -a /workspace/veloverse/Veloverse/Veloverse.uproject "$ci_snap/Veloverse.uproject"
+              if [ -d /workspace/veloverse/Veloverse/Content/Audio ]; then
+                install -d -o ue4 -g ue4 "$ci_snap/Content/Audio"
+                install -o ue4 -g ue4 -m 644 /workspace/veloverse/Veloverse/Content/Audio/* "$ci_snap/Content/Audio/"
               fi
-              chown -R ue4:ue4 "$CI_SNAP/Source" "$CI_SNAP/Config" "$CI_SNAP/Veloverse.uproject"
-              OC_PKG_PROJECT="$CI_SNAP" "$CI_REPO/scripts/package.sh"
-              VELOVERSE_ALLOW_UNSIGNED=1 "$CI_REPO/scripts/release.sh" "$TAG" "$REPO"
+              chown -R ue4:ue4 "$ci_snap/Source" "$ci_snap/Config" "$ci_snap/Veloverse.uproject"
+              OC_PKG_PROJECT="$ci_snap" /workspace/veloverse/scripts/package.sh
+              VELOVERSE_ALLOW_UNSIGNED=1 /workspace/veloverse/scripts/release.sh "$TAG" "$REPO"
             '
-
-          rm -rf "$RUNNER_TEMP/release"
-          docker cp "$CONTAINER:/workspace/ue/out/release/$TAG" "$RUNNER_TEMP/release"
 
       - name: Sign manifest and publish GitHub Release
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           REPO: ${{ github.repository }}
+          UE_DIR: ${{ env.VELOVERSE_UE_DIR || '/home/jamison/.cache/opencycle' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGN_KEY_PEM: ${{ secrets.VELOVERSE_SIGN_KEY_PEM }}
         run: |
           set -euo pipefail
-          rel_dir="$RUNNER_TEMP/release"
+          rel_dir="$UE_DIR/out/release/$TAG"
           ver="${TAG#v}"
 
           tmp_key=""
