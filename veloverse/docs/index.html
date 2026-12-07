@@ -498,12 +498,6 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   font-size: 0.84rem;
   color: var(--muted);
 }
-.metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
-  margin-top: 1.5rem;
-}
 .stats-sec {
   padding-top: clamp(2rem, 4vw, 3rem);
 }
@@ -533,31 +527,6 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
 }
 .stats-frame img.active { opacity: 1; }
 .stats-carousel.paused .pill.active .pill-bar i { animation-play-state: paused; }
-.metric-card {
-  padding: 1.25rem 1.35rem;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
-.metric-card .eyebrow {
-  margin-bottom: 0.45rem;
-  font-size: 0.68rem;
-}
-.metric-card h3 {
-  margin: 0 0 0.4rem;
-  font-family: var(--display);
-  font-weight: 500;
-  font-size: 1.22rem;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
-  color: var(--ink);
-}
-.metric-card p {
-  margin: 0;
-  font-size: 0.88rem;
-  line-height: 1.55;
-  color: var(--muted);
-}
 
 /* Sunset Finale */
 .finale {
@@ -646,7 +615,6 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 @media (max-width: 960px) {
   .carousel-pills { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cockpit-stage { grid-template-columns: minmax(0, 1fr); }
-  .metrics-grid { grid-template-columns: minmax(0, 1fr); }
   .sec-head { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 720px) {
@@ -802,7 +770,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
           <span class="eyebrow">Built-In Training Analytics</span>
           <h2>Track your progress.</h2>
         </div>
-        <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, regions ridden, and timed climb PRs — no subscription or cloud lock-in.</p>
+        <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, aerobic decoupling, W/kg radar profile, climb PR ghosts, and direct Strava / FIT / GPX export — no subscription or cloud lock-in.</p>
       </div>
 
       <div class="stats-carousel" id="stats-carousel">
@@ -822,24 +790,6 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
             <span>Aerobic decoupling · Efficiency factor · W/kg radar · 3-zone load</span>
             <span class="pill-bar"><i></i></span>
           </button>
-        </div>
-      </div>
-
-      <div class="metrics-grid">
-        <div class="metric-card">
-          <span class="eyebrow">90-Day Training Load</span>
-          <h3>Fitness, fatigue &amp; form</h3>
-          <p>Follow your fitness, fatigue, and form trends over 90 days alongside ride history, climb bests, and regions ridden — all stored locally on your machine.</p>
-        </div>
-        <div class="metric-card">
-          <span class="eyebrow">NP · IF · TSS · Pw:Hr</span>
-          <h3>Deep power &amp; HR metrics</h3>
-          <p>Coggan 7-zone breakdowns, 5 s to 60 min best-effort power curve, Variability Index, Efficiency Factor, aerobic decoupling, and a built-in FTP ramp test.</p>
-        </div>
-        <div class="metric-card">
-          <span class="eyebrow">PR Ghosts · Strava · FIT</span>
-          <h3>Segments &amp; open export</h3>
-          <p>Race a ghost of your personal best on timed climbs and flat sprints, then upload straight to Strava or export standard .fit and .gpx files.</p>
         </div>
       </div>
     </div>
