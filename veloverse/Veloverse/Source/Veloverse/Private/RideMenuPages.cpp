@@ -4168,31 +4168,99 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		struct FProfRow
 		{
 			const TCHAR* Label;
+			const TCHAR* Short;
 			double Wkg, Watts, Ceiling;
 		};
 		const FProfRow Rows[5] = {
-			{TEXT("5 s · Sprint"), W5s, Curve90[1], 20.0},
-			{TEXT("1 min · Anaerobic"), W1m, Curve90[4], 9.5},
-			{TEXT("5 min · VO2 max"), W5m, Curve90[6], 6.0},
-			{TEXT("20 min · Threshold"), W20m, Curve90[8], 5.0},
-			{TEXT("1 hr · Endurance"), W1h, Curve90[10], 4.5},
+			{TEXT("5 s · Sprint"), TEXT("5s Sprint"), W5s, Curve90[1], 20.0},
+			{TEXT("1 min · Anaerobic"), TEXT("1m"), W1m, Curve90[4], 9.5},
+			{TEXT("5 min · VO2 max"), TEXT("5m"), W5m, Curve90[6], 6.0},
+			{TEXT("20 min · Threshold"), TEXT("20m"), W20m, Curve90[8], 5.0},
+			{TEXT("1 hr · Endurance"), TEXT("1h"), W1h, Curve90[10], 4.5},
 		};
-		const float BarW = FMath::Max(LeftW - 56.f, 160.f);
+
+		// 5-axis radar / spider web on the left, crisp W/kg & Watt breakdown on the right.
+		const bool bShowList = LeftW >= 540.f;
+		const float RadarW = bShowList ? FMath::Clamp(LeftW * 0.44f, 240.f, 360.f) : LeftW;
+		const FVector2f Ctr(Margin + RadarW * 0.5f + 8.f, Row2Y + 206.f);
+		const float Rad = FMath::Min(104.f, RadarW * 0.34f);
+
+		auto AxisDir = [](int32 I) -> FVector2f
+		{
+			// Start straight up (-90 deg) for 5s Sprint, then clockwise around the pentagon.
+			const float Ang = FMath::DegreesToRadians(-90.f + I * 72.f);
+			return FVector2f(FMath::Cos(Ang), FMath::Sin(Ang));
+		};
+
+		// Concentric pentagon web rings at 25 / 50 / 75 / 100%.
+		for (int32 Ring = 1; Ring <= 4; ++Ring)
+		{
+			const float R = Rad * (Ring / 4.f);
+			TArray<FVector2f> RingPts;
+			RingPts.Reserve(6);
+			for (int32 I = 0; I <= 5; ++I)
+			{
+				RingPts.Add(Ctr + AxisDir(I % 5) * R);
+			}
+			P.Lines(RingPts, InkA(Ring == 4 ? 0.22f : 0.09f), Ring == 4 ? 1.4f : 1.f);
+		}
+		// Radial spokes and vertex labels.
 		for (int32 I = 0; I < 5; ++I)
 		{
-			const float Ry = Row2Y + 80.f + I * 50.f;
-			P.Text(Margin + 28.f, Ry, Rows[I].Label, P.Font("Medium", 15.f), Ink);
-			const FString ValStr = Rows[I].Watts > 0.0
-			                           ? FString::Printf(TEXT("%.2f W/kg  (%.0f W)"), Rows[I].Wkg, Rows[I].Watts)
-			                           : FString(TEXT("–"));
-			P.Text(Margin + LeftW - 28.f, Ry, ValStr, P.Font("Bold", 15.f), Rows[I].Watts > 0.0 ? Ink : Muted,
-			       EAlign::Right);
-			P.Round(Margin + 28.f, Ry + 10.f, BarW, 10.f, 5.f, InkA(0.08f));
+			const FVector2f Dir = AxisDir(I);
+			P.Lines({Ctr, Ctr + Dir * Rad}, InkA(0.11f), 1.f);
+			const FVector2f Lbl = Ctr + Dir * (Rad + (I == 0 ? 18.f : 22.f));
+			const EAlign Al = FMath::Abs(Dir.X) < 0.25f ? EAlign::Centre : (Dir.X > 0.f ? EAlign::Left : EAlign::Right);
+			const float Ly = I == 0 ? (Lbl.Y + 3.f) : (Lbl.Y + 6.f);
+			P.Text(Lbl.X, Ly, Rows[I].Short, P.Font("Medium", 12.f), Muted, Al);
+		}
+
+		// Filled rider spider polygon + crisp outline + domain-colored dots.
+		TArray<FVector2f> Poly;
+		Poly.Reserve(5);
+		bool bAnyData = false;
+		for (int32 I = 0; I < 5; ++I)
+		{
 			if (Rows[I].Wkg > 0.0)
 			{
-				const float Share = FMath::Clamp(static_cast<float>(Rows[I].Wkg / Rows[I].Ceiling), 0.03f, 1.f);
+				bAnyData = true;
+			}
+			const float Share = Rows[I].Wkg > 0.0
+			                        ? FMath::Clamp(static_cast<float>(Rows[I].Wkg / Rows[I].Ceiling), 0.08f, 1.f)
+			                        : 0.06f;
+			Poly.Add(Ctr + AxisDir(I) * (Rad * Share));
+		}
+		if (bAnyData)
+		{
+			P.Polygon(Poly, WithAlpha(C.Accent, 0.24f), 1.5f);
+			TArray<FVector2f> Loop = Poly;
+			Loop.Add(Poly[0]);
+			P.Lines(Loop, C.Accent, 2.5f);
+			for (int32 I = 0; I < 5; ++I)
+			{
 				const FLinearColor Col = Hex(ZoneHex[FMath::Clamp(6 - I, 1, 6)]);
-				P.Round(Margin + 28.f, Ry + 10.f, BarW * Share, 10.f, 5.f, Col);
+				P.Disc(Poly[I].X, Poly[I].Y, 5.f, Col);
+			}
+		}
+
+		if (bShowList)
+		{
+			const float ListX = Margin + RadarW + 18.f;
+			const float ListRight = Margin + LeftW - 28.f;
+			for (int32 I = 0; I < 5; ++I)
+			{
+				const float Ry = Row2Y + 96.f + I * 48.f;
+				const FLinearColor Col = Hex(ZoneHex[FMath::Clamp(6 - I, 1, 6)]);
+				P.Disc(ListX + 5.f, Ry - 5.f, 4.5f, Col);
+				P.Text(ListX + 18.f, Ry, Rows[I].Label, P.Font("Medium", 14.f), Ink);
+				const FString ValStr = Rows[I].Watts > 0.0
+				                           ? FString::Printf(TEXT("%.2f W/kg  (%.0f W)"), Rows[I].Wkg, Rows[I].Watts)
+				                           : FString(TEXT("–"));
+				P.Text(ListRight, Ry, ValStr, P.Font("Bold", 14.f), Rows[I].Watts > 0.0 ? Ink : Muted, EAlign::Right);
+				if (I < 4)
+				{
+					P.Rect(ListX, Ry + 17.f, ListRight - ListX, 1.f, InkA(0.07f));
+				}
 			}
 		}
 	}
