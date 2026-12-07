@@ -29,37 +29,49 @@ jobs:
       contents: write
     timeout-minutes: 120
     steps:
-      - name: Check out repository
+      - name: Check out tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
-      - name: Package and split inside UE container
+      - name: Build static launcher, package UE, and split release
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           REPO: ${{ github.repository }}
-          UE_IMAGE: ${{ env.VELOVERSE_UE_IMAGE || 'ghcr.io/jmelahman/unreal-devcontainer:latest' }}
-          UE_DIR: ${{ env.VELOVERSE_UE_DIR || '/home/jamison/.cache/opencycle' }}
-          UE_DDC: ${{ env.VELOVERSE_UE_DDC_VOLUME || 'opencycle-ue-ddc' }}
         run: |
           set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
+            echo "invalid tag: $TAG" >&2
+            exit 1
+          }
           if pgrep -x UnrealEditor >/dev/null 2>&1; then
             echo "UnrealEditor is running; close it before building a release" >&2
             exit 1
           fi
 
-          # Stage this tagged checkout under $UE_DIR (shared with rootless Docker), then bind-mount
-          # it at /workspace/veloverse:ro so /workspace/ue/Veloverse's symlinks resolve to this exact
-          # tagged commit while reusing the warm cook cache (~3-4 min incremental cook).
+          UE_IMAGE="${VELOVERSE_UE_IMAGE:-ghcr.io/jmelahman/unreal-devcontainer:latest}"
+          UE_DIR="${VELOVERSE_UE_DIR:-/home/jamison/.cache/opencycle}"
+          UE_DDC="${VELOVERSE_UE_DDC_VOLUME:-opencycle-ue-ddc}"
+
+          # Build the static zero-dependency Go launcher BEFORE release.sh so its SHA-256 and
+          # byte size are included in the signed latest.json (enabling launcher self-updates).
           host_repo="$UE_DIR/ci-repo-$GITHUB_RUN_ID"
+          host_launcher="$UE_DIR/ci-launcher-$GITHUB_RUN_ID"
           cleanup() {
-            rm -rf "$host_repo"
+            rm -rf "$host_repo" "$host_launcher"
           }
           trap cleanup EXIT
-          rm -rf "$host_repo"
+          rm -rf "$host_repo" "$host_launcher"
           mkdir -p "$host_repo"
           tar --exclude='.git' -cf - . | tar -xf - -C "$host_repo"
           chmod -R a+rX "$host_repo"
+
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath -ldflags="-s -w" \
+            -o "$host_launcher" \
+            ./cmd/veloverse
+          chmod a+rX "$host_launcher"
 
           docker run --rm --user root \
             -v "$host_repo:/workspace/veloverse:ro" \
@@ -67,20 +79,28 @@ jobs:
             -v "$UE_DDC:/home/ue4/.config/Epic" \
             -e TAG="$TAG" \
             -e REPO="$REPO" \
+            -e VELOVERSE_LAUNCHER_BIN="/workspace/ue/ci-launcher-$GITHUB_RUN_ID" \
             "$UE_IMAGE" bash -euo pipefail -c '
               /workspace/veloverse/scripts/package.sh
               VELOVERSE_ALLOW_UNSIGNED=1 /workspace/veloverse/scripts/release.sh "$TAG" "$REPO"
             '
 
-      - name: Sign manifest and publish GitHub Release
+          cp "$host_launcher" "$UE_DIR/out/release/$TAG/veloverse-linux-x86_64"
+
+      - name: Sign manifest, verify with launcher, and publish GitHub Release
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           REPO: ${{ github.repository }}
-          UE_DIR: ${{ env.VELOVERSE_UE_DIR || '/home/jamison/.cache/opencycle' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGN_KEY_JSON: ${{ secrets.VELOVERSE_SIGN_KEY_JSON }}
           SIGN_KEY_PEM: ${{ secrets.VELOVERSE_SIGN_KEY_PEM }}
         run: |
           set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
+            echo "invalid tag: $TAG" >&2
+            exit 1
+          }
+          UE_DIR="${VELOVERSE_UE_DIR:-/home/jamison/.cache/opencycle}"
           rel_dir="$UE_DIR/out/release/$TAG"
           ver="${TAG#v}"
 
@@ -91,28 +111,30 @@ jobs:
             fi
           }
           trap cleanup EXIT
-          if [ -n "$SIGN_KEY_PEM" ]; then
+          umask 077
+          if [ -n "$SIGN_KEY_JSON" ]; then
             tmp_key=$(mktemp)
-            chmod 600 "$tmp_key"
+            printf '%s\n' "$SIGN_KEY_JSON" >"$tmp_key"
+            sign_key="$tmp_key"
+          elif [ -n "$SIGN_KEY_PEM" ]; then
+            tmp_key=$(mktemp)
             printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
             sign_key="$tmp_key"
-          elif [ -n "${VELOVERSE_SIGN_KEY:-}" ] && [ -r "$VELOVERSE_SIGN_KEY" ]; then
-            sign_key="$VELOVERSE_SIGN_KEY"
           elif [ -r /home/jamison/.config/veloverse/release-signing-pq.json ]; then
             sign_key="/home/jamison/.config/veloverse/release-signing-pq.json"
           else
             sign_key="/home/jamison/.config/veloverse/release-signing.key"
           fi
 
-          scripts/release_sign.sh sign "$rel_dir/latest.json" "$sign_key"
-          mapfile -t pubs < <(scripts/release_sign.sh pubkey "$sign_key")
-          scripts/release_sign.sh verify "$rel_dir/latest.json" "${pubs[@]}"
+          # Sign latest.json (require ML-DSA-65 unless using a legacy PEM key).
+          if head -n1 "$sign_key" | grep -q '^-----BEGIN '; then
+            GOWORK=off scripts/release_sign.sh sign --ed25519-only "$rel_dir/latest.json" "$sign_key"
+          else
+            GOWORK=off scripts/release_sign.sh sign "$rel_dir/latest.json" "$sign_key"
+          fi
 
-          # Build the static zero-dependency Go launcher/updater binary.
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
-            -trimpath -ldflags="-s -w" \
-            -o "$rel_dir/veloverse-linux-x86_64" \
-            ./cmd/veloverse
+          # Non-tautological verify: verify against the freshly built launcher's EMBEDDED keys.
+          "$rel_dir/veloverse-linux-x86_64" --verify-manifest "$rel_dir/latest.json"
 
           assets=(
             "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
@@ -121,10 +143,15 @@ jobs:
             "$rel_dir/latest.json.sig"
             "$rel_dir/veloverse-linux-x86_64"
           )
+          extra_flags=()
+          if [[ $TAG == *-* ]]; then
+            extra_flags+=(--prerelease)
+          fi
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
           else
             gh release create "$TAG" "${assets[@]}" \
+              "${extra_flags[@]}" \
               --repo "$REPO" \
               --title "Veloverse $ver" \
               --notes-file "$rel_dir/NOTES.md"

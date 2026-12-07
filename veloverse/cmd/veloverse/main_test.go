@@ -204,3 +204,29 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 		t.Fatalf("after rollback current = %q, want 0.9.0", got)
 	}
 }
+
+func TestExtractPartsRejectsSymlinkEscape(t *testing.T) {
+	var buf bytes.Buffer
+	xzw, err := xz.NewWriter(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(xzw)
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     "Veloverse-v1.0.0/escape",
+		Typeflag: tar.TypeSymlink,
+		Linkname: "/etc/passwd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = xzw.Close()
+
+	part := filepath.Join(t.TempDir(), "evil.part-aa")
+	if err := os.WriteFile(part, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractParts([]string{part}, "", t.TempDir()); err == nil {
+		t.Fatal("expected symlink escape to be rejected")
+	}
+}

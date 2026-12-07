@@ -16,6 +16,9 @@ import (
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
+// MLDSA65Context is the FIPS 204 domain-separation context string for Veloverse manifests.
+var MLDSA65Context = []byte("veloverse-manifest-v1")
+
 // KeyBundle stores the hybrid signing seeds (keep outside git, mode 0600).
 type KeyBundle struct {
 	Format      int    `json:"format"`
@@ -100,7 +103,15 @@ func LoadBundle(path string) (*KeyBundle, error) {
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, fmt.Errorf("parse key bundle %s: %w", path, err)
 	}
+	if b.Format != 1 {
+		return nil, fmt.Errorf("unsupported key bundle format %d in %s", b.Format, path)
+	}
 	return &b, nil
+}
+
+// HasMLDSA65 reports whether the bundle contains an ML-DSA-65 seed.
+func (b *KeyBundle) HasMLDSA65() bool {
+	return strings.TrimSpace(b.MLDSA65Seed) != ""
 }
 
 func (b *KeyBundle) ed25519Key() (ed25519.PrivateKey, error) {
@@ -112,7 +123,7 @@ func (b *KeyBundle) ed25519Key() (ed25519.PrivateKey, error) {
 }
 
 func (b *KeyBundle) mldsa65Key() (*mldsa65.PublicKey, *mldsa65.PrivateKey, error) {
-	if strings.TrimSpace(b.MLDSA65Seed) == "" {
+	if !b.HasMLDSA65() {
 		return nil, nil, nil
 	}
 	seedBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b.MLDSA65Seed))
@@ -175,7 +186,7 @@ func (b *KeyBundle) Sign(payload []byte) (*SigFile, error) {
 	}
 	if pqPriv != nil {
 		pqSig := make([]byte, mldsa65.SignatureSize)
-		if err := mldsa65.SignTo(pqPriv, payload, nil, false, pqSig); err != nil {
+		if err := mldsa65.SignTo(pqPriv, payload, MLDSA65Context, false, pqSig); err != nil {
 			return nil, fmt.Errorf("ml-dsa-65 sign: %w", err)
 		}
 		sf.Signatures["ml-dsa-65"] = base64.StdEncoding.EncodeToString(pqSig)
@@ -214,14 +225,20 @@ func VerifyMLDSA65(payload []byte, sigB64, pubB64 string) error {
 	if err != nil || len(sig) != mldsa65.SignatureSize {
 		return fmt.Errorf("invalid ML-DSA-65 signature encoding")
 	}
-	if !mldsa65.Verify(&pk, payload, nil, sig) {
+	if !mldsa65.Verify(&pk, payload, MLDSA65Context, sig) {
 		return fmt.Errorf("ML-DSA-65 (FIPS 204) signature verification FAILED")
 	}
 	return nil
 }
 
-// VerifySigFile enforces Ed25519 (when edPubB64 != "") and ML-DSA-65 (when pqPubB64 != "").
+// VerifySigFile fails closed if no public keys are provided, and verifies every configured key.
 func VerifySigFile(payload []byte, sf *SigFile, edPubB64, pqPubB64 string) error {
+	if sf.Format != 1 {
+		return fmt.Errorf("unsupported signature file format %d", sf.Format)
+	}
+	if edPubB64 == "" && pqPubB64 == "" {
+		return fmt.Errorf("no verification public keys configured")
+	}
 	if edPubB64 != "" {
 		sig := sf.Signatures["ed25519"]
 		if sig == "" {

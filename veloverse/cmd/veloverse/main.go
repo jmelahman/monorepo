@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -13,11 +14,12 @@ func usage() {
 	fmt.Fprint(os.Stderr, `Veloverse launcher & atomic in-place updater.
 
 Usage:
-  veloverse [game args...]          Launch Veloverse (or install if not yet installed)
+  veloverse [-- game args...]       Launch Veloverse (or install if not yet installed)
   veloverse --install               Install the latest release
   veloverse --update                Upgrade in-place to the latest release
   veloverse --check-update          Check installed vs latest release version
   veloverse --rollback              Atomically revert to the previous version
+  veloverse --verify-manifest FILE  Verify a local manifest + .sig with embedded keys
   veloverse --version               Print installed version
 
 Options (for --install / --update / --rollback):
@@ -43,12 +45,17 @@ func run(args []string) error {
 	appDir := defaultAppDir()
 	lockFile := ""
 	logFile := ""
+	verifyPath := ""
 	relaunch := false
 	force := false
 	var gameArgs []string
 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			gameArgs = append(gameArgs, args[i+1:]...)
+			break
+		}
 		switch a {
 		case "--install":
 			mode = "install"
@@ -58,6 +65,13 @@ func run(args []string) error {
 			mode = "check"
 		case "--rollback":
 			mode = "rollback"
+		case "--verify-manifest":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--verify-manifest requires a file path")
+			}
+			mode = "verify-manifest"
+			verifyPath = args[i]
 		case "--version":
 			mode = "version"
 		case "--relaunch":
@@ -93,6 +107,7 @@ func run(args []string) error {
 		}
 	}
 
+	// Redirect stdout/stderr via Dup3 so errors returned to main() still land in logFile.
 	if logFile != "" {
 		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
 			return err
@@ -101,19 +116,26 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		os.Stdout = f
-		os.Stderr = f
+		_ = syscall.Dup3(int(f.Fd()), int(os.Stdout.Fd()), 0)
+		_ = syscall.Dup3(int(f.Fd()), int(os.Stderr.Fd()), 0)
+		_ = f.Close()
+	}
+
+	if mode == "verify-manifest" {
+		if err := verifyLocalManifestFile(verifyPath); err != nil {
+			return err
+		}
+		fmt.Printf("Verified %s with embedded launcher keys\n", verifyPath)
+		return nil
 	}
 
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
 
-	cur := readSymlinkVersion(root, "current")
-
 	switch mode {
 	case "version":
+		cur := readSymlinkVersion(root, "current")
 		if cur == "" {
 			fmt.Println("Veloverse (not installed)")
 		} else {
@@ -122,18 +144,33 @@ func run(args []string) error {
 		return nil
 
 	case "launch":
-		if cur != "" {
+		if readSymlinkVersion(root, "current") != "" {
 			return launchGame(root, gameArgs, false)
 		}
-		// First run with no install yet: fall through to install!
 		mode = "install"
+	}
 
-	case "rollback":
-		lf, err := acquireLockWait(lockFile, 60*time.Second)
+	// Always serialize mutating operations with a root-level installer lock, separate from the
+	// running game's --lock-file.
+	var installLock *os.File
+	if mode == "install" || mode == "upgrade" || mode == "rollback" {
+		var err error
+		installLock, err = acquireLockWait(filepath.Join(root, ".install.lock"), 60*time.Second)
 		if err != nil {
 			return err
 		}
-		defer releaseLock(lf)
+		defer func() { releaseLock(installLock) }()
+	}
+
+	gameLock, err := acquireLockWait(lockFile, 60*time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() { releaseLock(gameLock) }()
+
+	cur := readSymlinkVersion(root, "current")
+
+	if mode == "rollback" {
 		prev := readSymlinkVersion(root, "previous")
 		if prev == "" {
 			return fmt.Errorf("no previous version recorded in %s", filepath.Join(root, "previous"))
@@ -155,14 +192,8 @@ func run(args []string) error {
 		return fmt.Errorf("Veloverse installer currently supports linux/amd64 (detected %s/%s)", runtime.GOOS, runtime.GOARCH)
 	}
 
-	lf, err := acquireLockWait(lockFile, 60*time.Second)
-	if err != nil {
-		return err
-	}
-	defer releaseLock(lf)
-
 	url := manifestURL()
-	allowLocal := os.Getenv("VELOVERSE_ALLOW_LOCAL_HTTP") == "1"
+	allowLocal := devMode() && os.Getenv("VELOVERSE_ALLOW_LOCAL_HTTP") == "1"
 	fmt.Printf("Checking %s...\n", url)
 	manifest, err := fetchAndVerifyManifest(url, pubKeyEd25519(), pubKeyMLDSA65(), allowLocal)
 	if err != nil {
@@ -184,15 +215,18 @@ func run(args []string) error {
 
 	if !force && cur != "" && cur == manifest.Version {
 		fmt.Printf("Veloverse %s is already installed at %s.\n", manifest.Version, filepath.Join(root, "current"))
-		releaseLock(lf)
-		lf = nil
+		releaseLock(gameLock)
+		gameLock = nil
+		releaseLock(installLock)
+		installLock = nil
 		if relaunch {
 			return launchGame(root, nil, true)
 		}
 		return nil
 	}
 
-	if mode == "upgrade" && !force && cur != "" && !isNewerVersion(manifest.Version, cur) {
+	// Downgrade guard applies to both --install and --update whenever a version is already installed.
+	if !force && cur != "" && !isNewerVersion(manifest.Version, cur) {
 		return fmt.Errorf("refusing to downgrade from %s to %s (pass --force to override)", cur, manifest.Version)
 	}
 
@@ -209,9 +243,21 @@ func run(args []string) error {
 	}
 
 	fmt.Printf("Downloading Veloverse %s (%d part(s))...\n", manifest.Version, len(rel.Parts))
-	partFiles, err := downloadParts(dlDir, rel.Parts)
+	partFiles, err := downloadParts(dlDir, rel.Parts, allowLocal)
 	if err != nil {
 		return err
+	}
+
+	// If the signed manifest carries a new static launcher binary, download & verify it too so
+	// the launcher self-updates on every upgrade.
+	newLauncherPath := ""
+	if rel.Launcher != nil {
+		dlLauncher := filepath.Join(dlDir, rel.Launcher.Name)
+		client := newSecureHTTPClient(0, allowLocal)
+		if err := downloadVerifiedPart(client, *rel.Launcher, dlLauncher, 1, 1); err != nil {
+			return fmt.Errorf("download launcher: %w", err)
+		}
+		newLauncherPath = dlLauncher
 	}
 
 	staging := filepath.Join(versionsDir, fmt.Sprintf(".staging-%s-%d", manifest.Version, os.Getpid()))
@@ -226,17 +272,32 @@ func run(args []string) error {
 		return err
 	}
 
-	// Copy the static launcher into the version directory as `veloverse-updater` so in-game upgrades
-	// always have a self-contained static binary beside the install.
-	if exe, err := os.Executable(); err == nil {
-		_ = copyFileAtomic(exe, filepath.Join(staging, "veloverse-updater"), 0o755)
+	// Install verified new launcher (or /proc/self/exe fallback) as staging/veloverse-updater.
+	launcherSrc := newLauncherPath
+	if launcherSrc == "" {
+		launcherSrc = "/proc/self/exe"
 	}
+	_ = copyFileAtomic(launcherSrc, filepath.Join(staging, "veloverse-updater"), 0o755)
+	syncDir(staging)
 
+	// Safe swap: if finalDir already exists (e.g. --force reinstall of same version), move it
+	// aside BEFORE moving staging into place so `current` is never left dangling on crash.
 	finalDir := filepath.Join(versionsDir, manifest.Version)
-	_ = os.RemoveAll(finalDir)
+	oldAside := ""
+	if _, err := os.Stat(finalDir); err == nil {
+		oldAside = filepath.Join(versionsDir, fmt.Sprintf(".old-%s-%d", manifest.Version, os.Getpid()))
+		_ = os.RemoveAll(oldAside)
+		if err := os.Rename(finalDir, oldAside); err != nil {
+			return err
+		}
+	}
 	if err := os.Rename(staging, finalDir); err != nil {
+		if oldAside != "" {
+			_ = os.Rename(oldAside, finalDir)
+		}
 		return err
 	}
+	syncDir(versionsDir)
 
 	if cur != "" && cur != manifest.Version {
 		_ = flipSymlink(root, "previous", cur)
@@ -244,7 +305,10 @@ func run(args []string) error {
 	if err := flipSymlink(root, "current", manifest.Version); err != nil {
 		return err
 	}
-	if err := installSelfAndDesktop(root, binDir, appDir); err != nil {
+	if oldAside != "" {
+		_ = os.RemoveAll(oldAside)
+	}
+	if err := installLauncherAndDesktop(newLauncherPath, root, binDir, appDir); err != nil {
 		fmt.Fprintf(os.Stderr, "veloverse: warning: could not write launcher/desktop entry: %v\n", err)
 	}
 
@@ -259,14 +323,16 @@ func run(args []string) error {
 				continue
 			}
 			v := e.Name()
-			if v != manifest.Version && v != keepPrev && !strings.HasPrefix(v, ".staging-") {
+			if v != manifest.Version && v != keepPrev && !strings.HasPrefix(v, ".staging-") && !strings.HasPrefix(v, ".old-") {
 				_ = os.RemoveAll(filepath.Join(versionsDir, v))
 			}
 		}
 	}
 
-	releaseLock(lf)
-	lf = nil
+	releaseLock(gameLock)
+	gameLock = nil
+	releaseLock(installLock)
+	installLock = nil
 
 	fmt.Printf("Installed Veloverse %s -> %s\n", manifest.Version, filepath.Join(root, "current"))
 	if !strings.Contains(":"+os.Getenv("PATH")+":", ":"+binDir+":") {

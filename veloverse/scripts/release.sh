@@ -91,6 +91,12 @@ notes_url="https://github.com/$repo/releases/tag/$tag"
 	printf '      "archive_sha256": "%s",\n' "$archive_sha"
 	printf '      "total_bytes": %s,\n' "$total_bytes"
 	printf '      "unpacked_bytes": %s,\n' "$unpacked_bytes"
+	if [ -n "${VELOVERSE_LAUNCHER_BIN:-}" ] && [ -r "$VELOVERSE_LAUNCHER_BIN" ]; then
+		lsize=$(stat -c%s "$VELOVERSE_LAUNCHER_BIN")
+		lsha=$(sha256sum "$VELOVERSE_LAUNCHER_BIN" | awk '{print $1}')
+		printf '      "launcher": {"name": "veloverse-linux-x86_64", "url": "%s/veloverse-linux-x86_64", "sha256": "%s", "bytes": %s},\n' \
+			"$base_url" "$lsha" "$lsize"
+	fi
 	printf '      "parts": [\n'
 	first=1
 	for part in "$out/$name.tar.xz.part-"*; do

@@ -28,11 +28,14 @@ func defaultInstallRoot() string {
 	if exe, err := os.Executable(); err == nil {
 		if realExe, err := filepath.EvalSymlinks(exe); err == nil {
 			exeDir := filepath.Dir(realExe)
-			if _, err := os.Lstat(filepath.Join(exeDir, "current")); err == nil {
+			if readSymlinkVersion(exeDir, "current") != "" {
 				return exeDir
 			}
 			if filepath.Base(filepath.Dir(exeDir)) == "versions" {
-				return filepath.Dir(filepath.Dir(exeDir))
+				cand := filepath.Dir(filepath.Dir(exeDir))
+				if readSymlinkVersion(cand, "current") != "" {
+					return cand
+				}
 			}
 		}
 	}
@@ -61,7 +64,21 @@ func readSymlinkVersion(root, name string) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Base(target)
+	if !strings.HasPrefix(target, "versions/") {
+		return ""
+	}
+	ver := strings.TrimPrefix(target, "versions/")
+	if !versionRe.MatchString(ver) {
+		return ""
+	}
+	return ver
+}
+
+func syncDir(path string) {
+	if d, err := os.Open(path); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }
 
 func flipSymlink(root, linkName, targetVer string) error {
@@ -81,6 +98,7 @@ func flipSymlink(root, linkName, targetVer string) error {
 		_ = os.Remove(tmpLink)
 		return err
 	}
+	syncDir(root)
 	return nil
 }
 
@@ -111,7 +129,7 @@ func acquireLockWait(lockPath string, timeout time.Duration) (*os.File, error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, fmt.Errorf("timed out waiting for Veloverse to exit (lock: %s)", lockPath)
+			return nil, fmt.Errorf("timed out waiting for lock %s", lockPath)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -152,43 +170,66 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func downloadParts(dlDir string, parts []Part) ([]string, error) {
+func downloadParts(dlDir string, parts []Part, allowLocalHTTP bool) ([]string, error) {
 	if err := os.MkdirAll(dlDir, 0o755); err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 0} // streaming large parts
+	client := newSecureHTTPClient(0, allowLocalHTTP)
 	paths := make([]string, 0, len(parts))
 
 	for i, part := range parts {
 		dest := filepath.Join(dlDir, part.Name)
 		paths = append(paths, dest)
 
-		var existingSize int64
-		if st, err := os.Stat(dest); err == nil {
-			if got, err := sha256File(dest); err == nil && got == part.SHA256 {
-				fmt.Printf("  [%d/%d] verified cached %s\n", i+1, len(parts), part.Name)
-				continue
-			}
-			if part.Bytes > 0 && st.Size() >= part.Bytes {
-				_ = os.Remove(dest)
-			} else {
-				existingSize = st.Size()
-			}
-		}
-
-		if err := downloadOnePart(client, part, dest, existingSize, i+1, len(parts)); err != nil {
+		if err := downloadVerifiedPart(client, part, dest, i+1, len(parts)); err != nil {
 			return nil, err
-		}
-		got, err := sha256File(dest)
-		if err != nil {
-			return nil, err
-		}
-		if got != part.SHA256 {
-			_ = os.Remove(dest)
-			return nil, fmt.Errorf("SHA-256 mismatch for %s (expected %s, got %s)", part.Name, part.SHA256, got)
 		}
 	}
 	return paths, nil
+}
+
+func downloadVerifiedPart(client *http.Client, part Part, dest string, idx, total int) error {
+	var existingSize int64
+	if st, err := os.Stat(dest); err == nil {
+		if got, err := sha256File(dest); err == nil && got == part.SHA256 {
+			fmt.Printf("  [%d/%d] verified cached %s\n", idx, total, part.Name)
+			return nil
+		}
+		if st.Size() >= part.Bytes {
+			_ = os.Remove(dest)
+		} else {
+			existingSize = st.Size()
+		}
+	}
+
+	err := downloadOnePart(client, part, dest, existingSize, idx, total)
+	if err == nil {
+		if got, herr := sha256File(dest); herr == nil && got == part.SHA256 {
+			return nil
+		}
+	}
+	// If resuming failed (e.g. HTTP 416 or stale prefix after --clobber), retry once from zero.
+	if existingSize > 0 {
+		_ = os.Remove(dest)
+		if err = downloadOnePart(client, part, dest, 0, idx, total); err != nil {
+			return err
+		}
+		got, herr := sha256File(dest)
+		if herr != nil {
+			return herr
+		}
+		if got != part.SHA256 {
+			_ = os.Remove(dest)
+			return fmt.Errorf("SHA-256 mismatch for %s (expected %s, got %s)", part.Name, part.SHA256, got)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	got, _ := sha256File(dest)
+	_ = os.Remove(dest)
+	return fmt.Errorf("SHA-256 mismatch for %s (expected %s, got %s)", part.Name, part.SHA256, got)
 }
 
 func downloadOnePart(client *http.Client, part Part, dest string, offset int64, idx, total int) error {
@@ -208,6 +249,10 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 	flags := os.O_CREATE | os.O_WRONLY
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
+		wantPrefix := fmt.Sprintf("bytes %d-", offset)
+		if !strings.HasPrefix(resp.Header.Get("Content-Range"), wantPrefix) {
+			return fmt.Errorf("unexpected Content-Range %q for %s", resp.Header.Get("Content-Range"), part.Name)
+		}
 		flags |= os.O_APPEND
 	case http.StatusOK:
 		flags |= os.O_TRUNC
@@ -222,14 +267,21 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 	}
 	defer out.Close()
 
+	// Cap bytes written to part.Bytes - offset + 1 so a hostile mirror cannot fill disk.
+	remaining := part.Bytes - offset
+	limited := io.LimitReader(resp.Body, remaining+1)
+
 	buf := make([]byte, 256*1024)
 	written := offset
 	start := time.Now()
 	lastPrint := time.Time{}
 
 	for {
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := limited.Read(buf)
 		if n > 0 {
+			if written+int64(n) > part.Bytes {
+				return fmt.Errorf("part %s exceeded declared size %d bytes", part.Name, part.Bytes)
+			}
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				return werr
 			}
@@ -240,14 +292,9 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 				if elapsed > 0.05 {
 					mbps = float64(written-offset) / (1024 * 1024) / elapsed
 				}
-				if part.Bytes > 0 {
-					pct := float64(written) * 100 / float64(part.Bytes)
-					fmt.Printf("\r  [%d/%d] %s  %5.1f%% (%.1f / %.1f MB)  %.1f MB/s   ",
-						idx, total, part.Name, pct, float64(written)/(1024*1024), float64(part.Bytes)/(1024*1024), mbps)
-				} else {
-					fmt.Printf("\r  [%d/%d] %s  %.1f MB  %.1f MB/s   ",
-						idx, total, part.Name, float64(written)/(1024*1024), mbps)
-				}
+				pct := float64(written) * 100 / float64(part.Bytes)
+				fmt.Printf("\r  [%d/%d] %s  %5.1f%% (%.1f / %.1f MB)  %.1f MB/s   ",
+					idx, total, part.Name, pct, float64(written)/(1024*1024), float64(part.Bytes)/(1024*1024), mbps)
 				lastPrint = time.Now()
 			}
 		}
@@ -259,9 +306,11 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 		}
 	}
 	fmt.Println()
-	return nil
+	return out.Sync()
 }
 
+// extractParts extracts split .tar.xz parts strictly inside destDir using os.OpenRoot so no
+// symlink or path traversal entry can escape the staging directory.
 func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error {
 	readers := make([]io.Reader, 0, len(partFiles))
 	closers := make([]*os.File, 0, len(partFiles))
@@ -279,6 +328,12 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 		readers = append(readers, f)
 	}
 
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("open staging root: %w", err)
+	}
+	defer root.Close()
+
 	archiveHash := sha256.New()
 	stream := io.TeeReader(io.MultiReader(readers...), archiveHash)
 	xzr, err := xz.NewReader(stream)
@@ -286,7 +341,7 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 		return fmt.Errorf("open xz stream: %w", err)
 	}
 	tr := tar.NewReader(xzr)
-	cleanDest := filepath.Clean(destDir)
+	topDir := ""
 
 	for {
 		hdr, err := tr.Next()
@@ -296,30 +351,34 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 		if err != nil {
 			return fmt.Errorf("read tar: %w", err)
 		}
-		// Strip the single leading directory component (Veloverse-vX.Y.Z-linux-x86_64/).
-		parts := strings.SplitN(filepath.ToSlash(strings.TrimPrefix(hdr.Name, "./")), "/", 2)
+		cleanedName := strings.TrimPrefix(filepath.ToSlash(hdr.Name), "./")
+		parts := strings.SplitN(cleanedName, "/", 2)
+		if topDir == "" && parts[0] != "" {
+			topDir = parts[0]
+		} else if parts[0] != "" && parts[0] != topDir {
+			return fmt.Errorf("archive has multiple top-level dirs (%q and %q)", topDir, parts[0])
+		}
 		if len(parts) < 2 || parts[1] == "" {
 			continue
 		}
 		rel := filepath.Clean(filepath.FromSlash(parts[1]))
-		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		if rel == "." || !filepath.IsLocal(rel) {
 			return fmt.Errorf("unsafe tar path %q", hdr.Name)
-		}
-		target := filepath.Join(cleanDest, rel)
-		if !strings.HasPrefix(target, cleanDest+string(filepath.Separator)) {
-			return fmt.Errorf("tar path escapes destination: %q", hdr.Name)
 		}
 
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0o777); err != nil {
+			mode := (os.FileMode(hdr.Mode) & 0o777) | 0o700
+			if err := root.MkdirAll(rel, mode); err != nil {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
+			if parent := filepath.Dir(rel); parent != "." {
+				if err := root.MkdirAll(parent, 0o755); err != nil {
+					return err
+				}
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
+			f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
 			if err != nil {
 				return err
 			}
@@ -331,13 +390,23 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 				return err
 			}
 		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			linkTarget := filepath.Clean(filepath.Join(filepath.Dir(rel), hdr.Linkname))
+			if filepath.IsAbs(hdr.Linkname) || !filepath.IsLocal(linkTarget) {
+				return fmt.Errorf("unsafe symlink %q -> %q", hdr.Name, hdr.Linkname)
+			}
+			if parent := filepath.Dir(rel); parent != "." {
+				if err := root.MkdirAll(parent, 0o755); err != nil {
+					return err
+				}
+			}
+			_ = root.Remove(rel)
+			if err := root.Symlink(hdr.Linkname, rel); err != nil {
 				return err
 			}
-			_ = os.Remove(target)
-			if err := os.Symlink(hdr.Linkname, target); err != nil {
-				return err
-			}
+		case tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
+			// Metadata headers handled by archive/tar.
+		default:
+			return fmt.Errorf("unsupported tar entry type %q for %q", hdr.Typeflag, hdr.Name)
 		}
 	}
 
@@ -352,7 +421,18 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 	return nil
 }
 
-func installSelfAndDesktop(root, binDir, appDir string) error {
+func escapeDesktopExec(path string) string {
+	r := strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		`$`, `\$`,
+		"`", "\\`",
+		`%`, `%%`,
+	)
+	return r.Replace(path)
+}
+
+func installLauncherAndDesktop(launcherSrc, root, binDir, appDir string) error {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return err
 	}
@@ -360,13 +440,14 @@ func installSelfAndDesktop(root, binDir, appDir string) error {
 		return err
 	}
 	rootBin := filepath.Join(root, "veloverse")
-	if exe, err := os.Executable(); err == nil {
-		exeReal, _ := filepath.EvalSymlinks(exe)
-		rootReal, _ := filepath.EvalSymlinks(rootBin)
-		if exeReal != rootReal {
-			if err := copyFileAtomic(exe, rootBin, 0o755); err != nil {
-				return err
-			}
+	if launcherSrc == "" {
+		launcherSrc = "/proc/self/exe"
+	}
+	srcReal, _ := filepath.EvalSymlinks(launcherSrc)
+	rootReal, _ := filepath.EvalSymlinks(rootBin)
+	if srcReal == "" || srcReal != rootReal {
+		if err := copyFileAtomic(launcherSrc, rootBin, 0o755); err != nil {
+			return err
 		}
 	}
 	// Symlink ~/.local/bin/veloverse -> ~/.local/share/veloverse/veloverse so sandboxes like
@@ -381,7 +462,7 @@ func installSelfAndDesktop(root, binDir, appDir string) error {
 		_ = os.Remove(tmpLink)
 		return err
 	}
-	execEsc := strings.ReplaceAll(strings.ReplaceAll(destBin, `\`, `\\`), `"`, `\"`)
+	syncDir(binDir)
 	desktop := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=Veloverse
@@ -389,7 +470,7 @@ Comment=Open-world indoor cycling simulator
 Exec="%s"
 Terminal=false
 Categories=Game;SportsGame;
-`, execEsc)
+`, escapeDesktopExec(destBin))
 	return os.WriteFile(filepath.Join(appDir, "veloverse.desktop"), []byte(desktop), 0o644)
 }
 
@@ -409,11 +490,21 @@ func copyFileAtomic(src, dst string, mode os.FileMode) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	syncDir(filepath.Dir(dst))
+	return nil
 }
 
 func launchGame(root string, args []string, detach bool) error {
@@ -425,7 +516,6 @@ func launchGame(root string, args []string, detach bool) error {
 	bin := gameBinaryPath(resolved)
 	var argv []string
 	if _, err := os.Stat(bin); err == nil {
-		_ = os.Chmod(bin, 0o755)
 		argv = append([]string{bin, "Veloverse"}, args...)
 	} else {
 		// Fallback for synthetic test archives that only have Veloverse.sh.
@@ -441,6 +531,9 @@ func launchGame(root string, args []string, detach bool) error {
 		cmd.Dir = resolved
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		return cmd.Start()
+	}
+	if err := os.Chdir(resolved); err != nil {
+		return err
 	}
 	return syscall.Exec(bin, argv, os.Environ())
 }

@@ -4,8 +4,8 @@
 //
 //	veloverse-sign keygen [--import-ed25519 PEM] [KEY_PATH]
 //	veloverse-sign pubkey [KEY_PATH]
-//	veloverse-sign sign   FILE [KEY_PATH]
-//	veloverse-sign verify FILE [ED25519_PUB_B64 [MLDSA65_PUB_B64]]
+//	veloverse-sign sign   [--ed25519-only] FILE [KEY_PATH]
+//	veloverse-sign verify FILE ED25519_PUB_B64 [MLDSA65_PUB_B64]
 package main
 
 import (
@@ -27,6 +27,35 @@ func defaultKeyPath() string {
 		return pq
 	}
 	return filepath.Join(home, ".config", "veloverse", "release-signing.key")
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".veloverse-sign-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func main() {
@@ -53,9 +82,6 @@ func run(args []string) error {
 		if len(rest) >= 1 {
 			outPath = rest[0]
 		}
-		if _, err := os.Stat(outPath); err == nil {
-			return fmt.Errorf("key already exists at %s (remove it first to regenerate)", outPath)
-		}
 		bundle, err := pqc.GenerateBundle(importEd)
 		if err != nil {
 			return err
@@ -67,7 +93,22 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(outPath, append(data, '\n'), 0o600); err != nil {
+		// O_CREATE|O_EXCL prevents racing against an existing key file.
+		f, err := os.OpenFile(outPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("create key file %s: %w", outPath, err)
+		}
+		if _, err := f.Write(append(data, '\n')); err != nil {
+			f.Close()
+			_ = os.Remove(outPath)
+			return err
+		}
+		if err := f.Sync(); err != nil {
+			f.Close()
+			_ = os.Remove(outPath)
+			return err
+		}
+		if err := f.Close(); err != nil {
 			return err
 		}
 		edPub, pqPub, err := bundle.PublicKeys()
@@ -99,13 +140,19 @@ func run(args []string) error {
 		return nil
 
 	case "sign":
-		if len(args) < 2 {
-			return fmt.Errorf("usage: veloverse-sign sign FILE [KEY_PATH]")
+		allowEdOnly := false
+		rest := args[1:]
+		if len(rest) >= 1 && rest[0] == "--ed25519-only" {
+			allowEdOnly = true
+			rest = rest[1:]
 		}
-		file := args[1]
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: veloverse-sign sign [--ed25519-only] FILE [KEY_PATH]")
+		}
+		file := rest[0]
 		keyPath := defaultKeyPath()
-		if len(args) >= 3 {
-			keyPath = args[2]
+		if len(rest) >= 2 {
+			keyPath = rest[1]
 		}
 		payload, err := os.ReadFile(file)
 		if err != nil {
@@ -115,6 +162,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		if !b.HasMLDSA65() && !allowEdOnly {
+			return fmt.Errorf("%s has no ML-DSA-65 seed; generate a hybrid bundle with `keygen --import-ed25519` or pass --ed25519-only", keyPath)
+		}
 		sf, err := b.Sign(payload)
 		if err != nil {
 			return err
@@ -123,7 +173,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(file+".sig", append(out, '\n'), 0o644); err != nil {
+		if err := writeFileAtomic(file+".sig", append(out, '\n'), 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("Signed %s -> %s.sig (algos:", file, file)
