@@ -349,16 +349,16 @@ ARidePawn::ARidePawn()
 	Headlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Headlight"));
 	Headlight->SetupAttachment(Bike);
 	Headlight->SetRelativeLocation(PartsOrigin + FVector(62.f, 0.f, 84.f));
-	Headlight->SetRelativeRotation(FRotator(-4.5f, 0.f, 0.f));
+	Headlight->SetRelativeRotation(FRotator(-4.2f, 0.f, 0.f));
 	Headlight->SetMobility(EComponentMobility::Movable);
 	Headlight->SetIntensityUnits(ELightUnits::Candelas);
 	Headlight->SetIntensity(0.f);
-	Headlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
-	Headlight->SetInnerConeAngle(10.f);
-	Headlight->SetOuterConeAngle(32.f);
+	Headlight->SetLightColor(FLinearColor(1.0f, 0.94f, 0.84f));
+	Headlight->SetInnerConeAngle(9.f);
+	Headlight->SetOuterConeAngle(28.f);
 	Headlight->SetAttenuationRadius(6000.f);
-	Headlight->SetSourceRadius(3.5f);
-	Headlight->SetVolumetricScatteringIntensity(0.45f);
+	Headlight->SetSourceRadius(5.f);
+	Headlight->SetVolumetricScatteringIntensity(0.35f);
 	Headlight->SetCastShadows(false);
 	Headlight->SetVisibility(false);
 
@@ -5110,22 +5110,24 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-	// Only switch the bike headlight on in low light (evening, overcast/rain, sun < 9 deg, or a
-	// genuinely dark scene), not as an always-on daytime light (user feedback, 1 Dec).
-	const float DarkThresh = 2200.f;
-	const bool bLowLight = (Profile.TimeOfDay == 3) || (Profile.Weather >= 2) || (SunHigh < 9.f) || (SceneLum < DarkThresh);
+	// Switch the bike headlight on only in genuine low light (evening, overcast/rain, or sun < 10 deg)
+	// — never in bright midday tree shade where L_World's non-physical sun has low SceneLum.
+	const bool bLowLight = (Profile.TimeOfDay == 3) || (Profile.Weather >= 2) || (SunHigh < 10.f);
 	const bool bWantLight = !bOnBackdrop && bLowLight;
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	if (bWantLight != bHeadlightWanted)
 	{
 		bHeadlightWanted = bWantLight;
-		UE_LOG(LogTemp, Display, TEXT("RIDE headlight %s: lamps %.2f, sun %.1f, scene %.0f (dark under %.0f)%s"),
-		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SunHigh, SceneLum, DarkThresh,
+		UE_LOG(LogTemp, Display, TEXT("RIDE headlight %s: lamps %.2f, sun %.1f, scene %.0f%s"),
+		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SunHigh, SceneLum,
 		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
 	}
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-	// Tasteful 2,200 cd commuter beam (16,000 cd blew out foreground tarmac to pure white in dusk).
-	const float PeakCandelas = FMath::Max(0.f, 2200.f * HeadlightGain);
+	// Match the scene's lighting unit scale: ApplyWeather uses physical lux (~72,000 lux sun in
+	// evening, so a visible commuter road beam needs ~325,000 cd), whereas L_World's default
+	// non-physical sun (~6 lux) only needs ~280 cd to avoid blowing out foreground tarmac.
+	const float BaseCandelas = (SunLux > 1000.f) ? FMath::Clamp(SunLux * 4.5f, 120000.f, 360000.f) : 280.f;
+	const float PeakCandelas = FMath::Max(0.f, BaseCandelas * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
