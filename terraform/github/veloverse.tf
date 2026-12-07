@@ -21,8 +21,9 @@ locals {
 
   veloverse_overrides = {
     Veloverse = {
-      description = "A free, open cycling sim in Unreal Engine 5"
-      topics      = ["cycling", "game", "indoor-cycling", "simulator", "smart-trainer", "unreal-engine"]
+      description  = "A free, open cycling sim in Unreal Engine 5"
+      homepage_url = "https://veloverse.app"
+      topics       = ["cycling", "game", "indoor-cycling", "simulator", "smart-trainer", "unreal-engine"]
     }
   }
 
@@ -105,11 +106,57 @@ resource "github_repository_ruleset" "veloverse_tags" {
     }
   }
 
+  bypass_actors {
+    actor_id    = 5 # the admin role
+    actor_type  = "RepositoryRole"
+    bypass_mode = "always"
+  }
+
   rules {
+    creation         = true
     deletion         = true
     non_fast_forward = true
     update           = true
   }
+}
+
+data "github_user" "veloverse_maintainer" {
+  provider = github.veloverse
+  username = "jmelahman"
+}
+
+# Gates the self-hosted Linux release workflow and signing key secret behind
+# explicit maintainer approval, restricted to `master` and `v*` tags.
+resource "github_repository_environment" "veloverse_release" {
+  provider = github.veloverse
+
+  repository  = github_repository.veloverse["Veloverse"].name
+  environment = "release"
+
+  reviewers {
+    users = [data.github_user.veloverse_maintainer.id]
+  }
+
+  deployment_branch_policy {
+    protected_branches     = false
+    custom_branch_policies = true
+  }
+}
+
+resource "github_repository_environment_deployment_policy" "veloverse_release_tags" {
+  provider = github.veloverse
+
+  repository  = github_repository.veloverse["Veloverse"].name
+  environment = github_repository_environment.veloverse_release.environment
+  tag_pattern = "v*"
+}
+
+resource "github_repository_environment_deployment_policy" "veloverse_release_master" {
+  provider = github.veloverse
+
+  repository     = github_repository.veloverse["Veloverse"].name
+  environment    = github_repository_environment.veloverse_release.environment
+  branch_pattern = "master"
 }
 
 # As in repositories.tf: admins bypass, so the mirror's pushes still land.
