@@ -1,7 +1,7 @@
 # Veloverse: engine notes
 
 How things work and the tips that save time. `AGENTS.md` has the goal and the rules, and wins
-where the two differ. The old plans are in `docs/archive/`, for history only.
+where the two differ. The old plans are in `.ai/archive/`, for history only.
 
 ## The look and `oc.py look`
 

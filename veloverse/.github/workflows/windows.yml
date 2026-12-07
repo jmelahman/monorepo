@@ -1,4 +1,4 @@
-# The Windows build, on the self-hosted Windows runner (docs/windows-build.md).
+# The Windows build, on the self-hosted Windows runner (.ai/windows-build.md).
 # A push to master that touches the C++ compiles it; a v* tag, or a manual run with
 # mode "package", cooks the game and its installer, and uploads the installer as the
 # run's artifact. A tag also attaches it to a draft release, to check and publish by

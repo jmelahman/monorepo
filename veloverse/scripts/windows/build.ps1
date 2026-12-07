@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds Veloverse for Windows on the self-hosted runner (docs/windows-build.md).
+Builds Veloverse for Windows on the self-hosted runner (.ai/windows-build.md).
 
 .DESCRIPTION
 -Mode compile builds the game module (Win64 Development) straight from the checkout; it needs

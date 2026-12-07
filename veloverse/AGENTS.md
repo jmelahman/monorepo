@@ -1,8 +1,8 @@
 # Veloverse: working notes for agents
 
 This file is the goal and the rules. Keep it short and current. Version history goes in the
-storybook, the plan in `docs/world-plan.md`, the plans for upcoming work in `plans/`, and the
-detail in `docs/engine-notes.md`.
+storybook, the plan in `.ai/world-plan.md`, the plans for upcoming work in `plans/`, and the
+detail in `.ai/engine-notes.md`.
 
 ## The goal
 
@@ -33,7 +33,7 @@ Moor** (heath) and **Frostholm** (snow).
 (Bloomingdale Trail) or the Lakefront Trail, then turn into Big Sur coastal riding (Highway 1's
 cliffs, guardrails and turnouts). The metropolitan realism still needs much work, and the Big Sur
 stretches can grow: they're the major landmarks. `ROUTES` in `make_chain.py` lists the rides. Any set of
-islands makes a loop with no road ridden twice. The plan of record is `docs/world-plan.md`: read
+islands makes a loop with no road ridden twice. The plan of record is `.ai/world-plan.md`: read
 it first.
 
 `plans/` holds the plans for upcoming work. It is gitignored, so it lives only in the main
@@ -54,7 +54,7 @@ Fable's review in `plans/aaa-gap-review.md`. Work from it.
 - Before reporting status or picking the next task, read the roadmap; if it disagrees with the
   git log or the queue, fix the roadmap first.
 
-`docs/archive/` holds the old plans (the alpine hero climb L_Hero and the 57 km ring). They're
+`.ai/archive/` holds the old plans (the alpine hero climb L_Hero and the 57 km ring). They're
 history, not instructions; don't work from them.
 
 ## The user's direction
@@ -107,7 +107,7 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 10 with grass |
 | `build-level` | The whole level from `OC_SRC`, ending with a still per view | about 30 min |
 | `probe out/qa/X.py` | A read-only script inside the editor | seconds |
-| `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and `docs/engine-notes.md` | |
+| `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and `.ai/engine-notes.md` | |
 
 - `oc_server.py` doesn't reload `oc_climb.py`: restart after you edit it.
 - Looks can run back to back on one editor (`g2a2_two_looks`, 24 Nov: 64 s then 70 s, no GPU
@@ -167,7 +167,7 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
     log's tail: if it's not progressing, stop it (it's your own confirmed-hung run), fix the
     cause in the tooling, and rerun.
 
-New Fab downloads: `docs/engine-notes.md`, "Importing Fab assets".
+New Fab downloads: `.ai/engine-notes.md`, "Importing Fab assets".
 
 ## Judging the look
 
@@ -193,7 +193,7 @@ New Fab downloads: `docs/engine-notes.md`, "Importing Fab assets".
 ## Vegetation rules
 
 Thin or fake-looking grass is a structural problem, and tints and densities won't fix it.
-Follow these rules before touching a tint (detail in `docs/engine-notes.md`):
+Follow these rules before touching a tint (detail in `.ai/engine-notes.md`):
 
 1. **The ground does the work, and blades break up its surface.** Grass grows only where the
    ground's texture is grass, in the same colour, because scan clumps are mostly gaps.

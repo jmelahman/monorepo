@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 }
 rm -rf "$out" && mkdir -p "$out"
 name=Veloverse-$tag-linux-x86_64
-cp "$here/docs/release-notes.md" "$out/NOTES.md"
+cp "$here/.ai/release-notes.md" "$out/NOTES.md"
 # The tarball unpacks to one folder holding the game and the notes. Production builds carry no
 # debug symbols (the user, 5 Dec): the game's debug info for gdb (0.17 GB) and its .sym (0.13 GB)
 # go in a symbols archive beside the release, kept to read crash reports and never shipped. The

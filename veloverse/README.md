@@ -6,7 +6,7 @@ Roll out along the lakefront trail at dawn, climb past the coast road's guardrai
 
 Veloverse is a free, open-source cycling simulator and indoor-training app. Clip into a Bluetooth smart trainer, or ride with the keyboard to try it.
 
-![Two-lane coastal road curving above blue water with a white guardrail on the left and a grassy hillside dotted with boulders, trees, and red wildflowers on the right](docs/readme/ride_01_the_coast.jpg)
+![Two-lane coastal road curving above blue water with a white guardrail on the left and a grassy hillside dotted with boulders, trees, and red wildflowers on the right](.ai/readme/ride_01_the_coast.jpg)
 
 ## The world
 
@@ -22,13 +22,13 @@ The road network is a single connected graph of 22 junctions and 37 roads, with 
 An automatic daylight arc moves from sunrise through dusk to night, when your headlight switches on. Weather brings 3D rain with wet roads, puddles, road splashes, and tyre spray, plus snow on Frostholm. Boats bob in the harbour, birds soar, wind gusts bend the grass, and directional ambient audio shifts between forest, sea, and town. Songbirds follow the time of day, and tyre sound changes on dirt and gravel.
 
 <p>
-  <img src="docs/readme/ride_00_harbor.jpg" width="32%" alt="Paved waterfront bike path with a dashed yellow centreline and curved street lamps along the sea wall on the left, green lawn, trees, and brick apartment buildings on the right" />
-  <img src="docs/readme/ride_02_greenwood.jpg" width="32%" alt="Road winding through green broadleaf forest with a white guardrail on the left, tall roadside grass, wildflowers, and a pale boulder on the right" />
-  <img src="docs/readme/ride_03_vael.jpg" width="32%" alt="Green alpine meadow with white wildflowers and tall grass flanked by pine trees on rocky slopes leading toward towering pale mountain peaks on Vael" />
+  <img src=".ai/readme/ride_00_harbor.jpg" width="32%" alt="Paved waterfront bike path with a dashed yellow centreline and curved street lamps along the sea wall on the left, green lawn, trees, and brick apartment buildings on the right" />
+  <img src=".ai/readme/ride_02_greenwood.jpg" width="32%" alt="Road winding through green broadleaf forest with a white guardrail on the left, tall roadside grass, wildflowers, and a pale boulder on the right" />
+  <img src=".ai/readme/ride_03_vael.jpg" width="32%" alt="Green alpine meadow with white wildflowers and tall grass flanked by pine trees on rocky slopes leading toward towering pale mountain peaks on Vael" />
 </p>
 <p>
-  <img src="docs/readme/sea_cliffs.jpg" width="49%" alt="Sheer rocky coastal cliffs and sea stacks topped with trees rising from rippled blue water under a bright horizon" />
-  <img src="docs/readme/ride_04_frostholm.jpg" width="49%" alt="Dark asphalt road climbing between deep snowbanks, frost-covered shrubs, and snow-capped rocky slopes under a blue sky" />
+  <img src=".ai/readme/sea_cliffs.jpg" width="49%" alt="Sheer rocky coastal cliffs and sea stacks topped with trees rising from rippled blue water under a bright horizon" />
+  <img src=".ai/readme/ride_04_frostholm.jpg" width="49%" alt="Dark asphalt road climbing between deep snowbanks, frost-covered shrubs, and snow-capped rocky slopes under a blue sky" />
 </p>
 
 ## Routes
@@ -65,8 +65,8 @@ That same page doubles as a second bike computer and remote, styled like the in-
 - Workout mode with current target, step timer, interval blocks, intensity +/-5%, skip step, and ERG on/off.
 
 <p>
-  <img src="docs/readme/phone_ride.jpg" width="260" alt="Veloverse phone bike computer in ride mode showing 247 W in zone 4, 32.4 km/h, 88 rpm, 5.8% grade, 142 bpm, route elevation profile, and trainer difficulty, pause, camera, and HUD controls" />
-  <img src="docs/readme/phone_workout.jpg" width="260" alt="Veloverse phone bike computer in workout mode showing Sweet Spot 3x10 with a 225 W target, 247 W three-second power, 88 rpm, 142 bpm, interval blocks, intensity adjustment, skip step, and ERG toggle" />
+  <img src=".ai/readme/phone_ride.jpg" width="260" alt="Veloverse phone bike computer in ride mode showing 247 W in zone 4, 32.4 km/h, 88 rpm, 5.8% grade, 142 bpm, route elevation profile, and trainer difficulty, pause, camera, and HUD controls" />
+  <img src=".ai/readme/phone_workout.jpg" width="260" alt="Veloverse phone bike computer in workout mode showing Sweet Spot 3x10 with a 225 W target, 247 W three-second power, 88 rpm, 142 bpm, interval blocks, intensity adjustment, skip step, and ERG toggle" />
 </p>
 
 ## Getting started

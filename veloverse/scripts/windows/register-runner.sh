@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Register the Windows VM as the Veloverse organisation's runner (docs/windows-build.md, step 7).
+# Register the Windows VM as the Veloverse organisation's runner (.ai/windows-build.md, step 7).
 #
 # Run it on the VM's host, with the runner unpacked in C:\actions-runner. It needs gh's admin:org
 # scope (`gh auth refresh -h github.com -s admin:org`). The registration token goes straight from

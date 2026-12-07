@@ -29,7 +29,7 @@ echo "snapshot $(du -sh "$snap" | cut -f1) at $(date +%H:%M)"
 OC_PKG_PROJECT=$snap OC_PKG_OUT=/workspace/ue/out/package_snap OC_PKG_LOG=/workspace/ue/package_snap.log \
 	bash "$(dirname "$0")/package.sh"
 # The notes ride along: how to install and run it, and what's new.
-cp "$(dirname "$0")/../docs/release-notes.md" /workspace/ue/out/package_snap/README.md
+cp "$(dirname "$0")/../.ai/release-notes.md" /workspace/ue/out/package_snap/README.md
 # Free the 23 GB snapshot before tarring package_snap so tight disks never run out mid-gzip.
 rm -rf "$snap"
 name=/workspace/ue/out/veloverse-linux-$(date +%Y%m%d-%H%M).tar.gz
