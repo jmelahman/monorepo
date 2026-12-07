@@ -441,29 +441,6 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
 .training-sec {
   border-top: 1px solid var(--line);
 }
-.mode-tabs {
-  display: inline-flex;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  gap: 4px;
-  margin-bottom: 1.5rem;
-}
-.mode-tab {
-  padding: 0.5rem 1.15rem;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: 600 0.86rem/1 var(--text);
-  cursor: pointer;
-  transition: background 0.2s, color 0.2s;
-}
-.mode-tab[aria-selected="true"] {
-  background: var(--accent);
-  color: #120b06;
-}
 .cockpit-stage {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.68fr);
@@ -481,16 +458,10 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
 }
 .cockpit-screen img,
 .phone-screen img {
-  position: absolute;
-  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0;
-  transition: opacity 0.4s ease;
 }
-.cockpit-screen img.active,
-.phone-screen img.active { opacity: 1; }
 .phone-col {
   display: flex;
   flex-direction: column;
@@ -644,7 +615,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
       <div class="sec-head">
         <div>
           <span class="eyebrow">The Archipelago</span>
-          <h2>156 km of road. 2,700+ possible loops.</h2>
+          <h2>156 km across five distinct island biomes.</h2>
         </div>
         <p>Every biome connects by bridge with zero flat crossings. Ride free, take any junction turn, or run structured ERG intervals through changing weather.</p>
       </div>
@@ -687,24 +658,17 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
         <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO workouts and FIT/GPX export.</p>
       </div>
 
-      <div class="mode-tabs" role="tablist" aria-label="Riding mode">
-        <button class="mode-tab" type="button" role="tab" data-mode="ride" aria-selected="true">Free Ride</button>
-        <button class="mode-tab" type="button" role="tab" data-mode="workout" aria-selected="false">ERG Workout</button>
-      </div>
-
       <div class="cockpit-stage">
         <div class="cockpit-screen">
-          <img class="active" data-mode="ride" src="img/hud-ride.jpg" alt="Over-the-bars cockpit view with stem-mounted bike computer showing power, heart rate, cadence, and grade" loading="lazy">
-          <img data-mode="workout" src="img/hud-workout.jpg" alt="Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown" loading="lazy">
+          <img src="img/hud-workout.jpg" alt="Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown" loading="lazy">
         </div>
         <div class="phone-col">
           <div class="phone-frame">
             <div class="phone-screen">
-              <img class="active" data-mode="ride" src="img/phone_ride.jpg" alt="Phone companion in ride mode showing 247 W, speed, cadence, grade, heart rate, elevation profile, and camera controls" loading="lazy">
-              <img data-mode="workout" src="img/phone_workout.jpg" alt="Phone companion in Sweet Spot workout mode with interval blocks, intensity controls, and ERG toggle" loading="lazy">
+              <img src="img/phone_workout.jpg" alt="Phone companion in Sweet Spot workout mode with interval blocks, intensity controls, and ERG toggle" loading="lazy">
             </div>
           </div>
-          <p class="phone-cap" id="phone-cap">Zero-install Wi-Fi bike computer &amp; remote—and a Bluetooth bridge for trainers and HR straps.</p>
+          <p class="phone-cap">Zero-install Wi-Fi bike computer, ERG remote, and Bluetooth bridge for trainers and HR straps.</p>
         </div>
       </div>
     </div>
@@ -842,21 +806,6 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowRight") go(current + 1, true);
 });
 schedule();
-
-// Free Ride / ERG Workout switcher
-const modeBtns = document.querySelectorAll(".mode-tab");
-const modeImgs = document.querySelectorAll(".cockpit-screen img, .phone-screen img");
-const phoneCap = document.getElementById("phone-cap");
-const CAPS = {
-  ride: "Zero-install Wi-Fi bike computer & remote—and a Bluetooth bridge for trainers and HR straps.",
-  workout: "Live ERG targets, interval countdowns, ±5% intensity nudges, and step skip right from your bars."
-};
-modeBtns.forEach(btn => btn.addEventListener("click", () => {
-  const mode = btn.dataset.mode;
-  modeBtns.forEach(b => b.setAttribute("aria-selected", String(b === btn)));
-  modeImgs.forEach(img => img.classList.toggle("active", img.dataset.mode === mode));
-  phoneCap.textContent = CAPS[mode];
-}));
 
 // Teaser modal
 const modal = document.getElementById("teaser-modal");
