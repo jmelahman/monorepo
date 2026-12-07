@@ -29,10 +29,6 @@ var embeddedPubKeyEd25519Bytes = []byte{
 	0x7b, 0x7f, 0x90, 0x67, 0xdb, 0x5b, 0x22, 0x7f,
 }
 
-// 1952-byte NIST FIPS 204 ML-DSA-65 release signing public key (set once generated with
-// `veloverse-sign keygen --import-ed25519 ~/.config/veloverse/release-signing.key`).
-var embeddedPubKeyMLDSA65Bytes []byte
-
 type Manifest struct {
 	Format    int                        `json:"format"`
 	Version   string                     `json:"version"`
