@@ -229,6 +229,7 @@ in
         "memory"
         "pulseaudio"
         "network"
+        "custom/pia"
         "power-profiles-daemon"
         "battery"
         "tray"
@@ -329,6 +330,21 @@ in
         tooltip = false;
         on-click = "xdg-open https://github.com/notifications";
       };
+      # Private Internet Access (modules/pia). `pia` signals RTMIN+9 on changes.
+      "custom/pia" = {
+        format = "{text} {icon}";
+        format-icons = {
+          connected = fa "f023"; # lock
+          connecting = fa "f110"; # spinner
+          disconnected = fa "f3c1"; # lock-open
+        };
+        exec = "pia waybar";
+        return-type = "json";
+        interval = 10;
+        signal = 9;
+        on-click = "pia toggle";
+        on-click-right = "pia pick";
+      };
       "custom/power" = {
         format = fa "f011";
         tooltip = false;
@@ -355,6 +371,10 @@ in
 
       .modules-right {
           margin-right: 10px;
+      }
+
+      #custom-pia.disconnected {
+          color: #777;
       }
     '';
   };
