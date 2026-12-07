@@ -37,5 +37,12 @@
       python3
       xz
     ];
+    serviceOverrides = {
+      ProtectHome = false;
+      ReadWritePaths = [
+        "/run/user/1000"
+        "/home/jamison/.cache/opencycle"
+      ];
+    };
   };
 }
