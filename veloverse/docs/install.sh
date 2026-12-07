@@ -27,9 +27,9 @@ main() {
 
 	echo "Downloading Veloverse launcher..."
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --retry 3 "$url" -o "$tmp"
+		curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 "$url" -o "$tmp"
 	elif command -v wget >/dev/null 2>&1; then
-		wget -qO "$tmp" "$url"
+		wget --https-only -qO "$tmp" "$url"
 	else
 		echo "veloverse: please install curl or wget, or download $url directly" >&2
 		exit 1

@@ -6,14 +6,20 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/Veloverse/Veloverse/internal/pqc"
 )
 
 const defaultManifestURL = "https://github.com/Veloverse/Veloverse/releases/latest/download/latest.json"
+
+// Enabled only in `go test` or `-tags dev` builds so production binaries cannot have
+// signature verification or manifest URLs hijacked via environment variables.
+var allowDevOverrides = false
 
 // 32-byte Ed25519 release signing public key (not a secret).
 var embeddedPubKeyEd25519Bytes = []byte{
@@ -40,6 +46,7 @@ type PlatformRelease struct {
 	ArchiveSHA256 string `json:"archive_sha256"`
 	TotalBytes    int64  `json:"total_bytes"`
 	UnpackedBytes int64  `json:"unpacked_bytes"`
+	Launcher      *Part  `json:"launcher,omitempty"`
 	Parts         []Part `json:"parts"`
 }
 
@@ -50,23 +57,33 @@ type Part struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+func devMode() bool {
+	return allowDevOverrides || testing.Testing()
+}
+
 func manifestURL() string {
-	if v := os.Getenv("VELOVERSE_MANIFEST_URL"); v != "" {
-		return v
+	if devMode() {
+		if v := os.Getenv("VELOVERSE_MANIFEST_URL"); v != "" {
+			return v
+		}
 	}
 	return defaultManifestURL
 }
 
 func pubKeyEd25519() string {
-	if v, ok := os.LookupEnv("VELOVERSE_PUBKEY_ED25519"); ok {
-		return v
+	if devMode() {
+		if v, ok := os.LookupEnv("VELOVERSE_PUBKEY_ED25519"); ok {
+			return v
+		}
 	}
 	return base64.StdEncoding.EncodeToString(embeddedPubKeyEd25519Bytes)
 }
 
 func pubKeyMLDSA65() string {
-	if v, ok := os.LookupEnv("VELOVERSE_PUBKEY_MLDSA65"); ok {
-		return v
+	if devMode() {
+		if v, ok := os.LookupEnv("VELOVERSE_PUBKEY_MLDSA65"); ok {
+			return v
+		}
 	}
 	if len(embeddedPubKeyMLDSA65Bytes) == 0 {
 		return ""
@@ -74,43 +91,70 @@ func pubKeyMLDSA65() string {
 	return base64.StdEncoding.EncodeToString(embeddedPubKeyMLDSA65Bytes)
 }
 
-func fetchBytes(client *http.Client, url string, maxBytes int64) ([]byte, error) {
-	resp, err := client.Get(url)
+func newSecureHTTPClient(timeout time.Duration, allowLocalHTTP bool) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			u := req.URL
+			if u.Scheme == "https" {
+				return nil
+			}
+			if allowLocalHTTP && u.Scheme == "http" && u.Hostname() == "127.0.0.1" {
+				return nil
+			}
+			return fmt.Errorf("refusing insecure redirect to %s", u.Redacted())
+		},
+	}
+}
+
+func fetchBytesWithURL(client *http.Client, rawURL string, maxBytes int64) ([]byte, *url.URL, error) {
+	resp, err := client.Get(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
+		return nil, nil, fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, rawURL)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("response from %s exceeds %d bytes", url, maxBytes)
+		return nil, nil, fmt.Errorf("response from %s exceeds %d bytes", rawURL, maxBytes)
 	}
-	return data, nil
+	return data, resp.Request.URL, nil
 }
 
-func fetchAndVerifyManifest(url, edPub, pqPub string, allowLocalHTTP bool) (*Manifest, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	raw, err := fetchBytes(client, url, 1<<20)
+func fetchAndVerifyManifest(rawURL, edPub, pqPub string, allowLocalHTTP bool) (*Manifest, error) {
+	if edPub == "" {
+		return nil, fmt.Errorf("Ed25519 verification key is empty (failing closed)")
+	}
+	client := newSecureHTTPClient(30*time.Second, allowLocalHTTP)
+	raw, finalURL, err := fetchBytesWithURL(client, rawURL, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
 	}
-	if edPub != "" || pqPub != "" {
-		sigRaw, err := fetchBytes(client, url+".sig", 256<<10)
-		if err != nil {
-			return nil, fmt.Errorf("fetch manifest signature: %w", err)
-		}
-		var sf pqc.SigFile
-		if err := json.Unmarshal(sigRaw, &sf); err != nil {
-			return nil, fmt.Errorf("parse manifest signature: %w", err)
-		}
-		if err := pqc.VerifySigFile(raw, &sf, edPub, pqPub); err != nil {
-			return nil, err
-		}
+
+	// Fetch .sig relative to the resolved finalURL (after any /releases/latest redirect) so
+	// manifest and signature cannot race across two different releases.
+	sigURL := finalURL.String() + ".sig"
+	sigRaw, _, err := fetchBytesWithURL(client, sigURL, 256<<10)
+	if err != nil {
+		return nil, fmt.Errorf("fetch manifest signature: %w", err)
+	}
+	var sf pqc.SigFile
+	if err := json.Unmarshal(sigRaw, &sf); err != nil {
+		return nil, fmt.Errorf("parse manifest signature: %w", err)
+	}
+	if err := pqc.VerifySigFile(raw, &sf, edPub, pqPub); err != nil {
+		return nil, err
 	}
 
 	var m Manifest
@@ -123,7 +167,51 @@ func fetchAndVerifyManifest(url, edPub, pqPub string, allowLocalHTTP bool) (*Man
 	return &m, nil
 }
 
+// verifyLocalManifestFile verifies a local manifest + .sig against the launcher's embedded keys.
+func verifyLocalManifestFile(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	sigRaw, err := os.ReadFile(path + ".sig")
+	if err != nil {
+		return err
+	}
+	var sf pqc.SigFile
+	if err := json.Unmarshal(sigRaw, &sf); err != nil {
+		return fmt.Errorf("parse signature: %w", err)
+	}
+	if err := pqc.VerifySigFile(raw, &sf, pubKeyEd25519(), pubKeyMLDSA65()); err != nil {
+		return err
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fmt.Errorf("parse manifest: %w", err)
+	}
+	return validateManifest(&m, false)
+}
+
+func validatePart(p Part, allowLocalHTTP bool) error {
+	if !partNameRe.MatchString(p.Name) {
+		return fmt.Errorf("invalid part name %q", p.Name)
+	}
+	if p.Bytes <= 0 {
+		return fmt.Errorf("invalid byte size %d for part %q", p.Bytes, p.Name)
+	}
+	if !strings.HasPrefix(p.URL, "https://") &&
+		!(allowLocalHTTP && strings.HasPrefix(p.URL, "http://127.0.0.1:")) {
+		return fmt.Errorf("unsafe part URL %q", p.URL)
+	}
+	if !sha256Re.MatchString(p.SHA256) {
+		return fmt.Errorf("invalid sha256 for part %q", p.Name)
+	}
+	return nil
+}
+
 func validateManifest(m *Manifest, allowLocalHTTP bool) error {
+	if m.Format != 1 {
+		return fmt.Errorf("unsupported manifest format %d", m.Format)
+	}
 	if !versionRe.MatchString(m.Version) {
 		return fmt.Errorf("invalid manifest version %q", m.Version)
 	}
@@ -134,17 +222,20 @@ func validateManifest(m *Manifest, allowLocalHTTP bool) error {
 	if rel.ArchiveSHA256 != "" && !sha256Re.MatchString(rel.ArchiveSHA256) {
 		return fmt.Errorf("invalid archive_sha256 %q", rel.ArchiveSHA256)
 	}
+	if rel.Launcher != nil {
+		if err := validatePart(*rel.Launcher, allowLocalHTTP); err != nil {
+			return fmt.Errorf("launcher: %w", err)
+		}
+	}
+	seen := make(map[string]struct{}, len(rel.Parts))
 	for _, p := range rel.Parts {
-		if !partNameRe.MatchString(p.Name) {
-			return fmt.Errorf("invalid part name %q", p.Name)
+		if err := validatePart(p, allowLocalHTTP); err != nil {
+			return err
 		}
-		if !strings.HasPrefix(p.URL, "https://") &&
-			!(allowLocalHTTP && strings.HasPrefix(p.URL, "http://127.0.0.1:")) {
-			return fmt.Errorf("unsafe part URL %q", p.URL)
+		if _, dup := seen[p.Name]; dup {
+			return fmt.Errorf("duplicate part name %q", p.Name)
 		}
-		if !sha256Re.MatchString(p.SHA256) {
-			return fmt.Errorf("invalid sha256 for part %q", p.Name)
-		}
+		seen[p.Name] = struct{}{}
 	}
 	return nil
 }
