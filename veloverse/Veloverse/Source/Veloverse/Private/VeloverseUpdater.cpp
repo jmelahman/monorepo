@@ -17,6 +17,10 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#elif PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
 #endif
 
 THIRD_PARTY_INCLUDES_START
@@ -35,6 +39,9 @@ constexpr const TCHAR* EmbeddedPubKeyEd25519 = TEXT("YOw5bExT/1OXKZC83ECUrEIttZF
 #if PLATFORM_LINUX
 // Process-wide lock fd so level travel or URideMenu recreation never drops or leaks the flock.
 int32 GProcessLockFd = -1;
+#elif PLATFORM_WINDOWS
+// Process-wide LockFileEx handle (non-inheritable) matching cmd/veloverse/platform_windows.go.
+HANDLE GProcessLockHandle = INVALID_HANDLE_VALUE;
 #endif
 
 struct FSemVer
@@ -171,6 +178,31 @@ void FVeloverseUpdater::AcquireRunningLock()
 		else
 		{
 			close(Fd);
+		}
+	}
+#elif PLATFORM_WINDOWS
+	if (GProcessLockHandle != INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+	const FString Path = LockFilePath();
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+	SECURITY_ATTRIBUTES Sa = {};
+	Sa.nLength = sizeof(Sa);
+	Sa.bInheritHandle = FALSE; // equivalent to O_CLOEXEC: child updater never inherits the lock
+	const HANDLE H = CreateFileW(*Path, GENERIC_READ | GENERIC_WRITE,
+	                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &Sa, OPEN_ALWAYS,
+	                             FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (H != INVALID_HANDLE_VALUE)
+	{
+		OVERLAPPED Ov = {};
+		if (LockFileEx(H, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &Ov))
+		{
+			GProcessLockHandle = H;
+		}
+		else
+		{
+			CloseHandle(H);
 		}
 	}
 #endif
@@ -350,7 +382,17 @@ void FVeloverseUpdater::ApplyVerifiedManifest(const FString& CurrentVersion, con
 		NotesUrl = TEXT("https://github.com/Veloverse/Veloverse/releases");
 	}
 
-	if (IsNewerVersion(RemoteVer, CurrentVersion))
+	// Ensure the manifest actually publishes a build for this OS before offering an upgrade.
+#if PLATFORM_WINDOWS
+	const TCHAR* PlatformKey = TEXT("windows-x86_64");
+#else
+	const TCHAR* PlatformKey = TEXT("linux-x86_64");
+#endif
+	const TSharedPtr<FJsonObject>* Platforms = nullptr;
+	const bool bHasPlatform = Root->TryGetObjectField(TEXT("platforms"), Platforms) && Platforms &&
+	                          (*Platforms).IsValid() && (*Platforms)->HasField(PlatformKey);
+
+	if (bHasPlatform && IsNewerVersion(RemoteVer, CurrentVersion))
 	{
 		State = EVeloverseUpdateState::Available;
 		StatusText = FString::Printf(TEXT("Update v%s available"), *RemoteVer);
@@ -370,20 +412,35 @@ bool FVeloverseUpdater::LaunchUpgrade()
 	{
 		return false;
 	}
-#if PLATFORM_LINUX
+#if PLATFORM_LINUX || PLATFORM_WINDOWS
 	// Only run in-place upgrade when launched from a versioned install (<root>/versions/<ver>/).
 	FString Norm = FPaths::ConvertRelativePathToFull(FPaths::RootDir());
 	FPaths::CollapseRelativeDirectories(Norm);
 	Norm.RemoveFromEnd(TEXT("/"));
+	Norm.RemoveFromEnd(TEXT("\\"));
 
-	// Prefer the static Go updater binary (veloverse-updater), falling back to update.sh.
-	FString UpdaterBin = Norm / TEXT("veloverse-updater");
+	const FString Parent = FPaths::GetPath(Norm);
+	const bool bVersionedInstall = FPaths::GetCleanFilename(Parent) == TEXT("versions");
+	const FString InstallRoot = FPaths::GetPath(Parent);
+
+#if PLATFORM_LINUX
+	// Prefer the static Go launcher at <InstallRoot>/veloverse, falling back to legacy per-version updaters.
+	FString UpdaterBin = InstallRoot / TEXT("veloverse");
+	if (!FPaths::FileExists(UpdaterBin))
+	{
+		UpdaterBin = Norm / TEXT("veloverse-updater");
+	}
 	if (!FPaths::FileExists(UpdaterBin))
 	{
 		UpdaterBin = Norm / TEXT("update.sh");
 	}
-	const FString Parent = FPaths::GetPath(Norm);
-	const bool bVersionedInstall = FPaths::GetCleanFilename(Parent) == TEXT("versions");
+#else
+	FString UpdaterBin = InstallRoot / TEXT("veloverse.exe");
+	if (!FPaths::FileExists(UpdaterBin))
+	{
+		UpdaterBin = Norm / TEXT("veloverse-updater.exe");
+	}
+#endif
 
 	if (!bVersionedInstall || !FPaths::FileExists(UpdaterBin))
 	{
@@ -395,11 +452,11 @@ bool FVeloverseUpdater::LaunchUpgrade()
 		return false;
 	}
 
-	const FString InstallRoot = FPaths::GetPath(Parent);
 	const FString UpdateLogPath = FRideProfile::Folder() / TEXT("update.log");
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(UpdateLogPath), true);
 	const FString LockPath = LockFilePath();
 
+#if PLATFORM_LINUX
 	// Spawn updater directly via fork + setsid + execv (no shell quoting or UE arg splitting).
 	const FTCHARToUTF8 ScriptUtf8(*UpdaterBin);
 	const FTCHARToUTF8 RootUtf8(*InstallRoot);
@@ -438,6 +495,44 @@ bool FVeloverseUpdater::LaunchUpgrade()
 	UE_LOG(LogTemp, Display, TEXT("UPDATER spawned %s (pid %d); exiting for atomic swap"), *UpdaterBin, (int32)Pid);
 	FPlatformMisc::RequestExit(false);
 	return true;
+#else
+	auto CleanWinPath = [](FString P) -> FString
+	{
+		FPaths::MakePlatformFilename(P);
+		while (P.Len() > 3 && P.EndsWith(TEXT("\\")))
+		{
+			P.LeftChopInline(1);
+		}
+		// Avoid trailing backslash escaping the closing quote for drive roots (e.g. "C:\.").
+		if (P.EndsWith(TEXT("\\")))
+		{
+			P += TEXT(".");
+		}
+		return P;
+	};
+	const FString WinUpdater = CleanWinPath(UpdaterBin);
+	const FString WinRoot = CleanWinPath(InstallRoot);
+	const FString WinLock = CleanWinPath(LockPath);
+	const FString WinLog = CleanWinPath(UpdateLogPath);
+	const FString Args = FString::Printf(TEXT("--upgrade --dir \"%s\" --lock-file \"%s\" --relaunch --log \"%s\""),
+	                                     *WinRoot, *WinLock, *WinLog);
+	uint32 Pid = 0;
+	FProcHandle Proc = FPlatformProcess::CreateProc(*WinUpdater, *Args, true /*bLaunchDetached*/,
+	                                                false /*bLaunchHidden*/, false /*bLaunchReallyHidden*/, &Pid, 0,
+	                                                *WinRoot, nullptr);
+	if (!Proc.IsValid())
+	{
+		State = EVeloverseUpdateState::Failed;
+		StatusText = TEXT("Failed to launch updater");
+		return false;
+	}
+	FPlatformProcess::CloseProc(Proc);
+	State = EVeloverseUpdateState::Launching;
+	StatusText = FString::Printf(TEXT("Upgrading to v%s..."), *LatestVersion);
+	UE_LOG(LogTemp, Display, TEXT("UPDATER spawned %s (pid %u); exiting for atomic swap"), *WinUpdater, Pid);
+	FPlatformMisc::RequestExit(false);
+	return true;
+#endif
 #else
 	if (!NotesUrl.IsEmpty())
 	{
