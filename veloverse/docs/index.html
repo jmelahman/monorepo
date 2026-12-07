@@ -664,14 +664,14 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
               Watch trailer
             </button>
-            <span class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest">Download for Windows</a></span>
+            <span class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">Download for Windows</a></span>
           </div>
         </div>
 
         <!-- Windows primary: big primary Download button, no curl pipe -->
         <div id="hero-windows" hidden>
           <div class="hero-actions" style="margin-top:0">
-            <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases/latest">
+            <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
               Download for Windows
             </a>
@@ -994,7 +994,7 @@ if (isWindows) {
   heroLinux.hidden = true;
   heroWindows.hidden = false;
   const finaleDl = document.getElementById("finale-download");
-  finaleDl.href = "https://github.com/Veloverse/Veloverse/releases/latest";
+  finaleDl.href = "https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe";
   finaleDl.textContent = "Download for Windows";
 }
 document.getElementById("show-linux").addEventListener("click", () => {

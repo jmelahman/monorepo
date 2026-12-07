@@ -204,6 +204,8 @@ if ($go -and (Test-Path $makensis)) {
 	Invoke-Checked 'makensis' {
 		& $makensis "-DLAUNCHER_EXE=$launcherExe" "-DVERSION=$verClean" "-DOUT_FILE=$setupOut" "$Repo\scripts\veloverse.nsi"
 	}
+	# Also emit a versionless copy so /releases/latest/download/Veloverse-Setup.exe is a stable direct link.
+	Copy-Item -Force $setupOut (Join-Path $partsDir 'Veloverse-Setup.exe')
 } elseif ($Version -match '^v') {
 	throw "release tag $Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
 } else {
