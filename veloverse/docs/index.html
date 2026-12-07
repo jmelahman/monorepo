@@ -507,6 +507,31 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
 .stats-sec {
   padding-top: clamp(2rem, 4vw, 3rem);
 }
+.stats-tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  margin-bottom: 1rem;
+}
+.stats-tab {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.48rem 1rem;
+  background: transparent;
+  color: var(--muted);
+  font: 600 0.84rem/1 var(--text);
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease;
+}
+.stats-tab:hover { color: var(--ink); }
+.stats-tab.active {
+  background: var(--accent);
+  color: #16120a;
+}
 .stats-frame {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -517,10 +542,15 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
 }
 .stats-frame img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
+  transition: opacity 280ms ease;
 }
+.stats-frame img.active { opacity: 1; }
 .metric-card {
   padding: 1.25rem 1.35rem;
   border-radius: 14px;
@@ -792,8 +822,14 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
         <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, regions ridden, and timed climb PRs — no subscription or cloud lock-in.</p>
       </div>
 
+      <div class="stats-tabs" role="tablist" aria-label="Stats dashboard view">
+        <button class="stats-tab active" type="button" role="tab" aria-selected="true" data-stats-tab="overview">Overview</button>
+        <button class="stats-tab" type="button" role="tab" aria-selected="false" data-stats-tab="advanced">Advanced</button>
+      </div>
+
       <div class="stats-frame">
-        <img src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
+        <img class="active" data-stats-img="overview" src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats Overview dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
+        <img data-stats-img="advanced" src="img/stats-advanced.jpg" alt="In-game Veloverse Advanced Stats dashboard showing Efficiency Factor trend, Variability Index, W/kg power profile, and 3-zone intensity distribution" loading="lazy">
       </div>
 
       <div class="metrics-grid">
@@ -966,6 +1002,21 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowRight") go(current + 1, true);
 });
 schedule();
+
+// Stats Overview / Advanced toggle
+const statsTabs = [...document.querySelectorAll("[data-stats-tab]")];
+const statsImgs = [...document.querySelectorAll("[data-stats-img]")];
+statsTabs.forEach(tab => {
+  tab.addEventListener("click", () => {
+    const view = tab.dataset.statsTab;
+    statsTabs.forEach(t => {
+      const active = t.dataset.statsTab === view;
+      t.classList.toggle("active", active);
+      t.setAttribute("aria-selected", String(active));
+    });
+    statsImgs.forEach(img => img.classList.toggle("active", img.dataset.statsImg === view));
+  });
+});
 
 // OS-aware primary install CTA (Windows gets primary Download button; Linux gets curl | sh)
 const isWindows = /Win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent);
