@@ -22,6 +22,20 @@ func defaultInstallRoot() string {
 	if v := os.Getenv("VELOVERSE_HOME"); v != "" {
 		return filepath.Clean(v)
 	}
+	// If invoked from inside an install root (e.g. ~/.local/share/veloverse/veloverse, or a
+	// symlink to it, or inside a sandbox like `play` that overrides $HOME), detect the root
+	// relative to the executable before falling back to $HOME.
+	if exe, err := os.Executable(); err == nil {
+		if realExe, err := filepath.EvalSymlinks(exe); err == nil {
+			exeDir := filepath.Dir(realExe)
+			if _, err := os.Lstat(filepath.Join(exeDir, "current")); err == nil {
+				return exeDir
+			}
+			if filepath.Base(filepath.Dir(exeDir)) == "versions" {
+				return filepath.Dir(filepath.Dir(exeDir))
+			}
+		}
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".local", "share", "veloverse")
 }
@@ -338,22 +352,34 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 	return nil
 }
 
-func installSelfAndDesktop(binDir, appDir string) error {
+func installSelfAndDesktop(root, binDir, appDir string) error {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(appDir, 0o755); err != nil {
 		return err
 	}
-	destBin := filepath.Join(binDir, "veloverse")
+	rootBin := filepath.Join(root, "veloverse")
 	if exe, err := os.Executable(); err == nil {
 		exeReal, _ := filepath.EvalSymlinks(exe)
-		destReal, _ := filepath.EvalSymlinks(destBin)
-		if exeReal != destReal {
-			if err := copyFileAtomic(exe, destBin, 0o755); err != nil {
+		rootReal, _ := filepath.EvalSymlinks(rootBin)
+		if exeReal != rootReal {
+			if err := copyFileAtomic(exe, rootBin, 0o755); err != nil {
 				return err
 			}
 		}
+	}
+	// Symlink ~/.local/bin/veloverse -> ~/.local/share/veloverse/veloverse so sandboxes like
+	// `play` see the game directory beside the resolved binary even when $HOME is isolated.
+	destBin := filepath.Join(binDir, "veloverse")
+	tmpLink := fmt.Sprintf("%s.tmp.%d", destBin, os.Getpid())
+	_ = os.Remove(tmpLink)
+	if err := os.Symlink(rootBin, tmpLink); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpLink, destBin); err != nil {
+		_ = os.Remove(tmpLink)
+		return err
 	}
 	execEsc := strings.ReplaceAll(strings.ReplaceAll(destBin, `\`, `\\`), `"`, `\"`)
 	desktop := fmt.Sprintf(`[Desktop Entry]

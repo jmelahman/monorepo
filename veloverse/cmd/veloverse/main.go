@@ -244,7 +244,7 @@ func run(args []string) error {
 	if err := flipSymlink(root, "current", manifest.Version); err != nil {
 		return err
 	}
-	if err := installSelfAndDesktop(binDir, appDir); err != nil {
+	if err := installSelfAndDesktop(root, binDir, appDir); err != nil {
 		fmt.Fprintf(os.Stderr, "veloverse: warning: could not write launcher/desktop entry: %v\n", err)
 	}
 
