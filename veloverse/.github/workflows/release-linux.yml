@@ -97,7 +97,7 @@ jobs:
             printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
             sign_key="$tmp_key"
           else
-            sign_key="$HOME/.config/veloverse/release-signing.key"
+            sign_key="${VELOVERSE_SIGN_KEY:-/home/jamison/.config/veloverse/release-signing.key}"
           fi
 
           scripts/release_sign.sh sign "$rel_dir/latest.json" "$sign_key"
