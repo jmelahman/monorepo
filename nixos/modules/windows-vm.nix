@@ -9,8 +9,10 @@
 # the second CD drive: it installs qemu-ga, which lets the host run commands in
 # the guest (veloverse/scripts/windows/vm_exec.py).
 #
-# It shares no host folder: the runner builds a public repository. Shared
-# memory stays so a read-only virtiofs share can be added later.
+# It shares one host folder, read-only over virtiofs: the Veloverse Content,
+# which the runner's package builds mirror from V:\ (WinFsp and the virtio-fs
+# service in the guest). Never make it writable: the runner builds a public
+# repository.
 let
   name = "windows";
 in
@@ -85,6 +87,7 @@ in
           --disk ${pkgs.virtio-win.src},device=cdrom,bus=sata \
           --network network=default,model=e1000e \
           --channel unix,target.type=virtio,target.name=org.qemu.guest_agent.0 \
+          --filesystem type=mount,accessmode=passthrough,driver.type=virtiofs,source.dir=/home/jamison/.cache/opencycle/Veloverse/Content,target.dir=veloverse-content,readonly=yes \
           --clock offset=utc \
           --graphics spice \
           --video qxl \
