@@ -59,6 +59,7 @@ jobs:
           rm -rf "$host_repo"
           mkdir -p "$host_repo"
           tar --exclude='.git' -cf - . | tar -xf - -C "$host_repo"
+          chmod -R a+rX "$host_repo"
 
           docker run --rm --user root \
             -v "$host_repo:/workspace/veloverse:ro" \
