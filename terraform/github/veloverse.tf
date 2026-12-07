@@ -195,7 +195,7 @@ resource "github_actions_environment_secret" "veloverse_sign_key_json" {
   environment     = github_repository_environment.veloverse_release.environment
   secret_name     = "VELOVERSE_SIGN_KEY_JSON"
   key_id          = data.github_actions_environment_public_key.veloverse_release.key_id
-  encrypted_value = var.veloverse_sign_key_json
+  value_encrypted = var.veloverse_sign_key_json
 
   lifecycle {
     precondition {
@@ -205,7 +205,7 @@ resource "github_actions_environment_secret" "veloverse_sign_key_json" {
       )
       error_message = "Set TF_VAR_veloverse_sign_key_json to create the secret; see veloverse.tf."
     }
-    ignore_changes = [key_id, encrypted_value]
+    ignore_changes = [key_id, value_encrypted]
   }
 }
 
