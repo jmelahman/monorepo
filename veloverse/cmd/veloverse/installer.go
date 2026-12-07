@@ -2,159 +2,25 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ulikunitz/xz"
 )
-
-func defaultInstallRoot() string {
-	if v := os.Getenv("VELOVERSE_HOME"); v != "" {
-		return filepath.Clean(v)
-	}
-	// If invoked from inside an install root (e.g. ~/.local/share/veloverse/veloverse, or a
-	// symlink to it, or inside a sandbox like `play` that overrides $HOME), detect the root
-	// relative to the executable before falling back to $HOME.
-	if exe, err := os.Executable(); err == nil {
-		if realExe, err := filepath.EvalSymlinks(exe); err == nil {
-			exeDir := filepath.Dir(realExe)
-			if readSymlinkVersion(exeDir, "current") != "" {
-				return exeDir
-			}
-			if filepath.Base(filepath.Dir(exeDir)) == "versions" {
-				cand := filepath.Dir(filepath.Dir(exeDir))
-				if readSymlinkVersion(cand, "current") != "" {
-					return cand
-				}
-			}
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "veloverse")
-}
-
-func defaultBinDir() string {
-	if v := os.Getenv("VELOVERSE_BIN_DIR"); v != "" {
-		return filepath.Clean(v)
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "bin")
-}
-
-func defaultAppDir() string {
-	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
-		return filepath.Join(filepath.Clean(v), "applications")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "applications")
-}
-
-func readSymlinkVersion(root, name string) string {
-	target, err := os.Readlink(filepath.Join(root, name))
-	if err != nil {
-		return ""
-	}
-	if !strings.HasPrefix(target, "versions/") {
-		return ""
-	}
-	ver := strings.TrimPrefix(target, "versions/")
-	if !versionRe.MatchString(ver) {
-		return ""
-	}
-	return ver
-}
 
 func syncDir(path string) {
 	if d, err := os.Open(path); err == nil {
 		_ = d.Sync()
 		_ = d.Close()
 	}
-}
-
-func flipSymlink(root, linkName, targetVer string) error {
-	verDir := filepath.Join(root, "versions", targetVer)
-	if _, err := os.Stat(gameBinaryPath(verDir)); err != nil {
-		// Fall back to checking Veloverse.sh for synthetic test archives.
-		if _, err2 := os.Stat(filepath.Join(verDir, "Veloverse.sh")); err2 != nil {
-			return fmt.Errorf("version %s is missing game binary", targetVer)
-		}
-	}
-	tmpLink := filepath.Join(root, fmt.Sprintf(".%s.new.%d", linkName, os.Getpid()))
-	_ = os.Remove(tmpLink)
-	if err := os.Symlink(filepath.Join("versions", targetVer), tmpLink); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpLink, filepath.Join(root, linkName)); err != nil {
-		_ = os.Remove(tmpLink)
-		return err
-	}
-	syncDir(root)
-	return nil
-}
-
-func gameBinaryPath(verDir string) string {
-	return filepath.Join(verDir, "Veloverse", "Binaries", "Linux", "Veloverse")
-}
-
-func acquireLockWait(lockPath string, timeout time.Duration) (*os.File, error) {
-	if lockPath == "" {
-		return nil, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	deadline := time.Now().Add(timeout)
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return f, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			f.Close()
-			return nil, err
-		}
-		if time.Now().After(deadline) {
-			f.Close()
-			return nil, fmt.Errorf("timed out waiting for lock %s", lockPath)
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-}
-
-func releaseLock(f *os.File) {
-	if f == nil {
-		return
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	_ = f.Close()
-}
-
-func checkDiskSpace(dir string, needBytes int64) error {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return nil // non-fatal on exotic filesystems
-	}
-	avail := int64(st.Bavail) * int64(st.Bsize)
-	if avail < needBytes {
-		needGB := (needBytes + (1 << 30) - 1) / (1 << 30)
-		availGB := avail / (1 << 30)
-		return fmt.Errorf("not enough free disk space in %s (need ~%d GB, have %d GB)", dir, needGB, availGB)
-	}
-	return nil
 }
 
 func sha256File(path string) (string, error) {
@@ -309,9 +175,15 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 	return out.Sync()
 }
 
-// extractParts extracts split .tar.xz parts strictly inside destDir using os.OpenRoot so no
-// symlink or path traversal entry can escape the staging directory.
+// extractParts extracts split .tar.xz (or .zip) parts strictly inside destDir using os.OpenRoot.
 func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error {
+	if len(partFiles) > 0 && strings.Contains(filepath.Base(partFiles[0]), ".zip") {
+		return extractZipParts(partFiles, expectedArchiveSHA, destDir)
+	}
+	return extractTarXZParts(partFiles, expectedArchiveSHA, destDir)
+}
+
+func extractTarXZParts(partFiles []string, expectedArchiveSHA, destDir string) error {
 	readers := make([]io.Reader, 0, len(partFiles))
 	closers := make([]*os.File, 0, len(partFiles))
 	defer func() {
@@ -404,18 +276,146 @@ func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error 
 				return err
 			}
 		case tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
-			// Metadata headers handled by archive/tar.
 		default:
 			return fmt.Errorf("unsupported tar entry type %q for %q", hdr.Typeflag, hdr.Name)
 		}
 	}
 
-	// Drain any trailing bytes so archiveHash covers the exact concatenated stream.
 	_, _ = io.Copy(io.Discard, stream)
 	if expectedArchiveSHA != "" {
 		got := hex.EncodeToString(archiveHash.Sum(nil))
 		if got != expectedArchiveSHA {
 			return fmt.Errorf("assembled archive SHA-256 mismatch (expected %s, got %s)", expectedArchiveSHA, got)
+		}
+	}
+	return nil
+}
+
+// multiReaderAt concatenates split part files into a single io.ReaderAt so archive/zip can read
+// them without writing an assembled multi-GB .zip copy to disk.
+type multiReaderAt struct {
+	files   []*os.File
+	offsets []int64
+	total   int64
+}
+
+func (m *multiReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off >= m.total {
+		return 0, io.EOF
+	}
+	totalRead := 0
+	for len(p) > 0 && off < m.total {
+		idx := len(m.files) - 1
+		for i := 0; i < len(m.files)-1; i++ {
+			if off < m.offsets[i+1] {
+				idx = i
+				break
+			}
+		}
+		localOff := off - m.offsets[idx]
+		chunkEnd := m.total
+		if idx+1 < len(m.files) {
+			chunkEnd = m.offsets[idx+1]
+		}
+		want := int64(len(p))
+		if avail := chunkEnd - off; avail < want {
+			want = avail
+		}
+		n, err := m.files[idx].ReadAt(p[:want], localOff)
+		totalRead += n
+		off += int64(n)
+		p = p[n:]
+		if err != nil && err != io.EOF {
+			return totalRead, err
+		}
+		if n == 0 {
+			break
+		}
+	}
+	if len(p) > 0 {
+		return totalRead, io.EOF
+	}
+	return totalRead, nil
+}
+
+func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) error {
+	m := &multiReaderAt{}
+	defer func() {
+		for _, f := range m.files {
+			_ = f.Close()
+		}
+	}()
+	h := sha256.New()
+	for _, p := range partFiles {
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		st, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return err
+		}
+		if expectedArchiveSHA != "" {
+			if _, err := io.Copy(h, f); err != nil {
+				f.Close()
+				return err
+			}
+		}
+		m.offsets = append(m.offsets, m.total)
+		m.files = append(m.files, f)
+		m.total += st.Size()
+	}
+	if expectedArchiveSHA != "" {
+		got := hex.EncodeToString(h.Sum(nil))
+		if got != expectedArchiveSHA {
+			return fmt.Errorf("assembled zip SHA-256 mismatch (expected %s, got %s)", expectedArchiveSHA, got)
+		}
+	}
+
+	zr, err := zip.NewReader(m, m.total)
+	if err != nil {
+		return fmt.Errorf("open zip: %w", err)
+	}
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("open staging root: %w", err)
+	}
+	defer root.Close()
+
+	for _, zf := range zr.File {
+		rel := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(zf.Name, "./")))
+		if rel == "." || !filepath.IsLocal(rel) {
+			return fmt.Errorf("unsafe zip path %q", zf.Name)
+		}
+		if zf.FileInfo().IsDir() {
+			if err := root.MkdirAll(rel, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if parent := filepath.Dir(rel); parent != "." {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				return err
+			}
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			return err
+		}
+		out, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, rc)
+		rc.Close()
+		closeErr := out.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
 		}
 	}
 	return nil
@@ -430,48 +430,6 @@ func escapeDesktopExec(path string) string {
 		`%`, `%%`,
 	)
 	return r.Replace(path)
-}
-
-func installLauncherAndDesktop(launcherSrc, root, binDir, appDir string) error {
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(appDir, 0o755); err != nil {
-		return err
-	}
-	rootBin := filepath.Join(root, "veloverse")
-	if launcherSrc == "" {
-		launcherSrc = "/proc/self/exe"
-	}
-	srcReal, _ := filepath.EvalSymlinks(launcherSrc)
-	rootReal, _ := filepath.EvalSymlinks(rootBin)
-	if srcReal == "" || srcReal != rootReal {
-		if err := copyFileAtomic(launcherSrc, rootBin, 0o755); err != nil {
-			return err
-		}
-	}
-	// Symlink ~/.local/bin/veloverse -> ~/.local/share/veloverse/veloverse so sandboxes like
-	// `play` see the game directory beside the resolved binary even when $HOME is isolated.
-	destBin := filepath.Join(binDir, "veloverse")
-	tmpLink := fmt.Sprintf("%s.tmp.%d", destBin, os.Getpid())
-	_ = os.Remove(tmpLink)
-	if err := os.Symlink(rootBin, tmpLink); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpLink, destBin); err != nil {
-		_ = os.Remove(tmpLink)
-		return err
-	}
-	syncDir(binDir)
-	desktop := fmt.Sprintf(`[Desktop Entry]
-Type=Application
-Name=Veloverse
-Comment=Open-world indoor cycling simulator
-Exec="%s"
-Terminal=false
-Categories=Game;SportsGame;
-`, escapeDesktopExec(destBin))
-	return os.WriteFile(filepath.Join(appDir, "veloverse.desktop"), []byte(desktop), 0o644)
 }
 
 func copyFileAtomic(src, dst string, mode os.FileMode) error {
@@ -505,35 +463,4 @@ func copyFileAtomic(src, dst string, mode os.FileMode) error {
 	}
 	syncDir(filepath.Dir(dst))
 	return nil
-}
-
-func launchGame(root string, args []string, detach bool) error {
-	curDir := filepath.Join(root, "current")
-	resolved, err := filepath.EvalSymlinks(curDir)
-	if err != nil {
-		return fmt.Errorf("no installed Veloverse version at %s (run `veloverse --install`)", curDir)
-	}
-	bin := gameBinaryPath(resolved)
-	var argv []string
-	if _, err := os.Stat(bin); err == nil {
-		argv = append([]string{bin, "Veloverse"}, args...)
-	} else {
-		// Fallback for synthetic test archives that only have Veloverse.sh.
-		bin = filepath.Join(resolved, "Veloverse.sh")
-		if _, err2 := os.Stat(bin); err2 != nil {
-			return fmt.Errorf("game binary not found in %s", resolved)
-		}
-		argv = append([]string{bin}, args...)
-	}
-
-	if detach {
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Dir = resolved
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		return cmd.Start()
-	}
-	if err := os.Chdir(resolved); err != nil {
-		return err
-	}
-	return syscall.Exec(bin, argv, os.Environ())
 }

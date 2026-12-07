@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -107,18 +106,10 @@ func run(args []string) error {
 		}
 	}
 
-	// Redirect stdout/stderr via Dup3 so errors returned to main() still land in logFile.
 	if logFile != "" {
-		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
+		if err := redirectLogFile(logFile); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			return err
-		}
-		_ = syscall.Dup3(int(f.Fd()), int(os.Stdout.Fd()), 0)
-		_ = syscall.Dup3(int(f.Fd()), int(os.Stderr.Fd()), 0)
-		_ = f.Close()
 	}
 
 	if mode == "verify-manifest" {
@@ -135,16 +126,16 @@ func run(args []string) error {
 
 	switch mode {
 	case "version":
-		cur := readSymlinkVersion(root, "current")
+		cur := readActiveVersion(root, "current")
 		if cur == "" {
 			fmt.Println("Veloverse (not installed)")
 		} else {
-			fmt.Printf("Veloverse %s (%s)\n", cur, filepath.Join(root, "current"))
+			fmt.Printf("Veloverse %s (%s)\n", cur, filepath.Join(root, "versions", cur))
 		}
 		return nil
 
 	case "launch":
-		if readSymlinkVersion(root, "current") != "" {
+		if readActiveVersion(root, "current") != "" {
 			return launchGame(root, gameArgs, false)
 		}
 		mode = "install"
@@ -168,28 +159,28 @@ func run(args []string) error {
 	}
 	defer func() { releaseLock(gameLock) }()
 
-	cur := readSymlinkVersion(root, "current")
+	cur := readActiveVersion(root, "current")
 
 	if mode == "rollback" {
-		prev := readSymlinkVersion(root, "previous")
+		prev := readActiveVersion(root, "previous")
 		if prev == "" {
-			return fmt.Errorf("no previous version recorded in %s", filepath.Join(root, "previous"))
+			return fmt.Errorf("no previous version recorded in %s", root)
 		}
 		if prev == cur {
 			return fmt.Errorf("previous version equals current (%s)", cur)
 		}
-		if err := flipSymlink(root, "current", prev); err != nil {
+		if err := setActiveVersion(root, "current", prev); err != nil {
 			return err
 		}
 		if cur != "" {
-			_ = flipSymlink(root, "previous", cur)
+			_ = setActiveVersion(root, "previous", cur)
 		}
 		fmt.Printf("Rolled back Veloverse: %s -> %s\n", cur, prev)
 		return nil
 	}
 
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return fmt.Errorf("Veloverse installer currently supports linux/amd64 (detected %s/%s)", runtime.GOOS, runtime.GOARCH)
+	if (runtime.GOOS != "linux" && runtime.GOOS != "windows") || runtime.GOARCH != "amd64" {
+		return fmt.Errorf("Veloverse installer supports linux/amd64 and windows/amd64 (detected %s/%s)", runtime.GOOS, runtime.GOARCH)
 	}
 
 	url := manifestURL()
@@ -230,7 +221,10 @@ func run(args []string) error {
 		return fmt.Errorf("refusing to downgrade from %s to %s (pass --force to override)", cur, manifest.Version)
 	}
 
-	rel := manifest.Platforms["linux-x86_64"]
+	rel, ok := manifest.Platforms[platformKey]
+	if !ok {
+		return fmt.Errorf("release %s does not include a %s build yet", manifest.Version, platformKey)
+	}
 	versionsDir := filepath.Join(root, "versions")
 	dlDir := filepath.Join(root, ".download", manifest.Version)
 	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
@@ -272,12 +266,14 @@ func run(args []string) error {
 		return err
 	}
 
-	// Install verified new launcher (or /proc/self/exe fallback) as staging/veloverse-updater.
+	// Install verified new launcher (or self executable fallback) as staging/veloverse-updater.
 	launcherSrc := newLauncherPath
 	if launcherSrc == "" {
-		launcherSrc = "/proc/self/exe"
+		launcherSrc = selfExecutablePath()
 	}
-	_ = copyFileAtomic(launcherSrc, filepath.Join(staging, "veloverse-updater"), 0o755)
+	if launcherSrc != "" {
+		_ = copyFileAtomic(launcherSrc, filepath.Join(staging, updaterBinaryName()), 0o755)
+	}
 	syncDir(staging)
 
 	// Safe swap: if finalDir already exists (e.g. --force reinstall of same version), move it
@@ -300,9 +296,9 @@ func run(args []string) error {
 	syncDir(versionsDir)
 
 	if cur != "" && cur != manifest.Version {
-		_ = flipSymlink(root, "previous", cur)
+		_ = setActiveVersion(root, "previous", cur)
 	}
-	if err := flipSymlink(root, "current", manifest.Version); err != nil {
+	if err := setActiveVersion(root, "current", manifest.Version); err != nil {
 		return err
 	}
 	if oldAside != "" {
@@ -316,7 +312,7 @@ func run(args []string) error {
 	_ = os.Remove(filepath.Join(root, ".download"))
 
 	// Prune versions other than current and previous.
-	keepPrev := readSymlinkVersion(root, "previous")
+	keepPrev := readActiveVersion(root, "previous")
 	if entries, err := os.ReadDir(versionsDir); err == nil {
 		for _, e := range entries {
 			if !e.IsDir() {
