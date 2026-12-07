@@ -498,39 +498,14 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   font-size: 0.84rem;
   color: var(--muted);
 }
-.metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
-  margin-top: 1.5rem;
-}
 .stats-sec {
   padding-top: clamp(2rem, 4vw, 3rem);
 }
-.stats-tabs {
-  display: inline-flex;
-  gap: 0.25rem;
-  padding: 0.25rem;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  margin-bottom: 1rem;
-}
-.stats-tab {
-  appearance: none;
-  border: 0;
-  border-radius: 999px;
-  padding: 0.48rem 1rem;
-  background: transparent;
-  color: var(--muted);
-  font: 600 0.84rem/1 var(--text);
-  cursor: pointer;
-  transition: background 180ms ease, color 180ms ease;
-}
-.stats-tab:hover { color: var(--ink); }
-.stats-tab.active {
-  background: var(--accent);
-  color: #16120a;
+.stats-pills {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.85rem;
 }
 .stats-frame {
   position: relative;
@@ -548,34 +523,10 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 280ms ease;
+  transition: opacity 420ms ease;
 }
 .stats-frame img.active { opacity: 1; }
-.metric-card {
-  padding: 1.25rem 1.35rem;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
-.metric-card .eyebrow {
-  margin-bottom: 0.45rem;
-  font-size: 0.68rem;
-}
-.metric-card h3 {
-  margin: 0 0 0.4rem;
-  font-family: var(--display);
-  font-weight: 500;
-  font-size: 1.22rem;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
-  color: var(--ink);
-}
-.metric-card p {
-  margin: 0;
-  font-size: 0.88rem;
-  line-height: 1.55;
-  color: var(--muted);
-}
+.stats-carousel.paused .pill.active .pill-bar i { animation-play-state: paused; }
 
 /* Sunset Finale */
 .finale {
@@ -664,7 +615,6 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 @media (max-width: 960px) {
   .carousel-pills { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cockpit-stage { grid-template-columns: minmax(0, 1fr); }
-  .metrics-grid { grid-template-columns: minmax(0, 1fr); }
   .sec-head { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 720px) {
@@ -672,6 +622,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
   .stat { border-right: 0; border-bottom: 1px solid var(--line); padding: 0.8rem 0; }
   .hero-grid { flex-direction: column; align-items: flex-start; }
   .carousel-pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats-pills { grid-template-columns: minmax(0, 1fr); }
   .carousel-caption { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -819,34 +770,26 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
           <span class="eyebrow">Built-In Training Analytics</span>
           <h2>Track your progress.</h2>
         </div>
-        <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, regions ridden, and timed climb PRs — no subscription or cloud lock-in.</p>
+        <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, aerobic decoupling, W/kg radar profile, climb PR ghosts, and direct Strava / FIT / GPX export — no subscription or cloud lock-in.</p>
       </div>
 
-      <div class="stats-tabs" role="tablist" aria-label="Stats dashboard view">
-        <button class="stats-tab active" type="button" role="tab" aria-selected="true" data-stats-tab="overview">Overview</button>
-        <button class="stats-tab" type="button" role="tab" aria-selected="false" data-stats-tab="advanced">Advanced</button>
-      </div>
-
-      <div class="stats-frame">
-        <img class="active" data-stats-img="overview" src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats Overview dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
-        <img data-stats-img="advanced" src="img/stats-advanced.jpg" alt="In-game Veloverse Advanced Stats dashboard showing Efficiency Factor trend, Variability Index, W/kg power profile, and 3-zone intensity distribution" loading="lazy">
-      </div>
-
-      <div class="metrics-grid">
-        <div class="metric-card">
-          <span class="eyebrow">90-Day Training Load</span>
-          <h3>Fitness, fatigue &amp; form</h3>
-          <p>Follow your fitness, fatigue, and form trends over 90 days alongside ride history, climb bests, and regions ridden — all stored locally on your machine.</p>
+      <div class="stats-carousel" id="stats-carousel">
+        <div class="stats-frame">
+          <img class="active" data-stats-img="overview" src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats Overview dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
+          <img data-stats-img="advanced" src="img/stats-advanced.jpg" alt="In-game Veloverse Advanced Stats dashboard showing Aerobic decoupling trend, Efficiency Factor, Variability Index, 5-axis W/kg sprinter radar web, and 3-zone intensity distribution" loading="lazy">
         </div>
-        <div class="metric-card">
-          <span class="eyebrow">NP · IF · TSS · Pw:Hr</span>
-          <h3>Deep power &amp; HR metrics</h3>
-          <p>Coggan 7-zone breakdowns, 5 s to 60 min best-effort power curve, Variability Index, Efficiency Factor, aerobic decoupling, and a built-in FTP ramp test.</p>
-        </div>
-        <div class="metric-card">
-          <span class="eyebrow">PR Ghosts · Strava · FIT</span>
-          <h3>Segments &amp; open export</h3>
-          <p>Race a ghost of your personal best on timed climbs and flat sprints, then upload straight to Strava or export standard .fit and .gpx files.</p>
+
+        <div class="stats-pills" role="tablist" aria-label="Stats dashboard views">
+          <button class="pill active" type="button" role="tab" aria-selected="true" data-stats-tab="overview" style="--dur:6500ms">
+            <b>Overview</b>
+            <span>Weekly distance · Power curve · Fitness &amp; form · Climb PRs</span>
+            <span class="pill-bar"><i></i></span>
+          </button>
+          <button class="pill" type="button" role="tab" aria-selected="false" data-stats-tab="advanced" style="--dur:6500ms">
+            <b>Advanced</b>
+            <span>Aerobic decoupling · Efficiency factor · W/kg radar · 3-zone load</span>
+            <span class="pill-bar"><i></i></span>
+          </button>
         </div>
       </div>
     </div>
@@ -1003,20 +946,39 @@ document.addEventListener("keydown", e => {
 });
 schedule();
 
-// Stats Overview / Advanced toggle
+// Auto-progressing Stats Overview / Advanced carousel
+const statsCarousel = document.getElementById("stats-carousel");
 const statsTabs = [...document.querySelectorAll("[data-stats-tab]")];
 const statsImgs = [...document.querySelectorAll("[data-stats-img]")];
-statsTabs.forEach(tab => {
-  tab.addEventListener("click", () => {
-    const view = tab.dataset.statsTab;
-    statsTabs.forEach(t => {
-      const active = t.dataset.statsTab === view;
-      t.classList.toggle("active", active);
-      t.setAttribute("aria-selected", String(active));
-    });
-    statsImgs.forEach(img => img.classList.toggle("active", img.dataset.statsImg === view));
+const STATS_DURATION = 6500;
+let statsIdx = 0;
+let statsTimer = null;
+let statsPaused = false;
+
+function scheduleStats() {
+  clearTimeout(statsTimer);
+  if (statsPaused || reducedMotion.matches) return;
+  statsTimer = setTimeout(() => goStats((statsIdx + 1) % statsTabs.length), STATS_DURATION);
+}
+function goStats(idx) {
+  statsIdx = (idx + statsTabs.length) % statsTabs.length;
+  const view = statsTabs[statsIdx].dataset.statsTab;
+  statsTabs.forEach((t, i) => {
+    const active = i === statsIdx;
+    t.classList.remove("active");
+    if (active) {
+      void t.offsetWidth;
+      t.classList.add("active");
+    }
+    t.setAttribute("aria-selected", String(active));
   });
-});
+  statsImgs.forEach(img => img.classList.toggle("active", img.dataset.statsImg === view));
+  scheduleStats();
+}
+statsTabs.forEach((tab, i) => tab.addEventListener("click", () => goStats(i)));
+statsCarousel.addEventListener("mouseenter", () => { statsPaused = true; statsCarousel.classList.add("paused"); clearTimeout(statsTimer); });
+statsCarousel.addEventListener("mouseleave", () => { statsPaused = false; statsCarousel.classList.remove("paused"); scheduleStats(); });
+scheduleStats();
 
 // OS-aware primary install CTA (Windows gets primary Download button; Linux gets curl | sh)
 const isWindows = /Win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent);
