@@ -369,7 +369,7 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
 
 .carousel-pills {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.5rem;
   margin-top: 0.9rem;
 }
@@ -430,73 +430,87 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   to { width: 100%; }
 }
 
-/* Install section */
-.install-sec {
-  position: relative;
+/* Training / Cockpit section */
+.training-sec {
   border-top: 1px solid var(--line);
-  overflow: hidden;
-  isolation: isolate;
 }
-.install-bg {
+.mode-tabs {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  gap: 4px;
+  margin-bottom: 1.5rem;
+}
+.mode-tab {
+  padding: 0.5rem 1.15rem;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 600 0.86rem/1 var(--text);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.mode-tab[aria-selected="true"] {
+  background: var(--accent);
+  color: #120b06;
+}
+.cockpit-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.68fr);
+  gap: 1.5rem;
+  align-items: center;
+}
+.cockpit-screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+.cockpit-screen img,
+.phone-screen img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.26;
-  z-index: -2;
+  opacity: 0;
+  transition: opacity 0.4s ease;
 }
-.install-scrim {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 20% 50%, rgba(10, 14, 12, 0.65), rgba(10, 14, 12, 0.96) 75%);
-  z-index: -1;
-}
-.install-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: clamp(1.5rem, 4vw, 3.5rem);
-  align-items: center;
-}
-.install-card h2 {
-  margin: 0.35rem 0 0.8rem;
-  font: 400 clamp(2.2rem, 4.5vw, 3.6rem)/1.02 var(--display);
-}
-.install-card p {
-  margin: 0 0 1.25rem;
-  color: rgba(243, 241, 234, 0.82);
-  max-width: 50ch;
-}
-.install-links {
+.cockpit-screen img.active,
+.phone-screen img.active { opacity: 1; }
+.phone-col {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  margin-top: 1rem;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
 }
-.specs {
-  display: grid;
-  gap: 0.75rem;
+.phone-frame {
+  width: min(100%, 248px);
+  padding: 10px;
+  border-radius: 30px;
+  background: #141916;
+  border: 1px solid var(--line-hi);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
-.spec {
-  padding: 0.9rem 1.05rem;
-  border-radius: 14px;
-  background: rgba(18, 24, 21, 0.82);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
+.phone-screen {
+  position: relative;
+  aspect-ratio: 9 / 19.2;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #0b0f0d;
 }
-.spec b {
-  display: block;
-  font: 600 0.88rem/1.3 var(--text);
-  margin-bottom: 0.15rem;
-}
-.spec span {
+.phone-cap {
+  margin: 0;
+  max-width: 28ch;
+  text-align: center;
   font-size: 0.84rem;
   color: var(--muted);
-}
-.spec code {
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  color: var(--gold);
 }
 
 /* Footer */
@@ -541,7 +555,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 /* Responsive */
 @media (max-width: 960px) {
   .carousel-pills { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .install-card { grid-template-columns: minmax(0, 1fr); }
+  .cockpit-stage { grid-template-columns: minmax(0, 1fr); }
   .sec-head { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 720px) {
@@ -565,7 +579,7 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
     <a class="brand" href="#top"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
     <div class="nav-links">
       <a href="#world">World</a>
-      <a href="#install">Install</a>
+      <a href="#training">Training</a>
       <a href="https://github.com/Veloverse/Veloverse">GitHub</a>
     </div>
     <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
@@ -637,7 +651,6 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
           <img class="slide" src="img/moor-1600.jpg" alt="The Moor dirt road winding past wildflowers, boulders, and coastal bluffs" loading="lazy">
           <img class="slide" src="img/frostholm-1600.jpg" alt="Dark plowed road curving between deep snowbanks and frosted pines in Frostholm" loading="lazy">
           <img class="slide" src="img/mood-rain.jpg" alt="Rain falling over wet reflective coastal asphalt with puddles" loading="lazy">
-          <img class="slide" src="img/hud-workout.jpg" alt="Structured Sweet Spot 3x10 workout HUD in evening rain with target watts and interval blocks" loading="lazy">
           <div class="carousel-scrim" aria-hidden="true"></div>
           <div class="carousel-caption">
             <div>
@@ -657,40 +670,34 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
     </div>
   </section>
 
-  <section class="install-sec" id="install">
-    <img class="install-bg" src="img/mood-sunset.jpg" alt="" aria-hidden="true" loading="lazy">
-    <div class="install-scrim" aria-hidden="true"></div>
-    <div class="wrap install-card">
-      <div>
-        <span class="eyebrow">Install &amp; Ride</span>
-        <h2>One command on Linux.</h2>
-        <p>Installs a zero-dependency static launcher and verifies every release with hybrid Ed25519 + post-quantum ML-DSA-65 (FIPS 204) signatures and SHA-256 checksums.</p>
-        <div class="install-bar">
-          <code data-install-cmd>curl -fsSL https://veloverse.app/install.sh | sh</code>
-          <button class="install-copy" type="button" data-copy-btn>Copy</button>
+  <section class="training-sec" id="training">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">Smart Trainer &amp; Phone Companion</span>
+          <h2>Free ride or structured ERG workouts.</h2>
         </div>
-        <div class="install-links">
-          <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse/releases">GitHub Releases</a>
-          <a class="btn btn-glass" href="install.sh">Inspect install.sh</a>
-          <button class="btn btn-glass" type="button" id="open-teaser-2">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-            Watch teaser
-          </button>
-        </div>
+        <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO workouts and FIT/GPX export.</p>
       </div>
 
-      <div class="specs">
-        <div class="spec">
-          <b>Atomic in-place upgrades</b>
-          <span>Upgrade from the main menu or run <code>veloverse --update</code> (<code>--rollback</code> to revert instantly).</span>
+      <div class="mode-tabs" role="tablist" aria-label="Riding mode">
+        <button class="mode-tab" type="button" role="tab" data-mode="ride" aria-selected="true">Free Ride</button>
+        <button class="mode-tab" type="button" role="tab" data-mode="workout" aria-selected="false">ERG Workout</button>
+      </div>
+
+      <div class="cockpit-stage">
+        <div class="cockpit-screen">
+          <img class="active" data-mode="ride" src="img/hud-ride.jpg" alt="Over-the-bars cockpit view with stem-mounted bike computer showing power, heart rate, cadence, and grade" loading="lazy">
+          <img data-mode="workout" src="img/hud-workout.jpg" alt="Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown" loading="lazy">
         </div>
-        <div class="spec">
-          <b>Your rides stay safe</b>
-          <span>Profiles, workouts, FIT/GPX exports, and segment ghosts live in <code>~/.config/Veloverse</code>.</span>
-        </div>
-        <div class="spec">
-          <b>Requirements</b>
-          <span>Linux x86-64, Vulkan GPU, and ~12 GB free during install. Native Windows installer arrives in 1.0.</span>
+        <div class="phone-col">
+          <div class="phone-frame">
+            <div class="phone-screen">
+              <img class="active" data-mode="ride" src="img/phone_ride.jpg" alt="Phone companion in ride mode showing 247 W, speed, cadence, grade, heart rate, elevation profile, and camera controls" loading="lazy">
+              <img data-mode="workout" src="img/phone_workout.jpg" alt="Phone companion in Sweet Spot workout mode with interval blocks, intensity controls, and ERG toggle" loading="lazy">
+            </div>
+          </div>
+          <p class="phone-cap" id="phone-cap">Zero-install Wi-Fi bike computer &amp; remote—and a Bluetooth bridge for trainers and HR straps.</p>
         </div>
       </div>
     </div>
@@ -700,7 +707,11 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 <footer>
   <div class="wrap">
     <p>Veloverse is free and open source under the MIT license. Megascans and Fab content are governed by their own licenses and are not in the repository.</p>
-    <a href="#top">Back to top</a>
+    <div style="display:flex;gap:1.25rem;align-items:center">
+      <a href="install.sh">install.sh</a>
+      <a href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
+      <a href="#top">Back to top</a>
+    </div>
   </div>
 </footer>
 
@@ -760,8 +771,7 @@ const SLIDES = [
   { tag: "Vael · 1,100 m", title: "Vael Alpine", sub: "Mountain cols", desc: "Long alpine climbs through sunlit pine valleys up toward towering snowy peaks." },
   { tag: "The Moor", title: "Moor & Sea Cliffs", sub: "Coastal heath", desc: "Open rolling heathland, boulders, wind turbines, and sheer coastal cliffs above the bay." },
   { tag: "Frostholm", title: "Frostholm Pass", sub: "Snow climbs", desc: "Plowed winter roads carving through deep snowbanks, frosted pines, and falling snow." },
-  { tag: "Atmosphere", title: "Dynamic Weather", sub: "Rain & golden hour", desc: "Ride through sunlit midday, golden-hour bridge crossings, rain-slicked roads, and warm bay sunsets." },
-  { tag: "Training", title: "FTMS & ERG Workouts", sub: "Smart trainer", desc: "Pair a Bluetooth smart trainer or bridge through the zero-install Wi-Fi phone companion for structured intervals." }
+  { tag: "Atmosphere", title: "Dynamic Weather", sub: "Rain & golden hour", desc: "Ride through sunlit midday, golden-hour bridge crossings, rain-slicked roads, and warm bay sunsets." }
 ];
 
 const DURATION = 5500;
@@ -826,6 +836,21 @@ document.addEventListener("keydown", e => {
 });
 schedule();
 
+// Free Ride / ERG Workout switcher
+const modeBtns = document.querySelectorAll(".mode-tab");
+const modeImgs = document.querySelectorAll(".cockpit-screen img, .phone-screen img");
+const phoneCap = document.getElementById("phone-cap");
+const CAPS = {
+  ride: "Zero-install Wi-Fi bike computer & remote—and a Bluetooth bridge for trainers and HR straps.",
+  workout: "Live ERG targets, interval countdowns, ±5% intensity nudges, and step skip right from your bars."
+};
+modeBtns.forEach(btn => btn.addEventListener("click", () => {
+  const mode = btn.dataset.mode;
+  modeBtns.forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+  modeImgs.forEach(img => img.classList.toggle("active", img.dataset.mode === mode));
+  phoneCap.textContent = CAPS[mode];
+}));
+
 // Teaser modal
 const modal = document.getElementById("teaser-modal");
 const teaserVid = document.getElementById("teaser-video");
@@ -835,7 +860,6 @@ function openTeaser() {
   teaserVid.play().catch(() => {});
 }
 document.getElementById("open-teaser").addEventListener("click", openTeaser);
-document.getElementById("open-teaser-2").addEventListener("click", openTeaser);
 document.getElementById("close-teaser").addEventListener("click", () => modal.close());
 modal.addEventListener("click", e => { if (e.target === modal) modal.close(); });
 modal.addEventListener("close", () => teaserVid.pause());
