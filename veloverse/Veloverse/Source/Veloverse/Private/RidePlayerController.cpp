@@ -296,6 +296,14 @@ void ARidePlayerController::OpenClipMenu(const FString& Name)
 			Menu->SetStatsPeriod(2);
 		}
 	}
+	else if (Name.Equals(TEXT("summary"), ESearchCase::IgnoreCase))
+	{
+		Open(ERideMenuPage::Summary);
+		if (Menu)
+		{
+			Menu->ReviewLatestRide();
+		}
+	}
 	if (ARidePawn* RiderPawn = Rider())
 	{
 		RiderPawn->bPaused = false;
