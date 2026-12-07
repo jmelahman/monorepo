@@ -38,10 +38,6 @@ rm -rf "$out" && mkdir -p "$out"
 name=Veloverse-$tag-linux-x86_64
 cp "$here/.ai/release-notes.md" "$out/NOTES.md"
 cp "$here/docs/install.sh" "$out/update.sh"
-if [ -r "$sign_key" ]; then
-	pub_b64=$("$here/scripts/release_sign.sh" pubkey "$sign_key")
-	sed -i "s|^[[:space:]]*local PUBKEY_ED25519=.*|\tlocal PUBKEY_ED25519=\"\${VELOVERSE_PUBKEY_ED25519:-$pub_b64}\"|" "$out/update.sh"
-fi
 chmod +x "$out/update.sh"
 
 # Measure unpacked size (excluding debug symbols & Vulkan dev layers) for installer disk preflight.
