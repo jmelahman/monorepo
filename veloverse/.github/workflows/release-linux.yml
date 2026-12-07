@@ -68,6 +68,11 @@ jobs:
             -e TAG="$TAG" \
             -e REPO="$REPO" \
             "$UE_IMAGE" bash -euo pipefail -c '
+              mkdir -p /home/ue4/.config /workspace/ddc/Epic
+              chown ue4:ue4 /home/ue4/.config /workspace/ddc/Epic
+              rm -rf /home/ue4/.config/Epic
+              ln -s /workspace/ddc/Epic /home/ue4/.config/Epic
+              chown -h ue4:ue4 /home/ue4/.config/Epic
               /workspace/veloverse/scripts/package.sh
               VELOVERSE_ALLOW_UNSIGNED=1 /workspace/veloverse/scripts/release.sh "$TAG" "$REPO"
             '
