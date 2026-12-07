@@ -2069,7 +2069,9 @@ void ARidePawn::Ride(float Dt)
 		if (bPacerOn && RouteLoadTimer <= 0.f)
 		{
 			// Pass unshifted lane so PacerGroup doesn't feedback-oscillate against its own PlayerPassOffsetCm.
-			const float PlayerLane = -Track->KeepLeft * (1.f - DirtCenterBlend);
+			const float RoadLane = -Track->KeepLeft;
+			const float TrailLane = FMath::Sign(RoadLane) * FMath::Min(FMath::Abs(RoadLane), 65.f);
+			const float PlayerLane = FMath::Lerp(RoadLane, TrailLane, TrailLaneBlend) * (1.f - DirtCenterBlend);
 			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
 			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
 		}
@@ -2354,7 +2356,6 @@ void ARidePawn::ResetMotion()
 	bHeadSet = false;
 	bFrameYawSet = false;
 	Apex = 0.f;
-	Wander = 0.f;
 	Motion = 0.f;
 	Sway = 0.f;
 	RockAmp = 0.f;
@@ -2491,9 +2492,6 @@ void ARidePawn::Place()
 			ApexSlope = FMath::Clamp((Apex - PrevApex) / Ds, -0.08f, 0.08f);
 		}
 		Motion = FMath::Lerp(Motion, bMoves ? 1.f : 0.f, 1.f - FMath::Exp(-Dt / 0.6f));
-		// The lane wander rides the straights only, and the Motion level scales it (Off holds the line).
-		const float Straight = 1.f - FMath::GetMappedRangeValueClamped(FVector2f(0.004f, 0.012f), FVector2f(0.f, 1.f), FMath::Abs(Bend));
-		Wander = FMath::Lerp(Wander, Straight * FMath::Clamp(Profile.BikeSway / 100.f, 0.f, 1.f), 1.f - FMath::Exp(-Dt / 0.8f));
 	}
 	const float PassShift = (!bBackdrop && Pacer.Active()) ? Pacer.PlayerPassOffsetCm() : 0.f;
 	const FVector RoadPos = On->Point(S, RideLine(*On, S) + PassShift, 0.f);
@@ -2583,12 +2581,18 @@ void ARidePawn::Place()
 			// Detect actual road surface (dirt SM_road_path vs paved asphalt/bridge/trail) via a
 			// downward line trace instead of guessing from biome name, so painted asphalt approaches
 			// in Vael/Moor stay in the right lane with asphalt tire sound.
-			auto ProbeDirtSurface = [&](const FVector& AtCm, bool bFallback) -> bool
+			enum class ERoadSurfaceKind : uint8
+			{
+				Asphalt,
+				Dirt,
+				Trail,
+			};
+			auto ProbeRoadSurface = [&](const FVector& AtCm, ERoadSurfaceKind Fallback) -> ERoadSurfaceKind
 			{
 				UWorld* W = GetWorld();
 				if (!W)
 				{
-					return bFallback;
+					return Fallback;
 				}
 				FHitResult Hit;
 				FCollisionQueryParams Params(SCENE_QUERY_STAT(RoadSurface), true, this);
@@ -2603,14 +2607,17 @@ void ARidePawn::Place()
 							const FString MName = SM->GetName();
 							if (MName.Contains(TEXT("road_path"), ESearchCase::IgnoreCase))
 							{
-								return true;
+								return ERoadSurfaceKind::Dirt;
+							}
+							if (MName.Contains(TEXT("road_trail"), ESearchCase::IgnoreCase))
+							{
+								return ERoadSurfaceKind::Trail;
 							}
 							if (MName.Contains(TEXT("road_asphalt"), ESearchCase::IgnoreCase) ||
 							    MName.Contains(TEXT("road_bridge"), ESearchCase::IgnoreCase) ||
-							    MName.Contains(TEXT("road_trail"), ESearchCase::IgnoreCase) ||
 							    MName.Contains(TEXT("junction"), ESearchCase::IgnoreCase))
 							{
-								return false;
+								return ERoadSurfaceKind::Asphalt;
 							}
 						}
 						if (const UMaterialInterface* Mat = SMC->GetMaterial(0))
@@ -2618,42 +2625,51 @@ void ARidePawn::Place()
 							const FString MatName = Mat->GetName();
 							if (MatName.Contains(TEXT("ClimbPath"), ESearchCase::IgnoreCase))
 							{
-								return true;
+								return ERoadSurfaceKind::Dirt;
 							}
-							if (MatName.Contains(TEXT("Road"), ESearchCase::IgnoreCase) ||
-							    MatName.Contains(TEXT("Trail"), ESearchCase::IgnoreCase))
+							if (MatName.Contains(TEXT("Trail"), ESearchCase::IgnoreCase))
 							{
-								return false;
+								return ERoadSurfaceKind::Trail;
+							}
+							if (MatName.Contains(TEXT("Road"), ESearchCase::IgnoreCase))
+							{
+								return ERoadSurfaceKind::Asphalt;
 							}
 						}
 					}
 				}
-				return bFallback;
+				return Fallback;
 			};
 			const bool bBiomeOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor")) ||
 			                           StretchName.Contains(TEXT("Frost"));
+			const ERoadSurfaceKind BiomeFallback = bBiomeOffRoad ? ERoadSurfaceKind::Dirt : ERoadSurfaceKind::Asphalt;
 			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
-			AState.bOffRoad = ProbeDirtSurface(BikeRoadCm, bBiomeOffRoad);
-			// Anticipate entering/exiting dirt 22 m ahead on the actual road mesh so the rider
-			// drifts smoothly to center for dirt and back into the right lane for painted asphalt.
-			bool bWantCenter = AState.bOffRoad;
+			const ERoadSurfaceKind HereSurface = ProbeRoadSurface(BikeRoadCm, BiomeFallback);
+			AState.bOffRoad = (HereSurface == ERoadSurfaceKind::Dirt);
+			// Anticipate surface transitions 22 m ahead on the actual road mesh so the rider
+			// transitions smoothly between asphalt, concrete trail, and centered dirt paths.
+			ERoadSurfaceKind AheadSurface = HereSurface;
 			if (Track && Track->Length() > 0.f)
 			{
 				const FVector AheadCm = Track->Point(Track->Wrap(static_cast<float>(Distance) + 2200.f), 0.f, 0.f);
-				bWantCenter = ProbeDirtSurface(AheadCm, AState.bOffRoad);
+				AheadSurface = ProbeRoadSurface(AheadCm, HereSurface);
 			}
+			const bool bWantCenter = (AheadSurface == ERoadSurfaceKind::Dirt);
+			const bool bWantTrail = (AheadSurface == ERoadSurfaceKind::Trail);
 			if (!bFrameYawSet)
 			{
-				// Snap immediately on spawn, teleport, or route load so rides starting on dirt begin centered.
-				DirtCenterBlend = AState.bOffRoad ? 1.f : 0.f;
+				// Snap immediately on spawn, teleport, or route load so rides begin on the right lane line.
+				DirtCenterBlend = (HereSurface == ERoadSurfaceKind::Dirt) ? 1.f : 0.f;
+				TrailLaneBlend = (HereSurface == ERoadSurfaceKind::Trail) ? 1.f : 0.f;
 			}
 			else
 			{
 				const float TravelCm = FMath::Max(Speed, 0.f) * Dt * 100.f;
 				if (TravelCm > 0.1f)
 				{
-					DirtCenterBlend = FMath::Lerp(
-					    DirtCenterBlend, bWantCenter ? 1.f : 0.f, 1.f - FMath::Exp(-TravelCm / 2800.f));
+					const float Ease = 1.f - FMath::Exp(-TravelCm / 2800.f);
+					DirtCenterBlend = FMath::Lerp(DirtCenterBlend, bWantCenter ? 1.f : 0.f, Ease);
+					TrailLaneBlend = FMath::Lerp(TrailLaneBlend, bWantTrail ? 1.f : 0.f, Ease);
 				}
 			}
 			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
@@ -4316,13 +4332,14 @@ bool ARidePawn::Moves() const
 
 float ARidePawn::RideLine(const URideTrack& On, float S) const
 {
-	// A slow, uneven wander across the lane over 20-50 m, mostly within 5-8 cm and about 15 cm at
-	// most; tied to the distance, so it stops when the bike does. Two sines up to 34 cm read as a
-	// weave (the user, 14 Nov). Plus the inside of the bend (Apex). Steady eases back to KeepLeft.
-	// Wander fades it out in bends, so the line holds the inside instead of weaving through it.
-	const float Drift = Motion * Wander * (12.f * FMath::PerlinNoise1D(S / 5200.f + 3.f) + 6.f * FMath::PerlinNoise1D(S / 1900.f + 11.f));
-	const float BaseLane = -On.KeepLeft * (1.f - DirtCenterBlend);
-	return BaseLane + Drift + Apex;
+	// Hold the lane line cleanly on straights (no sinusoidal/Perlin lateral drift — handlebar
+	// rock already gives natural motion) while keeping smooth inside-line Apex shifts in bends.
+	// On concrete trails (M_Trail), the 45 cm rubber shoulder starts at 130 cm from centre, so
+	// TrailLaneBlend centres the rider at 65 cm (equidistant between centreline and shoulder).
+	const float RoadLane = -On.KeepLeft;
+	const float TrailLane = FMath::Sign(RoadLane) * FMath::Min(FMath::Abs(RoadLane), 65.f);
+	const float BaseLane = FMath::Lerp(RoadLane, TrailLane, TrailLaneBlend) * (1.f - DirtCenterBlend);
+	return BaseLane + Apex;
 }
 
 TArray<ERideView> ARidePawn::Views() const
