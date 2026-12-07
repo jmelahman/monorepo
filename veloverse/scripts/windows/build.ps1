@@ -167,6 +167,34 @@ $meta = [ordered]@{
 }
 $meta | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $partsDir 'windows-platform.json')
 
+# Build the tiny (~4 MB) NSIS setup wizard wrapping the static Go launcher (which downloads
+# and verifies the split parts above).
+$go = (Get-Command go -ErrorAction SilentlyContinue).Source
+$makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+if ($go -and (Test-Path $makensis)) {
+	$launcherExe = Join-Path $Out 'veloverse-windows-x86_64.exe'
+	Invoke-Checked 'build Go launcher' {
+		$env:GOWORK = 'off'
+		$env:CGO_ENABLED = '0'
+		$env:GOOS = 'windows'
+		$env:GOARCH = 'amd64'
+		Push-Location $Repo
+		try {
+			& $go build -trimpath -ldflags='-s -w' -o $launcherExe ./cmd/veloverse
+		} finally {
+			Pop-Location
+		}
+	}
+	$verClean = $Version.TrimStart('v')
+	$setupOut = Join-Path $partsDir "Veloverse-Setup-$Version.exe"
+	Invoke-Checked 'makensis' {
+		& $makensis "-DLAUNCHER_EXE=$launcherExe" "-DVERSION=$verClean" "-DOUT_FILE=$setupOut" "$Repo\scripts\veloverse.nsi"
+	}
+} else {
+	Write-Host "== skipping NSIS setup (go='$go', makensis='$makensis')"
+}
+
 $size = '{0:N1} GB' -f ($totalBytes / 1GB)
 Write-Host "built $Out ($size in $($partList.Count) parts): $partsDir"
 if ($env:GITHUB_OUTPUT) {
