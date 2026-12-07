@@ -164,7 +164,7 @@ func run(args []string) error {
 	url := manifestURL()
 	allowLocal := os.Getenv("VELOVERSE_ALLOW_LOCAL_HTTP") == "1"
 	fmt.Printf("Checking %s...\n", url)
-	manifest, err := fetchAndVerifyManifest(url, pubKeyEd25519(), allowLocal)
+	manifest, err := fetchAndVerifyManifest(url, pubKeyEd25519(), pubKeyMLDSA65(), allowLocal)
 	if err != nil {
 		return err
 	}

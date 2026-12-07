@@ -96,13 +96,17 @@ jobs:
             chmod 600 "$tmp_key"
             printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
             sign_key="$tmp_key"
+          elif [ -n "${VELOVERSE_SIGN_KEY:-}" ] && [ -r "$VELOVERSE_SIGN_KEY" ]; then
+            sign_key="$VELOVERSE_SIGN_KEY"
+          elif [ -r /home/jamison/.config/veloverse/release-signing-pq.json ]; then
+            sign_key="/home/jamison/.config/veloverse/release-signing-pq.json"
           else
-            sign_key="${VELOVERSE_SIGN_KEY:-/home/jamison/.config/veloverse/release-signing.key}"
+            sign_key="/home/jamison/.config/veloverse/release-signing.key"
           fi
 
           scripts/release_sign.sh sign "$rel_dir/latest.json" "$sign_key"
-          pub=$(scripts/release_sign.sh pubkey "$sign_key")
-          scripts/release_sign.sh verify "$rel_dir/latest.json" "$pub"
+          mapfile -t pubs < <(scripts/release_sign.sh pubkey "$sign_key")
+          scripts/release_sign.sh verify "$rel_dir/latest.json" "${pubs[@]}"
 
           # Build the static zero-dependency Go launcher/updater binary.
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/Veloverse/Veloverse/internal/pqc"
 )
 
 const defaultManifestURL = "https://github.com/Veloverse/Veloverse/releases/latest/download/latest.json"
@@ -21,6 +22,10 @@ var embeddedPubKeyEd25519Bytes = []byte{
 	0x42, 0x2d, 0xb5, 0x91, 0x4d, 0x97, 0x8c, 0x9e,
 	0x7b, 0x7f, 0x90, 0x67, 0xdb, 0x5b, 0x22, 0x7f,
 }
+
+// 1952-byte NIST FIPS 204 ML-DSA-65 release signing public key (set once generated with
+// `veloverse-sign keygen --import-ed25519 ~/.config/veloverse/release-signing.key`).
+var embeddedPubKeyMLDSA65Bytes []byte
 
 type Manifest struct {
 	Format    int                        `json:"format"`
@@ -45,11 +50,6 @@ type Part struct {
 	Bytes  int64  `json:"bytes"`
 }
 
-type SigFile struct {
-	Format     int               `json:"format"`
-	Signatures map[string]string `json:"signatures"`
-}
-
 func manifestURL() string {
 	if v := os.Getenv("VELOVERSE_MANIFEST_URL"); v != "" {
 		return v
@@ -62,6 +62,16 @@ func pubKeyEd25519() string {
 		return v
 	}
 	return base64.StdEncoding.EncodeToString(embeddedPubKeyEd25519Bytes)
+}
+
+func pubKeyMLDSA65() string {
+	if v, ok := os.LookupEnv("VELOVERSE_PUBKEY_MLDSA65"); ok {
+		return v
+	}
+	if len(embeddedPubKeyMLDSA65Bytes) == 0 {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(embeddedPubKeyMLDSA65Bytes)
 }
 
 func fetchBytes(client *http.Client, url string, maxBytes int64) ([]byte, error) {
@@ -83,41 +93,22 @@ func fetchBytes(client *http.Client, url string, maxBytes int64) ([]byte, error)
 	return data, nil
 }
 
-func verifyEd25519(payload []byte, sigB64, pubB64 string) error {
-	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
-	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return fmt.Errorf("invalid Ed25519 public key")
-	}
-	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigB64))
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return fmt.Errorf("invalid Ed25519 signature encoding")
-	}
-	if !ed25519.Verify(ed25519.PublicKey(pub), payload, sig) {
-		return fmt.Errorf("Ed25519 signature verification FAILED")
-	}
-	return nil
-}
-
-func fetchAndVerifyManifest(url, pubKey string, allowLocalHTTP bool) (*Manifest, error) {
+func fetchAndVerifyManifest(url, edPub, pqPub string, allowLocalHTTP bool) (*Manifest, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	raw, err := fetchBytes(client, url, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
 	}
-	if pubKey != "" {
-		sigRaw, err := fetchBytes(client, url+".sig", 64<<10)
+	if edPub != "" || pqPub != "" {
+		sigRaw, err := fetchBytes(client, url+".sig", 256<<10)
 		if err != nil {
 			return nil, fmt.Errorf("fetch manifest signature: %w", err)
 		}
-		var sf SigFile
+		var sf pqc.SigFile
 		if err := json.Unmarshal(sigRaw, &sf); err != nil {
 			return nil, fmt.Errorf("parse manifest signature: %w", err)
 		}
-		sigB64 := sf.Signatures["ed25519"]
-		if sigB64 == "" {
-			return nil, fmt.Errorf("manifest signature missing ed25519 entry")
-		}
-		if err := verifyEd25519(raw, sigB64, pubKey); err != nil {
+		if err := pqc.VerifySigFile(raw, &sf, edPub, pqPub); err != nil {
 			return nil, err
 		}
 	}
