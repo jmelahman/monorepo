@@ -3,10 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -16,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Veloverse/Veloverse/internal/pqc"
 	"github.com/ulikunitz/xz"
 )
 
@@ -104,11 +102,14 @@ func makeFakeTarXZ(t *testing.T, ver string) []byte {
 }
 
 func TestEndToEndInstallUpgradeRollback(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	bundle, err := pqc.GenerateBundle("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	edPubB64, pqPubB64, err := bundle.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	www := t.TempDir()
 	srv := httptest.NewServer(http.FileServer(http.Dir(www)))
@@ -149,10 +150,9 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 			},
 		}
 		mBytes, _ := json.MarshalIndent(m, "", "  ")
-		sig := ed25519.Sign(priv, mBytes)
-		sf := SigFile{
-			Format:     1,
-			Signatures: map[string]string{"ed25519": base64.StdEncoding.EncodeToString(sig)},
+		sf, err := bundle.Sign(mBytes)
+		if err != nil {
+			t.Fatal(err)
 		}
 		sfBytes, _ := json.MarshalIndent(sf, "", "  ")
 		_ = os.WriteFile(filepath.Join(www, "latest.json"), mBytes, 0o644)
@@ -162,7 +162,8 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "veloverse")
 	t.Setenv("VELOVERSE_MANIFEST_URL", srv.URL+"/latest.json")
-	t.Setenv("VELOVERSE_PUBKEY_ED25519", pubB64)
+	t.Setenv("VELOVERSE_PUBKEY_ED25519", edPubB64)
+	t.Setenv("VELOVERSE_PUBKEY_MLDSA65", pqPubB64)
 	t.Setenv("VELOVERSE_ALLOW_LOCAL_HTTP", "1")
 	t.Setenv("VELOVERSE_HOME", root)
 	t.Setenv("VELOVERSE_BIN_DIR", filepath.Join(home, "bin"))

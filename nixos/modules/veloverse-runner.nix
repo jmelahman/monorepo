@@ -24,7 +24,6 @@
       VELOVERSE_UE_IMAGE = "ghcr.io/jmelahman/unreal-devcontainer:latest";
       VELOVERSE_UE_DIR = "/home/jamison/.cache/opencycle";
       VELOVERSE_UE_DDC_VOLUME = "opencycle-ue-ddc";
-      VELOVERSE_SIGN_KEY = "/home/jamison/.config/veloverse/release-signing.key";
     };
     extraPackages = with pkgs; [
       coreutils
@@ -34,7 +33,6 @@
       git
       gnutar
       go
-      openssl
       procps
       python3
       xz
