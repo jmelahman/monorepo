@@ -303,6 +303,50 @@ struct FPainter
 		}
 	}
 
+	// Filled polygon via horizontal scanline spans on a single layer (for radar / spider charts).
+	void Polygon(const TArray<FVector2f>& Pts, const FLinearColor& Colour, float Step = 1.5f) const
+	{
+		const int32 N = Pts.Num();
+		if (N < 3)
+		{
+			return;
+		}
+		float MinY = Pts[0].Y, MaxY = Pts[0].Y;
+		for (int32 I = 1; I < N; ++I)
+		{
+			MinY = FMath::Min(MinY, Pts[I].Y);
+			MaxY = FMath::Max(MaxY, Pts[I].Y);
+		}
+		const FSlateColorBrush Brush(FLinearColor::White);
+		const int32 At0 = ++Layer;
+		TArray<float> Xs;
+		for (float Y = MinY; Y < MaxY; Y += Step)
+		{
+			const float SampleY = Y + Step * 0.5f;
+			Xs.Reset();
+			for (int32 I = 0; I < N; ++I)
+			{
+				const FVector2f& A = Pts[I];
+				const FVector2f& B = Pts[(I + 1) % N];
+				if ((A.Y <= SampleY && B.Y > SampleY) || (B.Y <= SampleY && A.Y > SampleY))
+				{
+					const float T = (SampleY - A.Y) / (B.Y - A.Y);
+					Xs.Add(FMath::Lerp(A.X, B.X, T));
+				}
+			}
+			Xs.Sort();
+			for (int32 K = 0; K + 1 < Xs.Num(); K += 2)
+			{
+				const float W = Xs[K + 1] - Xs[K];
+				if (W > 0.2f)
+				{
+					FSlateDrawElement::MakeBox(Out, At0, At(Xs[K], Y, W, Step + 0.05f), &Brush, ESlateDrawEffect::None,
+					                           Colour);
+				}
+			}
+		}
+	}
+
 	// An arc round Centre, from A to B degrees, clockwise on screen (y down).
 	static void Arc(TArray<FVector2f>& Points, FVector2f Centre, float R, float A, float B)
 	{
