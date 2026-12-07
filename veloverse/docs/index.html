@@ -503,7 +503,7 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
 }
 .stats-pills {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.65rem;
   margin-top: 0.85rem;
 }
@@ -777,17 +777,23 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
         <div class="stats-frame">
           <img class="active" data-stats-img="overview" src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats Overview dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
           <img data-stats-img="advanced" src="img/stats-advanced.jpg" alt="In-game Veloverse Advanced Stats dashboard showing Aerobic decoupling trend, Efficiency Factor, Variability Index, 5-axis W/kg sprinter radar web, and 3-zone intensity distribution" loading="lazy">
+          <img data-stats-img="ride" src="img/ride-summary.jpg" alt="In-game Veloverse post-ride summary for Vael Loop showing Power, Heart Rate, Cadence, and Elevation traces, Z1 to Z7 power zones, HR zones, cadence histogram, climb PRs, and Strava upload" loading="lazy">
         </div>
 
         <div class="stats-pills" role="tablist" aria-label="Stats dashboard views">
           <button class="pill active" type="button" role="tab" aria-selected="true" data-stats-tab="overview" style="--dur:6500ms">
             <b>Overview</b>
-            <span>Weekly distance · Power curve · Fitness &amp; form · Climb PRs</span>
+            <span>Weekly distance · Power curve · Fitness &amp; form</span>
             <span class="pill-bar"><i></i></span>
           </button>
           <button class="pill" type="button" role="tab" aria-selected="false" data-stats-tab="advanced" style="--dur:6500ms">
             <b>Advanced</b>
-            <span>Aerobic decoupling · Efficiency factor · W/kg radar · 3-zone load</span>
+            <span>Aerobic decoupling · EF · W/kg radar · 3-zone</span>
+            <span class="pill-bar"><i></i></span>
+          </button>
+          <button class="pill" type="button" role="tab" aria-selected="false" data-stats-tab="ride" style="--dur:6500ms">
+            <b>Ride summary</b>
+            <span>4-track telemetry · Z1–Z7 zones · Strava &amp; GPX</span>
             <span class="pill-bar"><i></i></span>
           </button>
         </div>
