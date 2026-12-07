@@ -41,6 +41,9 @@ installer isn't code-signed yet, so SmartScreen asks players to choose "Run anyw
    The Linux box uses Epic's container image, so keep the two on the same 5.8 release. The launcher
    may put it under your profile (`C:\Users\<you>\Epic Games\UE_5.8`, as on our VM), which the
    runner's account can't read until you grant it: `icacls "<engine>" /grant "*S-1-5-20:(OI)(CI)RX"` (S-1-5-20 is `NETWORK SERVICE`).
+   The cook also writes into the engine, so grant it Modify on `Engine\Programs\AutomationTool\Saved`
+   and `Engine\Saved` (`(OI)(CI)M`), or BuildCookRun stops with exit 25, "Access to the path ...
+   AutomationTool\Saved is denied".
    That account still can't list the profile above it, which breaks Unreal Build Accelerator, so
    `build.ps1` builds with `-NoUBA`.
 5. **Tools:** in PowerShell, run
