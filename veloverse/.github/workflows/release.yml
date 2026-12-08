@@ -12,8 +12,8 @@
 #                   uploads the Linux files and publishes the release
 #
 # publish_only skips the builds and redoes publish from the files the linux job left on amber and
-# the windows-platform.json already on the release: it uploads just latest.json and its signature.
-# Use it to fix a published manifest without rebuilding.
+# the windows-platform.json already on the release: it uploads latest.json, its signature and the
+# launchers. Use it to fix a published manifest or swap in a rebuilt launcher without rebuilding.
 name: release
 
 on:
@@ -27,7 +27,7 @@ on:
         type: string
         required: true
       publish_only:
-        description: Skip the builds; re-merge, re-sign and upload latest.json from the last build
+        description: Skip the builds; re-merge, re-sign and upload latest.json and launchers from the last build
         type: boolean
         default: false
 
@@ -89,8 +89,9 @@ jobs:
             -o "$host_launcher" \
             ./cmd/veloverse
           chmod a+rX "$host_launcher"
+          # windowsgui: no console window; the launcher shows its own progress dialog (as build.ps1).
           GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
-            -trimpath -ldflags="-s -w" \
+            -trimpath -ldflags="-s -w -H=windowsgui" \
             -o "$UE_DIR/ci-launcher-win-$GITHUB_RUN_ID.exe" \
             ./cmd/veloverse
 
@@ -263,14 +264,15 @@ jobs:
           # Non-tautological verify: against the freshly built launcher's EMBEDDED keys.
           "$rel_dir/veloverse-linux-x86_64" --verify-manifest "$rel_dir/latest.json"
 
-          assets=("$rel_dir/latest.json" "$rel_dir/latest.json.sig")
+          # latest.json pins both launchers' hashes, so they go up with it.
+          assets=(
+            "$rel_dir/latest.json"
+            "$rel_dir/latest.json.sig"
+            "$rel_dir/veloverse-linux-x86_64"
+            "$rel_dir/veloverse-windows-x86_64.exe"
+          )
           if [ -z "$PUBLISH_ONLY" ]; then
-            assets+=(
-              "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
-              "$rel_dir/SHA256SUMS"
-              "$rel_dir/veloverse-linux-x86_64"
-              "$rel_dir/veloverse-windows-x86_64.exe"
-            )
+            assets+=("$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-* "$rel_dir/SHA256SUMS")
           fi
           gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
           prerelease=false
