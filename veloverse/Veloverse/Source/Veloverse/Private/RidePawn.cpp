@@ -926,7 +926,9 @@ void ARidePawn::TuneGraphics(float Dt)
 		Profile.bTuneGraphics = bTuneTest = false; // custom detail: the rider's own
 		return;
 	}
-	const Veloverse::ETune Verdict = Tuner.Add(Dt);
+	// Medium -> Low drops Lumen GI, so only suggest Low when slow frames fall below 20 fps.
+	const double MinFps = (Quality == 1) ? Veloverse::FQualityTuner::LowFloor : Veloverse::FQualityTuner::Floor;
+	const Veloverse::ETune Verdict = Tuner.Add(Dt, MinFps);
 	if (Verdict == Veloverse::ETune::Hold)
 	{
 		return;
