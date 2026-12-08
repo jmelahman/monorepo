@@ -38,6 +38,9 @@ $Version = $Version -replace '^(.*/)?v(?=\d)', '' -replace '[^0-9A-Za-z._-]', '-
 
 function Invoke-Checked([string] $What, [scriptblock] $Block) {
 	Write-Host "== $What"
+	# Native tools report progress on stderr (go's "downloading ..."), which Windows PowerShell 5.1
+	# can raise as a terminating error under Stop. Judge them by their exit code alone.
+	$ErrorActionPreference = 'Continue'
 	& $Block
 	if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
 }
