@@ -143,7 +143,6 @@ $inStream = [System.IO.File]::OpenRead($zipPath)
 $partList = @()
 $buf = New-Object byte[] (4MB)
 $idx = 0
-$baseUrl = "https://github.com/Veloverse/Veloverse/releases/download/$Version"
 try {
 	while ($inStream.Position -lt $inStream.Length) {
 		$suffix = "{0}{1}" -f [char](97 + [int][math]::Floor($idx / 26)), [char](97 + ($idx % 26))
@@ -163,7 +162,8 @@ try {
 			$outStream.Close()
 		}
 		$pSha = (Get-FileHash -Algorithm SHA256 $pPath).Hash.ToLower()
-		$partList += [ordered]@{ name = $pName; url = "$baseUrl/$pName"; sha256 = $pSha; bytes = $written }
+		# No url: $Version has lost the tag's v, so release.yml's publish job adds them from the tag.
+		$partList += [ordered]@{ name = $pName; sha256 = $pSha; bytes = $written }
 		$idx++
 	}
 } finally {

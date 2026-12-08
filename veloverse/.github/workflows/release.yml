@@ -213,9 +213,9 @@ jobs:
           m = json.load(open(m_path, encoding="utf-8-sig"))
           w = json.load(open(w_path, encoding="utf-8-sig"))
           base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          # Always from the tag: build.ps1 only knows the version, which drops the tag's v.
           for p in w.get("parts", []):
-              if not p.get("url"):
-                  p["url"] = f"{base_url}/{p['name']}"
+              p["url"] = f"{base_url}/{p['name']}"
           exe_bytes = open(w_exe, "rb").read()
           w["launcher"] = {
               "name": "veloverse-windows-x86_64.exe",
