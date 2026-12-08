@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — Veloverse</title>
+<meta name="description" content="Veloverse privacy policy: local-first, no accounts, no telemetry, no tracking.">
+<link rel="canonical" href="https://veloverse.app/privacy.html">
+<meta name="theme-color" content="#0a0e0c">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+:root {
+  --bg: #0a0e0c;
+  --surface: #121815;
+  --ink: #f3f1ea;
+  --muted: #a2aba4;
+  --dim: #707b73;
+  --line: rgba(243, 241, 234, 0.11);
+  --accent: #e87a3d;
+  --accent-hi: #f59456;
+  --display: Georgia, "Times New Roman", serif;
+  --text: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px/1.65 var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent-hi); text-decoration-color: rgba(245, 148, 86, 0.45); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--accent-hi); }
+.wrap { max-width: 740px; margin: 0 auto; padding: 0 clamp(1.25rem, 4vw, 2rem); }
+header {
+  border-bottom: 1px solid var(--line);
+  padding: 1.1rem 0;
+}
+.nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font: 700 1rem/1 var(--text);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+}
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 14px rgba(232, 122, 61, 0.8);
+}
+.back { color: var(--muted); text-decoration: none; font-size: 0.9rem; }
+.back:hover { color: var(--ink); }
+main { padding: clamp(2.5rem, 6vw, 4rem) 0 4.5rem; }
+.eyebrow {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-hi);
+  margin-bottom: 0.5rem;
+}
+h1 {
+  margin: 0 0 0.75rem;
+  font: 600 clamp(2rem, 5vw, 2.75rem)/1.12 var(--display);
+  letter-spacing: -0.02em;
+}
+.lede {
+  margin: 0 0 2.25rem;
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+h2 {
+  margin: 2rem 0 0.6rem;
+  font: 600 1.2rem/1.3 var(--text);
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+p { margin: 0 0 0.9rem; color: var(--muted); }
+ul { margin: 0 0 1rem; padding-left: 1.25rem; color: var(--muted); }
+li { margin-bottom: 0.45rem; }
+strong { color: var(--ink); font-weight: 600; }
+code {
+  font: 500 0.88em/1 var(--mono);
+  padding: 0.12rem 0.38rem;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+}
+footer {
+  border-top: 1px solid var(--line);
+  padding: 1.75rem 0 2.5rem;
+  color: var(--dim);
+  font-size: 0.86rem;
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="./"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
+    <a class="back" href="./">&larr; Back to veloverse.app</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <span class="eyebrow">Privacy Policy</span>
+  <h1>Your rides stay on your machine.</h1>
+  <p class="lede">Veloverse is a local-first, open-source cycling simulator. We do not run user accounts, analytics, ads, or cloud servers for your ride data.</p>
+
+  <h2>What stays local</h2>
+  <p>Everything Veloverse records — ride history, power curves, workouts, training plans, PR ghosts, sensor pairings, and settings — is stored only on your own computer:</p>
+  <ul>
+    <li><strong>Linux:</strong> <code>~/.config/Veloverse/</code></li>
+    <li><strong>Windows:</strong> <code>%APPDATA%\Veloverse\</code></li>
+  </ul>
+  <p>You can inspect, back up, export (FIT/GPX/ZWO), or delete these files at any time.</p>
+
+  <h2>Phone companion</h2>
+  <p>The optional phone bike computer and Bluetooth bridge is served directly by Veloverse over your local Wi-Fi network. Sensor readings and controls stay on your LAN and are never relayed through an external server.</p>
+
+  <h2>Network requests the app makes</h2>
+  <p>Veloverse only talks to the internet in two cases:</p>
+  <ul>
+    <li><strong>Updates:</strong> The launcher checks <a href="https://github.com/Veloverse/Veloverse/releases">GitHub Releases</a> for new versions and downloads signed release files when you choose to install or update.</li>
+    <li><strong>Strava (optional):</strong> Only if you explicitly connect your Strava account and choose to upload a ride. OAuth tokens are stored locally on your machine, and ride files are sent directly from your computer to Strava under <a href="https://www.strava.com/legal/privacy">Strava's Privacy Policy</a>. You can disconnect Strava in settings or revoke access from your Strava account at any time.</li>
+  </ul>
+
+  <h2>This website</h2>
+  <p><strong>veloverse.app</strong> is a static site hosted on GitHub Pages. It sets no cookies and runs no analytics or tracking scripts. The landing page loads web fonts from Google Fonts; this privacy page uses system fonts only.</p>
+
+  <h2>Open source &amp; contact</h2>
+  <p>Veloverse is MIT licensed and the full source code is public at <a href="https://github.com/Veloverse/Veloverse">github.com/Veloverse/Veloverse</a>. If you have questions about privacy, open an issue on <a href="https://github.com/Veloverse/Veloverse/issues">GitHub</a>.</p>
+</main>
+
+<footer>
+  <div class="wrap">Last updated December 2026 · Veloverse</div>
+</footer>
+</body>
+</html>
