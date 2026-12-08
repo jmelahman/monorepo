@@ -92,7 +92,7 @@ constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
 // The grass's reach at 100% on the slider: 1.25 of its own distance, the old 125% (the user, 15 Nov;
 // the default was 150% until then). Profiles saved before keep their reach (RideRecord.cpp).
-constexpr float GrassStandard = 2.55f; // +36% reach over 1.875, uniform across views, safely under UE5's 16M/128M GPU-Scene caps
+constexpr float GrassStandard = 2.35f; // +25% reach over 1.875, uniform across views, safely under UE5's hardcoded 16M GPU-Scene cap
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
 // down so the bars, hoods and computer sit in the bottom third with the horizon in the top third
@@ -207,6 +207,21 @@ FDaylight DaylightFor(int32 TimeOfDay, float Elevation)
 	const bool bLow = Elevation <= 16.f;
 	return {bLow ? 5100.f : 6200.f, bLow ? FLinearColor(1.0f, 0.95f, 0.90f) : FLinearColor(0.94f, 0.97f, 1.0f),
 		Elevation < 18.f ? 2.0f : 1.2f, 1.f, FColor::White, 0.f};
+}
+
+FDaylight LerpDaylight(const FDaylight& A, const FDaylight& B, float T)
+{
+	const float K = FMath::Clamp(T, 0.f, 1.f);
+	const FLinearColor FogA = FLinearColor::FromSRGBColor(A.FogTint);
+	const FLinearColor FogB = FLinearColor::FromSRGBColor(B.FogTint);
+	return {
+		FMath::Lerp(A.Temperature, B.Temperature, K),
+		FMath::Lerp(A.SkyTint, B.SkyTint, K),
+		FMath::Lerp(A.Shafts, B.Shafts, K),
+		FMath::Lerp(A.Haze, B.Haze, K),
+		FMath::Lerp(FogA, FogB, K).ToFColor(true),
+		FMath::Lerp(A.Mist, B.Mist, K),
+	};
 }
 // The mist's base, world Z in cm: sea level. It thins by e every 1000 / MistFalloff cm (about 17 m),
 // so it lies on the water and the coast's flats and the island roads ride above it.
@@ -1260,7 +1275,7 @@ void ARidePawn::UseGrassReach()
 	// never mutates grass.CullDistanceScale and triggers a landscape grass cache rebuild hitch.
 	const float Share = Profile.Grass / 100.f * GrassStandard;
 	GrassViewScale = FMath::Max(ViewScale->GetFloat(), 0.1f);
-	const float AppliedReach = FMath::Min(Share / GrassViewScale, 3.1f);
+	const float AppliedReach = FMath::Min(Share / GrassViewScale, 2.85f);
 	Reach->Set(AppliedReach, ECVF_SetByCode);
 	// The blades shrink away over the last stretch before their cull, and the ground takes their
 	// colour from there (MPC_Grass "Reach", oc_climb.py): both move with the cull. Sync MPC_Grass
@@ -4780,17 +4795,25 @@ void ARidePawn::ApplyWeather()
 		Azimuth = 110.f;
 	}
 	int32 EffectiveDayPart = Profile.TimeOfDay;
+	bool bHasBlendedDaylight = false;
+	FDaylight BlendedDaylight = {};
 	if (bAutoDay)
 	{
 		// Dynamic daylight progression in Auto mode: starts in bright, sculpted late morning
 		// (25 deg) for a strong first impression, rises to midday (40 deg at ~20 min), descends
 		// into warm golden-hour sunset (11 deg at ~55 min), and wraps smoothly on longer rides.
+		// Blend FDaylight continuously so temperature, sky tint, fog, and mist never pop.
+		const FDaylight Morning = DaylightFor(1, 25.f);
+		const FDaylight Midday = DaylightFor(2, 40.f);
+		const FDaylight Evening = DaylightFor(3, 11.f);
+		const FDaylight LateMorning = LerpDaylight(Morning, Midday, 0.35f);
 		const float Phase = FMath::Fmod(FMath::Max(0.f, Elapsed) / (65.f * 60.f), 1.f);
 		if (Phase < 0.30f)
 		{
 			const float T = FMath::SmoothStep(0.f, 0.30f, Phase);
 			W.Elevation = FMath::Lerp(25.f, 40.f, T);
 			Azimuth += FMath::Lerp(-35.f, 0.f, T);
+			BlendedDaylight = LerpDaylight(LateMorning, Midday, T);
 			EffectiveDayPart = T < 0.35f ? 1 : 2;
 		}
 		else if (Phase < 0.84f)
@@ -4798,6 +4821,7 @@ void ARidePawn::ApplyWeather()
 			const float T = FMath::SmoothStep(0.30f, 0.84f, Phase);
 			W.Elevation = FMath::Lerp(40.f, 11.f, T);
 			Azimuth += FMath::Lerp(0.f, 65.f, T);
+			BlendedDaylight = LerpDaylight(Midday, Evening, T);
 			EffectiveDayPart = T > 0.65f ? 3 : 2;
 		}
 		else
@@ -4805,8 +4829,10 @@ void ARidePawn::ApplyWeather()
 			const float T = FMath::SmoothStep(0.84f, 1.f, Phase);
 			W.Elevation = FMath::Lerp(11.f, 25.f, T);
 			Azimuth += FMath::Lerp(65.f, -35.f, T);
+			BlendedDaylight = LerpDaylight(Evening, LateMorning, T);
 			EffectiveDayPart = T < 0.45f ? 3 : 1;
 		}
+		bHasBlendedDaylight = true;
 		if (Profile.Weather != 0)
 		{
 			Overrule(W, Azimuth, Profile.Weather, 0);
@@ -4846,7 +4872,9 @@ void ARidePawn::ApplyWeather()
 	}
 	DayPart = bOwn ? 0 : EffectiveDayPart;
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
-	const FDaylight D = DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
+	const FDaylight D = (bHasBlendedDaylight && !bOwn && Profile.Weather < 2)
+	                        ? BlendedDaylight
+	                        : DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
 	bool bInFrostholm = false;
 	if (Track && !Track->Stretches.IsEmpty())
 	{
