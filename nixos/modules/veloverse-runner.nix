@@ -1,7 +1,7 @@
 { pkgs, ... }:
 
 # Self-hosted Linux GitHub Actions runner for Veloverse/Veloverse releases
-# (veloverse/.github/workflows/release-linux.yml). Runs as jamison so it can
+# (the linux and publish jobs of veloverse/.github/workflows/release.yml). Runs as jamison so it can
 # reach rootless Docker (`ghcr.io/jmelahman/unreal-devcontainer:latest`),
 # `/home/jamison/.cache/opencycle`, and the host's Ed25519 release signing key
 # (~/.config/veloverse/release-signing.key).
