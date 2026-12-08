@@ -206,8 +206,8 @@ if ($go -and (Test-Path $makensis)) {
 	}
 	# Also emit a versionless copy so /releases/latest/download/Veloverse-Setup.exe is a stable direct link.
 	Copy-Item -Force $setupOut (Join-Path $partsDir 'Veloverse-Setup.exe')
-} elseif ($Version -match '^v') {
-	throw "release tag $Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
+} elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
+	throw "release tag v$Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
 } else {
 	Write-Host "== skipping NSIS setup (go='$go', makensis='$makensis')"
 }
@@ -217,8 +217,4 @@ Write-Host "built $Out ($size in $($partList.Count) parts): $partsDir"
 if ($env:GITHUB_OUTPUT) {
 	Add-Content $env:GITHUB_OUTPUT "version=$Version"
 	Add-Content $env:GITHUB_OUTPUT "parts_dir=$partsDir"
-}
-# The workflow uploads the installer as an artifact, and on a tag as a draft release.
-if ($env:GITHUB_OUTPUT) {
-	[IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$Version`ninstaller=$Out\Veloverse-Setup-$Version.exe`n")
 }
