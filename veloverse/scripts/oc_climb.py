@@ -689,14 +689,32 @@ class Ground:
         rvt = g.node(unreal.MaterialExpressionRuntimeVirtualTextureOutput)
         g.link(colour, rvt, "BaseColor")
         out = g.node(unreal.MaterialExpressionLandscapeGrassOutput)
+        # Put primary turf carpets (Grass, Dirt, Heath) first in LandscapeGrassOutput so UE5's
+        # per-frame grass builder creates Harbor's mowed lawn (Dirt, 10 varieties) immediately
+        # instead of queuing behind Forest floor / Litter (143 varieties each).
+        priority = (
+            "Grass",
+            "Dirt",
+            "Heath",
+            "Forest",
+            "Sand",
+            "Rock",
+            "Desert",
+            "Forest floor",
+            "Litter",
+        )
+        ordered = sorted(
+            grass_types.items(),
+            key=lambda kv: (priority.index(kv[0]) if kv[0] in priority else 99, kv[0]),
+        )
         inputs = []
-        for name, gt in grass_types.items():
+        for name, gt in ordered:
             gi = unreal.GrassInput()
             gi.set_editor_property("name", name)
             gi.set_editor_property("grass_type", gt)
             inputs.append(gi)
         out.set_editor_property("grass_types", inputs)
-        for name in grass_types:
+        for name, _ in ordered:
             # "<layer> floor" grows where the layer's patches mix is absent, and then "<layer>"
             # itself only on the mix. v29 and before spread one table evenly over both, so
             # green blades stood on brown litter and nothing was ever bare.

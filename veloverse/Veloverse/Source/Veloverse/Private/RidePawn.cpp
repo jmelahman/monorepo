@@ -53,6 +53,9 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "LandscapeComponent.h"
+#include "LandscapeProxy.h"
+#include "LandscapeGrassType.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -857,9 +860,9 @@ int64 ARidePawn::CountResidentGrass() const
 	{
 		return 0;
 	}
-	for (TObjectIterator<UHierarchicalInstancedStaticMeshComponent> It; It; ++It)
+	for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
 	{
-		const UHierarchicalInstancedStaticMeshComponent* Comp = *It;
+		const UInstancedStaticMeshComponent* Comp = *It;
 		if (!Comp || Comp->GetWorld() != W)
 		{
 			continue;
@@ -1020,6 +1023,24 @@ void ARidePawn::Tick(float Dt)
 			if (!Automated())
 			{
 				ApplyGraphics();
+			}
+			// Sync cached LandscapeComponent::NamedGrassTypes order with M_WorldGround so
+			// primary turf layers (Grass, Dirt, Heath) build before 143-variety Forest floor.
+			if (UWorld* W = GetWorld())
+			{
+				for (TActorIterator<ALandscapeProxy> It(W); It; ++It)
+				{
+					if (ALandscapeProxy* P = *It)
+					{
+						for (ULandscapeComponent* LC : P->LandscapeComponents)
+						{
+							if (LC)
+							{
+								LC->UpdateGrassTypes(true);
+							}
+						}
+					}
+				}
 			}
 			UseGrassReach();
 		}

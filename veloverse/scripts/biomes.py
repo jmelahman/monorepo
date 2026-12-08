@@ -293,12 +293,11 @@ PRESETS["world"] = {
             ("shared", "common_hemp_nettle", 0.25, 2600, 4000),
         ),
         # Harbour Town / Lincoln Park mowed lawn & cut banks (G6): plush, dense short-cut turf
-        # with low clover and no tall meadow stalks or wildflowers.
+        # with low clover and no tall meadow stalks or wildflowers. EndCull=18500 puts Dirt ahead
+        # of Forest floor/Sand in UE5's far-first UpdateGrass() queue so Harbor's lawn loads first
+        # (MI_Blade's Fade end still smoothly fades blades out before culling).
         "Dirt": (
-            ("climb", "blade_short", 420.0, 5000, 10000, (0.72, 1.05)),
-            # A sparser far-lawn row keeping the park turf textured to about 160 m: at 105 m
-            # the harbour park, seen from the quay's height, read as flat murk (v203).
-            ("climb", "blade_short", 110.0, 7500, 16000, (0.95, 1.35)),
+            ("climb", "blade_short", 310.0, 10000, 18500, (0.72, 1.05)),
             ("shared", "clovers", 18.0, 2000, 3600),
             ("shared", "clover_varieties", 10.0, 2000, 3600),
         ),
