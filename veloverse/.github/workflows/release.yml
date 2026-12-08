@@ -10,6 +10,10 @@
 #   publish         the one approval (environment "release"): merges windows-platform.json into
 #                   latest.json, signs it, verifies it with the new launcher's embedded keys,
 #                   uploads the Linux files and publishes the release
+#
+# publish_only skips the builds and redoes publish from the files the linux job left on amber and
+# the windows-platform.json already on the release: it uploads just latest.json and its signature.
+# Use it to fix a published manifest without rebuilding.
 name: release
 
 on:
@@ -22,6 +26,10 @@ on:
         description: Release tag to build and publish (e.g. v1.0.1); it must already exist
         type: string
         required: true
+      publish_only:
+        description: Skip the builds; re-merge, re-sign and upload latest.json from the last build
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -35,6 +43,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ !inputs.publish_only }} # windows and windows-upload need it, so they skip too
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 120
     steps:
@@ -167,6 +176,9 @@ jobs:
 
   publish:
     needs: [linux, windows-upload]
+    if: >-
+      ${{ !cancelled() && (inputs.publish_only ||
+      (needs.linux.result == 'success' && needs.windows-upload.result == 'success')) }}
     runs-on: [self-hosted, Linux, X64]
     environment: release
     timeout-minutes: 30
@@ -185,6 +197,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGN_KEY_JSON: ${{ secrets.VELOVERSE_SIGN_KEY_JSON }}
           SIGN_KEY_PEM: ${{ secrets.VELOVERSE_SIGN_KEY_PEM }}
+          PUBLISH_ONLY: ${{ inputs.publish_only && '1' || '' }}
         run: |
           set -euo pipefail
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
@@ -250,14 +263,15 @@ jobs:
           # Non-tautological verify: against the freshly built launcher's EMBEDDED keys.
           "$rel_dir/veloverse-linux-x86_64" --verify-manifest "$rel_dir/latest.json"
 
-          assets=(
-            "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
-            "$rel_dir/SHA256SUMS"
-            "$rel_dir/latest.json"
-            "$rel_dir/latest.json.sig"
-            "$rel_dir/veloverse-linux-x86_64"
-            "$rel_dir/veloverse-windows-x86_64.exe"
-          )
+          assets=("$rel_dir/latest.json" "$rel_dir/latest.json.sig")
+          if [ -z "$PUBLISH_ONLY" ]; then
+            assets+=(
+              "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
+              "$rel_dir/SHA256SUMS"
+              "$rel_dir/veloverse-linux-x86_64"
+              "$rel_dir/veloverse-windows-x86_64.exe"
+            )
+          fi
           gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
           prerelease=false
           if [[ $TAG == *-* ]]; then
