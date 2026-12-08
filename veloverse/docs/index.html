@@ -613,9 +613,10 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 
 /* Windows install steps, shown while the installer downloads */
 dialog#win-steps {
-  width: min(92vw, 560px);
-  max-height: 88vh;
-  padding: clamp(1.25rem, 4vw, 2rem);
+  width: min(94vw, 840px);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: clamp(1.25rem, 3.5vw, 2rem);
   border: 1px solid var(--line-hi);
   border-radius: 16px;
   background: var(--surface);
@@ -623,46 +624,83 @@ dialog#win-steps {
   box-shadow: 0 32px 90px rgba(0, 0, 0, 0.75);
 }
 dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: blur(8px); }
-#win-steps h2 { margin: 0.35rem 0 0.5rem; font: 600 clamp(1.4rem, 4vw, 1.75rem)/1.2 var(--display); }
+#win-steps .steps-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+#win-steps .steps-x {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--line-hi);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+#win-steps .steps-x:hover { color: var(--ink); border-color: rgba(243, 241, 234, 0.4); }
+#win-steps h2 { margin: 0.3rem 0 0.4rem; font: 600 clamp(1.35rem, 3.5vw, 1.7rem)/1.2 var(--display); }
 #win-steps h2:focus { outline: none; } /* focused on open, so the steps start at the top */
-#win-steps .lede { margin: 0 0 1.25rem; color: var(--muted); }
-#win-steps ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+#win-steps .lede { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.94rem; }
+#win-steps ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+  counter-reset: step;
+}
 #win-steps li {
   counter-increment: step;
-  position: relative;
-  padding: 0.9rem 0 0.9rem 2.75rem;
-  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
 }
-#win-steps li::before {
+#win-steps .step-shot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  background: #14191e;
+}
+#win-steps .step-shot svg { width: 100%; height: 100%; display: block; }
+#win-steps .step-title { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; font-weight: 600; }
+#win-steps .step-title::before {
   content: counter(step);
-  position: absolute;
-  left: 0;
-  top: 0.9rem;
-  width: 1.8rem;
-  height: 1.8rem;
+  width: 1.45rem;
+  height: 1.45rem;
   border-radius: 50%;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   background: var(--accent);
   color: var(--bg);
-  font: 700 0.9rem/1 var(--text);
+  font: 700 0.78rem/1 var(--text);
 }
-#win-steps li strong { display: block; margin-bottom: 0.2rem; }
-#win-steps li p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+#win-steps li p { margin: 0; color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
 #win-steps .ui {
   display: inline-block;
-  padding: 0.05rem 0.45rem;
+  padding: 0.04rem 0.4rem;
   border: 1px solid var(--line-hi);
   border-radius: 4px;
   background: var(--surface-2);
   color: var(--ink);
-  font-size: 0.86em;
+  font-size: 0.88em;
   white-space: nowrap;
 }
-#win-steps .why { margin: 1rem 0 0; color: var(--dim); font-size: 0.84rem; }
+#win-steps .why { margin: 1.1rem 0 0; color: var(--dim); font-size: 0.83rem; line-height: 1.5; }
 #win-steps .why a { color: var(--muted); }
-#win-steps .steps-foot { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; margin-top: 1.25rem; }
+#win-steps .steps-foot { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; margin-top: 1.1rem; }
 #win-steps .retry { color: var(--muted); font-size: 0.88rem; }
+@media (max-width: 720px) {
+  #win-steps ol { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Responsive */
 @media (max-width: 960px) {
@@ -892,31 +930,71 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
 </dialog>
 
 <dialog id="win-steps" aria-labelledby="win-steps-title">
-  <span class="eyebrow">Downloading Veloverse-Setup.exe</span>
-  <h2 id="win-steps-title" tabindex="-1" autofocus>Installing on Windows</h2>
-  <p class="lede">Veloverse is new and independent, so Windows doesn't recognise it yet and asks you to confirm twice. Here's what to click.</p>
+  <div class="steps-head">
+    <div>
+      <span class="eyebrow">Downloading Veloverse-Setup.exe</span>
+      <h2 id="win-steps-title" tabindex="-1" autofocus>Installing on Windows</h2>
+    </div>
+    <button class="steps-x" type="button" data-close-win-steps aria-label="Close">&times;</button>
+  </div>
+  <p class="lede">The installer is unsigned, so your browser and Windows SmartScreen will each ask you to confirm once.</p>
   <ol>
     <li>
-      <strong>Keep the download</strong>
-      <p>Chrome, Edge and Firefox all warn that the file isn't commonly downloaded and ask you to make sure you trust it. Open your browser's downloads, find Veloverse-Setup.exe and choose to keep it. The option is often behind a <span class="ui">&hellip;</span> menu or an arrow, labelled something like <span class="ui">Keep</span>, <span class="ui">Keep anyway</span> or <span class="ui">Download unverified file</span>.</p>
+      <div class="step-shot" aria-hidden="true">
+        <svg viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+          <rect width="240" height="150" fill="#181c22"/>
+          <rect x="14" y="18" width="212" height="114" rx="8" fill="#232830" stroke="#343c48"/>
+          <text x="26" y="37" fill="#9aa4b2" font-size="9" font-weight="600">Downloads</text>
+          <circle cx="34" cy="60" r="10" fill="#3a2f1d"/>
+          <text x="34" y="64" text-anchor="middle" fill="#f5b841" font-size="12" font-weight="700">!</text>
+          <text x="52" y="57" fill="#f1f5f9" font-size="9.5" font-weight="600">Veloverse-Setup.exe</text>
+          <text x="52" y="70" fill="#9aa4b2" font-size="8">Isn't commonly downloaded</text>
+          <rect x="26" y="88" width="64" height="24" rx="5" fill="#2d343e"/>
+          <text x="58" y="103" text-anchor="middle" fill="#9aa4b2" font-size="9">Delete</text>
+          <rect x="100" y="88" width="114" height="24" rx="5" fill="#2d343e" stroke="#f59456" stroke-width="2"/>
+          <text x="157" y="103" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="600">&hellip; &rarr; Keep anyway</text>
+        </svg>
+      </div>
+      <span class="step-title">Keep the download</span>
+      <p>In your browser's downloads, choose <span class="ui">Keep</span> or <span class="ui">&hellip;</span> &rarr; <span class="ui">Keep anyway</span>, then open <span class="ui">Veloverse-Setup.exe</span>.</p>
     </li>
     <li>
-      <strong>Open Veloverse-Setup.exe</strong>
-      <p>Click it in your browser's downloads, or find it in your Downloads folder.</p>
+      <div class="step-shot" aria-hidden="true">
+        <svg viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+          <rect width="240" height="150" fill="#005a9e"/>
+          <text x="18" y="34" fill="#ffffff" font-size="11.5" font-weight="600">Windows protected your PC</text>
+          <text x="18" y="52" fill="#d9ecff" font-size="7.8">Microsoft Defender SmartScreen prevented</text>
+          <text x="18" y="63" fill="#d9ecff" font-size="7.8">an unrecognized app from starting.</text>
+          <rect x="13" y="72" width="54" height="19" rx="4" fill="rgba(245,148,86,0.22)" stroke="#f59456" stroke-width="2"/>
+          <text x="19" y="84.5" fill="#ffffff" font-size="8.5" font-weight="600" text-decoration="underline">More info</text>
+          <rect x="154" y="114" width="68" height="22" rx="2" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.45)"/>
+          <text x="188" y="128" text-anchor="middle" fill="#e6f2ff" font-size="8.5">Don't run</text>
+        </svg>
+      </div>
+      <span class="step-title">Click &ldquo;More info&rdquo;</span>
+      <p>When SmartScreen pops up, click the underlined <span class="ui">More info</span> link on the left.</p>
     </li>
     <li>
-      <strong>Get past &ldquo;Windows protected your PC&rdquo;</strong>
-      <p>Click <span class="ui">More info</span>, then <span class="ui">Run anyway</span>.</p>
-    </li>
-    <li>
-      <strong>Let it install</strong>
-      <p>Setup downloads the game (about 5 GB), checks it, and puts Veloverse on your desktop and Start menu. It doesn't need administrator rights.</p>
+      <div class="step-shot" aria-hidden="true">
+        <svg viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+          <rect width="240" height="150" fill="#005a9e"/>
+          <text x="18" y="32" fill="#ffffff" font-size="11.5" font-weight="600">Windows protected your PC</text>
+          <text x="18" y="53" fill="#d9ecff" font-size="7.8">App: Veloverse-Setup.exe</text>
+          <text x="18" y="66" fill="#d9ecff" font-size="7.8">Publisher: Unknown publisher</text>
+          <rect x="74" y="114" width="74" height="22" rx="2" fill="rgba(245,148,86,0.25)" stroke="#f59456" stroke-width="2"/>
+          <text x="111" y="128" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="700">Run anyway</text>
+          <rect x="154" y="114" width="68" height="22" rx="2" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.35)"/>
+          <text x="188" y="128" text-anchor="middle" fill="#d9ecff" font-size="8.5">Don't run</text>
+        </svg>
+      </div>
+      <span class="step-title">Click &ldquo;Run anyway&rdquo;</span>
+      <p>Click <span class="ui">Run anyway</span>. Setup then downloads the game (~5 GB) for your user — no admin needed.</p>
     </li>
   </ol>
-  <p class="why">Why the warnings? Windows trusts apps by signature and download history, and Veloverse doesn't have either yet. Every file is verified against a signed manifest, and the <a href="https://github.com/Veloverse/Veloverse">source is open</a>.</p>
+  <p class="why">Every game file is verified against a signed manifest (Ed25519 + ML-DSA-65 + SHA-256), and the <a href="https://github.com/Veloverse/Veloverse">source is open</a>.</p>
   <div class="steps-foot">
     <a class="retry" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe" data-win-retry>Download didn't start? Try again</a>
-    <button class="btn btn-glass" type="button" id="close-win-steps">Got it</button>
+    <button class="btn btn-glass" type="button" data-close-win-steps>Got it</button>
   </div>
 </dialog>
 
@@ -1088,11 +1166,12 @@ document.getElementById("show-linux").addEventListener("click", () => {
 // the steps past the browser's and SmartScreen's warnings (unsigned, new publisher).
 const winSteps = document.getElementById("win-steps");
 document.addEventListener("click", e => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
   const a = e.target.closest('a[href$="/Veloverse-Setup.exe"]');
   if (!a || a.hasAttribute("data-win-retry") || winSteps.open) return;
   winSteps.showModal();
 });
-document.getElementById("close-win-steps").addEventListener("click", () => winSteps.close());
+winSteps.querySelectorAll("[data-close-win-steps]").forEach(btn => btn.addEventListener("click", () => winSteps.close()));
 winSteps.addEventListener("click", e => { if (e.target === winSteps) winSteps.close(); });
 
 // Teaser modal
