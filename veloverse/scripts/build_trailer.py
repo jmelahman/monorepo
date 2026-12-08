@@ -103,7 +103,7 @@ SHOTS: list[Shot] = [
             "-RideCine=track,1.65,-1.05,0.48,0.62,54",
             "-ExecCmds=r.Streaming.FullyLoadUsedTextures 1,grass.CullDistanceScale 2.5",
         ],
-        settle_sec=6.0,
+        settle_sec=12.0,
         fade_in=1.4,
         push=0.18,
         vignette=0.4,
@@ -131,7 +131,7 @@ SHOTS: list[Shot] = [
             "-RideCine=track,6.5,-13.5,5.0,1.0,36",
             "-ExecCmds=r.Lumen.DiffuseIndirect.Allow 0,r.MotionBlurQuality 0",
         ],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     Shot(
         "03_cockpit_green",
@@ -145,7 +145,7 @@ SHOTS: list[Shot] = [
             "-RideTimeOfDay=2",
             "-RideWeather=1",
         ],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     # The drop: six beat-locked cockpit cuts across distinct biomes and weather, with Low motion
     # and no sway.
@@ -153,13 +153,13 @@ SHOTS: list[Shot] = [
         "04_mc_lakefront",
         span(3),
         ["-RideStart=72705", "-RideWatts=185", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     Shot(
         "05_mc_frostholm",
         span(4),
         ["-RideStart=40265", "-RideWatts=195", "-RideView=1", "-RideTimeOfDay=2", "-RideWeather=1"],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     Shot(
         "06_mc_greenwood",
@@ -174,7 +174,7 @@ SHOTS: list[Shot] = [
             "-RideTreeCull=900",
             "-RideWeather=1",
         ],
-        settle_sec=9.0,
+        settle_sec=12.0,
     ),
     Shot(
         "07_mc_moor",
@@ -187,7 +187,7 @@ SHOTS: list[Shot] = [
             "-RideSunPitch=16",
             "-RideWeather=1",
         ],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     Shot(
         "08_mc_bridge_eve",
@@ -201,7 +201,7 @@ SHOTS: list[Shot] = [
             "-RideSunYaw=115",
             "-RideSunPitch=8",
         ],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     Shot(
         "09_mc_rain",
@@ -215,7 +215,7 @@ SHOTS: list[Shot] = [
             "-RideWeather=3",
             "-RideRainShell",
         ],
-        settle_sec=5.0,
+        settle_sec=12.0,
     ),
     # Emerging from Greenwood's wooded hill into the coastal right-hand bend, smooth lean without
     # excess pedaling sway.
@@ -234,7 +234,7 @@ SHOTS: list[Shot] = [
             "-RideSway",
             "-RideMotion=2",
         ],
-        settle_sec=6.0,
+        settle_sec=12.0,
     ),
     Shot(
         "13_workout_rain",
@@ -251,7 +251,7 @@ SHOTS: list[Shot] = [
             "-RideMotion=1",
             "-RideRainShell",
         ],
-        settle_sec=4.5,
+        settle_sec=12.0,
         hud=True,
         fade_in=0.3,
         story_text="Structured workouts. Built in.",
@@ -273,7 +273,7 @@ SHOTS: list[Shot] = [
             "-RideTreeCull=900",
             "-RideDrone=3850,2250,24,1950,2750,28,3960,2350,38,1950,2750,24",
         ],
-        settle_sec=4.5,
+        settle_sec=12.0,
         fade_in=0.60,
         fade_out=1.3,
         title_overlay=True,
