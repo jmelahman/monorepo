@@ -1,0 +1,112 @@
+// The message box templates FMessageDialog opens on Windows ("A D3D11-compatible GPU is required").
+// The engine keeps them in the Launch module's PCLaunch.rc, which the installed (binary) engine
+// doesn't ship, so a game built against it had none: every message box failed with 0x715 and the
+// game quit silently (8 Dec). These use the engine's IDs, from resource.h.
+
+#include "Runtime/Launch/Resources/Windows/resource.h"
+#include <windows.h>
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+#define MSG_STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+#define MSG_TEXT(h) EDITTEXT IDC_MESSAGE, 7, 7, 306, h, ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
+
+IDD_OK DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 50, 14
+    DEFPUSHBUTTON   "OK", IDC_OK, 263, 99, 50, 14
+END
+
+IDD_YESNO DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 50, 14
+    DEFPUSHBUTTON   "Yes", IDC_YES, 209, 99, 50, 14
+    PUSHBUTTON      "No", IDC_NO_B, 263, 99, 50, 14
+END
+
+IDD_OKCANCEL DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 50, 14
+    DEFPUSHBUTTON   "OK", IDC_OK, 209, 99, 50, 14
+    PUSHBUTTON      "Cancel", IDC_CANCEL, 263, 99, 50, 14
+END
+
+IDD_YESNOCANCEL DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 50, 14
+    DEFPUSHBUTTON   "Yes", IDC_YES, 155, 99, 50, 14
+    PUSHBUTTON      "No", IDC_NO_B, 209, 99, 50, 14
+    PUSHBUTTON      "Cancel", IDC_CANCEL, 263, 99, 50, 14
+END
+
+IDD_CANCELRETRYCONTINUE DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 50, 14
+    DEFPUSHBUTTON   "Cancel", IDC_CANCEL, 155, 99, 50, 14
+    PUSHBUTTON      "Try Again", IDC_RETRY, 209, 99, 50, 14
+    PUSHBUTTON      "Continue", IDC_CONTINUE, 263, 99, 50, 14
+END
+
+IDD_YESNO2ALL DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 42, 14
+    DEFPUSHBUTTON   "Yes", IDC_YES, 115, 99, 42, 14
+    PUSHBUTTON      "Yes to All", IDC_YESTOALL, 161, 99, 50, 14
+    PUSHBUTTON      "No", IDC_NO_B, 215, 99, 42, 14
+    PUSHBUTTON      "No to All", IDC_NOTOALL, 261, 99, 52, 14
+END
+
+IDD_YESNO2ALLCANCEL DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 36, 14
+    DEFPUSHBUTTON   "Yes", IDC_YES, 61, 99, 40, 14
+    PUSHBUTTON      "Yes to All", IDC_YESTOALL, 105, 99, 50, 14
+    PUSHBUTTON      "No", IDC_NO_B, 159, 99, 40, 14
+    PUSHBUTTON      "No to All", IDC_NOTOALL, 203, 99, 50, 14
+    PUSHBUTTON      "Cancel", IDC_CANCEL, 257, 99, 56, 14
+END
+
+IDD_YESNOYESTOALL DIALOGEX 0, 0, 320, 120
+STYLE MSG_STYLE
+CAPTION "Message"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    MSG_TEXT(86)
+    PUSHBUTTON      "Copy", IDC_COPY, 7, 99, 50, 14
+    DEFPUSHBUTTON   "Yes", IDC_YES, 155, 99, 50, 14
+    PUSHBUTTON      "Yes to All", IDC_YESTOALL, 209, 99, 50, 14
+    PUSHBUTTON      "No", IDC_NO_B, 263, 99, 50, 14
+END
+
+IDR_ACCEL1 ACCELERATORS
+BEGIN
+    "C", IDC_COPY, VIRTKEY, CONTROL, NOINVERT
+END
