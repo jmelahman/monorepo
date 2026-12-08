@@ -46,7 +46,7 @@ int main()
 	      Stutter.SlowFps);
 
 	FQualityTuner Fine;
-	Check(Ride(Fine, 41.0, 33.0) == ETune::Hold, "33 fps holds", Fine.SlowFps);
+	Check(Ride(Fine, 41.0, 26.0) == ETune::Hold, "26 fps holds (above 25 fps floor)", Fine.SlowFps);
 	Check(Ride(Fine, 6 * 30.0, 33.0) == ETune::Settled, "three minutes at 33 fps settle", Fine.Good);
 
 	FQualityTuner Fast;

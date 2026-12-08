@@ -41,9 +41,9 @@ struct FRideProfile
 	int32 TimeOfDay = 0;       // 0 the route's own, 1 morning, 2 midday, 3 evening
 	float Grass = 100.f;       // how far the grass reaches, % of GrassStandard (RidePawn.cpp)
 	float LookSpeed = 100.f;   // how fast the mouse turns the view, % of 0.12 degrees per count
-	float HeadSway = 65.f;     // how much the head moves with the pedalling and the road, %
-	float BikeSway = 100.f;    // how much the bike rolls with the pedalling and into bends, %
-	// 4-step curated motion level: 0 Off, 1 Low, 2 Medium (default), 3 High.
+	float HeadSway = 25.f;     // how much the head moves with the pedalling and the road, %
+	float BikeSway = 45.f;     // how much the bike rolls with the pedalling and into bends, %
+	// 4-step curated motion level: 0 Off, 1 Low (default), 2 Medium, 3 High.
 	int32 MotionLevel() const
 	{
 		if (BikeSway < 5.f && HeadSway < 5.f) return 0;

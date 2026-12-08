@@ -26,7 +26,7 @@ class FQualityTuner
 public:
 	static constexpr double Grace = 10.0;  // s after a start or a change, while shaders and grass settle
 	static constexpr double Window = 30.0; // s of riding each verdict is made from
-	static constexpr double Floor = 28.0;  // fps the slow frames must hold, a little under 30
+	static constexpr double Floor = 25.0;  // fps the slow frames must hold before offering a step down
 	static constexpr double Roomy = 57.0;  // fps they must hold to try a preset higher (60 Hz vsync's 58)
 	static constexpr int SettleWindows = 6; // three minutes without a change settles it
 
