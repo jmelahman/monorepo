@@ -1,28 +1,36 @@
 # The Windows build
 
-A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows.
-`.github/workflows/windows.yml` runs `scripts/windows/build.ps1` on it in two modes:
+A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows, with
+`scripts/windows/build.ps1` in two modes:
 
 - **compile**: builds the C++ module, Win64 Development, straight from the checkout. It needs no
-  Content and takes minutes. It runs on every push to `master` that touches `Veloverse/Source`, the
-  `.uproject` or the Windows build itself.
-- **package**: pulls `Veloverse/` from R2 into a persistent workspace, lays the checkout's
-  Source, Config, `.uproject`, cursors, icon font and audio over it, as `package_snapshot.sh`
-  does, runs BuildCookRun for Win64 and wraps the result in the NSIS installer. It runs for a `v*`
-  tag, or when you start the workflow by hand with mode `package` (Actions, windows, Run workflow).
+  Content and takes minutes. `.github/workflows/windows.yml` runs it on every push to `master`
+  that touches `Veloverse/Source`, the `.uproject` or the Windows build itself.
+- **package**: mirrors the host's `Veloverse/Content` from a read-only virtiofs share (`V:\`)
+  into a persistent workspace, lays the checkout's Source, Config, `.uproject`, cursors, icon font
+  and audio over it, as `package_snapshot.sh` does, runs BuildCookRun for Win64, zips the game,
+  splits the zip into < 1.8 GiB parts (GitHub Releases' limit is 2 GiB a file) and wraps the Go
+  launcher in the NSIS `Veloverse-Setup.exe`. Start it by hand with mode `package` (Actions,
+  windows, Run workflow) to try a build without releasing it.
 
-The code comes from the commit, but the Content comes from whatever `scripts/r2_sync.sh push` last
-sent from the Linux box. Push before you tag.
+**Releases** are `.github/workflows/release.yml`, on a `v*` tag (or by hand with the tag). The
+Linux and Windows runners both live on amber, so its jobs run one after the other: `linux`
+packages and writes an unsigned `latest.json`; `windows` packages on the VM; `windows-upload`
+attaches the Windows parts, `windows-platform.json` and Setup.exe to the tag's release (a draft if
+it's new); `publish` waits for the one approval (environment `release`), merges the Windows half
+into `latest.json`, signs it, checks it with the new launcher's embedded keys, uploads the Linux
+files and publishes. A cold Windows cook takes about three hours; with the cook cache warm, the
+Windows half takes minutes.
 
-Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, and
-`Veloverse-Setup-<version>.exe` is the installer (NSIS: a per-user install with shortcuts and an
-uninstaller). A package run uploads the installer as the run's artifact, kept 30 days. A `v*` tag
-also attaches it to a **draft** release named after the version, with `docs/release-notes.md` as
-its notes. Install and check it, then publish the draft on GitHub. The repository is public, so
-anyone signed in can download the artifact, and anyone can download a published release. Both carry
-only the installer, the game as Fab's licence allows it, never the raw assets. A release file must
-be under 2 GiB: past that the release job fails, and the artifact still has the installer. The
-installer isn't code-signed yet, so SmartScreen asks players to choose "Run anyway".
+The code comes from the commit, but the Content is whatever is in amber's
+`~/.cache/opencycle/Veloverse/Content` when the job starts (R2 was retired on 5 Dec). Don't save in
+the editor while a package build cooks.
+
+Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, `parts\` what
+goes on the release. The installer is per-user, with shortcuts and an uninstaller; it downloads and
+checks the parts. The repository is public, so anyone can download a published release: it carries
+the game as Fab's licence allows it, never the raw assets. The installer isn't code-signed yet, so
+SmartScreen asks players to choose "Run anyway".
 
 ## Setting up the VM
 
@@ -39,24 +47,24 @@ installer isn't code-signed yet, so SmartScreen asks players to choose "Run anyw
    The Linux box uses Epic's container image, so keep the two on the same 5.8 release. The launcher
    may put it under your profile (`C:\Users\<you>\Epic Games\UE_5.8`, as on our VM), which the
    runner's account can't read until you grant it: `icacls "<engine>" /grant "*S-1-5-20:(OI)(CI)RX"` (S-1-5-20 is `NETWORK SERVICE`).
+   BuildCookRun also writes all over the engine: `Engine\Programs\AutomationTool\Saved` and
+   `Engine\Saved` at the start (exit 25), and `Engine\Intermediate\Build\BuildCookRun` when
+   staging begins, after a three-hour cold cook. So grant Modify on the whole `Engine` folder:
+   `icacls "<engine>\Engine" /grant "*S-1-5-20:(OI)(CI)M" /T /C /Q` (about 6 minutes).
    That account still can't list the profile above it, which breaks Unreal Build Accelerator, so
    `build.ps1` builds with `-NoUBA`.
 5. **Tools:** in PowerShell, run
-   `winget install Git.Git Rclone.Rclone NSIS.NSIS`, and put NSIS on `PATH` (or leave it in
-   `C:\Program Files (x86)\NSIS`, where the build also looks).
-6. **R2 key:** create a **read-only** R2 API token for the bucket `veloverse-sync`. Write it to a
-   file that only the runner's account can read, for example `C:\veloverse\r2.env`, in the same
-   format as `r2_sync.sh` uses:
-
-   ```
-   R2_ACCOUNT_ID=...
-   R2_ACCESS_KEY_ID=...
-   R2_SECRET_ACCESS_KEY=...
-   R2_BUCKET=veloverse-sync
-   ```
-
-   The script hands the key to rclone through the environment, so it never reaches a config file
-   or the job log. Keep it off GitHub: the runner reads it from disk.
+   `winget install Git.Git NSIS.NSIS GoLang.Go`, and put NSIS and Go on the **machine** `PATH`, so
+   the runner's service sees them (the build also looks for NSIS in `C:\Program Files (x86)\NSIS`).
+   A release tag fails without both: Go builds the launcher, NSIS the Setup.exe. winget doesn't run
+   as SYSTEM, so over the guest agent install Go from go.dev's signed MSI instead.
+6. **Content share:** give the domain a read-only virtiofs share of the host's Content with tag
+   `veloverse-content` (`windows-vm-create` does). In the guest: install the virtio-fs driver
+   (`pnputil /add-driver E:\viofs\w11\amd64\viofs.inf /install`), install WinFsp (its signed MSI
+   from github.com/winfsp/winfsp), set `HKLM\SOFTWARE\VirtIO-FS` `MountPoint` to `V:`, and point
+   the `VirtioFsSvc` service at `virtiofs.exe` from `viofs\w11\amd64`, depending on
+   `WinFsp.Launcher`, auto start. `build.ps1` falls back to R2 (`R2_ENV`, a credentials file) or
+   to the Content already in the workspace when `V:\` isn't mounted.
 7. **Runner:** register it with the organisation. On our VM, unpack the runner into
    `C:\actions-runner`, then run `scripts/windows/register-runner.sh` on the host (it needs gh's
    `admin:org` scope). It does the rest of this step through the guest agent and never prints the
@@ -75,12 +83,11 @@ installer isn't code-signed yet, so SmartScreen asks players to choose "Run anyw
    the organisation only one Windows runner.
 
    The service runs as `NETWORK SERVICE` unless you give it an account. Let that account write to
-   `C:\veloverse` and `C:\actions-runner`, and read `C:\veloverse\r2.env`.
+   `C:\veloverse` and `C:\actions-runner`.
 8. **Runner environment:** create `C:\actions-runner\.env`. The runner reads it at start, and each
    job gets the variables:
 
    ```
-   R2_ENV=C:\veloverse\r2.env
    VELOVERSE_WORK=C:\veloverse
    UE_ROOT=C:\Program Files\Epic Games\UE_5.8
    ```
@@ -120,9 +127,11 @@ the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB 
   runner's session ("The token is not valid until ...").
 - **Guest agent:** the `org.qemu.guest_agent.0` channel and qemu-ga let the host run commands in
   the guest as SYSTEM: `python3 -I scripts/windows/vm_exec.py [TIMEOUT_S] < script.ps1`.
-- **Isolation:** the repository is public, so the VM shares no host folders, and QEMU runs as
-  root. Don't add a writable share; if the Content should come from the host instead of R2, make
-  it a read-only virtiofs share.
+- **Isolation:** the repository is public and QEMU runs as root, so the only host folder the VM
+  sees is the Content, read-only over virtiofs (virtiofsd from a GC-rooted build at
+  `~/.local/share/veloverse-vm/virtiofsd`). Never add a writable share.
+- **Disk, again:** Content lives twice on amber (the host's, and the mirror inside the qcow2), so a
+  package build needs roughly 150 GB free on `/`.
 
 ## First runs
 

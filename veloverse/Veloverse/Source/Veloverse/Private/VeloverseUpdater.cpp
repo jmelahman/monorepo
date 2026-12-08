@@ -189,7 +189,7 @@ void FVeloverseUpdater::AcquireRunningLock()
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
 	SECURITY_ATTRIBUTES Sa = {};
 	Sa.nLength = sizeof(Sa);
-	Sa.bInheritHandle = FALSE; // equivalent to O_CLOEXEC: child updater never inherits the lock
+	Sa.bInheritHandle = 0; // equivalent to O_CLOEXEC: child updater never inherits the lock
 	const HANDLE H = CreateFileW(*Path, GENERIC_READ | GENERIC_WRITE,
 	                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &Sa, OPEN_ALWAYS,
 	                             FILE_ATTRIBUTE_NORMAL, nullptr);

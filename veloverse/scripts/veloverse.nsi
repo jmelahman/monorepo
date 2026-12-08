@@ -13,6 +13,10 @@
 !ifndef LAUNCHER_EXE
   !define LAUNCHER_EXE "..\out\veloverse-windows-x86_64.exe"
 !endif
+!ifndef ICON
+  ; The logo (docs/favicon.svg, made by scripts/make_icons.sh), as the game's exe uses it.
+  !define ICON "../Veloverse/Build/Windows/Application.ico" ; makensis works from the script's folder
+!endif
 !ifndef OUT_FILE
   !define OUT_FILE "Veloverse-Setup-${VERSION}.exe"
 !endif
@@ -26,6 +30,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to Veloverse"
 !define MUI_WELCOMEPAGE_TEXT "A world built to ride.$\r$\n$\r$\nSetup will download, verify, and install Veloverse ${VERSION} on your computer."
 !insertmacro MUI_PAGE_WELCOME
@@ -60,6 +66,7 @@ Section "Veloverse" SecMain
   WriteRegStr HKCU "Software\Veloverse" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse" "DisplayName" "Veloverse"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse" "DisplayIcon" '"$INSTDIR\veloverse.exe",0'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloverse" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 

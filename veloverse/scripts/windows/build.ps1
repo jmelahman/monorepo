@@ -6,8 +6,10 @@ Builds Veloverse for Windows on the self-hosted runner (.ai/windows-build.md).
 -Mode compile builds the game module (Win64 Development) straight from the checkout; it needs
 only the engine and Visual Studio, no Content.
 
--Mode package pulls Content from R2 into $env:VELOVERSE_WORK\Veloverse (default C:\veloverse;
-later runs fetch changes only), lays this checkout's Source, Config, .uproject, cursors, icon font
+-Mode package mirrors Content from the host's read-only virtiofs share ($env:CONTENT_SHARE,
+default V:\) into $env:VELOVERSE_WORK\Veloverse\Content (default C:\veloverse; later runs copy
+changes only), or pulls it from R2 when R2_ENV names a credentials file, or else uses the Content
+already there. It then lays this checkout's Source, Config, .uproject, cursors, icon font
 and audio over it the way package_snapshot.sh does, then BuildCookRun -platform=Win64 archives
 the game to $env:VELOVERSE_WORK\out\<version>\Windows and makensis wraps it in
 Veloverse-Setup-<version>.exe beside it.
@@ -15,6 +17,7 @@ Veloverse-Setup-<version>.exe beside it.
 Runner environment (the runner's .env file or the machine's environment):
   UE_ROOT         the engine, holding Engine\Build\BatchFiles (default C:\Program Files\Epic Games\UE_5.8)
   VELOVERSE_WORK  the persistent workspace (default C:\veloverse)
+  CONTENT_SHARE   the host's Content, mounted read-only (default V:\)
   R2_ENV          the R2 credentials file, KEY=VALUE lines as r2_sync.sh reads them
                   (default %USERPROFILE%\.config\opencycle\r2.env). Use a read-only key.
 #>
@@ -35,6 +38,9 @@ $Version = $Version -replace '^(.*/)?v(?=\d)', '' -replace '[^0-9A-Za-z._-]', '-
 
 function Invoke-Checked([string] $What, [scriptblock] $Block) {
 	Write-Host "== $What"
+	# Native tools report progress on stderr (go's "downloading ..."), which Windows PowerShell 5.1
+	# can raise as a terminating error under Stop. Judge them by their exit code alone.
+	$ErrorActionPreference = 'Continue'
 	& $Block
 	if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
 }
@@ -54,10 +60,18 @@ $Proj = Join-Path $Work 'Veloverse'
 $Out = Join-Path $Work "out\$Version"
 New-Item -ItemType Directory -Force -Path $Proj, (Join-Path $Work 'ddc') | Out-Null
 
-# R2 -> the workspace. rclone reads the remote from the environment, so the key never reaches a
-# config file or the log.
+# The host's share comes first: R2 was retired on 5 Dec. robocopy /MIR copies only changed files and
+# drops ones deleted on the host; the overlay below puts the checkout's files back.
+$share = if ($env:CONTENT_SHARE) { $env:CONTENT_SHARE } else { 'V:\' }
 $envFile = if ($env:R2_ENV) { $env:R2_ENV } else { Join-Path $HOME '.config\opencycle\r2.env' }
-if (Test-Path $envFile) {
+if (Test-Path (Join-Path $share 'World')) {
+	Write-Host "== mirror Content from $share"
+	robocopy $share "$Proj\Content" /MIR /MT:16 /R:2 /W:5 /NJH /NFL /NDL /NP
+	if ($LASTEXITCODE -ge 8) { throw "robocopy Content from $share failed with $LASTEXITCODE" }
+	$global:LASTEXITCODE = 0
+} elseif (Test-Path $envFile) {
+	# R2 -> the workspace. rclone reads the remote from the environment, so the key never reaches a
+	# config file or the log.
 	$r2 = @{}
 	foreach ($line in Get-Content $envFile) {
 		if ($line -match '^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$') { $r2[$Matches[1]] = $Matches[2].Trim().Trim('"', "'") }
@@ -83,14 +97,16 @@ if (Test-Path $envFile) {
 } elseif (Test-Path "$Proj\Content") {
 	Write-Host "== skipping R2 pull (no $envFile; using local $Proj\Content)"
 } else {
-	throw "no R2 credentials at $envFile and no local Content at $Proj\Content"
+	throw "no Content share at $share, no R2 credentials at $envFile and no local Content at $Proj\Content"
 }
 
 # The checkout over it. /MIR on Source so a file deleted in git leaves the build too.
 Write-Host '== overlay the checkout'
 robocopy "$Repo\Veloverse\Source" "$Proj\Source" /MIR /NJH /NJS /NFL /NDL /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy Source failed with $LASTEXITCODE" }
-New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Audio" | Out-Null
+New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Audio", "$Proj\Build\Windows" | Out-Null
+# The game exe's icon, which Unreal reads from Build\Windows (scripts/make_icons.sh).
+Copy-Item -Force "$Repo\Veloverse\Build\Windows\Application.ico" "$Proj\Build\Windows\"
 Copy-Item -Force "$Repo\Veloverse\Config\*.ini" "$Proj\Config\"
 Copy-Item -Force "$Repo\Veloverse\Veloverse.uproject" "$Proj\"
 Copy-Item -Force "$Repo\Veloverse\Cursors\*.png" "$Proj\Content\Menu\Cursors\"
@@ -110,6 +126,10 @@ Invoke-Checked 'BuildCookRun Win64' {
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
+# Players get no debug symbols (Veloverse.pdb alone is ~400 MB), as release.sh does on Linux.
+# They stay beside the parts, in symbols\, to read a crash report against.
+New-Item -ItemType Directory -Force -Path "$Out\symbols" | Out-Null
+Get-ChildItem -Recurse -File -Filter *.pdb "$Out\Windows" | Move-Item -Destination "$Out\symbols" -Force
 
 # Pack Windows\ into a zip and split into < 1.8 GiB parts so every asset stays under GitHub
 # Releases' 2 GiB single-file limit (consumed by veloverse-windows-x86_64.exe).
@@ -129,10 +149,9 @@ $inStream = [System.IO.File]::OpenRead($zipPath)
 $partList = @()
 $buf = New-Object byte[] (4MB)
 $idx = 0
-$baseUrl = "https://github.com/Veloverse/Veloverse/releases/download/$Version"
 try {
 	while ($inStream.Position -lt $inStream.Length) {
-		$suffix = "{0}{1}" -f [char](97 + [math]::Floor($idx / 26)), [char](97 + ($idx % 26))
+		$suffix = "{0}{1}" -f [char](97 + [int][math]::Floor($idx / 26)), [char](97 + ($idx % 26))
 		$pName = "$zipName.part-$suffix"
 		$pPath = Join-Path $partsDir $pName
 		$outStream = [System.IO.File]::Create($pPath)
@@ -149,7 +168,8 @@ try {
 			$outStream.Close()
 		}
 		$pSha = (Get-FileHash -Algorithm SHA256 $pPath).Hash.ToLower()
-		$partList += [ordered]@{ name = $pName; url = "$baseUrl/$pName"; sha256 = $pSha; bytes = $written }
+		# No url: $Version has lost the tag's v, so release.yml's publish job adds them from the tag.
+		$partList += [ordered]@{ name = $pName; sha256 = $pSha; bytes = $written }
 		$idx++
 	}
 } finally {
@@ -195,8 +215,8 @@ if ($go -and (Test-Path $makensis)) {
 	}
 	# Also emit a versionless copy so /releases/latest/download/Veloverse-Setup.exe is a stable direct link.
 	Copy-Item -Force $setupOut (Join-Path $partsDir 'Veloverse-Setup.exe')
-} elseif ($Version -match '^v') {
-	throw "release tag $Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
+} elseif ($env:VELOVERSE_RELEASE -eq '1') {
+	throw "release v$Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
 } else {
 	Write-Host "== skipping NSIS setup (go='$go', makensis='$makensis')"
 }
@@ -206,8 +226,4 @@ Write-Host "built $Out ($size in $($partList.Count) parts): $partsDir"
 if ($env:GITHUB_OUTPUT) {
 	Add-Content $env:GITHUB_OUTPUT "version=$Version"
 	Add-Content $env:GITHUB_OUTPUT "parts_dir=$partsDir"
-}
-# The workflow uploads the installer as an artifact, and on a tag as a draft release.
-if ($env:GITHUB_OUTPUT) {
-	[IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$Version`ninstaller=$Out\Veloverse-Setup-$Version.exe`n")
 }

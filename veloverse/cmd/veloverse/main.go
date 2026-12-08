@@ -85,6 +85,7 @@ func run(args []string) error {
 			force = true
 		case "--no-gui":
 			noGUI = true
+			os.Setenv("VELOVERSE_NO_GUI", "1") // and no dialog if the game fails
 		case "--dir":
 			i++
 			if i >= len(args) {

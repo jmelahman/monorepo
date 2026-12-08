@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -201,5 +202,19 @@ func launchGame(root string, args []string, detach bool) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
-	return cmd.Run()
+	started := time.Now()
+	err := cmd.Run()
+	// The launcher has no console, and Unreal's own message boxes can fail (the build has no
+	// dialog resources), so say why the game stopped, from its log.
+	code := 0
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	}
+	if (err == nil || exitErr != nil) && os.Getenv("VELOVERSE_NO_GUI") != "1" {
+		if msg := gameFailureMessage(resolved, code, started); msg != "" {
+			showErrorDialog("Veloverse", msg)
+		}
+	}
+	return err
 }
