@@ -197,7 +197,7 @@ if ($go -and (Test-Path $makensis)) {
 		$env:GOARCH = 'amd64'
 		Push-Location $Repo
 		try {
-			& $go build -trimpath -ldflags='-s -w' -o $launcherExe ./cmd/veloverse
+			& $go build -trimpath -ldflags='-s -w -H=windowsgui' -o $launcherExe ./cmd/veloverse
 		} finally {
 			Pop-Location
 		}

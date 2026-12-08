@@ -37,28 +37,71 @@ func sha256File(path string) (string, error) {
 }
 
 func downloadParts(dlDir string, parts []Part, allowLocalHTTP bool) ([]string, error) {
+	return downloadPartsWithUI(dlDir, parts, allowLocalHTTP, "", noopUI{})
+}
+
+type downloadProgressCtx struct {
+	ui         progressUI
+	version    string
+	totalBytes int64
+	doneBefore int64
+}
+
+func downloadPartsWithUI(dlDir string, parts []Part, allowLocalHTTP bool, version string, ui progressUI) ([]string, error) {
+	if ui == nil {
+		ui = noopUI{}
+	}
 	if err := os.MkdirAll(dlDir, 0o755); err != nil {
 		return nil, err
 	}
+	var totalBytes int64
+	for _, p := range parts {
+		totalBytes += p.Bytes
+	}
 	client := newSecureHTTPClient(0, allowLocalHTTP, nil)
 	paths := make([]string, 0, len(parts))
+	var doneBefore int64
 
 	for i, part := range parts {
+		if ui.Canceled() {
+			return nil, errCanceled
+		}
 		dest := filepath.Join(dlDir, part.Name)
 		paths = append(paths, dest)
 
-		if err := downloadVerifiedPart(client, part, dest, i+1, len(parts)); err != nil {
+		pctx := &downloadProgressCtx{
+			ui:         ui,
+			version:    version,
+			totalBytes: totalBytes,
+			doneBefore: doneBefore,
+		}
+		if err := downloadVerifiedPartWithUI(client, part, dest, i+1, len(parts), pctx); err != nil {
 			return nil, err
 		}
+		doneBefore += part.Bytes
 	}
 	return paths, nil
 }
 
 func downloadVerifiedPart(client *http.Client, part Part, dest string, idx, total int) error {
+	return downloadVerifiedPartWithUI(client, part, dest, idx, total, nil)
+}
+
+func downloadVerifiedPartWithUI(client *http.Client, part Part, dest string, idx, total int, pctx *downloadProgressCtx) error {
 	var existingSize int64
 	if st, err := os.Stat(dest); err == nil {
+		if pctx != nil {
+			pctx.ui.SetStatus(
+				fmt.Sprintf("Checking cached part %d of %d...", idx, total),
+				part.Name,
+			)
+		}
 		if got, err := sha256File(dest); err == nil && got == part.SHA256 {
 			fmt.Printf("  [%d/%d] verified cached %s\n", idx, total, part.Name)
+			if pctx != nil && pctx.totalBytes > 0 {
+				frac := float64(pctx.doneBefore+part.Bytes) / float64(pctx.totalBytes)
+				pctx.ui.SetProgress(frac * 0.75)
+			}
 			return nil
 		}
 		if st.Size() >= part.Bytes {
@@ -68,16 +111,25 @@ func downloadVerifiedPart(client *http.Client, part Part, dest string, idx, tota
 		}
 	}
 
-	err := downloadOnePart(client, part, dest, existingSize, idx, total)
+	err := downloadOnePart(client, part, dest, existingSize, idx, total, pctx)
 	if err == nil {
+		if pctx != nil {
+			pctx.ui.SetStatus(
+				fmt.Sprintf("Verifying part %d of %d...", idx, total),
+				fmt.Sprintf("Checking SHA-256 for %s", part.Name),
+			)
+		}
 		if got, herr := sha256File(dest); herr == nil && got == part.SHA256 {
 			return nil
 		}
 	}
+	if err == errCanceled {
+		return err
+	}
 	// If resuming failed (e.g. HTTP 416 or stale prefix after --clobber), retry once from zero.
 	if existingSize > 0 {
 		_ = os.Remove(dest)
-		if err = downloadOnePart(client, part, dest, 0, idx, total); err != nil {
+		if err = downloadOnePart(client, part, dest, 0, idx, total, pctx); err != nil {
 			return err
 		}
 		got, herr := sha256File(dest)
@@ -98,7 +150,7 @@ func downloadVerifiedPart(client *http.Client, part Part, dest string, idx, tota
 	return fmt.Errorf("SHA-256 mismatch for %s (expected %s, got %s)", part.Name, part.SHA256, got)
 }
 
-func downloadOnePart(client *http.Client, part Part, dest string, offset int64, idx, total int) error {
+func downloadOnePart(client *http.Client, part Part, dest string, offset int64, idx, total int, pctx *downloadProgressCtx) error {
 	req, err := http.NewRequest(http.MethodGet, part.URL, nil)
 	if err != nil {
 		return err
@@ -143,6 +195,9 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 	lastPrint := time.Time{}
 
 	for {
+		if pctx != nil && pctx.ui.Canceled() {
+			return errCanceled
+		}
 		n, rerr := limited.Read(buf)
 		if n > 0 {
 			if written+int64(n) > part.Bytes {
@@ -152,7 +207,7 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 				return werr
 			}
 			written += int64(n)
-			if time.Since(lastPrint) >= 500*time.Millisecond || rerr == io.EOF {
+			if time.Since(lastPrint) >= 250*time.Millisecond || rerr == io.EOF {
 				elapsed := time.Since(start).Seconds()
 				mbps := 0.0
 				if elapsed > 0.05 {
@@ -161,6 +216,21 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 				pct := float64(written) * 100 / float64(part.Bytes)
 				fmt.Printf("\r  [%d/%d] %s  %5.1f%% (%.1f / %.1f MB)  %.1f MB/s   ",
 					idx, total, part.Name, pct, float64(written)/(1024*1024), float64(part.Bytes)/(1024*1024), mbps)
+				if pctx != nil && pctx.totalBytes > 0 {
+					overallDone := pctx.doneBefore + written
+					frac := float64(overallDone) / float64(pctx.totalBytes)
+					pctx.ui.SetProgress(frac * 0.75)
+					head := fmt.Sprintf("Downloading part %d of %d...", idx, total)
+					if pctx.version != "" {
+						head = fmt.Sprintf("Downloading Veloverse %s — part %d of %d", pctx.version, idx, total)
+					}
+					detail := fmt.Sprintf("%.2f / %.2f GB · %.1f MB/s",
+						float64(overallDone)/(1024*1024*1024),
+						float64(pctx.totalBytes)/(1024*1024*1024),
+						mbps,
+					)
+					pctx.ui.SetStatus(head, detail)
+				}
 				lastPrint = time.Now()
 			}
 		}
@@ -177,8 +247,15 @@ func downloadOnePart(client *http.Client, part Part, dest string, offset int64, 
 
 // extractParts extracts split .tar.xz (or .zip) parts strictly inside destDir using os.OpenRoot.
 func extractParts(partFiles []string, expectedArchiveSHA, destDir string) error {
+	return extractPartsWithUI(partFiles, expectedArchiveSHA, destDir, "", noopUI{})
+}
+
+func extractPartsWithUI(partFiles []string, expectedArchiveSHA, destDir, version string, ui progressUI) error {
+	if ui == nil {
+		ui = noopUI{}
+	}
 	if len(partFiles) > 0 && strings.Contains(filepath.Base(partFiles[0]), ".zip") {
-		return extractZipParts(partFiles, expectedArchiveSHA, destDir)
+		return extractZipParts(partFiles, expectedArchiveSHA, destDir, version, ui)
 	}
 	return extractTarXZParts(partFiles, expectedArchiveSHA, destDir)
 }
@@ -338,7 +415,7 @@ func (m *multiReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	return totalRead, nil
 }
 
-func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) error {
+func extractZipParts(partFiles []string, expectedArchiveSHA, destDir, version string, ui progressUI) error {
 	m := &multiReaderAt{}
 	defer func() {
 		for _, f := range m.files {
@@ -346,7 +423,10 @@ func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) err
 		}
 	}()
 	h := sha256.New()
-	for _, p := range partFiles {
+	for i, p := range partFiles {
+		if ui.Canceled() {
+			return errCanceled
+		}
 		f, err := os.Open(p)
 		if err != nil {
 			return err
@@ -357,6 +437,11 @@ func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) err
 			return err
 		}
 		if expectedArchiveSHA != "" {
+			ui.SetStatus(
+				fmt.Sprintf("Verifying archive integrity (%d/%d)...", i+1, len(partFiles)),
+				"Checking SHA-256 checksum",
+			)
+			ui.SetProgress(0.75 + 0.08*float64(i)/float64(max(len(partFiles), 1)))
 			if _, err := io.Copy(h, f); err != nil {
 				f.Close()
 				return err
@@ -383,7 +468,17 @@ func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) err
 	}
 	defer root.Close()
 
+	var totalUnpacked uint64
 	for _, zf := range zr.File {
+		totalUnpacked += zf.UncompressedSize64
+	}
+	var unpackedDone uint64
+	lastUI := time.Time{}
+
+	for i, zf := range zr.File {
+		if ui.Canceled() {
+			return errCanceled
+		}
 		rel := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(zf.Name, "./")))
 		if rel == "." || !filepath.IsLocal(rel) {
 			return fmt.Errorf("unsafe zip path %q", zf.Name)
@@ -408,7 +503,7 @@ func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) err
 			rc.Close()
 			return err
 		}
-		_, copyErr := io.Copy(out, rc)
+		n, copyErr := io.Copy(out, rc)
 		rc.Close()
 		closeErr := out.Close()
 		if copyErr != nil {
@@ -416,6 +511,22 @@ func extractZipParts(partFiles []string, expectedArchiveSHA, destDir string) err
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		unpackedDone += uint64(n)
+		if time.Since(lastUI) >= 200*time.Millisecond || i == len(zr.File)-1 {
+			var frac float64
+			if totalUnpacked > 0 {
+				frac = float64(unpackedDone) / float64(totalUnpacked)
+			} else if len(zr.File) > 0 {
+				frac = float64(i+1) / float64(len(zr.File))
+			}
+			ui.SetProgress(0.83 + 0.15*frac)
+			head := "Extracting Veloverse..."
+			if version != "" {
+				head = fmt.Sprintf("Extracting Veloverse %s...", version)
+			}
+			ui.SetStatus(head, fmt.Sprintf("Unpacking files (%d%%)", int(frac*100)))
+			lastUI = time.Now()
 		}
 	}
 	return nil

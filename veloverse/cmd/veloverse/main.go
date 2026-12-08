@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,11 +28,15 @@ Options (for --install / --update / --rollback):
   --log FILE                        Append updater output to FILE
   --relaunch                        Relaunch Veloverse after upgrading
   --force                           Allow reinstalling same or older version
+  --no-gui                          Disable progress window on Windows
 `)
 }
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, errCanceled) {
+			os.Exit(2)
+		}
 		fmt.Fprintf(os.Stderr, "veloverse: %v\n", err)
 		os.Exit(1)
 	}
@@ -47,6 +52,7 @@ func run(args []string) error {
 	verifyPath := ""
 	relaunch := false
 	force := false
+	noGUI := false
 	var gameArgs []string
 
 	for i := 0; i < len(args); i++ {
@@ -77,6 +83,8 @@ func run(args []string) error {
 			relaunch = true
 		case "--force":
 			force = true
+		case "--no-gui":
+			noGUI = true
 		case "--dir":
 			i++
 			if i >= len(args) {
@@ -141,20 +149,32 @@ func run(args []string) error {
 		mode = "install"
 	}
 
+	var ui progressUI = noopUI{}
+	if shouldShowGUI(mode, noGUI) {
+		ui = startProgressUI(mode)
+		defer ui.Close()
+	}
+
 	// Always serialize mutating operations with a root-level installer lock, separate from the
 	// running game's --lock-file.
 	var installLock *os.File
 	if mode == "install" || mode == "upgrade" || mode == "rollback" {
+		ui.SetStatus("Preparing Veloverse...", "Waiting for installer lock")
 		var err error
 		installLock, err = acquireLockWait(filepath.Join(root, ".install.lock"), 60*time.Second)
 		if err != nil {
+			ui.ShowError("Veloverse", err.Error())
 			return err
 		}
 		defer func() { releaseLock(installLock) }()
 	}
 
+	if lockFile != "" {
+		ui.SetStatus("Preparing update...", "Waiting for Veloverse to close")
+	}
 	gameLock, err := acquireLockWait(lockFile, 60*time.Second)
 	if err != nil {
+		ui.ShowError("Veloverse", err.Error())
 		return err
 	}
 	defer func() { releaseLock(gameLock) }()
@@ -186,9 +206,15 @@ func run(args []string) error {
 	url := manifestURL()
 	allowLocal := devMode() && os.Getenv("VELOVERSE_ALLOW_LOCAL_HTTP") == "1"
 	fmt.Printf("Checking %s...\n", url)
+	ui.SetStatus("Checking for latest release...", "Verifying signed release manifest")
+	ui.SetProgress(-1)
 	manifest, err := fetchAndVerifyManifest(url, pubKeyEd25519(), pubKeyMLDSA65(), allowLocal)
 	if err != nil {
+		ui.ShowError("Veloverse", fmt.Sprintf("Could not check for updates:\n\n%v", err))
 		return err
+	}
+	if ui.Canceled() {
+		return errCanceled
 	}
 
 	if mode == "check" {
@@ -233,12 +259,19 @@ func run(args []string) error {
 
 	needBytes := rel.TotalBytes + rel.UnpackedBytes + (512 << 20)
 	if err := checkDiskSpace(root, needBytes); err != nil {
+		ui.ShowError("Veloverse", err.Error())
 		return err
 	}
 
+	ui.SetTitle(fmt.Sprintf("Veloverse %s", manifest.Version))
+	ui.SetStatus(fmt.Sprintf("Downloading Veloverse %s...", manifest.Version), fmt.Sprintf("0 / %d parts", len(rel.Parts)))
+	ui.SetProgress(0)
 	fmt.Printf("Downloading Veloverse %s (%d part(s))...\n", manifest.Version, len(rel.Parts))
-	partFiles, err := downloadParts(dlDir, rel.Parts, allowLocal)
+	partFiles, err := downloadPartsWithUI(dlDir, rel.Parts, allowLocal, manifest.Version, ui)
 	if err != nil {
+		if !errors.Is(err, errCanceled) {
+			ui.ShowError("Veloverse", fmt.Sprintf("Download failed:\n\n%v", err))
+		}
 		return err
 	}
 
@@ -249,6 +282,7 @@ func run(args []string) error {
 		dlLauncher := filepath.Join(dlDir, rel.Launcher.Name)
 		client := newSecureHTTPClient(0, allowLocal, nil)
 		if err := downloadVerifiedPart(client, *rel.Launcher, dlLauncher, 1, 1); err != nil {
+			ui.ShowError("Veloverse", fmt.Sprintf("Could not download launcher:\n\n%v", err))
 			return fmt.Errorf("download launcher: %w", err)
 		}
 		newLauncherPath = dlLauncher
@@ -257,14 +291,23 @@ func run(args []string) error {
 	staging := filepath.Join(versionsDir, fmt.Sprintf(".staging-%s-%d", manifest.Version, os.Getpid()))
 	_ = os.RemoveAll(staging)
 	if err := os.MkdirAll(staging, 0o755); err != nil {
+		ui.ShowError("Veloverse", err.Error())
 		return err
 	}
 	defer os.RemoveAll(staging)
 
 	fmt.Printf("Extracting Veloverse %s...\n", manifest.Version)
-	if err := extractParts(partFiles, rel.ArchiveSHA256, staging); err != nil {
+	ui.SetStatus(fmt.Sprintf("Verifying & extracting Veloverse %s...", manifest.Version), "Checking archive integrity")
+	ui.SetProgress(0.76)
+	if err := extractPartsWithUI(partFiles, rel.ArchiveSHA256, staging, manifest.Version, ui); err != nil {
+		if !errors.Is(err, errCanceled) {
+			ui.ShowError("Veloverse", fmt.Sprintf("Installation failed:\n\n%v", err))
+		}
 		return err
 	}
+
+	ui.SetStatus(fmt.Sprintf("Finishing Veloverse %s...", manifest.Version), "Activating installed version")
+	ui.SetProgress(0.99)
 
 	// Install verified new launcher (or self executable fallback) as staging/veloverse-updater.
 	launcherSrc := newLauncherPath
@@ -360,8 +403,12 @@ func run(args []string) error {
 	}
 
 	if relaunch {
+		ui.SetStatus(fmt.Sprintf("Launching Veloverse %s...", manifest.Version), "Ready to ride")
+		ui.SetProgress(1.0)
 		fmt.Printf("Relaunching Veloverse %s...\n", manifest.Version)
 		return launchGame(root, nil, true)
 	}
+	ui.SetStatus(fmt.Sprintf("Veloverse %s installed", manifest.Version), "Ready to ride")
+	ui.SetProgress(1.0)
 	return nil
 }

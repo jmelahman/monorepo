@@ -26,9 +26,12 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "Welcome to Veloverse"
+!define MUI_WELCOMEPAGE_TEXT "A world built to ride.$\r$\n$\r$\nSetup will download, verify, and install Veloverse ${VERSION} on your computer."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "Veloverse is ready to ride"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\veloverse.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Veloverse"
 !insertmacro MUI_PAGE_FINISH
@@ -42,11 +45,11 @@ Section "Veloverse" SecMain
   File "/oname=veloverse.exe" "${LAUNCHER_EXE}"
 
   ; Download, verify (Ed25519 + ML-DSA-65 + SHA-256), and extract the latest Windows build.
-  ; Passing "$INSTDIR\." avoids Windows' trailing `\"` escape quirk if the user picked a drive root.
+  ; veloverse.exe is built as a Windows GUI app (-H=windowsgui) and displays a branded dark-mode
+  ; progress dialog (no terminal window). Exit code 2 means the user clicked Cancel.
   DetailPrint "Downloading and verifying Veloverse ${VERSION}..."
   ExecWait '"$INSTDIR\veloverse.exe" --install --dir "$INSTDIR\."' $0
-  IntCmp $0 0 +3
-    MessageBox MB_ICONSTOP "Veloverse download/install failed (exit code $0). Check your connection and try again."
+  IntCmp $0 0 +2
     Abort
 
   ; Epic's prerequisites (VC++ runtime), staged by BuildCookRun -prereqs inside versions/<ver>.
