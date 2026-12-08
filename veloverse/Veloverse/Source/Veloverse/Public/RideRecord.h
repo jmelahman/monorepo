@@ -43,18 +43,18 @@ struct FRideProfile
 	float LookSpeed = 100.f;   // how fast the mouse turns the view, % of 0.12 degrees per count
 	float HeadSway = 25.f;     // how much the head moves with the pedalling and the road, %
 	float BikeSway = 45.f;     // how much the bike rolls with the pedalling and into bends, %
-	// 4-step curated motion level: 0 Off, 1 Low (default), 2 Medium, 3 High.
+	// 4-step curated motion level: 0 Off, 1 Low, 2 Medium (default), 3 High.
 	int32 MotionLevel() const
 	{
 		if (BikeSway < 5.f && HeadSway < 5.f) return 0;
-		if (BikeSway < 75.f) return 1;
-		if (BikeSway < 125.f) return 2;
+		if (BikeSway < 34.f) return 1;
+		if (BikeSway < 72.f) return 2;
 		return 3;
 	}
 	void SetMotionLevel(int32 Level)
 	{
-		static constexpr float BikeVals[4] = {0.f, 45.f, 100.f, 150.f};
-		static constexpr float HeadVals[4] = {0.f, 25.f, 65.f, 110.f};
+		static constexpr float BikeVals[4] = {0.f, 22.f, 45.f, 100.f};
+		static constexpr float HeadVals[4] = {0.f, 12.f, 25.f, 65.f};
 		const int32 I = FMath::Clamp(Level, 0, 3);
 		BikeSway = BikeVals[I];
 		HeadSway = HeadVals[I];
