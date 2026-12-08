@@ -1,0 +1,267 @@
+# The release: Linux and Windows packages from one tag, published together after one approval.
+# Both runners live on amber (Linux on the host, Windows in its VM), so the builds run one after
+# the other rather than fighting over its cores. Never on pull_request: the repository is public
+# and the runners are machines of ours.
+#
+#   linux           package.sh + release.sh in the UE container: the .tar.xz parts, both
+#                   launchers and an unsigned latest.json, left in ~/.cache/opencycle/out/release/<tag>
+#   windows         build.ps1 package on the VM: the .zip parts, windows-platform.json, Setup.exe
+#   windows-upload  attaches the Windows files to the tag's release, as a draft if it's new
+#   publish         the one approval (environment "release"): merges windows-platform.json into
+#                   latest.json, signs it, verifies it with the new launcher's embedded keys,
+#                   uploads the Linux files and publishes the release
+name: release
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and publish (e.g. v1.0.1); it must already exist
+        type: string
+        required: true
+
+permissions: {}
+
+# One release at a time: the UE project cache, DDCs and output folders are shared.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  linux:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Build static launchers, package UE, and split release
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
+            echo "invalid tag: $TAG" >&2
+            exit 1
+          }
+          if pgrep -x UnrealEditor >/dev/null 2>&1; then
+            echo "UnrealEditor is running; close it before building a release" >&2
+            exit 1
+          fi
+
+          UE_IMAGE="${VELOVERSE_UE_IMAGE:-ghcr.io/jmelahman/unreal-devcontainer:latest}"
+          UE_DIR="${VELOVERSE_UE_DIR:-/home/jamison/.cache/opencycle}"
+          UE_DDC="${VELOVERSE_UE_DDC_VOLUME:-opencycle-ue-ddc}"
+
+          # Build the static zero-dependency Go launcher BEFORE release.sh so its SHA-256 and
+          # byte size are in latest.json (enabling launcher self-updates).
+          host_repo="$UE_DIR/ci-repo-$GITHUB_RUN_ID"
+          host_launcher="$UE_DIR/ci-launcher-$GITHUB_RUN_ID"
+          cleanup() {
+            rm -rf "$host_repo" "$host_launcher"
+          }
+          trap cleanup EXIT
+          rm -rf "$host_repo" "$host_launcher"
+          mkdir -p "$host_repo"
+          tar --exclude='.git' -cf - . | tar -xf - -C "$host_repo"
+          chmod -R a+rX "$host_repo"
+
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath -ldflags="-s -w" \
+            -o "$host_launcher" \
+            ./cmd/veloverse
+          chmod a+rX "$host_launcher"
+          GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
+            -trimpath -ldflags="-s -w" \
+            -o "$UE_DIR/ci-launcher-win-$GITHUB_RUN_ID.exe" \
+            ./cmd/veloverse
+
+          docker run --rm --user root \
+            -v "$host_repo:/workspace/veloverse:ro" \
+            -v "$UE_DIR:/workspace/ue" \
+            -v "$UE_DDC:/home/ue4/.config/Epic" \
+            -e TAG="$TAG" \
+            -e REPO="$REPO" \
+            -e VELOVERSE_LAUNCHER_BIN="/workspace/ue/ci-launcher-$GITHUB_RUN_ID" \
+            "$UE_IMAGE" bash -euo pipefail -c '
+              /workspace/veloverse/scripts/package.sh
+              VELOVERSE_ALLOW_UNSIGNED=1 /workspace/veloverse/scripts/release.sh "$TAG" "$REPO"
+            '
+
+          cp "$host_launcher" "$UE_DIR/out/release/$TAG/veloverse-linux-x86_64"
+          mv "$UE_DIR/ci-launcher-win-$GITHUB_RUN_ID.exe" "$UE_DIR/out/release/$TAG/veloverse-windows-x86_64.exe"
+
+  windows:
+    needs: linux
+    runs-on: [self-hosted, Windows, X64]
+    # A cold cook of the whole world on the VM takes hours; a warm one, minutes.
+    timeout-minutes: 720
+    outputs:
+      parts_dir: ${{ steps.build.outputs.parts_dir }}
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Package
+        id: build
+        # Windows' default execution policy (Restricted) refuses the step's own script file, so
+        # bypass it for this process only. A custom shell skips the runner's wrapper: build.ps1
+        # stops on errors itself, and -File exits non-zero when it throws.
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        env:
+          VELOVERSE_RELEASE: '1'
+        run: scripts\windows\build.ps1 -Mode package -Version $env:TAG
+
+  # Runs no code from the checkout. The files are on the VM, so they go up from there.
+  windows-upload:
+    needs: windows
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - name: Attach Windows split parts to the release
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.windows.outputs.version }}
+          PARTS_DIR: ${{ needs.windows.outputs.parts_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:PARTS_DIR) { throw 'the windows job reported no parts_dir' }
+          $api = "https://api.github.com/repos/$env:REPO"
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rel = @(Invoke-RestMethod -Headers $h "$api/releases?per_page=100") | Where-Object { $_.tag_name -eq $env:TAG } | Select-Object -First 1
+          if (-not $rel) {
+            $req = @{ tag_name = $env:TAG; name = "Veloverse $env:VERSION"; draft = $true } | ConvertTo-Json
+            $rel = Invoke-RestMethod -Method Post -Headers $h -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($req)) "$api/releases"
+          }
+          $hdr = New-TemporaryFile
+          try {
+            [IO.File]::WriteAllText($hdr.FullName, "Authorization: Bearer $env:GH_TOKEN`n")
+            foreach ($file in Get-ChildItem -File $env:PARTS_DIR) {
+              foreach ($old in @($rel.assets | Where-Object { $_.name -eq $file.Name })) {
+                Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($old.id)" | Out-Null
+              }
+              $url = "https://uploads.github.com/repos/$env:REPO/releases/$($rel.id)/assets?name=$([uri]::EscapeDataString($file.Name))"
+              $out = & curl.exe --silent --show-error --fail-with-body -X POST -H "@$($hdr.FullName)" -H 'Content-Type: application/octet-stream' -T $file.FullName $url
+              if ($LASTEXITCODE -ne 0) { throw "upload failed for $($file.Name) (curl exit $LASTEXITCODE): $out" }
+            }
+          } finally {
+            Remove-Item -Force $hdr.FullName
+          }
+          Write-Host "Uploaded Windows release parts for $env:TAG."
+
+  publish:
+    needs: [linux, windows-upload]
+    runs-on: [self-hosted, Linux, X64]
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Merge the Windows manifest, sign, verify, and publish
+        env:
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGN_KEY_JSON: ${{ secrets.VELOVERSE_SIGN_KEY_JSON }}
+          SIGN_KEY_PEM: ${{ secrets.VELOVERSE_SIGN_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
+            echo "invalid tag: $TAG" >&2
+            exit 1
+          }
+          UE_DIR="${VELOVERSE_UE_DIR:-/home/jamison/.cache/opencycle}"
+          rel_dir="$UE_DIR/out/release/$TAG"
+          ver="${TAG#v}"
+
+          work=$(mktemp -d)
+          tmp_key=""
+          cleanup() {
+            rm -rf "$work"
+            if [ -n "$tmp_key" ]; then
+              rm -f "$tmp_key"
+            fi
+          }
+          trap cleanup EXIT
+
+          # The Windows half, as windows-upload attached it.
+          gh release download "$TAG" --repo "$REPO" --dir "$work" -p windows-platform.json
+          python3 -I - "$rel_dir/latest.json" "$work/windows-platform.json" "$rel_dir/veloverse-windows-x86_64.exe" "$REPO" "$TAG" <<'PY'
+          import hashlib, json, sys
+          m_path, w_path, w_exe, repo, tag = sys.argv[1:6]
+          m = json.load(open(m_path, encoding="utf-8-sig"))
+          w = json.load(open(w_path, encoding="utf-8-sig"))
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          for p in w.get("parts", []):
+              if not p.get("url"):
+                  p["url"] = f"{base_url}/{p['name']}"
+          exe_bytes = open(w_exe, "rb").read()
+          w["launcher"] = {
+              "name": "veloverse-windows-x86_64.exe",
+              "url": f"{base_url}/veloverse-windows-x86_64.exe",
+              "sha256": hashlib.sha256(exe_bytes).hexdigest(),
+              "bytes": len(exe_bytes),
+          }
+          m.setdefault("platforms", {})["windows-x86_64"] = w
+          with open(m_path, "w", encoding="utf-8") as f:
+              json.dump(m, f, indent=2)
+              f.write("\n")
+          PY
+
+          umask 077
+          if [ -n "$SIGN_KEY_JSON" ]; then
+            tmp_key=$(mktemp)
+            printf '%s\n' "$SIGN_KEY_JSON" >"$tmp_key"
+          elif [ -n "$SIGN_KEY_PEM" ]; then
+            tmp_key=$(mktemp)
+            printf '%s\n' "$SIGN_KEY_PEM" >"$tmp_key"
+          else
+            echo "missing VELOVERSE_SIGN_KEY_JSON secret in the release environment" >&2
+            exit 1
+          fi
+          # Require ML-DSA-65 unless the key is a legacy Ed25519 PEM.
+          if head -n1 "$tmp_key" | grep -q '^-----BEGIN '; then
+            GOWORK=off scripts/release_sign.sh sign --ed25519-only "$rel_dir/latest.json" "$tmp_key"
+          else
+            GOWORK=off scripts/release_sign.sh sign "$rel_dir/latest.json" "$tmp_key"
+          fi
+
+          # Non-tautological verify: against the freshly built launcher's EMBEDDED keys.
+          "$rel_dir/veloverse-linux-x86_64" --verify-manifest "$rel_dir/latest.json"
+
+          assets=(
+            "$rel_dir"/Veloverse-"$TAG"-linux-x86_64.tar.xz.part-*
+            "$rel_dir/SHA256SUMS"
+            "$rel_dir/latest.json"
+            "$rel_dir/latest.json.sig"
+            "$rel_dir/veloverse-linux-x86_64"
+            "$rel_dir/veloverse-windows-x86_64.exe"
+          )
+          gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
+          prerelease=false
+          if [[ $TAG == *-* ]]; then
+            prerelease=true
+          fi
+          gh release edit "$TAG" --repo "$REPO" --title "Veloverse $ver" \
+            --notes-file "$rel_dir/NOTES.md" --prerelease="$prerelease" --draft=false

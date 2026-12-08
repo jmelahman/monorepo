@@ -1,8 +1,7 @@
-# The Windows build, on the self-hosted Windows runner (.ai/windows-build.md).
-# A push to master that touches the C++ compiles it; a v* tag, or a manual run with
-# mode "package", cooks the game, zips and splits it into < 1.8 GiB parts, and attaches
-# them to the tag's GitHub Release. Never on pull_request: the repository is public and
-# the runner is a machine of ours.
+# The Windows build checks, on the self-hosted Windows runner (.ai/windows-build.md).
+# A push to master that touches the C++ compiles it; a manual run with mode "package" cooks
+# the game and zips and splits it on the VM, without releasing it. Releases are release.yml.
+# Never on pull_request: the repository is public and the runner is a machine of ours.
 name: windows
 
 on:
@@ -14,8 +13,6 @@ on:
       - Veloverse/Veloverse.uproject
       - scripts/windows/**
       - .github/workflows/windows.yml
-    tags:
-      - v*
   workflow_dispatch:
     inputs:
       mode:
@@ -32,7 +29,8 @@ on:
 
 permissions: {}
 
-# One build at a time: the runner's workspace, DDC and engine are shared.
+# One build at a time: the runner's workspace, DDC and engine are shared (with release.yml too,
+# which the single runner serializes).
 concurrency:
   group: windows-build
   cancel-in-progress: false
@@ -42,9 +40,6 @@ jobs:
     runs-on: [self-hosted, Windows, X64]
     # A cold cook of the whole world on a VM takes hours.
     timeout-minutes: 720
-    outputs:
-      version: ${{ steps.build.outputs.version }}
-      parts_dir: ${{ steps.build.outputs.parts_dir }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -57,8 +52,8 @@ jobs:
         # stops on errors itself, and -File exits non-zero when it throws.
         shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
         env:
-          MODE: ${{ github.ref_type == 'tag' && 'package' || inputs.mode || 'compile' }}
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}
+          MODE: ${{ inputs.mode || 'compile' }}
+          VERSION: ${{ inputs.version || 'dev' }}
         run: scripts\windows\build.ps1 -Mode $env:MODE -Version $env:VERSION
       - name: Upload Windows release metadata
         if: steps.build.outputs.parts_dir != ''
@@ -67,45 +62,3 @@ jobs:
           name: windows-platform-${{ steps.build.outputs.version }}
           path: ${{ steps.build.outputs.parts_dir }}/windows-platform.json
           retention-days: 30
-
-  # Only this job can write to the repository, and it runs no code from the checkout.
-  release:
-    needs: build
-    if: github.ref_type == 'tag' && needs.build.outputs.parts_dir != ''
-    runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 120
-    permissions:
-      contents: write
-    steps:
-      - name: Attach Windows split parts to the release
-        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
-          PARTS_DIR: ${{ needs.build.outputs.parts_dir }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $api = "https://api.github.com/repos/$env:REPO"
-          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $rel = @(Invoke-RestMethod -Headers $h "$api/releases?per_page=100") | Where-Object { $_.tag_name -eq $env:TAG } | Select-Object -First 1
-          if (-not $rel) {
-            $req = @{ tag_name = $env:TAG; name = "Veloverse $env:VERSION"; draft = $true } | ConvertTo-Json
-            $rel = Invoke-RestMethod -Method Post -Headers $h -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($req)) "$api/releases"
-          }
-          $hdr = New-TemporaryFile
-          try {
-            [IO.File]::WriteAllText($hdr.FullName, "Authorization: Bearer $env:GH_TOKEN`n")
-            foreach ($file in Get-ChildItem -File $env:PARTS_DIR) {
-              foreach ($old in @($rel.assets | Where-Object { $_.name -eq $file.Name })) {
-                Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($old.id)" | Out-Null
-              }
-              $url = "https://uploads.github.com/repos/$env:REPO/releases/$($rel.id)/assets?name=$([uri]::EscapeDataString($file.Name))"
-              $out = & curl.exe --silent --show-error --fail-with-body -X POST -H "@$($hdr.FullName)" -H 'Content-Type: application/octet-stream' -T $file.FullName $url
-              if ($LASTEXITCODE -ne 0) { throw "upload failed for $($file.Name) (curl exit $LASTEXITCODE): $out" }
-            }
-          } finally {
-            Remove-Item -Force $hdr.FullName
-          }
-          Write-Host "Uploaded Windows release parts for $env:TAG."

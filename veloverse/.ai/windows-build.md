@@ -1,30 +1,36 @@
 # The Windows build
 
-A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows.
-`.github/workflows/windows.yml` runs `scripts/windows/build.ps1` on it in two modes:
+A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows, with
+`scripts/windows/build.ps1` in two modes:
 
 - **compile**: builds the C++ module, Win64 Development, straight from the checkout. It needs no
-  Content and takes minutes. It runs on every push to `master` that touches `Veloverse/Source`, the
-  `.uproject` or the Windows build itself.
+  Content and takes minutes. `.github/workflows/windows.yml` runs it on every push to `master`
+  that touches `Veloverse/Source`, the `.uproject` or the Windows build itself.
 - **package**: mirrors the host's `Veloverse/Content` from a read-only virtiofs share (`V:\`)
-  into a persistent workspace, lays the checkout's
-  Source, Config, `.uproject`, cursors, icon font and audio over it, as `package_snapshot.sh`
-  does, runs BuildCookRun for Win64 and wraps the result in the NSIS installer. It runs for a `v*`
-  tag, or when you start the workflow by hand with mode `package` (Actions, windows, Run workflow).
+  into a persistent workspace, lays the checkout's Source, Config, `.uproject`, cursors, icon font
+  and audio over it, as `package_snapshot.sh` does, runs BuildCookRun for Win64, zips the game,
+  splits the zip into < 1.8 GiB parts (GitHub Releases' limit is 2 GiB a file) and wraps the Go
+  launcher in the NSIS `Veloverse-Setup.exe`. Start it by hand with mode `package` (Actions,
+  windows, Run workflow) to try a build without releasing it.
+
+**Releases** are `.github/workflows/release.yml`, on a `v*` tag (or by hand with the tag). The
+Linux and Windows runners both live on amber, so its jobs run one after the other: `linux`
+packages and writes an unsigned `latest.json`; `windows` packages on the VM; `windows-upload`
+attaches the Windows parts, `windows-platform.json` and Setup.exe to the tag's release (a draft if
+it's new); `publish` waits for the one approval (environment `release`), merges the Windows half
+into `latest.json`, signs it, checks it with the new launcher's embedded keys, uploads the Linux
+files and publishes. A cold Windows cook takes about three hours; with the cook cache warm, the
+Windows half takes minutes.
 
 The code comes from the commit, but the Content is whatever is in amber's
 `~/.cache/opencycle/Veloverse/Content` when the job starts (R2 was retired on 5 Dec). Don't save in
 the editor while a package build cooks.
 
-Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, and
-`Veloverse-Setup-<version>.exe` is the installer (NSIS: a per-user install with shortcuts and an
-uninstaller). A package run uploads the installer as the run's artifact, kept 30 days. A `v*` tag
-also attaches it to a **draft** release named after the version, with `docs/release-notes.md` as
-its notes. Install and check it, then publish the draft on GitHub. The repository is public, so
-anyone signed in can download the artifact, and anyone can download a published release. Both carry
-only the installer, the game as Fab's licence allows it, never the raw assets. A release file must
-be under 2 GiB: past that the release job fails, and the artifact still has the installer. The
-installer isn't code-signed yet, so SmartScreen asks players to choose "Run anyway".
+Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, `parts\` what
+goes on the release. The installer is per-user, with shortcuts and an uninstaller; it downloads and
+checks the parts. The repository is public, so anyone can download a published release: it carries
+the game as Fab's licence allows it, never the raw assets. The installer isn't code-signed yet, so
+SmartScreen asks players to choose "Run anyway".
 
 ## Setting up the VM
 
