@@ -104,7 +104,9 @@ if (Test-Path (Join-Path $share 'World')) {
 Write-Host '== overlay the checkout'
 robocopy "$Repo\Veloverse\Source" "$Proj\Source" /MIR /NJH /NJS /NFL /NDL /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy Source failed with $LASTEXITCODE" }
-New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Audio" | Out-Null
+New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Audio", "$Proj\Build\Windows" | Out-Null
+# The game exe's icon, which Unreal reads from Build\Windows (scripts/make_icons.sh).
+Copy-Item -Force "$Repo\Veloverse\Build\Windows\Application.ico" "$Proj\Build\Windows\"
 Copy-Item -Force "$Repo\Veloverse\Config\*.ini" "$Proj\Config\"
 Copy-Item -Force "$Repo\Veloverse\Veloverse.uproject" "$Proj\"
 Copy-Item -Force "$Repo\Veloverse\Cursors\*.png" "$Proj\Content\Menu\Cursors\"
