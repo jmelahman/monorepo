@@ -1,39 +1,45 @@
 # Veloverse
 
-**An open-world cycling simulator built in Unreal Engine 5.**
+**A world built to ride.** A free, open-source indoor cycling simulator built in Unreal Engine 5 — five connected islands, Bluetooth FTMS smart trainer support, structured ERG workouts, and local training analytics, with no subscription.
 
-Roll out along the lakefront trail at dawn, climb past the coast road's guardrail above the sea, or take on the 73 km Grand Tour across five connected islands. Ride through rain on dark tarmac, punchy forest climbs, alpine cols, and snow on Frostholm's steep ramps.
+**[veloverse.app](https://veloverse.app)** · **[Releases](https://github.com/Veloverse/Veloverse/releases)**
 
-Veloverse is a free, open-source cycling simulator and indoor-training app. Clip into a Bluetooth smart trainer, or ride with the keyboard to try it.
+### Install
 
-![Two-lane coastal road curving above blue water with a white guardrail on the left and a grassy hillside dotted with boulders, trees, and red wildflowers on the right](.ai/readme/ride_01_the_coast.jpg)
+**Linux (x86-64, Vulkan):**
+
+```sh
+curl -fsSL https://veloverse.app/install.sh | sh
+```
+
+**Windows 10/11 (x64):** Download **[Veloverse-Setup.exe](https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe)**
+
+Clip into a Bluetooth smart trainer, or try it with just a keyboard (`W`/`S` for watts, `A`/`D` at forks). In-game updates are verified with hybrid Ed25519 + ML-DSA-65 signatures and SHA-256 checksums.
+
+![Coastal road curving above the bay with a white guardrail, sea stacks, dappled trees, and lush grass](docs/img/coast-descent.jpg)
 
 ## The world
 
-At the centre sits **Harbor Isle**: a harbour town and city whose waterfront trails draw from Chicago's Lakefront Trail and the 606 elevated rail trail, before climbing out onto a Big Sur-style coast road of cliffs, guardrails, and turnouts above the sea. Bridges link it to four distinct islands:
+Five connected islands form a single 156 km road network (22 junctions, 37 roads, overpasses, a roundabout, and no flat crossings). Pick turns on the fly, ride any of the eight built-in routes forward or in reverse, or lay out your own loops in the route builder.
 
-- **Greenwood**: dense pine and broadleaf forest with short, punchy kickers.
-- **Vael**: mountains, long alpine cols, and snowy peaks.
-- **The Moor**: open heath, sea cliffs, and softer rolling climbs.
-- **Frostholm**: snow valley, steep ramps, and falling snow.
+- **Harbor Isle** — Waterfront bike paths and elevated rail-trail viaducts inspired by Chicago's Lakefront Trail and the 606, climbing out onto a Big Sur-style coast road of cliffs, guardrails, and ocean descents.
+- **Greenwood** — Dense pine and broadleaf forest lined with wildflowers and punchy rollers.
+- **Vael** — Long alpine climbs through sunlit pine valleys toward snowy peaks.
+- **The Moor** — Open coastal heath, boulders, wind turbines, and sea cliffs.
+- **Frostholm** — Plowed winter roads between deep snowbanks, frosted pines, and falling snow.
 
-The road network is a single connected graph of 22 junctions and 37 roads, with overpasses, a roundabout, and no flat crossings. Pick your turn at any fork with the arrow keys, `A`/`D`, or a click. Along the tarmac: knee-high grass and wildflowers, Megascans rock and cliffs, parked cars, kiosks, lanterns, and street lamps throwing warm light pools after dark.
-
-An automatic daylight arc moves from sunrise through dusk to night, when your headlight switches on. Weather brings 3D rain with wet roads, puddles, road splashes, and tyre spray, plus snow on Frostholm. Boats bob in the harbour, birds soar, wind gusts bend the grass, and directional ambient audio shifts between forest, sea, and town. Songbirds follow the time of day, and tyre sound changes on dirt and gravel.
+An automatic daylight arc moves from dawn through dusk to night, when your headlight switches on. Weather brings 3D rain with wet reflective asphalt, puddles, and road splashes, plus snow on Frostholm.
 
 <p>
-  <img src=".ai/readme/ride_00_harbor.jpg" width="32%" alt="Paved waterfront bike path with a dashed yellow centreline and curved street lamps along the sea wall on the left, green lawn, trees, and brick apartment buildings on the right" />
-  <img src=".ai/readme/ride_02_greenwood.jpg" width="32%" alt="Road winding through green broadleaf forest with a white guardrail on the left, tall roadside grass, wildflowers, and a pale boulder on the right" />
-  <img src=".ai/readme/ride_03_vael.jpg" width="32%" alt="Green alpine meadow with white wildflowers and tall grass flanked by pine trees on rocky slopes leading toward towering pale mountain peaks on Vael" />
+  <img src="docs/img/lakefront-1600.jpg" width="32%" alt="Harbor Isle lakefront trail along the water with skyline and park lawn" />
+  <img src="docs/img/mood-forest.jpg" width="32%" alt="Greenwood forest road lined with wildflowers and sunlit broadleaf trees" />
+  <img src="docs/img/vael-960.jpg" width="32%" alt="Vael alpine meadow flanked by pines climbing toward snowy peaks" />
 </p>
 <p>
-  <img src=".ai/readme/sea_cliffs.jpg" width="49%" alt="Sheer rocky coastal cliffs and sea stacks topped with trees rising from rippled blue water under a bright horizon" />
-  <img src=".ai/readme/ride_04_frostholm.jpg" width="49%" alt="Dark asphalt road climbing between deep snowbanks, frost-covered shrubs, and snow-capped rocky slopes under a blue sky" />
+  <img src="docs/img/moor-1600.jpg" width="32%" alt="The Moor dirt road winding past wildflowers, boulders, and coastal bluffs" />
+  <img src="docs/img/frostholm-1600.jpg" width="32%" alt="Plowed road curving between deep snowbanks and frosted pines in Frostholm" />
+  <img src="docs/img/mood-rain.jpg" width="32%" alt="Rain falling over wet reflective coastal asphalt with puddles" />
 </p>
-
-## Routes
-
-Ride any of the eight built-in routes forward or in reverse, start from any junction, or lay out your own in the route builder.
 
 | Route | Distance |
 | --- | --- |
@@ -46,36 +52,37 @@ Ride any of the eight built-in routes forward or in reverse, start from any junc
 | Frostholm Snow Loop | 16.1 km |
 | Harbor & Viaduct Loop | 8.9 km |
 
-## Riding and training
+## Structured workouts & phone companion
 
-- **Real physics and four cameras:** Speed comes from your power, weight, and grade (about 28 km/h at 220 W on the flat), and your trainer feels the gradient through a trainer difficulty slider (50% by default). Switch between Chase (default), Cockpit (over the bars with a stem-mounted bike computer), Eyes (first person), and Steady. The HUD shows power and zone, speed, cadence, heart rate, time, climbing, a grade-coloured road profile, and a minimap in metric or imperial units.
-- **Structured training:** Choose from a categorised workout library, ride structured intervals in ERG mode with compliance tracking and a finish summary, or build custom block workouts saved as Zwift `.zwo` files. Multi-week training plans track your progress, alongside FTP auto-detection and a suggested starting FTP.
-- **Company on the road:** Ride with RoboPacers (solo, one pacer, or a group of five with tunable W/kg, drafting, and smooth overtakes) and race 3D PR ghosts replaying your best effort on timed climb segments.
-- **After the ride:** Review ride history, statistics, and charts; import FIT, GPX, and Zwift rides; export GPX and `.zwo` files; and upload directly to Strava.
+Pair Bluetooth FTMS smart trainers (ERG control and grade simulation), power meters, and heart-rate straps directly, or bridge them over Wi-Fi through your phone.
 
-## Trainers and the phone bike computer
+- **ERG workouts & plans:** Pick from a categorised workout library, import or build `.zwo`/`.mrc` interval workouts, follow multi-week training plans, and track FTP auto-detection.
+- **Company on the road:** Ride with tunable RoboPacers (solo, one pacer, or a group of five with drafting and overtakes) and race 3D PR ghosts on timed climb segments.
+- **Zero-install phone bike computer:** Open the local Wi-Fi page served by the game (installable to your home screen) for a live 3-second power display, elevation profile, mid-ride route switching, interval controls (+/-5% intensity, skip step, ERG toggle), and Bluetooth sensor bridging.
 
-Veloverse pairs with Bluetooth FTMS smart trainers (ERG control and grade simulation), power meters, and heart-rate straps. On Linux it pairs directly over Bluetooth. You can also bridge sensors through your phone: open the page the game serves on your Wi-Fi (no app install required, and installable to your home screen) and pair your trainer and strap there.
-
-That same page doubles as a second bike computer and remote, styled like the in-game stem computer, and works as a remote even with no sensors paired:
-
-- Big 3-second power with zone bar, speed, cadence, grade, heart rate, and the route's elevation profile with your position.
-- One-tap controls for pause, camera view, HUD toggle, and trainer difficulty.
-- Mid-ride route switching while keeping your time, distance, and active workout running.
-- Workout mode with current target, step timer, interval blocks, intensity +/-5%, skip step, and ERG on/off.
+![Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown](docs/img/hud-workout.jpg)
 
 <p>
-  <img src=".ai/readme/phone_ride.jpg" width="260" alt="Veloverse phone bike computer in ride mode showing 247 W in zone 4, 32.4 km/h, 88 rpm, 5.8% grade, 142 bpm, route elevation profile, and trainer difficulty, pause, camera, and HUD controls" />
-  <img src=".ai/readme/phone_workout.jpg" width="260" alt="Veloverse phone bike computer in workout mode showing Sweet Spot 3x10 with a 225 W target, 247 W three-second power, 88 rpm, 142 bpm, interval blocks, intensity adjustment, skip step, and ERG toggle" />
+  <img src="docs/img/phone_ride.jpg" width="260" alt="Phone bike computer in ride mode showing power, speed, cadence, grade, heart rate, elevation profile, and ride controls" />
+  <img src="docs/img/phone_workout.jpg" width="260" alt="Phone bike computer in workout mode showing Sweet Spot 3x10 target watts, interval blocks, intensity controls, and ERG toggle" />
 </p>
 
-## Getting started
+## Local training analytics
 
-Veloverse is approaching 1.0. It runs on Linux today, built from source (see [Building from source](#building-from-source)); a Windows build is being set up in CI.
+Every ride feeds an in-game analytics dashboard stored locally on your machine — weekly distance, 90-day power curve with FTP line, fitness and form, aerobic decoupling, Efficiency Factor, W/kg rider-profile radar, and timed climb bests. Import FIT, GPX, or Zwift rides; export GPX and `.zwo` files; or upload directly to Strava.
 
-Launch a packaged Linux build with `scripts/game.sh`. Without a trainer, use `W`/`Up` to add watts and `S`/`Down` to reduce them. `Esc`, `P`, or `Space` pauses the ride.
+![In-game Stats Overview dashboard with weekly distance, 90-day power curve, fitness and form, regions ridden, and climb bests](docs/img/stats-dashboard.jpg)
 
-The renderer uses Nanite, Lumen, and virtual shadow maps. On your first rides the game watches your frame rate and suggests a better preset without stopping the ride (you choose, or turn the suggestions off), and the video settings page exposes overall quality, individual scalability groups, render scale, frame-rate cap, and VSync.
+<p>
+  <img src="docs/img/stats-advanced.jpg" width="49%" alt="Advanced Stats dashboard showing aerobic decoupling, Efficiency Factor, Variability Index, 5-axis W/kg radar, and 3-zone distribution" />
+  <img src="docs/img/ride-summary.jpg" width="49%" alt="Post-ride summary for Vael Loop showing power, heart rate, cadence, and elevation traces, Z1 to Z7 zones, climb PRs, and Strava upload" />
+</p>
+
+## Controls & graphics
+
+- **Physics & cameras:** Speed comes from power, weight, and grade, with a trainer difficulty slider (50% default). Switch between Chase, Cockpit (over the bars with a stem computer), Eyes, and Steady with `V`.
+- **Keyboard:** `W`/`Up` and `S`/`Down` adjust watts without a trainer; `A`/`D` or arrows pick turns at junctions; `Esc`, `P`, or `Space` pauses.
+- **Performance:** Rendered with Nanite, Lumen, and virtual shadow maps. On your first rides, Veloverse watches frame rate and offers a better quality preset without stopping the ride, with full scalability, render scale, FPS cap, and VSync controls in video settings.
 
 ## Building from source
 
