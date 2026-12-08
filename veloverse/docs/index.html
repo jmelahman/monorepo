@@ -611,6 +611,59 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
 }
 .modal-close:hover { background: var(--surface-2); }
 
+/* Windows install steps, shown while the installer downloads */
+dialog#win-steps {
+  width: min(92vw, 560px);
+  max-height: 88vh;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  border: 1px solid var(--line-hi);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.75);
+}
+dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: blur(8px); }
+#win-steps h2 { margin: 0.35rem 0 0.5rem; font: 600 clamp(1.4rem, 4vw, 1.75rem)/1.2 var(--display); }
+#win-steps h2:focus { outline: none; } /* focused on open, so the steps start at the top */
+#win-steps .lede { margin: 0 0 1.25rem; color: var(--muted); }
+#win-steps ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+#win-steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 0.9rem 0 0.9rem 2.75rem;
+  border-top: 1px solid var(--line);
+}
+#win-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0.9rem;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--bg);
+  font: 700 0.9rem/1 var(--text);
+}
+#win-steps li strong { display: block; margin-bottom: 0.2rem; }
+#win-steps li p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+#win-steps .ui {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--line-hi);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.86em;
+  white-space: nowrap;
+}
+#win-steps .why { margin: 1rem 0 0; color: var(--dim); font-size: 0.84rem; }
+#win-steps .why a { color: var(--muted); }
+#win-steps .steps-foot { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; margin-top: 1.25rem; }
+#win-steps .retry { color: var(--muted); font-size: 0.88rem; }
+
 /* Responsive */
 @media (max-width: 960px) {
   .carousel-pills { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -838,6 +891,35 @@ dialog#teaser-modal video { width: 100%; border-radius: 16px; }
   </video>
 </dialog>
 
+<dialog id="win-steps" aria-labelledby="win-steps-title">
+  <span class="eyebrow">Downloading Veloverse-Setup.exe</span>
+  <h2 id="win-steps-title" tabindex="-1" autofocus>Installing on Windows</h2>
+  <p class="lede">Veloverse is new and independent, so Windows doesn't recognise it yet and asks you to confirm twice. Here's what to click.</p>
+  <ol>
+    <li>
+      <strong>Keep the download</strong>
+      <p>If your browser says to make sure you trust the file, or that it isn't commonly downloaded: in Edge, hover over it and choose <span class="ui">&hellip;</span> &rarr; <span class="ui">Keep</span>, then <span class="ui">Show more</span> &rarr; <span class="ui">Keep anyway</span>. In Chrome, choose <span class="ui">Keep</span>.</p>
+    </li>
+    <li>
+      <strong>Open Veloverse-Setup.exe</strong>
+      <p>Click it in your browser's downloads, or find it in your Downloads folder.</p>
+    </li>
+    <li>
+      <strong>Get past &ldquo;Windows protected your PC&rdquo;</strong>
+      <p>Click <span class="ui">More info</span>, then <span class="ui">Run anyway</span>.</p>
+    </li>
+    <li>
+      <strong>Let it install</strong>
+      <p>Setup downloads the game (about 5 GB), checks it, and puts Veloverse on your desktop and Start menu. It doesn't need administrator rights.</p>
+    </li>
+  </ol>
+  <p class="why">Why the warnings? Windows trusts apps by signature and download history, and Veloverse doesn't have either yet. Every file is verified against a signed manifest, and the <a href="https://github.com/Veloverse/Veloverse">source is open</a>.</p>
+  <div class="steps-foot">
+    <a class="retry" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe" data-win-retry>Download didn't start? Try again</a>
+    <button class="btn btn-glass" type="button" id="close-win-steps">Got it</button>
+  </div>
+</dialog>
+
 <script>
 // Sticky nav
 const nav = document.getElementById("nav");
@@ -946,7 +1028,7 @@ document.getElementById("next-slide").addEventListener("click", () => go(current
 carousel.addEventListener("mouseenter", () => { paused = true; carousel.classList.add("paused"); clearTimeout(timer); });
 carousel.addEventListener("mouseleave", () => { paused = false; carousel.classList.remove("paused"); schedule(); });
 document.addEventListener("keydown", e => {
-  if (document.getElementById("teaser-modal").open) return;
+  if (document.querySelector("dialog[open]")) return;
   if (e.key === "ArrowLeft") go(current - 1, true);
   if (e.key === "ArrowRight") go(current + 1, true);
 });
@@ -1001,6 +1083,17 @@ document.getElementById("show-linux").addEventListener("click", () => {
   heroWindows.hidden = true;
   heroLinux.hidden = false;
 });
+
+// Windows install steps: every link to the installer keeps downloading as usual and also opens
+// the steps past the browser's and SmartScreen's warnings (unsigned, new publisher).
+const winSteps = document.getElementById("win-steps");
+document.addEventListener("click", e => {
+  const a = e.target.closest('a[href$="/Veloverse-Setup.exe"]');
+  if (!a || a.hasAttribute("data-win-retry") || winSteps.open) return;
+  winSteps.showModal();
+});
+document.getElementById("close-win-steps").addEventListener("click", () => winSteps.close());
+winSteps.addEventListener("click", e => { if (e.target === winSteps) winSteps.close(); });
 
 // Teaser modal
 const modal = document.getElementById("teaser-modal");
