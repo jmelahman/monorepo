@@ -126,6 +126,10 @@ Invoke-Checked 'BuildCookRun Win64' {
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
+# Players get no debug symbols (Veloverse.pdb alone is ~400 MB), as release.sh does on Linux.
+# They stay beside the parts, in symbols\, to read a crash report against.
+New-Item -ItemType Directory -Force -Path "$Out\symbols" | Out-Null
+Get-ChildItem -Recurse -File -Filter *.pdb "$Out\Windows" | Move-Item -Destination "$Out\symbols" -Force
 
 # Pack Windows\ into a zip and split into < 1.8 GiB parts so every asset stays under GitHub
 # Releases' 2 GiB single-file limit (consumed by veloverse-windows-x86_64.exe).
