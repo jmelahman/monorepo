@@ -92,7 +92,7 @@ constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
 // The grass's reach at 100% on the slider: 1.25 of its own distance, the old 125% (the user, 15 Nov;
 // the default was 150% until then). Profiles saved before keep their reach (RideRecord.cpp).
-constexpr float GrassStandard = 2.70f; // longer lookahead paired with 0.68 High grass.DensityScale (~14.3M peak, safely under 16M cap)
+constexpr float GrassStandard = 2.50f; // long lookahead paired with 0.56 High / 0.62 Epic grass.DensityScale (~11.7M peak, >4M below 16M cap)
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
 // down so the bars, hoods and computer sit in the bottom third with the horizon in the top third
@@ -888,6 +888,15 @@ void ARidePawn::ApplyGraphics()
 		// Non-resolution only so reloading the level after a ride does not force
 		// the window back into UGameUserSettings's saved FullscreenMode.
 		V->ApplyNonResolutionSettings();
+		// Flush stale grass cache tiles before new density/reach tiles allocate so switching
+		// quality (e.g. High -> Epic) never double-allocates past UE5's 16M GPU-Scene cap.
+		if (UWorld* W = GetWorld())
+		{
+			if (APlayerController* PC = W->GetFirstPlayerController())
+			{
+				PC->ConsoleCommand(TEXT("grass.FlushCache"));
+			}
+		}
 	}
 }
 
@@ -1277,7 +1286,7 @@ void ARidePawn::UseGrassReach()
 	// never mutates grass.CullDistanceScale and triggers a landscape grass cache rebuild hitch.
 	const float Share = Profile.Grass / 100.f * GrassStandard;
 	GrassViewScale = FMath::Max(ViewScale->GetFloat(), 0.1f);
-	const float AppliedReach = FMath::Min(Share / GrassViewScale, 3.25f);
+	const float AppliedReach = FMath::Min(Share / GrassViewScale, 2.80f);
 	Reach->Set(AppliedReach, ECVF_SetByCode);
 	// The blades shrink away over the last stretch before their cull, and the ground takes their
 	// colour from there (MPC_Grass "Reach", oc_climb.py): both move with the cull. Sync MPC_Grass
