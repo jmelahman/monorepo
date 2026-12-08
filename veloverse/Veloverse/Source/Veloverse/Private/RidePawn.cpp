@@ -4782,30 +4782,30 @@ void ARidePawn::ApplyWeather()
 	int32 EffectiveDayPart = Profile.TimeOfDay;
 	if (bAutoDay)
 	{
-		// Dynamic daylight progression in Auto mode (the user, 1 Dec): a 75-minute ride glides
-		// smoothly from crisp morning (14 deg) -> bright midday (42 deg at ~28 min) -> warm
-		// golden-hour evening (10 deg at ~62 min) and wraps gently back toward morning.
-		const float Phase = FMath::Fmod(FMath::Max(0.f, Elapsed) / (75.f * 60.f), 1.f);
-		if (Phase < 0.38f)
+		// Dynamic daylight progression in Auto mode: starts in bright, sculpted late morning
+		// (25 deg) for a strong first impression, rises to midday (40 deg at ~20 min), descends
+		// into warm golden-hour sunset (11 deg at ~55 min), and wraps smoothly on longer rides.
+		const float Phase = FMath::Fmod(FMath::Max(0.f, Elapsed) / (65.f * 60.f), 1.f);
+		if (Phase < 0.30f)
 		{
-			const float T = FMath::SmoothStep(0.f, 0.38f, Phase);
-			W.Elevation = FMath::Lerp(14.f, 42.f, T);
-			Azimuth += FMath::Lerp(-65.f, 0.f, T);
-			EffectiveDayPart = T < 0.45f ? 1 : 2;
+			const float T = FMath::SmoothStep(0.f, 0.30f, Phase);
+			W.Elevation = FMath::Lerp(25.f, 40.f, T);
+			Azimuth += FMath::Lerp(-35.f, 0.f, T);
+			EffectiveDayPart = T < 0.35f ? 1 : 2;
 		}
 		else if (Phase < 0.84f)
 		{
-			const float T = FMath::SmoothStep(0.38f, 0.84f, Phase);
-			W.Elevation = FMath::Lerp(42.f, 10.f, T);
+			const float T = FMath::SmoothStep(0.30f, 0.84f, Phase);
+			W.Elevation = FMath::Lerp(40.f, 11.f, T);
 			Azimuth += FMath::Lerp(0.f, 65.f, T);
-			EffectiveDayPart = T > 0.60f ? 3 : 2;
+			EffectiveDayPart = T > 0.65f ? 3 : 2;
 		}
 		else
 		{
 			const float T = FMath::SmoothStep(0.84f, 1.f, Phase);
-			W.Elevation = FMath::Lerp(10.f, 14.f, T);
-			Azimuth += FMath::Lerp(65.f, -65.f, T);
-			EffectiveDayPart = T < 0.5f ? 3 : 1;
+			W.Elevation = FMath::Lerp(11.f, 25.f, T);
+			Azimuth += FMath::Lerp(65.f, -35.f, T);
+			EffectiveDayPart = T < 0.45f ? 3 : 1;
 		}
 		if (Profile.Weather != 0)
 		{
