@@ -15,7 +15,8 @@ static void Check(bool Ok, const char* What, double Got = 0.0)
 
 // Rides Seconds at a steady Fps, every tenth frame at SlowFps; returns the first verdict that isn't
 // Hold, or Hold.
-static ETune Ride(FQualityTuner& T, double Seconds, double Fps, double SlowFps = 0.0)
+static ETune Ride(FQualityTuner& T, double Seconds, double Fps, double SlowFps = 0.0,
+                  double MinFps = FQualityTuner::Floor)
 {
 	SlowFps = SlowFps > 0.0 ? SlowFps : Fps;
 	double Ridden = 0.0;
@@ -23,7 +24,7 @@ static ETune Ride(FQualityTuner& T, double Seconds, double Fps, double SlowFps =
 	{
 		const double Dt = 1.0 / (I % 10 == 9 ? SlowFps : Fps);
 		Ridden += Dt;
-		const ETune V = T.Add(Dt);
+		const ETune V = T.Add(Dt, MinFps);
 		if (V != ETune::Hold)
 		{
 			return V;
@@ -48,6 +49,12 @@ int main()
 	FQualityTuner Fine;
 	Check(Ride(Fine, 41.0, 26.0) == ETune::Hold, "26 fps holds (above 25 fps floor)", Fine.SlowFps);
 	Check(Ride(Fine, 6 * 30.0, 33.0) == ETune::Settled, "three minutes at 33 fps settle", Fine.Good);
+
+	FQualityTuner MedLow;
+	Check(Ride(MedLow, 41.0, 22.0, 0.0, FQualityTuner::LowFloor) == ETune::Hold,
+	      "22 fps holds on Medium (above 20 fps Low floor)", MedLow.SlowFps);
+	Check(Ride(MedLow, 41.0, 18.0, 0.0, FQualityTuner::LowFloor) == ETune::Down,
+	      "18 fps steps down from Medium to Low", MedLow.SlowFps);
 
 	FQualityTuner Fast;
 	Check(Ride(Fast, 45.0, 90.0) == ETune::Up, "90 fps steps up", Fast.SlowFps);

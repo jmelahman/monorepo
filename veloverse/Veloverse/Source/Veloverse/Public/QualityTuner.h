@@ -27,11 +27,12 @@ public:
 	static constexpr double Grace = 10.0;  // s after a start or a change, while shaders and grass settle
 	static constexpr double Window = 30.0; // s of riding each verdict is made from
 	static constexpr double Floor = 25.0;  // fps the slow frames must hold before offering a step down
+	static constexpr double LowFloor = 20.0; // lower floor before offering the drop from Medium to Low
 	static constexpr double Roomy = 57.0;  // fps they must hold to try a preset higher (60 Hz vsync's 58)
 	static constexpr int SettleWindows = 6; // three minutes without a change settles it
 
 	// One frame of Dt seconds ridden; at the end of a window, the verdict on it.
-	ETune Add(double Dt)
+	ETune Add(double Dt, double MinFps = Floor)
 	{
 		if (Dt <= 0.0 || Dt > 0.5) // a pause, a load or a hitch, not the frame rate
 		{
@@ -51,7 +52,7 @@ public:
 		SlowFps = SlowFramesFps();
 		Frames.clear();
 		Measured = 0.0;
-		if (SlowFps < Floor)
+		if (SlowFps < MinFps)
 		{
 			bMayRise = false; // came down from it once: don't try it again
 			Restart();
