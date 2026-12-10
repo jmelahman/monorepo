@@ -188,7 +188,13 @@ object Api {
     private inline fun <T> list(a: JSONArray, item: (JSONObject) -> T): List<T> =
         List(a.length()) { item(a.getJSONObject(it)) }
 
-    fun library(): List<Artist> = list(JSONArray(request("/api/library"))) { a ->
+    // The reads the phone keeps a copy of (see Offline) come as the
+    // server's own text too, so the copy is exactly what was read.
+    fun libraryText(): String = request("/api/library")
+
+    fun library(): List<Artist> = parseLibrary(libraryText())
+
+    fun parseLibrary(text: String): List<Artist> = list(JSONArray(text)) { a ->
         Artist(
             name = a.getString("name"),
             albums = list(a.getJSONArray("albums")) { al ->
@@ -209,7 +215,21 @@ object Api {
         t.optDouble("duration", 0.0),
     )
 
-    private fun parseOwned(t: JSONObject) = Owned(parseTrack(t), t.getString("artist"), t.getString("album"))
+    fun parseOwned(t: JSONObject) = Owned(parseTrack(t), t.getString("artist"), t.getString("album"))
+
+    // ownedJson writes a track back as the server lists it, so parseOwned
+    // reads it again.
+    fun ownedJson(o: Owned): JSONObject = JSONObject()
+        .put("name", o.track.name)
+        .put("path", o.track.path)
+        .put("size", o.track.size)
+        .put("plays", o.track.plays)
+        .put("excluded", o.track.excluded)
+        .put("duration", o.track.duration)
+        .put("artist", o.artist)
+        .put("album", o.album)
+
+    fun parseOwnedList(text: String): List<Owned> = list(JSONArray(text), ::parseOwned)
 
     // health asks a server whether it is one of these, before the app
     // settles on it.
@@ -224,9 +244,17 @@ object Api {
 
     // ----------------------------------------------------------- playlists
 
-    fun playlists(): List<Playlist> = list(JSONArray(request("/api/playlists")), ::parsePlaylist)
+    fun playlistsText(): String = request("/api/playlists")
 
-    fun playlist(id: String): Playlist = parsePlaylist(JSONObject(request("/api/playlists/${enc(id)}")))
+    fun playlists(): List<Playlist> = parsePlaylists(playlistsText())
+
+    fun parsePlaylists(text: String): List<Playlist> = list(JSONArray(text)) { parsePlaylist(it) }
+
+    fun playlistText(id: String): String = request("/api/playlists/${enc(id)}")
+
+    fun playlist(id: String): Playlist = parsePlaylist(playlistText(id))
+
+    fun parsePlaylist(text: String): Playlist = parsePlaylist(JSONObject(text))
 
     // savePlaylist creates a playlist, or replaces the one with this id.
     fun savePlaylist(id: String?, name: String, paths: List<String>, smart: Smart?): Playlist {
@@ -281,7 +309,7 @@ object Api {
 
     // A remix other than 0 is another of the day's mixes.
     fun libraryMix(size: Int, remix: Int = 0): List<Owned> =
-        list(JSONArray(request("/api/mix/library?size=$size${if (remix != 0) "&remix=$remix" else ""}")), ::parseOwned)
+        parseOwnedList(request("/api/mix/library?size=$size${if (remix != 0) "&remix=$remix" else ""}"))
 
     // madeMixes are the day's mixes made for you.
     fun madeMixes(): List<MadeMix> = list(JSONArray(request("/api/mixes"))) { o ->

@@ -539,8 +539,8 @@ fun SizePicker(size: Int, pick: (Int) -> Unit) {
 fun LibraryScreen(model: Model, view: Shelf, padding: PaddingValues) {
     val context = LocalContext.current
     // Downloaded narrows the albums and artists to what the phone holds,
-    // read again as each download lands.
-    val filtering = model.downloadedOnly && view != Shelf.Playlists
+    // read again as each download lands. Offline it is all there is.
+    val filtering = (model.downloadedOnly || model.offline) && view != Shelf.Playlists
     val landed by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(Downloads.TAG) }
         .collectAsState(initial = emptyList())
     val done = landed.count { it.state == WorkInfo.State.SUCCEEDED }
@@ -574,8 +574,10 @@ fun LibraryScreen(model: Model, view: Shelf, padding: PaddingValues) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (v in Shelf.entries) Chip(v.name, v == view) { model.tab(Screen.Library(v)) }
-                if (view != Shelf.Playlists) {
+                if (view != Shelf.Playlists && !model.offline) {
                     Chip("Downloaded", model.downloadedOnly) { model.downloadedOnly = !model.downloadedOnly }
+                } else if (view != Shelf.Playlists) {
+                    Chip("Offline", true) {}
                 }
             }
         }
