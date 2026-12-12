@@ -233,6 +233,11 @@ func run(args []string) error {
 
 	if !force && cur != "" && cur == manifest.Version {
 		fmt.Printf("Veloverse %s is already installed at %s.\n", manifest.Version, filepath.Join(root, "current"))
+		// A re-run of install.sh leaves a fresh launcher copy in the bin dir; link it back into
+		// the install root so it finds the game wherever it runs (sandboxes resolve the link).
+		if err := installLauncherAndDesktop("", root, binDir, appDir); err != nil {
+			fmt.Fprintf(os.Stderr, "veloverse: warning: could not write launcher/desktop entry: %v\n", err)
+		}
 		releaseLock(gameLock)
 		gameLock = nil
 		releaseLock(installLock)

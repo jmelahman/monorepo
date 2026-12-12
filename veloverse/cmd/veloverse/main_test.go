@@ -190,6 +190,20 @@ func TestEndToEndInstallUpgradeRollback(t *testing.T) {
 		t.Fatalf("previous = %q, want 0.9.0", got)
 	}
 
+	// 2b. Re-running install.sh drops a plain launcher copy in the bin dir; --install with the
+	// same version must link it back into the install root.
+	binLauncher := filepath.Join(home, "bin", "veloverse")
+	_ = os.Remove(binLauncher)
+	if err := os.WriteFile(binLauncher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"--install"}); err != nil {
+		t.Fatalf("reinstall 1.0.0 failed: %v", err)
+	}
+	if got, err := filepath.EvalSymlinks(binLauncher); err != nil || got != filepath.Join(root, "veloverse") {
+		t.Fatalf("bin launcher resolves to %q (%v), want %s", got, err, filepath.Join(root, "veloverse"))
+	}
+
 	// 3. Downgrade guard rejects 0.9.0
 	publish("0.9.0")
 	if err := run([]string{"--update"}); err == nil {
