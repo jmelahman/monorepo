@@ -1,6 +1,6 @@
 """Capture and assemble the Veloverse 30.34 s cinema teaser v3 (1080p or 4K60 master).
 
-Usage:
+Usage (``--hero`` instead captures the landing page's 18 s seamless loop, no text or HUD):
   uv run -q --no-project --with numpy --with scipy --with pillow --with imageio-ffmpeg \\
     python -I scripts/build_trailer.py [--master] [--assemble-only] \\
     [--shots 09_mc_coast_eve,14_ui_stats_basic] [--music /path/to/track.wav] [--music-offset 26.16]
@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import imageio_ffmpeg
 import numpy as np
@@ -277,6 +277,142 @@ SHOTS: list[Shot] = [
         title_overlay=True,
     ),
 ]
+
+
+# The landing page's background loop (docs/media/hero-loop.mp4): six calm takes of the teaser's
+# shots, with no title, story text or HUD: the evening bridge, Greenwood and the lakefront from the
+# bars, the coast road above the sea stacks (the site's Coast still) and the S-bend just below it,
+# and the lighthouse sunset, which dissolves back into the bridge. The chase takes hold 3.4 s on
+# screen and the rest 2.6 s (the user, 12 Dec: the third-person ones are the coolest). Each take
+# is captured a crossfade longer, and the last dissolves into the first take's opening frames, so
+# the end joins the start without a seam: 3 x 3.4 s + 3 x 2.6 s = 18 s.
+HERO_XFADE = 0.4
+HERO_TAKE = 2.6 + HERO_XFADE
+HERO_CHASE = 3.4 + HERO_XFADE
+HERO_KBPS = 3300  # 18 s at 3.3 Mb/s is about 7.6 MB with overhead, under the 8 MB budget
+# The takes by name, each a teaser shot ("from", else the same name) with its length and settle
+# time changed and args replaced by prefix (None drops one).
+HERO_TAKES: dict[str, dict] = {
+    "02_bridge_eve": {"seconds": HERO_CHASE},
+    "03_cockpit_green": {},
+    "04_mc_lakefront": {},
+    # The site's Coast still (docs/img/coast-descent.jpg): the right-hander at 19.575 km with the
+    # sea stacks ahead. A 100 m run-up at 450 W brings the rider into it faster than the teaser,
+    # so the bike leans further (the user, 12 Dec: more lean), on the same motion Medium. The
+    # rider holds the 210 W seated pose rather than 450 W's tuck (RideEffort, from W/kg), and the
+    # FTP is raised so 450 W isn't a sprint and the bike doesn't rock.
+    "10_coast_sea": {
+        "from": "10_coast_descent",
+        "seconds": HERO_CHASE,
+        "settle_sec": 10.5,
+        "args": {
+            "-RideStart=": "-RideStart=19475",
+            "-RideWatts=": "-RideWatts=450",
+            "-RideEffort=": "-RideEffort=0.9",
+            "-RideFtp=": "-RideFtp=500",
+        },
+    },
+    # Three seconds later than the teaser, the rider is at about 44 km/h on the exit of the
+    # right-hander and takes the left flick at 19.68 km (R 80 m) through the take, on the
+    # teaser's motion Medium (High rolled the bike too far here, the user, 12 Dec).
+    "10_coast_descent": {"seconds": HERO_CHASE, "settle_sec": 15.0},
+    "15_finale_lighthouse": {},
+}
+
+
+def hero_shots() -> list[Shot]:
+    """The hero takes: the teaser shots' camera and world args, without any text or grading."""
+    by_name = {s.name: s for s in SHOTS}
+    shots = []
+    for name, change in HERO_TAKES.items():
+        base = by_name[change.get("from", name)]
+        args = list(base.extra_args)
+        for prefix, arg in change.get("args", {}).items():
+            args = [a for a in args if not a.startswith(prefix)] + ([arg] if arg else [])
+        shots.append(
+            replace(
+                base,
+                name=name,
+                seconds=change.get("seconds", HERO_TAKE),
+                extra_args=args,
+                settle_sec=change.get("settle_sec", base.settle_sec),
+                hud=False,
+                fade_in=0.0,
+                fade_out=0.0,
+                title_overlay=False,
+                story_text="",
+                dark=False,
+                vignette=0.0,
+                push=0.0,
+            )
+        )
+    return shots
+
+
+def assemble_hero(shots: list[Shot], clips_dir: str, fps: int, out_mp4: str) -> None:
+    """Crossfade the takes into one seamless loop and encode it for the web (H.264, no audio)."""
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    x = HERO_XFADE
+    inputs: list[str] = []
+    graph: list[str] = []
+    for i, s in enumerate(shots):
+        inputs += ["-framerate", str(fps), "-i", os.path.join(clips_dir, s.name, "f_%05d.png")]
+        graph.append(
+            f"[{i}:v]trim=duration={s.seconds:.3f},setpts=PTS-STARTPTS,"
+            f"fps={fps},format=yuv420p,settb=AVTB[t{i}]"
+        )
+    # The first take's opening half second is held back for the end, where the last take
+    # dissolves into it; the loop then restarts on the very next frame of that take.
+    graph.append("[t0]split[h0][b0]")
+    graph.append(f"[h0]trim=duration={x:.3f},setpts=PTS-STARTPTS[head]")
+    graph.append(f"[b0]trim=start={x:.3f},setpts=PTS-STARTPTS[body]")
+    prev, length = "body", shots[0].seconds - x
+    chain = [f"t{i}" for i in range(1, len(shots))] + ["head"]
+    for j, nxt in enumerate(chain):
+        out = "v" if j == len(chain) - 1 else f"x{j}"
+        graph.append(
+            f"[{prev}][{nxt}]xfade=transition=fade:duration={x:.3f}:offset={length - x:.3f}[{out}]"
+        )
+        length += (shots[j + 1].seconds if nxt != "head" else x) - x
+        prev = out
+    common = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        *inputs,
+        "-filter_complex",
+        ";".join(graph),
+        "-map",
+        "[v]",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "slow",
+        "-profile:v",
+        "high",
+        "-pix_fmt",
+        "yuv420p",
+        "-b:v",
+        f"{HERO_KBPS}k",
+        "-maxrate",
+        f"{HERO_KBPS * 3 // 2}k",
+        "-bufsize",
+        f"{HERO_KBPS * 2}k",
+        "-g",
+        str(fps * 2),
+        "-passlogfile",
+        os.path.join(clips_dir, "x264pass"),
+    ]
+    subprocess.run(
+        [*common, "-pass", "1", "-f", "mp4", os.devnull],
+        check=True,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.run([*common, "-pass", "2", "-movflags", "+faststart", out_mp4], check=True)
+    mb = os.path.getsize(out_mp4) / (1024 * 1024)
+    print(f"[done] {out_mp4} ({length:.2f} s, {mb:.1f} MB)", flush=True)
 
 
 def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) -> None:
@@ -712,7 +848,24 @@ def main() -> None:
         default=6.86,
         help="Start offset (seconds) into the music track for beat-drop alignment",
     )
+    ap.add_argument(
+        "--hero",
+        action="store_true",
+        help="Capture and encode the landing page's seamless loop (1080p30, no audio)",
+    )
     args = ap.parse_args()
+
+    if args.hero:
+        clips_dir = os.path.join(OUT_ROOT, "hero_1080p30")
+        os.makedirs(clips_dir, exist_ok=True)
+        want = {s.strip() for s in args.shots.split(",") if s.strip()}
+        shots = hero_shots()
+        if not args.assemble_only:
+            for s in shots:
+                if not want or s.name in want:
+                    capture_shot(s, 1920, 1080, 30, clips_dir)
+        assemble_hero(shots, clips_dir, 30, os.path.join(OUT_ROOT, "veloverse_hero_loop.mp4"))
+        return
 
     width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
     tag = "teaser_v3_4k60" if args.master else "teaser_v3_1080p60"
