@@ -29,24 +29,42 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:opsz,wght@14..32,400..700&family=Plus+Jakarta+Sans:wght@400;600&display=swap" rel="stylesheet">
 <style>
+/* Theme: dark only. Riders open this beside a trainer in a garage or spare room, often in the
+   evening, and the page exists to show screenshots of a lit 3D world; a light page would wash
+   them out. The look follows the game's own menus (RideMenuStyle.h): Source Serif 4 Semibold
+   titles over Inter, the default "Ember" accent with near-black text on it, warm off-white ink,
+   dark glass panels with a faint edge. Radius system, also the game's: controls 12px, panels
+   and media 16px, thumbnails 10px, the phone mockup is a device (28px). Blur is reserved for
+   controls that sit over imagery. */
 :root {
-  --bg: #0a0e0c;
-  --surface: #121815;
-  --surface-2: #19211d;
-  --ink: #f3f1ea;
-  --muted: #a2aba4;
-  --dim: #707b73;
-  --line: rgba(243, 241, 234, 0.11);
-  --line-hi: rgba(243, 241, 234, 0.24);
-  --accent: #e87a3d;
-  --accent-hi: #f59456;
-  --gold: #f0c27b;
-  --display: "Fraunces", Georgia, serif;
-  --text: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --max: 1280px;
+  --bg: oklch(0.14 0.004 160);
+  --surface: oklch(0.19 0.005 160);
+  --surface-2: oklch(0.24 0.006 160);
+  --ink: #f3eee4;
+  --muted: #bdb6a8;
+  --dim: #a9a294;
+  --line: oklch(0.95 0.012 85 / 0.12);
+  --line-hi: oklch(0.95 0.012 85 / 0.28);
+  --accent: #ffad50;
+  --accent-hi: #ffbe70;
+  --accent-glow: oklch(0.82 0.14 65 / 0.35);
+  --accent-tint: oklch(0.82 0.14 65 / 0.14);
+  --on-accent: #17130a;
+  --display: "Source Serif 4", Georgia, serif;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --r-control: 12px;
+  --r-media: 16px;
+  --r-thumb: 10px;
+  --max: 1240px;
+  --gutter: clamp(1rem, 4vw, 2.5rem);
+  /* z-index scale */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-modal: 40;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -55,28 +73,35 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 400 16px/1.6 var(--text);
+  font: 400 16px/1.6 var(--sans);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
 img, video { display: block; max-width: 100%; }
 a { color: inherit; }
 button { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 3px; border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 {
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+p { text-wrap: pretty; }
 
-.wrap { max-width: var(--max); margin: 0 auto; padding: 0 clamp(1.25rem, 4vw, 2.5rem); }
+.wrap { max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter); }
 
 /* Nav */
 .nav {
   position: fixed;
   inset: 0 0 auto 0;
-  z-index: 40;
+  z-index: var(--z-sticky);
   padding: 1rem 0;
-  transition: background 0.3s ease, border-color 0.3s ease, backdrop-filter 0.3s ease;
   border-bottom: 1px solid transparent;
+  transition: background-color 300ms var(--ease-out), border-color 300ms var(--ease-out);
 }
 .nav.scrolled {
-  background: rgba(10, 14, 12, 0.78);
+  background: oklch(0.155 0.008 160 / 0.78);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   border-bottom-color: var(--line);
@@ -86,7 +111,7 @@ button { font: inherit; color: inherit; }
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
-  font: 700 1rem/1 var(--text);
+  font: 700 1rem/1 var(--sans);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   text-decoration: none;
@@ -96,7 +121,7 @@ button { font: inherit; color: inherit; }
   height: 9px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 14px rgba(232, 122, 61, 0.8);
+  box-shadow: 0 0 14px var(--accent-glow);
 }
 
 /* Buttons */
@@ -106,73 +131,81 @@ button { font: inherit; color: inherit; }
   justify-content: center;
   gap: 0.55rem;
   min-height: 44px;
-  padding: 0 1.25rem;
-  border-radius: 999px;
+  padding: 0 1.1rem;
+  border-radius: var(--r-control);
   border: 1px solid transparent;
-  font: 600 0.92rem/1 var(--text);
+  font: 600 0.94rem/1 var(--sans);
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 120ms var(--ease-out);
 }
-.btn:hover { transform: translateY(-1px); }
-.btn-primary {
-  background: var(--accent);
-  color: #120b06;
-  box-shadow: 0 10px 28px rgba(232, 122, 61, 0.28);
-}
-.btn-primary:hover { background: var(--accent-hi); box-shadow: 0 14px 36px rgba(232, 122, 61, 0.42); }
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 10px 28px oklch(0.82 0.14 65 / 0.22); }
 .btn-glass {
-  background: rgba(243, 241, 234, 0.09);
+  background: oklch(0.955 0.008 95 / 0.09);
   border-color: var(--line-hi);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
-.btn-glass:hover { background: rgba(243, 241, 234, 0.16); border-color: rgba(243, 241, 234, 0.4); }
-.btn svg { width: 15px; height: 15px; fill: currentColor; flex-shrink: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover { background: var(--accent-hi); box-shadow: 0 14px 36px var(--accent-glow); }
+  .btn-glass:hover { background: oklch(0.955 0.008 95 / 0.16); border-color: oklch(0.955 0.008 95 / 0.4); }
+}
+.btn svg { width: 14px; height: 14px; fill: currentColor; flex-shrink: 0; }
 
-/* Install command bar */
+/* Install command */
 .install-bar {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  max-width: 560px;
-  padding: 0.5rem 0.55rem 0.5rem 1rem;
-  border-radius: 14px;
-  background: rgba(10, 14, 12, 0.78);
+  max-width: 540px;
+  padding: 0.4rem 0.4rem 0.4rem 1rem;
+  border-radius: 12px;
+  background: oklch(0.155 0.008 160 / 0.72);
   border: 1px solid var(--line-hi);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 16px 40px oklch(0.08 0.01 160 / 0.45);
 }
 .install-bar code {
   flex: 1;
+  min-width: 0;
   font: 500 0.88rem/1.4 var(--mono);
-  color: var(--gold);
+  color: var(--accent-hi);
   overflow-x: auto;
   white-space: nowrap;
   scrollbar-width: none;
 }
 .install-bar code::-webkit-scrollbar { display: none; }
 .install-copy {
-  padding: 0.55rem 1rem;
-  border-radius: 10px;
+  min-height: 28px;
+  padding: 0 0.65rem;
+  border-radius: 8px;
   border: 0;
   background: var(--accent);
-  color: #120b06;
-  font: 700 0.82rem/1 var(--text);
+  color: var(--on-accent);
+  font: 600 0.78rem/1 var(--sans);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.2s;
+  transition: background-color 160ms var(--ease-out), transform 120ms var(--ease-out);
 }
-.install-copy:hover { background: var(--accent-hi); }
+.install-bar { cursor: pointer; transition: border-color 160ms var(--ease-out); }
+.install-bar:active .install-copy { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .install-bar:hover { border-color: oklch(0.82 0.14 65 / 0.45); }
+  .install-bar:hover .install-copy { background: var(--accent-hi); }
+}
 
 /* Hero */
 .hero {
   position: relative;
   min-height: 100svh;
-  display: grid;
-  grid-template-rows: 1fr auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
   isolation: isolate;
+  padding-top: 6rem;
 }
 .hero-video {
   position: absolute;
@@ -181,146 +214,102 @@ button { font: inherit; color: inherit; }
   height: 100%;
   object-fit: cover;
   z-index: -2;
-  background: #0d1411;
+  background: var(--bg);
 }
 .hero-scrim {
   position: absolute;
   inset: 0;
   z-index: -1;
   background:
-    radial-gradient(ellipse 90% 44% at 22% 86%, rgba(10, 14, 12, 0.84) 0%, rgba(10, 14, 12, 0.52) 34%, rgba(10, 14, 12, 0.16) 64%, rgba(10, 14, 12, 0) 90%),
-    radial-gradient(ellipse 115% 72% at 50% 48%, rgba(10, 14, 12, 0) 54%, rgba(10, 14, 12, 0.18) 78%, rgba(10, 14, 12, 0.56) 100%),
-    linear-gradient(to top, var(--bg) 0%, var(--bg) 9%, rgba(10, 14, 12, 0.78) 20%, rgba(10, 14, 12, 0.28) 36%, rgba(10, 14, 12, 0) 56%, rgba(10, 14, 12, 0) 78%, rgba(10, 14, 12, 0.26) 100%);
+    linear-gradient(to top, var(--bg) 0%, oklch(0.155 0.008 160 / 0.82) 22%, oklch(0.155 0.008 160 / 0.2) 50%, transparent 70%),
+    linear-gradient(to right, oklch(0.155 0.008 160 / 0.55) 0%, transparent 60%);
 }
-.hero-content {
-  display: flex;
-  align-items: flex-end;
-  padding: 7rem 0 clamp(2.25rem, 5vh, 3.75rem);
-}
-.hero-content > .wrap {
-  width: 100%;
-}
-.hero-grid {
-  width: 100%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 2rem;
-}
-.hero-copy { max-width: 660px; }
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-  font: 600 0.76rem/1 var(--text);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--gold);
-  margin-bottom: 1rem;
-}
-.eyebrow::before {
-  content: "";
-  width: 24px;
-  height: 1px;
-  background: currentColor;
-  opacity: 0.75;
-}
+.hero > .wrap, .finale > .wrap { width: 100%; }
+.hero-grid { padding-bottom: clamp(2.25rem, 5vh, 3.5rem); }
+.hero-grid { display: flex; align-items: flex-end; justify-content: space-between; gap: 2rem; }
+.hero-copy { flex: 1; min-width: 0; max-width: 640px; }
 .hero h1 {
-  margin: 0 0 1.5rem;
-  font: 500 clamp(2.85rem, 6.2vw, 4.9rem)/0.98 var(--display);
-  font-variation-settings: "opsz" 72, "SOFT" 40;
-  letter-spacing: -0.025em;
-  text-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  margin: 0 0 1rem;
+  font-size: clamp(2.85rem, 6.2vw, 4.9rem);
+  line-height: 1.02;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-shadow: 0 12px 40px oklch(0.08 0.01 160 / 0.45);
 }
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  margin-top: 0.9rem;
+.hero-sub {
+  margin: 0 0 1.75rem;
+  max-width: 46ch;
+  font-size: 1.12rem;
+  color: oklch(0.955 0.008 95 / 0.86);
 }
-.hero-alt {
-  font-size: 0.84rem;
-  color: var(--muted);
-  margin-left: 0.25rem;
-}
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; margin-top: 0.9rem; }
+.hero-alt { font-size: 0.88rem; color: var(--muted); }
 .hero-alt a, .hero-alt button {
   background: none;
   border: 0;
   padding: 0;
-  color: rgba(243, 241, 234, 0.82);
+  color: var(--ink);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: var(--line-hi);
+  text-underline-offset: 4px;
   cursor: pointer;
 }
-.hero-alt a:hover, .hero-alt button:hover { color: var(--ink); }
+.hero-alt a:hover, .hero-alt button:hover { text-decoration-color: var(--ink); }
 [hidden] { display: none !important; }
 .loop-toggle {
   flex-shrink: 0;
   min-height: 36px;
-  padding: 0 0.9rem;
-  border-radius: 999px;
-  background: rgba(10, 14, 12, 0.52);
+  padding: 0 0.85rem;
+  border-radius: var(--r-control);
+  background: oklch(0.155 0.008 160 / 0.52);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.8rem;
-  cursor: pointer;
+  font-size: 0.82rem;
   backdrop-filter: blur(10px);
-  transition: color 0.2s, border-color 0.2s;
+  -webkit-backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
 }
 .loop-toggle:hover { color: var(--ink); border-color: var(--line-hi); }
 
-/* Telemetry bar */
-.telemetry {
-  border-top: 1px solid var(--line);
-  background: transparent;
-}
-.telemetry-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.stat {
-  padding: 1rem 1.25rem;
-  border-right: 1px solid var(--line);
-}
+/* Feature row under the hero */
+.telemetry { border-top: 1px solid var(--line); }
+.telemetry-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat { padding: 1rem 1.25rem; border-right: 1px solid var(--line); }
 .stat:first-child { padding-left: 0; }
 .stat:last-child { border-right: 0; padding-right: 0; }
-.stat b {
-  display: block;
-  font: 600 1.05rem/1.2 var(--text);
-  color: var(--ink);
-}
+/* The feature row keeps the original page's Plus Jakarta Sans */
+.stat { font-family: "Plus Jakarta Sans", var(--sans); }
+.stat b { display: block; font: 600 1.05rem/1.2 "Plus Jakarta Sans", var(--sans); }
 .stat span { font-size: 0.82rem; color: var(--muted); }
 
 /* Sections */
-section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
-.sec-head {
+section { padding: clamp(3rem, 6vw, 5rem) 0; }
+.sec-head { max-width: none; margin-bottom: clamp(1.25rem, 2.5vw, 2rem); }
+.sec-head h2 { margin: 0; font-size: clamp(2.2rem, 4.4vw, 3.4rem); line-height: 1.04; }
+.sec-head p:not(.kicker) { margin: 1rem 0 0; max-width: 58ch; color: var(--muted); font-size: 1.06rem; }
+/* The game's small uppercase accent label, led by a diamond rather than a dash */
+.kicker {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1.5rem;
-  margin-bottom: 1.75rem;
+  align-items: baseline;
+  gap: 0.55rem;
+  margin: 0 0 0.75rem;
+  font: 600 0.8rem/1.4 var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
 }
-.sec-head h2 {
-  margin: 0.35rem 0 0;
-  font: 400 clamp(2.1rem, 4.2vw, 3.3rem)/1.02 var(--display);
-}
-.sec-head p {
-  margin: 0;
-  max-width: 46ch;
-  color: var(--muted);
-  font-size: 0.96rem;
-}
+.kicker::before { content: "\25C6"; flex-shrink: 0; font-size: 0.6rem; transform: translateY(-0.1em); }
+.sec-head p strong { color: var(--ink); font-weight: 600; }
 
-/* Auto-progressing Screenshot Carousel */
-.carousel-stage {
+/* World: stage with overlaid caption, thumbnails labelled like the stats tabs */
+.stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 20px;
+  border-radius: var(--r-media);
   overflow: hidden;
   background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 28px 70px oklch(0.08 0.01 160 / 0.55);
 }
 .slide {
   position: absolute;
@@ -329,192 +318,152 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transform: scale(1.025);
-  transition: opacity 0.65s ease, transform 0.8s ease;
-  pointer-events: none;
+  transform: scale(1.02);
+  transition: opacity 700ms var(--ease-out), transform 1200ms var(--ease-out);
 }
-.slide.active {
-  opacity: 1;
-  transform: scale(1);
-}
-.carousel-scrim {
+.slide.active { opacity: 1; transform: none; }
+.stage-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(10, 14, 12, 0.9) 0%, rgba(10, 14, 12, 0.22) 38%, transparent 72%);
+  background: linear-gradient(to top, oklch(0.155 0.008 160 / 0.9) 0%, oklch(0.155 0.008 160 / 0.25) 38%, transparent 70%);
   pointer-events: none;
 }
-.carousel-caption {
+.stage-caption {
   position: absolute;
   inset: auto 0 0 0;
-  padding: clamp(1.25rem, 3vw, 2.25rem);
   display: flex;
-  align-items: flex-end;
   justify-content: space-between;
+  align-items: flex-end;
   gap: 1.5rem;
+  padding: clamp(1.25rem, 3vw, 2.25rem);
 }
-.carousel-caption h3 {
-  margin: 0.25rem 0 0.35rem;
-  font: 400 clamp(1.75rem, 3vw, 2.5rem)/1.04 var(--display);
-}
-.carousel-caption p {
-  margin: 0;
-  max-width: 54ch;
-  color: rgba(243, 241, 234, 0.86);
-  font-size: 0.96rem;
-}
-.carousel-arrows {
-  display: flex;
-  gap: 0.5rem;
-  flex-shrink: 0;
-}
+.cap-tag { display: block; font: 600 0.8rem/1 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); margin-bottom: 0.55rem; }
+.stage-caption h3 { margin: 0 0 0.35rem; font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.04; }
+.stage-caption p { margin: 0; max-width: 54ch; color: oklch(0.955 0.008 95 / 0.86); }
+.arrows { display: flex; gap: 0.5rem; flex-shrink: 0; }
 .arrow-btn {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid var(--line-hi);
-  background: rgba(10, 14, 12, 0.62);
+  background: oklch(0.155 0.008 160 / 0.6);
   backdrop-filter: blur(10px);
-  cursor: pointer;
+  -webkit-backdrop-filter: blur(10px);
   display: grid;
   place-items: center;
   font-size: 1.1rem;
-  transition: background 0.2s, border-color 0.2s;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 120ms var(--ease-out);
 }
-.arrow-btn:hover { background: rgba(243, 241, 234, 0.16); border-color: var(--ink); }
+.arrow-btn:active { transform: scale(0.95); }
+@media (hover: hover) and (pointer: fine) {
+  .arrow-btn:hover { background: oklch(0.955 0.008 95 / 0.16); border-color: var(--ink); }
+}
 
-.carousel-pills {
+.thumbs {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.5rem;
+  gap: clamp(0.3rem, 0.8vw, 0.6rem);
   margin-top: 0.9rem;
 }
-.pill {
+.thumb {
+  container-type: inline-size;
   position: relative;
-  overflow: hidden;
-  padding: 0.65rem 0.7rem 0.8rem;
-  border-radius: 12px;
-  background: var(--surface);
+  aspect-ratio: 4 / 3;
+  padding: 0;
   border: 1px solid var(--line);
+  border-radius: var(--r-thumb);
+  overflow: hidden;
+  background: var(--surface);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
+  transition: border-color 200ms var(--ease-out);
 }
-.pill:hover { border-color: var(--line-hi); }
-.pill.active {
-  background: var(--surface-2);
-  border-color: rgba(232, 122, 61, 0.55);
-}
-.pill b {
-  display: block;
-  font: 600 0.8rem/1.2 var(--text);
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pill span {
-  display: block;
-  font-size: 0.72rem;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pill-bar {
+.thumb img {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 3px;
-  background: rgba(243, 241, 234, 0.08);
-}
-.pill-bar i {
-  display: block;
-  height: 100%;
-  width: 0%;
-  background: var(--accent);
-}
-.pill.active .pill-bar i {
-  animation: progress var(--dur, 5500ms) linear forwards;
-}
-.carousel.paused .pill.active .pill-bar i {
-  animation-play-state: paused;
-}
-@keyframes progress {
-  from { width: 0%; }
-  to { width: 100%; }
-}
-
-/* Training / Cockpit section */
-.training-sec {
-  border-top: 1px solid var(--line);
-}
-.cockpit-stage {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.68fr);
-  gap: 1.5rem;
-  align-items: center;
-}
-.cockpit-screen {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  border-radius: 18px;
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
-}
-.cockpit-screen img,
-.phone-screen img {
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0.55;
+  transition: opacity 240ms var(--ease-out);
 }
-.phone-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.9rem;
+.thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, oklch(0.155 0.008 160 / 0.92) 0%, oklch(0.155 0.008 160 / 0.35) 55%, transparent 100%);
 }
-.phone-frame {
-  width: min(100%, 248px);
-  padding: 10px;
-  border-radius: 30px;
-  background: #141916;
-  border: 1px solid var(--line-hi);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-}
-.phone-screen {
-  position: relative;
-  aspect-ratio: 9 / 19.2;
-  border-radius: 22px;
+.thumb-label { position: absolute; inset: auto 0 0 0; z-index: var(--z-base); padding: 0.6rem 0.7rem 0.75rem; }
+.thumb b, .thumb-label span {
+  display: block;
+  white-space: nowrap;
   overflow: hidden;
-  background: #0b0f0d;
+  text-overflow: ellipsis;
 }
-.phone-cap {
-  margin: 0;
-  max-width: 28ch;
-  text-align: center;
-  font-size: 0.84rem;
-  color: var(--muted);
+.thumb b { font-size: 0.82rem; font-weight: 600; line-height: 1.25; color: var(--muted); transition: color 200ms var(--ease-out); }
+.thumb-label span { font-size: 0.72rem; color: var(--dim); }
+.thumb.active { border-color: var(--accent); }
+.thumb.active img { opacity: 1; }
+.thumb.active b { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .thumb:not(.active):hover { border-color: var(--line-hi); }
+  .thumb:hover img { opacity: 0.85; }
+  .thumb:hover b { color: var(--ink); }
 }
-.stats-sec {
-  padding-top: clamp(2rem, 4vw, 3rem);
+.thumb-bar, .tab-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; overflow: hidden; z-index: var(--z-base); }
+.thumb-bar i, .tab-bar i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.thumb.active .thumb-bar i { animation: progress var(--dur, 5500ms) linear forwards; }
+.paused .active .thumb-bar i, .paused .active .tab-bar i { animation-play-state: paused; }
+@keyframes progress { to { transform: scaleX(1); } }
+/* The strip always spans the stage, so narrow thumbnails shed their words: the subtitle first,
+   then the title (the caption above already names the place). */
+@container (max-width: 120px) { .thumb-label span { display: none; } .thumb-label { padding: 0.45rem 0.5rem 0.6rem; } }
+@container (max-width: 84px) { .thumb-label { display: none; } }
+
+/* Heading on the left, its descriptions opposite, full-width media below */
+.sec-split {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1.5rem clamp(2rem, 5vw, 4rem);
+  margin-bottom: clamp(1.5rem, 3vw, 2.25rem);
 }
-.stats-pills {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.65rem;
-  margin-top: 0.85rem;
-}
-.stats-frame {
-  position: relative;
+.sec-split .sec-head { margin-bottom: 0; }
+
+/* Training: overlapping HUD and phone */
+.sec-aside { margin: 0; max-width: 30rem; color: var(--muted); font-size: 1.06rem; text-wrap: pretty; }
+.cockpit { position: relative; padding: 0 7% 8% 0; }
+.cockpit-screen {
+  box-shadow: 0 24px 64px oklch(0.08 0.01 160 / 0.5);
   aspect-ratio: 16 / 9;
-  border-radius: 18px;
+  border-radius: var(--r-media);
   overflow: hidden;
   background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
+}
+.cockpit-screen img, .phone-screen img { width: 100%; height: 100%; object-fit: cover; }
+.phone-frame {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20%;
+  min-width: 120px;
+  padding: 7px;
+  border-radius: 28px;
+  background: oklch(0.12 0.006 160);
+  box-shadow: 0 0 0 1px var(--line-hi), 0 18px 40px oklch(0.08 0.01 160 / 0.6);
+}
+.phone-screen { aspect-ratio: 9 / 19.2; border-radius: 22px; overflow: hidden; background: var(--bg); }
+
+/* Stats: full-width image, tabs opposite the heading */
+.stats-frame {
+  box-shadow: 0 24px 64px oklch(0.08 0.01 160 / 0.5);
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-media);
+  overflow: hidden;
+  background: var(--surface);
 }
 .stats-frame img {
   position: absolute;
@@ -523,90 +472,85 @@ section { padding: clamp(3.75rem, 7vw, 6rem) 0; }
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 420ms ease;
+  transition: opacity 500ms var(--ease-out);
 }
 .stats-frame img.active { opacity: 1; }
-.stats-carousel.paused .pill.active .pill-bar i { animation-play-state: paused; }
+.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 13rem)); gap: 0.35rem; }
+.tab {
+  position: relative;
+  overflow: hidden;
+  padding: 0.85rem 1rem 1rem;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 200ms var(--ease-out);
+}
+.tab.active { background: var(--accent-tint); }
+.tab b { display: block; font-weight: 600; color: var(--muted); transition: color 200ms var(--ease-out); }
+.tab span:not(.tab-bar) { display: block; margin-top: 0.2rem; font-size: 0.9rem; color: var(--dim); }
+.tab.active b { color: var(--ink); }
+.tab.active .tab-bar i { animation: progress var(--dur, 6500ms) linear forwards; }
+@media (hover: hover) and (pointer: fine) { .tab:hover { background: oklch(0.95 0.012 85 / 0.05); } .tab.active:hover { background: var(--accent-tint); } .tab:hover b { color: var(--ink); } }
 
-/* Sunset Finale */
+/* Finale: the original's dimmed sunset under a deep oval vignette, centred */
 .finale {
   position: relative;
-  padding: clamp(5.5rem, 11vw, 8.5rem) 0;
+  padding: clamp(5rem, 10vw, 8rem) 0;
   text-align: center;
-  overflow: hidden;
   isolation: isolate;
+  overflow: hidden;
 }
-.finale-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.44;
-  z-index: -2;
-}
+.finale-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.44; z-index: -2; }
 .finale-scrim {
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(to bottom, var(--bg) 0%, rgba(10, 14, 12, 0.72) 14%, rgba(10, 14, 12, 0.12) 34%, rgba(10, 14, 12, 0.12) 66%, rgba(10, 14, 12, 0.72) 86%, var(--bg) 100%),
-    radial-gradient(ellipse 68% 58% at 50% 50%, rgba(10, 14, 12, 0.15) 0%, rgba(10, 14, 12, 0.48) 48%, rgba(10, 14, 12, 0.88) 78%, var(--bg) 100%);
   z-index: -1;
+  background:
+    linear-gradient(to bottom, var(--bg) 0%, oklch(0.14 0.004 160 / 0.72) 14%, oklch(0.14 0.004 160 / 0.12) 34%, oklch(0.14 0.004 160 / 0.12) 66%, oklch(0.14 0.004 160 / 0.72) 86%, var(--bg) 100%),
+    radial-gradient(ellipse 68% 58% at 50% 50%, oklch(0.14 0.004 160 / 0.15) 0%, oklch(0.14 0.004 160 / 0.48) 48%, oklch(0.14 0.004 160 / 0.88) 78%, var(--bg) 100%);
 }
-.finale h2 {
-  margin: 0.35rem 0 0.85rem;
-  font: 500 clamp(2.6rem, 5.5vw, 4.4rem)/0.98 var(--display);
-  font-variation-settings: "opsz" 72, "SOFT" 40;
-}
-.finale p {
-  margin: 0 auto 1.75rem;
-  max-width: 48ch;
-  color: rgba(243, 241, 234, 0.84);
-}
-.finale-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.75rem;
-}
+.finale h2 { margin: 0 0 0.85rem; font-size: clamp(2.6rem, 5.5vw, 4.4rem); line-height: 1; }
+.finale p { margin: 0 auto 1.75rem; max-width: 48ch; color: oklch(0.95 0.012 85 / 0.84); font-size: 1.08rem; }
+.finale-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; }
 
 /* Footer */
-footer {
-  border-top: 1px solid var(--line);
-  padding: 1.75rem 0;
-  color: var(--dim);
-  font-size: 0.84rem;
-}
-footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
-footer p { margin: 0; }
+footer { border-top: 1px solid var(--line); padding: 2rem 0; color: var(--dim); font-size: 0.86rem; }
+footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1rem 2rem; flex-wrap: wrap; }
+footer p { margin: 0; max-width: 70ch; }
+.foot-links { display: flex; gap: 1.25rem; }
 footer a { text-decoration: none; color: var(--muted); }
 footer a:hover { color: var(--ink); }
 
-/* Teaser Modal */
+/* Reveal on scroll */
+.reveal { opacity: 0; transform: translateY(16px); transition: opacity 600ms var(--ease-out), transform 600ms var(--ease-out); }
+.reveal.in { opacity: 1; transform: none; }
+
+/* Teaser modal */
 dialog#teaser-modal {
   max-width: min(92vw, 1120px);
   width: 100%;
   padding: 0;
-  border: 1px solid var(--line-hi);
-  border-radius: 16px;
-  background: #000;
+  border: 0;
+  border-radius: var(--r-media);
+  background: oklch(0.1 0.005 160);
   color: var(--ink);
   overflow: visible;
-  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.75);
 }
-dialog#teaser-modal::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: blur(8px); }
-dialog#teaser-modal video { width: 100%; border-radius: 16px; }
+dialog::backdrop { background: oklch(0.1 0.006 160 / 0.84); backdrop-filter: blur(8px); }
+dialog#teaser-modal video { width: 100%; border-radius: var(--r-media); }
 .modal-close {
   position: absolute;
-  top: -48px;
+  top: -50px;
   right: 0;
   min-height: 38px;
-  padding: 0 1rem;
-  border-radius: 999px;
-  background: rgba(18, 24, 21, 0.9);
+  padding: 0 0.9rem;
+  border-radius: var(--r-control);
+  background: var(--surface);
   border: 1px solid var(--line-hi);
   color: var(--ink);
-  font: 500 0.84rem/1 var(--text);
+  font: 500 0.86rem/1 var(--sans);
   cursor: pointer;
 }
 .modal-close:hover { background: var(--surface-2); }
@@ -618,17 +562,16 @@ dialog#win-steps {
   overflow-y: auto;
   padding: clamp(1.25rem, 3.5vw, 2rem);
   border: 1px solid var(--line-hi);
-  border-radius: 16px;
+  border-radius: var(--r-media);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.75);
 }
-dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: blur(8px); }
 #win-steps .steps-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+#win-steps .steps-kicker { margin: 0; font: 400 0.82rem/1.3 var(--mono); color: var(--muted); }
 #win-steps .steps-x {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-control);
   border: 1px solid var(--line-hi);
   background: var(--surface-2);
   color: var(--muted);
@@ -637,56 +580,35 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
   cursor: pointer;
   flex-shrink: 0;
 }
-#win-steps .steps-x:hover { color: var(--ink); border-color: rgba(243, 241, 234, 0.4); }
-#win-steps h2 { margin: 0.3rem 0 0.4rem; font: 600 clamp(1.35rem, 3.5vw, 1.7rem)/1.2 var(--display); }
-#win-steps h2:focus { outline: none; } /* focused on open, so the steps start at the top */
-#win-steps .lede { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.94rem; }
+#win-steps .steps-x:hover { color: var(--ink); border-color: var(--ink); }
+#win-steps h2 { margin: 0.4rem 0 0.4rem; font-size: clamp(1.4rem, 3.5vw, 1.8rem); line-height: 1.15; }
+#win-steps h2:focus:not(:focus-visible) { outline: none; } /* focused on open, so the steps start at the top */
+#win-steps .lede { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.95rem; }
 #win-steps ol {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.9rem;
+  gap: 1.25rem;
   counter-reset: step;
 }
-#win-steps li {
-  counter-increment: step;
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
-}
+#win-steps li { counter-increment: step; display: flex; flex-direction: column; gap: 0.65rem; }
 #win-steps .step-shot {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 10;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  border-radius: 6px;
   overflow: hidden;
   background: #14191e;
 }
 #win-steps .step-shot svg { width: 100%; height: 100%; display: block; }
-#win-steps .step-title { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; font-weight: 600; }
-#win-steps .step-title::before {
-  content: counter(step);
-  width: 1.45rem;
-  height: 1.45rem;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  background: var(--accent);
-  color: var(--bg);
-  font: 700 0.78rem/1 var(--text);
-}
-#win-steps li p { margin: 0; color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
+#win-steps .step-title { display: flex; align-items: baseline; gap: 0.5rem; font-size: 0.98rem; font-weight: 600; }
+#win-steps .step-title::before { content: counter(step); font: 500 0.85rem/1 var(--mono); color: var(--accent); }
+#win-steps li p { margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.45; }
 #win-steps .ui {
   display: inline-block;
-  padding: 0.04rem 0.4rem;
+  padding: 0.04rem 0.35rem;
   border: 1px solid var(--line-hi);
   border-radius: 4px;
   background: var(--surface-2);
@@ -694,31 +616,34 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
   font-size: 0.88em;
   white-space: nowrap;
 }
-#win-steps .why { margin: 1.1rem 0 0; color: var(--dim); font-size: 0.83rem; line-height: 1.5; }
+#win-steps .why { margin: 1.25rem 0 0; color: var(--dim); font-size: 0.84rem; line-height: 1.5; }
 #win-steps .why a { color: var(--muted); }
-#win-steps .steps-foot { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; margin-top: 1.1rem; }
-#win-steps .retry { color: var(--muted); font-size: 0.88rem; }
-@media (max-width: 720px) {
-  #win-steps ol { grid-template-columns: minmax(0, 1fr); }
-}
+#win-steps .steps-foot { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; margin-top: 1.25rem; }
+#win-steps .retry { color: var(--muted); font-size: 0.9rem; }
 
 /* Responsive */
 @media (max-width: 960px) {
-  .carousel-pills { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .cockpit-stage { grid-template-columns: minmax(0, 1fr); }
-  .sec-head { flex-direction: column; align-items: flex-start; }
+  .sec-split { flex-direction: column; align-items: stretch; }
+  .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
+  .tabs { grid-template-columns: minmax(0, 1fr); }
   .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat { border-right: 0; border-bottom: 1px solid var(--line); padding: 0.8rem 0; }
-  .hero-grid { flex-direction: column; align-items: flex-start; }
-  .carousel-pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stats-pills { grid-template-columns: minmax(0, 1fr); }
-  .carousel-caption { flex-direction: column; align-items: flex-start; }
+  .stat, .stat:first-child, .stat:last-child { border-right: 0; border-bottom: 1px solid var(--line); padding: 0.8rem 0; }
+  .hero-grid { flex-direction: column; align-items: stretch; }
+  .hero-copy { max-width: none; }
+  .loop-toggle { align-self: flex-start; }
+  .stage { aspect-ratio: 4 / 5; }
+  .stage-caption { flex-direction: column; align-items: flex-start; gap: 1rem; }
+  .phone-frame { right: 0; width: 34%; min-width: 0; }
+  #win-steps ol { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .reveal { opacity: 1; transform: none; }
+  .slide, .stats-frame img { transition: opacity 200ms linear; transform: none; }
+  .thumb-bar, .tab-bar { display: none; }
+  .btn:active, .arrow-btn:active, .install-copy:active { transform: none; }
 }
 </style>
 </head>
@@ -730,6 +655,7 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
     <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
   </div>
 </nav>
+<span id="nav-sentinel" aria-hidden="true" style="position:absolute;top:36px;height:1px;width:1px"></span>
 
 <header class="hero" id="top">
   <video class="hero-video" id="hero-loop" autoplay muted loop playsinline preload="auto" poster="img/hero-poster.jpg"
@@ -738,45 +664,39 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
   </video>
   <div class="hero-scrim" aria-hidden="true"></div>
 
-  <div class="hero-content">
-    <div class="wrap hero-grid">
-      <div class="hero-copy">
-        <span class="eyebrow">Unreal Engine 5 · Free &amp; Open Source</span>
-        <h1>An open world to ride indoors.</h1>
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1>An open world to ride indoors.</h1>
 
-        <!-- Linux primary: curl | sh front and center -->
-        <div id="hero-linux">
-          <div class="install-bar" role="region" aria-label="Linux install command">
-            <code data-install-cmd>curl -fsSL https://veloverse.app/install.sh | sh</code>
-            <button class="install-copy" type="button" data-copy-btn>Copy</button>
-          </div>
-          <div class="hero-actions">
-            <button class="btn btn-glass" type="button" data-open-teaser>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-              Watch trailer
-            </button>
-            <span class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">Download for Windows</a></span>
-          </div>
+      <!-- Linux primary: curl | sh front and center -->
+      <div id="hero-linux">
+        <div class="install-bar" role="region" aria-label="Linux install command">
+          <code data-install-cmd>curl -fsSL https://veloverse.app/install.sh | sh</code>
+          <button class="install-copy" type="button" data-copy-btn>Copy</button>
         </div>
-
-        <!-- Windows primary: big primary Download button, no curl pipe -->
-        <div id="hero-windows" hidden>
-          <div class="hero-actions" style="margin-top:0">
-            <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
-              Download for Windows
-            </a>
-            <button class="btn btn-glass" type="button" data-open-teaser>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-              Watch trailer
-            </button>
-            <span class="hero-alt">Windows 10/11 (x64) · <button type="button" id="show-linux">Install on Linux</button></span>
-          </div>
+        <div class="hero-actions">
+          <button class="btn btn-glass" type="button" data-open-teaser>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+            Watch trailer
+          </button>
+          <span class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">Download for Windows</a></span>
         </div>
       </div>
 
-      <button class="loop-toggle" type="button" id="loop-toggle" aria-pressed="false">Pause loop</button>
+      <!-- Windows primary: big primary Download button, no curl pipe -->
+      <div id="hero-windows" hidden>
+        <div class="hero-actions" style="margin-top:0">
+          <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">Download for Windows</a>
+          <button class="btn btn-glass" type="button" data-open-teaser>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+            Watch trailer
+          </button>
+          <span class="hero-alt">Windows 10/11 (x64) · <button type="button" id="show-linux">Install on Linux</button></span>
+        </div>
+      </div>
     </div>
+
+    <button class="loop-toggle" type="button" id="loop-toggle" aria-pressed="false">Pause loop</button>
   </div>
 
   <div class="telemetry">
@@ -792,16 +712,13 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
 <main>
   <section id="world">
     <div class="wrap">
-      <div class="sec-head">
-        <div>
-          <span class="eyebrow">The Archipelago</span>
-          <h2>A world built to ride.</h2>
-        </div>
-        <p>Choose from eight built-in routes (forward or reverse), take any junction turn on the fly, or lay out your own loops in the custom route builder.</p>
+      <div class="sec-head reveal">
+        <p class="kicker">The Archipelago</p>
+        <h2>A world built to ride.</h2>
       </div>
 
-      <div class="carousel" id="carousel">
-        <div class="carousel-stage">
+      <div class="carousel reveal" id="carousel">
+        <div class="stage">
           <img class="slide active" src="img/coast-descent.jpg" alt="Two-lane coastal road curving above the bay with white guardrail and lush grass">
           <img class="slide" src="img/lakefront-1600.jpg" alt="Harbor Isle lakefront trail along the water with skyline and park trees" loading="lazy">
           <img class="slide" src="img/mood-forest.jpg" alt="Greenwood forest road lined with wildflowers and sunlit broadleaf trees" loading="lazy">
@@ -809,102 +726,91 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
           <img class="slide" src="img/moor-1600.jpg" alt="The Moor dirt road winding past wildflowers, boulders, and coastal bluffs" loading="lazy">
           <img class="slide" src="img/frostholm-1600.jpg" alt="Dark plowed road curving between deep snowbanks and frosted pines in Frostholm" loading="lazy">
           <img class="slide" src="img/mood-rain.jpg" alt="Rain falling over wet reflective coastal asphalt with puddles" loading="lazy">
-          <div class="carousel-scrim" aria-hidden="true"></div>
-          <div class="carousel-caption">
-            <div>
-              <span class="eyebrow" id="cap-tag">Harbor Isle · Coast</span>
+          <div class="stage-scrim" aria-hidden="true"></div>
+          <div class="stage-caption">
+            <div aria-live="polite">
+              <span class="cap-tag" id="cap-tag">Harbor Isle</span>
               <h3 id="cap-title">The Coast</h3>
               <p id="cap-desc">Big Sur-style cliffs, guardrails, and sweeping ocean descents connecting Harbor Isle to the outer islands.</p>
             </div>
-            <div class="carousel-arrows">
-              <button class="arrow-btn" type="button" id="prev-slide" aria-label="Previous screenshot">&#8592;</button>
-              <button class="arrow-btn" type="button" id="next-slide" aria-label="Next screenshot">&#8594;</button>
+            <div class="arrows">
+              <button class="arrow-btn" type="button" id="prev-slide" aria-label="Previous place">&larr;</button>
+              <button class="arrow-btn" type="button" id="next-slide" aria-label="Next place">&rarr;</button>
             </div>
           </div>
         </div>
-
-        <div class="carousel-pills" id="carousel-pills" role="tablist" aria-label="Screenshots"></div>
+        <div class="thumbs" id="carousel-pills" role="tablist" aria-label="Places in the world"></div>
       </div>
     </div>
   </section>
 
-  <section class="training-sec" id="training">
+  <section id="training">
     <div class="wrap">
+    <div class="sec-split reveal">
       <div class="sec-head">
-        <div>
-          <span class="eyebrow">Smart Trainer &amp; Zero-Install Companion App</span>
-          <h2>Structured ERG workouts.</h2>
-        </div>
-        <p>Pair Bluetooth FTMS trainers and heart-rate straps directly, or bridge through your phone over Wi-Fi as a stem-mounted bike computer with ZWO/MRC workouts and live interval controls.</p>
+        <p class="kicker">Smart Trainer &amp; Zero-Install Companion App</p>
+        <h2>Structured ERG workouts.</h2>
       </div>
-
-      <div class="cockpit-stage">
+      <p class="sec-aside">Pair Bluetooth FTMS trainers and heart-rate straps directly, or through the zero-install phone companion app.</p>
+    </div>
+    <div class="training">
+      <div class="cockpit reveal">
         <div class="cockpit-screen">
           <img src="img/hud-workout.jpg" alt="Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown" loading="lazy">
         </div>
-        <div class="phone-col">
-          <div class="phone-frame">
-            <div class="phone-screen">
-              <img src="img/phone_workout.jpg" alt="Phone companion in Sweet Spot workout mode with interval blocks, intensity controls, and ERG toggle" loading="lazy">
-            </div>
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <img src="img/phone_workout.jpg" alt="Phone companion in Sweet Spot workout mode with interval blocks, intensity controls, and ERG toggle" loading="lazy">
           </div>
-          <p class="phone-cap">Zero-install companion app — Wi-Fi bike computer, ERG remote, and Bluetooth bridge for trainers and HR straps.</p>
         </div>
       </div>
     </div>
+    </div>
   </section>
 
-  <section class="stats-sec" id="stats">
-    <div class="wrap">
+  <section id="stats">
+    <div class="wrap" id="stats-carousel">
+    <div class="sec-split reveal">
       <div class="sec-head">
-        <div>
-          <span class="eyebrow">Built-In Training Analytics</span>
-          <h2>Track your progress.</h2>
-        </div>
-        <p>Every ride feeds a local analytics dashboard with weekly distance, power curve, 90-day fitness and form, aerobic decoupling, W/kg radar profile, climb PR ghosts, and direct Strava / FIT / GPX export — no subscription or cloud lock-in.</p>
+        <p class="kicker">Built-In Training Analytics</p>
+        <h2>Track your progress.</h2>
       </div>
-
-      <div class="stats-carousel" id="stats-carousel">
-        <div class="stats-frame">
-          <img class="active" data-stats-img="overview" src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats Overview dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
-          <img data-stats-img="advanced" src="img/stats-advanced.jpg" alt="In-game Veloverse Advanced Stats dashboard showing Aerobic decoupling trend, Efficiency Factor, Variability Index, 5-axis W/kg sprinter radar web, and 3-zone intensity distribution" loading="lazy">
-          <img data-stats-img="ride" src="img/ride-summary.jpg" alt="In-game Veloverse post-ride summary for Vael Loop showing Power, Heart Rate, Cadence, and Elevation traces, Z1 to Z7 power zones, HR zones, cadence histogram, climb PRs, and Strava upload" loading="lazy">
-        </div>
-
-        <div class="stats-pills" role="tablist" aria-label="Stats dashboard views">
-          <button class="pill active" type="button" role="tab" aria-selected="true" data-stats-tab="overview" style="--dur:6500ms">
-            <b>Overview</b>
-            <span>Weekly distance · Power curve · Fitness &amp; form</span>
-            <span class="pill-bar"><i></i></span>
-          </button>
-          <button class="pill" type="button" role="tab" aria-selected="false" data-stats-tab="advanced" style="--dur:6500ms">
-            <b>Advanced</b>
-            <span>Aerobic decoupling · EF · W/kg radar · 3-zone</span>
-            <span class="pill-bar"><i></i></span>
-          </button>
-          <button class="pill" type="button" role="tab" aria-selected="false" data-stats-tab="ride" style="--dur:6500ms">
-            <b>Ride summary</b>
-            <span>4-track telemetry · Z1–Z7 zones · Strava &amp; GPX</span>
-            <span class="pill-bar"><i></i></span>
-          </button>
-        </div>
+      <div class="tabs" role="tablist" aria-label="Stats dashboard views">
+        <button class="tab active" type="button" role="tab" aria-selected="true" data-stats-tab="overview" style="--dur:6500ms">
+          <b>Overview</b>
+          <span>Weekly distance, power curve, fitness and form</span>
+          <span class="tab-bar"><i></i></span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-stats-tab="advanced" style="--dur:6500ms">
+          <b>Advanced</b>
+          <span>Decoupling, W/kg radar, intensity</span>
+          <span class="tab-bar"><i></i></span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-stats-tab="ride" style="--dur:6500ms">
+          <b>Ride summary</b>
+          <span>Power, heart rate, cadence and zones</span>
+          <span class="tab-bar"><i></i></span>
+        </button>
       </div>
+    </div>
+    <div class="stats">
+      <div class="stats-frame reveal">
+        <img class="active" data-stats-img="overview" src="img/stats-dashboard.jpg" alt="In-game Veloverse Stats Overview dashboard showing weekly distance bar chart, 90-day power curve with FTP line, fitness and form graph, regions ridden, and timed climb bests" loading="lazy">
+        <img data-stats-img="advanced" src="img/stats-advanced.jpg" alt="In-game Veloverse Advanced Stats dashboard showing Aerobic decoupling trend, Efficiency Factor, Variability Index, 5-axis W/kg sprinter radar web, and 3-zone intensity distribution" loading="lazy">
+        <img data-stats-img="ride" src="img/ride-summary.jpg" alt="In-game Veloverse post-ride summary for Vael Loop showing Power, Heart Rate, Cadence, and Elevation traces, Z1 to Z7 power zones, HR zones, cadence histogram, climb PRs, and Strava upload" loading="lazy">
+      </div>
+    </div>
     </div>
   </section>
 
   <section class="finale">
     <img class="finale-bg" src="img/mood-sunset.jpg" alt="" aria-hidden="true" loading="lazy">
     <div class="finale-scrim" aria-hidden="true"></div>
-    <div class="wrap">
-      <span class="eyebrow">Free &amp; Open Source</span>
+    <div class="wrap reveal">
       <h2>Ride Veloverse.</h2>
-      <p>MIT licensed with no subscriptions. Ride on Linux or Windows with a Bluetooth smart trainer or keyboard.</p>
+      <p>Free and open-source with no subscriptions.</p>
       <div class="finale-actions">
         <a class="btn btn-primary" href="#top" id="finale-download">Get Veloverse</a>
-        <button class="btn btn-glass" type="button" data-open-teaser>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-          Watch trailer
-        </button>
         <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
       </div>
     </div>
@@ -914,7 +820,7 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
 <footer>
   <div class="wrap">
     <p>Veloverse is free and open source under the MIT license. Megascans and Fab content are governed by their own licenses and are not in the repository.</p>
-    <div style="display:flex;gap:1.25rem;align-items:center">
+    <div class="foot-links">
       <a href="install.sh">install.sh</a>
       <a href="privacy.html">Privacy</a>
       <a href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
@@ -933,7 +839,7 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
 <dialog id="win-steps" aria-labelledby="win-steps-title">
   <div class="steps-head">
     <div>
-      <span class="eyebrow">Downloading Veloverse-Setup.exe</span>
+      <p class="steps-kicker">Downloading Veloverse-Setup.exe</p>
       <h2 id="win-steps-title" tabindex="-1" autofocus>Installing on Windows</h2>
     </div>
     <button class="steps-x" type="button" data-close-win-steps aria-label="Close">&times;</button>
@@ -1004,11 +910,16 @@ dialog#win-steps::backdrop { background: rgba(6, 9, 8, 0.84); backdrop-filter: b
 </dialog>
 
 <script>
-// Sticky nav
+// Sticky nav: blurred once the page leaves the top
 const nav = document.getElementById("nav");
-const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 36);
-window.addEventListener("scroll", onScroll, { passive: true });
-onScroll();
+new IntersectionObserver(([e]) => nav.classList.toggle("scrolled", !e.isIntersecting))
+  .observe(document.getElementById("nav-sentinel"));
+
+// Reveal sections as they enter
+const revealIO = new IntersectionObserver(entries => entries.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add("in"); revealIO.unobserve(e.target); }
+}), { rootMargin: "0px 0px -8% 0px" });
+document.querySelectorAll(".reveal").forEach(el => revealIO.observe(el));
 
 // Hero loop playback & reduced motion
 const heroLoop = document.getElementById("hero-loop");
@@ -1031,9 +942,12 @@ reducedMotion.addEventListener("change", syncHeroLoop);
 syncHeroLoop();
 
 // Copy install command buttons
-document.querySelectorAll("[data-copy-btn]").forEach(btn => {
-  btn.addEventListener("click", async () => {
-    const cmd = btn.closest(".install-bar").querySelector("[data-install-cmd]").textContent;
+// Copy the install command: the whole bar is the click target, the button is the keyboard one
+document.querySelectorAll(".install-bar").forEach(bar => {
+  const btn = bar.querySelector("[data-copy-btn]");
+  const cmd = bar.querySelector("[data-install-cmd]").textContent;
+  bar.addEventListener("click", async () => {
+    if (String(getSelection()).length) return; // let people select the text by hand
     try {
       await navigator.clipboard.writeText(cmd);
       btn.textContent = "Copied!";
@@ -1046,13 +960,13 @@ document.querySelectorAll("[data-copy-btn]").forEach(btn => {
 
 // Auto-progressing screenshot carousel
 const SLIDES = [
-  { tag: "Harbor Isle · Coast", title: "The Coast", sub: "Cliffs & sea", desc: "Big Sur-style cliffs, guardrails, and sweeping ocean descents connecting Harbor Isle to the outer islands." },
-  { tag: "Harbor Isle · City", title: "Lakefront & 606", sub: "Urban trails", desc: "Waterfront bike paths, elevated rail-trail viaducts, and downtown skyline views inspired by Chicago." },
+  { tag: "Harbor Isle", title: "The Coast", sub: "Cliffs & sea", desc: "Big Sur-style cliffs, guardrails, and sweeping ocean descents connecting Harbor Isle to the outer islands." },
+  { tag: "Harbor Isle", title: "Lakefront & 606", sub: "Urban trails", desc: "Waterfront bike paths, elevated rail-trail viaducts, and downtown skyline views inspired by Chicago." },
   { tag: "Greenwood", title: "Greenwood Forest", sub: "Broadleaf canopy", desc: "Dense pine and broadleaf woods lined with wildflowers and punchy forest rollers." },
   { tag: "Vael", title: "Vael Alpine", sub: "Mountain cols", desc: "Long alpine climbs through sunlit pine valleys up toward towering snowy peaks." },
   { tag: "The Moor", title: "Moor & Sea Cliffs", sub: "Coastal heath", desc: "Open rolling heathland, boulders, wind turbines, and sheer coastal cliffs above the bay." },
   { tag: "Frostholm", title: "Frostholm Pass", sub: "Snow climbs", desc: "Plowed winter roads carving through deep snowbanks, frosted pines, and falling snow." },
-  { tag: "Atmosphere", title: "Dynamic Weather", sub: "Rain & golden hour", desc: "Ride through sunlit midday, golden-hour bridge crossings, rain-slicked roads, and warm bay sunsets." }
+  { tag: "All islands", title: "Dynamic Weather", sub: "Rain & golden hour", desc: "Ride through sunlit midday, golden-hour bridge crossings, rain-slicked roads, and warm bay sunsets." }
 ];
 
 const DURATION = 5500;
@@ -1070,15 +984,15 @@ let paused = false;
 SLIDES.forEach((s, i) => {
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "pill" + (i === 0 ? " active" : "");
+  btn.className = "thumb" + (i === 0 ? " active" : "");
   btn.setAttribute("role", "tab");
   btn.setAttribute("aria-selected", String(i === 0));
   btn.style.setProperty("--dur", DURATION + "ms");
-  btn.innerHTML = `<b>${s.title}</b><span>${s.sub}</span><span class="pill-bar"><i></i></span>`;
+  btn.innerHTML = `<img src="${slideEls[i].getAttribute("src")}" alt="" loading="lazy"><span class="thumb-label"><b>${s.title}</b><span>${s.sub}</span></span><span class="thumb-bar"><i></i></span>`;
   btn.addEventListener("click", () => go(i, true));
   pillsEl.appendChild(btn);
 });
-const pillEls = [...pillsEl.querySelectorAll(".pill")];
+const pillEls = [...pillsEl.querySelectorAll(".thumb")];
 
 function schedule() {
   clearTimeout(timer);
