@@ -319,7 +319,9 @@ section { padding: clamp(3rem, 6vw, 5rem) 0; }
   object-fit: cover;
   opacity: 0;
   transform: scale(1.02);
-  transition: opacity 700ms var(--ease-out), transform 1200ms var(--ease-out);
+  transition: opacity 600ms var(--ease-out), transform 900ms var(--ease-out);
+  will-change: opacity, transform;
+  pointer-events: none;
 }
 .slide.active { opacity: 1; transform: none; }
 .stage-scrim {
@@ -346,9 +348,7 @@ section { padding: clamp(3rem, 6vw, 5rem) 0; }
   height: 44px;
   border-radius: 50%;
   border: 1px solid var(--line-hi);
-  background: oklch(0.155 0.008 160 / 0.6);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: oklch(0.155 0.008 160 / 0.72);
   display: grid;
   place-items: center;
   font-size: 1.1rem;
@@ -1016,6 +1016,8 @@ function go(idx, restartAnim) {
   capTag.textContent = s.tag;
   capTitle.textContent = s.title;
   capDesc.textContent = s.desc;
+  // Decode the next slide ahead of time so its first fade-in doesn't hitch
+  slideEls[(current + 1) % SLIDES.length].decode?.().catch(() => {});
   schedule();
 }
 
@@ -1029,6 +1031,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") go(current - 1, true);
   if (e.key === "ArrowRight") go(current + 1, true);
 });
+slideEls[1].decode?.().catch(() => {});
 schedule();
 
 // Auto-progressing Stats Overview / Advanced carousel
