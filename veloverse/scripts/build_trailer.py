@@ -281,11 +281,11 @@ SHOTS: list[Shot] = [
 
 # The landing page's background loop (docs/media/hero-loop.mp4): six calm takes of the teaser's
 # shots, with no title, story text or HUD: the evening bridge, Greenwood and the lakefront from the
-# bars, the coast's S-bend, the coast road above the sea stacks (the site's Coast still), and the
-# lighthouse sunset, which dissolves back into the bridge. The chase takes hold 3.4 s on screen
-# and the rest 2.6 s (the user, 12 Dec: the third-person ones are the coolest). Each take is
-# captured a crossfade longer, and the last dissolves into the first take's opening frames, so the
-# end joins the start without a seam: 3 x 3.4 s + 3 x 2.6 s = 18 s.
+# bars, the coast road above the sea stacks (the site's Coast still) and the S-bend just below it,
+# and the lighthouse sunset, which dissolves back into the bridge. The chase takes hold 3.4 s on
+# screen and the rest 2.6 s (the user, 12 Dec: the third-person ones are the coolest). Each take
+# is captured a crossfade longer, and the last dissolves into the first take's opening frames, so
+# the end joins the start without a seam: 3 x 3.4 s + 3 x 2.6 s = 18 s.
 HERO_XFADE = 0.4
 HERO_TAKE = 2.6 + HERO_XFADE
 HERO_CHASE = 3.4 + HERO_XFADE
@@ -296,10 +296,6 @@ HERO_TAKES: dict[str, dict] = {
     "02_bridge_eve": {"seconds": HERO_CHASE},
     "03_cockpit_green": {},
     "04_mc_lakefront": {},
-    # Three seconds later than the teaser, the rider is at about 44 km/h on the exit of the
-    # right-hander and takes the left flick at 19.68 km (R 80 m) through the take, on the
-    # teaser's motion Medium (High rolled the bike too far here, the user, 12 Dec).
-    "10_coast_descent": {"seconds": HERO_CHASE, "settle_sec": 15.0},
     # The site's Coast still (docs/img/coast-descent.jpg): the right-hander at 19.575 km with the
     # sea stacks ahead. A 100 m run-up at 450 W brings the rider into it faster than the teaser,
     # so the bike leans further (the user, 12 Dec: more lean), on the same motion Medium. The
@@ -316,6 +312,10 @@ HERO_TAKES: dict[str, dict] = {
             "-RideFtp=": "-RideFtp=500",
         },
     },
+    # Three seconds later than the teaser, the rider is at about 44 km/h on the exit of the
+    # right-hander and takes the left flick at 19.68 km (R 80 m) through the take, on the
+    # teaser's motion Medium (High rolled the bike too far here, the user, 12 Dec).
+    "10_coast_descent": {"seconds": HERO_CHASE, "settle_sec": 15.0},
     "15_finale_lighthouse": {},
 }
 
