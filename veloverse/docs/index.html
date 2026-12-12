@@ -318,12 +318,11 @@ section { padding: clamp(3rem, 6vw, 5rem) 0; }
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transform: scale(1.02);
-  transition: opacity 600ms var(--ease-out), transform 900ms var(--ease-out);
-  will-change: opacity, transform;
+  transition: opacity 600ms var(--ease-out);
+  will-change: opacity;
   pointer-events: none;
 }
-.slide.active { opacity: 1; transform: none; }
+.slide.active { opacity: 1; }
 .stage-scrim {
   position: absolute;
   inset: 0;
