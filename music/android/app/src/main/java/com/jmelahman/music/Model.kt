@@ -3,6 +3,8 @@ package com.jmelahman.music
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
@@ -67,6 +69,20 @@ class Model(app: Application) : AndroidViewModel(app) {
         private set
     var loadError by mutableStateOf<String?>(null)
         private set
+
+    // Whether the server was out of reach at the last read, so the app
+    // is showing the phone's copy (Offline) and plays only what is saved.
+    var offline by mutableStateOf(false)
+        private set
+
+    // Comes back from offline as soon as the phone gets a network, such
+    // as the tailnet coming up.
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            viewModelScope.launch { if (offline) reload() }
+        }
+    }
+
     var stack by mutableStateOf<List<Screen>>(listOf(Screen.Home))
         private set
 
@@ -382,6 +398,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     init {
         Api.baseUrl = settings.baseUrl
+        context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkCallback)
         if (server.isNotEmpty()) start()
     }
 
@@ -415,6 +432,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback)
         controller?.removeListener(listener)
         MediaController.releaseFuture(controllerFuture)
     }
@@ -429,12 +447,25 @@ class Model(app: Application) : AndroidViewModel(app) {
             runCatching { excluded = withContext(Dispatchers.IO) { Api.excluded() } }
         }
         viewModelScope.launch {
-            try {
-                library = withContext(Dispatchers.IO) { Api.library() }
-            } catch (e: Exception) {
-                if (library == null) loadError = "The library could not be read: ${e.message}"
-                else notice("The library could not be refreshed")
+            // The phone's copy shows at once; the server's replaces it.
+            if (library == null) {
+                val cached = withContext(Dispatchers.IO) { Offline.cachedLibrary(context) }
+                if (library == null) library = cached
             }
+            try {
+                library = withContext(Dispatchers.IO) { Offline.library(context) }
+                offline = false
+            } catch (e: Exception) {
+                when {
+                    library == null -> loadError = "The library could not be read: ${e.message}"
+                    e is java.io.IOException && e !is HttpException -> {
+                        if (!offline) notice("Offline — playing what's on the phone")
+                        offline = true
+                    }
+                    else -> notice("The library could not be refreshed")
+                }
+            }
+            refreshOnPhone()
         }
     }
 
@@ -584,15 +615,29 @@ class Model(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // Which tracks are saved is a disk read each, so it is done
-            // off the main thread, a whole artist at a time.
+            // off the main thread, a whole artist at a time. With no
+            // server, only the saved ones can play; the rest are skipped.
+            val playable = if (!offline) {
+                order
+            } else {
+                withContext(Dispatchers.IO) { order.filter { Downloads.saved(context, items[it].track) } }
+            }
+            if (playable.isEmpty()) {
+                notice("Offline — none of this is on the phone")
+                return@launch
+            }
+            // The track asked for, or the first saved one after it.
+            val start = (first until order.size).firstNotNullOfOrNull { i ->
+                playable.indexOf(order[i]).takeIf { it >= 0 }
+            } ?: 0
             val (saved, mediaItems) = withContext(Dispatchers.IO) {
-                Downloads.saved(context, items[order[first]].track) to order.map { i -> items[i].mediaItem() }
+                Downloads.saved(context, items[playable[start]].track) to playable.map { i -> items[i].mediaItem() }
             }
             if (!saved && !streamingAllowed()) {
                 notice("Mobile data — streaming is off in settings, and this track isn't saved")
                 return@launch
             }
-            play(mediaItems, first) { streams = emptyMap() }
+            play(mediaItems, start) { streams = emptyMap() }
             if (remember) rememberAlbum(items[order[first]].artist, items[order[first]].album)
         }
     }
@@ -687,7 +732,15 @@ class Model(app: Application) : AndroidViewModel(app) {
             runCatching { made = withContext(Dispatchers.IO) { Api.madeMixes() } }
         }
         return viewModelScope.launch {
-            runCatching { libraryMix = withContext(Dispatchers.IO) { Api.libraryMix(mixSize, libRemix) } }
+            val remix = libRemix
+            try {
+                libraryMix = withContext(Dispatchers.IO) { Api.libraryMix(mixSize, remix) }
+            } catch (e: Exception) {
+                // With no server, the mix is the one the phone kept, and a
+                // remix shuffles it.
+                val kept = withContext(Dispatchers.IO) { Offline.mixOnPhone(context, mixSize) }
+                if (libraryMix == null) libraryMix = if (remix == 0) kept else kept.shuffled()
+            }
         }
     }
 
@@ -761,17 +814,26 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun loadPlaylists() {
         viewModelScope.launch {
-            runCatching { playlists = withContext(Dispatchers.IO) { Api.playlists() } }
+            // The phone's copy shows at once; the server's replaces it.
+            if (playlists == null) {
+                val cached = withContext(Dispatchers.IO) { Offline.cachedPlaylists(context) }
+                if (playlists == null) playlists = cached
+            }
+            runCatching { playlists = withContext(Dispatchers.IO) { Offline.playlists(context) } }
         }
     }
 
     fun loadPlaylist(id: String) {
         viewModelScope.launch {
+            if (id !in opened) {
+                val cached = withContext(Dispatchers.IO) { Offline.cachedPlaylist(context, id) }
+                if (cached != null && id !in opened) opened = opened + (id to cached)
+            }
             try {
-                val p = withContext(Dispatchers.IO) { Api.playlist(id) }
+                val p = withContext(Dispatchers.IO) { Offline.playlist(context, id) }
                 opened = opened + (id to p)
             } catch (e: Exception) {
-                notice("The playlist could not be read: ${e.message}")
+                if (id !in opened) notice("The playlist could not be read: ${e.message}")
             }
         }
     }
@@ -817,7 +879,10 @@ class Model(app: Application) : AndroidViewModel(app) {
     fun deletePlaylist(p: Playlist) {
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { Api.deletePlaylist(p.id) }
+                withContext(Dispatchers.IO) {
+                    Api.deletePlaylist(p.id)
+                    Offline.forgetPlaylist(context, p.id)
+                }
                 opened = opened - p.id
                 if (Settings.playlistKey(p.id) in kept) keep(Settings.playlistKey(p.id), false, p.name)
                 back()

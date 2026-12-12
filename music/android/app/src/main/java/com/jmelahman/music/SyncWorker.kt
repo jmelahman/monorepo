@@ -46,11 +46,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     private fun sync(settings: Settings): Result =
         try {
-            val library = Api.library()
+            val ctx = applicationContext
+            val library = Offline.library(ctx)
             followMoves(settings, library)
-            val wanted = wanted(settings, library)
-            Sync.download(applicationContext, settings, wanted.values)
-            Downloads.prune(applicationContext, wanted.keys)
+            val onPhone = Downloads.onPhone(ctx)
+            val (wanted, held) = wanted(settings, library, onPhone)
+            Sync.download(ctx, settings, wanted.values)
+            Downloads.prune(ctx, wanted.keys + held.keys)
+            covers(settings, wanted.values + held.values)
             Result.success()
         } catch (e: IOException) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()
@@ -73,6 +76,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (moves.isNotEmpty()) {
             var kept = settings.kept
             var recent = settings.recent
+            Offline.moveInMixes(applicationContext, moves.filter { !it.album }.associate { it.from to it.to })
             for (m in moves) {
                 if (m.album) {
                     val from = "album:${m.from}"
@@ -98,9 +102,25 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         settings.movesSeq = seq
     }
 
-    // wanted is every track something kept holds, by path. A kept album
-    // or playlist the server no longer has is let go.
-    private fun wanted(settings: Settings, library: List<Artist>): Map<String, Owned> {
+    // covers saves the cover of every album the phone keeps tracks from,
+    // under the downloads' network rule, and deletes the rest.
+    private fun covers(settings: Settings, tracks: Collection<Owned>) {
+        val ctx = applicationContext
+        val albums = tracks.mapTo(LinkedHashSet()) { it.artist to it.album }
+        Offline.pruneCovers(ctx, albums)
+        if (!settings.allowDownloadsMetered && Settings.metered(ctx)) return
+        for ((artist, album) in albums) Offline.saveCover(ctx, artist, album)
+    }
+
+    // wanted is every track something kept holds, by path, and held is
+    // the saved tracks of the library mixes kept from before, which stay
+    // without being fetched. A kept album or playlist the server no
+    // longer has is let go.
+    private fun wanted(
+        settings: Settings,
+        library: List<Artist>,
+        onPhone: Set<String>,
+    ): Pair<Map<String, Owned>, Map<String, Owned>> {
         val ctx = applicationContext
         var kept = settings.kept
         if (!settings.keptMigrated) {
@@ -115,12 +135,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         val out = LinkedHashMap<String, Owned>()
+        val held = LinkedHashMap<String, Owned>()
         val gone = HashSet<String>()
+        if (Settings.LIBRARY_MIX !in kept) Offline.forgetMixes(ctx)
         for (key in kept) {
             when {
-                key == Settings.LIBRARY_MIX -> Api.libraryMix(settings.mixSize).forEach { out[it.track.path] = it }
+                key == Settings.LIBRARY_MIX -> {
+                    val mixes = Offline.keepMix(ctx, Api.libraryMix(settings.mixSize), onPhone)
+                    mixes.first().forEach { out[it.track.path] = it }
+                    for (m in mixes.drop(1)) for (o in m) if (o.track.path in onPhone) held[o.track.path] = o
+                }
                 key.startsWith("playlist:") -> try {
-                    Api.playlist(key.removePrefix("playlist:")).tracks.orEmpty().forEach { out[it.track.path] = it }
+                    Offline.playlist(ctx, key.removePrefix("playlist:")).tracks.orEmpty().forEach { out[it.track.path] = it }
                 } catch (e: HttpException) {
                     if (e.code != 404) throw e
                     gone += key
@@ -146,7 +172,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         }
         if (gone.isNotEmpty()) settings.kept = settings.kept - gone
-        return out
+        return out to held
     }
 }
 

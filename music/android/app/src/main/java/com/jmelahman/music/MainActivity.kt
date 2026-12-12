@@ -6,6 +6,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import coil.Coil
+import coil.ImageLoader
 
 // The activity only hosts the UI; the state lives in the Model, so it
 // survives rotation, and the player in the PlaybackService, so it
@@ -19,6 +21,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Album covers fall back to the phone's saved copies offline.
+        Coil.setImageLoader(
+            ImageLoader.Builder(applicationContext)
+                .components { add(OfflineCovers(applicationContext)) }
+                .build(),
+        )
         setContent { MusicApp(model) }
     }
 
