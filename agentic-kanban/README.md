@@ -52,7 +52,7 @@ Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigra
 **Interfaces & ops**
 
 - Web UI with light / dark / high-contrast themes, accent colors, and remappable keyboard shortcuts.
-- REST API with Server-Sent Events for live updates, an MCP server for Claude Desktop / Claude Code, and noun-verb CLI subcommands.
+- REST API with Server-Sent Events for live updates and noun-verb CLI subcommands.
 - Ships as a single self-contained ~20 MB Go binary — also distributed as a Docker image and a PyPI wrapper — backed by local SQLite.
 - Prometheus `/metrics` and a `/health` endpoint; project + user `.kanban.toml` config that merge.
 
@@ -107,5 +107,4 @@ Full documentation lives at **<https://jmelahman.github.io/agentic-kanban/>**:
 - [Quickstart](https://jmelahman.github.io/agentic-kanban/guide/quickstart) — your first board and ticket in five minutes.
 - [Configuration](https://jmelahman.github.io/agentic-kanban/guide/configuration) — `.kanban.toml` schema and merge rules.
 - [REST API](https://jmelahman.github.io/agentic-kanban/reference/api) — endpoints exposed by the running server.
-- [CLI](https://jmelahman.github.io/agentic-kanban/reference/cli) — `serve`, `mcp`, `board list`, `ticket create`.
-- [MCP](https://jmelahman.github.io/agentic-kanban/reference/mcp) — Claude Desktop / Claude Code integration.
+- [CLI](https://jmelahman.github.io/agentic-kanban/reference/cli) — `serve`, `files`, `board list`, `ticket create`.

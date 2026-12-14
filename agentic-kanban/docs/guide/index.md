@@ -1,6 +1,6 @@
 # Introduction
 
-Agentic Kanban is a kanban board where each ticket is worked on by an AI agent. It runs as a single binary that serves a web UI, a REST API, and an MCP server, and it stores everything in a local SQLite database.
+Agentic Kanban is a kanban board where each ticket is worked on by an AI agent. It runs as a single binary that serves a web UI, a REST API and a CLI, and it stores everything in a local SQLite database.
 
 ## How it works
 

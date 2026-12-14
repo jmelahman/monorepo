@@ -1,11 +1,10 @@
 # CLI
 
-The `kanban` binary runs the server and the MCP server. It also has commands for working with a running server from your terminal.
+The `kanban` binary runs the server. It also has commands for working with a running server from your terminal.
 
 ```text
 kanban
 ├── serve              Start the server
-├── mcp                Run the MCP server over stdio
 ├── man                Write man pages to a directory
 ├── skill
 │   └── install        Install kanban's agent skills
@@ -55,7 +54,7 @@ kanban
 
 ## Common flags
 
-Every command except `serve`, `mcp`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Commands that print a summary accept `--json` to print the full API response instead.
+Every command except `serve`, `files`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Commands that print a summary accept `--json` to print the full API response instead.
 
 ### Finding the board
 
@@ -92,14 +91,6 @@ Serves the web UI from this machine and forwards its API calls and terminal conn
 | ----------- | ------- | ----------- |
 | `--backend` | none    | Base URL of the kanban server to forward to, for example `http://devbox:7474`. Required. Env: `KANBAN_BACKEND_URL`. |
 | `--addr`    | `:7474` | Address to listen on. |
-
-## `mcp`
-
-```sh
-kanban mcp [--server URL]
-```
-
-Runs the MCP server over stdio. It needs `kanban serve` to be running. See the [MCP reference](./mcp) for setup and the list of tools.
 
 ## `man`
 

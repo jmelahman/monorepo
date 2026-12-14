@@ -10,9 +10,7 @@ Create a board for a project and configure the environment its ticket sessions
 run in. Treat anything the user passed when invoking this skill, such as
 `/kanban-init services/api ghcr.io/me/devbox:latest`, as answers to step 2.
 
-Use the `kanban` CLI. If only the `mcp__kanban__*` tools are available, use
-`list_boards`, `create_board`, and `update_board`, passing `repo_path` and
-`project_dir` yourself. MCP can't run tasks, so ask the user to run step 6.
+Use the `kanban` CLI.
 
 ## 1. Look at what's there
 

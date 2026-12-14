@@ -74,10 +74,10 @@ ad-hoc.
 
 ## Layout
 
-- `main.go`, `cmd/`, `internal/` — Go server, MCP, CLI subcommands.
+- `main.go`, `cmd/`, `internal/` — Go server and CLI subcommands.
 - `web/` — Vite + React 19 + Tailwind 4 frontend.
 - `desktop/` — Linux Electron client for a running server; holds no server code.
-- `docs/` — VitePress site (`guide/`, `reference/{api,cli,mcp}.md`).
+- `docs/` — VitePress site (`guide/`, `reference/{api,cli}.md`).
 - `.config/kanban/config.toml` — session image (`ghcr.io/jmelahman/devcontainer`, built from
   the monorepo's `templates/fullstack-template/.devcontainer/`) and task
   label → container port map (host `13000–13099`).
@@ -100,7 +100,6 @@ its generic checklist, look at:
 | Go source | `fmt.Sprintf` into `database/sql` queries, `os/exec` with request-derived args, path traversal in worktree/repo-path handling, missing `context` timeouts, the `sessions` row multi-writer race (REGRESSIONS.md) | `main.go`, `cmd/server/`, `internal/{api,db,docker,git,github,harness,mcp,session,tasks}/` |
 | Frontend | `dangerouslySetInnerHTML`, secrets in console output or SSE payloads, tokens in `localStorage` | `web/src/api/`, `web/src/storage.ts`, `web/src/components/` |
 | HTTP API | auth, CSRF and body limits on state-changing `/api/*` routes, SSE auth, `Host`-header trust | `internal/api/`, router registrations |
-| MCP server | transport auth on `mcp__kanban__*`, `repo_path`/worktree paths validated against an allowlist, escaping the intended board | `internal/mcp/`, `.mcp.json` |
 | Session containers | root, `--cap-drop`, `no-new-privileges`, read-only rootfs, `~/.claude` forwarded into untrusted sessions (`--claude-config`), host paths leaking via `KANBAN_HOST_WORKSPACE` / `KANBAN_HOST_HOME`, docker socket exposure | `internal/docker/`, `internal/session/`, `.devcontainer/`, `Dockerfile` |
 | Configuration | insecure defaults in `.kanban.toml` and `KANBAN_*` env handling, `--in-memory` discarding the audit trail | `cmd/server/`, `internal/config/`, `internal/kanbantoml/`, `docs/guide/configuration.md` |
 | Network | `http.Server` timeouts, devcontainer firewall allowlist drift | `.devcontainer/`, server setup in `internal/api/` |
@@ -114,7 +113,6 @@ User-facing changes need a docs update in the same PR:
 
 - CLI flags or subcommands → `docs/reference/cli.md`.
 - HTTP endpoints or request/response shapes → `docs/reference/api.md`.
-- MCP tools → `docs/reference/mcp.md`.
 - Config keys (`.kanban.toml`, env vars, `--in-memory`) → `docs/guide/configuration.md`.
 - Install/setup steps → `docs/guide/install.md` or `docs/guide/quickstart.md`.
 

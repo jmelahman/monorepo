@@ -31,7 +31,6 @@ import (
 	"github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
-	"github.com/jmelahman/kanban/internal/mcp"
 	"github.com/jmelahman/kanban/internal/metrics"
 	"github.com/jmelahman/kanban/internal/previews"
 	"github.com/jmelahman/kanban/internal/releases"
@@ -102,9 +101,9 @@ func Root() *cobra.Command {
 		Long: `Kanban board for managing AI agent sessions.
 
 Each ticket on a board can run a coding agent in its own devcontainer and git
-worktree. "kanban serve" runs the server and web UI. "kanban mcp" exposes the
-board to agents over the Model Context Protocol. The other commands work with
-a running server from your terminal, using the one at --server.
+worktree. "kanban serve" runs the server and web UI, and "kanban files" edits
+a repo's .board/ directly. The other commands work with a running server from
+your terminal, using the one at --server.
 
 Environment variables, which an explicitly passed flag overrides:
 
@@ -145,24 +144,6 @@ the UI. The database and worktrees live under --data-dir.`,
 	serve.Flags().BoolVar(&claudeConfig, "claude-config", true, "Forward host Claude Code config (~/.claude, ~/.claude.json) into built-in session containers. When set explicitly, overrides .kanban.toml [devcontainer].claude_config; otherwise the toml setting wins. Env: $KANBAN_CLAUDE_CONFIG.")
 
 	cmd.AddCommand(serve)
-
-	var mcpServerURL string
-	mcpCmd := &cobra.Command{
-		Use:   "mcp",
-		Short: "Run kanban as an MCP (Model Context Protocol) server over stdio",
-		Long: "Run a Model Context Protocol server on stdin/stdout that exposes\n" +
-			"kanban tools to AI agents (Claude Desktop, Claude Code, etc.).\n" +
-			"Tools forward to a running `kanban serve` over HTTP.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			url := mcpServerURL
-			if env := os.Getenv("KANBAN_URL"); env != "" && !cmd.Flags().Changed("server") {
-				url = env
-			}
-			return mcp.Run(cmd.Context(), url)
-		},
-	}
-	mcpCmd.Flags().StringVar(&mcpServerURL, "server", "http://localhost:7474", "Base URL of the kanban HTTP server")
-	cmd.AddCommand(mcpCmd)
 
 	cmd.AddCommand(newWebCmd())
 	cmd.AddCommand(newManCmd())

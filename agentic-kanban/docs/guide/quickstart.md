@@ -54,4 +54,4 @@ You can leave review comments for the agent. Click the **+** next to a line, or 
 
 - Set per-repo policy in [`.kanban.toml`](./configuration).
 - Create and manage tickets from the [CLI](/reference/cli) or the [REST API](/reference/api).
-- Let Claude create tickets for you over [MCP](/reference/mcp).
+- Let an agent create tickets with the [`kanban` CLI](/reference/cli).

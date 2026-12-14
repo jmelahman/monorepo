@@ -57,7 +57,6 @@ export default defineConfig({
           items: [
             { text: 'REST API', link: '/reference/api' },
             { text: 'CLI', link: '/reference/cli' },
-            { text: 'MCP', link: '/reference/mcp' },
           ],
         },
       ],

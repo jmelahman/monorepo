@@ -1,6 +1,5 @@
-// Package client is a thin HTTP client for the kanban REST API. It's used
-// by both the MCP server (internal/mcp) and the kanban CLI subcommands
-// (cmd/server) so the request shapes stay in one place.
+// Package client is a thin HTTP client for the kanban REST API, used by the
+// kanban CLI subcommands (cmd/server).
 package client
 
 import (
@@ -263,8 +262,7 @@ func (c *Client) DeleteArchived(ctx context.Context, id int64) error {
 
 // CreateTicket calls POST /api/boards/{board}/tickets and returns the raw
 // JSON the server responded with. Callers that want a typed value can
-// re-decode; we keep the raw form here so both MCP (which forwards to the
-// agent) and CLI (which re-prints) can use it.
+// re-decode; the CLI re-prints it as is.
 func (c *Client) CreateTicket(ctx context.Context, a CreateTicketArgs) (json.RawMessage, error) {
 	if a.Board == "" {
 		return nil, errors.New("board required")

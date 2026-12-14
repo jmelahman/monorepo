@@ -35,8 +35,8 @@ features:
     details: Tickets move between columns as their pull requests change state, with review and CI status on the ticket.
   - title: Build Cop
     details: Watches GitHub Actions and files a ticket when a job starts failing or flaking too often.
-  - title: REST, CLI, and MCP
-    details: Script the board over HTTP, from the `kanban` CLI, or let an AI tool drive it through MCP.
+  - title: REST and CLI
+    details: Script the board over HTTP, from the `kanban` CLI, or let an agent drive it through the CLI.
   - title: A single binary
-    details: The server, web UI, CLI, and MCP server ship as one Go binary. Also available as a Docker image and on PyPI.
+    details: The server, web UI and CLI ship as one Go binary. Also available as a Docker image and on PyPI.
 ---
