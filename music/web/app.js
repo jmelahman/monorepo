@@ -1583,6 +1583,21 @@ const streamItems = (tracks) =>
     art: t.thumb,
   }));
 
+// npSub is the player bar's second line: the artist and album, each a
+// link to its page when the library has it.
+function npSub(t) {
+  if (t.album) {
+    const { artist, album } = t.album;
+    return [
+      el('a', { href: href('artist', artist), textContent: artist }),
+      ' · ',
+      el('a', { href: href('album', artist, album), textContent: album }),
+    ];
+  }
+  const a = findArtist(t.sub);
+  return [a ? el('a', { href: href('artist', a.name), textContent: t.sub }) : t.sub];
+}
+
 function playStreams(tracks, i) {
   playQueue(streamItems(tracks), i);
 }
@@ -2160,7 +2175,7 @@ function playQueue(items, index, { restore = false, at = 0 } = {}) {
   bar.hidden = false;
   document.body.classList.add('playing-bar');
   $('np-title').textContent = t.name;
-  $('np-sub').textContent = t.sub;
+  $('np-sub').replaceChildren(...npSub(t));
   $('np-art').replaceWith(Object.assign(art(t.name, t.art, { eager: true }), { id: 'np-art' }));
   backdrop(backdropFor(route()));
   updateTime();

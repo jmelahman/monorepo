@@ -1419,6 +1419,15 @@ body:not(.paused) .track.current > .art::after {
   font-size: 0.8125rem;
 }
 
+.np-sub a {
+  text-decoration: none;
+}
+
+.np-sub a:hover {
+  color: var(--chalk);
+  text-decoration: underline;
+}
+
 .aux {
   grid-column: 3;
   display: flex;
