@@ -1,0 +1,16 @@
+{
+  "title": "grab text boxes",
+  "column": "Backlog",
+  "rank": 3,
+  "history": [
+    {
+      "at": "2026-12-14T18:11:59Z",
+      "actor": "kanban",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-10-08T19:56:43Z",
+  "updated": "2026-12-14T18:11:59Z",
+  "archived": true
+}

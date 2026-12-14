@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "monorepo",
+  "columns": [
+    "Backlog",
+    "In Progress",
+    "Review",
+    "Done"
+  ]
+}
