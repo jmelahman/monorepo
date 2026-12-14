@@ -1,0 +1,19 @@
+{
+  "title": "Verify that the host-native editor matches the container build",
+  "column": "Backlog",
+  "rank": 4,
+  "labels": [
+    "Tech"
+  ],
+  "body": "**Why:** Unreal now runs natively in a nix sandbox (`8c4801d1`). Before the container and image are deleted, the host build has to match.\n\n**What:** on the host, run a probe with `ue-cmd`, run `oc.py restart \u0026\u0026 build-level --stage dress` on L_World, and diff the stills against the last container-built version (`scripts/step_stack.py` crops plus the clipped/crushed numbers). Then run `build_editor.sh`, `oc.py fps`, and `package_snapshot.sh`, and ride the package. Check that no script still hard-codes `/workspace` (it should use `vv_env.sh`).\n\n**Done when:** the stills match within noise and are attached, the compile, fps and package steps pass, and a note lists any script still using a hard-coded path.",
+  "history": [
+    {
+      "at": "2026-12-14T22:06:37Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-14T22:06:37Z",
+  "updated": "2026-12-14T22:06:37Z"
+}

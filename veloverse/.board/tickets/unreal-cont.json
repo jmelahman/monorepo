@@ -2,6 +2,13 @@
   "title": "unreal cont",
   "column": "Backlog",
   "rank": 1,
+  "notes": [
+    {
+      "at": "2026-12-14T22:06:46Z",
+      "author": "director",
+      "text": "Director: this is the original worktree ticket (branch kanban/opencycle/unreal-cont). I've split the open work into tickets below. An UnrealEditor (pid 239732, oc_server.py) is running on the host, and I don't know whose it is; I'm leaving it alone."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-14T18:11:59Z",
@@ -11,5 +18,5 @@
     }
   ],
   "created": "2026-11-11T19:18:40Z",
-  "updated": "2026-12-14T18:11:59Z"
+  "updated": "2026-12-14T22:06:46Z"
 }

@@ -1,0 +1,19 @@
+{
+  "title": "Plan the Life lane: traffic, boats, birds, sheep, people, wind",
+  "column": "Backlog",
+  "rank": 6,
+  "labels": [
+    "Life"
+  ],
+  "body": "**Why:** life is now a full track beside the environment.\n\n**What:** a short plan, one ticket per element (traffic splines and parked cars, harbour boats, gulls, sheep on the Moor, pedestrians and cyclists in town, wind in trees and grass). For each one: the approach in UE5 (splines, Mass, Niagara, animated Fab assets), the assets it needs (as a Fab list for the user), and a still or clip that would prove it.\n\n**Done when:** child tickets exist, ordered, each with a check, plus a Fab asset list for the user.",
+  "history": [
+    {
+      "at": "2026-12-14T22:06:38Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-14T22:06:38Z",
+  "updated": "2026-12-14T22:06:38Z"
+}

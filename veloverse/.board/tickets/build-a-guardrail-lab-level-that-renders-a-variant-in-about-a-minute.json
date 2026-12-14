@@ -1,0 +1,19 @@
+{
+  "title": "Build a guardrail lab level that renders a variant in about a minute",
+  "column": "Backlog",
+  "rank": 7,
+  "labels": [
+    "Environment"
+  ],
+  "body": "**Why:** a full build takes 30 minutes. A small lab lets the user turn knobs and see the result quickly (milestone 3, the first lab).\n\n**What:** `L_Lab` holds about 200 m of coast road with a guardrail, verge grass, a cliff edge and rocks, shot from fixed noon and golden-hour cameras. `oc.py lab --variant k=v` reuses `look`'s variant machinery and adds a guardrail builder (post spacing, rail profile, weathering, verge blend). Declare it in `.board/labs/guardrail.json`.\n\n**Done when:** two variants come back side by side in about 2 minutes.",
+  "history": [
+    {
+      "at": "2026-12-14T22:06:38Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-14T22:06:38Z",
+  "updated": "2026-12-14T22:06:38Z"
+}

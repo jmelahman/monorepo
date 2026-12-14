@@ -1,0 +1,33 @@
+{
+  "title": "Set the board's director budget and lanes",
+  "column": "Backlog",
+  "rank": 2.5,
+  "labels": [
+    "Tech"
+  ],
+  "body": "board.json has no `director` section (max_sessions, max_jobs_per_hour) and no lanes, so the director can't size its work or file tickets in lanes. The user sets these in `.board/board.json`.",
+  "needs_user": {
+    "question": "board.json has no director budget and no lanes. I recommend 2 workers at once (Unreal is a single resource anyway), 6 jobs an hour, and lanes Environment, Life, Tech and Release. Please add these to .board/board.json, or pick another set:",
+    "options": [
+      "Yes, use those",
+      "1 worker, 3 jobs/hour",
+      "4 workers, 12 jobs/hour"
+    ],
+    "asked": "2026-12-14T22:06:52Z"
+  },
+  "history": [
+    {
+      "at": "2026-12-14T22:06:52Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    },
+    {
+      "at": "2026-12-14T22:06:52Z",
+      "actor": "director",
+      "kind": "asked"
+    }
+  ],
+  "created": "2026-12-14T22:06:52Z",
+  "updated": "2026-12-14T22:06:52Z"
+}

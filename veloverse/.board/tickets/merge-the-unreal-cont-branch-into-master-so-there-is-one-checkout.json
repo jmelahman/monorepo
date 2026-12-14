@@ -1,0 +1,33 @@
+{
+  "title": "Merge the unreal-cont branch into master so there is one checkout",
+  "column": "Backlog",
+  "rank": 3,
+  "labels": [
+    "Tech"
+  ],
+  "body": "**Why:** real development lives on `kanban/opencycle/unreal-cont` (worktree `~/code/worktrees/opencycle/unreal-cont`), well ahead of master. Workers start new worktrees from this board's repo, so until the two are merged every worker would start from stale code. This is milestone 0, step 4 of the re-calibration plan.\n\n**What:** merge the branch into master (resolve the conflicts with master's landing-page commits), check that `ruff check` and `pytest scripts/test_oc.py` pass, then retire the old worktree and the Docker container once the host-native check passes.\n\n**Done when:** master has the branch's history, lint and tests pass, and `plans/` (which is gitignored) has been copied over to the main checkout.\n\nWaiting on the user's OK: merging branches is their call.",
+  "needs_user": {
+    "question": "OK to merge kanban/opencycle/unreal-cont into master? I recommend yes. Until it's merged, every worker starts from master's stale code, so I'm holding all workers back for now.",
+    "options": [
+      "Yes, merge now",
+      "Yes, but only after the host-native check passes",
+      "No, have workers branch from unreal-cont"
+    ],
+    "asked": "2026-12-14T22:06:46Z"
+  },
+  "history": [
+    {
+      "at": "2026-12-14T22:06:37Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    },
+    {
+      "at": "2026-12-14T22:06:46Z",
+      "actor": "director",
+      "kind": "asked"
+    }
+  ],
+  "created": "2026-12-14T22:06:37Z",
+  "updated": "2026-12-14T22:06:46Z"
+}
