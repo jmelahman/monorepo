@@ -243,6 +243,25 @@ func (s *Store) AddNote(sl string, n Note) (Ticket, error) {
 	})
 }
 
+// Attach records a file kept outside the board (a still, a log) on a ticket.
+// Attaching a path again replaces its entry.
+func (s *Store) Attach(sl string, a Attachment, actor string) (Ticket, error) {
+	return s.Update(sl, actor, func(t *Ticket) error {
+		if strings.TrimSpace(a.Path) == "" {
+			return errors.New("attachment has no path")
+		}
+		a.Added = s.stamp()
+		for i := range t.Attachments {
+			if t.Attachments[i].Path == a.Path {
+				t.Attachments[i] = a
+				return nil
+			}
+		}
+		t.Attachments = append(t.Attachments, a)
+		return nil
+	})
+}
+
 // Ask puts a question to the user on a ticket.
 func (s *Store) Ask(sl, question string, options []string, actor string) (Ticket, error) {
 	return s.Update(sl, actor, func(t *Ticket) error {
