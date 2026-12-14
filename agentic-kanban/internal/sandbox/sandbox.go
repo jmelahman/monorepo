@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -57,7 +58,6 @@ type Sandbox struct {
 // read-only home would otherwise break.
 var DefaultHomeBinds = []string{
 	".claude",
-	".claude.json",
 	".gemini",
 	".codex",
 	".config/opencode",
@@ -67,6 +67,47 @@ var DefaultHomeBinds = []string{
 	"go",
 	".npm",
 	".bun",
+}
+
+// ClaudeConfigDir readies home/.claude as Claude Code's config directory and
+// returns it, for sessions to set as CLAUDE_CONFIG_DIR. Claude Code saves
+// ~/.claude.json by renaming a new file over it, which a read-only $HOME
+// refuses, so trust answers and settings would be lost every session. With
+// CLAUDE_CONFIG_DIR set, it keeps that file inside the directory, which
+// sessions may write. The first call seeds it from ~/.claude.json, so
+// onboarding and settings carry over; after that the two copies diverge.
+func ClaudeConfigDir(home string) (string, error) {
+	dir := filepath.Join(home, ".claude")
+	dst := filepath.Join(dir, ".claude.json")
+	if exists(dst) {
+		return dir, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return dir, nil
+	} else if err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".claude.json.seed-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	// Link, not rename: if a session's Claude wrote the file meanwhile, keep it.
+	if err := os.Link(tmp.Name(), dst); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	return dir, nil
 }
 
 // HomeBinds resolves DefaultHomeBinds against home.

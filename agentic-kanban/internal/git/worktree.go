@@ -39,14 +39,13 @@ func (i Identity) configArgs() []string {
 }
 
 // lockReason is recorded in `.git/worktrees/<name>/locked` for every worktree
-// kanban creates. Kanban and the session containers see the same worktree
-// under different paths (host path vs. the container's /workspace mount), so a
-// `git worktree prune` run from the "wrong" side decides the worktree's gitdir
-// is missing and deletes its admin directory, orphaning the checkout. Locked
-// worktrees are skipped by prune.
+// kanban creates. A `git worktree prune` run where the worktree's path doesn't
+// resolve (another machine, a container with different mounts) decides its
+// gitdir is missing and deletes its admin directory, orphaning the checkout.
+// Locked worktrees are skipped by prune.
 //
 // See REGRESSIONS.md: "git worktree prune from the other side of the mount".
-const lockReason = "managed by kanban; path may not resolve inside session containers"
+const lockReason = "managed by kanban"
 
 // AddWorktree creates a new locked worktree at path, creating a new branch
 // from base. Passes --no-track so the new branch never inherits a remote

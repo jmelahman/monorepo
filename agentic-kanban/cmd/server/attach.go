@@ -43,7 +43,7 @@ type sessionInfo struct {
 
 // runTicketAttach ensures the ticket has a running session, then attaches
 // the calling terminal to its agent PTY (kind "agent") or to an interactive
-// shell in the container (kind "shell"). A non-empty harnessID switches the
+// shell in the session's sandbox (kind "shell"). A non-empty harnessID switches the
 // session to that harness first. It returns after the user detaches or the
 // remote process exits; the session keeps running either way.
 func runTicketAttach(ctx context.Context, url string, out io.Writer, ticketID int64, kind, detachKeys, harnessID string) error {

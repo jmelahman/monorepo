@@ -383,6 +383,13 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	if env == nil {
 		env = map[string]string{}
 	}
+	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
+		if dir, err := sandbox.ClaudeConfigDir(home); err != nil {
+			log.Printf("session %d: claude config dir: %v", sess.ID, err)
+		} else {
+			env["CLAUDE_CONFIG_DIR"] = dir
+		}
+	}
 	if board != nil {
 		if vars, err := m.store.GetBoardEnvVars(ctx, board.ID); err != nil {
 			log.Printf("session %d: load board %d env vars: %v", sess.ID, board.ID, err)

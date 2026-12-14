@@ -265,9 +265,9 @@ func runTicketTask(ctx context.Context, url string, out, errOut io.Writer, ticke
 	fmt.Fprintf(errOut, "started %q as run #%d in session #%d\n", st.Task.Label, st.Run.ID, st.Session.ID)
 	switch {
 	case st.PortErr != nil:
-		fmt.Fprintf(errOut, "warning: couldn't proxy container port %d: %v\n", st.Task.ContainerPort, st.PortErr)
+		fmt.Fprintf(errOut, "warning: couldn't link task port %d: %v\n", st.Task.ContainerPort, st.PortErr)
 	case st.URL != "":
-		fmt.Fprintf(errOut, "%s → %s (container port %d)\n", st.Task.Label, st.URL, st.Task.ContainerPort)
+		fmt.Fprintf(errOut, "%s → %s (task port %d)\n", st.Task.Label, st.URL, st.Task.ContainerPort)
 	}
 	if detach {
 		fmt.Fprintf(errOut, "running in the background; stop it with: kanban ticket tasks %d --stop %q\n", ticketID, st.Task.Label)

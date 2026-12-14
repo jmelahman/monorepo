@@ -228,7 +228,7 @@ func (ctl *tasksController) apply(data any) {
 		})
 		switch {
 		case ev.st.PortErr != nil:
-			v.setError(fmt.Sprintf("started %s, but couldn't proxy port %d: %v", ev.label, ev.st.Task.ContainerPort, ev.st.PortErr))
+			v.setError(fmt.Sprintf("started %s, but couldn't link port %d: %v", ev.label, ev.st.Task.ContainerPort, ev.st.PortErr))
 		case ev.st.URL != "":
 			v.setMsg(fmt.Sprintf("started %s → %s", ev.label, ev.st.URL))
 		default:

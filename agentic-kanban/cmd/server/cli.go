@@ -104,7 +104,7 @@ Explicit flags always win; inference only fills in what you omit.`,
 	}
 	create.Flags().StringVar(&bcName, "name", "", "Board name (default: the repo directory's name)")
 	create.Flags().StringVar(&bcRepo, "repo-path", "", "Path to the git repo on the host (default: the repo containing the current directory)")
-	create.Flags().StringVar(&bcMount, "mount-path", "", "Mount path inside session containers (alternative to --repo-path)")
+	create.Flags().StringVar(&bcMount, "mount-path", "", "Path sessions work in when it differs from the repo path (alternative to --repo-path)")
 	create.Flags().StringVar(&bcProjectDir, "project-dir", "", "Repo-relative subdirectory the agent works from, for a monorepo subproject (default: the current directory's path within the repo)")
 	create.Flags().StringVar(&bcWorktreeRoot, "worktree-root", "", "Override the parent directory for new session worktrees")
 	create.Flags().StringVar(&bcBaseBranch, "base-branch", "", "Branch session worktrees fork from (default: detected from the repo)")
@@ -395,7 +395,7 @@ shell in the container is attached instead of the agent.`,
 			return runTicketAttach(ctx, url, cmd.OutOrStdout(), id, kind, taDetachKeys, harnessID)
 		},
 	}
-	attach.Flags().BoolVar(&taShell, "shell", false, "Attach an interactive shell in the session container instead of the agent")
+	attach.Flags().BoolVar(&taShell, "shell", false, "Attach an interactive shell in the session's sandbox instead of the agent")
 	attach.Flags().StringVar(&taDetachKeys, "detach-keys", defaultDetachKeys, "Key sequence that detaches, docker-style (e.g. ctrl-p,ctrl-q or ctrl-])")
 	attach.Flags().StringVar(&taHarness, "harness", "", "Switch the ticket's agent to this harness, e.g. claude, pi, opencode or agy (restarts a running agent on another harness)")
 	return attach
@@ -959,13 +959,13 @@ exits with an error.`,
 	restart := &cobra.Command{
 		Use:   "restart [id]",
 		Short: "Restart a ticket's session",
-		Long: "Stop and remove the ticket's session container, then start a fresh one.\n" +
+		Long: "End the ticket's session sandbox and every process in it, then start a fresh one.\n" +
 			"The worktree, branch, and port allocations are kept.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			url := resolveURL(cmd, serverURL)
-			id, err := ticketArg(ctx, url, args, boardIdent, pickerAction{"Restart ticket container", "restart"})
+			id, err := ticketArg(ctx, url, args, boardIdent, pickerAction{"Restart ticket session", "restart"})
 			if err != nil {
 				return err
 			}
@@ -1467,9 +1467,9 @@ func envCmd() *cobra.Command {
 	var serverURL string
 	parent := &cobra.Command{
 		Use:   "env",
-		Short: "Manage board environment variables (injected into session containers)",
+		Short: "Manage board environment variables (set in every session)",
 		Long: "Manage per-board environment variables. They are injected into the board's\n" +
-			"session containers at the next session start/restart. Values are encrypted\n" +
+			"sessions at the next session start/restart. Values are encrypted\n" +
 			"at rest and write-only: they can be set or removed, never read back.",
 		Example: `  kanban env list playground
   kanban env set playground MY_API_KEY=sk-abc123 OTHER_TOKEN=xyz
