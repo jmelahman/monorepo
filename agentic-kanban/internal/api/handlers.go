@@ -46,6 +46,7 @@ type handlers struct {
 	director *director.Director
 	feed     *activity.Feed
 	kick     func(boardID int64)
+	sync     func(ctx context.Context, boardID int64) error
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {

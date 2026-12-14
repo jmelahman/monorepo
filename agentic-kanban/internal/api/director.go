@@ -163,8 +163,23 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 
 var numeric = regexp.MustCompile(`^[0-9]+$`)
 
-// findTicket finds a board's ticket by slug or database id.
+// findTicket finds a board's ticket by slug or database id. A ticket file
+// written moments ago may not be in the database yet, so a miss syncs the
+// board's files and looks once more.
 func (h *handlers) findTicket(ctx context.Context, boardID int64, ref string) (*db.Ticket, error) {
+	t, err := h.lookupTicket(ctx, boardID, ref)
+	if err != nil && errors.Is(err, errNoTicket) && h.sync != nil {
+		if serr := h.sync(ctx, boardID); serr != nil {
+			return nil, errors.Join(err, serr)
+		}
+		return h.lookupTicket(ctx, boardID, ref)
+	}
+	return t, err
+}
+
+var errNoTicket = errors.New("no such ticket")
+
+func (h *handlers) lookupTicket(ctx context.Context, boardID int64, ref string) (*db.Ticket, error) {
 	if numeric.MatchString(ref) {
 		id, _ := strconv.ParseInt(ref, 10, 64)
 		if t, err := h.store.GetTicket(ctx, id); err == nil && t.BoardID == boardID {
@@ -180,7 +195,7 @@ func (h *handlers) findTicket(ctx context.Context, boardID int64, ref string) (*
 			return &tickets[i], nil
 		}
 	}
-	return nil, fmt.Errorf("no ticket %q on board %d", ref, boardID)
+	return nil, fmt.Errorf("%w: %q on board %d", errNoTicket, ref, boardID)
 }
 
 func (h *handlers) directorLimits(ctx context.Context, boardID int64) board.Director {

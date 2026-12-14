@@ -40,6 +40,9 @@ type Deps struct {
 	// Kick asks for a board's files to be synced soon, after a route edits
 	// them; nil waits for the syncer's own pass.
 	Kick func(boardID int64)
+	// Sync carries a board's files to the database now, for a lookup that
+	// can't wait for the syncer's next pass; nil skips it.
+	Sync func(ctx context.Context, boardID int64) error
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
@@ -80,6 +83,7 @@ func NewMux(d Deps) http.Handler {
 		director: d.Director,
 		feed:     activity.New(),
 		kick:     d.Kick,
+		sync:     d.Sync,
 	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
