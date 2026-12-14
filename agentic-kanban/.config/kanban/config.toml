@@ -3,7 +3,7 @@ default = "kanban"
 
 [[task]]
 label = "Kanban Backend"
-container_port = 7474
+container_port = 7475
 
 [[task]]
 label = "Kanban Frontend"

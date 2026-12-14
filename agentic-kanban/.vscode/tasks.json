@@ -40,7 +40,7 @@
       "label": "Kanban Backend",
       "type": "shell",
       "command": "wgo",
-      "args": ["run", ".", "serve"],
+      "args": ["run", ".", "serve", "--addr", "127.0.0.1:7475", "--data-dir", ".dev-data"],
       "options": {
         "cwd": "${workspaceFolder}"
       }
@@ -60,7 +60,7 @@
       "options": {
         "cwd": "${workspaceFolder}/web",
         "env": {
-          "KANBAN_BACKEND": "localhost:7474"
+          "KANBAN_BACKEND": "127.0.0.1:7475"
         }
       }
     },
