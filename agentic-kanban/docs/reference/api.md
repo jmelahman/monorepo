@@ -258,7 +258,7 @@ Returns the director's status: `{ "board_id", "enabled", "paused", "running", "c
 
 Starts the director, or stops it. Stopping with `pause=true` keeps it on, to resume later. Both return the status.
 
-### `POST /api/boards/{id}/director/send`, `GET /api/boards/{id}/director/log?n=<count>`
+### `POST /api/boards/{id}/director/send`, `GET /api/boards/{id}/director/log?n=<count>`, `GET /api/boards/{id}/director/screen?lines=<count>`
 
 Like the session routes of the same names, for the director.
 

@@ -113,6 +113,7 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("POST /api/boards/{id}/director/stop", h.directorStop)
 		mux.HandleFunc("POST /api/boards/{id}/director/send", h.directorSend)
 		mux.HandleFunc("GET /api/boards/{id}/director/log", h.directorLog)
+		mux.HandleFunc("GET /api/boards/{id}/director/screen", h.directorScreen)
 		mux.HandleFunc("GET /ws/boards/{id}/director", h.wsDirector)
 	}
 

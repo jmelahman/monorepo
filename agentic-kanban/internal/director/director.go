@@ -256,6 +256,11 @@ func (d *Director) Send(boardID int64, text string) error {
 	return nil
 }
 
+// Screen returns what the director's terminal has shown lately.
+func (d *Director) Screen(boardID int64) ([]byte, error) {
+	return d.cfg.Sessions.AgentScreen(ptyID(boardID))
+}
+
 // Log returns the last n messages of the director's conversation.
 func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	path := harness.ClaudeTranscript(d.load(boardID).ClaudeSessionID)

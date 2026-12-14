@@ -30,3 +30,18 @@ func TestTrustDirKeepsOtherSettings(t *testing.T) {
 		t.Fatalf("config = %s", data)
 	}
 }
+
+func TestAcceptCodeMode(t *testing.T) {
+	dir := t.TempDir()
+	if err := sandbox.AcceptCodeMode(dir); err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	data, _ := os.ReadFile(filepath.Join(dir, ".claude.json"))
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["codeModeCaveatsAcceptedV1"] != true || cfg["codeModeAutoModeCaveatAcceptedV1"] != true {
+		t.Fatalf("config = %s", data)
+	}
+}

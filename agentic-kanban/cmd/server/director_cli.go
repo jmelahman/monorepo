@@ -394,7 +394,22 @@ only you can decide. Its budgets are board.json's "director" settings.`,
 	}
 	logCmd.Flags().IntVarP(&logN, "n", "n", 10, "How many messages")
 
-	parent.AddCommand(status, start, pause, resume, stop, send, logCmd)
+	var screenLines int
+	screen := &cobra.Command{
+		Use:   "screen",
+		Short: "Print the bottom of the director's terminal",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, id, err := cl(cmd)
+			if err != nil {
+				return err
+			}
+			return c.DirectorScreen(cmd.Context(), id, screenLines, cmd.OutOrStdout())
+		},
+	}
+	screen.Flags().IntVar(&screenLines, "lines", 40, "How many lines")
+
+	parent.AddCommand(status, start, pause, resume, stop, send, logCmd, screen)
 	return parent
 }
 

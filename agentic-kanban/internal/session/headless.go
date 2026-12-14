@@ -40,15 +40,8 @@ func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, comm
 	if len(command) == 0 {
 		return false, errors.New("no command configured")
 	}
-	if harnessID == "claude" && workDir != "" {
-		// Nobody is at the terminal to answer the folder-trust prompt.
-		if home, err := os.UserHomeDir(); err == nil {
-			if dir, err := sandbox.ClaudeConfigDir(home); err == nil {
-				if err := sandbox.TrustDir(dir, workDir); err != nil {
-					log.Printf("trust %s for claude: %v", workDir, err)
-				}
-			}
-		}
+	if harnessID == "claude" {
+		prepareClaude(sb, workDir)
 	}
 	if _, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir); err != nil {
 		return false, err
@@ -160,4 +153,29 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	}
 	spec.Env = mergeEnv(env, protect)
 	return spec
+}
+
+// prepareClaude answers the prompts Claude Code would otherwise wait at
+// before it reads its first message, since nobody is at the terminal: the
+// folder-trust prompt, and the Code Mode opt-in when the sandbox asks for it.
+func prepareClaude(sb *sandbox.Sandbox, workDir string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	dir, err := sandbox.ClaudeConfigDir(home)
+	if err != nil {
+		log.Printf("claude config: %v", err)
+		return
+	}
+	if workDir != "" {
+		if err := sandbox.TrustDir(dir, workDir); err != nil {
+			log.Printf("trust %s for claude: %v", workDir, err)
+		}
+	}
+	if sb.Spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] == "1" {
+		if err := sandbox.AcceptCodeMode(dir); err != nil {
+			log.Printf("accept code mode for claude: %v", err)
+		}
+	}
 }

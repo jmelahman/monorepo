@@ -241,9 +241,51 @@ func exists(p string) bool {
 
 // TrustDir marks dir as trusted in the Claude Code config in configDir, so
 // an agent started there without a terminal attached doesn't stop at the
-// folder-trust prompt. Claude Code may rewrite the file at the same moment;
-// the write is a rename, so the file is never left half-written.
+// folder-trust prompt.
 func TrustDir(configDir, dir string) error {
+	return editClaudeConfig(configDir, func(cfg map[string]json.RawMessage) (bool, error) {
+		projects := map[string]map[string]json.RawMessage{}
+		if raw, ok := cfg["projects"]; ok {
+			if err := json.Unmarshal(raw, &projects); err != nil {
+				return false, fmt.Errorf("projects: %w", err)
+			}
+		}
+		p := projects[dir]
+		if p == nil {
+			p = map[string]json.RawMessage{}
+		}
+		if string(p["hasTrustDialogAccepted"]) == "true" {
+			return false, nil
+		}
+		p["hasTrustDialogAccepted"] = json.RawMessage("true")
+		projects[dir] = p
+		raw, err := json.Marshal(projects)
+		cfg["projects"] = raw
+		return true, err
+	})
+}
+
+// AcceptCodeMode answers Claude Code's one-time Code Mode opt-in in the
+// config in configDir, which an agent started without a terminal attached
+// would otherwise wait at. Only call it for agents whose sandbox asks for
+// Code Mode.
+func AcceptCodeMode(configDir string) error {
+	return editClaudeConfig(configDir, func(cfg map[string]json.RawMessage) (bool, error) {
+		changed := false
+		for _, k := range []string{"codeModeCaveatsAcceptedV1", "codeModeAutoModeCaveatAcceptedV1"} {
+			if string(cfg[k]) != "true" {
+				cfg[k] = json.RawMessage("true")
+				changed = true
+			}
+		}
+		return changed, nil
+	})
+}
+
+// editClaudeConfig rewrites configDir/.claude.json when edit reports a
+// change. Claude Code may rewrite the file at the same moment; the write is
+// a rename, so the file is never left half-written.
+func editClaudeConfig(configDir string, edit func(map[string]json.RawMessage) (bool, error)) error {
 	path := filepath.Join(configDir, ".claude.json")
 	cfg := map[string]json.RawMessage{}
 	if data, err := os.ReadFile(path); err == nil {
@@ -253,31 +295,18 @@ func TrustDir(configDir, dir string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	projects := map[string]map[string]json.RawMessage{}
-	if raw, ok := cfg["projects"]; ok {
-		if err := json.Unmarshal(raw, &projects); err != nil {
-			return fmt.Errorf("%s projects: %w", path, err)
-		}
+	changed, err := edit(cfg)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	p := projects[dir]
-	if p == nil {
-		p = map[string]json.RawMessage{}
-	}
-	if string(p["hasTrustDialogAccepted"]) == "true" {
+	if !changed {
 		return nil
 	}
-	p["hasTrustDialogAccepted"] = json.RawMessage("true")
-	projects[dir] = p
-	raw, err := json.Marshal(projects)
-	if err != nil {
-		return err
-	}
-	cfg["projects"] = raw
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(configDir, ".claude.json.trust-*")
+	tmp, err := os.CreateTemp(configDir, ".claude.json.edit-*")
 	if err != nil {
 		return err
 	}

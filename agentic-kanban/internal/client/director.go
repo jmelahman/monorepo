@@ -126,7 +126,17 @@ func (c *Client) SessionLog(ctx context.Context, id int64, n int) ([]Turn, error
 // SessionScreen copies the last lines of a session agent's terminal, as
 // plain text, to w.
 func (c *Client) SessionScreen(ctx context.Context, id int64, lines int, w io.Writer) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/sessions/%d/screen?lines=%d", c.baseURL, id, lines), nil)
+	return c.text(ctx, fmt.Sprintf("/api/sessions/%d/screen?lines=%d", id, lines), w)
+}
+
+// DirectorScreen copies the last lines of a board director's terminal, as
+// plain text, to w.
+func (c *Client) DirectorScreen(ctx context.Context, boardID int64, lines int, w io.Writer) error {
+	return c.text(ctx, fmt.Sprintf("/api/boards/%d/director/screen?lines=%d", boardID, lines), w)
+}
+
+func (c *Client) text(ctx context.Context, path string, w io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return err
 	}

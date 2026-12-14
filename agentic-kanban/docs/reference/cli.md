@@ -414,6 +414,7 @@ Runs a board's [director](/guide/director). Each command takes `--board`, which 
 | `director status`      | Shows whether it runs, its checkout and its budgets. |
 | `director send <text>` | Types a message to it. |
 | `director log [-n 10]` | Prints its last messages. |
+| `director screen [--lines 40]` | Prints the bottom of its terminal as plain text. |
 
 ## `job`
 

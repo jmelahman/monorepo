@@ -252,6 +252,15 @@ func (h *handlers) sessionLog(w http.ResponseWriter, r *http.Request) {
 // text, with the terminal's control sequences taken out.
 func (h *handlers) sessionScreen(w http.ResponseWriter, r *http.Request) {
 	raw, err := h.sessions.AgentScreen(pathID(r))
+	h.writeScreen(w, r, raw, err)
+}
+
+func (h *handlers) directorScreen(w http.ResponseWriter, r *http.Request) {
+	raw, err := h.director.Screen(pathID(r))
+	h.writeScreen(w, r, raw, err)
+}
+
+func (h *handlers) writeScreen(w http.ResponseWriter, r *http.Request, raw []byte, err error) {
 	if err != nil {
 		h.httpError(w, err, 409)
 		return
@@ -271,8 +280,9 @@ var (
 	ansiSeq = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
 	// cursorMove matches the sequences that move the cursor to another
 	// row; each one starts a new line of plain text.
-	cursorMove = regexp.MustCompile(`^\x1b\[[0-9;]*[ABEFHJdf]$`)
-	blankLines = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+\n`)
+	cursorMove  = regexp.MustCompile(`^\x1b\[[0-9;]*[ABEFHJdf]$`)
+	cursorRight = regexp.MustCompile(`^\x1b\[([0-9]*)C$`)
+	blankLines  = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+\n`)
 )
 
 // plainText strips terminal control sequences from output, roughly: a TUI's
@@ -281,6 +291,11 @@ func plainText(raw []byte) string {
 	s := ansiSeq.ReplaceAllStringFunc(string(raw), func(seq string) string {
 		if cursorMove.MatchString(seq) {
 			return "\n"
+		}
+		// Terminal UIs draw runs of spaces as cursor-forward moves.
+		if m := cursorRight.FindStringSubmatch(seq); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return strings.Repeat(" ", max(n, 1))
 		}
 		return ""
 	})
