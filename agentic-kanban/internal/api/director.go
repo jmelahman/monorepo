@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -52,7 +53,13 @@ func (h *handlers) waitActivity(w http.ResponseWriter, r *http.Request) {
 	if out == nil {
 		out = []activity.Entry{}
 	}
-	writeJSON(w, 200, out)
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(out); err != nil || r.Context().Err() != nil {
+		return // not delivered: the next wait returns these again
+	}
+	if len(out) > 0 {
+		h.feed.Commit(pathID(r), consumer, out[len(out)-1].Seq)
+	}
 }
 
 // listActivity returns a board's recent activity after seq ?after=.
@@ -113,6 +120,8 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	h.budget.Lock()
+	defer h.budget.Unlock()
 	sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
 	if err != nil {
 		h.httpError(w, err, 500)
@@ -339,22 +348,60 @@ func queryInt(r *http.Request, key string, def int) int {
 
 // Director routes.
 
+// directorView is a director's status with what it's running: the board's
+// live workers and its unfinished jobs.
+type directorView struct {
+	*director.Status
+	Workers []workerView `json:"workers"`
+	Jobs    []jobs.Job   `json:"jobs"`
+}
+
+type workerView struct {
+	SessionID int64  `json:"session_id"`
+	Slug      string `json:"slug"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+}
+
+func (h *handlers) directorView(ctx context.Context, st *director.Status) directorView {
+	v := directorView{Status: st, Workers: []workerView{}, Jobs: []jobs.Job{}}
+	if sessions, err := h.store.ListSessionsByBoard(ctx, st.BoardID); err == nil {
+		for _, s := range sessions {
+			if !h.sessions.AgentRunning(s.ID) {
+				continue
+			}
+			wv := workerView{SessionID: s.ID, Status: s.Status}
+			if t, err := h.store.GetTicket(ctx, s.TicketID); err == nil {
+				wv.Slug, wv.Title = t.Slug, t.Title
+			}
+			v.Workers = append(v.Workers, wv)
+		}
+	}
+	for _, j := range h.jobs.List(jobs.Filter{BoardID: st.BoardID}) {
+		if j.State == jobs.Queued || j.State == jobs.Running {
+			v.Jobs = append(v.Jobs, j)
+		}
+	}
+	return v
+}
+
 func (h *handlers) directorStatus(w http.ResponseWriter, r *http.Request) {
 	st, err := h.director.Status(r.Context(), pathID(r))
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
-	writeJSON(w, 200, st)
+	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
 func (h *handlers) directorStart(w http.ResponseWriter, r *http.Request) {
+	h.feed.Mark(pathID(r), director.Actor)
 	st, err := h.director.Start(r.Context(), pathID(r))
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
 	}
-	writeJSON(w, 200, st)
+	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
 func (h *handlers) directorStop(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +410,7 @@ func (h *handlers) directorStop(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	writeJSON(w, 200, st)
+	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
 func (h *handlers) directorSend(w http.ResponseWriter, r *http.Request) {
@@ -393,7 +440,9 @@ func (h *handlers) wsDirector(w http.ResponseWriter, r *http.Request) {
 }
 
 // directorJobSandbox picks the sandbox for a job the board's director
-// submits, enforcing director.max_jobs_per_hour.
+// submits, enforcing director.max_jobs_per_hour. Hold h.budget from this
+// check until the job is submitted. Workers' jobs don't count: max_sessions
+// bounds them, and a resource's queue runs its jobs one at a time.
 func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, int, error) {
 	if h.director == nil {
 		return nil, 400, errors.New("session_id is required")

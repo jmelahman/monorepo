@@ -24,6 +24,7 @@ func TestWaitStartsFromNowAndBatches(t *testing.T) {
 	if len(out) != 1 || out[0].Text != "after" {
 		t.Fatalf("first wait = %+v, want only the entry added after it started", out)
 	}
+	f.Commit(1, "director", out[len(out)-1].Seq)
 
 	// Entries that arrive between waits are kept for the next one.
 	f.Add(1, activity.Entry{Kind: "moved", Text: "a"})
@@ -31,6 +32,46 @@ func TestWaitStartsFromNowAndBatches(t *testing.T) {
 	out, err := f.Wait(context.Background(), 1, "director", activity.Filter{})
 	if err != nil || len(out) != 2 {
 		t.Fatalf("second wait = %+v, %v; want both entries", out, err)
+	}
+}
+
+func TestWaitRedeliversUntilCommitted(t *testing.T) {
+	f := activity.New()
+	f.Mark(1, "director")
+	f.Add(1, activity.Entry{Kind: activity.KindJobDone, Text: "build"}) // before its first wait
+	out, _ := f.Wait(context.Background(), 1, "director", activity.Filter{})
+	if len(out) != 1 {
+		t.Fatalf("first wait after Mark = %+v, want the entry added since", out)
+	}
+	// The reply never reached the waiter, so nothing was committed.
+	out, _ = f.Wait(context.Background(), 1, "director", activity.Filter{})
+	if len(out) != 1 {
+		t.Fatalf("uncommitted wait = %+v, want the entry again", out)
+	}
+	f.Commit(1, "director", out[0].Seq)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if out, err := f.Wait(ctx, 1, "director", activity.Filter{}); err == nil {
+		t.Fatalf("committed wait = %+v, want nothing new", out)
+	}
+}
+
+func TestAttributeStop(t *testing.T) {
+	f := activity.New()
+	status := func(s string) {
+		f.Observe(1, "session_updated", map[string]any{"id": 7, "status": s})
+	}
+	status("working")
+	f.Attribute(7, "director")
+	status("stopped")
+	out := f.Since(1, 0, activity.Filter{SkipActor: "director"})
+	if len(out) != 0 {
+		t.Fatalf("entries = %+v, want the director's own stop skipped", out)
+	}
+	status("working")
+	status("stopped") // nobody named: the user's stop, say
+	if out := f.Since(1, 0, activity.Filter{SkipActor: "director"}); len(out) != 1 {
+		t.Fatalf("entries = %+v, want the second stop", out)
 	}
 }
 

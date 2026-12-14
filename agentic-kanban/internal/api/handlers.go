@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
@@ -33,6 +34,10 @@ import (
 )
 
 type handlers struct {
+	// budget holds the director's budget checks and what they allow
+	// together, so two requests at once can't both pass a limit.
+	budget sync.Mutex
+
 	store    *db.Store
 	sessions *session.Manager
 	hooks    *hooks.Runner
@@ -889,6 +894,9 @@ func (h *handlers) sessionStartOrRestart(
 
 func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
+	if actor := r.Header.Get(ActorHeader); actor != "" {
+		h.feed.Attribute(id, actor)
+	}
 	if err := h.sessions.Stop(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
@@ -1724,6 +1732,10 @@ func decodeBody[T any](r *http.Request) (T, error) {
 	err := json.NewDecoder(r.Body).Decode(&v)
 	return v, err
 }
+
+// ActorHeader names who is making a request, such as the director, so the
+// activity it causes can be told apart from the user's.
+const ActorHeader = "X-Kanban-Actor"
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

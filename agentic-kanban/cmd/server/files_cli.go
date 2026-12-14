@@ -68,6 +68,9 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 				}
 				done, err := remote(cmd.Context(), c, id, args)
 				if done && err == nil {
+					if o.asJSON {
+						return true, json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"slug": args[0], "via": "server"})
+					}
 					fmt.Fprintf(cmd.OutOrStdout(), "%s: saved through the server\n", args[0])
 				}
 				return done, err

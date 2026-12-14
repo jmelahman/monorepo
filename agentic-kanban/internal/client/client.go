@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -605,6 +606,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, expectSt
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if actor := os.Getenv("KANBAN_ACTOR"); actor != "" {
+		req.Header.Set("X-Kanban-Actor", actor) // api.ActorHeader
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {

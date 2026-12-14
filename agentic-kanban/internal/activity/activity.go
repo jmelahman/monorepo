@@ -77,6 +77,7 @@ type Feed struct {
 	boards   map[int64][]Entry
 	cursors  map[cursorKey]int64
 	sessions map[int64]string // session id → last status seen
+	actors   map[int64]string // session id → who asked it to stop
 	changed  chan struct{}    // closed and replaced on every Add
 }
 
@@ -86,6 +87,7 @@ func New() *Feed {
 		boards:   map[int64][]Entry{},
 		cursors:  map[cursorKey]int64{},
 		sessions: map[int64]string{},
+		actors:   map[int64]string{},
 		changed:  make(chan struct{}),
 	}
 }
@@ -124,10 +126,42 @@ func (f *Feed) Since(boardID, seq int64, filter Filter) []Entry {
 	return out
 }
 
+// Mark starts a consumer's feed now, unless it already has a place in it, so
+// its first wait returns what happened since Mark rather than since that wait.
+// The server marks the director when it starts it.
+func (f *Feed) Mark(boardID int64, consumer string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := cursorKey{boardID, consumer}
+	if _, ok := f.cursors[key]; !ok {
+		f.cursors[key] = f.seq
+	}
+}
+
+// Commit records that the consumer has received the entries up to seq. Wait
+// doesn't move past entries it returns until they're committed, so a waiter
+// that goes away before reading its reply gets them again.
+func (f *Feed) Commit(boardID int64, consumer string, seq int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := cursorKey{boardID, consumer}
+	if seq > f.cursors[key] {
+		f.cursors[key] = seq
+	}
+}
+
+// Attribute names who stopped a session, for the session.stopped entry that
+// follows, so that a waiter skipping its own actions isn't woken by it.
+func (f *Feed) Attribute(sessionID int64, actor string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actors[sessionID] = actor
+}
+
 // Wait returns the entries the consumer hasn't seen that pass the filter,
 // blocking until there is at least one or ctx ends (then it returns none and
-// ctx's error). A consumer's first wait starts from now. Entries the filter
-// drops count as seen.
+// ctx's error). A consumer's first wait starts from Mark, or from now. Entries
+// the filter drops count as seen; those it returns count once Commit says so.
 func (f *Feed) Wait(ctx context.Context, boardID int64, consumer string, filter Filter) ([]Entry, error) {
 	key := cursorKey{boardID, consumer}
 	f.mu.Lock()
@@ -148,7 +182,6 @@ func (f *Feed) Wait(ctx context.Context, boardID int64, consumer string, filter 
 		latest := f.seq
 		changed := f.changed
 		if len(out) > 0 {
-			f.cursors[key] = latest
 			f.mu.Unlock()
 			return out, nil
 		}
@@ -199,6 +232,11 @@ func (f *Feed) Observe(boardID int64, typ string, data any) {
 		f.mu.Lock()
 		prev := f.sessions[s.ID]
 		f.sessions[s.ID] = s.Status
+		actor := ""
+		if s.Status == "stopped" {
+			actor = f.actors[s.ID]
+			delete(f.actors, s.ID)
+		}
 		f.mu.Unlock()
 		if prev == s.Status {
 			return
@@ -212,7 +250,7 @@ func (f *Feed) Observe(boardID int64, typ string, data any) {
 		if kind == "" || (kind == KindSessionIdle && prev != "working") {
 			return // working, or idle without having worked: a fresh start
 		}
-		f.Add(boardID, Entry{Kind: kind, SessionID: s.ID, TicketID: s.TicketID, State: s.Status})
+		f.Add(boardID, Entry{Kind: kind, SessionID: s.ID, TicketID: s.TicketID, State: s.Status, Actor: actor})
 	}
 }
 

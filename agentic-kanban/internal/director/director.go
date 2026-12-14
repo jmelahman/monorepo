@@ -19,8 +19,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
@@ -90,6 +92,9 @@ type Status struct {
 	// Brief reports whether the project has written .board/director.md.
 	Brief  bool           `json:"brief"`
 	Limits board.Director `json:"limits"`
+	// LastActive is when its conversation last changed: recent while it
+	// works, older while it waits for the board to change.
+	LastActive *time.Time `json:"last_active,omitempty"`
 }
 
 // Director starts, stops and talks to the boards' directors.
@@ -98,6 +103,10 @@ type Director struct {
 
 	mu  sync.Mutex
 	sbs map[int64]*sandbox.Sandbox
+
+	// life holds a start or stop from its check to its saved state, so two
+	// at once can't both start the director.
+	life sync.Mutex
 }
 
 // New returns a Director. Call Restore to start the directors that were on.
@@ -132,6 +141,8 @@ func (d *Director) Restore(ctx context.Context) {
 // Start starts the board's director, or resumes it if paused. Starting one
 // that's running only marks it on.
 func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
+	d.life.Lock()
+	defer d.life.Unlock()
 	b, root, fb, err := d.open(ctx, boardID)
 	if err != nil {
 		return nil, err
@@ -196,6 +207,8 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board) ([]str
 // Stop stops the board's director. Pausing keeps it on, to be resumed;
 // otherwise it stays off until started, even across restarts.
 func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status, error) {
+	d.life.Lock()
+	defer d.life.Unlock()
 	d.cfg.Sessions.StopAgent(ctx, ptyID(boardID))
 	d.mu.Lock()
 	delete(d.sbs, boardID)
@@ -221,6 +234,12 @@ func (d *Director) Status(ctx context.Context, boardID int64) (*Status, error) {
 	}
 	st.Root = root
 	st.Limits = fb.Limits()
+	if path := harness.ClaudeTranscript(st.ClaudeSessionID); path != "" {
+		if fi, err := os.Stat(path); err == nil {
+			at := fi.ModTime().UTC()
+			st.LastActive = &at
+		}
+	}
 	_, err = os.Stat(filepath.Join(root, Brief))
 	st.Brief = err == nil
 	return st, nil
@@ -267,7 +286,14 @@ func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	if path == "" {
 		return []harness.Turn{}, nil
 	}
-	return harness.ClaudeTail(path, n)
+	turns, err := harness.ClaudeTail(path, n)
+	if err != nil {
+		return nil, err
+	}
+	// The prompts the server starts it with aren't the user's words.
+	return slices.DeleteFunc(turns, func(t harness.Turn) bool {
+		return t.Role == "user" && (t.Text == startPrompt || t.Text == resumePrompt)
+	}), nil
 }
 
 // Attach connects a browser terminal to the running director.

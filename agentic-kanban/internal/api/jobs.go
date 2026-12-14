@@ -49,6 +49,8 @@ func (h *handlers) submitJob(w http.ResponseWriter, r *http.Request) {
 	}
 	var base string
 	if req.SessionID == 0 && req.BoardID != 0 {
+		h.budget.Lock()
+		defer h.budget.Unlock()
 		sb, code, err := h.directorJobSandbox(r.Context(), req.BoardID)
 		if err != nil {
 			h.httpError(w, err, code)
