@@ -15,6 +15,13 @@
     ],
     "asked": "2026-12-14T22:06:46Z"
   },
+  "notes": [
+    {
+      "at": "2026-12-14T23:47:34Z",
+      "author": "director",
+      "text": "Director: session 257 opened on this ticket (not by me) and is idle with an empty log. The question is still open, so I'm treating the merge as not approved and leaving the session alone."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-14T22:06:37Z",
@@ -29,5 +36,5 @@
     }
   ],
   "created": "2026-12-14T22:06:37Z",
-  "updated": "2026-12-14T22:06:46Z"
+  "updated": "2026-12-14T23:47:34Z"
 }
