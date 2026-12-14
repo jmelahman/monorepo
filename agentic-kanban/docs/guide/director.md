@@ -8,7 +8,13 @@ A board's director is a Claude Code agent that runs the board for you. You give 
 - reviews what comes back and moves the tickets on;
 - asks you only what's yours to decide, in the board's **Needs you** inbox, and carries on with other work until you answer.
 
-The director only reads the project: it runs at the board's checkout, and the only thing it can write is `.board/`, through `kanban files`. Every change it makes is committed to git under its own name, `director`.
+The director doesn't edit code. It runs at the board's checkout in a sandbox where the checkout is read-only. It can write:
+
+- `.board/`, which it changes through `kanban files`. Every change is committed to git under its own name, `director`;
+- the agents' config folders in your home (`~/.claude`, `~/.gemini` and the like), as any session can;
+- the extra binds in the project's `.kanban.toml` `[sandbox]`, which its jobs need, such as a game's build output.
+
+Its own shell runs only `kanban`, read-only `git` and file reads without asking. The jobs it queues run any command in that sandbox, so the jobs-per-hour budget and the drawer's **Running** list are how you keep an eye on them.
 
 ## The brief
 
