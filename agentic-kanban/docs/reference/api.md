@@ -252,7 +252,13 @@ Returns the board's recent activity after `seq`, without waiting. The server kee
 
 ### `GET /api/boards/{id}/director`
 
-Returns the director's status: `{ "board_id", "enabled", "paused", "running", "claude_session_id", "root", "brief", "limits" }`.
+Returns the director's status: `{ "board_id", "enabled", "paused", "running", "claude_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
+
+- `brief` is whether `.board/director.md` exists.
+- `last_active` is when its conversation last changed.
+- `workers` are the board's running worker sessions, each `{ "session_id", "slug", "title", "status" }`.
+- `jobs` are the board's queued and running jobs.
+- `enabled` without `running` or `paused` means it exited on its own.
 
 ### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop?pause=true`
 

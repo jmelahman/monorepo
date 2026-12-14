@@ -194,8 +194,28 @@ export type DirectorStatus = {
   running: boolean;
   claude_session_id?: string;
   root?: string;
-  brief?: string;
+  // brief reports whether the project has written .board/director.md.
+  brief: boolean;
   limits?: { max_sessions?: number; max_jobs_per_hour?: number };
+  // last_active is when its conversation last changed.
+  last_active?: string;
+  workers?: DirectorWorker[];
+  jobs?: DirectorJob[];
+};
+
+// DirectorWorker is a worker session running on the director's board.
+export type DirectorWorker = { session_id: number; slug: string; title: string; status: string };
+
+// DirectorJob is a queued or running job on the director's board.
+export type DirectorJob = {
+  id: number;
+  name?: string;
+  command: string;
+  resource?: string;
+  state: "queued" | "running" | string;
+  stalled?: boolean;
+  position?: number;
+  started_at?: string;
 };
 
 // Turn is one message of an agent's conversation.

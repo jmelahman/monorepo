@@ -13,6 +13,9 @@ import { MARKDOWN_COMPONENTS } from "./markdownComponents";
 // minutes, so a few seconds is live enough without a stream of its own.
 const POLL_MS = 4000;
 const LOG_TURNS = 30;
+// The director counts as working while its conversation changed this
+// recently; otherwise it's waiting for the board to change.
+const WORKING_MS = 20_000;
 
 // useInbox is the board's unanswered questions. The header polls it slowly
 // for its badge; the open drawer polls it faster.
@@ -41,10 +44,18 @@ export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose:
     retry: false,
   });
   const inbox = inboxQ.data ?? [];
+  const status = statusQ.data;
 
   return (
     <Drawer open onClose={onClose} title="Director">
-      <DirectorControls boardId={boardId} status={statusQ.data} />
+      <DirectorControls boardId={boardId} status={status} />
+      <Running status={status} />
+      {status && !status.brief && (
+        <p className="border-b border-border bg-warning-bg px-3 py-2 text-xs">
+          This project has no brief yet (<code>.board/director.md</code>). The director drafts one
+          and asks you to check it.
+        </p>
+      )}
       {inbox.length > 0 && (
         // Pinned above the conversation, which scrolls to its newest
         // message: the questions are why the user opened the drawer.
@@ -56,8 +67,8 @@ export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose:
             Needs you · {inbox.length}
           </h3>
           <ul className="flex flex-col gap-3">
-            {inbox.map((q) => (
-              <Question key={q.slug} boardId={boardId} item={q} />
+            {inbox.map((q, i) => (
+              <Question key={q.slug} boardId={boardId} item={q} keys={i === 0} />
             ))}
           </ul>
         </section>
@@ -81,25 +92,45 @@ function DirectorControls({ boardId, status }: { boardId: number; status?: Direc
     onSuccess: (s) => qc.setQueryData(queryKeys.director(boardId), s),
     onError: (e) => push("error", String(e)),
   });
+  const now = useNow();
+  const idleMs = status?.last_active ? now - Date.parse(status.last_active) : Infinity;
+  // Start sets enabled only once the agent is up, so an enabled director
+  // that isn't running (and isn't paused) has exited on its own.
+  const crashed = !!status && status.enabled && !status.running && !status.paused;
   const state = !status
     ? "…"
     : status.running
-      ? "running"
+      ? idleMs < WORKING_MS
+        ? "working"
+        : "waiting for the board"
       : status.paused
         ? "paused"
-        : status.enabled
-          ? "starting"
+        : crashed
+          ? "stopped unexpectedly"
           : "off";
-  const dot =
-    state === "running" ? "bg-success" : state === "paused" ? "bg-warning" : "bg-fg-muted";
+  const dot = status?.running
+    ? idleMs < WORKING_MS
+      ? "bg-success animate-pulse"
+      : "bg-success"
+    : status?.paused
+      ? "bg-warning"
+      : crashed
+        ? "bg-danger"
+        : "bg-fg-muted";
+  const workers = status?.workers?.length ?? 0;
   return (
     <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm">
       <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />
-      <span className="text-fg-muted">{state}</span>
+      <span className={crashed ? "text-danger" : "text-fg-muted"}>{state}</span>
+      {status?.running && idleMs >= WORKING_MS && Number.isFinite(idleMs) && (
+        <span className="text-xs text-fg-muted">· active {ago(idleMs)} ago</span>
+      )}
       {status?.limits && (
-        <span className="text-xs text-fg-muted">
-          · {status.limits.max_sessions ?? "?"} workers, {status.limits.max_jobs_per_hour ?? "?"}{" "}
-          jobs/h
+        <span
+          className="text-xs text-fg-muted"
+          title="Workers running, of the board's limit (director.max_sessions in board.json)"
+        >
+          · {workers}/{status.limits.max_sessions ?? "?"} workers
         </span>
       )}
       <div className="ml-auto flex gap-1">
@@ -124,7 +155,7 @@ function DirectorControls({ boardId, status }: { boardId: number; status?: Direc
             variant="primary"
             onClick={() => mut.mutate("start")}
             pending={mut.isPending}
-            idleLabel={status?.paused ? "resume" : "start"}
+            idleLabel={status?.paused ? "resume" : crashed ? "restart" : "start"}
             pendingLabel="starting…"
           />
         )}
@@ -133,7 +164,82 @@ function DirectorControls({ boardId, status }: { boardId: number; status?: Direc
   );
 }
 
-function Question({ boardId, item }: { boardId: number; item: InboxItem }) {
+// Running lists what the director has going: its workers and the board's
+// unfinished jobs.
+function Running({ status }: { status?: DirectorStatus }) {
+  const now = useNow();
+  const workers = status?.workers ?? [];
+  const jobs = status?.jobs ?? [];
+  if (workers.length === 0 && jobs.length === 0) return null;
+  return (
+    <ul
+      className="flex flex-col gap-0.5 border-b border-border px-3 py-2 text-xs"
+      aria-label="Running"
+    >
+      {workers.map((w) => (
+        <li key={`s${w.session_id}`} className="flex items-baseline gap-2">
+          <span className="shrink-0 text-fg-muted">worker {w.session_id}</span>
+          <span className="min-w-0 flex-1 truncate" title={w.slug}>
+            {w.title || w.slug}
+          </span>
+          <span
+            className={
+              w.status === "awaiting_perm" || w.status === "error"
+                ? "shrink-0 font-medium text-danger"
+                : "shrink-0 text-fg-muted"
+            }
+          >
+            {WORKER_STATUS[w.status] ?? w.status}
+          </span>
+        </li>
+      ))}
+      {jobs.map((j) => (
+        <li key={`j${j.id}`} className="flex items-baseline gap-2">
+          <span className="shrink-0 text-fg-muted">job {j.id}</span>
+          <span className="min-w-0 flex-1 truncate font-mono" title={j.command}>
+            {j.name || j.command}
+          </span>
+          <span
+            className={j.stalled ? "shrink-0 font-medium text-danger" : "shrink-0 text-fg-muted"}
+          >
+            {j.state === "running"
+              ? `${j.stalled ? "stalled" : "running"}${j.started_at ? ` ${ago(now - Date.parse(j.started_at))}` : ""}`
+              : `queued${j.position ? ` #${j.position + 1}` : ""}${j.resource ? ` on ${j.resource}` : ""}`}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const WORKER_STATUS: Record<string, string> = {
+  working: "working",
+  idle: "finished its turn",
+  awaiting_perm: "waiting for permission",
+  starting: "starting",
+  error: "failed",
+};
+
+// useNow is the time, refreshed every few seconds, for "ago" labels.
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), POLL_MS);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+// ago is a short duration: 40s, 5m, 2h, 3d.
+function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
+function Question({ boardId, item, keys }: { boardId: number; item: InboxItem; keys: boolean }) {
   const qc = useQueryClient();
   const { push } = useToast();
   const [text, setText] = useState("");
@@ -145,6 +251,23 @@ function Question({ boardId, item }: { boardId: number; item: InboxItem }) {
     },
     onError: (e) => push("error", String(e)),
   });
+  // Number keys pick the first question's options, outside text fields.
+  useEffect(() => {
+    if (!keys || !item.options?.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || el?.closest("input, textarea, [contenteditable]"))
+        return;
+      const i = Number(e.key) - 1;
+      const opt = item.options?.[i];
+      if (opt !== undefined && !mut.isPending) {
+        e.preventDefault();
+        mut.mutate(opt);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keys, item.options, mut]);
   return (
     <li className="rounded border border-accent-700/40 bg-surface p-2 text-sm">
       <div className="mb-1 flex items-baseline justify-between gap-2">
@@ -158,8 +281,17 @@ function Question({ boardId, item }: { boardId: number; item: InboxItem }) {
       </div>
       {item.options && item.options.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1">
-          {item.options.map((o) => (
-            <Button key={o} size="sm" onClick={() => mut.mutate(o)} disabled={mut.isPending}>
+          {item.options.map((o, i) => (
+            // The director puts its recommendation first.
+            <Button
+              key={o}
+              size="sm"
+              variant={i === 0 ? "primary" : undefined}
+              onClick={() => mut.mutate(o)}
+              disabled={mut.isPending}
+              title={`${i === 0 ? "The director's recommendation. " : ""}${keys && i < 9 ? `Press ${i + 1}` : ""}`}
+            >
+              {keys && i < 9 && <span className="mr-1 opacity-60">{i + 1}</span>}
               {o}
             </Button>
           ))}
@@ -195,11 +327,10 @@ function Question({ boardId, item }: { boardId: number; item: InboxItem }) {
 
 // visible drops the turns that are plumbing rather than conversation: the
 // harness's notices (background tasks finishing, reminders) arrive as user
-// turns wrapped in tags.
+// turns wrapped whole in a tag such as <task-notification>…</task-notification>.
+const NOTICE = /^<([a-z][a-z0-9_-]*)>[\s\S]*<\/\1>$/;
 function visible(turns: Turn[]): Turn[] {
-  return turns.filter(
-    (t) => t.text.trim() && !(t.role === "user" && t.text.trimStart().startsWith("<")),
-  );
+  return turns.filter((t) => t.text.trim() && !(t.role === "user" && NOTICE.test(t.text.trim())));
 }
 
 function Conversation({
