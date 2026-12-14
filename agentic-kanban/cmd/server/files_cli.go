@@ -224,7 +224,7 @@ func (o *filesOpts) askCmd() *cobra.Command {
 	c := o.editCmd("ask SLUG QUESTION", "Put a decision to the user; the ticket shows in their inbox until answered", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Ask(args[0], args[1], options, o.actor)
 	})
-	c.Flags().StringSliceVar(&options, "option", nil, "an answer to offer (repeatable)")
+	c.Flags().StringArrayVar(&options, "option", nil, "an answer to offer (repeatable)")
 	return c
 }
 
