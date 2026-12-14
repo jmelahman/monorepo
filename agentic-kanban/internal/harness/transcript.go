@@ -3,6 +3,7 @@ package harness
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,17 +31,54 @@ type Turn struct {
 
 // ClaudeTail returns the last n messages of a Claude Code transcript that
 // carry text: the prompts the agent was given and what it said back. Tool
-// calls and their results are left out.
+// calls and their results are left out. It reads only the end of a long
+// transcript, going further back until it has n messages.
 func ClaudeTail(path string, n int) ([]Turn, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	for window := int64(tailWindow); ; window *= 4 {
+		start := max(fi.Size()-window, 0)
+		if n <= 0 {
+			start = 0
+		}
+		turns, err := readTurns(f, start)
+		if err != nil {
+			return nil, err
+		}
+		if start == 0 || len(turns) >= n {
+			if n > 0 && len(turns) > n {
+				turns = turns[len(turns)-n:]
+			}
+			return turns, nil
+		}
+	}
+}
+
+// tailWindow is how much of a transcript's end ClaudeTail reads first.
+var tailWindow = 2 << 20
+
+// readTurns reads the turns of a transcript from offset start, skipping the
+// partial line it lands in.
+func readTurns(f *os.File, start int64) ([]Turn, error) {
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, err
+	}
 	var turns []Turn
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	first := start > 0
 	for sc.Scan() {
+		if first {
+			first = false
+			continue
+		}
 		var line struct {
 			Type    string `json:"type"`
 			Message struct {
@@ -55,13 +93,7 @@ func ClaudeTail(path string, n int) ([]Turn, error) {
 			turns = append(turns, Turn{Role: line.Type, Text: text})
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	if n > 0 && len(turns) > n {
-		turns = turns[len(turns)-n:]
-	}
-	return turns, nil
+	return turns, sc.Err()
 }
 
 // contentText joins the text blocks of a message's content, which is either a
