@@ -85,7 +85,7 @@ its generic checklist, look at:
 | Go source | `fmt.Sprintf` into `database/sql` queries, `os/exec` with request-derived args, path traversal in worktree/repo-path handling, missing `context` timeouts, the `sessions` row multi-writer race (REGRESSIONS.md) | `main.go`, `cmd/server/`, `internal/{api,db,git,github,harness,sandbox,session,tasks}/` |
 | Frontend | `dangerouslySetInnerHTML`, secrets in console output or SSE payloads, tokens in `localStorage` | `web/src/api/`, `web/src/storage.ts`, `web/src/components/` |
 | HTTP API | auth, CSRF and body limits on state-changing `/api/*` routes, SSE auth, `Host`-header trust | `internal/api/`, router registrations |
-| Session sandboxes | what's bound read-write (`sandbox.DefaultHomeBinds`, `[sandbox].binds`), `[sandbox].enabled = false`, env leaking secrets into every process, processes outliving their session | `internal/sandbox/`, `internal/session/` |
+| Session sandboxes | what's bound read-write (`sandbox.DefaultHomeBinds`, `[sandbox].binds`), `[sandbox].enabled = false`, `[sandbox]` read from anywhere a session can write (it comes from the board's checkout, not the worktree), the writable `.git` (hooks and config run by host git), env leaking secrets into every process, processes outliving their session | `internal/sandbox/`, `internal/session/` |
 | Configuration | insecure defaults in `.kanban.toml` and `KANBAN_*` env handling, `--in-memory` discarding the audit trail | `cmd/server/`, `internal/config/`, `internal/kanbantoml/`, `docs/guide/configuration.md` |
 | Network | `http.Server` timeouts, loopback-only listen address (sessions share the host network) | server setup in `cmd/server/`, `internal/api/` |
 

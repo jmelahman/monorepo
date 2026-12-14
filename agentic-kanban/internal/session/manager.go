@@ -350,10 +350,7 @@ func mergeEnv(base, protect map[string]string) map[string]string {
 // CLIs' state under $HOME and whatever [sandbox].binds adds. Everything else
 // is read-only.
 func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Session, paths ResolvedPaths, projectRoot string) sandbox.Spec {
-	cfg := kanbantoml.LoadFrom(sess.WorktreePath, projectRoot).Sandbox
-	if cfg == nil {
-		cfg = &kanbantoml.SandboxSection{}
-	}
+	cfg := sandboxConfig(paths, sess.WorktreePath, projectRoot)
 	spec := sandbox.Spec{Dir: projectRoot, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
@@ -405,6 +402,22 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		"KANBAN_API_URL":    m.apiBase,
 	})
 	return spec
+}
+
+// sandboxConfig reads the [sandbox] section that confines a session. It
+// comes from the board's own checkout, not the session's worktree: the
+// session can write its worktree, and a [sandbox] it wrote there could turn
+// the sandbox off or bind any host path on its next start. Boards without a
+// repo have nothing else to read.
+func sandboxConfig(paths ResolvedPaths, worktree, projectRoot string) *kanbantoml.SandboxSection {
+	root, project := worktree, projectRoot
+	if paths.HasRepo {
+		root, project = paths.RepoPath, paths.ProjectRoot(paths.RepoPath)
+	}
+	if cfg := kanbantoml.LoadFrom(root, project).Sandbox; cfg != nil {
+		return cfg
+	}
+	return &kanbantoml.SandboxSection{}
 }
 
 // expandPath expands a leading ~ and $VARS in a path from .kanban.toml.

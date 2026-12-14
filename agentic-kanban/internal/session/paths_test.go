@@ -155,3 +155,37 @@ func TestResolvedPaths_ProjectRoot(t *testing.T) {
 		}
 	})
 }
+
+// TestSandboxConfigIgnoresTheWorktree checks that a session can't loosen its
+// own sandbox by editing the .kanban.toml in its worktree.
+func TestSandboxConfigIgnoresTheWorktree(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "none.toml"))
+	write := func(dir, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".kanban.toml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(repo, "game"), "[sandbox]\nbinds = [\"/srv/game\"]\n")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	write(filepath.Join(worktree, "game"), "[sandbox]\nenabled = false\nbinds = [\"/\"]\n")
+
+	paths := ResolvedPaths{RepoPath: repo, HasRepo: true, ProjectDir: "game"}
+	cfg := sandboxConfig(paths, worktree, paths.ProjectRoot(worktree))
+	if cfg.Enabled != nil || strings.Join(cfg.Binds, ",") != "/srv/game" {
+		t.Fatalf("sandbox = enabled %v binds %v, want the repo's binds only", cfg.Enabled, cfg.Binds)
+	}
+
+	// Without a repo, the worktree is all there is.
+	cfg = sandboxConfig(ResolvedPaths{}, worktree, filepath.Join(worktree, "game"))
+	if cfg.Enabled == nil || *cfg.Enabled {
+		t.Fatalf("repo-less sandbox enabled = %v, want false from the worktree", cfg.Enabled)
+	}
+}

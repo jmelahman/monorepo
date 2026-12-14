@@ -175,7 +175,9 @@ Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `
 - `nix_develop` runs each session process as `nix develop <ref> -c <command>`, so the agent gets the project's devShell.
 - `enabled = false` runs sessions without a sandbox. Only do this on a machine where the agent may change anything you can.
 
-The sandbox keeps a session from editing files outside its worktree by accident. It isn't a security boundary against a hostile agent: it can read everything you can, and it has your network.
+Kanban reads `[sandbox]` from your user config and the board's checkout (`repo_path`), never from the ticket's worktree, so a session can't loosen its own sandbox. A change to `[sandbox]` on a ticket's branch takes effect once it's merged and the board's checkout has it.
+
+The sandbox keeps a session from editing files outside its worktree by accident. It isn't a security boundary against a hostile agent: it can read everything you can, and it has your network. It can also write the repo's `.git`, including its hooks and config, and kanban runs git on the host.
 
 ## Task ports
 
