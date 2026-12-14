@@ -9,13 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jmelahman/local-preview/orchestrator"
 
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
@@ -35,20 +32,6 @@ type testEnv struct {
 	cfg      *config.Config
 	srv      *httptest.Server
 	sessions *session.Manager
-	previews *orchestrator.Orchestrator
-	// manifestDir holds out-of-repo manifests (<repo-name>.toml) for repos
-	// that can't carry one; see writeLocalManifest.
-	manifestDir string
-}
-
-// writeLocalManifest installs a server-side manifest for an orchestrator
-// repo name (the board slug), onboarding a repo that carries no manifest.
-func (e *testEnv) writeLocalManifest(repoName, content string) {
-	e.t.Helper()
-	p := filepath.Join(e.manifestDir, repoName+".toml")
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		e.t.Fatal(err)
-	}
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -57,7 +40,6 @@ func newEnv(t *testing.T) *testEnv {
 	return &testEnv{
 		t: t, dir: env.Dir, repoPath: env.RepoPath, store: env.Store,
 		cfg: env.Config, srv: env.Server, sessions: env.Sessions,
-		previews: env.Previews, manifestDir: env.ManifestDir,
 	}
 }
 

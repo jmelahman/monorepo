@@ -77,8 +77,6 @@ kanban web --backend http://devbox:7474
 
 Forwarded task ports (`13000`–`13099`) are opened on the backend machine. Their links use the hostname you opened kanban with, so they work when that name is the backend machine itself: its LAN address, or its Tailscale name or `100.x` address from any device on your tailnet. They don't follow you through `kanban web` on a different machine, because that machine doesn't have the ports. The links are plain HTTP even when kanban itself is on HTTPS.
 
-Preview URLs still point at the backend machine.
-
 ### HTTPS with Tailscale
 
 On the machine running `kanban web` (or `kanban serve`, if you don't split them):

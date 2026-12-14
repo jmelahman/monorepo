@@ -18,8 +18,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/jmelahman/local-preview/orchestrator"
-
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
@@ -30,7 +28,6 @@ import (
 	"github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
-	"github.com/jmelahman/kanban/internal/previews"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/web"
@@ -291,13 +288,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 		log.Printf("error-reporting enabled, board=%q", errCfg.BoardName)
 	}
 
-	previewOrch := newPreviewOrchestrator(cfg, addr, inMemory, dockerClient)
-	if previewOrch != nil {
-		defer previewOrch.Close()
-	}
-
-	// Run logs are named by run id, so an ephemeral DB's would overwrite real ones.
-
 	mux := api.NewMux(api.Deps{
 		Store:    store,
 		Docker:   dockerClient,
@@ -307,15 +297,9 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 		Bus:      bus,
 		Build:    api.BuildInfo(Build()),
 		Reporter: reporter,
-		Previews: previewOrch,
 	})
 
-	// Previews are routed by Host header (<sha>.<repo>.<domain>); every other
-	// host falls through to the kanban mux.
-	var root = mux
-	if previewOrch != nil {
-		root = previewOrch.WrapHost(mux)
-	}
+	root := mux
 
 	pollerCtx, pollerCancel := context.WithCancel(context.Background())
 	defer pollerCancel()
@@ -387,93 +371,6 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, errors.New("hijack not supported")
 	}
 	return hj.Hijack()
-}
-
-// newPreviewOrchestrator starts the embedded local-preview orchestrator that
-// serves a deployment per commit at <sha>.<board>.<domain> (default
-// preview.localhost, override with $KANBAN_PREVIEW_DOMAIN). Failure is
-// non-fatal: kanban runs without previews and the preview endpoints report
-// unavailable. With --in-memory the orchestrator's state moves to a temp dir
-// and an ephemeral DB, honoring the no-persistent-state promise.
-func newPreviewOrchestrator(cfg *config.Config, addr string, inMemory bool, dockerClient *docker.Client) *orchestrator.Orchestrator {
-	dataDir := filepath.Join(cfg.DataDir, "previews")
-	dbPath := ""
-	if inMemory {
-		tmp, err := os.MkdirTemp("", "kanban-previews-")
-		if err != nil {
-			log.Printf("preview orchestrator disabled: %v", err)
-			return nil
-		}
-		dataDir = tmp
-		dbPath = ":memory:"
-	}
-
-	// Build steps run inside each repo's devcontainer by default —
-	// reproducible toolchains, cached per config content. Opt out with
-	// KANBAN_PREVIEW_BUILDS=host.
-	var runner orchestrator.Runner
-	buildMode := "host"
-	if os.Getenv(previews.BuildsEnv) != "host" && dockerClient != nil {
-		runner = previews.NewDockerRunner(dockerClient)
-		buildMode = "devcontainer"
-	}
-
-	domain := os.Getenv("KANBAN_PREVIEW_DOMAIN")
-	baseURL := os.Getenv(previews.BaseURLEnv)
-	if baseURL != "" {
-		// The public URL supplies the host and scheme; don't let the optional
-		// domain setting conflict with it, but say so when it's ignored.
-		if domain != "" {
-			log.Printf("preview orchestrator: %s is set, ignoring KANBAN_PREVIEW_DOMAIN=%s",
-				previews.BaseURLEnv, domain)
-		}
-		domain = ""
-	}
-	manifestDir := previews.ManifestDir()
-	orch, err := orchestrator.New(orchestrator.Options{
-		DataDir:        dataDir,
-		DBPath:         dbPath,
-		Addr:           addr,
-		PreviewDomain:  domain,
-		PreviewBaseURL: baseURL,
-		Runner:         runner,
-		// Repos declare their preview manifest in a dedicated preview.toml
-		// or as a [previews] table in the kanban config they already carry.
-		ManifestSources: previews.ManifestSources(),
-		// Repos that can't carry a manifest upstream get one on the server,
-		// named for the board slug. Shared with the `preview` CLI's own
-		// manifest dir, so a manifest written for one works in the other.
-		LocalManifestDir: manifestDir,
-		// Kanban triggers deploys itself — explicitly (the previews panel)
-		// and when an agent reports idle — so the orchestrator's own
-		// branch-polling loop has nothing to find. Negative disables it.
-		PollInterval: -1,
-	})
-	if err != nil {
-		log.Printf("preview orchestrator disabled: %v", err)
-		return nil
-	}
-	if baseURL != "" {
-		log.Printf("preview orchestrator enabled: public base URL %s (builds: %s, manifests: %s)",
-			baseURL, buildMode, manifestDirLabel(manifestDir))
-	} else {
-		if domain == "" {
-			domain = "preview.localhost"
-		}
-		log.Printf("preview orchestrator enabled: previews at *.%s (builds: %s, manifests: %s)",
-			domain, buildMode, manifestDirLabel(manifestDir))
-	}
-	return orch
-}
-
-// manifestDirLabel describes the out-of-repo manifest lookup for the
-// startup log: boards are onboarded in-repo unless this directory holds a
-// <board-slug>.toml, so it's worth surfacing where kanban is looking.
-func manifestDirLabel(dir string) string {
-	if dir == "" {
-		return "in-repo only"
-	}
-	return "in-repo, " + dir
 }
 
 // listenUnix listens on a unix socket at path, replacing one a previous run

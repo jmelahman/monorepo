@@ -62,4 +62,4 @@ Session failures can take up to 30 seconds to appear. Unlike [mobile notificatio
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> | Quit         |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Reload       |
 
-Links to previews, forwarded ports and pull requests open in your default browser.
+Links to forwarded ports and pull requests open in your default browser.

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/config"
-	"github.com/jmelahman/local-preview/orchestrator"
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/docker"
@@ -26,7 +25,6 @@ import (
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
-	"github.com/jmelahman/kanban/internal/previews"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/slug"
@@ -43,7 +41,6 @@ type handlers struct {
 	bus      *EventBus
 	build    BuildInfo
 	reporter *errreport.Reporter
-	previews *orchestrator.Orchestrator
 	push     *push.Service
 }
 
@@ -247,8 +244,7 @@ func (h *handlers) moveBoard(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	board, err := h.store.GetBoard(r.Context(), id)
-	if err != nil {
+	if _, err := h.store.GetBoard(r.Context(), id); err != nil {
 		h.httpError(w, err, 404)
 		return
 	}
@@ -265,15 +261,6 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DeleteBoard(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
-	}
-	// The board's preview deployments outlive its row otherwise: running
-	// backends, the mirror clone, artifacts, state dirs, and build logs.
-	// Best-effort — the board is already gone, and a board that never
-	// deployed has no repo registered (ErrNotFound).
-	if h.previews != nil {
-		if err := h.previews.DeleteRepo(previews.RepoName(board)); err != nil && !errors.Is(err, orchestrator.ErrNotFound) {
-			log.Printf("delete board %d: delete preview repo: %v", id, err)
-		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1072,11 +1059,6 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 			"session_id": strconv.FormatInt(sess.ID, 10),
 			"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
 		})
-	}
-	// An idle transition means the agent finished a burst of work — the
-	// moment its latest commit is worth a preview.
-	if req.Status == db.SessionStatusIdle {
-		h.maybeAutoDeployPreview(sess)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

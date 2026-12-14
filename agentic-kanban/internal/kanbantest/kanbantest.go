@@ -12,15 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jmelahman/local-preview/orchestrator"
-
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/gittest"
 	"github.com/jmelahman/kanban/internal/hooks"
-	previewsvc "github.com/jmelahman/kanban/internal/previews"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
@@ -36,12 +33,8 @@ import (
 // REGRESSIONS.md: "Tests inherit the developer's kanban user config". A test
 // that needs a user file points $KANBAN_CONFIG at its own with t.Setenv.
 //
-// Docker is dead because New builds a real local-preview orchestrator, whose
-// New runs ReclaimOrphans: that force-removes every managed container and
-// network on the daemon, killing local-preview's supervise container tests
-// when prek runs both projects' go-test hooks concurrently. Sessions must not
-// reach a daemon either, or they really spawn (and leak) containers. None of
-// these tests need docker.
+// Docker is dead so sessions can't reach a daemon and really spawn (and
+// leak) containers. None of these tests need docker.
 func IsolateEnv() {
 	gittest.IsolateEnv()
 	os.Setenv("KANBAN_CONFIG", os.DevNull)
@@ -68,14 +61,10 @@ func MustGit(t testing.TB, dir string, args ...string) {
 type Env struct {
 	Dir      string // temp data dir
 	RepoPath string // git repo with one empty commit on main
-	// ManifestDir holds out-of-repo manifests (<repo-name>.toml) for repos
-	// that can't carry one.
-	ManifestDir string
-	Store       *db.Store
-	Config      *config.Config
-	Server      *httptest.Server
-	Sessions    *session.Manager
-	Previews    *orchestrator.Orchestrator
+	Store    *db.Store
+	Config   *config.Config
+	Server   *httptest.Server
+	Sessions *session.Manager
 }
 
 // New boots the server. Everything is torn down by t.Cleanup.
@@ -116,29 +105,6 @@ func New(t testing.TB) *Env {
 	hookRunner := hooks.NewRunner(store)
 	sessionMgr := session.NewManager(store, dockerCli, hookRunner)
 
-	// Out-of-repo manifests resolve from the developer's real config dir in
-	// production; point them at a per-test dir so the suite can't see (or
-	// depend on) whatever manifests the host happens to have.
-	manifestDir := filepath.Join(dir, "manifests")
-	if err := os.MkdirAll(manifestDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(previewsvc.ManifestDirEnv, manifestDir)
-
-	previewOrch, err := orchestrator.New(orchestrator.Options{
-		DataDir: filepath.Join(dir, "previews"),
-		Addr:    ":7474",
-		// Mirror production wiring (cmd/server): preview.toml or a
-		// [previews] table in the kanban config, then a server-side
-		// <board-slug>.toml for repos that can't carry one.
-		ManifestSources:  previewsvc.ManifestSources(),
-		LocalManifestDir: manifestDir,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { previewOrch.Close() })
-
 	// The default push client refuses non-public addresses, and the fake push
 	// service in these tests lives on loopback.
 	pushSvc := push.New(store)
@@ -146,11 +112,10 @@ func New(t testing.TB) *Env {
 
 	handler := api.NewMux(api.Deps{
 		Store: store, Docker: dockerCli, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
-		Previews: previewOrch, Push: pushSvc,
+		Push: pushSvc,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr,
-		Previews: previewOrch, ManifestDir: manifestDir}
+	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr}
 }

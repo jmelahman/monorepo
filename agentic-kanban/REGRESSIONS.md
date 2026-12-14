@@ -69,7 +69,7 @@ is internal and kept out of the published `docs/` site.
   `$KANBAN_PTY_ID`; `Manager.StopAgentUnless` is the model).
 - Remove the broker from the set under its lock *before* shutting it down.
 - Reset a stopped agent's status with `ResetSessionActivity`, not
-  `PATCH …/status` (which fires `session.idle` hooks and preview deploys).
+  `PATCH …/status` (which fires `session.idle` hooks).
 
 ### Per-origin SSE streams starve the WebSocket pool
 

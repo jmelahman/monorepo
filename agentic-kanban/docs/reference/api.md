@@ -174,29 +174,6 @@ Lists the session's forwarded ports.
 - `PATCH /api/sessions/{id}/status` reports the agent's status.
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
-
-## Previews
-
-See [Previews](/guide/previews). These endpoints return `503` if previews couldn't start.
-
-A deploy has a `status` (`queued`, `building`, `ready`, `failed`, or `evicted`) and a `short_sha`. Once ready, it also has `preview_url`, backend and frontend process states, and any `artifacts`, each listed as `{ "name", "hash", "files": [{ "name", "size" }] }`. A crashed process includes its `process_error` or `fe_process_error` detail.
-
-| Endpoint                                          | Description |
-| ------------------------------------------------- | ----------- |
-| `GET /api/sessions/{id}/previews`                 | Deploys of the session's branch, newest first. |
-| `POST /api/sessions/{id}/previews`                | Deploys the branch's latest commit. Returns `202`. Returns the existing deploy if that commit is already built. |
-| `POST /api/boards/{id}/previews`                  | Deploys any ref. Body: `{ "ref": "<branch, tag, or sha>" }`. Defaults to the base branch. Returns `202`. |
-| `GET /api/previews?board=<id>&limit=<n>&offset=<n>&max_id=<id>` | A page of deploys, newest first, with `board_id`, `board_name`, and `board_slug`. Defaults to 25 rows; `limit` is 1–100. The response is `{ "deploys": [...], "total": <matching rows> }`. Repeat `board` to list several boards, or omit it to list all of them. Pass the first page's newest id as `max_id` while paging so new deploys don't shift later pages. |
-| `GET /api/previews/{id}`                          | One deploy, with the same board fields. |
-| `POST /api/previews/{id}/stop`                    | Stops the deploy's backend. It starts again on the next request. |
-| `DELETE /api/previews/{id}`                       | Deletes a deploy and its files. |
-| `GET /api/previews/{id}/logs`                     | Build logs as plain text. |
-| `GET /api/previews/{id}/artifacts/{artifact}/{file}` | Downloads an artifact file by its name. |
-| `GET /api/previews/storage`                       | Disk usage by category and by repo. Slow on large installs, so don't poll it. |
-| `GET /api/previews/retention`                     | Retention limits: `{ "max_deploys_per_repo", "max_age_days" }`. `0` means no limit. |
-| `PUT /api/previews/retention`                     | Updates the limits. They're applied at the next hourly cleanup. |
-| `POST /api/previews/gc`                           | Runs cleanup now. Returns what was removed and `freed_bytes`. |
-
 ## Push notifications
 
 See [Mobile](/guide/mobile#notifications). A subscription is one browser's registration with its push service, identified by its `endpoint` URL.
