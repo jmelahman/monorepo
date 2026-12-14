@@ -3,7 +3,7 @@
 # times to out/bench/<preset>.csv. Build the bench level first with make_bench.py.
 # OC_FRAMES is frames captured per preset (default 1500); OC_PRESETS the presets (default 0 1 2 3).
 set -u
-UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
+UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 OUT=/workspace/ue/out/bench
 SAVED=/workspace/ue/Veloverse/Saved/Profiling/CSV
@@ -11,7 +11,7 @@ mkdir -p "$OUT" && chmod a+rwx "$OUT"
 for preset in ${OC_PRESETS:-0 1 2 3}; do
 	rm -rf "$SAVED"
 	# shellcheck disable=SC2024,SC2086 # log is written as the caller; OC_DISPLAY_ENV and OC_BENCH_ARGS are word lists
-	sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 ${OC_DISPLAY_ENV:-} \
+	env UE-LocalDataCachePath=/workspace/ddc ${OC_DISPLAY_ENV:-} \
 		"$UE/UnrealEditor" "$PROJECT" /Game/Spike/L_Bench -game -RenderOffscreen -windowed -resx=1920 -resy=1080 \
 		-nosplash -NoLoadingScreen -Unattended -csvCaptureFrames="${OC_FRAMES:-1500}" \
 		-ExitAfterCsvProfiling -csvGpuStats -ExecCmds="t.MaxFPS 0, r.VSync 0, scalability $preset" \

@@ -53,10 +53,9 @@ for entry in "${routes[@]}"; do
 		name=${key}_$(printf %05d "$metres")
 		home=$OUT/home_$name
 		shotdir=$OUT/shots_$name
-		rm -rf "$home" "$shotdir" && mkdir -p "$home/.config" "$shotdir" && chown -R ue4:ue4 "$home" "$shotdir"
+		rm -rf "$home" "$shotdir" && mkdir -p "$home/.config" "$shotdir"
 		# shellcheck disable=SC2024 # the log is written as the caller
-		sudo -u ue4 \
-			env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+		env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 			"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 			-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts="${OC_WATTS:-300}" \
 			-RideQuality="${OC_QUALITY:-2}" -RideShots="$shots" -RideShotDir="$shotdir" \
@@ -73,7 +72,7 @@ for entry in "${routes[@]}"; do
 			waited=$((waited + 1))
 		done
 		if kill -0 "$run" 2>/dev/null; then
-			game=$(pgrep -u ue4 -x "$(basename "$GAME")" | head -1)
+			game=$(pgrep -u "$(id -u)" -x "$(basename "$GAME")" | head -1)
 			if [ -n "$game" ] && command -v gdb >/dev/null; then
 				timeout 120 gdb -p "$game" -batch -nx -ex "set pagination off" -ex "thread apply all bt 30" \
 					>"$OUT/$name.hang.txt" 2>&1 || true

@@ -4,7 +4,7 @@
 # e.g. scripts/ride_test.sh 220 10,40,80 0 -RideTrainer=sim. Extra arguments go to the game. Shots land in OC_OUT (default out/ride_test).
 # OC_MAP picks the level (default /Game/Coast/L_Coast). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
 set -u
-UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
+UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-/workspace/ue/out/ride_test}
 cd /workspace/ue || exit 1
@@ -25,7 +25,7 @@ if [ -f "$gus" ]; then
 fi
 cvars=${OC_CVARS:+-dpcvars=${OC_CVARS//;/,}}
 # shellcheck disable=SC2024,SC2086 # the log is written as the caller; cvars is empty or one word
-timeout "${OC_TIMEOUT:-900}" sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 \
+timeout "${OC_TIMEOUT:-900}" env UE-LocalDataCachePath=/workspace/ddc \
 	"$UE/UnrealEditor" "$PROJECT" "${OC_MAP:-/Game/Coast/L_Coast}" -game -RenderOffscreen -Unattended -NoLoadingScreen \
 	-windowed -ForceRes -resx="${res%x*}" -resy="${res#*x}" -nosplash -log -stdout -FullStdOutLogOutput $cvars \
 	"${ride[@]}" "${@:4}" \
