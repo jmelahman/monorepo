@@ -1,0 +1,25 @@
+# kanban as a systemd user service, outside Docker. Install with:
+#   cp deploy/systemd/kanban*.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now kanban
+# Put machine-specific settings (SSH_AUTH_SOCK, DEVCONTAINER_*) in a drop-in:
+#   systemctl --user edit kanban
+[Unit]
+Description=kanban server
+Wants=kanban-relay.service
+After=docker.service
+
+[Service]
+Environment=KANBAN_DATA_DIR=%h/.local/share/kanban
+# Session containers can't reach the host's loopback under rootless Docker,
+# so they call the API through kanban-relay, which forwards to this socket.
+Environment=KANBAN_SOCKET=%t/kanban/api.sock
+Environment=KANBAN_API_BASE=http://kanban:7474
+Environment=DOCKER_HOST=unix://%t/docker.sock
+# Loopback only: kanban has no login, and anyone who reaches it gets a shell
+# in session containers.
+ExecStart=%h/.local/bin/kanban serve --addr 127.0.0.1:7474
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -114,7 +114,10 @@ Environment variables, which an explicitly passed flag overrides:
 - KANBAN_DATA_DIR: serve --data-dir
 - KANBAN_WORKTREES_DIR: serve --worktrees-dir
 - KANBAN_CLAUDE_CONFIG: serve --claude-config
-- KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git`,
+- KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git
+- KANBAN_SOCKET: a unix socket serve also listens on, for a relay that
+  lets session containers reach a server running outside Docker
+- KANBAN_API_BASE: the URL session containers call the API at`,
 		Version: Build().Version,
 	}
 
@@ -274,6 +277,9 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	sessionMgr := session.NewManager(store, dockerClient, hookRunner)
 	sessionMgr.SetClaudeConfigOverride(claudeConfigOverride)
 	apiBase := buildAPIBase(selfName, addr)
+	if v := os.Getenv("KANBAN_API_BASE"); v != "" {
+		apiBase = v
+	}
 	// Log the resolved callback URL so host-mode runs (selfName == "") are easy
 	// to spot: "host.docker.internal" only resolves under Docker Desktop or
 	// when the session container has --add-host=host-gateway, which is why
@@ -381,6 +387,18 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 			log.Fatalf("listen: %v", err)
 		}
 	}()
+	if sock := os.Getenv("KANBAN_SOCKET"); sock != "" {
+		ln, err := listenUnix(sock)
+		if err != nil {
+			return err
+		}
+		go func() {
+			log.Printf("kanban listening on %s", sock)
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatalf("listen: %v", err)
+			}
+		}()
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -501,6 +519,26 @@ func manifestDirLabel(dir string) string {
 		return "in-repo only"
 	}
 	return "in-repo, " + dir
+}
+
+// listenUnix listens on a unix socket at path, replacing one a previous run
+// left behind. Only the user can connect: the API has no login.
+func listenUnix(path string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }
 
 // buildAPIBase returns the base URL session containers should use to call the
