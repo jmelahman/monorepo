@@ -1,0 +1,390 @@
+package filesync
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+)
+
+// recorder is a real Publisher that keeps the event types it saw.
+type recorder struct {
+	mu    sync.Mutex
+	types []string
+	kick  func(int64)
+}
+
+func (r *recorder) Publish(boardID int64, typ string, _ any) {
+	r.mu.Lock()
+	r.types = append(r.types, typ)
+	kick := r.kick
+	r.mu.Unlock()
+	if kick != nil {
+		kick(boardID)
+	}
+}
+
+type fixture struct {
+	t     *testing.T
+	db    *db.Store
+	board *db.Board
+	root  string
+	rec   *recorder
+	cols  map[string]int64
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	root := t.TempDir()
+	b := &db.Board{Name: "Demo", Slug: "demo", RepoPath: root, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(context.Background(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, db: store, board: b, root: root, rec: &recorder{}, cols: map[string]int64{}}
+	for _, c := range cols {
+		f.cols[c.Name] = c.ID
+	}
+	return f
+}
+
+// start runs a Syncer until the test ends.
+func (f *fixture) start() *Syncer {
+	opts := Options{}
+	f.t.Helper()
+	opts.Settle = 20 * time.Millisecond
+	s := New(f.db, f.rec, opts)
+	f.rec.mu.Lock()
+	f.rec.kick = s.Kick
+	f.rec.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.Run(ctx); err != nil {
+			f.t.Error(err)
+		}
+	}()
+	f.t.Cleanup(func() { cancel(); <-done })
+	return s
+}
+
+func (f *fixture) newTicket(title, slug, column string) db.Ticket {
+	f.t.Helper()
+	t := db.Ticket{BoardID: f.board.ID, ColumnID: f.cols[column], Title: title, Slug: slug}
+	if err := f.db.CreateTicket(context.Background(), &t); err != nil {
+		f.t.Fatal(err)
+	}
+	return t
+}
+
+func (f *fixture) files() *board.Store {
+	f.t.Helper()
+	var s *board.Store
+	f.eventually("the board's files exist", func() bool {
+		var err error
+		s, err = board.Open(f.root)
+		return err == nil
+	})
+	return s
+}
+
+// dbTicket returns the database's ticket with slug, or false.
+func (f *fixture) dbTicket(slug string) (db.Ticket, bool) {
+	ts, err := f.db.ListTickets(context.Background(), f.board.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	arch, err := f.db.ListArchivedTickets(context.Background(), f.board.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, t := range append(ts, arch...) {
+		if t.Slug == slug {
+			return t, true
+		}
+	}
+	return db.Ticket{}, false
+}
+
+func (f *fixture) dbOrder(column string) []string {
+	ts, err := f.db.ListTicketsInColumn(context.Background(), f.cols[column])
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out := make([]string, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, t.Slug)
+	}
+	return out
+}
+
+func (f *fixture) eventually(what string, ok func() bool) {
+	f.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAdoptWritesTheDatabasesTickets(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("First", "first", "Backlog")
+	f.newTicket("Second", "second", "Backlog")
+	done := f.newTicket("Old", "old", "Done")
+	if err := f.db.ArchiveTicket(context.Background(), done.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+
+	fs := f.files()
+	f.eventually("three ticket files", func() bool {
+		ts, _, err := fs.List(true)
+		return err == nil && len(ts) == 3
+	})
+	b, err := fs.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(b.Columns, []string{"Backlog", "In Progress", "Review", "Done"}) {
+		t.Errorf("columns = %v", b.Columns)
+	}
+	ts, _, _ := fs.List(false)
+	if len(ts) != 2 || ts[0].Slug != "first" || ts[1].Slug != "second" {
+		t.Errorf("active tickets = %+v, want first then second", ts)
+	}
+	if old, err := fs.Get("old"); err != nil || !old.Archived {
+		t.Errorf("old = %+v, %v; want archived", old, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.root, board.Dir, ".gitignore")); err != nil || !strings.Contains(string(data), ".lock") {
+		t.Errorf(".gitignore = %q, %v", data, err)
+	}
+}
+
+func TestFileEditsReachTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Existing", "existing", "Backlog")
+	f.start()
+	fs := f.files()
+	f.eventually("existing's file", func() bool { _, err := fs.Get("existing"); return err == nil })
+
+	if _, err := fs.Create(board.Ticket{Title: "From an agent", Body: "hello"}, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the agent's ticket in the database", func() bool {
+		tk, ok := f.dbTicket("from-an-agent")
+		return ok && tk.Body == "hello" && tk.ColumnID == f.cols["Backlog"]
+	})
+
+	if _, err := fs.Update("existing", "agent", func(t *board.Ticket) error {
+		t.Title, t.Column = "Renamed", "Review"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the rename and move", func() bool {
+		tk, ok := f.dbTicket("existing")
+		return ok && tk.Title == "Renamed" && tk.ColumnID == f.cols["Review"]
+	})
+
+	if _, err := fs.Update("from-an-agent", "agent", func(t *board.Ticket) error { t.Archived = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the archive", func() bool {
+		tk, ok := f.dbTicket("from-an-agent")
+		return ok && tk.ArchivedAt != nil
+	})
+
+	if err := fs.Remove("existing"); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the delete", func() bool { _, ok := f.dbTicket("existing"); return !ok })
+
+	f.rec.mu.Lock()
+	types := slices.Clone(f.rec.types)
+	f.rec.mu.Unlock()
+	for _, want := range []string{"ticket_created", "ticket_updated", "ticket_moved", "ticket_archived", "ticket_deleted"} {
+		if !slices.Contains(types, want) {
+			t.Errorf("events %v lack %s", types, want)
+		}
+	}
+}
+
+func TestDatabaseEditsReachTheFiles(t *testing.T) {
+	f := newFixture(t)
+	s := f.start()
+	fs := f.files()
+
+	tk := f.newTicket("From the UI", "from-the-ui", "Backlog")
+	s.Kick(f.board.ID)
+	f.eventually("its file", func() bool { _, err := fs.Get("from-the-ui"); return err == nil })
+
+	// Agents' notes survive the server rewriting the ticket.
+	if _, err := fs.AddNote("from-the-ui", board.Note{Author: "agent", Text: "keep me"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.MoveTicket(context.Background(), tk.ID, f.cols["In Progress"], 1); err != nil {
+		t.Fatal(err)
+	}
+	tk.Body = "now with a body"
+	if err := f.db.UpdateTicket(context.Background(), &tk); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("the move and body in the file", func() bool {
+		ft, err := fs.Get("from-the-ui")
+		return err == nil && ft.Column == "In Progress" && ft.Body == "now with a body"
+	})
+	ft, _ := fs.Get("from-the-ui")
+	if len(ft.Notes) != 1 || ft.Notes[0].Text != "keep me" {
+		t.Errorf("notes = %+v, want the agent's note kept", ft.Notes)
+	}
+	if kinds := historyKinds(ft); !slices.Contains(kinds, board.EventMoved) {
+		t.Errorf("history %v lacks the move", kinds)
+	}
+
+	if err := f.db.DeleteTicket(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("the file removed", func() bool { _, err := fs.Get("from-the-ui"); return err != nil })
+}
+
+func TestReorderInFilesReachesTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	for _, sl := range []string{"a", "b", "c"} {
+		f.newTicket(strings.ToUpper(sl), sl, "Backlog")
+	}
+	f.start()
+	fs := f.files()
+	f.eventually("three files", func() bool { ts, _, _ := fs.List(false); return len(ts) == 3 })
+
+	if _, err := fs.Move("c", "Backlog", "a", "agent"); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("c on top in the database", func() bool {
+		return slices.Equal(f.dbOrder("Backlog"), []string{"c", "a", "b"})
+	})
+}
+
+func TestEditsWhileStoppedWinOnStart(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Before", "before", "Backlog")
+	ctx, cancel := context.WithCancel(context.Background())
+	first := New(f.db, f.rec, Options{Settle: 20 * time.Millisecond})
+	done := make(chan struct{})
+	go func() { defer close(done); _ = first.Run(ctx) }()
+	fs := f.files()
+	f.eventually("before's file", func() bool { _, err := fs.Get("before"); return err == nil })
+	cancel()
+	<-done
+
+	if _, err := fs.Update("before", "agent", func(t *board.Ticket) error { t.Title = "Edited offline"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	f.eventually("the offline edit in the database", func() bool {
+		tk, ok := f.dbTicket("before")
+		return ok && tk.Title == "Edited offline"
+	})
+}
+
+func TestBrokenFileLeavesItsTicketAlone(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Fragile", "fragile", "Backlog")
+	s := f.start()
+	fs := f.files()
+	f.eventually("fragile's file", func() bool { _, err := fs.Get("fragile"); return err == nil })
+
+	if err := os.WriteFile(filepath.Join(f.root, board.Dir, "tickets", "fragile.json"), []byte("{oops"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	time.Sleep(200 * time.Millisecond)
+	if _, ok := f.dbTicket("fragile"); !ok {
+		t.Fatal("a broken file deleted its ticket")
+	}
+}
+
+func TestGitCommitRecordsOnlyTheBoard(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "test@example.com")
+	git("config", "commit.gpgsign", "false")
+	sub := filepath.Join(root, "game")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "other.txt"), []byte("not mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "game/other.txt")
+	fs, err := board.Init(sub, board.Board{Name: "Game", Columns: []string{"Backlog"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: "One"}, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+
+	if err := GitCommit(context.Background(), sub); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(git("log", "--format=%s")); got != "chore(game): update the board" {
+		t.Errorf("log = %q", got)
+	}
+	files := git("show", "--name-only", "--format=")
+	if strings.Contains(files, "other.txt") || strings.Contains(files, ".lock") || !strings.Contains(files, "game/.board/tickets/one.json") {
+		t.Errorf("committed %q, want only the board's files", files)
+	}
+	if staged := git("diff", "--cached", "--name-only"); !strings.Contains(staged, "other.txt") {
+		t.Errorf("other.txt should still be staged, staged = %q", staged)
+	}
+	// Nothing changed: no commit.
+	if err := GitCommit(context.Background(), sub); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(git("log", "--format=%s"), "\n"); n != 1 {
+		t.Errorf("%d commits, want 1", n)
+	}
+}
+
+func historyKinds(t board.Ticket) []string {
+	out := make([]string, 0, len(t.History))
+	for _, e := range t.History {
+		out = append(out, e.Kind)
+	}
+	return out
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/errreport"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/hooks"
@@ -112,7 +113,8 @@ Environment variables, which an explicitly passed flag overrides:
 - KANBAN_CONFIG: serve --config
 - KANBAN_DATA_DIR: serve --data-dir
 - KANBAN_WORKTREES_DIR: serve --worktrees-dir
-- KANBAN_CLAUDE_CONFIG: serve --claude-config`,
+- KANBAN_CLAUDE_CONFIG: serve --claude-config
+- KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git`,
 		Version: Build().Version,
 	}
 
@@ -280,6 +282,24 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	sessionMgr.SetAPIBase(apiBase)
 
 	bus := api.NewEventBus()
+
+	// Repo boards are also kept as .board/ files in their repos; the syncer
+	// carries edits between those and the database both ways.
+	syncOpts := filesync.Options{}
+	if os.Getenv("KANBAN_BOARD_COMMIT") != "0" {
+		syncOpts.Commit = filesync.GitCommit
+	}
+	syncer := filesync.New(store, bus, syncOpts)
+	bus.OnPublish(syncer.Kick)
+	syncCtx, syncCancel := context.WithCancel(context.Background())
+	defer syncCancel()
+	if !inMemory {
+		go func() {
+			if err := syncer.Run(syncCtx); err != nil {
+				log.Printf("filesync: %v", err)
+			}
+		}()
+	}
 
 	errCfg := errreport.ResolveConfig("")
 	reporter := errreport.New(store, errCfg)

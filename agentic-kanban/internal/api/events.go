@@ -16,8 +16,17 @@ type event struct {
 }
 
 type EventBus struct {
-	mu   sync.Mutex
-	subs map[int64]map[chan event]struct{}
+	mu        sync.Mutex
+	subs      map[int64]map[chan event]struct{}
+	observers []func(boardID int64)
+}
+
+// OnPublish calls fn with the board of every event published from now on.
+// fn must not block.
+func (b *EventBus) OnPublish(fn func(boardID int64)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.observers = append(b.observers, fn)
 }
 
 func NewEventBus() *EventBus {
@@ -26,12 +35,16 @@ func NewEventBus() *EventBus {
 
 func (b *EventBus) Publish(boardID int64, typ string, data any) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for ch := range b.subs[boardID] {
 		select {
 		case ch <- event{Type: typ, Data: data}:
 		default:
 		}
+	}
+	observers := b.observers
+	b.mu.Unlock()
+	for _, fn := range observers {
+		fn(boardID)
 	}
 }
 

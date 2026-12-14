@@ -45,6 +45,10 @@ func Init(root string, b Board) (*Store, error) {
 		if _, err := os.Stat(s.boardPath()); err == nil {
 			return fmt.Errorf("board: %s already exists", s.boardPath())
 		}
+		// The lock and half-written files are never part of the board.
+		if err := os.WriteFile(filepath.Join(s.dir(), ".gitignore"), []byte(".lock\n"+tmpPrefix+"*\n"), 0o644); err != nil {
+			return err
+		}
 		return writeJSON(s.boardPath(), &b)
 	})
 	if err != nil {
@@ -190,6 +194,77 @@ func (s *Store) Update(sl, actor string, edit func(*Ticket) error) (Ticket, erro
 		return writeJSON(s.ticketPath(sl), &t)
 	})
 	return t, err
+}
+
+// Put is Update for a ticket that may not exist yet: a missing ticket starts
+// empty, with slug sl, and its creation is recorded. It is for mirroring
+// tickets kept elsewhere, whose slugs are already chosen.
+func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) (Ticket, error) {
+	var t Ticket
+	err := s.locked(func() error {
+		b, err := s.Board()
+		if err != nil {
+			return err
+		}
+		t, err = s.read(&b, sl)
+		created := errors.Is(err, ErrNotFound)
+		if err != nil && !created {
+			return err
+		}
+		now := s.stamp()
+		before := t
+		if created {
+			t = Ticket{Created: now}
+		} else if t.NeedsUser != nil {
+			q := *t.NeedsUser
+			before.NeedsUser = &q
+		}
+		if err := edit(&t, created); err != nil {
+			return err
+		}
+		t.Slug = sl
+		t.Updated = now
+		if created {
+			t.History = append(t.History, Event{At: now, Actor: actor, Kind: EventCreated, To: t.Column})
+		} else {
+			t.History = append(t.History, changes(&before, &t, actor, now)...)
+		}
+		if err := t.validate(&b); err != nil {
+			return err
+		}
+		return writeJSON(s.ticketPath(sl), &t)
+	})
+	return t, err
+}
+
+// Remove deletes a ticket's file. A missing ticket is not an error.
+func (s *Store) Remove(sl string) error {
+	return s.locked(func() error {
+		err := os.Remove(s.ticketPath(sl))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
+}
+
+// UpdateBoard reads board.json, applies edit and writes it back.
+func (s *Store) UpdateBoard(edit func(*Board) error) (Board, error) {
+	var b Board
+	err := s.locked(func() error {
+		var err error
+		if b, err = s.Board(); err != nil {
+			return err
+		}
+		if err := edit(&b); err != nil {
+			return err
+		}
+		if err := b.validate(); err != nil {
+			return err
+		}
+		return writeJSON(s.boardPath(), &b)
+	})
+	return b, err
 }
 
 // changes lists the history events between two versions of a ticket.
