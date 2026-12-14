@@ -30,7 +30,15 @@ kanban director stop                # stop it and turn it off
 
 Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID`. The director needs Claude Code as the board's agent.
 
-To talk to it directly, open its terminal: it's the board's director pane in the web UI, served at `/ws/boards/{id}/director`.
+## In the web UI
+
+The **director** button in the board's header opens its drawer. It reads **needs you · N** while questions wait on you.
+
+- **Needs you** lists the director's open questions, pinned at the top. Click an offered answer, or type your own. Answering wakes the director.
+- **The conversation** shows its messages as chat and stays current while the drawer is open. Type direction in the box below it (Enter sends, Shift+Enter starts a new line).
+- **Start, pause, resume and stop** sit in the drawer's top bar.
+
+`kanban director screen` prints its terminal, and `/ws/boards/{id}/director` serves it, for when you need to see exactly what it shows.
 
 ## Budgets
 

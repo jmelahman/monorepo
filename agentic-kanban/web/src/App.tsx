@@ -9,6 +9,7 @@ import { Board } from "@/components/Board";
 import { BoardSettings } from "@/components/BoardSettings";
 import { Button, buttonClass } from "@/components/Button";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
+import { DirectorDrawer, useInbox } from "@/components/DirectorDrawer";
 import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { HeaderMobileMenu } from "@/components/HeaderMobileMenu";
@@ -63,6 +64,7 @@ export default function App() {
   // Only surface the banner if the error persists past a short grace window.
   const [showStreamError, setShowStreamError] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [showDirector, setShowDirector] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showAppSettings, setShowAppSettings] = useState(false);
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
@@ -190,6 +192,9 @@ export default function App() {
         {isMobile ? (
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {boardSelect}
+            {view === "board" && activeBoard?.repo_path && (
+              <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
+            )}
             <SessionCounter onActivate={() => setView("overview")} />
             <HeaderMobileMenu
               onNewBoard={() => setCreateBoardOpen(true)}
@@ -202,6 +207,9 @@ export default function App() {
         ) : (
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {boardSelect}
+            {view === "board" && activeBoard?.repo_path && (
+              <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
+            )}
             <SessionCounter onActivate={() => setView("overview")} />
             <Button
               variant="neutral"
@@ -299,6 +307,9 @@ export default function App() {
         ) : null}
       </main>
       <TerminalsRoot />
+      {view === "board" && activeId != null && showDirector && (
+        <DirectorDrawer boardId={activeId} onClose={() => setShowDirector(false)} />
+      )}
       {view === "board" && activeId != null && showArchived && (
         <ArchivedDrawer open boardId={activeId} onClose={() => setShowArchived(false)} />
       )}
@@ -321,5 +332,24 @@ export default function App() {
       />
       {devToolbarEnabled && devToolbarPrefs.open && <DevToolbar />}
     </div>
+  );
+}
+
+// DirectorButton opens the board's director, badged with how many of its
+// questions wait on the user.
+function DirectorButton({ boardId, onOpen }: { boardId: number; onOpen: () => void }) {
+  const waiting = useInbox(boardId).data?.length ?? 0;
+  return (
+    <span className="relative inline-flex">
+      <Button
+        variant={waiting > 0 ? "primary" : "neutral"}
+        size="sm"
+        className="h-7"
+        onClick={onOpen}
+        title={waiting > 0 ? `${waiting} question${waiting === 1 ? "" : "s"} need you` : "Director"}
+      >
+        {waiting > 0 ? `needs you · ${waiting}` : "director"}
+      </Button>
+    </span>
   );
 }

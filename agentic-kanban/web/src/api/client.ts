@@ -186,6 +186,31 @@ export function formatApiError(err: unknown): string {
 export const PUSH_EVENTS = ["awaiting_perm", "finished", "error"] as const;
 export type PushEvent = (typeof PUSH_EVENTS)[number];
 
+// DirectorStatus is a board's director: the agent that runs the board.
+export type DirectorStatus = {
+  board_id: number;
+  enabled: boolean;
+  paused: boolean;
+  running: boolean;
+  claude_session_id?: string;
+  root?: string;
+  brief?: string;
+  limits?: { max_sessions?: number; max_jobs_per_hour?: number };
+};
+
+// Turn is one message of an agent's conversation.
+export type Turn = { role: "user" | "assistant" | string; text: string };
+
+// InboxItem is a question the director put to the user.
+export type InboxItem = {
+  slug: string;
+  title: string;
+  column: string;
+  question: string;
+  options?: string[];
+  asked: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Count the request as in-flight for the developer toolbar. finally covers
   // every exit (network reject, !ok throw, 204, JSON body) so the gauge can't
@@ -269,6 +294,26 @@ export const api = {
   unarchiveTicket: (id: number) =>
     request<void>(`/api/tickets/${id}/unarchive`, { method: "POST" }),
   listArchivedTickets: (boardId: number) => request<Ticket[]>(`/api/boards/${boardId}/archived`),
+  director: (boardId: number) => request<DirectorStatus>(`/api/boards/${boardId}/director`),
+  startDirector: (boardId: number) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/start`, { method: "POST" }),
+  stopDirector: (boardId: number, pause: boolean) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/stop${pause ? "?pause=true" : ""}`, {
+      method: "POST",
+    }),
+  sendDirector: (boardId: number, text: string) =>
+    request<void>(`/api/boards/${boardId}/director/send`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  directorLog: (boardId: number, n: number) =>
+    request<Turn[]>(`/api/boards/${boardId}/director/log?n=${n}`),
+  inbox: (boardId: number) => request<InboxItem[]>(`/api/boards/${boardId}/inbox`),
+  answerQuestion: (boardId: number, slug: string, text: string) =>
+    request<unknown>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
   deleteTicket: (id: number) => request<void>(`/api/tickets/${id}`, { method: "DELETE" }),
   deleteAllArchived: (boardId: number) =>
     request<void>(`/api/boards/${boardId}/archived`, { method: "DELETE" }),
