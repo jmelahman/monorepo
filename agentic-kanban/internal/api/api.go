@@ -1,10 +1,13 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
+	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
@@ -32,6 +35,8 @@ type Deps struct {
 	Push *push.Service
 	// Jobs is the job queue; nil leaves the /api/jobs routes out.
 	Jobs *jobs.Queue
+	// Director runs the boards' directors; nil leaves their routes out.
+	Director *director.Director
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
@@ -69,7 +74,16 @@ func NewMux(d Deps) http.Handler {
 		build:    d.Build,
 		reporter: d.Reporter,
 		jobs:     d.Jobs,
+		director: d.Director,
+		feed:     activity.New(),
 	}
+	h.feed.Slug = func(ticketID int64) string {
+		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
+			return t.Slug
+		}
+		return ""
+	}
+	bus.OnEvent(h.feed.Observe)
 
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /api/health", h.health)
@@ -82,6 +96,24 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("GET /api/jobs/{id}/log", h.jobLog)
 		mux.HandleFunc("GET /api/jobs/{id}/wait", h.waitJob)
 		mux.HandleFunc("POST /api/jobs/{id}/cancel", h.cancelJob)
+	}
+
+	mux.HandleFunc("GET /api/boards/{id}/wait", h.waitActivity)
+	mux.HandleFunc("GET /api/boards/{id}/activity", h.listActivity)
+	mux.HandleFunc("GET /api/boards/{id}/sessions", h.listBoardSessions)
+	mux.HandleFunc("POST /api/sessions/{id}/send", h.sendSession)
+	mux.HandleFunc("GET /api/sessions/{id}/log", h.sessionLog)
+	mux.HandleFunc("GET /api/sessions/{id}/screen", h.sessionScreen)
+	if d.Sessions != nil {
+		mux.HandleFunc("POST /api/boards/{id}/run", h.runTicket)
+	}
+	if d.Director != nil {
+		mux.HandleFunc("GET /api/boards/{id}/director", h.directorStatus)
+		mux.HandleFunc("POST /api/boards/{id}/director/start", h.directorStart)
+		mux.HandleFunc("POST /api/boards/{id}/director/stop", h.directorStop)
+		mux.HandleFunc("POST /api/boards/{id}/director/send", h.directorSend)
+		mux.HandleFunc("GET /api/boards/{id}/director/log", h.directorLog)
+		mux.HandleFunc("GET /ws/boards/{id}/director", h.wsDirector)
 	}
 
 	mux.HandleFunc("GET /api/boards", h.listBoards)

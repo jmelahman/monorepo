@@ -38,12 +38,6 @@ func addFakeBroker(t *testing.T, s *brokerSet, sessionID int64, kind, harnessID 
 	return b, theirs
 }
 
-func (s *brokerSet) get(sessionID int64, kind string) *sessionPTY {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.perSess[brokerKey{sessionID: sessionID, kind: kind}]
-}
-
 func TestCloseAgentUnless(t *testing.T) {
 	t.Run("different_harness_is_closed", func(t *testing.T) {
 		s := newBrokerSet()

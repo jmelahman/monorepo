@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 // .dockerignore and pyproject.toml's sdist list both have to let these through,
@@ -225,4 +226,20 @@ func replaceLink(linkDir, name, target string) error {
 		return err
 	}
 	return nil
+}
+
+// Body returns a bundled skill's instructions: its SKILL.md without the
+// front matter.
+func Body(name string) (string, error) {
+	content, err := bundled.ReadFile(name + "/SKILL.md")
+	if err != nil {
+		return "", err
+	}
+	s := string(content)
+	if rest, ok := strings.CutPrefix(s, "---\n"); ok {
+		if _, body, found := strings.Cut(rest, "\n---\n"); found {
+			s = body
+		}
+	}
+	return strings.TrimSpace(s), nil
 }

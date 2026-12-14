@@ -15,8 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/git"
 	gh "github.com/jmelahman/kanban/internal/github"
@@ -41,6 +43,8 @@ type handlers struct {
 	reporter *errreport.Reporter
 	push     *push.Service
 	jobs     *jobs.Queue
+	director *director.Director
+	feed     *activity.Feed
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
@@ -1448,8 +1452,17 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	harnessID, cmd := h.agentCommand(r.Context(), sess)
+	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
+		h.reconcileAfterAttach(r.Context(), sess)
+	}
+}
+
+// agentCommand returns the session's harness and the argv that starts its
+// agent, resuming its last conversation where it can.
+func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, []string) {
 	repoPath := ""
-	if board, err := h.boardForSession(r.Context(), sess); err == nil && board != nil {
+	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
 		repoPath = board.RepoPath
 	}
 	resolved := harness.ForSession(sess.Harness, repoPath)
@@ -1471,16 +1484,14 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		if claudeTranscriptExists(sess.ClaudeSessionID) {
 			cmd = append(append([]string(nil), cmd...), "--resume", sess.ClaudeSessionID)
 		} else {
-			if err := h.store.UpdateClaudeSessionID(r.Context(), id, ""); err != nil {
-				log.Printf("clear stale claude_session_id for session %d: %v", id, err)
+			if err := h.store.UpdateClaudeSessionID(ctx, sess.ID, ""); err != nil {
+				log.Printf("clear stale claude_session_id for session %d: %v", sess.ID, err)
 			} else {
-				h.publishSessionUpdated(r.Context(), id)
+				h.publishSessionUpdated(ctx, sess.ID)
 			}
 		}
 	}
-	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, resolved.ID, cmd, sess.WorkspaceDir()); err != nil {
-		h.reconcileAfterAttach(r.Context(), sess)
-	}
+	return resolved.ID, cmd
 }
 
 // reconcileAfterAttach runs when attaching to a session's container failed.
@@ -1507,12 +1518,7 @@ func (h *handlers) reconcileAfterAttach(ctx context.Context, sess *db.Session) {
 // since the UUID is unique. Returns false on any I/O error so callers
 // fall back to launching `claude` fresh.
 func claudeTranscriptExists(uuid string) bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", uuid+".jsonl"))
-	return len(matches) > 0
+	return harness.ClaudeTranscript(uuid) != ""
 }
 
 func (h *handlers) wsShell(w http.ResponseWriter, r *http.Request) {

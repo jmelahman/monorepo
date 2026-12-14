@@ -378,8 +378,42 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session start <id>`             | Starts a session. |
 | `session stop <id>`              | Stops a session. |
 | `session restart <id>`           | Restarts a session. |
+| `session list`                   | Lists the board's sessions and whether each one's agent is running. |
+| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt, or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. The board's `max_sessions` budget caps how many agents run at once. |
+| `session send <id> <text>`       | Types a message into the session's running agent and presses Enter. |
+| `session log <id> [-n 10]`       | Prints the last messages of the session's conversation (Claude Code only). |
+| `session screen <id> [--lines 40]` | Prints the bottom of the agent's terminal as plain text. |
 
-These take a session ID, except `ensure`, which takes a ticket ID.
+`ensure` and `run` take a ticket; the others take a session ID. `list` and `run` take `--board`, which defaults to `$KANBAN_BOARD_ID`.
+
+## `wait`
+
+Blocks until something happens on a board, then prints everything that happened since this consumer last waited, one line each. Agents run it as a background command to wake on the board's events without polling.
+
+```sh
+kanban wait --timeout 30m
+kanban wait --event answered,job.done --json
+```
+
+- Kinds: `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.waiting`, `session.error` and `session.stopped`. `--event` picks some; the default is all.
+- `--consumer` names the waiter, so each consumer sees every event once. It defaults to `$KANBAN_ACTOR`, or `cli`. A consumer's first wait starts from now.
+- Edits by `--skip-actor` (default `$KANBAN_ACTOR`) don't wake it, so an agent isn't woken by its own changes.
+- After `--timeout` (default 30m; 0 waits forever) it prints nothing and exits 0.
+- `--board` defaults to `$KANBAN_BOARD_ID`.
+
+## `director`
+
+Runs a board's [director](/guide/director). Each command takes `--board`, which defaults to `$KANBAN_BOARD_ID`.
+
+| Command                | Description |
+| ---------------------- | ----------- |
+| `director start`       | Starts the director, resuming its last conversation. |
+| `director pause`       | Stops it until `resume`, even across server restarts. |
+| `director resume`      | Starts a paused director. |
+| `director stop`        | Stops it and turns it off. |
+| `director status`      | Shows whether it runs, its checkout and its budgets. |
+| `director send <text>` | Types a message to it. |
+| `director log [-n 10]` | Prints its last messages. |
 
 ## `job`
 
@@ -409,8 +443,8 @@ kanban job cancel 12
 
 | Command                     | Description |
 | --------------------------- | ----------- |
-| `job submit -- <command>`   | Queues a job and prints its ID. `--session` defaults to `$KANBAN_SESSION_ID`. `--dir` is relative to the workspace. `--env KEY=VALUE` adds variables. `--wait` waits like `job wait --log`. |
-| `job list`                  | Lists queued and running jobs, newest first. `--all` includes finished ones. Filter with `--board`, `--ticket` or `--resource`. |
+| `job submit -- <command>`   | Queues a job and prints its ID. `--session` defaults to `$KANBAN_SESSION_ID`. Without a session, `--board` (default `$KANBAN_BOARD_ID`) runs it at the board's checkout in the director's sandbox, within the board's `max_jobs_per_hour`. `--dir` is relative to the workspace. `--env KEY=VALUE` adds variables. `--wait` waits like `job wait --log`. |
+| `job list`                  | Lists queued and running jobs, newest first. `--all` includes finished ones. Filter with `--board` (default `$KANBAN_BOARD_ID`), `--ticket` or `--resource`. |
 | `job show <id>`             | Prints the job as JSON. |
 | `job log <id>`              | Prints the job's output. `-f` follows it until the job ends. |
 | `job wait <id>`             | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if it timed out and 130 if it was canceled. `--log` streams the output while waiting. |

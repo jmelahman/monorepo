@@ -41,7 +41,8 @@ func (j Job) Done() bool { return j.State != "queued" && j.State != "running" }
 
 // SubmitJobArgs is the request body for POST /api/jobs.
 type SubmitJobArgs struct {
-	SessionID  int64    `json:"session_id"`
+	SessionID  int64    `json:"session_id,omitempty"`
+	BoardID    int64    `json:"board_id,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	Resource   string   `json:"resource,omitempty"`
 	Command    string   `json:"command"`

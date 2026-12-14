@@ -38,6 +38,42 @@ type Board struct {
 	// Lanes group tickets by theme on the roadmap (e.g. Environment, Life). A
 	// ticket's Lane is "" or one of them.
 	Lanes []string `json:"lanes,omitempty"`
+	// Director limits the board's director agent. Unset fields take the
+	// defaults in Limits.
+	Director *Director `json:"director,omitempty"`
+}
+
+// Director limits what the board's director agent may do on its own.
+type Director struct {
+	// MaxSessions caps the worker sessions it runs at once.
+	MaxSessions int `json:"max_sessions,omitempty"`
+	// MaxJobsPerHour caps the jobs it submits in any hour.
+	MaxJobsPerHour int `json:"max_jobs_per_hour,omitempty"`
+	// AllowedTools are Claude Code permission rules it may use without
+	// asking, on top of the kanban CLI and reading the project, such as
+	// "Bash(scripts/gemini_review.sh:*)".
+	AllowedTools []string `json:"allowed_tools,omitempty"`
+}
+
+// Default director limits.
+const (
+	DefaultMaxSessions    = 2
+	DefaultMaxJobsPerHour = 6
+)
+
+// Limits returns the board's director limits with the defaults filled in.
+func (b *Board) Limits() Director {
+	var d Director
+	if b != nil && b.Director != nil {
+		d = *b.Director
+	}
+	if d.MaxSessions <= 0 {
+		d.MaxSessions = DefaultMaxSessions
+	}
+	if d.MaxJobsPerHour <= 0 {
+		d.MaxJobsPerHour = DefaultMaxJobsPerHour
+	}
+	return d
 }
 
 // Ticket is .board/tickets/<slug>.json. The slug is the file's name and is

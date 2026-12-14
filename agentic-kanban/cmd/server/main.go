@@ -20,6 +20,7 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
@@ -241,6 +242,17 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	defer jobQueue.Close()
 
+	directors := director.New(director.Config{
+		Store:    store,
+		Sessions: sessionMgr,
+		Bus:      bus,
+		StateDir: filepath.Join(cfg.DataDir, "director"),
+		APIBase:  apiBase,
+	})
+	if !inMemory {
+		go directors.Restore(context.Background())
+	}
+
 	mux := api.NewMux(api.Deps{
 		Store:    store,
 		Sessions: sessionMgr,
@@ -250,6 +262,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Build:    api.BuildInfo(Build()),
 		Reporter: reporter,
 		Jobs:     jobQueue,
+		Director: directors,
 	})
 
 	root := mux

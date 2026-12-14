@@ -42,6 +42,7 @@ export default defineConfig({
             { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'Configuration', link: '/guide/configuration' },
             { text: 'Overview', link: '/guide/overview' },
+            { text: 'Director', link: '/guide/director' },
             { text: 'Monorepos', link: '/guide/monorepos' },
             { text: 'Mobile', link: '/guide/mobile' },
             { text: 'Desktop app', link: '/guide/desktop' },

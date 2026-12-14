@@ -175,6 +175,13 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 	return b, nil
 }
 
+// get returns the running broker for a session and kind, or nil.
+func (s *brokerSet) get(sessionID int64, kind string) *sessionPTY {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.perSess[brokerKey{sessionID: sessionID, kind: kind}]
+}
+
 // closeAgentUnless tears down the session's agent broker unless it was
 // launched with harnessID, leaving the other kinds (the shell) running, and
 // returns the broker it closed (nil if none). The broker leaves the set

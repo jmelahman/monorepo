@@ -1,0 +1,88 @@
+package harness
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ClaudeTranscript returns the path of Claude Code's saved conversation with
+// this id under ~/.claude/projects, or "" if there is none.
+func ClaudeTranscript(id string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || id == "" || strings.ContainsAny(id, `/\*?[`) {
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", id+".jsonl"))
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[0]
+}
+
+// Turn is one message of a conversation, reduced to its text.
+type Turn struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+// ClaudeTail returns the last n messages of a Claude Code transcript that
+// carry text: the prompts the agent was given and what it said back. Tool
+// calls and their results are left out.
+func ClaudeTail(path string, n int) ([]Turn, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var turns []Turn
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		var line struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil || (line.Type != "user" && line.Type != "assistant") {
+			continue
+		}
+		if text := contentText(line.Message.Content); text != "" {
+			turns = append(turns, Turn{Role: line.Type, Text: text})
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if n > 0 && len(turns) > n {
+		turns = turns[len(turns)-n:]
+	}
+	return turns, nil
+}
+
+// contentText joins the text blocks of a message's content, which is either a
+// string or a list of blocks.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+			parts = append(parts, strings.TrimSpace(b.Text))
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}

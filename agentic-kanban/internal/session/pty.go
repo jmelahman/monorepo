@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 var upgrader = websocket.Upgrader{
@@ -61,7 +62,10 @@ func (m *Manager) AttachShell(ctx context.Context, sess *db.Session, w http.Resp
 }
 
 func (m *Manager) attachKind(sess *db.Session, w http.ResponseWriter, r *http.Request, kind, harnessID string, command []string, workDir string) error {
-	sb := m.sandboxFor(sess)
+	return m.attachSandbox(m.sandboxFor(sess), sess.ID, w, r, kind, harnessID, command, workDir)
+}
+
+func (m *Manager) attachSandbox(sb *sandbox.Sandbox, id int64, w http.ResponseWriter, r *http.Request, kind, harnessID string, command []string, workDir string) error {
 	if sb == nil {
 		http.Error(w, "session not running", http.StatusBadRequest)
 		return errors.New("not running")
@@ -77,7 +81,7 @@ func (m *Manager) attachKind(sess *db.Session, w http.ResponseWriter, r *http.Re
 	}
 	defer conn.Close()
 
-	broker, err := m.brokers.attach(sb, sess.ID, kind, harnessID, command, workDir)
+	broker, err := m.brokers.attach(sb, id, kind, harnessID, command, workDir)
 	if err != nil {
 		_ = conn.WriteMessage(websocket.TextMessage, []byte("error: "+err.Error()))
 		return err

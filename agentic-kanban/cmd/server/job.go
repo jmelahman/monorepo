@@ -67,12 +67,22 @@ $KANBAN_API_URL.`,
     --artifact 'out/stills/*.png' -- scripts/oc.py build-level`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if sessionID == 0 {
+			switch {
+			case sessionID != 0:
+			case os.Getenv("KANBAN_SESSION_ID") != "":
 				id, err := parseInt64(os.Getenv("KANBAN_SESSION_ID"), "$KANBAN_SESSION_ID")
 				if err != nil {
-					return errors.New("--session is required outside a session")
+					return err
 				}
 				sessionID = id
+			default:
+				// A director has a board but no session: its jobs run at
+				// the board's checkout.
+				id, err := envBoard(sub.BoardID)
+				if err != nil {
+					return errors.New("--session or --board is required outside a session")
+				}
+				sub.BoardID = id
 			}
 			sub.SessionID = sessionID
 			sub.Command = strings.Join(args, " ")
@@ -99,6 +109,7 @@ $KANBAN_API_URL.`,
 	}
 	f := submit.Flags()
 	f.Int64Var(&sessionID, "session", 0, "Session whose sandbox the job runs in (default $KANBAN_SESSION_ID)")
+	f.Int64Var(&sub.BoardID, "board", 0, "Without a session, run at this board's checkout in its director's sandbox (default $KANBAN_BOARD_ID)")
 	f.StringVar(&sub.Name, "name", "", "Short name for the job")
 	f.StringVar(&sub.Resource, "resource", "", "Resource the job holds while it runs, e.g. unreal")
 	f.StringVar(&sub.Dir, "dir", "", "Directory to run in, relative to the workspace (default the workspace)")
@@ -119,6 +130,9 @@ $KANBAN_API_URL.`,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ls.Active = !lsAll
+			if ls.BoardID == 0 {
+				ls.BoardID, _ = envBoard(0)
+			}
 			jobs, err := cl(cmd).ListJobs(cmd.Context(), ls)
 			if err != nil {
 				return err
@@ -138,7 +152,7 @@ $KANBAN_API_URL.`,
 	}
 	list.Flags().BoolVarP(&lsAll, "all", "a", false, "Include finished jobs")
 	list.Flags().BoolVar(&lsJSON, "json", false, "Print JSON")
-	list.Flags().Int64Var(&ls.BoardID, "board", 0, "Only this board's jobs")
+	list.Flags().Int64Var(&ls.BoardID, "board", 0, "Only this board's jobs (default $KANBAN_BOARD_ID)")
 	list.Flags().Int64Var(&ls.TicketID, "ticket", 0, "Only this ticket's jobs")
 	list.Flags().StringVar(&ls.Resource, "resource", "", "Only jobs on this resource")
 	list.Flags().IntVar(&ls.Limit, "limit", 50, "At most this many jobs")

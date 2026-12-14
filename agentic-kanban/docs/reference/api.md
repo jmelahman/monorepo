@@ -169,6 +169,26 @@ Returns the linked pull request's diff size, review status, and check results, f
 
 Lists the session's forwarded ports.
 
+### `GET /api/boards/{id}/sessions`
+
+Lists the board's sessions, each with `agent_running`.
+
+### `POST /api/boards/{id}/run`
+
+Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>" }`. It creates and starts the ticket's session if needed, then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 429 when the board already runs `max_sessions` agents.
+
+### `POST /api/sessions/{id}/send`
+
+Types `{ "text" }` into the session's running agent and presses Enter. Returns 204, or 409 if the agent isn't running.
+
+### `GET /api/sessions/{id}/log?n=<count>`
+
+Returns the last `n` (default 10) messages of the session's Claude Code conversation as `[{ "role", "text" }]`.
+
+### `GET /api/sessions/{id}/screen?lines=<count>`
+
+Returns the bottom `lines` (default 40) of the agent's terminal as plain text.
+
 ### Used by agent hooks
 
 - `PATCH /api/sessions/{id}/status` reports the agent's status.
@@ -180,7 +200,7 @@ See [`kanban job`](/reference/cli#job). Every change to a job is published on it
 
 ### `POST /api/jobs`
 
-Queues a job in a running session's sandbox. Returns 201 with the job, or 409 if the session isn't running.
+Queues a job in a running session's sandbox. Returns 201 with the job, or 409 if the session isn't running. With `board_id` instead of `session_id`, it runs at the board's checkout in its director's sandbox, and returns 429 past the board's `max_jobs_per_hour`.
 
 ```json
 {
@@ -219,6 +239,32 @@ Returns the job once it ends, or after `timeout` seconds (at most 300), whicheve
 ### `POST /api/jobs/{id}/cancel`
 
 Stops a queued or running job and returns it. Canceling a finished job changes nothing.
+
+## Activity and the director
+
+### `GET /api/boards/{id}/wait?consumer=<name>`
+
+Returns the board's activity since this consumer's last wait, as soon as there is any, or `[]` after `timeout` (a duration, at most `5m`). A consumer's first wait starts from now. `kinds` (comma-separated) picks the kinds to wait for, and `skip_actor` drops that actor's edits. See [`kanban wait`](/reference/cli#wait) for the kinds. Each entry is `{ "seq", "at", "kind", "slug", "ticket_id", "session_id", "job_id", "actor", "text", "state" }`, with empty fields left out.
+
+### `GET /api/boards/{id}/activity?after=<seq>`
+
+Returns the board's recent activity after `seq`, without waiting. The server keeps the last 1000 entries per board, in memory.
+
+### `GET /api/boards/{id}/director`
+
+Returns the director's status: `{ "board_id", "enabled", "paused", "running", "claude_session_id", "root", "brief", "limits" }`.
+
+### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop?pause=true`
+
+Starts the director, or stops it. Stopping with `pause=true` keeps it on, to resume later. Both return the status.
+
+### `POST /api/boards/{id}/director/send`, `GET /api/boards/{id}/director/log?n=<count>`
+
+Like the session routes of the same names, for the director.
+
+### `GET /ws/boards/{id}/director`
+
+The director's terminal, like a session's PTY socket.
 
 ## Push notifications
 

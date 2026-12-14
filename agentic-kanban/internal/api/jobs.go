@@ -18,7 +18,10 @@ import (
 const maxJobWait = 5 * time.Minute
 
 type submitJobReq struct {
-	SessionID  int64    `json:"session_id"`
+	SessionID int64 `json:"session_id"`
+	// BoardID without SessionID runs the job in the board's director's
+	// sandbox, at the board's checkout.
+	BoardID    int64    `json:"board_id"`
 	Name       string   `json:"name"`
 	Resource   string   `json:"resource"`
 	Command    string   `json:"command"`
@@ -35,42 +38,50 @@ func (h *handlers) submitJob(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 400)
 		return
 	}
-	sess, err := h.store.GetSession(r.Context(), req.SessionID)
-	if err != nil {
-		h.httpError(w, fmt.Errorf("session %d: %w", req.SessionID, err), 404)
-		return
-	}
-	ticket, err := h.store.GetTicket(r.Context(), sess.TicketID)
-	if err != nil {
-		h.httpError(w, err, 404)
-		return
-	}
-	sb := h.sessions.Sandbox(sess.ID)
-	if sb == nil {
-		h.httpError(w, fmt.Errorf("session %d isn't running: start it before submitting jobs", sess.ID), 409)
-		return
-	}
-	dir := sess.WorkspaceDir()
-	if req.Dir != "" {
-		dir = req.Dir
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(sess.WorkspaceDir(), dir)
-		}
-	}
-	j, err := h.jobs.Submit(jobs.Spec{
+	spec := jobs.Spec{
 		Name:      req.Name,
-		BoardID:   ticket.BoardID,
-		TicketID:  ticket.ID,
-		SessionID: sess.ID,
 		Resource:  req.Resource,
 		Command:   req.Command,
-		Dir:       dir,
 		Env:       req.Env,
 		Timeout:   time.Duration(req.TimeoutSec) * time.Second,
 		Stall:     time.Duration(req.StallSec) * time.Second,
 		Artifacts: req.Artifacts,
-		Sandbox:   sb,
-	})
+	}
+	var base string
+	if req.SessionID == 0 && req.BoardID != 0 {
+		sb, code, err := h.directorJobSandbox(r.Context(), req.BoardID)
+		if err != nil {
+			h.httpError(w, err, code)
+			return
+		}
+		spec.BoardID, spec.Sandbox, base = req.BoardID, sb, sb.Spec.Dir
+	} else {
+		sess, err := h.store.GetSession(r.Context(), req.SessionID)
+		if err != nil {
+			h.httpError(w, fmt.Errorf("session %d: %w", req.SessionID, err), 404)
+			return
+		}
+		ticket, err := h.store.GetTicket(r.Context(), sess.TicketID)
+		if err != nil {
+			h.httpError(w, err, 404)
+			return
+		}
+		sb := h.sessions.Sandbox(sess.ID)
+		if sb == nil {
+			h.httpError(w, fmt.Errorf("session %d isn't running: start it before submitting jobs", sess.ID), 409)
+			return
+		}
+		spec.BoardID, spec.TicketID, spec.SessionID, spec.Sandbox = ticket.BoardID, ticket.ID, sess.ID, sb
+		base = sess.WorkspaceDir()
+	}
+	spec.Dir = base
+	if req.Dir != "" {
+		spec.Dir = req.Dir
+		if !filepath.IsAbs(spec.Dir) {
+			spec.Dir = filepath.Join(base, spec.Dir)
+		}
+	}
+	j, err := h.jobs.Submit(spec)
 	if err != nil {
 		h.httpError(w, err, 400)
 		return

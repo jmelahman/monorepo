@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/eventbus"
@@ -60,6 +61,10 @@ type fileBoard struct {
 
 	dirty  bool // synced since the last commit
 	lastWr time.Time
+
+	// seen counts each ticket's history and notes already reported as
+	// activity. nil until the first report, which reports nothing.
+	seen map[string][2]int
 }
 
 // state is what the database and the files share about a ticket.
@@ -198,6 +203,7 @@ func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoar
 		return nil, err
 	}
 	fb := &fileBoard{id: b.ID, store: fs}
+	s.report(fb) // remember what's there, so only later activity is reported
 	// The snapshot starts as the database, so whatever differs in the files
 	// was edited while the server was down and wins. A fresh board's files
 	// start empty instead, so the database's tickets are written out.
@@ -385,7 +391,48 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 	// Whoever wrote the files, they may now differ from git; the commit
 	// finds out.
 	fb.dirty, fb.lastWr = true, time.Now()
+	s.report(fb)
 	return nil
+}
+
+// report publishes the history events and notes added to the files since the
+// last report, as activity for agents waiting on the board.
+func (s *Syncer) report(fb *fileBoard) {
+	ts, _, err := fb.store.List(true)
+	if err != nil {
+		return
+	}
+	first := fb.seen == nil
+	seen := make(map[string][2]int, len(ts))
+	for i := range ts {
+		t := &ts[i]
+		seen[t.Slug] = [2]int{len(t.History), len(t.Notes)}
+		if first {
+			continue
+		}
+		was := fb.seen[t.Slug]
+		for _, ev := range t.History[min(was[0], len(t.History)):] {
+			e := activity.Entry{At: ev.At, Kind: ev.Kind, Slug: t.Slug, Actor: ev.Actor}
+			switch ev.Kind {
+			case board.EventMoved:
+				e.Text = ev.From + " → " + ev.To
+			case board.EventAsked, board.EventAnswered:
+				if q := t.NeedsUser; q != nil {
+					e.Text = q.Question
+					if ev.Kind == board.EventAnswered {
+						e.Text = q.Answer
+					}
+				}
+			}
+			s.bus.Publish(fb.id, activity.EventType, e)
+		}
+		for _, n := range t.Notes[min(was[1], len(t.Notes)):] {
+			s.bus.Publish(fb.id, activity.EventType, activity.Entry{
+				At: n.At, Kind: activity.KindNoted, Slug: t.Slug, Actor: n.Author, Text: n.Text,
+			})
+		}
+	}
+	fb.seen = seen
 }
 
 // syncColumns gives each side the columns only the other has.

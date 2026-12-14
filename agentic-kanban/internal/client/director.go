@@ -1,0 +1,207 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Activity mirrors activity.Entry: one thing that happened on a board.
+type Activity struct {
+	Seq       int64     `json:"seq"`
+	At        time.Time `json:"at"`
+	Kind      string    `json:"kind"`
+	Slug      string    `json:"slug,omitempty"`
+	TicketID  int64     `json:"ticket_id,omitempty"`
+	SessionID int64     `json:"session_id,omitempty"`
+	JobID     int64     `json:"job_id,omitempty"`
+	Actor     string    `json:"actor,omitempty"`
+	Text      string    `json:"text,omitempty"`
+	State     string    `json:"state,omitempty"`
+}
+
+// WaitArgs says what Wait waits for.
+type WaitArgs struct {
+	BoardID int64
+	// Consumer names the waiter: each consumer gets every entry once.
+	Consumer  string
+	Kinds     []string
+	SkipActor string
+}
+
+// Wait blocks until something the args match happens on the board, and
+// returns everything that did since the consumer's last wait. It returns no
+// entries when ctx ends first. It long-polls, so it survives waits longer
+// than the server holds one request.
+func (c *Client) Wait(ctx context.Context, a WaitArgs) ([]Activity, error) {
+	q := url.Values{"consumer": {a.Consumer}, "timeout": {"4m"}}
+	if len(a.Kinds) > 0 {
+		q.Set("kinds", strings.Join(a.Kinds, ","))
+	}
+	if a.SkipActor != "" {
+		q.Set("skip_actor", a.SkipActor)
+	}
+	for {
+		raw, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/wait?%s", a.BoardID, q.Encode()), nil, http.StatusOK)
+		if done(ctx) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var out []Activity
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+		if len(out) > 0 || done(ctx) {
+			return out, nil
+		}
+	}
+}
+
+func done(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// RunResult is what RunTicket returns.
+type RunResult struct {
+	Session Session `json:"session"`
+	Started bool    `json:"started"`
+}
+
+// RunTicket gives a ticket (slug or id) to a worker session with a prompt.
+func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt string) (RunResult, error) {
+	var out RunResult
+	raw, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/run", boardID),
+		map[string]string{"ticket": ticket, "prompt": prompt}, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
+// BoardSession is a session with whether its agent is running.
+type BoardSession struct {
+	Session
+	AgentRunning bool `json:"agent_running"`
+}
+
+// BoardSessions lists a board's sessions.
+func (c *Client) BoardSessions(ctx context.Context, boardID int64) ([]BoardSession, error) {
+	raw, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/sessions", boardID), nil, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var out []BoardSession
+	return out, json.Unmarshal(raw, &out)
+}
+
+// SendSession types text into a session's running agent and presses Enter.
+func (c *Client) SendSession(ctx context.Context, id int64, text string) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/sessions/%d/send", id), map[string]string{"text": text}, http.StatusNoContent)
+	return err
+}
+
+// Turn is one message of an agent's conversation.
+type Turn struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+// SessionLog returns the last n messages of a session's conversation.
+func (c *Client) SessionLog(ctx context.Context, id int64, n int) ([]Turn, error) {
+	return c.turns(ctx, fmt.Sprintf("/api/sessions/%d/log?n=%d", id, n))
+}
+
+// SessionScreen copies the last lines of a session agent's terminal, as
+// plain text, to w.
+func (c *Client) SessionScreen(ctx context.Context, id int64, lines int, w io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/sessions/%d/screen?lines=%d", c.baseURL, id, lines), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return c.readError(resp)
+	}
+	_, err = io.Copy(w, resp.Body)
+	return err
+}
+
+// DirectorStatus mirrors director.Status.
+type DirectorStatus struct {
+	BoardID         int64  `json:"board_id"`
+	Enabled         bool   `json:"enabled"`
+	Paused          bool   `json:"paused"`
+	Running         bool   `json:"running"`
+	ClaudeSessionID string `json:"claude_session_id,omitempty"`
+	Root            string `json:"root,omitempty"`
+	Brief           bool   `json:"brief"`
+	Limits          struct {
+		MaxSessions    int      `json:"max_sessions"`
+		MaxJobsPerHour int      `json:"max_jobs_per_hour"`
+		AllowedTools   []string `json:"allowed_tools,omitempty"`
+	} `json:"limits"`
+}
+
+// Director reports on a board's director.
+func (c *Client) Director(ctx context.Context, boardID int64) (DirectorStatus, error) {
+	return c.director(ctx, http.MethodGet, boardID, "")
+}
+
+// StartDirector starts (or resumes) a board's director.
+func (c *Client) StartDirector(ctx context.Context, boardID int64) (DirectorStatus, error) {
+	return c.director(ctx, http.MethodPost, boardID, "/start")
+}
+
+// StopDirector stops a board's director; pause keeps it on, to resume later.
+func (c *Client) StopDirector(ctx context.Context, boardID int64, pause bool) (DirectorStatus, error) {
+	path := "/stop"
+	if pause {
+		path += "?pause=true"
+	}
+	return c.director(ctx, http.MethodPost, boardID, path)
+}
+
+// SendDirector types a message to a board's director.
+func (c *Client) SendDirector(ctx context.Context, boardID int64, text string) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/director/send", boardID), map[string]string{"text": text}, http.StatusNoContent)
+	return err
+}
+
+// DirectorLog returns the last n messages of a board director's conversation.
+func (c *Client) DirectorLog(ctx context.Context, boardID int64, n int) ([]Turn, error) {
+	return c.turns(ctx, fmt.Sprintf("/api/boards/%d/director/log?n=%d", boardID, n))
+}
+
+func (c *Client) director(ctx context.Context, method string, boardID int64, rest string) (DirectorStatus, error) {
+	var st DirectorStatus
+	raw, err := c.do(ctx, method, fmt.Sprintf("/api/boards/%d/director%s", boardID, rest), nil, http.StatusOK)
+	if err != nil {
+		return st, err
+	}
+	return st, json.Unmarshal(raw, &st)
+}
+
+func (c *Client) turns(ctx context.Context, path string) ([]Turn, error) {
+	raw, err := c.do(ctx, http.MethodGet, path, nil, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var out []Turn
+	return out, json.Unmarshal(raw, &out)
+}

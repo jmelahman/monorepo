@@ -1,0 +1,387 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/jobs"
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+// maxActivityWait bounds one GET /api/boards/{id}/wait; clients loop for
+// longer.
+const maxActivityWait = 5 * time.Minute
+
+// waitActivity long-polls for what happened on a board since the consumer's
+// last wait: GET /api/boards/{id}/wait?consumer=&kinds=a,b&skip_actor=&timeout=.
+// It answers with the entries, or an empty list when the timeout passes.
+func (h *handlers) waitActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	consumer := q.Get("consumer")
+	if consumer == "" {
+		h.httpError(w, errors.New("consumer is required"), 400)
+		return
+	}
+	timeout := maxActivityWait
+	if v := q.Get("timeout"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			h.httpError(w, fmt.Errorf("timeout: %w", err), 400)
+			return
+		}
+		timeout = min(d, maxActivityWait)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	out, err := h.feed.Wait(ctx, pathID(r), consumer, activityFilter(q.Get("kinds"), q.Get("skip_actor")))
+	if err != nil && r.Context().Err() != nil {
+		return // the client went away
+	}
+	if out == nil {
+		out = []activity.Entry{}
+	}
+	writeJSON(w, 200, out)
+}
+
+// listActivity returns a board's recent activity after seq ?after=.
+func (h *handlers) listActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var after int64
+	if v := q.Get("after"); v != "" {
+		var err error
+		if after, err = strconv.ParseInt(v, 10, 64); err != nil {
+			h.httpError(w, fmt.Errorf("after: %w", err), 400)
+			return
+		}
+	}
+	writeJSON(w, 200, h.feed.Since(pathID(r), after, activityFilter(q.Get("kinds"), q.Get("skip_actor"))))
+}
+
+func activityFilter(kinds, skipActor string) activity.Filter {
+	f := activity.Filter{SkipActor: skipActor}
+	for k := range strings.SplitSeq(kinds, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			f.Kinds = append(f.Kinds, k)
+		}
+	}
+	return f
+}
+
+type runTicketReq struct {
+	// Ticket is the ticket's slug or database id.
+	Ticket string `json:"ticket"`
+	Prompt string `json:"prompt"`
+}
+
+type runTicketResp struct {
+	Session *db.Session `json:"session"`
+	// Started is true when the agent was started with the prompt, false when
+	// it was already running and the prompt was typed into it.
+	Started bool `json:"started"`
+}
+
+// runTicket gives a ticket to a worker: POST /api/boards/{id}/run. It makes
+// and starts the ticket's session if needed, then starts its agent on the
+// prompt, or types the prompt into the agent if it's already running. The
+// board's director.max_sessions caps the agents running at once.
+func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	req, err := decodeBody[runTicketReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	b, err := h.store.GetBoard(ctx, pathID(r))
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	t, err := h.findTicket(ctx, b.ID, req.Ticket)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	running := 0
+	for _, s := range sessions {
+		if s.TicketID != t.ID && h.sessions.AgentRunning(s.ID) {
+			running++
+		}
+	}
+	if limit := h.directorLimits(ctx, b.ID).MaxSessions; running >= limit {
+		h.httpError(w, fmt.Errorf("%d workers are running, the board's limit (director.max_sessions in board.json): wait for one to finish or stop one", running), http.StatusTooManyRequests)
+		return
+	}
+	sess, err := h.sessions.Ensure(ctx, b, t)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	if sess, err = h.sessions.Start(ctx, sess.ID); err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	h.publishSessionUpdated(ctx, sess.ID)
+	resp := runTicketResp{Session: sess}
+	if h.sessions.AgentRunning(sess.ID) {
+		if req.Prompt != "" {
+			err = h.sessions.SendAgent(sess.ID, req.Prompt)
+		}
+	} else {
+		harnessID, cmd := h.agentCommand(ctx, sess)
+		if harnessID == "claude" && req.Prompt != "" {
+			cmd = append(slices.Clone(cmd), req.Prompt)
+		}
+		resp.Started, err = h.sessions.StartAgent(sess, harnessID, cmd, sess.WorkspaceDir())
+		if err == nil && harnessID != "claude" && req.Prompt != "" {
+			time.Sleep(3 * time.Second) // let its interface come up
+			err = h.sessions.SendAgent(sess.ID, req.Prompt)
+		}
+	}
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, resp)
+}
+
+var numeric = regexp.MustCompile(`^[0-9]+$`)
+
+// findTicket finds a board's ticket by slug or database id.
+func (h *handlers) findTicket(ctx context.Context, boardID int64, ref string) (*db.Ticket, error) {
+	if numeric.MatchString(ref) {
+		id, _ := strconv.ParseInt(ref, 10, 64)
+		if t, err := h.store.GetTicket(ctx, id); err == nil && t.BoardID == boardID {
+			return t, nil
+		}
+	}
+	tickets, err := h.store.ListTickets(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range tickets {
+		if tickets[i].Slug == ref {
+			return &tickets[i], nil
+		}
+	}
+	return nil, fmt.Errorf("no ticket %q on board %d", ref, boardID)
+}
+
+func (h *handlers) directorLimits(ctx context.Context, boardID int64) board.Director {
+	if h.director == nil {
+		return (*board.Board)(nil).Limits()
+	}
+	return h.director.Limits(ctx, boardID)
+}
+
+// listBoardSessions returns a board's sessions, each with whether its agent
+// is running: GET /api/boards/{id}/sessions.
+func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
+	sessions, err := h.store.ListSessionsByBoard(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	type row struct {
+		db.Session
+		AgentRunning bool `json:"agent_running"`
+	}
+	out := make([]row, 0, len(sessions))
+	for _, s := range sessions {
+		out = append(out, row{Session: s, AgentRunning: h.sessions.AgentRunning(s.ID)})
+	}
+	writeJSON(w, 200, out)
+}
+
+type sendReq struct {
+	Text string `json:"text"`
+}
+
+// sendSession types a message into a session's running agent.
+func (h *handlers) sendSession(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[sendReq](r)
+	if err != nil || strings.TrimSpace(req.Text) == "" {
+		h.httpError(w, errors.New("text is required"), 400)
+		return
+	}
+	if err := h.sessions.SendAgent(pathID(r), req.Text); err != nil {
+		h.httpError(w, err, 409)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sessionLog returns the last ?n= messages of a session's Claude Code
+// conversation: its prompts and what it said, without tool calls.
+func (h *handlers) sessionLog(w http.ResponseWriter, r *http.Request) {
+	sess, err := h.store.GetSession(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	path := harness.ClaudeTranscript(sess.ClaudeSessionID)
+	if path == "" {
+		writeJSON(w, 200, []harness.Turn{})
+		return
+	}
+	turns, err := harness.ClaudeTail(path, queryInt(r, "n", 10))
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, turns)
+}
+
+// sessionScreen returns a session agent's recent terminal output as plain
+// text, with the terminal's control sequences taken out.
+func (h *handlers) sessionScreen(w http.ResponseWriter, r *http.Request) {
+	raw, err := h.sessions.AgentScreen(pathID(r))
+	if err != nil {
+		h.httpError(w, err, 409)
+		return
+	}
+	text := plainText(raw)
+	if n := queryInt(r, "lines", 60); n > 0 {
+		lines := strings.Split(text, "\n")
+		if len(lines) > n {
+			text = strings.Join(lines[len(lines)-n:], "\n")
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(text))
+}
+
+var (
+	ansiSeq = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+	// cursorMove matches the sequences that move the cursor to another
+	// row; each one starts a new line of plain text.
+	cursorMove = regexp.MustCompile(`^\x1b\[[0-9;]*[ABEFHJdf]$`)
+	blankLines = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+\n`)
+)
+
+// plainText strips terminal control sequences from output, roughly: a TUI's
+// cursor moves are lost, so lines can run together, but the words survive.
+func plainText(raw []byte) string {
+	s := ansiSeq.ReplaceAllStringFunc(string(raw), func(seq string) string {
+		if cursorMove.MatchString(seq) {
+			return "\n"
+		}
+		return ""
+	})
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r >= ' ' {
+			return r
+		}
+		if r == '\r' {
+			return '\n'
+		}
+		return -1
+	}, s)
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	return strings.TrimSpace(blankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
+}
+
+func queryInt(r *http.Request, key string, def int) int {
+	if v, err := strconv.Atoi(r.URL.Query().Get(key)); err == nil {
+		return v
+	}
+	return def
+}
+
+// Director routes.
+
+func (h *handlers) directorStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := h.director.Status(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, st)
+}
+
+func (h *handlers) directorStart(w http.ResponseWriter, r *http.Request) {
+	st, err := h.director.Start(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	writeJSON(w, 200, st)
+}
+
+func (h *handlers) directorStop(w http.ResponseWriter, r *http.Request) {
+	st, err := h.director.Stop(r.Context(), pathID(r), r.URL.Query().Get("pause") == "true")
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, st)
+}
+
+func (h *handlers) directorSend(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[sendReq](r)
+	if err != nil || strings.TrimSpace(req.Text) == "" {
+		h.httpError(w, errors.New("text is required"), 400)
+		return
+	}
+	if err := h.director.Send(pathID(r), req.Text); err != nil {
+		h.httpError(w, err, 409)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) directorLog(w http.ResponseWriter, r *http.Request) {
+	turns, err := h.director.Log(pathID(r), queryInt(r, "n", 10))
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, turns)
+}
+
+func (h *handlers) wsDirector(w http.ResponseWriter, r *http.Request) {
+	_ = h.director.Attach(pathID(r), w, r)
+}
+
+// directorJobSandbox picks the sandbox for a job the board's director
+// submits, enforcing director.max_jobs_per_hour.
+func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, int, error) {
+	if h.director == nil {
+		return nil, 400, errors.New("session_id is required")
+	}
+	sb := h.director.Sandbox(boardID)
+	if sb == nil {
+		return nil, 409, director.ErrNotRunning
+	}
+	limit := h.director.Limits(ctx, boardID).MaxJobsPerHour
+	since := time.Now().Add(-time.Hour)
+	n := 0
+	for _, j := range h.jobs.List(jobs.Filter{BoardID: boardID}) {
+		if j.SessionID == 0 && j.CreatedAt.After(since) {
+			n++
+		}
+	}
+	if n >= limit {
+		return nil, http.StatusTooManyRequests, fmt.Errorf("the director has submitted %d jobs in the last hour, the board's limit (director.max_jobs_per_hour in board.json)", n)
+	}
+	return sb, 0, nil
+}

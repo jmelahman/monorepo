@@ -1,0 +1,152 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+// ErrAgentNotRunning is returned when a session has no agent to talk to.
+var ErrAgentNotRunning = errors.New("agent not running")
+
+// pasteSettle is how long the agent gets to take in pasted text before Enter
+// submits it. A TUI reading a paste and the Enter in one read would take the
+// Enter as part of the paste.
+const pasteSettle = 150 * time.Millisecond
+
+// StartAgent starts the session's agent without a terminal attached, so an
+// agent such as the director can hand a worker its task. It reports whether
+// it started one: false means the agent was already running, and command was
+// not used.
+func (m *Manager) StartAgent(sess *db.Session, harnessID string, command []string, workDir string) (bool, error) {
+	return m.startPTY(m.sandboxFor(sess), sess.ID, harnessID, command, workDir)
+}
+
+func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, command []string, workDir string) (bool, error) {
+	if m.AgentRunning(id) {
+		return false, nil
+	}
+	if sb == nil {
+		return false, errors.New("session not running")
+	}
+	if len(command) == 0 {
+		return false, errors.New("no command configured")
+	}
+	if _, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// AgentRunning reports whether the session's agent is running.
+func (m *Manager) AgentRunning(id int64) bool { return m.brokers.get(id, "agent") != nil }
+
+// SendAgent types text into the session's agent and presses Enter, as a user
+// at its terminal would. The text goes in as a bracketed paste, so newlines
+// in it don't submit early.
+func (m *Manager) SendAgent(id int64, text string) error {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return ErrAgentNotRunning
+	}
+	if _, err := b.proc.Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
+		return err
+	}
+	time.Sleep(pasteSettle)
+	_, err := b.proc.Write([]byte("\r"))
+	return err
+}
+
+// AgentScreen returns the session agent's recent terminal output, raw.
+func (m *Manager) AgentScreen(id int64) ([]byte, error) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return nil, ErrAgentNotRunning
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Snapshot(), nil
+}
+
+// StopAgent ends the session's agent, if one is running.
+func (m *Manager) StopAgent(ctx context.Context, id int64) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return
+	}
+	b.shutdown()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endPTYTimeout)
+	defer cancel()
+	if m.endPTY != nil {
+		_ = m.endPTY(ctx, b)
+	}
+}
+
+// A standalone agent runs in a sandbox the caller owns rather than a
+// session's, such as a board's director. Its id must not be a session's:
+// callers use negative ids.
+
+// StartStandalone starts an agent in sb under id unless one is running, and
+// reports whether it started one.
+func (m *Manager) StartStandalone(id int64, sb *sandbox.Sandbox, harnessID string, command []string, workDir string) (bool, error) {
+	return m.startPTY(sb, id, harnessID, command, workDir)
+}
+
+// AttachStandalone connects a WebSocket to a running standalone agent.
+func (m *Manager) AttachStandalone(id int64, sb *sandbox.Sandbox, w http.ResponseWriter, r *http.Request) error {
+	if !m.AgentRunning(id) {
+		http.Error(w, ErrAgentNotRunning.Error(), http.StatusConflict)
+		return ErrAgentNotRunning
+	}
+	return m.attachSandbox(sb, id, w, r, "agent", "", []string{"true"}, "")
+}
+
+// StandaloneSpec is the sandbox for a standalone agent that works in a
+// board's checkout rather than a session's worktree, such as the director.
+// It may write only binds; it gets the board's [sandbox] devShell, binds and
+// env, and its board env vars, as a session would, with protect set last.
+func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, binds []string, protect map[string]string) sandbox.Spec {
+	paths := ResolvePaths(b, &db.Session{})
+	root := dir
+	if paths.HasRepo {
+		root = paths.RepoPath
+	}
+	cfg := kanbantoml.LoadFrom(root, dir).Sandbox
+	if cfg == nil {
+		cfg = &kanbantoml.SandboxSection{}
+	}
+	spec := sandbox.Spec{Dir: dir, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
+	if cfg.NixDevelop != nil {
+		spec.NixDevelop = expandPath(*cfg.NixDevelop)
+	}
+	spec.Binds = append(spec.Binds, binds...)
+	home, _ := os.UserHomeDir()
+	spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+	for _, p := range cfg.Binds {
+		spec.Binds = append(spec.Binds, expandPath(p))
+	}
+	for _, p := range cfg.ROBinds {
+		spec.ROBinds = append(spec.ROBinds, expandPath(p))
+	}
+	env := maps.Clone(cfg.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
+		if d, err := sandbox.ClaudeConfigDir(home); err == nil {
+			env["CLAUDE_CONFIG_DIR"] = d
+		}
+	}
+	if vars, err := m.store.GetBoardEnvVars(ctx, b.ID); err == nil {
+		maps.Copy(env, vars)
+	}
+	spec.Env = mergeEnv(env, protect)
+	return spec
+}
