@@ -263,6 +263,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Reporter: reporter,
 		Jobs:     jobQueue,
 		Director: directors,
+		Kick:     syncer.Kick,
 	})
 
 	root := mux

@@ -266,6 +266,14 @@ Like the session routes of the same names, for the director.
 
 The director's terminal, like a session's PTY socket.
 
+### `GET /api/boards/{id}/inbox`
+
+Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "column", "question", "options", "asked" }]`. It answers 404 for a board that keeps no `.board/` files.
+
+### `POST /api/boards/{id}/files/{slug}/answer`, `POST /api/boards/{id}/files/{slug}/note`
+
+Answers a ticket's open question, or adds a note, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). Both return the ticket. Inside a session, `kanban files note` and `kanban files answer` use these, because a worker's worktree holds only its branch's copy of `.board/`.
+
 ## Push notifications
 
 See [Mobile](/guide/mobile#notifications). A subscription is one browser's registration with its push service, identified by its `endpoint` URL.

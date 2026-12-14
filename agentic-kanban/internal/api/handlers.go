@@ -45,6 +45,7 @@ type handlers struct {
 	jobs     *jobs.Queue
 	director *director.Director
 	feed     *activity.Feed
+	kick     func(boardID int64)
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {

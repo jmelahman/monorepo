@@ -37,6 +37,9 @@ type Deps struct {
 	Jobs *jobs.Queue
 	// Director runs the boards' directors; nil leaves their routes out.
 	Director *director.Director
+	// Kick asks for a board's files to be synced soon, after a route edits
+	// them; nil waits for the syncer's own pass.
+	Kick func(boardID int64)
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
@@ -76,6 +79,7 @@ func NewMux(d Deps) http.Handler {
 		jobs:     d.Jobs,
 		director: d.Director,
 		feed:     activity.New(),
+		kick:     d.Kick,
 	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
@@ -98,6 +102,9 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("POST /api/jobs/{id}/cancel", h.cancelJob)
 	}
 
+	mux.HandleFunc("GET /api/boards/{id}/inbox", h.boardInbox)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/answer", h.answerQuestion)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/note", h.addFileNote)
 	mux.HandleFunc("GET /api/boards/{id}/wait", h.waitActivity)
 	mux.HandleFunc("GET /api/boards/{id}/activity", h.listActivity)
 	mux.HandleFunc("GET /api/boards/{id}/sessions", h.listBoardSessions)

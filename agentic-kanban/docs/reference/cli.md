@@ -496,3 +496,5 @@ kanban env unset playground MY_API_KEY
 | `KANBAN_CLAUDE_CONFIG` | `serve --claude-config` |
 
 A flag you pass explicitly wins over its environment variable.
+
+Sessions also get `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`.

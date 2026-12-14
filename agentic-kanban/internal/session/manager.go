@@ -397,10 +397,16 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	// mergeEnv keeps the KANBAN_* system vars authoritative even if a board
 	// var collides (patchBoardEnv rejects the prefix, but rows may predate
 	// that check or come from other writers).
-	spec.Env = mergeEnv(env, map[string]string{
+	system := map[string]string{
 		"KANBAN_SESSION_ID": strconv.FormatInt(sess.ID, 10),
 		"KANBAN_API_URL":    m.apiBase,
-	})
+	}
+	if board != nil {
+		// Lets `kanban files` write through the server when the sandbox
+		// can't write the board's directory.
+		system["KANBAN_BOARD_ID"] = strconv.FormatInt(board.ID, 10)
+	}
+	spec.Env = mergeEnv(env, system)
 	return spec
 }
 

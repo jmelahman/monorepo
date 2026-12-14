@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/client"
 )
 
 // filesOpts are the flags every files subcommand shares.
@@ -43,22 +45,75 @@ func (o *filesOpts) emit(out io.Writer, v any, text func()) error {
 
 // editCmd makes a subcommand that changes one ticket and prints it.
 func (o *filesOpts) editCmd(use, short string, nargs int, edit func(s *board.Store, args []string) (board.Ticket, error)) *cobra.Command {
+	return o.editCmdVia(use, short, nargs, edit, nil)
+}
+
+// remoteEdit makes an edit through the server, for a sandbox that can't
+// write the board's directory. It returns false when it can't do this edit.
+type remoteEdit func(ctx context.Context, c *client.Client, boardID int64, args []string) (bool, error)
+
+// editCmdVia is editCmd with a fallback through the server: when the board
+// can't be written here (a worker's sandbox mounts it read-only) and the
+// session names its board and server, remote makes the edit there instead.
+func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.Store, args []string) (board.Ticket, error), remote remoteEdit) *cobra.Command {
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
 		Args:  cobra.ExactArgs(nargs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			viaServer := func() (bool, error) {
+				c, id, ok := sessionServer()
+				if !ok {
+					return false, nil
+				}
+				done, err := remote(cmd.Context(), c, id, args)
+				if done && err == nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s: saved through the server\n", args[0])
+				}
+				return done, err
+			}
+			// A worker's worktree holds its branch's copy of .board/, which
+			// the board never reads: its edits go to the server.
+			if remote != nil && o.root == "" && os.Getenv("KANBAN_SESSION_ID") != "" {
+				if done, err := viaServer(); done || err != nil {
+					return err
+				}
+			}
 			s, err := o.open()
 			if err != nil {
 				return err
 			}
 			t, err := edit(s, args)
+			if err != nil && remote != nil && readOnly(err) {
+				if done, rerr := viaServer(); done || rerr != nil {
+					return rerr
+				}
+			}
 			if err != nil {
 				return err
 			}
 			return emitTicket(cmd.OutOrStdout(), o.asJSON, t)
 		},
 	}
+}
+
+// readOnly reports whether err is the board directory refusing a write.
+func readOnly(err error) bool {
+	return errors.Is(err, syscall.EROFS) || errors.Is(err, os.ErrPermission)
+}
+
+// sessionServer is the server and board a session runs under, from the
+// environment the server gives it.
+func sessionServer() (*client.Client, int64, bool) {
+	base := os.Getenv("KANBAN_URL")
+	if base == "" {
+		base = os.Getenv("KANBAN_API_URL")
+	}
+	id, err := strconv.ParseInt(os.Getenv("KANBAN_BOARD_ID"), 10, 64)
+	if base == "" || err != nil || id == 0 {
+		return nil, 0, false
+	}
+	return client.New(base, nil), id, true
 }
 
 // filesCmd works on a board kept as files (.board/ in a repo) directly, with
@@ -203,7 +258,7 @@ func (o *filesOpts) moveCmd() *cobra.Command {
 
 func (o *filesOpts) noteCmd() *cobra.Command {
 	var on, at string
-	c := o.editCmd("note SLUG TEXT", "Add a note, optionally pinned to a point on an attachment (--on FILE --at X,Y)", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("note SLUG TEXT", "Add a note, optionally pinned to a point on an attachment (--on FILE --at X,Y)", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		n := board.Note{Author: o.actor, Text: args[1], On: on}
 		if at != "" {
 			x, y, err := parsePoint(at)
@@ -213,6 +268,11 @@ func (o *filesOpts) noteCmd() *cobra.Command {
 			n.X, n.Y = &x, &y
 		}
 		return s.AddNote(args[0], n)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (bool, error) {
+		if on != "" || at != "" {
+			return false, nil // the server takes plain notes only
+		}
+		return true, c.AddFileNote(ctx, id, args[0], args[1], o.actor)
 	})
 	c.Flags().StringVar(&on, "on", "", "the attachment the note is about")
 	c.Flags().StringVar(&at, "at", "", "point on it, as X,Y in 0..1")
@@ -229,8 +289,10 @@ func (o *filesOpts) askCmd() *cobra.Command {
 }
 
 func (o *filesOpts) answerCmd() *cobra.Command {
-	return o.editCmd("answer SLUG ANSWER", "Answer a ticket's open question", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	return o.editCmdVia("answer SLUG ANSWER", "Answer a ticket's open question", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Answer(args[0], args[1], o.actor)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (bool, error) {
+		return true, c.AnswerQuestion(ctx, id, args[0], args[1], o.actor)
 	})
 }
 

@@ -215,3 +215,17 @@ func (c *Client) turns(ctx context.Context, path string) ([]Turn, error) {
 	var out []Turn
 	return out, json.Unmarshal(raw, &out)
 }
+
+// AnswerQuestion settles a ticket's open question on a board kept as files.
+func (c *Client) AnswerQuestion(ctx context.Context, boardID int64, slug, text, as string) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files/%s/answer", boardID, url.PathEscape(slug)),
+		map[string]string{"text": text, "as": as}, http.StatusOK)
+	return err
+}
+
+// AddFileNote adds a note to a ticket on a board kept as files.
+func (c *Client) AddFileNote(ctx context.Context, boardID int64, slug, text, as string) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files/%s/note", boardID, url.PathEscape(slug)),
+		map[string]string{"text": text, "as": as}, http.StatusOK)
+	return err
+}
