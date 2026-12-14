@@ -60,7 +60,7 @@ Lists a board's archived tickets.
 
 ### `GET /api/boards`
 
-Lists boards in display order. Each board has a `kind`: `""` for an ordinary board, `"errors"` for the board error reports are filed on, and `"buildcop"` for a Build Cop board. The server sets it; it can't be changed through the API.
+Lists boards in display order. Each board has a `kind`: `""` for an ordinary board, `"errors"` for the board error reports are filed on, and `"buildcop"` for a board the removed Build Cop made. The server sets it; it can't be changed through the API.
 
 ### `GET /api/boards/{id}`
 
@@ -175,21 +175,6 @@ Lists the session's forwarded ports.
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
 
-## Releases
-
-See [Releases](/guide/releases). These endpoints return `503` if the service didn't start. Those that change anything refuse a cross-site browser request with `403`, and those with a body require `Content-Type: application/json`.
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /api/releases` | `{ "unavailable", "projects", "reminders", "runs" }`: cached subtree state, open reminders, and recent runs. Starts a refresh of any repo not seen yet. Each subtree has a `ci` of `{ "status", "failed", "url", "error" }` once checked, with `status` one of `passing`, `failing`, `running` or `none`; a check starts if the last began over 5 minutes ago. Each subtree with commits since a release has a `suggested` of `none`, `patch`, `minor` or `major`, read from their titles, skipping those that aren't Conventional Commits. Each subtree that has had a run has that latest `run`, whose `status` is `queued`, `running`, `released`, `failed` or `interrupted`. A reminder has a `released_since` version if there's been a release since its last edit. |
-| `POST /api/releases/refresh` | Recomputes every repo's state in the background. Returns `204`. |
-| `POST /api/release-reminders` | Body: `{ "repo_path", "prefix", "bump", "suffix", "note" }`. `bump` is `patch` (the default), `minor` or `major`; with a `suffix`, `patch` continues that pre-release. Returns `201`, or `409` if the subtree has an open reminder. |
-| `PATCH /api/release-reminders/{id}` | Changes an open reminder's `bump`, `suffix` or `note`. |
-| `DELETE /api/release-reminders/{id}` | Dismisses an open reminder. Returns `204`. |
-| `GET /api/releases/preview?repo=&prefix=&bump=&suffix=` | Fetches, then returns `{ "version", "rev", "released", "ahead", "behind", "blocked" }`. `blocked` says why it can't be released without `upstream`. Returns `502` if git or the remote fails. |
-| `POST /api/releases/run` | Body: `{ "repo", "prefix", "bump", "suffix", "version", "rev", "reminder_id", "upstream" }`, with the previewed `version` and `rev`. `upstream` pushes the subtree's branch and tag to its upstream directly, instead of leaving them to the mirror. Returns `202` with the queued run, or `409` if they're out of date, it's blocked without `upstream`, or the subtree has a release queued or running. |
-| `GET /api/release-runs/{id}/output` | Server-sent log of a run, from the start, ending with an `end` event when the run finishes. |
-
 ## Previews
 
 See [Previews](/guide/previews). These endpoints return `503` if previews couldn't start.
@@ -279,6 +264,4 @@ Writes rewrite the whole file, dropping comments.
 | `GET /api/health`            | `200 {"status":"ok"}` when the database and Docker are reachable, `503` otherwise. |
 | `GET /api/version`           | `{ "version": "..." }` |
 | `GET /api/fs/check?path=<p>` | `{ "state": "git" \| "not_git" \| "unknown" }`. `unknown` means kanban can't see the path, though Docker might still be able to mount it. |
-| `GET /metrics`               | Prometheus metrics. See [Observability](/guide/observability). |
-| `GET /prometheus/`           | Proxies the Prometheus UI when `KANBAN_PROMETHEUS_URL` is set. |
 | `POST /api/errors`           | Used by the web UI to report frontend errors. |

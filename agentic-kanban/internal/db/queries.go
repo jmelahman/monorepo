@@ -116,7 +116,7 @@ func (s *Store) UpdateBoard(ctx context.Context, b *Board) error {
 }
 
 // SetBoardKind stamps a board's kind. Kept apart from UpdateBoard so a user
-// edit can never change it; only the board's owner (errreport, buildcop)
+// edit can never change it; only the board's owner (errreport)
 // calls this.
 func (s *Store) SetBoardKind(ctx context.Context, id int64, kind string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE boards SET kind=? WHERE id=?`, nullIfEmpty(kind), id)

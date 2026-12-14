@@ -1,5 +1,5 @@
 // Package eventbus defines the minimal publisher interface the background
-// pollers (internal/github, internal/buildcop) use to push board updates onto
+// pollers (internal/github) use to push board updates onto
 // the SSE bus. It is a dependency-free leaf package so both pollers can share
 // one interface without importing internal/api (which would form a cycle).
 // The concrete *api.EventBus satisfies Publisher structurally.

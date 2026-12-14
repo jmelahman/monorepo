@@ -129,16 +129,6 @@ func TestNormalizeValue(t *testing.T) {
 			t.Fatal("expected strategy validation error")
 		}
 	})
-	t.Run("interval invalid", func(t *testing.T) {
-		if _, err := NormalizeValue("buildcop.interval", json.RawMessage(`"3x"`)); err == nil {
-			t.Fatal("expected duration parse error")
-		}
-	})
-	t.Run("interval too short", func(t *testing.T) {
-		if _, err := NormalizeValue("buildcop.interval", json.RawMessage(`"500ms"`)); err == nil {
-			t.Fatal("expected min-interval error")
-		}
-	})
 	t.Run("task missing label", func(t *testing.T) {
 		if _, err := NormalizeValue("task", json.RawMessage(`[{"container_port":3000}]`)); err == nil {
 			t.Fatal("expected missing-label error")
@@ -149,11 +139,6 @@ func TestNormalizeValue(t *testing.T) {
 		ts, _ := v.([]TaskEntry)
 		if err != nil || len(ts) != 1 || ts[0].Label != "web" || ts[0].ContainerPort != 3000 {
 			t.Fatalf("got %#v, %v", v, err)
-		}
-	})
-	t.Run("buildcop board missing repo", func(t *testing.T) {
-		if _, err := NormalizeValue("buildcop.boards", json.RawMessage(`[{"branch":"main"}]`)); err == nil {
-			t.Fatal("expected missing-repo_path error")
 		}
 	})
 	t.Run("map entry", func(t *testing.T) {

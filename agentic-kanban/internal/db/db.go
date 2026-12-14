@@ -11,7 +11,6 @@ import (
 	"database/sql"
 
 	"github.com/jmelahman/kanban/internal/config"
-	"github.com/jmelahman/kanban/internal/metrics"
 	"github.com/jmelahman/kanban/internal/secrets"
 )
 
@@ -64,7 +63,7 @@ func Open(path string) (*Store, error) {
 		}
 		dsn = fmt.Sprintf("file:%s?%s", path, onDiskPragmas)
 	}
-	db, err := sql.Open(metrics.InstrumentedDriverName, dsn)
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -135,7 +134,7 @@ func legacyMigrate(db *sql.DB) error {
 	}
 	// No backfill here: which existing boards are errors/Build Cop boards is
 	// a matter of config, so their owners stamp the ones they still manage
-	// (errreport at startup, buildcop on its first poll).
+	// (errreport at startup).
 	hasColumn, err = tableHasColumn(db, "boards", "kind")
 	if err != nil {
 		return fmt.Errorf("inspect boards: %w", err)

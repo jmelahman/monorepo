@@ -47,20 +47,6 @@ starts from zero and shutdown discards everything.
   times hot queries with vs. without `idx_*` indexes. Run it for
   schema/query changes; `MaxPosition`/`ListArchived` regressing is the canary.
 
-## Metrics
-
-`internal/metrics` serves a Prometheus registry at `GET /metrics`; signal
-catalog and PromQL in `docs/guide/observability.md`. When extending:
-
-- New HTTP client calling GitHub → wrap its `Transport` with
-  `metrics.WrapGitHubTransport(nil)` or it's missing from rate-limit gauges.
-- New timed git shell-out in `internal/git` → `metrics.ObserveGitCommand("<op>",
-  start, err)`; keep the `op` label set small and fixed.
-
-The `compose.yaml` Prometheus is reachable from the devcontainer at
-`http://prometheus:9090/prometheus/` — its API lives under
-`/prometheus/api/v1/...` (bare `/api/v1/...` 404s).
-
 ## Playwright MCP
 
 `.mcp.json` registers `@playwright/mcp --browser chromium --headless --isolated

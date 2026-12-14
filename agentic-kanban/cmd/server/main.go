@@ -21,7 +21,6 @@ import (
 	"github.com/jmelahman/local-preview/orchestrator"
 
 	"github.com/jmelahman/kanban/internal/api"
-	"github.com/jmelahman/kanban/internal/buildcop"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/docker"
@@ -31,9 +30,7 @@ import (
 	"github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
-	"github.com/jmelahman/kanban/internal/metrics"
 	"github.com/jmelahman/kanban/internal/previews"
-	"github.com/jmelahman/kanban/internal/releases"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/web"
@@ -44,10 +41,6 @@ import (
 // string carries tag, distance, short sha, and dirty marker. Falls back to
 // runtime/debug VCS info for dev builds without ldflags.
 var version = ""
-
-// releaseRefreshInterval is how often the Releases tab's state is recomputed;
-// each refresh fetches every upstream.
-const releaseRefreshInterval = 30 * time.Minute
 
 // BuildInfo describes the running binary.
 type BuildInfo struct {
@@ -304,18 +297,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	}
 
 	// Run logs are named by run id, so an ephemeral DB's would overwrite real ones.
-	releaseDir := cfg.DataDir
-	if inMemory {
-		releaseDir, err = os.MkdirTemp("", "kanban-releases-")
-		if err != nil {
-			return fmt.Errorf("release log dir: %w", err)
-		}
-		// Deferred before the service's Close, so it runs after.
-		defer func() { _ = os.RemoveAll(releaseDir) }()
-	}
-	releaseSvc := releases.New(store, releaseDir)
-	defer releaseSvc.Close()
-	releaseSvc.Start(releaseRefreshInterval)
 
 	mux := api.NewMux(api.Deps{
 		Store:    store,
@@ -327,7 +308,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 		Build:    api.BuildInfo(Build()),
 		Reporter: reporter,
 		Previews: previewOrch,
-		Releases: releaseSvc,
 	})
 
 	// Previews are routed by Host header (<sha>.<repo>.<domain>); every other
@@ -341,12 +321,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	defer pollerCancel()
 	go github.NewPoller(store, bus, sessionMgr, 30*time.Second).Start(pollerCtx)
 
-	buildCopCfg := buildcop.ResolveConfig("")
-	if buildCopCfg.Enabled && len(buildCopCfg.Boards) > 0 {
-		log.Printf("buildcop enabled, %d board(s), interval=%s", len(buildCopCfg.Boards), buildCopCfg.Interval)
-		go buildcop.NewPoller(store, bus, buildCopCfg, buildCopCfg.Interval).Start(pollerCtx)
-	}
-
 	// Unencrypted HTTP/2 (h2c) lets clients that opt in (curl
 	// --http2-prior-knowledge, Go's http2.Transport, or a TLS-terminating
 	// proxy upstream) multiplex over one connection. Browsers don't
@@ -357,7 +331,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	protocols.SetUnencryptedHTTP2(true)
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           recoverPanics(reporter, metrics.HTTPMiddleware(logRequests(compressResponses(root)))),
+		Handler:           recoverPanics(reporter, logRequests(compressResponses(root))),
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 	}

@@ -58,7 +58,7 @@ Every command except `serve`, `files`, `man`, and `skill` connects to the server
 
 ### Finding the board
 
-Commands that take an optional board or ticket ID use [`board.default`](/guide/configuration#default-board) when it's set. Otherwise they work out the board from your current directory, using the git repo you're in. If several boards use the same repo, kanban picks the one whose [project directory](/guide/monorepos) best matches where you are. Boards that kanban maintains itself (the [error reports](/guide/configuration) board and Build Cop boards) are never picked this way, so reach them with their ID or slug. If it can't decide, pass the ID or `--board`.
+Commands that take an optional board or ticket ID use [`board.default`](/guide/configuration#default-board) when it's set. Otherwise they work out the board from your current directory, using the git repo you're in. If several boards use the same repo, kanban picks the one whose [project directory](/guide/monorepos) best matches where you are. Boards that kanban maintains itself (such as the [error reports](/guide/configuration) board) are never picked this way, so reach them with their ID or slug. If it can't decide, pass the ID or `--board`.
 
 Commands that change or delete a board always need an explicit ID.
 
@@ -122,7 +122,7 @@ The command fails, even with `--force`, if the skill's directory or `SKILL.md` u
 
 ### `board list`
 
-Prints every board as an `ID SLUG NAME KIND` table. `KIND` is blank for ordinary boards, and `errors` or `buildcop` for boards kanban maintains itself.
+Prints every board as an `ID SLUG NAME KIND` table. `KIND` is blank for ordinary boards, and `errors` for the board kanban files its own errors on.
 
 ### `board create`
 
@@ -392,36 +392,6 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session restart <id>`           | Restarts a session. |
 
 These take a session ID, except `ensure`, which takes a ticket ID.
-
-## `release`
-
-Keep notes on what to release next, and release [git-orchard](/guide/releases) subtrees. These commands work on the git repo containing the current directory unless you pass `--repo`.
-
-With no subcommand in a terminal, `kanban release` opens a view of your open reminders with the log of each one's latest run. Press `r` to release the selected subtree, `d` to dismiss its reminder, and `q` to close. Both ask you to confirm first.
-
-### `release remind <prefix> [note...]`
-
-Notes that you mean to release a subtree. `--patch` (the default), `--minor` and `--major` set the intended bump, and `--suffix` sets a pre-release suffix such as `rc`; with a suffix, `--patch` continues that pre-release, so `v1.2.3-rc` is followed by `v1.2.3-rc.1`. A subtree has one open reminder. Nothing fires by itself.
-
-### `release list`
-
-Prints open reminders, each subtree's state and CI, and recent runs, across every repo unless you pass `--repo`. `--json` prints the full API response.
-
-### `release run <prefix>`
-
-Shows the version and commit it would release, asks you to confirm, then follows the log and exits non-zero if the release fails. It uses the bump and suffix from the subtree's open reminder unless you pass `--patch`, `--minor`, `--major` or `--suffix`, and closes that reminder when it succeeds. `--yes` skips the confirmation, and without a terminal it's required.
-
-If the upstream lacks commits, the release waits for the mirror to publish them, unless `--upstream` pushes them and the tag there directly.
-
-The release runs on the server, so it keeps going if you interrupt this command. Use `release log` to pick it up again. It may queue behind other releases in the repo, and it's refused if the subtree already has one queued or running.
-
-### `release log <run>`
-
-Follows a run's log from the start until the run finishes.
-
-### `release dismiss <prefix>`
-
-Dismisses the subtree's open reminder.
 
 ## `config`
 

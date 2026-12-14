@@ -14,7 +14,6 @@ import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { HeaderMobileMenu } from "@/components/HeaderMobileMenu";
 import { Overview } from "@/components/Overview/Overview";
 import { PreviewsDashboard } from "@/components/PreviewsDashboard";
-import { ReleasesDashboard } from "@/components/ReleasesDashboard";
 import { SessionCounter } from "@/components/SessionCounter";
 import { Tab } from "@/components/Tab";
 import { TerminalsRoot } from "@/components/TerminalsRoot";
@@ -30,7 +29,7 @@ import { useShortcut } from "@/keys/useShortcut";
 import { readActiveBoardId, writeActiveBoardId } from "@/storage";
 
 const VIEW_KEY = "app.view";
-const VIEWS = ["board", "overview", "previews", "releases"] as const;
+const VIEWS = ["board", "overview", "previews"] as const;
 type AppView = (typeof VIEWS)[number];
 
 function loadInitialView(): AppView {
@@ -189,7 +188,6 @@ export default function App() {
           <Tab active={view === "overview"} onClick={() => setView("overview")} label="overview" />
           <Tab active={view === "board"} onClick={() => setView("board")} label="board" />
           <Tab active={view === "previews"} onClick={() => setView("previews")} label="preview" />
-          <Tab active={view === "releases"} onClick={() => setView("releases")} label="release" />
         </nav>
         {isMobile ? (
           <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -289,8 +287,6 @@ export default function App() {
           <Overview />
         ) : view === "previews" ? (
           <PreviewsDashboard />
-        ) : view === "releases" ? (
-          <ReleasesDashboard />
         ) : activeId != null ? (
           <Board boardId={activeId} />
         ) : noBoards ? (

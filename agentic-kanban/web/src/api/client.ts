@@ -227,91 +227,6 @@ export type DashboardPreviewPage = {
 };
 
 /** One board's share of the preview orchestrator's disk usage. */
-export type ReleaseBump = "patch" | "minor" | "major";
-
-export type ReleaseCI = {
-  status: "passing" | "failing" | "running" | "none";
-  failed?: string[];
-  url?: string;
-  error?: string;
-};
-
-export type ReleaseSubtree = {
-  prefix: string;
-  remote: string;
-  ahead: number;
-  behind: number;
-  latest: string;
-  unreleased: number;
-  // False when the latest release has no tag here to count unreleased from.
-  counted: boolean;
-  // The bump the unreleased commits' titles call for, absent unless there are
-  // commits since a release.
-  suggested?: ReleaseBump | "none";
-  error?: string;
-  ci?: ReleaseCI;
-  // The subtree's latest run from here, absent if it has had none.
-  run?: ReleaseRun;
-};
-
-export type ReleaseProject = {
-  repo_path: string;
-  base: string;
-  rev: string;
-  subtrees: ReleaseSubtree[];
-  refreshed_at: number;
-  refreshing: boolean;
-  error?: string;
-};
-
-export type ReleaseReminder = {
-  id: number;
-  repo_path: string;
-  prefix: string;
-  bump: ReleaseBump;
-  suffix: string;
-  note: string;
-  status: "open" | "released" | "dismissed";
-  created_at: number;
-  updated_at: number;
-  // The version released since the reminder was last edited.
-  released_since?: string;
-};
-
-export type ReleaseRun = {
-  id: number;
-  reminder_id?: number;
-  repo_path: string;
-  prefix: string;
-  rev: string;
-  version: string;
-  bump: ReleaseBump;
-  suffix: string;
-  status: "queued" | "running" | "released" | "failed" | "interrupted";
-  error?: string;
-  started_at: number;
-  finished_at?: number;
-};
-
-export type ReleaseSummary = {
-  unavailable?: string;
-  projects: ReleaseProject[];
-  reminders: ReleaseReminder[];
-  runs: ReleaseRun[];
-};
-
-export type ReleasePreview = {
-  repo_path: string;
-  prefix: string;
-  version: string;
-  rev: string;
-  // The rev already has this version, so releasing finishes publishing it.
-  released: boolean;
-  ahead: number;
-  behind: number;
-  blocked?: string;
-};
-
 export type PreviewStorageRepo = {
   repo: string;
   artifacts_bytes: number;
@@ -552,47 +467,6 @@ export const api = {
   deletePreview: (previewId: number) =>
     request<void>(`/api/previews/${previewId}`, { method: "DELETE" }),
   previewStorage: () => request<PreviewStorage>("/api/previews/storage"),
-  releases: () => request<ReleaseSummary>("/api/releases"),
-  refreshReleases: () => request<void>("/api/releases/refresh", { method: "POST" }),
-  createReleaseReminder: (input: {
-    repo_path: string;
-    prefix: string;
-    bump: ReleaseBump;
-    suffix?: string;
-    note: string;
-  }) =>
-    request<ReleaseReminder>("/api/release-reminders", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  updateReleaseReminder: (
-    id: number,
-    input: { bump?: ReleaseBump; suffix?: string; note?: string },
-  ) =>
-    request<ReleaseReminder>(`/api/release-reminders/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(input),
-    }),
-  dismissReleaseReminder: (id: number) =>
-    request<void>(`/api/release-reminders/${id}`, { method: "DELETE" }),
-  previewRelease: (repo: string, prefix: string, bump: ReleaseBump, suffix: string) => {
-    const params = new URLSearchParams({ repo, prefix, bump, suffix });
-    return request<ReleasePreview>(`/api/releases/preview?${params}`);
-  },
-  runRelease: (input: {
-    repo: string;
-    prefix: string;
-    bump: ReleaseBump;
-    suffix: string;
-    version: string;
-    rev: string;
-    reminder_id?: number;
-    upstream?: boolean;
-  }) =>
-    request<ReleaseRun>("/api/releases/run", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
   previewRetention: () => request<RetentionPolicy>("/api/previews/retention"),
   setPreviewRetention: (policy: RetentionPolicy) =>
     request<RetentionPolicy>("/api/previews/retention", {

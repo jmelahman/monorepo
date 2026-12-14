@@ -10,15 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 // Kind classifies a config key so callers can validate, coerce, and render it
 // without hard-coding per-key types. Top-level keys are scalars, arrays, maps,
-// or arrays-of-tables; the nested fields of table entries (TaskEntry,
-// BuildCopBoard) are validated by unmarshaling into their Go structs.
+// or arrays-of-tables; the nested fields of table entries (TaskEntry) are
+// validated by unmarshaling into their Go structs.
 type Kind string
 
 const (
@@ -80,10 +79,6 @@ var schema = []KeySpec{
 	{Key: "errors.enabled", Kind: KindBool},
 	{Key: "errors.board_name", Kind: KindString},
 
-	{Key: "buildcop.enabled", Kind: KindBool},
-	{Key: "buildcop.interval", Kind: KindString, Validate: validateInterval},
-	{Key: "buildcop.boards", Kind: KindTableArray, Validate: validateBoards},
-
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
 	{Key: "task", Kind: KindTableArray, Validate: validateTasks},
@@ -117,18 +112,6 @@ func Lookup(key string) (spec KeySpec, mapSubkey string, ok bool) {
 	return KeySpec{}, "", false
 }
 
-func validateInterval(v any) error {
-	s, _ := v.(string)
-	d, err := time.ParseDuration(s)
-	if err != nil {
-		return fmt.Errorf("invalid duration %q: %w", s, err)
-	}
-	if d < time.Second {
-		return errors.New("interval must be at least 1s")
-	}
-	return nil
-}
-
 // MergeStrategies is the set of strategies `POST /api/tickets/{id}/merge`
 // accepts, in the order they are offered. Exported so the API layer and the
 // config validator agree on one list.
@@ -152,23 +135,13 @@ func validateTasks(v any) error {
 	return nil
 }
 
-func validateBoards(v any) error {
-	bs, _ := v.([]BuildCopBoard)
-	for i, b := range bs {
-		if b.RepoPath == nil || strings.TrimSpace(*b.RepoPath) == "" {
-			return fmt.Errorf("buildcop.boards[%d]: repo_path is required", i)
-		}
-	}
-	return nil
-}
-
 func typeErr(key, want string) error {
 	return fmt.Errorf("%s expects a %s", key, want)
 }
 
 // NormalizeValue validates a raw JSON value for the given dotted key and
 // converts it to a Go value suitable for writing via go-toml (bool, string,
-// []string, map[string]string, []TaskEntry, []BuildCopBoard, or a string for a
+// []string, map[string]string, []TaskEntry, or a string for a
 // single map entry). A JSON null is rejected — callers clear keys via unset.
 func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 	spec, sub, ok := Lookup(key)
@@ -220,12 +193,6 @@ func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 				return nil, typeErr(key, "array of {label, container_port}")
 			}
 			val = t
-		case "buildcop.boards":
-			var b []BuildCopBoard
-			if err := json.Unmarshal(raw, &b); err != nil {
-				return nil, typeErr(key, "array of buildcop board objects")
-			}
-			val = b
 		default:
 			return nil, fmt.Errorf("unsupported table key %q", key)
 		}
@@ -409,7 +376,7 @@ func getDevcontainerValue(f File, key string) (any, bool) {
 	return nil, false
 }
 
-// getServiceValue resolves the errors/buildcop/dev_toolbar/task keys for GetValue.
+// getServiceValue resolves the errors/dev_toolbar/task keys for GetValue.
 func getServiceValue(f File, key string) (any, bool) {
 	switch key {
 	case "errors.enabled":
@@ -419,18 +386,6 @@ func getServiceValue(f File, key string) (any, bool) {
 	case "errors.board_name":
 		if f.Errors != nil && f.Errors.BoardName != nil {
 			return *f.Errors.BoardName, true
-		}
-	case "buildcop.enabled":
-		if f.BuildCop != nil && f.BuildCop.Enabled != nil {
-			return *f.BuildCop.Enabled, true
-		}
-	case "buildcop.interval":
-		if f.BuildCop != nil && f.BuildCop.Interval != nil {
-			return *f.BuildCop.Interval, true
-		}
-	case "buildcop.boards":
-		if f.BuildCop != nil && f.BuildCop.Boards != nil {
-			return f.BuildCop.Boards, true
 		}
 	case "dev_toolbar.enabled":
 		if f.DevToolbar != nil && f.DevToolbar.Enabled != nil {

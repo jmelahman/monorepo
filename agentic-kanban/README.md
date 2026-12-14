@@ -47,14 +47,13 @@ Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigra
 
 - Auto-moves tickets when their linked PR or issue changes state, with configurable column mappings.
 - Live PR detail: diff totals, rolled-up review decision, and CI check status.
-- **Build Cop** polls GitHub Actions and files tickets for jobs whose failure rate crosses a threshold, on its own auto-managed board (`Failing` / `Investigating` / `Fixed` / `Won't fix`).
 
 **Interfaces & ops**
 
 - Web UI with light / dark / high-contrast themes, accent colors, and remappable keyboard shortcuts.
 - REST API with Server-Sent Events for live updates and noun-verb CLI subcommands.
 - Ships as a single self-contained ~20 MB Go binary — also distributed as a Docker image and a PyPI wrapper — backed by local SQLite.
-- Prometheus `/metrics` and a `/health` endpoint; project + user `.kanban.toml` config that merge.
+- A `/health` endpoint; project + user `.kanban.toml` config that merge.
 
 ## Install
 

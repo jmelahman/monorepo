@@ -2,7 +2,7 @@
 // slugs suitable for use as git ref segments, board/ticket slugs, and
 // filesystem-safe identifiers.
 //
-// It is a dependency-free leaf package so that api, errreport, buildcop, and
+// It is a dependency-free leaf package so that api, errreport and
 // any future caller can share one implementation without the import cycles
 // that previously forced each package to keep its own copy.
 package slug

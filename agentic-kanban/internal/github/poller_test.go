@@ -8,8 +8,6 @@ import (
 	"os/exec"
 	"testing"
 	"time"
-
-	"github.com/jmelahman/kanban/internal/metrics"
 )
 
 func TestParseRemoteURL(t *testing.T) {
@@ -204,7 +202,7 @@ func TestListPRsUsesETagOn304(t *testing.T) {
 	t.Setenv("GITHUB_API_URL", srv.URL)
 	t.Setenv("GH_TOKEN", "dummy")
 
-	p := &Poller{http: &http.Client{Timeout: 5 * time.Second, Transport: metrics.WrapGitHubTransport(nil)}}
+	p := &Poller{http: &http.Client{Timeout: 5 * time.Second}}
 	ctx := context.Background()
 
 	// First poll populates the cache.

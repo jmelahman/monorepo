@@ -72,25 +72,16 @@ SSH_AUTH_SOCK = "/tmp/ssh-agent.sock"
 [[task]]
 label          = "Start Frontend"
 container_port = 3000
-
-[buildcop]
-enabled  = false
-interval = "2m"
-
-[[buildcop.boards]]
-repo_path = "/workspace"
-branch    = "master"
 ```
 
 Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board, and `[dev_toolbar]` adds a frontend performance widget to the app settings. Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
 
 ## How the files merge
 
-Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Three keys work differently:
+Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Two keys work differently:
 
 - `[devcontainer].mounts` and `run_args` are **appended** to each other and to whatever `devcontainer.json` declares.
 - `[[task]]` entries merge by `label`. A user entry replaces a project entry with the same label.
-- `[[buildcop.boards]]` in the user file replaces the project's list entirely.
 
 ## Editing config from the CLI
 
@@ -240,32 +231,6 @@ You can also manage them from the **env** tab in the board settings.
 Anyone who can `docker inspect` the session container can see the values, and so can the agent. Only give a board the secrets its sessions need.
 
 If a key is set in more than one place, board variables override `container_env` and `devcontainer.json`. Kanban's own `KANBAN_*` variables override everything, and you can't set keys with that prefix.
-
-## Build Cop
-
-Build Cop watches GitHub Actions and files a ticket when a job fails too often. Each `[[buildcop.boards]]` entry creates a board that Build Cop manages, with the columns `Failing`, `Investigating`, `Fixed`, and `Won't fix`.
-
-```toml
-[buildcop]
-enabled  = true
-interval = "2m"                  # how often to check GitHub
-
-[[buildcop.boards]]
-name                  = "Build Cop: master"  # default: "Build Cop: <branch>"
-repo_path             = "/workspace"         # required; a checkout with a GitHub remote
-branch                = "master"             # "" or "*" for every branch
-failure_threshold     = 0.10                 # file a ticket above this failure rate
-min_runs              = 5                    # runs needed before judging a job
-window_days           = 7                    # how far back to look
-flaky_threshold       = 3                    # pass-on-retry count that files a flake ticket
-green_streak_required = 10                   # clean runs before moving to Fixed
-```
-
-A ticket moves to `Fixed` on its own once the job passes `green_streak_required` times in a row. To stop tracking a job, drag its ticket to `Won't fix`. Build Cop won't touch it again until you move it out.
-
-**Flaky jobs.** A job that fails and then passes when re-run on the same commit counts as one pass-on-retry. Several retries of one run still count once. When a job reaches `flaky_threshold` in the window, Build Cop files a ticket for it, such as `CI / lint flaky (3 passes-on-retry over 40 runs)`. A flaky run also resets the job's green streak.
-
-**Rate limits.** Build Cop needs a GitHub token (see [GitHub](#github)). Without one, GitHub allows 60 requests an hour, which isn't enough for even a small repo. If you hit the limit of 5,000 an hour, raise `interval`. [Observability](./observability#github-rate-limits) shows how to check usage.
 
 ## Claude Code resume
 

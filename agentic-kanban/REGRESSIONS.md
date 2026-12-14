@@ -83,14 +83,6 @@ is internal and kept out of the published `docs/` site.
   boards list on a `["board", …]` 404. Keep that.
 - If you add `board_deleted`, evict proactively instead of relying on the 404.
 
-### Build Cop boards on the same repo share one jobs cache
-
-- The jobs cache is keyed by repo, not board. Evict once per tick against
-  the union of every board's keep set (`retainJobsForBoards`); `syncBoard`
-  must not evict on its own.
-- Skip eviction for a repo whose board errored this tick.
-- Test with two boards on one repo; single-board tests miss the storm.
-
 ### Exec sites hardcode `/workspace` instead of the session's workspace folder
 
 - Exec `WorkingDir` comes from `sess.WorkspaceDir()`, never the literal
@@ -199,38 +191,3 @@ Under rootless Docker, UID 1000 in a container is a subordinate ID on the host, 
   `sessions.repo_path`).
 - `PRAGMA foreign_keys` can't change inside a transaction; rebuilding a
   referenced table needs runner support.
-
-### A release waits for the mirror
-
-- `orchard.Release` refuses a rev whose subtree commits the upstream lacks, and
-  the mirror action publishes them some time after a merge. The preview reports
-  this as `blocked` so the Releases tab can say why before anyone confirms.
-- Only set `ReleaseOptions.Upstream` when the person asked for it, with
-  `upstream` on the run: the mirror is the intended path, and a server pushing
-  the branch itself can race it.
-- Don't pass `Remote` with it. `Release` would then push the rev to whichever
-  branch the user's checkout is on; the rev is already on origin's base branch,
-  so push only the tag there afterwards.
-
-### A pre-release hook's commit goes through the base branch
-
-- `orchard.Release` runs a `pre-release` hook at `HEAD` and tags the commit it
-  leaves. Run in the repo's checkout, that strands the commit there: it isn't on
-  `origin`, the next hook fails since `HEAD` isn't the tip, and the next release
-  diverges from what the upstream got.
-- So a hook runs in a throwaway worktree at the tip of the base branch, and its
-  commit is pushed to the base branch before anything is published. Hooks hold
-  the repo's `hooks` turn until then, so each builds on the last.
-- Everything else `orchard.Release` touches is the subtree's own: its tag, its
-  upstream ref, and a split cache per process. Check this still holds when
-  changing what a release does in the repo.
-
-### `git subtree split` differs before git 2.54
-
-- Git before 2.54 skips other subtrees' squash commits when splitting, so it
-  gives different hashes than newer git, with no shared history. Upstream
-  branches come from the mirror action's git, so an older split looks diverged
-  and can't be pushed.
-- Keep the image's git at 2.54 or newer: check `apk` when changing the Alpine
-  base. A split saved by an older git stays wrong, so clear `release_splits`
-  if one ever gets saved.

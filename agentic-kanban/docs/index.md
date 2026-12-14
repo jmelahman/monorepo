@@ -33,8 +33,6 @@ features:
     details: Review the branch diff, run `.vscode/tasks.json` tasks, and open forwarded dev-server ports from the ticket.
   - title: GitHub integration
     details: Tickets move between columns as their pull requests change state, with review and CI status on the ticket.
-  - title: Build Cop
-    details: Watches GitHub Actions and files a ticket when a job starts failing or flaking too often.
   - title: REST and CLI
     details: Script the board over HTTP, from the `kanban` CLI, or let an agent drive it through the CLI.
   - title: A single binary
