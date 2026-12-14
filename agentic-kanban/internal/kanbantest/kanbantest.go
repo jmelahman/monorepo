@@ -17,6 +17,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/gittest"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
@@ -101,9 +102,15 @@ func New(t testing.TB) *Env {
 	pushSvc := push.New(store)
 	pushSvc.SetHTTPClient(http.DefaultClient)
 
+	jobQueue, err := jobs.Open(filepath.Join(dir, "jobs"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(jobQueue.Close)
+
 	handler := api.NewMux(api.Deps{
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
-		Push: pushSvc,
+		Push: pushSvc, Jobs: jobQueue,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -24,6 +25,12 @@ func main() {
 
 	if err := server.Root().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		// Commands that mirror another process's result (`kanban job wait`)
+		// carry its exit code.
+		var coded interface{ ExitCode() int }
+		if errors.As(err, &coded) {
+			os.Exit(coded.ExitCode())
+		}
 		os.Exit(1)
 	}
 }

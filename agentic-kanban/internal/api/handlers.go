@@ -16,13 +16,13 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/config"
-
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/git"
 	gh "github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/session"
@@ -40,6 +40,7 @@ type handlers struct {
 	build    BuildInfo
 	reporter *errreport.Reporter
 	push     *push.Service
+	jobs     *jobs.Queue
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {

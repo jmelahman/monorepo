@@ -25,6 +25,7 @@ import (
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
@@ -93,6 +94,7 @@ your terminal, using the one at --server.
 Environment variables, which an explicitly passed flag overrides:
 
 - KANBAN_URL: --server
+- KANBAN_API_URL: --server, if KANBAN_URL is unset (set inside sessions)
 - KANBAN_BACKEND_URL: web --backend
 - KANBAN_CONFIG: serve --config
 - KANBAN_DATA_DIR: serve --data-dir
@@ -226,6 +228,19 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		log.Printf("error-reporting enabled, board=%q", errCfg.BoardName)
 	}
 
+	jobsDir := filepath.Join(cfg.DataDir, "jobs")
+	if inMemory {
+		if jobsDir, err = os.MkdirTemp("", "kanban-jobs-"); err != nil {
+			return err
+		}
+		defer os.RemoveAll(jobsDir)
+	}
+	jobQueue, err := jobs.Open(jobsDir, bus)
+	if err != nil {
+		return fmt.Errorf("open jobs: %w", err)
+	}
+	defer jobQueue.Close()
+
 	mux := api.NewMux(api.Deps{
 		Store:    store,
 		Sessions: sessionMgr,
@@ -234,6 +249,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Bus:      bus,
 		Build:    api.BuildInfo(Build()),
 		Reporter: reporter,
+		Jobs:     jobQueue,
 	})
 
 	root := mux

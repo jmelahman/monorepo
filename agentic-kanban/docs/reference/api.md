@@ -174,6 +174,52 @@ Lists the session's forwarded ports.
 - `PATCH /api/sessions/{id}/status` reports the agent's status.
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
+## Jobs
+
+See [`kanban job`](/reference/cli#job). Every change to a job is published on its board's event stream as `job_updated`, with the job as its data.
+
+### `POST /api/jobs`
+
+Queues a job in a running session's sandbox. Returns 201 with the job, or 409 if the session isn't running.
+
+```json
+{
+  "session_id": 3,
+  "command": "scripts/build.sh",
+  "name": "build",
+  "resource": "unreal",
+  "dir": "game",
+  "env": ["LEVEL=coast"],
+  "timeout_sec": 2400,
+  "stall_sec": 480,
+  "artifacts": ["out/stills/*.png"]
+}
+```
+
+Only `session_id` and `command` are required. `dir` is relative to the session's workspace, which is the default.
+
+A job's `state` is `queued`, `running`, `succeeded`, `failed`, `timed_out` or `canceled`. A queued job's `position` is how many jobs are ahead of it on its resource. `stalled` is true while a running job's log hasn't grown for `stall_sec`. `outputs` lists the files the `artifacts` globs matched when it ended.
+
+### `GET /api/jobs`
+
+Lists jobs, newest first. Filter with `board_id`, `ticket_id`, `resource`, `active=true` (queued and running only) and `limit`.
+
+### `GET /api/jobs/{id}`
+
+Returns the job.
+
+### `GET /api/jobs/{id}/log?offset=<bytes>`
+
+Returns the job's output from `offset` on, as text. `X-Log-Offset` is the offset to ask for next, and `X-Job-State` is the job's state, so a client can follow the log until the job ends.
+
+### `GET /api/jobs/{id}/wait?timeout=<seconds>`
+
+Returns the job once it ends, or after `timeout` seconds (at most 300), whichever comes first. Call it again if the job is still running.
+
+### `POST /api/jobs/{id}/cancel`
+
+Stops a queued or running job and returns it. Canceling a finished job changes nothing.
+
 ## Push notifications
 
 See [Mobile](/guide/mobile#notifications). A subscription is one browser's registration with its push service, identified by its `endpoint` URL.

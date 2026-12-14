@@ -39,6 +39,13 @@ kanban
 │   ├── start          Start a session
 │   ├── stop           Stop a session
 │   └── restart        Restart a session
+├── job
+│   ├── submit         Queue a command in a session's sandbox
+│   ├── list           List jobs
+│   ├── show           Print a job as JSON
+│   ├── log            Print a job's log
+│   ├── wait           Wait for a job and exit with its code
+│   └── cancel         Stop a job
 ├── config
 │   ├── list           List settings
 │   ├── get            Print one setting
@@ -54,7 +61,7 @@ kanban
 
 ## Common flags
 
-Every command except `serve`, `files`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Commands that print a summary accept `--json` to print the full API response instead.
+Every command except `serve`, `files`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Inside a session, the server sets `$KANBAN_API_URL`, which commands use when neither is given. Commands that print a summary accept `--json` to print the full API response instead.
 
 ### Finding the board
 
@@ -374,6 +381,43 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 
 These take a session ID, except `ensure`, which takes a ticket ID.
 
+## `job`
+
+Queues long-running commands, such as builds, renders and test suites, so agents don't have to babysit them in their terminal.
+
+- A job runs `sh -c <command>` in a copy of its session's sandbox. It can do only what the session can, and it keeps running if the session stops.
+- Jobs that name the same `--resource` run one at a time, oldest first. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
+- Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group gets SIGTERM, then SIGKILL 10 seconds later.
+- `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
+- `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
+- Jobs don't survive a server restart. The new server marks them failed.
+
+```sh
+# Queue an editor build, then wait for it.
+kanban job submit --resource unreal --timeout 40m --stall 8m \
+  --artifact 'out/stills/*.png' -- scripts/build.sh
+kanban job wait 12 --log
+
+# Run, stream the log and exit with the job's exit code.
+kanban job submit --wait -- go test ./...
+
+kanban job list          # queued and running jobs
+kanban job list --all    # with finished ones
+kanban job log 12 -f
+kanban job cancel 12
+```
+
+| Command                     | Description |
+| --------------------------- | ----------- |
+| `job submit -- <command>`   | Queues a job and prints its ID. `--session` defaults to `$KANBAN_SESSION_ID`. `--dir` is relative to the workspace. `--env KEY=VALUE` adds variables. `--wait` waits like `job wait --log`. |
+| `job list`                  | Lists queued and running jobs, newest first. `--all` includes finished ones. Filter with `--board`, `--ticket` or `--resource`. |
+| `job show <id>`             | Prints the job as JSON. |
+| `job log <id>`              | Prints the job's output. `-f` follows it until the job ends. |
+| `job wait <id>`             | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if it timed out and 130 if it was canceled. `--log` streams the output while waiting. |
+| `job cancel <id>`           | Stops a queued or running job. |
+
+The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
+
 ## `config`
 
 Reads and changes [configuration](/guide/configuration), like `git config`. Keys use dots, such as `sync.allow_rebase`.
@@ -409,6 +453,7 @@ kanban env unset playground MY_API_KEY
 | Variable               | Equivalent flag         |
 | ---------------------- | ----------------------- |
 | `KANBAN_URL`           | `--server`              |
+| `KANBAN_API_URL`       | `--server`, if `KANBAN_URL` is unset |
 | `KANBAN_BACKEND_URL`   | `web --backend`         |
 | `KANBAN_CONFIG`        | `serve --config`        |
 | `KANBAN_DATA_DIR`      | `serve --data-dir`      |

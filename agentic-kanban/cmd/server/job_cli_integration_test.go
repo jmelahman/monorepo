@@ -1,0 +1,121 @@
+//go:build unix
+
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
+)
+
+func runJob(t *testing.T, server string, args ...string) (string, error) {
+	t.Helper()
+	cmd := jobCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(append([]string{"--server", server}, args...))
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// TestJobCLI submits jobs through the CLI to a session's sandbox and checks
+// the queue, the log, the exit codes and the refusal for a stopped session.
+func TestJobCLI(t *testing.T) {
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_API_URL", "")
+	env := kanbantest.New(t)
+	ctx := context.Background()
+	board := &db.Board{Name: "Jobs", Slug: "jobs", RepoPath: env.RepoPath,
+		WorktreeRoot: filepath.Join(env.Dir, "wt"), BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, board); err != nil {
+		t.Fatal(err)
+	}
+	cols, _ := env.Store.ListColumns(ctx, board.ID)
+	tk := &db.Ticket{BoardID: board.ID, ColumnID: cols[0].ID, Title: "Build", Slug: "build"}
+	if err := env.Store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{TicketID: tk.ID, WorktreePath: filepath.Join(env.Dir, "wt", "build"),
+		BranchName: "kanban/test/build", Status: db.SessionStatusStopped}
+	if err := env.Store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sess.WorktreePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := env.Server.URL
+	sid := strconv.FormatInt(sess.ID, 10)
+
+	if _, err := runJob(t, srv, "submit", "--session", sid, "--", "true"); err == nil || !strings.Contains(err.Error(), "isn't running") {
+		t.Fatalf("submit to a stopped session: %v, want a refusal", err)
+	}
+
+	resp, err := http.Post(fmt.Sprintf("%s/api/sessions/%d/start", srv, sess.ID), "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start session: %s", resp.Status)
+	}
+
+	out, err := runJob(t, srv, "submit", "--session", sid, "--resource", "gpu", "--wait",
+		"--artifact", "*.txt", "--", "echo hello; echo made > made.txt")
+	if err != nil {
+		t.Fatalf("submit --wait: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "hello\n") || !strings.Contains(out, "succeeded") ||
+		!strings.Contains(out, filepath.Join(sess.WorktreePath, "made.txt")) {
+		t.Fatalf("submit --wait output:\n%s", out)
+	}
+
+	out, err = runJob(t, srv, "submit", "--session", sid, "--json", "--", "echo bad; exit 7")
+	if err != nil {
+		t.Fatalf("submit: %v\n%s", err, out)
+	}
+	var j struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(out), &j); err != nil {
+		t.Fatalf("submit --json: %v\n%s", err, out)
+	}
+	_, err = runJob(t, srv, "wait", strconv.FormatInt(j.ID, 10))
+	var coded interface{ ExitCode() int }
+	if !errors.As(err, &coded) || coded.ExitCode() != 7 {
+		t.Fatalf("wait on a failing job: %v, want exit code 7", err)
+	}
+	if out, _ := runJob(t, srv, "log", strconv.FormatInt(j.ID, 10)); out != "bad\n" {
+		t.Fatalf("log = %q", out)
+	}
+
+	out, err = runJob(t, srv, "list", "--all", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []struct {
+		State    string `json:"state"`
+		Resource string `json:"resource"`
+		TicketID int64  `json:"ticket_id"`
+	}
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].State != "failed" || listed[1].Resource != "gpu" || listed[1].TicketID != tk.ID {
+		t.Fatalf("list = %+v", listed)
+	}
+	if out, _ := runJob(t, srv, "list"); strings.Contains(out, "failed") {
+		t.Fatalf("list without --all shows finished jobs:\n%s", out)
+	}
+}

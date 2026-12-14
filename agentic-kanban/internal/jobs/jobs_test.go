@@ -1,0 +1,234 @@
+//go:build unix
+
+package jobs
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+type recBus struct {
+	mu     sync.Mutex
+	events []Job
+}
+
+func (b *recBus) Publish(_ int64, typ string, data any) {
+	if typ != EventType {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if j, ok := data.(Job); ok {
+		b.events = append(b.events, j)
+	}
+}
+
+func open(t *testing.T) (*Queue, *recBus, *sandbox.Sandbox) {
+	t.Helper()
+	bus := &recBus{}
+	q, err := Open(t.TempDir(), bus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(q.Close)
+	sb := &sandbox.Sandbox{ID: "sbx-test", Spec: sandbox.Spec{Direct: true, Dir: t.TempDir()}}
+	return q, bus, sb
+}
+
+func wait(t *testing.T, q *Queue, id int64) Job {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	j, err := q.Wait(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !j.State.Done() {
+		t.Fatalf("job %d still %s", id, j.State)
+	}
+	return j
+}
+
+// eventually polls cond until it holds.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestJobRunsAndCollectsArtifacts(t *testing.T) {
+	q, bus, sb := open(t)
+	j, err := q.Submit(Spec{
+		BoardID: 7, SessionID: 3, Sandbox: sb,
+		Command:   `echo "out $KANBAN_JOB_ID"; echo err >&2; mkdir shots && touch shots/a.png shots/b.png shots/c.txt`,
+		Artifacts: []string{"shots/*.png"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = wait(t, q, j.ID)
+	if j.State != Succeeded || j.ExitCode == nil || *j.ExitCode != 0 {
+		t.Fatalf("job = %+v", j)
+	}
+	log, _ := os.ReadFile(j.LogPath)
+	if got := string(log); !strings.Contains(got, "out 1\n") || !strings.Contains(got, "err\n") {
+		t.Fatalf("log = %q", got)
+	}
+	want := []string{filepath.Join(sb.Spec.Dir, "shots/a.png"), filepath.Join(sb.Spec.Dir, "shots/b.png")}
+	if strings.Join(j.Outputs, ",") != strings.Join(want, ",") {
+		t.Fatalf("outputs = %v, want %v", j.Outputs, want)
+	}
+	bus.mu.Lock()
+	defer bus.mu.Unlock()
+	states := make([]string, 0, len(bus.events))
+	for _, e := range bus.events {
+		states = append(states, string(e.State))
+	}
+	if got := strings.Join(states, ","); got != "queued,running,succeeded" {
+		t.Fatalf("events = %s", got)
+	}
+}
+
+func TestJobsOnOneResourceRunInOrder(t *testing.T) {
+	q, _, sb := open(t)
+	release := filepath.Join(sb.Spec.Dir, "release")
+	first, err := q.Submit(Spec{Sandbox: sb, Resource: "unreal",
+		Command: `while [ ! -e release ]; do sleep 0.05; done; echo first >> order`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := q.Submit(Spec{Sandbox: sb, Resource: "unreal", Command: `echo second >> order`})
+	free, _ := q.Submit(Spec{Sandbox: sb, Command: `echo free`})
+
+	// A job on no resource doesn't wait for the busy one.
+	if j := wait(t, q, free.ID); j.State != Succeeded {
+		t.Fatalf("free job = %+v", j)
+	}
+	if j, _ := q.Get(second.ID); j.State != Queued || j.Position != 1 {
+		t.Fatalf("second = %s at %d, want queued at 1", j.State, j.Position)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, q, first.ID)
+	if j := wait(t, q, second.ID); j.State != Succeeded {
+		t.Fatalf("second = %+v", j)
+	}
+	order, _ := os.ReadFile(filepath.Join(sb.Spec.Dir, "order"))
+	if string(order) != "first\nsecond\n" {
+		t.Fatalf("order = %q", order)
+	}
+}
+
+func TestJobFailsWithItsExitCode(t *testing.T) {
+	q, _, sb := open(t)
+	j, _ := q.Submit(Spec{Sandbox: sb, Command: "exit 3"})
+	j = wait(t, q, j.ID)
+	if j.State != Failed || j.ExitCode == nil || *j.ExitCode != 3 {
+		t.Fatalf("job = %+v", j)
+	}
+}
+
+func TestJobTimesOut(t *testing.T) {
+	q, _, sb := open(t)
+	pidFile := filepath.Join(sb.Spec.Dir, "pid")
+	j, _ := q.Submit(Spec{Sandbox: sb, Timeout: time.Second, Command: `sleep 60 & echo $! > pid; wait`})
+	j = wait(t, q, j.ID)
+	if j.State != TimedOut || !strings.Contains(j.Error, "time limit") {
+		t.Fatalf("job = %+v", j)
+	}
+	// The child it started went with it.
+	pid, _ := os.ReadFile(pidFile)
+	eventually(t, "the job's child to exit", func() bool {
+		_, err := os.Stat("/proc/" + strings.TrimSpace(string(pid)))
+		return os.IsNotExist(err)
+	})
+}
+
+func TestCancel(t *testing.T) {
+	q, _, sb := open(t)
+	running, _ := q.Submit(Spec{Sandbox: sb, Resource: "r", Command: "sleep 60"})
+	queued, _ := q.Submit(Spec{Sandbox: sb, Resource: "r", Command: "echo never"})
+	eventually(t, "the first job to start", func() bool { j, _ := q.Get(running.ID); return j.State == Running })
+
+	if j, err := q.Cancel(queued.ID); err != nil || j.State != Canceled {
+		t.Fatalf("cancel queued = %+v, %v", j, err)
+	}
+	if j, err := q.Cancel(running.ID); err != nil || j.State != Canceled {
+		t.Fatalf("cancel running = %+v, %v", j, err)
+	}
+	if j, _ := q.Cancel(running.ID); j.State != Canceled {
+		t.Fatalf("second cancel changed the job: %+v", j)
+	}
+}
+
+func TestStallIsFlaggedNotKilled(t *testing.T) {
+	q, _, sb := open(t)
+	j, _ := q.Submit(Spec{Sandbox: sb, Stall: time.Second, Command: "echo started; sleep 60"})
+	eventually(t, "the stall flag", func() bool { j, _ := q.Get(j.ID); return j.Stalled })
+	if got, _ := q.Get(j.ID); got.State != Running {
+		t.Fatalf("stalled job is %s, want still running", got.State)
+	}
+	if got, _ := q.Cancel(j.ID); got.Stalled {
+		t.Fatal("a finished job still says stalled")
+	}
+}
+
+func TestReopenFailsUnfinishedJobs(t *testing.T) {
+	dir := t.TempDir()
+	q, err := Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &sandbox.Sandbox{Spec: sandbox.Spec{Direct: true, Dir: t.TempDir()}}
+	done, _ := q.Submit(Spec{Sandbox: sb, Command: "true"})
+	wait(t, q, done.ID)
+	// Leave a job file claiming to run, as a crashed server would.
+	j, _ := q.Get(done.ID)
+	j.ID, j.State, j.ExitCode, j.FinishedAt = 2, Running, nil, nil
+	if err := q.save(&j); err != nil {
+		t.Fatal(err)
+	}
+
+	q2, err := Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := q2.Get(2); got.State != Failed || !strings.Contains(got.Error, "restarted") {
+		t.Fatalf("job 2 = %+v", got)
+	}
+	if got, _ := q2.Get(1); got.State != Succeeded {
+		t.Fatalf("job 1 = %+v", got)
+	}
+	next, _ := q2.Submit(Spec{Sandbox: sb, Command: "true"})
+	if next.ID != 3 {
+		t.Fatalf("next id = %d, want 3", next.ID)
+	}
+	wait(t, q2, next.ID)
+}
+
+func TestSubmitValidates(t *testing.T) {
+	q, _, sb := open(t)
+	for name, s := range map[string]Spec{
+		"no command":  {Sandbox: sb},
+		"no sandbox":  {Command: "true"},
+		"long limit":  {Sandbox: sb, Command: "true", Timeout: 48 * time.Hour},
+		"bad pattern": {Sandbox: sb, Command: "true", Artifacts: []string{"["}},
+	} {
+		if _, err := q.Submit(s); err == nil {
+			t.Errorf("%s: Submit succeeded", name)
+		}
+	}
+}

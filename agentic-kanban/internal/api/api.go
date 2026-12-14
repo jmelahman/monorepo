@@ -7,6 +7,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/tasks"
@@ -29,6 +30,8 @@ type Deps struct {
 	Reporter *errreport.Reporter
 	// Push sends Web Push notifications; nil builds one over Store.
 	Push *push.Service
+	// Jobs is the job queue; nil leaves the /api/jobs routes out.
+	Jobs *jobs.Queue
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
@@ -65,11 +68,21 @@ func NewMux(d Deps) http.Handler {
 		bus:      bus,
 		build:    d.Build,
 		reporter: d.Reporter,
+		jobs:     d.Jobs,
 	}
 
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /api/health", h.health)
 	mux.HandleFunc("GET /api/version", h.version)
+
+	if d.Jobs != nil {
+		mux.HandleFunc("POST /api/jobs", h.submitJob)
+		mux.HandleFunc("GET /api/jobs", h.listJobs)
+		mux.HandleFunc("GET /api/jobs/{id}", h.getJob)
+		mux.HandleFunc("GET /api/jobs/{id}/log", h.jobLog)
+		mux.HandleFunc("GET /api/jobs/{id}/wait", h.waitJob)
+		mux.HandleFunc("POST /api/jobs/{id}/cancel", h.cancelJob)
+	}
 
 	mux.HandleFunc("GET /api/boards", h.listBoards)
 	mux.HandleFunc("POST /api/boards", h.createBoard)

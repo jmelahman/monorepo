@@ -26,14 +26,20 @@ import (
 // running `kanban serve`. For dockerized deploys curl against the REST API
 // is friendlier (no host install).
 func addClientCommands(root *cobra.Command) {
-	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), configCmd(), envCmd())
+	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), configCmd(), envCmd())
 }
 
-// resolveURL returns the effective server URL for a leaf command. KANBAN_URL
-// wins only when the user didn't explicitly pass --server.
+// resolveURL returns the effective server URL for a leaf command. When
+// --server isn't passed, KANBAN_URL wins, then KANBAN_API_URL (which the
+// server sets inside sessions).
 func resolveURL(cmd *cobra.Command, serverURL string) string {
-	if env := os.Getenv("KANBAN_URL"); env != "" && !cmd.Flags().Changed("server") {
-		return env
+	if cmd.Flags().Changed("server") {
+		return serverURL
+	}
+	for _, key := range []string{"KANBAN_URL", "KANBAN_API_URL"} {
+		if env := os.Getenv(key); env != "" {
+			return env
+		}
 	}
 	return serverURL
 }
