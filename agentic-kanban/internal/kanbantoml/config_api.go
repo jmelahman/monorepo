@@ -68,13 +68,11 @@ var schema = []KeySpec{
 
 	{Key: "branches.prefix", Kind: KindString},
 
-	{Key: "devcontainer.image", Kind: KindString},
-	{Key: "devcontainer.run_args", Kind: KindStringArray},
-	{Key: "devcontainer.mounts", Kind: KindStringArray},
-	{Key: "devcontainer.container_env", Kind: KindStringMap},
-	{Key: "devcontainer.docker_socket", Kind: KindBool},
-	{Key: "devcontainer.claude_config", Kind: KindBool},
-	{Key: "devcontainer.post_start_command", Kind: KindString},
+	{Key: "sandbox.enabled", Kind: KindBool},
+	{Key: "sandbox.nix_develop", Kind: KindString},
+	{Key: "sandbox.binds", Kind: KindStringArray},
+	{Key: "sandbox.ro_binds", Kind: KindStringArray},
+	{Key: "sandbox.env", Kind: KindStringMap},
 
 	{Key: "errors.enabled", Kind: KindBool},
 	{Key: "errors.board_name", Kind: KindString},
@@ -92,7 +90,7 @@ func Schema() []KeySpec {
 }
 
 // Lookup resolves a dotted key to its spec. For a StringMap key it also
-// accepts a single-entry address (e.g. "devcontainer.container_env.FOO"),
+// accepts a single-entry address (e.g. "sandbox.env.FOO"),
 // returning the spec and the trailing map key ("FOO"). mapSubkey is "" for an
 // exact key match.
 func Lookup(key string) (spec KeySpec, mapSubkey string, ok bool) {
@@ -211,7 +209,7 @@ func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 // CoerceCLIValue turns a CLI string argument into a Go value for the given
 // key. Booleans accept true/false; strings pass through; collections expect a
 // JSON document (e.g. '["--a"]' or '[{"label":"web","container_port":3000}]').
-// A single map entry (devcontainer.container_env.FOO) takes a bare string.
+// A single map entry (sandbox.env.FOO) takes a bare string.
 func CoerceCLIValue(key, raw string) (any, error) {
 	spec, sub, ok := Lookup(key)
 	if !ok {
@@ -242,11 +240,11 @@ func CoerceCLIValue(key, raw string) (any, error) {
 
 // GetValue returns the value of a dotted key from a loaded File and whether it
 // is set. Collection values are returned as their typed slices/maps. Map
-// sub-keys (devcontainer.container_env.FOO) are not resolved here — callers
+// sub-keys (sandbox.env.FOO) are not resolved here — callers
 // index the returned map themselves.
 func GetValue(f File, key string) (any, bool) {
 	for _, get := range []func(File, string) (any, bool){
-		getCoreValue, getRepoValue, getDevcontainerValue, getServiceValue,
+		getCoreValue, getRepoValue, getSandboxValue, getServiceValue,
 	} {
 		if v, ok := get(f, key); ok {
 			return v, true
@@ -341,36 +339,32 @@ func getRepoValue(f File, key string) (any, bool) {
 	return nil, false
 }
 
-// getDevcontainerValue resolves the devcontainer keys for GetValue.
-func getDevcontainerValue(f File, key string) (any, bool) {
+// getSandboxValue resolves the sandbox keys for GetValue.
+func getSandboxValue(f File, key string) (any, bool) {
+	s := f.Sandbox
+	if s == nil {
+		return nil, false
+	}
 	switch key {
-	case "devcontainer.image":
-		if f.Devcontainer != nil && f.Devcontainer.Image != nil {
-			return *f.Devcontainer.Image, true
+	case "sandbox.enabled":
+		if s.Enabled != nil {
+			return *s.Enabled, true
 		}
-	case "devcontainer.run_args":
-		if f.Devcontainer != nil && f.Devcontainer.RunArgs != nil {
-			return f.Devcontainer.RunArgs, true
+	case "sandbox.nix_develop":
+		if s.NixDevelop != nil {
+			return *s.NixDevelop, true
 		}
-	case "devcontainer.mounts":
-		if f.Devcontainer != nil && f.Devcontainer.Mounts != nil {
-			return f.Devcontainer.Mounts, true
+	case "sandbox.binds":
+		if s.Binds != nil {
+			return s.Binds, true
 		}
-	case "devcontainer.container_env":
-		if f.Devcontainer != nil && f.Devcontainer.ContainerEnv != nil {
-			return f.Devcontainer.ContainerEnv, true
+	case "sandbox.ro_binds":
+		if s.ROBinds != nil {
+			return s.ROBinds, true
 		}
-	case "devcontainer.docker_socket":
-		if f.Devcontainer != nil && f.Devcontainer.DockerSocket != nil {
-			return *f.Devcontainer.DockerSocket, true
-		}
-	case "devcontainer.claude_config":
-		if f.Devcontainer != nil && f.Devcontainer.ClaudeConfig != nil {
-			return *f.Devcontainer.ClaudeConfig, true
-		}
-	case "devcontainer.post_start_command":
-		if f.Devcontainer != nil && f.Devcontainer.PostStartCommand != nil {
-			return *f.Devcontainer.PostStartCommand, true
+	case "sandbox.env":
+		if s.Env != nil {
+			return s.Env, true
 		}
 	}
 	return nil, false

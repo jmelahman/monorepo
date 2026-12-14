@@ -5,7 +5,6 @@ import (
 
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
@@ -22,7 +21,6 @@ type BuildInfo struct {
 // Deps wires together the dependencies for the HTTP layer.
 type Deps struct {
 	Store    *db.Store
-	Docker   *docker.Client
 	Sessions *session.Manager
 	Hooks    *hooks.Runner
 	Config   *config.Config
@@ -37,7 +35,11 @@ type Deps struct {
 func NewMux(d Deps) http.Handler {
 	mux := http.NewServeMux()
 
-	taskRunner := tasks.NewRunner(d.Store, d.Docker, d.Hooks)
+	var sandboxes tasks.Sandboxes
+	if d.Sessions != nil {
+		sandboxes = d.Sessions
+	}
+	taskRunner := tasks.NewRunner(d.Store, sandboxes, d.Hooks)
 	bus := d.Bus
 	if bus == nil {
 		bus = NewEventBus()
@@ -56,7 +58,6 @@ func NewMux(d Deps) http.Handler {
 	h := &handlers{
 		push:     pushSvc,
 		store:    d.Store,
-		docker:   d.Docker,
 		sessions: d.Sessions,
 		hooks:    d.Hooks,
 		config:   d.Config,

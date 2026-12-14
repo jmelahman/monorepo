@@ -481,11 +481,10 @@ func TestSessions(t *testing.T) {
 		assertStatus(t, resp, 404)
 	})
 
-	t.Run("start_without_devcontainer_500", func(t *testing.T) {
-		// Seed a session row pointing at a worktree without a .devcontainer.
-		other := e.seedTicket(board, "NoDevcontainer")
+	t.Run("start_without_worktree_500", func(t *testing.T) {
+		// A session row whose worktree is gone has nowhere to run.
+		other := e.seedTicket(board, "NoWorktree")
 		sess := e.seedSession(other)
-		_ = os.MkdirAll(sess.WorktreePath, 0o755)
 		resp := e.post(fmt.Sprintf("/api/sessions/%d/start", sess.ID), nil)
 		assertStatus(t, resp, 500)
 		var errBody map[string]string
@@ -560,10 +559,10 @@ func TestSessions(t *testing.T) {
 	t.Run("start_reconciles_dead_container", func(t *testing.T) {
 		sess, probed := seedDeadSession(t, "DeadOnStart", false)
 		_ = os.MkdirAll(sess.WorktreePath, 0o755)
-		// Without a daemon the restart fails at spawn; the point is that
-		// start no longer returns the stale idle row as a 200 no-op.
+		// The point is that start brings up a new sandbox rather than
+		// returning the stale idle row as a no-op.
 		resp := e.post(fmt.Sprintf("/api/sessions/%d/start", sess.ID), nil)
-		assertStatus(t, resp, 500)
+		assertStatus(t, resp, 200)
 		if len(*probed) != 1 {
 			t.Errorf("probed %v, want once", *probed)
 		}
@@ -571,8 +570,8 @@ func TestSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fresh.Status != db.SessionStatusError || containerOf(*fresh) != "" {
-			t.Errorf("session after failed restart = %+v, want error with no container", fresh)
+		if fresh.Status != db.SessionStatusIdle || containerOf(*fresh) == "dead-deadonstart" {
+			t.Errorf("session after restart = %+v, want idle in a new sandbox", fresh)
 		}
 	})
 

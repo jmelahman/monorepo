@@ -84,9 +84,6 @@ func TestConfig_EffectiveIncludesRuntime(t *testing.T) {
 	if entry, ok := view.find("data_dir"); !ok || entry.Writable {
 		t.Fatalf("runtime data_dir entry: %+v ok=%v", entry, ok)
 	}
-	if entry, ok := view.find("port_range_start"); !ok || entry.Writable {
-		t.Fatalf("runtime port_range_start entry: %+v ok=%v", entry, ok)
-	}
 }
 
 func TestConfig_LocalScope(t *testing.T) {
@@ -121,20 +118,20 @@ func TestConfig_Collections(t *testing.T) {
 	assertStatus(t, e.patch("/api/config", map[string]any{
 		"scope": "global",
 		"set": map[string]any{
-			"devcontainer.run_args":          []string{"--a", "--b"},
-			"devcontainer.container_env.FOO": "bar",
-			"task":                           []map[string]any{{"label": "web", "container_port": 3000}},
+			"sandbox.binds":   []string{"--a", "--b"},
+			"sandbox.env.FOO": "bar",
+			"task":            []map[string]any{{"label": "web", "container_port": 3000}},
 		},
 	}), 200)
 
 	view := decodeJSON[cfgView](t, e.get("/api/config?scope=global"))
 
-	if entry, ok := view.find("devcontainer.run_args"); !ok {
+	if entry, ok := view.find("sandbox.binds"); !ok {
 		t.Fatalf("run_args missing: %+v", view)
 	} else if arr, _ := entry.Value.([]any); len(arr) != 2 || arr[0] != "--a" {
 		t.Fatalf("run_args value: %#v", entry.Value)
 	}
-	if entry, ok := view.find("devcontainer.container_env"); !ok {
+	if entry, ok := view.find("sandbox.env"); !ok {
 		t.Fatalf("container_env missing: %+v", view)
 	} else if m, _ := entry.Value.(map[string]any); m["FOO"] != "bar" {
 		t.Fatalf("container_env value: %#v", entry.Value)

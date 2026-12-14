@@ -18,7 +18,6 @@ import (
 	"github.com/jmelahman/kanban/internal/config"
 
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/git"
 	gh "github.com/jmelahman/kanban/internal/github"
@@ -33,7 +32,6 @@ import (
 
 type handlers struct {
 	store    *db.Store
-	docker   *docker.Client
 	sessions *session.Manager
 	hooks    *hooks.Runner
 	config   *config.Config
@@ -47,10 +45,6 @@ type handlers struct {
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DB().PingContext(r.Context()); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"db": err.Error()})
-		return
-	}
-	if err := h.docker.Ping(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"docker": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -874,42 +868,16 @@ func (h *handlers) restartSession(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) sessionStartOrRestart(
 	w http.ResponseWriter, r *http.Request,
-	action func(context.Context, int64, docker.PullProgressFunc) (*db.Session, error),
+	action func(context.Context, int64) (*db.Session, error),
 ) {
 	id := pathID(r)
-	sess, err := action(r.Context(), id, h.makePullProgressCb(r.Context(), id))
+	sess, err := action(r.Context(), id)
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
 	h.publishSessionUpdated(r.Context(), sess.ID)
 	writeJSON(w, 200, sess)
-}
-
-// makePullProgressCb returns a callback that publishes session_pull_progress
-// SSE events to the session's board. Returns nil if the session or its ticket
-// can't be resolved — Start will surface that as its own error.
-func (h *handlers) makePullProgressCb(ctx context.Context, sessionID int64) docker.PullProgressFunc {
-	sess, err := h.store.GetSession(ctx, sessionID)
-	if err != nil || sess == nil {
-		return nil
-	}
-	t, err := h.store.GetTicket(ctx, sess.TicketID)
-	if err != nil || t == nil {
-		return nil
-	}
-	boardID := t.BoardID
-	return func(p docker.PullProgress) {
-		h.bus.Publish(boardID, "session_pull_progress", map[string]any{
-			"session_id": sessionID,
-			"image":      p.Image,
-			"current":    p.Current,
-			"total":      p.Total,
-			"layers":     p.Layers,
-			"status":     p.Status,
-			"done":       p.Done,
-		})
-	}
 }
 
 func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
@@ -1360,9 +1328,6 @@ func (h *handlers) createPort(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deletePort(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	if p, err := h.store.GetPort(r.Context(), id); err == nil && p.ProxyActive {
-		h.sessions.Proxies().Close(p.HostPort)
-	}
 	if err := h.store.DeletePort(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
@@ -1399,23 +1364,20 @@ func (h *handlers) prDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, detail)
 }
 
+// ensurePortProxy records a port a session's task listens on. Sessions share
+// the host's network, so the host port is the task's own port and there is
+// nothing to forward.
 func (h *handlers) ensurePortProxy(ctx context.Context, sess *db.Session, label string, containerPort int) error {
 	existing, _ := h.store.ListPorts(ctx, sess.ID)
 	for _, p := range existing {
 		if p.ContainerPort == containerPort {
 			if !p.ProxyActive {
-				if err := h.startProxy(ctx, sess, p); err != nil {
-					return err
-				}
+				return h.startProxy(ctx, sess, p)
 			}
 			return nil
 		}
 	}
-	hostPort, err := h.store.AllocateHostPort(ctx, h.config.PortRangeStart, h.config.PortRangeEnd)
-	if err != nil {
-		return err
-	}
-	p := &db.PortAllocation{SessionID: sess.ID, Label: label, ContainerPort: containerPort, HostPort: hostPort}
+	p := &db.PortAllocation{SessionID: sess.ID, Label: label, ContainerPort: containerPort, HostPort: containerPort}
 	if err := h.store.CreatePort(ctx, p); err != nil {
 		return err
 	}
@@ -1425,9 +1387,6 @@ func (h *handlers) ensurePortProxy(ctx context.Context, sess *db.Session, label 
 func (h *handlers) startProxy(ctx context.Context, sess *db.Session, p db.PortAllocation) error {
 	if sess.ContainerID == nil || *sess.ContainerID == "" {
 		return errors.New("session not running")
-	}
-	if err := h.sessions.Proxies().Open(p.HostPort, *sess.ContainerID, p.ContainerPort); err != nil {
-		return err
 	}
 	if err := h.store.SetPortActive(ctx, p.ID, true); err != nil {
 		return err

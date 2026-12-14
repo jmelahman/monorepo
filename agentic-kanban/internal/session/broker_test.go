@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -9,27 +8,29 @@ import (
 	"testing"
 
 	"github.com/gorilla/websocket"
-	"github.com/moby/moby/client"
-
-	"github.com/jmelahman/kanban/internal/docker"
 )
 
-// addFakeBroker registers a broker whose "exec" is one end of a pipe, so the
-// set can be exercised without a docker daemon. The other end is returned:
+// pipeProc is a ptyProc over one end of a net.Pipe.
+type pipeProc struct{ net.Conn }
+
+func (p pipeProc) Resize(uint, uint) error { return nil }
+func (p pipeProc) Close()                  { _ = p.Conn.Close() }
+
+// addFakeBroker registers a broker whose process is one end of a pipe, so
+// the set can be exercised without starting anything. The other end is returned:
 // it reads EOF once the broker closes its connection.
 func addFakeBroker(t *testing.T, s *brokerSet, sessionID int64, kind, harnessID string) (*sessionPTY, net.Conn) {
 	t.Helper()
 	ours, theirs := net.Pipe()
 	t.Cleanup(func() { ours.Close(); theirs.Close() })
 	b := &sessionPTY{
-		key:         brokerKey{sessionID: sessionID, kind: kind},
-		attached:    &docker.AttachedExec{ID: "exec-" + kind, Conn: client.HijackedResponse{Conn: ours, Reader: bufio.NewReader(ours)}},
-		set:         s,
-		containerID: "c0ffee",
-		harness:     harnessID,
-		marker:      kind + "-TEST",
-		buf:         newRingBuffer(16),
-		clients:     map[*websocket.Conn]*clientView{},
+		key:     brokerKey{sessionID: sessionID, kind: kind},
+		proc:    pipeProc{ours},
+		set:     s,
+		harness: harnessID,
+		marker:  kind + "-TEST",
+		buf:     newRingBuffer(16),
+		clients: map[*websocket.Conn]*clientView{},
 	}
 	s.mu.Lock()
 	s.perSess[b.key] = b
@@ -45,7 +46,7 @@ func (s *brokerSet) get(sessionID int64, kind string) *sessionPTY {
 
 func TestCloseAgentUnless(t *testing.T) {
 	t.Run("different_harness_is_closed", func(t *testing.T) {
-		s := newBrokerSet(nil)
+		s := newBrokerSet()
 		agent, exec := addFakeBroker(t, s, 1, "agent", "claude")
 		shell, _ := addFakeBroker(t, s, 1, "shell", "")
 		other, _ := addFakeBroker(t, s, 2, "agent", "claude")
@@ -71,7 +72,7 @@ func TestCloseAgentUnless(t *testing.T) {
 	})
 
 	t.Run("same_harness_is_kept", func(t *testing.T) {
-		s := newBrokerSet(nil)
+		s := newBrokerSet()
 		agent, _ := addFakeBroker(t, s, 1, "agent", "pi")
 		if got := s.closeAgentUnless(1, "pi"); got != nil {
 			t.Fatalf("closed %v; want nothing", got)
@@ -82,7 +83,7 @@ func TestCloseAgentUnless(t *testing.T) {
 	})
 
 	t.Run("nothing_running", func(t *testing.T) {
-		s := newBrokerSet(nil)
+		s := newBrokerSet()
 		addFakeBroker(t, s, 1, "shell", "")
 		if got := s.closeAgentUnless(1, "pi"); got != nil {
 			t.Fatalf("closed %v; want nothing", got)

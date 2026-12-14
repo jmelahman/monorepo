@@ -63,11 +63,6 @@ func TestQueryPlansUseIndexes(t *testing.T) {
 			[]any{1},
 		},
 		{
-			"AllocateHostPort",
-			`SELECT host_port FROM port_allocations WHERE host_port BETWEEN ? AND ?`,
-			[]any{13000, 13099},
-		},
-		{
 			"GetSessionByTicket",
 			`SELECT id FROM sessions WHERE ticket_id=?`,
 			[]any{1},

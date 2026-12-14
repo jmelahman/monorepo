@@ -31,7 +31,7 @@ kanban
 │   ├── done           Move tickets to the last column and stop their sessions
 │   ├── sync           Update a ticket's branch from its base
 │   ├── merge          Merge a ticket's branch into its base
-│   └── restart        Restart a ticket's devcontainer
+│   └── restart        Restart a ticket's session
 ├── column
 │   └── archive-all    Archive every ticket in a column
 ├── session
@@ -74,9 +74,6 @@ kanban serve [flags]
 | `--data-dir`         | XDG data dir                         | Where the database and worktrees are stored. Env: `KANBAN_DATA_DIR`. |
 | `--worktrees-dir`    | `<data-dir>/worktrees`               | Where worktrees are created. Env: `KANBAN_WORKTREES_DIR`. |
 | `--config`           | `~/.config/kanban/config.toml`       | Your user config file. Env: `KANBAN_CONFIG`. |
-| `--port-range-start` | `13000`                              | First host port for forwarding task ports. |
-| `--port-range-end`   | `13099`                              | Last host port for forwarding task ports. |
-| `--claude-config`    | `true`                               | Mount your `~/.claude` into the bundled session image. Overrides `[devcontainer].claude_config` when set. Env: `KANBAN_CLAUDE_CONFIG`. |
 | `--in-memory`        | `false`                              | Use a temporary database that's deleted on shutdown. For testing only. |
 
 ## `web`
@@ -85,7 +82,7 @@ kanban serve [flags]
 kanban web --backend URL [--addr ADDR]
 ```
 
-Serves the web UI from this machine and forwards its API calls and terminal connections to a `kanban serve` running somewhere else. It keeps no data of its own and doesn't need Docker. See [UI on a different machine](/guide/mobile#ui-on-a-different-machine).
+Serves the web UI from this machine and forwards its API calls and terminal connections to a `kanban serve` running somewhere else. It keeps no data of its own and runs no sessions. See [UI on a different machine](/guide/mobile#ui-on-a-different-machine).
 
 | Flag        | Default | Description |
 | ----------- | ------- | ----------- |
@@ -132,7 +129,7 @@ kanban board create [flags]
 
 Inside a git repo, `kanban board create` needs no flags. It uses the current repo and names the board after it. Run it from a subdirectory and it also sets the [project directory](/guide/monorepos) and names the board after that subdirectory. Flags you pass override what it guesses.
 
-This assumes the CLI and server see the same filesystem. If the server runs in Docker with different paths, pass `--repo-path` or `--mount-path` yourself.
+This assumes the CLI and server see the same filesystem. If they don't, pass `--repo-path` or `--mount-path` yourself.
 
 | Flag              | Description |
 | ----------------- | ----------- |
@@ -358,7 +355,7 @@ The base branch must be checked out in the repo with no uncommitted changes to t
 
 ### `ticket restart [id]`
 
-Restarts the ticket's devcontainer. It removes the session's container and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. If the image has to be pulled or built, this can take a few minutes. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session.
+Restarts the ticket's session. It ends the session's sandbox, and every process in it, and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session.
 
 This works like `session restart`, but it takes a ticket ID.
 
@@ -390,8 +387,8 @@ kanban config list
 kanban config get merge.default_strategy
 kanban config set sync.allow_rebase false --global
 kanban config set branches.prefix feat --local --board playground
-kanban config set devcontainer.run_args '["--cap-add=NET_ADMIN"]' --global
-kanban config set devcontainer.container_env.FOO bar --global
+kanban config set sandbox.binds '["~/.cache/myproject"]' --global
+kanban config set sandbox.env.FOO bar --global
 kanban config unset github.draft_column --global
 ```
 

@@ -13,7 +13,7 @@ import (
 type Harness struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	// PTYCommand is the argv exec'd inside the devcontainer for the interactive
+	// PTYCommand is the argv run in the session's sandbox for the interactive
 	// terminal session.
 	PTYCommand []string `json:"pty_command"`
 	// CommitMsgTemplate is a sh(1) script template for one-shot commit-message

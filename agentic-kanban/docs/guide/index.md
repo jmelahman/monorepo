@@ -7,9 +7,9 @@ Agentic Kanban is a kanban board where each ticket is worked on by an AI agent. 
 You create a board for a git repository. When you start a session on one of its tickets, kanban:
 
 1. Creates a git worktree on a new branch off the board's base branch.
-2. Starts a container for that worktree. It uses the repo's `.devcontainer/devcontainer.json` if there is one, and a bundled image if not.
-3. Launches the agent (Claude Code by default) inside the container. You interact with it from the ticket in your browser.
-4. Forwards dev-server ports from the container to host ports 13000-13099 so you can open the app the agent is building.
+2. Starts a bubblewrap sandbox for that worktree: the agent can write to the worktree and its own state, and sees the rest of your machine read-only.
+3. Launches the agent (Claude Code by default) in the sandbox. You interact with it from the ticket in your browser.
+4. Links the dev-server ports its tasks listen on, so you can open the app the agent is building.
 
 When the work looks good, you sync the branch with its base and merge it, both from the ticket.
 
@@ -22,19 +22,19 @@ When the work looks good, you sync the branch with its base and merge it, both f
 :   A unit of work with a title and a markdown description. A started ticket has one session.
 
 **Session**
-:   The container, worktree, and agent working on a ticket.
+:   The sandbox, worktree, and agent working on a ticket.
 
 **Harness**
 :   The agent program that runs in the session, such as Claude Code, pi.dev, opencode or Antigravity CLI. Set the default in the app's settings. You can override it for a single ticket.
 
 **Worktree**
-:   The ticket's checkout of the repo, stored under `<data-dir>/worktrees/`. It's mounted into the container, so the agent's edits show up on your machine too. Deleting the ticket deletes the worktree.
+:   The ticket's checkout of the repo, stored under `<data-dir>/worktrees/`. The agent edits it in place, so its changes show up on your machine too. Deleting the ticket deletes the worktree.
 
-**Devcontainer**
-:   The container a session runs in. You can add mounts, `docker run` arguments, and environment variables per repo in [`.kanban.toml`](./configuration).
+**Sandbox**
+:   What a session runs in. You can add paths, environment variables and a nix devShell per repo in [`.kanban.toml`](./configuration#sandbox).
 
 ::: tip Removing a worktree by hand
-Kanban locks its worktrees so that a `git worktree prune` run inside a container can't delete them. To remove one yourself, run `git worktree remove -f -f <path>`.
+Kanban locks its worktrees so that a `git worktree prune` can't delete them. To remove one yourself, run `git worktree remove -f -f <path>`.
 :::
 
 ## Where data lives

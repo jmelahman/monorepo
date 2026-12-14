@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log"
@@ -15,32 +16,37 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 type Manager struct {
-	store  *db.Store
-	docker *docker.Client
-	hooks  *hooks.Runner
+	store *db.Store
+	hooks *hooks.Runner
 
-	proxies              *docker.ProxyManager
-	brokers              *brokerSet
-	apiBase              string
-	claudeConfigOverride *bool
+	brokers *brokerSet
+	apiBase string
+	// direct runs every session on the host without bwrap (tests).
+	direct bool
 
-	// containerRunning answers "is this container still up?" for Reconcile.
-	// Defaults to the docker client; tests swap in a stub via
-	// SetContainerProbe so a dead container can be simulated without a daemon.
+	// instance tags the sandbox ids this process hands out. Sandboxes end
+	// with the server, so a row carrying another instance's id is dead.
+	instance  string
+	sbMu      sync.Mutex
+	sandboxes map[int64]*sandbox.Sandbox
+
+	// containerRunning answers "is this session's sandbox still up?" for
+	// Reconcile. Defaults to the manager's own table; tests swap in a stub
+	// via SetContainerProbe.
 	containerRunning func(ctx context.Context, containerID string) (bool, error)
 
-	// endPTY ends the process behind a closed PTY broker, found by its
-	// $KANBAN_PTY_ID marker. Defaults to running endPTYScript in the
-	// container; tests swap in a stub.
-	endPTY func(ctx context.Context, containerID, marker string) error
+	// endPTY ends the process behind a closed PTY broker. Defaults to
+	// hanging up its terminal and killing it if it lingers; tests swap in a
+	// stub.
+	endPTY func(ctx context.Context, b *sessionPTY) error
 
 	// onFailure is told when a session fails to start or its container dies
 	// underneath it. Nil when nothing is listening.
@@ -54,19 +60,53 @@ type Manager struct {
 	reconciling sync.Map // session id -> struct{}
 }
 
-func NewManager(store *db.Store, dc *docker.Client, h *hooks.Runner) *Manager {
+func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 	m := &Manager{
-		store:   store,
-		docker:  dc,
-		hooks:   h,
-		proxies: docker.NewProxyManager(context.Background(), dc),
-		brokers: newBrokerSet(dc),
+		store:     store,
+		hooks:     h,
+		brokers:   newBrokerSet(),
+		instance:  strings.ToLower(rand.Text()[:8]),
+		sandboxes: map[int64]*sandbox.Sandbox{},
 	}
-	if dc != nil {
-		m.containerRunning = dc.ContainerRunning
-		m.endPTY = m.execEndPTY
+	m.containerRunning = func(_ context.Context, id string) (bool, error) {
+		return m.sandboxByID(id) != nil, nil
 	}
+	m.endPTY = endPTYProcess
 	return m
+}
+
+// SetDirect makes sessions run on the host without bwrap, whatever
+// .kanban.toml says. For tests and hosts without bubblewrap.
+func (m *Manager) SetDirect(direct bool) { m.direct = direct }
+
+// Sandbox returns the running sandbox for a session, or nil.
+func (m *Manager) Sandbox(sessionID int64) *sandbox.Sandbox {
+	m.sbMu.Lock()
+	defer m.sbMu.Unlock()
+	return m.sandboxes[sessionID]
+}
+
+// sandboxFor is Sandbox looked up from a session row, checking the row's id
+// still names it.
+func (m *Manager) sandboxFor(sess *db.Session) *sandbox.Sandbox {
+	if sess.ContainerID == nil || *sess.ContainerID == "" {
+		return nil
+	}
+	return m.sandboxByID(*sess.ContainerID)
+}
+
+// SandboxRunning reports whether id names a live sandbox.
+func (m *Manager) SandboxRunning(id string) bool { return m.sandboxByID(id) != nil }
+
+func (m *Manager) sandboxByID(id string) *sandbox.Sandbox {
+	m.sbMu.Lock()
+	defer m.sbMu.Unlock()
+	for _, sb := range m.sandboxes {
+		if sb.ID == id {
+			return sb
+		}
+	}
+	return nil
 }
 
 // SetContainerProbe overrides how Reconcile checks whether a session's
@@ -88,13 +128,9 @@ func (m *Manager) failed(ctx context.Context, sessionID int64) {
 	}
 }
 
-// SetAPIBase configures the URL session containers should use to call back
-// into the kanban API (e.g. http://kanban:7474).
+// SetAPIBase configures the URL sessions use to call back into the kanban
+// API (e.g. http://127.0.0.1:7474).
 func (m *Manager) SetAPIBase(base string) { m.apiBase = base }
-
-// SetClaudeConfigOverride forces the built-in claude_config bind regardless of
-// .kanban.toml. Pass nil to defer to the toml setting (default true).
-func (m *Manager) SetClaudeConfigOverride(b *bool) { m.claudeConfigOverride = b }
 
 // Ensure creates a session row for a ticket if missing, allocating a worktree
 // only when the board is associated with a real git repo. For repo-less boards
@@ -144,10 +180,8 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 		worktreePath = filepath.Join(worktreeRoot, ticket.Slug)
 		if _, statErr := os.Stat(worktreePath); statErr == nil {
 			// Worktree directory already exists. Trust it only when it actually
-			// is a git worktree (has a .git entry) — dockerd will auto-create a
-			// missing bind-mount source as an empty directory, and silently
-			// trusting that empty dir is how we'd end up mounting nothing into
-			// the session container.
+			// is a git worktree (has a .git entry): an empty leftover directory
+			// would give the session nothing to work on.
 			if !isGitRepo(worktreePath) {
 				return nil, fmt.Errorf("worktree path %q exists but is not a git worktree (likely a stale empty directory from a prior failed start); remove it and try again", worktreePath)
 			}
@@ -198,10 +232,9 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 	return sess, nil
 }
 
-// Start brings up the devcontainer for a session. onPullProgress, if non-nil,
-// receives throttled image-pull progress while the devcontainer image is
-// being fetched (no-op when the image is already cached).
-func (m *Manager) Start(ctx context.Context, sessionID int64, onPullProgress docker.PullProgressFunc) (*db.Session, error) {
+// Start brings up the sandbox for a session. Nothing runs in it until an
+// agent, shell or task attaches.
+func (m *Manager) Start(ctx context.Context, sessionID int64) (*db.Session, error) {
 	sess, err := m.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -219,8 +252,7 @@ func (m *Manager) Start(ctx context.Context, sessionID int64, onPullProgress doc
 		return sess, nil
 	}
 
-	// Stale container from a prior run (e.g. host reboot): clear the reference
-	// so we don't try to reuse a vanished container ID below.
+	// Stale sandbox id from a prior run: clear it.
 	if sess.ContainerID != nil && *sess.ContainerID != "" {
 		cleared := ""
 		sess.ContainerID = &cleared
@@ -230,91 +262,38 @@ func (m *Manager) Start(ctx context.Context, sessionID int64, onPullProgress doc
 	paths := ResolvePaths(board, sess)
 	// Re-checked on every start, not just at Ensure: the board's project_dir
 	// can be edited (or the subproject deleted on a branch) between the
-	// session row being created and the container being built.
+	// session row being created and the sandbox starting.
 	if err := checkProjectRoot(board, paths, sess.WorktreePath); err != nil {
 		m.failed(ctx, sess.ID)
 		return nil, err
 	}
+	// Every process in the sandbox starts in the worktree, so a session
+	// whose worktree is gone can't run anything.
+	if !isDir(sess.WorktreePath) {
+		m.failed(ctx, sess.ID)
+		return nil, fmt.Errorf("worktree %s is missing", sess.WorktreePath)
+	}
 	projectRoot := paths.ProjectRoot(sess.WorktreePath)
 
-	// Subproject config wins, the worktree root is the fallback. LoadDevcontainerFrom
-	// dedupes, so a whole-repo board (where projectRoot == WorktreePath) still
-	// probes each path once.
-	cfg, err := docker.LoadDevcontainerFrom(projectRoot, sess.WorktreePath)
-	if err != nil {
-		m.failed(ctx, sess.ID)
-		return nil, err
-	}
-	docker.UseRootlessUser(cfg, m.docker.Rootless(ctx))
-	applyKanbanDevcontainerOverrides(cfg, kanbantoml.LoadFrom(sess.WorktreePath, projectRoot).Devcontainer, m.claudeConfigOverride)
-
-	_ = m.store.UpdateSessionStatus(ctx, sess.ID, db.SessionStatusStarting)
-
-	ports, _ := m.store.ListPorts(ctx, sess.ID)
-	mappings := make([]docker.PortMapping, 0, len(ports))
-	for _, p := range ports {
-		mappings = append(mappings, docker.PortMapping{HostPort: p.HostPort, ContainerPort: p.ContainerPort})
-	}
-
-	containerName := ""
-	if sess.ContainerName != nil {
-		containerName = *sess.ContainerName
-	}
-
-	// Remove any pre-existing container with this name (e.g. left over after a
-	// host reboot). Docker would otherwise reject ContainerCreate with a name
-	// conflict.
-	if containerName != "" {
-		_ = m.docker.RemoveContainer(ctx, containerName)
-	}
-
-	worktreeMount := ""
-	if paths.HasRepo {
-		worktreeMount = sess.WorktreePath
-	}
-
-	// Board-level env vars (decrypted from the DB) ride along in ExtraEnv so
-	// they land in the container environment. A failure here must not block
-	// the launch — the session just starts without them.
-	boardEnv := map[string]string{}
-	if board != nil {
-		if vars, err := m.store.GetBoardEnvVars(ctx, board.ID); err != nil {
-			log.Printf("session %d: load board %d env vars: %v", sess.ID, board.ID, err)
-		} else {
-			boardEnv = vars
+	spec := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+	if !spec.Direct {
+		if err := sandbox.Available(); err != nil {
+			m.failed(ctx, sess.ID)
+			return nil, err
 		}
 	}
-
-	res, err := m.docker.Spawn(ctx, cfg, docker.SpawnOptions{
-		WorktreePath:     sess.WorktreePath,
-		MountPath:        paths.MountPath,
-		RepoWorktreePath: worktreeMount,
-		SourceRepoPath:   paths.RepoPath,
-		ProjectDir:       paths.ProjectDir,
-		ContainerName:    containerName,
-		Ports:            mappings,
-		// mergeEnv keeps the KANBAN_* system vars authoritative even if a
-		// board var collides (patchBoardEnv rejects the prefix, but rows may
-		// predate that check or come from other writers).
-		ExtraEnv: mergeEnv(boardEnv, map[string]string{
-			"KANBAN_SESSION_ID": strconv.FormatInt(sess.ID, 10),
-			"KANBAN_API_URL":    m.apiBase,
-		}),
-		AttachNetwork:  docker.KanbanNetworkName,
-		OnPullProgress: onPullProgress,
-	})
-	if err != nil {
-		m.failed(ctx, sess.ID)
-		return nil, err
-	}
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("sbx-%s-%d", m.instance, sess.ID), Spec: spec}
+	m.sbMu.Lock()
+	m.sandboxes[sess.ID] = sb
+	m.sbMu.Unlock()
 
 	now := time.Now().Unix()
-	sess.ContainerID = &res.ContainerID
+	sess.ContainerID = &sb.ID
 	sess.Status = db.SessionStatusIdle
 	sess.StartedAt = &now
 	sess.StoppedAt = nil
-	sess.WorkspaceFolder = res.WorkspaceFolder
-	if err := m.store.UpdateSessionLifecycle(ctx, sess.ID, sess.Status, sess.ContainerID, sess.StartedAt, sess.StoppedAt, &res.WorkspaceFolder); err != nil {
+	sess.WorkspaceFolder = projectRoot
+	if err := m.store.UpdateSessionLifecycle(ctx, sess.ID, sess.Status, sess.ContainerID, sess.StartedAt, sess.StoppedAt, &projectRoot); err != nil {
 		return nil, err
 	}
 	// Refresh from DB so any columns written concurrently (e.g. the github
@@ -354,29 +333,8 @@ func resolveBranchPrefix(board *db.Board, repoPath string) string {
 	return "kanban/" + board.Slug
 }
 
-// applyKanbanDevcontainerOverrides layers the [devcontainer] section from
-// .kanban.toml (project + user) onto the parsed devcontainer.json: run_args
-// and mounts append, container_env merges with kanban values winning.
-//
-// For built-in configs the docker_socket flag (default false) and
-// claude_config flag (default true) control whether the host docker
-// socket and Claude Code config get bind-mounted. Hand-written
-// devcontainer.json files manage their own mounts and ignore the flags.
-// The image key likewise swaps only the built-in config's image; a
-// hand-written devcontainer.json keeps the image or build it declares,
-// and post_start_command is the built-in config's postStartCommand.
-// claudeConfigOverride, when non-nil, wins over .kanban.toml — it's set
-// by the --claude-config flag / $KANBAN_CLAUDE_CONFIG env so a single
-// server invocation can disable forwarding without editing config files.
-//
-// The docker socket defaults off because mounting it grants the session
-// agent the equivalent of root on the host. Users who want sessions to
-// drive Docker (e.g. `docker compose up` in an agent task) can opt in
-// with `[devcontainer].docker_socket = true` in .kanban.toml.
 // mergeEnv combines base with protect; protect entries win on collision.
-// buildContainerConfig appends ExtraEnv after the devcontainer/.kanban.toml
-// ContainerEnv and Docker resolves duplicates last-value-wins, so the overall
-// precedence is: container_env < board env vars < KANBAN_* system vars.
+// The precedence is: [sandbox] env < board env vars < KANBAN_* system vars.
 func mergeEnv(base, protect map[string]string) map[string]string {
 	out := make(map[string]string, len(base)+len(protect))
 	maps.Copy(out, base)
@@ -384,66 +342,94 @@ func mergeEnv(base, protect map[string]string) map[string]string {
 	return out
 }
 
-func applyKanbanDevcontainerOverrides(cfg *docker.DevcontainerConfig, dev *kanbantoml.DevcontainerSection, claudeConfigOverride *bool) {
+// sandboxSpec builds a session's sandbox from its paths, the merged
+// [sandbox] section of .kanban.toml and the board's env vars.
+//
+// The session may write its worktree (or the board's mount path), the
+// repo's git directory (a worktree's commits and refs live there), the agent
+// CLIs' state under $HOME and whatever [sandbox].binds adds. Everything else
+// is read-only.
+func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Session, paths ResolvedPaths, projectRoot string) sandbox.Spec {
+	cfg := kanbantoml.LoadFrom(sess.WorktreePath, projectRoot).Sandbox
 	if cfg == nil {
-		return
+		cfg = &kanbantoml.SandboxSection{}
 	}
-	if cfg.BuiltIn {
-		if dev != nil && dev.Image != nil && *dev.Image != "" {
-			cfg.Image = *dev.Image
-		}
-		if dev != nil && dev.PostStartCommand != nil {
-			cfg.PostStartCommand = *dev.PostStartCommand
-		}
-		mountSocket := false
-		if dev != nil && dev.DockerSocket != nil {
-			mountSocket = *dev.DockerSocket
-		}
-		if mountSocket {
-			if mount := docker.DockerSocketMount(); mount != "" {
-				cfg.Mounts = append(cfg.Mounts, mount)
-			}
-		}
-		mountClaude := true
-		if dev != nil && dev.ClaudeConfig != nil {
-			mountClaude = *dev.ClaudeConfig
-		}
-		if claudeConfigOverride != nil {
-			mountClaude = *claudeConfigOverride
-		}
-		if mountClaude {
-			cfg.Mounts = append(cfg.Mounts, docker.ClaudeConfigMounts(cfg.RemoteUser)...)
+	spec := sandbox.Spec{Dir: projectRoot, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
+	if cfg.NixDevelop != nil {
+		spec.NixDevelop = expandPath(*cfg.NixDevelop)
+	}
+
+	spec.Binds = append(spec.Binds, sess.WorktreePath)
+	if paths.MountPath != "" && paths.MountPath != sess.WorktreePath {
+		spec.Binds = append(spec.Binds, paths.MountPath)
+	}
+	if paths.HasRepo {
+		if gitDir := filepath.Join(paths.RepoPath, ".git"); isDir(gitDir) {
+			spec.Binds = append(spec.Binds, gitDir)
 		}
 	}
-	if dev == nil {
-		return
+	home, _ := os.UserHomeDir()
+	spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+	for _, b := range cfg.Binds {
+		spec.Binds = append(spec.Binds, expandPath(b))
 	}
-	cfg.RunArgs = append(cfg.RunArgs, dev.RunArgs...)
-	cfg.Mounts = append(cfg.Mounts, dev.Mounts...)
-	if len(dev.ContainerEnv) > 0 && cfg.ContainerEnv == nil {
-		cfg.ContainerEnv = map[string]string{}
+	for _, b := range cfg.ROBinds {
+		spec.ROBinds = append(spec.ROBinds, expandPath(b))
 	}
-	maps.Copy(cfg.ContainerEnv, dev.ContainerEnv)
+
+	// Board-level env vars (decrypted from the DB) ride along. A failure here
+	// must not block the launch: the session just starts without them.
+	env := maps.Clone(cfg.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	if board != nil {
+		if vars, err := m.store.GetBoardEnvVars(ctx, board.ID); err != nil {
+			log.Printf("session %d: load board %d env vars: %v", sess.ID, board.ID, err)
+		} else {
+			maps.Copy(env, vars)
+		}
+	}
+	// mergeEnv keeps the KANBAN_* system vars authoritative even if a board
+	// var collides (patchBoardEnv rejects the prefix, but rows may predate
+	// that check or come from other writers).
+	spec.Env = mergeEnv(env, map[string]string{
+		"KANBAN_SESSION_ID": strconv.FormatInt(sess.ID, 10),
+		"KANBAN_API_URL":    m.apiBase,
+	})
+	return spec
 }
 
-// Reconcile squares a session row with the docker daemon. The row's status
-// and container_id are only ever written by kanban's own lifecycle calls,
-// so a container that dies underneath us — a host reboot, a docker restart,
-// an OOM kill, a manual `docker rm` — leaves the row claiming a live
-// session with nothing behind it. Every consumer of that row then acts on
-// the lie: `kanban ticket attach` skips the start and the exec fails with
-// "container … is not running".
+// expandPath expands a leading ~ and $VARS in a path from .kanban.toml.
+func expandPath(p string) string {
+	p = os.ExpandEnv(p)
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(home, p[1:])
+		}
+	}
+	return p
+}
+
+func isDir(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+// Reconcile squares a session row with the live sandboxes. The row's status
+// and container_id (the sandbox id) are only ever written by kanban's own
+// lifecycle calls, and sandboxes end with the server, so after a restart
+// every row that was running claims a sandbox nothing is behind. Every
+// consumer of that row would then act on the lie: `kanban ticket attach`
+// would skip the start and the attach would fail.
 //
-// When the recorded container is gone or not running, the session is
-// stopped through the normal Stop path (which clears the container id and
-// tears down brokers and port proxies), and the refreshed row is returned so
-// callers see a stopped session they can start. Rows that don't claim a live
-// container (stopped, error, no container id) and in-flight starts are left
-// alone, as is any row whose container can't be inspected for a reason other
-// than "not found": the daemon being unreachable is not evidence the
-// container is gone, and whatever the caller does next fails loudly anyway.
+// When the recorded sandbox is gone, the session is stopped through the
+// normal Stop path (which clears the id and tears down brokers), and the
+// refreshed row is returned so callers see a stopped session they can
+// start. Rows that don't claim a live sandbox (stopped, error, no id) and
+// in-flight starts are left alone, as is any row whose probe fails.
 //
-// See REGRESSIONS.md: "sessions rows don't track container liveness".
+// See REGRESSIONS.md: "sessions rows don't track sandbox liveness".
 func (m *Manager) Reconcile(ctx context.Context, sess *db.Session) (*db.Session, error) {
 	if m.containerRunning == nil || sess.ContainerID == nil || *sess.ContainerID == "" {
 		return sess, nil
@@ -460,7 +446,7 @@ func (m *Manager) Reconcile(ctx context.Context, sess *db.Session) (*db.Session,
 	if running {
 		return sess, nil
 	}
-	// The caller's row may be stale. Stop removes the container before it
+	// The caller's row may be stale. Stop drops the sandbox before it
 	// updates the row, so a session the user is stopping (or has just
 	// stopped) looks exactly like a crashed one from here. Leave those to
 	// the Stop that owns them, and never report them as failures.
@@ -499,7 +485,7 @@ func (m *Manager) userStopping(sessionID int64) bool {
 }
 
 // endPTYTimeout bounds how long a harness switch waits for the old agent to
-// go away: endPTYScript gives it about five seconds after SIGHUP.
+// go away: endPTYProcess gives it about five seconds after SIGHUP.
 const endPTYTimeout = 15 * time.Second
 
 // StopAgentUnless stops the session's running agent (the harness CLI) unless
@@ -507,10 +493,8 @@ const endPTYTimeout = 15 * time.Second
 // harness instead. The container, worktree and shell are left alone. Reports
 // whether an agent was stopped.
 //
-// Closing the broker only drops kanban's end of the exec: Docker doesn't end
-// a TTY exec when its client goes away, so the old agent would otherwise keep
-// running unseen. Its process is sent SIGHUP (as a closed terminal would) and
-// then SIGKILL if it lingers. A working/awaiting_perm status it reported is
+// Closing the broker hangs up the agent's terminal; its process group is
+// then killed if it lingers, so the old agent can't keep running unseen. A working/awaiting_perm status it reported is
 // reset to idle, since it will never send the matching idle.
 //
 // See REGRESSIONS.md: "Closing a PTY broker doesn't end its process".
@@ -523,7 +507,7 @@ func (m *Manager) StopAgentUnless(ctx context.Context, sessionID int64, harnessI
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endPTYTimeout)
 	defer cancel()
 	if m.endPTY != nil {
-		if err := m.endPTY(ctx, b.containerID, b.marker); err != nil {
+		if err := m.endPTY(ctx, b); err != nil {
 			log.Printf("session %d: stop %s agent: %v", sessionID, b.harness, err)
 		}
 	}
@@ -533,43 +517,18 @@ func (m *Manager) StopAgentUnless(ctx context.Context, sessionID int64, harnessI
 	return true
 }
 
-// endPTYScript signals the exec tagged KANBAN_PTY_ID=$1: SIGHUP, then
-// SIGKILL if it is still there about five seconds later. Only the exec's
-// own process (the one whose parent is outside the container, PPid 0) is
-// signalled; its foreground job gets SIGHUP from the kernel when it exits,
-// the same as closing a terminal. Prints the pids it signalled.
-const endPTYScript = `m="KANBAN_PTY_ID=$1"
-tagged() { tr '\0' '\n' 2>/dev/null <"/proc/$1/environ" | grep -qxF "$m"; }
-for s in /proc/[0-9]*/status; do
-	grep -q '^PPid:[[:space:]]*0$' "$s" 2>/dev/null || continue
-	p=${s#/proc/}
-	p=${p%/status}
-	tagged "$p" || continue
-	echo "$p"
-	kill -HUP "$p" 2>/dev/null
-	i=0
-	while tagged "$p" && [ "$i" -lt 10 ]; do
-		sleep 0.5 2>/dev/null || sleep 1
-		i=$((i + 1))
-	done
-	if tagged "$p"; then kill -KILL "$p" 2>/dev/null; fi
-done
-exit 0
-`
-
-// execEndPTY is the default endPTY: it runs endPTYScript in the container.
-func (m *Manager) execEndPTY(ctx context.Context, containerID, marker string) error {
-	out, err := m.docker.ExecRun(ctx, containerID, []string{"sh", "-c", endPTYScript, "sh", marker})
-	if err != nil {
-		return err
+// endPTYProcess is the default endPTY: it hangs up the broker's terminal
+// and kills the process group if it is still there five seconds later.
+func endPTYProcess(ctx context.Context, b *sessionPTY) error {
+	p, ok := b.proc.(*sandbox.PTY)
+	if !ok {
+		return nil
 	}
-	if strings.TrimSpace(out) == "" {
-		return fmt.Errorf("no process tagged %s=%s in container %s", ptyMarkerEnv, marker, containerID)
-	}
-	return nil
+	return p.End(ctx, 5*time.Second)
 }
 
-// Stop tears down the devcontainer; worktree is preserved.
+// Stop ends the session's processes and drops its sandbox; the worktree is
+// preserved.
 func (m *Manager) Stop(ctx context.Context, sessionID int64) error {
 	v, _ := m.userStops.LoadOrStore(sessionID, new(atomic.Int32))
 	n, ok := v.(*atomic.Int32)
@@ -587,13 +546,17 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 	if err != nil {
 		return err
 	}
-	// Tear down any persistent PTY broker so its hijacked exec connection is
-	// closed before we kill the container underneath it.
-	m.brokers.closeFor(sessionID)
-	if sess.ContainerID != nil && *sess.ContainerID != "" {
-		_ = m.docker.StopContainer(ctx, *sess.ContainerID, 10*time.Second)
-		_ = m.docker.RemoveContainer(ctx, *sess.ContainerID)
+	// Hang up every PTY and give its process a moment to go.
+	for _, b := range m.brokers.closeFor(sessionID) {
+		if m.endPTY != nil {
+			if err := m.endPTY(ctx, b); err != nil {
+				log.Printf("session %d: end %s: %v", sessionID, b.key.kind, err)
+			}
+		}
 	}
+	m.sbMu.Lock()
+	delete(m.sandboxes, sessionID)
+	m.sbMu.Unlock()
 	now := time.Now().Unix()
 	sess.Status = db.SessionStatusStopped
 	sess.StoppedAt = &now
@@ -602,17 +565,15 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 	if err := m.store.UpdateSessionLifecycle(ctx, sess.ID, sess.Status, sess.ContainerID, sess.StartedAt, sess.StoppedAt, nil); err != nil {
 		return err
 	}
-	// The container took its task runs with it. See REGRESSIONS.md:
+	// The session's task runs end with it. See REGRESSIONS.md:
 	// "task_runs rows outlive the process watching them".
 	if err := m.store.StopRunningTaskRuns(ctx, sess.ID); err != nil {
 		log.Printf("session %d: mark task runs stopped: %v", sess.ID, err)
 	}
 
-	// Close any active proxies for this session.
 	ports, _ := m.store.ListPorts(ctx, sess.ID)
 	for _, p := range ports {
 		if p.ProxyActive {
-			m.proxies.Close(p.HostPort)
 			_ = m.store.SetPortActive(ctx, p.ID, false)
 		}
 	}
@@ -628,14 +589,14 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 	return nil
 }
 
-// Restart stops the session's container (if any) and starts it again. The
-// session row, worktree, branch, and port allocations are preserved. Returns
-// the refreshed session.
-func (m *Manager) Restart(ctx context.Context, sessionID int64, onPullProgress docker.PullProgressFunc) (*db.Session, error) {
+// Restart stops the session (if running) and starts it again. The session
+// row, worktree, branch and ports are preserved. Returns the refreshed
+// session.
+func (m *Manager) Restart(ctx context.Context, sessionID int64) (*db.Session, error) {
 	if err := m.Stop(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	return m.Start(ctx, sessionID, onPullProgress)
+	return m.Start(ctx, sessionID)
 }
 
 // Destroy fully tears down a session: stops the container, removes the
@@ -802,8 +763,9 @@ func (m *Manager) Merge(ctx context.Context, sessionID int64, strategy string) e
 // can fall back to the ticket title) when the container is not running, the
 // harness has no template, or the script fails.
 func (m *Manager) generateCommitMessage(ctx context.Context, sess *db.Session, h harness.Harness, ticketTitle string) (string, error) {
-	if sess.ContainerID == nil || *sess.ContainerID == "" {
-		return "", errors.New("container not running")
+	sb := m.sandboxFor(sess)
+	if sb == nil {
+		return "", errors.New("session not running")
 	}
 	prompt := fmt.Sprintf(
 		"Write a one-line git commit message in imperative mood for the staged diff piped via stdin. The change is for the ticket %q. Output only the commit message text - no preamble, no quotes, no markdown, no code fences.",
@@ -818,7 +780,7 @@ func (m *Manager) generateCommitMessage(ctx context.Context, sess *db.Session, h
 	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	out, err := m.docker.ExecRun(cctx, *sess.ContainerID, []string{"sh", "-lc", script})
+	out, err := sb.Run(cctx, []string{"sh", "-lc", script}, "")
 	if err != nil {
 		return "", err
 	}
@@ -833,23 +795,17 @@ func (m *Manager) generateCommitMessage(ctx context.Context, sess *db.Session, h
 	return msg, nil
 }
 
-func (m *Manager) Proxies() *docker.ProxyManager { return m.proxies }
-
-func (m *Manager) Docker() *docker.Client { return m.docker }
-
 // checkProjectRoot validates a board's project_dir and confirms it names a
 // real directory inside the worktree.
 //
-// The existence check is load-bearing: dockerd creates a missing WorkingDir
-// at container-create time, and since the workspace is a bind mount it
-// creates it on the host inside the worktree, owned by the container user.
-// Every later `docker exec` still fails, because exec does not create
-// directories — so the failure surfaces far from its cause.
+// The existence check is load-bearing: bwrap fails to --chdir into a
+// missing directory, so the failure would otherwise surface at the first
+// attach, far from its cause.
 //
 // The validation re-runs against the raw column rather than the resolved
-// paths. ResolvePaths clamps an escaping value to "" so it can never reach
-// dockerd, but silently working from the repo root is not what the board
-// asked for; a row written by an older binary or edited by hand should say so.
+// paths. ResolvePaths clamps an escaping value to "", but silently working
+// from the repo root is not what the board asked for; a row written by an
+// older binary or edited by hand should say so.
 func checkProjectRoot(board *db.Board, paths ResolvedPaths, worktreePath string) error {
 	// Callers reach here with a nil board when boardForSession failed, so
 	// every message below goes through slug rather than board.Slug.

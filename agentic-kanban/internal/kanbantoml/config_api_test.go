@@ -11,8 +11,8 @@ import (
 func TestEditFileRoundTripPreservesCollections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := EditFile(path, map[string]any{
-		"task":                  []TaskEntry{{Label: "web", ContainerPort: 3000}},
-		"devcontainer.run_args": []string{"--cap-add=NET_ADMIN"},
+		"task":          []TaskEntry{{Label: "web", ContainerPort: 3000}},
+		"sandbox.binds": []string{"/data"},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -29,8 +29,8 @@ func TestEditFileRoundTripPreservesCollections(t *testing.T) {
 	if len(f.Tasks) != 1 || f.Tasks[0].Label != "web" || f.Tasks[0].ContainerPort != 3000 {
 		t.Fatalf("task block lost: %+v", f.Tasks)
 	}
-	if f.Devcontainer == nil || len(f.Devcontainer.RunArgs) != 1 || f.Devcontainer.RunArgs[0] != "--cap-add=NET_ADMIN" {
-		t.Fatalf("run_args lost: %+v", f.Devcontainer)
+	if f.Sandbox == nil || len(f.Sandbox.Binds) != 1 || f.Sandbox.Binds[0] != "/data" {
+		t.Fatalf("binds lost: %+v", f.Sandbox)
 	}
 }
 
@@ -142,13 +142,13 @@ func TestNormalizeValue(t *testing.T) {
 		}
 	})
 	t.Run("map entry", func(t *testing.T) {
-		v, err := NormalizeValue("devcontainer.container_env.FOO", json.RawMessage(`"bar"`))
+		v, err := NormalizeValue("sandbox.env.FOO", json.RawMessage(`"bar"`))
 		if err != nil || v != "bar" {
 			t.Fatalf("got %v, %v", v, err)
 		}
 	})
 	t.Run("map entry non-string", func(t *testing.T) {
-		if _, err := NormalizeValue("devcontainer.container_env.FOO", json.RawMessage("123")); err == nil {
+		if _, err := NormalizeValue("sandbox.env.FOO", json.RawMessage("123")); err == nil {
 			t.Fatal("expected string error for map entry")
 		}
 	})
@@ -164,13 +164,13 @@ func TestCoerceCLIValue(t *testing.T) {
 	if v, err := CoerceCLIValue("github.draft_column", "Draft"); err != nil || v != "Draft" {
 		t.Errorf("string: %v, %v", v, err)
 	}
-	if v, err := CoerceCLIValue("devcontainer.run_args", `["--a","--b"]`); err != nil {
+	if v, err := CoerceCLIValue("sandbox.binds", `["--a","--b"]`); err != nil {
 		t.Errorf("array: %v, %v", v, err)
 	}
-	if _, err := CoerceCLIValue("devcontainer.run_args", "not json"); err == nil {
+	if _, err := CoerceCLIValue("sandbox.binds", "not json"); err == nil {
 		t.Error("expected JSON parse error for array")
 	}
-	if v, err := CoerceCLIValue("devcontainer.container_env.FOO", "bar"); err != nil || v != "bar" {
+	if v, err := CoerceCLIValue("sandbox.env.FOO", "bar"); err != nil || v != "bar" {
 		t.Errorf("map entry: %v, %v", v, err)
 	}
 	if _, err := CoerceCLIValue("bogus.key", "x"); err == nil {
@@ -182,7 +182,7 @@ func TestLookup(t *testing.T) {
 	if _, sub, ok := Lookup("sync.allow_rebase"); !ok || sub != "" {
 		t.Errorf("scalar: sub=%q ok=%v", sub, ok)
 	}
-	if spec, sub, ok := Lookup("devcontainer.container_env.FOO"); !ok || sub != "FOO" || spec.Key != "devcontainer.container_env" {
+	if spec, sub, ok := Lookup("sandbox.env.FOO"); !ok || sub != "FOO" || spec.Key != "sandbox.env" {
 		t.Errorf("map entry: spec=%q sub=%q ok=%v", spec.Key, sub, ok)
 	}
 	if _, _, ok := Lookup("nope.nope"); ok {

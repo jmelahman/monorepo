@@ -23,45 +23,8 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: prek run --all-files bun-audit
 
-  devcontainer:
-    needs: audit
-    runs-on: ubuntu-latest
-    environment:
-      name: release
-    permissions:
-      contents: read
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a
-      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
-      - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf
-        with:
-          images: lahmanja/kanban-devcontainer
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
-      - id: build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
-        with:
-          context: build/devcontainer
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          no-cache: true
   goreleaser:
-    needs: devcontainer
+    needs: audit
     runs-on: ubuntu-latest
     environment:
       name: release
@@ -87,9 +50,8 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          KANBAN_DEVCONTAINER_IMAGE: lahmanja/kanban-devcontainer@${{ needs.devcontainer.outputs.digest }}
   build-pypi:
-    needs: devcontainer
+    needs: audit
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -120,13 +82,11 @@ jobs:
         with:
           enable-cache: false
       - env:
-          DEVCONTAINER_DIGEST: ${{ needs.devcontainer.outputs.digest }}
           MATRIX_GOOS: ${{ matrix.os-arch.goos }}
           MATRIX_GOARCH: ${{ matrix.os-arch.goarch }}
         run: |
           GOOS="$MATRIX_GOOS" \
           GOARCH="$MATRIX_GOARCH" \
-          KANBAN_DEVCONTAINER_IMAGE="lahmanja/kanban-devcontainer@${DEVCONTAINER_DIGEST}" \
           uv build --wheel --build-constraints build-constraints.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -149,40 +109,3 @@ jobs:
           path: dist
           merge-multiple: true
       - run: uv publish dist/*
-  docker:
-    needs: devcontainer
-    runs-on: ubuntu-latest
-    environment:
-      name: release
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a
-      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
-      - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf
-        with:
-          images: lahmanja/kanban
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
-      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
-            KANBAN_DEVCONTAINER_IMAGE=lahmanja/kanban-devcontainer@${{ needs.devcontainer.outputs.digest }}
-          no-cache: true

@@ -91,10 +91,6 @@ func hotQueries() []hotQuery {
 			_, err := s.ListPorts(ctx, sess)
 			return err
 		}},
-		{"AllocPort", func(ctx context.Context, s *Store, _, _ int64) error {
-			_, err := s.AllocateHostPort(ctx, 13000, 13099)
-			return err
-		}},
 	}
 }
 

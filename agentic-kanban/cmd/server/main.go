@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -21,7 +20,6 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
@@ -80,17 +78,14 @@ func Root() *cobra.Command {
 	var dataDir string
 	var worktreesDir string
 	var configPath string
-	var portRangeStart int
-	var portRangeEnd int
 	var inMemory bool
-	var claudeConfig bool
 
 	cmd := &cobra.Command{
 		Use:   "kanban",
 		Short: "Kanban board for managing AI agent sessions",
 		Long: `Kanban board for managing AI agent sessions.
 
-Each ticket on a board can run a coding agent in its own devcontainer and git
+Each ticket on a board can run a coding agent in its own sandbox and git
 worktree. "kanban serve" runs the server and web UI, and "kanban files" edits
 a repo's .board/ directly. The other commands work with a running server from
 your terminal, using the one at --server.
@@ -102,11 +97,8 @@ Environment variables, which an explicitly passed flag overrides:
 - KANBAN_CONFIG: serve --config
 - KANBAN_DATA_DIR: serve --data-dir
 - KANBAN_WORKTREES_DIR: serve --worktrees-dir
-- KANBAN_CLAUDE_CONFIG: serve --claude-config
 - KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git
-- KANBAN_SOCKET: a unix socket serve also listens on, for a relay that
-  lets session containers reach a server running outside Docker
-- KANBAN_API_BASE: the URL session containers call the API at`,
+- KANBAN_API_BASE: the URL sessions call the API at (default: loopback)`,
 		Version: Build().Version,
 	}
 
@@ -114,24 +106,20 @@ Environment variables, which an explicitly passed flag overrides:
 		Use:   "serve",
 		Short: "Start the kanban HTTP server",
 		Long: `Start the kanban server, which hosts the web UI and HTTP API and runs agent
-sessions in Docker containers. Open the --addr address in a browser to use
+sessions in bubblewrap sandboxes. Open the --addr address in a browser to use
 the UI. The database and worktrees live under --data-dir.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := applyConfigPath(configPath); err != nil {
 				return err
 			}
-			override := resolveClaudeConfigOverride(cmd, claudeConfig)
-			return run(addr, dataDir, worktreesDir, portRangeStart, portRangeEnd, inMemory, override)
+			return run(addr, dataDir, worktreesDir, inMemory)
 		},
 	}
 	serve.Flags().StringVar(&addr, "addr", ":7474", "HTTP listen address")
 	serve.Flags().StringVar(&dataDir, "data-dir", "", "Override data directory (default: $KANBAN_DATA_DIR or XDG)")
 	serve.Flags().StringVar(&worktreesDir, "worktrees-dir", "", "Override default parent directory for new board worktrees (default: $KANBAN_WORKTREES_DIR or <data-dir>/worktrees)")
 	serve.Flags().StringVar(&configPath, "config", "", "Override user-level kanban config path (default: $KANBAN_CONFIG or $XDG_CONFIG_HOME/kanban/config.toml)")
-	serve.Flags().IntVar(&portRangeStart, "port-range-start", 13000, "First host port available for proxy allocation")
-	serve.Flags().IntVar(&portRangeEnd, "port-range-end", 13099, "Last host port available for proxy allocation (inclusive)")
 	serve.Flags().BoolVar(&inMemory, "in-memory", false, "Use an ephemeral in-memory SQLite database; all data is discarded on shutdown")
-	serve.Flags().BoolVar(&claudeConfig, "claude-config", true, "Forward host Claude Code config (~/.claude, ~/.claude.json) into built-in session containers. When set explicitly, overrides .kanban.toml [devcontainer].claude_config; otherwise the toml setting wins. Env: $KANBAN_CLAUDE_CONFIG.")
 
 	cmd.AddCommand(serve)
 
@@ -159,24 +147,8 @@ func applyConfigPath(p string) error {
 	return os.Setenv("KANBAN_CONFIG", abs)
 }
 
-// resolveClaudeConfigOverride collapses --claude-config and $KANBAN_CLAUDE_CONFIG
-// into the *bool the session manager expects: nil means "defer to .kanban.toml",
-// non-nil means "force this value regardless of toml".
-func resolveClaudeConfigOverride(cmd *cobra.Command, flagVal bool) *bool {
-	if cmd.Flags().Changed("claude-config") {
-		v := flagVal
-		return &v
-	}
-	if env := os.Getenv("KANBAN_CLAUDE_CONFIG"); env != "" {
-		if v, err := strconv.ParseBool(env); err == nil {
-			return &v
-		}
-	}
-	return nil
-}
-
-func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd int, inMemory bool, claudeConfigOverride *bool) error {
-	cfg, err := config.Load(dataDirOverride, worktreesDirOverride, portStart, portEnd)
+func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) error {
+	cfg, err := config.Load(dataDirOverride, worktreesDirOverride)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -215,47 +187,13 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	}
 	store.SetEnvCipher(envBox)
 
-	dockerClient, err := docker.NewClient()
-	if err != nil {
-		return fmt.Errorf("docker client: %w", err)
-	}
-	defer dockerClient.Close()
-
-	// Ensure a shared docker network so session containers can resolve and
-	// reach the kanban API by container name. Failures here are non-fatal:
-	// session→kanban callbacks (status updates) just won't work. Each docker
-	// call gets its own timeout so a slow daemon on one step can't starve the
-	// next.
-	ensureCtx, ensureCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := dockerClient.EnsureNetwork(ensureCtx, docker.KanbanNetworkName); err != nil {
-		log.Printf("ensure network %s: %v", docker.KanbanNetworkName, err)
-	}
-	ensureCancel()
-
-	selfCtx, selfCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	selfName := dockerClient.SelfContainerName(selfCtx)
-	selfCancel()
-
-	if selfName != "" {
-		connCtx, connCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := dockerClient.ConnectContainer(connCtx, docker.KanbanNetworkName, selfName); err != nil {
-			log.Printf("connect kanban to %s network: %v", docker.KanbanNetworkName, err)
-		}
-		connCancel()
-	}
-
 	hookRunner := hooks.NewRunner(store)
-	sessionMgr := session.NewManager(store, dockerClient, hookRunner)
-	sessionMgr.SetClaudeConfigOverride(claudeConfigOverride)
-	apiBase := buildAPIBase(selfName, addr)
+	sessionMgr := session.NewManager(store, hookRunner)
+	apiBase := buildAPIBase(addr)
 	if v := os.Getenv("KANBAN_API_BASE"); v != "" {
 		apiBase = v
 	}
-	// Log the resolved callback URL so host-mode runs (selfName == "") are easy
-	// to spot: "host.docker.internal" only resolves under Docker Desktop or
-	// when the session container has --add-host=host-gateway, which is why
-	// status hooks tend to silently fail on bare-metal Linux setups.
-	log.Printf("session callback api base: %s (self container=%q)", apiBase, selfName)
+	log.Printf("session callback api base: %s", apiBase)
 	sessionMgr.SetAPIBase(apiBase)
 
 	bus := api.NewEventBus()
@@ -290,7 +228,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 
 	mux := api.NewMux(api.Deps{
 		Store:    store,
-		Docker:   dockerClient,
 		Sessions: sessionMgr,
 		Hooks:    hookRunner,
 		Config:   cfg,
@@ -326,18 +263,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 			log.Fatalf("listen: %v", err)
 		}
 	}()
-	if sock := os.Getenv("KANBAN_SOCKET"); sock != "" {
-		ln, err := listenUnix(sock)
-		if err != nil {
-			return err
-		}
-		go func() {
-			log.Printf("kanban listening on %s", sock)
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Fatalf("listen: %v", err)
-			}
-		}()
-	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -373,40 +298,14 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return hj.Hijack()
 }
 
-// listenUnix listens on a unix socket at path, replacing one a previous run
-// left behind. Only the user can connect: the API has no login.
-func listenUnix(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, err
-	}
-	return ln, nil
-}
-
-// buildAPIBase returns the base URL session containers should use to call the
-// kanban API. When kanban runs in a container, sessions resolve it by name on
-// the shared docker network. Outside a container we fall back to
-// host.docker.internal so Docker Desktop / host-gateway setups still work.
-func buildAPIBase(selfName, addr string) string {
+// buildAPIBase returns the base URL sessions call the kanban API at.
+// Sandboxes share the host's network, so it's the listen port on loopback.
+func buildAPIBase(addr string) string {
 	port := "7474"
 	if _, p, err := net.SplitHostPort(addr); err == nil && p != "" {
 		port = p
 	}
-	host := selfName
-	if host == "" {
-		host = "host.docker.internal"
-	}
-	return "http://" + net.JoinHostPort(host, port)
+	return "http://" + net.JoinHostPort("127.0.0.1", port)
 }
 
 // recoverPanics is the outermost middleware. It catches panics from any

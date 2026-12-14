@@ -246,7 +246,7 @@ zero or several boards use that repo).
 
 Without --title, a terminal form asks for a title and an optional
 description; on submit the ticket is created, its session is started, and
-your terminal attaches to the agent running inside the devcontainer (see
+your terminal attaches to the agent running in its sandbox (see
 "kanban ticket attach"). The form's Harness row picks which agent CLI the
 session launches: Tab to it and use Left/Right to cycle. With --title the
 command is non-interactive and only prints the created ticket unless
@@ -958,7 +958,7 @@ exits with an error.`,
 	var restartJSON bool
 	restart := &cobra.Command{
 		Use:   "restart [id]",
-		Short: "Restart a ticket's devcontainer",
+		Short: "Restart a ticket's session",
 		Long: "Stop and remove the ticket's session container, then start a fresh one.\n" +
 			"The worktree, branch, and port allocations are kept.",
 		Args: cobra.MaximumNArgs(1),
@@ -1222,9 +1222,9 @@ func runTicketSync(ctx context.Context, url string, out io.Writer, id int64, str
 	return nil
 }
 
-// runTicketRestart restarts the session working on the ticket, which tears
-// down its devcontainer and starts a new one. A ticket with no session has
-// no container to restart, so that's an error rather than a silent create.
+// runTicketRestart restarts the session working on the ticket, which ends
+// its sandbox and starts a new one. A ticket with no session has nothing to
+// restart, so that's an error rather than a silent create.
 func runTicketRestart(ctx context.Context, url string, out io.Writer, id int64, asJSON bool) error {
 	info, err := loadTicketInfo(ctx, url, id)
 	if err != nil {
@@ -1234,7 +1234,7 @@ func runTicketRestart(ctx context.Context, url string, out io.Writer, id int64, 
 		return fmt.Errorf("ticket %d has no session to restart; start one with `kanban ticket attach %d`", id, id)
 	}
 	if !asJSON {
-		fmt.Fprintf(out, "restarting session #%d (if the devcontainer image must be pulled or built, this can take a few minutes)...\n", info.Session.ID)
+		fmt.Fprintf(out, "restarting session #%d...\n", info.Session.ID)
 	}
 	raw, err := client.New(url, nil).RestartSession(ctx, info.Session.ID)
 	if err != nil {

@@ -16,14 +16,14 @@ A kanban board for managing AI agent sessions.
   </picture>
 </p>
 
-Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigravity CLI) running inside its own git worktree, executed in the target repository's existing devcontainer. The active harness is selected globally in the app's settings.
+Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigravity CLI) running inside its own git worktree, in a bubblewrap sandbox on your machine. The active harness is selected globally in the app's settings.
 
 ## Features
 
 **Agent sessions**
 
-- Every ticket runs an AI agent in its own git worktree, inside a Docker container — no contention, no rebasing pain.
-- Reuses the target repo's `.devcontainer/devcontainer.json`, or falls back to a bundled Ubuntu devcontainer (git, gh, node, Go) so any repo works with zero setup.
+- Every ticket runs an AI agent in its own git worktree, inside a bubblewrap sandbox — no contention, no rebasing pain.
+- Runs sessions in the repo's nix devShell when `[sandbox].nix_develop` names one, so the agent has the project's own toolchain.
 - Pluggable harnesses (Claude Code, pi.dev, opencode, Antigravity CLI), switchable globally in settings.
 - Drive the agent from a full terminal in the browser, plus a second plain shell — both backed by a WASM terminal emulator.
 - Claude Code conversations resume automatically across container and server restarts.
@@ -52,7 +52,7 @@ Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigra
 
 - Web UI with light / dark / high-contrast themes, accent colors, and remappable keyboard shortcuts.
 - REST API with Server-Sent Events for live updates and noun-verb CLI subcommands.
-- Ships as a single self-contained ~20 MB Go binary — also distributed as a Docker image and a PyPI wrapper — backed by local SQLite.
+- Ships as a single self-contained ~20 MB Go binary — also distributed as a PyPI wrapper — backed by local SQLite.
 - A `/health` endpoint; project + user `.kanban.toml` config that merge.
 
 ## Install
@@ -72,32 +72,7 @@ kanban serve
 
 The server listens on `:7474`. Open <http://localhost:7474/>.
 
-Or with Docker:
-
-```sh
-SOURCE=$HOME/code
-docker run -d --name kanban \
-  --restart unless-stopped \
-  -p 127.0.0.1:7474:7474 \
-  -p 13000-13099:13000-13099 \
-  -v ${DOCKER_SOCK_PATH:-/var/run/docker.sock}:/var/run/docker.sock \
-  -v $HOME/.claude:$HOME/.claude \
-  -v $HOME/.claude.json:$HOME/.claude.json \
-  -v $HOME/.pi/agent:$HOME/.pi/agent \
-  -v $HOME/.config/opencode:$HOME/.config/opencode \
-  -v $HOME/.local/share/opencode:$HOME/.local/share/opencode \
-  -v $HOME/.gemini:$HOME/.gemini \
-  -v $HOME/.local/share/kanban:$HOME/.local/share/kanban \
-  -v $HOME/.gitconfig:$HOME/.gitconfig:ro \
-  -v $HOME/.config/git:$HOME/.config/git:ro \
-  -v $SOURCE:$SOURCE \
-  -e HOME=$HOME \
-  -e XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR \
-  -e KANBAN_DATA_DIR=$HOME/.local/share/kanban \
-  -e KANBAN_HOST_DOCKER_SOCK=${DOCKER_SOCK_PATH:-/var/run/docker.sock} \
-  -e GH_TOKEN=$(gh auth token) \
-  lahmanja/kanban:latest
-```
+Sessions need [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) on the server's `PATH`. To run kanban as a systemd user service, see `deploy/systemd/kanban.service`.
 
 ## 📖 Documentation
 

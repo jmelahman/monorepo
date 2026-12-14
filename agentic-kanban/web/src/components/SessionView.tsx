@@ -16,12 +16,11 @@ import {
   type MergeConfig,
   PR_STATE_COLOR,
   type PRState,
-  type PullProgress,
   type SyncConfig,
 } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useSessionDiff } from "@/hooks/useSessionDiff";
-import { sessionStore, setTerminalSlot, usePullProgress, useSession, useTicket } from "@/store";
+import { sessionStore, setTerminalSlot, useSession, useTicket } from "@/store";
 import { useToast } from "@/toast";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useShortcut } from "@/keys/useShortcut";
@@ -130,7 +129,6 @@ export function SessionView({
   const sessionId = sessionIdByTicket[ticketId] ?? null;
   const session = useSession(sessionId) ?? null;
   const ticket = useTicket(ticketId);
-  const pullProgress = usePullProgress(sessionId);
   const qc = useQueryClient();
   const toast = useToast();
   const [tab, setTab] = useState<TabId>(() => loadInitialTab(sessionId));
@@ -244,8 +242,7 @@ export function SessionView({
   };
 
   // Defensive `onSuccess`: the bus drops events when its 16-slot per-subscriber
-  // channel fills up, which a burst of `session_pull_progress` can cause
-  // mid-start. Without this, a dropped `session_updated("idle")` would leave
+  // channel fills up mid-start. Without this, a dropped `session_updated("idle")` would leave
   // the entry stuck at the optimistic "starting" forever — only a page refresh
   // (which empties the store and reseeds from the server) would fix it. Apply
   // the response only when the store is still on our optimistic "starting" so
@@ -654,7 +651,6 @@ export function SessionView({
       >
         {renderHeaderContent({ compact: false, interactive: false })}
       </div>
-      {status === "starting" && <PullProgressBanner progress={pullProgress ?? null} />}
       {!session && ensureMut.isError && (
         <div className="border-b border-border bg-danger/10 px-3 py-2 text-xs text-danger">
           <div className="font-medium">Couldn't create session</div>
@@ -706,50 +702,4 @@ export function SessionView({
       </div>
     </div>
   );
-}
-
-// PullProgressBanner shows the live image pull state under the header while a
-// session is starting. Falls back to an indeterminate "starting…" line when no
-// progress events have arrived yet (image cached, or first event still in
-// flight) so the bar isn't blank for the first ~200ms.
-function PullProgressBanner({ progress }: { progress: PullProgress | null }) {
-  const hasBytes = progress != null && progress.total > 0;
-  const pct = hasBytes
-    ? Math.min(100, Math.max(0, Math.round((progress.current / progress.total) * 100)))
-    : 0;
-  const status = progress?.status?.toLowerCase() ?? "starting";
-  return (
-    <div className="border-b border-border bg-surface px-3 py-1.5 text-xs">
-      <div className="flex items-center justify-between gap-2 text-fg-muted">
-        <span className="truncate">{hasBytes ? `pulling image: ${status}` : "starting…"}</span>
-        <span className="shrink-0 font-mono">
-          {hasBytes
-            ? `${formatBytes(progress.current)} / ${formatBytes(progress.total)} (${pct}%)`
-            : ""}
-        </span>
-      </div>
-      <div className="mt-1 h-1 w-full overflow-hidden rounded bg-border">
-        {hasBytes ? (
-          <div
-            className="h-full origin-left bg-accent-500 transition-transform duration-200 ease-(--ease-out)"
-            style={{ transform: `scaleX(${pct / 100})` }}
-          />
-        ) : (
-          <div className="h-full w-1/3 animate-pulse bg-accent-500/60" />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[i]}`;
 }

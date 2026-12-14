@@ -3,6 +3,7 @@ package kanbantoml
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -251,50 +252,43 @@ container_port = 5173
 	}
 }
 
-func TestLoad_DevcontainerAppendsAndMergesEnv(t *testing.T) {
-	withUserConfig(t, `[devcontainer]
-mounts = ["type=bind,source=/tmp/ssh-agent.sock,target=/tmp/ssh-agent.sock"]
-run_args = ["--cap-add=SYS_PTRACE"]
+func TestLoad_SandboxAppendsAndMergesEnv(t *testing.T) {
+	withUserConfig(t, `[sandbox]
+binds = ["/user/cache"]
+nix_develop = ".#user"
 
-[devcontainer.container_env]
-SSH_AUTH_SOCK = "/tmp/ssh-agent.sock"
+[sandbox.env]
 LANG = "en_US.UTF-8"
 `)
-	repo := writeProject(t, `[devcontainer]
-mounts = ["type=volume,source=node_modules,target=/workspace/node_modules"]
+	repo := writeProject(t, `[sandbox]
+binds = ["/project/data"]
+ro_binds = ["/project/data/golden"]
+nix_develop = "."
+enabled = false
 
-[devcontainer.container_env]
+[sandbox.env]
 LANG = "C.UTF-8"
 TZ = "UTC"
 `)
 
-	d := Load(repo).Devcontainer
-	if d == nil {
-		t.Fatal("devcontainer section missing")
+	s := Load(repo).Sandbox
+	if s == nil {
+		t.Fatal("sandbox section missing")
 	}
-
-	if got := len(d.Mounts); got != 2 {
-		t.Errorf("len(mounts) = %d; want 2 (project + user appended)", got)
+	if want := []string{"/project/data", "/user/cache"}; !slices.Equal(s.Binds, want) {
+		t.Errorf("binds = %v; want %v (project then user)", s.Binds, want)
 	}
-	if d.Mounts[0] != "type=volume,source=node_modules,target=/workspace/node_modules" {
-		t.Errorf("mounts[0] = %q; want project entry first", d.Mounts[0])
+	if want := []string{"/project/data/golden"}; !slices.Equal(s.ROBinds, want) {
+		t.Errorf("ro_binds = %v; want %v", s.ROBinds, want)
 	}
-	if d.Mounts[1] != "type=bind,source=/tmp/ssh-agent.sock,target=/tmp/ssh-agent.sock" {
-		t.Errorf("mounts[1] = %q; want user entry second", d.Mounts[1])
+	if s.Env["LANG"] != "en_US.UTF-8" || s.Env["TZ"] != "UTC" {
+		t.Errorf("env = %v; want the user's LANG over the project's, and the project's TZ", s.Env)
 	}
-
-	if got := len(d.RunArgs); got != 1 || d.RunArgs[0] != "--cap-add=SYS_PTRACE" {
-		t.Errorf("run_args = %v; want [--cap-add=SYS_PTRACE]", d.RunArgs)
+	if s.NixDevelop == nil || *s.NixDevelop != ".#user" {
+		t.Errorf("nix_develop = %v; want the user's value", s.NixDevelop)
 	}
-
-	if got := d.ContainerEnv["LANG"]; got != "en_US.UTF-8" {
-		t.Errorf("container_env[LANG] = %q; want en_US.UTF-8 (user override)", got)
-	}
-	if got := d.ContainerEnv["TZ"]; got != "UTC" {
-		t.Errorf("container_env[TZ] = %q; want UTC (project preserved)", got)
-	}
-	if got := d.ContainerEnv["SSH_AUTH_SOCK"]; got != "/tmp/ssh-agent.sock" {
-		t.Errorf("container_env[SSH_AUTH_SOCK] = %q; want /tmp/ssh-agent.sock (user-only)", got)
+	if s.Enabled == nil || *s.Enabled {
+		t.Errorf("enabled = %v; want the project's false kept", s.Enabled)
 	}
 }
 
@@ -316,7 +310,7 @@ func TestLoad_NoFiles(t *testing.T) {
 	repo := writeProject(t, "")
 
 	f := Load(repo)
-	if f.Harness != nil || f.Sync != nil || f.Merge != nil || f.GitHub != nil || f.Devcontainer != nil || f.Tasks != nil {
+	if f.Harness != nil || f.Sync != nil || f.Merge != nil || f.GitHub != nil || f.Sandbox != nil || f.Tasks != nil {
 		t.Errorf("expected fully empty File, got %+v", f)
 	}
 }
@@ -377,51 +371,6 @@ allow_rebase = false
 	}
 	if f.Sync == nil || f.Sync.AllowRebase == nil || *f.Sync.AllowRebase {
 		t.Errorf("sync.allow_rebase = %v; want false (preserved)", f.Sync)
-	}
-}
-
-func TestLoad_DevcontainerImageUserOverridesProject(t *testing.T) {
-	withUserConfig(t, `[devcontainer]
-image = "ghcr.io/me/custom:latest"
-`)
-	repo := writeProject(t, `[devcontainer]
-image = "ghcr.io/team/base:1"
-docker_socket = true
-`)
-
-	d := Load(repo).Devcontainer
-	if d == nil || d.Image == nil {
-		t.Fatal("devcontainer.image missing")
-	}
-	if *d.Image != "ghcr.io/me/custom:latest" {
-		t.Errorf("image = %q; want user override", *d.Image)
-	}
-	if d.DockerSocket == nil || !*d.DockerSocket {
-		t.Errorf("docker_socket = %v; want project value preserved", d.DockerSocket)
-	}
-
-	withUserConfig(t, "")
-	d = Load(repo).Devcontainer
-	if d == nil || d.Image == nil || *d.Image != "ghcr.io/team/base:1" {
-		t.Errorf("image = %v; want project value when user file is absent", d.Image)
-	}
-}
-
-func TestLoad_DevcontainerPostStartCommandUserOverridesProject(t *testing.T) {
-	repo := writeProject(t, `[devcontainer]
-post_start_command = "project"
-`)
-	withUserConfig(t, "")
-	if d := Load(repo).Devcontainer; d == nil || d.PostStartCommand == nil || *d.PostStartCommand != "project" {
-		t.Errorf("devcontainer = %+v; want the project's command", d)
-	}
-
-	// An empty command is how the user file turns a project's off.
-	withUserConfig(t, `[devcontainer]
-post_start_command = ""
-`)
-	if d := Load(repo).Devcontainer; d == nil || d.PostStartCommand == nil || *d.PostStartCommand != "" {
-		t.Errorf("devcontainer = %+v; want the user's empty command", d)
 	}
 }
 

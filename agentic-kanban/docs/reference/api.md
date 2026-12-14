@@ -224,7 +224,7 @@ Returns `{ "scope", "board", "entries": [{ "key", "value", "source", "writable" 
 
 Body: `{ "scope", "board", "set": { "<key>": <value> }, "unset": ["<key>"] }`.
 
-Values are JSON matching the key's type: an array for `devcontainer.mounts`, an object for `devcontainer.container_env`, and so on. You can set a single variable with `devcontainer.container_env.<NAME>`. Returns the updated view.
+Values are JSON matching the key's type: an array for `sandbox.binds`, an object for `sandbox.env`, and so on. You can set a single variable with `sandbox.env.<NAME>`. Returns the updated view.
 
 Errors:
 
@@ -238,7 +238,7 @@ Writes rewrite the whole file, dropping comments.
 
 | Endpoint                     | Description |
 | ---------------------------- | ----------- |
-| `GET /api/health`            | `200 {"status":"ok"}` when the database and Docker are reachable, `503` otherwise. |
+| `GET /api/health`            | `200 {"status":"ok"}` when the database is reachable, `503` otherwise. |
 | `GET /api/version`           | `{ "version": "..." }` |
-| `GET /api/fs/check?path=<p>` | `{ "state": "git" \| "not_git" \| "unknown" }`. `unknown` means kanban can't see the path, though Docker might still be able to mount it. |
+| `GET /api/fs/check?path=<p>` | `{ "state": "git" \| "not_git" \| "unknown" }`. `unknown` means kanban can't see the path. |
 | `POST /api/errors`           | Used by the web UI to report frontend errors. |

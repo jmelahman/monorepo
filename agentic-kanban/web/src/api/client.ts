@@ -91,18 +91,6 @@ export type PRDetail = {
   checks: PRChecks;
 };
 
-// PullProgress is an aggregate snapshot of an in-flight image pull, summed
-// across layers. `total` is 0 until the daemon reports the first byte counter.
-export type PullProgress = {
-  session_id: number;
-  image: string;
-  current: number;
-  total: number;
-  layers: number;
-  status: string;
-  done: boolean;
-};
-
 export type MergeConfig = {
   allow_merge_commit: boolean;
   allow_squash: boolean;
@@ -506,7 +494,6 @@ const BOARD_EVENT_TYPES = [
   "ticket_unarchived",
   "ticket_deleted",
   "session_updated",
-  "session_pull_progress",
   "ready",
 ] as const;
 

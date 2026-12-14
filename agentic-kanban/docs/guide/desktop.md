@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app opens kanban in its own window on Linux. It's a client for a server that's already running, such as the container from `docker compose up -d`. It doesn't start the server or store boards, and closing it leaves your sessions running.
+The desktop app opens kanban in its own window on Linux. It's a client for a server that's already running, such as the `kanban` systemd user service. It doesn't start the server or store boards, and closing it leaves your sessions running.
 
 ## Install it
 

@@ -11,17 +11,11 @@ import (
 )
 
 type Config struct {
-	DataDir        string
-	worktreesDir   string
-	PortRangeStart int
-	PortRangeEnd   int
+	DataDir      string
+	worktreesDir string
 }
 
-func Load(dataDirOverride, worktreesDirOverride string, portStart, portEnd int) (*Config, error) {
-	if portStart <= 0 || portEnd <= 0 || portStart > portEnd {
-		return nil, fmt.Errorf("invalid port range %d-%d", portStart, portEnd)
-	}
-
+func Load(dataDirOverride, worktreesDirOverride string) (*Config, error) {
 	dataDir := dataDirOverride
 	if dataDir == "" {
 		dataDir = os.Getenv("KANBAN_DATA_DIR")
@@ -56,10 +50,8 @@ func Load(dataDirOverride, worktreesDirOverride string, portStart, portEnd int) 
 	}
 
 	return &Config{
-		DataDir:        dataDir,
-		worktreesDir:   worktreesDir,
-		PortRangeStart: portStart,
-		PortRangeEnd:   portEnd,
+		DataDir:      dataDir,
+		worktreesDir: worktreesDir,
 	}, nil
 }
 

@@ -9,21 +9,20 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
-	"github.com/moby/moby/api/pkg/stdcopy"
-	"github.com/moby/moby/client"
-
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jsonc"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 // substituteVSCodeVars replaces a small set of VS Code task variables with
@@ -41,8 +40,8 @@ func substituteVSCodeVars(s, workspaceFolder string) string {
 }
 
 // resolveContainerPath substitutes VS Code variables in a path and forces it
-// to be absolute, defaulting to workspaceFolder. Docker exec rejects any
-// non-absolute WorkingDir with "Cwd must be an absolute path".
+// to be absolute, defaulting to workspaceFolder, so a relative cwd can't
+// resolve against the server's own directory.
 func resolveContainerPath(p, workspaceFolder string) string {
 	p = substituteVSCodeVars(strings.TrimSpace(p), workspaceFolder)
 	if p == "" {
@@ -192,26 +191,35 @@ func PortFor(worktreePath, projectPath, label string) (int, bool) {
 	return kanbantoml.LoadFrom(worktreePath, projectPath).PortFor(label)
 }
 
-// Runner manages task executions inside session containers.
+// Sandboxes is what the runner needs from the session manager.
+type Sandboxes interface {
+	// Sandbox returns a running session's sandbox, or nil.
+	Sandbox(sessionID int64) *sandbox.Sandbox
+	// SandboxRunning reports whether a sandbox id is live.
+	SandboxRunning(id string) bool
+}
+
+// Runner manages task executions in session sandboxes.
 type Runner struct {
-	store  *db.Store
-	docker *docker.Client
-	hooks  *hooks.Runner
+	store     *db.Store
+	sandboxes Sandboxes
+	hooks     *hooks.Runner
 
 	mu       sync.Mutex
 	channels map[int64]*broadcastChan
 
 	// live holds the runs this process is watching: Start's output goroutine
 	// records their exit. Any other run the DB calls running was started by
-	// an earlier server process, and nothing will ever record its exit (an
-	// exec can't be re-attached), so Stop and Reconcile close it out instead.
+	// an earlier server process, and nothing will ever record its exit, so
+	// Stop and Reconcile close it out instead.
 	// liveMu is held across the row insert in Start so Reconcile never sees
 	// a new run before it's marked live.
 	liveMu sync.Mutex
 	live   map[int64]bool
 
-	// execState, stopExec and containerRunning reach the container for
-	// Reconcile and Stop. They default to the docker client; tests swap in
+	// execState, stopExec and containerRunning back Reconcile and Stop.
+	// execState is nil by default: a run no live goroutine watches belonged
+	// to an earlier server, whose sandboxes ended with it. Tests swap in
 	// stubs.
 	execState        func(ctx context.Context, execID string) (running bool, exitCode *int, err error)
 	stopExec         func(ctx context.Context, containerID string, runID int64) error
@@ -222,15 +230,17 @@ type Runner struct {
 // daemon can't stall the polled task-run list.
 const execInspectTimeout = 2 * time.Second
 
-func NewRunner(store *db.Store, dc *docker.Client, h *hooks.Runner) *Runner {
-	r := &Runner{store: store, docker: dc, hooks: h, channels: map[int64]*broadcastChan{}, live: map[int64]bool{}}
-	if dc != nil {
-		r.execState = dc.ExecState
-		r.containerRunning = dc.ContainerRunning
-		r.stopExec = func(ctx context.Context, containerID string, runID int64) error {
-			_, err := dc.ExecRun(ctx, containerID, []string{"sh", "-c", stopScript(runID)})
-			return err
+func NewRunner(store *db.Store, sb Sandboxes, h *hooks.Runner) *Runner {
+	r := &Runner{store: store, sandboxes: sb, hooks: h, channels: map[int64]*broadcastChan{}, live: map[int64]bool{}}
+	if sb != nil {
+		r.containerRunning = func(_ context.Context, id string) (bool, error) { return sb.SandboxRunning(id), nil }
+	}
+	r.stopExec = func(ctx context.Context, _ string, runID int64) error {
+		out, err := exec.CommandContext(ctx, "sh", "-c", stopScript(runID)).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 		}
+		return nil
 	}
 	return r
 }
@@ -241,15 +251,20 @@ func (r *Runner) isLive(id int64) bool {
 	return r.live[id]
 }
 
-// Start launches a task inside the container; output is streamed via Subscribe.
+// Start launches a task in the session's sandbox; output is streamed via
+// Subscribe.
 func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (*db.TaskRun, error) {
-	if sess.ContainerID == nil || *sess.ContainerID == "" {
+	var sb *sandbox.Sandbox
+	if r.sandboxes != nil {
+		sb = r.sandboxes.Sandbox(sess.ID)
+	}
+	if sb == nil || sess.ContainerID == nil || *sess.ContainerID != sb.ID {
 		return nil, errors.New("session not running")
 	}
-	// The agent's working directory as the container was actually created —
-	// the devcontainer's workspaceFolder, descended into the board's
-	// project_dir. ${workspaceFolder} in a task must resolve to the same
-	// place the task is run from, or a relative cwd lands in the wrong tree.
+	// The agent's working directory as the session was started: the
+	// worktree, descended into the board's project_dir. ${workspaceFolder}
+	// in a task must resolve to the same place the task is run from, or a
+	// relative cwd lands in the wrong tree.
 	workspaceFolder := sess.WorkspaceDir()
 	cwd := resolveContainerPath(task.Cwd, workspaceFolder)
 
@@ -281,63 +296,46 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 	// Stop finds the run's processes by this marker; see stopScript.
 	env = append(env, taskRunMarker(tr.ID))
 
-	resp, err := r.docker.Raw().ExecCreate(ctx, *sess.ContainerID, client.ExecCreateOptions{
-		Cmd:          []string{"sh", "-c", full},
-		AttachStdout: true,
-		AttachStderr: true,
-		WorkingDir:   cwd,
-		Env:          env,
-	})
-	if err != nil {
+	// The run outlives the request that started it.
+	cmd := sb.Command(context.Background(), []string{"sh", "-c", full}, cwd, env)
+	pr, pw := io.Pipe()
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+	if err := cmd.Start(); err != nil {
 		r.abandon(ctx, tr.ID)
 		return nil, err
 	}
-	// Record the exec so the run can be traced back to it. The exec hasn't
-	// started yet (attach starts it), so bail out before anything runs.
-	if err := r.store.SetTaskRunExecID(ctx, tr.ID, resp.ID); err != nil {
-		r.abandon(ctx, tr.ID)
-		return nil, fmt.Errorf("record exec id: %w", err)
+	execID := "pid:" + strconv.Itoa(cmd.Process.Pid)
+	if err := r.store.SetTaskRunExecID(ctx, tr.ID, execID); err != nil {
+		log.Printf("task run %d: record pid: %v", tr.ID, err)
 	}
-	tr.ExecID = &resp.ID
-
-	att, err := r.docker.Raw().ExecAttach(ctx, resp.ID, client.ExecAttachOptions{})
-	if err != nil {
-		r.abandon(ctx, tr.ID)
-		return nil, err
-	}
+	tr.ExecID = &execID
 
 	bc := r.getOrCreateChannel(tr.ID)
 	started = true
 
-	// Without a TTY the exec's stdout and stderr arrive multiplexed, each
-	// frame behind an 8-byte header; demux them back into one plain stream
-	// so the headers don't leak into the output lines.
-	pr, pw := io.Pipe()
 	go func() {
-		_, err := stdcopy.StdCopy(pw, pw, att.Reader)
-		pw.CloseWithError(err)
-	}()
-
-	go func() {
-		defer att.Close()
-		reader := bufio.NewReader(pr)
-		for {
-			line, err := reader.ReadBytes('\n')
-			if len(line) > 0 {
-				bc.publish(string(line))
-			}
-			if err != nil {
-				if !errors.Is(err, io.EOF) {
-					log.Printf("task %d read: %v", tr.ID, err)
+		readDone := make(chan struct{})
+		go func() {
+			defer close(readDone)
+			reader := bufio.NewReader(pr)
+			for {
+				line, err := reader.ReadBytes('\n')
+				if len(line) > 0 {
+					bc.publish(string(line))
 				}
-				break
+				if err != nil {
+					if !errors.Is(err, io.EOF) {
+						log.Printf("task %d read: %v", tr.ID, err)
+					}
+					break
+				}
 			}
-		}
-		inspect, ierr := r.docker.Raw().ExecInspect(context.Background(), resp.ID, client.ExecInspectOptions{})
-		exitCode := 0
-		if ierr == nil {
-			exitCode = inspect.ExitCode
-		}
+		}()
+		werr := cmd.Wait()
+		pw.Close()
+		<-readDone
+		exitCode := exitCodeOf(werr)
 		_, _ = r.store.FinishTaskRun(context.Background(), tr.ID, db.TaskRunStatusExited, &exitCode)
 		r.liveMu.Lock()
 		delete(r.live, tr.ID)
@@ -370,21 +368,22 @@ func (r *Runner) abandon(ctx context.Context, id int64) {
 	}
 }
 
-// taskRunEnv is the environment variable Start tags every run's exec with.
+// taskRunEnv is the environment variable Start tags every run's process with.
 const taskRunEnv = "KANBAN_TASK_RUN"
 
 func taskRunMarker(id int64) string { return fmt.Sprintf("%s=%d", taskRunEnv, id) }
 
-// stopScript SIGTERMs every process in the container whose environment carries
-// the run's marker, plus all of their descendants. Docker exec processes don't
-// run in their own session, so signaling only the shell would orphan
+// stopScript SIGTERMs every process whose environment carries the run's
+// marker, plus all of their descendants. A task's children can leave its
+// process group (a dev server daemonizing, a job-control shell), so
+// signaling only the shell would orphan
 // grandchildren like `wgo`, `npm`, or `node` — they'd keep running and hold the
 // stdout pipe open, blocking the Start goroutine from ever marking the run
 // exited. The marker is inherited by every descendant, reparented orphans
 // included; the descendant walk catches children that dropped it (`sudo`,
 // `env -i`) while they're still under a marked parent.
 //
-// See REGRESSIONS.md: "Task stop can't use the exec's PID".
+// See REGRESSIONS.md: "Task stop can't use the shell's PID".
 func stopScript(id int64) string {
 	return fmt.Sprintf(`m='%s'
 all=' '
@@ -451,14 +450,12 @@ func (r *Runner) containerGone(ctx context.Context, containerID string) bool {
 	return err == nil && !running
 }
 
-// Reconcile squares a session's running task runs with the daemon. Runs this
-// process is watching are left to Start's goroutine; any other running row
-// was started by an earlier server process and nothing will record its exit,
-// so it is closed out once there's definitive evidence it ended: the session
-// has no container, the run never got an exec, or docker says the exec is
-// gone or finished. An inspect error means "unknown" and leaves the row be.
-// Only orphaned rows cost a docker round-trip, so this is cheap enough for
-// the task-run list the UIs poll.
+// Reconcile closes out a session's orphaned task runs. Runs this process is
+// watching are left to Start's goroutine; any other running row was started
+// by an earlier server process and nothing will record its exit. Without an
+// execState probe (the default: an earlier server's sandboxes ended with
+// it) such a row is marked stopped; with one, it is closed once the probe
+// says the run ended, and an error means "unknown" and leaves the row be.
 //
 // See REGRESSIONS.md: "task_runs rows outlive the process watching them".
 func (r *Runner) Reconcile(ctx context.Context, sess *db.Session) error {
@@ -589,4 +586,20 @@ func (b *broadcastChan) subscribe() (<-chan string, func()) {
 			}
 		}
 	}
+}
+
+// exitCodeOf turns cmd.Wait's error into a shell-style exit code: 128+n for
+// a process killed by signal n, -1 when it couldn't be waited on.
+func exitCodeOf(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return -1
+	}
+	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ee.ExitCode()
 }

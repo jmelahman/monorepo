@@ -15,7 +15,6 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/gittest"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
@@ -25,20 +24,15 @@ import (
 
 // IsolateEnv is what every TestMain that boots the server calls: git is cut
 // off from the caller's environment and gitconfig (gittest.IsolateEnv), the
-// developer's kanban user config is hidden, and docker is pointed at a dead
-// socket.
+// and the developer's kanban user config is hidden.
 //
 // The user config layers over every test board's .kanban.toml: a [merge]
 // section there would otherwise decide which strategies these tests see. See
 // REGRESSIONS.md: "Tests inherit the developer's kanban user config". A test
 // that needs a user file points $KANBAN_CONFIG at its own with t.Setenv.
-//
-// Docker is dead so sessions can't reach a daemon and really spawn (and
-// leak) containers. None of these tests need docker.
 func IsolateEnv() {
 	gittest.IsolateEnv()
 	os.Setenv("KANBAN_CONFIG", os.DevNull)
-	os.Setenv("DOCKER_HOST", "unix:///nonexistent/docker.sock")
 }
 
 // MustGit runs git in dir (the process cwd when dir is "") and fails the
@@ -55,9 +49,8 @@ func MustGit(t testing.TB, dir string, args ...string) {
 }
 
 // Env is a running server over a temp data dir and a temp git repo. It wires
-// up the full HTTP stack against ephemeral, real dependencies, including the
-// actual Docker SDK client (which constructs without contacting the daemon —
-// calls that try to reach Docker fail fast and are asserted as such).
+// up the full HTTP stack against ephemeral, real dependencies. Sessions run
+// unsandboxed (SetDirect), so starting one needs no bubblewrap.
 type Env struct {
 	Dir      string // temp data dir
 	RepoPath string // git repo with one empty commit on main
@@ -96,14 +89,12 @@ func New(t testing.TB) *Env {
 	}
 	store.SetEnvCipher(box)
 
-	cfg := &config.Config{DataDir: dir, PortRangeStart: 13000, PortRangeEnd: 13099}
-	dockerCli, err := docker.NewClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { dockerCli.Close() })
+	cfg := &config.Config{DataDir: dir}
 	hookRunner := hooks.NewRunner(store)
-	sessionMgr := session.NewManager(store, dockerCli, hookRunner)
+	sessionMgr := session.NewManager(store, hookRunner)
+	// Sessions run their processes straight on the host: tests don't need
+	// bubblewrap, and only short-lived fakes get started.
+	sessionMgr.SetDirect(true)
 
 	// The default push client refuses non-public addresses, and the fake push
 	// service in these tests lives on loopback.
@@ -111,7 +102,7 @@ func New(t testing.TB) *Env {
 	pushSvc.SetHTTPClient(http.DefaultClient)
 
 	handler := api.NewMux(api.Deps{
-		Store: store, Docker: dockerCli, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
+		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Push: pushSvc,
 	})
 	srv := httptest.NewServer(handler)

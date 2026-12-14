@@ -19,19 +19,19 @@ import (
 )
 
 type File struct {
-	Board        *BoardSection        `toml:"board"`
-	Harness      *HarnessSection      `toml:"harness"`
-	Sync         *SyncSection         `toml:"sync"`
-	Merge        *MergeSection        `toml:"merge"`
-	GitHub       *GitHubSection       `toml:"github"`
-	Worktrees    *WorktreesSection    `toml:"worktrees"`
-	Git          *GitSection          `toml:"git"`
-	Plans        *PlansSection        `toml:"plans"`
-	Branches     *BranchesSection     `toml:"branches"`
-	Devcontainer *DevcontainerSection `toml:"devcontainer"`
-	Errors       *ErrorsSection       `toml:"errors"`
-	DevToolbar   *DevToolbarSection   `toml:"dev_toolbar"`
-	Tasks        []TaskEntry          `toml:"task"`
+	Board      *BoardSection      `toml:"board"`
+	Harness    *HarnessSection    `toml:"harness"`
+	Sync       *SyncSection       `toml:"sync"`
+	Merge      *MergeSection      `toml:"merge"`
+	GitHub     *GitHubSection     `toml:"github"`
+	Worktrees  *WorktreesSection  `toml:"worktrees"`
+	Git        *GitSection        `toml:"git"`
+	Plans      *PlansSection      `toml:"plans"`
+	Branches   *BranchesSection   `toml:"branches"`
+	Sandbox    *SandboxSection    `toml:"sandbox"`
+	Errors     *ErrorsSection     `toml:"errors"`
+	DevToolbar *DevToolbarSection `toml:"dev_toolbar"`
+	Tasks      []TaskEntry        `toml:"task"`
 }
 
 // BoardSection configures which board a CLI command means when it isn't given
@@ -108,27 +108,21 @@ type MergeSection struct {
 	AICommitMessage *bool `toml:"ai_commit_message"`
 }
 
-// DevcontainerSection augments the loaded devcontainer.json. Mounts and
-// run_args append to whatever the devcontainer.json already declares;
-// container_env merges key-by-key with user values winning over both the
-// project file and the devcontainer.json.
-//
-// DockerSocket and ClaudeConfig toggle host bind mounts on the *built-in*
-// devcontainer only — hand-written devcontainer.json files are unaffected
-// and manage their own mounts. Both default to true when unset.
-//
-// Image likewise only applies to the built-in devcontainer: it replaces the
-// bundled image reference, while a hand-written devcontainer.json keeps
-// whatever image or build it declares. PostStartCommand also applies only
-// there, since a devcontainer.json has its own postStartCommand.
-type DevcontainerSection struct {
-	Image            *string           `toml:"image"`
-	RunArgs          []string          `toml:"run_args"`
-	Mounts           []string          `toml:"mounts"`
-	ContainerEnv     map[string]string `toml:"container_env"`
-	DockerSocket     *bool             `toml:"docker_socket"`
-	ClaudeConfig     *bool             `toml:"claude_config"`
-	PostStartCommand *string           `toml:"post_start_command"`
+// SandboxSection configures the bubblewrap sandbox a session's processes run
+// in. binds and ro_binds append (project entries first), env merges key by
+// key with user values winning, and enabled and nix_develop take the user's
+// value over the project's. Paths may start with ~ and use $VARS.
+type SandboxSection struct {
+	// Enabled defaults to true; false runs sessions directly on the host.
+	Enabled *bool `toml:"enabled"`
+	// NixDevelop is a flake ref ("." for the worktree's flake.nix) whose
+	// devShell every session command runs in.
+	NixDevelop *string `toml:"nix_develop"`
+	// Binds are extra host paths the session may write.
+	Binds []string `toml:"binds"`
+	// ROBinds are paths kept read-only inside a writable bind.
+	ROBinds []string          `toml:"ro_binds"`
+	Env     map[string]string `toml:"env"`
 }
 
 type GitHubSection struct {
@@ -288,7 +282,7 @@ func Load(repoPath string) File {
 // its tasks from there: .vscode/tasks.json is discovered in the subproject,
 // so the label -> port mapping that pairs with it has to come from the same
 // place. Merging rather than replacing keeps repo-wide settings — a root
-// [devcontainer] section, say — applying to every subproject that doesn't
+// [sandbox] section, say — applying to every subproject that doesn't
 // override them. An empty or repo-root-equal projectPath is a no-op.
 func LoadFrom(repoPath, projectPath string) File {
 	out := readProjectAt(repoPath, repoPath)
@@ -360,7 +354,7 @@ func merge(project, user File) File {
 	out.Git = mergeGit(project.Git, user.Git)
 	out.Plans = mergePlans(project.Plans, user.Plans)
 	out.Branches = mergeBranches(project.Branches, user.Branches)
-	out.Devcontainer = mergeDevcontainer(project.Devcontainer, user.Devcontainer)
+	out.Sandbox = mergeSandbox(project.Sandbox, user.Sandbox)
 	out.Errors = mergeErrors(project.Errors, user.Errors)
 	out.DevToolbar = mergeDevToolbar(project.DevToolbar, user.DevToolbar)
 	out.Tasks = mergeTasks(project.Tasks, user.Tasks)
@@ -530,45 +524,28 @@ func mergeGitHub(p, u *GitHubSection) *GitHubSection {
 	return &out
 }
 
-func mergeDevcontainer(p, u *DevcontainerSection) *DevcontainerSection {
+func mergeSandbox(p, u *SandboxSection) *SandboxSection {
 	if p == nil && u == nil {
 		return nil
 	}
-	out := DevcontainerSection{}
-	if p != nil {
-		out.RunArgs = append(out.RunArgs, p.RunArgs...)
-		out.Mounts = append(out.Mounts, p.Mounts...)
-		for k, v := range p.ContainerEnv {
-			if out.ContainerEnv == nil {
-				out.ContainerEnv = map[string]string{}
+	out := SandboxSection{}
+	for _, s := range []*SandboxSection{p, u} {
+		if s == nil {
+			continue
+		}
+		out.Binds = append(out.Binds, s.Binds...)
+		out.ROBinds = append(out.ROBinds, s.ROBinds...)
+		for k, v := range s.Env {
+			if out.Env == nil {
+				out.Env = map[string]string{}
 			}
-			out.ContainerEnv[k] = v
+			out.Env[k] = v
 		}
-		out.Image = p.Image
-		out.DockerSocket = p.DockerSocket
-		out.ClaudeConfig = p.ClaudeConfig
-		out.PostStartCommand = p.PostStartCommand
-	}
-	if u != nil {
-		out.RunArgs = append(out.RunArgs, u.RunArgs...)
-		out.Mounts = append(out.Mounts, u.Mounts...)
-		for k, v := range u.ContainerEnv {
-			if out.ContainerEnv == nil {
-				out.ContainerEnv = map[string]string{}
-			}
-			out.ContainerEnv[k] = v
+		if s.Enabled != nil {
+			out.Enabled = s.Enabled
 		}
-		if u.Image != nil {
-			out.Image = u.Image
-		}
-		if u.DockerSocket != nil {
-			out.DockerSocket = u.DockerSocket
-		}
-		if u.ClaudeConfig != nil {
-			out.ClaudeConfig = u.ClaudeConfig
-		}
-		if u.PostStartCommand != nil {
-			out.PostStartCommand = u.PostStartCommand
+		if s.NixDevelop != nil {
+			out.NixDevelop = s.NixDevelop
 		}
 	}
 	return &out
