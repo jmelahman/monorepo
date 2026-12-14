@@ -28,8 +28,9 @@ Your environment says where you are:
    missing, write a short draft from the repo's README and AGENTS.md
    (`kanban files` can't write it, so put the draft in a ticket's body) and ask
    the user to check it (see "Ask the user").
-2. Read the board: `kanban files show --json` for the columns and lanes,
-   `kanban files list --json`, and `kanban files list --inbox` for the questions
+2. Read the board: `.board/board.json` for the columns, lanes and budgets,
+   `kanban files list --json` for the tickets (`kanban files show <slug>` for
+   one), and `kanban files list --inbox` for the questions
    still open.
 3. See what's running: `kanban job list` and
    `kanban session list --board $KANBAN_BOARD_ID`.

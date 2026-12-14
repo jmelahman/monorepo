@@ -12,6 +12,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -236,4 +237,60 @@ func Available() error {
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// TrustDir marks dir as trusted in the Claude Code config in configDir, so
+// an agent started there without a terminal attached doesn't stop at the
+// folder-trust prompt. Claude Code may rewrite the file at the same moment;
+// the write is a rename, so the file is never left half-written.
+func TrustDir(configDir, dir string) error {
+	path := filepath.Join(configDir, ".claude.json")
+	cfg := map[string]json.RawMessage{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	projects := map[string]map[string]json.RawMessage{}
+	if raw, ok := cfg["projects"]; ok {
+		if err := json.Unmarshal(raw, &projects); err != nil {
+			return fmt.Errorf("%s projects: %w", path, err)
+		}
+	}
+	p := projects[dir]
+	if p == nil {
+		p = map[string]json.RawMessage{}
+	}
+	if string(p["hasTrustDialogAccepted"]) == "true" {
+		return nil
+	}
+	p["hasTrustDialogAccepted"] = json.RawMessage("true")
+	projects[dir] = p
+	raw, err := json.Marshal(projects)
+	if err != nil {
+		return err
+	}
+	cfg["projects"] = raw
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(configDir, ".claude.json.trust-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(out); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

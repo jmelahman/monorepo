@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -38,6 +39,16 @@ func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, comm
 	}
 	if len(command) == 0 {
 		return false, errors.New("no command configured")
+	}
+	if harnessID == "claude" && workDir != "" {
+		// Nobody is at the terminal to answer the folder-trust prompt.
+		if home, err := os.UserHomeDir(); err == nil {
+			if dir, err := sandbox.ClaudeConfigDir(home); err == nil {
+				if err := sandbox.TrustDir(dir, workDir); err != nil {
+					log.Printf("trust %s for claude: %v", workDir, err)
+				}
+			}
+		}
 	}
 	if _, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir); err != nil {
 		return false, err
