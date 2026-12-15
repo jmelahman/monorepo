@@ -4,12 +4,7 @@ import { api, type Board } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
-import {
-  DirectorAgentSwitch,
-  DirectorPanel,
-  type LocalDirectorEntry,
-  useInbox,
-} from "./DirectorDrawer";
+import { DirectorPanel, useInbox } from "./DirectorDrawer";
 import { Overview } from "./Overview/Overview";
 import { SessionView } from "./SessionView";
 import {
@@ -74,6 +69,7 @@ function DesktopStudio({
 }) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [dirOpen, setDirOpen] = useState(() => readJSON(DIRECTOR_OPEN_KEY, true));
+  const [dirMaximized, setDirMaximized] = useState(false);
   const [dock, setDock] = useState<DockMode>(() => readJSON<DockMode>(DOCK_KEY, "right"));
   const [localChosen, setLocalChosen] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
@@ -185,14 +181,30 @@ function DesktopStudio({
     openTicketRequestStore.set(null);
   }, [openRequest]);
 
+  useEffect(() => {
+    if (!dirMaximized) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"]')) return;
+      setDirMaximized(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dirMaximized]);
+
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
   const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
   const isDockedRight = dock === "right";
+  const isDirMaximized = Boolean(director && dirOpen && dirMaximized);
 
   return (
     <div className="flex h-full min-w-0 bg-bg">
-      <div className={`flex min-h-0 min-w-0 flex-1 ${isDockedRight ? "flex-row" : "flex-col"}`}>
+      <div
+        className={`min-h-0 min-w-0 flex-1 ${isDirMaximized ? "hidden" : "flex"} ${
+          isDockedRight ? "flex-row" : "flex-col"
+        }`}
+      >
         <nav
           aria-label="Overview"
           className={`flex min-h-0 flex-col bg-bg ${
@@ -240,7 +252,12 @@ function DesktopStudio({
           director={director}
           withDirector={withDirector}
           open={dirOpen}
-          onOpenChange={setDirOpen}
+          maximized={isDirMaximized}
+          onOpenChange={(next) => {
+            setDirOpen(next);
+            if (!next) setDirMaximized(false);
+          }}
+          onMaximizedChange={setDirMaximized}
           onChoose={setChosen}
           onFocusTicket={focusTicketBySlug}
           hasLabs={hasAnyLabs}
@@ -255,7 +272,9 @@ function DirectorColumn({
   director,
   withDirector,
   open,
+  maximized,
   onOpenChange,
+  onMaximizedChange,
   onChoose,
   onFocusTicket,
   hasLabs,
@@ -263,16 +282,22 @@ function DirectorColumn({
   director: Board;
   withDirector: Board[];
   open: boolean;
+  maximized: boolean;
   onOpenChange: (open: boolean) => void;
+  onMaximizedChange: (maximized: boolean) => void;
   onChoose: (id: number) => void;
   onFocusTicket: (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => void;
   hasLabs: boolean;
 }) {
   const waiting = useInbox(director.id, open).data?.length ?? 0;
-  const [localLog, setLocalLog] = useState<LocalDirectorEntry[]>([]);
+  const [copied, setCopied] = useState(false);
+  const attachCmd = `kanban director attach --board ${director.id}`;
 
-  const appendLog = (entry: Omit<LocalDirectorEntry, "id">) => {
-    setLocalLog((prev) => [...prev, { ...entry, id: `${Date.now()}-${prev.length}` }]);
+  const copyAttachCmd = () => {
+    void navigator.clipboard?.writeText(attachCmd).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
   };
 
   useEffect(() => {
@@ -290,19 +315,14 @@ function DirectorColumn({
   return (
     <aside
       aria-label="Director"
-      className="flex h-full w-[380px] shrink-0 flex-col border-l border-border bg-bg"
+      className={`flex h-full min-w-0 flex-col bg-bg ${
+        maximized ? "flex-1" : "w-[440px] shrink-0 border-l border-border"
+      }`}
     >
-      <div className="flex h-[44px] shrink-0 items-center gap-2.5 border-b border-border pl-5 pr-4">
-        <span className="font-mono text-[12px] uppercase tracking-[0.08em] text-fg">Director</span>
-        <DirectorAgentSwitch
-          boardId={director.id}
-          onSwapped={(next) =>
-            appendLog({
-              you: `switch to ${next === "agy" ? "Antigravity" : "Claude Code"}`,
-              dir: "Picked up from the board, roadmap and brief. Nothing lost.",
-            })
-          }
-        />
+      <div className="flex h-[44px] shrink-0 items-center gap-2 border-b border-border px-4">
+        <span className="shrink-0 font-mono text-[12px] uppercase tracking-[0.08em] text-fg">
+          Director
+        </span>
         {withDirector.length > 1 && (
           <select
             aria-label="Whose director"
@@ -317,21 +337,41 @@ function DirectorColumn({
             ))}
           </select>
         )}
-        <button
-          type="button"
-          className="ml-auto font-mono text-[12px] text-fg-muted hover:text-fg"
-          onClick={() => onOpenChange(false)}
-        >
-          Hide
-        </button>
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center border border-border bg-surface">
+            <code
+              title={attachCmd}
+              className="max-w-[200px] truncate px-2 py-0.5 font-mono text-[11px] text-fg-muted"
+            >
+              {attachCmd}
+            </code>
+            <button
+              type="button"
+              onClick={copyAttachCmd}
+              aria-label="Copy director attach command"
+              className="shrink-0 border-l border-border px-2 py-0.5 font-mono text-[11px] text-fg-muted hover:bg-surface-2 hover:text-fg"
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+          <button
+            type="button"
+            aria-label={maximized ? "Restore director pane" : "Maximize director pane"}
+            className="shrink-0 font-mono text-[12px] text-fg-muted hover:text-fg"
+            onClick={() => onMaximizedChange(!maximized)}
+          >
+            {maximized ? "Restore" : "Maximize"}
+          </button>
+          <button
+            type="button"
+            className="shrink-0 font-mono text-[12px] text-fg-muted hover:text-fg"
+            onClick={() => onOpenChange(false)}
+          >
+            Hide
+          </button>
+        </div>
       </div>
-      <DirectorPanel
-        boardId={director.id}
-        localLog={localLog}
-        onAppendLog={appendLog}
-        onFocusTicket={onFocusTicket}
-        hasLabs={hasLabs}
-      />
+      <DirectorPanel boardId={director.id} onFocusTicket={onFocusTicket} hasLabs={hasLabs} />
     </aside>
   );
 }
