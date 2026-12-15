@@ -1,7 +1,7 @@
 {
   "title": "Set the board's director budget and lanes",
-  "column": "Backlog",
-  "rank": 2.5,
+  "column": "Done",
+  "rank": 3,
   "labels": [
     "Tech"
   ],
@@ -40,8 +40,15 @@
       "actor": "jamison",
       "kind": "answered",
       "to": "Yes, use those"
+    },
+    {
+      "at": "2026-12-15T02:41:53Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Done"
     }
   ],
   "created": "2026-12-14T22:06:52Z",
-  "updated": "2026-12-15T02:41:08Z"
+  "updated": "2026-12-15T02:41:53Z"
 }

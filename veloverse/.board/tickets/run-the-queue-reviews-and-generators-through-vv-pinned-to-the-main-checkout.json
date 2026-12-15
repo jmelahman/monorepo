@@ -1,0 +1,20 @@
+{
+  "title": "Run the queue, reviews and generators through vv, pinned to the main checkout",
+  "column": "Backlog",
+  "rank": 3.25,
+  "lane": "Tech",
+  "labels": [
+    "Tech"
+  ],
+  "body": "**Why:** there is no /workspace on the host. Inside vv, `/workspace` is whichever checkout vv was started from, and `/workspace/ue/scripts` follows it. So a queue runner or editor started from a worktree runs that worktree's scripts, not master's. veloverse/AGENTS.md still reads as if everything runs in the container (found by the post-merge check, 15 Dec).\n\n**What:**\n- `oc_queue.sh`, `oc_watch.sh` and `oc_supervisor.sh` refuse to run outside vv (`[[ ${VV_SANDBOX:-} ]]` or the equivalent) and pin `VV_WORKSPACE` to the main checkout.\n- Update veloverse/AGENTS.md (\"Building the world\", \"Working fast\", Lint): prefix the commands with `vv`, say which checkout steps run from, and explain how to run ruff on NixOS (add ruff to the flake or a devShell, since uvx's ruff wheel won't start on NixOS outside vv).\n- Don't change the generators' paths.\n\n**Done when:** `vv scripts/oc_queue.sh list` works, running it outside vv exits with a clear message, and AGENTS.md matches.",
+  "history": [
+    {
+      "at": "2026-12-15T02:44:07Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:44:07Z",
+  "updated": "2026-12-15T02:44:18Z"
+}

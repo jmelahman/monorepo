@@ -1,7 +1,7 @@
 {
   "title": "Plan the Life lane: traffic, boats, birds, sheep, people, wind",
-  "column": "Backlog",
-  "rank": 6,
+  "column": "In Progress",
+  "rank": 2,
   "labels": [
     "Life"
   ],
@@ -12,8 +12,15 @@
       "actor": "director",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T02:41:48Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "In Progress"
     }
   ],
   "created": "2026-12-14T22:06:38Z",
-  "updated": "2026-12-14T22:06:38Z"
+  "updated": "2026-12-15T02:41:48Z"
 }

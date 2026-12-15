@@ -1,0 +1,20 @@
+{
+  "title": "Keep the Unreal DDC out of the repo checkout",
+  "column": "Backlog",
+  "rank": 2.5,
+  "lane": "Tech",
+  "labels": [
+    "Tech"
+  ],
+  "body": "**Why:** ue_run.sh, bench.sh, ride.sh, ride_test.sh, package.sh, coast_ride.sh, editor.sh, job.sh, play.sh and ride_bench.sh set `UE-LocalDataCachePath=/workspace/ddc`. Inside vv that's `\u003ccheckout\u003e/ddc`, which isn't gitignored. That means one multi-GB cache per worktree, and it could get swept into a commit (found by the post-merge check, 15 Dec).\n\n**What:** point every script at `/workspace/ue/ddc` (that is, `$VV_UE/ddc`, where the plan put the DDC), and gitignore `/ddc` and `/ue` at the veloverse root as a guard. Check whether a `ddc/` already exists in any checkout or worktree, and report its size; don't delete it.\n\n**Done when:** a grep finds no `/workspace/ddc`, the ignore rules are in place, and a probe through `ue_run.sh` inside vv shows the DDC path in its log.",
+  "history": [
+    {
+      "at": "2026-12-15T02:44:07Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:44:07Z",
+  "updated": "2026-12-15T02:44:18Z"
+}

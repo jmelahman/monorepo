@@ -31,6 +31,11 @@
       "at": "2026-12-15T01:09:09Z",
       "author": "director",
       "text": "Director: master now contains kanban/opencycle/unreal-cont (8c4801d1 is an ancestor of 420957e9). Still open: plans/ (gitignored) isn't in the main checkout yet. Only roadmap.md, aaa-gap-review.md and the storybook images are in ~/code/worktrees/opencycle/unreal-cont/veloverse/plans. I'm checking lint and tests on master in a separate ticket. Workers now start from current code, so I've begun handing out work."
+    },
+    {
+      "at": "2026-12-15T02:43:33Z",
+      "author": "director",
+      "text": "Director: the user copied plans/ into the main checkout at veloverse/plans, and I stopped the stale session 257. Closed."
     }
   ],
   "history": [
@@ -60,5 +65,5 @@
     }
   ],
   "created": "2026-12-14T22:06:37Z",
-  "updated": "2026-12-15T01:09:09Z"
+  "updated": "2026-12-15T02:43:33Z"
 }

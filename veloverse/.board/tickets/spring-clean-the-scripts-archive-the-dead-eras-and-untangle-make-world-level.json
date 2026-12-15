@@ -1,19 +1,33 @@
 {
   "title": "Spring-clean the scripts: archive the dead eras and untangle make_world_level",
-  "column": "Backlog",
-  "rank": 6.5,
+  "column": "In Progress",
+  "rank": 3,
   "labels": [
     "Tech"
   ],
   "body": "**What:** move the roughly 40 scripts the daily pipeline can't reach to `scripts/archive/`, and keep the kit builders in `scripts/kits/`. Move the functions `make_world_level` still uses out of `make_climb`, `make_world` and `island_world`. Leave `make_trial_world.py` and `trial_world.py` alone.\n\n**Done when:** a regenerated `ride_hub/` matches the old one byte for byte (or within a numeric tolerance), and ruff and pytest pass.",
+  "notes": [
+    {
+      "at": "2026-12-15T02:41:53Z",
+      "author": "director",
+      "text": "Director: next to start (the user asked for it, 15 Dec). It takes the slot that the lint-and-tests check frees up, since that check is small and both are capped at 2 sessions."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-14T22:06:38Z",
       "actor": "director",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T02:44:14Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "In Progress"
     }
   ],
   "created": "2026-12-14T22:06:38Z",
-  "updated": "2026-12-14T22:06:46Z"
+  "updated": "2026-12-15T02:44:14Z"
 }
