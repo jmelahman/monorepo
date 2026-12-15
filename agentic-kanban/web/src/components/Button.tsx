@@ -17,7 +17,7 @@ const BASE =
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    "bg-primary-bg border-primary-bg text-primary-fg font-medium hover:bg-primary-hover hover:border-primary-hover",
+    "bg-primary-bg border-primary-bg text-primary-fg font-medium enabled:hover:bg-primary-hover enabled:hover:border-primary-hover",
   secondary: "bg-surface-2 border-border-strong text-fg hover:bg-surface-3",
   neutral: "bg-surface-2 border-border-strong text-fg hover:bg-surface-3",
   danger: "bg-danger-bg border-danger-border text-danger hover:bg-danger-border hover:text-fg",

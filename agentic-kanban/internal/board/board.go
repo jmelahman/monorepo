@@ -111,10 +111,11 @@ type Ticket struct {
 
 // Question is a decision put to the user.
 type Question struct {
-	Question string    `json:"question"`
-	Options  []string  `json:"options,omitempty"`
-	Answer   string    `json:"answer,omitempty"`
-	Asked    time.Time `json:"asked"`
+	Question    string    `json:"question"`
+	Options     []string  `json:"options,omitempty"`
+	Recommended string    `json:"recommended,omitempty"`
+	Answer      string    `json:"answer,omitempty"`
+	Asked       time.Time `json:"asked"`
 }
 
 // Note is a comment on a ticket. A note pinned to a picture names the

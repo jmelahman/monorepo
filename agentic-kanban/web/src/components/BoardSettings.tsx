@@ -238,7 +238,7 @@ function BoardDirectorEditor({ boardId, active }: { boardId: number; active: boo
               onChange={(e) => setAutocompactTokens(Math.max(100000, Number(e.target.value)))}
             />
             <span className="text-xs text-fg-muted">
-              Claude Code only — Antigravity has no CLI autocompact limit flag. Saved to{" "}
+              Claude Code only. Antigravity has no auto-compact limit. Saved to{" "}
               <span className="font-mono">.board/board.json</span>; takes effect on next director
               start.
             </span>
@@ -251,8 +251,8 @@ function BoardDirectorEditor({ boardId, active }: { boardId: number; active: boo
               size="lg"
               disabled={!dirty || saveMut.isPending}
               pending={saveMut.isPending}
-              idleLabel="save director settings"
-              pendingLabel="saving…"
+              idleLabel="Save changes"
+              pendingLabel="Saving…"
               onClick={() => saveMut.mutate()}
             />
           </div>
@@ -360,7 +360,7 @@ export function BoardSettings({
 
   return (
     <Modal open={open} onClose={onClose} title="Board settings" busy={busy}>
-      <div className="flex border-b border-border text-sm">
+      <div className="flex flex-nowrap gap-x-4 overflow-x-auto border-b border-border px-6 text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <Tab active={tab === "general"} onClick={() => setTab("general")} label="general" />
         <Tab active={tab === "director"} onClick={() => setTab("director")} label="director" />
         <Tab active={tab === "git"} onClick={() => setTab("git")} label="git" />
@@ -527,7 +527,7 @@ export function BoardSettings({
         {tab !== "danger" && tab !== "env" && tab !== "director" && (
           <div className="mt-auto flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-              cancel
+              Cancel
             </Button>
             <Button
               type="submit"
@@ -535,8 +535,8 @@ export function BoardSettings({
               size="lg"
               disabled={!dirty || !valid || busy}
               pending={updateMut.isPending}
-              idleLabel="save"
-              pendingLabel="saving…"
+              idleLabel="Save changes"
+              pendingLabel="Saving…"
             />
           </div>
         )}

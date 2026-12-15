@@ -39,12 +39,13 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 
 // InboxItem is a question waiting on the user.
 type InboxItem struct {
-	Slug     string    `json:"slug"`
-	Title    string    `json:"title"`
-	Column   string    `json:"column"`
-	Question string    `json:"question"`
-	Options  []string  `json:"options,omitempty"`
-	Asked    time.Time `json:"asked"`
+	Slug        string    `json:"slug"`
+	Title       string    `json:"title"`
+	Column      string    `json:"column"`
+	Question    string    `json:"question"`
+	Options     []string  `json:"options,omitempty"`
+	Recommended string    `json:"recommended,omitempty"`
+	Asked       time.Time `json:"asked"`
 }
 
 // boardInbox lists a board's unanswered questions, oldest first:
@@ -67,7 +68,8 @@ func (h *handlers) boardInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, InboxItem{
 			Slug: t.Slug, Title: t.Title, Column: t.Column,
-			Question: t.NeedsUser.Question, Options: t.NeedsUser.Options, Asked: t.NeedsUser.Asked,
+			Question: t.NeedsUser.Question, Options: t.NeedsUser.Options,
+			Recommended: t.NeedsUser.Recommended, Asked: t.NeedsUser.Asked,
 		})
 	}
 	// Oldest first: the director has waited longest on those.

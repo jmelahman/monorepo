@@ -212,7 +212,7 @@ export function BoardTree({
       <button
         type="button"
         onClick={cycleTreeFilter}
-        title={`${TREE_FILTER_LABEL[treeFilter]} — click for ${TREE_FILTER_LABEL[nextTreeFilter].toLowerCase()}`}
+        title={`${TREE_FILTER_LABEL[treeFilter]}. Click for ${TREE_FILTER_LABEL[nextTreeFilter].toLowerCase()}.`}
         aria-label={`Ticket filter: ${TREE_FILTER_LABEL[treeFilter].toLowerCase()}`}
         data-tree-filter={treeFilter}
         className={`ml-1 ${toggleCls(treeFilter !== "all")}`}

@@ -225,21 +225,25 @@ export function PhoneStudio({
             )}
 
             <div className="mt-auto grid gap-2">
-              {(current.options ?? []).map((opt, idx) => (
-                <button
-                  key={opt}
-                  type="button"
-                  disabled={answerMut.isPending}
-                  onClick={() => answerMut.mutate({ slug: current.slug, answer: opt })}
-                  className={`min-h-[48px] border px-4 text-left text-sm disabled:opacity-50 ${
-                    idx === 0
-                      ? "border-primary-bg bg-primary-bg font-medium text-primary-fg hover:bg-primary-hover"
-                      : "border-border-strong bg-surface-2 text-fg hover:bg-surface-3"
-                  }`}
-                >
-                  {opt}
-                </button>
-              ))}
+              {(current.options ?? []).map((opt) => {
+                const isRecommended = current.recommended != null && current.recommended === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={answerMut.isPending}
+                    onClick={() => answerMut.mutate({ slug: current.slug, answer: opt })}
+                    className="flex min-h-[48px] items-center justify-between gap-2 border border-border-strong bg-transparent px-4 text-left text-sm text-fg transition-colors hover:border-accent-500 hover:bg-accent-500/10 focus-visible:border-accent-500 disabled:opacity-50"
+                  >
+                    <span>{opt}</span>
+                    {isRecommended && (
+                      <span className="shrink-0 font-mono text-[11px] text-accent-500">
+                        Recommended
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => {

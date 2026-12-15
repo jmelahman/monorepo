@@ -197,45 +197,45 @@ export function AppSettings({
 
   return (
     <Modal open={open} onClose={onClose} title="Settings" busy={busy}>
-      <div className="flex flex-wrap gap-x-4 border-b border-border px-6">
+      <div className="flex flex-nowrap gap-x-2.5 overflow-x-auto border-b border-border px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {hasDirector && (
           <Tab
             active={tab === "studio"}
             onClick={() => setTab("studio")}
             label="director"
-            className="text-[11px]"
+            className="text-[10.5px] tracking-[0.04em]"
           />
         )}
         <Tab
           active={tab === "general"}
           onClick={() => setTab("general")}
           label="general"
-          className="text-[11px]"
+          className="text-[10.5px] tracking-[0.04em]"
         />
         <Tab
           active={tab === "appearance"}
           onClick={() => setTab("appearance")}
           label="appearance"
-          className="text-[11px]"
+          className="text-[10.5px] tracking-[0.04em]"
         />
         <Tab
           active={tab === "notifications"}
           onClick={() => setTab("notifications")}
           label="notifications"
-          className="text-[11px]"
+          className="text-[10.5px] tracking-[0.04em]"
         />
         <Tab
           active={tab === "shortcuts"}
           onClick={() => setTab("shortcuts")}
           label="shortcuts"
-          className="text-[11px]"
+          className="text-[10.5px] tracking-[0.04em]"
         />
         {devToolbarEnabled && (
           <Tab
             active={tab === "developer"}
             onClick={() => setTab("developer")}
             label="developer"
-            className="text-[11px]"
+            className="text-[10.5px] tracking-[0.04em]"
           />
         )}
       </div>
@@ -360,7 +360,7 @@ export function AppSettings({
                     className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
                   />
                   <div className="text-[12px] text-fg-muted">
-                    Claude Code only — Antigravity has no CLI autocompact limit flag. Saved to{" "}
+                    Claude Code only. Antigravity has no auto-compact limit. Saved to{" "}
                     <span className="font-mono">.board/board.json</span>; takes effect on next
                     director start.
                   </div>
@@ -521,7 +521,7 @@ export function AppSettings({
         )}
         <div className="mt-auto flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-            cancel
+            Cancel
           </Button>
           <Button
             type="submit"
@@ -529,8 +529,8 @@ export function AppSettings({
             size="lg"
             disabled={!dirty || busy}
             pending={updateMut.isPending}
-            idleLabel="save"
-            pendingLabel="saving…"
+            idleLabel="Save changes"
+            pendingLabel="Saving…"
           />
         </div>
       </form>

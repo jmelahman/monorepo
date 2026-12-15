@@ -232,6 +232,7 @@ export type InboxItem = {
   column: string;
   question: string;
   options?: string[];
+  recommended?: string;
   asked: string;
 };
 
@@ -255,6 +256,7 @@ export type FileNote = {
 export type FileQuestion = {
   question: string;
   options?: string[];
+  recommended?: string;
   answer?: string;
   asked: string;
 };

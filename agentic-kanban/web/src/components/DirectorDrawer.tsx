@@ -206,17 +206,23 @@ function NeedsYouRow({
       <div className="text-fg">{item.question}</div>
       {options.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 pt-0.5">
-          {options.map((opt, idx) => (
-            <Button
-              key={opt}
-              size="sm"
-              variant={idx === 0 ? "primary" : "neutral"}
-              disabled={busy}
-              onClick={() => onAnswer(opt)}
-            >
-              {opt}
-            </Button>
-          ))}
+          {options.map((opt) => {
+            const isRecommended = item.recommended != null && item.recommended === opt;
+            return (
+              <button
+                key={opt}
+                type="button"
+                disabled={busy}
+                onClick={() => onAnswer(opt)}
+                className="inline-flex items-center gap-1.5 border border-border-strong bg-transparent px-2.5 py-1 text-xs text-fg transition-[color,background-color,border-color,transform] duration-150 ease-(--ease-out) enabled:hover:border-accent-500 enabled:hover:bg-accent-500/10 focus-visible:border-accent-500 enabled:active:scale-[0.97] motion-reduce:enabled:active:scale-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span>{opt}</span>
+                {isRecommended && (
+                  <span className="font-mono text-[10px] text-accent-500">Recommended</span>
+                )}
+              </button>
+            );
+          })}
           {hasStills && hasLabs && (
             <Button
               size="sm"
