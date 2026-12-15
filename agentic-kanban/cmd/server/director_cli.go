@@ -422,8 +422,42 @@ only you can decide. Its budgets are board.json's "director" settings.`,
 	}
 	screen.Flags().IntVar(&screenLines, "lines", 40, "How many lines")
 
-	parent.AddCommand(status, start, pause, resume, stop, send, logCmd, screen)
+	var detachKeys string
+	attach := &cobra.Command{
+		Use:   "attach",
+		Short: "Attach your terminal to the director's agent",
+		Long: `Attach your terminal to the board's director PTY at full terminal size.
+If the director is not running, it is started first. Press the detach keys
+(default ctrl-p,ctrl-q) to detach while leaving the director running.`,
+		Example: `  kanban director attach
+  kanban director attach --board 1`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			url := resolveURL(cmd, serverURL)
+			id, err := resolveDirectorBoard(cmd.Context(), url, boardID)
+			if err != nil {
+				return err
+			}
+			return runDirectorAttach(cmd.Context(), url, cmd.OutOrStdout(), id, detachKeys)
+		},
+	}
+	attach.Flags().StringVar(&detachKeys, "detach-keys", defaultDetachKeys, "Key sequence to detach without stopping the director (e.g. ctrl-p,ctrl-q or ctrl-])")
+
+	parent.AddCommand(status, start, pause, resume, stop, attach, send, logCmd, screen)
 	return parent
+}
+
+// resolveDirectorBoard picks the board for director commands that can infer it:
+// --board, then $KANBAN_BOARD_ID, then board.default / current git repo.
+func resolveDirectorBoard(ctx context.Context, url string, flagID int64) (int64, error) {
+	if id, err := envBoard(flagID); err == nil {
+		return id, nil
+	}
+	ident, err := resolveBoardIdent(ctx, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	return parseInt64(ident, "board id")
 }
 
 func printDirector(w io.Writer, st client.DirectorStatus) {

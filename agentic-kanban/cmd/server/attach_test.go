@@ -518,3 +518,137 @@ func TestRunTicketAttachNeedsTTY(t *testing.T) {
 		t.Errorf("bad detach keys: err = %v", err)
 	}
 }
+
+func TestDirectorWSURL(t *testing.T) {
+	gotURL, gotOrigin, err := directorWSURL("http://localhost:7474", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotURL != "ws://localhost:7474/ws/boards/5/director" || gotOrigin != "http://localhost:7474" {
+		t.Errorf("got (%q, %q)", gotURL, gotOrigin)
+	}
+	gotURL, gotOrigin, err = directorWSURL("https://kanban.example.com/prefix/", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotURL != "wss://kanban.example.com/prefix/ws/boards/2/director" || gotOrigin != "https://kanban.example.com" {
+		t.Errorf("got (%q, %q)", gotURL, gotOrigin)
+	}
+}
+
+func TestAttachDirectorEchoAndDetach(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		path string
+	)
+	srv := wsServer(t, func(r *http.Request, conn *websocket.Conn) {
+		mu.Lock()
+		path = r.URL.Path
+		mu.Unlock()
+		_ = conn.WriteMessage(websocket.BinaryMessage, []byte("director-ready"))
+		for {
+			mt, data, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if mt == websocket.BinaryMessage {
+				_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte("dir:"), data...))
+			}
+		}
+	})
+
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { inW.Close() })
+	var out syncBuffer
+	resize := make(chan struct{}, 1)
+	size := func() (int, int, bool) { return 120, 40, true }
+	done := make(chan attachOutcome, 1)
+	go func() {
+		d, err := attachDirector(t.Context(), srv.URL, 3, []byte{0x10, 0x11}, inR, &out, size, resize)
+		done <- attachOutcome{d, err}
+	}()
+
+	waitFor(t, "director ready", func() bool { return strings.Contains(out.String(), "director-ready") })
+	mu.Lock()
+	gotPath := path
+	mu.Unlock()
+	if gotPath != "/ws/boards/3/director" {
+		t.Errorf("path = %q, want /ws/boards/3/director", gotPath)
+	}
+
+	if _, err := inW.Write([]byte("hi\x10\x11")); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	if !res.detached || res.err != nil {
+		t.Fatalf("outcome = %+v, want detached=true err=nil", res)
+	}
+}
+
+func TestEnsureRunningDirector(t *testing.T) {
+	t.Run("starts_when_stopped", func(t *testing.T) {
+		var starts int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/boards/4/director":
+				_ = json.NewEncoder(w).Encode(map[string]any{"board_id": 4, "running": false})
+			case r.Method == http.MethodPost && r.URL.Path == "/api/boards/4/director/start":
+				starts++
+				_ = json.NewEncoder(w).Encode(map[string]any{"board_id": 4, "running": true})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		var out bytes.Buffer
+		if err := ensureRunningDirector(t.Context(), client.New(srv.URL, nil), &out, 4); err != nil {
+			t.Fatal(err)
+		}
+		if starts != 1 || !strings.Contains(out.String(), "starting director for board #4") {
+			t.Errorf("starts=%d out=%q", starts, out.String())
+		}
+	})
+
+	t.Run("skips_start_when_already_running", func(t *testing.T) {
+		var starts int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/boards/4/director":
+				_ = json.NewEncoder(w).Encode(map[string]any{"board_id": 4, "running": true})
+			case r.Method == http.MethodPost && r.URL.Path == "/api/boards/4/director/start":
+				starts++
+				_ = json.NewEncoder(w).Encode(map[string]any{"board_id": 4, "running": true})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		var out bytes.Buffer
+		if err := ensureRunningDirector(t.Context(), client.New(srv.URL, nil), &out, 4); err != nil {
+			t.Fatal(err)
+		}
+		if starts != 0 || out.Len() != 0 {
+			t.Errorf("starts=%d out=%q", starts, out.String())
+		}
+	})
+}
+
+func TestRunDirectorAttachNeedsTTY(t *testing.T) {
+	restore := stdinIsTerminal
+	stdinIsTerminal = func() bool { return false }
+	t.Cleanup(func() { stdinIsTerminal = restore })
+
+	var out bytes.Buffer
+	err := runDirectorAttach(t.Context(), "http://127.0.0.1:1", &out, 1, defaultDetachKeys)
+	if err == nil || !strings.Contains(err.Error(), "interactive terminal") {
+		t.Errorf("err = %v", err)
+	}
+	err = runDirectorAttach(t.Context(), "http://127.0.0.1:1", &out, 1, "ctrl-1")
+	if err == nil || !strings.Contains(err.Error(), "detach keys") {
+		t.Errorf("bad detach keys: err = %v", err)
+	}
+}

@@ -46,6 +46,16 @@ kanban
 │   ├── log            Print a job's log
 │   ├── wait           Wait for a job and exit with its code
 │   └── cancel         Stop a job
+├── director
+│   ├── status         Show whether the director runs, and its budgets
+│   ├── start          Start the director, resuming its conversation
+│   ├── pause          Pause the director until resumed
+│   ├── resume         Resume a paused director
+│   ├── stop           Stop the director and turn it off
+│   ├── attach         Attach your terminal to the director's agent
+│   ├── send           Tell the director something
+│   ├── log            Print the director's last messages
+│   └── screen         Print the bottom of the director's terminal
 ├── config
 │   ├── list           List settings
 │   ├── get            Print one setting
@@ -452,6 +462,27 @@ kanban job cancel 12
 | `job cancel <id>`           | Stops a queued or running job. |
 
 The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
+
+## `director`
+
+Controls a board's director agent. Pass `--board <id>` (or rely on `$KANBAN_BOARD_ID`; `director attach` also falls back to `board.default` or the current repo).
+
+### `director attach`
+
+```sh
+kanban director attach [--board <id>] [--detach-keys <keys>]
+```
+
+Connects your terminal to the director's PTY at full terminal size — the same terminal the web UI shows. If the director isn't running, it is started first.
+
+Press `Ctrl+P` then `Ctrl+Q` to detach. The director keeps running in the background. Change the keys with `--detach-keys` (e.g. `ctrl-]`).
+
+| Flag            | Default          | Description |
+| --------------- | ---------------- | ----------- |
+| `--board`       | `$KANBAN_BOARD_ID` or repo board | Board ID. |
+| `--detach-keys` | `ctrl-p,ctrl-q`  | Keys that detach without stopping the director. |
+
+Other subcommands: `status`, `start`, `pause`, `resume`, `stop`, `send <text>...`, `log [-n N]`, and `screen [--lines N]`.
 
 ## `config`
 

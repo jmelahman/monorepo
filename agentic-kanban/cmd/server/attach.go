@@ -147,10 +147,9 @@ func withRawTerminal(fd int, fn func() error) error {
 	return fn()
 }
 
-// sessionWSURL turns the server base URL into the WebSocket URL for a
-// session's PTY (kind "agent") or shell (kind "shell") stream, plus the
-// Origin the server's same-origin check expects.
-func sessionWSURL(serverURL string, sessionID int64, kind string) (wsURL, origin string, err error) {
+// wsPathURL turns the server base URL into a WebSocket URL for wsPath, plus
+// the Origin the server's same-origin check expects.
+func wsPathURL(serverURL, wsPath string) (wsURL, origin string, err error) {
 	u, err := url.Parse(serverURL)
 	if err != nil {
 		return "", "", fmt.Errorf("server url: %w", err)
@@ -167,20 +166,106 @@ func sessionWSURL(serverURL string, sessionID int64, kind string) (wsURL, origin
 	if u.Host == "" {
 		return "", "", fmt.Errorf("server url %q: missing host", serverURL)
 	}
-	path := "pty"
-	if kind == "shell" {
-		path = "shell"
-	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/ws/sessions/" + strconv.FormatInt(sessionID, 10) + "/" + path
+	u.Path = strings.TrimRight(u.Path, "/") + wsPath
 	u.RawQuery, u.Fragment = "", ""
 	return u.String(), httpScheme + "://" + u.Host, nil
 }
 
-// attachSession runs the attach loop: stdin bytes go to the session as
-// binary frames (minus the detach sequence), frames from the session are
-// written to out verbatim, and a JSON resize control frame is sent on
-// connect and whenever resize fires. Returns detached=true when the detach
-// sequence ended it, false when the remote side closed the stream.
+// sessionWSURL turns the server base URL into the WebSocket URL for a
+// session's PTY (kind "agent") or shell (kind "shell") stream, plus the
+// Origin the server's same-origin check expects.
+func sessionWSURL(serverURL string, sessionID int64, kind string) (wsURL, origin string, err error) {
+	path := "pty"
+	if kind == "shell" {
+		path = "shell"
+	}
+	return wsPathURL(serverURL, "/ws/sessions/"+strconv.FormatInt(sessionID, 10)+"/"+path)
+}
+
+// directorWSURL turns the server base URL into the WebSocket URL for a
+// board's director PTY stream, plus the Origin the server expects.
+func directorWSURL(serverURL string, boardID int64) (wsURL, origin string, err error) {
+	return wsPathURL(serverURL, "/ws/boards/"+strconv.FormatInt(boardID, 10)+"/director")
+}
+
+// runDirectorAttach ensures the board's director is running, then attaches
+// the calling terminal to its PTY at full size. Detaching leaves the director
+// running.
+func runDirectorAttach(ctx context.Context, serverURL string, out io.Writer, boardID int64, detachKeys string) error {
+	seq, err := parseDetachKeys(detachKeys)
+	if err != nil {
+		return err
+	}
+	if !stdinIsTerminal() {
+		return errors.New("attach needs an interactive terminal on stdin and stdout")
+	}
+	if err := ensureRunningDirector(ctx, client.New(serverURL, nil), out, boardID); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "attaching to the director for board #%d; press %s to detach\n", boardID, detachKeys)
+
+	resize, stopResize := notifyResize()
+	defer stopResize()
+	fd := int(os.Stdin.Fd())
+	size := func() (int, int, bool) {
+		cols, rows, err := term.GetSize(fd)
+		return cols, rows, err == nil
+	}
+
+	var detached bool
+	err = withRawTerminal(fd, func() error {
+		var aerr error
+		detached, aerr = attachDirector(ctx, serverURL, boardID, seq, os.Stdin, os.Stdout, size, resize)
+		return aerr
+	})
+	// The PTY stream leaves the cursor wherever the remote left it; start
+	// the wrap-up on a fresh line.
+	fmt.Fprintln(out)
+	if err != nil {
+		return err
+	}
+	if detached {
+		fmt.Fprintf(out, "detached from board #%d director; it keeps running. Reattach with: kanban director attach --board %d\n", boardID, boardID)
+	} else {
+		fmt.Fprintf(out, "board #%d director ended\n", boardID)
+	}
+	return nil
+}
+
+// ensureRunningDirector starts the board's director if it isn't already running.
+func ensureRunningDirector(ctx context.Context, c *client.Client, out io.Writer, boardID int64) error {
+	st, err := c.Director(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if st.Running {
+		return nil
+	}
+	fmt.Fprintf(out, "starting director for board #%d...\n", boardID)
+	st, err = c.StartDirector(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if !st.Running {
+		return fmt.Errorf("board #%d director is not running", boardID)
+	}
+	return nil
+}
+
+// attachDirector runs the attach loop against a board director's WebSocket PTY.
+func attachDirector(
+	ctx context.Context, serverURL string, boardID int64, detach []byte,
+	in io.Reader, out io.Writer, size func() (cols, rows int, ok bool), resize <-chan struct{},
+) (detached bool, err error) {
+	wsURL, origin, err := directorWSURL(serverURL, boardID)
+	if err != nil {
+		return false, err
+	}
+	return attachWS(ctx, wsURL, origin, detach, in, out, size, resize)
+}
+
+// attachSession runs the attach loop against a session's PTY or shell WebSocket.
 func attachSession(
 	ctx context.Context, serverURL string, sessionID int64, kind string, detach []byte,
 	in io.Reader, out io.Writer, size func() (cols, rows int, ok bool), resize <-chan struct{},
@@ -189,6 +274,18 @@ func attachSession(
 	if err != nil {
 		return false, err
 	}
+	return attachWS(ctx, wsURL, origin, detach, in, out, size, resize)
+}
+
+// attachWS runs the attach loop: stdin bytes go to the PTY as binary frames
+// (minus the detach sequence), frames from the PTY are written to out verbatim,
+// and a JSON resize control frame is sent on connect and whenever resize fires.
+// Returns detached=true when the detach sequence ended it, false when the remote
+// side closed the stream.
+func attachWS(
+	ctx context.Context, wsURL, origin string, detach []byte,
+	in io.Reader, out io.Writer, size func() (cols, rows int, ok bool), resize <-chan struct{},
+) (detached bool, err error) {
 	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL, http.Header{"Origin": {origin}})
 	if err != nil {
 		if resp != nil {
