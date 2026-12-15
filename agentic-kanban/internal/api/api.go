@@ -1,18 +1,17 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
-	"github.com/jmelahman/local-preview/orchestrator"
-
+	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
-	"github.com/jmelahman/kanban/internal/metrics"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
-	"github.com/jmelahman/kanban/internal/releases"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/tasks"
 	"github.com/jmelahman/kanban/web"
@@ -26,28 +25,35 @@ type BuildInfo struct {
 // Deps wires together the dependencies for the HTTP layer.
 type Deps struct {
 	Store    *db.Store
-	Docker   *docker.Client
 	Sessions *session.Manager
 	Hooks    *hooks.Runner
 	Config   *config.Config
 	Bus      *EventBus
 	Build    BuildInfo
 	Reporter *errreport.Reporter
-	// Previews is the embedded local-preview orchestrator; nil when it
-	// failed to start (endpoints report unavailable).
-	Previews *orchestrator.Orchestrator
 	// Push sends Web Push notifications; nil builds one over Store.
 	Push *push.Service
-	// Releases keeps release reminders and runs; nil means endpoints report
-	// unavailable.
-	Releases *releases.Service
+	// Jobs is the job queue; nil leaves the /api/jobs routes out.
+	Jobs *jobs.Queue
+	// Director runs the boards' directors; nil leaves their routes out.
+	Director *director.Director
+	// Kick asks for a board's files to be synced soon, after a route edits
+	// them; nil waits for the syncer's own pass.
+	Kick func(boardID int64)
+	// Sync carries a board's files to the database now, for a lookup that
+	// can't wait for the syncer's next pass; nil skips it.
+	Sync func(ctx context.Context, boardID int64) error
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
 func NewMux(d Deps) http.Handler {
 	mux := http.NewServeMux()
 
-	taskRunner := tasks.NewRunner(d.Store, d.Docker, d.Hooks)
+	var sandboxes tasks.Sandboxes
+	if d.Sessions != nil {
+		sandboxes = d.Sessions
+	}
+	taskRunner := tasks.NewRunner(d.Store, sandboxes, d.Hooks)
 	bus := d.Bus
 	if bus == nil {
 		bus = NewEventBus()
@@ -66,7 +72,6 @@ func NewMux(d Deps) http.Handler {
 	h := &handlers{
 		push:     pushSvc,
 		store:    d.Store,
-		docker:   d.Docker,
 		sessions: d.Sessions,
 		hooks:    d.Hooks,
 		config:   d.Config,
@@ -74,13 +79,61 @@ func NewMux(d Deps) http.Handler {
 		bus:      bus,
 		build:    d.Build,
 		reporter: d.Reporter,
-		previews: d.Previews,
-		releases: d.Releases,
+		jobs:     d.Jobs,
+		director: d.Director,
+		feed:     activity.New(),
+		kick:     d.Kick,
+		sync:     d.Sync,
 	}
+	h.feed.Slug = func(ticketID int64) string {
+		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
+			return t.Slug
+		}
+		return ""
+	}
+	bus.OnEvent(h.feed.Observe)
 
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /api/health", h.health)
 	mux.HandleFunc("GET /api/version", h.version)
+
+	if d.Jobs != nil {
+		mux.HandleFunc("POST /api/jobs", h.submitJob)
+		mux.HandleFunc("GET /api/jobs", h.listJobs)
+		mux.HandleFunc("GET /api/jobs/{id}", h.getJob)
+		mux.HandleFunc("GET /api/jobs/{id}/log", h.jobLog)
+		mux.HandleFunc("GET /api/jobs/{id}/wait", h.waitJob)
+		mux.HandleFunc("POST /api/jobs/{id}/cancel", h.cancelJob)
+		mux.HandleFunc("GET /api/jobs/{id}/outputs/{n}", h.jobOutput)
+		mux.HandleFunc("POST /api/boards/{id}/labs/{name}/run", h.runLab)
+	}
+
+	mux.HandleFunc("GET /api/boards/{id}/inbox", h.boardInbox)
+	mux.HandleFunc("GET /api/boards/{id}/progress", h.boardProgress)
+	mux.HandleFunc("GET /api/boards/{id}/labs", h.listLabs)
+	mux.HandleFunc("GET /api/boards/{id}/files/{slug}", h.getFileTicket)
+	mux.HandleFunc("GET /api/boards/{id}/files/{slug}/attachments/{n}", h.getFileAttachment)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/answer", h.answerQuestion)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/note", h.addFileNote)
+	mux.HandleFunc("GET /api/boards/{id}/wait", h.waitActivity)
+	mux.HandleFunc("GET /api/boards/{id}/activity", h.listActivity)
+	mux.HandleFunc("GET /api/boards/{id}/sessions", h.listBoardSessions)
+	mux.HandleFunc("POST /api/sessions/{id}/send", h.sendSession)
+	mux.HandleFunc("GET /api/sessions/{id}/log", h.sessionLog)
+	mux.HandleFunc("GET /api/sessions/{id}/screen", h.sessionScreen)
+	if d.Sessions != nil {
+		mux.HandleFunc("POST /api/boards/{id}/run", h.runTicket)
+	}
+	if d.Director != nil {
+		mux.HandleFunc("GET /api/boards/{id}/director", h.directorStatus)
+		mux.HandleFunc("POST /api/boards/{id}/director/start", h.directorStart)
+		mux.HandleFunc("POST /api/boards/{id}/director/stop", h.directorStop)
+		mux.HandleFunc("POST /api/boards/{id}/director/agent", h.directorAgent)
+		mux.HandleFunc("POST /api/boards/{id}/director/send", h.directorSend)
+		mux.HandleFunc("GET /api/boards/{id}/director/log", h.directorLog)
+		mux.HandleFunc("GET /api/boards/{id}/director/screen", h.directorScreen)
+		mux.HandleFunc("GET /ws/boards/{id}/director", h.wsDirector)
+	}
 
 	mux.HandleFunc("GET /api/boards", h.listBoards)
 	mux.HandleFunc("POST /api/boards", h.createBoard)
@@ -136,29 +189,6 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/ports", h.createPort)
 	mux.HandleFunc("DELETE /api/ports/{id}", h.deletePort)
 
-	mux.HandleFunc("GET /api/sessions/{id}/previews", h.listSessionPreviews)
-	mux.HandleFunc("POST /api/sessions/{id}/previews", h.createSessionPreview)
-	mux.HandleFunc("GET /api/previews", h.listPreviews)
-	mux.HandleFunc("POST /api/boards/{id}/previews", h.createBoardPreview)
-	mux.HandleFunc("GET /api/previews/storage", h.previewStorage)
-	mux.HandleFunc("GET /api/previews/retention", h.previewRetention)
-	mux.HandleFunc("PUT /api/previews/retention", h.updatePreviewRetention)
-	mux.HandleFunc("POST /api/previews/gc", h.collectPreviewGarbage)
-	mux.HandleFunc("GET /api/previews/{id}", h.getPreview)
-	mux.HandleFunc("POST /api/previews/{id}/stop", h.stopPreview)
-	mux.HandleFunc("DELETE /api/previews/{id}", h.deletePreview)
-	mux.HandleFunc("GET /api/previews/{id}/logs", h.previewLogs)
-	mux.HandleFunc("GET /api/previews/{id}/artifacts/{artifact}/{file}", h.previewArtifact)
-
-	mux.HandleFunc("GET /api/releases", h.getReleases)
-	mux.HandleFunc("POST /api/releases/refresh", h.refreshReleases)
-	mux.HandleFunc("GET /api/releases/preview", h.previewRelease)
-	mux.HandleFunc("POST /api/releases/run", h.runRelease)
-	mux.HandleFunc("POST /api/release-reminders", h.createReleaseReminder)
-	mux.HandleFunc("PATCH /api/release-reminders/{id}", h.patchReleaseReminder)
-	mux.HandleFunc("DELETE /api/release-reminders/{id}", h.deleteReleaseReminder)
-	mux.HandleFunc("GET /api/release-runs/{id}/output", h.releaseRunOutput)
-
 	mux.HandleFunc("GET /api/sessions/{id}/pr-detail", h.prDetail)
 
 	mux.HandleFunc("/ws/sessions/{id}/pty", h.wsPTY)
@@ -179,9 +209,6 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("PATCH /api/config", h.patchConfig)
 
 	mux.HandleFunc("GET /api/fs/check", h.fsCheck)
-
-	mux.Handle("GET /metrics", metrics.Handler())
-	mux.Handle("/prometheus/", metrics.PrometheusProxyHandler())
 
 	mux.Handle("/", web.Handler())
 	return mux

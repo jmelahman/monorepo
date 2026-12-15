@@ -33,9 +33,11 @@ type Props = {
   sessionId: number;
   kind: "agent" | "shell";
   mountTarget: HTMLElement | null;
+  // wsPath overrides the session's socket, e.g. for a director's agent.
+  wsPath?: string;
 };
 
-export function PtyTerminal({ sessionId, kind, mountTarget }: Props) {
+export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
@@ -121,7 +123,7 @@ export function PtyTerminal({ sessionId, kind, mountTarget }: Props) {
 
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       const path = kind === "shell" ? "shell" : "pty";
-      const wsUrl = `${proto}//${window.location.host}/ws/sessions/${sessionId}/${path}`;
+      const wsUrl = `${proto}//${window.location.host}${wsPath ?? `/ws/sessions/${sessionId}/${path}`}`;
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
 
@@ -209,7 +211,7 @@ export function PtyTerminal({ sessionId, kind, mountTarget }: Props) {
       fitRef.current = null;
       termRef.current = null;
     };
-  }, [sessionId, kind]);
+  }, [sessionId, kind, wsPath]);
 
   useEffect(() => {
     const wrapper = wrapperRef.current;

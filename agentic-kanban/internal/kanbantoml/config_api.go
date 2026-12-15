@@ -10,15 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 // Kind classifies a config key so callers can validate, coerce, and render it
 // without hard-coding per-key types. Top-level keys are scalars, arrays, maps,
-// or arrays-of-tables; the nested fields of table entries (TaskEntry,
-// BuildCopBoard) are validated by unmarshaling into their Go structs.
+// or arrays-of-tables; the nested fields of table entries (TaskEntry) are
+// validated by unmarshaling into their Go structs.
 type Kind string
 
 const (
@@ -69,20 +68,14 @@ var schema = []KeySpec{
 
 	{Key: "branches.prefix", Kind: KindString},
 
-	{Key: "devcontainer.image", Kind: KindString},
-	{Key: "devcontainer.run_args", Kind: KindStringArray},
-	{Key: "devcontainer.mounts", Kind: KindStringArray},
-	{Key: "devcontainer.container_env", Kind: KindStringMap},
-	{Key: "devcontainer.docker_socket", Kind: KindBool},
-	{Key: "devcontainer.claude_config", Kind: KindBool},
-	{Key: "devcontainer.post_start_command", Kind: KindString},
+	{Key: "sandbox.enabled", Kind: KindBool},
+	{Key: "sandbox.nix_develop", Kind: KindString},
+	{Key: "sandbox.binds", Kind: KindStringArray},
+	{Key: "sandbox.ro_binds", Kind: KindStringArray},
+	{Key: "sandbox.env", Kind: KindStringMap},
 
 	{Key: "errors.enabled", Kind: KindBool},
 	{Key: "errors.board_name", Kind: KindString},
-
-	{Key: "buildcop.enabled", Kind: KindBool},
-	{Key: "buildcop.interval", Kind: KindString, Validate: validateInterval},
-	{Key: "buildcop.boards", Kind: KindTableArray, Validate: validateBoards},
 
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
@@ -97,7 +90,7 @@ func Schema() []KeySpec {
 }
 
 // Lookup resolves a dotted key to its spec. For a StringMap key it also
-// accepts a single-entry address (e.g. "devcontainer.container_env.FOO"),
+// accepts a single-entry address (e.g. "sandbox.env.FOO"),
 // returning the spec and the trailing map key ("FOO"). mapSubkey is "" for an
 // exact key match.
 func Lookup(key string) (spec KeySpec, mapSubkey string, ok bool) {
@@ -115,18 +108,6 @@ func Lookup(key string) (spec KeySpec, mapSubkey string, ok bool) {
 		}
 	}
 	return KeySpec{}, "", false
-}
-
-func validateInterval(v any) error {
-	s, _ := v.(string)
-	d, err := time.ParseDuration(s)
-	if err != nil {
-		return fmt.Errorf("invalid duration %q: %w", s, err)
-	}
-	if d < time.Second {
-		return errors.New("interval must be at least 1s")
-	}
-	return nil
 }
 
 // MergeStrategies is the set of strategies `POST /api/tickets/{id}/merge`
@@ -152,23 +133,13 @@ func validateTasks(v any) error {
 	return nil
 }
 
-func validateBoards(v any) error {
-	bs, _ := v.([]BuildCopBoard)
-	for i, b := range bs {
-		if b.RepoPath == nil || strings.TrimSpace(*b.RepoPath) == "" {
-			return fmt.Errorf("buildcop.boards[%d]: repo_path is required", i)
-		}
-	}
-	return nil
-}
-
 func typeErr(key, want string) error {
 	return fmt.Errorf("%s expects a %s", key, want)
 }
 
 // NormalizeValue validates a raw JSON value for the given dotted key and
 // converts it to a Go value suitable for writing via go-toml (bool, string,
-// []string, map[string]string, []TaskEntry, []BuildCopBoard, or a string for a
+// []string, map[string]string, []TaskEntry, or a string for a
 // single map entry). A JSON null is rejected — callers clear keys via unset.
 func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 	spec, sub, ok := Lookup(key)
@@ -220,12 +191,6 @@ func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 				return nil, typeErr(key, "array of {label, container_port}")
 			}
 			val = t
-		case "buildcop.boards":
-			var b []BuildCopBoard
-			if err := json.Unmarshal(raw, &b); err != nil {
-				return nil, typeErr(key, "array of buildcop board objects")
-			}
-			val = b
 		default:
 			return nil, fmt.Errorf("unsupported table key %q", key)
 		}
@@ -244,7 +209,7 @@ func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 // CoerceCLIValue turns a CLI string argument into a Go value for the given
 // key. Booleans accept true/false; strings pass through; collections expect a
 // JSON document (e.g. '["--a"]' or '[{"label":"web","container_port":3000}]').
-// A single map entry (devcontainer.container_env.FOO) takes a bare string.
+// A single map entry (sandbox.env.FOO) takes a bare string.
 func CoerceCLIValue(key, raw string) (any, error) {
 	spec, sub, ok := Lookup(key)
 	if !ok {
@@ -275,11 +240,11 @@ func CoerceCLIValue(key, raw string) (any, error) {
 
 // GetValue returns the value of a dotted key from a loaded File and whether it
 // is set. Collection values are returned as their typed slices/maps. Map
-// sub-keys (devcontainer.container_env.FOO) are not resolved here — callers
+// sub-keys (sandbox.env.FOO) are not resolved here — callers
 // index the returned map themselves.
 func GetValue(f File, key string) (any, bool) {
 	for _, get := range []func(File, string) (any, bool){
-		getCoreValue, getRepoValue, getDevcontainerValue, getServiceValue,
+		getCoreValue, getRepoValue, getSandboxValue, getServiceValue,
 	} {
 		if v, ok := get(f, key); ok {
 			return v, true
@@ -374,42 +339,38 @@ func getRepoValue(f File, key string) (any, bool) {
 	return nil, false
 }
 
-// getDevcontainerValue resolves the devcontainer keys for GetValue.
-func getDevcontainerValue(f File, key string) (any, bool) {
+// getSandboxValue resolves the sandbox keys for GetValue.
+func getSandboxValue(f File, key string) (any, bool) {
+	s := f.Sandbox
+	if s == nil {
+		return nil, false
+	}
 	switch key {
-	case "devcontainer.image":
-		if f.Devcontainer != nil && f.Devcontainer.Image != nil {
-			return *f.Devcontainer.Image, true
+	case "sandbox.enabled":
+		if s.Enabled != nil {
+			return *s.Enabled, true
 		}
-	case "devcontainer.run_args":
-		if f.Devcontainer != nil && f.Devcontainer.RunArgs != nil {
-			return f.Devcontainer.RunArgs, true
+	case "sandbox.nix_develop":
+		if s.NixDevelop != nil {
+			return *s.NixDevelop, true
 		}
-	case "devcontainer.mounts":
-		if f.Devcontainer != nil && f.Devcontainer.Mounts != nil {
-			return f.Devcontainer.Mounts, true
+	case "sandbox.binds":
+		if s.Binds != nil {
+			return s.Binds, true
 		}
-	case "devcontainer.container_env":
-		if f.Devcontainer != nil && f.Devcontainer.ContainerEnv != nil {
-			return f.Devcontainer.ContainerEnv, true
+	case "sandbox.ro_binds":
+		if s.ROBinds != nil {
+			return s.ROBinds, true
 		}
-	case "devcontainer.docker_socket":
-		if f.Devcontainer != nil && f.Devcontainer.DockerSocket != nil {
-			return *f.Devcontainer.DockerSocket, true
-		}
-	case "devcontainer.claude_config":
-		if f.Devcontainer != nil && f.Devcontainer.ClaudeConfig != nil {
-			return *f.Devcontainer.ClaudeConfig, true
-		}
-	case "devcontainer.post_start_command":
-		if f.Devcontainer != nil && f.Devcontainer.PostStartCommand != nil {
-			return *f.Devcontainer.PostStartCommand, true
+	case "sandbox.env":
+		if s.Env != nil {
+			return s.Env, true
 		}
 	}
 	return nil, false
 }
 
-// getServiceValue resolves the errors/buildcop/dev_toolbar/task keys for GetValue.
+// getServiceValue resolves the errors/dev_toolbar/task keys for GetValue.
 func getServiceValue(f File, key string) (any, bool) {
 	switch key {
 	case "errors.enabled":
@@ -419,18 +380,6 @@ func getServiceValue(f File, key string) (any, bool) {
 	case "errors.board_name":
 		if f.Errors != nil && f.Errors.BoardName != nil {
 			return *f.Errors.BoardName, true
-		}
-	case "buildcop.enabled":
-		if f.BuildCop != nil && f.BuildCop.Enabled != nil {
-			return *f.BuildCop.Enabled, true
-		}
-	case "buildcop.interval":
-		if f.BuildCop != nil && f.BuildCop.Interval != nil {
-			return *f.BuildCop.Interval, true
-		}
-	case "buildcop.boards":
-		if f.BuildCop != nil && f.BuildCop.Boards != nil {
-			return f.BuildCop.Boards, true
 		}
 	case "dev_toolbar.enabled":
 		if f.DevToolbar != nil && f.DevToolbar.Enabled != nil {

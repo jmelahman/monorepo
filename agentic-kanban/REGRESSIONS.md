@@ -54,22 +54,24 @@ is internal and kept out of the published `docs/` site.
   `UpsertSession`, from any path that doesn't own every column.
 - Refetch before publishing `session_updated` (`publishSessionUpdated`).
 
-### `sessions` rows don't track container liveness
+### `sessions` rows don't track sandbox liveness
 
-- Before acting on a session's container from the row alone, call
+- Before acting on a session's sandbox from the row alone, call
   `Manager.Reconcile`.
-- Only "not found" or `State.Running == false` is evidence. An inspect error
-  means unknown: leave the row alone.
+- Sandboxes live only as long as the server process (`--die-with-parent`),
+  and their ids carry a per-process instance, so a row from an earlier
+  server never matches a live sandbox: Reconcile marks it stopped.
 - Keep reconciliation off hot polled reads (`/state`, summaries).
 
 ### Closing a PTY broker doesn't end its process
 
-- Docker doesn't kill a TTY exec when the client disconnects. Replacing a
-  PTY in a live container must end the process (`endPTYScript` via
-  `$KANBAN_PTY_ID`; `Manager.StopAgentUnless` is the model).
+- Closing the PTY only sends SIGHUP, which an agent can ignore. Replacing a
+  PTY in a live session must end the process group (`sandbox.PTY.End`:
+  SIGHUP, then SIGKILL after a grace period; `Manager.StopAgentUnless` is the
+  model).
 - Remove the broker from the set under its lock *before* shutting it down.
 - Reset a stopped agent's status with `ResetSessionActivity`, not
-  `PATCH …/status` (which fires `session.idle` hooks and preview deploys).
+  `PATCH …/status` (which fires `session.idle` hooks).
 
 ### Per-origin SSE streams starve the WebSocket pool
 
@@ -83,19 +85,11 @@ is internal and kept out of the published `docs/` site.
   boards list on a `["board", …]` 404. Keep that.
 - If you add `board_deleted`, evict proactively instead of relying on the 404.
 
-### Build Cop boards on the same repo share one jobs cache
+### Process sites recompute the session's workspace folder
 
-- The jobs cache is keyed by repo, not board. Evict once per tick against
-  the union of every board's keep set (`retainJobsForBoards`); `syncBoard`
-  must not evict on its own.
-- Skip eviction for a repo whose board errored this tick.
-- Test with two boards on one repo; single-board tests miss the storm.
-
-### Exec sites hardcode `/workspace` instead of the session's workspace folder
-
-- Exec `WorkingDir` comes from `sess.WorkspaceDir()`, never the literal
-  `/workspace` or `board.ProjectDir` re-joined at call time.
-- Record, don't recompute: the container's cwd is frozen at creation.
+- A process's working directory comes from `sess.WorkspaceDir()`, never a
+  literal path or `board.ProjectDir` re-joined at call time.
+- Record, don't recompute: the session's cwd is fixed when it starts.
 - `sessions.workspace_folder` is written by `UpdateSessionLifecycle`, not
   `UpsertSession` (which also drops `harness`).
 
@@ -121,10 +115,10 @@ is internal and kept out of the published `docs/` site.
   send stdout/stderr to `nil` or an `*os.File`, never a `bytes.Buffer`.
 - Anything synchronous on a tcell event loop gets a timeout.
 
-### Task stop can't use the exec's PID
+### Task stop can't use the shell's PID
 
-- Exec PIDs are in the host namespace. Stop by the `KANBAN_TASK_RUN` env tag
-  (plus descendants), never by PID.
+- A task's children can leave its process group (daemonizing dev servers).
+  Stop by the `KANBAN_TASK_RUN` env tag (plus descendants), never by PID.
 - Don't swallow the stop exec's error; UIs trust a 204.
 
 ### `task_runs` rows outlive the process watching them
@@ -134,7 +128,8 @@ is internal and kept out of the published `docs/` site.
 - Session `Stop` closes remaining runs (`StopRunningTaskRuns`).
 - Close runs only with `FinishTaskRun` (conditional on `running`); the first
   writer wins. Start's failure paths use `abandon`.
-- `ExecState` treats `Pid == 0` as never ran, with no exit code.
+- Without an `execState` probe (the default), a run from an earlier server
+  is stopped: its sandbox ended with that server.
 
 ### Tests inherit the caller's git environment and gitconfig
 
@@ -157,10 +152,6 @@ is internal and kept out of the published `docs/` site.
   match `/api/push/vapid-key`; `sendTestPush` renews on 404/410.
 - Keep surfacing the push service's own status (`push.ErrGone` → 410)
   rather than a generic 502.
-
-### Rootless Docker only maps container root to the host user
-
-Under rootless Docker, UID 1000 in a container is a subordinate ID on the host, not host UID 1000, so `dev` can't read a bind-mounted 0600 `~/.claude/.credentials.json` that UID 1000 owns. Choosing the session user from the file's owner alone can't see this: the same owner means `dev` on a rootful daemon and `root` on a rootless one. The session still starts, `id` looks right, and the agent asks for a login. Check by reading the file from inside the container, not by checking the user. `docker.UseRootlessUser` applies this at session start, because the daemon isn't known when the config is loaded.
 
 ### Config writes must follow symlinks
 
@@ -199,38 +190,3 @@ Under rootless Docker, UID 1000 in a container is a subordinate ID on the host, 
   `sessions.repo_path`).
 - `PRAGMA foreign_keys` can't change inside a transaction; rebuilding a
   referenced table needs runner support.
-
-### A release waits for the mirror
-
-- `orchard.Release` refuses a rev whose subtree commits the upstream lacks, and
-  the mirror action publishes them some time after a merge. The preview reports
-  this as `blocked` so the Releases tab can say why before anyone confirms.
-- Only set `ReleaseOptions.Upstream` when the person asked for it, with
-  `upstream` on the run: the mirror is the intended path, and a server pushing
-  the branch itself can race it.
-- Don't pass `Remote` with it. `Release` would then push the rev to whichever
-  branch the user's checkout is on; the rev is already on origin's base branch,
-  so push only the tag there afterwards.
-
-### A pre-release hook's commit goes through the base branch
-
-- `orchard.Release` runs a `pre-release` hook at `HEAD` and tags the commit it
-  leaves. Run in the repo's checkout, that strands the commit there: it isn't on
-  `origin`, the next hook fails since `HEAD` isn't the tip, and the next release
-  diverges from what the upstream got.
-- So a hook runs in a throwaway worktree at the tip of the base branch, and its
-  commit is pushed to the base branch before anything is published. Hooks hold
-  the repo's `hooks` turn until then, so each builds on the last.
-- Everything else `orchard.Release` touches is the subtree's own: its tag, its
-  upstream ref, and a split cache per process. Check this still holds when
-  changing what a release does in the repo.
-
-### `git subtree split` differs before git 2.54
-
-- Git before 2.54 skips other subtrees' squash commits when splitting, so it
-  gives different hashes than newer git, with no shared history. Upstream
-  branches come from the mirror action's git, so an older split looks diverged
-  and can't be pushed.
-- Keep the image's git at 2.54 or newer: check `apk` when changing the Alpine
-  base. A split saved by an older git stays wrong, so clear `release_splits`
-  if one ever gets saved.

@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app opens kanban in its own window on Linux. It's a client for a server that's already running, such as the container from `docker compose up -d`. It doesn't start the server or store boards, and closing it leaves your sessions running.
+The desktop app opens kanban in its own window on Linux. It's a client for a server that's already running, such as the `kanban` systemd user service. It doesn't start the server or store boards, and closing it leaves your sessions running.
 
 ## Install it
 
@@ -62,4 +62,4 @@ Session failures can take up to 30 seconds to appear. Unlike [mobile notificatio
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> | Quit         |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Reload       |
 
-Links to previews, forwarded ports and pull requests open in your default browser.
+Links to forwarded ports and pull requests open in your default browser.

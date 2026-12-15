@@ -32,10 +32,10 @@ func newWebCmd() *cobra.Command {
 		Use:   "web",
 		Short: "Serve the web UI and proxy its API calls to another kanban server",
 		Long: "Serve the web UI from this machine while the boards, sessions and\n" +
-			"containers stay on another `kanban serve`. Requests under /api/ and\n" +
+			"sandboxes stay on another `kanban serve`. Requests under /api/ and\n" +
 			"/ws/ are forwarded to --backend; nothing is stored locally.\n\n" +
 			"kanban has no login: anyone who can reach this address gets a shell\n" +
-			"in the backend's session containers. Don't expose it publicly.",
+			"in the backend's session sandboxes. Don't expose it publicly.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if env := os.Getenv(backendURLEnv); env != "" && !cmd.Flags().Changed("backend") {

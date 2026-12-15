@@ -29,7 +29,7 @@ The project directory must be a relative path inside the repo. A board with a pr
 
 ## What changes
 
-Each ticket still gets a worktree of the whole repo, mounted at `/workspace` (or your devcontainer's `workspaceFolder`). The agent just starts in `/workspace/services/api`. Because the full checkout is there, a project that imports a sibling package or relies on a root `go.work` keeps working.
+Each ticket still gets a worktree of the whole repo. The agent just starts in its `services/api`. Because the full checkout is there, a project that imports a sibling package or relies on a root `go.work` keeps working.
 
 Git operations still cover the whole repo. Diffs, sync, and merge include changes outside the project directory, such as edits to shared CI config.
 
@@ -37,8 +37,6 @@ Kanban looks for config in the project directory first:
 
 | File                          | Where kanban looks                                                                                  |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
-| `devcontainer.json`           | The project directory, then the repo root, then `~/.config/kanban`, then the bundled image.          |
-| Dockerfile                    | Next to whichever `devcontainer.json` was used.                                                     |
 | `.kanban.toml` or `.config/kanban/config.toml` | Both. The project's file overrides the root's, key by key.                          |
 | `.vscode/tasks.json`          | The project directory only. Put the matching `[[task]]` port entries in the project's `.kanban.toml`. |
 | Plans directory               | A relative `plans.dir` resolves inside the project directory.                                        |

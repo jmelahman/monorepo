@@ -19,7 +19,6 @@ builds:
       - -s -w
       - -X github.com/jmelahman/kanban/cmd/server.version={{.Version}}
       - -X github.com/jmelahman/kanban/cmd/server.commit={{.Commit}}
-      - -X github.com/jmelahman/kanban/internal/docker.BuiltinImage={{ envOrDefault "KANBAN_DEVCONTAINER_IMAGE" "lahmanja/kanban-devcontainer:latest" }}
     goos:
       - linux
       - darwin

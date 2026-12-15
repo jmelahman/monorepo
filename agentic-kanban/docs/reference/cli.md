@@ -1,11 +1,10 @@
 # CLI
 
-The `kanban` binary runs the server and the MCP server. It also has commands for working with a running server from your terminal.
+The `kanban` binary runs the server. It also has commands for working with a running server from your terminal.
 
 ```text
 kanban
 ├── serve              Start the server
-├── mcp                Run the MCP server over stdio
 ├── man                Write man pages to a directory
 ├── skill
 │   └── install        Install kanban's agent skills
@@ -32,7 +31,7 @@ kanban
 │   ├── done           Move tickets to the last column and stop their sessions
 │   ├── sync           Update a ticket's branch from its base
 │   ├── merge          Merge a ticket's branch into its base
-│   └── restart        Restart a ticket's devcontainer
+│   └── restart        Restart a ticket's session
 ├── column
 │   └── archive-all    Archive every ticket in a column
 ├── session
@@ -40,6 +39,13 @@ kanban
 │   ├── start          Start a session
 │   ├── stop           Stop a session
 │   └── restart        Restart a session
+├── job
+│   ├── submit         Queue a command in a session's sandbox
+│   ├── list           List jobs
+│   ├── show           Print a job as JSON
+│   ├── log            Print a job's log
+│   ├── wait           Wait for a job and exit with its code
+│   └── cancel         Stop a job
 ├── config
 │   ├── list           List settings
 │   ├── get            Print one setting
@@ -55,11 +61,11 @@ kanban
 
 ## Common flags
 
-Every command except `serve`, `mcp`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Commands that print a summary accept `--json` to print the full API response instead.
+Every command except `serve`, `files`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Inside a session, the server sets `$KANBAN_API_URL`, which commands use when neither is given. Commands that print a summary accept `--json` to print the full API response instead.
 
 ### Finding the board
 
-Commands that take an optional board or ticket ID use [`board.default`](/guide/configuration#default-board) when it's set. Otherwise they work out the board from your current directory, using the git repo you're in. If several boards use the same repo, kanban picks the one whose [project directory](/guide/monorepos) best matches where you are. Boards that kanban maintains itself (the [error reports](/guide/configuration) board and Build Cop boards) are never picked this way, so reach them with their ID or slug. If it can't decide, pass the ID or `--board`.
+Commands that take an optional board or ticket ID use [`board.default`](/guide/configuration#default-board) when it's set. Otherwise they work out the board from your current directory, using the git repo you're in. If several boards use the same repo, kanban picks the one whose [project directory](/guide/monorepos) best matches where you are. Boards that kanban maintains itself (such as the [error reports](/guide/configuration) board) are never picked this way, so reach them with their ID or slug. If it can't decide, pass the ID or `--board`.
 
 Commands that change or delete a board always need an explicit ID.
 
@@ -75,9 +81,6 @@ kanban serve [flags]
 | `--data-dir`         | XDG data dir                         | Where the database and worktrees are stored. Env: `KANBAN_DATA_DIR`. |
 | `--worktrees-dir`    | `<data-dir>/worktrees`               | Where worktrees are created. Env: `KANBAN_WORKTREES_DIR`. |
 | `--config`           | `~/.config/kanban/config.toml`       | Your user config file. Env: `KANBAN_CONFIG`. |
-| `--port-range-start` | `13000`                              | First host port for forwarding task ports. |
-| `--port-range-end`   | `13099`                              | Last host port for forwarding task ports. |
-| `--claude-config`    | `true`                               | Mount your `~/.claude` into the bundled session image. Overrides `[devcontainer].claude_config` when set. Env: `KANBAN_CLAUDE_CONFIG`. |
 | `--in-memory`        | `false`                              | Use a temporary database that's deleted on shutdown. For testing only. |
 
 ## `web`
@@ -86,20 +89,12 @@ kanban serve [flags]
 kanban web --backend URL [--addr ADDR]
 ```
 
-Serves the web UI from this machine and forwards its API calls and terminal connections to a `kanban serve` running somewhere else. It keeps no data of its own and doesn't need Docker. See [UI on a different machine](/guide/mobile#ui-on-a-different-machine).
+Serves the web UI from this machine and forwards its API calls and terminal connections to a `kanban serve` running somewhere else. It keeps no data of its own and runs no sessions. See [UI on a different machine](/guide/mobile#ui-on-a-different-machine).
 
 | Flag        | Default | Description |
 | ----------- | ------- | ----------- |
 | `--backend` | none    | Base URL of the kanban server to forward to, for example `http://devbox:7474`. Required. Env: `KANBAN_BACKEND_URL`. |
 | `--addr`    | `:7474` | Address to listen on. |
-
-## `mcp`
-
-```sh
-kanban mcp [--server URL]
-```
-
-Runs the MCP server over stdio. It needs `kanban serve` to be running. See the [MCP reference](./mcp) for setup and the list of tools.
 
 ## `man`
 
@@ -131,7 +126,7 @@ The command fails, even with `--force`, if the skill's directory or `SKILL.md` u
 
 ### `board list`
 
-Prints every board as an `ID SLUG NAME KIND` table. `KIND` is blank for ordinary boards, and `errors` or `buildcop` for boards kanban maintains itself.
+Prints every board as an `ID SLUG NAME KIND` table. `KIND` is blank for ordinary boards, and `errors` for the board kanban files its own errors on.
 
 ### `board create`
 
@@ -141,7 +136,7 @@ kanban board create [flags]
 
 Inside a git repo, `kanban board create` needs no flags. It uses the current repo and names the board after it. Run it from a subdirectory and it also sets the [project directory](/guide/monorepos) and names the board after that subdirectory. Flags you pass override what it guesses.
 
-This assumes the CLI and server see the same filesystem. If the server runs in Docker with different paths, pass `--repo-path` or `--mount-path` yourself.
+This assumes the CLI and server see the same filesystem. If they don't, pass `--repo-path` or `--mount-path` yourself.
 
 | Flag              | Description |
 | ----------------- | ----------- |
@@ -301,22 +296,6 @@ kanban ticket tasks 42 --run "Kanban Backend" -d
 kanban ticket tasks 42 --stop "Kanban Backend"
 ```
 
-### `ticket preview [id]`
-
-```sh
-kanban ticket preview [id] [--no-wait] [--json]
-```
-
-Deploys the latest commit on the ticket's branch as a [preview](/guide/previews), like **deploy tip** in the **previews** tab. It waits for the build, then prints the preview URL and download links for any [artifacts](/guide/previews#downloads). If that commit is already deployed, it reports the existing preview right away. If the build fails, it prints the last 20 lines of the build log and exits non-zero.
-
-The ticket needs a session; if it has none, `ticket attach` creates one.
-
-| Flag        | Default              | Description |
-| ----------- | -------------------- | ----------- |
-| `--no-wait` | `false`              | Request the deploy and exit without waiting for the build. |
-| `--json`    | `false`              | Print the deploy as JSON instead of a summary. |
-| `--board`   | current repo's board | Board to pick a ticket from. |
-
 ### `ticket diff [id]`
 
 ```sh
@@ -383,7 +362,7 @@ The base branch must be checked out in the repo with no uncommitted changes to t
 
 ### `ticket restart [id]`
 
-Restarts the ticket's devcontainer. It removes the session's container and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. If the image has to be pulled or built, this can take a few minutes. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session.
+Restarts the ticket's session. It ends the session's sandbox, and every process in it, and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session.
 
 This works like `session restart`, but it takes a ticket ID.
 
@@ -399,38 +378,80 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session start <id>`             | Starts a session. |
 | `session stop <id>`              | Stops a session. |
 | `session restart <id>`           | Restarts a session. |
+| `session list`                   | Lists the board's sessions and whether each one's agent is running. |
+| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt, or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. The board's `max_sessions` budget caps how many agents run at once. |
+| `session send <id> <text>`       | Types a message into the session's running agent and presses Enter. |
+| `session log <id> [-n 10]`       | Prints the last messages of the session's conversation (Claude Code only). |
+| `session screen <id> [--lines 40]` | Prints the bottom of the agent's terminal as plain text. |
 
-These take a session ID, except `ensure`, which takes a ticket ID.
+`ensure` and `run` take a ticket; the others take a session ID. `list` and `run` take `--board`, which defaults to `$KANBAN_BOARD_ID`.
 
-## `release`
+## `wait`
 
-Keep notes on what to release next, and release [git-orchard](/guide/releases) subtrees. These commands work on the git repo containing the current directory unless you pass `--repo`.
+Blocks until something happens on a board, then prints everything that happened since this consumer last waited, one line each. Agents run it as a background command to wake on the board's events without polling.
 
-With no subcommand in a terminal, `kanban release` opens a view of your open reminders with the log of each one's latest run. Press `r` to release the selected subtree, `d` to dismiss its reminder, and `q` to close. Both ask you to confirm first.
+```sh
+kanban wait --timeout 30m
+kanban wait --event answered,job.done --json
+```
 
-### `release remind <prefix> [note...]`
+- Kinds: `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.waiting`, `session.error` and `session.stopped`. `--event` picks some; the default is all.
+- `--consumer` names the waiter, so each consumer sees every event once. It defaults to `$KANBAN_ACTOR`, or `cli`. A consumer's first wait starts from now.
+- Edits by `--skip-actor` (default `$KANBAN_ACTOR`) don't wake it, so an agent isn't woken by its own changes.
+- After `--timeout` (default 30m; 0 waits forever) it prints nothing and exits 0.
+- `--board` defaults to `$KANBAN_BOARD_ID`.
 
-Notes that you mean to release a subtree. `--patch` (the default), `--minor` and `--major` set the intended bump, and `--suffix` sets a pre-release suffix such as `rc`; with a suffix, `--patch` continues that pre-release, so `v1.2.3-rc` is followed by `v1.2.3-rc.1`. A subtree has one open reminder. Nothing fires by itself.
+## `director`
 
-### `release list`
+Runs a board's [director](/guide/director). Each command takes `--board`, which defaults to `$KANBAN_BOARD_ID`.
 
-Prints open reminders, each subtree's state and CI, and recent runs, across every repo unless you pass `--repo`. `--json` prints the full API response.
+| Command                | Description |
+| ---------------------- | ----------- |
+| `director start`       | Starts the director, resuming its last conversation. |
+| `director pause`       | Stops it until `resume`, even across server restarts. |
+| `director resume`      | Starts a paused director. |
+| `director stop`        | Stops it and turns it off. |
+| `director status`      | Shows whether it runs, its checkout and its budgets. |
+| `director send <text>` | Types a message to it. |
+| `director log [-n 10]` | Prints its last messages. |
+| `director screen [--lines 40]` | Prints the bottom of its terminal as plain text. |
 
-### `release run <prefix>`
+## `job`
 
-Shows the version and commit it would release, asks you to confirm, then follows the log and exits non-zero if the release fails. It uses the bump and suffix from the subtree's open reminder unless you pass `--patch`, `--minor`, `--major` or `--suffix`, and closes that reminder when it succeeds. `--yes` skips the confirmation, and without a terminal it's required.
+Queues long-running commands, such as builds, renders and test suites, so agents don't have to babysit them in their terminal.
 
-If the upstream lacks commits, the release waits for the mirror to publish them, unless `--upstream` pushes them and the tag there directly.
+- A job runs `sh -c <command>` in a copy of its session's sandbox. It can do only what the session can, and it keeps running if the session stops.
+- Jobs that name the same `--resource` run one at a time, oldest first. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
+- Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group gets SIGTERM, then SIGKILL 10 seconds later.
+- `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
+- `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
+- Jobs don't survive a server restart. The new server marks them failed.
 
-The release runs on the server, so it keeps going if you interrupt this command. Use `release log` to pick it up again. It may queue behind other releases in the repo, and it's refused if the subtree already has one queued or running.
+```sh
+# Queue an editor build, then wait for it.
+kanban job submit --resource unreal --timeout 40m --stall 8m \
+  --artifact 'out/stills/*.png' -- scripts/build.sh
+kanban job wait 12 --log
 
-### `release log <run>`
+# Run, stream the log and exit with the job's exit code.
+kanban job submit --wait -- go test ./...
 
-Follows a run's log from the start until the run finishes.
+kanban job list          # queued and running jobs
+kanban job list --all    # with finished ones
+kanban job log 12 -f
+kanban job cancel 12
+```
 
-### `release dismiss <prefix>`
+| Command                     | Description |
+| --------------------------- | ----------- |
+| `job submit -- <command>`   | Queues a job and prints its ID. `--session` defaults to `$KANBAN_SESSION_ID`. Without a session, `--board` (default `$KANBAN_BOARD_ID`) runs it at the board's checkout in the director's sandbox, within the board's `max_jobs_per_hour`. `--dir` is relative to the workspace. `--env KEY=VALUE` adds variables. `--wait` waits like `job wait --log`. |
+| `job list`                  | Lists queued and running jobs, newest first. `--all` includes finished ones. Filter with `--board` (default `$KANBAN_BOARD_ID`), `--ticket` or `--resource`. |
+| `job show <id>`             | Prints the job as JSON. |
+| `job log <id>`              | Prints the job's output. `-f` follows it until the job ends. |
+| `job wait <id>`             | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if it timed out and 130 if it was canceled. `--log` streams the output while waiting. |
+| `job cancel <id>`           | Stops a queued or running job. |
 
-Dismisses the subtree's open reminder.
+The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
 
 ## `config`
 
@@ -445,8 +466,8 @@ kanban config list
 kanban config get merge.default_strategy
 kanban config set sync.allow_rebase false --global
 kanban config set branches.prefix feat --local --board playground
-kanban config set devcontainer.run_args '["--cap-add=NET_ADMIN"]' --global
-kanban config set devcontainer.container_env.FOO bar --global
+kanban config set sandbox.binds '["~/.cache/myproject"]' --global
+kanban config set sandbox.env.FOO bar --global
 kanban config unset github.draft_column --global
 ```
 
@@ -467,6 +488,7 @@ kanban env unset playground MY_API_KEY
 | Variable               | Equivalent flag         |
 | ---------------------- | ----------------------- |
 | `KANBAN_URL`           | `--server`              |
+| `KANBAN_API_URL`       | `--server`, if `KANBAN_URL` is unset |
 | `KANBAN_BACKEND_URL`   | `web --backend`         |
 | `KANBAN_CONFIG`        | `serve --config`        |
 | `KANBAN_DATA_DIR`      | `serve --data-dir`      |
@@ -474,3 +496,5 @@ kanban env unset playground MY_API_KEY
 | `KANBAN_CLAUDE_CONFIG` | `serve --claude-config` |
 
 A flag you pass explicitly wins over its environment variable.
+
+Sessions also get `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`.

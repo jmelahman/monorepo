@@ -32,14 +32,7 @@ class GoBinaryBuildHook(BuildHookInterface):
 
         if not os.path.exists(binary_name):
             print(f"Building Go binary '{binary_name}'...")
-            devcontainer_image = (
-                os.getenv("KANBAN_DEVCONTAINER_IMAGE") or "lahmanja/kanban-devcontainer:latest"
-            )
-            ldflags = (
-                f"-X github.com/jmelahman/kanban/cmd/server.version={version} "
-                f"-X github.com/jmelahman/kanban/internal/docker.BuiltinImage={devcontainer_image} "
-                "-s -w"
-            )
+            ldflags = f"-X github.com/jmelahman/kanban/cmd/server.version={version} -s -w"
             env = os.environ.copy()
             # Pure Go: a static binary, so the manylinux tag holds and it runs
             # anywhere (including NixOS, which has no /lib64/ld-linux-x86-64.so.2).

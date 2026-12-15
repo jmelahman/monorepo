@@ -158,7 +158,7 @@ func (info ticketInfo) sections() []infoSection {
 	}
 	out = append(out, infoSection{title: "Session", fields: session})
 
-	out = append(out, infoSection{title: "Container", fields: []infoField{
+	out = append(out, infoSection{title: "Sandbox", fields: []infoField{
 		optional("Name", s.ContainerName),
 		optional("ID", s.ContainerID),
 	}})
@@ -182,7 +182,7 @@ func (info ticketInfo) sections() []infoSection {
 
 	ports := make([]infoField, 0, len(info.Ports))
 	for _, p := range info.Ports {
-		value := fmt.Sprintf("container :%d → host :%d", p.ContainerPort, p.HostPort)
+		value := fmt.Sprintf("task :%d → host :%d", p.ContainerPort, p.HostPort)
 		local := fmt.Sprintf("http://localhost:%d", p.HostPort)
 		if p.ProxyActive {
 			value += "  " + local

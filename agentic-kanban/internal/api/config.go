@@ -234,8 +234,6 @@ func (h *handlers) effectiveEntries(merged, user kanbantoml.File) []configEntry 
 	entries = append(entries,
 		configEntry{Key: "data_dir", Value: h.config.DataDir, Source: "runtime", Writable: false},
 		configEntry{Key: "worktrees_dir", Value: h.config.WorktreesDir(), Source: "runtime", Writable: false},
-		configEntry{Key: "port_range_start", Value: h.config.PortRangeStart, Source: "runtime", Writable: false},
-		configEntry{Key: "port_range_end", Value: h.config.PortRangeEnd, Source: "runtime", Writable: false},
 	)
 	return entries
 }

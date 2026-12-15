@@ -1,0 +1,653 @@
+// Package filesync keeps each repo board's tickets in two places at once: the
+// server's database, which the API and web UI use, and the .board/ files in
+// the board's repo, which agents and people edit directly. A change on either
+// side is carried to the other; when both sides changed the same ticket since
+// the last sync, the files win. Boards without a repo (the errors board) stay
+// in the database only.
+package filesync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/eventbus"
+)
+
+// Actor is who the history says made the changes the server carries over
+// from the web UI.
+const Actor = "kanban"
+
+// Options tune a Syncer. The zero value is usable.
+type Options struct {
+	// Settle is how long a board must be quiet before it is synced.
+	Settle time.Duration
+	// Rescan is how often new boards are looked for.
+	Rescan time.Duration
+	// Commit, when set, is called for a board's root once its files have
+	// been quiet for CommitAfter, to record them in git.
+	Commit      func(ctx context.Context, root string) error
+	CommitAfter time.Duration
+}
+
+// Syncer mirrors repo boards between the database and their files.
+type Syncer struct {
+	db   *db.Store
+	bus  eventbus.Publisher
+	opts Options
+
+	mu     sync.Mutex
+	boards map[int64]*fileBoard
+	kicks  chan int64
+}
+
+type fileBoard struct {
+	id    int64
+	store *board.Store
+
+	mu    sync.Mutex // one sync at a time
+	snap  map[string]state
+	order map[string][]string // column → active slugs, top first
+
+	dirty  bool // synced since the last commit
+	lastWr time.Time
+
+	// seen counts each ticket's history and notes already reported as
+	// activity. nil until the first report, which reports nothing.
+	seen map[string][2]int
+}
+
+// state is what the database and the files share about a ticket.
+type state struct {
+	Title, Body, Column string
+	Archived            bool
+}
+
+// New returns a Syncer. Call Run to start it, and Kick when the database
+// changes.
+func New(store *db.Store, bus eventbus.Publisher, opts Options) *Syncer {
+	if opts.Settle == 0 {
+		opts.Settle = 150 * time.Millisecond
+	}
+	if opts.Rescan == 0 {
+		opts.Rescan = 30 * time.Second
+	}
+	if opts.CommitAfter == 0 {
+		opts.CommitAfter = 30 * time.Second
+	}
+	return &Syncer{db: store, bus: bus, opts: opts, boards: map[int64]*fileBoard{}, kicks: make(chan int64, 256)}
+}
+
+// Root is where a board's .board/ lives, or "" for a board kept only in the
+// database.
+func Root(b *db.Board) string {
+	if b.Kind != "" || b.RepoPath == "" {
+		return ""
+	}
+	return filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir))
+}
+
+// Kick asks for a board to be synced soon. It never blocks.
+func (s *Syncer) Kick(boardID int64) {
+	select {
+	case s.kicks <- boardID:
+	default:
+	}
+}
+
+// Run adopts the repo boards, writing .board/ for any that lack it, then
+// keeps them in sync until ctx ends.
+func (s *Syncer) Run(ctx context.Context) error {
+	if err := s.scan(ctx); err != nil {
+		return err
+	}
+	rescan := time.NewTicker(s.opts.Rescan)
+	defer rescan.Stop()
+	commit := time.NewTicker(s.opts.CommitAfter / 3)
+	defer commit.Stop()
+	pending := map[int64]time.Time{}
+	tick := time.NewTicker(s.opts.Settle / 3)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case id := <-s.kicks:
+			pending[id] = time.Now()
+		case <-tick.C:
+			for id, at := range pending {
+				if time.Since(at) < s.opts.Settle {
+					continue
+				}
+				delete(pending, id)
+				if err := s.Sync(ctx, id); err != nil {
+					log.Printf("filesync: board %d: %v", id, err)
+				}
+			}
+		case <-rescan.C:
+			if err := s.scan(ctx); err != nil {
+				log.Printf("filesync: scan: %v", err)
+			}
+		case <-commit.C:
+			s.commitQuiet(ctx)
+		}
+	}
+}
+
+// scan adopts repo boards not yet watched.
+func (s *Syncer) scan(ctx context.Context) error {
+	boards, err := s.db.ListBoards(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range boards {
+		b := &boards[i]
+		s.mu.Lock()
+		_, known := s.boards[b.ID]
+		s.mu.Unlock()
+		root := Root(b)
+		if known || root == "" {
+			continue
+		}
+		if _, err := os.Stat(root); err != nil {
+			continue // the repo isn't on this machine
+		}
+		fb, err := s.adopt(ctx, b, root)
+		if err != nil {
+			log.Printf("filesync: board %s: %v", b.Slug, err)
+			continue
+		}
+		s.mu.Lock()
+		s.boards[b.ID] = fb
+		s.mu.Unlock()
+		go func(id int64) {
+			if err := fb.store.Watch(ctx, func(board.Change) { s.Kick(id) }); err != nil && ctx.Err() == nil {
+				log.Printf("filesync: watch board %s: %v", b.Slug, err)
+			}
+		}(b.ID)
+		// Edits made to the files while the server was down come in now.
+		s.Kick(b.ID)
+	}
+	return nil
+}
+
+// adopt opens a board's files, first writing them from the database if the
+// board has none.
+func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoard, error) {
+	fs, err := board.Open(root)
+	fresh := errors.Is(err, board.ErrNoBoard)
+	if fresh {
+		cols, err := s.db.ListColumns(ctx, b.ID)
+		if err != nil {
+			return nil, err
+		}
+		names := make([]string, 0, len(cols))
+		for _, c := range cols {
+			names = append(names, c.Name)
+		}
+		if fs, err = board.Init(root, board.Board{Name: b.Name, Columns: names}); err != nil {
+			return nil, err
+		}
+		log.Printf("filesync: board %s: wrote %s", b.Slug, filepath.Join(root, board.Dir))
+	} else if err != nil {
+		return nil, err
+	}
+	fb := &fileBoard{id: b.ID, store: fs}
+	s.report(fb) // remember what's there, so only later activity is reported
+	// The snapshot starts as the database, so whatever differs in the files
+	// was edited while the server was down and wins. A fresh board's files
+	// start empty instead, so the database's tickets are written out.
+	snap, err := s.dbState(ctx, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	if fresh {
+		fb.snap, fb.order = map[string]state{}, map[string][]string{}
+		fb.dirty = true
+	} else {
+		fb.snap, fb.order = snap.states, snap.order
+	}
+	return fb, nil
+}
+
+type side struct {
+	states  map[string]state
+	order   map[string][]string
+	tickets map[string]db.Ticket // the database side only
+	ranks   map[string]float64   // the files side only
+}
+
+func (s *Syncer) dbState(ctx context.Context, boardID int64) (*side, error) {
+	cols, err := s.db.ListColumns(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	colName := map[int64]string{}
+	for _, c := range cols {
+		colName[c.ID] = c.Name
+	}
+	active, err := s.db.ListTickets(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	archived, err := s.db.ListArchivedTickets(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	d := &side{states: map[string]state{}, order: map[string][]string{}, tickets: map[string]db.Ticket{}}
+	// ListTickets is ordered by column then position.
+	for _, t := range active {
+		d.states[t.Slug] = state{Title: t.Title, Body: t.Body, Column: colName[t.ColumnID]}
+		d.order[colName[t.ColumnID]] = append(d.order[colName[t.ColumnID]], t.Slug)
+		d.tickets[t.Slug] = t
+	}
+	for _, t := range archived {
+		d.states[t.Slug] = state{Title: t.Title, Body: t.Body, Column: colName[t.ColumnID], Archived: true}
+		d.tickets[t.Slug] = t
+	}
+	return d, nil
+}
+
+func fileState(fs *board.Store) (*side, map[string]bool, error) {
+	ts, problems, err := fs.List(true)
+	if err != nil {
+		return nil, nil, err
+	}
+	f := &side{states: map[string]state{}, order: map[string][]string{}, ranks: map[string]float64{}}
+	// List is ordered by column then rank.
+	for _, t := range ts {
+		f.states[t.Slug] = stateOf(&t)
+		f.ranks[t.Slug] = t.Rank
+		if !t.Archived {
+			f.order[t.Column] = append(f.order[t.Column], t.Slug)
+		}
+	}
+	broken := map[string]bool{}
+	for _, p := range problems {
+		broken[p.Slug] = true
+	}
+	return f, broken, nil
+}
+
+// Sync carries each change since the last sync to the other side.
+func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
+	s.mu.Lock()
+	fb := s.boards[boardID]
+	s.mu.Unlock()
+	if fb == nil {
+		return nil
+	}
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+
+	if err := s.syncColumns(ctx, fb); err != nil {
+		return err
+	}
+	d, err := s.dbState(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	f, broken, err := fileState(fb.store)
+	if err != nil {
+		return err
+	}
+	// The new snapshot records only what this pass read and applied: a
+	// later read could include edits this pass never carried over.
+	snap := make(map[string]state, len(d.states))
+	keep := func(sl string, v state, ok bool) {
+		if ok {
+			snap[sl] = v
+		} else {
+			delete(snap, sl)
+		}
+	}
+	maps.Copy(snap, d.states)
+	for _, sl := range unionKeys(d.states, f.states, fb.snap) {
+		if broken[sl] {
+			sv, sok := fb.snap[sl]
+			keep(sl, sv, sok)
+			continue // leave a broken file and its ticket alone until it is fixed
+		}
+		dv, dok := d.states[sl]
+		fv, fok := f.states[sl]
+		sv, sok := fb.snap[sl]
+		if dok == fok && dv == fv {
+			continue // the two sides agree
+		}
+		dChanged := dok != sok || dv != sv
+		fChanged := fok != sok || fv != sv
+		if fChanged || !dChanged {
+			// The files changed, or both did and the files win.
+			if err := s.toDB(ctx, boardID, sl, fv, fok, d.tickets[sl], dok); err != nil {
+				log.Printf("filesync: board %d: %s to the database: %v", boardID, sl, err)
+				sv, sok := fb.snap[sl]
+				keep(sl, sv, sok)
+				continue
+			}
+			keep(sl, fv, fok)
+			continue
+		}
+		if err := s.toFile(fb.store, sl, dv, dok, d.tickets[sl], fv, fok); err != nil {
+			if !errors.Is(err, errStale) {
+				log.Printf("filesync: board %d: %s to its file: %v", boardID, sl, err)
+			}
+			sv, sok := fb.snap[sl]
+			keep(sl, sv, sok)
+		}
+	}
+	order := d.order
+
+	// Order within columns: a reorder in the files is carried to the
+	// database; then the files' ranks follow the database's order.
+	if d, err = s.dbState(ctx, boardID); err != nil {
+		return err
+	}
+	for col, want := range f.order {
+		if slices.Equal(want, fb.order[col]) || slices.Equal(want, d.order[col]) {
+			continue
+		}
+		if err := s.reorderDB(ctx, boardID, col, want, d); err != nil {
+			log.Printf("filesync: board %d: reorder %s: %v", boardID, col, err)
+		}
+	}
+	if d, err = s.dbState(ctx, boardID); err != nil {
+		return err
+	}
+	before := f
+	if f, broken, err = fileState(fb.store); err != nil {
+		return err
+	}
+	for col, slugs := range d.order {
+		if slices.Equal(slugs, f.order[col]) {
+			continue
+		}
+		if !slices.Equal(f.order[col], before.order[col]) && !slices.Equal(f.order[col], fb.order[col]) {
+			// Reordered in the files during this sync: the next sync
+			// carries that over instead of undoing it here.
+			continue
+		}
+		for i, sl := range slugs {
+			if broken[sl] || f.ranks[sl] == float64(i+1) {
+				continue
+			}
+			rank := float64(i + 1)
+			if _, err := fb.store.Put(sl, Actor, func(t *board.Ticket, _ bool) error { t.Rank = rank; return nil }); err != nil {
+				log.Printf("filesync: board %d: rank %s: %v", boardID, sl, err)
+			}
+		}
+	}
+
+	fb.snap, fb.order = snap, order
+	// Whoever wrote the files, they may now differ from git; the commit
+	// finds out.
+	fb.dirty, fb.lastWr = true, time.Now()
+	s.report(fb)
+	return nil
+}
+
+// report publishes the history events and notes added to the files since the
+// last report, as activity for agents waiting on the board.
+func (s *Syncer) report(fb *fileBoard) {
+	ts, _, err := fb.store.List(true)
+	if err != nil {
+		return
+	}
+	first := fb.seen == nil
+	seen := make(map[string][2]int, len(ts))
+	for i := range ts {
+		t := &ts[i]
+		seen[t.Slug] = [2]int{len(t.History), len(t.Notes)}
+		if first {
+			continue
+		}
+		was := fb.seen[t.Slug]
+		for _, ev := range t.History[min(was[0], len(t.History)):] {
+			e := activity.Entry{At: ev.At, Kind: ev.Kind, Slug: t.Slug, Actor: ev.Actor}
+			switch ev.Kind {
+			case board.EventMoved:
+				e.Text = ev.From + " → " + ev.To
+			case board.EventAsked, board.EventAnswered:
+				if q := t.NeedsUser; q != nil {
+					e.Text = q.Question
+					if ev.Kind == board.EventAnswered {
+						e.Text = q.Answer
+					}
+				}
+			}
+			s.bus.Publish(fb.id, activity.EventType, e)
+		}
+		for _, n := range t.Notes[min(was[1], len(t.Notes)):] {
+			s.bus.Publish(fb.id, activity.EventType, activity.Entry{
+				At: n.At, Kind: activity.KindNoted, Slug: t.Slug, Actor: n.Author, Text: n.Text,
+			})
+		}
+	}
+	fb.seen = seen
+}
+
+// syncColumns gives each side the columns only the other has.
+func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
+	cols, err := s.db.ListColumns(ctx, fb.id)
+	if err != nil {
+		return err
+	}
+	fbBoard, err := fb.store.Board()
+	if err != nil {
+		return err
+	}
+	inDB := map[string]bool{}
+	maxPos := -1
+	for _, c := range cols {
+		inDB[c.Name] = true
+		maxPos = max(maxPos, c.Position)
+	}
+	for _, name := range fbBoard.Columns {
+		if inDB[name] {
+			continue
+		}
+		maxPos++
+		if err := s.db.CreateColumn(ctx, &db.Column{BoardID: fb.id, Name: name, Position: maxPos}); err != nil {
+			return err
+		}
+		s.bus.Publish(fb.id, "board_updated", map[string]any{"id": fb.id})
+	}
+	var missing []string
+	for _, c := range cols {
+		if !slices.Contains(fbBoard.Columns, c.Name) {
+			missing = append(missing, c.Name)
+		}
+	}
+	if len(missing) > 0 {
+		_, err = fb.store.UpdateBoard(func(b *board.Board) error {
+			b.Columns = append(b.Columns, missing...)
+			return nil
+		})
+	}
+	return err
+}
+
+// toDB applies a ticket's file to the database.
+func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fok bool, t db.Ticket, dok bool) error {
+	if !fok {
+		if err := s.db.DeleteTicket(ctx, t.ID); err != nil {
+			return err
+		}
+		s.bus.Publish(boardID, "ticket_deleted", &t)
+		return nil
+	}
+	col, err := s.db.FindColumnByName(ctx, boardID, f.Column)
+	if err != nil {
+		return fmt.Errorf("column %q: %w", f.Column, err)
+	}
+	if !dok {
+		t = db.Ticket{BoardID: boardID, ColumnID: col.ID, Title: f.Title, Slug: sl, Body: f.Body}
+		if err := s.db.CreateTicket(ctx, &t); err != nil {
+			return err
+		}
+		if t.Slug != sl {
+			// The slug was taken by a ticket the files don't know; undo.
+			_ = s.db.DeleteTicket(ctx, t.ID)
+			return fmt.Errorf("slug %s is taken in the database", sl)
+		}
+		s.bus.Publish(boardID, "ticket_created", &t)
+		if f.Archived {
+			return s.archive(ctx, boardID, t.ID, true)
+		}
+		return nil
+	}
+	if t.Title != f.Title || t.Body != f.Body {
+		t.Title, t.Body = f.Title, f.Body
+		if err := s.db.UpdateTicket(ctx, &t); err != nil {
+			return err
+		}
+		s.bus.Publish(boardID, "ticket_updated", &t)
+	}
+	if t.ColumnID != col.ID {
+		maxPos, err := s.db.MaxTicketPosition(ctx, col.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.db.MoveTicket(ctx, t.ID, col.ID, maxPos+1); err != nil {
+			return err
+		}
+		if moved, err := s.db.GetTicket(ctx, t.ID); err == nil {
+			s.bus.Publish(boardID, "ticket_moved", moved)
+		}
+	}
+	if (t.ArchivedAt != nil) != f.Archived {
+		return s.archive(ctx, boardID, t.ID, f.Archived)
+	}
+	return nil
+}
+
+func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) error {
+	typ := "ticket_archived"
+	var err error
+	if archived {
+		err = s.db.ArchiveTicket(ctx, id)
+	} else {
+		typ = "ticket_unarchived"
+		err = s.db.UnarchiveTicket(ctx, id)
+	}
+	if err != nil {
+		return err
+	}
+	if t, err := s.db.GetTicket(ctx, id); err == nil {
+		s.bus.Publish(boardID, typ, t)
+	}
+	return nil
+}
+
+// errStale means a file changed after this sync read it.
+var errStale = errors.New("the file changed during the sync")
+
+// toFile applies a ticket's database row to its file, unless the file no
+// longer holds f, what this sync read: then it was edited meanwhile, and the
+// next sync, which the edit set off, decides.
+func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) error {
+	if !dok {
+		cur, err := fs.Get(sl)
+		if err == nil && (!fok || stateOf(&cur) != f) {
+			return errStale
+		}
+		return fs.Remove(sl)
+	}
+	_, err := fs.Put(sl, Actor, func(ft *board.Ticket, created bool) error {
+		if created == fok || (!created && stateOf(ft) != f) {
+			return errStale
+		}
+		ft.Title, ft.Body, ft.Column, ft.Archived = d.Title, d.Body, d.Column, d.Archived
+		if created {
+			ft.Created = time.Unix(t.CreatedAt, 0).UTC()
+			ft.Rank = float64(t.Position)
+		}
+		return nil
+	})
+	return err
+}
+
+// reorderDB puts a column's tickets in the database in the files' order.
+func (s *Syncer) reorderDB(ctx context.Context, boardID int64, col string, want []string, d *side) error {
+	c, err := s.db.FindColumnByName(ctx, boardID, col)
+	if err != nil {
+		return err
+	}
+	// Positions are 1-based; moving each ticket in turn to its slot leaves
+	// the ones above it in place.
+	pos := 0
+	for _, sl := range want {
+		t, ok := d.tickets[sl]
+		if !ok || t.ColumnID != c.ID || t.ArchivedAt != nil {
+			continue
+		}
+		pos++
+		if err := s.db.MoveTicket(ctx, t.ID, c.ID, pos); err != nil {
+			return err
+		}
+	}
+	if tickets, err := s.db.ListTicketsInColumn(ctx, c.ID); err == nil {
+		for i := range tickets {
+			s.bus.Publish(boardID, "ticket_moved", &tickets[i])
+		}
+	}
+	return nil
+}
+
+// commitQuiet records in git the boards written to and quiet since.
+func (s *Syncer) commitQuiet(ctx context.Context) {
+	if s.opts.Commit == nil {
+		return
+	}
+	s.mu.Lock()
+	var due []*fileBoard
+	for _, fb := range s.boards {
+		fb.mu.Lock()
+		if fb.dirty && time.Since(fb.lastWr) >= s.opts.CommitAfter {
+			due = append(due, fb)
+			fb.dirty = false
+		}
+		fb.mu.Unlock()
+	}
+	s.mu.Unlock()
+	for _, fb := range due {
+		if err := s.opts.Commit(ctx, fb.store.Root()); err != nil {
+			log.Printf("filesync: commit %s: %v", fb.store.Root(), err)
+		}
+	}
+}
+
+func stateOf(t *board.Ticket) state {
+	return state{Title: t.Title, Body: t.Body, Column: t.Column, Archived: t.Archived}
+}
+
+func unionKeys[V any, W any, X any](a map[string]V, b map[string]W, c map[string]X) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	for k := range a {
+		add(k)
+	}
+	for k := range b {
+		add(k)
+	}
+	for k := range c {
+		add(k)
+	}
+	slices.Sort(out)
+	return out
+}

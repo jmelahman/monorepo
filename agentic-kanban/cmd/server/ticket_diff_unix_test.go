@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,10 +15,21 @@ import (
 // its stdin, to log.
 func writeViewer(t *testing.T, dir, name, log string) {
 	t.Helper()
-	script := "#!/bin/sh\necho \"args: $*\" > " + log + "\n/bin/cat >> " + log + "\n"
+	script := "#!/bin/sh\necho \"args: $*\" > " + log + "\n" + catPath(t) + " >> " + log + "\n"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// catPath finds cat, which isn't at /bin/cat everywhere (NixOS), before the
+// tests narrow PATH.
+func catPath(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // linkShell puts sh on a PATH that's otherwise limited to dir, since $PAGER runs
@@ -76,7 +88,7 @@ func TestViewPatch(t *testing.T) {
 	t.Run("survives_ctrl_c_in_viewer", func(t *testing.T) {
 		dir := t.TempDir()
 		log := filepath.Join(dir, "log")
-		script := "#!/bin/sh\nkill -INT $PPID\n/bin/cat > " + log + "\n"
+		script := "#!/bin/sh\nkill -INT $PPID\n" + catPath(t) + " > " + log + "\n"
 		if err := os.WriteFile(filepath.Join(dir, "hunk"), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}

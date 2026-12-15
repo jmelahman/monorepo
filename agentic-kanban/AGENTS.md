@@ -31,7 +31,7 @@ starts from zero and shutdown discards everything.
 - Integration tests are files named `*_integration_test.go`: they drive the
   real handler, database, git repo and filesystem, and lint (`forbidigo`)
   rejects any `fake*`/`mock*`/`stub*` identifier in them. A fake for a real
-  external edge (an LLM API, GitHub, Docker) goes in a `*test` helper package.
+  external edge (an LLM API, GitHub) goes in a `*test` helper package.
   Not caught by lint, but equally off-limits there: overriding a package-level
   seam variable. Prefer an integration test for new behaviour; a plain
   `_test.go` is for logic that is pure enough not to need one.
@@ -47,26 +47,12 @@ starts from zero and shutdown discards everything.
   times hot queries with vs. without `idx_*` indexes. Run it for
   schema/query changes; `MaxPosition`/`ListArchived` regressing is the canary.
 
-## Metrics
-
-`internal/metrics` serves a Prometheus registry at `GET /metrics`; signal
-catalog and PromQL in `docs/guide/observability.md`. When extending:
-
-- New HTTP client calling GitHub → wrap its `Transport` with
-  `metrics.WrapGitHubTransport(nil)` or it's missing from rate-limit gauges.
-- New timed git shell-out in `internal/git` → `metrics.ObserveGitCommand("<op>",
-  start, err)`; keep the `op` label set small and fixed.
-
-The `compose.yaml` Prometheus is reachable from the devcontainer at
-`http://prometheus:9090/prometheus/` — its API lives under
-`/prometheus/api/v1/...` (bare `/api/v1/...` 404s).
-
 ## Playwright MCP
 
 `.mcp.json` registers `@playwright/mcp --browser chromium --headless --isolated
 --no-sandbox` (Chromium refuses to run as root with its sandbox on). It
 drives Playwright's bundled Chromium from `~/.cache/ms-playwright`, which
-persists across devcontainers via the cache volume; if it reports the
+persists across sessions (the sandbox binds `~/.cache`); if it reports the
 browser missing, run `bunx @playwright/mcp install-browser chrome-for-testing`
 once and restart the session. Use the `mcp__playwright__browser_*` tools
 (`browser_navigate`, `browser_snapshot`); never spawn `bunx playwright`
@@ -74,19 +60,18 @@ ad-hoc.
 
 ## Layout
 
-- `main.go`, `cmd/`, `internal/` — Go server, MCP, CLI subcommands.
+- `main.go`, `cmd/`, `internal/` — Go server and CLI subcommands.
 - `web/` — Vite + React 19 + Tailwind 4 frontend.
 - `desktop/` — Linux Electron client for a running server; holds no server code.
-- `docs/` — VitePress site (`guide/`, `reference/{api,cli,mcp}.md`).
-- `.config/kanban/config.toml` — session image (`ghcr.io/jmelahman/devcontainer`, built from
-  the monorepo's `templates/fullstack-template/.devcontainer/`) and task
-  label → container port map (host `13000–13099`).
+- `docs/` — VitePress site (`guide/`, `reference/{api,cli}.md`).
+- `.config/kanban/config.toml` — this repo's board, merge rules, and task
+  label → port map.
 
 ## Recurring regression notes
 
 `REGRESSIONS.md` records traps that have bitten us before (session row
-writers, PTY/terminal teardown, SSE subscriptions, worktrees, container
-execs, and more). Before finishing a change, skim its headings and read any
+writers, PTY/terminal teardown, SSE subscriptions, worktrees, sandboxed
+processes, and more). Before finishing a change, skim its headings and read any
 entry that touches what you changed. When you fix something likely to recur,
 add an entry there and a `See REGRESSIONS.md: "<title>"` comment at the code.
 
@@ -97,16 +82,14 @@ its generic checklist, look at:
 
 | Area | What to check | Where |
 |------|---------------|-------|
-| Go source | `fmt.Sprintf` into `database/sql` queries, `os/exec` with request-derived args, path traversal in worktree/repo-path handling, missing `context` timeouts, the `sessions` row multi-writer race (REGRESSIONS.md) | `main.go`, `cmd/server/`, `internal/{api,db,docker,git,github,harness,mcp,session,tasks}/` |
+| Go source | `fmt.Sprintf` into `database/sql` queries, `os/exec` with request-derived args, path traversal in worktree/repo-path handling, missing `context` timeouts, the `sessions` row multi-writer race (REGRESSIONS.md) | `main.go`, `cmd/server/`, `internal/{api,db,git,github,harness,sandbox,session,tasks}/` |
 | Frontend | `dangerouslySetInnerHTML`, secrets in console output or SSE payloads, tokens in `localStorage` | `web/src/api/`, `web/src/storage.ts`, `web/src/components/` |
 | HTTP API | auth, CSRF and body limits on state-changing `/api/*` routes, SSE auth, `Host`-header trust | `internal/api/`, router registrations |
-| MCP server | transport auth on `mcp__kanban__*`, `repo_path`/worktree paths validated against an allowlist, escaping the intended board | `internal/mcp/`, `.mcp.json` |
-| Session containers | root, `--cap-drop`, `no-new-privileges`, read-only rootfs, `~/.claude` forwarded into untrusted sessions (`--claude-config`), host paths leaking via `KANBAN_HOST_WORKSPACE` / `KANBAN_HOST_HOME`, docker socket exposure | `internal/docker/`, `internal/session/`, `.devcontainer/`, `Dockerfile` |
+| Session sandboxes | what's bound read-write (`sandbox.DefaultHomeBinds`, `[sandbox].binds`), `[sandbox].enabled = false`, `[sandbox]` read from anywhere a session can write (it comes from the board's checkout, not the worktree), the writable `.git` (hooks and config run by host git), env leaking secrets into every process, processes outliving their session | `internal/sandbox/`, `internal/session/` |
 | Configuration | insecure defaults in `.kanban.toml` and `KANBAN_*` env handling, `--in-memory` discarding the audit trail | `cmd/server/`, `internal/config/`, `internal/kanbantoml/`, `docs/guide/configuration.md` |
-| Network | `http.Server` timeouts, devcontainer firewall allowlist drift | `.devcontainer/`, server setup in `internal/api/` |
+| Network | `http.Server` timeouts, loopback-only listen address (sessions share the host network) | server setup in `cmd/server/`, `internal/api/` |
 
-Outbound HTTP from the devcontainer is firewalled: audit statically and don't
-paste code into external tools.
+Audit statically and don't paste code into external tools.
 
 ## Documentation upkeep
 
@@ -114,7 +97,6 @@ User-facing changes need a docs update in the same PR:
 
 - CLI flags or subcommands → `docs/reference/cli.md`.
 - HTTP endpoints or request/response shapes → `docs/reference/api.md`.
-- MCP tools → `docs/reference/mcp.md`.
 - Config keys (`.kanban.toml`, env vars, `--in-memory`) → `docs/guide/configuration.md`.
 - Install/setup steps → `docs/guide/install.md` or `docs/guide/quickstart.md`.
 

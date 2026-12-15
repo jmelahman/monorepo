@@ -1,0 +1,325 @@
+// Package sandbox runs a session's processes on the host inside a bubblewrap
+// sandbox: the whole filesystem read-only, with read-write binds only for the
+// session's worktree, the repo's git directory, the agent CLIs' state and any
+// paths the project names. The network, /dev and the user are the host's, so
+// a session reaches the kanban API on localhost, its ports are host ports and
+// a game project can use the GPU.
+//
+// A Sandbox is only a description; each process (an agent PTY, a shell, a
+// task, a one-off script) is its own bwrap invocation. Every one is started
+// with --die-with-parent, so they all end with the kanban server.
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Spec describes one session's sandbox.
+type Spec struct {
+	// Dir is the default working directory: the session's project root.
+	Dir string
+	// Binds are host paths mounted read-write at the same path. Missing
+	// paths are skipped.
+	Binds []string
+	// ROBinds are host paths re-mounted read-only over a read-write parent
+	// (the whole filesystem is already read-only). Missing paths are skipped.
+	ROBinds []string
+	// Env is added to every process's environment, over the server's own.
+	Env map[string]string
+	// NixDevelop, when set, runs every command through `nix develop <ref> -c`,
+	// so the session gets the project's devShell.
+	NixDevelop string
+	// Direct runs commands on the host without bwrap. For tests, and for
+	// projects that opt out with [sandbox] enabled = false.
+	Direct bool
+}
+
+// Sandbox is a running session's sandbox: a Spec plus the id kanban records
+// on the session row.
+type Sandbox struct {
+	ID   string
+	Spec Spec
+}
+
+// DefaultHomeBinds are the paths under $HOME every session gets read-write:
+// the agent CLIs' config and conversation state, and the build caches a
+// read-only home would otherwise break.
+var DefaultHomeBinds = []string{
+	".claude",
+	".gemini",
+	".codex",
+	".config/opencode",
+	".local/share/opencode",
+	".local/state/opencode",
+	".cache",
+	"go",
+	".npm",
+	".bun",
+}
+
+// ClaudeConfigDir readies home/.claude as Claude Code's config directory and
+// returns it, for sessions to set as CLAUDE_CONFIG_DIR. Claude Code saves
+// ~/.claude.json by renaming a new file over it, which a read-only $HOME
+// refuses, so trust answers and settings would be lost every session. With
+// CLAUDE_CONFIG_DIR set, it keeps that file inside the directory, which
+// sessions may write. The first call seeds it from ~/.claude.json, so
+// onboarding and settings carry over; after that the two copies diverge.
+func ClaudeConfigDir(home string) (string, error) {
+	dir := filepath.Join(home, ".claude")
+	dst := filepath.Join(dir, ".claude.json")
+	if exists(dst) {
+		return dir, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return dir, nil
+	} else if err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".claude.json.seed-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	// Link, not rename: if a session's Claude wrote the file meanwhile, keep it.
+	if err := os.Link(tmp.Name(), dst); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	return dir, nil
+}
+
+// HomeBinds resolves DefaultHomeBinds against home.
+func HomeBinds(home string) []string {
+	if home == "" {
+		return nil
+	}
+	out := make([]string, 0, len(DefaultHomeBinds))
+	for _, p := range DefaultHomeBinds {
+		out = append(out, filepath.Join(home, p))
+	}
+	return out
+}
+
+// Args returns the argv that runs argv in the sandbox with dir as its working
+// directory. env entries ("K=V") are set inside the sandbox on top of
+// Spec.Env.
+func (s *Sandbox) Args(argv []string, dir string) []string {
+	if dir == "" {
+		dir = s.Spec.Dir
+	}
+	inner := argv
+	if s.Spec.NixDevelop != "" {
+		inner = append([]string{"nix", "develop", s.Spec.NixDevelop, "-c"}, argv...)
+	}
+	if s.Spec.Direct {
+		return inner
+	}
+	args := []string{
+		"bwrap",
+		"--die-with-parent",
+		"--ro-bind", "/", "/",
+		"--dev-bind", "/dev", "/dev",
+		"--proc", "/proc",
+		"--tmpfs", "/tmp",
+	}
+	// /tmp is private, but X11 and some agents' sockets live there.
+	if exists("/tmp/.X11-unix") {
+		args = append(args, "--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix")
+	}
+	seen := map[string]bool{}
+	for _, b := range s.Spec.Binds {
+		b = filepath.Clean(b)
+		if b == "" || seen[b] || !exists(b) {
+			continue
+		}
+		seen[b] = true
+		args = append(args, "--bind", b, b)
+	}
+	for _, b := range s.Spec.ROBinds {
+		b = filepath.Clean(b)
+		if b == "" || !exists(b) {
+			continue
+		}
+		args = append(args, "--ro-bind", b, b)
+	}
+	args = append(args, "--chdir", dir, "--")
+	return append(args, inner...)
+}
+
+// Command builds the exec.Cmd for argv in the sandbox. extraEnv ("K=V") wins
+// over Spec.Env, which wins over the server's environment. The command runs
+// in its own process group, so Signal reaches everything it starts.
+func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraEnv []string) *exec.Cmd {
+	args := s.Args(argv, dir)
+	var cmd *exec.Cmd
+	if ctx != nil {
+		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
+	} else {
+		cmd = exec.Command(args[0], args[1:]...)
+	}
+	if s.Spec.Direct {
+		cmd.Dir = dir
+		if cmd.Dir == "" {
+			cmd.Dir = s.Spec.Dir
+		}
+	}
+	cmd.Env = MergeEnv(os.Environ(), s.Spec.Env, extraEnv)
+	newGroup(cmd)
+	return cmd
+}
+
+// Run runs argv in the sandbox and returns its combined output.
+func (s *Sandbox) Run(ctx context.Context, argv []string, dir string) (string, error) {
+	cmd := s.Command(ctx, argv, dir, nil)
+	cmd.Cancel = func() error { return SignalGroup(cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// MergeEnv layers env maps and K=V lists over base, later layers winning,
+// and returns a sorted K=V list with each key once.
+func MergeEnv(base []string, layer map[string]string, extra []string) []string {
+	m := map[string]string{}
+	add := func(kvs []string) {
+		for _, kv := range kvs {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				m[k] = v
+			}
+		}
+	}
+	add(base)
+	maps.Copy(m, layer)
+	add(extra)
+	keys := slices.Collect(maps.Keys(m))
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+m[k])
+	}
+	return out
+}
+
+// Available reports whether bwrap is on PATH.
+func Available() error {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		return errors.New("bwrap (bubblewrap) is not on PATH; install it, or set [sandbox] enabled = false in .kanban.toml to run sessions unsandboxed")
+	}
+	return nil
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// TrustDir marks dir as trusted in the Claude Code config in configDir, so
+// an agent started there without a terminal attached doesn't stop at the
+// folder-trust prompt.
+func TrustDir(configDir, dir string) error {
+	return editClaudeConfig(configDir, func(cfg map[string]json.RawMessage) (bool, error) {
+		projects := map[string]map[string]json.RawMessage{}
+		if raw, ok := cfg["projects"]; ok {
+			if err := json.Unmarshal(raw, &projects); err != nil {
+				return false, fmt.Errorf("projects: %w", err)
+			}
+		}
+		p := projects[dir]
+		if p == nil {
+			p = map[string]json.RawMessage{}
+		}
+		if string(p["hasTrustDialogAccepted"]) == "true" {
+			return false, nil
+		}
+		p["hasTrustDialogAccepted"] = json.RawMessage("true")
+		projects[dir] = p
+		raw, err := json.Marshal(projects)
+		cfg["projects"] = raw
+		return true, err
+	})
+}
+
+// AcceptCodeMode answers Claude Code's one-time Code Mode opt-in in the
+// config in configDir, which an agent started without a terminal attached
+// would otherwise wait at. Only call it for agents whose sandbox asks for
+// Code Mode.
+func AcceptCodeMode(configDir string) error {
+	return editClaudeConfig(configDir, func(cfg map[string]json.RawMessage) (bool, error) {
+		changed := false
+		for _, k := range []string{"codeModeCaveatsAcceptedV1", "codeModeAutoModeCaveatAcceptedV1"} {
+			if string(cfg[k]) != "true" {
+				cfg[k] = json.RawMessage("true")
+				changed = true
+			}
+		}
+		return changed, nil
+	})
+}
+
+// editClaudeConfig rewrites configDir/.claude.json when edit reports a
+// change. Claude Code may rewrite the file at the same moment; the write is
+// a rename, so the file is never left half-written.
+func editClaudeConfig(configDir string, edit func(map[string]json.RawMessage) (bool, error)) error {
+	path := filepath.Join(configDir, ".claude.json")
+	cfg := map[string]json.RawMessage{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	changed, err := edit(cfg)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if !changed {
+		return nil
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(configDir, ".claude.json.edit-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(out); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

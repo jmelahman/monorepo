@@ -15,7 +15,6 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/session"
@@ -51,19 +50,14 @@ func newReportEnv(t *testing.T, enabled bool) *reportEnv {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	dockerCli, err := docker.NewClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { dockerCli.Close() })
 	hookRunner := hooks.NewRunner(store)
-	sessionMgr := session.NewManager(store, dockerCli, hookRunner)
+	sessionMgr := session.NewManager(store, hookRunner)
 
 	reporter := errreport.New(store, errreport.Config{Enabled: enabled, BoardName: "Errors"})
-	cfg := &config.Config{DataDir: dir, PortRangeStart: 13000, PortRangeEnd: 13099}
+	cfg := &config.Config{DataDir: dir}
 
 	handler := api.NewMux(api.Deps{
-		Store: store, Docker: dockerCli, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg, Reporter: reporter,
+		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg, Reporter: reporter,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

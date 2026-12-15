@@ -10,7 +10,7 @@ import (
 
 func TestGuardKeyWorktreesLock(t *testing.T) {
 	dir := t.TempDir()
-	locked, err := config.Load(dir, filepath.Join(dir, "wt"), 13000, 13099)
+	locked, err := config.Load(dir, filepath.Join(dir, "wt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func TestGuardKeyWorktreesLock(t *testing.T) {
 		t.Fatalf("locked worktrees: status=%d err=%v, want 409", status, err)
 	}
 
-	unlocked, err := config.Load(dir, "", 13000, 13099)
+	unlocked, err := config.Load(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

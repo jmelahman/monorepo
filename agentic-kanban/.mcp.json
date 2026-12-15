@@ -10,10 +10,6 @@
         "--isolated",
         "--no-sandbox"
       ]
-    },
-    "kanban": {
-      "command": "go",
-      "args": ["run", ".", "mcp", "--server", "http://kanban:7474"]
     }
   }
 }

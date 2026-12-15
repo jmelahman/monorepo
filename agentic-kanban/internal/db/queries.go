@@ -116,7 +116,7 @@ func (s *Store) UpdateBoard(ctx context.Context, b *Board) error {
 }
 
 // SetBoardKind stamps a board's kind. Kept apart from UpdateBoard so a user
-// edit can never change it; only the board's owner (errreport, buildcop)
+// edit can never change it; only the board's owner (errreport)
 // calls this.
 func (s *Store) SetBoardKind(ctx context.Context, id int64, kind string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE boards SET kind=? WHERE id=?`, nullIfEmpty(kind), id)
@@ -748,33 +748,6 @@ func (s *Store) DeletePort(ctx context.Context, id int64) error {
 	return err
 }
 
-func (s *Store) AllocateHostPort(ctx context.Context, start, end int) (int, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT host_port FROM port_allocations WHERE host_port BETWEEN ? AND ?`,
-		start, end)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	taken := map[int]bool{}
-	for rows.Next() {
-		var p int
-		if err := rows.Scan(&p); err != nil {
-			return 0, err
-		}
-		taken[p] = true
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	for p := start; p <= end; p++ {
-		if !taken[p] {
-			return p, nil
-		}
-	}
-	return 0, fmt.Errorf("no free port in range %d-%d", start, end)
-}
-
 // Task runs
 
 func (s *Store) CreateTaskRun(ctx context.Context, tr *TaskRun) error {
@@ -793,9 +766,8 @@ func (s *Store) CreateTaskRun(ctx context.Context, tr *TaskRun) error {
 	return nil
 }
 
-// SetTaskRunExecID records the docker exec a run is attached to. The exec
-// only exists after the row does, so Start stores it in a second step; Stop
-// reads it back to find the process to signal.
+// SetTaskRunExecID records the process a run is ("pid:N"). The process only
+// exists after the row does, so Start stores it in a second step.
 func (s *Store) SetTaskRunExecID(ctx context.Context, id int64, execID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE task_runs SET exec_id=? WHERE id=?`, execID, id)
 	return err

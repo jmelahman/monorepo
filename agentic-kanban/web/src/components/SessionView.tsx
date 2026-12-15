@@ -16,12 +16,11 @@ import {
   type MergeConfig,
   PR_STATE_COLOR,
   type PRState,
-  type PullProgress,
   type SyncConfig,
 } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useSessionDiff } from "@/hooks/useSessionDiff";
-import { sessionStore, setTerminalSlot, usePullProgress, useSession, useTicket } from "@/store";
+import { sessionStore, setTerminalSlot, useSession, useTicket } from "@/store";
 import { useToast } from "@/toast";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useShortcut } from "@/keys/useShortcut";
@@ -41,7 +40,6 @@ import { ActionButton } from "./ActionButton";
 import { Button } from "./Button";
 import { InfoPanel } from "./InfoPanel";
 import { PlansPanel } from "./PlansPanel";
-import { PreviewsPanel } from "./PreviewsPanel";
 import { Tab } from "./Tab";
 import { TasksPanel } from "./TasksPanel";
 
@@ -53,7 +51,7 @@ import { TasksPanel } from "./TasksPanel";
 const importDiffPanel = () => import("./DiffPanel");
 const DiffPanel = lazy(() => importDiffPanel().then((m) => ({ default: m.DiffPanel })));
 
-const TAB_ORDER = ["agent", "shell", "diff", "tasks", "previews", "plans", "info"] as const;
+const TAB_ORDER = ["agent", "shell", "diff", "tasks", "plans", "info"] as const;
 type TabId = (typeof TAB_ORDER)[number];
 
 function loadInitialTab(sessionId: number | null): TabId {
@@ -109,9 +107,32 @@ export type SessionViewProps = {
   // one should react to start/stop/tab-cycling shortcuts.
   shortcutsEnabled?: boolean;
   // Trailing controls injected into the header (e.g. a fullscreen toggle in
-  // the board pane). Rendered after the close button slot.
+  // the board pane, or Dock below/right in Studio).
   headerExtras?: ReactNode;
+  studioMode?: boolean;
+  projectName?: string;
+  columnName?: string;
+  asking?: boolean;
+  directorBoardId?: number;
+  requestedTab?: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
 };
+
+function formatWorkerLine(
+  session: { harness?: string; worktree_path?: string } | null,
+  projectName?: string,
+  slug?: string,
+): string {
+  const h = (session?.harness ?? "").toLowerCase();
+  const driver =
+    h.includes("agy") || h.includes("antigravity") ? "Antigravity · Gemini" : "Claude Code";
+  const rawPath = session?.worktree_path ?? "";
+  const displayPath = rawPath
+    ? rawPath.replace(/^\/home\/[^/]+/, "~")
+    : projectName && slug
+      ? `~/worktrees/${projectName}/${slug}`
+      : "";
+  return displayPath ? `${driver} · ${displayPath}` : driver;
+}
 
 // Inner content of the session pane: the action header, tab bar, and tab
 // body. Owns its own ticket via props (no activeTicketStore dependency) and
@@ -127,15 +148,26 @@ export function SessionView({
   onClose,
   shortcutsEnabled = true,
   headerExtras,
+  studioMode = false,
+  projectName,
+  columnName,
+  asking = false,
+  directorBoardId,
+  requestedTab = null,
 }: SessionViewProps) {
   const sessionId = sessionIdByTicket[ticketId] ?? null;
   const session = useSession(sessionId) ?? null;
   const ticket = useTicket(ticketId);
-  const pullProgress = usePullProgress(sessionId);
   const qc = useQueryClient();
   const toast = useToast();
-  const [tab, setTab] = useState<TabId>(() => loadInitialTab(sessionId));
+  const [tab, setTab] = useState<TabId>(() => requestedTab?.tab ?? loadInitialTab(sessionId));
   const tabsEnabled = shortcutsEnabled;
+
+  useEffect(() => {
+    if (requestedTab) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   // The Plans tab only appears when the session's plans directory has at
   // least one .md file. The poll catches files created mid-session (e.g.
@@ -245,8 +277,7 @@ export function SessionView({
   };
 
   // Defensive `onSuccess`: the bus drops events when its 16-slot per-subscriber
-  // channel fills up, which a burst of `session_pull_progress` can cause
-  // mid-start. Without this, a dropped `session_updated("idle")` would leave
+  // channel fills up mid-start. Without this, a dropped `session_updated("idle")` would leave
   // the entry stuck at the optimistic "starting" forever — only a page refresh
   // (which empties the store and reseeds from the server) would fix it. Apply
   // the response only when the store is still on our optimistic "starting" so
@@ -640,47 +671,129 @@ export function SessionView({
     </>
   );
 
+  const metaParts = [projectName, columnName].filter(Boolean);
+  const workerLine = formatWorkerLine(session, projectName, ticket?.slug);
+
   return (
-    <div data-session-view className="flex h-full min-h-0 flex-col">
-      <div
-        ref={headerRef}
-        className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm"
-      >
-        {renderHeaderContent({ compact, interactive: true })}
-      </div>
-      <div
-        ref={headerGhostRef}
-        aria-hidden
-        className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-2 whitespace-nowrap px-3 py-2 text-sm"
-      >
-        {renderHeaderContent({ compact: false, interactive: false })}
-      </div>
-      {status === "starting" && <PullProgressBanner progress={pullProgress ?? null} />}
+    <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
+      {studioMode ? (
+        <div className="flex items-start gap-3 px-5 pt-3">
+          <div className="min-w-0 flex-1">
+            {metaParts.length > 0 && (
+              <div className="font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+                {metaParts.join(" · ")}
+              </div>
+            )}
+            <div className="mt-0.5 truncate text-[17px] font-medium text-fg">
+              {ticket?.title ?? `#${ticketId}`}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-4 pt-0.5">
+            {headerExtras}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close ticket"
+              className="font-mono text-[12px] text-fg-muted hover:text-fg"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            ref={headerRef}
+            className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm"
+          >
+            {renderHeaderContent({ compact, interactive: true })}
+          </div>
+          <div
+            ref={headerGhostRef}
+            aria-hidden
+            className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-2 whitespace-nowrap px-3 py-2 text-sm"
+          >
+            {renderHeaderContent({ compact: false, interactive: false })}
+          </div>
+        </>
+      )}
       {!session && ensureMut.isError && (
-        <div className="border-b border-border bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div className="border-b border-border bg-danger/10 px-5 py-2 text-xs text-danger">
           <div className="font-medium">Couldn't create session</div>
           <div className="mt-1 whitespace-pre-wrap break-words font-mono">
             {formatApiError(ensureMut.error)}
           </div>
         </div>
       )}
-      <div className="flex border-b border-border text-sm">
-        <Tab active={tab === "agent"} onClick={() => setTab("agent")} label="agent" />
-        <Tab active={tab === "shell"} onClick={() => setTab("shell")} label="terminal" />
-        {hasWorktree && <Tab active={tab === "diff"} onClick={() => setTab("diff")} label="diff" />}
-        <Tab active={tab === "tasks"} onClick={() => setTab("tasks")} label="tasks" />
-        <Tab active={tab === "previews"} onClick={() => setTab("previews")} label="previews" />
-        {hasPlans && <Tab active={tab === "plans"} onClick={() => setTab("plans")} label="plans" />}
-        <Tab active={tab === "info"} onClick={() => setTab("info")} label="info" />
-      </div>
+      <nav aria-label="Ticket views" className="flex gap-5 border-b border-border px-5">
+        <Tab
+          active={tab === "agent"}
+          onClick={() => setTab("agent")}
+          label="Agent"
+          className="pb-[9px] pt-3"
+        />
+        <Tab
+          active={tab === "shell"}
+          onClick={() => setTab("shell")}
+          label="Terminal"
+          className="pb-[9px] pt-3"
+        />
+        {hasWorktree && (
+          <Tab
+            active={tab === "diff"}
+            onClick={() => setTab("diff")}
+            label="Diff"
+            className="pb-[9px] pt-3"
+          />
+        )}
+        <Tab
+          active={tab === "tasks"}
+          onClick={() => setTab("tasks")}
+          label="Tasks"
+          className="pb-[9px] pt-3"
+        />
+        {hasPlans && (
+          <Tab
+            active={tab === "plans"}
+            onClick={() => setTab("plans")}
+            label="Plans"
+            className="pb-[9px] pt-3"
+          />
+        )}
+        <Tab
+          active={tab === "info"}
+          onClick={() => setTab("info")}
+          label="Info"
+          className="pb-[9px] pt-3"
+        />
+      </nav>
       <div className="min-h-0 flex-1 bg-bg">
         {tab === "agent" && (
-          <div className="h-full">
-            {session && isRunning ? (
-              <div ref={onAgentSlot} className="h-full w-full" />
-            ) : (
-              <p className="p-4 text-sm text-fg-muted">Start the session to attach the agent.</p>
+          <div className="flex h-full flex-col">
+            {studioMode && (
+              <div className="shrink-0 px-5 pt-3.5 font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+                {workerLine}
+              </div>
             )}
+            <div className="min-h-0 flex-1">
+              {session && isRunning ? (
+                <div ref={onAgentSlot} className="h-full w-full" />
+              ) : (
+                <div className="flex items-center gap-3 px-5 py-4 text-sm text-fg-muted">
+                  <span>Start the session to attach the agent.</span>
+                  {canStart && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={startMut.isPending || status === "starting"}
+                      onClick={() => startMut.mutate(session.id)}
+                    >
+                      Start
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
         {tab === "shell" && (
@@ -688,71 +801,34 @@ export function SessionView({
             {session && isRunning ? (
               <div ref={onShellSlot} className="h-full w-full" />
             ) : (
-              <p className="p-4 text-sm text-fg-muted">Start the session to attach a shell.</p>
+              <p className="px-5 py-4 text-sm text-fg-muted">
+                Start the session to attach a shell.
+              </p>
             )}
           </div>
         )}
         {tab === "diff" && session && (
-          <Suspense fallback={<p className="p-4 text-sm text-fg-muted">Loading diff viewer…</p>}>
+          <Suspense
+            fallback={<p className="px-5 py-4 text-sm text-fg-muted">Loading diff viewer…</p>}
+          >
             <DiffPanel session={session} />
           </Suspense>
         )}
         {tab === "tasks" && session && <TasksPanel session={session} boardId={boardId} />}
-        {tab === "previews" && session && <PreviewsPanel session={session} />}
         {tab === "plans" && session && <PlansPanel session={session} />}
         {tab === "info" &&
           (session ? (
-            <InfoPanel session={session} />
+            <InfoPanel
+              session={session}
+              columnName={columnName}
+              asking={asking}
+              directorBoardId={directorBoardId}
+              initialLabOpen={Boolean(requestedTab?.openLab)}
+            />
           ) : (
-            <p className="p-4 text-sm text-fg-muted">Create a session to see its info.</p>
+            <p className="px-5 py-4 text-sm text-fg-muted">Create a session to see its info.</p>
           ))}
       </div>
     </div>
   );
-}
-
-// PullProgressBanner shows the live image pull state under the header while a
-// session is starting. Falls back to an indeterminate "starting…" line when no
-// progress events have arrived yet (image cached, or first event still in
-// flight) so the bar isn't blank for the first ~200ms.
-function PullProgressBanner({ progress }: { progress: PullProgress | null }) {
-  const hasBytes = progress != null && progress.total > 0;
-  const pct = hasBytes
-    ? Math.min(100, Math.max(0, Math.round((progress.current / progress.total) * 100)))
-    : 0;
-  const status = progress?.status?.toLowerCase() ?? "starting";
-  return (
-    <div className="border-b border-border bg-surface px-3 py-1.5 text-xs">
-      <div className="flex items-center justify-between gap-2 text-fg-muted">
-        <span className="truncate">{hasBytes ? `pulling image: ${status}` : "starting…"}</span>
-        <span className="shrink-0 font-mono">
-          {hasBytes
-            ? `${formatBytes(progress.current)} / ${formatBytes(progress.total)} (${pct}%)`
-            : ""}
-        </span>
-      </div>
-      <div className="mt-1 h-1 w-full overflow-hidden rounded bg-border">
-        {hasBytes ? (
-          <div
-            className="h-full origin-left bg-accent-500 transition-transform duration-200 ease-(--ease-out)"
-            style={{ transform: `scaleX(${pct / 100})` }}
-          />
-        ) : (
-          <div className="h-full w-1/3 animate-pulse bg-accent-500/60" />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[i]}`;
 }

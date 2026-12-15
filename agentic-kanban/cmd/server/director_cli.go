@@ -1,0 +1,447 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jmelahman/kanban/internal/client"
+)
+
+// envBoard returns --board, or $KANBAN_BOARD_ID when the flag is unset.
+func envBoard(id int64) (int64, error) {
+	if id != 0 {
+		return id, nil
+	}
+	if v := os.Getenv("KANBAN_BOARD_ID"); v != "" {
+		return parseInt64(v, "$KANBAN_BOARD_ID")
+	}
+	return 0, errors.New("--board is required outside a director or session")
+}
+
+// envActor is $KANBAN_ACTOR, falling back to def.
+func envActor(def string) string {
+	if v := os.Getenv("KANBAN_ACTOR"); v != "" {
+		return v
+	}
+	return def
+}
+
+// ---------- wait ----------
+
+func waitCmd() *cobra.Command {
+	var (
+		serverURL string
+		boardID   int64
+		args      client.WaitArgs
+		kinds     string
+		timeout   time.Duration
+		asJSON    bool
+	)
+	cmd := &cobra.Command{
+		Use:   "wait",
+		Short: "Block until something happens on a board",
+		Long: `Block until something happens on a board, then print everything that happened
+since this consumer last waited: ticket moves, notes, questions and answers,
+finished jobs, and worker sessions that went idle, are waiting or failed.
+
+Run it as a background command to wake on the board's events without polling.
+It prints nothing and exits 0 when --timeout passes first. Your own edits
+(--skip-actor, default $KANBAN_ACTOR) don't wake you.
+
+Kinds: noted, moved, created, archived, asked, answered, job.done,
+session.idle, session.waiting, session.error, session.stopped.`,
+		Example: `  kanban wait --timeout 30m
+  kanban wait --event answered,job.done --json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			id, err := envBoard(boardID)
+			if err != nil {
+				return err
+			}
+			args.BoardID = id
+			// A director that runs its repo's other boards waits on them
+			// too, unless --board picked one.
+			if boardID == 0 {
+				for v := range strings.SplitSeq(os.Getenv("KANBAN_PROJECT_BOARDS"), ",") {
+					if p, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && p != id {
+						args.Also = append(args.Also, p)
+					}
+				}
+			}
+			if kinds != "" {
+				args.Kinds = strings.Split(kinds, ",")
+			}
+			if !cmd.Flags().Changed("skip-actor") {
+				args.SkipActor = os.Getenv("KANBAN_ACTOR")
+			}
+			if args.Consumer == "" {
+				args.Consumer = envActor("cli")
+			}
+			ctx := cmd.Context()
+			if timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
+			got, err := client.New(resolveURL(cmd, serverURL), nil).Wait(ctx, args)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				if got == nil {
+					got = []client.Activity{}
+				}
+				return writeJSONOut(out, got)
+			}
+			for _, e := range got {
+				fmt.Fprintln(out, describeActivity(e))
+			}
+			return nil
+		},
+	}
+	addServerFlag(cmd, &serverURL)
+	f := cmd.Flags()
+	f.Int64Var(&boardID, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
+	f.StringVar(&kinds, "event", "", "Comma-separated kinds to wait for (default all)")
+	f.StringVar(&args.SkipActor, "skip-actor", "", "Ignore edits by this actor (default $KANBAN_ACTOR)")
+	f.StringVar(&args.Consumer, "consumer", "", "Name this waiter: each consumer sees every event once (default $KANBAN_ACTOR or cli)")
+	f.DurationVar(&timeout, "timeout", 30*time.Minute, "Give up after this long; 0 waits forever")
+	f.BoolVar(&asJSON, "json", false, "Print JSON")
+	return cmd
+}
+
+func describeActivity(e client.Activity) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", e.At.Local().Format("15:04:05"), e.Kind)
+	if e.BoardID != 0 {
+		fmt.Fprintf(&b, " board=%d", e.BoardID)
+	}
+	if e.Slug != "" {
+		fmt.Fprintf(&b, " %s", e.Slug)
+	}
+	if e.SessionID != 0 {
+		fmt.Fprintf(&b, " session=%d", e.SessionID)
+	}
+	if e.JobID != 0 {
+		fmt.Fprintf(&b, " job=%d", e.JobID)
+	}
+	if e.State != "" {
+		fmt.Fprintf(&b, " %s", e.State)
+	}
+	if e.Actor != "" {
+		fmt.Fprintf(&b, " by %s", e.Actor)
+	}
+	if e.Text != "" {
+		fmt.Fprintf(&b, ": %s", oneLine(e.Text, 200))
+	}
+	return b.String()
+}
+
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		s = s[:n] + "…"
+	}
+	return s
+}
+
+// ---------- session agents ----------
+
+// sessionAgentCmds are the session subcommands a director drives workers with.
+func sessionAgentCmds(serverURL *string) []*cobra.Command {
+	cl := func(cmd *cobra.Command) *client.Client { return client.New(resolveURL(cmd, *serverURL), nil) }
+
+	var (
+		lsBoard int64
+		lsJSON  bool
+	)
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List a board's sessions",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			id, err := envBoard(lsBoard)
+			if err != nil {
+				return err
+			}
+			ss, err := cl(cmd).BoardSessions(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if lsJSON {
+				return writeJSONOut(out, ss)
+			}
+			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tTICKET\tSTATUS\tAGENT")
+			for _, s := range ss {
+				agent := "-"
+				if s.AgentRunning {
+					agent = "running"
+				}
+				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\n", s.ID, s.TicketID, s.Status, agent)
+			}
+			return tw.Flush()
+		},
+	}
+	list.Flags().Int64Var(&lsBoard, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
+	list.Flags().BoolVar(&lsJSON, "json", false, "Print JSON")
+
+	var (
+		runBoard       int64
+		runTicket      string
+		runPrompt      string
+		runJSON        bool
+		runPromptStdin bool
+	)
+	run := &cobra.Command{
+		Use:   "run",
+		Short: "Give a ticket to a worker agent",
+		Long: `Give a ticket to a worker agent: start the ticket's session if it isn't
+running and its agent with the prompt, or type the prompt into the agent that
+already is. The board's max_sessions budget caps how many agents run at once.`,
+		Example: `  kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."`,
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			id, err := envBoard(runBoard)
+			if err != nil {
+				return err
+			}
+			if runPromptStdin {
+				b, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				runPrompt = string(b)
+			}
+			res, err := cl(cmd).RunTicket(cmd.Context(), id, runTicket, runPrompt)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if runJSON {
+				return writeJSONOut(out, res)
+			}
+			verb := "sent to"
+			if res.Started {
+				verb = "started"
+			}
+			fmt.Fprintf(out, "%s session %d\n", verb, res.Session.ID)
+			return nil
+		},
+	}
+	run.Flags().Int64Var(&runBoard, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
+	run.Flags().StringVar(&runTicket, "ticket", "", "Ticket slug or id (required)")
+	run.Flags().StringVar(&runPrompt, "prompt", "", "What to tell the agent")
+	run.Flags().BoolVar(&runPromptStdin, "prompt-stdin", false, "Read the prompt from stdin")
+	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
+	_ = run.MarkFlagRequired("ticket")
+
+	send := &cobra.Command{
+		Use:   "send <id> <text>...",
+		Short: "Type a message into a session's running agent",
+		Args:  cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseInt64(args[0], "session id")
+			if err != nil {
+				return err
+			}
+			return cl(cmd).SendSession(cmd.Context(), id, strings.Join(args[1:], " "))
+		},
+	}
+
+	var logN int
+	logCmd := &cobra.Command{
+		Use:   "log <id>",
+		Short: "Print the last messages of a session's conversation",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseInt64(args[0], "session id")
+			if err != nil {
+				return err
+			}
+			turns, err := cl(cmd).SessionLog(cmd.Context(), id, logN)
+			if err != nil {
+				return err
+			}
+			printTurns(cmd.OutOrStdout(), turns)
+			return nil
+		},
+	}
+	logCmd.Flags().IntVarP(&logN, "n", "n", 10, "How many messages")
+
+	var screenLines int
+	screen := &cobra.Command{
+		Use:   "screen <id>",
+		Short: "Print the bottom of a session agent's terminal",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseInt64(args[0], "session id")
+			if err != nil {
+				return err
+			}
+			return cl(cmd).SessionScreen(cmd.Context(), id, screenLines, cmd.OutOrStdout())
+		},
+	}
+	screen.Flags().IntVar(&screenLines, "lines", 40, "How many lines")
+
+	return []*cobra.Command{list, run, send, logCmd, screen}
+}
+
+func printTurns(w io.Writer, turns []client.Turn) {
+	for i, t := range turns {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "## %s\n%s\n", t.Role, strings.TrimSpace(t.Text))
+	}
+}
+
+// ---------- director ----------
+
+func directorCmd() *cobra.Command {
+	var (
+		serverURL string
+		boardID   int64
+	)
+	parent := &cobra.Command{
+		Use:   "director",
+		Short: "Run a board's director agent",
+		Long: `Run a board's director: a Claude Code agent at the board's checkout that
+keeps the board moving. It turns .board/director.md into tickets, gives ready
+tickets to worker agents, queues jobs, reviews the results and asks you what
+only you can decide. Its budgets are board.json's "director" settings.`,
+	}
+	addServerFlag(parent, &serverURL)
+	parent.PersistentFlags().Int64Var(&boardID, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
+	cl := func(cmd *cobra.Command) (*client.Client, int64, error) {
+		id, err := envBoard(boardID)
+		return client.New(resolveURL(cmd, serverURL), nil), id, err
+	}
+	statusCmd := func(use, short string, do func(context.Context, *client.Client, int64) (client.DirectorStatus, error)) *cobra.Command {
+		var asJSON bool
+		c := &cobra.Command{
+			Use:   use,
+			Short: short,
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				c, id, err := cl(cmd)
+				if err != nil {
+					return err
+				}
+				st, err := do(cmd.Context(), c, id)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSONOut(cmd.OutOrStdout(), st)
+				}
+				printDirector(cmd.OutOrStdout(), st)
+				return nil
+			},
+		}
+		c.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
+		return c
+	}
+	status := statusCmd("status", "Show whether the director runs, and its budgets",
+		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
+			return c.Director(ctx, id)
+		})
+	start := statusCmd("start", "Start the director, resuming its conversation",
+		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
+			return c.StartDirector(ctx, id)
+		})
+	resume := statusCmd("resume", "Resume a paused director",
+		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
+			return c.StartDirector(ctx, id)
+		})
+	pause := statusCmd("pause", "Stop the director until resumed, even across restarts",
+		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
+			return c.StopDirector(ctx, id, true)
+		})
+	stop := statusCmd("stop", "Stop the director and turn it off",
+		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
+			return c.StopDirector(ctx, id, false)
+		})
+
+	send := &cobra.Command{
+		Use:   "send <text>...",
+		Short: "Tell the director something",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, id, err := cl(cmd)
+			if err != nil {
+				return err
+			}
+			return c.SendDirector(cmd.Context(), id, strings.Join(args, " "))
+		},
+	}
+
+	var logN int
+	logCmd := &cobra.Command{
+		Use:   "log",
+		Short: "Print the director's last messages",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, id, err := cl(cmd)
+			if err != nil {
+				return err
+			}
+			turns, err := c.DirectorLog(cmd.Context(), id, logN)
+			if err != nil {
+				return err
+			}
+			printTurns(cmd.OutOrStdout(), turns)
+			return nil
+		},
+	}
+	logCmd.Flags().IntVarP(&logN, "n", "n", 10, "How many messages")
+
+	var screenLines int
+	screen := &cobra.Command{
+		Use:   "screen",
+		Short: "Print the bottom of the director's terminal",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, id, err := cl(cmd)
+			if err != nil {
+				return err
+			}
+			return c.DirectorScreen(cmd.Context(), id, screenLines, cmd.OutOrStdout())
+		},
+	}
+	screen.Flags().IntVar(&screenLines, "lines", 40, "How many lines")
+
+	parent.AddCommand(status, start, pause, resume, stop, send, logCmd, screen)
+	return parent
+}
+
+func printDirector(w io.Writer, st client.DirectorStatus) {
+	state := "off"
+	switch {
+	case st.Running:
+		state = "running"
+	case st.Paused:
+		state = "paused"
+	case st.Enabled:
+		state = "on, not running"
+	}
+	fmt.Fprintf(w, "board %d director: %s\n", st.BoardID, state)
+	if st.Root != "" {
+		fmt.Fprintf(w, "root: %s\n", st.Root)
+	}
+	if !st.Brief {
+		fmt.Fprintln(w, "brief: none (write .board/director.md)")
+	}
+	fmt.Fprintf(w, "budgets: %d sessions, %d jobs/hour\n", st.Limits.MaxSessions, st.Limits.MaxJobsPerHour)
+}

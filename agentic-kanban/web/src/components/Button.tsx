@@ -13,23 +13,24 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
 };
 
 const BASE =
-  "rounded transition-[color,background-color,border-color,transform] duration-150 ease-(--ease-out) enabled:active:scale-[0.97] motion-reduce:enabled:active:scale-100 disabled:opacity-50 disabled:cursor-not-allowed";
+  "border transition-[color,background-color,border-color,transform] duration-150 ease-(--ease-out) enabled:active:scale-[0.97] motion-reduce:enabled:active:scale-100 disabled:opacity-50 disabled:cursor-not-allowed";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-accent-700 text-white hover:bg-accent-600",
-  secondary: "bg-surface-3 text-fg hover:bg-surface-4",
-  neutral: "bg-surface-2 text-fg hover:bg-surface-3",
-  danger: "bg-danger-bg text-danger hover:bg-danger-border hover:text-fg",
-  ghost: "text-fg-muted hover:text-fg",
+  primary:
+    "bg-primary-bg border-primary-bg text-primary-fg font-medium hover:bg-primary-hover hover:border-primary-hover",
+  secondary: "bg-surface-2 border-border-strong text-fg hover:bg-surface-3",
+  neutral: "bg-surface-2 border-border-strong text-fg hover:bg-surface-3",
+  danger: "bg-danger-bg border-danger-border text-danger hover:bg-danger-border hover:text-fg",
+  ghost: "border-transparent bg-transparent text-fg-muted hover:text-fg",
   dashed:
-    "border border-dashed border-border text-fg-muted hover:bg-surface-2 hover:border-fg-muted",
+    "border-dashed border-border-strong bg-transparent text-fg-muted hover:bg-surface-2 hover:border-fg-muted",
 };
 
 const SIZES: Record<Size, string> = {
-  sm: "px-2 py-0.5 text-xs",
-  md: "px-2 py-1",
-  lg: "px-3 py-1",
-  icon: "inline-flex h-7 w-7 items-center justify-center",
+  sm: "px-2.5 py-1 text-xs",
+  md: "px-3 py-1.5",
+  lg: "px-3.5 py-1.5",
+  icon: "inline-flex h-7 w-7 items-center justify-center p-0",
 };
 
 // Shared with non-<button> elements (e.g. links) that should look like a Button.

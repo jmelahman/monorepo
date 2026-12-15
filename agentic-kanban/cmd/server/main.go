@@ -12,28 +12,22 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/jmelahman/local-preview/orchestrator"
-
 	"github.com/jmelahman/kanban/internal/api"
-	"github.com/jmelahman/kanban/internal/buildcop"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
-	"github.com/jmelahman/kanban/internal/mcp"
-	"github.com/jmelahman/kanban/internal/metrics"
-	"github.com/jmelahman/kanban/internal/previews"
-	"github.com/jmelahman/kanban/internal/releases"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/web"
@@ -44,10 +38,6 @@ import (
 // string carries tag, distance, short sha, and dirty marker. Falls back to
 // runtime/debug VCS info for dev builds without ldflags.
 var version = ""
-
-// releaseRefreshInterval is how often the Releases tab's state is recomputed;
-// each refresh fetches every upstream.
-const releaseRefreshInterval = 30 * time.Minute
 
 // BuildInfo describes the running binary.
 type BuildInfo struct {
@@ -90,29 +80,28 @@ func Root() *cobra.Command {
 	var dataDir string
 	var worktreesDir string
 	var configPath string
-	var portRangeStart int
-	var portRangeEnd int
 	var inMemory bool
-	var claudeConfig bool
 
 	cmd := &cobra.Command{
 		Use:   "kanban",
 		Short: "Kanban board for managing AI agent sessions",
 		Long: `Kanban board for managing AI agent sessions.
 
-Each ticket on a board can run a coding agent in its own devcontainer and git
-worktree. "kanban serve" runs the server and web UI. "kanban mcp" exposes the
-board to agents over the Model Context Protocol. The other commands work with
-a running server from your terminal, using the one at --server.
+Each ticket on a board can run a coding agent in its own sandbox and git
+worktree. "kanban serve" runs the server and web UI, and "kanban files" edits
+a repo's .board/ directly. The other commands work with a running server from
+your terminal, using the one at --server.
 
 Environment variables, which an explicitly passed flag overrides:
 
 - KANBAN_URL: --server
+- KANBAN_API_URL: --server, if KANBAN_URL is unset (set inside sessions)
 - KANBAN_BACKEND_URL: web --backend
 - KANBAN_CONFIG: serve --config
 - KANBAN_DATA_DIR: serve --data-dir
 - KANBAN_WORKTREES_DIR: serve --worktrees-dir
-- KANBAN_CLAUDE_CONFIG: serve --claude-config`,
+- KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git
+- KANBAN_API_BASE: the URL sessions call the API at (default: loopback)`,
 		Version: Build().Version,
 	}
 
@@ -120,44 +109,22 @@ Environment variables, which an explicitly passed flag overrides:
 		Use:   "serve",
 		Short: "Start the kanban HTTP server",
 		Long: `Start the kanban server, which hosts the web UI and HTTP API and runs agent
-sessions in Docker containers. Open the --addr address in a browser to use
+sessions in bubblewrap sandboxes. Open the --addr address in a browser to use
 the UI. The database and worktrees live under --data-dir.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := applyConfigPath(configPath); err != nil {
 				return err
 			}
-			override := resolveClaudeConfigOverride(cmd, claudeConfig)
-			return run(addr, dataDir, worktreesDir, portRangeStart, portRangeEnd, inMemory, override)
+			return run(addr, dataDir, worktreesDir, inMemory)
 		},
 	}
 	serve.Flags().StringVar(&addr, "addr", ":7474", "HTTP listen address")
 	serve.Flags().StringVar(&dataDir, "data-dir", "", "Override data directory (default: $KANBAN_DATA_DIR or XDG)")
 	serve.Flags().StringVar(&worktreesDir, "worktrees-dir", "", "Override default parent directory for new board worktrees (default: $KANBAN_WORKTREES_DIR or <data-dir>/worktrees)")
 	serve.Flags().StringVar(&configPath, "config", "", "Override user-level kanban config path (default: $KANBAN_CONFIG or $XDG_CONFIG_HOME/kanban/config.toml)")
-	serve.Flags().IntVar(&portRangeStart, "port-range-start", 13000, "First host port available for proxy allocation")
-	serve.Flags().IntVar(&portRangeEnd, "port-range-end", 13099, "Last host port available for proxy allocation (inclusive)")
 	serve.Flags().BoolVar(&inMemory, "in-memory", false, "Use an ephemeral in-memory SQLite database; all data is discarded on shutdown")
-	serve.Flags().BoolVar(&claudeConfig, "claude-config", true, "Forward host Claude Code config (~/.claude, ~/.claude.json) into built-in session containers. When set explicitly, overrides .kanban.toml [devcontainer].claude_config; otherwise the toml setting wins. Env: $KANBAN_CLAUDE_CONFIG.")
 
 	cmd.AddCommand(serve)
-
-	var mcpServerURL string
-	mcpCmd := &cobra.Command{
-		Use:   "mcp",
-		Short: "Run kanban as an MCP (Model Context Protocol) server over stdio",
-		Long: "Run a Model Context Protocol server on stdin/stdout that exposes\n" +
-			"kanban tools to AI agents (Claude Desktop, Claude Code, etc.).\n" +
-			"Tools forward to a running `kanban serve` over HTTP.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			url := mcpServerURL
-			if env := os.Getenv("KANBAN_URL"); env != "" && !cmd.Flags().Changed("server") {
-				url = env
-			}
-			return mcp.Run(cmd.Context(), url)
-		},
-	}
-	mcpCmd.Flags().StringVar(&mcpServerURL, "server", "http://localhost:7474", "Base URL of the kanban HTTP server")
-	cmd.AddCommand(mcpCmd)
 
 	cmd.AddCommand(newWebCmd())
 	cmd.AddCommand(newManCmd())
@@ -183,24 +150,8 @@ func applyConfigPath(p string) error {
 	return os.Setenv("KANBAN_CONFIG", abs)
 }
 
-// resolveClaudeConfigOverride collapses --claude-config and $KANBAN_CLAUDE_CONFIG
-// into the *bool the session manager expects: nil means "defer to .kanban.toml",
-// non-nil means "force this value regardless of toml".
-func resolveClaudeConfigOverride(cmd *cobra.Command, flagVal bool) *bool {
-	if cmd.Flags().Changed("claude-config") {
-		v := flagVal
-		return &v
-	}
-	if env := os.Getenv("KANBAN_CLAUDE_CONFIG"); env != "" {
-		if v, err := strconv.ParseBool(env); err == nil {
-			return &v
-		}
-	}
-	return nil
-}
-
-func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd int, inMemory bool, claudeConfigOverride *bool) error {
-	cfg, err := config.Load(dataDirOverride, worktreesDirOverride, portStart, portEnd)
+func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) error {
+	cfg, err := config.Load(dataDirOverride, worktreesDirOverride)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -239,47 +190,34 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	}
 	store.SetEnvCipher(envBox)
 
-	dockerClient, err := docker.NewClient()
-	if err != nil {
-		return fmt.Errorf("docker client: %w", err)
-	}
-	defer dockerClient.Close()
-
-	// Ensure a shared docker network so session containers can resolve and
-	// reach the kanban API by container name. Failures here are non-fatal:
-	// session→kanban callbacks (status updates) just won't work. Each docker
-	// call gets its own timeout so a slow daemon on one step can't starve the
-	// next.
-	ensureCtx, ensureCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := dockerClient.EnsureNetwork(ensureCtx, docker.KanbanNetworkName); err != nil {
-		log.Printf("ensure network %s: %v", docker.KanbanNetworkName, err)
-	}
-	ensureCancel()
-
-	selfCtx, selfCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	selfName := dockerClient.SelfContainerName(selfCtx)
-	selfCancel()
-
-	if selfName != "" {
-		connCtx, connCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := dockerClient.ConnectContainer(connCtx, docker.KanbanNetworkName, selfName); err != nil {
-			log.Printf("connect kanban to %s network: %v", docker.KanbanNetworkName, err)
-		}
-		connCancel()
-	}
-
 	hookRunner := hooks.NewRunner(store)
-	sessionMgr := session.NewManager(store, dockerClient, hookRunner)
-	sessionMgr.SetClaudeConfigOverride(claudeConfigOverride)
-	apiBase := buildAPIBase(selfName, addr)
-	// Log the resolved callback URL so host-mode runs (selfName == "") are easy
-	// to spot: "host.docker.internal" only resolves under Docker Desktop or
-	// when the session container has --add-host=host-gateway, which is why
-	// status hooks tend to silently fail on bare-metal Linux setups.
-	log.Printf("session callback api base: %s (self container=%q)", apiBase, selfName)
+	sessionMgr := session.NewManager(store, hookRunner)
+	apiBase := buildAPIBase(addr)
+	if v := os.Getenv("KANBAN_API_BASE"); v != "" {
+		apiBase = v
+	}
+	log.Printf("session callback api base: %s", apiBase)
 	sessionMgr.SetAPIBase(apiBase)
 
 	bus := api.NewEventBus()
+
+	// Repo boards are also kept as .board/ files in their repos; the syncer
+	// carries edits between those and the database both ways.
+	syncOpts := filesync.Options{}
+	if os.Getenv("KANBAN_BOARD_COMMIT") != "0" {
+		syncOpts.Commit = filesync.GitCommit
+	}
+	syncer := filesync.New(store, bus, syncOpts)
+	bus.OnPublish(syncer.Kick)
+	syncCtx, syncCancel := context.WithCancel(context.Background())
+	defer syncCancel()
+	if !inMemory {
+		go func() {
+			if err := syncer.Run(syncCtx); err != nil {
+				log.Printf("filesync: %v", err)
+			}
+		}()
+	}
 
 	errCfg := errreport.ResolveConfig("")
 	reporter := errreport.New(store, errCfg)
@@ -291,54 +229,49 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 		log.Printf("error-reporting enabled, board=%q", errCfg.BoardName)
 	}
 
-	previewOrch := newPreviewOrchestrator(cfg, addr, inMemory, dockerClient)
-	if previewOrch != nil {
-		defer previewOrch.Close()
-	}
-
-	// Run logs are named by run id, so an ephemeral DB's would overwrite real ones.
-	releaseDir := cfg.DataDir
+	jobsDir := filepath.Join(cfg.DataDir, "jobs")
 	if inMemory {
-		releaseDir, err = os.MkdirTemp("", "kanban-releases-")
-		if err != nil {
-			return fmt.Errorf("release log dir: %w", err)
+		if jobsDir, err = os.MkdirTemp("", "kanban-jobs-"); err != nil {
+			return err
 		}
-		// Deferred before the service's Close, so it runs after.
-		defer func() { _ = os.RemoveAll(releaseDir) }()
+		defer os.RemoveAll(jobsDir)
 	}
-	releaseSvc := releases.New(store, releaseDir)
-	defer releaseSvc.Close()
-	releaseSvc.Start(releaseRefreshInterval)
+	jobQueue, err := jobs.Open(jobsDir, bus)
+	if err != nil {
+		return fmt.Errorf("open jobs: %w", err)
+	}
+	defer jobQueue.Close()
+
+	directors := director.New(director.Config{
+		Store:    store,
+		Sessions: sessionMgr,
+		Bus:      bus,
+		StateDir: filepath.Join(cfg.DataDir, "director"),
+		APIBase:  apiBase,
+	})
+	if !inMemory {
+		go directors.Restore(context.Background())
+	}
 
 	mux := api.NewMux(api.Deps{
 		Store:    store,
-		Docker:   dockerClient,
 		Sessions: sessionMgr,
 		Hooks:    hookRunner,
 		Config:   cfg,
 		Bus:      bus,
 		Build:    api.BuildInfo(Build()),
 		Reporter: reporter,
-		Previews: previewOrch,
-		Releases: releaseSvc,
+		Jobs:     jobQueue,
+		Director: directors,
+		Kick:     syncer.Kick,
+		Sync:     syncer.Sync,
 	})
 
-	// Previews are routed by Host header (<sha>.<repo>.<domain>); every other
-	// host falls through to the kanban mux.
-	var root = mux
-	if previewOrch != nil {
-		root = previewOrch.WrapHost(mux)
-	}
+	root := mux
 
 	pollerCtx, pollerCancel := context.WithCancel(context.Background())
 	defer pollerCancel()
 	go github.NewPoller(store, bus, sessionMgr, 30*time.Second).Start(pollerCtx)
-
-	buildCopCfg := buildcop.ResolveConfig("")
-	if buildCopCfg.Enabled && len(buildCopCfg.Boards) > 0 {
-		log.Printf("buildcop enabled, %d board(s), interval=%s", len(buildCopCfg.Boards), buildCopCfg.Interval)
-		go buildcop.NewPoller(store, bus, buildCopCfg, buildCopCfg.Interval).Start(pollerCtx)
-	}
 
 	// Unencrypted HTTP/2 (h2c) lets clients that opt in (curl
 	// --http2-prior-knowledge, Go's http2.Transport, or a TLS-terminating
@@ -350,7 +283,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, portStart, portEnd 
 	protocols.SetUnencryptedHTTP2(true)
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           recoverPanics(reporter, metrics.HTTPMiddleware(logRequests(compressResponses(root)))),
+		Handler:           recoverPanics(reporter, logRequests(compressResponses(root))),
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -396,107 +329,14 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return hj.Hijack()
 }
 
-// newPreviewOrchestrator starts the embedded local-preview orchestrator that
-// serves a deployment per commit at <sha>.<board>.<domain> (default
-// preview.localhost, override with $KANBAN_PREVIEW_DOMAIN). Failure is
-// non-fatal: kanban runs without previews and the preview endpoints report
-// unavailable. With --in-memory the orchestrator's state moves to a temp dir
-// and an ephemeral DB, honoring the no-persistent-state promise.
-func newPreviewOrchestrator(cfg *config.Config, addr string, inMemory bool, dockerClient *docker.Client) *orchestrator.Orchestrator {
-	dataDir := filepath.Join(cfg.DataDir, "previews")
-	dbPath := ""
-	if inMemory {
-		tmp, err := os.MkdirTemp("", "kanban-previews-")
-		if err != nil {
-			log.Printf("preview orchestrator disabled: %v", err)
-			return nil
-		}
-		dataDir = tmp
-		dbPath = ":memory:"
-	}
-
-	// Build steps run inside each repo's devcontainer by default —
-	// reproducible toolchains, cached per config content. Opt out with
-	// KANBAN_PREVIEW_BUILDS=host.
-	var runner orchestrator.Runner
-	buildMode := "host"
-	if os.Getenv(previews.BuildsEnv) != "host" && dockerClient != nil {
-		runner = previews.NewDockerRunner(dockerClient)
-		buildMode = "devcontainer"
-	}
-
-	domain := os.Getenv("KANBAN_PREVIEW_DOMAIN")
-	baseURL := os.Getenv(previews.BaseURLEnv)
-	if baseURL != "" {
-		// The public URL supplies the host and scheme; don't let the optional
-		// domain setting conflict with it, but say so when it's ignored.
-		if domain != "" {
-			log.Printf("preview orchestrator: %s is set, ignoring KANBAN_PREVIEW_DOMAIN=%s",
-				previews.BaseURLEnv, domain)
-		}
-		domain = ""
-	}
-	manifestDir := previews.ManifestDir()
-	orch, err := orchestrator.New(orchestrator.Options{
-		DataDir:        dataDir,
-		DBPath:         dbPath,
-		Addr:           addr,
-		PreviewDomain:  domain,
-		PreviewBaseURL: baseURL,
-		Runner:         runner,
-		// Repos declare their preview manifest in a dedicated preview.toml
-		// or as a [previews] table in the kanban config they already carry.
-		ManifestSources: previews.ManifestSources(),
-		// Repos that can't carry a manifest upstream get one on the server,
-		// named for the board slug. Shared with the `preview` CLI's own
-		// manifest dir, so a manifest written for one works in the other.
-		LocalManifestDir: manifestDir,
-		// Kanban triggers deploys itself — explicitly (the previews panel)
-		// and when an agent reports idle — so the orchestrator's own
-		// branch-polling loop has nothing to find. Negative disables it.
-		PollInterval: -1,
-	})
-	if err != nil {
-		log.Printf("preview orchestrator disabled: %v", err)
-		return nil
-	}
-	if baseURL != "" {
-		log.Printf("preview orchestrator enabled: public base URL %s (builds: %s, manifests: %s)",
-			baseURL, buildMode, manifestDirLabel(manifestDir))
-	} else {
-		if domain == "" {
-			domain = "preview.localhost"
-		}
-		log.Printf("preview orchestrator enabled: previews at *.%s (builds: %s, manifests: %s)",
-			domain, buildMode, manifestDirLabel(manifestDir))
-	}
-	return orch
-}
-
-// manifestDirLabel describes the out-of-repo manifest lookup for the
-// startup log: boards are onboarded in-repo unless this directory holds a
-// <board-slug>.toml, so it's worth surfacing where kanban is looking.
-func manifestDirLabel(dir string) string {
-	if dir == "" {
-		return "in-repo only"
-	}
-	return "in-repo, " + dir
-}
-
-// buildAPIBase returns the base URL session containers should use to call the
-// kanban API. When kanban runs in a container, sessions resolve it by name on
-// the shared docker network. Outside a container we fall back to
-// host.docker.internal so Docker Desktop / host-gateway setups still work.
-func buildAPIBase(selfName, addr string) string {
+// buildAPIBase returns the base URL sessions call the kanban API at.
+// Sandboxes share the host's network, so it's the listen port on loopback.
+func buildAPIBase(addr string) string {
 	port := "7474"
 	if _, p, err := net.SplitHostPort(addr); err == nil && p != "" {
 		port = p
 	}
-	host := selfName
-	if host == "" {
-		host = "host.docker.internal"
-	}
-	return "http://" + net.JoinHostPort(host, port)
+	return "http://" + net.JoinHostPort("127.0.0.1", port)
 }
 
 // recoverPanics is the outermost middleware. It catches panics from any

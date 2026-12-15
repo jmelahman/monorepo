@@ -1,0 +1,70 @@
+# Director
+
+A board's director is a Claude Code agent that runs the board for you. You give it the direction, and it does the rest:
+
+- turns the direction into tickets, splits them to a size a worker can finish, and keeps each column in order;
+- gives ready tickets to worker agents, each in its own session and worktree;
+- queues builds and other long work as [jobs](/reference/cli#job);
+- reviews what comes back and moves the tickets on;
+- asks you only what's yours to decide, in the board's **Needs you** inbox, and carries on with other work until you answer.
+
+The director doesn't edit code. It runs at the board's checkout in a sandbox where the checkout is read-only. It can write:
+
+- `.board/`, which it changes through `kanban files`. Every change is committed to git under its own name, `director`;
+- the agents' config folders in your home (`~/.claude`, `~/.gemini` and the like), as any session can;
+- the extra binds in the project's `.kanban.toml` `[sandbox]`, which its jobs need, such as a game's build output.
+
+Its own shell runs only `kanban`, read-only `git` and file reads without asking. The jobs it queues run any command in that sandbox, so the jobs-per-hour budget and the drawer's **Running** list are how you keep an eye on them.
+
+## The brief
+
+Write the project's direction in `.board/director.md`: what the project is for, what good looks like, and what you want to decide yourself. Keep it short. The director reads it each time it starts.
+
+How the director works comes from kanban's bundled `director` skill, so the brief only needs what's special about your project.
+
+## Start and stop
+
+```sh
+kanban director start --board 3     # start it, or resume its conversation
+kanban director status
+kanban director send "Make the coast moodier this week."
+kanban director log -n 5            # its last messages
+kanban director pause               # stop it until you resume, even across restarts
+kanban director resume
+kanban director stop                # stop it and turn it off
+```
+
+Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID`. The director needs Claude Code as the board's agent.
+
+## In the web UI
+
+The **director** button in the board's header opens its drawer. It reads **needs you · N** while questions wait on you.
+
+- **The top bar** says whether the director is **working**, **waiting for the board** (and when it was last active), paused, off, or **stopped unexpectedly**, with how many of its workers are running. Start, pause, resume, stop and restart sit beside it.
+- **Running** lists its live workers and the board's queued and running jobs. A worker waiting for permission or a stalled job shows in red.
+- **Needs you** lists the director's open questions, pinned at the top. Its recommended answer comes first and is highlighted. Click an answer, press its number (1, 2, 3…) for the top question, or type your own. Answering wakes the director.
+- **The conversation** shows its messages as chat and stays current while the drawer is open. Type direction in the box below it (Enter sends, Shift+Enter starts a new line).
+
+`kanban director screen` prints its terminal, and `/ws/boards/{id}/director` serves it, for when you need to see exactly what it shows.
+
+## Budgets
+
+The director's limits live in `board.json`:
+
+```json
+{
+  "director": {
+    "max_sessions": 2,
+    "max_jobs_per_hour": 6,
+    "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"]
+  }
+}
+```
+
+- `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
+- `max_jobs_per_hour` (default 6) caps the jobs the director queues itself.
+- `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
+
+## How it waits
+
+The director doesn't poll. It runs [`kanban wait`](/reference/cli#wait) in the background, which returns when something happens on the board: a ticket moves, someone adds a note or answers a question, a job ends, or a worker goes idle, waits for permission or fails. Its own edits don't wake it.

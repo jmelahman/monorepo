@@ -1,6 +1,5 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
-import { XIcon } from "@/icons";
 import { useEscapeClose } from "../hooks/useEscapeClose";
 import { Button } from "./Button";
 
@@ -31,7 +30,7 @@ export function Modal({
   return (
     <DialogShell open={open} onClose={onClose} busy={busy} flavor="modal">
       <div
-        className={`relative ${wide ? "w-[820px]" : "w-[520px]"} max-h-full max-w-full overflow-y-auto animate-modal-in rounded border border-border bg-bg shadow-lg`}
+        className={`relative ${wide ? "w-[820px]" : "w-[520px]"} max-h-full max-w-full overflow-y-auto animate-modal-in border border-border-strong bg-surface`}
       >
         <DialogHeader title={title} onClose={onClose} busy={busy} />
         {children}
@@ -43,7 +42,7 @@ export function Modal({
 export function Drawer({ open, onClose, title, children, busy = false }: Common) {
   return (
     <DialogShell open={open} onClose={onClose} busy={busy} flavor="drawer">
-      <aside className="animate-drawer-in flex w-[480px] max-w-[calc(100vw-2rem)] flex-col border-l border-border bg-bg shadow-lg">
+      <aside className="animate-drawer-in flex w-[480px] max-w-[calc(100vw-2rem)] flex-col border-l border-border-strong bg-surface">
         <DialogHeader title={title} onClose={onClose} busy={busy} />
         {children}
       </aside>
@@ -147,7 +146,7 @@ function DialogShell({
         type="button"
         aria-label="Close"
         tabIndex={-1}
-        className="animate-backdrop-in absolute inset-0 bg-black/50"
+        className="animate-backdrop-in absolute inset-0 bg-black/70"
         onClick={busy ? undefined : onClose}
       />
     ) : (
@@ -155,7 +154,7 @@ function DialogShell({
         type="button"
         aria-label="Close"
         tabIndex={-1}
-        className="animate-backdrop-in flex-1 bg-black/50"
+        className="animate-backdrop-in flex-1 bg-black/70"
         onClick={busy ? undefined : onClose}
       />
     );
@@ -187,13 +186,18 @@ function DialogHeader({
 }) {
   const titleId = useContext(TitleIdContext);
   return (
-    <header className="flex items-center justify-between border-b border-border px-3 py-2">
-      <h2 id={titleId} className="text-sm font-semibold">
+    <header className="flex items-baseline justify-between border-b border-border px-6 py-4">
+      <h2 id={titleId} className="text-[18px] font-medium">
         {title}
       </h2>
-      <Button variant="neutral" size="icon" onClick={onClose} disabled={busy} aria-label="Close">
-        <XIcon />
-      </Button>
+      <button
+        type="button"
+        onClick={onClose}
+        disabled={busy}
+        className="text-sm text-fg-muted hover:text-fg disabled:opacity-50"
+      >
+        Close
+      </button>
     </header>
   );
 }

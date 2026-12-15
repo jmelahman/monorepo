@@ -19,20 +19,19 @@ import (
 )
 
 type File struct {
-	Board        *BoardSection        `toml:"board"`
-	Harness      *HarnessSection      `toml:"harness"`
-	Sync         *SyncSection         `toml:"sync"`
-	Merge        *MergeSection        `toml:"merge"`
-	GitHub       *GitHubSection       `toml:"github"`
-	Worktrees    *WorktreesSection    `toml:"worktrees"`
-	Git          *GitSection          `toml:"git"`
-	Plans        *PlansSection        `toml:"plans"`
-	Branches     *BranchesSection     `toml:"branches"`
-	Devcontainer *DevcontainerSection `toml:"devcontainer"`
-	Errors       *ErrorsSection       `toml:"errors"`
-	BuildCop     *BuildCopSection     `toml:"buildcop"`
-	DevToolbar   *DevToolbarSection   `toml:"dev_toolbar"`
-	Tasks        []TaskEntry          `toml:"task"`
+	Board      *BoardSection      `toml:"board"`
+	Harness    *HarnessSection    `toml:"harness"`
+	Sync       *SyncSection       `toml:"sync"`
+	Merge      *MergeSection      `toml:"merge"`
+	GitHub     *GitHubSection     `toml:"github"`
+	Worktrees  *WorktreesSection  `toml:"worktrees"`
+	Git        *GitSection        `toml:"git"`
+	Plans      *PlansSection      `toml:"plans"`
+	Branches   *BranchesSection   `toml:"branches"`
+	Sandbox    *SandboxSection    `toml:"sandbox"`
+	Errors     *ErrorsSection     `toml:"errors"`
+	DevToolbar *DevToolbarSection `toml:"dev_toolbar"`
+	Tasks      []TaskEntry        `toml:"task"`
 }
 
 // BoardSection configures which board a CLI command means when it isn't given
@@ -82,30 +81,6 @@ type ErrorsSection struct {
 	BoardName *string `toml:"board_name"`
 }
 
-// BuildCopSection configures the GitHub Actions failure poller. Disabled by
-// default. Each entry in Boards produces one auto-managed board scoped to a
-// branch filter; the poller files a ticket when a job's failure rate over
-// the rolling window exceeds the threshold.
-type BuildCopSection struct {
-	Enabled  *bool           `toml:"enabled"`
-	Interval *string         `toml:"interval"`
-	Boards   []BuildCopBoard `toml:"boards"`
-}
-
-// BuildCopBoard configures a single Build Cop board. RepoPath is the only
-// required field; everything else has a default applied at resolve time.
-// Branch == "" or "*" matches every branch.
-type BuildCopBoard struct {
-	Name                *string  `json:"name,omitempty" toml:"name"`
-	RepoPath            *string  `json:"repo_path,omitempty" toml:"repo_path"`
-	Branch              *string  `json:"branch,omitempty" toml:"branch"`
-	FailureThreshold    *float64 `json:"failure_threshold,omitempty" toml:"failure_threshold"`
-	MinRuns             *int     `json:"min_runs,omitempty" toml:"min_runs"`
-	GreenStreakRequired *int     `json:"green_streak_required,omitempty" toml:"green_streak_required"`
-	WindowDays          *int     `json:"window_days,omitempty" toml:"window_days"`
-	FlakyThreshold      *int     `json:"flaky_threshold,omitempty" toml:"flaky_threshold"`
-}
-
 // DevToolbarSection toggles the in-app developer metrics widget — a small
 // corner overlay showing FPS, JS heap, DOM/React-Query activity, and live
 // connection state. Off by default: only developers debugging the frontend
@@ -133,27 +108,21 @@ type MergeSection struct {
 	AICommitMessage *bool `toml:"ai_commit_message"`
 }
 
-// DevcontainerSection augments the loaded devcontainer.json. Mounts and
-// run_args append to whatever the devcontainer.json already declares;
-// container_env merges key-by-key with user values winning over both the
-// project file and the devcontainer.json.
-//
-// DockerSocket and ClaudeConfig toggle host bind mounts on the *built-in*
-// devcontainer only — hand-written devcontainer.json files are unaffected
-// and manage their own mounts. Both default to true when unset.
-//
-// Image likewise only applies to the built-in devcontainer: it replaces the
-// bundled image reference, while a hand-written devcontainer.json keeps
-// whatever image or build it declares. PostStartCommand also applies only
-// there, since a devcontainer.json has its own postStartCommand.
-type DevcontainerSection struct {
-	Image            *string           `toml:"image"`
-	RunArgs          []string          `toml:"run_args"`
-	Mounts           []string          `toml:"mounts"`
-	ContainerEnv     map[string]string `toml:"container_env"`
-	DockerSocket     *bool             `toml:"docker_socket"`
-	ClaudeConfig     *bool             `toml:"claude_config"`
-	PostStartCommand *string           `toml:"post_start_command"`
+// SandboxSection configures the bubblewrap sandbox a session's processes run
+// in. binds and ro_binds append (project entries first), env merges key by
+// key with user values winning, and enabled and nix_develop take the user's
+// value over the project's. Paths may start with ~ and use $VARS.
+type SandboxSection struct {
+	// Enabled defaults to true; false runs sessions directly on the host.
+	Enabled *bool `toml:"enabled"`
+	// NixDevelop is a flake ref ("." for the worktree's flake.nix) whose
+	// devShell every session command runs in.
+	NixDevelop *string `toml:"nix_develop"`
+	// Binds are extra host paths the session may write.
+	Binds []string `toml:"binds"`
+	// ROBinds are paths kept read-only inside a writable bind.
+	ROBinds []string          `toml:"ro_binds"`
+	Env     map[string]string `toml:"env"`
 }
 
 type GitHubSection struct {
@@ -313,7 +282,7 @@ func Load(repoPath string) File {
 // its tasks from there: .vscode/tasks.json is discovered in the subproject,
 // so the label -> port mapping that pairs with it has to come from the same
 // place. Merging rather than replacing keeps repo-wide settings — a root
-// [devcontainer] section, say — applying to every subproject that doesn't
+// [sandbox] section, say — applying to every subproject that doesn't
 // override them. An empty or repo-root-equal projectPath is a no-op.
 func LoadFrom(repoPath, projectPath string) File {
 	out := readProjectAt(repoPath, repoPath)
@@ -385,9 +354,8 @@ func merge(project, user File) File {
 	out.Git = mergeGit(project.Git, user.Git)
 	out.Plans = mergePlans(project.Plans, user.Plans)
 	out.Branches = mergeBranches(project.Branches, user.Branches)
-	out.Devcontainer = mergeDevcontainer(project.Devcontainer, user.Devcontainer)
+	out.Sandbox = mergeSandbox(project.Sandbox, user.Sandbox)
 	out.Errors = mergeErrors(project.Errors, user.Errors)
-	out.BuildCop = mergeBuildCop(project.BuildCop, user.BuildCop)
 	out.DevToolbar = mergeDevToolbar(project.DevToolbar, user.DevToolbar)
 	out.Tasks = mergeTasks(project.Tasks, user.Tasks)
 
@@ -465,35 +433,6 @@ func mergeErrors(p, u *ErrorsSection) *ErrorsSection {
 		}
 		if u.BoardName != nil {
 			out.BoardName = u.BoardName
-		}
-	}
-	return &out
-}
-
-// mergeBuildCop overlays user-set fields atop project-set fields. The Boards
-// slice is replaced wholesale when the user file sets it — there's no
-// stable identity to merge entries by (board names can change), and the
-// "user wins" rule is simpler than per-entry diffing. Project entries
-// remain when the user file doesn't declare any.
-func mergeBuildCop(p, u *BuildCopSection) *BuildCopSection {
-	if p == nil && u == nil {
-		return nil
-	}
-	out := BuildCopSection{}
-	if p != nil {
-		out.Enabled = p.Enabled
-		out.Interval = p.Interval
-		out.Boards = p.Boards
-	}
-	if u != nil {
-		if u.Enabled != nil {
-			out.Enabled = u.Enabled
-		}
-		if u.Interval != nil {
-			out.Interval = u.Interval
-		}
-		if len(u.Boards) > 0 {
-			out.Boards = u.Boards
 		}
 	}
 	return &out
@@ -585,45 +524,28 @@ func mergeGitHub(p, u *GitHubSection) *GitHubSection {
 	return &out
 }
 
-func mergeDevcontainer(p, u *DevcontainerSection) *DevcontainerSection {
+func mergeSandbox(p, u *SandboxSection) *SandboxSection {
 	if p == nil && u == nil {
 		return nil
 	}
-	out := DevcontainerSection{}
-	if p != nil {
-		out.RunArgs = append(out.RunArgs, p.RunArgs...)
-		out.Mounts = append(out.Mounts, p.Mounts...)
-		for k, v := range p.ContainerEnv {
-			if out.ContainerEnv == nil {
-				out.ContainerEnv = map[string]string{}
+	out := SandboxSection{}
+	for _, s := range []*SandboxSection{p, u} {
+		if s == nil {
+			continue
+		}
+		out.Binds = append(out.Binds, s.Binds...)
+		out.ROBinds = append(out.ROBinds, s.ROBinds...)
+		for k, v := range s.Env {
+			if out.Env == nil {
+				out.Env = map[string]string{}
 			}
-			out.ContainerEnv[k] = v
+			out.Env[k] = v
 		}
-		out.Image = p.Image
-		out.DockerSocket = p.DockerSocket
-		out.ClaudeConfig = p.ClaudeConfig
-		out.PostStartCommand = p.PostStartCommand
-	}
-	if u != nil {
-		out.RunArgs = append(out.RunArgs, u.RunArgs...)
-		out.Mounts = append(out.Mounts, u.Mounts...)
-		for k, v := range u.ContainerEnv {
-			if out.ContainerEnv == nil {
-				out.ContainerEnv = map[string]string{}
-			}
-			out.ContainerEnv[k] = v
+		if s.Enabled != nil {
+			out.Enabled = s.Enabled
 		}
-		if u.Image != nil {
-			out.Image = u.Image
-		}
-		if u.DockerSocket != nil {
-			out.DockerSocket = u.DockerSocket
-		}
-		if u.ClaudeConfig != nil {
-			out.ClaudeConfig = u.ClaudeConfig
-		}
-		if u.PostStartCommand != nil {
-			out.PostStartCommand = u.PostStartCommand
+		if s.NixDevelop != nil {
+			out.NixDevelop = s.NixDevelop
 		}
 	}
 	return &out

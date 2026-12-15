@@ -91,18 +91,6 @@ export type PRDetail = {
   checks: PRChecks;
 };
 
-// PullProgress is an aggregate snapshot of an in-flight image pull, summed
-// across layers. `total` is 0 until the daemon reports the first byte counter.
-export type PullProgress = {
-  session_id: number;
-  image: string;
-  current: number;
-  total: number;
-  layers: number;
-  status: string;
-  done: boolean;
-};
-
 export type MergeConfig = {
   allow_merge_commit: boolean;
   allow_squash: boolean;
@@ -160,197 +148,6 @@ export type PortAllocation = {
   proxy_active: boolean;
 };
 
-/** One downloadable file of a deploy's [artifacts.<name>] section. */
-export type PreviewArtifactFile = {
-  name: string;
-  size: number;
-};
-
-/** A named set of per-commit build outputs published for download. */
-export type PreviewArtifact = {
-  name: string;
-  hash: string;
-  files: PreviewArtifactFile[];
-};
-
-export type Preview = {
-  id: number;
-  repo: string;
-  sha: string;
-  short_sha: string;
-  ref?: string;
-  branch?: string;
-  author_name?: string;
-  author_email?: string;
-  fe_hash?: string;
-  be_hash?: string;
-  status: "queued" | "building" | "ready" | "failed" | "evicted";
-  error?: string;
-  attempt_count: number;
-  preview_url?: string;
-  /** Live backend state once ready: running, starting, idle, or crashed. */
-  process?: string;
-  /** Last failure when the backend process crashed. */
-  process_error?: string;
-  /** Same, for a process-mode frontend; absent for static bundles. */
-  fe_process?: string;
-  /** Last failure when a process-mode frontend crashed. */
-  fe_process_error?: string;
-  artifacts?: PreviewArtifact[];
-  created_at: string;
-  updated_at: string;
-};
-
-/**
- * Whether a deploy built only downloadable artifacts: ready, with neither a
- * frontend nor a backend. Its preview URL shows a "downloads only" page, so
- * there's nothing to open.
- */
-export function isDownloadsOnly(p: Preview): boolean {
-  return p.status === "ready" && !p.fe_hash && !p.be_hash;
-}
-
-/**
- * A deploy from the cross-board dashboard feed, joined to the board that owns
- * it. The board fields are absent when a deploy outlives its board (renamed
- * or deleted) — the orchestrator only ever knows the repo name.
- */
-export type DashboardPreview = Preview & {
-  board_id?: number;
-  board_name?: string;
-  board_slug?: string;
-};
-
-export type DashboardPreviewPage = {
-  deploys: DashboardPreview[];
-  total: number;
-};
-
-/** One board's share of the preview orchestrator's disk usage. */
-export type ReleaseBump = "patch" | "minor" | "major";
-
-export type ReleaseCI = {
-  status: "passing" | "failing" | "running" | "none";
-  failed?: string[];
-  url?: string;
-  error?: string;
-};
-
-export type ReleaseSubtree = {
-  prefix: string;
-  remote: string;
-  ahead: number;
-  behind: number;
-  latest: string;
-  unreleased: number;
-  // False when the latest release has no tag here to count unreleased from.
-  counted: boolean;
-  // The bump the unreleased commits' titles call for, absent unless there are
-  // commits since a release.
-  suggested?: ReleaseBump | "none";
-  error?: string;
-  ci?: ReleaseCI;
-  // The subtree's latest run from here, absent if it has had none.
-  run?: ReleaseRun;
-};
-
-export type ReleaseProject = {
-  repo_path: string;
-  base: string;
-  rev: string;
-  subtrees: ReleaseSubtree[];
-  refreshed_at: number;
-  refreshing: boolean;
-  error?: string;
-};
-
-export type ReleaseReminder = {
-  id: number;
-  repo_path: string;
-  prefix: string;
-  bump: ReleaseBump;
-  suffix: string;
-  note: string;
-  status: "open" | "released" | "dismissed";
-  created_at: number;
-  updated_at: number;
-  // The version released since the reminder was last edited.
-  released_since?: string;
-};
-
-export type ReleaseRun = {
-  id: number;
-  reminder_id?: number;
-  repo_path: string;
-  prefix: string;
-  rev: string;
-  version: string;
-  bump: ReleaseBump;
-  suffix: string;
-  status: "queued" | "running" | "released" | "failed" | "interrupted";
-  error?: string;
-  started_at: number;
-  finished_at?: number;
-};
-
-export type ReleaseSummary = {
-  unavailable?: string;
-  projects: ReleaseProject[];
-  reminders: ReleaseReminder[];
-  runs: ReleaseRun[];
-};
-
-export type ReleasePreview = {
-  repo_path: string;
-  prefix: string;
-  version: string;
-  rev: string;
-  // The rev already has this version, so releasing finishes publishing it.
-  released: boolean;
-  ahead: number;
-  behind: number;
-  blocked?: string;
-};
-
-export type PreviewStorageRepo = {
-  repo: string;
-  artifacts_bytes: number;
-  state_bytes: number;
-  logs_bytes: number;
-  mirror_bytes: number;
-  total_bytes: number;
-  deploys: number;
-  evicted_deploys: number;
-  board_id?: number;
-  board_name?: string;
-  board_slug?: string;
-};
-
-/** What the preview orchestrator occupies on disk, by category and board. */
-export type PreviewStorage = {
-  total_bytes: number;
-  artifacts_bytes: number;
-  state_bytes: number;
-  logs_bytes: number;
-  mirror_bytes: number;
-  tmp_bytes: number;
-  db_bytes: number;
-  repos: PreviewStorageRepo[];
-};
-
-/** Limits on how many preview deploys are kept. 0 means unlimited. */
-export type RetentionPolicy = {
-  max_deploys_per_repo: number;
-  max_age_days: number;
-};
-
-/** The outcome of one retention sweep. */
-export type GCResult = {
-  policy: RetentionPolicy;
-  evicted: { id: number; repo: string; short_sha: string; branch?: string }[];
-  freed_bytes: number;
-};
-
 export type AppSettings = {
   harness: string;
   worktrees_root: string;
@@ -388,6 +185,163 @@ export function formatApiError(err: unknown): string {
 // Notification kinds a device can opt into (internal/push Events).
 export const PUSH_EVENTS = ["awaiting_perm", "finished", "error"] as const;
 export type PushEvent = (typeof PUSH_EVENTS)[number];
+
+export type DirectorAgent = "claude" | "agy";
+
+// DirectorStatus is a board's director: the agent that runs the board.
+export type DirectorStatus = {
+  board_id: number;
+  enabled: boolean;
+  paused: boolean;
+  running: boolean;
+  // agent is the harness it runs on: "claude" (the default) or "agy".
+  agent?: DirectorAgent;
+  claude_session_id?: string;
+  root?: string;
+  // brief reports whether the project has written .board/director.md.
+  brief: boolean;
+  limits?: { max_sessions?: number; max_jobs_per_hour?: number };
+  // last_active is when its conversation last changed.
+  last_active?: string;
+  workers?: DirectorWorker[];
+  jobs?: DirectorJob[];
+};
+
+// DirectorWorker is a worker session running on the director's board.
+export type DirectorWorker = { session_id: number; slug: string; title: string; status: string };
+
+// DirectorJob is a queued or running job on the director's board.
+export type DirectorJob = {
+  id: number;
+  name?: string;
+  command: string;
+  resource?: string;
+  state: "queued" | "running" | string;
+  stalled?: boolean;
+  position?: number;
+  started_at?: string;
+};
+
+// Turn is one message of an agent's conversation.
+export type Turn = { role: "user" | "assistant" | string; text: string };
+
+// InboxItem is a question the director put to the user.
+export type InboxItem = {
+  slug: string;
+  title: string;
+  column: string;
+  question: string;
+  options?: string[];
+  asked: string;
+};
+
+export type FileAttachment = {
+  path: string;
+  kind?: string;
+  caption?: string;
+  group?: string;
+  added: string;
+};
+
+export type FileNote = {
+  at: string;
+  author: string;
+  text: string;
+  on?: string;
+  x?: number;
+  y?: number;
+};
+
+export type FileQuestion = {
+  question: string;
+  options?: string[];
+  answer?: string;
+  asked: string;
+};
+
+export type FileEvent = {
+  at: string;
+  actor: string;
+  kind: string;
+  from?: string;
+  to?: string;
+};
+
+export type FileTicket = {
+  slug: string;
+  title: string;
+  column: string;
+  rank: number;
+  lane?: string;
+  labels?: string[];
+  parent?: string;
+  body?: string;
+  needs_user?: FileQuestion;
+  notes?: FileNote[];
+  attachments?: FileAttachment[];
+  history?: FileEvent[];
+  created: string;
+  updated: string;
+  archived?: boolean;
+};
+
+export type ProgressStill = {
+  slug: string;
+  title: string;
+  index: number;
+  caption: string;
+  group?: string;
+  added: string;
+};
+
+export type LabParam = {
+  name: string;
+  label?: string;
+  type: "number" | "enum" | "bool";
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+  default?: number | string | boolean;
+};
+
+export type Lab = {
+  name: string;
+  title: string;
+  params?: LabParam[];
+  command: string;
+  resource?: string;
+  shots?: string[];
+};
+
+export type Job = {
+  id: number;
+  name?: string;
+  board_id: number;
+  ticket_id?: number;
+  session_id: number;
+  resource?: string;
+  command: string;
+  dir: string;
+  artifacts?: string[];
+  outputs?: string[];
+  state: "queued" | "running" | "succeeded" | "failed" | "timed_out" | "canceled";
+  exit_code?: number;
+  error?: string;
+  stalled?: boolean;
+  position?: number;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+};
+
+export function attachmentUrl(boardId: number, slug: string, n: number): string {
+  return `/api/boards/${boardId}/files/${encodeURIComponent(slug)}/attachments/${n}`;
+}
+
+export function jobOutputUrl(jobId: number, n: number): string {
+  return `/api/jobs/${jobId}/outputs/${n}`;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Count the request as in-flight for the developer toolbar. finally covers
@@ -472,6 +426,58 @@ export const api = {
   unarchiveTicket: (id: number) =>
     request<void>(`/api/tickets/${id}/unarchive`, { method: "POST" }),
   listArchivedTickets: (boardId: number) => request<Ticket[]>(`/api/boards/${boardId}/archived`),
+  director: (boardId: number) => request<DirectorStatus>(`/api/boards/${boardId}/director`),
+  setDirectorAgent: (boardId: number, agent: DirectorAgent) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/agent`, {
+      method: "POST",
+      body: JSON.stringify({ agent }),
+    }),
+  startDirector: (boardId: number) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/start`, { method: "POST" }),
+  stopDirector: (boardId: number, pause: boolean) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/stop${pause ? "?pause=true" : ""}`, {
+      method: "POST",
+    }),
+  sendDirector: (boardId: number, text: string) =>
+    request<void>(`/api/boards/${boardId}/director/send`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  directorLog: (boardId: number, n: number) =>
+    request<Turn[]>(`/api/boards/${boardId}/director/log?n=${n}`),
+  inbox: (boardId: number) => request<InboxItem[]>(`/api/boards/${boardId}/inbox`),
+  boardProgress: (boardId: number, caption?: string) =>
+    request<ProgressStill[]>(
+      `/api/boards/${boardId}/progress${caption ? `?caption=${encodeURIComponent(caption)}` : ""}`,
+    ),
+  listLabs: (boardId: number) => request<Lab[]>(`/api/boards/${boardId}/labs`),
+  runLab: (
+    boardId: number,
+    name: string,
+    values: Record<string, number | string | boolean>,
+    sessionId?: number,
+  ) =>
+    request<Job>(`/api/boards/${boardId}/labs/${encodeURIComponent(name)}/run`, {
+      method: "POST",
+      body: JSON.stringify(sessionId ? { values, session_id: sessionId } : { values }),
+    }),
+  listBoardJobs: (boardId: number) => request<Job[]>(`/api/jobs?board_id=${boardId}&limit=50`),
+  getFileTicket: (boardId: number, slug: string) =>
+    request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}`),
+  answerQuestion: (boardId: number, slug: string, text: string) =>
+    request<unknown>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  addFileNote: (
+    boardId: number,
+    slug: string,
+    input: { text: string; as?: string; on?: string; x?: number; y?: number },
+  ) =>
+    request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/note`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   deleteTicket: (id: number) => request<void>(`/api/tickets/${id}`, { method: "DELETE" }),
   deleteAllArchived: (boardId: number) =>
     request<void>(`/api/boards/${boardId}/archived`, { method: "DELETE" }),
@@ -520,86 +526,6 @@ export const api = {
       body: JSON.stringify(input),
     }),
   deletePort: (id: number) => request<void>(`/api/ports/${id}`, { method: "DELETE" }),
-
-  listPreviews: (sessionId: number) => request<Preview[]>(`/api/sessions/${sessionId}/previews`),
-  createPreview: (sessionId: number) =>
-    request<Preview>(`/api/sessions/${sessionId}/previews`, { method: "POST" }),
-
-  listAllPreviews: (
-    options: { boards?: number[]; limit?: number; offset?: number; maxId?: number } = {},
-  ) => {
-    const params = new URLSearchParams();
-    for (const board of options.boards ?? []) params.append("board", String(board));
-    if (options.limit != null) params.set("limit", String(options.limit));
-    if (options.offset != null) params.set("offset", String(options.offset));
-    if (options.maxId != null) params.set("max_id", String(options.maxId));
-    const query = params.toString();
-    return request<DashboardPreviewPage>(`/api/previews${query ? `?${query}` : ""}`);
-  },
-  getPreview: (previewId: number) => request<DashboardPreview>(`/api/previews/${previewId}`),
-  previewLogs: async (previewId: number): Promise<string> => {
-    const res = await fetch(`/api/previews/${previewId}/logs`);
-    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`, "");
-    return res.text();
-  },
-  createBoardPreview: (boardId: number, ref?: string) =>
-    request<Preview>(`/api/boards/${boardId}/previews`, {
-      method: "POST",
-      body: JSON.stringify({ ref: ref ?? "" }),
-    }),
-  stopPreview: (previewId: number) =>
-    request<void>(`/api/previews/${previewId}/stop`, { method: "POST" }),
-  deletePreview: (previewId: number) =>
-    request<void>(`/api/previews/${previewId}`, { method: "DELETE" }),
-  previewStorage: () => request<PreviewStorage>("/api/previews/storage"),
-  releases: () => request<ReleaseSummary>("/api/releases"),
-  refreshReleases: () => request<void>("/api/releases/refresh", { method: "POST" }),
-  createReleaseReminder: (input: {
-    repo_path: string;
-    prefix: string;
-    bump: ReleaseBump;
-    suffix?: string;
-    note: string;
-  }) =>
-    request<ReleaseReminder>("/api/release-reminders", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  updateReleaseReminder: (
-    id: number,
-    input: { bump?: ReleaseBump; suffix?: string; note?: string },
-  ) =>
-    request<ReleaseReminder>(`/api/release-reminders/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(input),
-    }),
-  dismissReleaseReminder: (id: number) =>
-    request<void>(`/api/release-reminders/${id}`, { method: "DELETE" }),
-  previewRelease: (repo: string, prefix: string, bump: ReleaseBump, suffix: string) => {
-    const params = new URLSearchParams({ repo, prefix, bump, suffix });
-    return request<ReleasePreview>(`/api/releases/preview?${params}`);
-  },
-  runRelease: (input: {
-    repo: string;
-    prefix: string;
-    bump: ReleaseBump;
-    suffix: string;
-    version: string;
-    rev: string;
-    reminder_id?: number;
-    upstream?: boolean;
-  }) =>
-    request<ReleaseRun>("/api/releases/run", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  previewRetention: () => request<RetentionPolicy>("/api/previews/retention"),
-  setPreviewRetention: (policy: RetentionPolicy) =>
-    request<RetentionPolicy>("/api/previews/retention", {
-      method: "PUT",
-      body: JSON.stringify(policy),
-    }),
-  collectPreviewGarbage: () => request<GCResult>("/api/previews/gc", { method: "POST" }),
 
   getSettings: () => request<AppSettings>("/api/settings"),
   updateSettings: (input: { harness?: string; worktrees_root?: string; sign_commits?: boolean }) =>
@@ -777,7 +703,6 @@ const BOARD_EVENT_TYPES = [
   "ticket_unarchived",
   "ticket_deleted",
   "session_updated",
-  "session_pull_progress",
   "ready",
 ] as const;
 

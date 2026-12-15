@@ -26,14 +26,20 @@ import (
 // running `kanban serve`. For dockerized deploys curl against the REST API
 // is friendlier (no host install).
 func addClientCommands(root *cobra.Command) {
-	root.AddCommand(boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), configCmd(), envCmd(), releaseCmd())
+	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), directorCmd(), configCmd(), envCmd())
 }
 
-// resolveURL returns the effective server URL for a leaf command. KANBAN_URL
-// wins only when the user didn't explicitly pass --server.
+// resolveURL returns the effective server URL for a leaf command. When
+// --server isn't passed, KANBAN_URL wins, then KANBAN_API_URL (which the
+// server sets inside sessions).
 func resolveURL(cmd *cobra.Command, serverURL string) string {
-	if env := os.Getenv("KANBAN_URL"); env != "" && !cmd.Flags().Changed("server") {
-		return env
+	if cmd.Flags().Changed("server") {
+		return serverURL
+	}
+	for _, key := range []string{"KANBAN_URL", "KANBAN_API_URL"} {
+		if env := os.Getenv(key); env != "" {
+			return env
+		}
 	}
 	return serverURL
 }
@@ -104,7 +110,7 @@ Explicit flags always win; inference only fills in what you omit.`,
 	}
 	create.Flags().StringVar(&bcName, "name", "", "Board name (default: the repo directory's name)")
 	create.Flags().StringVar(&bcRepo, "repo-path", "", "Path to the git repo on the host (default: the repo containing the current directory)")
-	create.Flags().StringVar(&bcMount, "mount-path", "", "Mount path inside session containers (alternative to --repo-path)")
+	create.Flags().StringVar(&bcMount, "mount-path", "", "Path sessions work in when it differs from the repo path (alternative to --repo-path)")
 	create.Flags().StringVar(&bcProjectDir, "project-dir", "", "Repo-relative subdirectory the agent works from, for a monorepo subproject (default: the current directory's path within the repo)")
 	create.Flags().StringVar(&bcWorktreeRoot, "worktree-root", "", "Override the parent directory for new session worktrees")
 	create.Flags().StringVar(&bcBaseBranch, "base-branch", "", "Branch session worktrees fork from (default: detected from the repo)")
@@ -246,7 +252,7 @@ zero or several boards use that repo).
 
 Without --title, a terminal form asks for a title and an optional
 description; on submit the ticket is created, its session is started, and
-your terminal attaches to the agent running inside the devcontainer (see
+your terminal attaches to the agent running in its sandbox (see
 "kanban ticket attach"). The form's Harness row picks which agent CLI the
 session launches: Tab to it and use Left/Right to cycle. With --title the
 command is non-interactive and only prints the created ticket unless
@@ -395,7 +401,7 @@ shell in the container is attached instead of the agent.`,
 			return runTicketAttach(ctx, url, cmd.OutOrStdout(), id, kind, taDetachKeys, harnessID)
 		},
 	}
-	attach.Flags().BoolVar(&taShell, "shell", false, "Attach an interactive shell in the session container instead of the agent")
+	attach.Flags().BoolVar(&taShell, "shell", false, "Attach an interactive shell in the session's sandbox instead of the agent")
 	attach.Flags().StringVar(&taDetachKeys, "detach-keys", defaultDetachKeys, "Key sequence that detaches, docker-style (e.g. ctrl-p,ctrl-q or ctrl-])")
 	attach.Flags().StringVar(&taHarness, "harness", "", "Switch the ticket's agent to this harness, e.g. claude, pi, opencode or agy (restarts a running agent on another harness)")
 	return attach
@@ -409,9 +415,14 @@ func runBoardList(ctx context.Context, url string, out io.Writer) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	// KIND is last, and blank for ordinary boards, so it explains why a
 	// board is skipped by inference without disturbing the leading columns.
-	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tKIND")
+	// PROJECT is the board's directory in its repo, "." at the root.
+	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tPROJECT\tKIND")
 	for _, b := range boards {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", b.ID, b.Slug, b.Name, b.Kind)
+		project := b.ProjectDir
+		if project == "" {
+			project = "."
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", b.ID, b.Slug, b.Name, project, b.Kind)
 	}
 	return tw.Flush()
 }
@@ -958,14 +969,14 @@ exits with an error.`,
 	var restartJSON bool
 	restart := &cobra.Command{
 		Use:   "restart [id]",
-		Short: "Restart a ticket's devcontainer",
-		Long: "Stop and remove the ticket's session container, then start a fresh one.\n" +
+		Short: "Restart a ticket's session",
+		Long: "End the ticket's session sandbox and every process in it, then start a fresh one.\n" +
 			"The worktree, branch, and port allocations are kept.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			url := resolveURL(cmd, serverURL)
-			id, err := ticketArg(ctx, url, args, boardIdent, pickerAction{"Restart ticket container", "restart"})
+			id, err := ticketArg(ctx, url, args, boardIdent, pickerAction{"Restart ticket session", "restart"})
 			if err != nil {
 				return err
 			}
@@ -1008,7 +1019,7 @@ than one: Left/Right choose among them.`,
 	}
 	mergeCmd.Flags().StringVar(&mergeStrategy, "strategy", "", "Merge strategy: merge-commit, squash, or rebase (default: merge.default_strategy)")
 
-	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketPreviewCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, restart)
+	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, restart)
 	// A cancelled picker or a failed API call isn't a usage error; don't
 	// bury any of them under the flag table.
 	for _, c := range parent.Commands() {
@@ -1222,9 +1233,9 @@ func runTicketSync(ctx context.Context, url string, out io.Writer, id int64, str
 	return nil
 }
 
-// runTicketRestart restarts the session working on the ticket, which tears
-// down its devcontainer and starts a new one. A ticket with no session has
-// no container to restart, so that's an error rather than a silent create.
+// runTicketRestart restarts the session working on the ticket, which ends
+// its sandbox and starts a new one. A ticket with no session has nothing to
+// restart, so that's an error rather than a silent create.
 func runTicketRestart(ctx context.Context, url string, out io.Writer, id int64, asJSON bool) error {
 	info, err := loadTicketInfo(ctx, url, id)
 	if err != nil {
@@ -1234,7 +1245,7 @@ func runTicketRestart(ctx context.Context, url string, out io.Writer, id int64, 
 		return fmt.Errorf("ticket %d has no session to restart; start one with `kanban ticket attach %d`", id, id)
 	}
 	if !asJSON {
-		fmt.Fprintf(out, "restarting session #%d (if the devcontainer image must be pulled or built, this can take a few minutes)...\n", info.Session.ID)
+		fmt.Fprintf(out, "restarting session #%d...\n", info.Session.ID)
 	}
 	raw, err := client.New(url, nil).RestartSession(ctx, info.Session.ID)
 	if err != nil {
@@ -1404,6 +1415,7 @@ which takes a ticket id.`,
 	}
 
 	parent.AddCommand(ensure, start, stop, restart)
+	parent.AddCommand(sessionAgentCmds(&serverURL)...)
 	return parent
 }
 
@@ -1467,9 +1479,9 @@ func envCmd() *cobra.Command {
 	var serverURL string
 	parent := &cobra.Command{
 		Use:   "env",
-		Short: "Manage board environment variables (injected into session containers)",
+		Short: "Manage board environment variables (set in every session)",
 		Long: "Manage per-board environment variables. They are injected into the board's\n" +
-			"session containers at the next session start/restart. Values are encrypted\n" +
+			"sessions at the next session start/restart. Values are encrypted\n" +
 			"at rest and write-only: they can be set or removed, never read back.",
 		Example: `  kanban env list playground
   kanban env set playground MY_API_KEY=sk-abc123 OTHER_TOKEN=xyz

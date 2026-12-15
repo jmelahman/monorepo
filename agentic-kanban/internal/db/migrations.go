@@ -31,6 +31,19 @@ var migrations = []migration{
 	{name: "add release state", apply: addReleaseState},
 	{name: "forget release splits", apply: forgetReleaseSplits},
 	{name: "add queued release runs", apply: addQueuedReleaseRuns},
+	{name: "drop releases", apply: dropReleases},
+}
+
+// dropReleases removes the Releases tab's tables, which kanban no longer has.
+func dropReleases(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+DROP TABLE IF EXISTS release_runs;
+DROP TABLE IF EXISTS release_reminders;
+DROP TABLE IF EXISTS release_splits;
+DROP TABLE IF EXISTS release_projects;`); err != nil {
+		return fmt.Errorf("drop release tables: %w", err)
+	}
+	return nil
 }
 
 // addQueuedReleaseRuns lets a run wait its turn. SQLite can't change a CHECK, so

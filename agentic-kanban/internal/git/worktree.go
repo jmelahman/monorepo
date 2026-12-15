@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/jmelahman/kanban/internal/metrics"
 )
 
 // fetchTimeout caps best-effort `git fetch origin <base>` calls done while
@@ -41,28 +39,24 @@ func (i Identity) configArgs() []string {
 }
 
 // lockReason is recorded in `.git/worktrees/<name>/locked` for every worktree
-// kanban creates. Kanban and the session containers see the same worktree
-// under different paths (host path vs. the container's /workspace mount), so a
-// `git worktree prune` run from the "wrong" side decides the worktree's gitdir
-// is missing and deletes its admin directory, orphaning the checkout. Locked
-// worktrees are skipped by prune.
+// kanban creates. A `git worktree prune` run where the worktree's path doesn't
+// resolve (another machine, a container with different mounts) decides its
+// gitdir is missing and deletes its admin directory, orphaning the checkout.
+// Locked worktrees are skipped by prune.
 //
 // See REGRESSIONS.md: "git worktree prune from the other side of the mount".
-const lockReason = "managed by kanban; path may not resolve inside session containers"
+const lockReason = "managed by kanban"
 
 // AddWorktree creates a new locked worktree at path, creating a new branch
 // from base. Passes --no-track so the new branch never inherits a remote
 // upstream when base is a remote-tracking ref (e.g. "origin/main"); session
 // branches aren't meant to push back to the base.
 func AddWorktree(repoPath, branch, worktreePath, base string) error {
-	start := time.Now()
 	args := []string{"-C", repoPath, "worktree", "add", "--lock", "--reason", lockReason, "--no-track", "-b", branch, worktreePath}
 	if base != "" {
 		args = append(args, base)
 	}
-	err := run(args...)
-	metrics.ObserveGitCommand("worktree_add", start, err)
-	return err
+	return run(args...)
 }
 
 // ResolveLatestBase returns the ref to use as the start-point for a new
@@ -78,9 +72,7 @@ func ResolveLatestBase(repoPath, base string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	start := time.Now()
 	err := exec.CommandContext(ctx, "git", "-C", repoPath, "fetch", "--quiet", "origin", base).Run()
-	metrics.ObserveGitCommand("fetch", start, err)
 	if err != nil {
 		log.Printf("git fetch origin %s in %s: %v (falling back to local %s)", base, repoPath, err, base)
 	}
@@ -113,10 +105,7 @@ func revParse(repoPath, ref string) (string, error) {
 // AddWorktreeFromExisting checks out an existing branch into a new locked
 // worktree.
 func AddWorktreeFromExisting(repoPath, branch, worktreePath string) error {
-	start := time.Now()
-	err := run("-C", repoPath, "worktree", "add", "--lock", "--reason", lockReason, worktreePath, branch)
-	metrics.ObserveGitCommand("worktree_add", start, err)
-	return err
+	return run("-C", repoPath, "worktree", "add", "--lock", "--reason", lockReason, worktreePath, branch)
 }
 
 // LockWorktree locks an existing worktree so `git worktree prune` leaves it
@@ -143,10 +132,7 @@ func IsWorktreeLocked(worktreePath string) bool {
 // RemoveWorktree removes a worktree. Force is doubled so locked worktrees
 // (every one kanban creates) are removed too; a single --force refuses them.
 func RemoveWorktree(repoPath, worktreePath string) error {
-	start := time.Now()
-	err := run("-C", repoPath, "worktree", "remove", "--force", "--force", worktreePath)
-	metrics.ObserveGitCommand("worktree_remove", start, err)
-	return err
+	return run("-C", repoPath, "worktree", "remove", "--force", "--force", worktreePath)
 }
 
 // DeleteBranch deletes a local branch.
@@ -314,7 +300,6 @@ func CurrentHead(repoPath, ref string) (string, error) {
 // working tree are left untouched. .gitignore is honored, so anything the repo
 // ignores (e.g. a gitignored `.claude/settings.local.json`) never appears.
 func DiffAgainstBase(worktreePath, base string) (diff string, err error) {
-	defer func(start time.Time) { metrics.ObserveGitCommand("diff", start, err) }(time.Now())
 	diffTarget := resolveDiffTarget(worktreePath, base)
 
 	tmpDir, err := os.MkdirTemp("", "kanban-diff-")

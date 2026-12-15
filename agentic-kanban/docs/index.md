@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Agentic Kanban
   text: A kanban board for AI agent sessions.
-  tagline: Each ticket gets its own git worktree and an agent running in your repo's devcontainer.
+  tagline: Each ticket gets its own git worktree and an agent running in a sandbox on your machine.
   image:
     light: /demo_light.png
     dark: /demo_dark.png
@@ -22,21 +22,19 @@ hero:
 
 features:
   - title: One worktree per ticket
-    details: Agents work in parallel on separate branches, each in its own container, so they never step on each other.
+    details: Agents work in parallel on separate branches, each in its own sandbox, so they never step on each other.
   - title: Terminal in the browser
-    details: Drive the agent and a plain shell from the ticket. Claude Code conversations resume after container and server restarts.
-  - title: Works without a devcontainer
-    details: Repos with no `.devcontainer/devcontainer.json` run in a bundled Ubuntu image with git, gh, Node, and Go.
+    details: Drive the agent and a plain shell from the ticket. Claude Code conversations resume after session and server restarts.
+  - title: Your own toolchain
+    details: Sessions run on your machine in a bubblewrap sandbox, optionally inside the repo's nix devShell. No images to build or pull.
   - title: Your choice of agent
     details: Run Claude Code, pi.dev, opencode or Antigravity CLI, and switch harnesses per ticket.
   - title: Diffs, tasks, and ports
-    details: Review the branch diff, run `.vscode/tasks.json` tasks, and open forwarded dev-server ports from the ticket.
+    details: Review the branch diff, run `.vscode/tasks.json` tasks, and open dev-server ports from the ticket.
   - title: GitHub integration
     details: Tickets move between columns as their pull requests change state, with review and CI status on the ticket.
-  - title: Build Cop
-    details: Watches GitHub Actions and files a ticket when a job starts failing or flaking too often.
-  - title: REST, CLI, and MCP
-    details: Script the board over HTTP, from the `kanban` CLI, or let an AI tool drive it through MCP.
+  - title: REST and CLI
+    details: Script the board over HTTP, from the `kanban` CLI, or let an agent drive it through the CLI.
   - title: A single binary
-    details: The server, web UI, CLI, and MCP server ship as one Go binary. Also available as a Docker image and on PyPI.
+    details: The server, web UI and CLI ship as one Go binary. Also available on PyPI.
 ---

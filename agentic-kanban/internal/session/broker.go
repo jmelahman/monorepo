@@ -1,18 +1,18 @@
 package session
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"io"
 	"log"
+	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
 
-	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 // replayBufferSize bounds the recent-output buffer that gets replayed to
@@ -82,8 +82,15 @@ type clientView struct {
 	rows uint
 }
 
-// sessionPTY brokers a single docker exec PTY for a session. It owns the
-// hijacked exec connection and survives WebSocket attach/detach so that
+// ptyProc is the process behind a broker: a *sandbox.PTY, or a fake in tests.
+type ptyProc interface {
+	io.ReadWriter
+	Resize(cols, rows uint) error
+	Close()
+}
+
+// sessionPTY brokers a single PTY process for a session. It owns the
+// process's terminal and survives WebSocket attach/detach so that
 // clients can reconnect (e.g. after a page refresh) without killing the
 // underlying agent process.
 //
@@ -93,19 +100,15 @@ type clientView struct {
 // only writer of binary output frames; WS handlers call register / unregister
 // / write / resize.
 type sessionPTY struct {
-	key      brokerKey
-	attached *docker.AttachedExec
-	docker   *docker.Client
-	set      *brokerSet
+	key  brokerKey
+	proc ptyProc
+	set  *brokerSet
 
-	// containerID is the container the exec runs in; harness is the harness
-	// id the agent was launched with ("" for other kinds). marker is this
-	// exec's unique $KANBAN_PTY_ID, which is how its process is found again
-	// inside the container: closing the hijacked connection doesn't end a
-	// TTY exec, so tearing one down on purpose means signalling it.
-	containerID string
-	harness     string
-	marker      string
+	// harness is the harness id the agent was launched with ("" for other
+	// kinds). marker is the process's unique $KANBAN_PTY_ID, so hooks and
+	// logs can tell which PTY a process belongs to.
+	harness string
+	marker  string
 
 	mu      sync.Mutex
 	buf     *ringBuffer
@@ -124,59 +127,59 @@ type brokerKey struct {
 
 // brokerSet manages the set of active brokers, one per (session id, kind).
 type brokerSet struct {
-	docker *docker.Client
-
 	mu      sync.Mutex
 	perSess map[brokerKey]*sessionPTY
 }
 
-func newBrokerSet(dc *docker.Client) *brokerSet {
-	return &brokerSet{
-		docker:  dc,
-		perSess: map[brokerKey]*sessionPTY{},
-	}
+func newBrokerSet() *brokerSet {
+	return &brokerSet{perSess: map[brokerKey]*sessionPTY{}}
 }
 
-// ptyMarkerEnv names the env var that tags each brokered exec with its
+// ptyMarkerEnv names the env var that tags each brokered process with its
 // broker's marker.
 const ptyMarkerEnv = "KANBAN_PTY_ID"
 
 // attach returns the broker for this session and kind, creating it (and
-// starting the underlying docker exec) on first use. Subsequent calls with
-// the same key return the existing broker — the harnessID, cmd and workDir
-// arguments are only honored at creation time.
-func (s *brokerSet) attach(ctx context.Context, sess *db.Session, kind, harnessID string, cmd []string, workDir string) (*sessionPTY, error) {
-	key := brokerKey{sessionID: sess.ID, kind: kind}
+// starting its process in sb) on first use. Subsequent calls with the same
+// key return the existing broker: the harnessID, cmd and workDir arguments
+// are only honored at creation time.
+func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID string, cmd []string, workDir string) (*sessionPTY, error) {
+	key := brokerKey{sessionID: sessionID, kind: kind}
 	s.mu.Lock()
 	if b, ok := s.perSess[key]; ok {
 		s.mu.Unlock()
 		return b, nil
 	}
-	if sess.ContainerID == nil || *sess.ContainerID == "" {
+	if sb == nil {
 		s.mu.Unlock()
 		return nil, errors.New("session not running")
 	}
 	marker := kind + "-" + rand.Text()
-	att, err := s.docker.ExecAttachTTY(ctx, *sess.ContainerID, cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+	proc, err := sb.StartPTY(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
 	if err != nil {
 		s.mu.Unlock()
 		return nil, err
 	}
 	b := &sessionPTY{
-		key:         key,
-		attached:    att,
-		docker:      s.docker,
-		set:         s,
-		containerID: *sess.ContainerID,
-		harness:     harnessID,
-		marker:      marker,
-		buf:         newRingBuffer(replayBufferSize),
-		clients:     map[*websocket.Conn]*clientView{},
+		key:     key,
+		proc:    proc,
+		set:     s,
+		harness: harnessID,
+		marker:  marker,
+		buf:     newRingBuffer(replayBufferSize),
+		clients: map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
 	s.mu.Unlock()
 	go b.readLoop()
 	return b, nil
+}
+
+// get returns the running broker for a session and kind, or nil.
+func (s *brokerSet) get(sessionID int64, kind string) *sessionPTY {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.perSess[brokerKey{sessionID: sessionID, kind: kind}]
 }
 
 // closeAgentUnless tears down the session's agent broker unless it was
@@ -198,9 +201,9 @@ func (s *brokerSet) closeAgentUnless(sessionID int64, harnessID string) *session
 	return b
 }
 
-// closeFor tears down all brokers for a session. Idempotent and safe when no
-// broker exists.
-func (s *brokerSet) closeFor(sessionID int64) {
+// closeFor tears down all brokers for a session and returns them. Idempotent
+// and safe when no broker exists.
+func (s *brokerSet) closeFor(sessionID int64) []*sessionPTY {
 	s.mu.Lock()
 	var victims []*sessionPTY
 	for k, b := range s.perSess {
@@ -212,16 +215,17 @@ func (s *brokerSet) closeFor(sessionID int64) {
 	for _, b := range victims {
 		b.shutdown()
 	}
+	return victims
 }
 
-// readLoop pumps bytes from the docker exec into the ring buffer and fans
+// readLoop pumps bytes from the process's terminal into the ring buffer and fans
 // them out to every attached client. On read error / EOF it triggers a full
 // shutdown.
 func (b *sessionPTY) readLoop() {
 	defer b.shutdown()
 	buf := make([]byte, 4096)
 	for {
-		n, err := b.attached.Conn.Reader.Read(buf)
+		n, err := b.proc.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
 			b.mu.Lock()
@@ -234,7 +238,8 @@ func (b *sessionPTY) readLoop() {
 			b.mu.Unlock()
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
+			// A terminal whose process has exited reads EIO, not EOF.
+			if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
 				log.Printf("session %d %s pty read: %v", b.key.sessionID, b.key.kind, err)
 			}
 			return
@@ -258,8 +263,7 @@ func (b *sessionPTY) broadcastBinaryLocked(p []byte) {
 	}
 }
 
-// shutdown notifies every attached client, closes the hijacked exec
-// connection, and removes the broker from the set. Idempotent.
+// shutdown notifies every attached client, hangs up the terminal, and removes the broker from the set. Idempotent.
 func (b *sessionPTY) shutdown() {
 	b.mu.Lock()
 	if b.closed {
@@ -276,7 +280,7 @@ func (b *sessionPTY) shutdown() {
 		_ = ws.WriteMessage(websocket.TextMessage, []byte("\r\n[session ended]\r\n"))
 		_ = ws.Close()
 	}
-	_ = b.attached.Conn.Conn.Close()
+	b.proc.Close()
 
 	b.set.mu.Lock()
 	if cur, ok := b.set.perSess[b.key]; ok && cur == b {
@@ -317,7 +321,7 @@ func replayPayload(snap []byte) []byte {
 // unregister removes ws from the attached set and reapplies the aggregated
 // PTY size now that this client's reported dimensions no longer constrain
 // the others.
-func (b *sessionPTY) unregister(ctx context.Context, ws *websocket.Conn) {
+func (b *sessionPTY) unregister(ws *websocket.Conn) {
 	b.mu.Lock()
 	if _, ok := b.clients[ws]; !ok {
 		b.mu.Unlock()
@@ -330,14 +334,13 @@ func (b *sessionPTY) unregister(ctx context.Context, ws *websocket.Conn) {
 		b.cols = cols
 		b.rows = rows
 	}
-	execID := b.attached.ID
 	b.mu.Unlock()
 	if apply {
-		_ = b.docker.ResizeExec(ctx, execID, cols, rows)
+		_ = b.proc.Resize(cols, rows)
 	}
 }
 
-// write forwards stdin from an attached client to the docker exec. Any
+// write forwards stdin from an attached client to the process. Any
 // currently-attached client may write — multiple devices share the session.
 // Writes from a connection that is no longer attached are silently dropped.
 func (b *sessionPTY) write(from *websocket.Conn, p []byte) error {
@@ -350,18 +353,17 @@ func (b *sessionPTY) write(from *websocket.Conn, p []byte) error {
 		b.mu.Unlock()
 		return nil
 	}
-	conn := b.attached.Conn.Conn
 	b.mu.Unlock()
-	_, err := conn.Write(p)
+	_, err := b.proc.Write(p)
 	return err
 }
 
 // resize records this client's reported dimensions and applies the
 // aggregated PTY size (min cols, min rows across all attached clients) to
-// the docker exec. Aggregating to the minimum matches tmux's default
+// the terminal. Aggregating to the minimum matches tmux's default
 // non-aggressive resize: every viewer sees complete output, the larger
 // device gets blank padding rather than the smaller one seeing wraparound.
-func (b *sessionPTY) resize(ctx context.Context, from *websocket.Conn, cols, rows uint) error {
+func (b *sessionPTY) resize(from *websocket.Conn, cols, rows uint) error {
 	if cols == 0 || rows == 0 {
 		return nil
 	}
@@ -383,12 +385,11 @@ func (b *sessionPTY) resize(ctx context.Context, from *websocket.Conn, cols, row
 		b.cols = aggCols
 		b.rows = aggRows
 	}
-	execID := b.attached.ID
 	b.mu.Unlock()
 	if !apply {
 		return nil
 	}
-	return b.docker.ResizeExec(ctx, execID, aggCols, aggRows)
+	return b.proc.Resize(aggCols, aggRows)
 }
 
 // aggregateSizeLocked returns the smallest non-zero cols and rows reported

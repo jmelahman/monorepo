@@ -13,30 +13,32 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
-	"github.com/jmelahman/local-preview/orchestrator"
-
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/docker"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/git"
 	gh "github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
-	"github.com/jmelahman/kanban/internal/previews"
 	"github.com/jmelahman/kanban/internal/push"
-	"github.com/jmelahman/kanban/internal/releases"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/slug"
 	"github.com/jmelahman/kanban/internal/tasks"
 )
 
 type handlers struct {
+	// budget holds the director's budget checks and what they allow
+	// together, so two requests at once can't both pass a limit.
+	budget sync.Mutex
+
 	store    *db.Store
-	docker   *docker.Client
 	sessions *session.Manager
 	hooks    *hooks.Runner
 	config   *config.Config
@@ -44,18 +46,17 @@ type handlers struct {
 	bus      *EventBus
 	build    BuildInfo
 	reporter *errreport.Reporter
-	previews *orchestrator.Orchestrator
 	push     *push.Service
-	releases *releases.Service
+	jobs     *jobs.Queue
+	director *director.Director
+	feed     *activity.Feed
+	kick     func(boardID int64)
+	sync     func(ctx context.Context, boardID int64) error
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DB().PingContext(r.Context()); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"db": err.Error()})
-		return
-	}
-	if err := h.docker.Ping(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"docker": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -249,8 +250,7 @@ func (h *handlers) moveBoard(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	board, err := h.store.GetBoard(r.Context(), id)
-	if err != nil {
+	if _, err := h.store.GetBoard(r.Context(), id); err != nil {
 		h.httpError(w, err, 404)
 		return
 	}
@@ -267,15 +267,6 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DeleteBoard(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
-	}
-	// The board's preview deployments outlive its row otherwise: running
-	// backends, the mirror clone, artifacts, state dirs, and build logs.
-	// Best-effort — the board is already gone, and a board that never
-	// deployed has no repo registered (ErrNotFound).
-	if h.previews != nil {
-		if err := h.previews.DeleteRepo(previews.RepoName(board)); err != nil && !errors.Is(err, orchestrator.ErrNotFound) {
-			log.Printf("delete board %d: delete preview repo: %v", id, err)
-		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -889,10 +880,10 @@ func (h *handlers) restartSession(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) sessionStartOrRestart(
 	w http.ResponseWriter, r *http.Request,
-	action func(context.Context, int64, docker.PullProgressFunc) (*db.Session, error),
+	action func(context.Context, int64) (*db.Session, error),
 ) {
 	id := pathID(r)
-	sess, err := action(r.Context(), id, h.makePullProgressCb(r.Context(), id))
+	sess, err := action(r.Context(), id)
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
@@ -901,34 +892,11 @@ func (h *handlers) sessionStartOrRestart(
 	writeJSON(w, 200, sess)
 }
 
-// makePullProgressCb returns a callback that publishes session_pull_progress
-// SSE events to the session's board. Returns nil if the session or its ticket
-// can't be resolved — Start will surface that as its own error.
-func (h *handlers) makePullProgressCb(ctx context.Context, sessionID int64) docker.PullProgressFunc {
-	sess, err := h.store.GetSession(ctx, sessionID)
-	if err != nil || sess == nil {
-		return nil
-	}
-	t, err := h.store.GetTicket(ctx, sess.TicketID)
-	if err != nil || t == nil {
-		return nil
-	}
-	boardID := t.BoardID
-	return func(p docker.PullProgress) {
-		h.bus.Publish(boardID, "session_pull_progress", map[string]any{
-			"session_id": sessionID,
-			"image":      p.Image,
-			"current":    p.Current,
-			"total":      p.Total,
-			"layers":     p.Layers,
-			"status":     p.Status,
-			"done":       p.Done,
-		})
-	}
-}
-
 func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
+	if actor := r.Header.Get(ActorHeader); actor != "" {
+		h.feed.Attribute(id, actor)
+	}
 	if err := h.sessions.Stop(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
@@ -1074,11 +1042,6 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 			"session_id": strconv.FormatInt(sess.ID, 10),
 			"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
 		})
-	}
-	// An idle transition means the agent finished a burst of work — the
-	// moment its latest commit is worth a preview.
-	if req.Status == db.SessionStatusIdle {
-		h.maybeAutoDeployPreview(sess)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1380,9 +1343,6 @@ func (h *handlers) createPort(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deletePort(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	if p, err := h.store.GetPort(r.Context(), id); err == nil && p.ProxyActive {
-		h.sessions.Proxies().Close(p.HostPort)
-	}
 	if err := h.store.DeletePort(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
@@ -1419,23 +1379,20 @@ func (h *handlers) prDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, detail)
 }
 
+// ensurePortProxy records a port a session's task listens on. Sessions share
+// the host's network, so the host port is the task's own port and there is
+// nothing to forward.
 func (h *handlers) ensurePortProxy(ctx context.Context, sess *db.Session, label string, containerPort int) error {
 	existing, _ := h.store.ListPorts(ctx, sess.ID)
 	for _, p := range existing {
 		if p.ContainerPort == containerPort {
 			if !p.ProxyActive {
-				if err := h.startProxy(ctx, sess, p); err != nil {
-					return err
-				}
+				return h.startProxy(ctx, sess, p)
 			}
 			return nil
 		}
 	}
-	hostPort, err := h.store.AllocateHostPort(ctx, h.config.PortRangeStart, h.config.PortRangeEnd)
-	if err != nil {
-		return err
-	}
-	p := &db.PortAllocation{SessionID: sess.ID, Label: label, ContainerPort: containerPort, HostPort: hostPort}
+	p := &db.PortAllocation{SessionID: sess.ID, Label: label, ContainerPort: containerPort, HostPort: containerPort}
 	if err := h.store.CreatePort(ctx, p); err != nil {
 		return err
 	}
@@ -1445,9 +1402,6 @@ func (h *handlers) ensurePortProxy(ctx context.Context, sess *db.Session, label 
 func (h *handlers) startProxy(ctx context.Context, sess *db.Session, p db.PortAllocation) error {
 	if sess.ContainerID == nil || *sess.ContainerID == "" {
 		return errors.New("session not running")
-	}
-	if err := h.sessions.Proxies().Open(p.HostPort, *sess.ContainerID, p.ContainerPort); err != nil {
-		return err
 	}
 	if err := h.store.SetPortActive(ctx, p.ID, true); err != nil {
 		return err
@@ -1508,8 +1462,17 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	harnessID, cmd := h.agentCommand(r.Context(), sess)
+	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
+		h.reconcileAfterAttach(r.Context(), sess)
+	}
+}
+
+// agentCommand returns the session's harness and the argv that starts its
+// agent, resuming its last conversation where it can.
+func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, []string) {
 	repoPath := ""
-	if board, err := h.boardForSession(r.Context(), sess); err == nil && board != nil {
+	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
 		repoPath = board.RepoPath
 	}
 	resolved := harness.ForSession(sess.Harness, repoPath)
@@ -1531,16 +1494,14 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		if claudeTranscriptExists(sess.ClaudeSessionID) {
 			cmd = append(append([]string(nil), cmd...), "--resume", sess.ClaudeSessionID)
 		} else {
-			if err := h.store.UpdateClaudeSessionID(r.Context(), id, ""); err != nil {
-				log.Printf("clear stale claude_session_id for session %d: %v", id, err)
+			if err := h.store.UpdateClaudeSessionID(ctx, sess.ID, ""); err != nil {
+				log.Printf("clear stale claude_session_id for session %d: %v", sess.ID, err)
 			} else {
-				h.publishSessionUpdated(r.Context(), id)
+				h.publishSessionUpdated(ctx, sess.ID)
 			}
 		}
 	}
-	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, resolved.ID, cmd, sess.WorkspaceDir()); err != nil {
-		h.reconcileAfterAttach(r.Context(), sess)
-	}
+	return resolved.ID, cmd
 }
 
 // reconcileAfterAttach runs when attaching to a session's container failed.
@@ -1567,12 +1528,7 @@ func (h *handlers) reconcileAfterAttach(ctx context.Context, sess *db.Session) {
 // since the UUID is unique. Returns false on any I/O error so callers
 // fall back to launching `claude` fresh.
 func claudeTranscriptExists(uuid string) bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", uuid+".jsonl"))
-	return len(matches) > 0
+	return harness.ClaudeTranscript(uuid) != ""
 }
 
 func (h *handlers) wsShell(w http.ResponseWriter, r *http.Request) {
@@ -1776,6 +1732,10 @@ func decodeBody[T any](r *http.Request) (T, error) {
 	err := json.NewDecoder(r.Body).Decode(&v)
 	return v, err
 }
+
+// ActorHeader names who is making a request, such as the director, so the
+// activity it causes can be told apart from the user's.
+const ActorHeader = "X-Kanban-Actor"
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

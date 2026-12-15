@@ -58,39 +58,28 @@ review_column = "Review"
 done_column   = "Done"
 closed_column = ""            # empty: closed PRs don't move the ticket
 
-[devcontainer]
-image         = "ghcr.io/me/devbox:latest"  # bundled image only
-docker_socket = false                       # bundled image only
-claude_config = true                        # bundled image only
-post_start_command = "sudo init-firewall"   # bundled image only
-mounts        = ["type=bind,source=/tmp/ssh-agent.sock,target=/tmp/ssh-agent.sock"]
-run_args      = ["--cap-add=SYS_PTRACE"]
+[sandbox]
+enabled     = true                     # false runs sessions straight on the host
+nix_develop = ".#default"              # run every session process in this devShell (unset by default)
+binds       = ["~/.cache/myproject"]   # extra read-write paths (none by default)
+ro_binds    = ["/srv/datasets"]        # extra paths bound read-only (none by default)
 
-[devcontainer.container_env]
-SSH_AUTH_SOCK = "/tmp/ssh-agent.sock"
+[sandbox.env]
+RUST_LOG = "info"
 
 [[task]]
 label          = "Start Frontend"
 container_port = 3000
-
-[buildcop]
-enabled  = false
-interval = "2m"
-
-[[buildcop.boards]]
-repo_path = "/workspace"
-branch    = "master"
 ```
 
 Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board, and `[dev_toolbar]` adds a frontend performance widget to the app settings. Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
 
 ## How the files merge
 
-Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Three keys work differently:
+Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Two keys work differently:
 
-- `[devcontainer].mounts` and `run_args` are **appended** to each other and to whatever `devcontainer.json` declares.
+- `[sandbox].binds` and `ro_binds` are **appended**, project entries first. `[sandbox.env]` merges per variable.
 - `[[task]]` entries merge by `label`. A user entry replaces a project entry with the same label.
-- `[[buildcop.boards]]` in the user file replaces the project's list entirely.
 
 ## Editing config from the CLI
 
@@ -143,7 +132,7 @@ When kanban merges a ticket that has uncommitted changes, it commits them first 
 Kanban makes merge and squash commits itself, so it needs a git name and email. If none is configured where kanban runs, the merge fails with `Author identity unknown`. Either:
 
 - Fill in **Commit identity** in the board settings. This applies only to that board and takes priority.
-- Or make your `~/.gitconfig` visible to kanban. The [Docker install](./install#with-docker) mounts it already.
+- Or make your `~/.gitconfig` visible to kanban. Sessions see it already, since the sandbox binds your whole filesystem read-only.
 
 ### Signing
 
@@ -151,14 +140,10 @@ Kanban turns off commit signing for its own commits so merges don't fail when no
 
 With SSH signing (`gpg.format = ssh`), kanban signs through your ssh-agent itself, so it needs no `ssh-keygen` and no key files. It needs:
 
-- An agent holding the key, reachable at `SSH_AUTH_SOCK`. The [Docker install](./install#with-docker) forwards it.
-- `user.signingkey` set to the public key itself rather than a path, since `~/.ssh` isn't mounted in the container:
+- An agent holding the key, reachable at `SSH_AUTH_SOCK`.
+- `user.signingkey` set to the public key, as a path or inline (`key::ssh-ed25519 AAAA...`).
 
-  ```sh
-  git config --global user.signingkey "key::$(cat ~/.ssh/id_ed25519.pub)"
-  ```
-
-If kanban can't sign with the agent, it falls back to `ssh-keygen` when one is installed. If you've set `gpg.ssh.program` yourself (for example, 1Password's `op-ssh-sign`), kanban uses that instead. Any other signing setup, such as OpenPGP (`gpg.format = openpgp`), is up to your deployment: mount your signing key and agent into the container, and make sure the program your gitconfig signs with (`gpg`, by default) is installed there.
+If kanban can't sign with the agent, it falls back to `ssh-keygen` when one is installed. If you've set `gpg.ssh.program` yourself (for example, 1Password's `op-ssh-sign`), kanban uses that instead. Any other signing setup, such as OpenPGP (`gpg.format = openpgp`), uses the program your gitconfig signs with (`gpg`, by default), so it must be on the server's `PATH`.
 
 ## GitHub
 
@@ -173,23 +158,26 @@ When `[github].auto_move` is on, kanban moves a ticket when its pull request cha
 
 Kanban reads a GitHub token from `$GH_TOKEN`, then `$GITHUB_TOKEN`, then `gh auth token`. Set `$GITHUB_API_URL` for GitHub Enterprise Server.
 
-## Devcontainer
+## Sandbox
 
-Kanban uses the first `devcontainer.json` it finds in the repo's `.devcontainer/devcontainer.json`, the repo's `.devcontainer.json`, or `~/.config/kanban`. If there isn't one, it uses a bundled Ubuntu image.
+Each session runs in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox on the machine running `kanban serve`, so `bwrap` must be on the server's `PATH`. Every process a session starts (the agent, a shell, a task) is its own sandbox, and it ends when the server does. The sandbox:
 
-`[devcontainer]` adds to whichever one is used:
+- sees the whole filesystem read-only, with a private `/tmp`;
+- can write to the ticket's worktree, the repo's `.git`, and the agent and tool state in your home: `~/.claude`, `~/.gemini`, `~/.codex`, opencode's directories, `~/.cache`, `~/go`, `~/.npm` and `~/.bun`;
+- shares the host's network, so a session reaches the kanban API and the internet directly.
 
-- `mounts` and `run_args` add bind mounts and `docker run` arguments.
-- `container_env` adds environment variables. Kanban's own variables win on conflict.
+Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `CLAUDE_CONFIG_DIR=~/.claude` and keep that file as `~/.claude/.claude.json`. Kanban copies your `~/.claude.json` there the first time, and after that the two are separate: a folder you trust in a session isn't trusted outside one, and the reverse. Set `CLAUDE_CONFIG_DIR` in `[sandbox].env` to use another directory.
 
-Four keys only affect the bundled image, since a `devcontainer.json` you write manages these itself:
+`[sandbox]` adds to that:
 
-- `image` replaces the bundled image. It should include a `dev` or `root` user; see [Session container user](#session-container-user).
-- `docker_socket` mounts the host's Docker socket into the session. It's off by default because it gives the agent root-level access to your machine.
-- `claude_config` mounts your `~/.claude` so Claude Code is already logged in. It's on by default. `kanban serve --claude-config=false` or `$KANBAN_CLAUDE_CONFIG` overrides it.
-- `post_start_command` runs each time a session container starts, before the agent does. It's the equivalent of a `devcontainer.json`'s `postStartCommand`.
+- `binds` and `ro_binds` add paths, read-write or read-only. `~` and `$VARS` are expanded; a path that doesn't exist is skipped.
+- `env` sets environment variables. Board variables and kanban's own win on conflict.
+- `nix_develop` runs each session process as `nix develop <ref> -c <command>`, so the agent gets the project's devShell.
+- `enabled = false` runs sessions without a sandbox. Only do this on a machine where the agent may change anything you can.
 
-`post_start_command` runs with `sh -lc` in the workspace, as the session's user, so a command that needs root, such as a firewall, may need `sudo` and capabilities from `run_args`. If it exits non-zero, the session fails to start and its container is removed. Kanban waits for the command to exit, so start anything long-running in the background: `my-daemon &`.
+Kanban reads `[sandbox]` from your user config and the board's checkout (`repo_path`), never from the ticket's worktree, so a session can't loosen its own sandbox. A change to `[sandbox]` on a ticket's branch takes effect once it's merged and the board's checkout has it.
+
+The sandbox keeps a session from editing files outside its worktree by accident. It isn't a security boundary against a hostile agent: it can read everything you can, and it has your network. It can also write the repo's `.git`, including its hooks and config, and kanban runs git on the host.
 
 ## Task ports
 
@@ -205,7 +193,7 @@ Kanban runs the tasks in the repo's `.vscode/tasks.json`. Besides `shell` and `p
 
 A typed task without a `label` gets the name VS Code gives it, such as `npm: dev`. Tasks of other types are skipped with a warning.
 
-To reach a task's server from your browser, map its label to a container port:
+To show a link to a task's server, map its label to the port it listens on:
 
 ```toml
 [[task]]
@@ -213,7 +201,7 @@ label          = "Start Frontend"
 container_port = 3000
 ```
 
-When that task runs, kanban picks a free host port between 13000 and 13099 and forwards it to port 3000 in the container. The ticket shows the URL. Change the range with `kanban serve --port-range-start` and `--port-range-end`.
+When that task runs, the ticket shows a link to port 3000 on the kanban host. Sessions share the host's network, so two tickets running the same task need different ports.
 
 On a monorepo board, tasks come from the subproject's `.vscode/tasks.json`, so put the matching `[[task]]` entries in the subproject's `.kanban.toml`.
 
@@ -223,7 +211,7 @@ The ticket's **plans** tab lists the markdown files in `[plans].dir`. It only ap
 
 ## Board environment variables
 
-Board environment variables are set in every session container on a board. Use them for secrets the agent's tools need, such as an API key for an MCP server. Unlike `[devcontainer].container_env`, they're kept out of `.kanban.toml`, so they can't be committed by accident.
+Board environment variables are set in every session on a board. Use them for secrets the agent's tools need, such as an API key for an MCP server. Unlike `[sandbox.env]`, they're kept out of `.kanban.toml`, so they can't be committed by accident.
 
 ```sh
 kanban env set playground MY_API_KEY=sk-abc123
@@ -237,39 +225,13 @@ You can also manage them from the **env** tab in the board settings.
 - **Values are encrypted on disk** with a key stored at `<data-dir>/secrets.key`. Back up that file along with `kanban.db`. If you lose it, you'll need to set the values again.
 - **Changes apply the next time a session starts or restarts.**
 
-Anyone who can `docker inspect` the session container can see the values, and so can the agent. Only give a board the secrets its sessions need.
+Anyone who can read the session's processes in `/proc` can see the values, and so can the agent. Only give a board the secrets its sessions need.
 
-If a key is set in more than one place, board variables override `container_env` and `devcontainer.json`. Kanban's own `KANBAN_*` variables override everything, and you can't set keys with that prefix.
-
-## Build Cop
-
-Build Cop watches GitHub Actions and files a ticket when a job fails too often. Each `[[buildcop.boards]]` entry creates a board that Build Cop manages, with the columns `Failing`, `Investigating`, `Fixed`, and `Won't fix`.
-
-```toml
-[buildcop]
-enabled  = true
-interval = "2m"                  # how often to check GitHub
-
-[[buildcop.boards]]
-name                  = "Build Cop: master"  # default: "Build Cop: <branch>"
-repo_path             = "/workspace"         # required; a checkout with a GitHub remote
-branch                = "master"             # "" or "*" for every branch
-failure_threshold     = 0.10                 # file a ticket above this failure rate
-min_runs              = 5                    # runs needed before judging a job
-window_days           = 7                    # how far back to look
-flaky_threshold       = 3                    # pass-on-retry count that files a flake ticket
-green_streak_required = 10                   # clean runs before moving to Fixed
-```
-
-A ticket moves to `Fixed` on its own once the job passes `green_streak_required` times in a row. To stop tracking a job, drag its ticket to `Won't fix`. Build Cop won't touch it again until you move it out.
-
-**Flaky jobs.** A job that fails and then passes when re-run on the same commit counts as one pass-on-retry. Several retries of one run still count once. When a job reaches `flaky_threshold` in the window, Build Cop files a ticket for it, such as `CI / lint flaky (3 passes-on-retry over 40 runs)`. A flaky run also resets the job's green streak.
-
-**Rate limits.** Build Cop needs a GitHub token (see [GitHub](#github)). Without one, GitHub allows 60 requests an hour, which isn't enough for even a small repo. If you hit the limit of 5,000 an hour, raise `interval`. [Observability](./observability#github-rate-limits) shows how to check usage.
+If a key is set in more than one place, board variables override `[sandbox.env]`. Kanban's own `KANBAN_*` variables override everything, and you can't set keys with that prefix.
 
 ## Claude Code resume
 
-When a session container restarts, Claude Code picks up the previous conversation. This works whenever `~/.claude` is mounted into the container, which the bundled image does by default.
+When a session restarts, Claude Code picks up the previous conversation.
 
 To start a fresh conversation instead, clear the saved conversation ID:
 
@@ -280,46 +242,6 @@ sqlite3 "$KANBAN_DATA_DIR/kanban.db" \
 
 Resume relies on a hook in `.claude/settings.local.json`, which kanban writes into the worktree. Kanban won't overwrite a file it didn't write, so if your repo already has one, resume is off. Delete the file and restart the session to turn it on. A file that an older kanban generated is updated when the session next starts. Only Claude Code supports resume. Other harnesses start fresh each time.
 
-## Preview URLs
-
-When kanban is behind a TLS-terminating reverse proxy, set `KANBAN_PREVIEW_BASE_URL` to the public preview URL base (for example, `https://preview.example.com`) so deployment links use the public scheme and port. See the [Previews guide](/guide/previews#settings) for the other preview settings.
-
 ## Serving the UI from another machine
 
 `kanban web` serves the UI and forwards everything else to a kanban server elsewhere. Set `KANBAN_BACKEND_URL` (or pass `--backend`) to that server's base URL, for example `http://devbox:7474`. See [UI on a different machine](/guide/mobile#ui-on-a-different-machine).
-
-## Running kanban inside a container
-
-If kanban runs in a container but starts sessions through the host's Docker, the paths it passes to Docker must be host paths. These variables tell kanban how to translate them:
-
-| Variable                  | Host path of                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `KANBAN_HOST_WORKSPACE`   | `/workspace` in kanban's container. Covers board repos, worktrees, and mounts under it. |
-| `KANBAN_HOST_HOME`        | `$HOME` in kanban's container. Covers `~/.claude` and `~/.claude.json`.       |
-| `KANBAN_HOST_DOCKER_SOCK` | The Docker socket. Needed when it isn't at `/var/run/docker.sock` on the host, as with rootless Docker. |
-
-For example:
-
-```sh
-export KANBAN_HOST_WORKSPACE=/home/me/code/kanban
-export KANBAN_HOST_HOME=/home/me
-export KANBAN_HOST_DOCKER_SOCK=/run/user/1000/docker.sock
-```
-
-On a normal install none of these are needed.
-
-### Session container user
-
-The bundled image has two users, `root` (UID 0) and `dev` (UID 1000). Kanban picks the one that can read and write your Claude Code credentials:
-
-- On rootless Docker, it uses `root`, the only container user that maps to you on the host. This doesn't give the session root on your machine.
-- Otherwise, it uses whichever one owns your `~/.claude`. If neither does, as with UID 501 on macOS, it uses `dev`, and Claude Code asks you to log in on every new session.
-
-Kanban assumes these UIDs and doesn't look inside the image, so an image set with `image` needs `dev` to be UID 1000 for this to work. Check with `docker run --rm <image> id dev`.
-
-To fix a mismatch, `chown` your `~/.claude` to the UID of `dev`, or set the user yourself:
-
-| Variable                   | Effect                                                         |
-| -------------------------- | -------------------------------------------------------------- |
-| `DEVCONTAINER_REMOTE_USER` | User to run as (`dev` or `root`). The home directory follows.  |
-| `DEVCONTAINER_REMOTE_HOME` | Home directory to use. The user is still picked automatically. |

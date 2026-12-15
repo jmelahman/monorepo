@@ -66,7 +66,7 @@ func TestTicketInfoSections(t *testing.T) {
 	for _, sec := range info.sections() {
 		titles = append(titles, sec.title)
 	}
-	want := []string{"Ticket", "Description", "Session", "Container", "Workspace", "Pull request", "Ports"}
+	want := []string{"Ticket", "Description", "Session", "Sandbox", "Workspace", "Pull request", "Ports"}
 	if strings.Join(titles, ",") != strings.Join(want, ",") {
 		t.Errorf("sections = %v, want %v", titles, want)
 	}
@@ -239,14 +239,14 @@ func TestTicketInfoViewRender(t *testing.T) {
 		"Plus signs in emails 500 the login page.",
 		"Session",
 		"working",
-		"Container",
+		"Sandbox",
 		"kanban-demo-fix-the-login-bug",
 		"Workspace",
 		"kanban/demo/fix-the-login-bug",
 		"Pull request",
 		"#451 Fix login for plus-addressed emails (open)",
 		"Ports",
-		"container :5173 → host :13001",
+		"task :5173 → host :13001",
 		"↑↓ move · Enter copy · Esc close",
 	} {
 		if !strings.Contains(text, want) {
@@ -320,7 +320,7 @@ func TestWriteTicketInfo(t *testing.T) {
 		{"Title", "Fix the login bug"},
 		{"Board", "Demo (demo)"},
 		{"Branch", "kanban/demo/fix-the-login-bug"},
-		{"web", "container :5173 → host :13001  http://localhost:13001"},
+		{"web", "task :5173 → host :13001  http://localhost:13001"},
 	} {
 		if !hasPlainRow(got, row[0], row[1]) {
 			t.Errorf("plain output has no %q row for %q:\n%s", row[0], row[1], got)

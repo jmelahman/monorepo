@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { type PullProgress, type Session, subscribeBoard, type Ticket } from "@/api/client";
+import { type Session, subscribeBoard, type Ticket } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import { activeTicketStore, pullProgressStore, sessionStore, ticketStore } from "@/store";
+import { activeTicketStore, sessionStore, ticketStore } from "@/store";
 
 export type StreamStatus = "open" | "error" | "closed";
 
@@ -29,6 +29,13 @@ export function useBoardSubscription(
           type === "ticket_deleted"
         ) {
           qc.invalidateQueries({ queryKey: queryKeys.archived(boardId) });
+        }
+        if (type === "ticket_updated" || type === "ticket_created") {
+          const t = data as Ticket | null;
+          if (t?.slug) {
+            qc.invalidateQueries({ queryKey: queryKeys.fileTicket(boardId, t.slug) });
+          }
+          qc.invalidateQueries({ queryKey: queryKeys.progress(boardId) });
         }
       },
       onStatus: onStatus,
@@ -98,21 +105,8 @@ function applyBoardEvent(
         return;
       }
       sessionStore.set(s.id, s);
-      // Pull progress is only meaningful while the session is starting; clear
-      // it on any other status so the bar doesn't linger after a stop/restart.
-      if (s.status !== "starting") pullProgressStore.delete(s.id);
       // New session: ticket → session map needs rebuild.
       if (!prev) invalidateStructure();
-      return;
-    }
-    case "session_pull_progress": {
-      const p = data as PullProgress | null;
-      if (!p) return;
-      if (p.done) {
-        pullProgressStore.delete(p.session_id);
-      } else {
-        pullProgressStore.set(p.session_id, p);
-      }
       return;
     }
     default:

@@ -1,0 +1,215 @@
+// Package board keeps a kanban board as plain JSON files inside the project's
+// repository, so an agent, the user and the server can all read and edit it
+// with ordinary tools, and git records every change.
+//
+// The layout under a project root:
+//
+//	.board/board.json            the board: name, columns, lanes
+//	.board/tickets/<slug>.json   one file per ticket, named by its slug
+//
+// Files are written whole and atomically (a temporary file renamed over the
+// old one), and every read-modify-write holds an advisory lock on
+// .board/.lock, so the server and a CLI never interleave half-edits. A ticket
+// file that fails to parse or validate does not take the board down: List
+// reports it as a Problem and carries on.
+package board
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Dir is the board's folder under a project root.
+const Dir = ".board"
+
+// Version is the file format the package reads and writes.
+const Version = 1
+
+// Board is .board/board.json.
+type Board struct {
+	Version int    `json:"version"`
+	Name    string `json:"name"`
+	// Columns are the workflow stages, left to right. A ticket's Column must
+	// name one of them.
+	Columns []string `json:"columns"`
+	// Lanes group tickets by theme on the roadmap (e.g. Environment, Life). A
+	// ticket's Lane is "" or one of them.
+	Lanes []string `json:"lanes,omitempty"`
+	// Director limits the board's director agent. Unset fields take the
+	// defaults in Limits.
+	Director *Director `json:"director,omitempty"`
+}
+
+// Director limits what the board's director agent may do on its own.
+type Director struct {
+	// MaxSessions caps the worker sessions it runs at once.
+	MaxSessions int `json:"max_sessions,omitempty"`
+	// MaxJobsPerHour caps the jobs it submits in any hour.
+	MaxJobsPerHour int `json:"max_jobs_per_hour,omitempty"`
+	// AllowedTools are Claude Code permission rules it may use without
+	// asking, on top of the kanban CLI and reading the project, such as
+	// "Bash(scripts/gemini_review.sh:*)".
+	AllowedTools []string `json:"allowed_tools,omitempty"`
+}
+
+// Default director limits.
+const (
+	DefaultMaxSessions    = 2
+	DefaultMaxJobsPerHour = 6
+)
+
+// Limits returns the board's director limits with the defaults filled in.
+func (b *Board) Limits() Director {
+	var d Director
+	if b != nil && b.Director != nil {
+		d = *b.Director
+	}
+	if d.MaxSessions <= 0 {
+		d.MaxSessions = DefaultMaxSessions
+	}
+	if d.MaxJobsPerHour <= 0 {
+		d.MaxJobsPerHour = DefaultMaxJobsPerHour
+	}
+	return d
+}
+
+// Ticket is .board/tickets/<slug>.json. The slug is the file's name and is
+// not stored in the file.
+type Ticket struct {
+	Slug   string   `json:"-"`
+	Title  string   `json:"title"`
+	Column string   `json:"column"`
+	Rank   float64  `json:"rank"`
+	Lane   string   `json:"lane,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+	// Parent is the slug of the ticket this one was split from.
+	Parent string `json:"parent,omitempty"`
+	// Body is markdown: the what and why, kept current rather than appended to.
+	Body string `json:"body,omitempty"`
+	// NeedsUser holds a decision only the user can make. While it is set and
+	// unanswered the ticket shows in their inbox.
+	NeedsUser   *Question    `json:"needs_user,omitempty"`
+	Notes       []Note       `json:"notes,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	History     []Event      `json:"history,omitempty"`
+	Created     time.Time    `json:"created"`
+	Updated     time.Time    `json:"updated"`
+	Archived    bool         `json:"archived,omitempty"`
+}
+
+// Question is a decision put to the user.
+type Question struct {
+	Question string    `json:"question"`
+	Options  []string  `json:"options,omitempty"`
+	Answer   string    `json:"answer,omitempty"`
+	Asked    time.Time `json:"asked"`
+}
+
+// Note is a comment on a ticket. A note pinned to a picture names the
+// attachment and the point on it, in 0..1 of its width and height.
+type Note struct {
+	At     time.Time `json:"at"`
+	Author string    `json:"author"`
+	Text   string    `json:"text"`
+	On     string    `json:"on,omitempty"`
+	X      *float64  `json:"x,omitempty"`
+	Y      *float64  `json:"y,omitempty"`
+}
+
+// Attachment points at a file outside git, such as a still from a build. Group
+// ties attachments of one version together for before/after views.
+type Attachment struct {
+	Path    string    `json:"path"`
+	Kind    string    `json:"kind,omitempty"`
+	Caption string    `json:"caption,omitempty"`
+	Group   string    `json:"group,omitempty"`
+	Added   time.Time `json:"added"`
+}
+
+// Event is one line of a ticket's history.
+type Event struct {
+	At    time.Time `json:"at"`
+	Actor string    `json:"actor"`
+	Kind  string    `json:"kind"`
+	From  string    `json:"from,omitempty"`
+	To    string    `json:"to,omitempty"`
+}
+
+// History event kinds.
+const (
+	EventCreated  = "created"
+	EventMoved    = "moved"
+	EventArchived = "archived"
+	EventAsked    = "asked"
+	EventAnswered = "answered"
+)
+
+// ErrNotFound is returned for a slug with no ticket file.
+var ErrNotFound = errors.New("ticket not found")
+
+// ErrNoBoard is returned when a project has no .board/board.json.
+var ErrNoBoard = errors.New("no board: run init first")
+
+func (b *Board) validate() error {
+	if b.Version != Version {
+		return fmt.Errorf("version %d, want %d", b.Version, Version)
+	}
+	if strings.TrimSpace(b.Name) == "" {
+		return errors.New("name is empty")
+	}
+	if len(b.Columns) == 0 {
+		return errors.New("no columns")
+	}
+	if err := uniqueNames("column", b.Columns); err != nil {
+		return err
+	}
+	return uniqueNames("lane", b.Lanes)
+}
+
+func uniqueNames(what string, names []string) error {
+	seen := map[string]bool{}
+	for _, n := range names {
+		if strings.TrimSpace(n) == "" {
+			return fmt.Errorf("empty %s name", what)
+		}
+		if seen[n] {
+			return fmt.Errorf("%s %q twice", what, n)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
+// validate checks a ticket against its board. It doesn't check Parent: a
+// dangling parent is a stale link, not a broken ticket.
+func (t *Ticket) validate(b *Board) error {
+	if strings.TrimSpace(t.Title) == "" {
+		return errors.New("title is empty")
+	}
+	if !slices.Contains(b.Columns, t.Column) {
+		return fmt.Errorf("column %q is not one of %q", t.Column, b.Columns)
+	}
+	if t.Lane != "" && !slices.Contains(b.Lanes, t.Lane) {
+		return fmt.Errorf("lane %q is not one of %q", t.Lane, b.Lanes)
+	}
+	for i, n := range t.Notes {
+		if (n.X == nil) != (n.Y == nil) {
+			return fmt.Errorf("note %d has only one of x and y", i)
+		}
+		if n.X != nil && (*n.X < 0 || *n.X > 1 || *n.Y < 0 || *n.Y > 1) {
+			return fmt.Errorf("note %d is pinned outside its picture", i)
+		}
+	}
+	if t.NeedsUser != nil && strings.TrimSpace(t.NeedsUser.Question) == "" {
+		return errors.New("needs_user has no question")
+	}
+	return nil
+}
+
+// Waiting reports whether the ticket holds an unanswered question for the user.
+func (t *Ticket) Waiting() bool {
+	return t.NeedsUser != nil && t.NeedsUser.Answer == ""
+}

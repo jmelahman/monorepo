@@ -60,7 +60,7 @@ Lists a board's archived tickets.
 
 ### `GET /api/boards`
 
-Lists boards in display order. Each board has a `kind`: `""` for an ordinary board, `"errors"` for the board error reports are filed on, and `"buildcop"` for a Build Cop board. The server sets it; it can't be changed through the API.
+Lists boards in display order. Each board has a `kind`: `""` for an ordinary board, `"errors"` for the board error reports are filed on, and `"buildcop"` for a board the removed Build Cop made. The server sets it; it can't be changed through the API.
 
 ### `GET /api/boards/{id}`
 
@@ -169,48 +169,116 @@ Returns the linked pull request's diff size, review status, and check results, f
 
 Lists the session's forwarded ports.
 
+### `GET /api/boards/{id}/sessions`
+
+Lists the board's sessions, each with `agent_running`.
+
+### `POST /api/boards/{id}/run`
+
+Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>" }`. It creates and starts the ticket's session if needed, then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 429 when the board already runs `max_sessions` agents.
+
+### `POST /api/sessions/{id}/send`
+
+Types `{ "text" }` into the session's running agent and presses Enter. Returns 204, or 409 if the agent isn't running.
+
+### `GET /api/sessions/{id}/log?n=<count>`
+
+Returns the last `n` (default 10) messages of the session's Claude Code conversation as `[{ "role", "text" }]`.
+
+### `GET /api/sessions/{id}/screen?lines=<count>`
+
+Returns the bottom `lines` (default 40) of the agent's terminal as plain text.
+
 ### Used by agent hooks
 
 - `PATCH /api/sessions/{id}/status` reports the agent's status.
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
+## Jobs
 
-## Releases
+See [`kanban job`](/reference/cli#job). Every change to a job is published on its board's event stream as `job_updated`, with the job as its data.
 
-See [Releases](/guide/releases). These endpoints return `503` if the service didn't start. Those that change anything refuse a cross-site browser request with `403`, and those with a body require `Content-Type: application/json`.
+### `POST /api/jobs`
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /api/releases` | `{ "unavailable", "projects", "reminders", "runs" }`: cached subtree state, open reminders, and recent runs. Starts a refresh of any repo not seen yet. Each subtree has a `ci` of `{ "status", "failed", "url", "error" }` once checked, with `status` one of `passing`, `failing`, `running` or `none`; a check starts if the last began over 5 minutes ago. Each subtree with commits since a release has a `suggested` of `none`, `patch`, `minor` or `major`, read from their titles, skipping those that aren't Conventional Commits. Each subtree that has had a run has that latest `run`, whose `status` is `queued`, `running`, `released`, `failed` or `interrupted`. A reminder has a `released_since` version if there's been a release since its last edit. |
-| `POST /api/releases/refresh` | Recomputes every repo's state in the background. Returns `204`. |
-| `POST /api/release-reminders` | Body: `{ "repo_path", "prefix", "bump", "suffix", "note" }`. `bump` is `patch` (the default), `minor` or `major`; with a `suffix`, `patch` continues that pre-release. Returns `201`, or `409` if the subtree has an open reminder. |
-| `PATCH /api/release-reminders/{id}` | Changes an open reminder's `bump`, `suffix` or `note`. |
-| `DELETE /api/release-reminders/{id}` | Dismisses an open reminder. Returns `204`. |
-| `GET /api/releases/preview?repo=&prefix=&bump=&suffix=` | Fetches, then returns `{ "version", "rev", "released", "ahead", "behind", "blocked" }`. `blocked` says why it can't be released without `upstream`. Returns `502` if git or the remote fails. |
-| `POST /api/releases/run` | Body: `{ "repo", "prefix", "bump", "suffix", "version", "rev", "reminder_id", "upstream" }`, with the previewed `version` and `rev`. `upstream` pushes the subtree's branch and tag to its upstream directly, instead of leaving them to the mirror. Returns `202` with the queued run, or `409` if they're out of date, it's blocked without `upstream`, or the subtree has a release queued or running. |
-| `GET /api/release-runs/{id}/output` | Server-sent log of a run, from the start, ending with an `end` event when the run finishes. |
+Queues a job in a running session's sandbox. Returns 201 with the job, or 409 if the session isn't running. With `board_id` instead of `session_id`, it runs at the board's checkout in its director's sandbox, and returns 429 past the board's `max_jobs_per_hour`.
 
-## Previews
+```json
+{
+  "session_id": 3,
+  "command": "scripts/build.sh",
+  "name": "build",
+  "resource": "unreal",
+  "dir": "game",
+  "env": ["LEVEL=coast"],
+  "timeout_sec": 2400,
+  "stall_sec": 480,
+  "artifacts": ["out/stills/*.png"]
+}
+```
 
-See [Previews](/guide/previews). These endpoints return `503` if previews couldn't start.
+Only `session_id` and `command` are required. `dir` is relative to the session's workspace, which is the default.
 
-A deploy has a `status` (`queued`, `building`, `ready`, `failed`, or `evicted`) and a `short_sha`. Once ready, it also has `preview_url`, backend and frontend process states, and any `artifacts`, each listed as `{ "name", "hash", "files": [{ "name", "size" }] }`. A crashed process includes its `process_error` or `fe_process_error` detail.
+A job's `state` is `queued`, `running`, `succeeded`, `failed`, `timed_out` or `canceled`. A queued job's `position` is how many jobs are ahead of it on its resource. `stalled` is true while a running job's log hasn't grown for `stall_sec`. `outputs` lists the files the `artifacts` globs matched when it ended.
 
-| Endpoint                                          | Description |
-| ------------------------------------------------- | ----------- |
-| `GET /api/sessions/{id}/previews`                 | Deploys of the session's branch, newest first. |
-| `POST /api/sessions/{id}/previews`                | Deploys the branch's latest commit. Returns `202`. Returns the existing deploy if that commit is already built. |
-| `POST /api/boards/{id}/previews`                  | Deploys any ref. Body: `{ "ref": "<branch, tag, or sha>" }`. Defaults to the base branch. Returns `202`. |
-| `GET /api/previews?board=<id>&limit=<n>&offset=<n>&max_id=<id>` | A page of deploys, newest first, with `board_id`, `board_name`, and `board_slug`. Defaults to 25 rows; `limit` is 1–100. The response is `{ "deploys": [...], "total": <matching rows> }`. Repeat `board` to list several boards, or omit it to list all of them. Pass the first page's newest id as `max_id` while paging so new deploys don't shift later pages. |
-| `GET /api/previews/{id}`                          | One deploy, with the same board fields. |
-| `POST /api/previews/{id}/stop`                    | Stops the deploy's backend. It starts again on the next request. |
-| `DELETE /api/previews/{id}`                       | Deletes a deploy and its files. |
-| `GET /api/previews/{id}/logs`                     | Build logs as plain text. |
-| `GET /api/previews/{id}/artifacts/{artifact}/{file}` | Downloads an artifact file by its name. |
-| `GET /api/previews/storage`                       | Disk usage by category and by repo. Slow on large installs, so don't poll it. |
-| `GET /api/previews/retention`                     | Retention limits: `{ "max_deploys_per_repo", "max_age_days" }`. `0` means no limit. |
-| `PUT /api/previews/retention`                     | Updates the limits. They're applied at the next hourly cleanup. |
-| `POST /api/previews/gc`                           | Runs cleanup now. Returns what was removed and `freed_bytes`. |
+### `GET /api/jobs`
+
+Lists jobs, newest first. Filter with `board_id`, `ticket_id`, `resource`, `active=true` (queued and running only) and `limit`.
+
+### `GET /api/jobs/{id}`
+
+Returns the job.
+
+### `GET /api/jobs/{id}/log?offset=<bytes>`
+
+Returns the job's output from `offset` on, as text. `X-Log-Offset` is the offset to ask for next, and `X-Job-State` is the job's state, so a client can follow the log until the job ends.
+
+### `GET /api/jobs/{id}/wait?timeout=<seconds>`
+
+Returns the job once it ends, or after `timeout` seconds (at most 300), whichever comes first. Call it again if the job is still running.
+
+### `POST /api/jobs/{id}/cancel`
+
+Stops a queued or running job and returns it. Canceling a finished job changes nothing.
+
+## Activity and the director
+
+### `GET /api/boards/{id}/wait?consumer=<name>`
+
+Returns the board's activity since this consumer's last wait, as soon as there is any, or `[]` after `timeout` (a duration, at most `5m`). A consumer's first wait starts from now. `kinds` (comma-separated) picks the kinds to wait for, and `skip_actor` drops that actor's edits. See [`kanban wait`](/reference/cli#wait) for the kinds. Each entry is `{ "seq", "at", "kind", "slug", "ticket_id", "session_id", "job_id", "actor", "text", "state" }`, with empty fields left out.
+
+### `GET /api/boards/{id}/activity?after=<seq>`
+
+Returns the board's recent activity after `seq`, without waiting. The server keeps the last 1000 entries per board, in memory.
+
+### `GET /api/boards/{id}/director`
+
+Returns the director's status: `{ "board_id", "enabled", "paused", "running", "claude_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
+
+- `brief` is whether `.board/director.md` exists.
+- `last_active` is when its conversation last changed.
+- `workers` are the board's running worker sessions, each `{ "session_id", "slug", "title", "status" }`.
+- `jobs` are the board's queued and running jobs.
+- `enabled` without `running` or `paused` means it exited on its own.
+
+### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop?pause=true`
+
+Starts the director, or stops it. Stopping with `pause=true` keeps it on, to resume later. Both return the status.
+
+### `POST /api/boards/{id}/director/send`, `GET /api/boards/{id}/director/log?n=<count>`, `GET /api/boards/{id}/director/screen?lines=<count>`
+
+Like the session routes of the same names, for the director.
+
+### `GET /ws/boards/{id}/director`
+
+The director's terminal, like a session's PTY socket.
+
+### `GET /api/boards/{id}/inbox`
+
+Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "column", "question", "options", "asked" }]`. It answers 404 for a board that keeps no `.board/` files.
+
+### `POST /api/boards/{id}/files/{slug}/answer`, `POST /api/boards/{id}/files/{slug}/note`
+
+Answers a ticket's open question, or adds a note, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). Both return the ticket. Inside a session, `kanban files note` and `kanban files answer` use these, because a worker's worktree holds only its branch's copy of `.board/`.
 
 ## Push notifications
 
@@ -262,7 +330,7 @@ Returns `{ "scope", "board", "entries": [{ "key", "value", "source", "writable" 
 
 Body: `{ "scope", "board", "set": { "<key>": <value> }, "unset": ["<key>"] }`.
 
-Values are JSON matching the key's type: an array for `devcontainer.mounts`, an object for `devcontainer.container_env`, and so on. You can set a single variable with `devcontainer.container_env.<NAME>`. Returns the updated view.
+Values are JSON matching the key's type: an array for `sandbox.binds`, an object for `sandbox.env`, and so on. You can set a single variable with `sandbox.env.<NAME>`. Returns the updated view.
 
 Errors:
 
@@ -276,9 +344,7 @@ Writes rewrite the whole file, dropping comments.
 
 | Endpoint                     | Description |
 | ---------------------------- | ----------- |
-| `GET /api/health`            | `200 {"status":"ok"}` when the database and Docker are reachable, `503` otherwise. |
+| `GET /api/health`            | `200 {"status":"ok"}` when the database is reachable, `503` otherwise. |
 | `GET /api/version`           | `{ "version": "..." }` |
-| `GET /api/fs/check?path=<p>` | `{ "state": "git" \| "not_git" \| "unknown" }`. `unknown` means kanban can't see the path, though Docker might still be able to mount it. |
-| `GET /metrics`               | Prometheus metrics. See [Observability](/guide/observability). |
-| `GET /prometheus/`           | Proxies the Prometheus UI when `KANBAN_PROMETHEUS_URL` is set. |
+| `GET /api/fs/check?path=<p>` | `{ "state": "git" \| "not_git" \| "unknown" }`. `unknown` means kanban can't see the path. |
 | `POST /api/errors`           | Used by the web UI to report frontend errors. |

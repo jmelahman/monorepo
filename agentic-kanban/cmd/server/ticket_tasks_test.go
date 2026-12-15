@@ -214,7 +214,7 @@ func TestTicketTasksRunFollows(t *testing.T) {
 	if out != "hello\n indented\n" {
 		t.Errorf("stdout = %q, want only the task's output", out)
 	}
-	if !strings.Contains(errOut, "Web → http://127.0.0.1:13001 (container port 5173)") {
+	if !strings.Contains(errOut, "Web → http://127.0.0.1:13001 (task port 5173)") {
 		t.Errorf("stderr missing proxied URL:\n%s", errOut)
 	}
 	if !strings.Contains(errOut, "exited 0") {
