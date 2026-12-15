@@ -17,6 +17,7 @@ import { sessionStore, ticketStore, useTicket } from "@/store";
 import { forwardedPortUrl } from "@/forwardedPort";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
 import { StillsSection } from "./StillsSection";
+import { ignoreNotFound } from "./studioHelpers";
 import { STATUS_LABEL } from "./Ticket";
 
 export function InfoPanel({
@@ -40,7 +41,7 @@ export function InfoPanel({
   });
   const labsQ = useQuery({
     queryKey: queryKeys.labs(ticket?.board_id ?? 0),
-    queryFn: () => api.listLabs(ticket!.board_id),
+    queryFn: () => ignoreNotFound(() => api.listLabs(ticket!.board_id), []),
     enabled: ticket != null,
     retry: false,
   });

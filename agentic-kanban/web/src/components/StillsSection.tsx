@@ -12,6 +12,7 @@ import {
 import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
+import { ignoreNotFound } from "./studioHelpers";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -120,7 +121,7 @@ export function StillsSection({
 
   const fileQ = useQuery({
     queryKey: queryKeys.fileTicket(boardId, slug),
-    queryFn: () => api.getFileTicket(boardId, slug),
+    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, slug), null),
     retry: false,
     refetchInterval: 5000,
   });

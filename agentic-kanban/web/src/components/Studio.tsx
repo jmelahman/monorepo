@@ -15,6 +15,7 @@ import { SessionView } from "./SessionView";
 import {
   directorBoard,
   directors,
+  ignoreNotFound,
   projectBoardsFor,
   projectLabel,
   readJSON,
@@ -97,7 +98,7 @@ function DesktopStudio({
   const labsQueries = useQueries({
     queries: projectBoards.map((b) => ({
       queryKey: queryKeys.labs(b.id),
-      queryFn: () => api.listLabs(b.id),
+      queryFn: () => ignoreNotFound(() => api.listLabs(b.id), []),
       retry: false,
       staleTime: 30_000,
     })),

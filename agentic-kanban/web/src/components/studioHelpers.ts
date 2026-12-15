@@ -1,4 +1,16 @@
-import type { Board } from "@/api/client";
+import { ApiError, type Board } from "@/api/client";
+
+// ignoreNotFound swallows 404 responses on optional file-backed endpoints
+// (.board/labs, .board/tickets, director log) so boards without .board/ files
+// don't trigger global error toasts.
+export async function ignoreNotFound<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return fallback;
+    throw err;
+  }
+}
 
 // directors returns the boards that run a director: each repo's root board
 // (which also runs the boards in that repo's project directories), or each
@@ -17,11 +29,13 @@ export function directorBoard(all: Board[], chosen: number | null): Board | null
 }
 
 // projectBoardsFor returns the boards shown in the studio overview for the
-// active director: all boards in its repo when the director is a monorepo root,
-// or all boards otherwise.
+// active director: its child project boards when the director is a monorepo
+// root with project sub-boards, or all boards in its repo / all boards.
 export function projectBoardsFor(boards: Board[], director: Board | null): Board[] {
   if (director && director.project_dir === "" && director.repo_path) {
     const inRepo = boards.filter((b) => b.repo_path === director.repo_path);
+    const children = inRepo.filter((b) => b.project_dir !== "");
+    if (children.length > 0) return children;
     if (inRepo.length > 0) return inRepo;
   }
   return boards;

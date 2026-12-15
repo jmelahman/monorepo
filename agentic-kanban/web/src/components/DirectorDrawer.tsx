@@ -12,6 +12,7 @@ import { useToast } from "@/toast";
 import { Button } from "./Button";
 import { Drawer } from "./Modal";
 import { PtyTerminal } from "./PtyTerminal";
+import { ignoreNotFound } from "./studioHelpers";
 
 const POLL_MS = 4000;
 const LOG_TURNS = 30;
@@ -28,7 +29,7 @@ export type LocalDirectorEntry = {
 export function useInbox(boardId: number, fast = false) {
   return useQuery({
     queryKey: queryKeys.inbox(boardId),
-    queryFn: () => api.inbox(boardId),
+    queryFn: () => ignoreNotFound(() => api.inbox(boardId), []),
     enabled: boardId > 0,
     refetchInterval: fast ? POLL_MS : 15_000,
     retry: false,
@@ -70,7 +71,7 @@ export function DirectorPanel({
   });
   const logQ = useQuery({
     queryKey: queryKeys.directorLog(boardId),
-    queryFn: () => api.directorLog(boardId, LOG_TURNS),
+    queryFn: () => ignoreNotFound(() => api.directorLog(boardId, LOG_TURNS), []),
     enabled: boardId > 0,
     refetchInterval: POLL_MS,
     retry: false,

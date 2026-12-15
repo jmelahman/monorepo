@@ -4,6 +4,7 @@ import { api, attachmentUrl, type Board, type FileAttachment } from "@/api/clien
 import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { useInbox } from "./DirectorDrawer";
+import { ignoreNotFound } from "./studioHelpers";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -75,7 +76,7 @@ export function PhoneStudio({
   });
   const logQ = useQuery({
     queryKey: queryKeys.directorLog(boardId),
-    queryFn: () => api.directorLog(boardId, 15),
+    queryFn: () => ignoreNotFound(() => api.directorLog(boardId, 15), []),
     enabled: boardId > 0,
     refetchInterval: 4000,
     retry: false,
@@ -97,7 +98,7 @@ export function PhoneStudio({
 
   const fileQ = useQuery({
     queryKey: queryKeys.fileTicket(boardId, current?.slug ?? ""),
-    queryFn: () => api.getFileTicket(boardId, current!.slug),
+    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, current!.slug), null),
     enabled: boardId > 0 && !!current,
     retry: false,
   });

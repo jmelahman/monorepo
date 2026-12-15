@@ -160,24 +160,46 @@ export function AppSettings({
 
   return (
     <Modal open={open} onClose={onClose} title="Settings" busy={busy}>
-      <div className="flex gap-5 border-b border-border px-6">
+      <div className="flex flex-wrap gap-x-4 border-b border-border px-6">
         {hasDirector && (
-          <Tab active={tab === "studio"} onClick={() => setTab("studio")} label="director" />
+          <Tab
+            active={tab === "studio"}
+            onClick={() => setTab("studio")}
+            label="director"
+            className="text-[11px]"
+          />
         )}
-        <Tab active={tab === "general"} onClick={() => setTab("general")} label="general" />
+        <Tab
+          active={tab === "general"}
+          onClick={() => setTab("general")}
+          label="general"
+          className="text-[11px]"
+        />
         <Tab
           active={tab === "appearance"}
           onClick={() => setTab("appearance")}
           label="appearance"
+          className="text-[11px]"
         />
         <Tab
           active={tab === "notifications"}
           onClick={() => setTab("notifications")}
           label="notifications"
+          className="text-[11px]"
         />
-        <Tab active={tab === "shortcuts"} onClick={() => setTab("shortcuts")} label="shortcuts" />
+        <Tab
+          active={tab === "shortcuts"}
+          onClick={() => setTab("shortcuts")}
+          label="shortcuts"
+          className="text-[11px]"
+        />
         {devToolbarEnabled && (
-          <Tab active={tab === "developer"} onClick={() => setTab("developer")} label="developer" />
+          <Tab
+            active={tab === "developer"}
+            onClick={() => setTab("developer")}
+            label="developer"
+            className="text-[11px]"
+          />
         )}
       </div>
       <form

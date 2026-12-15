@@ -19,6 +19,7 @@ import { Studio } from "@/components/Studio";
 import {
   directorBoard,
   directors,
+  ignoreNotFound,
   projectBoardsFor,
   readJSON,
   writeJSON,
@@ -109,7 +110,7 @@ export default function App() {
   const progressQueries = useQueries({
     queries: projectBoards.map((b) => ({
       queryKey: queryKeys.progress(b.id),
-      queryFn: () => api.boardProgress(b.id),
+      queryFn: () => ignoreNotFound(() => api.boardProgress(b.id), []),
       retry: false,
       staleTime: 15_000,
     })),
@@ -118,7 +119,7 @@ export default function App() {
   const labsQueries = useQueries({
     queries: projectBoards.map((b) => ({
       queryKey: queryKeys.labs(b.id),
-      queryFn: () => api.listLabs(b.id),
+      queryFn: () => ignoreNotFound(() => api.listLabs(b.id), []),
       retry: false,
       staleTime: 30_000,
     })),
