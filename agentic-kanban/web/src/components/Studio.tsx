@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Board } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { formatBinding } from "@/keys/serialize";
+import { getBinding } from "@/keys/storage";
+import { useShortcut } from "@/keys/useShortcut";
 import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
 import { DirectorPanel, useInbox } from "./DirectorDrawer";
 import { Overview } from "./Overview/Overview";
@@ -19,6 +22,7 @@ import {
 import { StudioOverview } from "./StudioOverview";
 
 const DIRECTOR_BOARD_KEY = "studio.director.board";
+const DIRECTOR_MAXIMIZED_KEY = "studio.director.maximized";
 const ACTIVE_KEY = "studio.active";
 const DOCK_KEY = "studio.ticket.dock";
 
@@ -68,7 +72,7 @@ function DesktopStudio({
   waitingSignal: number;
 }) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
-  const [dirMaximized, setDirMaximized] = useState(false);
+  const [dirMaximized, setDirMaximized] = useState(() => readJSON(DIRECTOR_MAXIMIZED_KEY, false));
   const [dock, setDock] = useState<DockMode>(() => readJSON<DockMode>(DOCK_KEY, "right"));
   const [localChosen, setLocalChosen] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
@@ -87,6 +91,7 @@ function DesktopStudio({
   } | null>(null);
 
   useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosen), [chosen]);
+  useEffect(() => writeJSON(DIRECTOR_MAXIMIZED_KEY, dirMaximized), [dirMaximized]);
   useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
   useEffect(() => writeJSON(DOCK_KEY, dock), [dock]);
 
@@ -181,11 +186,18 @@ function DesktopStudio({
     openTicketRequestStore.set(null);
   }, [openRequest]);
 
+  useShortcut("director.fullscreen", () => setDirMaximized((v) => !v), {
+    enabled: Boolean(director),
+  });
+
+  // Escape leaves fullscreen, except from inside a terminal: there it belongs
+  // to the agent (Claude Code interrupts on Escape).
   useEffect(() => {
     if (!dirMaximized) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector('[role="dialog"]')) return;
+      if (e.target instanceof Element && e.target.closest('[data-terminal="true"]')) return;
       setDirMaximized(false);
     };
     window.addEventListener("keydown", onKey);
@@ -295,6 +307,8 @@ function DirectorColumn({
   const waiting = useInbox(director.id, true).data?.length ?? 0;
   const [copied, setCopied] = useState(false);
   const attachCmd = `kanban director attach --board ${director.id}`;
+  const fullscreenKey = getBinding("director.fullscreen");
+  const fullscreenTitle = maximized ? "Leave fullscreen" : "Fullscreen";
 
   const copyAttachCmd = () => {
     void navigator.clipboard?.writeText(attachCmd).then(() => {
@@ -351,6 +365,11 @@ function DirectorColumn({
           <button
             type="button"
             aria-label={maximized ? "Restore director pane" : "Maximize director pane"}
+            title={
+              fullscreenKey
+                ? `${fullscreenTitle} (${formatBinding(fullscreenKey)})`
+                : fullscreenTitle
+            }
             className="shrink-0 font-mono text-[12px] text-fg-muted hover:text-fg"
             onClick={() => onMaximizedChange(!maximized)}
           >

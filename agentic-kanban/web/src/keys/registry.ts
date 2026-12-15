@@ -20,6 +20,12 @@ export const ACTIONS: Action[] = [
     defaultBinding: { ctrl: false, alt: false, shift: false, meta: false, key: "F" },
   },
   {
+    id: "director.fullscreen",
+    label: "Toggle director fullscreen",
+    group: "Navigation",
+    defaultBinding: { ctrl: true, alt: false, shift: true, meta: false, key: "F" },
+  },
+  {
     id: "board.create",
     label: "New board",
     group: "Navigation",

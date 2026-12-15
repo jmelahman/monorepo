@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, attachmentUrl, type Board, type FileAttachment } from "@/api/client";
 import { queryKeys } from "@/api/keys";
+import { useAutoGrow } from "@/hooks/useAutoGrow";
 import { useToast } from "@/toast";
 import { useInbox } from "./DirectorDrawer";
 import { ignoreNotFound } from "./studioHelpers";
@@ -86,6 +87,9 @@ export function PhoneStudio({
   const [flip, setFlip] = useState<"a" | "b">("b");
   const [composer, setComposer] = useState("");
   const [lastLocal, setLastLocal] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(composerRef, rootRef, composer);
 
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
   const activeInbox = useMemo(
@@ -155,7 +159,7 @@ export function PhoneStudio({
   };
 
   return (
-    <div className="flex h-full flex-col bg-bg text-[15px] leading-relaxed text-fg">
+    <div ref={rootRef} className="flex h-full flex-col bg-bg text-[15px] leading-relaxed text-fg">
       <header className="flex items-center border-b border-border px-[18px] py-[14px]">
         <span className="font-mono text-[12px] uppercase tracking-[0.08em]">Director</span>
         <span className="ml-auto flex items-center gap-4">
@@ -264,9 +268,10 @@ export function PhoneStudio({
         )}
       </main>
 
-      <div className="mx-[18px] mb-[18px] flex gap-2 border border-border-strong px-3 py-2.5 focus-within:border-fg">
+      <div className="mx-[18px] mb-[18px] flex shrink-0 items-start gap-2 border border-border-strong px-3 py-2.5 focus-within:border-fg">
         <span className="font-mono text-fg-dim">&gt;</span>
         <textarea
+          ref={composerRef}
           rows={1}
           value={composer}
           onChange={(e) => setComposer(e.target.value)}

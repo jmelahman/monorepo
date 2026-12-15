@@ -66,7 +66,19 @@ export default defineConfig({
   // The seed fixture reads this to pick a directory the host dockerd can
   // stat — leaving it unset is fine on a bare host (falls back to tmpdir).
   ...(mountRoot && { metadata: { mountRoot } }),
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // NixOS can't run Playwright's downloaded Chromium; point this at
+        // nixpkgs' (`$(nix build --no-link --print-out-paths nixpkgs#chromium)/bin/chromium`).
+        ...(process.env.KANBAN_E2E_CHROMIUM && {
+          launchOptions: { executablePath: process.env.KANBAN_E2E_CHROMIUM },
+        }),
+      },
+    },
+  ],
   webServer: [
     {
       command: `go run . serve --in-memory --addr=:${BACKEND_PORT}`,

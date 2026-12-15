@@ -40,7 +40,8 @@ starts from zero and shutdown discards everything.
   `prek` `bun-fmt` hook runs the same check. Lint: `bun run lint` (`lint:fix` to apply), also the `oxlint` hook.
 - Desktop client: `cd desktop && bun test` and `bun run format:check`.
 - Playwright E2E: `cd web && bun run test:e2e` (first run `test:e2e:install`
-  for Chromium). Read
+  for Chromium; on NixOS, where that Chromium can't run, set
+  `KANBAN_E2E_CHROMIUM` to nixpkgs' `chromium` binary instead). Read
   `web/tests/e2e/README.md` before adding or modifying a spec.
 - Pre-commit hooks: `prek run --all-files` (run before committing).
 - DB perf: `go test -tags=perfbench -run TestPerfReport -v ./internal/db/`
