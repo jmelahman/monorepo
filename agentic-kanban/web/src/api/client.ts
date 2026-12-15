@@ -235,6 +235,60 @@ export type InboxItem = {
   asked: string;
 };
 
+export type FileAttachment = {
+  path: string;
+  kind?: string;
+  caption?: string;
+  group?: string;
+  added: string;
+};
+
+export type FileNote = {
+  at: string;
+  author: string;
+  text: string;
+  on?: string;
+  x?: number;
+  y?: number;
+};
+
+export type FileQuestion = {
+  question: string;
+  options?: string[];
+  answer?: string;
+  asked: string;
+};
+
+export type FileEvent = {
+  at: string;
+  actor: string;
+  kind: string;
+  from?: string;
+  to?: string;
+};
+
+export type FileTicket = {
+  slug: string;
+  title: string;
+  column: string;
+  rank: number;
+  lane?: string;
+  labels?: string[];
+  parent?: string;
+  body?: string;
+  needs_user?: FileQuestion;
+  notes?: FileNote[];
+  attachments?: FileAttachment[];
+  history?: FileEvent[];
+  created: string;
+  updated: string;
+  archived?: boolean;
+};
+
+export function attachmentUrl(boardId: number, slug: string, n: number): string {
+  return `/api/boards/${boardId}/files/${encodeURIComponent(slug)}/attachments/${n}`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Count the request as in-flight for the developer toolbar. finally covers
   // every exit (network reject, !ok throw, 204, JSON body) so the gauge can't
@@ -338,10 +392,21 @@ export const api = {
   directorLog: (boardId: number, n: number) =>
     request<Turn[]>(`/api/boards/${boardId}/director/log?n=${n}`),
   inbox: (boardId: number) => request<InboxItem[]>(`/api/boards/${boardId}/inbox`),
+  getFileTicket: (boardId: number, slug: string) =>
+    request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}`),
   answerQuestion: (boardId: number, slug: string, text: string) =>
     request<unknown>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`, {
       method: "POST",
       body: JSON.stringify({ text }),
+    }),
+  addFileNote: (
+    boardId: number,
+    slug: string,
+    input: { text: string; as?: string; on?: string; x?: number; y?: number },
+  ) =>
+    request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/note`, {
+      method: "POST",
+      body: JSON.stringify(input),
     }),
   deleteTicket: (id: number) => request<void>(`/api/tickets/${id}`, { method: "DELETE" }),
   deleteAllArchived: (boardId: number) =>

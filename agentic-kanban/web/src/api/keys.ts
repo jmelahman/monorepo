@@ -6,6 +6,7 @@ export const queryKeys = {
   director: (boardId: number) => ["director", boardId] as const,
   directorLog: (boardId: number) => ["directorLog", boardId] as const,
   inbox: (boardId: number) => ["inbox", boardId] as const,
+  fileTicket: (boardId: number, slug: string) => ["fileTicket", boardId, slug] as const,
   tasks: (sessionId: number) => ["tasks", sessionId] as const,
   runs: (sessionId: number) => ["runs", sessionId] as const,
   ports: (sessionId: number) => ["ports", sessionId] as const,

@@ -30,6 +30,12 @@ export function useBoardSubscription(
         ) {
           qc.invalidateQueries({ queryKey: queryKeys.archived(boardId) });
         }
+        if (type === "ticket_updated" || type === "ticket_created") {
+          const t = data as Ticket | null;
+          if (t?.slug) {
+            qc.invalidateQueries({ queryKey: queryKeys.fileTicket(boardId, t.slug) });
+          }
+        }
       },
       onStatus: onStatus,
     });

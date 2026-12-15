@@ -15,6 +15,7 @@ import { queryKeys } from "@/api/keys";
 import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { sessionStore, ticketStore, useTicket } from "@/store";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
+import { StillsSection } from "./StillsSection";
 import { STATUS_LABEL } from "./Ticket";
 import { forwardedPortUrl } from "@/forwardedPort";
 
@@ -32,6 +33,8 @@ export function InfoPanel({ session }: { session: Session }) {
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3 text-sm [scrollbar-gutter:stable]">
       <DescriptionSection ticketId={session.ticket_id} body={body} />
+
+      {ticket && ticket.slug && <StillsSection boardId={ticket.board_id} slug={ticket.slug} />}
 
       <Section title="Session">
         <Row label="Status" value={<StatusValue status={session.status} />} />
