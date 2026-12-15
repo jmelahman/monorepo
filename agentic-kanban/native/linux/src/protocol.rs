@@ -48,7 +48,8 @@ pub fn resize_message(cols: u16, rows: u16) -> String {
         cols: cols.max(1),
         rows: rows.max(1),
     };
-    serde_json::to_string(&msg).unwrap_or_else(|_| r#"{"type":"resize","cols":80,"rows":24}"#.to_string())
+    serde_json::to_string(&msg)
+        .unwrap_or_else(|_| r#"{"type":"resize","cols":80,"rows":24}"#.to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +124,10 @@ pub trait BoardGrouping {
 /// Returns the boards that run a director: each repo's root board, or each board
 /// of a repo that has no root board.
 pub fn director_boards<T: BoardGrouping + Clone>(boards: &[T]) -> Vec<T> {
-    let with_repo: Vec<&T> = boards.iter().filter(|b| !b.repo_path().is_empty()).collect();
+    let with_repo: Vec<&T> = boards
+        .iter()
+        .filter(|b| !b.repo_path().is_empty())
+        .collect();
     with_repo
         .iter()
         .filter(|b| {
@@ -201,7 +205,11 @@ mod tests {
             "ws://127.0.0.1:7474/ws/boards/3/director"
         );
         assert_eq!(
-            ws_url("https://amber.snapper-pride.ts.net:8443/", "ws/sessions/9/pty").unwrap(),
+            ws_url(
+                "https://amber.snapper-pride.ts.net:8443/",
+                "ws/sessions/9/pty"
+            )
+            .unwrap(),
             "wss://amber.snapper-pride.ts.net:8443/ws/sessions/9/pty"
         );
     }

@@ -9,15 +9,9 @@ pub struct Board {
     pub id: i64,
     pub name: String,
     #[serde(default)]
-    pub slug: String,
-    #[serde(default)]
     pub repo_path: String,
     #[serde(default)]
-    pub mount_path: String,
-    #[serde(default)]
     pub project_dir: String,
-    #[serde(default)]
-    pub base_branch: String,
 }
 
 impl BoardGrouping for Board {
@@ -38,7 +32,6 @@ impl BoardGrouping for Board {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Column {
     pub id: i64,
-    pub board_id: i64,
     pub name: String,
     #[serde(default)]
     pub position: i64,
@@ -47,7 +40,6 @@ pub struct Column {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Ticket {
     pub id: i64,
-    pub board_id: i64,
     pub column_id: i64,
     pub title: String,
     #[serde(default)]
@@ -87,58 +79,21 @@ pub struct BoardState {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DirectorStatus {
-    pub board_id: i64,
-    #[serde(default)]
-    pub enabled: bool,
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
     pub running: bool,
-    #[serde(default)]
-    pub agent: Option<String>,
-    #[serde(default)]
-    pub brief: bool,
-    #[serde(default)]
-    pub workers: Vec<DirectorWorker>,
-    #[serde(default)]
-    pub jobs: Vec<DirectorJob>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct DirectorWorker {
-    pub session_id: i64,
-    #[serde(default)]
-    pub slug: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub status: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct DirectorJob {
-    pub id: i64,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub command: String,
-    #[serde(default)]
-    pub state: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct InboxItem {
     pub slug: String,
     pub title: String,
-    #[serde(default)]
-    pub column: String,
     pub question: String,
     #[serde(default)]
     pub options: Vec<String>,
     #[serde(default)]
     pub recommended: Option<String>,
-    #[serde(default)]
-    pub asked: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,11 +108,6 @@ pub struct FileNote {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FileTicket {
-    pub slug: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub column: String,
     #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
@@ -168,7 +118,7 @@ pub struct FileTicket {
 pub enum SseNotification {
     Connected,
     Event(BoardEventEnvelope),
-    Disconnected(String),
+    Disconnected,
 }
 
 #[derive(Clone)]
@@ -216,7 +166,8 @@ impl ApiClient {
     }
 
     pub async fn board_state(&self, board_id: i64) -> Result<BoardState, String> {
-        self.get_json(&format!("/api/boards/{board_id}/state")).await
+        self.get_json(&format!("/api/boards/{board_id}/state"))
+            .await
     }
 
     pub async fn director_status(&self, board_id: i64) -> Result<DirectorStatus, String> {
@@ -229,7 +180,11 @@ impl ApiClient {
             .await
     }
 
-    pub async fn stop_director(&self, board_id: i64, pause: bool) -> Result<DirectorStatus, String> {
+    pub async fn stop_director(
+        &self,
+        board_id: i64,
+        pause: bool,
+    ) -> Result<DirectorStatus, String> {
         let suffix = if pause { "?pause=true" } else { "" };
         self.post_empty_json(&format!("/api/boards/{board_id}/director/stop{suffix}"))
             .await
@@ -324,7 +279,9 @@ impl ApiClient {
         Self::parse_json(resp).await
     }
 
-    async fn parse_json<T: for<'de> Deserialize<'de>>(resp: reqwest::Response) -> Result<T, String> {
+    async fn parse_json<T: for<'de> Deserialize<'de>>(
+        resp: reqwest::Response,
+    ) -> Result<T, String> {
         let status = resp.status();
         let text = resp.text().await.map_err(|e| format!("read body: {e}"))?;
         if !status.is_success() {
@@ -345,8 +302,8 @@ pub async fn run_sse_stream(
     }
     let client = match reqwest::Client::builder().build() {
         Ok(c) => c,
-        Err(e) => {
-            let _ = tx.send(SseNotification::Disconnected(format!("http client: {e}")));
+        Err(_) => {
+            let _ = tx.send(SseNotification::Disconnected);
             return;
         }
     };
@@ -391,21 +348,15 @@ pub async fn run_sse_stream(
                                 }
                             }
                         }
-                        Err(e) => {
-                            let _ = tx.send(SseNotification::Disconnected(e.to_string()));
+                        Err(_) => {
+                            let _ = tx.send(SseNotification::Disconnected);
                             break;
                         }
                     }
                 }
             }
-            Ok(resp) => {
-                let _ = tx.send(SseNotification::Disconnected(format!(
-                    "SSE HTTP {}",
-                    resp.status()
-                )));
-            }
-            Err(e) => {
-                let _ = tx.send(SseNotification::Disconnected(e.to_string()));
+            Ok(_) | Err(_) => {
+                let _ = tx.send(SseNotification::Disconnected);
             }
         }
 

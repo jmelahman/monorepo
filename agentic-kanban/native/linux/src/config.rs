@@ -60,7 +60,11 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let parsed = Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
     match parsed.scheme() {
         "http" | "https" => {}
-        other => return Err(format!("Unsupported URL scheme '{other}' (use http or https)")),
+        other => {
+            return Err(format!(
+                "Unsupported URL scheme '{other}' (use http or https)"
+            ))
+        }
     }
     if parsed.host_str().is_none() {
         return Err("Server URL must include a host".to_string());
@@ -94,10 +98,8 @@ mod tests {
 
     #[test]
     fn config_round_trip() {
-        let dir = std::env::temp_dir().join(format!(
-            "kanban-native-config-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kanban-native-config-test-{}", std::process::id()));
         let path = dir.join("native.toml");
         let cfg = AppConfig {
             server_url: Some(SUGGESTED_LOCAL_URL.to_string()),
