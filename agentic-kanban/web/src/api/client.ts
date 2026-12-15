@@ -200,7 +200,7 @@ export type DirectorStatus = {
   root?: string;
   // brief reports whether the project has written .board/director.md.
   brief: boolean;
-  limits?: { max_sessions?: number; max_jobs_per_hour?: number };
+  limits?: { max_sessions?: number; max_jobs_per_hour?: number; autocompact_tokens?: number };
   // last_active is when its conversation last changed.
   last_active?: string;
   workers?: DirectorWorker[];
@@ -431,6 +431,14 @@ export const api = {
     request<DirectorStatus>(`/api/boards/${boardId}/director/agent`, {
       method: "POST",
       body: JSON.stringify({ agent }),
+    }),
+  setDirectorLimits: (
+    boardId: number,
+    limits: { max_sessions?: number; max_jobs_per_hour?: number; autocompact_tokens?: number },
+  ) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/limits`, {
+      method: "PATCH",
+      body: JSON.stringify(limits),
     }),
   startDirector: (boardId: number) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/start`, { method: "POST" }),

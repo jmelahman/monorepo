@@ -5,11 +5,12 @@ import { queryKeys } from "@/api/keys";
 import { useBoardForm } from "@/hooks/useBoardForm";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
+import { DirectorAgentSwitch } from "./DirectorDrawer";
 import { FormField, FormInput } from "./FormField";
 import { ConfirmModal, Modal } from "./Modal";
 import { Tab } from "./Tab";
 
-type BoardSettingsTab = "general" | "git" | "env" | "danger";
+type BoardSettingsTab = "general" | "director" | "git" | "env" | "danger";
 
 function fieldsFromBoard(board: Board) {
   return {
@@ -138,6 +139,135 @@ function BoardEnvEditor({ boardId, active }: { boardId: number; active: boolean 
   );
 }
 
+function BoardDirectorEditor({ boardId, active }: { boardId: number; active: boolean }) {
+  const qc = useQueryClient();
+  const { push } = useToast();
+  const statusQ = useQuery({
+    queryKey: queryKeys.director(boardId),
+    queryFn: () => api.director(boardId),
+    enabled: active,
+  });
+  const limits = statusQ.data?.limits;
+  const [maxSessions, setMaxSessions] = useState<number>(2);
+  const [maxJobsPerHour, setMaxJobsPerHour] = useState<number>(6);
+  const [autocompactTokens, setAutocompactTokens] = useState<number>(200000);
+
+  useEffect(() => {
+    if (limits) {
+      setMaxSessions(limits.max_sessions ?? 2);
+      setMaxJobsPerHour(limits.max_jobs_per_hour ?? 6);
+      setAutocompactTokens(limits.autocompact_tokens ?? 200000);
+    }
+  }, [limits]);
+
+  const saveMut = useMutation({
+    mutationFn: () =>
+      api.setDirectorLimits(boardId, {
+        max_sessions: maxSessions,
+        max_jobs_per_hour: maxJobsPerHour,
+        autocompact_tokens: autocompactTokens,
+      }),
+    onSuccess: (s) => {
+      qc.setQueryData(queryKeys.director(boardId), s);
+      push("success", "Director settings saved to .board/board.json.");
+    },
+    onError: (e) => push("error", String(e)),
+  });
+
+  const dirty =
+    !!limits &&
+    (maxSessions !== (limits.max_sessions ?? 2) ||
+      maxJobsPerHour !== (limits.max_jobs_per_hour ?? 6) ||
+      autocompactTokens !== (limits.autocompact_tokens ?? 200000));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-fg">Director harness</span>
+        <DirectorAgentSwitch boardId={boardId} />
+        <span className="text-xs text-fg-muted">
+          Either harness picks up where the other left off: the board, roadmap and brief are files.
+        </span>
+      </div>
+
+      {limits ? (
+        <>
+          <div className="grid gap-1.5">
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="board-dir-sessions" className="text-xs text-fg">
+                Max worker sessions
+              </label>
+              <span className="font-mono text-xs text-fg-muted">{maxSessions}</span>
+            </div>
+            <input
+              id="board-dir-sessions"
+              type="range"
+              min={1}
+              max={6}
+              value={Math.min(6, Math.max(1, maxSessions))}
+              onChange={(e) => setMaxSessions(Number(e.target.value))}
+              className="w-full"
+            />
+          </div>
+
+          <div className="grid gap-1.5">
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="board-dir-jobs" className="text-xs text-fg">
+                Max jobs per hour
+              </label>
+              <span className="font-mono text-xs text-fg-muted">{maxJobsPerHour}</span>
+            </div>
+            <input
+              id="board-dir-jobs"
+              type="range"
+              min={1}
+              max={20}
+              value={Math.min(20, Math.max(1, maxJobsPerHour))}
+              onChange={(e) => setMaxJobsPerHour(Number(e.target.value))}
+              className="w-full"
+            />
+          </div>
+
+          <FormField label="Context limit (auto-compact tokens)">
+            <FormInput
+              mono
+              type="number"
+              min={100000}
+              step={25000}
+              value={String(autocompactTokens)}
+              onChange={(e) => setAutocompactTokens(Math.max(100000, Number(e.target.value)))}
+            />
+            <span className="text-xs text-fg-muted">
+              Claude Code only — Antigravity has no CLI autocompact limit flag. Saved to{" "}
+              <span className="font-mono">.board/board.json</span>; takes effect on next director
+              start.
+            </span>
+          </FormField>
+
+          <div className="mt-auto flex justify-end">
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              disabled={!dirty || saveMut.isPending}
+              pending={saveMut.isPending}
+              idleLabel="save director settings"
+              pendingLabel="saving…"
+              onClick={() => saveMut.mutate()}
+            />
+          </div>
+        </>
+      ) : (
+        <p className="text-xs text-fg-muted">
+          {statusQ.isLoading
+            ? "Loading director settings…"
+            : "No .board/board.json found for this board."}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function BoardSettings({
   open,
   board,
@@ -232,6 +362,7 @@ export function BoardSettings({
     <Modal open={open} onClose={onClose} title="Board settings" busy={busy}>
       <div className="flex border-b border-border text-sm">
         <Tab active={tab === "general"} onClick={() => setTab("general")} label="general" />
+        <Tab active={tab === "director"} onClick={() => setTab("director")} label="director" />
         <Tab active={tab === "git"} onClick={() => setTab("git")} label="git" />
         <Tab active={tab === "env"} onClick={() => setTab("env")} label="env" />
         <Tab active={tab === "danger"} onClick={() => setTab("danger")} label="danger" />
@@ -240,7 +371,7 @@ export function BoardSettings({
         className="flex min-h-[420px] flex-col gap-3 p-4 text-sm"
         onSubmit={(e) => {
           e.preventDefault();
-          if (tab === "env") return; // env edits apply per-operation, not via save
+          if (tab === "env" || tab === "director") return; // saved per-tab
           if (!dirty || !valid) return;
           updateMut.mutate();
         }}
@@ -367,6 +498,9 @@ export function BoardSettings({
             )}
           </>
         )}
+        {tab === "director" && (
+          <BoardDirectorEditor boardId={board.id} active={open && tab === "director"} />
+        )}
         {tab === "env" && <BoardEnvEditor boardId={board.id} active={open && tab === "env"} />}
         {tab === "danger" && (
           <div>
@@ -390,7 +524,7 @@ export function BoardSettings({
             />
           </div>
         )}
-        {tab !== "danger" && tab !== "env" && (
+        {tab !== "danger" && tab !== "env" && tab !== "director" && (
           <div className="mt-auto flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
               cancel

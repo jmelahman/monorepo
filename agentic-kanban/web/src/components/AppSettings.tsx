@@ -73,6 +73,9 @@ export function AppSettings({
   const [harness, setHarness] = useState<string>("");
   const [worktreesRoot, setWorktreesRoot] = useState<string>("");
   const [signCommits, setSignCommits] = useState<boolean>(false);
+  const [maxSessions, setMaxSessions] = useState<number>(2);
+  const [maxJobsPerHour, setMaxJobsPerHour] = useState<number>(6);
+  const [autocompactTokens, setAutocompactTokens] = useState<number>(200000);
   const savedOrientation = useTerminalOrientation();
   const [orientation, setOrientation] = useState<TerminalOrientation>(savedOrientation);
   const { mode } = useThemeMode();
@@ -108,6 +111,14 @@ export function AppSettings({
     }
   }, [settingsQ.data]);
 
+  useEffect(() => {
+    if (directorQ.data?.limits) {
+      setMaxSessions(directorQ.data.limits.max_sessions ?? 2);
+      setMaxJobsPerHour(directorQ.data.limits.max_jobs_per_hour ?? 6);
+      setAutocompactTokens(directorQ.data.limits.autocompact_tokens ?? 200000);
+    }
+  }, [directorQ.data?.limits]);
+
   // Re-sync the form to the persisted value each time the modal opens.
   // only `open` toggles re-sync; the saved value is read at that moment.
   useEffect(() => {
@@ -118,9 +129,27 @@ export function AppSettings({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [open, hasDirector]);
 
+  const savedMaxSessions = directorQ.data?.limits?.max_sessions ?? 2;
+  const savedMaxJobsPerHour = directorQ.data?.limits?.max_jobs_per_hour ?? 6;
+  const savedAutocompactTokens = directorQ.data?.limits?.autocompact_tokens ?? 200000;
+  const directorLimitsDirty =
+    hasDirector &&
+    !!directorQ.data?.limits &&
+    (maxSessions !== savedMaxSessions ||
+      maxJobsPerHour !== savedMaxJobsPerHour ||
+      autocompactTokens !== savedAutocompactTokens);
+
   const updateMut = useMutation({
     mutationFn: async () => {
       if (orientation !== savedOrientation) setTerminalOrientation(orientation);
+      if (directorLimitsDirty && directorBoardId) {
+        const updated = await api.setDirectorLimits(directorBoardId, {
+          max_sessions: maxSessions,
+          max_jobs_per_hour: maxJobsPerHour,
+          autocompact_tokens: autocompactTokens,
+        });
+        qc.setQueryData(queryKeys.director(directorBoardId), updated);
+      }
       const payload: { harness?: string; worktrees_root?: string; sign_commits?: boolean } = {};
       if (settingsQ.data && harness !== settingsQ.data.harness) payload.harness = harness;
       if (
@@ -133,13 +162,16 @@ export function AppSettings({
       if (settingsQ.data && signCommits !== settingsQ.data.sign_commits) {
         payload.sign_commits = signCommits;
       }
-      await api.updateSettings(payload);
+      if (Object.keys(payload).length > 0) {
+        await api.updateSettings(payload);
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.settings });
       push("success", "Settings saved.");
       onClose();
     },
+    onError: (e) => push("error", String(e)),
   });
 
   const harnessDirty = settingsQ.data ? harness !== settingsQ.data.harness : false;
@@ -149,7 +181,12 @@ export function AppSettings({
     : false;
   const orientationDirty = orientation !== savedOrientation;
   const signCommitsDirty = settingsQ.data ? signCommits !== settingsQ.data.sign_commits : false;
-  const dirty = harnessDirty || orientationDirty || worktreesRootDirty || signCommitsDirty;
+  const dirty =
+    harnessDirty ||
+    orientationDirty ||
+    worktreesRootDirty ||
+    signCommitsDirty ||
+    directorLimitsDirty;
   const busy = updateMut.isPending;
   const harnesses = harnessesQ.data ?? [];
   const worktreesLocked = settingsQ.data?.worktrees_root_locked ?? false;
@@ -273,38 +310,60 @@ export function AppSettings({
               <>
                 <div className="grid gap-1.5">
                   <div className="flex items-baseline justify-between">
-                    <span>Workers at once</span>
+                    <label htmlFor="director-max-sessions">Workers at once</label>
                     <span className="font-mono text-xs text-fg-muted">
-                      {director.workers?.length ?? 0} /{" "}
-                      {director.limits.max_sessions ?? "unlimited"}
+                      {director.workers?.length ?? 0} / {maxSessions}
                     </span>
                   </div>
                   <input
+                    id="director-max-sessions"
                     type="range"
                     min={1}
                     max={6}
-                    value={Math.min(6, Math.max(1, director.limits.max_sessions ?? 2))}
-                    readOnly
+                    value={Math.min(6, Math.max(1, maxSessions))}
+                    onChange={(e) => setMaxSessions(Number(e.target.value))}
                     aria-label="Workers at once"
-                    className="w-full opacity-80"
+                    className="w-full"
                   />
                 </div>
                 <div className="grid gap-1.5">
                   <div className="flex items-baseline justify-between">
-                    <span>Jobs per hour</span>
-                    <span className="font-mono text-xs text-fg-muted">
-                      {director.limits.max_jobs_per_hour ?? "unlimited"}
-                    </span>
+                    <label htmlFor="director-max-jobs">Jobs per hour</label>
+                    <span className="font-mono text-xs text-fg-muted">{maxJobsPerHour}</span>
                   </div>
                   <input
+                    id="director-max-jobs"
                     type="range"
                     min={1}
                     max={20}
-                    value={Math.min(20, Math.max(1, director.limits.max_jobs_per_hour ?? 8))}
-                    readOnly
+                    value={Math.min(20, Math.max(1, maxJobsPerHour))}
+                    onChange={(e) => setMaxJobsPerHour(Number(e.target.value))}
                     aria-label="Jobs per hour"
-                    className="w-full opacity-80"
+                    className="w-full"
                   />
+                </div>
+                <div className="grid gap-1.5">
+                  <div className="flex items-baseline justify-between">
+                    <label htmlFor="director-autocompact">Context limit (auto-compact)</label>
+                    <span className="font-mono text-xs text-fg-muted">
+                      {Math.round(autocompactTokens / 1000)}k tokens
+                    </span>
+                  </div>
+                  <input
+                    id="director-autocompact"
+                    type="number"
+                    min={100000}
+                    step={25000}
+                    value={autocompactTokens}
+                    onChange={(e) => setAutocompactTokens(Math.max(100000, Number(e.target.value)))}
+                    aria-label="Context limit (auto-compact tokens)"
+                    className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
+                  />
+                  <div className="text-[12px] text-fg-muted">
+                    Claude Code only — Antigravity has no CLI autocompact limit flag. Saved to{" "}
+                    <span className="font-mono">.board/board.json</span>; takes effect on next
+                    director start.
+                  </div>
                 </div>
               </>
             )}
