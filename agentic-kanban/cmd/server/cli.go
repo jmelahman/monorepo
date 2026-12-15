@@ -23,8 +23,7 @@ import (
 // addClientCommands attaches the user-facing CLI subcommand groups
 // (`board`, `ticket`, `column`, `session`) to root. They're thin wrappers
 // over the kanban HTTP API, useful for scripting and remote control of a
-// running `kanban serve`. For dockerized deploys curl against the REST API
-// is friendlier (no host install).
+// running `kanban serve`.
 func addClientCommands(root *cobra.Command) {
 	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), directorCmd(), configCmd(), envCmd(), serverCmd())
 }

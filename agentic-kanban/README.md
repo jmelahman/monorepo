@@ -1,6 +1,5 @@
 # Agentic Kanban
 
-[![Test status](https://github.com/jmelahman/agentic-kanban/actions/workflows/test.yml/badge.svg)](https://github.com/jmelahman/agentic-kanban/actions)
 [![Deploy Status](https://github.com/jmelahman/agentic-kanban/actions/workflows/release.yml/badge.svg)](https://github.com/jmelahman/agentic-kanban/actions)
 [![Docs](https://github.com/jmelahman/agentic-kanban/actions/workflows/docs.yml/badge.svg)](https://jmelahman.github.io/agentic-kanban/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/jmelahman/agentic-kanban.svg)](https://pkg.go.dev/github.com/jmelahman/agentic-kanban)

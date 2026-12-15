@@ -26,7 +26,7 @@
   <body>
     <h1>Waiting for kanban</h1>
     <p>Can't reach the server at <code id="server"></code>. Retrying every few seconds.</p>
-    <p>To start it from the repo, run <code>docker compose up -d</code>.</p>
+    <p>To start it, run <code>kanban serve</code>.</p>
     <script>document.getElementById("server").textContent = new URLSearchParams(location.search).get("server");</script>
   </body>
 </html>

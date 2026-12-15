@@ -35,8 +35,8 @@ import (
 )
 
 // version and commit are populated at build time via -ldflags -X (see
-// Dockerfile / compose.yaml / internal/deploy). Falls back to runtime/debug
-// VCS info for dev builds without ldflags.
+// .goreleaser.yaml, hatch_build.py and internal/deploy). Falls back to
+// runtime/debug VCS info for dev builds without ldflags.
 var (
 	version = ""
 	commit  = ""

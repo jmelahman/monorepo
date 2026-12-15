@@ -15,8 +15,8 @@ import (
 	"strings"
 )
 
-// .dockerignore and pyproject.toml's sdist list both have to let these through,
-// or the image and wheel builds fail on this embed.
+// pyproject.toml's sdist list has to let these through, or the wheel build
+// fails on this embed.
 //
 //go:embed */SKILL.md
 var bundled embed.FS
