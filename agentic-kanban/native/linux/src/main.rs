@@ -1,3 +1,8 @@
+mod api;
+mod config;
+mod protocol;
+mod pty_ws;
+
 fn main() {
-    println!("agentic-kanban-native");
+    let _ = config::AppConfig::load();
 }
