@@ -1,0 +1,33 @@
+{
+  "title": "Confirm the root director brief",
+  "column": "Backlog",
+  "rank": 3,
+  "labels": [
+    "Tech"
+  ],
+  "body": "Draft for .board/director.md (I can't write that file; please copy it there if you agree):\n\n# monorepo: director brief\n\n**What it's for.** The root board coordinates the monorepo's project boards: agilecbt (25), veloverse (28) and agentic-kanban (30). Each project's own brief (`\u003cproject\u003e/.board/director.md`) sets its taste and rules; this board holds only cross-repo work (CI, shared tooling, pre-commit, nix, repo-wide docs).\n\n**How work runs.** Workers in their own worktrees, commits by the monorepo AGENTS.md (commit liberally, own paths only, Conventional Commits scoped by project directory, never push or amend). Each board keeps its own budget.\n\n**The user decides:** pushes, merges into master, deploys, removing features, taste, and spending.",
+  "needs_user": {
+    "question": "Adopt this draft root brief? I recommend it as is: the root board only coordinates and holds cross-repo work. Please copy it to .board/director.md.",
+    "options": [
+      "Adopt as is",
+      "Adopt with my edits (see note)",
+      "Rewrite it"
+    ],
+    "asked": "2026-12-15T14:47:51Z"
+  },
+  "history": [
+    {
+      "at": "2026-12-15T14:47:44Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T14:47:51Z",
+      "actor": "director",
+      "kind": "asked"
+    }
+  ],
+  "created": "2026-12-15T14:47:44Z",
+  "updated": "2026-12-15T14:47:51Z"
+}
