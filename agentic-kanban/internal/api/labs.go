@@ -116,6 +116,13 @@ func (h *handlers) runLab(w http.ResponseWriter, r *http.Request) {
 		spec.Dir = sb.Spec.Dir
 	}
 
+	h.budget.Lock()
+	defer h.budget.Unlock()
+	if err := h.checkJobBudget(r.Context(), b.ID); err != nil {
+		h.httpError(w, err, http.StatusTooManyRequests)
+		return
+	}
+
 	j, err := h.jobs.Submit(spec)
 	if err != nil {
 		h.httpError(w, err, http.StatusBadRequest)

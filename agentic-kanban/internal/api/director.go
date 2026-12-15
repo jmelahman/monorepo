@@ -16,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/sandbox"
@@ -236,10 +237,19 @@ func (h *handlers) lookupTicket(ctx context.Context, boardID int64, ref string) 
 }
 
 func (h *handlers) directorLimits(ctx context.Context, boardID int64) board.Director {
-	if h.director == nil {
-		return (*board.Board)(nil).Limits()
+	if h.director != nil {
+		return h.director.Limits(ctx, boardID)
 	}
-	return h.director.Limits(ctx, boardID)
+	if b, err := h.store.GetBoard(ctx, boardID); err == nil {
+		if root := filesync.Root(b); root != "" {
+			if fs, err := board.Open(root); err == nil {
+				if fb, err := fs.Board(); err == nil {
+					return fb.Limits()
+				}
+			}
+		}
+	}
+	return (*board.Board)(nil).Limits()
 }
 
 // listBoardSessions returns a board's sessions, each with whether its agent
@@ -487,10 +497,28 @@ func (h *handlers) wsDirector(w http.ResponseWriter, r *http.Request) {
 	_ = h.director.Attach(pathID(r), w, r)
 }
 
+// checkJobBudget enforces director.max_jobs_per_hour across director jobs and
+// lab runs on a board. Hold h.budget from this check until the job is
+// submitted. Workers' non-lab jobs don't count: max_sessions bounds them, and
+// a resource's queue runs its jobs one at a time.
+func (h *handlers) checkJobBudget(ctx context.Context, boardID int64) error {
+	limit := h.directorLimits(ctx, boardID).MaxJobsPerHour
+	since := time.Now().Add(-time.Hour)
+	n := 0
+	for _, j := range h.jobs.List(jobs.Filter{BoardID: boardID}) {
+		if j.CreatedAt.After(since) && (j.SessionID == 0 || strings.HasPrefix(j.Name, "lab:")) {
+			n++
+		}
+	}
+	if n >= limit {
+		return fmt.Errorf("%d board jobs have been submitted in the last hour, the board's limit (director.max_jobs_per_hour in board.json)", n)
+	}
+	return nil
+}
+
 // directorJobSandbox picks the sandbox for a job the board's director
 // submits, enforcing director.max_jobs_per_hour. Hold h.budget from this
-// check until the job is submitted. Workers' jobs don't count: max_sessions
-// bounds them, and a resource's queue runs its jobs one at a time.
+// check until the job is submitted.
 func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, int, error) {
 	if h.director == nil {
 		return nil, 400, errors.New("session_id is required")
@@ -499,16 +527,8 @@ func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sand
 	if sb == nil {
 		return nil, 409, director.ErrNotRunning
 	}
-	limit := h.director.Limits(ctx, boardID).MaxJobsPerHour
-	since := time.Now().Add(-time.Hour)
-	n := 0
-	for _, j := range h.jobs.List(jobs.Filter{BoardID: boardID}) {
-		if j.SessionID == 0 && j.CreatedAt.After(since) {
-			n++
-		}
-	}
-	if n >= limit {
-		return nil, http.StatusTooManyRequests, fmt.Errorf("the director has submitted %d jobs in the last hour, the board's limit (director.max_jobs_per_hour in board.json)", n)
+	if err := h.checkJobBudget(ctx, boardID); err != nil {
+		return nil, http.StatusTooManyRequests, err
 	}
 	return sb, 0, nil
 }

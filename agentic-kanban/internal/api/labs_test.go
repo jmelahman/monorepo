@@ -2,9 +2,11 @@ package api_test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,4 +79,44 @@ func TestLabsListRunAndOutput(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for lab job %d", job.ID)
+}
+
+func TestLabRunRespectsHourlyJobLimit(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Limited")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name:     "Limited",
+		Columns:  []string{"Doing"},
+		Director: &board.Director{MaxJobsPerHour: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	labsDir := filepath.Join(e.repoPath, board.Dir, "labs")
+	if err := os.MkdirAll(labsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := `{"title": "Quick", "command": "true"}`
+	if err := os.WriteFile(filepath.Join(labsDir, "quick.json"), []byte(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runPath := fmt.Sprintf("/api/boards/%d/labs/quick/run", b.ID)
+	for i := range 2 {
+		resp := e.post(runPath, map[string]any{})
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("run %d = %s, want 201", i+1, resp.Status)
+		}
+		_ = resp.Body.Close()
+	}
+
+	resp := e.post(runPath, map[string]any{})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("run 3 = %s, want 429", resp.Status)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "max_jobs_per_hour") {
+		t.Fatalf("429 body = %q, want mention of max_jobs_per_hour", string(body))
+	}
 }
