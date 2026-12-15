@@ -180,6 +180,51 @@ func TestAdoptWritesTheDatabasesTickets(t *testing.T) {
 	}
 }
 
+// TestAdoptKeepsTheDatabasesTimes checks that writing .board/ from the
+// database keeps when each ticket was made and archived, not when the files
+// were written.
+func TestAdoptKeepsTheDatabasesTimes(t *testing.T) {
+	f := newFixture(t)
+	old := f.newTicket("Old", "old", "Done")
+	if err := f.db.ArchiveTicket(context.Background(), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.newTicket("Open", "open", "Backlog")
+	made, archived := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 4, 2, 10, 30, 0, 0, time.UTC)
+	if _, err := f.db.DB().Exec(`UPDATE tickets SET created_at=?, archived_at=CASE WHEN archived_at IS NULL THEN NULL ELSE ? END WHERE board_id=?`,
+		made.Unix(), archived.Unix(), f.board.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+
+	fs := f.files()
+	f.eventually("both ticket files", func() bool {
+		ts, _, err := fs.List(true)
+		return err == nil && len(ts) == 2
+	})
+	got, err := fs.Get("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Created.Equal(made) {
+		t.Errorf("created = %v, want %v", got.Created, made)
+	}
+	want := []board.Event{
+		{At: made, Actor: Actor, Kind: board.EventCreated, To: "Done"},
+		{At: archived, Actor: Actor, Kind: board.EventArchived},
+	}
+	if !slices.Equal(got.History, want) {
+		t.Errorf("old's history = %+v, want %+v", got.History, want)
+	}
+	open, err := fs.Get("open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []board.Event{{At: made, Actor: Actor, Kind: board.EventCreated, To: "Backlog"}}; !slices.Equal(open.History, want) {
+		t.Errorf("open's history = %+v, want %+v", open.History, want)
+	}
+}
+
 func TestFileEditsReachTheDatabase(t *testing.T) {
 	f := newFixture(t)
 	f.newTicket("Existing", "existing", "Backlog")

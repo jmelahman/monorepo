@@ -568,8 +568,13 @@ func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Tick
 		}
 		ft.Title, ft.Body, ft.Column, ft.Archived = d.Title, d.Body, d.Column, d.Archived
 		if created {
+			// Keep when the ticket was made and archived, not when its file
+			// was first written.
 			ft.Created = time.Unix(t.CreatedAt, 0).UTC()
 			ft.Rank = float64(t.Position)
+			if d.Archived && t.ArchivedAt != nil {
+				ft.History = append(ft.History, board.Event{At: time.Unix(*t.ArchivedAt, 0).UTC(), Actor: Actor, Kind: board.EventArchived})
+			}
 		}
 		return nil
 	})

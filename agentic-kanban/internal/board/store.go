@@ -221,7 +221,9 @@ func (s *Store) Update(sl, actor string, edit func(*Ticket) error) (Ticket, erro
 
 // Put is Update for a ticket that may not exist yet: a missing ticket starts
 // empty, with slug sl, and its creation is recorded. It is for mirroring
-// tickets kept elsewhere, whose slugs are already chosen.
+// tickets kept elsewhere, whose slugs are already chosen. A new ticket's
+// creation event is dated by its Created, which edit may set to when the
+// ticket was really made, and leads any history edit adds.
 func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) (Ticket, error) {
 	var t Ticket
 	err := s.locked(func() error {
@@ -248,7 +250,7 @@ func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) 
 		t.Slug = sl
 		t.Updated = now
 		if created {
-			t.History = append(t.History, Event{At: now, Actor: actor, Kind: EventCreated, To: t.Column})
+			t.History = append([]Event{{At: t.Created, Actor: actor, Kind: EventCreated, To: t.Column}}, t.History...)
 		} else {
 			t.History = append(t.History, changes(&before, &t, actor, now)...)
 		}

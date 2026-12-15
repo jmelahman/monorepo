@@ -122,6 +122,8 @@ kanban serve [flags]
 | `--config`           | `~/.config/kanban/config.toml`       | Your user config file. Env: `KANBAN_CONFIG`. |
 | `--in-memory`        | `false`                              | Use a temporary database that's deleted on shutdown. For testing only. |
 
+On start, the server writes `.board/` for every repo board that lacks one, from its database: the board's name and columns, and each ticket's slug, title, body, column, order, archived state and creation time. Each ticket's history starts with a `created` event at that time, plus an `archived` event at the time it was archived. After that, the database and the files are kept in sync both ways. The errors board stays in the database only.
+
 ## `web`
 
 ```sh
