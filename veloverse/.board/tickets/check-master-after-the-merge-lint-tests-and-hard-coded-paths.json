@@ -1,0 +1,20 @@
+{
+  "title": "Check master after the merge: lint, tests and hard-coded paths",
+  "column": "Backlog",
+  "rank": 8,
+  "labels": [
+    "Tech"
+  ],
+  "parent": "verify-that-the-host-native-editor-matches-the-container-build",
+  "body": "**Why:** the unreal-cont branch was just merged into master (420957e9). Before any editor work, the merged tree has to lint, pass its tests, and not depend on the old container paths.\n\n**What:** in veloverse/, run `uvx -q ruff check`, `uvx -q ruff format --check`, and `uvx -q --with pytest pytest -q scripts/test_oc.py`. Grep scripts/ for hard-coded `/workspace/ue`, `/workspace/veloverse` and `/home/ue4`, and for `sudo -u ue4`, and list each hit with what it should become (the plan names `scripts/vv_env.sh` with VV_UE, VV_REPO and UE_ROOT; check whether the vv flake already gives an equivalent before adding one). Fix lint and test failures that the merge caused. Don't change the path handling yet: list it.\n\n**Done when:** lint and tests pass (or each failure is explained), and a note on this ticket lists the hard-coded paths, grouped by script.",
+  "history": [
+    {
+      "at": "2026-12-15T01:09:09Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T01:09:09Z",
+  "updated": "2026-12-15T01:09:09Z"
+}

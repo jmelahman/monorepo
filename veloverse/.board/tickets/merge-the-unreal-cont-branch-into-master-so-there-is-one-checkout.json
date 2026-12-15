@@ -1,7 +1,7 @@
 {
   "title": "Merge the unreal-cont branch into master so there is one checkout",
-  "column": "Backlog",
-  "rank": 3,
+  "column": "Done",
+  "rank": 1,
   "labels": [
     "Tech"
   ],
@@ -13,6 +13,7 @@
       "Yes, but only after the host-native check passes",
       "No, have workers branch from unreal-cont"
     ],
+    "answer": "Yes, merge now",
     "asked": "2026-12-14T22:06:46Z"
   },
   "notes": [
@@ -20,6 +21,16 @@
       "at": "2026-12-14T23:47:34Z",
       "author": "director",
       "text": "Director: session 257 opened on this ticket (not by me) and is idle with an empty log. The question is still open, so I'm treating the merge as not approved and leaving the session alone."
+    },
+    {
+      "at": "2026-12-15T01:09:07Z",
+      "author": "jamison",
+      "text": "Merged into master as 420957e9 (no conflicts). The container and its image are removed; Unreal runs natively in the vv flake."
+    },
+    {
+      "at": "2026-12-15T01:09:09Z",
+      "author": "director",
+      "text": "Director: master now contains kanban/opencycle/unreal-cont (8c4801d1 is an ancestor of 420957e9). Still open: plans/ (gitignored) isn't in the main checkout yet. Only roadmap.md, aaa-gap-review.md and the storybook images are in ~/code/worktrees/opencycle/unreal-cont/veloverse/plans. I'm checking lint and tests on master in a separate ticket. Workers now start from current code, so I've begun handing out work."
     }
   ],
   "history": [
@@ -33,8 +44,21 @@
       "at": "2026-12-14T22:06:46Z",
       "actor": "director",
       "kind": "asked"
+    },
+    {
+      "at": "2026-12-15T01:09:07Z",
+      "actor": "jamison",
+      "kind": "answered",
+      "to": "Yes, merge now"
+    },
+    {
+      "at": "2026-12-15T01:09:09Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Done"
     }
   ],
   "created": "2026-12-14T22:06:37Z",
-  "updated": "2026-12-14T23:47:34Z"
+  "updated": "2026-12-15T01:09:09Z"
 }
