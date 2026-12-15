@@ -86,42 +86,15 @@ function DesktopStudio() {
 
   return (
     <div className="flex h-full min-w-0">
-      {director &&
-        (dirOpen ? (
-          <aside
-            aria-label="Director"
-            className="flex h-full w-[380px] shrink-0 flex-col border-r border-border bg-bg"
-          >
-            <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-              <span className="font-mono text-xs uppercase tracking-wider">Director</span>
-              <DirectorAgentSwitch boardId={director.id} />
-              {withDirector.length > 1 && (
-                <select
-                  aria-label="Whose director"
-                  className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs"
-                  value={director.id}
-                  onChange={(e) => setChosen(Number(e.target.value))}
-                >
-                  {withDirector.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                className="ml-auto text-xs text-fg-muted hover:text-fg"
-                onClick={() => setDirOpen(false)}
-              >
-                hide
-              </button>
-            </div>
-            <DirectorPanel boardId={director.id} />
-          </aside>
-        ) : (
-          <DirectorStrip boardId={director.id} onOpen={() => setDirOpen(true)} />
-        ))}
+      {director && (
+        <DirectorColumn
+          director={director}
+          withDirector={withDirector}
+          open={dirOpen}
+          onOpenChange={setDirOpen}
+          onChoose={setChosen}
+        />
+      )}
       <aside
         aria-label="Overview"
         className="flex h-full w-[340px] shrink-0 flex-col border-r border-border bg-bg"
@@ -158,10 +131,77 @@ function DesktopStudio() {
   );
 }
 
+// DirectorColumn owns the director pane and its waiting-count badge/title.
+function DirectorColumn({
+  director,
+  withDirector,
+  open,
+  onOpenChange,
+  onChoose,
+}: {
+  director: Board;
+  withDirector: Board[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChoose: (id: number) => void;
+}) {
+  const waiting = useInbox(director.id, open).data?.length ?? 0;
+
+  useEffect(() => {
+    const base = document.title.replace(/^\(\d+\) /, "");
+    document.title = waiting > 0 ? `(${waiting}) ${base}` : base;
+    return () => {
+      document.title = base;
+    };
+  }, [waiting]);
+
+  if (!open) {
+    return <DirectorStrip waiting={waiting} onOpen={() => onOpenChange(true)} />;
+  }
+
+  return (
+    <aside
+      aria-label="Director"
+      className="flex h-full w-[380px] shrink-0 flex-col border-r border-border bg-bg"
+    >
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <span className="font-mono text-xs uppercase tracking-wider">Director</span>
+        {waiting > 0 && (
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-fg-muted">
+            {waiting} waiting
+          </span>
+        )}
+        <DirectorAgentSwitch boardId={director.id} />
+        {withDirector.length > 1 && (
+          <select
+            aria-label="Whose director"
+            className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs"
+            value={director.id}
+            onChange={(e) => onChoose(Number(e.target.value))}
+          >
+            {withDirector.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          className="ml-auto text-xs text-fg-muted hover:text-fg"
+          onClick={() => onOpenChange(false)}
+        >
+          hide
+        </button>
+      </div>
+      <DirectorPanel boardId={director.id} />
+    </aside>
+  );
+}
+
 // DirectorStrip is the hidden director: a thin strip that shows how many of
 // its questions wait on the user.
-function DirectorStrip({ boardId, onOpen }: { boardId: number; onOpen: () => void }) {
-  const waiting = useInbox(boardId).data?.length ?? 0;
+function DirectorStrip({ waiting, onOpen }: { waiting: number; onOpen: () => void }) {
   return (
     <button
       type="button"
