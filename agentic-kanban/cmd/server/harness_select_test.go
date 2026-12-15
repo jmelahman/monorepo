@@ -9,12 +9,12 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 )
 
-// testHarnesses has pi flagged as the board default, so tests can tell
+// testHarnesses has agy flagged as the board default, so tests can tell
 // "the default" apart from "the first entry".
 func testHarnesses() *harnessOptions {
 	return newHarnessOptions([]client.Harness{
 		{ID: "claude", Label: "Claude Code"},
-		{ID: "pi", Label: "pi", Default: true},
+		{ID: "agy", Label: "Antigravity CLI", Default: true},
 		{ID: "codex", Label: "Codex"},
 	})
 }
@@ -31,23 +31,23 @@ func TestHarnessOptions(t *testing.T) {
 	if o.cycle(0, -1) != 2 || o.cycle(2, 1) != 0 {
 		t.Error("cycle should wrap at both ends")
 	}
-	if o.label(1) != "pi (default)" || o.label(0) != "Claude Code" {
+	if o.label(1) != "Antigravity CLI (default)" || o.label(0) != "Claude Code" {
 		t.Errorf("labels = %q, %q", o.label(1), o.label(0))
 	}
 }
 
 func TestFormHarness(t *testing.T) {
-	o := testHarnesses() // default: pi
+	o := testHarnesses() // default: agy
 	for _, tc := range []struct {
 		name         string
 		opts         *harnessOptions
 		flag, picked string
 		want         string
 	}{
-		{"row_left_on_default_follows_default", o, "", "pi", ""},
+		{"row_left_on_default_follows_default", o, "", "agy", ""},
 		{"row_moved_is_stored", o, "", "codex", "codex"},
 		{"flag_kept_is_stored", o, "claude", "claude", "claude"},
-		{"flag_then_row_moved_to_default_is_stored", o, "claude", "pi", "pi"},
+		{"flag_then_row_moved_to_default_is_stored", o, "claude", "agy", "agy"},
 		{"no_row_uses_flag", nil, "codex", "", "codex"},
 		{"no_row_no_flag", nil, "", "", ""},
 	} {
@@ -125,7 +125,7 @@ func TestTicketFormHarnessRender(t *testing.T) {
 	screen.Show()
 
 	lines := strings.Split(screenText(screen), "\n")
-	if got := lines[harnessRow]; !strings.Contains(got, "Harness") || !strings.Contains(got, "‹ pi (default) ›") {
+	if got := lines[harnessRow]; !strings.Contains(got, "Harness") || !strings.Contains(got, "‹ Antigravity CLI (default) ›") {
 		t.Errorf("harness row = %q", got)
 	}
 	if got := lines[bodyLabelRow+harnessRows]; !strings.Contains(got, "Description") {

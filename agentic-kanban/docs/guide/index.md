@@ -25,7 +25,7 @@ When the work looks good, you sync the branch with its base and merge it, both f
 :   The sandbox, worktree, and agent working on a ticket.
 
 **Harness**
-:   The agent program that runs in the session, such as Claude Code, pi.dev, opencode or Antigravity CLI. Set the default in the app's settings. You can override it for a single ticket.
+:   The agent program that runs in the session, such as Claude Code or Antigravity CLI. Set the default in the app's settings. You can override it for a single ticket.
 
 **Worktree**
 :   The ticket's checkout of the repo, stored under `<data-dir>/worktrees/`. The agent edits it in place, so its changes show up on your machine too. Deleting the ticket deletes the worktree.

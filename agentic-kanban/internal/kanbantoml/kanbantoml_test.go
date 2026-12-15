@@ -169,7 +169,7 @@ ai_commit_message = true
 
 func TestLoad_UserOverridesProject_Harness(t *testing.T) {
 	withUserConfig(t, `[harness]
-id = "pi"
+id = "agy"
 `)
 	repo := writeProject(t, `[harness]
 id = "claude"
@@ -179,8 +179,8 @@ id = "claude"
 	if f.Harness == nil || f.Harness.ID == nil {
 		t.Fatal("harness id missing")
 	}
-	if *f.Harness.ID != "pi" {
-		t.Errorf("harness id = %q; want \"pi\"", *f.Harness.ID)
+	if *f.Harness.ID != "agy" {
+		t.Errorf("harness id = %q; want \"agy\"", *f.Harness.ID)
 	}
 }
 
@@ -318,12 +318,12 @@ func TestLoad_NoFiles(t *testing.T) {
 func TestWriteUserHarness_RoundTrip(t *testing.T) {
 	withUserConfig(t, "")
 
-	if err := WriteUserHarness("pi"); err != nil {
+	if err := WriteUserHarness("agy"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	f := Load("")
-	if f.Harness == nil || f.Harness.ID == nil || *f.Harness.ID != "pi" {
-		t.Fatalf("after write, harness id = %v; want pi", f.Harness)
+	if f.Harness == nil || f.Harness.ID == nil || *f.Harness.ID != "agy" {
+		t.Fatalf("after write, harness id = %v; want agy", f.Harness)
 	}
 
 	// Clearing removes the file when nothing else is in it.

@@ -367,7 +367,7 @@ func TestStopAgentUnless(t *testing.T) {
 		addFakeBroker(t, m.brokers, sess.ID, "agent", "claude")
 		shell, _ := addFakeBroker(t, m.brokers, sess.ID, "shell", "")
 
-		if !m.StopAgentUnless(ctx, sess.ID, "pi") {
+		if !m.StopAgentUnless(ctx, sess.ID, "agy") {
 			t.Fatal("StopAgentUnless = false; want the claude agent stopped")
 		}
 		if len(*calls) != 1 || (*calls)[0] != "agent-TEST" {
@@ -385,7 +385,7 @@ func TestStopAgentUnless(t *testing.T) {
 		m, store, _, _, sess := newReconcileEnv(t, db.SessionStatusAwaitingPerm)
 		stub(m, errors.New("exec failed"))
 		addFakeBroker(t, m.brokers, sess.ID, "agent", "claude")
-		if !m.StopAgentUnless(ctx, sess.ID, "pi") {
+		if !m.StopAgentUnless(ctx, sess.ID, "agy") {
 			t.Fatal("StopAgentUnless = false; want true")
 		}
 		if got := statusOf(t, store, sess.ID); got != db.SessionStatusIdle {
@@ -396,9 +396,9 @@ func TestStopAgentUnless(t *testing.T) {
 	t.Run("same_harness_is_left_running", func(t *testing.T) {
 		m, store, _, _, sess := newReconcileEnv(t, db.SessionStatusWorking)
 		calls := stub(m, nil)
-		agent, _ := addFakeBroker(t, m.brokers, sess.ID, "agent", "pi")
-		if m.StopAgentUnless(ctx, sess.ID, "pi") {
-			t.Fatal("StopAgentUnless = true; want the pi agent kept")
+		agent, _ := addFakeBroker(t, m.brokers, sess.ID, "agent", "agy")
+		if m.StopAgentUnless(ctx, sess.ID, "agy") {
+			t.Fatal("StopAgentUnless = true; want the agy agent kept")
 		}
 		if len(*calls) != 0 || agent.closed {
 			t.Errorf("agent disturbed: endPTY calls %v, closed %v", *calls, agent.closed)
@@ -411,7 +411,7 @@ func TestStopAgentUnless(t *testing.T) {
 	t.Run("no_agent_running", func(t *testing.T) {
 		m, store, _, _, sess := newReconcileEnv(t, db.SessionStatusWorking)
 		calls := stub(m, nil)
-		if m.StopAgentUnless(ctx, sess.ID, "pi") {
+		if m.StopAgentUnless(ctx, sess.ID, "agy") {
 			t.Fatal("StopAgentUnless = true with no agent running")
 		}
 		if len(*calls) != 0 {

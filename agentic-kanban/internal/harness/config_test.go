@@ -30,10 +30,13 @@ func TestForSession(t *testing.T) {
 		name, session, user, project, want string
 	}{
 		{name: "nothing_set_uses_default", want: Default().ID},
-		{name: "project_default", project: "pi", want: "pi"},
-		{name: "user_beats_project", user: "claude", project: "pi", want: "claude"},
-		{name: "session_beats_config", session: "pi", user: "claude", project: "claude", want: "pi"},
-		{name: "unknown_session_pick_falls_back", session: "gone", project: "pi", want: "pi"},
+		{name: "project_default", project: "agy", want: "agy"},
+		{name: "user_beats_project", user: "claude", project: "agy", want: "claude"},
+		{name: "session_beats_config", session: "agy", user: "claude", project: "claude", want: "agy"},
+		{name: "unknown_session_pick_falls_back", session: "gone", project: "agy", want: "agy"},
+		{name: "unknown_user_pick_falls_back_to_default", user: "gone", want: Default().ID},
+		{name: "unknown_project_pick_falls_back_to_default", project: "gone", want: Default().ID},
+		{name: "unknown_session_user_project_fall_back_to_default", session: "gone", user: "gone", project: "gone", want: Default().ID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			write(userPath, tc.user)

@@ -28,7 +28,7 @@ features:
   - title: Your own toolchain
     details: Sessions run on your machine in a bubblewrap sandbox, optionally inside the repo's nix devShell. No images to build or pull.
   - title: Your choice of agent
-    details: Run Claude Code, pi.dev, opencode or Antigravity CLI, and switch harnesses per ticket.
+    details: Run Claude Code or Antigravity CLI, and switch harnesses per ticket.
   - title: Diffs, tasks, and ports
     details: Review the branch diff, run `.vscode/tasks.json` tasks, and open dev-server ports from the ticket.
   - title: GitHub integration

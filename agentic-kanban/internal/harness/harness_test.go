@@ -54,7 +54,7 @@ func TestRenderCommitScript(t *testing.T) {
 	})
 
 	t.Run("empty template disables the script", func(t *testing.T) {
-		got, err := Get("pi").RenderCommitScript("x", "/workspace/api")
+		got, err := Get("agy").RenderCommitScript("x", "/workspace/api")
 		if err != nil {
 			t.Fatalf("RenderCommitScript: %v", err)
 		}

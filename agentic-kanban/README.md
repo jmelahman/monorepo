@@ -16,7 +16,7 @@ A kanban board for managing AI agent sessions.
   </picture>
 </p>
 
-Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigravity CLI) running inside its own git worktree, in a bubblewrap sandbox on your machine. The active harness is selected globally in the app's settings.
+Each ticket is bound to an agent session (Claude Code, Antigravity CLI) running inside its own git worktree, in a bubblewrap sandbox on your machine. The active harness is selected globally in the app's settings.
 
 ## Features
 
@@ -24,7 +24,7 @@ Each ticket is bound to an agent session (Claude Code, pi.dev, opencode, Antigra
 
 - Every ticket runs an AI agent in its own git worktree, inside a bubblewrap sandbox — no contention, no rebasing pain.
 - Runs sessions in the repo's nix devShell when `[sandbox].nix_develop` names one, so the agent has the project's own toolchain.
-- Pluggable harnesses (Claude Code, pi.dev, opencode, Antigravity CLI), switchable globally in settings.
+- Pluggable harnesses (Claude Code, Antigravity CLI), switchable globally in settings.
 - Drive the agent from a full terminal in the browser, plus a second plain shell — both backed by a WASM terminal emulator.
 - Claude Code conversations resume automatically across container and server restarts.
 

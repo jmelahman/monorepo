@@ -468,23 +468,23 @@ func TestEnsureRunningSession(t *testing.T) {
 		sess := &sessionInfo{ID: 7, TicketID: 42, Status: "stopped"}
 		srv, _, calls := fakeSessionAPIWithCalls(t, sess, func() { sess.Status, sess.ContainerID = "idle", "abc" })
 		var out bytes.Buffer
-		got, err := ensureRunningSession(t.Context(), client.New(srv.URL, nil), &out, 42, "pi")
+		got, err := ensureRunningSession(t.Context(), client.New(srv.URL, nil), &out, 42, "agy")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"harness:pi", "start"}; !reflect.DeepEqual(*calls, want) {
+		if want := []string{"harness:agy", "start"}; !reflect.DeepEqual(*calls, want) {
 			t.Errorf("calls = %v, want %v", *calls, want)
 		}
-		if got.Harness != "pi" || !strings.Contains(out.String(), "switching session #7 to the pi harness") {
+		if got.Harness != "agy" || !strings.Contains(out.String(), "switching session #7 to the agy harness") {
 			t.Errorf("got %+v out=%q", got, out.String())
 		}
 	})
 
 	t.Run("same_harness_is_not_resent", func(t *testing.T) {
-		sess := &sessionInfo{ID: 7, TicketID: 42, Status: "idle", ContainerID: "abc", Harness: "pi"}
+		sess := &sessionInfo{ID: 7, TicketID: 42, Status: "idle", ContainerID: "abc", Harness: "agy"}
 		srv, _, calls := fakeSessionAPIWithCalls(t, sess, nil)
 		var out bytes.Buffer
-		if _, err := ensureRunningSession(t.Context(), client.New(srv.URL, nil), &out, 42, "pi"); err != nil {
+		if _, err := ensureRunningSession(t.Context(), client.New(srv.URL, nil), &out, 42, "agy"); err != nil {
 			t.Fatal(err)
 		}
 		if len(*calls) != 0 {

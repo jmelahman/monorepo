@@ -324,7 +324,7 @@ func TestUpdateSessionHarness(t *testing.T) {
 		t.Fatalf("UpsertSession: %v", err)
 	}
 
-	if err := store.UpdateSessionHarness(ctx, sess.ID, "pi"); err != nil {
+	if err := store.UpdateSessionHarness(ctx, sess.ID, "agy"); err != nil {
 		t.Fatalf("UpdateSessionHarness: %v", err)
 	}
 	// A whole-row write from a stale snapshot must not clobber the harness.
@@ -336,12 +336,12 @@ func TestUpdateSessionHarness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}
-	if got.Harness != "pi" {
-		t.Errorf("harness = %q; want %q", got.Harness, "pi")
+	if got.Harness != "agy" {
+		t.Errorf("harness = %q; want %q", got.Harness, "agy")
 	}
 	byBoard, err := store.ListSessionsByBoard(ctx, b.ID)
-	if err != nil || len(byBoard) != 1 || byBoard[0].Harness != "pi" {
-		t.Errorf("ListSessionsByBoard = %+v, %v; want one session with harness pi", byBoard, err)
+	if err != nil || len(byBoard) != 1 || byBoard[0].Harness != "agy" {
+		t.Errorf("ListSessionsByBoard = %+v, %v; want one session with harness agy", byBoard, err)
 	}
 
 	if err := store.UpdateSessionHarness(ctx, sess.ID, ""); err != nil {
@@ -351,7 +351,7 @@ func TestUpdateSessionHarness(t *testing.T) {
 		t.Errorf("harness after clear = %+v; want empty", got)
 	}
 
-	if err := store.UpdateSessionHarness(ctx, 9999, "pi"); !errors.Is(err, db.ErrNotFound) {
+	if err := store.UpdateSessionHarness(ctx, 9999, "agy"); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("UpdateSessionHarness(unknown) error = %v; want ErrNotFound", err)
 	}
 }

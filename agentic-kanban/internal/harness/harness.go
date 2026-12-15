@@ -38,18 +38,6 @@ var Registry = []Harness{
 		CommitMsgTemplate: `cd {{.WorkDir}} && git -c diff.relative=false diff --staged --no-color | claude --model haiku -p {{.Prompt}}`,
 	},
 	{
-		ID:                "pi",
-		Label:             "pi (Pi Labs / Ollama)",
-		PTYCommand:        []string{"pi"},
-		CommitMsgTemplate: ``,
-	},
-	{
-		ID:                "opencode",
-		Label:             "opencode",
-		PTYCommand:        []string{"opencode"},
-		CommitMsgTemplate: ``,
-	},
-	{
 		ID:                "agy",
 		Label:             "Antigravity CLI",
 		PTYCommand:        []string{"agy"},

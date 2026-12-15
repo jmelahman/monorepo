@@ -727,10 +727,10 @@ func TestSessions(t *testing.T) {
 		defer events.close()
 		events.waitReady(t)
 
-		resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sess.ID), map[string]any{"harness": "pi"})
+		resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sess.ID), map[string]any{"harness": "agy"})
 		assertStatus(t, resp, 200)
-		if got := decodeJSON[db.Session](t, resp); got.Harness != "pi" {
-			t.Errorf("response harness = %q; want pi", got.Harness)
+		if got := decodeJSON[db.Session](t, resp); got.Harness != "agy" {
+			t.Errorf("response harness = %q; want agy", got.Harness)
 		}
 		if ev := events.next(t); ev.Type != "session_updated" {
 			t.Fatalf("expected session_updated event, got %q", ev.Type)
@@ -755,11 +755,11 @@ func TestSessions(t *testing.T) {
 		if err := e.store.UpdateSessionStatus(context.Background(), sess.ID, db.SessionStatusWorking); err != nil {
 			t.Fatal(err)
 		}
-		resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sess.ID), map[string]any{"harness": "pi"})
+		resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sess.ID), map[string]any{"harness": "agy"})
 		assertStatus(t, resp, 200)
 		got := decodeJSON[db.Session](t, resp)
-		if got.Harness != "pi" || got.Status != db.SessionStatusWorking {
-			t.Errorf("session = harness %q, status %q; want pi, working", got.Harness, got.Status)
+		if got.Harness != "agy" || got.Status != db.SessionStatusWorking {
+			t.Errorf("session = harness %q, status %q; want agy, working", got.Harness, got.Status)
 		}
 	})
 
@@ -771,7 +771,7 @@ func TestSessions(t *testing.T) {
 	})
 
 	t.Run("harness_unknown_session_404", func(t *testing.T) {
-		resp := e.put("/api/sessions/9999/harness", map[string]any{"harness": "pi"})
+		resp := e.put("/api/sessions/9999/harness", map[string]any{"harness": "agy"})
 		assertStatus(t, resp, 404)
 	})
 }

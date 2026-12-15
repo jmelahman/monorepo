@@ -45,7 +45,7 @@ func TestCloseAgentUnless(t *testing.T) {
 		shell, _ := addFakeBroker(t, s, 1, "shell", "")
 		other, _ := addFakeBroker(t, s, 2, "agent", "claude")
 
-		if got := s.closeAgentUnless(1, "pi"); got != agent {
+		if got := s.closeAgentUnless(1, "agy"); got != agent {
 			t.Fatalf("closed %v; want the session's agent broker", got)
 		}
 		if s.get(1, "agent") != nil {
@@ -67,8 +67,8 @@ func TestCloseAgentUnless(t *testing.T) {
 
 	t.Run("same_harness_is_kept", func(t *testing.T) {
 		s := newBrokerSet()
-		agent, _ := addFakeBroker(t, s, 1, "agent", "pi")
-		if got := s.closeAgentUnless(1, "pi"); got != nil {
+		agent, _ := addFakeBroker(t, s, 1, "agent", "agy")
+		if got := s.closeAgentUnless(1, "agy"); got != nil {
 			t.Fatalf("closed %v; want nothing", got)
 		}
 		if s.get(1, "agent") != agent || agent.closed {
@@ -79,7 +79,7 @@ func TestCloseAgentUnless(t *testing.T) {
 	t.Run("nothing_running", func(t *testing.T) {
 		s := newBrokerSet()
 		addFakeBroker(t, s, 1, "shell", "")
-		if got := s.closeAgentUnless(1, "pi"); got != nil {
+		if got := s.closeAgentUnless(1, "agy"); got != nil {
 			t.Fatalf("closed %v; want nothing", got)
 		}
 	})
