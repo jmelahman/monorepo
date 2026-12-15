@@ -1,17 +1,62 @@
 {
   "title": "Clear the DiffPanel lint warnings",
-  "column": "Backlog",
-  "rank": 4,
+  "column": "Review",
+  "rank": 1,
   "lane": "Core",
   "body": "`bun run lint` warns in `web/src/components/DiffPanel.tsx` (around lines 459, 476 and 605: refs during render, setState in effects). Fix them without changing behaviour.",
+  "notes": [
+    {
+      "at": "2026-12-15T14:50:41Z",
+      "author": "worker",
+      "text": "Done on branch kanban/agentic-kanban/clear-the-diffpanel-lint-warnings (commit 073cd521, refactor(kanban): clear DiffPanel React lint warnings).\n\nWhat changed (web/src/components/DiffPanel.tsx only):\n- byPathRef / viewedRef are now synced in useLayoutEffect, not assigned during render (react/refs x2).\n- Session-change re-hydrate of the Viewed set: replaced the prevSessionRef + effect with React's 'adjust state when a prop changes' pattern during render (viewedSessionId state).\n- Fixing that exposed a 4th warning on the auto-unmark reconcile effect. It is now a useMemo over [viewed, byPath] applied during render. Persistence moved into one effect, saveViewed(viewedSessionId, viewed), so toggleViewed no longer saves inline and no longer depends on session.id. Side effect: it also writes the (identical) set back on mount, so a session with no stored key gets '{}'.\n- activePath reset to the first file on a new diff: also done during render (activeFor state), with initial state = first file. The effect now only schedules the rAF updateActive recompute.\nNo key-based remount (it would reset sidebar/view-file state) and no eslint-disable comments.\n\nVerification:\n- bun run lint: DiffPanel.tsx warnings 4 -\u003e 0 (lines 434, 459, 476, 605); total 49 -\u003e 45. typecheck and format:check pass. No Go changes, so go test was not run.\n- Own backend on 127.0.0.1:7591 (temp data/worktrees dirs under my scratchpad), Vite on 5191 with KANBAN_BACKEND. Throwaway git repo, ticket, ensureSession, 3 edited files. The Playwright MCP tools were not available in this session, so I used a script driving @playwright/test with nixpkgs chromium (the downloaded browser won't run on NixOS): /tmp/diffpanel-lint-fix-check.mjs. It opened the Diff tab and marked all 3 files Viewed (all stored in localStorage diff.viewed.1). Then it edited main.go in the worktree: the next poll auto-unmarked only main.go, the other two stayed marked, and there were no console errors.\n- Screenshots: /tmp/diffpanel-lint-fix.png and /tmp/diffpanel-lint-fix-after-edit.png.\n- No existing e2e spec covers the diff panel, so none was run.\n- Setup notes: the global prek git hook blocks commits/worktree-add in config-less repos. I gave the temp repo its own empty core.hooksPath (temp repo only). I also ran 'bun run test:e2e:install' (it downloads into ~/.cache/ms-playwright)."
+    },
+    {
+      "at": "2026-12-15T14:51:11Z",
+      "author": "worker",
+      "text": "Screenshots attached (group v1): /home/jamison/.cache/kanban-shots/diffpanel/diffpanel-lint-fix.png and /home/jamison/.cache/kanban-shots/diffpanel/diffpanel-lint-fix-after-edit.png"
+    },
+    {
+      "at": "2026-12-15T14:51:34Z",
+      "author": "director",
+      "text": "Reviewed: diff is DiffPanel.tsx only (+50/-32), 4 lint warnings to 0, no disables; behaviour checked live (mark Viewed, auto-unmark on edit). One small change: the Viewed set is now also written back on mount ('{}' for a session with nothing stored), which is harmless. Ready to merge branch kanban/agentic-kanban/clear-the-diffpanel-lint-warnings when you want it."
+    }
+  ],
+  "attachments": [
+    {
+      "path": "/home/jamison/.cache/kanban-shots/diffpanel/diffpanel-lint-fix-after-edit.png",
+      "caption": "After editing main.go: only main.go auto-unmarked, the other two stay Viewed",
+      "group": "v1",
+      "added": "2026-12-15T14:51:24Z"
+    },
+    {
+      "path": "/home/jamison/.cache/kanban-shots/diffpanel/diffpanel-lint-fix.png",
+      "caption": "All three files marked Viewed",
+      "group": "v1",
+      "added": "2026-12-15T14:51:34Z"
+    }
+  ],
   "history": [
     {
       "at": "2026-12-15T14:45:05Z",
       "actor": "jamison",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T14:45:57Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Doing"
+    },
+    {
+      "at": "2026-12-15T14:51:34Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Doing",
+      "to": "Review"
     }
   ],
   "created": "2026-12-15T14:45:05Z",
-  "updated": "2026-12-15T14:45:05Z"
+  "updated": "2026-12-15T14:51:34Z"
 }

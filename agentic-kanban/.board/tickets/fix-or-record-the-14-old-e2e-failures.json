@@ -1,17 +1,38 @@
 {
   "title": "Fix or record the 14 old e2e failures",
-  "column": "Backlog",
-  "rank": 3,
+  "column": "Doing",
+  "rank": 2,
   "lane": "Core",
   "body": "14 Playwright e2e tests failed before the studio work started. Run the suite on a temp board, sort each failure into stale test, real bug or removed feature, fix the tests and bugs, and delete tests for removed features.",
+  "notes": [
+    {
+      "at": "2026-12-15T14:46:05Z",
+      "author": "director",
+      "text": "Done when: a table of each of the 14 failures (spec, test, class: stale test / real bug / removed feature, action taken) is in a note; stale tests fixed, real bugs fixed or split into tickets, removed-feature tests deleted; suite run on a temp server reported before/after."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-15T14:45:05Z",
       "actor": "jamison",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T14:46:05Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Ready"
+    },
+    {
+      "at": "2026-12-15T14:51:39Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Ready",
+      "to": "Doing"
     }
   ],
   "created": "2026-12-15T14:45:05Z",
-  "updated": "2026-12-15T14:45:05Z"
+  "updated": "2026-12-15T14:51:39Z"
 }

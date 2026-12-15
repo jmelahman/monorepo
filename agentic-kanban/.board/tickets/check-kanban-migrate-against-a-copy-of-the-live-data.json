@@ -1,17 +1,41 @@
 {
   "title": "Check kanban migrate against a copy of the live data",
-  "column": "Backlog",
-  "rank": 7,
+  "column": "Ready",
+  "rank": 2,
   "lane": "Core",
   "body": "Run `kanban migrate` on a copy of ~/.local/share/kanban (never the original) into temp .board folders, and diff ticket counts and fields against the SQLite source. Fix what's lost.",
+  "notes": [
+    {
+      "at": "2026-12-15T14:46:05Z",
+      "author": "director",
+      "text": "Done when: migration of a copied data dir into temp .board folders reports per-board ticket counts matching SQLite, a field-by-field diff for a sample shows nothing lost (or each loss fixed with a test), and the original data dir is untouched."
+    },
+    {
+      "at": "2026-12-15T15:01:28Z",
+      "author": "worker",
+      "text": "Done. Branch: kanban/agentic-kanban/check-kanban-migrate-against-a-copy-of-the-live-data (commit dc68373f).\n\n**There's no `kanban migrate` command.** The only SQLite -\u003e .board/ path is filesync's adopt step: on start, `kanban serve` writes .board/ for any repo board without one, then syncs both ways. I tested that path. My harness ran the real filesync.Syncer (adopt + sync + git commit) against a copy of the DB, with every board's repo_path pointed at a temp git monorepo (same project_dir layout as the real repo). A no-op event bus stood in for the server; no sessions, hooks or push. Whether a standalone `kanban migrate` command should exist is the user's call.\n\n**Counts per board (SQLite vs migrated)**\n| board | column | active DB/files | archived DB/files |\n|---|---|---|---|\n| agilecbt | (no tickets) | 0/0 | 0/0 |\n| monorepo | Backlog | 3/3 | 4/4 |\n| opencycle | Backlog | 17/17 | 0/0 |\n| opencycle | Review | 6/6 | 0/0 |\n| opencycle | Done | 4/4 | 0/0 |\n| agentic-kanban | Backlog | 4/4 | 0/0 |\n| agentic-kanban | Review | 1/1 | 0/0 |\n| agentic-kanban | Ready | 2/2 | 0/0 |\n| agentic-kanban | Doing | 2/2 | 0/0 |\n| errors | (kind=errors, DB-only by design) | 44 / not written | |\nI checked all 43 repo-board tickets field by field, not a sample. Slug sets, title, body, column, archived flag, created, in-column order, board name and column list (in order) all match. Running the harness a second time changed nothing: no commits, no file diffs, DB unchanged.\n\n**Fields**\n- Carried: slug, title, body, column, archived (bool), created (= created_at), board name, columns.\n- Transformed: rank becomes 1..n per column (order kept; archived tickets keep their DB position); updated = migration time; the history actor is \"kanban\" (the DB stores no creator).\n- **Fixed (were lost):** the `created` history event was stamped with the migration time, not created_at, and archived_at survived only as a bool. Now the created event uses created_at and comes first in the history, and archived tickets get an `archived` event at archived_at. Test: TestAdoptKeepsTheDatabasesTimes in internal/filesync/filesync_integration_test.go. Fix in board.Store.Put + filesync.toFile. Documented under `serve` in docs/reference/cli.md.\n- Not in SQLite at all, so nothing to lose: lane, labels, parent, notes, needs_user, attachments, history. These exist only in the .board files. The checked-in veloverse files have 17 tickets with lanes, 11 with notes and 26 with labels, so the files are already the richer copy. The adopt step only runs when .board/ is missing, so it never overwrites them.\n\n**Judgement calls for the user (not carried, left as is)**\n1. Per-ticket session rows: branch, worktree, PR number/url/state/title, claude_session_id. Today this is runtime state. If SQLite is ever retired, PR links would go with it.\n2. Board config that lives only in the DB: repo_path, project_dir, base_branch, branch_prefix, git author, worktree_root, env vars (encrypted), hook_configs, board position.\n3. The errors board, and tickets.fingerprint (errors-only), stay DB-only by design.\n4. archived_at becomes an event, but `updated` is the write time, not the last DB change.\n\n**Checks:** go test ./... passes and gofmt is clean. One caveat: cmd/server TestJobCLI fails inside a worker session, because it inherits the session's KANBAN_SESSION_ID/KANBAN_BOARD_ID. It fails the same way on untouched HEAD and passes with those vars unset, which is how I ran the pre-commit hook (hooks not bypassed). That's worth its own ticket.\n\n**Live data untouched:** I copied it once with `sqlite3 \"file:~/.local/share/kanban/kanban.db?mode=ro\" \".backup \u003cscratch\u003e/kanban.db\"` (read-only URI); integrity_check on the copy was ok. Every run used the copy, with repo paths rewritten to temp dirs. I never started a server or wrote to the live dir or the real monorepo. Afterwards, kanban.db, -wal and -shm had the same sizes and mtimes as my snapshot taken before the copy.\n\nObservation: the live DB has 0 agilecbt tickets, but the checked-in agilecbt/.board on master has 1. That's probably the live checkout lagging master; I didn't investigate."
+    },
+    {
+      "at": "2026-12-15T15:01:52Z",
+      "author": "director",
+      "text": "Reviewed: there is no migrate command. The real path, filesync adopt on serve, carries all 43 repo-board tickets with every field it has. Two losses (creation time and archive time) are fixed with an integration test and a docs line (dc68373f). The TestJobCLI env leak the worker hit is already fixed on the Projects-section branch (ca8f1cac, kanbantest.IsolateEnv), so it doesn't need its own ticket. Ready to merge."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-15T14:45:05Z",
       "actor": "jamison",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T14:46:05Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Ready"
     }
   ],
   "created": "2026-12-15T14:45:05Z",
-  "updated": "2026-12-15T14:45:05Z"
+  "updated": "2026-12-15T15:01:52Z"
 }
