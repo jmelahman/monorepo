@@ -3,8 +3,12 @@ package api
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,10 +75,98 @@ func (h *handlers) boardInbox(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+type fileTicketResp struct {
+	Slug string `json:"slug"`
+	board.Ticket
+}
+
+// getFileTicket returns a ticket's .board/ file data (attachments, notes,
+// needs_user, history): GET /api/boards/{id}/files/{slug}.
+func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
+	fs, code, err := h.boardFiles(r)
+	if err != nil {
+		h.httpError(w, err, code)
+		return
+	}
+	t, err := fs.Get(r.PathValue("slug"))
+	switch {
+	case errors.Is(err, board.ErrNotFound):
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	case err != nil:
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, fileTicketResp{Slug: t.Slug, Ticket: t})
+}
+
+func isAllowedImageExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return true
+	default:
+		return false
+	}
+}
+
+// getFileAttachment serves attachment n's bytes for a ticket:
+// GET /api/boards/{id}/files/{slug}/attachments/{n}.
+// Only regular files with an image extension may be served.
+func (h *handlers) getFileAttachment(w http.ResponseWriter, r *http.Request) {
+	fs, code, err := h.boardFiles(r)
+	if err != nil {
+		h.httpError(w, err, code)
+		return
+	}
+	t, err := fs.Get(r.PathValue("slug"))
+	switch {
+	case errors.Is(err, board.ErrNotFound):
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	case err != nil:
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 0 || n >= len(t.Attachments) {
+		h.httpError(w, errors.New("attachment not found"), http.StatusNotFound)
+		return
+	}
+	att := t.Attachments[n]
+	if !isAllowedImageExt(att.Path) {
+		h.httpError(w, errors.New("only image attachments may be served"), http.StatusForbidden)
+		return
+	}
+	f, err := os.Open(att.Path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			h.httpError(w, err, http.StatusNotFound)
+			return
+		}
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if !info.Mode().IsRegular() {
+		h.httpError(w, errors.New("attachment is not a regular file"), http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	http.ServeContent(w, r, filepath.Base(att.Path), info.ModTime(), f)
+}
+
 type fileEditReq struct {
 	Text string `json:"text"`
 	// As names who is writing; the UI leaves it empty for the user.
-	As string `json:"as"`
+	As string   `json:"as"`
+	On string   `json:"on,omitempty"`
+	X  *float64 `json:"x,omitempty"`
+	Y  *float64 `json:"y,omitempty"`
 }
 
 // answerQuestion settles a ticket's open question:
@@ -86,10 +178,38 @@ func (h *handlers) answerQuestion(w http.ResponseWriter, r *http.Request) {
 }
 
 // addFileNote adds a note to a ticket:
-// POST /api/boards/{id}/files/{slug}/note {"text": "...", "as": "worker"}.
+// POST /api/boards/{id}/files/{slug}/note {"text": "...", "as": "worker", "on": "/path", "x": 0.5, "y": 0.5}.
 func (h *handlers) addFileNote(w http.ResponseWriter, r *http.Request) {
 	h.editFile(w, r, func(fs *board.Store, slug string, req fileEditReq) (board.Ticket, error) {
-		return fs.AddNote(slug, board.Note{Author: req.As, Text: req.Text})
+		on := strings.TrimSpace(req.On)
+		if on != "" || req.X != nil || req.Y != nil {
+			if on == "" {
+				return board.Ticket{}, errors.New("on is required when pinning a note")
+			}
+			if (req.X == nil) != (req.Y == nil) {
+				return board.Ticket{}, errors.New("both x and y are required when pinning a note")
+			}
+			if req.X != nil {
+				x, y := *req.X, *req.Y
+				if math.IsNaN(x) || math.IsNaN(y) || x < 0 || x > 1 || y < 0 || y > 1 {
+					return board.Ticket{}, errors.New("x and y must be between 0 and 1")
+				}
+			}
+			t, err := fs.Get(slug)
+			if err != nil {
+				return board.Ticket{}, err
+			}
+			if !slices.ContainsFunc(t.Attachments, func(a board.Attachment) bool { return a.Path == on }) {
+				return board.Ticket{}, errors.New("on must match one of the ticket's attachment paths")
+			}
+		}
+		return fs.AddNote(slug, board.Note{
+			Author: req.As,
+			Text:   req.Text,
+			On:     on,
+			X:      req.X,
+			Y:      req.Y,
+		})
 	})
 }
 
