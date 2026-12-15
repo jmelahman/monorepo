@@ -6,5 +6,10 @@
     "In Progress",
     "Review",
     "Done"
-  ]
+  ],
+  "director": {
+    "max_sessions": 1,
+    "max_jobs_per_hour": 6,
+    "autocompact_tokens": 200000
+  }
 }
