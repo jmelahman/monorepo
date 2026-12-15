@@ -12,7 +12,7 @@ import {
 import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
-import { ignoreNotFound } from "./studioHelpers";
+import { ignoreNotFound, labParamLabel } from "./studioHelpers";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -431,6 +431,7 @@ function InlineTuneLab({
 
       {params.map((p) => {
         const val = values[p.name];
+        const label = labParamLabel(p);
         if (p.type === "bool") {
           return (
             <label key={p.name} className="flex items-center gap-2 text-sm text-fg">
@@ -439,14 +440,14 @@ function InlineTuneLab({
                 checked={Boolean(val)}
                 onChange={(e) => setVal(p.name, e.target.checked)}
               />
-              <span>{p.name}</span>
+              <span>{label}</span>
             </label>
           );
         }
         if (p.type === "enum") {
           return (
             <label key={p.name} className="grid gap-1.5 text-sm text-fg">
-              <span>{p.name}</span>
+              <span>{label}</span>
               <select
                 value={String(val ?? "")}
                 onChange={(e) => setVal(p.name, e.target.value)}
@@ -465,7 +466,7 @@ function InlineTuneLab({
         return (
           <label key={p.name} className="grid gap-1.5 text-sm text-fg">
             <span className="flex items-baseline justify-between">
-              <span>{p.name}</span>
+              <span>{label}</span>
               <span className="font-mono text-xs text-fg-dim">{num}</span>
             </span>
             <input

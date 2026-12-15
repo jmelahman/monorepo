@@ -12,6 +12,7 @@ import {
 } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { Button } from "./Button";
+import { labParamLabel } from "./studioHelpers";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -276,6 +277,8 @@ function LabKnob({
   value: ParamValue;
   onChange: (next: ParamValue) => void;
 }) {
+  const label = labParamLabel(param);
+
   if (param.type === "bool") {
     return (
       <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
@@ -284,7 +287,7 @@ function LabKnob({
           checked={Boolean(value)}
           onChange={(e) => onChange(e.target.checked)}
         />
-        <span>{param.name}</span>
+        <span>{label}</span>
       </label>
     );
   }
@@ -292,7 +295,7 @@ function LabKnob({
   if (param.type === "enum") {
     return (
       <label className="grid gap-1.5 text-sm text-fg">
-        <span>{param.name}</span>
+        <span>{label}</span>
         <select
           value={String(value ?? "")}
           onChange={(e) => onChange(e.target.value)}
@@ -312,7 +315,7 @@ function LabKnob({
   return (
     <label className="grid gap-1.5 text-sm text-fg">
       <span className="flex items-baseline justify-between">
-        <span>{param.name}</span>
+        <span>{label}</span>
         <span className="font-mono text-xs text-fg-dim">{numVal}</span>
       </span>
       <input

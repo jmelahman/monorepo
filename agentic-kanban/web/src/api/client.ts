@@ -296,6 +296,7 @@ export type ProgressStill = {
 
 export type LabParam = {
   name: string;
+  label?: string;
   type: "number" | "enum" | "bool";
   min?: number;
   max?: number;
