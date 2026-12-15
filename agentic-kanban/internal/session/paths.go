@@ -112,7 +112,7 @@ func NormalizeProjectDir(s string) (string, error) {
 // to one. And it cannot coexist with mount_path: mount_path makes the bind
 // source the *main checkout* (or a parent of it), so descending into
 // project_dir from there lands outside the per-ticket worktree and silently
-// drops branch isolation. Every write path — HTTP, MCP, CLI — runs this.
+// drops branch isolation. Every write path — HTTP and CLI — runs this.
 func ValidateProjectDir(projectDir, repoPath, mountPath string) (string, error) {
 	normalized, err := NormalizeProjectDir(projectDir)
 	if err != nil {

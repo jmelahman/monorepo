@@ -85,7 +85,7 @@ kanban config set branches.prefix feat --local --board playground  # the board's
 kanban config unset plans.dir --global
 ```
 
-Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config) and [MCP](/reference/mcp#config).
+Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config).
 
 ## Default board
 
@@ -100,7 +100,7 @@ Put it in the project file: a default in your user file applies in every repo, o
 
 To turn off a default, set `default = ""`. In a subproject, this turns off a default set at the repo root. In your user file, it turns off the defaults in every repo's project files, so commands always use your current directory.
 
-A value that matches no board, or more than one, is an error, and commands don't fall back to the current directory. A board's ID, slug, and name are all checked, so use the slug if two boards share a name. A default can name a board that kanban maintains itself, such as the error reports board. `--board` and an explicit ID always win. The default only affects the CLI: REST and MCP calls still name their board.
+A value that matches no board, or more than one, is an error, and commands don't fall back to the current directory. A board's ID, slug, and name are all checked, so use the slug if two boards share a name. A default can name a board that kanban maintains itself, such as the error reports board. `--board` and an explicit ID always win. The default only affects the CLI: REST calls still name their board.
 
 ## Agent harness
 
