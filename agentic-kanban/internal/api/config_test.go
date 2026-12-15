@@ -46,21 +46,21 @@ func TestConfig_GlobalSetGetUnset(t *testing.T) {
 
 	assertStatus(t, e.patch("/api/config", map[string]any{
 		"scope": "global",
-		"set":   map[string]any{"github.draft_column": "Draft"},
+		"set":   map[string]any{"plans.dir": "notes/plans"},
 	}), 200)
 
 	view := decodeJSON[cfgView](t, e.get("/api/config?scope=global"))
-	if entry, ok := view.find("github.draft_column"); !ok || entry.Value != "Draft" || entry.Source != "global" {
+	if entry, ok := view.find("plans.dir"); !ok || entry.Value != "notes/plans" || entry.Source != "global" {
 		t.Fatalf("global view missing key: %+v", view)
 	}
 
 	assertStatus(t, e.patch("/api/config", map[string]any{
 		"scope": "global",
-		"unset": []string{"github.draft_column"},
+		"unset": []string{"plans.dir"},
 	}), 200)
 
 	view = decodeJSON[cfgView](t, e.get("/api/config?scope=global"))
-	if _, ok := view.find("github.draft_column"); ok {
+	if _, ok := view.find("plans.dir"); ok {
 		t.Fatalf("key still present after unset: %+v", view)
 	}
 }

@@ -37,8 +37,8 @@ func TestEditFileRoundTripPreservesCollections(t *testing.T) {
 func TestEditFileUnsetPrunesEmptySection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := EditFile(path, map[string]any{
-		"sync.allow_rebase":   true,
-		"github.draft_column": "Draft",
+		"sync.allow_rebase": true,
+		"plans.dir":         "notes/plans",
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,11 @@ func TestEditFileUnsetPrunesEmptySection(t *testing.T) {
 	if f.Sync != nil {
 		t.Errorf("empty [sync] section not pruned: %+v", f.Sync)
 	}
-	if f.GitHub == nil || f.GitHub.DraftColumn == nil || *f.GitHub.DraftColumn != "Draft" {
-		t.Fatalf("unrelated key lost: %+v", f.GitHub)
+	if f.Plans == nil || f.Plans.Dir == nil || *f.Plans.Dir != "notes/plans" {
+		t.Fatalf("unrelated key lost: %+v", f.Plans)
 	}
 	// Removing the last key should delete the file entirely.
-	if err := EditFile(path, nil, []string{"github.draft_column"}); err != nil {
+	if err := EditFile(path, nil, []string{"plans.dir"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -64,8 +64,8 @@ func TestEditFileUnsetPrunesEmptySection(t *testing.T) {
 func TestEditFileConcurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	keys := []string{
-		"github.draft_column", "github.review_column", "github.done_column",
-		"github.closed_column", "branches.prefix", "plans.dir",
+		"worktrees.root", "board.default", "sandbox.nix_develop",
+		"branches.prefix", "plans.dir",
 		"errors.board_name", "harness.id",
 	}
 	var wg sync.WaitGroup
@@ -161,7 +161,7 @@ func TestCoerceCLIValue(t *testing.T) {
 	if _, err := CoerceCLIValue("sync.allow_rebase", "nope"); err == nil {
 		t.Error("expected bool parse error")
 	}
-	if v, err := CoerceCLIValue("github.draft_column", "Draft"); err != nil || v != "Draft" {
+	if v, err := CoerceCLIValue("plans.dir", "notes/plans"); err != nil || v != "notes/plans" {
 		t.Errorf("string: %v, %v", v, err)
 	}
 	if v, err := CoerceCLIValue("sandbox.binds", `["--a","--b"]`); err != nil {
@@ -212,7 +212,7 @@ func TestGetValue(t *testing.T) {
 	if v, ok := GetValue(f, "task"); !ok {
 		t.Errorf("task: %v, %v", v, ok)
 	}
-	if _, ok := GetValue(f, "github.draft_column"); ok {
+	if _, ok := GetValue(f, "worktrees.root"); ok {
 		t.Error("unset key reported as set")
 	}
 }

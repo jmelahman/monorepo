@@ -1,6 +1,6 @@
-// Package github polls the GitHub REST API per board and moves tickets
-// between columns according to the PR's state, mirroring how the session
-// manager reflects Claude session state on a ticket.
+// Package github polls the GitHub REST API per board and records each
+// session's pull request (number, URL, title and state) on its session row,
+// and fetches a PR's review and check detail on demand.
 package github
 
 import (
@@ -19,7 +19,6 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/eventbus"
-	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
 
 const (
@@ -33,65 +32,9 @@ const (
 	prMaxPages     = 2
 )
 
-// Config captures the [github] section of the merged kanban config (user
-// file layered over the project's .kanban.toml).
-type Config struct {
-	AutoMove     bool
-	DraftColumn  string
-	ReviewColumn string
-	DoneColumn   string
-	ClosedColumn string
-}
-
-func defaultConfig() Config {
-	return Config{
-		AutoMove:     true,
-		DraftColumn:  "In Progress",
-		ReviewColumn: "Review",
-		DoneColumn:   "Done",
-		ClosedColumn: "",
-	}
-}
-
-// LoadConfig returns the [github] section from the merged kanban config
-// (user file layered over <repoPath>/.kanban.toml). Missing keys keep their
-// defaults; auto_move is on by default.
-func LoadConfig(repoPath string) Config {
-	cfg := defaultConfig()
-	g := kanbantoml.Load(repoPath).GitHub
-	if g == nil {
-		return cfg
-	}
-	if g.AutoMove != nil {
-		cfg.AutoMove = *g.AutoMove
-	}
-	if g.DraftColumn != nil {
-		cfg.DraftColumn = *g.DraftColumn
-	}
-	if g.ReviewColumn != nil {
-		cfg.ReviewColumn = *g.ReviewColumn
-	}
-	if g.DoneColumn != nil {
-		cfg.DoneColumn = *g.DoneColumn
-	}
-	if g.ClosedColumn != nil {
-		cfg.ClosedColumn = *g.ClosedColumn
-	}
-	return cfg
-}
-
-// SessionStopper is the subset of *session.Manager the poller needs to halt
-// a session's container after a PR is merged externally. The worktree,
-// branch, and session row are preserved so the user can still inspect or
-// restart the work.
-type SessionStopper interface {
-	Stop(ctx context.Context, sessionID int64) error
-}
-
 type Poller struct {
 	store    *db.Store
 	bus      eventbus.Publisher
-	sessions SessionStopper
 	interval time.Duration
 	http     *http.Client
 	// prCache memoises each `/pulls` page response keyed by request URL.
@@ -108,14 +51,13 @@ type prCacheEntry struct {
 }
 
 // NewPoller constructs a poller. interval is the global tick rate.
-func NewPoller(store *db.Store, bus eventbus.Publisher, sessions SessionStopper, interval time.Duration) *Poller {
+func NewPoller(store *db.Store, bus eventbus.Publisher, interval time.Duration) *Poller {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
 	return &Poller{
 		store:    store,
 		bus:      bus,
-		sessions: sessions,
 		interval: interval,
 		http: &http.Client{
 			Timeout: 20 * time.Second,
@@ -149,11 +91,7 @@ func (p *Poller) tick(ctx context.Context) {
 		if b.RepoPath == "" {
 			continue
 		}
-		cfg := LoadConfig(b.RepoPath)
-		if !cfg.AutoMove {
-			continue
-		}
-		if err := p.syncBoard(ctx, b, cfg); err != nil {
+		if err := p.syncBoard(ctx, b); err != nil {
 			log.Printf("github poller: board %d: %v", b.ID, err)
 		}
 	}
@@ -171,7 +109,7 @@ type ghPR struct {
 	} `json:"head"`
 }
 
-func (p *Poller) syncBoard(ctx context.Context, board *db.Board, cfg Config) error {
+func (p *Poller) syncBoard(ctx context.Context, board *db.Board) error {
 	sessions, err := p.store.ListSessionsByBoard(ctx, board.ID)
 	if err != nil {
 		return fmt.Errorf("list sessions: %w", err)
@@ -201,14 +139,6 @@ func (p *Poller) syncBoard(ctx context.Context, board *db.Board, cfg Config) err
 		}
 		byBranch[pr.Head.Ref] = pr
 	}
-	cols, err := p.store.ListColumns(ctx, board.ID)
-	if err != nil {
-		return fmt.Errorf("list columns: %w", err)
-	}
-	colByName := make(map[string]*db.Column, len(cols))
-	for i := range cols {
-		colByName[cols[i].Name] = &cols[i]
-	}
 	for i := range sessions {
 		sess := &sessions[i]
 		pr, ok := byBranch[sess.BranchName]
@@ -223,9 +153,7 @@ func (p *Poller) syncBoard(ctx context.Context, board *db.Board, cfg Config) err
 		if !stateChanged && !numberChanged && !urlChanged && !titleChanged {
 			continue
 		}
-		if err := p.applyTransition(ctx, board, sess, sess.PRState, newState, pr, cfg, colByName); err != nil {
-			log.Printf("github poller: ticket %d: %v", sess.TicketID, err)
-		}
+		p.recordPR(ctx, board.ID, sess, newState, pr)
 	}
 	return nil
 }
@@ -246,90 +174,29 @@ func classify(pr ghPR) string {
 	return ""
 }
 
-func columnFor(state string, cfg Config) string {
-	switch state {
-	case PRStateDraft:
-		return cfg.DraftColumn
-	case PRStateOpen:
-		return cfg.ReviewColumn
-	case PRStateMerged:
-		return cfg.DoneColumn
-	case PRStateClosed:
-		return cfg.ClosedColumn
+// recordPR persists the PR observed for sess and publishes the refreshed
+// session row.
+func (p *Poller) recordPR(ctx context.Context, boardID int64, sess *db.Session, state string, pr ghPR) {
+	number := pr.Number
+	if err := p.store.UpdateSessionPR(ctx, sess.ID, state, &number, pr.HTMLURL, pr.Title); err != nil {
+		log.Printf("github poller: persist pr_state %d: %v", sess.ID, err)
+		return
 	}
-	return ""
-}
-
-func (p *Poller) applyTransition(ctx context.Context, board *db.Board, sess *db.Session, prior, next string, pr ghPR, cfg Config, colByName map[string]*db.Column) error {
-	// Always persist the new observation, even when we decide not to move.
-	defer func() {
-		number := pr.Number
-		if err := p.store.UpdateSessionPR(ctx, sess.ID, next, &number, pr.HTMLURL, pr.Title); err != nil {
-			log.Printf("github poller: persist pr_state %d: %v", sess.ID, err)
-			return
-		}
-		// Refetch from the DB before publishing so concurrent writes to
-		// other columns (status / container_id from the session manager)
-		// land on the wire instead of the in-memory snapshot we entered
-		// the transition with. Without this the UI flickers back to a
-		// stale status whenever the poller and a Start/Stop overlap.
-		fresh, err := p.store.GetSession(ctx, sess.ID)
-		if err != nil || fresh == nil {
-			sess.PRState = next
-			sess.PRNumber = &number
-			sess.PRURL = pr.HTMLURL
-			sess.PRTitle = pr.Title
-			p.bus.Publish(board.ID, "session_updated", sess)
-			return
-		}
-		*sess = *fresh
-		p.bus.Publish(board.ID, "session_updated", fresh)
-	}()
-
-	target := columnFor(next, cfg)
-	if target == "" {
-		return nil
+	// Refetch from the DB before publishing so concurrent writes to
+	// other columns (status from the session manager) land on the wire
+	// instead of the in-memory snapshot. Without this the UI flickers back
+	// to a stale status whenever the poller and a Start/Stop overlap.
+	fresh, err := p.store.GetSession(ctx, sess.ID)
+	if err != nil || fresh == nil {
+		sess.PRState = state
+		sess.PRNumber = &number
+		sess.PRURL = pr.HTMLURL
+		sess.PRTitle = pr.Title
+		p.bus.Publish(boardID, "session_updated", sess)
+		return
 	}
-	targetCol, ok := colByName[target]
-	if !ok {
-		log.Printf("github poller: board %d has no column %q (target for state %q)", board.ID, target, next)
-		return nil
-	}
-	t, err := p.store.GetTicket(ctx, sess.TicketID)
-	if err != nil {
-		return fmt.Errorf("get ticket: %w", err)
-	}
-	if t.ArchivedAt != nil {
-		return nil
-	}
-	// Don't fight a manual move: only act when the ticket sits in the column
-	// the prior state mapped to. First observation (prior=="") always acts.
-	if prior != "" {
-		if priorCol := columnFor(prior, cfg); priorCol != "" && priorCol != target {
-			if c, ok := colByName[priorCol]; ok && c.ID != t.ColumnID {
-				return nil
-			}
-		}
-	}
-	if t.ColumnID == targetCol.ID {
-		return nil
-	}
-	maxPos, err := p.store.MaxTicketPosition(ctx, targetCol.ID)
-	if err != nil {
-		return fmt.Errorf("max position: %w", err)
-	}
-	if err := p.store.MoveTicket(ctx, t.ID, targetCol.ID, maxPos+1); err != nil {
-		return fmt.Errorf("move ticket: %w", err)
-	}
-	if updated, err := p.store.GetTicket(ctx, t.ID); err == nil {
-		p.bus.Publish(board.ID, "ticket_moved", updated)
-	}
-	if next == PRStateMerged && p.sessions != nil {
-		if err := p.sessions.Stop(ctx, sess.ID); err != nil {
-			log.Printf("github poller: stop session %d after merge: %v", sess.ID, err)
-		}
-	}
-	return nil
+	*sess = *fresh
+	p.bus.Publish(boardID, "session_updated", fresh)
 }
 
 func (p *Poller) listPRs(ctx context.Context, repoPath string) ([]ghPR, error) {

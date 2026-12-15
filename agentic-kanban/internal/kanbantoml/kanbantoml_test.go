@@ -185,21 +185,17 @@ id = "claude"
 }
 
 func TestLoad_UserOnly(t *testing.T) {
-	withUserConfig(t, `[github]
-auto_move = true
-draft_column = "WIP"
+	withUserConfig(t, `[branches]
+prefix = "wip"
 `)
 	repo := writeProject(t, ``)
 
 	f := Load(repo)
-	if f.GitHub == nil {
-		t.Fatal("github section missing")
+	if f.Branches == nil {
+		t.Fatal("branches section missing")
 	}
-	if f.GitHub.AutoMove == nil || !*f.GitHub.AutoMove {
-		t.Errorf("auto_move = %v; want true", f.GitHub.AutoMove)
-	}
-	if f.GitHub.DraftColumn == nil || *f.GitHub.DraftColumn != "WIP" {
-		t.Errorf("draft_column = %v; want WIP", f.GitHub.DraftColumn)
+	if f.Branches.Prefix == nil || *f.Branches.Prefix != "wip" {
+		t.Errorf("prefix = %v; want wip", f.Branches.Prefix)
 	}
 }
 
@@ -310,7 +306,7 @@ func TestLoad_NoFiles(t *testing.T) {
 	repo := writeProject(t, "")
 
 	f := Load(repo)
-	if f.Harness != nil || f.Sync != nil || f.Merge != nil || f.GitHub != nil || f.Sandbox != nil || f.Tasks != nil {
+	if f.Harness != nil || f.Sync != nil || f.Merge != nil || f.Branches != nil || f.Sandbox != nil || f.Tasks != nil {
 		t.Errorf("expected fully empty File, got %+v", f)
 	}
 }

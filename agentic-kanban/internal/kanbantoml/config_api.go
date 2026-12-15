@@ -54,12 +54,6 @@ var schema = []KeySpec{
 	{Key: "merge.ai_commit_message", Kind: KindBool},
 	{Key: "merge.default_strategy", Kind: KindString, Validate: validateMergeStrategy},
 
-	{Key: "github.auto_move", Kind: KindBool},
-	{Key: "github.draft_column", Kind: KindString},
-	{Key: "github.review_column", Kind: KindString},
-	{Key: "github.done_column", Kind: KindString},
-	{Key: "github.closed_column", Kind: KindString},
-
 	{Key: "worktrees.root", Kind: KindString},
 
 	{Key: "git.sign_commits", Kind: KindBool},
@@ -296,29 +290,9 @@ func getCoreValue(f File, key string) (any, bool) {
 	return nil, false
 }
 
-// getRepoValue resolves the github/worktrees/git/plans/branches keys for GetValue.
+// getRepoValue resolves the worktrees/git/plans/branches keys for GetValue.
 func getRepoValue(f File, key string) (any, bool) {
 	switch key {
-	case "github.auto_move":
-		if f.GitHub != nil && f.GitHub.AutoMove != nil {
-			return *f.GitHub.AutoMove, true
-		}
-	case "github.draft_column":
-		if f.GitHub != nil && f.GitHub.DraftColumn != nil {
-			return *f.GitHub.DraftColumn, true
-		}
-	case "github.review_column":
-		if f.GitHub != nil && f.GitHub.ReviewColumn != nil {
-			return *f.GitHub.ReviewColumn, true
-		}
-	case "github.done_column":
-		if f.GitHub != nil && f.GitHub.DoneColumn != nil {
-			return *f.GitHub.DoneColumn, true
-		}
-	case "github.closed_column":
-		if f.GitHub != nil && f.GitHub.ClosedColumn != nil {
-			return *f.GitHub.ClosedColumn, true
-		}
 	case "worktrees.root":
 		if f.Worktrees != nil && f.Worktrees.Root != nil {
 			return *f.Worktrees.Root, true

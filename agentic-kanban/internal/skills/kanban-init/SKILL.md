@@ -78,7 +78,7 @@ Kanban reads each setting from a specific place:
 | ---------------------------------------------- | ------------- |
 | `[sandbox]`                                    | The project directory, or the repo root to share it across subprojects. |
 | `[[task]]`                                     | The same directory as the `.vscode/tasks.json` it pairs with. |
-| `[sync]`, `[merge]`, `[github]`, `[branches]`  | The repo root. |
+| `[sync]`, `[merge]`, `[branches]`              | The repo root. |
 
 ### Sandbox
 

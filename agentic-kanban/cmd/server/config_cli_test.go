@@ -88,14 +88,14 @@ func TestRunConfigGetJSON(t *testing.T) {
 	ctx := t.Context()
 	var out bytes.Buffer
 
-	if err := runConfigSet(ctx, srv.URL, &out, "github.draft_column", "Draft", "global", ""); err != nil {
+	if err := runConfigSet(ctx, srv.URL, &out, "plans.dir", "notes/plans", "global", ""); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := runConfigGet(ctx, srv.URL, &out, "github.draft_column", "global", "", true); err != nil {
+	if err := runConfigGet(ctx, srv.URL, &out, "plans.dir", "global", "", true); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"value":"Draft"`) {
+	if !strings.Contains(out.String(), `"value":"notes/plans"`) {
 		t.Errorf("json get output: %q", out.String())
 	}
 }

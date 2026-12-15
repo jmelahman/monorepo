@@ -23,7 +23,6 @@ type File struct {
 	Harness    *HarnessSection    `toml:"harness"`
 	Sync       *SyncSection       `toml:"sync"`
 	Merge      *MergeSection      `toml:"merge"`
-	GitHub     *GitHubSection     `toml:"github"`
 	Worktrees  *WorktreesSection  `toml:"worktrees"`
 	Git        *GitSection        `toml:"git"`
 	Plans      *PlansSection      `toml:"plans"`
@@ -123,14 +122,6 @@ type SandboxSection struct {
 	// ROBinds are paths kept read-only inside a writable bind.
 	ROBinds []string          `toml:"ro_binds"`
 	Env     map[string]string `toml:"env"`
-}
-
-type GitHubSection struct {
-	AutoMove     *bool   `toml:"auto_move"`
-	DraftColumn  *string `toml:"draft_column"`
-	ReviewColumn *string `toml:"review_column"`
-	DoneColumn   *string `toml:"done_column"`
-	ClosedColumn *string `toml:"closed_column"`
 }
 
 type TaskEntry struct {
@@ -349,7 +340,6 @@ func merge(project, user File) File {
 	out.Harness = mergeHarness(project.Harness, user.Harness)
 	out.Sync = mergeSync(project.Sync, user.Sync)
 	out.Merge = mergeMerge(project.Merge, user.Merge)
-	out.GitHub = mergeGitHub(project.GitHub, user.GitHub)
 	out.Worktrees = mergeWorktrees(project.Worktrees, user.Worktrees)
 	out.Git = mergeGit(project.Git, user.Git)
 	out.Plans = mergePlans(project.Plans, user.Plans)
@@ -491,34 +481,6 @@ func mergeMerge(p, u *MergeSection) *MergeSection {
 		}
 		if u.DefaultStrategy != nil {
 			out.DefaultStrategy = u.DefaultStrategy
-		}
-	}
-	return &out
-}
-
-func mergeGitHub(p, u *GitHubSection) *GitHubSection {
-	if p == nil && u == nil {
-		return nil
-	}
-	out := GitHubSection{}
-	if p != nil {
-		out = *p
-	}
-	if u != nil {
-		if u.AutoMove != nil {
-			out.AutoMove = u.AutoMove
-		}
-		if u.DraftColumn != nil {
-			out.DraftColumn = u.DraftColumn
-		}
-		if u.ReviewColumn != nil {
-			out.ReviewColumn = u.ReviewColumn
-		}
-		if u.DoneColumn != nil {
-			out.DoneColumn = u.DoneColumn
-		}
-		if u.ClosedColumn != nil {
-			out.ClosedColumn = u.ClosedColumn
 		}
 	}
 	return &out

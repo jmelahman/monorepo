@@ -51,13 +51,6 @@ ai_commit_message  = false
 [git]
 sign_commits = false
 
-[github]
-auto_move     = true
-draft_column  = "In Progress"
-review_column = "Review"
-done_column   = "Done"
-closed_column = ""            # empty: closed PRs don't move the ticket
-
 [sandbox]
 enabled     = true                     # false runs sessions straight on the host
 nix_develop = ".#default"              # run every session process in this devShell (unset by default)
@@ -89,7 +82,7 @@ You can edit either file by hand, or use `kanban config`, which works like `git 
 kanban config list                                  # merged view, with where each value comes from
 kanban config set sync.allow_rebase true --global   # your user file
 kanban config set branches.prefix feat --local --board playground  # the board's .kanban.toml
-kanban config unset github.draft_column --global
+kanban config unset plans.dir --global
 ```
 
 Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config) and [MCP](/reference/mcp#config).
@@ -147,14 +140,7 @@ If kanban can't sign with the agent, it falls back to `ssh-keygen` when one is i
 
 ## GitHub
 
-When `[github].auto_move` is on, kanban moves a ticket when its pull request changes state:
-
-| PR state | Column key      | Default       |
-| -------- | --------------- | ------------- |
-| Draft    | `draft_column`  | `In Progress` |
-| Open     | `review_column` | `Review`      |
-| Merged   | `done_column`   | `Done`        |
-| Closed   | `closed_column` | (no move)     |
+Kanban looks up the pull request for each session's branch on the board's `origin` remote and shows its number, state, review decision and checks on the ticket. It doesn't move tickets when a pull request changes state.
 
 Kanban reads a GitHub token from `$GH_TOKEN`, then `$GITHUB_TOKEN`, then `gh auth token`. Set `$GITHUB_API_URL` for GitHub Enterprise Server.
 

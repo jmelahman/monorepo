@@ -23,11 +23,11 @@ func (c *captureBus) Publish(boardID int64, typ string, data any) {
 	c.events = append(c.events, capturedEvent{boardID, typ, data})
 }
 
-// TestApplyTransitionPublishesPRFields exercises the poller's applyTransition
-// path on first PR observation: PR fields should be persisted to the DB AND
+// TestRecordPRPublishesPRFields exercises the poller's recordPR path on
+// first PR observation: PR fields should be persisted to the DB AND
 // the published session_updated event should include pr_number / pr_url /
 // pr_state / pr_title when JSON-marshalled (the SSE wire format).
-func TestApplyTransitionPublishesPRFields(t *testing.T) {
+func TestRecordPRPublishesPRFields(t *testing.T) {
 	store, err := db.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestApplyTransitionPublishesPRFields(t *testing.T) {
 	}
 
 	bus := &captureBus{}
-	poller := NewPoller(store, bus, nil, 30*time.Second)
+	poller := NewPoller(store, bus, 30*time.Second)
 
 	pr := ghPR{
 		Number:  42,
@@ -67,9 +67,7 @@ func TestApplyTransitionPublishesPRFields(t *testing.T) {
 	}
 	pr.Head.Ref = sess.BranchName
 
-	if err := poller.applyTransition(ctx, &board, &sess, sess.PRState, "open", pr, defaultConfig(), colByName); err != nil {
-		t.Fatalf("applyTransition: %v", err)
-	}
+	poller.recordPR(ctx, board.ID, &sess, "open", pr)
 
 	// DB should now have PR fields persisted.
 	got, err := store.GetSession(ctx, sess.ID)

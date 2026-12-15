@@ -40,12 +40,12 @@ func configCmd() *cobra.Command {
 			"(~/.config/kanban/config.toml); --local targets a board's project " +
 			"config, .kanban.toml or .config/kanban/config.toml (selected with " +
 			"--board). Keys are dotted, e.g. " +
-			"sync.allow_rebase or github.draft_column.",
+			"sync.allow_rebase or plans.dir.",
 		Example: `  kanban config list
   kanban config get merge.default_strategy
   kanban config set sync.allow_rebase false --global
   kanban config set branches.prefix feat --local --board playground
-  kanban config unset github.draft_column --global`,
+  kanban config unset plans.dir --global`,
 	}
 	addServerFlag(parent, &serverURL)
 

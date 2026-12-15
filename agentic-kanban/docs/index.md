@@ -32,7 +32,7 @@ features:
   - title: Diffs, tasks, and ports
     details: Review the branch diff, run `.vscode/tasks.json` tasks, and open dev-server ports from the ticket.
   - title: GitHub integration
-    details: Tickets move between columns as their pull requests change state, with review and CI status on the ticket.
+    details: Each ticket shows its pull request's state, review decision and CI checks.
   - title: REST and CLI
     details: Script the board over HTTP, from the `kanban` CLI, or let an agent drive it through the CLI.
   - title: A single binary

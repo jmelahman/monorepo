@@ -317,7 +317,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	pollerCtx, pollerCancel := context.WithCancel(context.Background())
 	defer pollerCancel()
-	go github.NewPoller(store, bus, sessionMgr, 30*time.Second).Start(pollerCtx)
+	go github.NewPoller(store, bus, 30*time.Second).Start(pollerCtx)
 
 	// Unencrypted HTTP/2 (h2c) lets clients that opt in (curl
 	// --http2-prior-knowledge, Go's http2.Transport, or a TLS-terminating

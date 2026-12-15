@@ -512,7 +512,7 @@ kanban config set sync.allow_rebase false --global
 kanban config set branches.prefix feat --local --board playground
 kanban config set sandbox.binds '["~/.cache/myproject"]' --global
 kanban config set sandbox.env.FOO bar --global
-kanban config unset github.draft_column --global
+kanban config unset plans.dir --global
 ```
 
 Lists and tables take a JSON value. `set` and `unset` rewrite the file, so comments are lost.

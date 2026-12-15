@@ -44,7 +44,7 @@ Each ticket is bound to an agent session (Claude Code, Antigravity CLI) running 
 
 **GitHub integration**
 
-- Auto-moves tickets when their linked PR or issue changes state, with configurable column mappings.
+- Finds the pull request for each session's branch and shows its state on the ticket.
 - Live PR detail: diff totals, rolled-up review decision, and CI check status.
 
 **Interfaces & ops**
