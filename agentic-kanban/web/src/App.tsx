@@ -85,6 +85,7 @@ export default function App() {
   const [chosenDirector, setChosenDirector] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
   );
+  const [selectedProject, setSelectedProject] = useState<string>("all");
   const [waitingSignal, setWaitingSignal] = useState(0);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("closed");
   const [showStreamError, setShowStreamError] = useState(false);
@@ -106,6 +107,10 @@ export default function App() {
     [withDirector, chosenDirector],
   );
   const projectBoards = useMemo(() => projectBoardsFor(boards, director), [boards, director]);
+  const activeProjectFilter =
+    selectedProject === "all" || projectBoards.some((b) => String(b.id) === selectedProject)
+      ? selectedProject
+      : "all";
 
   const progressQueries = useQueries({
     queries: projectBoards.map((b) => ({
@@ -128,31 +133,32 @@ export default function App() {
   const progressBoards = useMemo<ProgressBoardData[]>(() => {
     const out: ProgressBoardData[] = [];
     for (let i = 0; i < projectBoards.length; i++) {
+      const board = projectBoards[i];
+      if (activeProjectFilter !== "all" && String(board.id) !== activeProjectFilter) continue;
       const stills = progressQueries[i]?.data ?? [];
       if (stills.length > 0) {
-        out.push({ board: projectBoards[i], stills });
+        out.push({ board, stills });
       }
     }
     return out;
-  }, [projectBoards, progressQueries]);
+  }, [projectBoards, progressQueries, activeProjectFilter]);
 
   const labsBoards = useMemo<LabsBoardData[]>(() => {
     const out: LabsBoardData[] = [];
     for (let i = 0; i < projectBoards.length; i++) {
+      const board = projectBoards[i];
+      if (activeProjectFilter !== "all" && String(board.id) !== activeProjectFilter) continue;
       const labs = labsQueries[i]?.data ?? [];
       if (labs.length > 0) {
         out.push({
-          board: projectBoards[i],
+          board,
           labs,
           stills: progressQueries[i]?.data ?? [],
         });
       }
     }
     return out;
-  }, [projectBoards, labsQueries, progressQueries]);
-
-  const hasProgress = progressBoards.length > 0;
-  const hasLabs = labsBoards.length > 0;
+  }, [projectBoards, labsQueries, progressQueries, activeProjectFilter]);
 
   const inboxQ = useInbox(director?.id ?? 0, view === "studio");
   const waitingCount = director ? (inboxQ.data?.length ?? 0) : 0;
@@ -200,9 +206,7 @@ export default function App() {
     }
   }, [view]);
 
-  // If Progress or Labs disappears (e.g. switched director), return to Studio.
-  const effectiveView: AppView =
-    view === "progress" && !hasProgress ? "studio" : view === "labs" && !hasLabs ? "studio" : view;
+  const effectiveView: AppView = view;
 
   const openTicketRequest = useScalarStore(openTicketRequestStore);
   useEffect(() => {
@@ -253,16 +257,12 @@ export default function App() {
             onClick={() => setView("studio")}
             label="Studio"
           />
-          {hasProgress && (
-            <Tab
-              active={effectiveView === "progress"}
-              onClick={() => setView("progress")}
-              label="Progress"
-            />
-          )}
-          {hasLabs && (
-            <Tab active={effectiveView === "labs"} onClick={() => setView("labs")} label="Labs" />
-          )}
+          <Tab
+            active={effectiveView === "progress"}
+            onClick={() => setView("progress")}
+            label="Progress"
+          />
+          <Tab active={effectiveView === "labs"} onClick={() => setView("labs")} label="Labs" />
         </nav>
 
         {effectiveView === "board" && (
@@ -313,18 +313,23 @@ export default function App() {
           <Studio
             chosenDirector={chosenDirector}
             onChooseDirector={setChosenDirector}
+            selectedProject={activeProjectFilter}
+            onSelectProject={setSelectedProject}
             waitingSignal={waitingSignal}
           />
-        ) : effectiveView === "progress" && progressBoards.length > 0 ? (
+        ) : effectiveView === "progress" ? (
           <div className="h-full overflow-y-auto">
-            <ProgressView boardId={progressBoards[0].board.id} stills={progressBoards[0].stills} />
+            <ProgressView
+              boardId={progressBoards[0]?.board.id ?? null}
+              stills={progressBoards[0]?.stills ?? []}
+            />
           </div>
-        ) : effectiveView === "labs" && labsBoards.length > 0 ? (
+        ) : effectiveView === "labs" ? (
           <div className="h-full overflow-y-auto">
             <LabsView
-              boardId={labsBoards[0].board.id}
-              labs={labsBoards[0].labs}
-              progressStills={labsBoards[0].stills}
+              boardId={labsBoards[0]?.board.id ?? null}
+              labs={labsBoards[0]?.labs ?? []}
+              progressStills={labsBoards[0]?.stills ?? []}
             />
           </div>
         ) : effectiveView === "overview" ? (

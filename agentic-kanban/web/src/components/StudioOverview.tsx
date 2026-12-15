@@ -43,12 +43,16 @@ function formatDriverFlag(harness?: string): string {
 export function StudioOverview({
   boards,
   director,
+  selectedProject: controlledProject,
+  onSelectProject,
   waitingSlugs,
   selectedTicketId,
   onSelectTicket,
 }: {
   boards: Board[];
   director: Board | null;
+  selectedProject?: string;
+  onSelectProject?: (project: string) => void;
   waitingSlugs: ReadonlySet<string>;
   selectedTicketId: number | null;
   onSelectTicket: (
@@ -57,7 +61,12 @@ export function StudioOverview({
     opts?: { tab?: "info" | "agent"; openLab?: boolean },
   ) => void;
 }) {
-  const [selectedProject, setSelectedProject] = useState<string>("all");
+  const [localProject, setLocalProject] = useState<string>("all");
+  const selectedProject = controlledProject ?? localProject;
+  const setSelectedProject = (next: string) => {
+    setLocalProject(next);
+    onSelectProject?.(next);
+  };
 
   const structures = useQueries({
     queries: boards.map((b) => ({

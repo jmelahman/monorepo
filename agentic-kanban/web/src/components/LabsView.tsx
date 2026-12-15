@@ -16,6 +16,24 @@ import { labParamLabel } from "./studioHelpers";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
+const LAB_EXAMPLE_JSON = `{
+  "title": "Sun lighting",
+  "params": [
+    {
+      "name": "colour_warmth",
+      "label": "Colour warmth",
+      "type": "number",
+      "min": -1,
+      "max": 1,
+      "step": 0.1,
+      "default": 0
+    }
+  ],
+  "command": "scripts/look.sh --warmth {colour_warmth}",
+  "resource": "gpu",
+  "shots": ["out/*.png"]
+}`;
+
 type ParamValue = number | string | boolean;
 
 function defaultValues(params: LabParam[]): Record<string, ParamValue> {
@@ -69,7 +87,7 @@ export function LabsView({
   progressStills,
   sessionId,
 }: {
-  boardId: number;
+  boardId: number | null;
   labs: Lab[];
   progressStills: ProgressStill[];
   sessionId?: number;
@@ -77,8 +95,9 @@ export function LabsView({
   const [selectedName, setSelectedName] = useState<string>(labs[0]?.name ?? "");
 
   const jobsQ = useQuery({
-    queryKey: queryKeys.boardJobs(boardId),
-    queryFn: () => api.listBoardJobs(boardId),
+    queryKey: queryKeys.boardJobs(boardId ?? 0),
+    queryFn: () => api.listBoardJobs(boardId!),
+    enabled: boardId != null && labs.length > 0,
     retry: false,
     refetchInterval: (q) => {
       const list = q.state.data ?? [];
@@ -100,10 +119,19 @@ export function LabsView({
     return map;
   }, [jobs]);
 
-  if (labs.length === 0) {
+  if (boardId == null || labs.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center bg-bg p-7 text-sm text-fg-muted">
-        No labs defined in .board/labs/.
+      <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
+        <div className="w-full max-w-xl space-y-4 font-mono text-[13px] leading-relaxed text-fg-dim">
+          <p>
+            No labs yet. A lab is a{" "}
+            <code className="text-fg-muted">.board/labs/&lt;name&gt;.json</code> file in a project:
+            knobs, a job command and the shots it renders.
+          </p>
+          <pre className="overflow-x-auto border border-border bg-surface p-4 text-[12px] leading-relaxed text-fg-muted">
+            {LAB_EXAMPLE_JSON}
+          </pre>
+        </div>
       </div>
     );
   }

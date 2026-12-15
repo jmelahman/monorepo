@@ -36,10 +36,14 @@ type DockMode = "right" | "below";
 export function Studio({
   chosenDirector,
   onChooseDirector,
+  selectedProject,
+  onSelectProject,
   waitingSignal = 0,
 }: {
   chosenDirector?: number | null;
   onChooseDirector?: (id: number | null) => void;
+  selectedProject?: string;
+  onSelectProject?: (project: string) => void;
   waitingSignal?: number;
 } = {}) {
   const isMobile = useMediaQuery("(max-width: 639px)");
@@ -48,6 +52,8 @@ export function Studio({
     <DesktopStudio
       chosenDirector={chosenDirector}
       onChooseDirector={onChooseDirector}
+      selectedProject={selectedProject}
+      onSelectProject={onSelectProject}
       waitingSignal={waitingSignal}
     />
   );
@@ -56,10 +62,14 @@ export function Studio({
 function DesktopStudio({
   chosenDirector,
   onChooseDirector,
+  selectedProject,
+  onSelectProject,
   waitingSignal,
 }: {
   chosenDirector?: number | null;
   onChooseDirector?: (id: number | null) => void;
+  selectedProject?: string;
+  onSelectProject?: (project: string) => void;
   waitingSignal: number;
 }) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
@@ -192,6 +202,8 @@ function DesktopStudio({
           <StudioOverview
             boards={projectBoards}
             director={director}
+            selectedProject={selectedProject}
+            onSelectProject={onSelectProject}
             waitingSlugs={waitingSlugs}
             selectedTicketId={shown?.ticketId ?? null}
             onSelectTicket={selectTicket}

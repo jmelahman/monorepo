@@ -33,7 +33,7 @@ export function ProgressView({
   stills,
   currentSlug,
 }: {
-  boardId: number;
+  boardId: number | null;
   stills: ProgressStill[];
   currentSlug?: string;
 }) {
@@ -52,10 +52,23 @@ export function ProgressView({
   const activeKey = chosenKey && groups.some((g) => g.key === chosenKey) ? chosenKey : defaultKey;
   const activeGroup = groups.find((g) => g.key === activeKey) ?? null;
 
-  if (!activeGroup || activeGroup.items.length === 0) {
+  if (boardId == null || !activeGroup || activeGroup.items.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center bg-bg p-7 text-sm text-fg-muted">
-        No captioned stills on this project yet.
+      <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
+        <div className="w-full max-w-xl space-y-3 font-mono text-[13px] leading-relaxed text-fg-dim">
+          <p>
+            No progress yet. When a ticket attaches stills of the same view (for example the coast
+            descent) across versions, they line up here as a timeline.
+          </p>
+          <p>
+            Attach images to a ticket with the same <code className="text-fg-muted">caption</code>{" "}
+            (and a <code className="text-fg-muted">group</code> per version, e.g.{" "}
+            <code className="text-fg-muted">
+              kanban files attach SLUG PATH --caption &quot;coast descent&quot; --group v12
+            </code>
+            ).
+          </p>
+        </div>
       </div>
     );
   }
