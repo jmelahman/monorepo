@@ -43,6 +43,7 @@ export default defineConfig({
             { text: 'Configuration', link: '/guide/configuration' },
             { text: 'Overview', link: '/guide/overview' },
             { text: 'Director', link: '/guide/director' },
+            { text: 'Board files', link: '/guide/board-files' },
             { text: 'Monorepos', link: '/guide/monorepos' },
             { text: 'Mobile', link: '/guide/mobile' },
             { text: 'Desktop app', link: '/guide/desktop' },

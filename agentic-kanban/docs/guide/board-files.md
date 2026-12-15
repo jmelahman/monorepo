@@ -1,0 +1,123 @@
+# Board files
+
+A board whose repo is set keeps its tickets in the repo as well as in the server's database, as plain JSON under `.board/`. You, the server, the [director](/guide/director) and its workers can all read and edit them with ordinary tools, and git records every change.
+
+```text
+<project root>/.board/
+├── board.json            the board: name, columns, lanes, director budgets
+├── director.md           the director's brief (optional, see Director)
+├── tickets/<slug>.json   one file per ticket, named by its slug
+└── labs/<name>.json      lab definitions (optional)
+```
+
+The project root is the repo, or the board's [project directory](/guide/monorepos) in a monorepo. `kanban files init` creates `.board/`, and the server writes it for a repo board that has none when it starts.
+
+## Editing the files
+
+[`kanban files`](/reference/cli#files) edits them without a server: it takes a lock on `.board/.lock` so the server and the CLI never interleave half-written changes, validates each edit and records it in the ticket's history. You can also edit the files by hand. Each file is written whole, so an editor's save is fine.
+
+A ticket file that doesn't parse or validate doesn't break the board. `kanban files list` reports it as `BROKEN`, with the reason, and leaves the other tickets alone.
+
+The server keeps the files and its database in step both ways: a change in the web UI is written to the files, and a change to the files shows up on the board. When both sides changed the same ticket since the last sync, the files win. About 30 seconds after the files stop changing, the server commits `.board/` to git. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to leave committing to you.
+
+Boards with no repo, such as the error reports board, have no files.
+
+## `board.json`
+
+```json
+{
+  "version": 1,
+  "name": "Coast",
+  "columns": ["Backlog", "Ready", "Doing", "Review", "Done"],
+  "lanes": ["Environment", "Life"],
+  "director": {
+    "max_sessions": 2,
+    "max_jobs_per_hour": 6,
+    "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"]
+  }
+}
+```
+
+| Key | Description |
+| --- | --- |
+| `version` | File format. Always `1`. |
+| `name` | Board name. Required. |
+| `columns` | The workflow stages, left to right. At least one, with unique names. A ticket's `column` must name one of them, and new tickets go to the first. |
+| `lanes` | Optional themes that group tickets on the roadmap. A ticket's `lane` is empty or one of them. |
+| `director.max_sessions` | How many worker agents can run on the board at once. Default `2`. `kanban session run` past it fails with 429. Starting a session another way isn't counted against it. |
+| `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own) and lab runs. Default `6`. Past it the job is refused with 429. |
+| `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
+
+A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
+
+## Ticket files
+
+`.board/tickets/<slug>.json`. The slug is the file name, made from the title when the ticket is created, and isn't stored in the file.
+
+| Key | Description |
+| --- | --- |
+| `title` | Required. |
+| `column` | One of the board's columns. |
+| `rank` | Order within the column, lowest first. `files move --before` picks a rank between two tickets. |
+| `lane`, `labels` | Optional grouping. |
+| `parent` | Slug of the ticket this one was split from. |
+| `body` | Markdown: what and why. |
+| `needs_user` | An open question for you: `{ "question", "options", "asked", "answer" }`. Until `answer` is set the ticket is in the **Needs you** inbox. The first option shows as the recommended answer. |
+| `notes` | `[{ "at", "author", "text", "on", "x", "y" }]`. `on` names an attachment's `path`, and `x`, `y` (each from 0 to 1, from the top left) pin the note to a point on that picture. |
+| `attachments` | Files kept outside git, such as build stills or logs: `[{ "path", "kind", "caption", "group", "added" }]`. `path` is absolute. |
+| `history` | `[{ "at", "actor", "kind", "from", "to" }]`, where `kind` is `created`, `moved`, `archived`, `asked` or `answered`. |
+| `created`, `updated` | Timestamps. |
+| `archived` | `true` once archived. The file stays. |
+
+## Stills and pinned notes
+
+A ticket's **info** tab, in the **Studio** view or anywhere else you open the ticket, shows its image attachments (`.png`, `.jpg`, `.jpeg`, `.webp` or `.gif`) above its details. The tab needs the ticket to have a session. The server only serves those extensions, and only regular files, so other attachments are listed in the file but not shown.
+
+```sh
+kanban files attach coast-descent out/stills/coast.png --kind still \
+  --caption "coast descent" --group v12
+```
+
+- Stills are grouped by `group`, one group per version. The newest group's first still shows. If there's an earlier group, two buttons named after the groups flip between the two versions, for a before/after. Without groups, they flip between the last two stills.
+- The caption, or the file name without one, is written along the bottom of the still.
+- Click the still to pin a note there. It's saved as a note with `on` and `x`, `y`, and shows as a numbered dot, with the numbered notes listed under the still. `kanban files note coast-descent "Too dark here" --on /abs/path/coast.png --at 0.4,0.7` does the same from the CLI. `--on` must match the attachment's `path` exactly, as `kanban files show --json` prints it. A note with `--on` but no `--at` isn't shown on the still.
+- While the ticket has an open question, clicking the still answers it with `Use <group>` instead.
+
+The **Progress** view lines up every captioned image attachment on the board, including archived tickets', by caption: each caption is a shot, and its stills, oldest first, form a timeline you can step through. Give the same shot the same caption every time you attach it.
+
+## Labs
+
+A lab is a command with knobs that you run from the web UI to try a variation, such as a lighting change, and compare the result with the board's stills. Each lab is `.board/labs/<name>.json`, where `<name>` uses lowercase letters, digits, `-` and `_`:
+
+```json
+{
+  "title": "Sun lighting",
+  "params": [
+    { "name": "colour_warmth", "label": "Colour warmth", "type": "number",
+      "min": -1, "max": 1, "step": 0.1, "default": 0 },
+    { "name": "time", "type": "enum", "options": ["dawn", "noon", "dusk"] },
+    { "name": "fog", "type": "bool", "default": false }
+  ],
+  "command": "scripts/look.sh --warmth {colour_warmth} --time {time} --fog={fog}",
+  "resource": "gpu",
+  "shots": ["out/*.png"]
+}
+```
+
+| Key | Description |
+| --- | --- |
+| `title` | Shown in the UI. Defaults to the name. |
+| `params` | The knobs. Each has a `name`, an optional `label` (default: the name in words), a `type` and a `default`. `number` takes `min`, `max` and `step` and shows as a slider. `enum` needs `options` and shows as a menu. `bool` shows as a checkbox. |
+| `command` | Shell command to run. `{name}` is replaced by that param's value. Required. |
+| `resource` | The job's [resource](/reference/cli#job), so runs that share it go one at a time. |
+| `shots` | Globs of the images the command makes, relative to where it runs. |
+
+Running a lab queues a [job](/reference/cli#job) named `lab:<name>`. The server checks each value against its param, rejecting an unknown name, a number outside `min`/`max` or an option that isn't listed, and shell-quotes `enum` values, so a value can't inject commands. A command that uses a `{name}` with no param is refused. A run from a ticket's **Tune it** goes in that ticket's session sandbox while the session runs. Otherwise, and from the **Labs** view, it runs at the board's checkout in the director's sandbox, or in a sandbox like it when the director isn't running. Lab runs count toward `director.max_jobs_per_hour`.
+
+A lab file that fails to parse or validate is left out of the list.
+
+In the web UI:
+
+- The **Labs** view lists the board's labs. Pick one, set its knobs and press **Render**. The newest run's first image shows next to a baseline: the latest progress still whose caption matches the image's file name, else one whose ticket or caption contains the lab's name, else the newest still.
+- A ticket with stills on a board with labs gets a **Tune it** button under the still. It opens the lab whose name is in the ticket's slug, or the first lab.
+- In the director's **Needs you** list, a question on a ticket with stills also offers **Tune it in the lab**.

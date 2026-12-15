@@ -5,6 +5,7 @@ The `kanban` binary runs the server. It also has commands for working with a run
 ```text
 kanban
 ├── serve              Start the server
+├── web                Serve the UI and forward its API calls to another server
 ├── man                Write man pages to a directory
 ├── skill
 │   └── install        Install kanban's agent skills
@@ -39,7 +40,34 @@ kanban
 │   ├── ensure         Create a ticket's session if it has none
 │   ├── start          Start a session
 │   ├── stop           Stop a session
-│   └── restart        Restart a session
+│   ├── restart        Restart a session
+│   ├── list           List a board's sessions
+│   ├── run            Give a ticket to a worker agent
+│   ├── send           Type a message into a session's agent
+│   ├── log            Print a session's last messages
+│   └── screen         Print the bottom of a session's terminal
+├── wait               Block until something happens on a board
+├── director
+│   ├── start          Start the director
+│   ├── pause          Stop it until resumed
+│   ├── resume         Resume a paused director
+│   ├── stop           Stop it and turn it off
+│   ├── status         Show whether it runs, and its budgets
+│   ├── send           Tell it something
+│   ├── log            Print its last messages
+│   └── screen         Print the bottom of its terminal
+├── files
+│   ├── init           Create .board/
+│   ├── list           List tickets
+│   ├── show           Print one ticket
+│   ├── new            Add a ticket
+│   ├── move           Move a ticket to a column
+│   ├── note           Add a note, optionally pinned to a still
+│   ├── ask            Put a decision to the user
+│   ├── answer         Answer a ticket's open question
+│   ├── attach         Attach a file kept outside git
+│   ├── archive        Archive a ticket
+│   └── watch          Print each change to the files
 ├── job
 │   ├── submit         Queue a command in a session's sandbox
 │   ├── list           List jobs
@@ -72,7 +100,7 @@ kanban
 
 ## Common flags
 
-Every command except `serve`, `files`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Inside a session, the server sets `$KANBAN_API_URL`, which commands use when neither is given. Commands that print a summary accept `--json` to print the full API response instead.
+Every command except `serve`, `web`, `files`, `man`, and `skill` connects to the server at `--server`, which defaults to `http://localhost:7474`. You can also set it with `$KANBAN_URL`. Inside a session, the server sets `$KANBAN_API_URL`, which commands use when neither is given. Commands that print a summary accept `--json` to print the full API response instead.
 
 ### Finding the board
 
@@ -113,7 +141,7 @@ Serves the web UI from this machine and forwards its API calls and terminal conn
 kanban man -o <dir>
 ```
 
-Writes a man page for every command to `<dir>`, creating it if needed. Pages are named after the command, such as `kanban-ticket-attach.1`. Any `kanban.1` or `kanban-*.1` already in `<dir>` is deleted first, so pages for removed commands don't linger. Other files are left alone. See [Man pages](/guide/install#man-pages).
+Writes a man page for every command to `<dir>` (`-o`, `--output-dir`, required), creating it if needed. Pages are named after the command, such as `kanban-ticket-attach.1`. Any `kanban.1` or `kanban-*.1` already in `<dir>` is deleted first, so pages for removed commands don't linger. Other files are left alone. See [Man pages](/guide/install#man-pages).
 
 ## `skill`
 
@@ -394,21 +422,46 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 
 ## `session`
 
-| Command                          | Description |
-| -------------------------------- | ----------- |
-| `session ensure --ticket <id or slug>` | Creates the ticket's session if it has none. A slug is looked up on `--board`. `--harness <id>` sets the session's harness before its agent starts. |
-| `session start <id>`             | Starts a session. |
-| `session stop <id>`              | Stops a session. |
-| `session restart <id>`           | Restarts a session. |
-| `session list`                   | Lists the board's sessions, the harness each one runs, and whether its agent is running. |
-| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt (on the agent's command line), or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. `--harness <id>` picks the agent, such as `claude` or `agy`, and keeps it for the session; without it the session keeps its current one. The board's `max_sessions` caps how many agents run at once and `harness_limits` how many run each harness: a full cap fails with 429 naming it. |
-| `session send <id> <text>`       | Types a message into the session's running agent and presses Enter. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
-| `session log <id> [-n 10]`       | Prints the last messages of the session's conversation (Claude Code only). |
-| `session screen <id> [--lines 40]` | Prints the bottom of the agent's terminal as plain text. |
+| Command                           | Description |
+| --------------------------------- | ----------- |
+| `session ensure --ticket <id or slug>` | Creates the ticket's session if it has none. |
+| `session start <id>`              | Starts a stopped session. |
+| `session stop <id>`               | Stops a running session. |
+| `session restart <id>`            | Restarts a session. |
+| `session list`                    | Lists the board's sessions as an `ID TICKET STATUS HARNESS AGENT` table. `AGENT` is `running` while the session's agent runs. |
+| `session run --ticket <slug>`     | Gives a ticket to a worker agent: starts the ticket's session and its agent with the prompt (on the agent's command line), or types the prompt into the agent that's already running. Prints `started session N` or `sent to session N`. |
+| `session send <id> <text>...`     | Types a message into the session's running agent and presses Enter. The words are joined with spaces. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
+| `session log <id>`                | Prints the last messages of the session's conversation, as `## role` and text. Claude Code only. |
+| `session screen <id>`             | Prints the bottom of the agent's terminal as plain text. |
 
-`ensure` and `run` take a ticket; the others take a session ID. `ensure`, `list` and `run` take `--board`, which defaults to `$KANBAN_BOARD_ID`. `ensure` treats a numeric `--ticket` as a ticket ID unless `--board` is given.
+`ensure` and `run` take a ticket; the others take a session ID, except `list`, which works on a board.
+
+| Flag             | Commands                                    | Default             | Description |
+| ---------------- | ------------------------------------------- | ------------------- | ----------- |
+| `--ticket`       | `ensure`, `run`                             | none                | Required. A ticket slug or ID. A slug is looked up on `--board`. `ensure` treats a numeric value as a ticket ID unless `--board` is given. |
+| `--board`        | `ensure`, `list`, `run`                     | `$KANBAN_BOARD_ID`  | Board ID. |
+| `--harness`      | `ensure`, `run`                             | the session's       | The agent to run, such as `claude` or `agy`. It's saved on the session; a running agent on another harness is stopped and the new one starts. `ensure` sets it before the agent starts. |
+| `--prompt`       | `run`                                       | none                | What to tell the agent. |
+| `--prompt-stdin` | `run`                                       | `false`             | Read the prompt from stdin instead. |
+| `-n`, `--n`      | `log`                                       | `10`                | How many messages. |
+| `--lines`        | `screen`                                    | `40`                | How many lines. |
+| `--json`         | `ensure`, `start`, `restart`, `list`, `run` | `false`             | Print JSON. |
+
+`session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. `start` and `restart` aren't capped.
+
+```sh
+kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
+kanban session run --ticket fix-guardrail --harness agy --prompt "Read the ticket and do it."
+kanban ticket info fix-guardrail --json | jq -r .session.id
+kanban session log 7 -n 3
+kanban session send 7 "Also update the docs."
+```
 
 ## `wait`
+
+```sh
+kanban wait [flags]
+```
 
 Blocks until something happens on a board, then prints everything that happened since this consumer last waited, one line each. Agents run it as a background command to wake on the board's events without polling.
 
@@ -417,33 +470,171 @@ kanban wait --timeout 30m
 kanban wait --event answered,job.done --json
 ```
 
-- Kinds: `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.waiting`, `session.error` and `session.stopped`. `--event` picks some; the default is all.
-- `--consumer` names the waiter, so each consumer sees every event once. Each consumer keeps its own place on every board it waits on. The default is `session-$KANBAN_SESSION_ID` inside a worker's session. Otherwise it is `$KANBAN_ACTOR@<board>` (or `cli@<board>`), so every board's director, `director@<board>`, has a cursor of its own. A consumer's first wait starts from now.
-- A director whose repo has project boards (`$KANBAN_PROJECT_BOARDS`) waits on them too, unless `--board` picks one. Such a wait returns as soon as any of the boards has something, and every event it prints counts as seen on its own board. A later wait never prints that event again, even when another wait by the same consumer was already running.
-- Edits by `--skip-actor` (default `$KANBAN_ACTOR`) don't wake it, so an agent isn't woken by its own changes.
-- After `--timeout` (default 30m; 0 waits forever) it prints nothing and exits 0.
-- `--board` defaults to `$KANBAN_BOARD_ID`.
+| Flag           | Default                         | Description |
+| -------------- | ------------------------------- | ----------- |
+| `--board`      | `$KANBAN_BOARD_ID`              | Board ID. Without it, a director whose repo has project boards also waits on those. |
+| `--event`      | all                             | Comma-separated kinds to wait for. |
+| `--consumer`   | `session-$KANBAN_SESSION_ID` in a worker's session, else `$KANBAN_ACTOR@<board>` (or `cli@<board>`) | Names the waiter, so each consumer sees every event once. Each consumer keeps its own place on every board it waits on, so every board's director, `director@<board>`, has a cursor of its own. A consumer's first wait starts from now. |
+| `--skip-actor` | `$KANBAN_ACTOR`                 | Ignore edits by this actor, so an agent isn't woken by its own changes. |
+| `--timeout`    | `30m`                           | Give up after this long and exit 0 with no output. `0` waits forever. |
+| `--json`       | `false`                         | Print the events as JSON. |
+
+The kinds are `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.waiting`, `session.error` and `session.stopped`. Each line has the time, the kind and whichever of the ticket slug, session, job, state, actor and text apply.
+
+A director whose repo has project boards (`$KANBAN_PROJECT_BOARDS`) waits on them too, unless `--board` picks one. Such a wait returns as soon as any of the boards has something, and every event it prints counts as seen on its own board. A later wait never prints that event again, even when another wait by the same consumer was already running.
 
 ## `director`
 
-Runs a board's [director](/guide/director). Each command takes `--board`, which defaults to `$KANBAN_BOARD_ID`.
+Runs a board's [director](/guide/director). Every command takes `--board`, which defaults to `$KANBAN_BOARD_ID`.
 
-| Command                | Description |
-| ---------------------- | ----------- |
-| `director start`       | Starts the director, resuming its last conversation. |
-| `director pause`       | Stops it until `resume`, even across server restarts. |
-| `director resume`      | Starts a paused director. |
-| `director stop`        | Stops it and turns it off. |
-| `director status`      | Shows whether it runs, its checkout and its budgets. |
-| `director send <text>` | Types a message to it. |
-| `director log [-n 10]` | Prints its last messages. |
-| `director screen [--lines 40]` | Prints the bottom of its terminal as plain text. |
+| Command                         | Description |
+| ------------------------------- | ----------- |
+| `director start`                | Starts the director, resuming its last conversation. |
+| `director pause`                | Stops it until `resume`, even across server restarts. |
+| `director resume`               | Starts a paused director. |
+| `director stop`                 | Stops it and turns it off. |
+| `director status`               | Shows whether it's running, paused, off, or on but not running (it exited on its own), its checkout, whether `.board/director.md` exists, and its budgets. |
+| `director send <text>...`       | Types a message to it. The words are joined with spaces. |
+| `director log [-n 10]`          | Prints its last messages. `-n`, `--n` sets how many. |
+| `director screen [--lines 40]`  | Prints the bottom of its terminal as plain text. |
+| `director attach`               | Connects your terminal to its PTY. See below. |
+
+`start`, `pause`, `resume`, `stop` and `status` print the status, or the full status as JSON with `--json`. The budgets come from [`board.json`](/guide/board-files#board-json).
+
+### `director attach`
+
+```sh
+kanban director attach [--board <id>] [--detach-keys <keys>]
+```
+
+Connects your terminal to the director's PTY at full terminal size — the same terminal the web UI shows. If the director isn't running, it is started first.
+
+Press `Ctrl+P` then `Ctrl+Q` to detach. The director keeps running in the background. Change the keys with `--detach-keys` (e.g. `ctrl-]`).
+
+| Flag            | Default          | Description |
+| --------------- | ---------------- | ----------- |
+| `--board`       | `$KANBAN_BOARD_ID`, else `board.default` or the current repo's board | Board ID. |
+| `--detach-keys` | `ctrl-p,ctrl-q`  | Keys that detach without stopping the director. |
+
+## `files`
+
+```sh
+kanban files <command> [flags]
+```
+
+Works on a board's [`.board/` files](/guide/board-files) directly, with no server. This is the interface agents use for the board: the director runs it to plan, and workers to leave notes. You can also edit the files by hand. These commands take the board's lock, validate the edit and record it in the ticket's history.
+
+Every `files` command takes these flags:
+
+| Flag     | Default                                     | Description |
+| -------- | ------------------------------------------- | ----------- |
+| `--root` | the nearest directory up from here with `.board/board.json` | Project root that holds `.board/`. |
+| `--as`   | `$KANBAN_ACTOR`, else `$USER`               | Who's making the change, for the ticket's history and a note's author. |
+| `--json` | `false`                                     | Print JSON: the ticket for commands that change one, `{tickets, problems}` for `list`, the board for `init`. |
+
+Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes.
+
+### Inside a session
+
+A worker's worktree holds its branch's copy of `.board/`, which the board never reads, and its sandbox may mount the board's checkout read-only. So when `$KANBAN_SESSION_ID` is set and you don't pass `--root`, `files note` and `files answer` save the edit through the server, using `$KANBAN_URL` (or `$KANBAN_API_URL`) and `$KANBAN_BOARD_ID`, which the server sets in every session. They print `<slug>: saved through the server`, or `{"slug", "via": "server"}` with `--json`.
+
+Outside a session, and for `files new`, `move`, `ask` and pinned notes too, they fall back to the server when they can't take the board's lock or write its files, such as when a sandbox mounts `.board/` read-only, as long as `$KANBAN_BOARD_ID` and a server URL are set. The other `files` commands always write the local files. In a worker's worktree, that's the branch's copy of `.board/`, which reaches the board only if the branch is merged. With `--root`, an edit goes through the server only when the root is the session's own board or one of `$KANBAN_PROJECT_BOARDS`, so it never reaches another board.
+
+### `files init`
+
+```sh
+kanban files init --name <name> [--columns a,b,c] [--lanes a,b]
+```
+
+Creates `.board/board.json` in the current directory, or in `--root`.
+
+| Flag        | Default                                  | Description |
+| ----------- | ---------------------------------------- | ----------- |
+| `--name`    | none                                     | Board name. Required. |
+| `--columns` | `Backlog,Ready,Doing,Review,Done`        | Columns, left to right. |
+| `--lanes`   | none                                     | Roadmap lanes. |
+
+### `files list`
+
+Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an open question `[needs you]`. Ticket files that don't parse or validate are listed as `BROKEN`, with the reason.
+
+| Flag       | Default | Description |
+| ---------- | ------- | ----------- |
+| `--all`    | `false` | Include archived tickets. |
+| `--column` | all     | Only this column. |
+| `--lane`   | all     | Only this lane. |
+| `--inbox`  | `false` | Only tickets waiting on your answer. |
+
+### `files show <slug>`
+
+Prints one ticket.
+
+### `files new <title>`
+
+Adds a ticket at the bottom of its column. Its slug is made from the title, with `-2`, `-3` and so on added if it's taken.
+
+| Flag       | Default          | Description |
+| ---------- | ---------------- | ----------- |
+| `--column` | the first column | Column. |
+| `--lane`   | none             | Roadmap lane. |
+| `--body`   | none             | Markdown body. |
+| `--label`  | none             | Labels, comma-separated or repeated. |
+| `--parent` | none             | Slug of the ticket this was split from. |
+
+### `files move <slug> <column>`
+
+Moves a ticket to the bottom of a column, or just above another ticket with `--before <slug>`. Use it to reorder within a column, too.
+
+### `files note <slug> <text>`
+
+Adds a note. With `--on` and `--at`, it's pinned to a point on an attachment, and the web UI shows it as a numbered dot on that still. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
+
+| Flag   | Description |
+| ------ | ----------- |
+| `--on` | The attachment the note is about: its `path`, exactly as `files show --json` prints it. The CLI doesn't check it, and a note whose `--on` matches no attachment isn't shown on any still. |
+| `--at` | The point on it, as `X,Y`, each from 0 to 1, from the top left. Needs `--on` to show on the still. |
+
+```sh
+kanban files note coast-descent "Build is green, stills attached."
+kanban files note coast-descent "Horizon is clipped" --on /work/out/stills/coast.png --at 0.5,0.2
+```
+
+### `files ask <slug> <question>`
+
+Puts a decision to the user. Until it's answered, the ticket is in the **Needs you** inbox, and `files list --inbox` lists it. Asking again replaces the question. `--option` offers an answer and can be repeated. The first option is shown as the recommended one.
+
+```sh
+kanban files ask coast-descent "Which fog?" --option "Keep v12" --option "Use v11"
+```
+
+### `files answer <slug> <answer>`
+
+Answers the ticket's open question. It fails if there's none.
+
+### `files attach <slug> <path>`
+
+Records a file kept outside git, such as a build's still or log, on the ticket. The path is stored as an absolute path and must exist. Attaching the same path again replaces its entry. Image attachments show in the ticket's **info** tab and, when captioned, in the **Progress** view.
+
+| Flag        | Description |
+| ----------- | ----------- |
+| `--kind`    | What it is, such as `still` or `log`. |
+| `--caption` | A caption. Stills with the same caption are the same shot, lined up over time in **Progress**. |
+| `--group`   | The version it belongs to, such as `v12`. The ticket's stills flip between the newest two groups, for a before/after. |
+
+### `files archive <slug>`
+
+Marks the ticket archived. Its file stays.
+
+### `files watch`
+
+Prints each change to the board's files as a JSON line, as it happens, whoever makes it: `{"kind": "board.updated"}`, `{"kind": "ticket.updated", "slug": "..."}` or `{"kind": "ticket.removed", "slug": "..."}`. `--once` exits after the first change, so an agent can run it in the background and be woken by the next edit. Without it, it runs until interrupted.
 
 ## `job`
 
 Queues long-running commands, such as builds, renders and test suites, so agents don't have to babysit them in their terminal.
 
 - A job runs `sh -c <command>` in a copy of its session's sandbox. It can do only what the session can, and it keeps running if the session stops.
+- Without a session, `--board` runs it at the board's checkout in the director's sandbox. The director must be running, and the board's [`director.max_jobs_per_hour`](/guide/board-files#board-json) caps how many such jobs start in an hour.
 - Jobs that name the same `--resource` run one at a time, oldest first. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
 - Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group gets SIGTERM, then SIGKILL 10 seconds later.
 - `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
@@ -465,37 +656,47 @@ kanban job log 12 -f
 kanban job cancel 12
 ```
 
+### `job submit -- <command>...`
+
+Queues a job and prints its ID.
+
+| Flag         | Default              | Description |
+| ------------ | -------------------- | ----------- |
+| `--session`  | `$KANBAN_SESSION_ID` | Session whose sandbox the job runs in. |
+| `--board`    | `$KANBAN_BOARD_ID`   | Without a session, run at this board's checkout in its director's sandbox. |
+| `--dir`      | the workspace        | Directory to run in, relative to the workspace. |
+| `--env`      | none                 | `KEY=VALUE` to set for the job. Repeatable. |
+| `--name`     | none                 | Short name for the job. |
+| `--resource` | none                 | Resource the job holds while it runs, such as `unreal`. |
+| `--timeout`  | `1h`                 | Stop the job after this long. At most `24h`. |
+| `--stall`    | none                 | Mark the job stalled when its log doesn't grow for this long. |
+| `--artifact` | none                 | Glob of files the job makes, relative to its directory. Repeatable. |
+| `--wait`     | `false`              | Wait for the job like `job wait --log`, and exit with its exit code. |
+| `--json`     | `false`              | Print the job as JSON. |
+
+### `job list`
+
+Lists queued and running jobs, newest first.
+
+| Flag            | Default            | Description |
+| --------------- | ------------------ | ----------- |
+| `-a`, `--all`   | `false`            | Include finished jobs. |
+| `--board`       | `$KANBAN_BOARD_ID` | Only this board's jobs. |
+| `--ticket`      | all                | Only this ticket's jobs (ticket ID). |
+| `--resource`    | all                | Only jobs on this resource. |
+| `--limit`       | `50`               | At most this many jobs. |
+| `--json`        | `false`            | Print JSON. |
+
+### Other `job` commands
+
 | Command                     | Description |
 | --------------------------- | ----------- |
-| `job submit -- <command>`   | Queues a job and prints its ID. `--session` defaults to `$KANBAN_SESSION_ID`. Without a session, `--board` (default `$KANBAN_BOARD_ID`) runs it at the board's checkout in the director's sandbox, within the board's `max_jobs_per_hour`. `--dir` is relative to the workspace. `--env KEY=VALUE` adds variables. `--wait` waits like `job wait --log`. |
-| `job list`                  | Lists queued and running jobs, newest first. `--all` includes finished ones. Filter with `--board` (default `$KANBAN_BOARD_ID`), `--ticket` or `--resource`. |
 | `job show <id>`             | Prints the job as JSON. |
-| `job log <id>`              | Prints the job's output. `-f` follows it until the job ends. |
-| `job wait <id>`             | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if it timed out and 130 if it was canceled. `--log` streams the output while waiting. |
+| `job log <id> [-f]`         | Prints the job's output. `-f`, `--follow` keeps printing until the job ends. |
+| `job wait <id> [--log]`     | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if it timed out and 130 if it was canceled. `--log` streams the output while waiting, and `--json` prints the finished job. |
 | `job cancel <id>`           | Stops a queued or running job. |
 
-The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
-
-## `director`
-
-Controls a board's director agent. Pass `--board <id>` (or rely on `$KANBAN_BOARD_ID`; `director attach` also falls back to `board.default` or the current repo).
-
-### `director attach`
-
-```sh
-kanban director attach [--board <id>] [--detach-keys <keys>]
-```
-
-Connects your terminal to the director's PTY at full terminal size — the same terminal the web UI shows. If the director isn't running, it is started first.
-
-Press `Ctrl+P` then `Ctrl+Q` to detach. The director keeps running in the background. Change the keys with `--detach-keys` (e.g. `ctrl-]`).
-
-| Flag            | Default          | Description |
-| --------------- | ---------------- | ----------- |
-| `--board`       | `$KANBAN_BOARD_ID` or repo board | Board ID. |
-| `--detach-keys` | `ctrl-p,ctrl-q`  | Keys that detach without stopping the director. |
-
-Other subcommands: `status`, `start`, `pause`, `resume`, `stop`, `send <text>...`, `log [-n N]`, and `screen [--lines N]`.
+The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`. [Labs](/guide/board-files#labs) queue jobs too, named `lab:<name>`.
 
 ## `config`
 
@@ -551,10 +752,18 @@ kanban server rollback [--json]
 | `KANBAN_CONFIG`        | `serve --config`        |
 | `KANBAN_DATA_DIR`      | `serve --data-dir`      |
 | `KANBAN_WORKTREES_DIR` | `serve --worktrees-dir` |
-| `KANBAN_CLAUDE_CONFIG` | `serve --claude-config` |
 
 A flag you pass explicitly wins over its environment variable.
 
-Sessions also get `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`.
+These have no flag:
+
+| Variable              | Description |
+| --------------------- | ----------- |
+| `KANBAN_BOARD_COMMIT` | Set to `0` before `kanban serve` to stop it committing [`.board/` changes](/guide/board-files#editing-the-files) to git. |
+| `KANBAN_API_BASE`     | The URL sessions call the server's API at, set before `kanban serve`. Defaults to loopback on the `--addr` port. |
+| `KANBAN_ACTOR`        | Who's acting: the default for `files --as` and `wait --skip-actor`, and part of the default `wait --consumer`. The director's sandbox sets it to `director`. |
+| `KANBAN_PROJECT_BOARDS` | The project boards a repo-root director runs. `wait` waits on them too, and `files` may write to them through the server. |
+
+Sessions also get `KANBAN_API_URL`, `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`, which the commands above use as defaults. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`. See [Inside a session](#inside-a-session).
 
 With `KANBAN_BOARD_ID` and a server set, `files new`, `move`, `note`, `ask` and `answer` also write through the server whenever they can't take the board's lock or write `.board/`, such as when a sandbox mounts it read-only. With `--root`, they do this only when the root is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.

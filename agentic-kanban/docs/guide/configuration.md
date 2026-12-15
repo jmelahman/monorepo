@@ -231,3 +231,7 @@ Resume relies on a hook in `.claude/settings.local.json`, which kanban writes in
 ## Serving the UI from another machine
 
 `kanban web` serves the UI and forwards everything else to a kanban server elsewhere. Set `KANBAN_BACKEND_URL` (or pass `--backend`) to that server's base URL, for example `http://devbox:7474`. See [UI on a different machine](/guide/mobile#ui-on-a-different-machine).
+
+## Board files
+
+A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes and director budgets live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files).

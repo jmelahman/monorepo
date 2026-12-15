@@ -81,8 +81,10 @@ The director's mode and limits live in `board.json`:
 - `mode` (default `"interactive"`) sets `"interactive"` or `"operator"`.
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
 - `harness_limits` caps how many of those run each harness, keyed by harness ID. Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none. Sessions whose agent has exited don't count toward either cap.
-- `max_jobs_per_hour` (default 6) caps the jobs the director queues itself.
+- `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
+
+The rest of `.board/`, and how the web UI shows stills, pinned notes and labs, is in [Board files](/guide/board-files).
 
 ## Choosing the worker's harness
 

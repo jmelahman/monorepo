@@ -305,6 +305,34 @@ Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "co
 - Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
 - Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, or when the branch has no commits ahead of the base branch. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
 
+A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the web UI does when you click a still. `on` must match one of the ticket's attachment paths, and `x` and `y` are both required, each from 0 to 1. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
+
+### `GET /api/boards/{id}/files/{slug}`
+
+Returns the ticket's `.board/` file with its `slug`: notes, attachments, `needs_user` and history included. See [Ticket files](/guide/board-files#ticket-files).
+
+### `GET /api/boards/{id}/files/{slug}/attachments/{n}`
+
+Serves the bytes of the ticket's attachment at index `n`. Only regular files ending in `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` are served. Others return 403.
+
+### `GET /api/boards/{id}/progress?caption=<caption>`
+
+Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added" }]`. `index` is the attachment's index for the route above. `caption` keeps only those with that caption, ignoring case.
+
+### `GET /api/boards/{id}/labs`
+
+Lists the board's valid [labs](/guide/board-files#labs), sorted by name. Returns `[]` when there's no `.board/labs/`.
+
+### `POST /api/boards/{id}/labs/{name}/run`
+
+Runs a lab: `{ "values": { "<param>": <value> }, "session_id": 7 }`. Missing values take the param's `default`. The server checks each value against its param and quotes it into the command, then queues a job named `lab:<name>` with the lab's `resource` and `shots` as its artifacts. With `session_id`, it runs in that session's sandbox (409 if it isn't running); otherwise at the board's checkout. Returns 201 with the job, 400 for a bad value, 404 for an unknown lab, or 429 past the board's `max_jobs_per_hour`.
+
+### `GET /api/jobs/{id}/outputs/{n}`
+
+Serves the job's output at index `n` of its `outputs`, with the same image-only rule as attachments.
+
+The routes in this section answer 404 for a board that keeps no `.board/` files.
+
 ## Push notifications
 
 See [Mobile](/guide/mobile#notifications). A subscription is one browser's registration with its push service, identified by its `endpoint` URL.
