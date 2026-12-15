@@ -44,9 +44,11 @@ var Registry = []Harness{
 		// Antigravity's nested terminal sandbox (sbox) breaks inside kanban's
 		// bwrap and cuts off localhost access; agy v1.5.7+ defaults agentMode
 		// to "auto" (which forces the sandbox on), so override both for the
-		// session without modifying the user's saved settings.json.
+		// session without modifying the user's saved settings.json. Pass
+		// --dangerously-skip-permissions so agy does not stall on shell
+		// command approval prompts while running in accept-edits mode.
 		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
-		PTYCommand:        []string{"agy", "--settings", `{"agentMode":"accept-edits","enableTerminalSandbox":false}`},
+		PTYCommand:        []string{"agy", "--settings", `{"agentMode":"accept-edits","enableTerminalSandbox":false}`, "--dangerously-skip-permissions"},
 		CommitMsgTemplate: ``,
 	},
 }

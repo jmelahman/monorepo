@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,8 @@ func TestAgyHarnessRegistered(t *testing.T) {
 	}
 	if settings.AgentMode == "auto" {
 		t.Errorf("agentMode = %q; must not be \"auto\" (auto forces the nested sandbox on)", settings.AgentMode)
+	}
+	if !slices.Contains(h.PTYCommand, "--dangerously-skip-permissions") {
+		t.Errorf("PTYCommand = %v; want --dangerously-skip-permissions", h.PTYCommand)
 	}
 }
