@@ -1,9 +1,18 @@
 {
   "title": "Finish M1's removals",
-  "column": "Ready",
-  "rank": 3,
+  "column": "Review",
+  "rank": 4,
   "lane": "Core",
   "body": "The plan's M1 removes what doesn't serve game development: internal/previews, internal/releases, internal/buildcop, GitHub PR auto-move, internal/metrics plus deploy/ Prometheus, internal/mcp and .mcp.json registration, the Docker build files and devcontainer images. Check what's left, remove it with its tests, UI and docs, and list anything you think should stay for the user to decide.",
+  "needs_user": {
+    "question": "With auto-move gone, the server polls every board's PRs for badges and there's no way to turn it off. I recommend adding an off switch (default on). Which?",
+    "options": [
+      "Add an off switch",
+      "Keep it as is",
+      "Drop PR tracking entirely"
+    ],
+    "asked": "2026-12-15T16:15:02Z"
+  },
   "notes": [
     {
       "at": "2026-12-15T14:46:05Z",
@@ -14,6 +23,11 @@
       "at": "2026-12-15T15:09:33Z",
       "author": "worker",
       "text": "M1 removals, branch kanban/agentic-kanban/finish-m1-s-removals (worktree finish-m1-s-removals). 5 commits, not pushed.\n\nALREADY GONE (earlier commits 72f8a2ac, b2f42e6a, 2ceb2753, 6d2df5dc): internal/previews, internal/releases + Releases tab, internal/buildcop, internal/metrics + deploy/ Prometheus (deploy/ holds only systemd/kanban.service), internal/mcp + docs/reference/mcp.md, Dockerfile/compose/.dockerignore/docker-bake/build/devcontainer.\n\nREMOVED NOW:\n- d54cb03c ci: .github/workflows/test.yml (image-smoke job that still built the deleted Dockerfile, so CI was broken) + README badge; .secretsignore (only listed the deleted devcontainer known_hosts files); desktop offline page said \"docker compose up -d\", now \"kanban serve\"; stale Dockerfile/.dockerignore comments.\n- 84a88f12 refactor!: GitHub PR auto-move. The poller no longer moves tickets or stops the session when a PR merges. Config keys github.auto_move/draft_column/review_column/done_column/closed_column removed (old values are just ignored, the TOML parse isn't strict). Docs (configuration.md, cli.md, README, docs/index.md, kanban-init skill) updated.\n- 7609e9e3 docs: configuration.md still linked /reference/mcp#config and named MCP; also 2 code comments.\n- 66ac69f2 chore: health test checked a \"docker\" field; an error-log comment said `docker logs`.\n\nNEEDS A DECISION:\n1. PR tracking (I kept it). The poller still records each session's PR number/state/title for the PR badge, the PR detail panel (GET .../pr, FetchPRDetail) and `ticket info`. M1 only names auto-move. auto_move used to be the poller's on/off switch (default on), so now it polls on every board with a repo and no way to turn it off. Options: drop PR tracking entirely, or add an off switch.\n2. web/tests/e2e Docker gating (left as is). 6 session specs skip unless a Docker daemon answers, global-setup pulls lahmanja/kanban-devcontainer, and monorepo-project-dir.spec uses `docker exec` into a session container. Sessions are bwrap now, so these specs are dead or wrong. Fixing them means porting them to bwrap, which isn't a removal.\n3. Kept on purpose: .mcp.json Playwright entry + AGENTS.md \"Playwright MCP\" section (not internal/mcp); release.yml's ghcr.io/jmelahman/devcontainer CI container (the monorepo-wide CI image, not kanban's session image); GitHub Releases links in install docs (binary downloads); BoardKindBuildCop / api.md \"buildcop\" board kind (describes rows that shipped migrations wrote); jsonc's devcontainer.json wording (generic JSONC parser).\n\nVERIFIED: go test ./... passes, gofmt clean. web: typecheck, lint (0 errors) and format:check pass; desktop format:check passes. pre-commit hooks ran on every commit. No screenshot: the only web change was a code comment.\nFINDING: cmd/server TestJobCLI fails when run inside a kanban session because it inherits KANBAN_BOARD_ID (`job list` filters by it). It fails the same way on a clean HEAD. I committed with `env -u KANBAN_BOARD_ID` so the hooks still ran. Worth having the test's TestMain unset it (see REGRESSIONS.md \"Tests inherit the developer's kanban user config\")."
+    },
+    {
+      "at": "2026-12-15T16:14:34Z",
+      "author": "director",
+      "text": "Root director review: passes. Most of M1 was already gone; this branch removes GitHub PR auto-move and its config keys (breaking, marked refactor!), the broken Docker image-smoke CI job, and the dead MCP doc link. go test, typecheck, lint pass. Kept on purpose, with reasons: the Playwright MCP entry, the monorepo CI container, GitHub Releases links, the buildcop board kind. Merge this before the CLI docs branch, which needs its link fix. Open decision: PR tracking (asked below). Docker-gated e2e specs go to a follow-up ticket."
     }
   ],
   "history": [
@@ -29,8 +43,20 @@
       "kind": "moved",
       "from": "Backlog",
       "to": "Ready"
+    },
+    {
+      "at": "2026-12-15T16:14:34Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Ready",
+      "to": "Review"
+    },
+    {
+      "at": "2026-12-15T16:15:02Z",
+      "actor": "director",
+      "kind": "asked"
     }
   ],
   "created": "2026-12-15T14:45:05Z",
-  "updated": "2026-12-15T15:09:33Z"
+  "updated": "2026-12-15T16:15:02Z"
 }

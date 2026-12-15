@@ -1,0 +1,88 @@
+{
+  "title": "Keep focus, go fullscreen and grow the input in the director pane",
+  "column": "Review",
+  "rank": 9,
+  "lane": "Studio",
+  "body": "**Why:** the user talks to the director through this pane, and three things make it hard (user's report, 2026-12-15):\n1. Focus is lost when a director update arrives, so typing gets interrupted.\n2. There's no way to make the pane fullscreen.\n3. The input doesn't grow: a long message overflows and is clipped, so most of it can't be seen while writing.\n\n**What:** in the web studio's director pane (find it from web/src: the director chat/terminal component used by the studio and PhoneStudio):\n- Incoming updates must not move focus or the caret out of the input, nor scroll the user away while they read older messages (stick to bottom only when already at the bottom).\n- A fullscreen toggle (button plus a key, Esc leaves), remembered per device like other view state.\n- The input grows with its content up to about half the pane, then scrolls inside; Enter/Shift+Enter behave as today.\n\n**Done when:** an e2e spec (or extended existing one) proves: typing while an update arrives keeps focus and text; a 30-line message is fully visible/scrollable in the input; fullscreen toggles and survives reload. Screenshots of the dev app (normal, fullscreen, long message) attached. typecheck, lint, format pass.",
+  "needs_user": {
+    "question": "The fullscreen choices are taste calls. I recommend keeping the worker's defaults: Ctrl+Shift+F, fullscreen inside the studio with the top nav kept, and Esc ignored while typing in the terminal, since Esc interrupts Claude Code there. Keep them?",
+    "options": [
+      "Keep the defaults",
+      "Esc should always exit fullscreen",
+      "Use browser fullscreen (hide the nav)",
+      "I'll say what to change"
+    ],
+    "asked": "2026-12-15T16:31:16Z"
+  },
+  "notes": [
+    {
+      "at": "2026-12-15T16:30:36Z",
+      "author": "worker",
+      "text": "test"
+    },
+    {
+      "at": "2026-12-15T16:30:50Z",
+      "author": "worker",
+      "text": "Done on branch kanban/agentic-kanban/keep-focus-go-fullscreen-and-grow-the-input-in-the-director-pane, commit dd41b6b4. (Ignore the earlier 'test' note: I sent it by mistake.)\n\nWhat changed:\n- Fullscreen: Ctrl+Shift+F (rebindable, Settings → shortcuts) toggles the director pane fullscreen and opens the pane if it's hidden. Maximize/Restore still work, and their tooltip shows the key. Esc leaves fullscreen. Each browser remembers the state (localStorage studio.director.maximized).\n- Input growth: the phone composer grows with its text up to half the screen, then scrolls inside. Enter sends and Shift+Enter adds a newline, as before. This is a new useAutoGrow hook.\n- Focus: since dd8e21c1 the desktop pane is the director's live terminal, not a chat box. Updates and new questions already left its focus and caret alone, and the e2e spec now proves it. There's no auto-scrolling message list left on desktop, so there was nothing to fix there. Terminal scrollback is ghostty's own.\n- docs/guide/director.md: rewrote 'In the web UI', which still described the old drawer. AGENTS.md: added KANBAN_E2E_CHROMIUM, needed for e2e on NixOS.\n\nVerified:\n- New web/tests/e2e/director-pane.spec.ts, 3 tests, passing on two runs (--repeat-each=2). Covers: typing in the terminal survives output and an arriving needs-you question; fullscreen by key and button, surviving reload, with Esc inside the terminal ignored and Esc outside it exiting; a 30-line phone message caps at half the screen, can be scrolled to line 30, keeps focus through a log update, and sends.\n- typecheck, lint (no new warnings), format:check, prek hooks on commit.\n- go test ./... passes. It needs the session's KANBAN_* env vars unset: TestJobCLI fails with them set at HEAD too, with no Go changes from me.\n- Screenshots attached (group v1).\n\nYour call:\n1. Esc is ignored while typing in the terminal, because Esc interrupts Claude Code. The alternative is Esc always exiting fullscreen.\n2. Fullscreen fills the studio area and keeps the top nav, rather than using browser fullscreen.\n3. The buttons stay labelled Maximize/Restore, not 'Fullscreen'.\n4. The key is Ctrl+Shift+F, since plain F is session fullscreen and is skipped while typing."
+    },
+    {
+      "at": "2026-12-15T16:30:55Z",
+      "author": "worker",
+      "text": "Correction: I couldn't attach the screenshots ('ticket not found' from the worktree, read-only .board with --root). They are saved under ~/.cache/kanban-shots/director-pane/: normal.png (normal pane; typing kept focus through live updates), fullscreen.png (fullscreen via Ctrl+Shift+F) and phone-long-message.png (30-line message capped at half the screen, scrolled to the end)."
+    },
+    {
+      "at": "2026-12-15T16:31:16Z",
+      "author": "director",
+      "text": "Root director review: passes. dd41b6b4 adds Ctrl+Shift+F fullscreen for the director pane (it opens the pane if hidden, survives a reload, and Esc outside the terminal exits) and makes the phone composer grow up to half the screen. Focus: the desktop pane is now the live terminal, and the new e2e spec proves typing survives streamed output and an arriving question. The 3 e2e tests pass on repeat, typecheck, lint and format pass, and the director guide was rewritten to match the terminal pane. Screenshots are in v1. Four taste calls are open as a question. Added to the merge batch."
+    }
+  ],
+  "attachments": [
+    {
+      "path": "/home/jamison/.cache/kanban-shots/director-pane/normal.png",
+      "caption": "Desktop director pane: typing at the prompt keeps focus while updates stream in",
+      "group": "v1",
+      "added": "2026-12-15T16:31:16Z"
+    },
+    {
+      "path": "/home/jamison/.cache/kanban-shots/director-pane/fullscreen.png",
+      "caption": "Director pane fullscreen (Ctrl+Shift+F or Maximize)",
+      "group": "v1",
+      "added": "2026-12-15T16:31:16Z"
+    },
+    {
+      "path": "/home/jamison/.cache/kanban-shots/director-pane/phone-long-message.png",
+      "caption": "Phone composer: a 30-line message grows to half the screen, then scrolls",
+      "group": "v1",
+      "added": "2026-12-15T16:31:16Z"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-15T16:14:56Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Ready"
+    },
+    {
+      "at": "2026-12-15T16:15:29Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Ready",
+      "to": "Doing"
+    },
+    {
+      "at": "2026-12-15T16:31:16Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Doing",
+      "to": "Review"
+    },
+    {
+      "at": "2026-12-15T16:31:16Z",
+      "actor": "director",
+      "kind": "asked"
+    }
+  ],
+  "created": "2026-12-15T16:14:56Z",
+  "updated": "2026-12-15T16:31:16Z"
+}

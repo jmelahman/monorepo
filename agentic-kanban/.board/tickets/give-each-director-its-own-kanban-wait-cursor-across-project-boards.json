@@ -1,0 +1,38 @@
+{
+  "title": "Give each director its own kanban wait cursor across project boards",
+  "column": "Doing",
+  "rank": 2,
+  "lane": "Core",
+  "body": "**Why:** `kanban wait` keeps its \"already seen\" position per consumer, defaulting to $KANBAN_ACTOR, which is `director` for every board's director. The root director and the board 28/30 directors shared one cursor: they stole each other's events, and old events were replayed. Even with `--consumer root-director`, a wait that returned on one board's event later replayed another board's already-delivered events, so the cursor for the other boards doesn't seem to advance.\n\n**What:** make the default consumer unique per director (e.g. include the board id), and make a multi-board wait advance every board's cursor it delivered from.\n\n**Done when:** an integration test with a root board and a project board shows two directors each see every event exactly once, and a wait never replays an event it already printed; docs for wait updated.",
+  "notes": [
+    {
+      "at": "2026-12-15T16:32:39Z",
+      "author": "worker",
+      "text": "Cause: cmd/server/director_cli.go (wait) defaulted --consumer to $KANBAN_ACTOR, 'director' for every board, and activity cursors are keyed by (board, consumer) (internal/activity/activity.go cursorKey). So the root director (waiting on KANBAN_PROJECT_BOARDS too) and each project director shared the project boards' cursors and stole events. Replays: cursors only moved on Commit after the reply was sent, so two waits by one consumer running at once (a second background wait) both returned the same batch. WaitBoards also kept a per-request cursor snapshot. Changed: default consumer is $KANBAN_ACTOR@\u003cboard\u003e (session-\u003cid\u003e in a worker session) via activity.Consumer; directorStart/directorAgent Mark the same name. New Feed.Take claims returned entries at once and rolls back only if the reply isn't delivered; WaitBoards rereads committed cursors every pass and moves empty boards to now. Docs: cli.md wait, api.md wait. REGRESSIONS.md entry added. Verified: new cmd/server/wait_cli_integration_test.go (root + project board, two directors via the real CLI and server: each event exactly once, no replays, concurrent waits split an event); it fails on the old code. Plus an activity unit test for Take. go test ./... passes, gofmt clean. Also TestJobCLI now clears inherited KANBAN_BOARD_ID/SESSION_ID. Branch: kanban/agentic-kanban/give-each-director-its-own-kanban-wait-cursor-across-project-boards, commit c7c0c8fa."
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-15T16:14:56Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T16:25:54Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Ready"
+    },
+    {
+      "at": "2026-12-15T16:26:11Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Ready",
+      "to": "Doing"
+    }
+  ],
+  "created": "2026-12-15T16:14:56Z",
+  "updated": "2026-12-15T16:32:39Z"
+}

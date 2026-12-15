@@ -1,0 +1,24 @@
+{
+  "title": "Make the lab's Render 2 variants button queue both jobs",
+  "column": "Doing",
+  "rank": 3,
+  "lane": "Studio",
+  "body": "Found by the CLI docs worker: the lab UI's \"Render 2 variants\" button queues only one job. Fix it so each variant gets its job, with a test (unit or e2e on a temp server) that counts the queued jobs.",
+  "history": [
+    {
+      "at": "2026-12-15T16:14:56Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T16:31:32Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "Doing"
+    }
+  ],
+  "created": "2026-12-15T16:14:56Z",
+  "updated": "2026-12-15T16:31:32Z"
+}

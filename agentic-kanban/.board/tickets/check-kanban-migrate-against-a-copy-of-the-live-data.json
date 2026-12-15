@@ -1,9 +1,17 @@
 {
   "title": "Check kanban migrate against a copy of the live data",
-  "column": "Ready",
-  "rank": 2,
+  "column": "Review",
+  "rank": 3,
   "lane": "Core",
   "body": "Run `kanban migrate` on a copy of ~/.local/share/kanban (never the original) into temp .board folders, and diff ticket counts and fields against the SQLite source. Fix what's lost.",
+  "needs_user": {
+    "question": "Should session data (branches, PR links) move into .board/ once SQLite goes? I recommend leaving it until SQLite is actually retired.",
+    "options": [
+      "Leave it for now",
+      "Plan it now"
+    ],
+    "asked": "2026-12-15T16:15:02Z"
+  },
   "notes": [
     {
       "at": "2026-12-15T14:46:05Z",
@@ -19,6 +27,11 @@
       "at": "2026-12-15T15:01:52Z",
       "author": "director",
       "text": "Reviewed: there is no migrate command. The real path, filesync adopt on serve, carries all 43 repo-board tickets with every field it has. Two losses (creation time and archive time) are fixed with an integration test and a docs line (dc68373f). The TestJobCLI env leak the worker hit is already fixed on the Projects-section branch (ca8f1cac, kanbantest.IsolateEnv), so it doesn't need its own ticket. Ready to merge."
+    },
+    {
+      "at": "2026-12-15T16:14:34Z",
+      "author": "director",
+      "text": "Root director: moved to Review per the review above (dc68373f, ready to merge)."
     }
   ],
   "history": [
@@ -34,8 +47,20 @@
       "kind": "moved",
       "from": "Backlog",
       "to": "Ready"
+    },
+    {
+      "at": "2026-12-15T16:14:34Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Ready",
+      "to": "Review"
+    },
+    {
+      "at": "2026-12-15T16:15:02Z",
+      "actor": "director",
+      "kind": "asked"
     }
   ],
   "created": "2026-12-15T14:45:05Z",
-  "updated": "2026-12-15T15:01:52Z"
+  "updated": "2026-12-15T16:15:02Z"
 }
