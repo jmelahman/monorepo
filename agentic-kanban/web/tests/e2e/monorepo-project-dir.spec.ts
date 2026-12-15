@@ -3,11 +3,13 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import { api, waitForSession, isAttachable, type Session } from "./fixtures/api";
-import { DOCKER_AVAILABLE } from "./fixtures/docker";
 import { containerExec, createMonorepo } from "./fixtures/repo";
 import { mountRootFromConfig } from "./fixtures/seed";
 
-test.skip(!DOCKER_AVAILABLE, "requires a reachable docker daemon");
+// Written for Docker session containers. Sessions run in a bubblewrap
+// sandbox now, and starting one launches the real agent CLI, so this stays
+// off until it is ported.
+test.fixme(true, "sessions run under bwrap, not Docker: port this spec");
 
 const PROJECT_DIR = "services/api";
 

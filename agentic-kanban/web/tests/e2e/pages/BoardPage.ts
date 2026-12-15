@@ -14,10 +14,9 @@ export class BoardPage {
   async goto(boardId: number) {
     await this.page.addInitScript((id) => {
       localStorage.setItem("kanban.activeBoardId", String(id));
-      // The studio is the default view; these specs drive the board.
-      localStorage.setItem("app.view", "board");
     }, boardId);
-    await this.page.goto("/");
+    // The studio is the default view and only `?view=` opens the board.
+    await this.page.goto("/?view=board");
   }
 
   async reload() {

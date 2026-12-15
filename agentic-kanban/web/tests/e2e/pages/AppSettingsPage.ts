@@ -22,16 +22,9 @@ export class AppSettingsPage {
 
   async open() {
     await this.page.goto("/");
-    // At phone width the header collapses its buttons into a menu.
-    const menu = this.page.getByRole("button", { name: "Menu" });
-    const direct = this.page.getByRole("button", { name: "App settings" });
-    await expect(menu.or(direct).first()).toBeVisible();
-    if (await direct.isVisible()) {
-      await direct.click();
-    } else {
-      await menu.click();
-      await this.page.getByRole("menuitem", { name: "App settings" }).click();
-    }
+    // The studio header (and the phone's director header) carries it.
+    await this.page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(this.dialog).toBeVisible();
   }
 
   async openTab(name: "general" | "appearance" | "notifications" | "shortcuts") {

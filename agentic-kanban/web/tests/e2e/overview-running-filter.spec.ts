@@ -1,9 +1,11 @@
 import { api, isAttachable, waitForSession } from "./fixtures/api";
-import { DOCKER_AVAILABLE } from "./fixtures/docker";
 import { test } from "./fixtures/seed";
 import { OverviewPage } from "./pages/OverviewPage";
 
-test.skip(!DOCKER_AVAILABLE, "requires a reachable docker daemon");
+// Written for Docker session containers. Sessions run in a bubblewrap
+// sandbox now, and starting one launches the real agent CLI, so this stays
+// off until it is ported.
+test.fixme(true, "sessions run under bwrap, not Docker: port this spec");
 
 // The no-session half of the tree filter lives in overview-board-tree.spec.ts;
 // this covers the half that needs a real container: a running ticket stays

@@ -34,8 +34,9 @@ export class OverviewPage {
     };
   }
 
-  // Force the Overview view on and wipe every overview localStorage key so
-  // each test starts from a known layout. The seed fixture creates a fresh
+  // Open the Overview view and wipe every overview localStorage key so
+  // each test starts from a known layout. The view comes from `?view=`: the
+  // app only remembers the studio, Progress and Labs views in localStorage. The seed fixture creates a fresh
   // board per test, so cross-test leakage is the only failure mode we have
   // to prevent. The init script gates on a sessionStorage flag so it runs
   // exactly once per page session — otherwise `page.reload()` would wipe
@@ -44,18 +45,16 @@ export class OverviewPage {
     await this.page.addInitScript((keys) => {
       if (sessionStorage.getItem("__overview_test_init") === "1") return;
       sessionStorage.setItem("__overview_test_init", "1");
-      localStorage.setItem("app.view", "overview");
       for (const k of keys) localStorage.removeItem(k);
     }, STORAGE_KEYS);
-    await this.page.goto("/");
+    await this.page.goto("/?view=overview");
     await this.waitForReady();
   }
 
   // Land on the link a tapped notification opens when no window exists. It
-  // starts from the board view on purpose: the link itself has to bring the
-  // overview up. No ready wait, since the page goes straight to the session.
+  // carries no view on purpose: the link itself has to bring the session up.
+  // No ready wait, since the page goes straight to the session.
   async gotoTicketLink(boardId: number, ticketId: number) {
-    await this.page.addInitScript(() => localStorage.setItem("app.view", "board"));
     await this.page.goto(`/?board=${boardId}&ticket=${ticketId}`);
   }
 

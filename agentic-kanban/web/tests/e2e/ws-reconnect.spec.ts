@@ -1,8 +1,10 @@
 import { api, waitForSession, isAttachable } from "./fixtures/api";
-import { DOCKER_AVAILABLE } from "./fixtures/docker";
 import { test, expect } from "./fixtures/seed";
 
-test.skip(!DOCKER_AVAILABLE, "requires a reachable docker daemon");
+// Written for Docker session containers. Sessions run in a bubblewrap
+// sandbox now, and starting one launches the real agent CLI, so this stays
+// off until it is ported.
+test.fixme(true, "sessions run under bwrap, not Docker: port this spec");
 
 // Server-contract test for the broker's ring-buffer replay. Frontend
 // auto-reconnect for terminal WS is a known gap (PtyTerminal.tsx:89 just

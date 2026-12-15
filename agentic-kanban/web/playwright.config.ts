@@ -7,8 +7,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // E2E suite for terminal session loading. Spins up the real Go backend
 // against an in-memory SQLite DB and the Vite dev server, then drives
-// the UI through Chromium. Container session ops are real — first run
-// pulls `lahmanja/kanban-devcontainer:latest` (see global-setup.ts).
+// the UI through Chromium.
 
 // Not the app's default 7474: reuseExistingServer would adopt a kanban already
 // running there, and the specs would create boards on its real database.
@@ -55,7 +54,6 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: process.env.CI ? "list" : [["list"], ["html", { open: "never" }]],
-  globalSetup: "./tests/e2e/global-setup.ts",
   timeout: 90_000,
   expect: { timeout: 15_000 },
   use: {
