@@ -11,6 +11,13 @@
     ],
     "asked": "2026-12-15T14:47:51Z"
   },
+  "notes": [
+    {
+      "at": "2026-12-15T16:15:38Z",
+      "author": "director",
+      "text": "Board 30's own director is now paused (it lost write access to .board/ at about 14:54), so the root director has taken over agentic-kanban: board brought up to date, 6 tickets in Review, 2 workers started. Veloverse's director still runs; root only watches it."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-15T14:47:44Z",
@@ -25,5 +32,5 @@
     }
   ],
   "created": "2026-12-15T14:47:44Z",
-  "updated": "2026-12-15T14:47:51Z"
+  "updated": "2026-12-15T16:15:38Z"
 }
