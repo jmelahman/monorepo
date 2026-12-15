@@ -87,6 +87,7 @@ export function BoardTree({
   onNewTicket,
   onCollapseSidebar,
   hasPanels = false,
+  repo,
 }: {
   onOpenTicket: OpenTicketFn;
   openTicketIds: ReadonlySet<number>;
@@ -95,6 +96,9 @@ export function BoardTree({
   // True when tickets open as panels beside the tree (desktop). Enables the
   // "open only" filter, which is meaningless when a ticket replaces the tree.
   hasPanels?: boolean;
+  // A repo's root board: show only that repo's boards, as its projects, each
+  // named by its directory. Unset shows every board by name.
+  repo?: Board | null;
 }) {
   const qc = useQueryClient();
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
@@ -175,7 +179,9 @@ export function BoardTree({
   // board above arrives. A board whose fetch failed can't be judged, so it
   // stays listed rather than vanishing.
   const firstPending = structures.findIndex((q) => q.isPending);
+  const outOfRepo = (index: number) => repo != null && boards[index]?.repo_path !== repo.repo_path;
   const boardHidden = (index: number) => {
+    if (outOfRepo(index)) return true;
     if (!filtering) return false;
     if (firstPending >= 0 && index >= firstPending) return true;
     const st = structures[index]?.data;
@@ -190,7 +196,9 @@ export function BoardTree({
 
   const header = (
     <div className="sticky top-0 z-(--z-raised) flex items-center border-b border-border bg-bg px-3 py-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">Boards</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+        {repo ? "Projects" : "Boards"}
+      </h2>
       <button
         type="button"
         onClick={onNewTicket}
@@ -274,7 +282,7 @@ export function BoardTree({
             <BoardNode
               key={b.id}
               boardId={b.id}
-              boardName={b.name}
+              boardName={repo ? b.project_dir || b.name : b.name}
               structure={structures[i]?.data}
               collapsed={collapsed.has(b.id)}
               matches={filtering ? matches : null}

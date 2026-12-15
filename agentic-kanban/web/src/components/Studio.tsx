@@ -33,16 +33,20 @@ function writeJSON(key: string, value: unknown) {
   }
 }
 
-// directorBoard picks whose director the studio talks to: the one the user
-// chose, else the repo-root board (the monorepo's), else the first with a repo.
-function directorBoard(boards: Board[], chosen: number | null): Board | null {
+// directors are the boards that run a director: each repo's root board, which
+// also runs the boards in that repo's project directories, or each board of a
+// repo that has no root board.
+function directors(boards: Board[]): Board[] {
   const withRepo = boards.filter((b) => b.repo_path);
-  return (
-    withRepo.find((b) => b.id === chosen) ??
-    withRepo.find((b) => !b.project_dir) ??
-    withRepo[0] ??
-    null
+  return withRepo.filter(
+    (b) => !b.project_dir || !withRepo.some((o) => o.repo_path === b.repo_path && !o.project_dir),
   );
+}
+
+// directorBoard picks whose director the studio talks to: the one the user
+// chose, else a repo-root board (the monorepo's), else the first.
+function directorBoard(all: Board[], chosen: number | null): Board | null {
+  return all.find((b) => b.id === chosen) ?? all.find((b) => !b.project_dir) ?? all[0] ?? null;
 }
 
 // Studio is the main desktop view in three panels: the director, an overview
@@ -74,8 +78,8 @@ function DesktopStudio() {
   }, [openRequest]);
 
   const boards = boardsQ.data ?? [];
-  const director = directorBoard(boards, chosen);
-  const withRepo = boards.filter((b) => b.repo_path);
+  const withDirector = directors(boards);
+  const director = directorBoard(withDirector, chosen);
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
   const openIds = useMemo(() => new Set(shown ? [shown.ticketId] : []), [shown]);
@@ -91,14 +95,14 @@ function DesktopStudio() {
             <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
               <span className="font-mono text-xs uppercase tracking-wider">Director</span>
               <DirectorAgentSwitch boardId={director.id} />
-              {withRepo.length > 1 && (
+              {withDirector.length > 1 && (
                 <select
                   aria-label="Whose director"
                   className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs"
                   value={director.id}
                   onChange={(e) => setChosen(Number(e.target.value))}
                 >
-                  {withRepo.map((b) => (
+                  {withDirector.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name}
                     </option>
@@ -126,6 +130,7 @@ function DesktopStudio() {
           onOpenTicket={(boardId, ticketId) => setActive({ boardId, ticketId })}
           openTicketIds={openIds}
           onNewTicket={() => setNewTicketOpen(true)}
+          repo={director?.project_dir === "" ? director : null}
         />
       </aside>
       <section aria-label="Ticket" className="min-w-0 flex-1">

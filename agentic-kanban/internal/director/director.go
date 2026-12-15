@@ -176,11 +176,11 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 	if !d.cfg.Sessions.AgentRunning(ptyID(boardID)) {
 		h := harness.Get(st.agent())
 		d.findAgy(boardID, &st)
-		cmd, err := d.command(h, &st, fb)
+		projects, dirs := d.projects(ctx, b)
+		cmd, err := d.command(h, &st, fb, projects)
 		if err != nil {
 			return nil, err
 		}
-		projects, dirs := d.projects(ctx, b)
 		env := map[string]string{
 			"KANBAN_BOARD_ID": strconv.FormatInt(boardID, 10),
 			"KANBAN_API_URL":  d.cfg.APIBase,
@@ -227,28 +227,33 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 // allowed tools, or Antigravity, which has no system prompt flag, with the
 // skill ahead of its first prompt. Antigravity approves its own tool calls;
 // the sandbox still lets it write only the board.
-func (d *Director) command(h harness.Harness, st *State, fb *board.Board) ([]string, error) {
+func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
 	brief, err := skills.Body("director")
 	if err != nil {
 		return nil, err
+	}
+	start, resume := startPrompt, resumePrompt
+	if note := projectsNote(projects); note != "" {
+		start += " " + note
+		resume += " " + note
 	}
 	cmd := append([]string(nil), h.PTYCommand...)
 	if h.ID == "agy" {
 		cmd = append(cmd, "--mode", "auto")
 		if st.AgyConversationID != "" && harness.AgyConversation(st.AgyConversationID) != "" {
-			return append(cmd, "--conversation", st.AgyConversationID, "-i", resumePrompt), nil
+			return append(cmd, "--conversation", st.AgyConversationID, "-i", resume), nil
 		}
 		st.AgyConversationID = ""
-		return append(cmd, "-i", brief+"\n\n"+startPrompt), nil
+		return append(cmd, "-i", brief+"\n\n"+start), nil
 	}
 	if h.ID != "claude" {
 		return nil, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
 	}
 	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
-		cmd = append(cmd, resumePrompt, "--resume", st.ClaudeSessionID)
+		cmd = append(cmd, resume, "--resume", st.ClaudeSessionID)
 	} else {
 		st.ClaudeSessionID = newUUID()
-		cmd = append(cmd, startPrompt, "--session-id", st.ClaudeSessionID)
+		cmd = append(cmd, start, "--session-id", st.ClaudeSessionID)
 	}
 	cmd = append(cmd, "--append-system-prompt", brief, "--allowedTools")
 	cmd = append(cmd, baseTools...)
@@ -376,7 +381,7 @@ func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	}
 	// The prompts the server starts it with aren't the user's words.
 	return slices.DeleteFunc(turns, func(t harness.Turn) bool {
-		return t.Role == "user" && (t.Text == startPrompt || t.Text == resumePrompt)
+		return t.Role == "user" && (strings.HasPrefix(t.Text, startPrompt) || strings.HasPrefix(t.Text, resumePrompt))
 	}), nil
 }
 
@@ -552,4 +557,18 @@ func (d *Director) projects(ctx context.Context, b *db.Board) ([]db.Board, []str
 		dirs = append(dirs, filepath.Join(root, board.Dir))
 	}
 	return out, dirs
+}
+
+// projectsNote tells a director which project boards it runs besides its own,
+// in its start and resume prompts, so a restart that adds one isn't missed.
+func projectsNote(projects []db.Board) string {
+	if len(projects) == 0 {
+		return ""
+	}
+	parts := make([]string, len(projects))
+	for i, p := range projects {
+		parts[i] = fmt.Sprintf("%s (board %d, %s/.board/)", p.ProjectDir, p.ID, p.ProjectDir)
+	}
+	return "You also direct these projects' boards: " + strings.Join(parts, ", ") +
+		". Read each one's brief and board too; see \"Projects\" in your skill."
 }
