@@ -1,10 +1,9 @@
 """The golden ride: the whole world plan as one level, with its roads carved in.
 
-The plan (OC_PLAN) is either make_chain.py's hub and islands, the default since 12 Nov, or
-make_world.py's single island (OC_PLAN=/workspace/ue/world_gen/world, the 165 km ring). A chain
-plan has a world.json, which gives its size, and its own biome weights; the single island's
-come from make_world. This lays the plan out for Unreal at 4065 samples a side (32 x 32
-landscape components): 7 m a sample for the 28 km chain, 14 m for the 57 km island. The plan's
+The plan (OC_PLAN) is make_chain.py's hub and islands: its world.json gives the size, and its
+weights.npz the biome weights. (make_world.py's single island, the plan before 12 Nov, is in
+scripts/archive and no longer builds here.) This lays the plan out for Unreal at 4065 samples a
+side (32 x 32 landscape components): 7 m a sample for the 28 km chain. The plan's
 roads are carved in as a bike path, except where they cross the sea on a bridge. They come from
 road_network (since 27 Nov): each road of make_chain's graph is meshed once, from junction to
 junction, and each junction is one planar pad with curbs that its rides cross on smooth
@@ -40,7 +39,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import city as city_plan
 import make_chain as mc
 import make_island as mi
-import make_world as mw
 import road_mesh
 import road_network
 import shapely
@@ -59,16 +57,18 @@ PATH_HALF = 1.2
 RIDE_LANE = 0.70
 
 PLAN = os.environ.get("OC_PLAN", "/workspace/ue/world_gen/hub")
-# make_chain.py's world.json, or None for make_world.py's single island.
+# make_chain.py's world.json.
 _WORLD = Path(PLAN, "world.json")
-CHAIN = json.loads(_WORLD.read_text()) if _WORLD.exists() else None
-OUT = os.environ.get("OC_RIDE_OUT", "/workspace/ue/world_gen/" + ("ride_hub" if CHAIN else "ride"))
+if not _WORLD.exists():
+    sys.exit(f"no {_WORLD}: run make_chain.py first (OC_PLAN names its output)")
+CHAIN = json.loads(_WORLD.read_text())
+OUT = os.environ.get("OC_RIDE_OUT", "/workspace/ue/world_gen/ride_hub")
 # Components of 127 quads, plus one. 8129 (7 m) lost the GPU on 11 Nov: the editor's
 # ChangeGridSize on 64 x 64 components sat 8 minutes on one frame with 7.5 GB free, then
 # VK_ERROR_DEVICE_LOST. 4065 (32 x 32) built on 9 Nov, its grid step leaving 4.2 GB free.
 RES = int(os.environ.get("OC_RES", "4065"))
-EXTENT = CHAIN["extent_m"] if CHAIN else mw.EXTENT
-SPACING = EXTENT / (RES - 1)  # 7 m for the chain, 14 for the island
+EXTENT = CHAIN["extent_m"]
+SPACING = EXTENT / (RES - 1)  # 7 m
 # The ground flat beside the road. At 14 m a sample the climb's 3 m shoulder fell between
 # samples, so the bank rose over the road (11 Nov): it takes at least a sample's width.
 FLAT = max(mi.SHOULDER, SPACING * 1.1)
@@ -106,8 +106,8 @@ COVER_FAR, COVER_GAP = 6.0, 200
 PATH_SINK, PATH_SPREAD = 2.0, 1.7
 # The road's surface by stretch: asphalt near people, a compacted dirt path in the remote
 # country (the user, 11 Nov: "it should stay a path in the more remote regions").
-REMOTE = {"Mountain", "Heath", "Desert"}
-# On the chain a stretch is named for its island, with the harbour town and its farmland apart.
+REMOTE = {"The Moor", "Vael"}
+# A stretch is named for its island, with the harbour town and its farmland apart.
 CHAIN_NAMES = {
     "town": "Harbor",
     "meadow": "The Coast",
@@ -116,23 +116,11 @@ CHAIN_NAMES = {
     "mountain": "Vael",
     "snow": "Frostholm",
 }
-if CHAIN:
-    REMOTE = {"The Moor", "Vael"}
 # The mountain's stretches stay asphalt from either end until the road has climbed this far (m):
 # the dirt path starts with the climb, not at the shore (the user, 13 Nov: "keep an asphalt road
 # in Vael until the climb starts").
 PAVED_TO_CLIMB = {"Mountain", "Vael"}
 CLIMB_RISE = 20.0
-NAMES = {
-    "coast": "Coast",
-    "desert": "Desert",
-    "snow": "Snow",
-    "forest": "Forest",
-    "mountain": "Mountain",
-    "meadow": "Meadow",
-    "town": "Town",
-    "heath": "Heath",
-}
 
 
 def coords(idx):
@@ -150,15 +138,10 @@ class Plan:
         self.inland = (ndimage.distance_transform_edt(land) * self.spacing).astype(np.float32)
         gy, gx = np.gradient(self.h, self.spacing)
         self.slope = np.hypot(gx, gy).astype(np.float32)
-        self.w = None
-        # The harbour, m (make_chain's landmark); the old single island's town is its centre.
-        self.harbour = (0.0, 0.0)
-        if os.path.exists(f"{PLAN}/world.json"):
-            with open(f"{PLAN}/world.json") as f:
-                self.harbour = tuple(json.load(f).get("landmarks", {}).get("harbour", (0, 0)))
-        if CHAIN:
-            with np.load(f"{PLAN}/weights.npz") as f:
-                self.w = {k: f[k].astype(np.float32) for k in f.files}
+        # The harbour, m (make_chain's landmark).
+        self.harbour = tuple(CHAIN.get("landmarks", {}).get("harbour", (0, 0)))
+        with np.load(f"{PLAN}/weights.npz") as f:
+            self.w = {k: f[k].astype(np.float32) for k in f.files}
 
     def at(self, a, x, y, order=1):
         col = x / self.spacing + (self.res - 1) / 2
@@ -170,10 +153,7 @@ class Plan:
 
 def weights(plan, x, y):
     """Each biome's share of the ground at (x, y) m."""
-    if plan.w:
-        return {k: plan.at(v, x, y) for k, v in plan.w.items()}
-    mi.REGIONS = mw.REGIONS
-    return mi.region_weights(x / mw.K, y / mw.K)
+    return {k: plan.at(v, x, y) for k, v in plan.w.items()}
 
 
 # Rock benches (13 Nov, the AAA review: "terraces steep ground into benches so rock reads as
@@ -217,33 +197,20 @@ def ground(plan):
         base = plan.at(plan.h, x, y, order=3)
         slope = plan.at(plan.slope, x, y)
         h[rows] = base + detail(x, y, base, slope)
-        if plan.w:
-            extra_rock = plan.w.get("snow", plan.w.get("desert"))
-            rocky = plan.at(plan.w["mountain"], x, y) + (
-                plan.at(extra_rock, x, y) if extra_rock is not None else 0.0
-            )
-            rocky = rocky + 0.6 * plan.at(plan.w["heath"], x, y)
-            h[rows] += benches(x, y, base, slope, np.clip(rocky, 0, 1))
+        extra_rock = plan.w.get("snow", plan.w.get("desert"))
+        rocky = plan.at(plan.w["mountain"], x, y) + (
+            plan.at(extra_rock, x, y) if extra_rock is not None else 0.0
+        )
+        rocky = rocky + 0.6 * plan.at(plan.w["heath"], x, y)
+        h[rows] += benches(x, y, base, slope, np.clip(rocky, 0, 1))
     return h
 
 
 def plan_routes():
     """The plan's routes, the level's default first: [{"key", "title", "blurb", "xyz" (every 10
-    m), "bridges" ((first, last) indices into xyz)}]. make_chain.py writes them; make_world.py's
-    single island has one, its "ring"."""
+    m), "bridges" ((first, last) indices into xyz)}], as make_chain.py writes them."""
     with open(f"{PLAN}/roads.json") as f:
-        roads = json.load(f)
-    if "routes" in roads:
-        return roads["routes"]
-    return [
-        {
-            "key": "island",
-            "title": "The Ring",
-            "blurb": "Once round the island: coast, desert, forest, mountain and meadow.",
-            "xyz": roads["ring"],
-            "bridges": [],
-        }
-    ]
+        return json.load(f)["routes"]
 
 
 def covering(lines):
@@ -971,11 +938,8 @@ def stretches(plan, line):
     """The ring's biomes in order from its start: [(name, metres)], short runs merged."""
     x, y = line[::50, 0], line[::50, 1]
     w = weights(plan, x, y)
-    inland = plan.at(plan.inland, x, y)
     keys = list(w)
     best = np.array(keys)[np.argmax(np.stack([w[k] for k in keys]), axis=0)]
-    if not CHAIN:  # the chain's coast is every island's edge, so name the island instead
-        best = np.where(inland < 1200, "coast", best)
     runs = []
     for k in best:
         if runs and runs[-1][0] == k:
@@ -998,7 +962,7 @@ def stretches(plan, line):
             else:
                 merged.append(r)
         runs = merged
-    names = CHAIN_NAMES if CHAIN else NAMES
+    names = CHAIN_NAMES
     return [(names.get(k, k.title()), round(m)) for k, m in runs]
 
 
@@ -1472,7 +1436,7 @@ def ride_of(route, runs):
         "closed": True,
         "stretches": runs,
         # Rides start past the harbour (the island's coast), not in the town's bare ground.
-        "start": "Harbour" if CHAIN else "Coast",
+        "start": "Harbour",
     }
 
 
@@ -1882,7 +1846,7 @@ def network_export(net, plan):
         k0, k1 = e.span()
         return e.xyz[k0 : k1 + 1] if fwd else e.xyz[k0 : k1 + 1][::-1]
 
-    names_of = CHAIN_NAMES if CHAIN else NAMES
+    names_of = CHAIN_NAMES
 
     def islands(xyz):
         """The biome's name every ISLAND_EVERY m along a road, from its start."""
