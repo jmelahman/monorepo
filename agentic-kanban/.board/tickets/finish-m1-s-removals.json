@@ -1,0 +1,17 @@
+{
+  "title": "Finish M1's removals",
+  "column": "Backlog",
+  "rank": 5,
+  "lane": "Core",
+  "body": "The plan's M1 removes what doesn't serve game development: internal/previews, internal/releases, internal/buildcop, GitHub PR auto-move, internal/metrics plus deploy/ Prometheus, internal/mcp and .mcp.json registration, the Docker build files and devcontainer images. Check what's left, remove it with its tests, UI and docs, and list anything you think should stay for the user to decide.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Check kanban migrate against a copy of the live data",
+  "column": "Backlog",
+  "rank": 7,
+  "lane": "Core",
+  "body": "Run `kanban migrate` on a copy of ~/.local/share/kanban (never the original) into temp .board folders, and diff ticket counts and fields against the SQLite source. Fix what's lost.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

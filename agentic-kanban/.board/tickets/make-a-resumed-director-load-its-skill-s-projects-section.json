@@ -1,0 +1,17 @@
+{
+  "title": "Make a resumed director load its skill's Projects section",
+  "column": "Backlog",
+  "rank": 1,
+  "lane": "Director",
+  "body": "A resumed Claude director said its skill has no \"Projects\" section, though the server passes it with --append-system-prompt and `internal/skills/director/SKILL.md` has it. Find whether the resumed process gets the current skill text (stale cached copy? flag lost on resume?), fix it, and prove it with a dry board that has a project board.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

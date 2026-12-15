@@ -1,0 +1,17 @@
+{
+  "title": "Fix or record the 14 old e2e failures",
+  "column": "Backlog",
+  "rank": 3,
+  "lane": "Core",
+  "body": "14 Playwright e2e tests failed before the studio work started. Run the suite on a temp board, sort each failure into stale test, real bug or removed feature, fix the tests and bugs, and delete tests for removed features.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

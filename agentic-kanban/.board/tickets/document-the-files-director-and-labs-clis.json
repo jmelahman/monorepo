@@ -1,0 +1,17 @@
+{
+  "title": "Document the files, director and labs CLIs",
+  "column": "Backlog",
+  "rank": 8,
+  "lane": "Docs",
+  "body": "docs/reference/cli.md should cover `kanban files`, `kanban director`, jobs and labs (.board/labs/*.json), with the board.json keys (lanes, director budgets) and the studio's stills and pinned notes. Remove docs for removed features.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

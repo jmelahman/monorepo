@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "agentic-kanban",
+  "columns": [
+    "Backlog",
+    "Ready",
+    "Doing",
+    "Review",
+    "Done",
+    "In Progress"
+  ],
+  "lanes": [
+    "Director",
+    "Studio",
+    "Core",
+    "Docs"
+  ],
+  "director": {
+    "max_sessions": 2,
+    "max_jobs_per_hour": 6
+  }
+}

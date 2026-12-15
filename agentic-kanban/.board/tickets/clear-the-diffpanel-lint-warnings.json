@@ -1,0 +1,17 @@
+{
+  "title": "Clear the DiffPanel lint warnings",
+  "column": "Backlog",
+  "rank": 4,
+  "lane": "Core",
+  "body": "`bun run lint` warns in `web/src/components/DiffPanel.tsx` (around lines 459, 476 and 605: refs during render, setState in effects). Fix them without changing behaviour.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

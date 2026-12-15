@@ -1,0 +1,17 @@
+{
+  "title": "Let the monorepo root director run veloverse and agentic-kanban as projects",
+  "column": "Backlog",
+  "rank": 2,
+  "lane": "Director",
+  "body": "Plan M3: one director per monorepo. Today board 28 (veloverse) and board 30 (agentic-kanban) run their own directors and the root board 27's is off. Once the Projects bug is fixed, write up what moving to one root director needs (per-project briefs, budgets, handing over the running directors' context) and ask the user before switching.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}

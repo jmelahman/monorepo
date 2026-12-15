@@ -1,0 +1,17 @@
+{
+  "title": "Package the server as a nix flake and a home-manager service",
+  "column": "Backlog",
+  "rank": 6,
+  "lane": "Core",
+  "body": "Plan M1: a flake.nix package for kanban (Go server with the embedded web build) plus a home-manager user service replacing the hand-written kanban.service and the ~/.local/bin binary. Don't switch the live service: hand the user the steps.",
+  "history": [
+    {
+      "at": "2026-12-15T14:45:05Z",
+      "actor": "jamison",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T14:45:05Z",
+  "updated": "2026-12-15T14:45:05Z"
+}
