@@ -248,7 +248,7 @@ Stops a queued or running job and returns it. Canceling a finished job changes n
 
 ### `GET /api/boards/{id}/wait?consumer=<name>`
 
-Returns the board's activity since this consumer's last wait, as soon as there is any, or `[]` after `timeout` (a duration, at most `5m`). A consumer's first wait starts from now. `kinds` (comma-separated) picks the kinds to wait for, and `skip_actor` drops that actor's edits. See [`kanban wait`](/reference/cli#wait) for the kinds. Each entry is `{ "seq", "at", "kind", "slug", "ticket_id", "session_id", "job_id", "actor", "text", "state" }`, with empty fields left out.
+Returns the board's activity since this consumer's last wait, as soon as there is any, or `[]` after `timeout` (a duration, at most `5m`). A consumer's first wait starts from now. `kinds` (comma-separated) picks the kinds to wait for, and `skip_actor` drops that actor's edits. See [`kanban wait`](/reference/cli#wait) for the kinds. Each entry is `{ "seq", "at", "kind", "slug", "ticket_id", "session_id", "job_id", "actor", "text", "state" }`, with empty fields left out. `also` (comma-separated board ids) waits on those boards too; each entry then carries its `board_id`. The entries a reply carries count as seen as soon as it is sent, so a second wait by the same consumer running alongside doesn't return them too; a reply that never reaches the client hands them to the next wait. Starting a board's director places the consumer `director@<board id>`.
 
 ### `GET /api/boards/{id}/activity?after=<seq>`
 

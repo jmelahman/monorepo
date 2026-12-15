@@ -250,3 +250,16 @@ is internal and kept out of the published `docs/` site.
   Claude Code's footer hint changes with its permission mode, so it has none.
 - `internal/session/ready_integration_test.go` drives a real script that drops
   early input; don't replace it with a mock.
+
+### `kanban wait` cursors are keyed by consumer and board
+
+- A cursor is keyed by consumer name and board. Every board's director acts
+  as `director`, and a root director also waits on its project boards. A
+  default consumer of `$KANBAN_ACTOR` alone made the directors share the
+  project boards' cursors and take each other's events. Defaults name the
+  board (`activity.Consumer`) or the session. The server's `Mark` on director
+  start must use the same name as the CLI default.
+- A multi-board wait reads the committed cursors on every pass, and claims
+  what it returns (`Feed.Take`) before replying. It undoes the claim only if
+  the reply wasn't delivered. Otherwise two waits by one consumer that run
+  at once both return the same events.

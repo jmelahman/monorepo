@@ -62,7 +62,7 @@ func (h *handlers) waitActivity(w http.ResponseWriter, r *http.Request) {
 			boards = append(boards, id)
 		}
 	}
-	out, err := h.feed.WaitBoards(ctx, boards, consumer, activityFilter(q.Get("kinds"), q.Get("skip_actor")))
+	out, undo, err := h.feed.Take(ctx, boards, consumer, activityFilter(q.Get("kinds"), q.Get("skip_actor")))
 	if len(boards) == 1 {
 		for i := range out {
 			out[i].BoardID = 0
@@ -76,18 +76,7 @@ func (h *handlers) waitActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(out); err != nil || r.Context().Err() != nil {
-		return // not delivered: the next wait returns these again
-	}
-	last := map[int64]int64{}
-	for _, e := range out {
-		b := e.BoardID
-		if b == 0 {
-			b = pathID(r)
-		}
-		last[b] = max(last[b], e.Seq)
-	}
-	for b, seq := range last {
-		h.feed.Commit(b, consumer, seq)
+		undo() // not delivered: the next wait returns these again
 	}
 }
 
@@ -493,7 +482,7 @@ func (h *handlers) directorStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) directorStart(w http.ResponseWriter, r *http.Request) {
-	h.feed.Mark(pathID(r), director.Actor)
+	h.feed.Mark(pathID(r), activity.Consumer(director.Actor, pathID(r)))
 	st, err := h.director.Start(r.Context(), pathID(r))
 	if err != nil {
 		h.httpError(w, err, 400)
@@ -522,7 +511,7 @@ func (h *handlers) directorAgent(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 400)
 		return
 	}
-	h.feed.Mark(pathID(r), director.Actor)
+	h.feed.Mark(pathID(r), activity.Consumer(director.Actor, pathID(r)))
 	st, err := h.director.SetAgent(r.Context(), pathID(r), req.Agent)
 	if err != nil {
 		h.httpError(w, err, 400)

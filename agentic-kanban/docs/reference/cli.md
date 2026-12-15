@@ -418,7 +418,8 @@ kanban wait --event answered,job.done --json
 ```
 
 - Kinds: `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.waiting`, `session.error` and `session.stopped`. `--event` picks some; the default is all.
-- `--consumer` names the waiter, so each consumer sees every event once. It defaults to `$KANBAN_ACTOR`, or `cli`. A consumer's first wait starts from now.
+- `--consumer` names the waiter, so each consumer sees every event once. Each consumer keeps its own place on every board it waits on. The default is `session-$KANBAN_SESSION_ID` inside a worker's session. Otherwise it is `$KANBAN_ACTOR@<board>` (or `cli@<board>`), so every board's director, `director@<board>`, has a cursor of its own. A consumer's first wait starts from now.
+- A director whose repo has project boards (`$KANBAN_PROJECT_BOARDS`) waits on them too, unless `--board` picks one. Such a wait returns as soon as any of the boards has something, and every event it prints counts as seen on its own board. A later wait never prints that event again, even when another wait by the same consumer was already running.
 - Edits by `--skip-actor` (default `$KANBAN_ACTOR`) don't wake it, so an agent isn't woken by its own changes.
 - After `--timeout` (default 30m; 0 waits forever) it prints nothing and exits 0.
 - `--board` defaults to `$KANBAN_BOARD_ID`.

@@ -142,3 +142,27 @@ func TestWaitBoardsWakesOnAnyBoardAndCommitsEach(t *testing.T) {
 		t.Fatalf("committed entries came back: %+v", got)
 	}
 }
+
+func TestTakeClaimsAndUndoes(t *testing.T) {
+	f := activity.New()
+	f.Mark(1, "d")
+	f.Mark(2, "d")
+	f.Add(1, activity.Entry{Kind: activity.KindNoted, Text: "one"})
+	got, undo, err := f.Take(context.Background(), []int64{1, 2}, "d", activity.Filter{})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("take = %+v, %v", got, err)
+	}
+	short := func() []activity.Entry {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		out, _, _ := f.Take(ctx, []int64{1, 2}, "d", activity.Filter{})
+		return out
+	}
+	if out := short(); len(out) != 0 {
+		t.Fatalf("taken entry came back: %+v", out)
+	}
+	undo() // never delivered
+	if out := short(); len(out) != 1 || out[0].Text != "one" {
+		t.Fatalf("after undo = %+v, want the entry again", out)
+	}
+}

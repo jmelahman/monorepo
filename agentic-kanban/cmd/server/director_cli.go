@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/client"
 )
 
@@ -39,6 +40,18 @@ func envActor(def string) string {
 }
 
 // ---------- wait ----------
+
+// defaultConsumer names a wait that gave no --consumer. A worker's is its
+// session; otherwise it's $KANBAN_ACTOR (or cli) at the board, so each
+// board's director keeps its own cursor even on the project boards a root
+// director also waits on. The server marks a director under the same name.
+// See REGRESSIONS.md: "`kanban wait` cursors are keyed by consumer and board".
+func defaultConsumer(boardID int64) string {
+	if v := os.Getenv("KANBAN_SESSION_ID"); v != "" {
+		return "session-" + v
+	}
+	return activity.Consumer(envActor("cli"), boardID)
+}
 
 func waitCmd() *cobra.Command {
 	var (
@@ -87,7 +100,7 @@ session.idle, session.waiting, session.error, session.stopped.`,
 				args.SkipActor = os.Getenv("KANBAN_ACTOR")
 			}
 			if args.Consumer == "" {
-				args.Consumer = envActor("cli")
+				args.Consumer = defaultConsumer(id)
 			}
 			ctx := cmd.Context()
 			if timeout > 0 {
@@ -117,7 +130,7 @@ session.idle, session.waiting, session.error, session.stopped.`,
 	f.Int64Var(&boardID, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
 	f.StringVar(&kinds, "event", "", "Comma-separated kinds to wait for (default all)")
 	f.StringVar(&args.SkipActor, "skip-actor", "", "Ignore edits by this actor (default $KANBAN_ACTOR)")
-	f.StringVar(&args.Consumer, "consumer", "", "Name this waiter: each consumer sees every event once (default $KANBAN_ACTOR or cli)")
+	f.StringVar(&args.Consumer, "consumer", "", "Name this waiter: each consumer sees every event once (default session-$KANBAN_SESSION_ID in a session, else $KANBAN_ACTOR@<board>, or cli@<board>)")
 	f.DurationVar(&timeout, "timeout", 30*time.Minute, "Give up after this long; 0 waits forever")
 	f.BoolVar(&asJSON, "json", false, "Print JSON")
 	return cmd

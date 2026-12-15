@@ -8,6 +8,7 @@ package activity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -175,48 +176,107 @@ func (f *Feed) Wait(ctx context.Context, boardID int64, consumer string, filter 
 // WaitBoards is Wait over several boards at once, for a director that runs
 // more than one: it returns as soon as any has something, each entry naming
 // its board, in the order they happened. Commit each board's entries.
+//
+// Every pass rereads the consumer's committed cursors, so a commit made while
+// this wait sleeps (by another wait of the same consumer, say) isn't undone:
+// an event already delivered from one board must not come back when another
+// board wakes this wait. A board with nothing to return moves straight to now.
+// See REGRESSIONS.md: "`kanban wait` cursors are keyed by consumer and board".
 func (f *Feed) WaitBoards(ctx context.Context, boardIDs []int64, consumer string, filter Filter) ([]Entry, error) {
-	cur := make(map[int64]int64, len(boardIDs))
 	f.mu.Lock()
 	for _, b := range boardIDs {
 		key := cursorKey{b, consumer}
-		c, ok := f.cursors[key]
-		if !ok {
-			c = f.seq
-			f.cursors[key] = c
+		if _, ok := f.cursors[key]; !ok {
+			f.cursors[key] = f.seq
 		}
-		cur[b] = c
 	}
 	f.mu.Unlock()
 	for {
 		f.mu.Lock()
 		var out []Entry
+		has := make(map[int64]bool, len(boardIDs))
 		for _, b := range boardIDs {
+			cur := f.cursors[cursorKey{b, consumer}]
 			for _, e := range f.boards[b] {
-				if e.Seq > cur[b] && filter.match(e) {
+				if e.Seq > cur && filter.match(e) {
 					e.BoardID = b
 					out = append(out, e)
+					has[b] = true
 				}
 			}
 		}
 		latest := f.seq
 		changed := f.changed
+		for _, b := range boardIDs {
+			if key := (cursorKey{b, consumer}); !has[b] && f.cursors[key] < latest {
+				f.cursors[key] = latest
+			}
+		}
+		f.mu.Unlock()
 		if len(out) > 0 {
-			f.mu.Unlock()
 			slices.SortFunc(out, func(a, b Entry) int { return int(a.Seq - b.Seq) })
 			return out, nil
 		}
-		for _, b := range boardIDs {
-			cur[b] = latest
-			f.cursors[cursorKey{b, consumer}] = latest
-		}
-		f.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-changed:
 		}
 	}
+}
+
+// Take is WaitBoards for a waiter that delivers its entries over the
+// network: it claims what it returns at once, so a second wait by the same
+// consumer running alongside (a director that started another background
+// wait) gets only what this one didn't. Call undo when the entries were not
+// delivered, to hand them to the consumer's next wait.
+func (f *Feed) Take(ctx context.Context, boardIDs []int64, consumer string, filter Filter) (out []Entry, undo func(), err error) {
+	for {
+		got, err := f.WaitBoards(ctx, boardIDs, consumer, filter)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		f.mu.Lock()
+		prev := map[int64]int64{}
+		claimed := map[int64]int64{}
+		out = got[:0]
+		for _, e := range got {
+			key := cursorKey{e.BoardID, consumer}
+			if _, ok := prev[e.BoardID]; !ok {
+				prev[e.BoardID] = f.cursors[key]
+			}
+			if e.Seq <= prev[e.BoardID] {
+				continue // another wait took it meanwhile
+			}
+			out = append(out, e)
+			claimed[e.BoardID] = max(claimed[e.BoardID], e.Seq)
+		}
+		for b, seq := range claimed {
+			f.cursors[cursorKey{b, consumer}] = seq
+		}
+		f.mu.Unlock()
+		if len(out) == 0 {
+			continue
+		}
+		return out, func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for b, seq := range claimed {
+				// Only if no later wait has moved on since.
+				if key := (cursorKey{b, consumer}); f.cursors[key] == seq {
+					f.cursors[key] = prev[b]
+				}
+			}
+		}, nil
+	}
+}
+
+// Consumer is the default name a `kanban wait` consumer goes by: the actor
+// and the board it runs for. Every board's director acts as "director", and a
+// root director also waits on its project boards, so the actor alone would
+// make the directors share, and steal from, one cursor per board.
+func Consumer(actor string, boardID int64) string {
+	return fmt.Sprintf("%s@%d", actor, boardID)
 }
 
 // Observe turns event bus events into entries: filesync's activity, jobs
