@@ -1,8 +1,11 @@
-// Package director runs each board's director: an interactive agent session
-// the server starts at the board's checkout when the user explicitly starts
-// it. It helps plan work, inspect the repo, create and organize tickets, and
-// starts worker sessions or jobs only when asked. Its whole interface is the
-// kanban CLI and the board's files. See internal/skills/director.
+// Package director runs each board's director: an agent session the server
+// starts at the board's checkout when the user explicitly starts it. Depending
+// on board.json's director.mode, it runs either in interactive mode (the
+// default: waits for instructions before starting workers or jobs) or in
+// operator mode (keeps worker slots filled from Ready, runs a background wait
+// loop, reviews and lands finished work). Its whole interface is the kanban
+// CLI and the board's files. See internal/skills/director and
+// internal/skills/director-operator.
 //
 // It runs in a sandbox that may write only .board/, and does not auto-start
 // on server restart.
@@ -60,7 +63,19 @@ var baseTools = []string{
 const (
 	startPrompt  = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
 	resumePrompt = "You were restarted. Briefly check the current board state if needed, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
+
+	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, fill open worker slots from Ready, and start your background kanban wait loop."
+	operatorResumePrompt = "You were restarted in operator mode. Check the current board state and active workers, fill any open worker slots from Ready, and resume your background kanban wait loop."
 )
+
+func isServerPrompt(text string) bool {
+	for _, p := range []string{startPrompt, resumePrompt, operatorStartPrompt, operatorResumePrompt} {
+		if strings.HasPrefix(text, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // Config wires a Director to the server.
 type Config struct {
@@ -227,11 +242,17 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 // skill ahead of its first prompt. Antigravity approves its own tool calls;
 // the sandbox still lets it write only the board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
-	brief, err := skills.Body("director")
+	limits := fb.Limits()
+	skillName := "director"
+	start, resume := startPrompt, resumePrompt
+	if limits.Mode == board.ModeOperator {
+		skillName = "director-operator"
+		start, resume = operatorStartPrompt, operatorResumePrompt
+	}
+	brief, err := skills.Body(skillName)
 	if err != nil {
 		return nil, err
 	}
-	start, resume := startPrompt, resumePrompt
 	if note := projectsNote(projects); note != "" {
 		start += " " + note
 		resume += " " + note
@@ -258,7 +279,6 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 		st.ClaudeSessionID = newUUID()
 		cmd = append(cmd, start, "--session-id", st.ClaudeSessionID)
 	}
-	limits := fb.Limits()
 	if limits.AutocompactTokens > 0 {
 		cmd = append(cmd, "--autocompact", strconv.Itoa(limits.AutocompactTokens))
 	}
@@ -427,7 +447,7 @@ func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	}
 	// The prompts the server starts it with aren't the user's words.
 	return slices.DeleteFunc(turns, func(t harness.Turn) bool {
-		return t.Role == "user" && (strings.HasPrefix(t.Text, startPrompt) || strings.HasPrefix(t.Text, resumePrompt))
+		return t.Role == "user" && isServerPrompt(t.Text)
 	}), nil
 }
 

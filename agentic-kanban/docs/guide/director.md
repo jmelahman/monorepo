@@ -16,11 +16,25 @@ The director doesn't edit code. It runs at the board's checkout in a sandbox whe
 
 Its own shell runs only `kanban`, read-only `git` and file reads without asking. The jobs it queues run any command in that sandbox, so the jobs-per-hour budget and the drawer's **Running** list are how you keep an eye on them.
 
+## Modes
+
+Each board chooses how much its director acts on its own via `director.mode` in `.board/board.json`:
+
+- **`interactive`** (default) — runs under the bundled `director` skill. On start or restart it reads the board and waits for your instructions. It helps plan work, inspect the repo, and manage tickets, and only starts worker sessions, submits jobs, or runs a `kanban wait` loop when you ask.
+- **`operator`** — runs under the bundled `director-operator` skill. It owns day-to-day operations within the board's limits:
+  - keeps a constant queue by starting the top `Ready` ticket with a full brief whenever a worker slot is free;
+  - runs a background `kanban wait` loop so it wakes whenever a worker finishes, stalls, asks for permission, or fails;
+  - resends a brief if a worker sits at an empty prompt;
+  - reviews finished diffs, reruns checks, decides when a ticket is `Done`, and lands it on `master` with linear history (`kanban ticket land` once available);
+  - brokers worker permission prompts (approving only commands within the worker's task, never anything touching the live server, pushing, or rewriting history);
+  - turns your QA feedback into tickets and runs them;
+  - reports briefly and brings you only real decisions — deploys, pushes, removing features, and UI taste between options.
+
 ## The brief
 
 Write the project's direction in `.board/director.md`: what the project is for, what good looks like, and what you want to decide yourself. Keep it short. The director reads it each time it starts.
 
-How the director works comes from kanban's bundled `director` skill, so the brief only needs what's special about your project.
+How the director works comes from kanban's bundled `director` or `director-operator` skill (selected by `director.mode`), so the brief only needs what's special about your project.
 
 ## Start and stop
 
@@ -49,11 +63,12 @@ The **director** button in the board's header opens its drawer. It reads **needs
 
 ## Budgets
 
-The director's limits live in `board.json`:
+The director's mode and limits live in `board.json`:
 
 ```json
 {
   "director": {
+    "mode": "operator",
     "max_sessions": 2,
     "max_jobs_per_hour": 6,
     "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"]
@@ -61,10 +76,11 @@ The director's limits live in `board.json`:
 }
 ```
 
+- `mode` (default `"interactive"`) sets `"interactive"` or `"operator"`.
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 
 ## How it waits
 
-The director doesn't poll. It runs [`kanban wait`](/reference/cli#wait) in the background, which returns when something happens on the board: a ticket moves, someone adds a note or answers a question, a job ends, or a worker goes idle, waits for permission or fails. Its own edits don't wake it.
+In `operator` mode (or when asked in `interactive` mode), the director doesn't poll. It runs [`kanban wait`](/reference/cli#wait) in the background, which returns when something happens on the board: a ticket moves, someone adds a note or answers a question, a job ends, or a worker goes idle, waits for permission or fails. Its own edits don't wake it.

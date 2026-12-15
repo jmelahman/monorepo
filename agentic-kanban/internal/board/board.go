@@ -45,6 +45,10 @@ type Board struct {
 
 // Director limits what the board's director agent may do on its own.
 type Director struct {
+	// Mode controls how much the director acts on its own: "interactive"
+	// (the default, waits for instructions) or "operator" (runs the board
+	// continuously within its limits).
+	Mode string `json:"mode,omitempty"`
 	// MaxSessions caps the worker sessions it runs at once.
 	MaxSessions int `json:"max_sessions,omitempty"`
 	// MaxJobsPerHour caps the jobs it submits in any hour.
@@ -59,6 +63,12 @@ type Director struct {
 	AllowedTools []string `json:"allowed_tools,omitempty"`
 }
 
+// Director modes.
+const (
+	ModeInteractive = "interactive"
+	ModeOperator    = "operator"
+)
+
 // Default director limits.
 const (
 	DefaultMaxSessions       = 2
@@ -72,6 +82,9 @@ func (b *Board) Limits() Director {
 	var d Director
 	if b != nil && b.Director != nil {
 		d = *b.Director
+	}
+	if d.Mode == "" {
+		d.Mode = ModeInteractive
 	}
 	if d.MaxSessions <= 0 {
 		d.MaxSessions = DefaultMaxSessions
@@ -176,7 +189,17 @@ func (b *Board) validate() error {
 	if err := uniqueNames("column", b.Columns); err != nil {
 		return err
 	}
-	return uniqueNames("lane", b.Lanes)
+	if err := uniqueNames("lane", b.Lanes); err != nil {
+		return err
+	}
+	if b.Director != nil && b.Director.Mode != "" {
+		switch b.Director.Mode {
+		case ModeInteractive, ModeOperator:
+		default:
+			return fmt.Errorf("director mode %q is not one of %q, %q", b.Director.Mode, ModeInteractive, ModeOperator)
+		}
+	}
+	return nil
 }
 
 func uniqueNames(what string, names []string) error {

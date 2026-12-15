@@ -122,3 +122,80 @@ func TestCommandAgyDisablesNestedSandbox(t *testing.T) {
 		t.Errorf("agentMode = %q; must not be \"auto\"", settings.AgentMode)
 	}
 }
+
+func TestCommandSelectsSkillAndPromptByMode(t *testing.T) {
+	d := New(Config{})
+
+	t.Run("default interactive claude", func(t *testing.T) {
+		st := State{Agent: "claude"}
+		fb := &board.Board{Version: board.Version, Name: "Test", Columns: []string{"Backlog"}}
+		argv, err := d.command(harness.Get("claude"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		sysPrompt, ok := flagValue(argv, "--append-system-prompt")
+		if !ok {
+			t.Fatalf("missing --append-system-prompt in %v", argv)
+		}
+		if !strings.Contains(sysPrompt, "Never start worker sessions or submit jobs unprompted") {
+			t.Errorf("expected interactive skill in system prompt, got %q", sysPrompt)
+		}
+		if !slices.Contains(argv, startPrompt) {
+			t.Errorf("expected interactive startPrompt in argv: %v", argv)
+		}
+	})
+
+	t.Run("operator claude", func(t *testing.T) {
+		st := State{Agent: "claude"}
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{Mode: board.ModeOperator},
+		}
+		argv, err := d.command(harness.Get("claude"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		sysPrompt, ok := flagValue(argv, "--append-system-prompt")
+		if !ok {
+			t.Fatalf("missing --append-system-prompt in %v", argv)
+		}
+		if !strings.Contains(sysPrompt, "Keep a constant queue") {
+			t.Errorf("expected operator skill in system prompt, got %q", sysPrompt)
+		}
+		if !slices.Contains(argv, operatorStartPrompt) {
+			t.Errorf("expected operatorStartPrompt in argv: %v", argv)
+		}
+	})
+
+	t.Run("operator agy", func(t *testing.T) {
+		st := State{Agent: "agy"}
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{Mode: board.ModeOperator},
+		}
+		argv, err := d.command(harness.Get("agy"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		initial, ok := flagValue(argv, "-i")
+		if !ok {
+			t.Fatalf("missing -i in agy argv: %v", argv)
+		}
+		if !strings.Contains(initial, "Keep a constant queue") || !strings.Contains(initial, operatorStartPrompt) {
+			t.Errorf("agy operator prompt missing skill or start prompt: %q", initial)
+		}
+	})
+
+	for _, p := range []string{startPrompt, resumePrompt, operatorStartPrompt, operatorResumePrompt} {
+		if !isServerPrompt(p) {
+			t.Errorf("isServerPrompt(%q) = false, want true", p)
+		}
+	}
+	if isServerPrompt("Please triage Ready") {
+		t.Error("isServerPrompt matched user text")
+	}
+}

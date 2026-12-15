@@ -303,3 +303,63 @@ func TestInitAndOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDirectorModeParsingAndValidation(t *testing.T) {
+	// Nil board and board without director default to interactive.
+	if got := (*Board)(nil).Limits().Mode; got != ModeInteractive {
+		t.Fatalf("nil board mode = %q, want %q", got, ModeInteractive)
+	}
+	s := newBoard(t)
+	b, err := s.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Limits().Mode; got != ModeInteractive {
+		t.Fatalf("default mode = %q, want %q", got, ModeInteractive)
+	}
+
+	// Valid modes persist through board.json.
+	for _, mode := range []string{ModeOperator, ModeInteractive} {
+		updated, err := s.UpdateDirector(func(d *Director) { d.Mode = mode })
+		if err != nil {
+			t.Fatalf("UpdateDirector(%q): %v", mode, err)
+		}
+		if got := updated.Limits().Mode; got != mode {
+			t.Fatalf("updated mode = %q, want %q", got, mode)
+		}
+		reopened, err := Open(s.Root())
+		if err != nil {
+			t.Fatalf("Open(%q): %v", mode, err)
+		}
+		rb, err := reopened.Board()
+		if err != nil {
+			t.Fatalf("Board(%q): %v", mode, err)
+		}
+		if got := rb.Limits().Mode; got != mode {
+			t.Fatalf("reopened mode = %q, want %q", got, mode)
+		}
+	}
+
+	// Invalid mode is rejected on Init, UpdateDirector, and hand-edited board.json.
+	if _, err := Init(t.TempDir(), Board{
+		Name:     "Bad",
+		Columns:  []string{"Backlog"},
+		Director: &Director{Mode: "autopilot"},
+	}); err == nil {
+		t.Fatal("Init accepted invalid director mode")
+	}
+	if _, err := s.UpdateDirector(func(d *Director) { d.Mode = "autopilot" }); err == nil {
+		t.Fatal("UpdateDirector accepted invalid director mode")
+	}
+	raw := `{"version":1,"name":"Hand","columns":["Backlog"],"director":{"mode":"bogus"}}`
+	badRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(badRoot, Dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badRoot, Dir, "board.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(badRoot); err == nil {
+		t.Fatal("Open accepted invalid director mode in board.json")
+	}
+}

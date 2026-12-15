@@ -3,6 +3,7 @@ package skills
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +64,31 @@ func TestReplaceLinkRefusesARealDirectory(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(linkDir, ".kanban-init.tmp")); !os.IsNotExist(err) {
 		t.Errorf("temporary link left behind: lstat err = %v", err)
+	}
+}
+
+func TestBundledDirectorSkills(t *testing.T) {
+	interactive, err := Body("director")
+	if err != nil {
+		t.Fatalf("Body(director): %v", err)
+	}
+	if !strings.Contains(interactive, "Never start worker sessions or submit jobs unprompted") {
+		t.Errorf("director skill missing interactive rule: %q", interactive)
+	}
+
+	operator, err := Body("director-operator")
+	if err != nil {
+		t.Fatalf("Body(director-operator): %v", err)
+	}
+	for _, want := range []string{
+		"Keep a constant queue",
+		"kanban wait",
+		"kanban ticket land",
+		"kanban session send",
+		"Never touch the live server",
+	} {
+		if !strings.Contains(operator, want) {
+			t.Errorf("director-operator skill missing %q", want)
+		}
 	}
 }
