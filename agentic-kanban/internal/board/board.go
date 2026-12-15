@@ -49,6 +49,10 @@ type Director struct {
 	MaxSessions int `json:"max_sessions,omitempty"`
 	// MaxJobsPerHour caps the jobs it submits in any hour.
 	MaxJobsPerHour int `json:"max_jobs_per_hour,omitempty"`
+	// AutocompactTokens sets Claude Code's --autocompact window size in tokens.
+	// Claude Code requires at least MinAutocompactTokens (100000); 0 uses
+	// DefaultAutocompactTokens (200000). Ignored by Antigravity.
+	AutocompactTokens int `json:"autocompact_tokens,omitempty"`
 	// AllowedTools are Claude Code permission rules it may use without
 	// asking, on top of the kanban CLI and reading the project, such as
 	// "Bash(scripts/gemini_review.sh:*)".
@@ -57,8 +61,10 @@ type Director struct {
 
 // Default director limits.
 const (
-	DefaultMaxSessions    = 2
-	DefaultMaxJobsPerHour = 6
+	DefaultMaxSessions       = 2
+	DefaultMaxJobsPerHour    = 6
+	DefaultAutocompactTokens = 200000
+	MinAutocompactTokens     = 100000
 )
 
 // Limits returns the board's director limits with the defaults filled in.
@@ -72,6 +78,9 @@ func (b *Board) Limits() Director {
 	}
 	if d.MaxJobsPerHour <= 0 {
 		d.MaxJobsPerHour = DefaultMaxJobsPerHour
+	}
+	if d.AutocompactTokens <= 0 {
+		d.AutocompactTokens = DefaultAutocompactTokens
 	}
 	return d
 }

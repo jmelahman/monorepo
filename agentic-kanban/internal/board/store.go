@@ -91,6 +91,30 @@ func (s *Store) Board() (Board, error) {
 	return b, nil
 }
 
+// UpdateDirector atomically updates the director section of board.json.
+func (s *Store) UpdateDirector(fn func(*Director)) (Board, error) {
+	var out Board
+	err := s.locked(func() error {
+		b, err := s.Board()
+		if err != nil {
+			return err
+		}
+		if b.Director == nil {
+			b.Director = &Director{}
+		}
+		fn(b.Director)
+		if err := b.validate(); err != nil {
+			return fmt.Errorf("board.json: %w", err)
+		}
+		if err := writeJSON(s.boardPath(), &b); err != nil {
+			return err
+		}
+		out = b
+		return nil
+	})
+	return out, err
+}
+
 // List returns the board's valid tickets, ordered by column then rank, and
 // the ticket files that are broken. Archived tickets are left out unless
 // withArchived is set.

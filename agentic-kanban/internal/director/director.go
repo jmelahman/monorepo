@@ -255,9 +255,13 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 		st.ClaudeSessionID = newUUID()
 		cmd = append(cmd, start, "--session-id", st.ClaudeSessionID)
 	}
+	limits := fb.Limits()
+	if limits.AutocompactTokens > 0 {
+		cmd = append(cmd, "--autocompact", strconv.Itoa(limits.AutocompactTokens))
+	}
 	cmd = append(cmd, "--append-system-prompt", brief, "--allowedTools")
 	cmd = append(cmd, baseTools...)
-	return append(cmd, fb.Limits().AllowedTools...), nil
+	return append(cmd, limits.AllowedTools...), nil
 }
 
 // Stop stops the board's director. Pausing keeps it on, to be resumed;
@@ -345,6 +349,43 @@ func (d *Director) Limits(ctx context.Context, boardID int64) board.Director {
 		return (*board.Board)(nil).Limits()
 	}
 	return fb.Limits()
+}
+
+// SetLimits updates the director limits in the board's .board/board.json.
+// Nil fields are left unchanged.
+func (d *Director) SetLimits(ctx context.Context, boardID int64, maxSessions, maxJobsPerHour, autocompactTokens *int) (*Status, error) {
+	if maxSessions != nil && *maxSessions < 1 {
+		return nil, errors.New("max_sessions must be at least 1")
+	}
+	if maxJobsPerHour != nil && *maxJobsPerHour < 1 {
+		return nil, errors.New("max_jobs_per_hour must be at least 1")
+	}
+	if autocompactTokens != nil && *autocompactTokens < board.MinAutocompactTokens {
+		return nil, fmt.Errorf("autocompact_tokens must be at least %d", board.MinAutocompactTokens)
+	}
+	_, root, _, err := d.open(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	_, err = fs.UpdateDirector(func(dir *board.Director) {
+		if maxSessions != nil {
+			dir.MaxSessions = *maxSessions
+		}
+		if maxJobsPerHour != nil {
+			dir.MaxJobsPerHour = *maxJobsPerHour
+		}
+		if autocompactTokens != nil {
+			dir.AutocompactTokens = *autocompactTokens
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return d.published(ctx, boardID)
 }
 
 // Send types a message to the director, as the user would in its pane.

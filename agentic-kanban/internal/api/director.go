@@ -471,6 +471,27 @@ func (h *handlers) directorAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
+type directorLimitsReq struct {
+	MaxSessions       *int `json:"max_sessions,omitempty"`
+	MaxJobsPerHour    *int `json:"max_jobs_per_hour,omitempty"`
+	AutocompactTokens *int `json:"autocompact_tokens,omitempty"`
+}
+
+// directorSetLimits updates the board's director limits in .board/board.json.
+func (h *handlers) directorSetLimits(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[directorLimitsReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	st, err := h.director.SetLimits(r.Context(), pathID(r), req.MaxSessions, req.MaxJobsPerHour, req.AutocompactTokens)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	writeJSON(w, 200, h.directorView(r.Context(), st))
+}
+
 func (h *handlers) directorSend(w http.ResponseWriter, r *http.Request) {
 	req, err := decodeBody[sendReq](r)
 	if err != nil || strings.TrimSpace(req.Text) == "" {
