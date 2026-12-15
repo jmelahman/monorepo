@@ -221,3 +221,36 @@ func TestBoardProgress(t *testing.T) {
 		t.Errorf("order = [%v, %v], want [v1, v2]", filtered[0]["group"], filtered[1]["group"])
 	}
 }
+
+func TestCreateMoveAndAskFileTickets(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Files")
+	fs, err := board.Init(e.repoPath, board.Board{Name: "Files", Columns: []string{"Backlog", "Doing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("/api/boards/%d/files", b.ID)
+	assertStatus(t, e.post(base, map[string]string{"title": " "}), http.StatusBadRequest)
+	assertStatus(t, e.post(base, map[string]string{"title": "x", "column": "Nowhere"}), http.StatusBadRequest)
+	created := decodeJSON[map[string]any](t, e.post(base, map[string]any{"title": "Coast road", "lane": "", "as": "director"}))
+	if created["slug"] != "coast-road" || created["column"] != "Backlog" {
+		t.Fatalf("created = %v, want coast-road in Backlog", created)
+	}
+
+	assertStatus(t, e.post(base+"/coast-road/move", map[string]string{}), http.StatusBadRequest)
+	assertStatus(t, e.post(base+"/nope/move", map[string]string{"column": "Doing"}), http.StatusNotFound)
+	assertStatus(t, e.post(base+"/coast-road/move", map[string]string{"column": "Doing", "as": "director"}), http.StatusOK)
+	assertStatus(t, e.post(base+"/coast-road/ask", map[string]any{"text": ""}), http.StatusBadRequest)
+	assertStatus(t, e.post(base+"/coast-road/ask", map[string]any{"text": "Cliff or beach?", "options": []string{"cliff", "beach"}, "as": "director"}), http.StatusOK)
+
+	got, err := fs.Get("coast-road")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Column != "Doing" || got.NeedsUser == nil || len(got.NeedsUser.Options) != 2 {
+		t.Fatalf("ticket = %+v, want in Doing with a two-option question", got)
+	}
+	if len(got.History) == 0 || got.History[0].Actor != "director" {
+		t.Fatalf("history = %+v, want the director's edits", got.History)
+	}
+}

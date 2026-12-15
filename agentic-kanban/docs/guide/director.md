@@ -10,7 +10,7 @@ A board's director is a Claude Code agent that runs the board for you. You give 
 
 The director doesn't edit code. It runs at the board's checkout in a sandbox where the checkout is read-only. It can write:
 
-- `.board/`, which it changes through `kanban files`. Every change is committed to git under its own name, `director`;
+- `.board/`, which it changes through `kanban files`. Every change is committed to git under its own name, `director`. If something on your machine deletes and recreates `.board/` while the director runs, such as a `git checkout` or `git stash` in the checkout, its sandbox loses write access to the folder until it restarts. `kanban files` then makes its edits through the server instead;
 - the agents' config folders in your home (`~/.claude`, `~/.gemini` and the like), as any session can;
 - the extra binds in the project's `.kanban.toml` `[sandbox]`, which its jobs need, such as a game's build output.
 

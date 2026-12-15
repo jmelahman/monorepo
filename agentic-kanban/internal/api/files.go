@@ -221,10 +221,29 @@ func (h *handlers) serveImageFile(w http.ResponseWriter, r *http.Request, path s
 type fileEditReq struct {
 	Text string `json:"text"`
 	// As names who is writing; the UI leaves it empty for the user.
-	As string   `json:"as"`
-	On string   `json:"on,omitempty"`
-	X  *float64 `json:"x,omitempty"`
-	Y  *float64 `json:"y,omitempty"`
+	As      string   `json:"as"`
+	On      string   `json:"on,omitempty"`
+	X       *float64 `json:"x,omitempty"`
+	Y       *float64 `json:"y,omitempty"`
+	Options []string `json:"options,omitempty"`
+}
+
+// fileTicketReq is a new ticket, for createFileTicket.
+type fileTicketReq struct {
+	Title  string   `json:"title"`
+	Column string   `json:"column,omitempty"`
+	Lane   string   `json:"lane,omitempty"`
+	Body   string   `json:"body,omitempty"`
+	Parent string   `json:"parent,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+	As     string   `json:"as"`
+}
+
+// fileMoveReq is where moveFileTicket puts a ticket.
+type fileMoveReq struct {
+	Column string `json:"column"`
+	Before string `json:"before,omitempty"`
+	As     string `json:"as"`
 }
 
 // answerQuestion settles a ticket's open question:
@@ -232,6 +251,51 @@ type fileEditReq struct {
 func (h *handlers) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	h.editFile(w, r, func(fs *board.Store, slug string, req fileEditReq) (board.Ticket, error) {
 		return fs.Answer(slug, req.Text, req.As)
+	})
+}
+
+// askFileQuestion puts a question to the user on a ticket:
+// POST /api/boards/{id}/files/{slug}/ask {"text": "...", "options": ["..."], "as": "director"}.
+func (h *handlers) askFileQuestion(w http.ResponseWriter, r *http.Request) {
+	h.editFile(w, r, func(fs *board.Store, slug string, req fileEditReq) (board.Ticket, error) {
+		return fs.Ask(slug, req.Text, req.Options, req.As)
+	})
+}
+
+// createFileTicket adds a ticket to a board's files:
+// POST /api/boards/{id}/files {"title": "...", "column": "...", "lane": "...", "body": "...", "parent": "...", "labels": [...], "as": "director"}.
+func (h *handlers) createFileTicket(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[fileTicketReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		h.httpError(w, errors.New("title is required"), 400)
+		return
+	}
+	h.writeFile(w, r, http.StatusCreated, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Create(board.Ticket{
+			Title: strings.TrimSpace(req.Title), Column: req.Column, Lane: req.Lane,
+			Body: req.Body, Labels: req.Labels, Parent: req.Parent,
+		}, actorOr(req.As))
+	})
+}
+
+// moveFileTicket moves a ticket to a column, at its bottom or above another:
+// POST /api/boards/{id}/files/{slug}/move {"column": "...", "before": "...", "as": "director"}.
+func (h *handlers) moveFileTicket(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[fileMoveReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if strings.TrimSpace(req.Column) == "" {
+		h.httpError(w, errors.New("column is required"), 400)
+		return
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Move(r.PathValue("slug"), req.Column, req.Before, actorOr(req.As))
 	})
 }
 
@@ -271,6 +335,15 @@ func (h *handlers) addFileNote(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// actorOr is who an edit's history names: as, or the user when it's empty.
+func actorOr(as string) string {
+	if as = strings.TrimSpace(as); as == "" {
+		return "user"
+	}
+	return as
+}
+
+// editFile makes an edit that takes a text, such as a note or an answer.
 func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*board.Store, string, fileEditReq) (board.Ticket, error)) {
 	req, err := decodeBody[fileEditReq](r)
 	if err != nil {
@@ -282,15 +355,21 @@ func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*b
 		h.httpError(w, errors.New("text is required"), 400)
 		return
 	}
-	if req.As = strings.TrimSpace(req.As); req.As == "" {
-		req.As = "user"
-	}
-	fs, code, err := h.boardFiles(r)
+	req.As = actorOr(req.As)
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return edit(fs, r.PathValue("slug"), req)
+	})
+}
+
+// writeFile runs a write on the board's files, wakes the syncer and returns
+// the ticket with code.
+func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, write func(*board.Store) (board.Ticket, error)) {
+	fs, status, err := h.boardFiles(r)
 	if err != nil {
-		h.httpError(w, err, code)
+		h.httpError(w, err, status)
 		return
 	}
-	t, err := edit(fs, r.PathValue("slug"), req)
+	t, err := write(fs)
 	switch {
 	case errors.Is(err, board.ErrNotFound):
 		h.httpError(w, err, 404)
@@ -302,5 +381,5 @@ func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*b
 	if h.kick != nil {
 		h.kick(pathID(r))
 	}
-	writeJSON(w, 200, t)
+	writeJSON(w, code, fileTicketResp{Slug: t.Slug, Ticket: t})
 }

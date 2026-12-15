@@ -555,3 +555,5 @@ kanban server rollback [--json]
 A flag you pass explicitly wins over its environment variable.
 
 Sessions also get `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`.
+
+With `KANBAN_BOARD_ID` and a server set, `files new`, `move`, `note`, `ask` and `answer` also write through the server whenever they can't take the board's lock or write `.board/`, such as when a sandbox mounts it read-only. With `--root`, they do this only when the root is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.

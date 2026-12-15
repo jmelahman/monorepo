@@ -491,6 +491,13 @@ func (s *Store) locked(fn func() error) error {
 	return fn()
 }
 
+// Lockable takes and releases the board's lock, to learn before an edit
+// whether this process can write the board at all: a sandbox that sees
+// .board/ read-only fails here.
+func (s *Store) Lockable() error {
+	return s.locked(func() error { return nil })
+}
+
 // tmpPrefix marks a write in progress; readers and the watcher skip it.
 const tmpPrefix = ".tmp-"
 

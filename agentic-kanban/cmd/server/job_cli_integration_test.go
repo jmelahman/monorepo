@@ -35,6 +35,9 @@ func runJob(t *testing.T, server string, args ...string) (string, error) {
 func TestJobCLI(t *testing.T) {
 	t.Setenv("KANBAN_URL", "")
 	t.Setenv("KANBAN_API_URL", "")
+	// A session running these tests would pick the session and board.
+	t.Setenv("KANBAN_SESSION_ID", "")
+	t.Setenv("KANBAN_BOARD_ID", "")
 	env := kanbantest.New(t)
 	ctx := context.Background()
 	board := &db.Board{Name: "Jobs", Slug: "jobs", RepoPath: env.RepoPath,

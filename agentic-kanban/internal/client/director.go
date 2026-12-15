@@ -236,16 +236,54 @@ func (c *Client) turns(ctx context.Context, path string) ([]Turn, error) {
 	return out, json.Unmarshal(raw, &out)
 }
 
-// AnswerQuestion settles a ticket's open question on a board kept as files.
-func (c *Client) AnswerQuestion(ctx context.Context, boardID int64, slug, text, as string) error {
-	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files/%s/answer", boardID, url.PathEscape(slug)),
-		map[string]string{"text": text, "as": as}, http.StatusOK)
-	return err
+// These edit a board kept as files through the server, for a sandbox that
+// can't write its .board/. Each returns the ticket as the server saved it.
+
+// AnswerQuestion settles a ticket's open question.
+func (c *Client) AnswerQuestion(ctx context.Context, boardID int64, slug, text, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "answer", map[string]string{"text": text, "as": as})
 }
 
-// AddFileNote adds a note to a ticket on a board kept as files.
-func (c *Client) AddFileNote(ctx context.Context, boardID int64, slug, text, as string) error {
-	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files/%s/note", boardID, url.PathEscape(slug)),
-		map[string]string{"text": text, "as": as}, http.StatusOK)
-	return err
+// FileNote is a note for AddFileNote; On, X and Y pin it to an attachment.
+type FileNote struct {
+	Text string   `json:"text"`
+	As   string   `json:"as"`
+	On   string   `json:"on,omitempty"`
+	X    *float64 `json:"x,omitempty"`
+	Y    *float64 `json:"y,omitempty"`
+}
+
+// AddFileNote adds a note to a ticket.
+func (c *Client) AddFileNote(ctx context.Context, boardID int64, slug string, n FileNote) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "note", n)
+}
+
+// AskFileQuestion puts a question to the user on a ticket.
+func (c *Client) AskFileQuestion(ctx context.Context, boardID int64, slug, question string, options []string, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "ask", map[string]any{"text": question, "options": options, "as": as})
+}
+
+// MoveFileTicket moves a ticket to column, at its bottom or above before.
+func (c *Client) MoveFileTicket(ctx context.Context, boardID int64, slug, column, before, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "move", map[string]string{"column": column, "before": before, "as": as})
+}
+
+// FileTicket is a new ticket for CreateFileTicket.
+type FileTicket struct {
+	Title  string   `json:"title"`
+	Column string   `json:"column,omitempty"`
+	Lane   string   `json:"lane,omitempty"`
+	Body   string   `json:"body,omitempty"`
+	Parent string   `json:"parent,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+	As     string   `json:"as"`
+}
+
+// CreateFileTicket adds a ticket.
+func (c *Client) CreateFileTicket(ctx context.Context, boardID int64, t FileTicket) (json.RawMessage, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files", boardID), t, http.StatusCreated)
+}
+
+func (c *Client) fileEdit(ctx context.Context, boardID int64, slug, verb string, body any) (json.RawMessage, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files/%s/%s", boardID, url.PathEscape(slug), verb), body, http.StatusOK)
 }

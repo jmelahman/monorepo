@@ -206,6 +206,9 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 			}
 			env["KANBAN_PROJECT_BOARDS"] = strings.Join(ids, ",")
 		}
+		// The bind of .board/ is lost if the host recreates the directory;
+		// `kanban files` then writes through the server. See REGRESSIONS.md:
+		// "A bind of a directory git can recreate goes read-only".
 		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env)
 		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
 			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"

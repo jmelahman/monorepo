@@ -45,39 +45,47 @@ func (o *filesOpts) emit(out io.Writer, v any, text func()) error {
 
 // editCmd makes a subcommand that changes one ticket and prints it.
 func (o *filesOpts) editCmd(use, short string, nargs int, edit func(s *board.Store, args []string) (board.Ticket, error)) *cobra.Command {
-	return o.editCmdVia(use, short, nargs, edit, nil)
+	return o.editCmdVia(use, short, nargs, edit, nil, false)
 }
 
 // remoteEdit makes an edit through the server, for a sandbox that can't
-// write the board's directory. It returns false when it can't do this edit.
-type remoteEdit func(ctx context.Context, c *client.Client, boardID int64, args []string) (bool, error)
+// write the board's directory, and returns the ticket the server saved. It
+// returns false when it can't do this edit.
+type remoteEdit func(ctx context.Context, c *client.Client, boardID int64, args []string) (json.RawMessage, bool, error)
 
-// editCmdVia is editCmd with a fallback through the server: when the board
-// can't be written here (a worker's sandbox mounts it read-only) and the
-// session names its board and server, remote makes the edit there instead.
-func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.Store, args []string) (board.Ticket, error), remote remoteEdit) *cobra.Command {
+// editCmdVia is editCmd with a fallback through the server: when this
+// process can't take the board's lock or write its files (a worker's
+// sandbox mounts the checkout read-only, and a director's bind of .board/
+// is lost when the directory is recreated on the host) and the environment
+// names the server and board, remote makes the edit there instead.
+// sessionFirst sends a session's edits to the server even when its
+// worktree's copy is writable. See REGRESSIONS.md: "A bind of a directory
+// git can recreate goes read-only".
+func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.Store, args []string) (board.Ticket, error), remote remoteEdit, sessionFirst bool) *cobra.Command {
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
 		Args:  cobra.ExactArgs(nargs),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			viaServer := func() (bool, error) {
-				c, id, ok := sessionServer()
+				c, id, ok := o.serverBoard(cmd.Context())
 				if !ok {
 					return false, nil
 				}
-				done, err := remote(cmd.Context(), c, id, args)
-				if done && err == nil {
-					if o.asJSON {
-						return true, json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"slug": args[0], "via": "server"})
-					}
-					fmt.Fprintf(cmd.OutOrStdout(), "%s: saved through the server\n", args[0])
+				raw, done, err := remote(cmd.Context(), c, id, args)
+				if !done || err != nil {
+					return done, err
 				}
-				return done, err
+				var t ticketJSON
+				if err := json.Unmarshal(raw, &t); err != nil {
+					return true, fmt.Errorf("the server's reply: %w", err)
+				}
+				t.Ticket.Slug = t.Slug
+				return true, emitTicket(cmd.OutOrStdout(), o.asJSON, t.Ticket)
 			}
 			// A worker's worktree holds its branch's copy of .board/, which
 			// the board never reads: its edits go to the server.
-			if remote != nil && o.root == "" && os.Getenv("KANBAN_SESSION_ID") != "" {
+			if remote != nil && sessionFirst && o.root == "" && os.Getenv("KANBAN_SESSION_ID") != "" {
 				if done, err := viaServer(); done || err != nil {
 					return err
 				}
@@ -86,10 +94,15 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 			if err != nil {
 				return err
 			}
+			if remote != nil {
+				if err := s.Lockable(); err != nil && readOnly(err) {
+					if done, rerr := viaServer(); done || rerr != nil {
+						return rerr
+					}
+				}
+			}
 			t, err := edit(s, args)
-			// The server takes the edit for the session's own board, never
-			// for another one --root picked.
-			if err != nil && remote != nil && o.root == "" && readOnly(err) {
+			if err != nil && remote != nil && readOnly(err) {
 				if done, rerr := viaServer(); done || rerr != nil {
 					return rerr
 				}
@@ -105,6 +118,39 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 // readOnly reports whether err is the board directory refusing a write.
 func readOnly(err error) bool {
 	return errors.Is(err, syscall.EROFS) || errors.Is(err, os.ErrPermission)
+}
+
+// serverBoard is the server and the board on it that this command's edits
+// may go to. Without --root it is the agent's own board. A --root must be
+// the directory of the agent's own board or of one of the project boards a
+// repo-root director runs ($KANBAN_PROJECT_BOARDS): the server never takes
+// an edit meant for some other board --root picked.
+func (o *filesOpts) serverBoard(ctx context.Context) (*client.Client, int64, bool) {
+	c, own, ok := sessionServer()
+	if !ok || o.root == "" {
+		return c, own, ok
+	}
+	want, err := filepath.Abs(o.root)
+	if err != nil {
+		return nil, 0, false
+	}
+	ids := map[int64]bool{own: true}
+	for p := range strings.SplitSeq(os.Getenv("KANBAN_PROJECT_BOARDS"), ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil {
+			ids[id] = true
+		}
+	}
+	boards, err := c.ListBoards(ctx)
+	if err != nil {
+		return nil, 0, false
+	}
+	for _, b := range boards {
+		if ids[b.ID] && b.Kind == "" && b.RepoPath != "" &&
+			samePath(filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir)), want) {
+			return c, b.ID, true
+		}
+	}
+	return nil, 0, false
 }
 
 // sessionServer is the server and board a session runs under, from the
@@ -239,11 +285,16 @@ func (o *filesOpts) showCmd() *cobra.Command {
 func (o *filesOpts) newCmd() *cobra.Command {
 	var column, lane, body, parent string
 	var labels []string
-	c := o.editCmd("new TITLE", "Add a ticket; its slug is made from the title", 1, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("new TITLE", "Add a ticket; its slug is made from the title", 1, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Create(board.Ticket{
 			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent,
 		}, o.actor)
-	})
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.CreateFileTicket(ctx, id, client.FileTicket{
+			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent, As: o.actor,
+		})
+		return raw, true, err
+	}, false)
 	c.Flags().StringVar(&column, "column", "", "column (default: the first)")
 	c.Flags().StringVar(&lane, "lane", "", "roadmap lane")
 	c.Flags().StringVar(&body, "body", "", "markdown body")
@@ -254,9 +305,12 @@ func (o *filesOpts) newCmd() *cobra.Command {
 
 func (o *filesOpts) moveCmd() *cobra.Command {
 	var before string
-	c := o.editCmd("move SLUG COLUMN", "Move a ticket to a column, at the bottom or above --before", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("move SLUG COLUMN", "Move a ticket to a column, at the bottom or above --before", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Move(args[0], args[1], before, o.actor)
-	})
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.MoveFileTicket(ctx, id, args[0], args[1], before, o.actor)
+		return raw, true, err
+	}, false)
 	c.Flags().StringVar(&before, "before", "", "put it above this ticket")
 	return c
 }
@@ -273,12 +327,18 @@ func (o *filesOpts) noteCmd() *cobra.Command {
 			n.X, n.Y = &x, &y
 		}
 		return s.AddNote(args[0], n)
-	}, func(ctx context.Context, c *client.Client, id int64, args []string) (bool, error) {
-		if on != "" || at != "" {
-			return false, nil // the server takes plain notes only
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		n := client.FileNote{Text: args[1], As: o.actor, On: on}
+		if at != "" {
+			x, y, err := parsePoint(at)
+			if err != nil {
+				return nil, true, err
+			}
+			n.X, n.Y = &x, &y
 		}
-		return true, c.AddFileNote(ctx, id, args[0], args[1], o.actor)
-	})
+		raw, err := c.AddFileNote(ctx, id, args[0], n)
+		return raw, true, err
+	}, true)
 	c.Flags().StringVar(&on, "on", "", "the attachment the note is about")
 	c.Flags().StringVar(&at, "at", "", "point on it, as X,Y in 0..1")
 	return c
@@ -286,9 +346,12 @@ func (o *filesOpts) noteCmd() *cobra.Command {
 
 func (o *filesOpts) askCmd() *cobra.Command {
 	var options []string
-	c := o.editCmd("ask SLUG QUESTION", "Put a decision to the user; the ticket shows in their inbox until answered", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("ask SLUG QUESTION", "Put a decision to the user; the ticket shows in their inbox until answered", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Ask(args[0], args[1], options, o.actor)
-	})
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.AskFileQuestion(ctx, id, args[0], args[1], options, o.actor)
+		return raw, true, err
+	}, false)
 	c.Flags().StringArrayVar(&options, "option", nil, "an answer to offer (repeatable)")
 	return c
 }
@@ -296,9 +359,10 @@ func (o *filesOpts) askCmd() *cobra.Command {
 func (o *filesOpts) answerCmd() *cobra.Command {
 	return o.editCmdVia("answer SLUG ANSWER", "Answer a ticket's open question", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Answer(args[0], args[1], o.actor)
-	}, func(ctx context.Context, c *client.Client, id int64, args []string) (bool, error) {
-		return true, c.AnswerQuestion(ctx, id, args[0], args[1], o.actor)
-	})
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.AnswerQuestion(ctx, id, args[0], args[1], o.actor)
+		return raw, true, err
+	}, true)
 }
 
 func (o *filesOpts) attachCmd() *cobra.Command {

@@ -280,9 +280,19 @@ The director's terminal, like a session's PTY socket.
 
 Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "column", "question", "options", "asked" }]`. It answers 404 for a board that keeps no `.board/` files.
 
-### `POST /api/boards/{id}/files/{slug}/answer`, `POST /api/boards/{id}/files/{slug}/note`
+### `POST /api/boards/{id}/files/{slug}/answer`, `POST /api/boards/{id}/files/{slug}/note`, `POST /api/boards/{id}/files/{slug}/ask`
 
-Answers a ticket's open question, or adds a note, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). Both return the ticket. Inside a session, `kanban files note` and `kanban files answer` use these, because a worker's worktree holds only its branch's copy of `.board/`.
+Answers a ticket's open question, adds a note, or asks the user a question, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). A note may add `"on"` (one of the ticket's attachment paths) with `"x"` and `"y"` between 0 and 1 to pin it. A question may add `"options": ["..."]`. Each returns the ticket with its `slug`.
+
+### `POST /api/boards/{id}/files/{slug}/move`
+
+Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket.
+
+### `POST /api/boards/{id}/files`
+
+Adds a ticket to the board's `.board/` files: `{ "title", "column", "lane", "body", "parent", "labels", "as" }`. Only `title` is required, and the column defaults to the first. Its slug comes from the title. Returns `201` and the ticket.
+
+`kanban files` uses these routes when it can't write `.board/` itself. Inside a session, `files note` and `files answer` always use them, because a worker's worktree holds only its branch's copy of `.board/`. Otherwise, `files new`, `move`, `note`, `ask` and `answer` use them when they can't take the board's lock or write its files, as in a sandbox that mounts `.board/` read-only.
 
 ### `POST /api/boards/{id}/tickets/{slug}/land`
 

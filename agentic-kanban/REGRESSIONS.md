@@ -100,6 +100,19 @@ is internal and kept out of the published `docs/` site.
 - Remove with `--force --force`; one `--force` refuses a locked worktree.
 - Fix an orphan with `git worktree repair <path>`, never by pruning.
 
+### A bind of a directory git can recreate goes read-only
+
+- A sandbox's `--bind` of a directory is detached when the host deletes that
+  directory. Linux does this for mountpoints in other mount namespaces. When
+  the host recreates the directory, the sandbox sees the new one through
+  `--ro-bind / /`: read-only, `EROFS`. A director binds `.board/`, so a
+  `git checkout`, `stash` or `reset` that removes and restores it in the
+  board's checkout leaves the director unable to write it until it restarts.
+- Don't fix this by binding the checkout's root: the director must not write
+  code. `kanban files` writes through the server whenever it can't take the
+  board's lock (`cmd/server/files_cli.go`), so every write it makes needs a
+  server route.
+
 ### A mounted `~/.gitconfig` can require git-lfs
 
 - `git lfs install`'s `filter.lfs.required=true` fails every checkout of a
