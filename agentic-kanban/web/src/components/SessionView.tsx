@@ -107,9 +107,32 @@ export type SessionViewProps = {
   // one should react to start/stop/tab-cycling shortcuts.
   shortcutsEnabled?: boolean;
   // Trailing controls injected into the header (e.g. a fullscreen toggle in
-  // the board pane). Rendered after the close button slot.
+  // the board pane, or Dock below/right in Studio).
   headerExtras?: ReactNode;
+  studioMode?: boolean;
+  projectName?: string;
+  columnName?: string;
+  asking?: boolean;
+  directorBoardId?: number;
+  requestedTab?: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
 };
+
+function formatWorkerLine(
+  session: { harness?: string; worktree_path?: string } | null,
+  projectName?: string,
+  slug?: string,
+): string {
+  const h = (session?.harness ?? "").toLowerCase();
+  const driver =
+    h.includes("agy") || h.includes("antigravity") ? "Antigravity · Gemini" : "Claude Code";
+  const rawPath = session?.worktree_path ?? "";
+  const displayPath = rawPath
+    ? rawPath.replace(/^\/home\/[^/]+/, "~")
+    : projectName && slug
+      ? `~/worktrees/${projectName}/${slug}`
+      : "";
+  return displayPath ? `${driver} · ${displayPath}` : driver;
+}
 
 // Inner content of the session pane: the action header, tab bar, and tab
 // body. Owns its own ticket via props (no activeTicketStore dependency) and
@@ -125,14 +148,26 @@ export function SessionView({
   onClose,
   shortcutsEnabled = true,
   headerExtras,
+  studioMode = false,
+  projectName,
+  columnName,
+  asking = false,
+  directorBoardId,
+  requestedTab = null,
 }: SessionViewProps) {
   const sessionId = sessionIdByTicket[ticketId] ?? null;
   const session = useSession(sessionId) ?? null;
   const ticket = useTicket(ticketId);
   const qc = useQueryClient();
   const toast = useToast();
-  const [tab, setTab] = useState<TabId>(() => loadInitialTab(sessionId));
+  const [tab, setTab] = useState<TabId>(() => requestedTab?.tab ?? loadInitialTab(sessionId));
   const tabsEnabled = shortcutsEnabled;
+
+  useEffect(() => {
+    if (requestedTab) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   // The Plans tab only appears when the session's plans directory has at
   // least one .md file. The poll catches files created mid-session (e.g.
@@ -636,45 +671,129 @@ export function SessionView({
     </>
   );
 
+  const metaParts = [projectName, columnName].filter(Boolean);
+  const workerLine = formatWorkerLine(session, projectName, ticket?.slug);
+
   return (
-    <div data-session-view className="flex h-full min-h-0 flex-col">
-      <div
-        ref={headerRef}
-        className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm"
-      >
-        {renderHeaderContent({ compact, interactive: true })}
-      </div>
-      <div
-        ref={headerGhostRef}
-        aria-hidden
-        className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-2 whitespace-nowrap px-3 py-2 text-sm"
-      >
-        {renderHeaderContent({ compact: false, interactive: false })}
-      </div>
+    <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
+      {studioMode ? (
+        <div className="flex items-start gap-3 px-5 pt-3">
+          <div className="min-w-0 flex-1">
+            {metaParts.length > 0 && (
+              <div className="font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+                {metaParts.join(" · ")}
+              </div>
+            )}
+            <div className="mt-0.5 truncate text-[17px] font-medium text-fg">
+              {ticket?.title ?? `#${ticketId}`}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-4 pt-0.5">
+            {headerExtras}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close ticket"
+              className="font-mono text-[12px] text-fg-muted hover:text-fg"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            ref={headerRef}
+            className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm"
+          >
+            {renderHeaderContent({ compact, interactive: true })}
+          </div>
+          <div
+            ref={headerGhostRef}
+            aria-hidden
+            className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-2 whitespace-nowrap px-3 py-2 text-sm"
+          >
+            {renderHeaderContent({ compact: false, interactive: false })}
+          </div>
+        </>
+      )}
       {!session && ensureMut.isError && (
-        <div className="border-b border-border bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div className="border-b border-border bg-danger/10 px-5 py-2 text-xs text-danger">
           <div className="font-medium">Couldn't create session</div>
           <div className="mt-1 whitespace-pre-wrap break-words font-mono">
             {formatApiError(ensureMut.error)}
           </div>
         </div>
       )}
-      <div className="flex border-b border-border text-sm">
-        <Tab active={tab === "agent"} onClick={() => setTab("agent")} label="agent" />
-        <Tab active={tab === "shell"} onClick={() => setTab("shell")} label="terminal" />
-        {hasWorktree && <Tab active={tab === "diff"} onClick={() => setTab("diff")} label="diff" />}
-        <Tab active={tab === "tasks"} onClick={() => setTab("tasks")} label="tasks" />
-        {hasPlans && <Tab active={tab === "plans"} onClick={() => setTab("plans")} label="plans" />}
-        <Tab active={tab === "info"} onClick={() => setTab("info")} label="info" />
-      </div>
+      <nav aria-label="Ticket views" className="flex gap-5 border-b border-border px-5">
+        <Tab
+          active={tab === "agent"}
+          onClick={() => setTab("agent")}
+          label="Agent"
+          className="pb-[9px] pt-3"
+        />
+        <Tab
+          active={tab === "shell"}
+          onClick={() => setTab("shell")}
+          label="Terminal"
+          className="pb-[9px] pt-3"
+        />
+        {hasWorktree && (
+          <Tab
+            active={tab === "diff"}
+            onClick={() => setTab("diff")}
+            label="Diff"
+            className="pb-[9px] pt-3"
+          />
+        )}
+        <Tab
+          active={tab === "tasks"}
+          onClick={() => setTab("tasks")}
+          label="Tasks"
+          className="pb-[9px] pt-3"
+        />
+        {hasPlans && (
+          <Tab
+            active={tab === "plans"}
+            onClick={() => setTab("plans")}
+            label="Plans"
+            className="pb-[9px] pt-3"
+          />
+        )}
+        <Tab
+          active={tab === "info"}
+          onClick={() => setTab("info")}
+          label="Info"
+          className="pb-[9px] pt-3"
+        />
+      </nav>
       <div className="min-h-0 flex-1 bg-bg">
         {tab === "agent" && (
-          <div className="h-full">
-            {session && isRunning ? (
-              <div ref={onAgentSlot} className="h-full w-full" />
-            ) : (
-              <p className="p-4 text-sm text-fg-muted">Start the session to attach the agent.</p>
+          <div className="flex h-full flex-col">
+            {studioMode && (
+              <div className="shrink-0 px-5 pt-3.5 font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+                {workerLine}
+              </div>
             )}
+            <div className="min-h-0 flex-1">
+              {session && isRunning ? (
+                <div ref={onAgentSlot} className="h-full w-full" />
+              ) : (
+                <div className="flex items-center gap-3 px-5 py-4 text-sm text-fg-muted">
+                  <span>Start the session to attach the agent.</span>
+                  {canStart && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={startMut.isPending || status === "starting"}
+                      onClick={() => startMut.mutate(session.id)}
+                    >
+                      Start
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
         {tab === "shell" && (
@@ -682,12 +801,16 @@ export function SessionView({
             {session && isRunning ? (
               <div ref={onShellSlot} className="h-full w-full" />
             ) : (
-              <p className="p-4 text-sm text-fg-muted">Start the session to attach a shell.</p>
+              <p className="px-5 py-4 text-sm text-fg-muted">
+                Start the session to attach a shell.
+              </p>
             )}
           </div>
         )}
         {tab === "diff" && session && (
-          <Suspense fallback={<p className="p-4 text-sm text-fg-muted">Loading diff viewer…</p>}>
+          <Suspense
+            fallback={<p className="px-5 py-4 text-sm text-fg-muted">Loading diff viewer…</p>}
+          >
             <DiffPanel session={session} />
           </Suspense>
         )}
@@ -695,9 +818,15 @@ export function SessionView({
         {tab === "plans" && session && <PlansPanel session={session} />}
         {tab === "info" &&
           (session ? (
-            <InfoPanel session={session} />
+            <InfoPanel
+              session={session}
+              columnName={columnName}
+              asking={asking}
+              directorBoardId={directorBoardId}
+              initialLabOpen={Boolean(requestedTab?.openLab)}
+            />
           ) : (
-            <p className="p-4 text-sm text-fg-muted">Create a session to see its info.</p>
+            <p className="px-5 py-4 text-sm text-fg-muted">Create a session to see its info.</p>
           ))}
       </div>
     </div>

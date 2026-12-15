@@ -14,27 +14,29 @@ import {
 import { queryKeys } from "@/api/keys";
 import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { sessionStore, ticketStore, useTicket } from "@/store";
-import { LabsView } from "./LabsView";
+import { forwardedPortUrl } from "@/forwardedPort";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
-import { ProgressView } from "./ProgressView";
 import { StillsSection } from "./StillsSection";
 import { STATUS_LABEL } from "./Ticket";
-import { forwardedPortUrl } from "@/forwardedPort";
 
-export function InfoPanel({ session }: { session: Session }) {
+export function InfoPanel({
+  session,
+  columnName,
+  asking = false,
+  directorBoardId,
+  initialLabOpen = false,
+}: {
+  session: Session;
+  columnName?: string;
+  asking?: boolean;
+  directorBoardId?: number;
+  initialLabOpen?: boolean;
+}) {
   const ticket = useTicket(session.ticket_id);
-  const [tab, setTab] = useState<"details" | "progress" | "labs">("details");
   const portsQ = useQuery({
     queryKey: queryKeys.ports(session.id),
     queryFn: () => api.listPorts(session.id),
     refetchInterval: session.status === "running" ? 2000 : false,
-  });
-  const progressQ = useQuery({
-    queryKey: queryKeys.progress(ticket?.board_id ?? 0),
-    queryFn: () => api.boardProgress(ticket!.board_id),
-    enabled: ticket != null,
-    retry: false,
-    refetchInterval: 10_000,
   });
   const labsQ = useQuery({
     queryKey: queryKeys.labs(ticket?.board_id ?? 0),
@@ -43,159 +45,88 @@ export function InfoPanel({ session }: { session: Session }) {
     retry: false,
   });
   const ports = portsQ.data ?? [];
-  const progressStills = progressQ.data ?? [];
   const labs = labsQ.data ?? [];
-  const showProgressTab = progressStills.length > 0;
-  const showLabsTab = labs.length > 0;
-  const showTabs = showProgressTab || showLabsTab;
-  const activeTab =
-    tab === "progress" && showProgressTab
-      ? "progress"
-      : tab === "labs" && showLabsTab
-        ? "labs"
-        : "details";
-
   const body = ticket?.body ?? "";
+  const statusDisplay = asking
+    ? "Waiting on you"
+    : columnName || STATUS_LABEL[session.status] || session.status;
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-3 text-sm [scrollbar-gutter:stable]">
-      {showTabs && (
-        <div className="flex shrink-0 items-center gap-1 border-b border-border pb-2">
-          <button
-            type="button"
-            onClick={() => setTab("details")}
-            className={`rounded px-2 py-1 text-xs ${
-              activeTab === "details"
-                ? "bg-surface font-medium text-fg"
-                : "text-fg-muted hover:text-fg"
-            }`}
-          >
-            Details
-          </button>
-          {showProgressTab && (
-            <button
-              type="button"
-              onClick={() => setTab("progress")}
-              className={`rounded px-2 py-1 text-xs ${
-                activeTab === "progress"
-                  ? "bg-surface font-medium text-fg"
-                  : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              Progress
-            </button>
-          )}
-          {showLabsTab && (
-            <button
-              type="button"
-              onClick={() => setTab("labs")}
-              className={`rounded px-2 py-1 text-xs ${
-                activeTab === "labs"
-                  ? "bg-surface font-medium text-fg"
-                  : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              Labs
-            </button>
-          )}
-        </div>
-      )}
-
-      {activeTab === "progress" && ticket ? (
-        <ProgressView boardId={ticket.board_id} stills={progressStills} currentSlug={ticket.slug} />
-      ) : activeTab === "labs" && ticket ? (
-        <LabsView
+    <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">
+      {ticket && ticket.slug && (
+        <StillsSection
           boardId={ticket.board_id}
+          slug={ticket.slug}
+          asking={asking}
+          directorBoardId={directorBoardId}
           labs={labs}
-          progressStills={progressStills}
           sessionId={session.status === "running" ? session.id : undefined}
+          initialLabOpen={initialLabOpen}
         />
-      ) : (
-        <>
-          <DescriptionSection ticketId={session.ticket_id} body={body} />
-
-          {ticket && ticket.slug && <StillsSection boardId={ticket.board_id} slug={ticket.slug} />}
-
-          <Section title="Session">
-            <Row label="Status" value={<StatusValue status={session.status} />} />
-            <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
-            {session.claude_session_id && (
-              <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
-            )}
-            <Row label="Started" value={formatTime(session.started_at)} />
-            {session.stopped_at != null && (
-              <Row label="Stopped" value={formatTime(session.stopped_at)} />
-            )}
-          </Section>
-
-          <Section title="Container">
-            <Row
-              label="Name"
-              value={
-                session.container_name ? (
-                  <Copyable text={session.container_name} />
-                ) : (
-                  <Muted>none</Muted>
-                )
-              }
-            />
-            <Row
-              label="ID"
-              value={
-                session.container_id ? (
-                  <Copyable
-                    text={session.container_id}
-                    display={session.container_id.slice(0, 12)}
-                  />
-                ) : (
-                  <Muted>none</Muted>
-                )
-              }
-            />
-          </Section>
-
-          <Section title="Workspace">
-            <BranchRow session={session} />
-            <Row label="Worktree" value={<Copyable text={session.worktree_path} />} />
-          </Section>
-
-          {session.pr_number != null && session.pr_url && <PRSection session={session} />}
-
-          <Section title="Ports">
-            {ports.length === 0 ? (
-              <Muted>No ports allocated.</Muted>
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {ports.map((p) => (
-                  <li
-                    key={p.id}
-                    className="flex items-center justify-between rounded bg-surface px-2 py-1"
-                  >
-                    <div>
-                      <div className="font-medium">{p.label}</div>
-                      <div className="text-xs text-fg-muted">
-                        container :{p.container_port} → host :{p.host_port}
-                      </div>
-                    </div>
-                    {p.proxy_active ? (
-                      <a
-                        className="text-accent-500"
-                        href={forwardedPortUrl(p.host_port)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        open ↗
-                      </a>
-                    ) : (
-                      <span className="text-xs text-fg-muted">inactive</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
-        </>
       )}
+
+      <div className="mt-1.5 grid max-w-[760px] grid-cols-1 gap-5 sm:grid-cols-2">
+        <div>
+          <h2 className="mb-3 font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
+            Status
+          </h2>
+          <div className="text-fg">{statusDisplay}</div>
+        </div>
+        <DescriptionSection ticketId={session.ticket_id} body={body} />
+      </div>
+
+      <div className="mt-2 flex flex-col gap-4 border-t border-border pt-4">
+        <Section title="Session">
+          <Row label="Status" value={<StatusValue status={session.status} />} />
+          <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
+          {session.claude_session_id && (
+            <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
+          )}
+          <Row label="Started" value={formatTime(session.started_at)} />
+          {session.stopped_at != null && (
+            <Row label="Stopped" value={formatTime(session.stopped_at)} />
+          )}
+        </Section>
+
+        <Section title="Workspace">
+          <BranchRow session={session} />
+          <Row label="Worktree" value={<Copyable text={session.worktree_path} />} />
+        </Section>
+
+        {session.pr_number != null && session.pr_url && <PRSection session={session} />}
+
+        {ports.length > 0 && (
+          <Section title="Ports">
+            <ul className="flex flex-col gap-1">
+              {ports.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between border border-border bg-surface px-2.5 py-1.5"
+                >
+                  <div>
+                    <div className="font-medium">{p.label}</div>
+                    <div className="font-mono text-xs text-fg-muted">
+                      container :{p.container_port} → host :{p.host_port}
+                    </div>
+                  </div>
+                  {p.proxy_active ? (
+                    <a
+                      className="font-mono text-xs text-fg underline"
+                      href={forwardedPortUrl(p.host_port)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      open ↗
+                    </a>
+                  ) : (
+                    <span className="font-mono text-xs text-fg-muted">inactive</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+      </div>
     </div>
   );
 }
@@ -239,7 +170,7 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
 
   return (
     <Section
-      title="Description"
+      title="What changed"
       action={
         <div className="flex items-center gap-2">
           {!editing && (
@@ -247,7 +178,7 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
               type="button"
               onClick={startEditing}
               title="edit description"
-              className="shrink-0 text-xs text-fg-muted hover:text-accent-500"
+              className="shrink-0 text-xs text-fg-muted hover:text-fg"
             >
               ✎
             </button>
@@ -276,19 +207,19 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
             }}
             onBlur={submit}
             disabled={saveMut.isPending}
-            placeholder="Add a description…"
-            className="min-h-[6rem] w-full resize-none rounded bg-surface px-2 py-1 outline-none ring-1 ring-border focus:ring-accent-500"
+            placeholder="Add a summary…"
+            className="min-h-[6rem] w-full resize-none border border-border-strong bg-surface px-2 py-1 text-fg outline-none focus:border-fg"
           />
           <p className="text-xs text-fg-muted">⌘/Ctrl + Enter to save · Esc to cancel</p>
         </div>
       ) : body ? (
-        <div className="break-words leading-relaxed">
+        <div className="break-words leading-[1.55] text-fg-soft">
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
             {body}
           </ReactMarkdown>
         </div>
       ) : (
-        <Muted>No description. Click ✎ to add.</Muted>
+        <Muted>Not started yet.</Muted>
       )}
     </Section>
   );
@@ -407,8 +338,10 @@ function Section({
 }) {
   return (
     <section>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-xs uppercase tracking-wide text-fg-muted">{title}</h3>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
+          {title}
+        </h3>
         {action}
       </div>
       <div className="flex flex-col gap-1">{children}</div>

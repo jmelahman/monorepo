@@ -209,6 +209,11 @@ function DesktopStudio({
               boardId={shown.boardId}
               ticketId={shown.ticketId}
               projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
+              waitingSlugs={waitingSlugs}
+              directorBoardId={director?.id}
+              requestedTab={
+                requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
+              }
               dock={dock}
               onToggleDock={() => setDock((d) => (d === "right" ? "below" : "right"))}
               onClose={() => setActive(null)}
@@ -340,6 +345,9 @@ function TicketPane({
   boardId,
   ticketId,
   projectName,
+  waitingSlugs,
+  directorBoardId,
+  requestedTab,
   dock,
   onToggleDock,
   onClose,
@@ -347,6 +355,9 @@ function TicketPane({
   boardId: number;
   ticketId: number;
   projectName: string;
+  waitingSlugs: ReadonlySet<string>;
+  directorBoardId?: number;
+  requestedTab: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
   dock: DockMode;
   onToggleDock: () => void;
   onClose: () => void;
@@ -363,6 +374,10 @@ function TicketPane({
       </div>
     );
   }
+  const ticket = ticketStore.get(ticketId);
+  const columnName = s.columns.find((c) => c.id === ticket?.column_id)?.name ?? "";
+  const asking = Boolean(ticket?.slug && waitingSlugs.has(ticket.slug));
+
   return (
     <SessionView
       ticketId={ticketId}
@@ -372,11 +387,16 @@ function TicketPane({
       syncConfig={s.sync_config}
       sessionIdByTicket={s.sessionIdByTicket}
       onClose={onClose}
+      studioMode
+      projectName={projectName}
+      columnName={columnName}
+      asking={asking}
+      directorBoardId={directorBoardId}
+      requestedTab={requestedTab}
       headerExtras={
         <button
           type="button"
           onClick={onToggleDock}
-          title={projectName ? `${projectName}: toggle dock` : "Toggle dock"}
           className="font-mono text-[12px] text-fg-muted hover:text-fg"
         >
           {dock === "right" ? "Dock below" : "Dock right"}
