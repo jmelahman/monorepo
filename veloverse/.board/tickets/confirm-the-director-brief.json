@@ -13,8 +13,16 @@
       "Adopt with my edits (see note)",
       "Rewrite it"
     ],
+    "answer": "Adopt as is",
     "asked": "2026-12-14T22:06:52Z"
   },
+  "notes": [
+    {
+      "at": "2026-12-15T02:41:08Z",
+      "author": "jamison",
+      "text": "Copied to .board/director.md."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-14T22:06:37Z",
@@ -26,8 +34,14 @@
       "at": "2026-12-14T22:06:46Z",
       "actor": "director",
       "kind": "asked"
+    },
+    {
+      "at": "2026-12-15T02:41:08Z",
+      "actor": "jamison",
+      "kind": "answered",
+      "to": "Adopt as is"
     }
   ],
   "created": "2026-12-14T22:06:37Z",
-  "updated": "2026-12-14T22:06:52Z"
+  "updated": "2026-12-15T02:41:08Z"
 }

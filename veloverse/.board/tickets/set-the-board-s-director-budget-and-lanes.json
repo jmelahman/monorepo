@@ -13,8 +13,16 @@
       "1 worker, 3 jobs/hour",
       "4 workers, 12 jobs/hour"
     ],
+    "answer": "Yes, use those",
     "asked": "2026-12-14T22:06:52Z"
   },
+  "notes": [
+    {
+      "at": "2026-12-15T02:41:08Z",
+      "author": "jamison",
+      "text": "Added to .board/board.json: 2 sessions, 6 jobs/hour, lanes Environment, Life, Tech, Release."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-14T22:06:52Z",
@@ -26,8 +34,14 @@
       "at": "2026-12-14T22:06:52Z",
       "actor": "director",
       "kind": "asked"
+    },
+    {
+      "at": "2026-12-15T02:41:08Z",
+      "actor": "jamison",
+      "kind": "answered",
+      "to": "Yes, use those"
     }
   ],
   "created": "2026-12-14T22:06:52Z",
-  "updated": "2026-12-14T22:06:52Z"
+  "updated": "2026-12-15T02:41:08Z"
 }

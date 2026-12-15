@@ -6,5 +6,15 @@
     "In Progress",
     "Review",
     "Done"
-  ]
+  ],
+  "lanes": [
+    "Environment",
+    "Life",
+    "Tech",
+    "Release"
+  ],
+  "director": {
+    "max_sessions": 2,
+    "max_jobs_per_hour": 6
+  }
 }
