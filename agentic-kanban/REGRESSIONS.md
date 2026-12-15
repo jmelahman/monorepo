@@ -178,6 +178,10 @@ is internal and kept out of the published `docs/` site.
 - A test that reads merged config points `$KANBAN_CONFIG` (or
   `$XDG_CONFIG_HOME`) at a throwaway path first. `$KANBAN_CONFIG` wins, so
   a package that sets it can't steer the user file with `$XDG_CONFIG_HOME`.
+- Tests run by a kanban worker or director inherit its `KANBAN_BOARD_ID`,
+  `KANBAN_SESSION_ID`, `KANBAN_API_URL` and the like, which CLI commands
+  take as defaults (`job list` filtering to the agent's board, say).
+  `kanbantest.IsolateEnv` clears them; add any new session variable there.
 
 ### A push subscription is tied to one VAPID key
 
@@ -263,3 +267,15 @@ is internal and kept out of the published `docs/` site.
   what it returns (`Feed.Take`) before replying. It undoes the claim only if
   the reply wasn't delivered. Otherwise two waits by one consumer that run
   at once both return the same events.
+
+### A resumed Claude conversation keeps its first system prompt
+
+- Claude Code's `--system-prompt-snapshot` defaults to `on`: the system
+  prompt, `--append-system-prompt` included, is recorded on a conversation's
+  first request and replayed on every `--resume` until it compacts. New text
+  in a later launch's argv is silently dropped, though `/proc/<pid>/cmdline`
+  shows it.
+- Any agent the server resumes with a system prompt that can change between
+  builds (the director's skill, in `internal/director`) passes
+  `--system-prompt-snapshot off`. Check the argv of a resumed launch, not
+  only a fresh one.

@@ -290,6 +290,13 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 	if limits.AutocompactTokens > 0 {
 		cmd = append(cmd, "--autocompact", strconv.Itoa(limits.AutocompactTokens))
 	}
+	// Claude Code records a conversation's system prompt on its first
+	// request and replays that record on every resume, ignoring a later
+	// --append-system-prompt, so a resumed director would keep the skill it
+	// was first started with. Turning the snapshot off sends this build's.
+	// See REGRESSIONS.md: "A resumed Claude conversation keeps its first
+	// system prompt".
+	cmd = append(cmd, "--system-prompt-snapshot", "off")
 	cmd = append(cmd, "--append-system-prompt", brief, "--allowedTools")
 	cmd = append(cmd, baseTools...)
 	return append(cmd, limits.AllowedTools...), nil
