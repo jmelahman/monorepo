@@ -386,7 +386,9 @@ function DirectorStrip({ waiting, onOpen }: { waiting: number; onOpen: () => voi
       aria-label={waiting ? `Show the director, ${waiting} waiting` : "Show the director"}
       className="flex h-full w-10 shrink-0 flex-col items-center gap-[14px] border-l border-border bg-bg pt-4 text-fg-muted hover:text-fg"
     >
-      {waiting > 0 && <span className="font-mono text-[12px] text-fg">{waiting}</span>}
+      {waiting > 0 && (
+        <span className="font-mono text-[12px] font-medium text-accent-500">{waiting}</span>
+      )}
       <span className="font-mono text-[12px] uppercase tracking-[0.1em] [writing-mode:vertical-rl]">
         Director
       </span>

@@ -99,9 +99,9 @@ export function StudioOverview({
         <button
           type="button"
           onClick={() => setSelectedProject("all")}
-          className={`shrink-0 border-b bg-transparent py-0.5 font-mono text-[12px] ${
+          className={`shrink-0 border-b-2 bg-transparent py-0.5 font-mono text-[12px] ${
             activeFilter === "all"
-              ? "border-fg text-fg"
+              ? "border-accent-500 text-fg"
               : "border-transparent text-fg-dim hover:text-fg"
           }`}
         >
@@ -115,8 +115,8 @@ export function StudioOverview({
               key={p.board.id}
               type="button"
               onClick={() => setSelectedProject(id)}
-              className={`shrink-0 border-b bg-transparent py-0.5 font-mono text-[12px] ${
-                cur ? "border-fg text-fg" : "border-transparent text-fg-dim hover:text-fg"
+              className={`shrink-0 border-b-2 bg-transparent py-0.5 font-mono text-[12px] ${
+                cur ? "border-accent-500 text-fg" : "border-transparent text-fg-dim hover:text-fg"
               }`}
             >
               {p.label}
@@ -180,9 +180,14 @@ function ProjectSection({
       {orderedCols.map((col) => {
         const ids = structure?.ticketIdsByColumn[col.id] ?? [];
         if (ids.length === 0) return null;
+        const hasSelected = selectedTicketId != null && ids.includes(selectedTicketId);
         return (
           <div key={col.id}>
-            <div className="px-4 pb-1 pl-7 pt-2 font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+            <div
+              className={`px-4 pb-1 pl-7 pt-2 font-mono text-[11px] font-medium tracking-[0.04em] ${
+                hasSelected ? "text-accent-500" : "text-fg-dim"
+              }`}
+            >
               {col.name}
               {"  "}
               {ids.length}
@@ -241,15 +246,15 @@ function StudioTicketRow({
       aria-current={selected ? "true" : undefined}
       className={`flex w-full items-baseline gap-2.5 py-1.5 pl-10 pr-4 text-left text-sm ${
         selected
-          ? "bg-surface-2 text-fg shadow-[inset_2px_0_0_var(--color-fg)]"
-          : "bg-transparent text-fg-soft hover:bg-[#111] hover:text-fg"
+          ? "bg-accent-500/15 font-medium text-accent-500"
+          : "bg-transparent text-fg-soft hover:bg-surface hover:text-fg"
       }`}
     >
       <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
       {flag && (
         <span
           className={`shrink-0 font-mono text-[11px] font-medium tracking-[0.04em] ${
-            isWaiting ? "text-fg" : "text-fg-dim"
+            isWaiting ? "text-accent-500" : "text-fg-dim"
           }`}
         >
           {flag}

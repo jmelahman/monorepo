@@ -19,15 +19,16 @@
    * excluded.
    */
   :focus-visible:not([data-terminal], [data-terminal] *) {
-    outline: 2px solid var(--color-fg);
+    outline: 2px solid var(--color-accent-500);
     outline-offset: 2px;
   }
 }
 
 /*
- * Theme tokens. The approved Studio look is black (#000), off-white text,
- * IBM Plex Sans & Mono, square corners, 1px #262626 rules, and white primary
- * buttons. Light theme stays available via data-theme="light".
+ * Theme tokens. The Studio look is black (#000), off-white text, IBM Plex Sans
+ * & Mono, square corners, 1px #262626 rules, and one deliberate OKLCH cobalt
+ * accent (chroma ~0.17, >= 4.5:1 contrast on bg/surface in both dark and light
+ * themes). Light theme stays available via data-theme="light".
  */
 @theme {
   --font-sans: "IBM Plex Sans", Arial, sans-serif;
@@ -52,15 +53,15 @@
   --color-fg-dim: #8a8a93;
   --color-border: #262626;
   --color-border-strong: #4a4a4a;
-  --color-primary-bg: #f4f4f5;
-  --color-primary-fg: #0a0a0a;
-  --color-primary-hover: #ffffff;
+  --color-accent-500: oklch(70% 0.165 250);
+  --color-accent-600: oklch(54% 0.175 255);
+  --color-accent-700: oklch(48% 0.175 255);
+  --color-primary-bg: var(--color-accent-600);
+  --color-primary-fg: #ffffff;
+  --color-primary-hover: var(--color-accent-700);
   --color-danger: #f87171;
   --color-danger-bg: rgb(69 10 10 / 0.95);
   --color-danger-border: #b91c1c;
-  --color-accent-500: #ffffff;
-  --color-accent-600: #f4f4f5;
-  --color-accent-700: #e4e4e7;
 
   /*
    * Semantic status colors. Text-safe against bg/surface in every theme and
@@ -111,9 +112,12 @@
   --color-fg-dim: #71717a;
   --color-border: #d4d4d8;
   --color-border-strong: #a1a1aa;
-  --color-primary-bg: #0a0a0a;
+  --color-accent-500: oklch(50% 0.175 255);
+  --color-accent-600: oklch(46% 0.175 255);
+  --color-accent-700: oklch(40% 0.165 255);
+  --color-primary-bg: var(--color-accent-600);
   --color-primary-fg: #ffffff;
-  --color-primary-hover: #27272a;
+  --color-primary-hover: var(--color-accent-700);
   --color-danger: #b91c1c;
   --color-danger-bg: #fee2e2;
   --color-danger-border: #dc2626;
@@ -202,9 +206,29 @@
   --color-accent-700: oklch(51.1% 0.096 186.391);
 }
 [data-accent="blue"] {
-  --color-accent-500: oklch(62.3% 0.214 259.815);
-  --color-accent-600: oklch(54.6% 0.245 262.881);
-  --color-accent-700: oklch(48.8% 0.243 264.376);
+  --color-accent-500: oklch(70% 0.165 250);
+  --color-accent-600: oklch(54% 0.175 255);
+  --color-accent-700: oklch(48% 0.175 255);
+}
+[data-theme="light"][data-accent="blue"] {
+  --color-accent-500: oklch(50% 0.175 255);
+  --color-accent-600: oklch(46% 0.175 255);
+  --color-accent-700: oklch(40% 0.165 255);
+}
+[data-theme="light"][data-accent="amber"] {
+  --color-accent-500: oklch(55% 0.16 55);
+  --color-accent-600: oklch(48% 0.15 50);
+  --color-accent-700: oklch(42% 0.14 48);
+}
+[data-theme="light"][data-accent="green"] {
+  --color-accent-500: oklch(50% 0.16 149);
+  --color-accent-600: oklch(44% 0.15 149);
+  --color-accent-700: oklch(38% 0.13 150);
+}
+[data-theme="light"][data-accent="teal"] {
+  --color-accent-500: oklch(50% 0.12 184);
+  --color-accent-600: oklch(44% 0.11 185);
+  --color-accent-700: oklch(38% 0.095 186);
 }
 [data-accent="indigo"] {
   --color-accent-500: oklch(58.5% 0.233 277.117);

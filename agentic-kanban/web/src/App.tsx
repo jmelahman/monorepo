@@ -285,7 +285,11 @@ export default function App() {
           <button
             type="button"
             onClick={handleGoWaiting}
-            className="font-mono text-[12px] text-fg hover:text-fg"
+            className={
+              waitingCount > 0
+                ? "border border-accent-500/40 bg-accent-500/15 px-2 py-0.5 font-mono text-[12px] font-medium text-accent-500 hover:bg-accent-500/25"
+                : "font-mono text-[12px] text-fg-muted hover:text-fg"
+            }
           >
             {waitingCount > 0 ? `${waitingCount} waiting` : "Nothing waiting"}
           </button>
