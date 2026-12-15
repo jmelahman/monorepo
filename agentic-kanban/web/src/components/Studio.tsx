@@ -4,7 +4,12 @@ import { api, type Board } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { fetchBoardStructure, openTicketRequestStore, useScalarStore } from "@/store";
-import { DirectorAgentSwitch, DirectorPanel, useInbox } from "./DirectorDrawer";
+import {
+  DirectorAgentSwitch,
+  DirectorPanel,
+  type LocalDirectorEntry,
+  useInbox,
+} from "./DirectorDrawer";
 import { BoardTree } from "./Overview/BoardTree";
 import { NewTicketModal } from "./Overview/NewTicketModal";
 import { Overview } from "./Overview/Overview";
@@ -118,19 +123,10 @@ function DesktopStudio({
   const openIds = useMemo(() => new Set(shown ? [shown.ticketId] : []), [shown]);
 
   return (
-    <div className="flex h-full min-w-0">
-      {director && (
-        <DirectorColumn
-          director={director}
-          withDirector={withDirector}
-          open={dirOpen}
-          onOpenChange={setDirOpen}
-          onChoose={setChosen}
-        />
-      )}
+    <div className="flex h-full min-w-0 bg-bg">
       <aside
         aria-label="Overview"
-        className="flex h-full w-[340px] shrink-0 flex-col border-r border-border bg-bg"
+        className="flex h-full w-[360px] shrink-0 flex-col border-r border-border bg-bg"
       >
         <BoardTree
           onOpenTicket={(boardId, ticketId) => setActive({ boardId, ticketId })}
@@ -139,7 +135,7 @@ function DesktopStudio({
           repo={director?.project_dir === "" ? director : null}
         />
       </aside>
-      <section aria-label="Ticket" className="min-w-0 flex-1">
+      <section aria-label="Ticket" className="min-w-0 flex-1 bg-bg">
         {shown ? (
           <TicketPane
             key={`${shown.boardId}:${shown.ticketId}`}
@@ -153,6 +149,15 @@ function DesktopStudio({
           </div>
         )}
       </section>
+      {director && (
+        <DirectorColumn
+          director={director}
+          withDirector={withDirector}
+          open={dirOpen}
+          onOpenChange={setDirOpen}
+          onChoose={setChosen}
+        />
+      )}
       {newTicketOpen && (
         <NewTicketModal
           defaultBoardId={shown?.boardId ?? null}
@@ -164,7 +169,7 @@ function DesktopStudio({
   );
 }
 
-// DirectorColumn owns the director pane and its waiting-count badge/title.
+// DirectorColumn owns the right-edge director pane and its collapsed strip.
 function DirectorColumn({
   director,
   withDirector,
@@ -179,6 +184,11 @@ function DirectorColumn({
   onChoose: (id: number) => void;
 }) {
   const waiting = useInbox(director.id, open).data?.length ?? 0;
+  const [localLog, setLocalLog] = useState<LocalDirectorEntry[]>([]);
+
+  const appendLog = (entry: Omit<LocalDirectorEntry, "id">) => {
+    setLocalLog((prev) => [...prev, { ...entry, id: `${Date.now()}-${prev.length}` }]);
+  };
 
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\) /, "");
@@ -195,20 +205,23 @@ function DirectorColumn({
   return (
     <aside
       aria-label="Director"
-      className="flex h-full w-[380px] shrink-0 flex-col border-r border-border bg-bg"
+      className="flex h-full w-[380px] shrink-0 flex-col border-l border-border bg-bg"
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-        <span className="font-mono text-xs uppercase tracking-wider">Director</span>
-        {waiting > 0 && (
-          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-fg-muted">
-            {waiting} waiting
-          </span>
-        )}
-        <DirectorAgentSwitch boardId={director.id} />
+      <div className="flex h-[44px] shrink-0 items-center gap-2.5 border-b border-border pl-5 pr-4">
+        <span className="font-mono text-[12px] uppercase tracking-[0.08em] text-fg">Director</span>
+        <DirectorAgentSwitch
+          boardId={director.id}
+          onSwapped={(next) =>
+            appendLog({
+              you: `switch to ${next === "agy" ? "Antigravity" : "Claude Code"}`,
+              dir: "Picked up from the board, roadmap and brief. Nothing lost.",
+            })
+          }
+        />
         {withDirector.length > 1 && (
           <select
             aria-label="Whose director"
-            className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs"
+            className="h-7 min-w-0 cursor-pointer border border-border-strong bg-surface px-2 font-mono text-[11px] text-fg"
             value={director.id}
             onChange={(e) => onChoose(Number(e.target.value))}
           >
@@ -221,29 +234,29 @@ function DirectorColumn({
         )}
         <button
           type="button"
-          className="ml-auto text-xs text-fg-muted hover:text-fg"
+          className="ml-auto font-mono text-[12px] text-fg-muted hover:text-fg"
           onClick={() => onOpenChange(false)}
         >
-          hide
+          Hide
         </button>
       </div>
-      <DirectorPanel boardId={director.id} />
+      <DirectorPanel boardId={director.id} localLog={localLog} onAppendLog={appendLog} />
     </aside>
   );
 }
 
-// DirectorStrip is the hidden director: a thin strip that shows how many of
-// its questions wait on the user.
+// DirectorStrip is the hidden director on the right edge: a thin strip showing
+// the waiting count and vertical Director label.
 function DirectorStrip({ waiting, onOpen }: { waiting: number; onOpen: () => void }) {
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-label={waiting ? `Show the director, ${waiting} waiting` : "Show the director"}
-      className="flex h-full w-10 shrink-0 flex-col items-center gap-3 border-r border-border pt-3 text-fg-muted hover:bg-surface-2 hover:text-fg"
+      className="flex h-full w-10 shrink-0 flex-col items-center gap-[14px] border-l border-border bg-bg pt-4 text-fg-muted hover:text-fg"
     >
-      {waiting > 0 && <span className="font-mono text-xs font-semibold text-fg">{waiting}</span>}
-      <span className="font-mono text-xs uppercase tracking-wider [writing-mode:vertical-rl]">
+      {waiting > 0 && <span className="font-mono text-[12px] text-fg">{waiting}</span>}
+      <span className="font-mono text-[12px] uppercase tracking-[0.1em] [writing-mode:vertical-rl]">
         Director
       </span>
     </button>

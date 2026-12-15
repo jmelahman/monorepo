@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   api,
   type DirectorAgent,
@@ -13,19 +11,20 @@ import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
 import { Drawer } from "./Modal";
-import { MARKDOWN_COMPONENTS } from "./markdownComponents";
 import { PtyTerminal } from "./PtyTerminal";
 
-// How often the open drawer refreshes. The director answers in seconds to
-// minutes, so a few seconds is live enough without a stream of its own.
 const POLL_MS = 4000;
 const LOG_TURNS = 30;
-// The director counts as working while its conversation changed this
-// recently; otherwise it's waiting for the board to change.
-const WORKING_MS = 20_000;
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+
+export type LocalDirectorEntry = {
+  id: string;
+  you: string;
+  dir: string;
+};
 
 // useInbox is the board's unanswered questions. The header polls it slowly
-// for its badge; the open drawer polls it faster.
+// for its badge; the open pane polls it faster.
 export function useInbox(boardId: number, fast = false) {
   return useQuery({
     queryKey: queryKeys.inbox(boardId),
@@ -36,7 +35,7 @@ export function useInbox(boardId: number, fast = false) {
   });
 }
 
-// DirectorDrawer shows a board's director in a drawer, for the board view.
+// DirectorDrawer shows a board's director in a drawer, for the legacy board view.
 export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose: () => void }) {
   return (
     <Drawer open onClose={onClose} title="Director">
@@ -45,102 +44,391 @@ export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose:
   );
 }
 
-// DirectorPanel is where the user works with a board's director: its
-// questions first, then the conversation, with no terminal in the way. The
-// studio shows it as a pane; the board view in a drawer.
-export function DirectorPanel({ boardId }: { boardId: number }) {
+// DirectorPanel is the terminal-like director conversation with collapsible
+// actions and one-at-a-time waiting questions.
+export function DirectorPanel({
+  boardId,
+  localLog = [],
+  onAppendLog,
+  onFocusTicket,
+  hasLabs = false,
+}: {
+  boardId: number;
+  localLog?: LocalDirectorEntry[];
+  onAppendLog?: (entry: Omit<LocalDirectorEntry, "id">) => void;
+  onFocusTicket?: (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => void;
+  hasLabs?: boolean;
+}) {
+  const qc = useQueryClient();
+  const { push } = useToast();
   const inboxQ = useInbox(boardId, true);
   const statusQ = useQuery({
     queryKey: queryKeys.director(boardId),
     queryFn: () => api.director(boardId),
+    enabled: boardId > 0,
     refetchInterval: POLL_MS,
   });
   const logQ = useQuery({
     queryKey: queryKeys.directorLog(boardId),
     queryFn: () => api.directorLog(boardId, LOG_TURNS),
+    enabled: boardId > 0,
     refetchInterval: POLL_MS,
     retry: false,
   });
-  const inbox = inboxQ.data ?? [];
+
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [showRawTerm, setShowRawTerm] = useState(false);
+  const [deferred, setDeferred] = useState<string[]>([]);
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const [internalLog, setInternalLog] = useState<LocalDirectorEntry[]>([]);
+  const [customAnswer, setCustomAnswer] = useState("");
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  const combinedLog = useMemo(() => [...internalLog, ...localLog], [internalLog, localLog]);
+
+  const appendLog = (entry: Omit<LocalDirectorEntry, "id">) => {
+    if (onAppendLog) {
+      onAppendLog(entry);
+    } else {
+      setInternalLog((prev) => [...prev, { ...entry, id: `${Date.now()}-${prev.length}` }]);
+    }
+  };
+
+  const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
+  const activeInbox = useMemo(
+    () => inbox.filter((q) => !deferred.includes(q.slug)),
+    [inbox, deferred],
+  );
+  const current: InboxItem | null = activeInbox[0] ?? null;
+  const currentIndex = current ? inbox.findIndex((q) => q.slug === current.slug) : -1;
+
+  const currentFileQ = useQuery({
+    queryKey: queryKeys.fileTicket(boardId, current?.slug ?? ""),
+    queryFn: () => api.getFileTicket(boardId, current!.slug),
+    enabled: boardId > 0 && !!current,
+    retry: false,
+  });
+
+  const currentHasStills = useMemo(() => {
+    const atts = currentFileQ.data?.attachments ?? [];
+    return atts.some((a) => IMAGE_EXT_RE.test(a.path));
+  }, [currentFileQ.data?.attachments]);
+
+  const answerMut = useMutation({
+    mutationFn: ({ slug, answer }: { slug: string; answer: string }) =>
+      api.answerQuestion(boardId, slug, answer),
+    onSuccess: (_data, vars) => {
+      setAnsweredCount((n) => n + 1);
+      setCustomAnswer("");
+      appendLog({
+        you: vars.answer,
+        dir: "Got it. Updating the ticket and picking up the next step.",
+      });
+      void qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
+      const next = activeInbox.find((q) => q.slug !== vars.slug);
+      if (next) {
+        onFocusTicket?.(next.slug, { tab: "info", openLab: false });
+      }
+    },
+    onError: (e) => push("error", String(e)),
+  });
+
+  const powerMut = useMutation({
+    mutationFn: (action: "start" | "pause") =>
+      action === "start" ? api.startDirector(boardId) : api.stopDirector(boardId, true),
+    onSuccess: (s) => qc.setQueryData(queryKeys.director(boardId), s),
+    onError: (e) => push("error", String(e)),
+  });
+
   const status = statusQ.data;
+  const turns = useMemo(() => visible(logQ.data ?? []), [logQ.data]);
+  const actions = useMemo(() => collectActions(status), [status]);
+
+  // Build the numbered options for the current question.
+  const questionOptions = useMemo(() => {
+    if (!current) return [];
+    const list: { label: string; primary?: boolean; run: () => void }[] = [];
+    for (const [idx, opt] of (current.options ?? []).entries()) {
+      list.push({
+        label: opt,
+        primary: idx === 0,
+        run: () => answerMut.mutate({ slug: current.slug, answer: opt }),
+      });
+    }
+    if (currentHasStills && hasLabs) {
+      list.push({
+        label: "Tune it in the lab",
+        run: () => onFocusTicket?.(current.slug, { tab: "info", openLab: true }),
+      });
+    }
+    list.push({
+      label: "Later",
+      run: () => {
+        setDeferred((prev) => [...prev, current.slug]);
+        setAnsweredCount((n) => n + 1);
+        appendLog({ you: "Later", dir: "I will ask again tomorrow." });
+        const next = activeInbox.find((q) => q.slug !== current.slug);
+        if (next) onFocusTicket?.(next.slug, { tab: "info", openLab: false });
+      },
+    });
+    return list;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, currentHasStills, hasLabs, activeInbox]);
+
+  // Number keys 1..9 pick the current question's options when not in a field.
+  useEffect(() => {
+    if (!current || questionOptions.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        el?.closest("input, textarea, select, [contenteditable]")
+      ) {
+        return;
+      }
+      const idx = Number(e.key) - 1;
+      const opt = questionOptions[idx];
+      if (opt && !answerMut.isPending) {
+        e.preventDefault();
+        opt.run();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [current, questionOptions, answerMut.isPending]);
+
+  const scrollKey = `${turns.length}:${combinedLog.length}:${current?.slug ?? ""}:${toolsOpen}`;
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [scrollKey]);
 
   return (
-    <>
-      <DirectorControls boardId={boardId} status={status} />
-      <Running status={status} />
-      {status && !status.brief && (
-        <p className="border-b border-border bg-warning-bg px-3 py-2 text-xs">
-          This project has no brief yet (<code>.board/director.md</code>). The director drafts one
-          and asks you to check it.
-        </p>
-      )}
-      {inbox.length > 0 && (
-        // Pinned above the conversation, which scrolls to its newest
-        // message: the questions are why the user opened the director.
-        <section
-          className="max-h-[45%] shrink-0 overflow-y-auto border-b border-border p-3"
-          aria-label="Needs you"
-        >
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-muted">
-            Needs you · {inbox.length}
-          </h3>
-          <ul className="flex flex-col gap-3">
-            {inbox.map((q, i) => (
-              <Question key={q.slug} boardId={boardId} item={q} keys={i === 0} />
-            ))}
-          </ul>
-        </section>
-      )}
-      {status?.agent === "agy" ? (
-        // Antigravity's conversation isn't a file we read, so show its
-        // terminal.
-        <DirectorTerminal boardId={boardId} running={!!status.running} />
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <Conversation turns={logQ.data} error={logQ.isError} running={!!statusQ.data?.running} />
+    <div className="flex min-h-0 flex-1 flex-col bg-bg">
+      {status && !status.running && (
+        <div className="flex items-center gap-2 border-b border-border px-5 py-2 font-mono text-[12px] text-fg-muted">
+          <span>{status.paused ? "Director paused" : "Director stopped"}</span>
+          <Button
+            size="sm"
+            variant="primary"
+            className="ml-auto"
+            disabled={powerMut.isPending}
+            onClick={() => powerMut.mutate("start")}
+          >
+            {status.paused ? "Resume" : "Start"}
+          </Button>
         </div>
       )}
-      <Composer boardId={boardId} running={!!statusQ.data?.running} />
-    </>
+
+      {status && !status.brief && (
+        <div className="border-b border-border px-5 py-2 font-mono text-[12px] text-fg-muted">
+          No brief yet (<span className="text-fg">.board/director.md</span>). The director drafts
+          one when started.
+        </div>
+      )}
+
+      {status?.agent === "agy" && status.running && showRawTerm ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex items-center justify-between border-b border-border px-5 py-1.5 font-mono text-[11px] text-fg-dim">
+            <span>Antigravity terminal</span>
+            <button
+              type="button"
+              onClick={() => setShowRawTerm(false)}
+              className="text-fg-muted hover:text-fg"
+            >
+              Show log
+            </button>
+          </div>
+          <DirectorTerminal boardId={boardId} running={status.running} />
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4 font-mono text-[13px] leading-[1.65] whitespace-pre-wrap text-fg-soft">
+          <div className="mt-auto flex flex-col gap-3">
+            {turns.length === 0 && combinedLog.length === 0 && (
+              <div>
+                <span className="text-fg">●</span>{" "}
+                {inbox.length > 0
+                  ? `The board is updated. I need you for ${inbox.length} ${inbox.length === 1 ? "thing" : "things"}.`
+                  : status?.running
+                    ? "Watching the board. Tell me what to focus on below."
+                    : "Ready when you are. Start the director or send a message below."}
+              </div>
+            )}
+
+            {turns.map((t, i) => (
+              <div
+                // The log is a window onto an append-only conversation.
+                // oxlint-disable-next-line react/no-array-index-key
+                key={i}
+              >
+                {t.role === "user" ? (
+                  <span className="text-fg">&gt; {t.text.trim()}</span>
+                ) : (
+                  <>
+                    <span className="text-fg">●</span> {t.text.trim()}
+                  </>
+                )}
+              </div>
+            ))}
+
+            {actions.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setToolsOpen((v) => !v)}
+                  className="bg-transparent pl-4 font-mono text-[13px] text-fg-dim hover:text-fg"
+                >
+                  {toolsOpen ? "▾" : "▸"} {actions.length}{" "}
+                  {actions.length === 1 ? "action" : "actions"}
+                </button>
+                {toolsOpen && (
+                  <div className="mt-1 flex flex-col">
+                    {actions.map((a) => (
+                      <div key={a.id}>
+                        <span className="text-fg-dim">{"    "}</span>
+                        <span className="text-info">{a.cmd}</span>
+                        {a.arg && <span className="text-fg-dim"> {a.arg}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {status?.agent === "agy" && status.running && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowRawTerm(true)}
+                  className="bg-transparent pl-4 font-mono text-[12px] text-fg-dim hover:text-fg"
+                >
+                  ▸ Open Antigravity terminal
+                </button>
+              </div>
+            )}
+
+            {combinedLog.map((entry) => (
+              <div key={entry.id} className="flex flex-col gap-1">
+                <div className="text-fg">&gt; {entry.you}</div>
+                <div>
+                  <span className="text-fg">●</span> {entry.dir}
+                </div>
+              </div>
+            ))}
+
+            {current && (
+              <div className="mt-1 flex flex-col gap-1" aria-label="Waiting question">
+                <div className="text-fg-dim">
+                  {"  "}
+                  {currentIndex + 1} of {inbox.length}
+                </div>
+                <div className="text-fg">
+                  {"  "}
+                  {current.question}
+                </div>
+                <div className="mt-0.5 flex flex-col">
+                  {questionOptions.map((opt, idx) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      disabled={answerMut.isPending}
+                      onClick={opt.run}
+                      className={`block w-full bg-transparent text-left font-mono text-[13px] whitespace-pre disabled:opacity-50 ${
+                        opt.primary ? "text-fg" : "text-fg-soft hover:text-fg"
+                      }`}
+                    >
+                      {"  "}
+                      {opt.primary ? "❯ " : "  "}
+                      {idx + 1}. {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {(!current.options || current.options.length === 0) && (
+                  <form
+                    className="mt-2 flex gap-2 pl-4"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (customAnswer.trim() && !answerMut.isPending) {
+                        answerMut.mutate({ slug: current.slug, answer: customAnswer.trim() });
+                      }
+                    }}
+                  >
+                    <input
+                      value={customAnswer}
+                      onChange={(e) => setCustomAnswer(e.target.value)}
+                      placeholder="Type your answer..."
+                      aria-label={`Answer: ${current.title}`}
+                      className="min-w-0 flex-1 border border-border-strong bg-bg px-2 py-1 font-mono text-[12px] text-fg outline-none focus:border-fg"
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      type="submit"
+                      disabled={!customAnswer.trim() || answerMut.isPending}
+                    >
+                      Answer
+                    </Button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {!current && answeredCount > 0 && (
+              <div>
+                <span className="text-fg">●</span> That's everything. I'll take it from here.
+              </div>
+            )}
+
+            <div ref={endRef} />
+          </div>
+        </div>
+      )}
+
+      <Composer boardId={boardId} running={!!status?.running} />
+    </div>
   );
 }
 
-const AGENTS: { id: DirectorAgent; label: string }[] = [
-  { id: "claude", label: "Claude Code" },
-  { id: "agy", label: "Antigravity" },
-];
-
-// DirectorAgentSwitch picks the agent the director runs on. Switching
-// restarts a running director on the other agent, which picks up from the
-// board's files.
-export function DirectorAgentSwitch({ boardId }: { boardId: number }) {
+// DirectorAgentSwitch swaps the agent driving the director between Claude Code
+// and Antigravity.
+export function DirectorAgentSwitch({
+  boardId,
+  onSwapped,
+}: {
+  boardId: number;
+  onSwapped?: (next: DirectorAgent) => void;
+}) {
   const qc = useQueryClient();
   const { push } = useToast();
   const statusQ = useQuery({
     queryKey: queryKeys.director(boardId),
     queryFn: () => api.director(boardId),
+    enabled: boardId > 0,
     refetchInterval: POLL_MS,
   });
   const mut = useMutation({
     mutationFn: (agent: DirectorAgent) => api.setDirectorAgent(boardId, agent),
-    onSuccess: (s) => qc.setQueryData(queryKeys.director(boardId), s),
+    onSuccess: (s, next) => {
+      qc.setQueryData(queryKeys.director(boardId), s);
+      onSwapped?.(next);
+    },
     onError: (e) => push("error", String(e)),
   });
-  const agent = mut.isPending ? mut.variables : (statusQ.data?.agent ?? "claude");
+  const agent: DirectorAgent = mut.isPending ? mut.variables : (statusQ.data?.agent ?? "claude");
+  const nextAgent: DirectorAgent = agent === "claude" ? "agy" : "claude";
+  const label = agent === "agy" ? "Antigravity" : "Claude Code";
+
   return (
-    <select
-      aria-label="Director runs on"
-      className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs disabled:opacity-60"
-      value={agent}
+    <button
+      type="button"
+      onClick={() => mut.mutate(nextAgent)}
       disabled={!statusQ.data || mut.isPending}
-      onChange={(e) => mut.mutate(e.target.value as DirectorAgent)}
+      aria-label="Change who drives the director"
+      className="border border-border-strong bg-transparent px-2 py-[3px] font-mono text-[12px] text-fg hover:bg-surface-2 disabled:opacity-50"
     >
-      {AGENTS.map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.label}
-        </option>
-      ))}
-    </select>
+      {label} ▾
+    </button>
   );
 }
 
@@ -148,7 +436,7 @@ function DirectorTerminal({ boardId, running }: { boardId: number; running: bool
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   if (!running) {
     return (
-      <p className="flex-1 p-3 text-sm text-fg-muted">
+      <p className="flex-1 p-5 font-mono text-[13px] text-fg-muted">
         The director is off. Start it to see Antigravity's terminal.
       </p>
     );
@@ -165,304 +453,28 @@ function DirectorTerminal({ boardId, running }: { boardId: number; running: bool
   );
 }
 
-function DirectorControls({ boardId, status }: { boardId: number; status?: DirectorStatus }) {
-  const qc = useQueryClient();
-  const { push } = useToast();
-  const mut = useMutation({
-    mutationFn: (action: "start" | "pause" | "stop") =>
-      action === "start"
-        ? api.startDirector(boardId)
-        : api.stopDirector(boardId, action === "pause"),
-    onSuccess: (s) => qc.setQueryData(queryKeys.director(boardId), s),
-    onError: (e) => push("error", String(e)),
-  });
-  const now = useNow();
-  const idleMs = status?.last_active ? now - Date.parse(status.last_active) : Infinity;
-  // Start sets enabled only once the agent is up, so an enabled director
-  // that isn't running (and isn't paused) has exited on its own.
-  const crashed = !!status && status.enabled && !status.running && !status.paused;
-  const state = !status
-    ? "…"
-    : status.running
-      ? idleMs < WORKING_MS
-        ? "working"
-        : "waiting for the board"
-      : status.paused
-        ? "paused"
-        : crashed
-          ? "stopped unexpectedly"
-          : "off";
-  const dot = status?.running
-    ? idleMs < WORKING_MS
-      ? "bg-success animate-pulse"
-      : "bg-success"
-    : status?.paused
-      ? "bg-warning"
-      : crashed
-        ? "bg-danger"
-        : "bg-fg-muted";
-  const workers = status?.workers?.length ?? 0;
-  return (
-    <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm">
-      <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />
-      <span className={crashed ? "text-danger" : "text-fg-muted"}>{state}</span>
-      {status?.running && idleMs >= WORKING_MS && Number.isFinite(idleMs) && (
-        <span className="text-xs text-fg-muted">· active {ago(idleMs)} ago</span>
-      )}
-      {status?.limits && (
-        <span
-          className="text-xs text-fg-muted"
-          title="Workers running, of the board's limit (director.max_sessions in board.json)"
-        >
-          · {workers}/{status.limits.max_sessions ?? "?"} workers
-        </span>
-      )}
-      <div className="ml-auto flex gap-1">
-        {status?.running ? (
-          <>
-            <Button size="sm" onClick={() => mut.mutate("pause")} disabled={mut.isPending}>
-              pause
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              onClick={() => mut.mutate("stop")}
-              disabled={mut.isPending}
-              title="Stop and turn the director off for this board"
-            >
-              stop
-            </Button>
-          </>
-        ) : (
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => mut.mutate("start")}
-            pending={mut.isPending}
-            idleLabel={status?.paused ? "resume" : crashed ? "restart" : "start"}
-            pendingLabel="starting…"
-          />
-        )}
-      </div>
-    </div>
-  );
+function collectActions(status?: DirectorStatus): { id: string; cmd: string; arg: string }[] {
+  const out: { id: string; cmd: string; arg: string }[] = [];
+  for (const w of status?.workers ?? []) {
+    out.push({
+      id: `w-${w.session_id}`,
+      cmd: "kanban session",
+      arg: `${w.slug} (${w.status})`,
+    });
+  }
+  for (const j of status?.jobs ?? []) {
+    out.push({
+      id: `j-${j.id}`,
+      cmd: "kanban job",
+      arg: `${j.name || j.command} (${j.state})`,
+    });
+  }
+  return out;
 }
 
-// Running lists what the director has going: its workers and the board's
-// unfinished jobs.
-function Running({ status }: { status?: DirectorStatus }) {
-  const now = useNow();
-  const workers = status?.workers ?? [];
-  const jobs = status?.jobs ?? [];
-  if (workers.length === 0 && jobs.length === 0) return null;
-  return (
-    <ul
-      className="flex flex-col gap-0.5 border-b border-border px-3 py-2 text-xs"
-      aria-label="Running"
-    >
-      {workers.map((w) => (
-        <li key={`s${w.session_id}`} className="flex items-baseline gap-2">
-          <span className="shrink-0 text-fg-muted">worker {w.session_id}</span>
-          <span className="min-w-0 flex-1 truncate" title={w.slug}>
-            {w.title || w.slug}
-          </span>
-          <span
-            className={
-              w.status === "awaiting_perm" || w.status === "error"
-                ? "shrink-0 font-medium text-danger"
-                : "shrink-0 text-fg-muted"
-            }
-          >
-            {WORKER_STATUS[w.status] ?? w.status}
-          </span>
-        </li>
-      ))}
-      {jobs.map((j) => (
-        <li key={`j${j.id}`} className="flex items-baseline gap-2">
-          <span className="shrink-0 text-fg-muted">job {j.id}</span>
-          <span className="min-w-0 flex-1 truncate font-mono" title={j.command}>
-            {j.name || j.command}
-          </span>
-          <span
-            className={j.stalled ? "shrink-0 font-medium text-danger" : "shrink-0 text-fg-muted"}
-          >
-            {j.state === "running"
-              ? `${j.stalled ? "stalled" : "running"}${j.started_at ? ` ${ago(now - Date.parse(j.started_at))}` : ""}`
-              : `queued${j.position ? ` #${j.position + 1}` : ""}${j.resource ? ` on ${j.resource}` : ""}`}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const WORKER_STATUS: Record<string, string> = {
-  working: "working",
-  idle: "finished its turn",
-  awaiting_perm: "waiting for permission",
-  starting: "starting",
-  error: "failed",
-};
-
-// useNow is the time, refreshed every few seconds, for "ago" labels.
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), POLL_MS);
-    return () => clearInterval(t);
-  }, []);
-  return now;
-}
-
-// ago is a short duration: 40s, 5m, 2h, 3d.
-function ago(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.round(s / 60)}m`;
-  if (s < 86400) return `${Math.round(s / 3600)}h`;
-  return `${Math.round(s / 86400)}d`;
-}
-
-function Question({ boardId, item, keys }: { boardId: number; item: InboxItem; keys: boolean }) {
-  const qc = useQueryClient();
-  const { push } = useToast();
-  const [text, setText] = useState("");
-  const mut = useMutation({
-    mutationFn: (answer: string) => api.answerQuestion(boardId, item.slug, answer),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
-      push("success", "Answered. The director picks it up next.");
-    },
-    onError: (e) => push("error", String(e)),
-  });
-  // Number keys pick the first question's options, outside text fields.
-  useEffect(() => {
-    if (!keys || !item.options?.length) return;
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (e.metaKey || e.ctrlKey || e.altKey || el?.closest("input, textarea, [contenteditable]"))
-        return;
-      const i = Number(e.key) - 1;
-      const opt = item.options?.[i];
-      if (opt !== undefined && !mut.isPending) {
-        e.preventDefault();
-        mut.mutate(opt);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [keys, item.options, mut]);
-  return (
-    <li className="rounded border border-accent-700/40 bg-surface p-2 text-sm">
-      <div className="mb-1 flex items-baseline justify-between gap-2">
-        <span className="truncate font-medium">{item.title}</span>
-        <span className="shrink-0 text-xs text-fg-muted">{item.column}</span>
-      </div>
-      <div className="mb-2 text-fg">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-          {item.question}
-        </ReactMarkdown>
-      </div>
-      {item.options && item.options.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1">
-          {item.options.map((o, i) => (
-            // The director puts its recommendation first.
-            <Button
-              key={o}
-              size="sm"
-              variant={i === 0 ? "primary" : undefined}
-              onClick={() => mut.mutate(o)}
-              disabled={mut.isPending}
-              title={`${i === 0 ? "The director's recommendation. " : ""}${keys && i < 9 ? `Press ${i + 1}` : ""}`}
-            >
-              {keys && i < 9 && <span className="mr-1 opacity-60">{i + 1}</span>}
-              {o}
-            </Button>
-          ))}
-        </div>
-      )}
-      <form
-        className="flex gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (text.trim()) mut.mutate(text.trim());
-        }}
-      >
-        <input
-          className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-0.5 text-sm"
-          placeholder={item.options?.length ? "or answer in your own words" : "your answer"}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          aria-label={`Answer: ${item.title}`}
-        />
-        <Button
-          size="sm"
-          variant="primary"
-          type="submit"
-          disabled={!text.trim() || mut.isPending}
-          pending={mut.isPending}
-          idleLabel="answer"
-          pendingLabel="…"
-        />
-      </form>
-    </li>
-  );
-}
-
-// visible drops the turns that are plumbing rather than conversation: the
-// harness's notices (background tasks finishing, reminders) arrive as user
-// turns wrapped whole in a tag such as <task-notification>…</task-notification>.
 const NOTICE = /^<([a-z][a-z0-9_-]*)>[\s\S]*<\/\1>$/;
 function visible(turns: Turn[]): Turn[] {
   return turns.filter((t) => t.text.trim() && !(t.role === "user" && NOTICE.test(t.text.trim())));
-}
-
-function Conversation({
-  turns,
-  error,
-  running,
-}: {
-  turns?: Turn[];
-  error: boolean;
-  running: boolean;
-}) {
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const shown = visible(turns ?? []);
-  const last = shown.at(-1)?.text;
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [last]);
-
-  if (shown.length === 0) {
-    return (
-      <p className="p-3 text-sm text-fg-muted">
-        {error || !running
-          ? "No conversation yet. Start the director, or tell it what to work on below."
-          : "The director is reading the board…"}
-      </p>
-    );
-  }
-  return (
-    <ol className="flex flex-col gap-2 p-3" aria-label="Conversation">
-      {shown.map((t, i) => (
-        <li
-          // The log is a window onto an append-only conversation.
-          // oxlint-disable-next-line react/no-array-index-key
-          key={i}
-          className={
-            t.role === "assistant"
-              ? "mr-6 rounded bg-surface p-2 text-sm"
-              : "ml-6 rounded bg-accent-700/15 p-2 text-sm"
-          }
-        >
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-            {t.text}
-          </ReactMarkdown>
-        </li>
-      ))}
-      <div ref={endRef} />
-    </ol>
-  );
 }
 
 function Composer({ boardId, running }: { boardId: number; running: boolean }) {
@@ -478,24 +490,15 @@ function Composer({ boardId, running }: { boardId: number; running: boolean }) {
     onError: (e) => push("error", String(e)),
   });
   const send = () => {
-    if (text.trim()) mut.mutate(text.trim());
+    if (text.trim() && !mut.isPending) mut.mutate(text.trim());
   };
   return (
-    <form
-      className="flex gap-2 border-t border-border p-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
+    <div className="mx-4 mb-4 flex gap-2 border border-border-strong px-3 py-2 focus-within:border-fg">
+      <span className="font-mono text-fg-dim">&gt;</span>
       <textarea
-        className="min-h-[2.5rem] min-w-0 flex-1 resize-y rounded border border-border bg-bg px-2 py-1 text-sm"
-        rows={2}
-        placeholder={
-          running
-            ? "Direction for the director, e.g. make the coast moodier this week"
-            : "Start the director to talk to it"
-        }
+        className="w-full resize-none bg-transparent font-mono text-[13px] text-fg outline-none placeholder:text-fg-dim disabled:opacity-50"
+        rows={1}
+        placeholder={running ? "Talk to the director" : "Start the director to talk to it"}
         disabled={!running}
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -505,16 +508,8 @@ function Composer({ boardId, running }: { boardId: number; running: boolean }) {
             send();
           }
         }}
-        aria-label="Message the director"
+        aria-label="Talk to the director"
       />
-      <Button
-        variant="primary"
-        type="submit"
-        disabled={!running || !text.trim() || mut.isPending}
-        pending={mut.isPending}
-        idleLabel="send"
-        pendingLabel="sending…"
-      />
-    </form>
+    </div>
   );
 }
