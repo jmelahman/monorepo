@@ -190,3 +190,16 @@ is internal and kept out of the published `docs/` site.
   `sessions.repo_path`).
 - `PRAGMA foreign_keys` can't change inside a transaction; rebuilding a
   referenced table needs runner support.
+
+### Antigravity's nested terminal sandbox breaks inside kanban bwrap
+
+- `agy` runs shell commands inside its own Linux namespace/pivot_root sandbox
+  (`sbox`) whenever `enableTerminalSandbox` is true or `agentMode` is `"auto"`
+  (the default since `agy` v1.5.7). Inside kanban's `bwrap` sandbox (and on
+  NixOS, where `sbox` doesn't mount `/nix/store` for glibc), `execve("/proc/self/exe")`
+  fails with `ENOENT` and surfaces as `connecting to sandbox server: read unix @->@: recvmsg: connection reset by peer`.
+- `--sandbox=false` does not disable it while `agentMode` defaults to `"auto"`.
+- Keep `--settings '{"agentMode":"accept-edits","enableTerminalSandbox":false}'`
+  on the `agy` harness `PTYCommand` and avoid passing `--mode auto` (the
+  director uses `--dangerously-skip-permissions` instead; kanban's `bwrap`
+  already enforces the filesystem boundary).

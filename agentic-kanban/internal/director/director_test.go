@@ -1,6 +1,7 @@
 package director
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -86,5 +87,38 @@ func TestCommandAutocompactAgyOmitted(t *testing.T) {
 	}
 	if slices.Contains(argv, "--autocompact") {
 		t.Errorf("unexpected --autocompact in agy argv: %v", argv)
+	}
+}
+
+func TestCommandAgyDisablesNestedSandbox(t *testing.T) {
+	d := New(Config{})
+	st := State{Agent: "agy"}
+	fb := &board.Board{Version: board.Version, Name: "Test", Columns: []string{"Backlog"}}
+	argv, err := d.command(harness.Get("agy"), &st, fb, nil)
+	if err != nil {
+		t.Fatalf("command: %v", err)
+	}
+	if mode, ok := flagValue(argv, "--mode"); ok && mode == "auto" {
+		t.Errorf("agy director argv must not pass --mode auto (re-enables nested sandbox): %v", argv)
+	}
+	if !slices.Contains(argv, "--dangerously-skip-permissions") {
+		t.Errorf("expected --dangerously-skip-permissions in agy director argv: %v", argv)
+	}
+	raw, ok := flagValue(argv, "--settings")
+	if !ok {
+		t.Fatalf("expected --settings in agy director argv: %v", argv)
+	}
+	var settings struct {
+		AgentMode             string `json:"agentMode"`
+		EnableTerminalSandbox *bool  `json:"enableTerminalSandbox"`
+	}
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		t.Fatalf("unmarshal --settings %q: %v", raw, err)
+	}
+	if settings.EnableTerminalSandbox == nil || *settings.EnableTerminalSandbox {
+		t.Errorf("enableTerminalSandbox = %v; want false", settings.EnableTerminalSandbox)
+	}
+	if settings.AgentMode == "auto" {
+		t.Errorf("agentMode = %q; must not be \"auto\"", settings.AgentMode)
 	}
 }

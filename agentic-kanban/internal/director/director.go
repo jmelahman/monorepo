@@ -238,7 +238,11 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 	}
 	cmd := append([]string(nil), h.PTYCommand...)
 	if h.ID == "agy" {
-		cmd = append(cmd, "--mode", "auto")
+		// Use --dangerously-skip-permissions rather than --mode auto: auto
+		// mode forces Antigravity's nested terminal sandbox back on, overriding
+		// PTYCommand's --settings. Kanban's bwrap still limits writes to .board/.
+		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
+		cmd = append(cmd, "--dangerously-skip-permissions")
 		if st.AgyConversationID != "" && harness.AgyConversation(st.AgyConversationID) != "" {
 			return append(cmd, "--conversation", st.AgyConversationID, "-i", resume), nil
 		}

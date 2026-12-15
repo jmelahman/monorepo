@@ -38,9 +38,15 @@ var Registry = []Harness{
 		CommitMsgTemplate: `cd {{.WorkDir}} && git -c diff.relative=false diff --staged --no-color | claude --model haiku -p {{.Prompt}}`,
 	},
 	{
-		ID:                "agy",
-		Label:             "Antigravity CLI",
-		PTYCommand:        []string{"agy"},
+		ID:    "agy",
+		Label: "Antigravity CLI",
+		// Kanban already runs sessions inside its own bwrap sandbox.
+		// Antigravity's nested terminal sandbox (sbox) breaks inside kanban's
+		// bwrap and cuts off localhost access; agy v1.5.7+ defaults agentMode
+		// to "auto" (which forces the sandbox on), so override both for the
+		// session without modifying the user's saved settings.json.
+		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
+		PTYCommand:        []string{"agy", "--settings", `{"agentMode":"accept-edits","enableTerminalSandbox":false}`},
 		CommitMsgTemplate: ``,
 	},
 }

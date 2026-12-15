@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,20 @@ func TestAgyHarnessRegistered(t *testing.T) {
 	if h.ID != "agy" {
 		t.Fatalf("Get(\"agy\").ID = %q; want \"agy\"", h.ID)
 	}
-	if len(h.PTYCommand) != 1 || h.PTYCommand[0] != "agy" {
-		t.Fatalf("PTYCommand = %v; want [agy]", h.PTYCommand)
+	if len(h.PTYCommand) < 3 || h.PTYCommand[0] != "agy" || h.PTYCommand[1] != "--settings" {
+		t.Fatalf("PTYCommand = %v; want [agy --settings <json> ...]", h.PTYCommand)
+	}
+	var settings struct {
+		AgentMode             string `json:"agentMode"`
+		EnableTerminalSandbox *bool  `json:"enableTerminalSandbox"`
+	}
+	if err := json.Unmarshal([]byte(h.PTYCommand[2]), &settings); err != nil {
+		t.Fatalf("unmarshal agy --settings %q: %v", h.PTYCommand[2], err)
+	}
+	if settings.EnableTerminalSandbox == nil || *settings.EnableTerminalSandbox {
+		t.Errorf("enableTerminalSandbox = %v; want false", settings.EnableTerminalSandbox)
+	}
+	if settings.AgentMode == "auto" {
+		t.Errorf("agentMode = %q; must not be \"auto\" (auto forces the nested sandbox on)", settings.AgentMode)
 	}
 }
