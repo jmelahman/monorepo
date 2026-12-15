@@ -4,6 +4,13 @@
   "rank": 8,
   "lane": "Docs",
   "body": "docs/reference/cli.md should cover `kanban files`, `kanban director`, jobs and labs (.board/labs/*.json), with the board.json keys (lanes, director budgets) and the studio's stills and pinned notes. Remove docs for removed features.",
+  "notes": [
+    {
+      "at": "2026-12-15T15:17:25Z",
+      "author": "worker",
+      "text": "Done on branch kanban/agentic-kanban/document-the-files-director-and-labs-clis (commit 8d271ac7, docs only). New docs/guide/board-files.md, linked in the sidebar: .board/ layout, board.json keys (columns, lanes, director.max_sessions, director.max_jobs_per_hour), ticket files, how stills, pinned notes and Progress show in the studio, and labs (.board/labs/*.json). cli.md: every subcommand of files (with the server fallback for note/answer inside a session), director, session (run/send/log/screen), wait and job now lists its flags. Removed the nonexistent KANBAN_CLAUDE_CONFIG and added KANBAN_BOARD_COMMIT, KANBAN_API_BASE and KANBAN_ACTOR. api.md gained the files, progress, labs and job-output routes. configuration.md got a short section at the end. The other branch's sections were left alone. Verification: built kanban from the worktree, dumped --help for all 79 commands recursively, and diffed each command's flags against its cli.md section both ways with a script (no missing or extra flags). docs:build passes once the dead /reference/mcp link on configuration.md:95 is removed. That link is already on master and finish-m1-s-removals fixes it, so I didn't touch it. Observation: the lab UI's 'Render 2 variants' button queues only one job."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-15T14:45:05Z",
@@ -13,5 +20,5 @@
     }
   ],
   "created": "2026-12-15T14:45:05Z",
-  "updated": "2026-12-15T14:45:05Z"
+  "updated": "2026-12-15T15:17:25Z"
 }
