@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { attachmentUrl, type ProgressStill } from "@/api/client";
-import { Modal } from "./Modal";
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -40,7 +39,7 @@ export function ProgressView({
 }) {
   const groups = useMemo(() => groupByCaption(stills), [stills]);
   const [chosenKey, setChosenKey] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ProgressStill | null>(null);
+  const [selectedVersionIdx, setSelectedVersionIdx] = useState<number | null>(null);
 
   const defaultKey = useMemo(() => {
     if (currentSlug) {
@@ -53,20 +52,36 @@ export function ProgressView({
   const activeKey = chosenKey && groups.some((g) => g.key === chosenKey) ? chosenKey : defaultKey;
   const activeGroup = groups.find((g) => g.key === activeKey) ?? null;
 
-  if (!activeGroup) {
-    return <p className="text-xs text-fg-muted">No captioned stills on this board yet.</p>;
+  if (!activeGroup || activeGroup.items.length === 0) {
+    return (
+      <div className="flex h-full items-center justify-center bg-bg p-7 text-sm text-fg-muted">
+        No captioned stills on this project yet.
+      </div>
+    );
   }
 
+  const items = activeGroup.items;
+  const versionIdx =
+    selectedVersionIdx != null && selectedVersionIdx >= 0 && selectedVersionIdx < items.length
+      ? selectedVersionIdx
+      : items.length - 1;
+  const chosen = items[versionIdx];
+  const chosenName = chosen.group || `v${versionIdx + 1}`;
+
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <label className="flex min-w-0 items-center gap-2 text-xs text-fg-muted">
-          <span className="shrink-0">Shot</span>
+    <div className="flex h-full flex-col gap-4 overflow-y-auto bg-bg px-7 py-6">
+      <div className="flex flex-wrap items-baseline gap-3.5">
+        <h1 className="m-0 text-[20px] font-medium text-fg">{activeGroup.label}</h1>
+        <span className="text-[13px] text-fg-muted">the same camera, every version</span>
+        {groups.length > 1 && (
           <select
-            aria-label="Choose shot caption"
+            aria-label="Choose shot"
             value={activeGroup.key}
-            onChange={(e) => setChosenKey(e.target.value)}
-            className="h-7 min-w-0 max-w-[240px] cursor-pointer rounded border border-border bg-surface px-2 text-xs text-fg"
+            onChange={(e) => {
+              setChosenKey(e.target.value);
+              setSelectedVersionIdx(null);
+            }}
+            className="ml-auto h-7 cursor-pointer border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg"
           >
             {groups.map((g) => (
               <option key={g.key} value={g.key}>
@@ -74,70 +89,61 @@ export function ProgressView({
               </option>
             ))}
           </select>
-        </label>
-        <span className="shrink-0 text-xs text-fg-muted">
-          {activeGroup.items.length} {activeGroup.items.length === 1 ? "version" : "versions"}
-        </span>
+        )}
       </div>
 
-      <div className="flex gap-3 overflow-x-auto pb-2">
-        {activeGroup.items.map((item) => {
-          const url = attachmentUrl(boardId, item.slug, item.index);
+      <div className="flex items-start gap-5">
+        <div className="relative aspect-video w-[72%] shrink-0 overflow-hidden border border-border bg-bg">
+          <img
+            src={attachmentUrl(boardId, chosen.slug, chosen.index)}
+            alt={`${chosen.caption} (${chosenName})`}
+            className="h-full w-full object-cover"
+          />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
+            {chosenName}
+          </div>
+        </div>
+
+        <div className="min-w-0 flex-1 pt-1">
+          <div className="font-mono text-[13px] text-fg-muted">{chosenName}</div>
+          <div className="mt-1 text-[18px] text-fg">{chosen.title}</div>
+          {chosen.added && (
+            <div className="mt-2 font-mono text-[12px] text-fg-dim">
+              {formatShortDate(chosen.added)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid w-[72%] grid-cols-5 gap-2.5">
+        {items.map((item, idx) => {
+          const isCur = idx === versionIdx;
+          const vName = item.group || `v${idx + 1}`;
           return (
             <button
               key={`${item.slug}-${item.index}-${item.added}`}
               type="button"
-              onClick={() => setPreview(item)}
-              className="group flex w-56 shrink-0 flex-col overflow-hidden rounded border border-border bg-surface text-left hover:border-accent-500"
+              onClick={() => setSelectedVersionIdx(idx)}
+              aria-current={isCur ? "true" : undefined}
+              className={`border bg-transparent p-0 text-left ${
+                isCur
+                  ? "border-fg text-fg"
+                  : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
+              }`}
             >
-              <div className="aspect-video w-full overflow-hidden bg-bg">
+              <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
                 <img
-                  src={url}
-                  alt={`${item.caption} (${item.group || "ungrouped"})`}
+                  src={attachmentUrl(boardId, item.slug, item.index)}
+                  alt={`${item.caption} (${vName})`}
                   loading="lazy"
                   className="h-full w-full object-cover"
                 />
               </div>
-              <div className="flex flex-col gap-0.5 px-2 py-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate font-mono font-medium text-fg">
-                    {item.group || "ungrouped"}
-                  </span>
-                  <span className="shrink-0 text-[11px] text-fg-muted">
-                    {formatShortDate(item.added)}
-                  </span>
-                </div>
-                <div className="truncate text-[11px] text-fg-muted" title={item.title}>
-                  {item.title}
-                </div>
-              </div>
+              <div className="truncate px-2 py-1.5 font-mono text-[12px]">{vName}</div>
             </button>
           );
         })}
       </div>
-
-      {preview && (
-        <Modal
-          open
-          onClose={() => setPreview(null)}
-          title={`${preview.caption} (${preview.group || "ungrouped"})`}
-          wide
-        >
-          <div className="flex flex-col gap-2 p-3">
-            <div className="flex justify-center rounded border border-border bg-surface p-2">
-              <img
-                src={attachmentUrl(boardId, preview.slug, preview.index)}
-                alt={preview.caption}
-                className="block max-h-[70vh] max-w-full"
-              />
-            </div>
-            <div className="flex items-center justify-between text-xs text-fg-muted">
-              <span>{preview.title}</span>
-              <span>{formatShortDate(preview.added)}</span>
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

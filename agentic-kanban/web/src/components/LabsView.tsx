@@ -38,21 +38,28 @@ function fileStem(path: string): string {
   return base.replace(/\.[^.]+$/, "").toLowerCase();
 }
 
-function findBaseline(
-  outputPath: string,
+function findBaselineForLab(
+  lab: Lab,
+  outputPath: string | undefined,
   progressStills: ProgressStill[],
 ): ProgressStill | undefined {
-  const stem = fileStem(outputPath);
-  const normalizedStem = stem.replace(/[_-]+/g, " ");
-  // Search newest first so the baseline is the most recent version on the board.
+  if (outputPath) {
+    const stem = fileStem(outputPath);
+    const normalizedStem = stem.replace(/[_-]+/g, " ");
+    for (let i = progressStills.length - 1; i >= 0; i--) {
+      const s = progressStills[i];
+      const cap = s.caption.trim().toLowerCase();
+      if (cap === stem || cap === normalizedStem) return s;
+    }
+  }
+  const labKey = lab.name.toLowerCase();
   for (let i = progressStills.length - 1; i >= 0; i--) {
     const s = progressStills[i];
-    const cap = s.caption.trim().toLowerCase();
-    if (cap === stem || cap === normalizedStem) {
+    if (s.slug.toLowerCase().includes(labKey) || s.caption.toLowerCase().includes(labKey)) {
       return s;
     }
   }
-  return undefined;
+  return progressStills[progressStills.length - 1];
 }
 
 export function LabsView({
@@ -66,6 +73,8 @@ export function LabsView({
   progressStills: ProgressStill[];
   sessionId?: number;
 }) {
+  const [selectedName, setSelectedName] = useState<string>(labs[0]?.name ?? "");
+
   const jobsQ = useQuery({
     queryKey: queryKeys.boardJobs(boardId),
     queryFn: () => api.listBoardJobs(boardId),
@@ -91,26 +100,56 @@ export function LabsView({
   }, [jobs]);
 
   if (labs.length === 0) {
-    return <p className="text-xs text-fg-muted">No labs defined in .board/labs/.</p>;
+    return (
+      <div className="flex h-full items-center justify-center bg-bg p-7 text-sm text-fg-muted">
+        No labs defined in .board/labs/.
+      </div>
+    );
   }
 
+  const activeLab = labs.find((l) => l.name === selectedName) ?? labs[0];
+
   return (
-    <div className="flex flex-col gap-4">
-      {labs.map((lab) => (
-        <LabCard
-          key={lab.name}
-          boardId={boardId}
-          lab={lab}
-          latestJob={latestJobByLab.get(lab.name)}
-          progressStills={progressStills}
-          sessionId={sessionId}
-        />
-      ))}
+    <div className="grid h-full grid-cols-[220px_1fr] gap-7 overflow-y-auto bg-bg px-7 py-6">
+      <div>
+        <h2 className="mb-3 font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
+          Labs
+        </h2>
+        <div className="grid gap-px border border-border bg-border">
+          {labs.map((l) => {
+            const sel = l.name === activeLab.name;
+            return (
+              <button
+                key={l.name}
+                type="button"
+                onClick={() => setSelectedName(l.name)}
+                aria-current={sel ? "true" : undefined}
+                className={`block w-full border-0 px-3.5 py-3 text-left text-sm text-fg ${
+                  sel
+                    ? "bg-surface-2 shadow-[inset_0_0_0_1px_var(--color-fg-muted)]"
+                    : "bg-bg hover:bg-[#111]"
+                }`}
+              >
+                {l.title || l.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <LabWorkspace
+        key={`${boardId}:${activeLab.name}`}
+        boardId={boardId}
+        lab={activeLab}
+        latestJob={latestJobByLab.get(activeLab.name)}
+        progressStills={progressStills}
+        sessionId={sessionId}
+      />
     </div>
   );
 }
 
-function LabCard({
+function LabWorkspace({
   boardId,
   lab,
   latestJob,
@@ -134,43 +173,68 @@ function LabCard({
     },
   });
 
-  const active = latestJob && (latestJob.state === "queued" || latestJob.state === "running");
+  const active = Boolean(
+    latestJob && (latestJob.state === "queued" || latestJob.state === "running"),
+  );
 
-  const imageOutputs = useMemo(() => {
-    if (!latestJob?.outputs) return [];
-    return latestJob.outputs
-      .map((path, index) => ({ path, index }))
-      .filter((o) => IMAGE_EXT_RE.test(o.path));
+  const firstOutput = useMemo(() => {
+    if (!latestJob?.outputs) return null;
+    for (let index = 0; index < latestJob.outputs.length; index++) {
+      const path = latestJob.outputs[index];
+      if (IMAGE_EXT_RE.test(path)) return { path, index };
+    }
+    return null;
   }, [latestJob]);
+
+  const baseline = useMemo(
+    () => findBaselineForLab(lab, firstOutput?.path, progressStills),
+    [lab, firstOutput, progressStills],
+  );
 
   const setVal = (name: string, next: ParamValue) => {
     setValues((prev) => ({ ...prev, [name]: next }));
   };
 
+  const statusNote = active
+    ? `Job #${latestJob!.id} · ${latestJob!.state}`
+    : latestJob?.error
+      ? latestJob.error
+      : "about a minute, next to the baseline";
+
   return (
-    <section className="flex flex-col gap-3 rounded border border-border bg-surface p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="truncate text-sm font-medium text-fg">{lab.title}</h3>
-          <div className="font-mono text-[11px] text-fg-muted">
-            {lab.name}
-            {lab.resource ? ` · ${lab.resource}` : ""}
-          </div>
+    <div className="grid grid-cols-2 content-start gap-4">
+      <h1 className="col-span-full m-0 text-[20px] font-medium text-fg">{lab.title || lab.name}</h1>
+
+      <div className="relative aspect-video w-full overflow-hidden border border-border bg-[#0a0a0a]">
+        {baseline ? (
+          <img
+            src={attachmentUrl(boardId, baseline.slug, baseline.index)}
+            alt={`Baseline: ${baseline.caption}`}
+            className="h-full w-full object-cover"
+          />
+        ) : null}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
+          Baseline{baseline?.group ? ` · ${baseline.group}` : ""}
         </div>
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => runMut.mutate()}
-          disabled={runMut.isPending || Boolean(active)}
-        >
-          {runMut.isPending ? "Starting..." : active ? latestJob.state : "Run"}
-        </Button>
+      </div>
+
+      <div className="relative aspect-video w-full overflow-hidden border border-border bg-[#0a0a0a]">
+        {firstOutput && latestJob ? (
+          <img
+            src={jobOutputUrl(latestJob.id, firstOutput.index)}
+            alt={`Your last try: ${firstOutput.path}`}
+            className="h-full w-full object-cover"
+          />
+        ) : null}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
+          Your last try
+        </div>
       </div>
 
       {params.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="col-span-full mt-1.5 grid grid-cols-1 gap-6 sm:grid-cols-3">
           {params.map((p) => (
-            <LabParamField
+            <LabKnob
               key={p.name}
               param={p}
               value={values[p.name]}
@@ -180,63 +244,30 @@ function LabCard({
         </div>
       )}
 
-      {runMut.isError && <p className="text-xs text-danger">{formatApiError(runMut.error)}</p>}
+      <div className="col-span-full flex items-center gap-3">
+        <Button
+          variant="primary"
+          size="md"
+          onClick={() => runMut.mutate()}
+          disabled={runMut.isPending || active}
+        >
+          {runMut.isPending ? "Starting..." : active ? "Rendering..." : "Render"}
+        </Button>
+        <span
+          className={`font-mono text-[12px] ${latestJob?.error ? "text-danger" : "text-fg-dim"}`}
+        >
+          {statusNote}
+        </span>
+      </div>
 
-      {latestJob && (
-        <div className="flex flex-col gap-2 border-t border-border pt-2">
-          <div className="flex items-center justify-between text-xs text-fg-muted">
-            <span>
-              Job <span className="font-mono text-fg">#{latestJob.id}</span> ·{" "}
-              <span className="font-mono text-fg">{latestJob.state}</span>
-            </span>
-            {latestJob.error && <span className="text-danger">{latestJob.error}</span>}
-          </div>
-
-          {imageOutputs.length > 0 && (
-            <div className="flex flex-col gap-3">
-              {imageOutputs.map((out) => {
-                const baseline = findBaseline(out.path, progressStills);
-                const outUrl = jobOutputUrl(latestJob.id, out.index);
-                return (
-                  <div key={out.path} className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col overflow-hidden rounded border border-border bg-bg">
-                      <div className="border-b border-border px-2 py-1 text-[11px] text-fg-muted">
-                        Baseline{baseline?.group ? ` (${baseline.group})` : ""}
-                      </div>
-                      {baseline ? (
-                        <img
-                          src={attachmentUrl(boardId, baseline.slug, baseline.index)}
-                          alt={`Baseline: ${baseline.caption}`}
-                          className="aspect-video w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex aspect-video items-center justify-center text-xs text-fg-muted">
-                          No baseline
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex flex-col overflow-hidden rounded border border-border bg-bg">
-                      <div className="truncate border-b border-border px-2 py-1 text-[11px] text-fg-muted">
-                        Lab · {out.path}
-                      </div>
-                      <img
-                        src={outUrl}
-                        alt={`Lab output: ${out.path}`}
-                        className="aspect-video w-full object-cover"
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+      {runMut.isError && (
+        <p className="col-span-full text-xs text-danger">{formatApiError(runMut.error)}</p>
       )}
-    </section>
+    </div>
   );
 }
 
-function LabParamField({
+function LabKnob({
   param,
   value,
   onChange,
@@ -247,26 +278,25 @@ function LabParamField({
 }) {
   if (param.type === "bool") {
     return (
-      <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
-        <span className="font-mono text-fg-muted">{param.name}</span>
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
         <input
           type="checkbox"
           checked={Boolean(value)}
           onChange={(e) => onChange(e.target.checked)}
-          className="h-4 w-4 accent-accent-500"
         />
+        <span>{param.name}</span>
       </label>
     );
   }
 
   if (param.type === "enum") {
     return (
-      <label className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-mono text-fg-muted">{param.name}</span>
+      <label className="grid gap-1.5 text-sm text-fg">
+        <span>{param.name}</span>
         <select
           value={String(value ?? "")}
           onChange={(e) => onChange(e.target.value)}
-          className="h-7 rounded border border-border bg-bg px-2 text-xs text-fg"
+          className="h-8 border border-border-strong bg-surface px-2 text-sm text-fg"
         >
           {(param.options ?? []).map((opt) => (
             <option key={opt} value={opt}>
@@ -279,33 +309,21 @@ function LabParamField({
   }
 
   const numVal = typeof value === "number" ? value : Number(value) || 0;
-  const hasRange = param.min != null && param.max != null;
-
   return (
-    <label className="flex items-center justify-between gap-2 text-xs">
-      <span className="shrink-0 font-mono text-fg-muted">{param.name}</span>
-      <div className="flex items-center gap-2">
-        {hasRange && (
-          <input
-            type="range"
-            min={param.min}
-            max={param.max}
-            step={param.step ?? "any"}
-            value={numVal}
-            onChange={(e) => onChange(Number(e.target.value))}
-            className="w-28 accent-accent-500"
-          />
-        )}
-        <input
-          type="number"
-          min={param.min}
-          max={param.max}
-          step={param.step ?? "any"}
-          value={numVal}
-          onChange={(e) => onChange(Number(e.target.value))}
-          className="h-7 w-20 rounded border border-border bg-bg px-2 font-mono text-xs text-fg"
-        />
-      </div>
+    <label className="grid gap-1.5 text-sm text-fg">
+      <span className="flex items-baseline justify-between">
+        <span>{param.name}</span>
+        <span className="font-mono text-xs text-fg-dim">{numVal}</span>
+      </span>
+      <input
+        type="range"
+        min={param.min ?? 0}
+        max={param.max ?? 100}
+        step={param.step ?? 1}
+        value={numVal}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full"
+      />
     </label>
   );
 }
