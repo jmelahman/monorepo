@@ -1,0 +1,21 @@
+{
+  "title": "Boats sail and motor across the harbour bay with wakes",
+  "column": "Backlog",
+  "rank": 12,
+  "lane": "Life",
+  "labels": [
+    "Life"
+  ],
+  "parent": "plan-the-life-lane-traffic-boats-birds-sheep-people-wind",
+  "body": "**Order:** Life 5 of 15 (by impact on how lived-in the world feels, cheapest first among equals).\n\n**Why:** the harbour is where most routes start (QUAY). `make_features.harbour()` ties up to 34 boats at 4 piers and anchors more in the bay, and `URideWorldLife` bobs every instance. Nothing moves across the water, though, and the procedural kit boats (`BOATS`, `boat()`) read as boxes up close.\n\n**Approach (UE5):** spline followers in C++, which is enough for 3–6 boats; Mass and Niagara aren't needed.\n- `make_features.harbour()` also writes 2–4 closed water loops into `features.json` (`\"sail_paths\"`): in the bay clear of piers and anchored boats, deep enough (`g.z \u003c -3`), one reaching out past the lighthouse.\n- `RideWorldLife` moves boats on them:\n  - a sloop or two under sail (heeled 8–15°, tacking at the loop's ends);\n  - a launch or small ferry crossing from the quay at about 6 kn;\n  - a trawler heading out slowly.\n- Each moving boat bobs with the existing heave and roll code and trails a wake: a foam ribbon mesh or a translucent decal following the hull, fading over 30 m.\n- Moored detail on the same pass: mast tops sway (roll already moves the hull; add a WPO on mast verts if needed) and the moored boats swing slowly on their moorings (yaw ±10° over a minute).\n- Audio: an engine hum on the launch, from the existing ambience if one fits, otherwise noted for freesound.\n\n**Where:** Harbour Isle's crescent bay (`HARBOUR_BAY`), and one boat visible off Big Sur from the cliff road.\n\n**Assets:** first pass with the existing kit boats. Fab sailboats, a small ferry and a fishing boat replace them later (see the Fab list); swapping only changes the mesh paths in `BOATS`.\n\n**Pipeline:** `make_features.py` (paths in `features.json`) → `build-level --stage dress --only features`, and the C++ in `RideWorldLife.cpp` reads the paths from the staged json (`climb_world` copies it next to `sound_field.bin`'s folder, `Content/Audio` or a new `Content/World/life/`).\n\n**Done check (clip):** 15 s from the `feat_harbour` view. At least 2 boats under way, moving smoothly with no pops at the loop ends, a visible wake, nothing crossing a pier or an anchored boat. A still of the same view in the editor must be unchanged.",
+  "history": [
+    {
+      "at": "2026-12-15T02:52:30Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:52:30Z",
+  "updated": "2026-12-15T02:52:30Z"
+}

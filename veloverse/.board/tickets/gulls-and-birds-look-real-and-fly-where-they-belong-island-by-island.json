@@ -1,0 +1,21 @@
+{
+  "title": "Gulls and birds look real and fly where they belong, island by island",
+  "column": "Backlog",
+  "rank": 9,
+  "lane": "Life",
+  "labels": [
+    "Life"
+  ],
+  "parent": "plan-the-life-lane-traffic-boats-birds-sheep-people-wind",
+  "body": "**Order:** Life 2 of 15 (by impact on how lived-in the world feels, cheapest first among equals).\n\n**Why:** `URideWorldLife` already flies 16 birds (12 gulls and 4 hawks) as 6-triangle `UProceduralMeshComponent` silhouettes. They use `UMaterial::GetDefaultMaterial` (the grey world-grid material, which ignores their vertex colours). They also orbit the rider's position on every island alike, Frostholm included. That makes them the cheapest visible life fix there is.\n\n**Approach (UE5):** keep the C++ spline/orbit followers (they're right for a few dozen birds) and fix how the birds look and where they fly.\n- A small two-sided `M_Bird` material that uses vertex colour (white body, dark wingtips for gulls; dark for corvids and raptors), so no Fab asset is needed for this step.\n- Flocks by place, from the stretch name the pawn already passes to audio (`AState.bCoastal/bHarbour/bMoor/bForest`):\n  - gulls over the harbour, the quay, Big Sur's cliffs and the Moor's sea cliffs, some low over the water;\n  - a pair of buzzards or ravens circling over the Moor and Vael;\n  - small passerine flocks crossing roads in Greenwood;\n  - one raven in an hour over Frostholm.\n- The rule ties in with `AState.BirdLevel`. Gulls soar up the cliff faces. A gull or two glides past at 15–30 m in the rider's view, not only far orbits.\n- Swap the ProcMesh for a static mesh with a WPO wing flap once the Fab gull arrives (see the Fab list); the flight code stays.\n\n**Where:** coast and harbour first (every route starts at QUAY), then the Moor and Vael.\n\n**Assets:** none for this ticket. A Fab gull and corvid mesh replace the silhouettes later.\n\n**Pipeline:** C++ only (`RideWorldLife.cpp/.h`, `scripts/build_editor.sh`), plus the material made by an editor script in `climb_world.py`'s material steps.\n\n**Done check (clip):** a 10 s clip at `start_quay` facing the bay, and one at a Big Sur turnout. Gulls must read white with dark tips, no grid pattern, at least one within 30 m. A frame from the Moor shows a raptor, not gulls.",
+  "history": [
+    {
+      "at": "2026-12-15T02:52:29Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:52:29Z",
+  "updated": "2026-12-15T02:52:29Z"
+}

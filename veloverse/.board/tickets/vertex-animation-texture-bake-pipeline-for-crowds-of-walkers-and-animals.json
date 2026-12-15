@@ -1,0 +1,21 @@
+{
+  "title": "Vertex-animation-texture bake pipeline for crowds of walkers and animals",
+  "column": "Backlog",
+  "rank": 16,
+  "lane": "Tech",
+  "labels": [
+    "Life"
+  ],
+  "parent": "plan-the-life-lane-traffic-boats-birds-sheep-people-wind",
+  "body": "**Order:** Life 9 of 15 (by impact on how lived-in the world feels, cheapest first among equals).\n\n**Why:** Life 10 and 11 (moving sheep, walkers and joggers), and later the gulls' flap, need many animated characters. Skeletal meshes are the wrong tool at that count: skeletal PVE trees already overflowed the GPU skinning buffer (`AGENTS.md`, crash rules). Vertex animation textures (VAT) bake a skeletal animation into a texture that a static mesh's material plays through WPO, so hundreds of walkers and sheep draw as ISM instances, and the pipeline stays scripted.\n\n**Approach (UE5):** Epic's AnimToTexture plugin (shipped with the engine; enable it in `Veloverse.uproject`), driven from Python.\n1. A script `scripts/bake_vat.py` (run with `ue_run.sh`, the oc editor stopped) takes a skeletal mesh and its anim sequences (walk, idle, graze) and writes `SM_\u003cname\u003e_VAT`, its position/normal textures and `MI_\u003cname\u003e_VAT`.\n2. A shared `M_VAT` base material with per-instance custom data (animation index, phase, play rate), so one ISM holds walkers out of step.\n3. A C++ helper (`RideVat.h`) that sets an instance's custom data from a follower's speed, so feet match ground speed.\n\n**Where:** tooling only. Prove it on one character.\n\n**Assets:** none new. Prove it on the rider's own skeletal mesh (`/Game/Rider/Body`, its pedal loop) before any Fab download lands.\n\n**Pipeline:** the plugin flag (needs a C++ rebuild, `scripts/build_editor.sh`), `bake_vat.py`, a note in `.ai/engine-notes.md`, and a `probe` that loads the result.\n\n**Done check (clip):** a 5 s clip with 50 VAT riders in one ISM, pedalling out of phase beside the road at the `start_quay` view, compared with the skeletal rider: same pose, no swimming verts. The editor stays up with no GPU loss or skinning error in the log.",
+  "history": [
+    {
+      "at": "2026-12-15T02:52:30Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:52:30Z",
+  "updated": "2026-12-15T02:52:30Z"
+}

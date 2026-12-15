@@ -1,0 +1,21 @@
+{
+  "title": "Lake Shore Drive returns behind the Lakefront park with streaming traffic",
+  "column": "Backlog",
+  "rank": 21,
+  "lane": "Life",
+  "labels": [
+    "Life"
+  ],
+  "parent": "plan-the-life-lane-traffic-boats-birds-sheep-people-wind",
+  "body": "**Order:** Life 14 of 15 (by impact on how lived-in the world feels, cheapest first among equals).\n\n**Why:** the Lakefront Trail beside Lake Shore Drive is the Chicago reference: a stream of cars on a boulevard behind the park. The LSD kit exists (`build_harbour_kit.lsd_highway_seg`, a 20 m × 16 m four-lane segment), but `make_features` places it only when there's no town. A \"4-lane stub ending outside the town read as a dead end\", so it's off today.\n\n**Approach (UE5):**\n1. **Decide first (the user):** bring LSD back as one continuous corridor behind the Lakefront park: inland of URB_W/URB_E, entering the downtown grid at one end and passing under the 606 or into a short cut-and-cover tunnel at the other, so it never dead-ends.\n2. Generator: a corridor polyline from `make_chain` lakefront edges, offset about 38 m inland (the old band). Segments from the kit along it, with the ground graded and cleared (`out.clear`). Its 4 lanes are added to the traffic lane graph of Life 12.\n3. Runtime: `URideTraffic` runs the corridor at 60–80 km/h, denser than downtown (30–60 cars along the visible stretch), with distant cars as cheap ISMs.\n\n**Where:** Harbour Isle, along URB_W/URB_E between the park and the city.\n\n**Assets:** on disk (the kit and cars).\n\n**Pipeline:** `make_features.py` (placement and grading) → `build-level` (heights change, so not dress-only) → stills. Lanes go into the life json; C++ as Life 12.\n\n**Done check (still + clip):** a still from the Lakefront start shows LSD continuous to the frame's edges, with no stub end visible from any Lakefront view. A 15 s clip shows two-way traffic streaming behind the park trees.\n\n**Depends on:** Life 12, and the user's yes on bringing LSD back.",
+  "history": [
+    {
+      "at": "2026-12-15T02:52:30Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:52:30Z",
+  "updated": "2026-12-15T02:52:30Z"
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Parked cars stand in Harbour Town, the marina, Big Sur turnouts and the hamlets",
+  "column": "Backlog",
+  "rank": 11,
+  "lane": "Life",
+  "labels": [
+    "Life"
+  ],
+  "parent": "plan-the-life-lane-traffic-boats-birds-sheep-people-wind",
+  "body": "**Order:** Life 4 of 15 (by impact on how lived-in the world feels, cheapest first among equals).\n\n**Why:** parked cars say \"people live here\" in every still. Today `make_features.city()` parks cars only on the downtown grid's curbs (42% of slots, 2 models: `sedan_modern` and `sedan_classic` from `/Game/World/CityProps`). Harbour Town, the turnouts and the hamlets have none.\n\n**Approach (UE5):** static placed instances, generator-side (ISM groups in `features.json`), with no runtime cost.\n1. More variety from assets already on disk: `taxi_classic` and `police_classic` (imported by `import_city_props.py` but never placed), `urban/standard_delivery_van` and `urban/generic_sport_coupe_car` (add them to `import_city_props.PROPS`), plus a paint tint per instance through a material parameter (custom primitive data) for colour variety.\n2. New places:\n   - Harbour Town's driveways and yard pads (`main_street` drives), never on the ridden road;\n   - a small marina car park by the quay (`harbour()`);\n   - one or two cars in some Big Sur turnouts (`pch_coast` `turnout_spots`);\n   - a car or farm truck at some hamlet yards on the Moor and Vael, and an estate car with a roof box at a Frostholm chalet (`hamlets()` `yard_pad`).\n3. Seat each car with `Ground.surface` and keep it clear of the road with the existing `road.dist` and `taken` rules.\n\n**Where:** downtown grid, Harbour Town, marina, Big Sur turnouts, hamlets.\n\n**Assets:** on disk for the first pass. Fab adds more modern, photoreal cars later (see the Fab list).\n\n**Pipeline:** `import_city_props.py` (`ue_run.sh`, with the oc editor stopped), `make_features.py` → `build-level --stage dress --only features --no-stills`, `restart`, then `stills`.\n\n**Done check (stills):** `feat_harbour`, the Harbour Town start, one Big Sur turnout view and `feat_hamlet_moor`, beside the last version. Cars must sit on the ground (no float or sink), stay off the road, and use at least 4 models across the views. Gemini's review must sign off beside Claude's.",
+  "history": [
+    {
+      "at": "2026-12-15T02:52:30Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    }
+  ],
+  "created": "2026-12-15T02:52:30Z",
+  "updated": "2026-12-15T02:52:30Z"
+}

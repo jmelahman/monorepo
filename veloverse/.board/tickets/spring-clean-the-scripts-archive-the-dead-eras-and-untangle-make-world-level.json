@@ -6,11 +6,29 @@
     "Tech"
   ],
   "body": "**What:** move the roughly 40 scripts the daily pipeline can't reach to `scripts/archive/`, and keep the kit builders in `scripts/kits/`. Move the functions `make_world_level` still uses out of `make_climb`, `make_world` and `island_world`. Leave `make_trial_world.py` and `trial_world.py` alone.\n\n**Done when:** a regenerated `ride_hub/` matches the old one byte for byte (or within a numeric tolerance), and ruff and pytest pass.",
+  "needs_user": {
+    "question": "Session 260 is waiting for a permission again (since 21:00), and I can't see the prompt. Its post-change run is going fine in the background (make_world_level is running into the scratch folder b). It will probably want to read or diff ~/.cache/vv-spring-clean/a and b, which is inside the ticket. Please allow it if that's what it is.",
+    "options": [
+      "Done: I allowed it",
+      "Denied: see the ticket"
+    ],
+    "asked": "2026-12-15T03:02:04Z"
+  },
   "notes": [
     {
       "at": "2026-12-15T02:41:53Z",
       "author": "director",
       "text": "Director: next to start (the user asked for it, 15 Dec). It takes the slot that the lint-and-tests check frees up, since that check is small and both are capped at 2 sessions."
+    },
+    {
+      "at": "2026-12-15T02:49:11Z",
+      "author": "director",
+      "text": "Director: session 260 was stopped from outside at 20:48, before the baseline. Restarted once to resume."
+    },
+    {
+      "at": "2026-12-15T02:59:47Z",
+      "author": "director",
+      "text": "Director: I closed the permission question myself. The prompt cleared and the worker moved on without anyone answering, so the 'allowed' answer is mine, not the user's. The baseline regeneration took about 9 minutes (make_chain 68 s, make_world_level 377 s, make_features 106 s). The post-change run is now going, and the diff comes after it."
     }
   ],
   "history": [
@@ -26,8 +44,24 @@
       "kind": "moved",
       "from": "Backlog",
       "to": "In Progress"
+    },
+    {
+      "at": "2026-12-15T02:58:29Z",
+      "actor": "director",
+      "kind": "asked"
+    },
+    {
+      "at": "2026-12-15T02:59:39Z",
+      "actor": "director",
+      "kind": "answered",
+      "to": "Done: I allowed it"
+    },
+    {
+      "at": "2026-12-15T03:02:04Z",
+      "actor": "director",
+      "kind": "asked"
     }
   ],
   "created": "2026-12-14T22:06:38Z",
-  "updated": "2026-12-15T02:44:14Z"
+  "updated": "2026-12-15T03:02:04Z"
 }

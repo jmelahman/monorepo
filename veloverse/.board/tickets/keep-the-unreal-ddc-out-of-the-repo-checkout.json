@@ -1,20 +1,60 @@
 {
   "title": "Keep the Unreal DDC out of the repo checkout",
-  "column": "Backlog",
-  "rank": 2.5,
+  "column": "Review",
+  "rank": 2,
   "lane": "Tech",
   "labels": [
     "Tech"
   ],
   "body": "**Why:** ue_run.sh, bench.sh, ride.sh, ride_test.sh, package.sh, coast_ride.sh, editor.sh, job.sh, play.sh and ride_bench.sh set `UE-LocalDataCachePath=/workspace/ddc`. Inside vv that's `\u003ccheckout\u003e/ddc`, which isn't gitignored. That means one multi-GB cache per worktree, and it could get swept into a commit (found by the post-merge check, 15 Dec).\n\n**What:** point every script at `/workspace/ue/ddc` (that is, `$VV_UE/ddc`, where the plan put the DDC), and gitignore `/ddc` and `/ue` at the veloverse root as a guard. Check whether a `ddc/` already exists in any checkout or worktree, and report its size; don't delete it.\n\n**Done when:** a grep finds no `/workspace/ddc`, the ignore rules are in place, and a probe through `ue_run.sh` inside vv shows the DDC path in its log.",
+  "needs_user": {
+    "question": "May I treat reviewed worker branches as ready to merge, and who merges them? This one (e0ffb2d0, the DDC fix) has passed review. I can't write to git myself. I recommend having a worker merge each reviewed branch into master with --no-ff once I've approved it, and asking you only for risky ones.",
+    "options": [
+      "Yes: a worker merges after your review",
+      "Ask me for each merge, and I'll do it",
+      "Batch them: ask me once a day"
+    ],
+    "asked": "2026-12-15T02:57:21Z"
+  },
+  "notes": [
+    {
+      "at": "2026-12-15T02:57:21Z",
+      "author": "director",
+      "text": "Director review: it passes. The flake now sets UE-LocalDataCachePath=/workspace/ue/ddc in one place, and 11 scripts had the hard-coded /workspace/ddc removed (build_trailer.py was missed by the check). The root .gitignore now has /ddc/: the cache landed at the repo root, not under veloverse/, so the worker was right to put the rule there. Grep, ruff and shellcheck are clean. Commit e0ffb2d0 is on branch kanban/opencycle/keep-the-unreal-ddc-out-of-the-repo-checkout, not merged. Two open items: (1) the probe job, which needs the editor free, so it waits until the running editor (pid 239732) is done; (2) the merge into master. Note: the editor has been caching in the engine folder (1.1 GB), so ~/.cache/opencycle/ddc starts cold and the first build will be slower."
+    },
+    {
+      "at": "2026-12-15T02:57:25Z",
+      "author": "director",
+      "text": "Worker report (from the session log; the worker couldn't write to .board):\n\n**What changed**\n- **One source for the DDC path:** `veloverse/flake.nix` now sets `UE-LocalDataCachePath=/workspace/ue/ddc` (that is, `~/.cache/opencycle/ddc`) for everything run in the vv sandbox. Nothing else was setting it before: not `DefaultEngine.ini`, and not the engine. Without the variable, Unreal falls back to the engine's own folder.\n- **Scripts:** I removed the hard-coded `/workspace/ddc` from the ten scripts and from `scripts/build_trailer.py`, an 11th one the post-merge check missed. They all already refuse to run outside vv, so they pick up the flake's setting. A rebuilt vv prints the variable correctly; I checked that without starting Unreal.\n- **Gitignore:** I put `/ddc/` in the **root** `.gitignore`, next to the existing `/ue/`, rather than in `veloverse/.gitignore` as the ticket asked. vv mounts the whole repo at `/workspace`, so the cache was landing at `\u003crepo root\u003e/ddc`. A rule in `veloverse/.gitignore` would only cover `veloverse/ddc`. `git check-ignore` confirms both `ddc/` and `ue/` are now ignored.\n- **Catch:** a vv built before this change doesn't set the variable, so it uses the engine's folder, which is outside the repo. The running editor (pid 239732) keeps whatever it started with.\n\n**Checks:** grep finds no `/workspace/ddc` left. ruff (check and format) and shellcheck on all ten scripts are clean. I ran both through `nix shell`, because uvx couldn't write its tool folder here.\n\n**Existing `ddc/` folders (none deleted):**\n- `/home/jamison/code/worktrees/opencycle/unreal-cont/ddc`: 4.0K, empty.\n- None in `~/code/monorepo`, `~/code/monorepo/veloverse` or the other worktrees.\n- The editor has actually been caching in the engine's folder, `~/.local/share/unreal/UnrealEngine/Engine/DerivedDataCache` (1.1G). So `~/.cache/opencycle/ddc` starts cold.\n\n**Probe for the board job** (after the merge, with no other editor running):\n```\ncd ~/code/monorepo/veloverse \u0026\u0026 nix run .# -- bash -c 'mkdir -p /workspace/ue/out/qa \u0026\u0026 printf \"import unreal\\nunreal.log(\\\"ddc probe\\\")\\n\" \u003e/workspace/ue/out/qa/ddc_probe.py \u0026\u0026 timeout 900 scripts/ue_run.sh /workspace/ue/out/qa/ddc_probe.py /workspace/ue/out/qa/ddc_probe.log; grep -a -i -E \"UE-LocalDataCachePath|DerivedDataCache|/workspace/ue/ddc\" /workspace/ue/out/qa/ddc_probe.log | head; ls -d /workspace/ue/ddc \u0026\u0026 du -sh /workspace/ue/ddc'\n```\nIt passes if the log shows `/workspace/ue/ddc` as the local cache, `~/.cache/opencycle/ddc` exists afterwards, and no new `ddc/` appears in the checkout."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-15T02:44:07Z",
       "actor": "director",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T02:54:22Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "In Progress"
+    },
+    {
+      "at": "2026-12-15T02:57:21Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "In Progress",
+      "to": "Review"
+    },
+    {
+      "at": "2026-12-15T02:57:21Z",
+      "actor": "director",
+      "kind": "asked"
     }
   ],
   "created": "2026-12-15T02:44:07Z",
-  "updated": "2026-12-15T02:44:18Z"
+  "updated": "2026-12-15T02:57:25Z"
 }

@@ -1,11 +1,43 @@
 {
   "title": "Plan the Life lane: traffic, boats, birds, sheep, people, wind",
-  "column": "In Progress",
-  "rank": 2,
+  "column": "Review",
+  "rank": 1,
   "labels": [
     "Life"
   ],
   "body": "**Why:** life is now a full track beside the environment.\n\n**What:** a short plan, one ticket per element (traffic splines and parked cars, harbour boats, gulls, sheep on the Moor, pedestrians and cyclists in town, wind in trees and grass). For each one: the approach in UE5 (splines, Mass, Niagara, animated Fab assets), the assets it needs (as a Fab list for the user), and a still or clip that would prove it.\n\n**Done when:** child tickets exist, ordered, each with a check, plus a Fab asset list for the user.",
+  "needs_user": {
+    "question": "Approve the Life lane's Fab asset list (in the worker's note on this ticket)? I recommend approving items 1–7 for fetching, in that order. Life 1–5 (wind, birds, other cyclists, parked cars, boats) need nothing new and can start now. Item 7's City Sample Vehicles are free only on the Personal tier: your call whether that applies.",
+    "options": [
+      "Approve 1–7, Personal tier OK",
+      "Approve 1–7, skip City Sample Vehicles",
+      "Approve 1–6 plus the optional cattle and goats",
+      "Hold: I'll edit the list"
+    ],
+    "asked": "2026-12-15T02:52:44Z"
+  },
+  "notes": [
+    {
+      "at": "2026-12-15T02:49:11Z",
+      "author": "director",
+      "text": "Director: session 259 was stopped from outside at 20:48, before it wrote tickets. Restarted once to resume."
+    },
+    {
+      "at": "2026-12-15T02:52:05Z",
+      "author": "worker",
+      "text": "**Fab asset list for the Life lane: for the user to approve.** These are in priority order. Nothing has been bought or downloaded. The bar is photoreal, FBX, real-world scale, and free where possible (as in `fab/INSTRUCTIONS.md`). Life 1–5 need nothing new: they use what's on disk.\n\n1. **Seagull** (Life 6, later Life 2): a standing gull, rigged with flying and idle animations if possible (a static perched scan plus a flying pose would also do). Count: 1 species, 2–3 poses. Gulls on the quay, piers and lighthouse are in nearly every harbour still.\n2. **Pigeon**, and a crow or raven if free (Life 6, Life 2): standing and pecking poses, 1–2 species. Pigeons are for downtown sidewalks and the 606; the corvid flies over the Moor and Vael.\n3. **Photoscanned posed people** (Life 7): casual everyday clothing, sitting, standing, leaning and fishing poses. Count: 15–30 poses, in one pack so they match. Seated and standing people are the cheapest way to fill the town in stills.\n4. **Sheep, rigged** (Life 8 and 10): one realistic sheep with grazing, idle, walk and lie-down animations (a static-only scan covers Life 8 but not Life 10). Count: 1 rig, or 3–6 static poses. Sheep are the Moor's signature.\n5. **Rigged people with walk, jog and idle animations** (Life 11, baked to VAT by Life 9): 6–10 distinct bodies and outfits, including a jogger. These are the moving crowd for the Lakefront, the 606 and downtown.\n6. **Boats** (Life 5): a sailing yacht (8–12 m), a small harbour ferry or launch, a fishing trawler, and a couple of small motorboats or rowboats (`urban/boats` has rowboats already). Count: 4–5. They replace the procedural kit boats, which read as boxes up close.\n7. **More modern parked and moving cars** (Life 4 and 12): ordinary hatchbacks, SUVs, pickups and a city bus, with separate wheels. Count: 5–8 models. Today's 4 on disk are dated. Epic's \"City Sample Vehicles\" is $0 on the Personal tier only (in `SUMMARY_CITY.md`'s Personal list); it's the user's call whether that tier applies.\n8. *(Optional, the user's taste)* **Highland cattle for the Moor, or goats for Vael:** 1 rig each.\n\n**Sounds (freesound, CC0/CC-BY, not Fab; the same agent can fetch them):**\n- sheep bleats at 2–3 distances;\n- mast rigging clank and halyard slap;\n- a small boat engine idling and passing;\n- an outdoor crowd murmur, and a café terrace;\n- a jogger's footsteps on concrete.\n\nCar pass-bys, gulls, bells and the city beds are already on disk."
+    },
+    {
+      "at": "2026-12-15T02:52:44Z",
+      "author": "director",
+      "text": "Director review: the plan is good. It has 15 child tickets (14 Life plus the crowd bake pipeline in Tech), ordered by impact, each with a UE5 approach, a pipeline entry and a still or clip as its done check. The worker created them in its worktree's .board by mistake, so I recreated them on the main board unchanged. Waiting on the Fab list answer; Life 1–5 need no new assets."
+    },
+    {
+      "at": "2026-12-15T02:52:52Z",
+      "author": "worker",
+      "text": "Done: the Life plan is 15 child tickets (lane Life; the VAT bake is lane Tech), each with Order 'Life N of 15', approach, place, assets, pipeline hook and a clip/still done check. The Fab list is the note above, for the user to approve; nothing was bought or downloaded.\n\nWhat I found:\n- RideWorldLife (G7) already bobs every moored boat ISM, flies 16 procedural gull/hawk silhouettes and gusts a WindDirectionalSource.\n- Bug: the birds use UMaterial::GetDefaultMaterial, so they render as grey world-grid and their vertex colours are ignored (Life 2 fixes this).\n- The wind source drives nothing: grass, heath and trees each set their own wind in their materials, with no shared direction (Life 1 adds one MPC wind).\n- Ride roads are 3.5 m bike paths, so cars go only on city.py's street grid (Life 12-13). Ambient cyclists belong on the trails (Life 3, reusing FPacerVisual).\n- Parked cars exist only on downtown curbs, with 2 models; taxi and police are imported but unused, and the van and coupe are on disk (Life 4).\n- The LSD 4-lane kit is skipped whenever Harbour Town exists, to avoid a dead-end stub. Bringing it back needs the user's yes (Life 14).\n- Mass/ZoneGraph/AnimToTexture aren't enabled. I recommend C++ followers plus ISMs at our counts, and AnimToTexture (VAT) for walkers and sheep, since skinning already overflowed with PVE trees (Life 9).\n- Discrepancy: .ai/world-plan.md still names 'Red Sands' where make_chain and AGENTS.md have Frostholm.\n\nOpen questions for the user: approve the Fab list, the City Sample Vehicles Personal tier, and LSD's return (Life 14).\n\nNo Unreal was started and no jobs were submitted."
+    }
+  ],
   "history": [
     {
       "at": "2026-12-14T22:06:38Z",
@@ -19,8 +51,20 @@
       "kind": "moved",
       "from": "Backlog",
       "to": "In Progress"
+    },
+    {
+      "at": "2026-12-15T02:52:44Z",
+      "actor": "director",
+      "kind": "asked"
+    },
+    {
+      "at": "2026-12-15T02:54:15Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "In Progress",
+      "to": "Review"
     }
   ],
   "created": "2026-12-14T22:06:38Z",
-  "updated": "2026-12-15T02:41:48Z"
+  "updated": "2026-12-15T02:54:15Z"
 }

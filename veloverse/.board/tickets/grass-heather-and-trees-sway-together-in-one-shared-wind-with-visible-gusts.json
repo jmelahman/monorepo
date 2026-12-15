@@ -1,0 +1,28 @@
+{
+  "title": "Grass, heather and trees sway together in one shared wind with visible gusts",
+  "column": "In Progress",
+  "rank": 4,
+  "lane": "Life",
+  "labels": [
+    "Life"
+  ],
+  "parent": "plan-the-life-lane-traffic-boats-birds-sheep-people-wind",
+  "body": "**Order:** Life 1 of 15 (by impact on how lived-in the world feels, cheapest first among equals).\n\n**Why:** wind is the cheapest, most constant sign of life: it's in every frame on every island. Today each material sways on its own clock and direction (M_Blade `Wind`/`Wind speed` in `oc_climb.BLADE_LOOK`, `HEATH_LOOK` `Wind`, the tree WPO in `import_trees.wind()`), so grass, heather and trees never move together. `URideWorldLife::Tick` gusts a `WindDirectionalSource`, but none of our materials read it, so those gusts move nothing.\n\n**Approach (UE5):** one shared wind in a Material Parameter Collection, with no Niagara or Mass.\n- Add `WindDir` (xy), `WindStrength` and `GustTime` to `MPC_Grass` (`climb_world.MPC_GRASS`, which already carries `Lamps`), or make a new `MPC_Wind`.\n- A gust field: a low-frequency noise sampled at world XY and panned along `WindDir` by `GustTime`, so a visible gust front rolls across the meadow and then reaches the trees behind it.\n- M_Blade, MI_Heath, M_MS_Plant and the tree material (`import_trees.wind`) all read the same direction and field. Each keeps its own amplitude, and leaf flutter stays per tree.\n- `RideWorldLife` drives the MPC each tick in place of the dead `WindDirectionalSource` code: a slow wander of the direction, gusts, more at the coast and on the Moor, less in Greenwood's woods.\n\n**Where:** everywhere. Judge it on the Moor heath, a Greenwood verge and the Lakefront lawn.\n\n**Assets:** none.\n\n**Pipeline:** `oc_climb.py` (blade, heath and plant graphs), `import_trees.py` (the `wind` stage), the C++ in `RideWorldLife.cpp` (`scripts/build_editor.sh`). Rebuild with `rebuild-ground --rebuild-grass --no-stills --timeout 2400`, then the trees' wind stage. No level rebuild is needed.\n\n**Done check (clip):** a 10 s `-RideClip` on the Moor heath and one on a Greenwood verge (`ride_test.sh` on L_World, rider stopped, `-RideWatts=0`). At least one gust front must visibly cross the grass and then lean the trees the same way. Feed a frame strip (every 0.5 s) to `gemini_review.sh` beside Claude's read. Editor stills must stay unchanged (A/B one view).",
+  "history": [
+    {
+      "at": "2026-12-15T02:52:29Z",
+      "actor": "director",
+      "kind": "created",
+      "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T03:02:30Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "In Progress"
+    }
+  ],
+  "created": "2026-12-15T02:52:29Z",
+  "updated": "2026-12-15T03:02:30Z"
+}
