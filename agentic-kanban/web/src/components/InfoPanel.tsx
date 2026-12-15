@@ -14,6 +14,7 @@ import {
 import { queryKeys } from "@/api/keys";
 import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { sessionStore, ticketStore, useTicket } from "@/store";
+import { LabsView } from "./LabsView";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
 import { ProgressView } from "./ProgressView";
 import { StillsSection } from "./StillsSection";
@@ -22,7 +23,7 @@ import { forwardedPortUrl } from "@/forwardedPort";
 
 export function InfoPanel({ session }: { session: Session }) {
   const ticket = useTicket(session.ticket_id);
-  const [tab, setTab] = useState<"details" | "progress">("details");
+  const [tab, setTab] = useState<"details" | "progress" | "labs">("details");
   const portsQ = useQuery({
     queryKey: queryKeys.ports(session.id),
     queryFn: () => api.listPorts(session.id),
@@ -35,16 +36,30 @@ export function InfoPanel({ session }: { session: Session }) {
     retry: false,
     refetchInterval: 10_000,
   });
+  const labsQ = useQuery({
+    queryKey: queryKeys.labs(ticket?.board_id ?? 0),
+    queryFn: () => api.listLabs(ticket!.board_id),
+    enabled: ticket != null,
+    retry: false,
+  });
   const ports = portsQ.data ?? [];
   const progressStills = progressQ.data ?? [];
+  const labs = labsQ.data ?? [];
   const showProgressTab = progressStills.length > 0;
-  const activeTab = showProgressTab ? tab : "details";
+  const showLabsTab = labs.length > 0;
+  const showTabs = showProgressTab || showLabsTab;
+  const activeTab =
+    tab === "progress" && showProgressTab
+      ? "progress"
+      : tab === "labs" && showLabsTab
+        ? "labs"
+        : "details";
 
   const body = ticket?.body ?? "";
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3 text-sm [scrollbar-gutter:stable]">
-      {showProgressTab && (
+      {showTabs && (
         <div className="flex shrink-0 items-center gap-1 border-b border-border pb-2">
           <button
             type="button"
@@ -57,22 +72,44 @@ export function InfoPanel({ session }: { session: Session }) {
           >
             Details
           </button>
-          <button
-            type="button"
-            onClick={() => setTab("progress")}
-            className={`rounded px-2 py-1 text-xs ${
-              activeTab === "progress"
-                ? "bg-surface font-medium text-fg"
-                : "text-fg-muted hover:text-fg"
-            }`}
-          >
-            Progress
-          </button>
+          {showProgressTab && (
+            <button
+              type="button"
+              onClick={() => setTab("progress")}
+              className={`rounded px-2 py-1 text-xs ${
+                activeTab === "progress"
+                  ? "bg-surface font-medium text-fg"
+                  : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              Progress
+            </button>
+          )}
+          {showLabsTab && (
+            <button
+              type="button"
+              onClick={() => setTab("labs")}
+              className={`rounded px-2 py-1 text-xs ${
+                activeTab === "labs"
+                  ? "bg-surface font-medium text-fg"
+                  : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              Labs
+            </button>
+          )}
         </div>
       )}
 
       {activeTab === "progress" && ticket ? (
         <ProgressView boardId={ticket.board_id} stills={progressStills} currentSlug={ticket.slug} />
+      ) : activeTab === "labs" && ticket ? (
+        <LabsView
+          boardId={ticket.board_id}
+          labs={labs}
+          progressStills={progressStills}
+          sessionId={session.status === "running" ? session.id : undefined}
+        />
       ) : (
         <>
           <DescriptionSection ticketId={session.ticket_id} body={body} />

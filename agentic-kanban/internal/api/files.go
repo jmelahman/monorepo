@@ -185,11 +185,15 @@ func (h *handlers) getFileAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	att := t.Attachments[n]
-	if !isAllowedImageExt(att.Path) {
+	h.serveImageFile(w, r, att.Path)
+}
+
+func (h *handlers) serveImageFile(w http.ResponseWriter, r *http.Request, path string) {
+	if !isAllowedImageExt(path) {
 		h.httpError(w, errors.New("only image attachments may be served"), http.StatusForbidden)
 		return
 	}
-	f, err := os.Open(att.Path)
+	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			h.httpError(w, err, http.StatusNotFound)
@@ -209,7 +213,7 @@ func (h *handlers) getFileAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, max-age=60")
-	http.ServeContent(w, r, filepath.Base(att.Path), info.ModTime(), f)
+	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
 }
 
 type fileEditReq struct {
