@@ -14,6 +14,7 @@ import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { HeaderMobileMenu } from "@/components/HeaderMobileMenu";
 import { Overview } from "@/components/Overview/Overview";
+import { Studio } from "@/components/Studio";
 import { SessionCounter } from "@/components/SessionCounter";
 import { Tab } from "@/components/Tab";
 import { TerminalsRoot } from "@/components/TerminalsRoot";
@@ -29,15 +30,17 @@ import { useShortcut } from "@/keys/useShortcut";
 import { readActiveBoardId, writeActiveBoardId } from "@/storage";
 
 const VIEW_KEY = "app.view";
-const VIEWS = ["board", "overview"] as const;
+// "overview" is the old panel canvas, kept without a tab until the studio
+// replaces it in its tests too.
+const VIEWS = ["studio", "board", "overview"] as const;
 type AppView = (typeof VIEWS)[number];
 
 function loadInitialView(): AppView {
   try {
     const raw = localStorage.getItem(VIEW_KEY);
-    return VIEWS.find((v) => v === raw) ?? "board";
+    return VIEWS.find((v) => v === raw) ?? "studio";
   } catch {
-    return "board";
+    return "studio";
   }
 }
 
@@ -134,11 +137,11 @@ export default function App() {
   }, [view]);
 
   // A tapped notification (or its cold-start deep link) asks for a ticket;
-  // the overview can show any board's session, so route there and let it
+  // the studio can show any board's session, so route there and let it
   // consume the request.
   const openTicketRequest = useScalarStore(openTicketRequestStore);
   useEffect(() => {
-    if (openTicketRequest) setView("overview");
+    if (openTicketRequest) setView("studio");
   }, [openTicketRequest]);
 
   const cycleBoard = (delta: 1 | -1) => {
@@ -156,7 +159,7 @@ export default function App() {
   useShortcut("board.create", () => setCreateBoardOpen(true));
 
   // Drives the connection-status banner. Only meaningful in the board view —
-  // overview manages its own per-board subscriptions inside the tree, and a
+  // the studio manages its own per-board subscriptions inside the tree, and a
   // single banner across N streams would be misleading.
   useBoardSubscription(view === "board" ? activeId : null, setStreamStatus);
 
@@ -186,7 +189,7 @@ export default function App() {
           Kanban
         </h1>
         <nav className="flex shrink-0 self-stretch -my-2">
-          <Tab active={view === "overview"} onClick={() => setView("overview")} label="overview" />
+          <Tab active={view === "studio"} onClick={() => setView("studio")} label="studio" />
           <Tab active={view === "board"} onClick={() => setView("board")} label="board" />
         </nav>
         {isMobile ? (
@@ -195,7 +198,7 @@ export default function App() {
             {view === "board" && activeBoard?.repo_path && (
               <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
             )}
-            <SessionCounter onActivate={() => setView("overview")} />
+            <SessionCounter onActivate={() => setView("studio")} />
             <HeaderMobileMenu
               onNewBoard={() => setCreateBoardOpen(true)}
               onArchived={view === "board" && activeId != null ? () => setShowArchived(true) : null}
@@ -210,7 +213,7 @@ export default function App() {
             {view === "board" && activeBoard?.repo_path && (
               <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
             )}
-            <SessionCounter onActivate={() => setView("overview")} />
+            <SessionCounter onActivate={() => setView("studio")} />
             <Button
               variant="neutral"
               size="icon"
@@ -289,7 +292,9 @@ export default function App() {
         </div>
       )}
       <main className="min-h-0 flex-1 overflow-hidden">
-        {view === "overview" ? (
+        {view === "studio" ? (
+          <Studio />
+        ) : view === "overview" ? (
           <Overview />
         ) : activeId != null ? (
           <Board boardId={activeId} />

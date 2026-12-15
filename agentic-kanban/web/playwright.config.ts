@@ -71,7 +71,7 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
     {
-      command: `go run . serve --in-memory --claude-config=false --addr=:${BACKEND_PORT}`,
+      command: `go run . serve --in-memory --addr=:${BACKEND_PORT}`,
       cwd: "..",
       env: backendEnv,
       url: `http://localhost:${BACKEND_PORT}/api/boards`,

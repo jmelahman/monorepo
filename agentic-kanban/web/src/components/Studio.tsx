@@ -1,0 +1,206 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { api, type Board } from "@/api/client";
+import { queryKeys } from "@/api/keys";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { fetchBoardStructure, openTicketRequestStore, useScalarStore } from "@/store";
+import { DirectorPanel, useInbox } from "./DirectorDrawer";
+import { BoardTree } from "./Overview/BoardTree";
+import { NewTicketModal } from "./Overview/NewTicketModal";
+import { Overview } from "./Overview/Overview";
+import { SessionView } from "./SessionView";
+
+const DIRECTOR_OPEN_KEY = "studio.director.open";
+const DIRECTOR_BOARD_KEY = "studio.director.board";
+const ACTIVE_KEY = "studio.active";
+
+type Active = { boardId: number; ticketId: number };
+
+function readJSON<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw == null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJSON(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+}
+
+// directorBoard picks whose director the studio talks to: the one the user
+// chose, else the repo-root board (the monorepo's), else the first with a repo.
+function directorBoard(boards: Board[], chosen: number | null): Board | null {
+  const withRepo = boards.filter((b) => b.repo_path);
+  return (
+    withRepo.find((b) => b.id === chosen) ??
+    withRepo.find((b) => !b.project_dir) ??
+    withRepo[0] ??
+    null
+  );
+}
+
+// Studio is the main desktop view in three panels: the director, an overview
+// of every board's tickets, and the ticket being worked on with its agent,
+// terminal, diff, tasks and info. The director collapses to a strip.
+export function Studio() {
+  const isMobile = useMediaQuery("(max-width: 639px)");
+  if (isMobile) return <Overview />;
+  return <DesktopStudio />;
+}
+
+function DesktopStudio() {
+  const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
+  const [dirOpen, setDirOpen] = useState(() => readJSON(DIRECTOR_OPEN_KEY, true));
+  const [chosen, setChosen] = useState<number | null>(() => readJSON(DIRECTOR_BOARD_KEY, null));
+  const [active, setActive] = useState<Active | null>(() => readJSON(ACTIVE_KEY, null));
+  const [newTicketOpen, setNewTicketOpen] = useState(false);
+
+  useEffect(() => writeJSON(DIRECTOR_OPEN_KEY, dirOpen), [dirOpen]);
+  useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosen), [chosen]);
+  useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
+
+  // A tapped notification asks for a ticket.
+  const openRequest = useScalarStore(openTicketRequestStore);
+  useEffect(() => {
+    if (!openRequest) return;
+    setActive(openRequest);
+    openTicketRequestStore.set(null);
+  }, [openRequest]);
+
+  const boards = boardsQ.data ?? [];
+  const director = directorBoard(boards, chosen);
+  const withRepo = boards.filter((b) => b.repo_path);
+  // A ticket on a board that's gone stays closed.
+  const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
+  const openIds = useMemo(() => new Set(shown ? [shown.ticketId] : []), [shown]);
+
+  return (
+    <div className="flex h-full min-w-0">
+      {director &&
+        (dirOpen ? (
+          <aside
+            aria-label="Director"
+            className="flex h-full w-[380px] shrink-0 flex-col border-r border-border bg-bg"
+          >
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+              <span className="font-mono text-xs uppercase tracking-wider">Director</span>
+              {withRepo.length > 1 && (
+                <select
+                  aria-label="Whose director"
+                  className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs"
+                  value={director.id}
+                  onChange={(e) => setChosen(Number(e.target.value))}
+                >
+                  {withRepo.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                className="ml-auto text-xs text-fg-muted hover:text-fg"
+                onClick={() => setDirOpen(false)}
+              >
+                hide
+              </button>
+            </div>
+            <DirectorPanel boardId={director.id} />
+          </aside>
+        ) : (
+          <DirectorStrip boardId={director.id} onOpen={() => setDirOpen(true)} />
+        ))}
+      <aside
+        aria-label="Overview"
+        className="flex h-full w-[340px] shrink-0 flex-col border-r border-border bg-bg"
+      >
+        <BoardTree
+          onOpenTicket={(boardId, ticketId) => setActive({ boardId, ticketId })}
+          openTicketIds={openIds}
+          onNewTicket={() => setNewTicketOpen(true)}
+        />
+      </aside>
+      <section aria-label="Ticket" className="min-w-0 flex-1">
+        {shown ? (
+          <TicketPane
+            key={`${shown.boardId}:${shown.ticketId}`}
+            boardId={shown.boardId}
+            ticketId={shown.ticketId}
+            onClose={() => setActive(null)}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-sm text-fg-muted">
+            Pick a ticket from the overview.
+          </div>
+        )}
+      </section>
+      {newTicketOpen && (
+        <NewTicketModal
+          defaultBoardId={shown?.boardId ?? null}
+          onClose={() => setNewTicketOpen(false)}
+          onCreated={(ticketId, boardId) => setActive({ boardId, ticketId })}
+        />
+      )}
+    </div>
+  );
+}
+
+// DirectorStrip is the hidden director: a thin strip that shows how many of
+// its questions wait on the user.
+function DirectorStrip({ boardId, onOpen }: { boardId: number; onOpen: () => void }) {
+  const waiting = useInbox(boardId).data?.length ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={waiting ? `Show the director, ${waiting} waiting` : "Show the director"}
+      className="flex h-full w-10 shrink-0 flex-col items-center gap-3 border-r border-border pt-3 text-fg-muted hover:bg-surface-2 hover:text-fg"
+    >
+      {waiting > 0 && <span className="font-mono text-xs font-semibold text-fg">{waiting}</span>}
+      <span className="font-mono text-xs uppercase tracking-wider [writing-mode:vertical-rl]">
+        Director
+      </span>
+    </button>
+  );
+}
+
+function TicketPane({
+  boardId,
+  ticketId,
+  onClose,
+}: {
+  boardId: number;
+  ticketId: number;
+  onClose: () => void;
+}) {
+  const boardQ = useQuery({
+    queryKey: queryKeys.board(boardId),
+    queryFn: () => fetchBoardStructure(boardId),
+  });
+  const s = boardQ.data;
+  if (!s) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-fg-muted">
+        Loading the ticket…
+      </div>
+    );
+  }
+  return (
+    <SessionView
+      ticketId={ticketId}
+      boardId={boardId}
+      baseBranch={s.board.base_branch}
+      mergeConfig={s.merge_config}
+      syncConfig={s.sync_config}
+      sessionIdByTicket={s.sessionIdByTicket}
+      onClose={onClose}
+    />
+  );
+}

@@ -28,9 +28,19 @@ export function useInbox(boardId: number, fast = false) {
   });
 }
 
-// DirectorDrawer is where the user works with a board's director: its
-// questions first, then the conversation, with no terminal in the way.
+// DirectorDrawer shows a board's director in a drawer, for the board view.
 export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose: () => void }) {
+  return (
+    <Drawer open onClose={onClose} title="Director">
+      <DirectorPanel boardId={boardId} />
+    </Drawer>
+  );
+}
+
+// DirectorPanel is where the user works with a board's director: its
+// questions first, then the conversation, with no terminal in the way. The
+// studio shows it as a pane; the board view in a drawer.
+export function DirectorPanel({ boardId }: { boardId: number }) {
   const inboxQ = useInbox(boardId, true);
   const statusQ = useQuery({
     queryKey: queryKeys.director(boardId),
@@ -47,7 +57,7 @@ export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose:
   const status = statusQ.data;
 
   return (
-    <Drawer open onClose={onClose} title="Director">
+    <>
       <DirectorControls boardId={boardId} status={status} />
       <Running status={status} />
       {status && !status.brief && (
@@ -58,7 +68,7 @@ export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose:
       )}
       {inbox.length > 0 && (
         // Pinned above the conversation, which scrolls to its newest
-        // message: the questions are why the user opened the drawer.
+        // message: the questions are why the user opened the director.
         <section
           className="max-h-[45%] shrink-0 overflow-y-auto border-b border-border p-3"
           aria-label="Needs you"
@@ -77,7 +87,7 @@ export function DirectorDrawer({ boardId, onClose }: { boardId: number; onClose:
         <Conversation turns={logQ.data} error={logQ.isError} running={!!statusQ.data?.running} />
       </div>
       <Composer boardId={boardId} running={!!statusQ.data?.running} />
-    </Drawer>
+    </>
   );
 }
 
