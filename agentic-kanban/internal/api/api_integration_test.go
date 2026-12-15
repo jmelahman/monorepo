@@ -30,8 +30,8 @@ func TestHealth(t *testing.T) {
 	if resp.StatusCode == http.StatusOK && body["status"] != "ok" {
 		t.Errorf("status field = %q; want 'ok'", body["status"])
 	}
-	if resp.StatusCode == http.StatusServiceUnavailable && body["docker"] == "" && body["db"] == "" {
-		t.Errorf("503 should report a docker or db error reason")
+	if resp.StatusCode == http.StatusServiceUnavailable && body["db"] == "" {
+		t.Errorf("503 should report a db error reason")
 	}
 }
 

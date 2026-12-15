@@ -1863,7 +1863,7 @@ type reportFrontendErrorReq struct {
 // listeners, and the long-task observer. Always returns 204.
 //
 // Every accepted report is also logged to the server's default logger so it
-// shows up in `docker logs` regardless of whether the errreport ticket
+// shows up in the server log (journalctl for the systemd unit) regardless of whether the errreport ticket
 // reporter is enabled — that's the path operators rely on to see UI errors
 // without having to ask the user to open DevTools.
 func (h *handlers) reportFrontendError(w http.ResponseWriter, r *http.Request) {
