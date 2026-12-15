@@ -20,7 +20,7 @@ Assets generated:
 
 Run:
     uv run --offline -q --no-project --with numpy --with pillow python -I \
-        scripts/build_chicago_walkups_kit.py --out assets/chicago_walkups_kit --render
+        scripts/kits/build_chicago_walkups_kit.py --out assets/chicago_walkups_kit --render
 """
 
 from __future__ import annotations

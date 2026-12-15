@@ -15,7 +15,7 @@ Assets generated:
 
 Run:
     uv run --offline -q --no-project --with numpy --with pillow python -I \
-        scripts/build_bloomingdale_kit.py --out assets/bloomingdale_kit --render
+        scripts/kits/build_bloomingdale_kit.py --out assets/bloomingdale_kit --render
 """
 
 from __future__ import annotations

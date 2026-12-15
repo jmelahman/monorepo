@@ -17,7 +17,7 @@ Assets generated:
 
 Run:
     uv run --offline -q --no-project --with numpy --with pillow python -I \
-        scripts/build_chicago_skyline_props.py --out assets/chicago_skyline_props --render
+        scripts/kits/build_chicago_skyline_props.py --out assets/chicago_skyline_props --render
 """
 
 from __future__ import annotations

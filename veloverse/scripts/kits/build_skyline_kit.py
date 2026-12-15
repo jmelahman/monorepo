@@ -2,7 +2,8 @@
 self-contained glTF 2.0 meshes (`feat_*.gltf`) into OC_SRC/skyline_kit.
 
 Run headless with Blender 5.x:
-    blender -b -P scripts/build_skyline_kit.py -- --out /path/to/dir [--render] [--preview PATH]
+    blender -b -P scripts/kits/build_skyline_kit.py -- --out /path/to/dir [--render]
+        [--preview PATH]
 """
 
 import argparse

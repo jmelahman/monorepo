@@ -10,7 +10,7 @@ Builds clean, game-ready glTF 2.0 meshes in real-world metres with:
   - Built-in numpy+PIL perspective z-buffer preview renderer for visual QA without Blender.
 
 Run with:
-    uv run --offline -q --no-project --with numpy --with pillow python -I scripts/<kit>.py
+    uv run --offline -q --no-project --with numpy --with pillow python -I scripts/kits/<kit>.py
 """
 
 from __future__ import annotations

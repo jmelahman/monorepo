@@ -3,7 +3,7 @@ and writes self-contained glTF 2.0 meshes (`feat_*.gltf`) into OC_SRC (default
 `/home/jamison/.cache/opencycle/world_gen/ride_hub` or `/workspace/ue/world_gen/ride_hub`).
 
 Run headless with Blender 5.x:
-    blender -b -P scripts/build_harbour_kit.py -- --out /path/to/dir [--render]
+    blender -b -P scripts/kits/build_harbour_kit.py -- --out /path/to/dir [--render]
 
 All geometry is built in Blender metres (+X forward, +Y left, +Z up), UV-mapped at 1 UV unit
 per metre so Unreal's `M_Feature_*` 2K Poly Haven PBR materials tile at true physical scale,
@@ -21,8 +21,10 @@ import bpy  # ty: ignore[unresolved-import]
 from mathutils import Matrix, Vector  # ty: ignore[unresolved-import]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
+# The kits' own folder, then scripts/ for gltf_writer.
+for _dir in (os.path.dirname(HERE), HERE):
+    if _dir not in sys.path:
+        sys.path.insert(0, _dir)
 import gltf_writer  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------

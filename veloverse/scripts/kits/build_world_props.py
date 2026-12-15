@@ -2,7 +2,7 @@
 writes self-contained glTF 2.0 meshes (`feat_*.gltf`) into OC_SRC/world_props.
 
 Run headless with Blender 5.x:
-    blender -b -P scripts/build_world_props.py -- --out /path/to/dir [--render]
+    blender -b -P scripts/kits/build_world_props.py -- --out /path/to/dir [--render]
 """
 
 import argparse
