@@ -17,6 +17,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -430,8 +431,12 @@ export function DiffPanel({ session }: { session: Session }) {
   // Keep the latest map reachable from `toggleViewed` without making that
   // callback depend on `byPath` — `byPath` gets a new identity every 4s poll,
   // and a changing `onToggleViewed` prop would defeat DiffStack's memo.
+  // Synced in a layout effect (not during render), which still runs before any
+  // user event can call `toggleViewed`.
   const byPathRef = useRef(byPath);
-  byPathRef.current = byPath;
+  useLayoutEffect(() => {
+    byPathRef.current = byPath;
+  }, [byPath]);
 
   // Highlighting every file (Shiki, on the main thread — `disableWorkerPool`) is
   // the expensive part of this panel. Defer it so the shell (sidebar + a
@@ -456,38 +461,45 @@ export function DiffPanel({ session }: { session: Session }) {
   // Latest viewed map reachable from the stable `toggleViewed` callback, so it
   // can tell collapse from expand without taking `viewed` as a dependency.
   const viewedRef = useRef(viewed);
-  viewedRef.current = viewed;
+  useLayoutEffect(() => {
+    viewedRef.current = viewed;
+  }, [viewed]);
 
   // The panel is reused (not remounted) across sessions within a ticket — e.g.
   // a restart swaps in a new session id — so re-hydrate the viewed set from its
-  // new key. Declared before the reconcile effect so that effect validates the
-  // freshly-loaded set against the current diff in the same commit.
-  const prevSessionRef = useRef(session.id);
-  useEffect(() => {
-    if (prevSessionRef.current === session.id) return;
-    prevSessionRef.current = session.id;
+  // new key. Done during render (React's "adjust state when a prop changes"
+  // pattern) rather than in an effect, so the reconcile effect below validates
+  // the freshly-loaded set against the current diff in the same commit.
+  const [viewedSessionId, setViewedSessionId] = useState(session.id);
+  if (viewedSessionId !== session.id) {
+    setViewedSessionId(session.id);
     setViewed(loadViewed(session.id));
-  }, [session.id]);
+  }
 
   // Auto-unmark: drop any viewed file that has since changed (signature differs)
-  // or vanished from the diff. Runs on every poll, but only hashes the viewed
-  // files, so it stays cheap.
+  // or vanished from the diff. Re-derived when a poll changes `byPath` (or the
+  // set itself changes), but only hashes the viewed files, so it stays cheap.
+  // Applied during render rather than from an effect.
+  const reconciledViewed = useMemo(() => {
+    const entries = Object.entries(viewed);
+    if (entries.length === 0) return viewed;
+    let changed = false;
+    const next: Record<string, string> = {};
+    for (const [path, sig] of entries) {
+      const f = byPath.get(path);
+      if (f && fileSignature(f) === sig) next[path] = sig;
+      else changed = true;
+    }
+    return changed ? next : viewed;
+  }, [viewed, byPath]);
+  if (reconciledViewed !== viewed) setViewed(reconciledViewed);
+
+  // Persist the viewed set for its session whenever it changes (toggle or
+  // auto-unmark). `viewedSessionId` moves in the same render as `viewed`, so
+  // a session swap never writes one session's set under the other's key.
   useEffect(() => {
-    setViewed((prev) => {
-      const entries = Object.entries(prev);
-      if (entries.length === 0) return prev;
-      let changed = false;
-      const next: Record<string, string> = {};
-      for (const [path, sig] of entries) {
-        const f = byPath.get(path);
-        if (f && fileSignature(f) === sig) next[path] = sig;
-        else changed = true;
-      }
-      if (!changed) return prev;
-      saveViewed(session.id, next);
-      return next;
-    });
-  }, [byPath, session.id]);
+    saveViewed(viewedSessionId, viewed);
+  }, [viewedSessionId, viewed]);
 
   const viewedPaths = useMemo<ReadonlySet<string>>(() => new Set(Object.keys(viewed)), [viewed]);
 
@@ -495,7 +507,15 @@ export function DiffPanel({ session }: { session: Session }) {
   // The file currently scrolled to the top of the viewport, highlighted in the
   // sidebar. Tracked separately from the heavy diff stack so scroll updates
   // only re-render the sidebar.
-  const [activePath, setActivePath] = useState<string | null>(null);
+  const [activePath, setActivePath] = useState<string | null>(() => orderedFiles[0]?.name ?? null);
+  // Default back to the first file whenever the diff changes; adjusted during
+  // render rather than in an effect. The layout-dependent recompute still runs
+  // in the effect below, once the new diffs have painted.
+  const [activeFor, setActiveFor] = useState(orderedFiles);
+  if (activeFor !== orderedFiles) {
+    setActiveFor(orderedFiles);
+    setActivePath(orderedFiles[0]?.name ?? null);
+  }
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -599,10 +619,9 @@ export function DiffPanel({ session }: { session: Session }) {
     });
   };
 
-  // Default to the first file and recompute once the diffs have laid out (file
-  // heights aren't known until the first paint after a diff changes).
+  // Recompute the active file once the diffs have laid out (file heights aren't
+  // known until the first paint after a diff changes).
   useEffect(() => {
-    setActivePath(orderedFiles[0]?.name ?? null);
     const id = requestAnimationFrame(() => updateActive());
     return () => cancelAnimationFrame(id);
   }, [orderedFiles, updateActive]);
@@ -658,12 +677,11 @@ export function DiffPanel({ session }: { session: Session }) {
           if (!f) return prev;
           next[path] = fileSignature(f);
         }
-        saveViewed(session.id, next);
         return next;
       });
       if (collapsing) requestAnimationFrame(() => scrollToFile(path, "instant"));
     },
-    [scrollToFile, session.id],
+    [scrollToFile],
   );
 
   // Review comments for this session, grouped by path. Read here only to drive
