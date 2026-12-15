@@ -51,10 +51,10 @@ for preset in ${OC_PRESETS:-0 2}; do
 			metres=$(awk -v k="$km" -v f="$frac" 'BEGIN { printf "%d", k * f * 1000 }')
 			name=q${preset}_${key}_$metres
 			home=$OUT/home_$name
-			rm -rf "$home" && mkdir -p "$home/.config" && chown -R ue4:ue4 "$home"
+			rm -rf "$home" && mkdir -p "$home/.config"
 			start=$(date +%s.%N)
 			# shellcheck disable=SC2024 # the log is written as the caller
-			timeout "${OC_TIMEOUT:-600}" sudo -u ue4 env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+			timeout "${OC_TIMEOUT:-600}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 				"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
 				-nosplash -RideRoute="$title" -RideStart="$metres" -RideWatts=250 -RideQuality="$preset" \
 				-csvCaptureFrames="${OC_FRAMES:-1800}" -ExitAfterCsvProfiling -csvGpuStats \

@@ -9,7 +9,7 @@ export OC_WAVELENGTH="${OC_WAVELENGTH:-45000}"
 rm -f job.done
 {
 	# shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-	sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 OC_TREES="${OC_TREES:-}" OC_LENGTH="${OC_LENGTH:-}" OC_FLOOR="${OC_FLOOR:-}" \
+	env UE-LocalDataCachePath=/workspace/ddc OC_TREES="${OC_TREES:-}" OC_LENGTH="${OC_LENGTH:-}" OC_FLOOR="${OC_FLOOR:-}" \
 		OC_DEPTH="${OC_DEPTH:-}" OC_UNDERGROWTH="${OC_UNDERGROWTH:-}" OC_VERGE_UNDERGROWTH="${OC_VERGE_UNDERGROWTH:-}" OC_FOG="${OC_FOG:-}" \
 		OC_CURVE="${OC_CURVE}" OC_WAVELENGTH="${OC_WAVELENGTH}" \
 		OC_TREE="${OC_TREE:-}" OC_LEAF_OVERRIDE="${OC_LEAF_OVERRIDE:-}" OC_LEAF_DEBUG="${OC_LEAF_DEBUG:-}" \
@@ -17,7 +17,7 @@ rm -f job.done
 		OC_VOXEL_OPACITY="${OC_VOXEL_OPACITY:-}" OC_LEAF_UV_SCALE="${OC_LEAF_UV_SCALE:-}" \
 		OC_LEAF_TINT="${OC_LEAF_TINT:-}" OC_SUN="${OC_SUN:-}" OC_SUN_LUX="${OC_SUN_LUX:-}" \
 		OC_SUN_SOFT="${OC_SUN_SOFT:-}" OC_SKY_LIGHT="${OC_SKY_LIGHT:-}" OC_LEAF_REBUILD="${OC_LEAF_REBUILD:-}" \
-		/home/ue4/UnrealEngine/Engine/Binaries/Linux/UnrealEditor-Cmd /workspace/ue/Veloverse/Veloverse.uproject \
+		"$UE_ROOT"/Engine/Binaries/Linux/UnrealEditor-Cmd /workspace/ue/Veloverse/Veloverse.uproject \
 		-run=pythonscript -script=/workspace/ue/scripts/make_forest.py -unattended -nosplash -stdout -FullStdOutLogOutput \
 		>make_forest.log 2>&1 </dev/null
 	grep -E "FOREST|Error" make_forest.log | grep -v Deprecation | cut -c30- | head

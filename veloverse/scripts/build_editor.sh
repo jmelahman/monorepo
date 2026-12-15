@@ -1,6 +1,6 @@
 #!/bin/bash
-# Compiles the editor's C++ (VeloverseEditor) as ue4, under a hard time limit, and prints the
-# errors and the result. Usage: scripts/build_editor.sh [LIMIT_SECONDS] (default 900).
+# Compiles the editor's C++ (VeloverseEditor) under a hard time limit, and prints the errors and
+# the result. Run it inside vv. Usage: scripts/build_editor.sh [LIMIT_SECONDS] (default 900).
 # The log is /workspace/ue/build_editor.log. Exit 124 means it hit the limit and was stopped.
 #
 # -NoUBA: the build accelerator's local executor crashed clang (SIGSEGV in opendir), then spent
@@ -14,13 +14,14 @@ if pgrep -x UnrealEditor >/dev/null; then
 	exit 1
 fi
 start=$SECONDS
-# timeout runs inside su so it signals the build's own process group (dotnet and the compilers).
-su ue4 -c "cd /home/ue4/UnrealEngine && timeout -k 30 $limit Engine/Build/BatchFiles/Linux/Build.sh \
-	VeloverseEditor Linux Development -project=/workspace/ue/Veloverse/Veloverse.uproject -NoUBA" \
+# setsid gives the build its own process group, so timeout's signal reaches dotnet and the
+# compilers too.
+(cd "${UE_ROOT:?run inside vv}" && timeout -k 30 "$limit" setsid Engine/Build/BatchFiles/Linux/Build.sh \
+	VeloverseEditor Linux Development -project=/workspace/ue/Veloverse/Veloverse.uproject -NoUBA) \
 	>"$log" 2>&1
 code=$?
 if [ "$code" = 124 ] || [ "$code" = 137 ]; then
-	pkill -u ue4 -x clang++
+	pkill -u "$(id -u)" -x clang++
 	echo "TIMEOUT after ${limit}s; the log's tail:"
 	tail -c 1500 "$log"
 	exit 124

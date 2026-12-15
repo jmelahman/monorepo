@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy import signal
 from scipy.io import wavfile
 
-UE_BIN = "/home/ue4/UnrealEngine/Engine/Binaries/Linux/UnrealEditor"
+UE_BIN = os.path.join(os.environ.get("UE_ROOT", ""), "Engine/Binaries/Linux/UnrealEditor")
 PROJECT = "/workspace/ue/Veloverse/Veloverse.uproject"
 MAP = "/Game/World/L_World"
 AUDIO_DIR = "/workspace/veloverse/Veloverse/Content/Audio"
@@ -426,12 +426,8 @@ def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) 
 
     frames = max(1, round(shot.seconds * fps))
     cmd = [
-        "sudo",
-        "-u",
-        "ue4",
         "env",
         "UE-LocalDataCachePath=/workspace/ddc",
-        "HOME=/home/ue4",
         UE_BIN,
         PROJECT,
         MAP,

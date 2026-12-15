@@ -1,8 +1,9 @@
 #!/bin/bash
-# Runs one of our Python scripts in the editor commandlet as ue4, passing every OC_* variable.
+# Runs one of our Python scripts in the editor commandlet, passing every OC_* variable. Run it
+# inside vv (the repo's flake), which sets UE_ROOT.
 # Usage: scripts/ue_run.sh SCRIPT.py LOG
 set -u
-UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
+UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 # SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).
 script="$1"
@@ -27,12 +28,12 @@ if [ -n "${OC_START_MAP:-}" ]; then
 	run+=("-ini:Engine:[/Script/EngineSettings.GameMapsSettings]:EditorStartupMap=$OC_START_MAP")
 fi
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 "${vars[@]}" \
+env UE-LocalDataCachePath=/workspace/ddc "${vars[@]}" \
 	"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$2" 2>&1 </dev/null &
 editor=$!
 # The editor can crash tearing down ("double free or corruption") and then hang for good, holding
 # its memory: a minute after its exit or teardown line, stop it. A hung editor catches TERM and
-# never finishes, so a minute after that it is killed outright. A TERM to sudo
+# never finishes, so a minute after that it is killed outright. A TERM
 # reaches the editor, as does one to this script, e.g. from timeout.
 trap 'kill "$editor" 2>/dev/null' TERM INT
 exited=0

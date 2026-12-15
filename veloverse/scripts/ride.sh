@@ -1,14 +1,14 @@
 #!/bin/bash
 # Rebuilds the ride's sequence and render config, then renders it offscreen into OC_OUT.
-# Runs on the pod as root; Unreal itself runs as ue4. Settings pass through to make_ride.py.
+# Runs inside vv. Settings pass through to make_ride.py.
 set -u
-UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
+UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 export OC_OUT=${OC_OUT:-/workspace/ue/out/ride}
 LEVEL=${OC_LEVEL:-/PCGBiomeSample/Maps/BiomeSampleLevel}
 EXEC=()
 [ -n "${OC_EXEC:-}" ] && EXEC=(-ExecCmds="$OC_EXEC")
-as_ue() { sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 OC_OUT="$OC_OUT" \
+as_ue() { env UE-LocalDataCachePath=/workspace/ddc OC_OUT="$OC_OUT" \
 	OC_LEVEL="$LEVEL" OC_SECONDS="${OC_SECONDS:-}" OC_SPEED="${OC_SPEED:-}" OC_EYE="${OC_EYE:-}" OC_RES="${OC_RES:-}" OC_AT="${OC_AT:-}" OC_YAW="${OC_YAW:-}" OC_PITCH="${OC_PITCH:-}" OC_EV="${OC_EV:-}" \
 	OC_CURVE="${OC_CURVE:-}" OC_WAVELENGTH="${OC_WAVELENGTH:-}" "$@"; }
 

@@ -3,7 +3,7 @@
 # offscreen into OC_OUT. In stills mode it then keeps only the last frame of each held shot,
 # as still_NN.png.
 set -u
-UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
+UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 export OC_OUT=${OC_OUT:-/workspace/ue/out/coast}
 cd /workspace/ue || exit 1
@@ -17,7 +17,7 @@ vars=()
 while IFS='=' read -r name _; do vars+=("$name=${!name}"); done < <(env | grep '^OC_')
 start=$(date +%s)
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 "${vars[@]}" \
+env UE-LocalDataCachePath=/workspace/ddc "${vars[@]}" \
 	"$UE/UnrealEditor" "$PROJECT" /Game/Coast/L_Coast -game -LevelSequence=/Game/Coast/SEQ_Coast \
 	-MoviePipelineConfig=/Game/Coast/MRQ_Coast -RenderOffscreen -Unattended -NoLoadingScreen -windowed \
 	-resx=1920 -resy=1080 -nosplash -log -stdout -FullStdOutLogOutput >coast_render.log 2>&1 </dev/null

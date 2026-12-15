@@ -6,7 +6,7 @@
 #   OC_PRESETS="0 3" OC_STARTS="6000" OC_FRAMES=900 scripts/ride_bench.sh
 # Then: python3 scripts/bench_summary.py out/ride_bench/*.csv --skip=600
 set -u
-UE=/home/ue4/UnrealEngine/Engine/Binaries/Linux
+UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 OUT=/workspace/ue/out/ride_bench
 SAVED=/workspace/ue/Veloverse/Saved/Profiling/CSV
@@ -16,7 +16,7 @@ for preset in ${OC_PRESETS:-0 1 2 3}; do
 		rm -rf "$SAVED"
 		# The first frames compile shaders and stream the level in: bench_summary.py skips them.
 		# shellcheck disable=SC2024 # the log is written as the caller
-		timeout "${OC_TIMEOUT:-900}" sudo -u ue4 env UE-LocalDataCachePath=/workspace/ddc HOME=/home/ue4 \
+		timeout "${OC_TIMEOUT:-900}" env UE-LocalDataCachePath=/workspace/ddc \
 			"$UE/UnrealEditor" "$PROJECT" /Game/Coast/L_Coast -game -RenderOffscreen -Unattended \
 			-NoLoadingScreen -windowed -resx=1920 -resy=1080 -nosplash \
 			-RideWatts=220 -RideStart="$start" -RideQuality="$preset" \
