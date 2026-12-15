@@ -215,7 +215,6 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
 
   useEffect(() => {
     if (!editing) return;
-    setDraft(body);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
@@ -223,7 +222,12 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
       el.setSelectionRange(el.value.length, el.value.length);
       autosize(el);
     });
-  }, [editing, body]);
+  }, [editing]);
+
+  const startEditing = () => {
+    setDraft(body);
+    setEditing(true);
+  };
 
   const submit = () => {
     if (draft === body) {
@@ -241,7 +245,7 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
           {!editing && (
             <button
               type="button"
-              onClick={() => setEditing(true)}
+              onClick={startEditing}
               title="edit description"
               className="shrink-0 text-xs text-fg-muted hover:text-accent-500"
             >
@@ -317,14 +321,18 @@ function BranchRow({ session }: { session: Session }) {
 
   useEffect(() => {
     if (!editing) return;
-    setDraft(session.branch_name);
     requestAnimationFrame(() => {
       const el = inputRef.current;
       if (!el) return;
       el.focus();
       el.select();
     });
-  }, [editing, session.branch_name]);
+  }, [editing]);
+
+  const startEditing = () => {
+    setDraft(session.branch_name);
+    setEditing(true);
+  };
 
   const submit = () => {
     const next = draft.trim();
@@ -376,7 +384,7 @@ function BranchRow({ session }: { session: Session }) {
         {session.branch_name && (
           <button
             type="button"
-            onClick={() => setEditing(true)}
+            onClick={startEditing}
             title="re-point branch"
             className="shrink-0 text-xs text-fg-muted hover:text-accent-500"
           >
