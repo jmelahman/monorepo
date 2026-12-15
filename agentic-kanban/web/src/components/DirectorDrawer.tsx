@@ -30,6 +30,7 @@ export function useInbox(boardId: number, fast = false) {
   return useQuery({
     queryKey: queryKeys.inbox(boardId),
     queryFn: () => api.inbox(boardId),
+    enabled: boardId > 0,
     refetchInterval: fast ? POLL_MS : 15_000,
     retry: false,
   });

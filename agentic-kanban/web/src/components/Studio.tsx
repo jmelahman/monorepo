@@ -52,22 +52,55 @@ function directorBoard(all: Board[], chosen: number | null): Board | null {
 // Studio is the main desktop view in three panels: the director, an overview
 // of every board's tickets, and the ticket being worked on with its agent,
 // terminal, diff, tasks and info. The director collapses to a strip.
-export function Studio() {
+export function Studio({
+  chosenDirector,
+  onChooseDirector,
+  waitingSignal = 0,
+}: {
+  chosenDirector?: number | null;
+  onChooseDirector?: (id: number | null) => void;
+  waitingSignal?: number;
+} = {}) {
   const isMobile = useMediaQuery("(max-width: 639px)");
   if (isMobile) return <Overview />;
-  return <DesktopStudio />;
+  return (
+    <DesktopStudio
+      chosenDirector={chosenDirector}
+      onChooseDirector={onChooseDirector}
+      waitingSignal={waitingSignal}
+    />
+  );
 }
 
-function DesktopStudio() {
+function DesktopStudio({
+  chosenDirector,
+  onChooseDirector,
+  waitingSignal,
+}: {
+  chosenDirector?: number | null;
+  onChooseDirector?: (id: number | null) => void;
+  waitingSignal: number;
+}) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [dirOpen, setDirOpen] = useState(() => readJSON(DIRECTOR_OPEN_KEY, true));
-  const [chosen, setChosen] = useState<number | null>(() => readJSON(DIRECTOR_BOARD_KEY, null));
+  const [localChosen, setLocalChosen] = useState<number | null>(() =>
+    readJSON(DIRECTOR_BOARD_KEY, null),
+  );
+  const chosen = chosenDirector !== undefined ? chosenDirector : localChosen;
+  const setChosen = (id: number) => {
+    setLocalChosen(id);
+    onChooseDirector?.(id);
+  };
   const [active, setActive] = useState<Active | null>(() => readJSON(ACTIVE_KEY, null));
   const [newTicketOpen, setNewTicketOpen] = useState(false);
 
   useEffect(() => writeJSON(DIRECTOR_OPEN_KEY, dirOpen), [dirOpen]);
   useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosen), [chosen]);
   useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
+
+  useEffect(() => {
+    if (waitingSignal > 0) setDirOpen(true);
+  }, [waitingSignal]);
 
   // A tapped notification asks for a ticket.
   const openRequest = useScalarStore(openTicketRequestStore);

@@ -1,0 +1,281 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { api, attachmentUrl, type Board, type FileAttachment } from "@/api/client";
+import { queryKeys } from "@/api/keys";
+import { useToast } from "@/toast";
+import { useInbox } from "./DirectorDrawer";
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+
+type StillPick = {
+  name: string;
+  note: string;
+  url: string;
+};
+
+function latestPair(
+  boardId: number,
+  slug: string,
+  attachments: FileAttachment[],
+): { a: StillPick; b: StillPick } | null {
+  const images = attachments
+    .map((att, index) => ({ att, index }))
+    .filter(({ att }) => IMAGE_EXT_RE.test(att.path));
+  if (images.length === 0) return null;
+  const byGroup = new Map<string, typeof images>();
+  for (const img of images) {
+    const g = img.att.group?.trim() || "still";
+    const list = byGroup.get(g) ?? [];
+    list.push(img);
+    byGroup.set(g, list);
+  }
+  const groups = [...byGroup.entries()].sort(([, a], [, b]) => {
+    const maxA = Math.max(...a.map((x) => Date.parse(x.att.added) || 0));
+    const maxB = Math.max(...b.map((x) => Date.parse(x.att.added) || 0));
+    return maxB - maxA;
+  });
+  const toPick = (item: (typeof images)[number], fallbackName: string): StillPick => ({
+    name: item.att.group?.trim() || fallbackName,
+    note: item.att.caption?.trim() || "",
+    url: attachmentUrl(boardId, slug, item.index),
+  });
+  if (groups.length >= 2) {
+    return {
+      a: toPick(groups[1][1][0], "prev"),
+      b: toPick(groups[0][1][0], "latest"),
+    };
+  }
+  if (images.length >= 2) {
+    return {
+      a: toPick(images[images.length - 2], "a"),
+      b: toPick(images[images.length - 1], "b"),
+    };
+  }
+  const only = toPick(images[0], "latest");
+  return { a: only, b: only };
+}
+
+export function PhoneStudio({
+  director,
+  onOpenSettings,
+}: {
+  director: Board | null;
+  onOpenSettings: () => void;
+}) {
+  const qc = useQueryClient();
+  const { push } = useToast();
+  const boardId = director?.id ?? 0;
+
+  const inboxQ = useInbox(boardId, true);
+  const statusQ = useQuery({
+    queryKey: queryKeys.director(boardId),
+    queryFn: () => api.director(boardId),
+    enabled: boardId > 0,
+    refetchInterval: 4000,
+  });
+  const logQ = useQuery({
+    queryKey: queryKeys.directorLog(boardId),
+    queryFn: () => api.directorLog(boardId, 15),
+    enabled: boardId > 0,
+    refetchInterval: 4000,
+    retry: false,
+  });
+
+  const [deferred, setDeferred] = useState<string[]>([]);
+  const [flip, setFlip] = useState<"a" | "b">("b");
+  const [composer, setComposer] = useState("");
+  const [lastLocal, setLastLocal] = useState<string | null>(null);
+
+  const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
+  const activeInbox = useMemo(
+    () => inbox.filter((q) => !deferred.includes(q.slug)),
+    [inbox, deferred],
+  );
+  const current = activeInbox[0] ?? null;
+  const totalCount = inbox.length;
+  const currentIndex = current ? inbox.findIndex((q) => q.slug === current.slug) : -1;
+
+  const fileQ = useQuery({
+    queryKey: queryKeys.fileTicket(boardId, current?.slug ?? ""),
+    queryFn: () => api.getFileTicket(boardId, current!.slug),
+    enabled: boardId > 0 && !!current,
+    retry: false,
+  });
+
+  const attachments = fileQ.data?.attachments;
+  const pair = useMemo(() => {
+    if (!current || !attachments) return null;
+    return latestPair(boardId, current.slug, attachments);
+  }, [boardId, current, attachments]);
+
+  const answerMut = useMutation({
+    mutationFn: ({ slug, answer }: { slug: string; answer: string }) =>
+      api.answerQuestion(boardId, slug, answer),
+    onSuccess: (_data, vars) => {
+      setFlip("b");
+      setLastLocal(`Answered: ${vars.answer}`);
+      void qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
+    },
+    onError: (e) => push("error", String(e)),
+  });
+
+  const sendMut = useMutation({
+    mutationFn: (text: string) => api.sendDirector(boardId, text),
+    onSuccess: () => {
+      setComposer("");
+      void qc.invalidateQueries({ queryKey: queryKeys.directorLog(boardId) });
+    },
+    onError: (e) => push("error", String(e)),
+  });
+
+  const lastAssistant = useMemo(() => {
+    if (lastLocal) return lastLocal;
+    const turns = logQ.data ?? [];
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].role === "assistant" && turns[i].text.trim()) {
+        return turns[i].text.trim();
+      }
+    }
+    if (totalCount > 0) {
+      return `I need you for ${totalCount} ${totalCount === 1 ? "thing" : "things"}.`;
+    }
+    return statusQ.data?.running
+      ? "Watching the board. Nothing needs you right now."
+      : "The director is paused.";
+  }, [lastLocal, logQ.data, totalCount, statusQ.data?.running]);
+
+  const shownStill = pair ? (flip === "a" ? pair.a : pair.b) : null;
+  const waitingLabel = activeInbox.length > 0 ? `${activeInbox.length} waiting` : "Nothing waiting";
+
+  const sendMessage = () => {
+    const text = composer.trim();
+    if (!text || !boardId || sendMut.isPending) return;
+    sendMut.mutate(text);
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-bg text-[15px] leading-relaxed text-fg">
+      <header className="flex items-center border-b border-border px-[18px] py-[14px]">
+        <span className="font-mono text-[12px] uppercase tracking-[0.08em]">Director</span>
+        <span className="ml-auto flex items-center gap-4">
+          <span className="font-mono text-[12px] text-fg">{waitingLabel}</span>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+          >
+            Settings
+          </button>
+        </span>
+      </header>
+
+      <main className="flex flex-1 flex-col gap-[14px] overflow-y-auto p-[18px]">
+        <div className="whitespace-pre-wrap font-mono text-[13.5px] leading-[1.65] text-fg-soft">
+          <span className="text-fg">●</span> {lastAssistant}
+        </div>
+
+        {current ? (
+          <>
+            <div className="font-mono text-[12px] text-fg-dim">
+              {currentIndex + 1} of {totalCount}
+            </div>
+            <div className="text-[18px] leading-[1.35] text-fg">{current.question}</div>
+
+            {shownStill && pair && (
+              <>
+                <div className="relative aspect-video w-full overflow-hidden border border-border bg-bg">
+                  <img
+                    src={shownStill.url}
+                    alt={shownStill.note || shownStill.name}
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 bg-black/60 px-3 py-2 text-sm text-fg-soft">
+                    {shownStill.name}
+                    {shownStill.note ? ` · ${shownStill.note}` : ""}
+                  </div>
+                </div>
+                {pair.a.url !== pair.b.url && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFlip("a")}
+                      className={`min-h-[44px] border px-3 py-1.5 text-sm ${
+                        flip === "a"
+                          ? "border-primary-bg bg-primary-bg font-medium text-primary-fg"
+                          : "border-border-strong bg-surface-2 text-fg hover:bg-surface-3"
+                      }`}
+                    >
+                      {pair.a.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlip("b")}
+                      className={`min-h-[44px] border px-3 py-1.5 text-sm ${
+                        flip === "b"
+                          ? "border-primary-bg bg-primary-bg font-medium text-primary-fg"
+                          : "border-border-strong bg-surface-2 text-fg hover:bg-surface-3"
+                      }`}
+                    >
+                      {pair.b.name}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="mt-auto grid gap-2">
+              {(current.options ?? []).map((opt, idx) => (
+                <button
+                  key={opt}
+                  type="button"
+                  disabled={answerMut.isPending}
+                  onClick={() => answerMut.mutate({ slug: current.slug, answer: opt })}
+                  className={`min-h-[48px] border px-4 text-left text-sm disabled:opacity-50 ${
+                    idx === 0
+                      ? "border-primary-bg bg-primary-bg font-medium text-primary-fg hover:bg-primary-hover"
+                      : "border-border-strong bg-surface-2 text-fg hover:bg-surface-3"
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setDeferred((prev) => [...prev, current.slug]);
+                  setFlip("b");
+                  setLastLocal("I will ask again later.");
+                }}
+                className="min-h-[44px] text-center text-sm text-fg-muted hover:text-fg"
+              >
+                Later
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="mt-auto font-mono text-[13px] text-fg-dim">
+            No questions waiting. Send a note below to steer the director.
+          </p>
+        )}
+      </main>
+
+      <div className="mx-[18px] mb-[18px] flex gap-2 border border-border-strong px-3 py-2.5 focus-within:border-fg">
+        <span className="font-mono text-fg-dim">&gt;</span>
+        <textarea
+          rows={1}
+          value={composer}
+          onChange={(e) => setComposer(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              sendMessage();
+            }
+          }}
+          aria-label="Talk to the director"
+          placeholder="Talk to the director"
+          className="w-full resize-none bg-transparent font-mono text-[13px] text-fg outline-none placeholder:text-fg-dim"
+        />
+      </div>
+    </div>
+  );
+}

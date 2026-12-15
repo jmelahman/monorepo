@@ -1,21 +1,28 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { api } from "@/api/client";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import { activeTicketStore, openTicketRequestStore, useScalarStore } from "@/store";
 import { AppSettings } from "@/components/AppSettings";
 import { ArchivedDrawer } from "@/components/ArchivedDrawer";
 import { Board } from "@/components/Board";
 import { BoardSettings } from "@/components/BoardSettings";
-import { Button, buttonClass } from "@/components/Button";
+import { Button } from "@/components/Button";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
 import { DirectorDrawer, useInbox } from "@/components/DirectorDrawer";
 import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
-import { HeaderMobileMenu } from "@/components/HeaderMobileMenu";
+import { LabsView } from "@/components/LabsView";
 import { Overview } from "@/components/Overview/Overview";
+import { PhoneStudio } from "@/components/PhoneStudio";
+import { ProgressView } from "@/components/ProgressView";
 import { Studio } from "@/components/Studio";
-import { SessionCounter } from "@/components/SessionCounter";
+import {
+  directorBoard,
+  directors,
+  projectBoardsFor,
+  readJSON,
+  writeJSON,
+} from "@/components/studioHelpers";
 import { Tab } from "@/components/Tab";
 import { TerminalsRoot } from "@/components/TerminalsRoot";
 import { useAccent } from "@/hooks/useAccent";
@@ -25,29 +32,42 @@ import { useDevToolbarEnabled } from "@/hooks/useDevToolbarEnabled";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useThemeMode } from "@/hooks/useThemeMode";
 import { useVisualViewportHeight } from "@/hooks/useVisualViewportHeight";
-import { ArchiveIcon, CogIcon, HelpIcon, MenuIcon, PlusIcon } from "@/icons";
 import { useShortcut } from "@/keys/useShortcut";
 import { readActiveBoardId, writeActiveBoardId } from "@/storage";
+import { activeTicketStore, openTicketRequestStore, useScalarStore } from "@/store";
 
 const VIEW_KEY = "app.view";
-// "overview" is the old panel canvas, kept without a tab until the studio
-// replaces it in its tests too.
-const VIEWS = ["studio", "board", "overview"] as const;
+const DIRECTOR_BOARD_KEY = "studio.director.board";
+const VIEWS = ["studio", "progress", "labs", "board", "overview"] as const;
 type AppView = (typeof VIEWS)[number];
 
 function loadInitialView(): AppView {
   try {
+    const params = new URLSearchParams(window.location.search);
+    const paramView = params.get("view");
+    if (paramView && (VIEWS as readonly string[]).includes(paramView)) {
+      return paramView as AppView;
+    }
+    if (window.location.hash === "#board") return "board";
+    if (window.location.hash === "#overview") return "overview";
     const raw = localStorage.getItem(VIEW_KEY);
-    return VIEWS.find((v) => v === raw) ?? "studio";
+    if (raw === "studio" || raw === "progress" || raw === "labs") return raw;
+    return "studio";
   } catch {
     return "studio";
   }
 }
 
-// Pride Month: paint the wordmark in animated rainbow during June (month index 5).
-function isPrideMonth(): boolean {
-  return new Date().getMonth() === 5;
-}
+export type ProgressBoardData = {
+  board: BoardType;
+  stills: ProgressStill[];
+};
+
+export type LabsBoardData = {
+  board: BoardType;
+  labs: Lab[];
+  stills: ProgressStill[];
+};
 
 export default function App() {
   useThemeMode();
@@ -61,10 +81,11 @@ export default function App() {
   });
   const [activeId, setActiveId] = useState<number | null>(null);
   const [view, setView] = useState<AppView>(loadInitialView);
+  const [chosenDirector, setChosenDirector] = useState<number | null>(() =>
+    readJSON(DIRECTOR_BOARD_KEY, null),
+  );
+  const [waitingSignal, setWaitingSignal] = useState(0);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("closed");
-  // EventSource fires a transient `onerror` during the initial connection
-  // before `onopen` resolves, which would flash the banner on every refresh.
-  // Only surface the banner if the error persists past a short grace window.
   const [showStreamError, setShowStreamError] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [showDirector, setShowDirector] = useState(false);
@@ -72,11 +93,68 @@ export default function App() {
   const [showAppSettings, setShowAppSettings] = useState(false);
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const isMobile = useMediaQuery("(max-width: 639px)");
-  // Opt-in developer toolbar: the config flag (from `.kanban.toml`) gates
-  // whether the Settings toggle and widget exist at all; the persisted `open`
-  // pref (flipped from Settings → Developer) controls whether the widget shows.
   const devToolbarEnabled = useDevToolbarEnabled();
   const devToolbarPrefs = useDevToolbarPrefs();
+
+  useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosenDirector), [chosenDirector]);
+
+  const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
+  const withDirector = useMemo(() => directors(boards), [boards]);
+  const director = useMemo(
+    () => directorBoard(withDirector, chosenDirector),
+    [withDirector, chosenDirector],
+  );
+  const projectBoards = useMemo(() => projectBoardsFor(boards, director), [boards, director]);
+
+  const progressQueries = useQueries({
+    queries: projectBoards.map((b) => ({
+      queryKey: queryKeys.progress(b.id),
+      queryFn: () => api.boardProgress(b.id),
+      retry: false,
+      staleTime: 15_000,
+    })),
+  });
+
+  const labsQueries = useQueries({
+    queries: projectBoards.map((b) => ({
+      queryKey: queryKeys.labs(b.id),
+      queryFn: () => api.listLabs(b.id),
+      retry: false,
+      staleTime: 30_000,
+    })),
+  });
+
+  const progressBoards = useMemo<ProgressBoardData[]>(() => {
+    const out: ProgressBoardData[] = [];
+    for (let i = 0; i < projectBoards.length; i++) {
+      const stills = progressQueries[i]?.data ?? [];
+      if (stills.length > 0) {
+        out.push({ board: projectBoards[i], stills });
+      }
+    }
+    return out;
+  }, [projectBoards, progressQueries]);
+
+  const labsBoards = useMemo<LabsBoardData[]>(() => {
+    const out: LabsBoardData[] = [];
+    for (let i = 0; i < projectBoards.length; i++) {
+      const labs = labsQueries[i]?.data ?? [];
+      if (labs.length > 0) {
+        out.push({
+          board: projectBoards[i],
+          labs,
+          stills: progressQueries[i]?.data ?? [],
+        });
+      }
+    }
+    return out;
+  }, [projectBoards, labsQueries, progressQueries]);
+
+  const hasProgress = progressBoards.length > 0;
+  const hasLabs = labsBoards.length > 0;
+
+  const inboxQ = useInbox(director?.id ?? 0, view === "studio");
+  const waitingCount = director ? (inboxQ.data?.length ?? 0) : 0;
 
   const onBoardCreated = (b: { id: number }) => {
     qc.invalidateQueries({ queryKey: queryKeys.boards });
@@ -84,38 +162,21 @@ export default function App() {
     setView("board");
   };
 
-  const activeBoard =
-    activeId != null ? (boardsQ.data?.find((b) => b.id === activeId) ?? null) : null;
+  const activeBoard = activeId != null ? (boards.find((b) => b.id === activeId) ?? null) : null;
   const noBoards = boardsQ.data?.length === 0;
 
-  // When the board's mount path is a visible git repo but no repo_path is
-  // linked, badge the settings icon to nudge the user toward enabling git
-  // features. Skipped when the path isn't visible to the kanban container
-  // (state="unknown") — we can't know either way.
-  const mountPath = activeBoard?.mount_path ?? "";
-  const repoPath = activeBoard?.repo_path ?? "";
-  const fsCheckQ = useQuery({
-    queryKey: ["fsCheck", mountPath],
-    queryFn: () => api.fsCheck(mountPath),
-    enabled: !!mountPath && !repoPath,
-    staleTime: 30_000,
-  });
-  const suggestRepoLink = !repoPath && fsCheckQ.data?.state === "git";
-
   useEffect(() => {
-    if (activeId == null && boardsQ.data && boardsQ.data.length > 0) {
+    if (activeId == null && boards.length > 0) {
       const remembered = readActiveBoardId();
-      const fallback = boardsQ.data[0].id;
+      const fallback = boards[0].id;
       setActiveId(
-        remembered != null && boardsQ.data.some((b) => b.id === remembered) ? remembered : fallback,
+        remembered != null && boards.some((b) => b.id === remembered) ? remembered : fallback,
       );
     }
-  }, [boardsQ.data, activeId]);
+  }, [boards, activeId]);
 
   useEffect(() => {
     if (activeId != null) writeActiveBoardId(activeId);
-    // Selection lives outside the board; clear it when the board changes so a
-    // ticket-id from board A doesn't leak into board B's pane.
     activeTicketStore.set(null);
   }, [activeId]);
 
@@ -129,163 +190,115 @@ export default function App() {
   }, [streamStatus]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(VIEW_KEY, view);
-    } catch {
-      // ignore
+    if (view === "studio" || view === "progress" || view === "labs") {
+      try {
+        localStorage.setItem(VIEW_KEY, view);
+      } catch {
+        // ignore
+      }
     }
   }, [view]);
 
-  // A tapped notification (or its cold-start deep link) asks for a ticket;
-  // the studio can show any board's session, so route there and let it
-  // consume the request.
+  // If Progress or Labs disappears (e.g. switched director), return to Studio.
+  const effectiveView: AppView =
+    view === "progress" && !hasProgress ? "studio" : view === "labs" && !hasLabs ? "studio" : view;
+
   const openTicketRequest = useScalarStore(openTicketRequestStore);
   useEffect(() => {
     if (openTicketRequest) setView("studio");
   }, [openTicketRequest]);
 
   const cycleBoard = (delta: 1 | -1) => {
-    const boards = boardsQ.data;
-    if (!boards || boards.length < 2) return;
+    if (boards.length < 2) return;
     const idx = boards.findIndex((b) => b.id === activeId);
     if (idx < 0) return;
     const next = (idx + delta + boards.length) % boards.length;
     setActiveId(boards[next].id);
   };
-  useShortcut("board.next", () => cycleBoard(1), { enabled: view === "board" });
-  useShortcut("board.prev", () => cycleBoard(-1), {
-    enabled: view === "board",
+  useShortcut("board.next", () => cycleBoard(1), { enabled: effectiveView === "board" });
+  useShortcut("board.prev", () => cycleBoard(-1), { enabled: effectiveView === "board" });
+  useShortcut("board.create", () => setCreateBoardOpen(true), {
+    enabled: effectiveView === "board",
   });
-  useShortcut("board.create", () => setCreateBoardOpen(true), { enabled: view !== "studio" });
 
-  // Drives the connection-status banner. Only meaningful in the board view —
-  // the studio manages its own per-board subscriptions inside the tree, and a
-  // single banner across N streams would be misleading.
-  useBoardSubscription(view === "board" ? activeId : null, setStreamStatus);
+  useBoardSubscription(effectiveView === "board" ? activeId : null, setStreamStatus);
 
-  const boardSelect =
-    view === "board" ? (
-      <select
-        aria-label="Board"
-        className="h-7 min-w-0 max-w-[40vw] cursor-pointer rounded bg-surface px-2 text-sm"
-        value={activeId ?? ""}
-        onChange={(e) => setActiveId(e.target.value ? Number(e.target.value) : null)}
-      >
-        <option value="">Select a board</option>
-        {(boardsQ.data ?? []).map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name}
-          </option>
-        ))}
-      </select>
-    ) : null;
+  const handleGoWaiting = () => {
+    setView("studio");
+    setWaitingSignal((n) => n + 1);
+  };
+
+  if (isMobile && effectiveView !== "board" && effectiveView !== "overview") {
+    return (
+      <div className="flex h-full min-w-0 flex-col bg-bg">
+        <PhoneStudio director={director} onOpenSettings={() => setShowAppSettings(true)} />
+        {showAppSettings && (
+          <AppSettings
+            open
+            onClose={() => setShowAppSettings(false)}
+            directorBoardId={director?.id}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="flex h-full min-w-0 flex-col">
-      <header className="flex flex-nowrap items-center gap-x-3 gap-y-2 border-b border-border py-2 pr-3 sm:flex-wrap md:pl-3">
-        <h1
-          className={`hidden text-lg font-semibold md:block ${isPrideMonth() ? "rainbow-text" : ""}`}
-        >
-          Kanban
-        </h1>
-        <nav className="flex shrink-0 self-stretch -my-2">
-          <Tab active={view === "studio"} onClick={() => setView("studio")} label="studio" />
-          <Tab active={view === "board"} onClick={() => setView("board")} label="board" />
-        </nav>
-        {isMobile ? (
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {boardSelect}
-            {view === "board" && activeBoard?.repo_path && (
-              <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
-            )}
-            <SessionCounter onActivate={() => setView("studio")} />
-            <HeaderMobileMenu
-              onNewBoard={view !== "studio" ? () => setCreateBoardOpen(true) : null}
-              onArchived={view === "board" && activeId != null ? () => setShowArchived(true) : null}
-              onBoardSettings={view === "board" && activeBoard ? () => setShowSettings(true) : null}
-              onAppSettings={() => setShowAppSettings(true)}
-              suggestRepoLink={!!suggestRepoLink}
+    <div className="flex h-full min-w-0 flex-col bg-bg">
+      <header className="flex shrink-0 items-center gap-[22px] border-b border-border bg-bg px-5">
+        <nav aria-label="Views" className="flex gap-[22px]">
+          <Tab
+            active={effectiveView === "studio"}
+            onClick={() => setView("studio")}
+            label="Studio"
+          />
+          {hasProgress && (
+            <Tab
+              active={effectiveView === "progress"}
+              onClick={() => setView("progress")}
+              label="Progress"
             />
-          </div>
-        ) : (
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {boardSelect}
-            {view === "board" && activeBoard?.repo_path && (
-              <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
-            )}
-            <SessionCounter onActivate={() => setView("studio")} />
-            {view !== "studio" && (
-              <Button
-                variant="neutral"
-                size="icon"
-                className="gap-1 lg:w-auto lg:px-2 lg:text-xs"
-                onClick={() => setCreateBoardOpen(true)}
-                aria-label="New board"
-                title="New board"
-              >
-                <PlusIcon />
-                <span className="hidden lg:inline">new board</span>
-              </Button>
-            )}
-            {view === "board" && activeId != null && (
-              <Button
-                variant="neutral"
-                size="icon"
-                className="gap-1 lg:w-auto lg:px-2 lg:text-xs"
-                onClick={() => setShowArchived(true)}
-                aria-label="Archived tickets"
-                title="Archived tickets"
-              >
-                <ArchiveIcon />
-                <span className="hidden lg:inline">archived</span>
-              </Button>
-            )}
-            <a
-              href="https://jamison.lahman.dev/agentic-kanban/guide/"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Help"
-              title="Help"
-              className={buttonClass("neutral", "icon")}
-            >
-              <HelpIcon />
-            </a>
-            {view === "board" && activeBoard && (
-              <span className="relative inline-flex">
-                <Button
-                  variant="neutral"
-                  size="icon"
-                  onClick={() => setShowSettings(true)}
-                  aria-label="Board settings"
-                  title={
-                    suggestRepoLink
-                      ? "Board settings: git repo detected, link it for branches and pull requests"
-                      : "Board settings"
-                  }
-                >
-                  <CogIcon />
-                </Button>
-                {suggestRepoLink && (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent-500 ring-2 ring-bg"
-                  />
-                )}
-              </span>
-            )}
-            <Button
-              variant="neutral"
-              size="icon"
-              onClick={() => setShowAppSettings(true)}
-              aria-label="App settings"
-              title="App settings"
-            >
-              <MenuIcon />
-            </Button>
-          </div>
+          )}
+          {hasLabs && (
+            <Tab active={effectiveView === "labs"} onClick={() => setView("labs")} label="Labs" />
+          )}
+        </nav>
+
+        {effectiveView === "board" && (
+          <select
+            aria-label="Board"
+            className="h-7 min-w-0 max-w-[30vw] cursor-pointer border border-border-strong bg-surface px-2 text-xs text-fg"
+            value={activeId ?? ""}
+            onChange={(e) => setActiveId(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">Select a board</option>
+            {boards.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
         )}
+
+        <span className="ml-auto flex items-center gap-5">
+          <button
+            type="button"
+            onClick={handleGoWaiting}
+            className="font-mono text-[12px] text-fg hover:text-fg"
+          >
+            {waitingCount > 0 ? `${waitingCount} waiting` : "Nothing waiting"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAppSettings(true)}
+            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+          >
+            Settings
+          </button>
+        </span>
       </header>
-      {view === "board" && activeId != null && showStreamError && (
+
+      {effectiveView === "board" && activeId != null && showStreamError && (
         <div
           role="status"
           className="border-b border-warning-border bg-warning-bg px-4 py-1 text-xs text-warning-fg"
@@ -293,10 +306,27 @@ export default function App() {
           Live updates disconnected. Reconnecting…
         </div>
       )}
+
       <main className="min-h-0 flex-1 overflow-hidden">
-        {view === "studio" ? (
-          <Studio />
-        ) : view === "overview" ? (
+        {effectiveView === "studio" ? (
+          <Studio
+            chosenDirector={chosenDirector}
+            onChooseDirector={setChosenDirector}
+            waitingSignal={waitingSignal}
+          />
+        ) : effectiveView === "progress" && progressBoards.length > 0 ? (
+          <div className="h-full overflow-y-auto">
+            <ProgressView boardId={progressBoards[0].board.id} stills={progressBoards[0].stills} />
+          </div>
+        ) : effectiveView === "labs" && labsBoards.length > 0 ? (
+          <div className="h-full overflow-y-auto">
+            <LabsView
+              boardId={labsBoards[0].board.id}
+              labs={labsBoards[0].labs}
+              progressStills={labsBoards[0].stills}
+            />
+          </div>
+        ) : effectiveView === "overview" ? (
           <Overview />
         ) : activeId != null ? (
           <Board boardId={activeId} />
@@ -313,14 +343,15 @@ export default function App() {
           </div>
         ) : null}
       </main>
+
       <TerminalsRoot />
-      {view === "board" && activeId != null && showDirector && (
+      {effectiveView === "board" && activeId != null && showDirector && (
         <DirectorDrawer boardId={activeId} onClose={() => setShowDirector(false)} />
       )}
-      {view === "board" && activeId != null && showArchived && (
+      {effectiveView === "board" && activeId != null && showArchived && (
         <ArchivedDrawer open boardId={activeId} onClose={() => setShowArchived(false)} />
       )}
-      {view === "board" && activeBoard && showSettings && (
+      {effectiveView === "board" && activeBoard && showSettings && (
         <BoardSettings
           open
           board={activeBoard}
@@ -331,7 +362,13 @@ export default function App() {
           }}
         />
       )}
-      {showAppSettings && <AppSettings open onClose={() => setShowAppSettings(false)} />}
+      {showAppSettings && (
+        <AppSettings
+          open
+          onClose={() => setShowAppSettings(false)}
+          directorBoardId={director?.id}
+        />
+      )}
       <CreateBoardModal
         open={createBoardOpen}
         onClose={() => setCreateBoardOpen(false)}
@@ -339,24 +376,5 @@ export default function App() {
       />
       {devToolbarEnabled && devToolbarPrefs.open && <DevToolbar />}
     </div>
-  );
-}
-
-// DirectorButton opens the board's director, badged with how many of its
-// questions wait on the user.
-function DirectorButton({ boardId, onOpen }: { boardId: number; onOpen: () => void }) {
-  const waiting = useInbox(boardId).data?.length ?? 0;
-  return (
-    <span className="relative inline-flex">
-      <Button
-        variant={waiting > 0 ? "primary" : "neutral"}
-        size="sm"
-        className="h-7"
-        onClick={onOpen}
-        title={waiting > 0 ? `${waiting} question${waiting === 1 ? "" : "s"} need you` : "Director"}
-      >
-        {waiting > 0 ? `needs you · ${waiting}` : "director"}
-      </Button>
-    </span>
   );
 }

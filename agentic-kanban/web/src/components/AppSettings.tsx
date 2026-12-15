@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/api/client";
+import { api, type DirectorAgent } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { setDevToolbarPrefs, useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
@@ -32,11 +32,26 @@ const ACCENT_LABELS: Record<Accent, string> = {
   pink: "Pink",
 };
 
-type SettingsTab = "general" | "appearance" | "notifications" | "shortcuts" | "developer";
+type SettingsTab =
+  "studio" | "general" | "appearance" | "notifications" | "shortcuts" | "developer";
 
-export function AppSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AppSettings({
+  open,
+  onClose,
+  directorBoardId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  directorBoardId?: number | null;
+}) {
   const qc = useQueryClient();
   const { push } = useToast();
+  const hasDirector = directorBoardId != null && directorBoardId > 0;
+  const directorQ = useQuery({
+    queryKey: queryKeys.director(directorBoardId ?? 0),
+    queryFn: () => api.director(directorBoardId!),
+    enabled: open && hasDirector,
+  });
   const settingsQ = useQuery({
     queryKey: queryKeys.settings,
     queryFn: api.getSettings,
@@ -54,7 +69,7 @@ export function AppSettings({ open, onClose }: { open: boolean; onClose: () => v
     enabled: open,
   });
 
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(hasDirector ? "studio" : "general");
   const [harness, setHarness] = useState<string>("");
   const [worktreesRoot, setWorktreesRoot] = useState<string>("");
   const [signCommits, setSignCommits] = useState<boolean>(false);
@@ -65,6 +80,25 @@ export function AppSettings({ open, onClose }: { open: boolean; onClose: () => v
   const accent = useAccent();
   const devToolbarEnabled = useDevToolbarEnabled();
   const devToolbarPrefs = useDevToolbarPrefs();
+
+  const agentMut = useMutation({
+    mutationFn: (agent: DirectorAgent) => api.setDirectorAgent(directorBoardId!, agent),
+    onSuccess: (s) => {
+      if (directorBoardId) qc.setQueryData(queryKeys.director(directorBoardId), s);
+    },
+    onError: (e) => push("error", String(e)),
+  });
+
+  const powerMut = useMutation({
+    mutationFn: (action: "start" | "pause") =>
+      action === "start"
+        ? api.startDirector(directorBoardId!)
+        : api.stopDirector(directorBoardId!, true),
+    onSuccess: (s) => {
+      if (directorBoardId) qc.setQueryData(queryKeys.director(directorBoardId), s);
+    },
+    onError: (e) => push("error", String(e)),
+  });
 
   useEffect(() => {
     if (settingsQ.data) {
@@ -79,10 +113,10 @@ export function AppSettings({ open, onClose }: { open: boolean; onClose: () => v
   useEffect(() => {
     if (open) {
       setOrientation(savedOrientation);
-      setTab("general");
+      setTab(hasDirector ? "studio" : "general");
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, hasDirector]);
 
   const updateMut = useMutation({
     mutationFn: async () => {
@@ -121,9 +155,15 @@ export function AppSettings({ open, onClose }: { open: boolean; onClose: () => v
   const worktreesLocked = settingsQ.data?.worktrees_root_locked ?? false;
   const worktreesResolved = settingsQ.data?.worktrees_root_resolved ?? "";
 
+  const director = directorQ.data;
+  const directorAgent = agentMut.isPending ? agentMut.variables : (director?.agent ?? "claude");
+
   return (
     <Modal open={open} onClose={onClose} title="Settings" busy={busy}>
-      <div className="flex border-b border-border text-sm">
+      <div className="flex gap-5 border-b border-border px-6">
+        {hasDirector && (
+          <Tab active={tab === "studio"} onClick={() => setTab("studio")} label="director" />
+        )}
         <Tab active={tab === "general"} onClick={() => setTab("general")} label="general" />
         <Tab
           active={tab === "appearance"}
@@ -141,13 +181,145 @@ export function AppSettings({ open, onClose }: { open: boolean; onClose: () => v
         )}
       </div>
       <form
-        className="flex min-h-[420px] flex-col gap-3 p-4 text-sm"
+        className="flex min-h-[420px] flex-col gap-5 p-6 text-sm"
         onSubmit={(e) => {
           e.preventDefault();
           if (!dirty) return;
           updateMut.mutate();
         }}
       >
+        {tab === "studio" && hasDirector && (
+          <>
+            <div>
+              <div className="mb-2 text-fg">Director runs on</div>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant={directorAgent === "claude" ? "primary" : "neutral"}
+                  disabled={!director || agentMut.isPending}
+                  onClick={() => agentMut.mutate("claude")}
+                >
+                  Claude Code
+                </Button>
+                <Button
+                  type="button"
+                  variant={directorAgent === "agy" ? "primary" : "neutral"}
+                  disabled={!director || agentMut.isPending}
+                  onClick={() => agentMut.mutate("agy")}
+                >
+                  Antigravity
+                </Button>
+              </div>
+              <div className="mt-1.5 text-[13px] text-fg-muted">
+                Either picks up where the other left off: the board, roadmap and brief are files.
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-2 text-fg">Workers run on</div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant={harness === "" ? "primary" : "neutral"}
+                  onClick={() => setHarness("")}
+                >
+                  Director picks
+                </Button>
+                {harnesses.map((h) => (
+                  <Button
+                    key={h.id}
+                    type="button"
+                    variant={harness === h.id ? "primary" : "neutral"}
+                    onClick={() => setHarness(h.id)}
+                  >
+                    {h.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center">
+              <div className="flex-1">
+                <div className="text-fg">Brief</div>
+                <div className="font-mono text-[12px] text-fg-muted">
+                  .board/director.md{director && !director.brief ? " (not created yet)" : ""}
+                </div>
+              </div>
+            </div>
+
+            {director?.limits && (
+              <>
+                <div className="grid gap-1.5">
+                  <div className="flex items-baseline justify-between">
+                    <span>Workers at once</span>
+                    <span className="font-mono text-xs text-fg-muted">
+                      {director.workers?.length ?? 0} /{" "}
+                      {director.limits.max_sessions ?? "unlimited"}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={6}
+                    value={Math.min(6, Math.max(1, director.limits.max_sessions ?? 2))}
+                    readOnly
+                    aria-label="Workers at once"
+                    className="w-full opacity-80"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <div className="flex items-baseline justify-between">
+                    <span>Jobs per hour</span>
+                    <span className="font-mono text-xs text-fg-muted">
+                      {director.limits.max_jobs_per_hour ?? "unlimited"}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={20}
+                    value={Math.min(20, Math.max(1, director.limits.max_jobs_per_hour ?? 8))}
+                    readOnly
+                    aria-label="Jobs per hour"
+                    className="w-full opacity-80"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="flex items-center gap-2 border-t border-border pt-4">
+              <div className="flex-1">
+                <div className="text-fg">Director</div>
+                <div className="text-[13px] text-fg-muted">
+                  {director?.running
+                    ? "Running. Pausing stops new work; workers finish theirs."
+                    : director?.paused
+                      ? "Paused. Resume to let the director start new work."
+                      : "Stopped. Start to watch the board."}
+                </div>
+              </div>
+              {director?.running ? (
+                <Button
+                  type="button"
+                  variant="neutral"
+                  disabled={powerMut.isPending}
+                  onClick={() => powerMut.mutate("pause")}
+                >
+                  Pause
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={!director || powerMut.isPending}
+                  onClick={() => powerMut.mutate("start")}
+                >
+                  {director?.paused ? "Resume" : "Start"}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
         {tab === "general" && (
           <>
             <FormField label="Agent harness">
