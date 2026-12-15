@@ -2,11 +2,29 @@ package director
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/harness"
 )
+
+func TestDefaultAgentIsAgy(t *testing.T) {
+	if got := (State{}).agent(); got != "agy" {
+		t.Fatalf("default agent = %q, want %q", got, "agy")
+	}
+}
+
+func TestPromptsAreInteractiveFirst(t *testing.T) {
+	for name, p := range map[string]string{"start": startPrompt, "resume": resumePrompt} {
+		if strings.Contains(p, "run your loop") || strings.Contains(p, "carry on with your loop") {
+			t.Errorf("%s prompt still asks for an autonomous loop: %q", name, p)
+		}
+		if !strings.Contains(p, "Do not start worker sessions") {
+			t.Errorf("%s prompt should forbid unprompted worker sessions: %q", name, p)
+		}
+	}
+}
 
 func flagValue(argv []string, flag string) (string, bool) {
 	for i := range len(argv) - 1 {

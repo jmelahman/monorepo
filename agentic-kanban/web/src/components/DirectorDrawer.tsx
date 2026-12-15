@@ -286,7 +286,7 @@ export function DirectorAgentSwitch({
     },
     onError: (e) => push("error", String(e)),
   });
-  const agent: DirectorAgent = mut.isPending ? mut.variables : (statusQ.data?.agent ?? "claude");
+  const agent: DirectorAgent = mut.isPending ? mut.variables : (statusQ.data?.agent ?? "agy");
 
   return (
     <div className="flex gap-2">

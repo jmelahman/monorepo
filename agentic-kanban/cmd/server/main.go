@@ -249,9 +249,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		StateDir: filepath.Join(cfg.DataDir, "director"),
 		APIBase:  apiBase,
 	})
-	if !inMemory {
-		go directors.Restore(context.Background())
-	}
 
 	mux := api.NewMux(api.Deps{
 		Store:    store,

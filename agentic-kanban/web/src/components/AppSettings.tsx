@@ -193,7 +193,7 @@ export function AppSettings({
   const worktreesResolved = settingsQ.data?.worktrees_root_resolved ?? "";
 
   const director = directorQ.data;
-  const directorAgent = agentMut.isPending ? agentMut.variables : (director?.agent ?? "claude");
+  const directorAgent = agentMut.isPending ? agentMut.variables : (director?.agent ?? "agy");
 
   return (
     <Modal open={open} onClose={onClose} title="Settings" busy={busy}>

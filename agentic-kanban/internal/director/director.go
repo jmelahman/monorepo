@@ -1,12 +1,11 @@
-// Package director runs each board's director: a Claude Code agent the
-// server starts at the board's checkout that keeps the board moving. It
-// turns goals into tickets, hands them to worker sessions, runs jobs,
-// reviews what comes back and asks the user only for decisions. Its whole
-// interface is the kanban CLI and the board's files, so it needs nothing
-// Claude-specific beyond how it's launched. See internal/skills/director.
+// Package director runs each board's director: an interactive agent session
+// the server starts at the board's checkout when the user explicitly starts
+// it. It helps plan work, inspect the repo, create and organize tickets, and
+// starts worker sessions or jobs only when asked. Its whole interface is the
+// kanban CLI and the board's files. See internal/skills/director.
 //
-// It runs in a sandbox that may write only .board/, and stops when paused.
-// Whether each board's director is on survives restarts, in the state dir.
+// It runs in a sandbox that may write only .board/, and does not auto-start
+// on server restart.
 package director
 
 import (
@@ -59,8 +58,8 @@ var baseTools = []string{
 }
 
 const (
-	startPrompt  = "You are this board's director. Read " + Brief + " and the board, then run your loop."
-	resumePrompt = "You were restarted. Reread the board, since things may have changed, then carry on with your loop."
+	startPrompt  = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
+	resumePrompt = "You were restarted. Briefly check the current board state if needed, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
 )
 
 // Config wires a Director to the server.
@@ -80,8 +79,8 @@ type State struct {
 	// server restart unless Paused.
 	Enabled bool `json:"enabled"`
 	Paused  bool `json:"paused"`
-	// Agent is the harness the director runs on: "claude" (the default) or
-	// "agy". Its state is all files, so either can pick up from the other.
+	// Agent is the harness the director runs on: "agy" (the default) or
+	// "claude". Its state is all files, so either can pick up from the other.
 	Agent string `json:"agent,omitempty"`
 	// ClaudeSessionID is the director's conversation, resumed on restart.
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
@@ -90,12 +89,12 @@ type State struct {
 }
 
 // Agents are the harnesses a director can run on.
-var Agents = []string{"claude", "agy"}
+var Agents = []string{"agy", "claude"}
 
 // agent is the harness the director runs on.
 func (s State) agent() string {
 	if s.Agent == "" {
-		return "claude"
+		return "agy"
 	}
 	return s.Agent
 }
@@ -288,7 +287,9 @@ func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status
 
 // Status reports on the board's director.
 func (d *Director) Status(ctx context.Context, boardID int64) (*Status, error) {
-	st := &Status{BoardID: boardID, State: d.load(boardID), Running: d.cfg.Sessions.AgentRunning(ptyID(boardID))}
+	saved := d.load(boardID)
+	saved.Agent = saved.agent()
+	st := &Status{BoardID: boardID, State: saved, Running: d.cfg.Sessions.AgentRunning(ptyID(boardID))}
 	_, root, fb, err := d.open(ctx, boardID)
 	if err != nil {
 		return st, nil //nolint:nilerr // a board without files has a director that can't start, not a broken status

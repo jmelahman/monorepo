@@ -194,7 +194,7 @@ export type DirectorStatus = {
   enabled: boolean;
   paused: boolean;
   running: boolean;
-  // agent is the harness it runs on: "claude" (the default) or "agy".
+  // agent is the harness it runs on: "agy" (the default) or "claude".
   agent?: DirectorAgent;
   claude_session_id?: string;
   root?: string;
