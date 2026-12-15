@@ -10,7 +10,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -66,12 +66,17 @@ pub struct StudioWindow {
     director_board_dropdown: gtk4::DropDown,
     director_board_ids: RefCell<Vec<i64>>,
     updating_director_dropdown: RefCell<bool>,
+    director_agent_badge: gtk4::Label,
     director_status_badge: gtk4::Label,
+    director_workers_badge: gtk4::Label,
     director_start_btn: gtk4::Button,
     director_pause_btn: gtk4::Button,
+    director_stopped_btn: gtk4::Button,
+    director_busy: Cell<bool>,
     needs_you_frame: gtk4::Box,
     needs_you_count: gtk4::Label,
     needs_you_list: gtk4::Box,
+    last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>)>,
     director_body_stack: gtk4::Stack,
     director_stopped_page: adw::StatusPage,
     director_terminal: Rc<PtyTerminalWidget>,
@@ -294,9 +299,19 @@ impl StudioWindow {
             .css_classes(["heading"])
             .build();
         let director_board_dropdown = gtk4::DropDown::from_strings(&["No board"]);
+        let director_agent_badge = gtk4::Label::builder()
+            .label("agy")
+            .css_classes(["status-pill", "agent-pill"])
+            .tooltip_text("Director agent: agy")
+            .build();
         let director_status_badge = gtk4::Label::builder()
             .label("Stopped")
-            .css_classes(["status-pill"])
+            .css_classes(["status-pill", "status-stopped"])
+            .build();
+        let director_workers_badge = gtk4::Label::builder()
+            .label("")
+            .css_classes(["status-pill", "dim-label"])
+            .visible(false)
             .build();
         let spacer = gtk4::Box::builder().hexpand(true).build();
         let director_start_btn = gtk4::Button::builder()
@@ -307,7 +322,9 @@ impl StudioWindow {
 
         director_header.append(&dir_title_lbl);
         director_header.append(&director_board_dropdown);
+        director_header.append(&director_agent_badge);
         director_header.append(&director_status_badge);
+        director_header.append(&director_workers_badge);
         director_header.append(&spacer);
         director_header.append(&director_start_btn);
         director_header.append(&director_pause_btn);
@@ -538,12 +555,17 @@ impl StudioWindow {
             director_board_dropdown,
             director_board_ids: RefCell::new(Vec::new()),
             updating_director_dropdown: RefCell::new(false),
+            director_agent_badge,
             director_status_badge,
+            director_workers_badge,
             director_start_btn,
             director_pause_btn,
+            director_stopped_btn: director_stopped_btn.clone(),
+            director_busy: Cell::new(false),
             needs_you_frame,
             needs_you_count,
             needs_you_list,
+            last_rendered_inbox: RefCell::new((None, Vec::new())),
             director_body_stack,
             director_stopped_page,
             director_terminal,
@@ -749,7 +771,7 @@ impl StudioWindow {
                 if btn.is_active() {
                     if let Some(s) = weak.upgrade() {
                         s.state.borrow_mut().ticket_tab = TicketTab::Terminal;
-                        s.sync_ticket_view();
+                        s.sync_ticket_view(true);
                     }
                 }
             });
@@ -760,7 +782,7 @@ impl StudioWindow {
                 if btn.is_active() {
                     if let Some(s) = weak.upgrade() {
                         s.state.borrow_mut().ticket_tab = TicketTab::Info;
-                        s.sync_ticket_view();
+                        s.sync_ticket_view(false);
                     }
                 }
             });
@@ -961,7 +983,7 @@ impl StudioWindow {
                     s.render_tickets_list();
                     s.ensure_sse(board_ids);
                     s.refresh_director_and_inbox();
-                    s.sync_ticket_view();
+                    s.sync_ticket_view(false);
                 }
                 Ok(Err(err)) => {
                     let url = s.active_server_url().unwrap_or_default();
@@ -1037,7 +1059,7 @@ impl StudioWindow {
             if let Ok(Ok(bs)) = res {
                 s.state.borrow_mut().board_states.insert(board_id, bs);
                 s.render_tickets_list();
-                s.sync_ticket_view();
+                s.sync_ticket_view(false);
             }
         });
     }
@@ -1263,147 +1285,210 @@ impl StudioWindow {
     }
 
     fn render_director(self: &Rc<Self>) {
-        let (dir_board, status, inbox, base_url) = {
+        let (dir_board, status, inbox, base_url, has_selected_ticket) = {
             let st = self.state.borrow();
             (
                 st.director_board.clone(),
                 st.director_status.clone(),
                 st.inbox.clone(),
                 st.api.as_ref().map(|a| a.base_url().to_string()),
+                st.selected_ticket.is_some(),
             )
         };
 
         let running = status.as_ref().map(|s| s.running).unwrap_or(false);
         let paused = status.as_ref().map(|s| s.paused).unwrap_or(false);
+        let agent = status
+            .as_ref()
+            .map(DirectorStatus::agent_label)
+            .unwrap_or("agy");
+        let busy = self.director_busy.get();
 
+        // Agent harness badge (e.g. "agy" or "claude")
+        self.director_agent_badge.set_text(agent);
+        self.director_agent_badge
+            .set_tooltip_text(Some(&format!("Director agent: {agent}")));
+
+        // Status pill + action buttons
+        for cls in ["status-running", "status-paused", "status-stopped"] {
+            self.director_status_badge.remove_css_class(cls);
+        }
         if running {
-            self.director_status_badge.set_text("Running");
-            self.director_status_badge.add_css_class("accent-pill");
+            self.director_status_badge
+                .set_text(if busy { "Pausing…" } else { "Running" });
+            self.director_status_badge.add_css_class("status-running");
             self.director_start_btn.set_visible(false);
             self.director_pause_btn.set_visible(true);
+            self.director_pause_btn.set_sensitive(!busy);
         } else if paused {
-            self.director_status_badge.set_text("Paused");
-            self.director_status_badge.remove_css_class("accent-pill");
+            self.director_status_badge
+                .set_text(if busy { "Starting…" } else { "Paused" });
+            self.director_status_badge.add_css_class("status-paused");
             self.director_start_btn.set_label("Resume");
             self.director_start_btn.set_visible(true);
+            self.director_start_btn.set_sensitive(!busy);
             self.director_pause_btn.set_visible(false);
         } else {
-            self.director_status_badge.set_text("Stopped");
-            self.director_status_badge.remove_css_class("accent-pill");
+            self.director_status_badge
+                .set_text(if busy { "Starting…" } else { "Stopped" });
+            self.director_status_badge.add_css_class("status-stopped");
             self.director_start_btn.set_label("Start");
             self.director_start_btn.set_visible(true);
+            self.director_start_btn.set_sensitive(!busy);
             self.director_pause_btn.set_visible(false);
         }
-
-        // Needs you list
-        clear_box(&self.needs_you_list);
-        if inbox.is_empty() {
-            self.needs_you_frame.set_visible(false);
+        self.director_stopped_btn.set_sensitive(!busy);
+        self.director_stopped_btn.set_label(if paused {
+            "Resume Director"
         } else {
-            self.needs_you_count.set_text(&inbox.len().to_string());
-            self.needs_you_frame.set_visible(true);
-            let dir_id = dir_board.as_ref().map(|b| b.id).unwrap_or(0);
+            "Start Director"
+        });
 
-            for item in inbox {
-                let card = gtk4::Box::builder()
-                    .orientation(gtk4::Orientation::Vertical)
-                    .spacing(6)
-                    .css_classes(["needs-you-card"])
-                    .build();
+        // Active worker count pill
+        let workers = status.as_ref().map(|s| s.workers.as_slice()).unwrap_or(&[]);
+        if workers.is_empty() {
+            self.director_workers_badge.set_visible(false);
+        } else {
+            let label = if workers.len() == 1 {
+                "1 worker".to_string()
+            } else {
+                format!("{} workers", workers.len())
+            };
+            let tip = workers
+                .iter()
+                .map(|w| {
+                    let name = if w.title.is_empty() {
+                        w.slug.as_str()
+                    } else {
+                        w.title.as_str()
+                    };
+                    format!("{name} ({})", w.status)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.director_workers_badge.set_text(&label);
+            self.director_workers_badge.set_tooltip_text(Some(&tip));
+            self.director_workers_badge.set_visible(true);
+        }
 
-                let title_btn = gtk4::Button::builder()
-                    .label(&item.title)
-                    .halign(gtk4::Align::Start)
-                    .css_classes(["flat", "accent-text", "caption-heading"])
-                    .build();
-                {
-                    let weak = Rc::downgrade(self);
-                    let slug = item.slug.clone();
-                    title_btn.connect_clicked(move |_| {
-                        if let Some(s) = weak.upgrade() {
-                            s.open_ticket_by_slug(&slug, TicketTab::Info);
-                        }
-                    });
-                }
+        // Needs you list (only rebuild when board or items actually change so in-progress
+        // typed answers and focus are preserved across 4s status polls)
+        let inbox_key = (dir_board.as_ref().map(|b| b.id), inbox.clone());
+        if *self.last_rendered_inbox.borrow() != inbox_key {
+            *self.last_rendered_inbox.borrow_mut() = inbox_key;
+            clear_box(&self.needs_you_list);
+            if inbox.is_empty() {
+                self.needs_you_frame.set_visible(false);
+            } else {
+                self.needs_you_count.set_text(&inbox.len().to_string());
+                self.needs_you_frame.set_visible(true);
+                let dir_id = dir_board.as_ref().map(|b| b.id).unwrap_or(0);
 
-                let q_lbl = gtk4::Label::builder()
-                    .label(&item.question)
-                    .halign(gtk4::Align::Start)
-                    .wrap(true)
-                    .xalign(0.0)
-                    .build();
-
-                card.append(&title_btn);
-                card.append(&q_lbl);
-
-                if !item.options.is_empty() {
-                    let opts_box = gtk4::FlowBox::builder()
-                        .selection_mode(gtk4::SelectionMode::None)
-                        .row_spacing(6)
-                        .column_spacing(6)
-                        .homogeneous(false)
+                for item in inbox {
+                    let card = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Vertical)
+                        .spacing(6)
+                        .css_classes(["needs-you-card"])
                         .build();
-                    for opt in &item.options {
-                        let is_rec = item.recommended.as_deref() == Some(opt.as_str());
-                        let label = if is_rec {
-                            format!("{opt} (Recommended)")
-                        } else {
-                            opt.clone()
-                        };
-                        let btn = gtk4::Button::with_label(&label);
-                        if is_rec {
-                            btn.add_css_class("suggested-action");
-                        }
+
+                    let title_btn = gtk4::Button::builder()
+                        .label(&item.title)
+                        .halign(gtk4::Align::Start)
+                        .css_classes(["flat", "accent-text", "caption-heading"])
+                        .build();
+                    {
                         let weak = Rc::downgrade(self);
                         let slug = item.slug.clone();
-                        let answer_text = opt.clone();
-                        btn.connect_clicked(move |_| {
+                        title_btn.connect_clicked(move |_| {
                             if let Some(s) = weak.upgrade() {
-                                s.answer_inbox_question(dir_id, slug.clone(), answer_text.clone());
+                                s.open_ticket_by_slug(&slug, TicketTab::Info);
                             }
                         });
-                        opts_box.insert(&btn, -1);
                     }
-                    card.append(&opts_box);
-                } else {
-                    let form = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Horizontal)
-                        .spacing(6)
-                        .build();
-                    let entry = gtk4::Entry::builder()
-                        .placeholder_text("Type your answer…")
-                        .hexpand(true)
-                        .build();
-                    let send_btn = gtk4::Button::builder()
-                        .label("Answer")
-                        .css_classes(["suggested-action"])
-                        .build();
-                    let submit = {
-                        let weak = Rc::downgrade(self);
-                        let slug = item.slug.clone();
-                        let e = entry.clone();
-                        move || {
-                            let text = e.text().trim().to_string();
-                            if text.is_empty() {
-                                return;
-                            }
-                            e.set_text("");
-                            if let Some(s) = weak.upgrade() {
-                                s.answer_inbox_question(dir_id, slug.clone(), text);
-                            }
-                        }
-                    };
-                    {
-                        let f = submit.clone();
-                        send_btn.connect_clicked(move |_| f());
-                    }
-                    entry.connect_activate(move |_| submit());
-                    form.append(&entry);
-                    form.append(&send_btn);
-                    card.append(&form);
-                }
 
-                self.needs_you_list.append(&card);
+                    let q_lbl = gtk4::Label::builder()
+                        .label(&item.question)
+                        .halign(gtk4::Align::Start)
+                        .wrap(true)
+                        .xalign(0.0)
+                        .build();
+
+                    card.append(&title_btn);
+                    card.append(&q_lbl);
+
+                    if !item.options.is_empty() {
+                        let opts_box = gtk4::FlowBox::builder()
+                            .selection_mode(gtk4::SelectionMode::None)
+                            .row_spacing(6)
+                            .column_spacing(6)
+                            .homogeneous(false)
+                            .build();
+                        for opt in &item.options {
+                            let is_rec = item.recommended.as_deref() == Some(opt.as_str());
+                            let label = if is_rec {
+                                format!("{opt} (Recommended)")
+                            } else {
+                                opt.clone()
+                            };
+                            let btn = gtk4::Button::with_label(&label);
+                            if is_rec {
+                                btn.add_css_class("suggested-action");
+                            }
+                            let weak = Rc::downgrade(self);
+                            let slug = item.slug.clone();
+                            let answer_text = opt.clone();
+                            btn.connect_clicked(move |_| {
+                                if let Some(s) = weak.upgrade() {
+                                    s.answer_inbox_question(
+                                        dir_id,
+                                        slug.clone(),
+                                        answer_text.clone(),
+                                    );
+                                }
+                            });
+                            opts_box.insert(&btn, -1);
+                        }
+                        card.append(&opts_box);
+                    } else {
+                        let form = gtk4::Box::builder()
+                            .orientation(gtk4::Orientation::Horizontal)
+                            .spacing(6)
+                            .build();
+                        let entry = gtk4::Entry::builder()
+                            .placeholder_text("Type your answer…")
+                            .hexpand(true)
+                            .build();
+                        let send_btn = gtk4::Button::builder()
+                            .label("Answer")
+                            .css_classes(["suggested-action"])
+                            .build();
+                        let submit = {
+                            let weak = Rc::downgrade(self);
+                            let slug = item.slug.clone();
+                            let e = entry.clone();
+                            move || {
+                                let text = e.text().trim().to_string();
+                                if text.is_empty() {
+                                    return;
+                                }
+                                e.set_text("");
+                                if let Some(s) = weak.upgrade() {
+                                    s.answer_inbox_question(dir_id, slug.clone(), text);
+                                }
+                            }
+                        };
+                        {
+                            let f = submit.clone();
+                            send_btn.connect_clicked(move |_| f());
+                        }
+                        entry.connect_activate(move |_| submit());
+                        form.append(&entry);
+                        form.append(&send_btn);
+                        card.append(&form);
+                    }
+
+                    self.needs_you_list.append(&card);
+                }
             }
         }
 
@@ -1411,8 +1496,13 @@ impl StudioWindow {
         if running {
             if let (Some(board), Some(base)) = (dir_board, base_url) {
                 let ws_path = format!("/ws/boards/{}/director", board.id);
+                let was_connected =
+                    self.director_terminal.current_path().as_deref() == Some(&ws_path);
                 self.director_body_stack.set_visible_child_name("terminal");
                 self.director_terminal.connect(&base, &ws_path);
+                if !was_connected && !has_selected_ticket {
+                    self.director_terminal.focus_deferred();
+                }
             }
         } else {
             self.director_terminal.disconnect();
@@ -1421,11 +1511,19 @@ impl StudioWindow {
             } else {
                 "Director is stopped"
             });
+            self.director_stopped_page.set_description(Some(&if paused {
+                format!("Resume the director ({agent}) to reconnect to its terminal here.")
+            } else {
+                format!("Start the director ({agent}) to attach to its terminal here.")
+            }));
             self.director_body_stack.set_visible_child_name("stopped");
         }
     }
 
     fn start_director(self: &Rc<Self>) {
+        if self.director_busy.get() {
+            return;
+        }
         let (api, dir_id) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
@@ -1434,6 +1532,8 @@ impl StudioWindow {
             };
             (api, dir.id)
         };
+        self.director_busy.set(true);
+        self.render_director();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
@@ -1441,15 +1541,21 @@ impl StudioWindow {
                 .spawn(async move { api.start_director(dir_id).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
+            s.director_busy.set(false);
             if let Ok(Ok(status)) = res {
                 s.state.borrow_mut().director_status = Some(status);
                 s.render_director();
-                s.director_terminal.grab_focus();
+                s.director_terminal.focus_deferred();
+            } else {
+                s.render_director();
             }
         });
     }
 
     fn pause_director(self: &Rc<Self>) {
+        if self.director_busy.get() {
+            return;
+        }
         let (api, dir_id) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
@@ -1458,6 +1564,8 @@ impl StudioWindow {
             };
             (api, dir.id)
         };
+        self.director_busy.set(true);
+        self.render_director();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
@@ -1465,10 +1573,11 @@ impl StudioWindow {
                 .spawn(async move { api.stop_director(dir_id, true).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
+            s.director_busy.set(false);
             if let Ok(Ok(status)) = res {
                 s.state.borrow_mut().director_status = Some(status);
-                s.render_director();
             }
+            s.render_director();
         });
     }
 
@@ -1526,15 +1635,19 @@ impl StudioWindow {
         if changed {
             self.ticket_terminal.disconnect();
         }
+        let was_visible = self.ticket_pane.is_visible();
         self.ticket_pane.set_visible(true);
-        // Ensure reasonable split width when opening ticket pane.
-        let total = self.inner_paned.width();
-        if total > 700 {
-            self.inner_paned.set_position((total * 55) / 100);
+        // Set a comfortable default split when opening the ticket pane from closed;
+        // preserve the user's manual divider position when switching between tickets.
+        if !was_visible {
+            let total = self.inner_paned.width();
+            if total > 700 {
+                self.inner_paned.set_position((total * 55) / 100);
+            }
         }
 
         self.render_tickets_list();
-        self.sync_ticket_view();
+        self.sync_ticket_view(true);
         self.ensure_and_start_ticket_session(board_id, ticket_id);
         self.fetch_selected_file_ticket(board_id, ticket_id);
     }
@@ -1545,7 +1658,9 @@ impl StudioWindow {
         self.ticket_terminal.disconnect();
         self.ticket_pane.set_visible(false);
         self.render_tickets_list();
-        self.director_terminal.grab_focus();
+        if self.director_body_stack.visible_child_name().as_deref() == Some("terminal") {
+            self.director_terminal.focus_deferred();
+        }
         let _ = self.outer_paned.position();
     }
 
@@ -1635,7 +1750,12 @@ impl StudioWindow {
                             }
                         }
                     }
-                    s.sync_ticket_view();
+                    let still_selected = s.state.borrow().selected_ticket
+                        == Some(SelectedTicket {
+                            board_id,
+                            ticket_id,
+                        });
+                    s.sync_ticket_view(still_selected);
                 }
                 Ok(Err(err)) => {
                     s.ticket_terminal_status
@@ -1652,7 +1772,7 @@ impl StudioWindow {
         });
     }
 
-    fn sync_ticket_view(&self) {
+    fn sync_ticket_view(&self, focus_terminal: bool) {
         let (selected, tab, ticket, col_name, project_name, session, base_url) = {
             let st = self.state.borrow();
             let Some(sel) = st.selected_ticket.clone() else {
@@ -1709,6 +1829,9 @@ impl StudioWindow {
                         self.ticket_body_stack.set_visible_child_name("terminal");
                         if self.ticket_terminal.current_path().as_deref() != Some(&ws_path) {
                             self.ticket_terminal.connect(&base, &ws_path);
+                        }
+                        if focus_terminal {
+                            self.ticket_terminal.focus_deferred();
                         }
                     } else {
                         self.ticket_terminal_status.set_title("Starting session…");

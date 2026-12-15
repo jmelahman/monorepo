@@ -37,6 +37,27 @@ const APP_CSS: &str = r#"
   background-color: alpha(#4d9bff, 0.18);
 }
 
+.agent-pill {
+  font-family: monospace;
+  color: alpha(currentColor, 0.85);
+  background-color: alpha(currentColor, 0.12);
+}
+
+.status-running {
+  color: #5fd38d;
+  background-color: alpha(#5fd38d, 0.16);
+}
+
+.status-paused {
+  color: #f0b95b;
+  background-color: alpha(#f0b95b, 0.16);
+}
+
+.status-stopped {
+  color: alpha(currentColor, 0.65);
+  background-color: alpha(currentColor, 0.08);
+}
+
 .needs-you-section {
   background-color: alpha(#4d9bff, 0.05);
 }

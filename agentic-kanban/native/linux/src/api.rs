@@ -77,15 +77,40 @@ pub struct BoardState {
     pub sessions: Vec<Session>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct DirectorWorker {
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct DirectorStatus {
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
     pub running: bool,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub workers: Vec<DirectorWorker>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+impl DirectorStatus {
+    /// Returns the active director harness label, defaulting to `"agy"` when unset.
+    pub fn agent_label(&self) -> &str {
+        self.agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("agy")
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct InboxItem {
     pub slug: String,
     pub title: String,
@@ -364,5 +389,45 @@ pub async fn run_sse_stream(
             return;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn director_status_defaults_agent_to_agy() {
+        let minimal: DirectorStatus = serde_json::from_str(r#"{"running":true,"paused":false}"#)
+            .expect("parse minimal director status");
+        assert!(minimal.running);
+        assert!(!minimal.paused);
+        assert_eq!(minimal.agent_label(), "agy");
+        assert!(minimal.workers.is_empty());
+
+        let blank_agent: DirectorStatus =
+            serde_json::from_str(r#"{"running":false,"paused":true,"agent":"  "}"#)
+                .expect("parse blank agent");
+        assert_eq!(blank_agent.agent_label(), "agy");
+    }
+
+    #[test]
+    fn director_status_parses_agent_and_workers() {
+        let full: DirectorStatus = serde_json::from_str(
+            r#"{
+                "running": true,
+                "paused": false,
+                "agent": "claude",
+                "workers": [
+                    {"session_id": 7, "slug": "fix-bug", "title": "Fix bug", "status": "working"}
+                ]
+            }"#,
+        )
+        .expect("parse full director status");
+        assert_eq!(full.agent_label(), "claude");
+        assert_eq!(full.workers.len(), 1);
+        assert_eq!(full.workers[0].slug, "fix-bug");
+        assert_eq!(full.workers[0].title, "Fix bug");
+        assert_eq!(full.workers[0].status, "working");
     }
 }
