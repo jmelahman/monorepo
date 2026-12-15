@@ -209,9 +209,11 @@ export default function App() {
   const effectiveView: AppView = view;
 
   const openTicketRequest = useScalarStore(openTicketRequestStore);
+  // The phone studio shows only the director, so a phone opens the ticket in
+  // the overview's drill-in session instead.
   useEffect(() => {
-    if (openTicketRequest) setView("studio");
-  }, [openTicketRequest]);
+    if (openTicketRequest) setView(isMobile ? "overview" : "studio");
+  }, [openTicketRequest, isMobile]);
 
   const cycleBoard = (delta: 1 | -1) => {
     if (boards.length < 2) return;
