@@ -1,0 +1,84 @@
+#!/usr/bin/env sh
+# kanban dispatcher:
+#   kanban                   -> agentic-kanban-native
+#   kanban --server <url>    -> agentic-kanban-native --server <url>
+#   kanban --server=<url>    -> agentic-kanban-native --server=<url>
+#   kanban <anything else>   -> kanban-server "$@"
+set -eu
+
+case "$0" in
+*/*) script_dir="${0%/*}" ;;
+*) script_dir="." ;;
+esac
+script_dir="$(CDPATH='' cd -- "${script_dir:-/}" && pwd)"
+
+resolve_bin() {
+	override="$1"
+	name="$2"
+
+	if [ -n "$override" ]; then
+		if [ -x "$override" ] && [ ! -d "$override" ]; then
+			printf '%s\n' "$override"
+			return 0
+		fi
+		if command -v "$override" >/dev/null 2>&1; then
+			command -v "$override"
+			return 0
+		fi
+		printf 'kanban: configured binary not found: %s\n' "$override" >&2
+		return 127
+	fi
+
+	if [ -x "$script_dir/$name" ] && [ ! -d "$script_dir/$name" ]; then
+		printf '%s\n' "$script_dir/$name"
+		return 0
+	fi
+
+	if command -v "$name" >/dev/null 2>&1; then
+		command -v "$name"
+		return 0
+	fi
+
+	printf 'kanban: cannot find %s (checked %s and PATH)\n' "$name" "$script_dir" >&2
+	return 127
+}
+
+launch_ui() {
+	native_bin="$(resolve_bin "${KANBAN_NATIVE_BIN:-}" "agentic-kanban-native")"
+	exec "$native_bin" "$@"
+}
+
+launch_server() {
+	server_bin="$(resolve_bin "${KANBAN_SERVER_BIN:-}" "kanban-server")"
+	exec "$server_bin" "$@"
+}
+
+if [ "$#" -eq 0 ]; then
+	launch_ui
+fi
+
+if [ "$#" -eq 1 ]; then
+	case "$1" in
+	--server)
+		printf 'kanban: --server requires a URL\n' >&2
+		exit 2
+		;;
+	--server=)
+		printf 'kanban: --server= requires a non-empty URL\n' >&2
+		exit 2
+		;;
+	--server=?*)
+		launch_ui "$1"
+		;;
+	esac
+fi
+
+if [ "$#" -eq 2 ] && [ "$1" = "--server" ]; then
+	if [ -z "$2" ]; then
+		printf 'kanban: --server requires a non-empty URL\n' >&2
+		exit 2
+	fi
+	launch_ui "$1" "$2"
+fi
+
+launch_server "$@"

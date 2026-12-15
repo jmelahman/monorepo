@@ -50,6 +50,7 @@
             clippy
             rustfmt
             pkg-config
+            watchexec
           ];
 
           buildInputs = with pkgs; [

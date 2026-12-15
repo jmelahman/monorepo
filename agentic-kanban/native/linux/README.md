@@ -31,6 +31,29 @@ nix run ./native/linux -- --server http://127.0.0.1:7474
 KANBAN_NATIVE_SERVER=http://127.0.0.1:7474 nix run ./native/linux
 ```
 
+## Install (`kanban` Launcher)
+
+Install the native client alongside the `kanban` CLI/server using the installer script from the repository root:
+
+```sh
+./scripts/install-native.sh
+```
+
+This builds `agentic-kanban-native` via Nix (with a GC root under `${XDG_DATA_HOME:-~/.local/share}/agentic-kanban/native-result`), migrates an existing `~/.local/bin/kanban` Go binary to `~/.local/bin/kanban-server` atomically, symlinks `~/.local/bin/agentic-kanban-native`, and installs the `native/linux/bin/kanban` dispatcher at `~/.local/bin/kanban`.
+
+With the dispatcher installed:
+
+- `kanban` or `kanban --server <url>` (also `--server=<url>`) launches `agentic-kanban-native`.
+- `kanban <subcommand> ...` (including `kanban serve`, `kanban ticket`, `kanban files`, `--help`, `--version`, and git SSH signing `-Y`) execs `kanban-server`.
+
+Options:
+
+- `--bin-dir <dir>` (or `KANBAN_BIN_DIR=<dir>`) — install into a custom directory instead of `~/.local/bin`.
+- `--native-bin <path>` — symlink an already-built `agentic-kanban-native` binary instead of running `nix build`.
+- `--uninstall` — remove the dispatcher and native symlink, restoring `kanban-server` back to `kanban`.
+
+The dispatcher looks for sibling `agentic-kanban-native` and `kanban-server` binaries next to itself first, then falls back to `PATH` (or `KANBAN_NATIVE_BIN` / `KANBAN_SERVER_BIN` overrides).
+
 ## Configuration
 
 On first launch (when no server URL is configured or passed via CLI/env), the client shows a setup screen to enter your kanban server URL (`http://` or `https://`).
@@ -60,11 +83,23 @@ chosen_director_board_id = 1
 
 ## Development
 
-Enter the Nix development shell (provides `rustc`, `cargo`, `clippy`, `rustfmt`, `pkg-config`, GTK4, libadwaita, and VTE4):
+Enter the Nix development shell (provides `rustc`, `cargo`, `clippy`, `rustfmt`, `pkg-config`, `watchexec`, GTK4, libadwaita, and VTE4):
 
 ```sh
 nix develop ./native/linux
 ```
+
+### Hot-Dev Runner
+
+Use `dev.sh` to automatically rebuild and restart the native client against a running server whenever Rust or Cargo files change:
+
+```sh
+./native/linux/dev.sh
+# or target a different server URL:
+./native/linux/dev.sh --server http://127.0.0.1:7474
+```
+
+`dev.sh` watches `src/`, `Cargo.toml`, and `Cargo.lock` with `watchexec --restart`. If `cargo` or `watchexec` is not already on `PATH`, it automatically re-execs inside `nix develop ./native/linux`.
 
 From `native/linux/`:
 
@@ -77,6 +112,8 @@ cargo fmt --check
 
 ### Source Layout
 
+- `bin/kanban` — Lightweight POSIX dispatcher routing bare `kanban` / `--server <url>` to `agentic-kanban-native` and all other invocations to `kanban-server`.
+- `dev.sh` — `watchexec` hot-reload runner for local Rust/GTK development.
 - `src/main.rs` — Application entrypoint, CSS styling, and `--server` / `KANBAN_NATIVE_SERVER` parsing.
 - `src/config.rs` — TOML config persistence (`native.toml`) and server URL normalization.
 - `src/api.rs` — HTTP API client and reconnecting SSE stream.
