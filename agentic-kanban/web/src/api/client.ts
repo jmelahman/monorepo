@@ -186,12 +186,16 @@ export function formatApiError(err: unknown): string {
 export const PUSH_EVENTS = ["awaiting_perm", "finished", "error"] as const;
 export type PushEvent = (typeof PUSH_EVENTS)[number];
 
+export type DirectorAgent = "claude" | "agy";
+
 // DirectorStatus is a board's director: the agent that runs the board.
 export type DirectorStatus = {
   board_id: number;
   enabled: boolean;
   paused: boolean;
   running: boolean;
+  // agent is the harness it runs on: "claude" (the default) or "agy".
+  agent?: DirectorAgent;
   claude_session_id?: string;
   root?: string;
   // brief reports whether the project has written .board/director.md.
@@ -315,6 +319,11 @@ export const api = {
     request<void>(`/api/tickets/${id}/unarchive`, { method: "POST" }),
   listArchivedTickets: (boardId: number) => request<Ticket[]>(`/api/boards/${boardId}/archived`),
   director: (boardId: number) => request<DirectorStatus>(`/api/boards/${boardId}/director`),
+  setDirectorAgent: (boardId: number, agent: DirectorAgent) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/agent`, {
+      method: "POST",
+      body: JSON.stringify({ agent }),
+    }),
   startDirector: (boardId: number) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/start`, { method: "POST" }),
   stopDirector: (boardId: number, pause: boolean) =>

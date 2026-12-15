@@ -79,8 +79,31 @@ type State struct {
 	// server restart unless Paused.
 	Enabled bool `json:"enabled"`
 	Paused  bool `json:"paused"`
+	// Agent is the harness the director runs on: "claude" (the default) or
+	// "agy". Its state is all files, so either can pick up from the other.
+	Agent string `json:"agent,omitempty"`
 	// ClaudeSessionID is the director's conversation, resumed on restart.
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
+	// AgyConversationID is its Antigravity conversation, once found.
+	AgyConversationID string `json:"agy_conversation_id,omitempty"`
+}
+
+// Agents are the harnesses a director can run on.
+var Agents = []string{"claude", "agy"}
+
+// agent is the harness the director runs on.
+func (s State) agent() string {
+	if s.Agent == "" {
+		return "claude"
+	}
+	return s.Agent
+}
+
+// agyStart is a new Antigravity conversation not yet found on disk: the
+// ids saved before it started, and when.
+type agyStart struct {
+	before map[string]bool
+	since  time.Time
 }
 
 // Status is a board's director as the API shows it.
@@ -103,6 +126,7 @@ type Director struct {
 
 	mu  sync.Mutex
 	sbs map[int64]*sandbox.Sandbox
+	agy map[int64]agyStart
 
 	// life holds a start or stop from its check to its saved state, so two
 	// at once can't both start the director.
@@ -111,7 +135,7 @@ type Director struct {
 
 // New returns a Director. Call Restore to start the directors that were on.
 func New(cfg Config) *Director {
-	return &Director{cfg: cfg, sbs: map[int64]*sandbox.Sandbox{}}
+	return &Director{cfg: cfg, sbs: map[int64]*sandbox.Sandbox{}, agy: map[int64]agyStart{}}
 }
 
 // ptyID keys a director's agent among the session manager's PTYs, which
@@ -149,10 +173,8 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 	}
 	st := d.load(boardID)
 	if !d.cfg.Sessions.AgentRunning(ptyID(boardID)) {
-		h := harness.Resolve(b.RepoPath)
-		if h.ID != "claude" {
-			return nil, fmt.Errorf("the director runs on Claude Code, but this board's harness is %q", h.ID)
-		}
+		h := harness.Get(st.agent())
+		d.findAgy(boardID, &st)
 		cmd, err := d.command(h, &st, fb)
 		if err != nil {
 			return nil, err
@@ -162,7 +184,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 			"KANBAN_API_URL":  d.cfg.APIBase,
 			"KANBAN_ACTOR":    Actor,
 		})
-		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set {
+		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
 			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
 		}
 		if !spec.Direct {
@@ -171,6 +193,11 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 			}
 		}
 		sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-%d", boardID), Spec: spec}
+		if h.ID == "agy" && st.AgyConversationID == "" {
+			d.mu.Lock()
+			d.agy[boardID] = agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
+			d.mu.Unlock()
+		}
 		if _, err := d.cfg.Sessions.StartStandalone(ptyID(boardID), sb, h.ID, cmd, root); err != nil {
 			return nil, fmt.Errorf("start the director: %w", err)
 		}
@@ -185,14 +212,28 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 	return d.published(ctx, boardID)
 }
 
-// command is the director's argv: Claude Code with the director skill as
-// its system prompt, resuming its conversation when there is one.
+// command is the director's argv, resuming its conversation when there is
+// one: Claude Code with the director skill as its system prompt and its
+// allowed tools, or Antigravity, which has no system prompt flag, with the
+// skill ahead of its first prompt. Antigravity approves its own tool calls;
+// the sandbox still lets it write only the board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board) ([]string, error) {
 	brief, err := skills.Body("director")
 	if err != nil {
 		return nil, err
 	}
 	cmd := append([]string(nil), h.PTYCommand...)
+	if h.ID == "agy" {
+		cmd = append(cmd, "--mode", "auto")
+		if st.AgyConversationID != "" && harness.AgyConversation(st.AgyConversationID) != "" {
+			return append(cmd, "--conversation", st.AgyConversationID, "-i", resumePrompt), nil
+		}
+		st.AgyConversationID = ""
+		return append(cmd, "-i", brief+"\n\n"+startPrompt), nil
+	}
+	if h.ID != "claude" {
+		return nil, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
+	}
 	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
 		cmd = append(cmd, resumePrompt, "--resume", st.ClaudeSessionID)
 	} else {
@@ -209,11 +250,12 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board) ([]str
 func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status, error) {
 	d.life.Lock()
 	defer d.life.Unlock()
+	st := d.load(boardID)
+	d.findAgy(boardID, &st)
 	d.cfg.Sessions.StopAgent(ctx, ptyID(boardID))
 	d.mu.Lock()
 	delete(d.sbs, boardID)
 	d.mu.Unlock()
-	st := d.load(boardID)
 	if pause {
 		st.Paused = st.Enabled
 	} else {
@@ -234,10 +276,13 @@ func (d *Director) Status(ctx context.Context, boardID int64) (*Status, error) {
 	}
 	st.Root = root
 	st.Limits = fb.Limits()
-	if path := harness.ClaudeTranscript(st.ClaudeSessionID); path != "" {
-		if fi, err := os.Stat(path); err == nil {
-			at := fi.ModTime().UTC()
-			st.LastActive = &at
+	if path := d.transcript(boardID, st.State); path != "" {
+		// Antigravity's SQLite writes land in the -wal file first.
+		for _, p := range []string{path, path + "-wal"} {
+			if fi, err := os.Stat(p); err == nil && (st.LastActive == nil || fi.ModTime().After(*st.LastActive)) {
+				at := fi.ModTime().UTC()
+				st.LastActive = &at
+			}
 		}
 	}
 	_, err = os.Stat(filepath.Join(root, Brief))
@@ -282,7 +327,13 @@ func (d *Director) Screen(boardID int64) ([]byte, error) {
 
 // Log returns the last n messages of the director's conversation.
 func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
-	path := harness.ClaudeTranscript(d.load(boardID).ClaudeSessionID)
+	st := d.load(boardID)
+	if st.agent() != "claude" {
+		// Antigravity's conversations aren't a format we read; the UI shows
+		// its terminal instead.
+		return []harness.Turn{}, nil
+	}
+	path := harness.ClaudeTranscript(st.ClaudeSessionID)
 	if path == "" {
 		return []harness.Turn{}, nil
 	}
@@ -371,4 +422,69 @@ func newUUID() string {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// findAgy fills in the Antigravity conversation the director started, once
+// it's on disk, and saves it so a restart resumes it.
+func (d *Director) findAgy(boardID int64, st *State) {
+	if st.AgyConversationID != "" {
+		return
+	}
+	d.mu.Lock()
+	start, ok := d.agy[boardID]
+	d.mu.Unlock()
+	if !ok {
+		return
+	}
+	id := harness.AgyNew(start.before, start.since)
+	if id == "" {
+		return
+	}
+	st.AgyConversationID = id
+	d.mu.Lock()
+	delete(d.agy, boardID)
+	d.mu.Unlock()
+	if err := d.save(boardID, *st); err != nil {
+		log.Printf("director: board %d: %v", boardID, err)
+	}
+}
+
+// transcript is the file of the director's current conversation, or "".
+func (d *Director) transcript(boardID int64, st State) string {
+	if st.agent() == "agy" {
+		d.findAgy(boardID, &st)
+		return harness.AgyConversation(st.AgyConversationID)
+	}
+	return harness.ClaudeTranscript(st.ClaudeSessionID)
+}
+
+// SetAgent switches the harness the director runs on, restarting it if it
+// was running. The board, brief and roadmap are files, so the new agent
+// picks up the work where the old one left it.
+func (d *Director) SetAgent(ctx context.Context, boardID int64, agent string) (*Status, error) {
+	if !slices.Contains(Agents, agent) {
+		return nil, fmt.Errorf("the director runs on %v, not %q", Agents, agent)
+	}
+	st := d.load(boardID)
+	if st.agent() == agent {
+		return d.Status(ctx, boardID)
+	}
+	running := d.cfg.Sessions.AgentRunning(ptyID(boardID))
+	if running {
+		if _, err := d.Stop(ctx, boardID, true); err != nil {
+			return nil, err
+		}
+		st = d.load(boardID)
+	}
+	st.Agent = agent
+	d.mu.Lock()
+	delete(d.agy, boardID)
+	d.mu.Unlock()
+	if err := d.save(boardID, st); err != nil {
+		return nil, err
+	}
+	if running {
+		return d.Start(ctx, boardID)
+	}
+	return d.published(ctx, boardID)
 }

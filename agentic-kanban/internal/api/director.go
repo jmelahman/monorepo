@@ -413,6 +413,26 @@ func (h *handlers) directorStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
+type directorAgentReq struct {
+	Agent string `json:"agent"`
+}
+
+// directorAgent switches the harness a board's director runs on.
+func (h *handlers) directorAgent(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[directorAgentReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	h.feed.Mark(pathID(r), director.Actor)
+	st, err := h.director.SetAgent(r.Context(), pathID(r), req.Agent)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	writeJSON(w, 200, h.directorView(r.Context(), st))
+}
+
 func (h *handlers) directorSend(w http.ResponseWriter, r *http.Request) {
 	req, err := decodeBody[sendReq](r)
 	if err != nil || strings.TrimSpace(req.Text) == "" {

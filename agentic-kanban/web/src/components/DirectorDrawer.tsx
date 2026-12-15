@@ -2,12 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type DirectorStatus, type InboxItem, type Turn } from "@/api/client";
+import {
+  api,
+  type DirectorAgent,
+  type DirectorStatus,
+  type InboxItem,
+  type Turn,
+} from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
 import { Drawer } from "./Modal";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
+import { PtyTerminal } from "./PtyTerminal";
 
 // How often the open drawer refreshes. The director answers in seconds to
 // minutes, so a few seconds is live enough without a stream of its own.
@@ -83,11 +90,77 @@ export function DirectorPanel({ boardId }: { boardId: number }) {
           </ul>
         </section>
       )}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <Conversation turns={logQ.data} error={logQ.isError} running={!!statusQ.data?.running} />
-      </div>
+      {status?.agent === "agy" ? (
+        // Antigravity's conversation isn't a file we read, so show its
+        // terminal.
+        <DirectorTerminal boardId={boardId} running={!!status.running} />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <Conversation turns={logQ.data} error={logQ.isError} running={!!statusQ.data?.running} />
+        </div>
+      )}
       <Composer boardId={boardId} running={!!statusQ.data?.running} />
     </>
+  );
+}
+
+const AGENTS: { id: DirectorAgent; label: string }[] = [
+  { id: "claude", label: "Claude Code" },
+  { id: "agy", label: "Antigravity" },
+];
+
+// DirectorAgentSwitch picks the agent the director runs on. Switching
+// restarts a running director on the other agent, which picks up from the
+// board's files.
+export function DirectorAgentSwitch({ boardId }: { boardId: number }) {
+  const qc = useQueryClient();
+  const { push } = useToast();
+  const statusQ = useQuery({
+    queryKey: queryKeys.director(boardId),
+    queryFn: () => api.director(boardId),
+    refetchInterval: POLL_MS,
+  });
+  const mut = useMutation({
+    mutationFn: (agent: DirectorAgent) => api.setDirectorAgent(boardId, agent),
+    onSuccess: (s) => qc.setQueryData(queryKeys.director(boardId), s),
+    onError: (e) => push("error", String(e)),
+  });
+  const agent = mut.isPending ? mut.variables : (statusQ.data?.agent ?? "claude");
+  return (
+    <select
+      aria-label="Director runs on"
+      className="h-7 min-w-0 cursor-pointer rounded bg-surface px-2 text-xs disabled:opacity-60"
+      value={agent}
+      disabled={!statusQ.data || mut.isPending}
+      onChange={(e) => mut.mutate(e.target.value as DirectorAgent)}
+    >
+      {AGENTS.map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function DirectorTerminal({ boardId, running }: { boardId: number; running: boolean }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  if (!running) {
+    return (
+      <p className="flex-1 p-3 text-sm text-fg-muted">
+        The director is off. Start it to see Antigravity's terminal.
+      </p>
+    );
+  }
+  return (
+    <div ref={setHost} className="min-h-0 flex-1 overflow-hidden">
+      <PtyTerminal
+        sessionId={-boardId}
+        kind="agent"
+        mountTarget={host}
+        wsPath={`/ws/boards/${boardId}/director`}
+      />
+    </div>
   );
 }
 

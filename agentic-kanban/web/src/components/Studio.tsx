@@ -4,7 +4,7 @@ import { api, type Board } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { fetchBoardStructure, openTicketRequestStore, useScalarStore } from "@/store";
-import { DirectorPanel, useInbox } from "./DirectorDrawer";
+import { DirectorAgentSwitch, DirectorPanel, useInbox } from "./DirectorDrawer";
 import { BoardTree } from "./Overview/BoardTree";
 import { NewTicketModal } from "./Overview/NewTicketModal";
 import { Overview } from "./Overview/Overview";
@@ -90,6 +90,7 @@ function DesktopStudio() {
           >
             <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
               <span className="font-mono text-xs uppercase tracking-wider">Director</span>
+              <DirectorAgentSwitch boardId={director.id} />
               {withRepo.length > 1 && (
                 <select
                   aria-label="Whose director"
