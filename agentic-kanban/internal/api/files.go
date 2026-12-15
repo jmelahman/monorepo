@@ -75,6 +75,58 @@ func (h *handlers) boardInbox(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// ProgressStill is one captioned image attachment in a board-wide timeline.
+type ProgressStill struct {
+	Slug    string    `json:"slug"`
+	Title   string    `json:"title"`
+	Index   int       `json:"index"`
+	Caption string    `json:"caption"`
+	Group   string    `json:"group,omitempty"`
+	Added   time.Time `json:"added"`
+}
+
+// boardProgress lists captioned image attachments across all of a board's
+// tickets (including archived ones), ordered by added time ascending:
+// GET /api/boards/{id}/progress[?caption=...].
+func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
+	fs, code, err := h.boardFiles(r)
+	if err != nil {
+		h.httpError(w, err, code)
+		return
+	}
+	tickets, _, err := fs.List(true)
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	wantCaption := strings.TrimSpace(r.URL.Query().Get("caption"))
+	out := []ProgressStill{}
+	for _, t := range tickets {
+		for i, att := range t.Attachments {
+			if !isAllowedImageExt(att.Path) {
+				continue
+			}
+			capText := strings.TrimSpace(att.Caption)
+			if capText == "" {
+				continue
+			}
+			if wantCaption != "" && !strings.EqualFold(capText, wantCaption) {
+				continue
+			}
+			out = append(out, ProgressStill{
+				Slug:    t.Slug,
+				Title:   t.Title,
+				Index:   i,
+				Caption: capText,
+				Group:   att.Group,
+				Added:   att.Added,
+			})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ProgressStill) int { return a.Added.Compare(b.Added) })
+	writeJSON(w, http.StatusOK, out)
+}
+
 type fileTicketResp struct {
 	Slug string `json:"slug"`
 	board.Ticket

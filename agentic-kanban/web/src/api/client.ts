@@ -285,6 +285,15 @@ export type FileTicket = {
   archived?: boolean;
 };
 
+export type ProgressStill = {
+  slug: string;
+  title: string;
+  index: number;
+  caption: string;
+  group?: string;
+  added: string;
+};
+
 export function attachmentUrl(boardId: number, slug: string, n: number): string {
   return `/api/boards/${boardId}/files/${encodeURIComponent(slug)}/attachments/${n}`;
 }
@@ -392,6 +401,10 @@ export const api = {
   directorLog: (boardId: number, n: number) =>
     request<Turn[]>(`/api/boards/${boardId}/director/log?n=${n}`),
   inbox: (boardId: number) => request<InboxItem[]>(`/api/boards/${boardId}/inbox`),
+  boardProgress: (boardId: number, caption?: string) =>
+    request<ProgressStill[]>(
+      `/api/boards/${boardId}/progress${caption ? `?caption=${encodeURIComponent(caption)}` : ""}`,
+    ),
   getFileTicket: (boardId: number, slug: string) =>
     request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}`),
   answerQuestion: (boardId: number, slug: string, text: string) =>

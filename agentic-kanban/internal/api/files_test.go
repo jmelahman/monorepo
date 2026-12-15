@@ -162,3 +162,62 @@ func TestGetFileTicketAttachmentsAndPinnedNotes(t *testing.T) {
 		t.Fatalf("pinned note = %+v", got.Notes)
 	}
 }
+
+func TestBoardProgress(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Progress")
+	fs, err := board.Init(e.repoPath, board.Board{Name: "Progress", Columns: []string{"Doing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1, err := fs.Create(board.Ticket{Title: "Early pass", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := fs.Create(board.Ticket{Title: "Later pass", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "a.png")
+	p2 := filepath.Join(dir, "b.png")
+	p3 := filepath.Join(dir, "c.png")
+	pTxt := filepath.Join(dir, "d.txt")
+	for _, p := range []string{p1, p2, p3, pTxt} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fs.Attach(t1.Slug, board.Attachment{Path: p1, Kind: "still", Caption: "coast descent", Group: "v1"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Attach(t1.Slug, board.Attachment{Path: pTxt, Kind: "log", Caption: "coast descent", Group: "v1"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update(t1.Slug, "director", func(t *board.Ticket) error {
+		t.Archived = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Attach(t2.Slug, board.Attachment{Path: p2, Kind: "still", Caption: "other shot", Group: "v2"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Attach(t2.Slug, board.Attachment{Path: p3, Kind: "still", Caption: "Coast Descent", Group: "v2"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+
+	all := decodeJSON[[]map[string]any](t, e.get(fmt.Sprintf("/api/boards/%d/progress", b.ID)))
+	if len(all) != 3 {
+		t.Fatalf("all progress = %v, want 3 image stills (ignoring txt, including archived)", all)
+	}
+
+	filtered := decodeJSON[[]map[string]any](t, e.get(fmt.Sprintf("/api/boards/%d/progress?caption=coast+descent", b.ID)))
+	if len(filtered) != 2 {
+		t.Fatalf("filtered progress = %v, want 2", filtered)
+	}
+	if filtered[0]["group"] != "v1" || filtered[1]["group"] != "v2" {
+		t.Errorf("order = [%v, %v], want [v1, v2]", filtered[0]["group"], filtered[1]["group"])
+	}
+}

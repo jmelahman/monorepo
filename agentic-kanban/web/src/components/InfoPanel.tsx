@@ -15,102 +15,150 @@ import { queryKeys } from "@/api/keys";
 import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { sessionStore, ticketStore, useTicket } from "@/store";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
+import { ProgressView } from "./ProgressView";
 import { StillsSection } from "./StillsSection";
 import { STATUS_LABEL } from "./Ticket";
 import { forwardedPortUrl } from "@/forwardedPort";
 
 export function InfoPanel({ session }: { session: Session }) {
   const ticket = useTicket(session.ticket_id);
+  const [tab, setTab] = useState<"details" | "progress">("details");
   const portsQ = useQuery({
     queryKey: queryKeys.ports(session.id),
     queryFn: () => api.listPorts(session.id),
     refetchInterval: session.status === "running" ? 2000 : false,
   });
+  const progressQ = useQuery({
+    queryKey: queryKeys.progress(ticket?.board_id ?? 0),
+    queryFn: () => api.boardProgress(ticket!.board_id),
+    enabled: ticket != null,
+    retry: false,
+    refetchInterval: 10_000,
+  });
   const ports = portsQ.data ?? [];
+  const progressStills = progressQ.data ?? [];
+  const showProgressTab = progressStills.length > 0;
+  const activeTab = showProgressTab ? tab : "details";
 
   const body = ticket?.body ?? "";
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3 text-sm [scrollbar-gutter:stable]">
-      <DescriptionSection ticketId={session.ticket_id} body={body} />
+      {showProgressTab && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border pb-2">
+          <button
+            type="button"
+            onClick={() => setTab("details")}
+            className={`rounded px-2 py-1 text-xs ${
+              activeTab === "details"
+                ? "bg-surface font-medium text-fg"
+                : "text-fg-muted hover:text-fg"
+            }`}
+          >
+            Details
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("progress")}
+            className={`rounded px-2 py-1 text-xs ${
+              activeTab === "progress"
+                ? "bg-surface font-medium text-fg"
+                : "text-fg-muted hover:text-fg"
+            }`}
+          >
+            Progress
+          </button>
+        </div>
+      )}
 
-      {ticket && ticket.slug && <StillsSection boardId={ticket.board_id} slug={ticket.slug} />}
+      {activeTab === "progress" && ticket ? (
+        <ProgressView boardId={ticket.board_id} stills={progressStills} currentSlug={ticket.slug} />
+      ) : (
+        <>
+          <DescriptionSection ticketId={session.ticket_id} body={body} />
 
-      <Section title="Session">
-        <Row label="Status" value={<StatusValue status={session.status} />} />
-        <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
-        {session.claude_session_id && (
-          <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
-        )}
-        <Row label="Started" value={formatTime(session.started_at)} />
-        {session.stopped_at != null && (
-          <Row label="Stopped" value={formatTime(session.stopped_at)} />
-        )}
-      </Section>
+          {ticket && ticket.slug && <StillsSection boardId={ticket.board_id} slug={ticket.slug} />}
 
-      <Section title="Container">
-        <Row
-          label="Name"
-          value={
-            session.container_name ? (
-              <Copyable text={session.container_name} />
-            ) : (
-              <Muted>none</Muted>
-            )
-          }
-        />
-        <Row
-          label="ID"
-          value={
-            session.container_id ? (
-              <Copyable text={session.container_id} display={session.container_id.slice(0, 12)} />
-            ) : (
-              <Muted>none</Muted>
-            )
-          }
-        />
-      </Section>
+          <Section title="Session">
+            <Row label="Status" value={<StatusValue status={session.status} />} />
+            <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
+            {session.claude_session_id && (
+              <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
+            )}
+            <Row label="Started" value={formatTime(session.started_at)} />
+            {session.stopped_at != null && (
+              <Row label="Stopped" value={formatTime(session.stopped_at)} />
+            )}
+          </Section>
 
-      <Section title="Workspace">
-        <BranchRow session={session} />
-        <Row label="Worktree" value={<Copyable text={session.worktree_path} />} />
-      </Section>
-
-      {session.pr_number != null && session.pr_url && <PRSection session={session} />}
-
-      <Section title="Ports">
-        {ports.length === 0 ? (
-          <Muted>No ports allocated.</Muted>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {ports.map((p) => (
-              <li
-                key={p.id}
-                className="flex items-center justify-between rounded bg-surface px-2 py-1"
-              >
-                <div>
-                  <div className="font-medium">{p.label}</div>
-                  <div className="text-xs text-fg-muted">
-                    container :{p.container_port} → host :{p.host_port}
-                  </div>
-                </div>
-                {p.proxy_active ? (
-                  <a
-                    className="text-accent-500"
-                    href={forwardedPortUrl(p.host_port)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    open ↗
-                  </a>
+          <Section title="Container">
+            <Row
+              label="Name"
+              value={
+                session.container_name ? (
+                  <Copyable text={session.container_name} />
                 ) : (
-                  <span className="text-xs text-fg-muted">inactive</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+                  <Muted>none</Muted>
+                )
+              }
+            />
+            <Row
+              label="ID"
+              value={
+                session.container_id ? (
+                  <Copyable
+                    text={session.container_id}
+                    display={session.container_id.slice(0, 12)}
+                  />
+                ) : (
+                  <Muted>none</Muted>
+                )
+              }
+            />
+          </Section>
+
+          <Section title="Workspace">
+            <BranchRow session={session} />
+            <Row label="Worktree" value={<Copyable text={session.worktree_path} />} />
+          </Section>
+
+          {session.pr_number != null && session.pr_url && <PRSection session={session} />}
+
+          <Section title="Ports">
+            {ports.length === 0 ? (
+              <Muted>No ports allocated.</Muted>
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {ports.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center justify-between rounded bg-surface px-2 py-1"
+                  >
+                    <div>
+                      <div className="font-medium">{p.label}</div>
+                      <div className="text-xs text-fg-muted">
+                        container :{p.container_port} → host :{p.host_port}
+                      </div>
+                    </div>
+                    {p.proxy_active ? (
+                      <a
+                        className="text-accent-500"
+                        href={forwardedPortUrl(p.host_port)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        open ↗
+                      </a>
+                    ) : (
+                      <span className="text-xs text-fg-muted">inactive</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </>
+      )}
     </div>
   );
 }

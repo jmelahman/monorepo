@@ -107,6 +107,7 @@ func NewMux(d Deps) http.Handler {
 	}
 
 	mux.HandleFunc("GET /api/boards/{id}/inbox", h.boardInbox)
+	mux.HandleFunc("GET /api/boards/{id}/progress", h.boardProgress)
 	mux.HandleFunc("GET /api/boards/{id}/files/{slug}", h.getFileTicket)
 	mux.HandleFunc("GET /api/boards/{id}/files/{slug}/attachments/{n}", h.getFileAttachment)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/answer", h.answerQuestion)
