@@ -51,6 +51,7 @@ Each ticket is bound to an agent session (Claude Code, Antigravity CLI) running 
 **Interfaces & ops**
 
 - Web UI with light / dark / high-contrast themes, accent colors, and remappable keyboard shortcuts.
+- Native Linux GTK4/libadwaita/VTE desktop client — see [`native/linux/README.md`](native/linux/README.md).
 - REST API with Server-Sent Events for live updates and noun-verb CLI subcommands.
 - Ships as a single self-contained ~20 MB Go binary — also distributed as a PyPI wrapper — backed by local SQLite.
 - A `/health` endpoint; project + user `.kanban.toml` config that merge.
@@ -82,3 +83,4 @@ Full documentation lives at **<https://jmelahman.github.io/agentic-kanban/>**:
 - [Configuration](https://jmelahman.github.io/agentic-kanban/guide/configuration) — `.kanban.toml` schema and merge rules.
 - [REST API](https://jmelahman.github.io/agentic-kanban/reference/api) — endpoints exposed by the running server.
 - [CLI](https://jmelahman.github.io/agentic-kanban/reference/cli) — `serve`, `files`, `board list`, `ticket create`.
+- [Native Linux client](native/linux/README.md) — GTK4/libadwaita/VTE desktop client.
