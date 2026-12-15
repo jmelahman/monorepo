@@ -29,7 +29,7 @@ func TestLabsListGetAndRender(t *testing.T) {
 		"command": "render --angle {angle} --preset {preset} --bloom={bloom}",
 		"shots": ["out/*.png"],
 		"params": [
-			{"name": "angle", "type": "number", "min": 0, "max": 90, "step": 5, "default": 35},
+			{"name": "angle", "label": "Sun angle", "type": "number", "min": 0, "max": 90, "step": 5, "default": 35},
 			{"name": "preset", "type": "enum", "options": ["dawn", "o'clock", "dusk"], "default": "dawn"},
 			{"name": "bloom", "type": "bool", "default": true}
 		]
@@ -41,6 +41,12 @@ func TestLabsListGetAndRender(t *testing.T) {
 	labs, err = s.ListLabs()
 	if err != nil || len(labs) != 1 || labs[0].Name != "lighting" {
 		t.Fatalf("ListLabs = %+v, %v", labs, err)
+	}
+	if labs[0].Params[0].Label != "Sun angle" {
+		t.Errorf("Params[0].Label = %q, want %q", labs[0].Params[0].Label, "Sun angle")
+	}
+	if labs[0].Params[1].Label != "" {
+		t.Errorf("Params[1].Label = %q, want empty", labs[0].Params[1].Label)
 	}
 
 	// Defaults work.

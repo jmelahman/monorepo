@@ -27,6 +27,7 @@ type Lab struct {
 // LabParam declares one typed input to a lab's command template.
 type LabParam struct {
 	Name    string   `json:"name"`
+	Label   string   `json:"label,omitempty"`
 	Type    string   `json:"type"`
 	Min     *float64 `json:"min,omitempty"`
 	Max     *float64 `json:"max,omitempty"`
