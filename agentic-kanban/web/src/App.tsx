@@ -156,7 +156,7 @@ export default function App() {
   useShortcut("board.prev", () => cycleBoard(-1), {
     enabled: view === "board",
   });
-  useShortcut("board.create", () => setCreateBoardOpen(true));
+  useShortcut("board.create", () => setCreateBoardOpen(true), { enabled: view !== "studio" });
 
   // Drives the connection-status banner. Only meaningful in the board view —
   // the studio manages its own per-board subscriptions inside the tree, and a
@@ -200,7 +200,7 @@ export default function App() {
             )}
             <SessionCounter onActivate={() => setView("studio")} />
             <HeaderMobileMenu
-              onNewBoard={() => setCreateBoardOpen(true)}
+              onNewBoard={view !== "studio" ? () => setCreateBoardOpen(true) : null}
               onArchived={view === "board" && activeId != null ? () => setShowArchived(true) : null}
               onBoardSettings={view === "board" && activeBoard ? () => setShowSettings(true) : null}
               onAppSettings={() => setShowAppSettings(true)}
@@ -214,17 +214,19 @@ export default function App() {
               <DirectorButton boardId={activeBoard.id} onOpen={() => setShowDirector(true)} />
             )}
             <SessionCounter onActivate={() => setView("studio")} />
-            <Button
-              variant="neutral"
-              size="icon"
-              className="gap-1 lg:w-auto lg:px-2 lg:text-xs"
-              onClick={() => setCreateBoardOpen(true)}
-              aria-label="New board"
-              title="New board"
-            >
-              <PlusIcon />
-              <span className="hidden lg:inline">new board</span>
-            </Button>
+            {view !== "studio" && (
+              <Button
+                variant="neutral"
+                size="icon"
+                className="gap-1 lg:w-auto lg:px-2 lg:text-xs"
+                onClick={() => setCreateBoardOpen(true)}
+                aria-label="New board"
+                title="New board"
+              >
+                <PlusIcon />
+                <span className="hidden lg:inline">new board</span>
+              </Button>
+            )}
             {view === "board" && activeId != null && (
               <Button
                 variant="neutral"

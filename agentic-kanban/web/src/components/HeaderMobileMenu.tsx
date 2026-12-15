@@ -12,7 +12,7 @@ export function HeaderMobileMenu({
   onAppSettings,
   suggestRepoLink,
 }: {
-  onNewBoard: () => void;
+  onNewBoard: MenuAction;
   onArchived: MenuAction;
   onBoardSettings: MenuAction;
   onAppSettings: () => void;
@@ -48,14 +48,16 @@ export function HeaderMobileMenu({
           role="menu"
           className="absolute right-0 top-full z-(--z-popover) mt-1 w-56 overflow-hidden rounded border border-border bg-surface text-sm shadow-lg"
         >
-          <MenuItem
-            icon={<PlusIcon />}
-            label="New board"
-            onClick={() => {
-              close();
-              onNewBoard();
-            }}
-          />
+          {onNewBoard && (
+            <MenuItem
+              icon={<PlusIcon />}
+              label="New board"
+              onClick={() => {
+                close();
+                onNewBoard();
+              }}
+            />
+          )}
           {onArchived && (
             <MenuItem
               icon={<ArchiveIcon />}
