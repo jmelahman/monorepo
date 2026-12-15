@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -67,6 +68,15 @@ session.idle, session.waiting, session.error, session.stopped.`,
 				return err
 			}
 			args.BoardID = id
+			// A director that runs its repo's other boards waits on them
+			// too, unless --board picked one.
+			if boardID == 0 {
+				for v := range strings.SplitSeq(os.Getenv("KANBAN_PROJECT_BOARDS"), ",") {
+					if p, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && p != id {
+						args.Also = append(args.Also, p)
+					}
+				}
+			}
 			if kinds != "" {
 				args.Kinds = strings.Split(kinds, ",")
 			}
@@ -113,6 +123,9 @@ session.idle, session.waiting, session.error, session.stopped.`,
 func describeActivity(e client.Activity) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s", e.At.Local().Format("15:04:05"), e.Kind)
+	if e.BoardID != 0 {
+		fmt.Fprintf(&b, " board=%d", e.BoardID)
+	}
 	if e.Slug != "" {
 		fmt.Fprintf(&b, " %s", e.Slug)
 	}

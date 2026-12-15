@@ -120,3 +120,25 @@ func TestObserveSessions(t *testing.T) {
 		t.Errorf("idle entry = %+v, want slug and session", out[0])
 	}
 }
+
+func TestWaitBoardsWakesOnAnyBoardAndCommitsEach(t *testing.T) {
+	f := activity.New()
+	f.Mark(1, "d")
+	f.Mark(2, "d")
+	f.Add(2, activity.Entry{Kind: activity.KindNoted, Text: "two"})
+	f.Add(3, activity.Entry{Kind: activity.KindNoted, Text: "other"})
+	f.Add(1, activity.Entry{Kind: activity.KindNoted, Text: "one"})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got, err := f.WaitBoards(ctx, []int64{1, 2}, "d", activity.Filter{})
+	if err != nil || len(got) != 2 || got[0].BoardID != 2 || got[1].BoardID != 1 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	f.Commit(2, "d", got[0].Seq)
+	f.Commit(1, "d", got[1].Seq)
+	short, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel2()
+	if got, _ := f.WaitBoards(short, []int64{1, 2}, "d", activity.Filter{}); len(got) != 0 {
+		t.Fatalf("committed entries came back: %+v", got)
+	}
+}

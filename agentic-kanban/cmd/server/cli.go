@@ -415,9 +415,14 @@ func runBoardList(ctx context.Context, url string, out io.Writer) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	// KIND is last, and blank for ordinary boards, so it explains why a
 	// board is skipped by inference without disturbing the leading columns.
-	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tKIND")
+	// PROJECT is the board's directory in its repo, "." at the root.
+	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tPROJECT\tKIND")
 	for _, b := range boards {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", b.ID, b.Slug, b.Name, b.Kind)
+		project := b.ProjectDir
+		if project == "" {
+			project = "."
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", b.ID, b.Slug, b.Name, project, b.Kind)
 	}
 	return tw.Flush()
 }

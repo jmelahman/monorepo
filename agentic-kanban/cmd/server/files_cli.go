@@ -87,7 +87,9 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 				return err
 			}
 			t, err := edit(s, args)
-			if err != nil && remote != nil && readOnly(err) {
+			// The server takes the edit for the session's own board, never
+			// for another one --root picked.
+			if err != nil && remote != nil && o.root == "" && readOnly(err) {
 				if done, rerr := viaServer(); done || rerr != nil {
 					return rerr
 				}

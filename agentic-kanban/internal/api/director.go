@@ -46,7 +46,27 @@ func (h *handlers) waitActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	out, err := h.feed.Wait(ctx, pathID(r), consumer, activityFilter(q.Get("kinds"), q.Get("skip_actor")))
+	// ?also= adds more boards, for a director that runs several.
+	boards := []int64{pathID(r)}
+	for v := range strings.SplitSeq(q.Get("also"), ",") {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			h.httpError(w, fmt.Errorf("also: %w", err), 400)
+			return
+		}
+		if !slices.Contains(boards, id) {
+			boards = append(boards, id)
+		}
+	}
+	out, err := h.feed.WaitBoards(ctx, boards, consumer, activityFilter(q.Get("kinds"), q.Get("skip_actor")))
+	if len(boards) == 1 {
+		for i := range out {
+			out[i].BoardID = 0
+		}
+	}
 	if err != nil && r.Context().Err() != nil {
 		return // the client went away
 	}
@@ -57,8 +77,16 @@ func (h *handlers) waitActivity(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(out); err != nil || r.Context().Err() != nil {
 		return // not delivered: the next wait returns these again
 	}
-	if len(out) > 0 {
-		h.feed.Commit(pathID(r), consumer, out[len(out)-1].Seq)
+	last := map[int64]int64{}
+	for _, e := range out {
+		b := e.BoardID
+		if b == 0 {
+			b = pathID(r)
+		}
+		last[b] = max(last[b], e.Seq)
+	}
+	for b, seq := range last {
+		h.feed.Commit(b, consumer, seq)
 	}
 }
 
@@ -467,7 +495,7 @@ func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sand
 	if h.director == nil {
 		return nil, 400, errors.New("session_id is required")
 	}
-	sb := h.director.Sandbox(boardID)
+	sb := h.director.SandboxFor(ctx, boardID)
 	if sb == nil {
 		return nil, 409, director.ErrNotRunning
 	}

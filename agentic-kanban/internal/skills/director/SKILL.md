@@ -98,6 +98,24 @@ answer wakes you.
 Notes the user pins on attachments are direction too. Turn each into work:
 a new ticket, a change to one, or a reply note saying what you'll do.
 
+## Projects
+
+In a monorepo you may run more than one board. `$KANBAN_PROJECT_BOARDS` lists
+the ids of the boards in the repo's project directories, besides your own at
+the root. When it is set:
+
+- Each project's board is `<project>/.board/`, and its brief is
+  `<project>/.board/director.md`. Read a project's brief before you plan its
+  work. Its taste and rules are that project's, not the others'.
+- Work on a project's board with `kanban files --root <project> ...`. Without
+  `--root`, `kanban files` works on the board of the directory you're in.
+- Start its workers and jobs on its board with `--board <id>`. `kanban board
+  list` gives each board's id and project directory.
+- `kanban wait` already wakes on any of them, and each entry names its board
+  (`board=<id>`). Entries with no board are your own board's.
+- Keep the projects' budgets apart: each board's limits are in its own
+  `board.json`.
+
 ## Budgets and limits
 
 - The board's limits are in `.board/board.json` under `director`:

@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,11 +180,20 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		if err != nil {
 			return nil, err
 		}
-		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, []string{filepath.Join(root, board.Dir)}, map[string]string{
+		projects, dirs := d.projects(ctx, b)
+		env := map[string]string{
 			"KANBAN_BOARD_ID": strconv.FormatInt(boardID, 10),
 			"KANBAN_API_URL":  d.cfg.APIBase,
 			"KANBAN_ACTOR":    Actor,
-		})
+		}
+		if len(projects) > 0 {
+			ids := make([]string, len(projects))
+			for i, p := range projects {
+				ids[i] = strconv.FormatInt(p.ID, 10)
+			}
+			env["KANBAN_PROJECT_BOARDS"] = strings.Join(ids, ",")
+		}
+		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env)
 		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
 			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
 		}
@@ -298,6 +308,29 @@ func (d *Director) Sandbox(boardID int64) *sandbox.Sandbox {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.sbs[boardID]
+}
+
+// SandboxFor is the sandbox a director job for the board runs in: the board's
+// own director's, or, when that isn't running, that of the repo-root director
+// running the board as one of its projects. Nil when neither runs.
+func (d *Director) SandboxFor(ctx context.Context, boardID int64) *sandbox.Sandbox {
+	if sb := d.Sandbox(boardID); sb != nil {
+		return sb
+	}
+	b, err := d.cfg.Store.GetBoard(ctx, boardID)
+	if err != nil || b.ProjectDir == "" {
+		return nil
+	}
+	all, err := d.cfg.Store.ListBoards(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, o := range all {
+		if o.RepoPath == b.RepoPath && o.ProjectDir == "" && o.Kind == "" {
+			return d.Sandbox(o.ID)
+		}
+	}
+	return nil
 }
 
 // Limits returns the board's director limits from its board.json.
@@ -487,4 +520,36 @@ func (d *Director) SetAgent(ctx context.Context, boardID int64, agent string) (*
 		return d.Start(ctx, boardID)
 	}
 	return d.published(ctx, boardID)
+}
+
+// projects are the other boards a repo-root board's director runs: those on
+// the same repo under a project directory, as in a monorepo. It returns them
+// with the board directories its sandbox may write. A board under a project
+// directory runs only itself.
+func (d *Director) projects(ctx context.Context, b *db.Board) ([]db.Board, []string) {
+	if b.ProjectDir != "" || b.RepoPath == "" {
+		return nil, nil
+	}
+	all, err := d.cfg.Store.ListBoards(ctx)
+	if err != nil {
+		log.Printf("director: board %d: list boards: %v", b.ID, err)
+		return nil, nil
+	}
+	var out []db.Board
+	var dirs []string
+	for _, o := range all {
+		if o.ID == b.ID || o.RepoPath != b.RepoPath || o.ProjectDir == "" {
+			continue
+		}
+		root := filesync.Root(&o)
+		if root == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, board.Dir)); err != nil {
+			continue
+		}
+		out = append(out, o)
+		dirs = append(dirs, filepath.Join(root, board.Dir))
+	}
+	return out, dirs
 }

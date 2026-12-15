@@ -7,13 +7,16 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Activity mirrors activity.Entry: one thing that happened on a board.
 type Activity struct {
-	Seq       int64     `json:"seq"`
+	Seq int64 `json:"seq"`
+	// BoardID is set when the wait covered several boards.
+	BoardID   int64     `json:"board_id,omitempty"`
 	At        time.Time `json:"at"`
 	Kind      string    `json:"kind"`
 	Slug      string    `json:"slug,omitempty"`
@@ -28,6 +31,8 @@ type Activity struct {
 // WaitArgs says what Wait waits for.
 type WaitArgs struct {
 	BoardID int64
+	// Also adds boards to wait on, for a director that runs several.
+	Also []int64
 	// Consumer names the waiter: each consumer gets every entry once.
 	Consumer  string
 	Kinds     []string
@@ -45,6 +50,13 @@ func (c *Client) Wait(ctx context.Context, a WaitArgs) ([]Activity, error) {
 	}
 	if a.SkipActor != "" {
 		q.Set("skip_actor", a.SkipActor)
+	}
+	if len(a.Also) > 0 {
+		ids := make([]string, len(a.Also))
+		for i, id := range a.Also {
+			ids[i] = strconv.FormatInt(id, 10)
+		}
+		q.Set("also", strings.Join(ids, ","))
 	}
 	for {
 		raw, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/wait?%s", a.BoardID, q.Encode()), nil, http.StatusOK)

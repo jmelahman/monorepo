@@ -31,7 +31,9 @@ const (
 
 // Entry is one thing that happened on a board.
 type Entry struct {
-	Seq       int64     `json:"seq"`
+	Seq int64 `json:"seq"`
+	// BoardID is set on entries a wait over several boards returns.
+	BoardID   int64     `json:"board_id,omitempty"`
 	At        time.Time `json:"at"`
 	Kind      string    `json:"kind"`
 	Slug      string    `json:"slug,omitempty"`
@@ -163,30 +165,51 @@ func (f *Feed) Attribute(sessionID int64, actor string) {
 // ctx's error). A consumer's first wait starts from Mark, or from now. Entries
 // the filter drops count as seen; those it returns count once Commit says so.
 func (f *Feed) Wait(ctx context.Context, boardID int64, consumer string, filter Filter) ([]Entry, error) {
-	key := cursorKey{boardID, consumer}
+	out, err := f.WaitBoards(ctx, []int64{boardID}, consumer, filter)
+	for i := range out {
+		out[i].BoardID = 0
+	}
+	return out, err
+}
+
+// WaitBoards is Wait over several boards at once, for a director that runs
+// more than one: it returns as soon as any has something, each entry naming
+// its board, in the order they happened. Commit each board's entries.
+func (f *Feed) WaitBoards(ctx context.Context, boardIDs []int64, consumer string, filter Filter) ([]Entry, error) {
+	cur := make(map[int64]int64, len(boardIDs))
 	f.mu.Lock()
-	cur, ok := f.cursors[key]
-	if !ok {
-		cur = f.seq
-		f.cursors[key] = cur
+	for _, b := range boardIDs {
+		key := cursorKey{b, consumer}
+		c, ok := f.cursors[key]
+		if !ok {
+			c = f.seq
+			f.cursors[key] = c
+		}
+		cur[b] = c
 	}
 	f.mu.Unlock()
 	for {
 		f.mu.Lock()
 		var out []Entry
-		for _, e := range f.boards[boardID] {
-			if e.Seq > cur && filter.match(e) {
-				out = append(out, e)
+		for _, b := range boardIDs {
+			for _, e := range f.boards[b] {
+				if e.Seq > cur[b] && filter.match(e) {
+					e.BoardID = b
+					out = append(out, e)
+				}
 			}
 		}
 		latest := f.seq
 		changed := f.changed
 		if len(out) > 0 {
 			f.mu.Unlock()
+			slices.SortFunc(out, func(a, b Entry) int { return int(a.Seq - b.Seq) })
 			return out, nil
 		}
-		cur = latest
-		f.cursors[key] = latest
+		for _, b := range boardIDs {
+			cur[b] = latest
+			f.cursors[cursorKey{b, consumer}] = latest
+		}
 		f.mu.Unlock()
 		select {
 		case <-ctx.Done():
