@@ -1,7 +1,7 @@
 {
   "title": "Gulls and birds look real and fly where they belong, island by island",
-  "column": "Backlog",
-  "rank": 9,
+  "column": "In Progress",
+  "rank": 4,
   "lane": "Life",
   "labels": [
     "Life"
@@ -14,8 +14,15 @@
       "actor": "director",
       "kind": "created",
       "to": "Backlog"
+    },
+    {
+      "at": "2026-12-15T03:08:17Z",
+      "actor": "director",
+      "kind": "moved",
+      "from": "Backlog",
+      "to": "In Progress"
     }
   ],
   "created": "2026-12-15T02:52:29Z",
-  "updated": "2026-12-15T02:52:29Z"
+  "updated": "2026-12-15T03:08:17Z"
 }
