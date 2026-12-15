@@ -2,8 +2,9 @@
 
 @layer base {
   input[type="checkbox"],
-  input[type="radio"] {
-    accent-color: var(--color-accent-700);
+  input[type="radio"],
+  input[type="range"] {
+    accent-color: var(--color-primary-bg);
   }
 
   button:not(:disabled),
@@ -18,31 +19,48 @@
    * excluded.
    */
   :focus-visible:not([data-terminal], [data-terminal] *) {
-    outline: 2px solid var(--color-accent-500);
+    outline: 2px solid var(--color-fg);
     outline-offset: 2px;
   }
 }
 
 /*
- * Theme tokens. The same utility name (e.g. bg-surface, text-fg, ring-accent-500)
- * resolves to different colors depending on data-theme / data-contrast on <html>.
- * See useThemeMode, useContrast, useAccent hooks.
+ * Theme tokens. The approved Studio look is black (#000), off-white text,
+ * IBM Plex Sans & Mono, square corners, 1px #262626 rules, and white primary
+ * buttons. Light theme stays available via data-theme="light".
  */
 @theme {
-  --color-bg: #09090b;
-  --color-surface: #18181b;
-  --color-surface-2: #27272a;
-  --color-surface-3: #3f3f46;
-  --color-surface-4: #52525b;
-  --color-fg: #f4f4f5;
-  --color-fg-muted: #acacb4;
-  --color-border: #3f3f46;
+  --font-sans: "IBM Plex Sans", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+
+  --color-bg: #000000;
+  --color-surface: #0e0e0e;
+  --color-surface-2: #161616;
+  --color-surface-3: #262626;
+  --color-surface-4: #4a4a4a;
+  --color-fg: #ffffff;
+  --color-fg-soft: #d4d4d8;
+  --color-fg-muted: #a1a1aa;
+  --color-fg-dim: #8a8a93;
+  --color-border: #262626;
+  --color-border-strong: #4a4a4a;
+  --color-primary-bg: #f4f4f5;
+  --color-primary-fg: #0a0a0a;
+  --color-primary-hover: #ffffff;
   --color-danger: #f87171;
   --color-danger-bg: rgb(69 10 10 / 0.95);
   --color-danger-border: #b91c1c;
-  --color-accent-500: oklch(63.7% 0.237 25.331);
-  --color-accent-600: oklch(57.7% 0.245 27.325);
-  --color-accent-700: oklch(50.5% 0.213 27.518);
+  --color-accent-500: #ffffff;
+  --color-accent-600: #f4f4f5;
+  --color-accent-700: #e4e4e7;
 
   /*
    * Semantic status colors. Text-safe against bg/surface in every theme and
@@ -53,14 +71,14 @@
    *   attention needs the user (awaiting permission)
    *   merged    PR merged (GitHub's convention)
    */
-  --color-success: #34d399;
+  --color-success: #86efac;
   --color-warning: #fbbf24;
-  --color-info: #38bdf8;
+  --color-info: #7dd3fc;
   --color-attention: #facc15;
   --color-merged: #c084fc;
   --color-success-bg: rgb(2 44 34 / 0.95);
   --color-success-border: #047857;
-  --color-success-fg: #d1fae5;
+  --color-success-fg: #dcfce7;
   --color-warning-bg: rgb(69 26 3 / 0.6);
   --color-warning-border: #b45309;
   --color-warning-fg: #fde68a;
@@ -87,9 +105,15 @@
   --color-surface-2: #f4f4f5;
   --color-surface-3: #e4e4e7;
   --color-surface-4: #d4d4d8;
-  --color-fg: #18181b;
-  --color-fg-muted: #62626b;
-  --color-border: #e4e4e7;
+  --color-fg: #0a0a0a;
+  --color-fg-soft: #27272a;
+  --color-fg-muted: #52525b;
+  --color-fg-dim: #71717a;
+  --color-border: #d4d4d8;
+  --color-border-strong: #a1a1aa;
+  --color-primary-bg: #0a0a0a;
+  --color-primary-fg: #ffffff;
+  --color-primary-hover: #27272a;
   --color-danger: #b91c1c;
   --color-danger-bg: #fee2e2;
   --color-danger-border: #dc2626;
@@ -222,6 +246,8 @@ body {
   overflow: hidden;
   background-color: var(--color-bg);
   color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
 }
 
 /*

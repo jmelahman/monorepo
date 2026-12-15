@@ -24,7 +24,11 @@ export function FormInput({
   className,
   ...props
 }: InputHTMLAttributes<HTMLInputElement> & { mono?: boolean }) {
-  const cls = ["rounded bg-surface px-2 py-1", mono && "font-mono", className]
+  const cls = [
+    "border border-border-strong bg-bg px-2.5 py-1.5 text-fg",
+    mono && "font-mono",
+    className,
+  ]
     .filter(Boolean)
     .join(" ");
   return <input className={cls} {...props} />;

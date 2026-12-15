@@ -6,17 +6,20 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Kanban" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Kanban</title>
+    <title>Studio</title>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+    />
     <script>
       (function () {
         try {
-          var m = localStorage.getItem("kanban.themeMode") || "system";
+          var m = localStorage.getItem("kanban.themeMode") || "dark";
           var c = localStorage.getItem("kanban.contrast") || "normal";
           var a = localStorage.getItem("kanban.accent") || "red";
           var dark =
