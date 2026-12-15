@@ -1,62 +1,37 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Board } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { fetchBoardStructure, openTicketRequestStore, useScalarStore } from "@/store";
+import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
 import {
   DirectorAgentSwitch,
   DirectorPanel,
   type LocalDirectorEntry,
   useInbox,
 } from "./DirectorDrawer";
-import { BoardTree } from "./Overview/BoardTree";
-import { NewTicketModal } from "./Overview/NewTicketModal";
 import { Overview } from "./Overview/Overview";
 import { SessionView } from "./SessionView";
+import {
+  directorBoard,
+  directors,
+  projectBoardsFor,
+  projectLabel,
+  readJSON,
+  writeJSON,
+} from "./studioHelpers";
+import { StudioOverview } from "./StudioOverview";
 
 const DIRECTOR_OPEN_KEY = "studio.director.open";
 const DIRECTOR_BOARD_KEY = "studio.director.board";
 const ACTIVE_KEY = "studio.active";
+const DOCK_KEY = "studio.ticket.dock";
 
 type Active = { boardId: number; ticketId: number };
+type DockMode = "right" | "below";
 
-function readJSON<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw == null ? fallback : (JSON.parse(raw) as T);
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJSON(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore
-  }
-}
-
-// directors are the boards that run a director: each repo's root board, which
-// also runs the boards in that repo's project directories, or each board of a
-// repo that has no root board.
-function directors(boards: Board[]): Board[] {
-  const withRepo = boards.filter((b) => b.repo_path);
-  return withRepo.filter(
-    (b) => !b.project_dir || !withRepo.some((o) => o.repo_path === b.repo_path && !o.project_dir),
-  );
-}
-
-// directorBoard picks whose director the studio talks to: the one the user
-// chose, else a repo-root board (the monorepo's), else the first.
-function directorBoard(all: Board[], chosen: number | null): Board | null {
-  return all.find((b) => b.id === chosen) ?? all.find((b) => !b.project_dir) ?? all[0] ?? null;
-}
-
-// Studio is the main desktop view in three panels: the director, an overview
-// of every board's tickets, and the ticket being worked on with its agent,
-// terminal, diff, tasks and info. The director collapses to a strip.
+// Studio is the main desktop view in three panels: overview on the left,
+// ticket panel beside or below it, and the director pane on the far right edge.
 export function Studio({
   chosenDirector,
   onChooseDirector,
@@ -88,6 +63,7 @@ function DesktopStudio({
 }) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [dirOpen, setDirOpen] = useState(() => readJSON(DIRECTOR_OPEN_KEY, true));
+  const [dock, setDock] = useState<DockMode>(() => readJSON<DockMode>(DOCK_KEY, "right"));
   const [localChosen, setLocalChosen] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
   );
@@ -97,14 +73,97 @@ function DesktopStudio({
     onChooseDirector?.(id);
   };
   const [active, setActive] = useState<Active | null>(() => readJSON(ACTIVE_KEY, null));
-  const [newTicketOpen, setNewTicketOpen] = useState(false);
+  const [requestedTab, setRequestedTab] = useState<{
+    ticketId: number;
+    tab: "info" | "agent";
+    openLab: boolean;
+    seq: number;
+  } | null>(null);
 
   useEffect(() => writeJSON(DIRECTOR_OPEN_KEY, dirOpen), [dirOpen]);
   useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosen), [chosen]);
   useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
+  useEffect(() => writeJSON(DOCK_KEY, dock), [dock]);
 
+  const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
+  const withDirector = useMemo(() => directors(boards), [boards]);
+  const director = useMemo(() => directorBoard(withDirector, chosen), [withDirector, chosen]);
+  const projectBoards = useMemo(() => projectBoardsFor(boards, director), [boards, director]);
+
+  const inboxQ = useInbox(director?.id ?? 0, dirOpen);
+  const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
+  const waitingSlugs = useMemo(() => new Set(inbox.map((q) => q.slug)), [inbox]);
+
+  const labsQueries = useQueries({
+    queries: projectBoards.map((b) => ({
+      queryKey: queryKeys.labs(b.id),
+      queryFn: () => api.listLabs(b.id),
+      retry: false,
+      staleTime: 30_000,
+    })),
+  });
+  const hasAnyLabs = labsQueries.some((q) => (q.data?.length ?? 0) > 0);
+
+  const structures = useQueries({
+    queries: projectBoards.map((b) => ({
+      queryKey: queryKeys.board(b.id),
+      queryFn: () => fetchBoardStructure(b.id),
+    })),
+  });
+
+  const findTicketBySlug = useCallback(
+    (slug: string): Active | null => {
+      for (let i = 0; i < projectBoards.length; i++) {
+        const st = structures[i]?.data;
+        if (!st) continue;
+        for (const ids of Object.values(st.ticketIdsByColumn)) {
+          for (const tid of ids) {
+            const t = ticketStore.get(tid);
+            if (t?.slug === slug) {
+              return { boardId: projectBoards[i].id, ticketId: tid };
+            }
+          }
+        }
+      }
+      return null;
+    },
+    [projectBoards, structures],
+  );
+
+  const selectTicket = useCallback(
+    (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => {
+      setActive({ boardId, ticketId });
+      if (opts?.tab) {
+        setRequestedTab((prev) => ({
+          ticketId,
+          tab: opts.tab!,
+          openLab: !!opts.openLab,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      }
+    },
+    [],
+  );
+
+  const focusTicketBySlug = useCallback(
+    (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => {
+      const match = findTicketBySlug(slug);
+      if (match) {
+        selectTicket(match.boardId, match.ticketId, opts);
+      }
+    },
+    [findTicketBySlug, selectTicket],
+  );
+
+  // Header "N waiting" button opens the director and selects the first waiting ticket.
   useEffect(() => {
-    if (waitingSignal > 0) setDirOpen(true);
+    if (waitingSignal <= 0) return;
+    setDirOpen(true);
+    const first = inbox[0];
+    if (first) {
+      focusTicketBySlug(first.slug, { tab: "info", openLab: false });
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [waitingSignal]);
 
   // A tapped notification asks for a ticket.
@@ -115,40 +174,49 @@ function DesktopStudio({
     openTicketRequestStore.set(null);
   }, [openRequest]);
 
-  const boards = boardsQ.data ?? [];
-  const withDirector = directors(boards);
-  const director = directorBoard(withDirector, chosen);
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
-  const openIds = useMemo(() => new Set(shown ? [shown.ticketId] : []), [shown]);
+  const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
+  const isDockedRight = dock === "right";
 
   return (
     <div className="flex h-full min-w-0 bg-bg">
-      <aside
-        aria-label="Overview"
-        className="flex h-full w-[360px] shrink-0 flex-col border-r border-border bg-bg"
-      >
-        <BoardTree
-          onOpenTicket={(boardId, ticketId) => setActive({ boardId, ticketId })}
-          openTicketIds={openIds}
-          onNewTicket={() => setNewTicketOpen(true)}
-          repo={director?.project_dir === "" ? director : null}
-        />
-      </aside>
-      <section aria-label="Ticket" className="min-w-0 flex-1 bg-bg">
-        {shown ? (
-          <TicketPane
-            key={`${shown.boardId}:${shown.ticketId}`}
-            boardId={shown.boardId}
-            ticketId={shown.ticketId}
-            onClose={() => setActive(null)}
+      <div className={`flex min-h-0 min-w-0 flex-1 ${isDockedRight ? "flex-row" : "flex-col"}`}>
+        <nav
+          aria-label="Overview"
+          className={`flex min-h-0 flex-col bg-bg ${
+            shown && isDockedRight ? "w-[360px] shrink-0 border-r border-border" : "min-w-0 flex-1"
+          }`}
+        >
+          <StudioOverview
+            boards={projectBoards}
+            director={director}
+            waitingSlugs={waitingSlugs}
+            selectedTicketId={shown?.ticketId ?? null}
+            onSelectTicket={selectTicket}
           />
-        ) : (
-          <div className="flex h-full items-center justify-center text-sm text-fg-muted">
-            Pick a ticket from the overview.
-          </div>
+        </nav>
+
+        {shown && (
+          <section
+            aria-label="Ticket"
+            className={`flex min-h-0 min-w-0 flex-col bg-bg ${
+              isDockedRight ? "flex-1" : "h-[420px] shrink-0 border-t border-border"
+            }`}
+          >
+            <TicketPane
+              key={`${shown.boardId}:${shown.ticketId}`}
+              boardId={shown.boardId}
+              ticketId={shown.ticketId}
+              projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
+              dock={dock}
+              onToggleDock={() => setDock((d) => (d === "right" ? "below" : "right"))}
+              onClose={() => setActive(null)}
+            />
+          </section>
         )}
-      </section>
+      </div>
+
       {director && (
         <DirectorColumn
           director={director}
@@ -156,13 +224,8 @@ function DesktopStudio({
           open={dirOpen}
           onOpenChange={setDirOpen}
           onChoose={setChosen}
-        />
-      )}
-      {newTicketOpen && (
-        <NewTicketModal
-          defaultBoardId={shown?.boardId ?? null}
-          onClose={() => setNewTicketOpen(false)}
-          onCreated={(ticketId, boardId) => setActive({ boardId, ticketId })}
+          onFocusTicket={focusTicketBySlug}
+          hasLabs={hasAnyLabs}
         />
       )}
     </div>
@@ -176,12 +239,16 @@ function DirectorColumn({
   open,
   onOpenChange,
   onChoose,
+  onFocusTicket,
+  hasLabs,
 }: {
   director: Board;
   withDirector: Board[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChoose: (id: number) => void;
+  onFocusTicket: (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => void;
+  hasLabs: boolean;
 }) {
   const waiting = useInbox(director.id, open).data?.length ?? 0;
   const [localLog, setLocalLog] = useState<LocalDirectorEntry[]>([]);
@@ -240,7 +307,13 @@ function DirectorColumn({
           Hide
         </button>
       </div>
-      <DirectorPanel boardId={director.id} localLog={localLog} onAppendLog={appendLog} />
+      <DirectorPanel
+        boardId={director.id}
+        localLog={localLog}
+        onAppendLog={appendLog}
+        onFocusTicket={onFocusTicket}
+        hasLabs={hasLabs}
+      />
     </aside>
   );
 }
@@ -266,10 +339,16 @@ function DirectorStrip({ waiting, onOpen }: { waiting: number; onOpen: () => voi
 function TicketPane({
   boardId,
   ticketId,
+  projectName,
+  dock,
+  onToggleDock,
   onClose,
 }: {
   boardId: number;
   ticketId: number;
+  projectName: string;
+  dock: DockMode;
+  onToggleDock: () => void;
   onClose: () => void;
 }) {
   const boardQ = useQuery({
@@ -293,6 +372,16 @@ function TicketPane({
       syncConfig={s.sync_config}
       sessionIdByTicket={s.sessionIdByTicket}
       onClose={onClose}
+      headerExtras={
+        <button
+          type="button"
+          onClick={onToggleDock}
+          title={projectName ? `${projectName}: toggle dock` : "Toggle dock"}
+          className="font-mono text-[12px] text-fg-muted hover:text-fg"
+        >
+          {dock === "right" ? "Dock below" : "Dock right"}
+        </button>
+      }
     />
   );
 }
