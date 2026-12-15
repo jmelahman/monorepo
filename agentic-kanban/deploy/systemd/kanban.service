@@ -9,6 +9,8 @@
 # binary while ~/.local/bin stays read-only, run scripts/migrate-server-bin.sh
 # once to copy kanban-server into $KANBAN_DATA_DIR/bin/kanban-server and write
 # a drop-in setting Environment=KANBAN_SERVER_BIN=... .
+# The flake's home-manager module (nix/hm-module.nix) renders the same unit;
+# keep the two in step.
 [Unit]
 Description=kanban server
 

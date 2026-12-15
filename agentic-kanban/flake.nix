@@ -1,0 +1,50 @@
+{
+  description = "agentic-kanban: the kanban server with its web UI embedded, plus a home-manager service";
+
+  # Pinned on its own rather than following ../nixos: go.mod sets the minimum Go
+  # version, and the package builds with this lock's Go toolchain.
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Only for `nix flake check`; a consumer can point it at its own copy with
+    # `inputs.agentic-kanban.inputs.home-manager.follows = "home-manager"`.
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      home-manager,
+    }:
+    let
+      # The web dependencies are a fixed-output derivation, and bun installs
+      # platform-specific native packages (rolldown, oxlint, tailwind), so its
+      # hash holds for this system only. Add a system with its own hash.
+      systems = [ "x86_64-linux" ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+    in
+    {
+      packages = forAllSystems (pkgs: rec {
+        kanban = pkgs.callPackage ./nix/package.nix {
+          version = self.shortRev or self.dirtyShortRev or "dev";
+        };
+        default = kanban;
+      });
+
+      homeManagerModules = rec {
+        kanban = import ./nix/hm-module.nix { inherit self; };
+        default = kanban;
+      };
+
+      # `nix flake check` renders the module's unit with real home-manager and
+      # checks it against the directives of deploy/systemd/kanban.service.
+      checks = forAllSystems (pkgs: {
+        hm-module = import ./nix/hm-module-check.nix { inherit pkgs self home-manager; };
+      });
+
+      formatter = forAllSystems (pkgs: pkgs.nixfmt);
+    };
+}

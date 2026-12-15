@@ -14,6 +14,56 @@ This puts `kanban` in `~/.local/bin`. Make sure that directory is on your `PATH`
 
 Sessions run in [bubblewrap](https://github.com/containers/bubblewrap) sandboxes, so the machine running `kanban serve` needs `bwrap` on its `PATH` (Linux only). To run a project's sessions in its nix devShell, it also needs `nix`.
 
+## With Nix
+
+The repository is a flake. Its `kanban` package builds the binary with the web UI embedded, and installs the man pages and shell completions with it:
+
+```sh
+nix run github:jmelahman/agentic-kanban -- serve
+nix profile add github:jmelahman/agentic-kanban
+```
+
+The package is built for `x86_64-linux`.
+
+### As a home-manager service
+
+The flake's `homeManagerModules.default` runs `kanban serve` as a systemd user service, like `deploy/systemd/kanban.service` below. Add the flake as an input and import the module:
+
+```nix
+# flake.nix
+inputs.agentic-kanban = {
+  url = "github:jmelahman/agentic-kanban";
+  inputs.home-manager.follows = "home-manager";
+};
+
+# home-manager configuration
+{ inputs, ... }:
+{
+  imports = [ inputs.agentic-kanban.homeManagerModules.default ];
+  services.kanban = {
+    enable = true;
+    # Sessions need bwrap, nix and your agent CLIs on PATH.
+    environment = {
+      SSH_AUTH_SOCK = "%t/ssh-agent";
+      PATH = "%h/.local/bin:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+    };
+  };
+}
+```
+
+| Option | Default | |
+|--------|---------|---|
+| `services.kanban.enable` | `false` | Install `kanban` and run the `kanban` user service. |
+| `services.kanban.package` | the flake's `kanban` | The package to run. |
+| `services.kanban.addr` | `127.0.0.1:7474` | `--addr`. Keep it on loopback: kanban has no login. |
+| `services.kanban.dataDir` | `$XDG_DATA_HOME/kanban` | `KANBAN_DATA_DIR`. |
+| `services.kanban.environment` | `{ }` | Extra variables. systemd specifiers such as `%h` and `%t` are expanded. |
+| `services.kanban.extraArgs` | `[ ]` | Extra `kanban serve` arguments. |
+
+This service runs the package from the Nix store, so update it by updating the flake input. [`kanban server deploy`](/reference/cli#server) swaps `$KANBAN_SERVER_BIN`, which this service doesn't run.
+
+The flake pins its own nixpkgs, because `go.mod` needs a recent Go. Don't make its `nixpkgs` input follow yours unless yours has that Go version.
+
 ## As a systemd user service
 
 `deploy/systemd/kanban.service` runs `kanban serve` on loopback as your user:

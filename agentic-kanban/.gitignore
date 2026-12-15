@@ -66,6 +66,8 @@ __pycache__/
 # release artifacts
 /kanban
 /man/
+# nix build
+/result
 
 # Data of the "Kanban Backend" dev task
 /.dev-data/

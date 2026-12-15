@@ -63,6 +63,10 @@ ad-hoc.
 - `main.go`, `cmd/`, `internal/` — Go server and CLI subcommands.
 - `web/` — Vite + React 19 + Tailwind 4 frontend.
 - `desktop/` — Linux Electron client for a running server; holds no server code.
+- `flake.nix`, `nix/` — Nix package (`nix build .#kanban`) and home-manager
+  module. Changing `web/bun.lock` or `go.sum` changes the fixed-output hashes
+  in `nix/package.nix` (`outputHash`, `vendorHash`): rebuild and copy the
+  `got:` hash. `nix flake check` renders the module's unit.
 - `docs/` — VitePress site (`guide/`, `reference/{api,cli}.md`).
 - `.config/kanban/config.toml` — this repo's board, merge rules, and task
   label → port map.
