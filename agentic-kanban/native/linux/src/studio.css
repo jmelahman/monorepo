@@ -38,7 +38,7 @@ window.background,
 }
 
 .text-tool {
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .text-diff-add {
@@ -64,7 +64,7 @@ window.background,
 /* Top bar */
 .top-bar {
   background-color: #000000;
-  border-bottom: 1px solid rgba(125, 211, 252, 0.35);
+  border-bottom: 1px solid alpha(@studio_accent, 0.35);
   padding: 0 20px;
   min-height: 46px;
 }
@@ -89,8 +89,8 @@ window.background,
 }
 
 .top-tab.active {
-  color: #7dd3fc;
-  border-bottom-color: #7dd3fc;
+  color: @studio_accent;
+  border-bottom-color: @studio_accent;
 }
 
 .top-bar-btn {
@@ -105,12 +105,12 @@ window.background,
 }
 
 .top-bar-btn:hover {
-  color: #7dd3fc;
+  color: @studio_accent;
   background-color: transparent;
 }
 
 .top-bar-waiting {
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .top-bar-waiting-empty {
@@ -179,7 +179,7 @@ window.background,
 
 .studio-btn:hover {
   background-color: #262626;
-  border-color: #7dd3fc;
+  border-color: @studio_accent;
 }
 
 .studio-btn:disabled {
@@ -192,9 +192,9 @@ window.background,
   font-size: 15px;
   font-weight: 500;
   color: #000000;
-  background-color: #7dd3fc;
+  background-color: @studio_accent;
   background-image: none;
-  border: 1px solid #7dd3fc;
+  border: 1px solid @studio_accent;
   border-radius: 0;
   padding: 6px 12px;
   min-height: 0;
@@ -202,8 +202,8 @@ window.background,
 }
 
 .studio-btn-primary:hover {
-  background-color: #bae6fd;
-  border-color: #bae6fd;
+  background-color: @studio_accent_hover;
+  border-color: @studio_accent_hover;
 }
 
 .studio-btn-primary:disabled {
@@ -224,7 +224,7 @@ window.background,
 }
 
 .studio-btn-quiet:hover {
-  color: #7dd3fc;
+  color: @studio_accent;
   background-color: transparent;
 }
 
@@ -250,17 +250,17 @@ window.background,
 
 .driver-chip > button:hover {
   background-color: #161616;
-  border-color: #7dd3fc;
+  border-color: @studio_accent;
 }
 
 button:focus-visible {
-  outline: 2px solid #7dd3fc;
+  outline: 2px solid @studio_accent;
   outline-offset: 2px;
 }
 
 /* Main section switch (top bar) */
 .view-toggle {
-  border: 1px solid rgba(125, 211, 252, 0.45);
+  border: 1px solid alpha(@studio_accent, 0.45);
 }
 
 .view-toggle-btn {
@@ -283,7 +283,7 @@ button:focus-visible {
 
 .view-toggle-btn.active {
   color: #000000;
-  background-color: #7dd3fc;
+  background-color: @studio_accent;
 }
 
 /* Panes & borders */
@@ -298,7 +298,7 @@ button:focus-visible {
 
 .pane-director-strip {
   background-color: #000000;
-  border-top: 1px solid rgba(125, 211, 252, 0.35);
+  border-top: 1px solid alpha(@studio_accent, 0.35);
 }
 
 .director-strip-btn {
@@ -334,12 +334,12 @@ button:focus-visible {
 .pane-header-director {
   min-height: 38px;
   padding: 0 16px 0 20px;
-  border-top: 1px solid rgba(125, 211, 252, 0.35);
+  border-top: 1px solid alpha(@studio_accent, 0.35);
 }
 
 .pane-header-director .section-label-white,
 .pane-director-strip .section-label-white {
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 /* Board view */
@@ -377,8 +377,8 @@ button:focus-visible {
 
 .board-card-selected,
 .board-card-selected:hover {
-  background-color: rgba(125, 211, 252, 0.10);
-  border-color: #7dd3fc;
+  background-color: alpha(@studio_accent, 0.10);
+  border-color: @studio_accent;
   color: #ffffff;
 }
 
@@ -444,8 +444,8 @@ button:focus-visible {
 }
 
 .overview-filter-link.active {
-  color: #7dd3fc;
-  border-bottom-color: #7dd3fc;
+  color: @studio_accent;
+  border-bottom-color: @studio_accent;
 }
 
 .overview-filter-dropdown > button {
@@ -460,14 +460,14 @@ button:focus-visible {
 
 .overview-filter-dropdown > button:hover {
   background-color: #161616;
-  border-color: #7dd3fc;
+  border-color: @studio_accent;
 }
 
 .board-group-header {
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0.8px;
-  color: #7dd3fc;
+  color: @studio_accent;
   padding: 14px 16px 2px 16px;
 }
 
@@ -495,23 +495,23 @@ button:focus-visible {
 }
 
 .ticket-row-selected {
-  background-color: rgba(125, 211, 252, 0.12);
-  color: #7dd3fc;
-  border-left: 3px solid #7dd3fc;
+  background-color: alpha(@studio_accent, 0.12);
+  color: @studio_accent;
+  border-left: 3px solid @studio_accent;
   padding-left: 37px;
 }
 
 .ticket-row-selected:hover {
-  background-color: rgba(125, 211, 252, 0.16);
-  color: #7dd3fc;
-  border-left: 3px solid #7dd3fc;
+  background-color: alpha(@studio_accent, 0.16);
+  color: @studio_accent;
+  border-left: 3px solid @studio_accent;
   padding-left: 37px;
 }
 
 .ticket-flag-waiting {
   font-size: 13px;
   font-weight: 500;
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .ticket-flag-attention {
@@ -523,7 +523,7 @@ button:focus-visible {
 .ticket-flag-review {
   font-size: 13px;
   font-weight: 500;
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .ticket-flag-session {
@@ -582,8 +582,8 @@ button:focus-visible {
 }
 
 .ticket-tab.active {
-  color: #7dd3fc;
-  border-bottom-color: #7dd3fc;
+  color: @studio_accent;
+  border-bottom-color: @studio_accent;
 }
 
 .ticket-agent-bar {
@@ -599,7 +599,7 @@ button:focus-visible {
 .ticket-h2 {
   font-size: 13px;
   letter-spacing: 0.8px;
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .ticket-changed-text {
@@ -622,8 +622,8 @@ button:focus-visible {
 }
 
 .still-toggle.active {
-  color: #7dd3fc;
-  border-color: #7dd3fc;
+  color: @studio_accent;
+  border-color: @studio_accent;
 }
 
 .ticket-note-card {
@@ -698,7 +698,7 @@ button:focus-visible {
 }
 
 .task-meta-running {
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .task-meta-passed {
@@ -732,7 +732,7 @@ button:focus-visible {
 .studio-entry {
   font-size: 15px;
   color: #ffffff;
-  caret-color: #7dd3fc;
+  caret-color: @studio_accent;
   background-color: #0b0b0b;
   background-image: none;
   border: 1px solid #4a4a4a;
@@ -741,7 +741,7 @@ button:focus-visible {
 }
 
 .studio-entry:focus {
-  border-color: #7dd3fc;
+  border-color: @studio_accent;
 }
 
 /* Modal overlay (Settings) */
@@ -751,7 +751,7 @@ button:focus-visible {
 
 .modal-panel {
   background-color: #0e0e0e;
-  border: 1px solid rgba(125, 211, 252, 0.45);
+  border: 1px solid alpha(@studio_accent, 0.45);
   padding: 24px;
 }
 
@@ -783,8 +783,8 @@ popover row {
 popover modelbutton:hover,
 popover row:hover,
 popover row:selected {
-  background-color: rgba(125, 211, 252, 0.14);
-  color: #7dd3fc;
+  background-color: alpha(@studio_accent, 0.14);
+  color: @studio_accent;
 }
 
 /* Scrollbars — minimal dark flat */
@@ -850,7 +850,7 @@ separator {
 }
 
 .studio-spin > button:hover {
-  color: #7dd3fc;
+  color: @studio_accent;
 }
 
 .modal-panel switch {
@@ -859,8 +859,8 @@ separator {
 }
 
 .modal-panel switch:checked {
-  background-color: #7dd3fc;
-  border-color: #7dd3fc;
+  background-color: @studio_accent;
+  border-color: @studio_accent;
 }
 
 .modal-panel switch > slider {
@@ -955,8 +955,8 @@ separator {
 
 .progress-thumb-active,
 .progress-thumb-active:hover {
-  border-color: #7dd3fc;
-  color: #7dd3fc;
+  border-color: @studio_accent;
+  color: @studio_accent;
   background-color: #0b0b0b;
 }
 
@@ -992,9 +992,9 @@ separator {
 
 .lab-item-selected,
 .lab-item-selected:hover {
-  background-color: rgba(125, 211, 252, 0.12);
-  color: #7dd3fc;
-  border-left: 3px solid #7dd3fc;
+  background-color: alpha(@studio_accent, 0.12);
+  color: @studio_accent;
+  border-left: 3px solid @studio_accent;
   padding-left: 11px;
 }
 
@@ -1017,8 +1017,8 @@ separator {
 }
 
 .lab-checkbox check:checked {
-  background-color: #7dd3fc;
-  border-color: #7dd3fc;
+  background-color: @studio_accent;
+  border-color: @studio_accent;
   color: #000000;
 }
 
@@ -1029,7 +1029,7 @@ scale.studio-scale trough {
 }
 
 scale.studio-scale highlight {
-  background-color: #7dd3fc;
+  background-color: @studio_accent;
   min-height: 4px;
   border: 0;
 }
@@ -1044,21 +1044,21 @@ scale.studio-scale slider {
 }
 
 scale.studio-scale slider:hover {
-  background-color: #7dd3fc;
+  background-color: @studio_accent;
   border-color: #000000;
 }
 
 /* Settings overlay: Director section */
 .studio-btn.studio-btn-on {
   color: #000000;
-  background-color: #7dd3fc;
-  border-color: #7dd3fc;
+  background-color: @studio_accent;
+  border-color: @studio_accent;
   font-weight: 500;
 }
 
 .studio-btn.studio-btn-on:hover {
-  background-color: #bae6fd;
-  border-color: #bae6fd;
+  background-color: @studio_accent_hover;
+  border-color: @studio_accent_hover;
 }
 
 .settings-sub {
@@ -1084,8 +1084,8 @@ scale.studio-scale slider:hover {
 }
 
 .studio-check check:checked {
-  background-color: #7dd3fc;
-  border-color: #7dd3fc;
+  background-color: @studio_accent;
+  border-color: @studio_accent;
 }
 
 scale.studio-scale value {
@@ -1104,4 +1104,22 @@ scale.studio-scale value {
   background-color: #000000;
   color: #ffffff;
   font-size: 15px;
+}
+
+.accent-swatch {
+  background-image: none;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid #4a4a4a;
+}
+
+.accent-swatch:hover {
+  border-color: #ffffff;
+}
+
+.accent-swatch-active {
+  border: 2px solid #ffffff;
+  outline: 1px solid #000000;
+  outline-offset: -3px;
 }

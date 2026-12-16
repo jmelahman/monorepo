@@ -15,10 +15,16 @@ export const ACCENTS = [
 
 export type Accent = (typeof ACCENTS)[number];
 
+export const DEFAULT_ACCENT: Accent = "blue";
+
+export function parseAccent(raw: string | null): Accent {
+  return raw && (ACCENTS as readonly string[]).includes(raw) ? (raw as Accent) : DEFAULT_ACCENT;
+}
+
 const { use, set } = makePreferenceHook<Accent>({
   key: "kanban.accent",
   event: "kanban:accent",
-  parse: (raw) => (raw && (ACCENTS as readonly string[]).includes(raw) ? (raw as Accent) : "blue"),
+  parse: parseAccent,
   apply: (value) => {
     document.documentElement.dataset.accent = value;
   },

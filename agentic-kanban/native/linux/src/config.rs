@@ -1,4 +1,5 @@
 use crate::term_theme::TerminalSettings;
+use crate::theme::Accent;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,8 @@ pub struct AppConfig {
     pub chosen_director_board_id: Option<i64>,
     #[serde(default)]
     pub terminal: TerminalSettings,
+    #[serde(default)]
+    pub accent: Accent,
     /// Height in pixels of the bottom director terminal pane, remembered
     /// across launches after the user drags its divider.
     #[serde(default)]
@@ -115,11 +118,17 @@ mod tests {
                 foreground: Some("#ff0000".to_string()),
                 ..Default::default()
             },
+            accent: Accent::Red,
             director_height: Some(280),
         };
         cfg.save_to(&path).expect("save config");
         let loaded = AppConfig::load_from(&path);
         assert_eq!(loaded, cfg);
+
+        // Existing configs without `accent` default to sky blue.
+        let minimal: AppConfig = toml::from_str("director_height = 240\n").unwrap();
+        assert_eq!(minimal.accent, Accent::Sky);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

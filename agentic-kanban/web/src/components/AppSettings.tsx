@@ -295,8 +295,11 @@ export function AppSettings({
               />
               <span>High contrast</span>
             </label>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-fg-muted">Accent</span>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs text-fg-muted">Accent</span>
+                <span className="font-mono text-xs text-fg-dim">{ACCENT_LABELS[accent]}</span>
+              </div>
               <AccentSwatches value={accent} onChange={setAccent} />
             </div>
           </fieldset>
@@ -426,7 +429,7 @@ function AccentSwatches({ value, onChange }: { value: Accent; onChange: (v: Acce
             className={`h-7 w-7 rounded-full border border-border transition-transform duration-150 hover:scale-110 ${
               active ? "ring-2 ring-fg ring-offset-2 ring-offset-surface" : ""
             }`}
-            style={{ backgroundColor: "var(--color-accent-700)" }}
+            style={{ backgroundColor: "var(--color-accent-500)" }}
           />
         );
       })}

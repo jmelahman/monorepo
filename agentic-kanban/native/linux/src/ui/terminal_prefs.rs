@@ -4,6 +4,7 @@
 
 use super::StudioWindow;
 use crate::term_theme::{self, ConfigLocations, Rgb, TerminalSettings, TerminalSource};
+use crate::theme::Accent;
 use gtk4::gdk;
 use gtk4::prelude::*;
 use std::cell::Cell;
@@ -63,11 +64,27 @@ impl StudioWindow {
     /// Resolves the terminal style from settings and the user's terminal
     /// config, and applies it to the UI chrome and every VTE pane live.
     pub(super) fn apply_terminal_settings(&self) {
-        let settings = self.state.borrow().config.terminal.clone();
+        let (settings, accent) = {
+            let st = self.state.borrow();
+            (st.config.terminal.clone(), st.config.accent)
+        };
         let style = term_theme::resolve(&settings, &ConfigLocations::from_env());
+        crate::theme::apply_accent(accent);
         crate::theme::apply_ui_font(&style.font_family);
         self.director.terminal.apply_style(&style);
         self.style_ticket_terminals(&style);
+    }
+
+    /// Persists the chosen accent preset and applies it to the UI live.
+    fn set_accent(&self, accent: Accent) {
+        {
+            let mut st = self.state.borrow_mut();
+            st.config.accent = accent;
+            if let Err(e) = st.config.save() {
+                eprintln!("agentic-kanban: {e}");
+            }
+        }
+        crate::theme::apply_accent(accent);
     }
 
     /// Changes the terminal settings, saves them, and applies them live.
@@ -162,6 +179,61 @@ impl StudioWindow {
             .width_chars(24)
             .build();
         container.append(&row("Font family", &font_entry));
+
+        // Accent color presets: sky default, plus red, orange, amber, green, violet.
+        let initial_accent = self.state.borrow().config.accent;
+        let accent_note = gtk4::Label::builder()
+            .label(initial_accent.label())
+            .css_classes(["text-dim", "mono", "settings-row-note"])
+            .valign(gtk4::Align::Center)
+            .build();
+        let accent_swatches = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .valign(gtk4::Align::Center)
+            .build();
+        let mut swatch_buttons: Vec<(Accent, gtk4::Button)> = Vec::with_capacity(Accent::ALL.len());
+        for preset in Accent::ALL {
+            let btn = gtk4::Button::builder()
+                .tooltip_text(preset.label())
+                .valign(gtk4::Align::Center)
+                .build();
+            btn.add_css_class("accent-swatch");
+            btn.add_css_class(&preset.swatch_css_class());
+            if preset == initial_accent {
+                btn.add_css_class("accent-swatch-active");
+            }
+            accent_swatches.append(&btn);
+            swatch_buttons.push((preset, btn));
+        }
+        let accent_controls = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(10)
+            .valign(gtk4::Align::Center)
+            .build();
+        accent_controls.append(&accent_note);
+        accent_controls.append(&accent_swatches);
+        container.append(&row("Accent", &accent_controls));
+
+        let swatch_buttons = Rc::new(swatch_buttons);
+        for (preset, btn) in swatch_buttons.iter() {
+            let preset = *preset;
+            let weak = Rc::downgrade(self);
+            let all_btns = swatch_buttons.clone();
+            let accent_note = accent_note.clone();
+            btn.connect_clicked(move |_| {
+                let Some(s) = weak.upgrade() else { return };
+                s.set_accent(preset);
+                accent_note.set_label(preset.label());
+                for (p, b) in all_btns.iter() {
+                    if *p == preset {
+                        b.add_css_class("accent-swatch-active");
+                    } else {
+                        b.remove_css_class("accent-swatch-active");
+                    }
+                }
+            });
+        }
 
         let size_spin = gtk4::SpinButton::with_range(6.0, 48.0, 0.5);
         size_spin.set_digits(1);

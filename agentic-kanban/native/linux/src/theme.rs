@@ -1,4 +1,5 @@
 use gtk4::gdk;
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
 /// The Studio flat black stylesheet, matching `Studio.dc.html`.
@@ -6,8 +7,84 @@ pub const STUDIO_CSS: &str = include_str!("studio.css");
 
 const FALLBACK_UI_FONTS: [&str; 2] = ["IBM Plex Mono", "DejaVu Sans Mono"];
 
+/// Selectable UI accent color presets for Studio.
+/// Every preset is chosen for high contrast (>= 6.5:1) both as foreground text
+/// on Studio's dark surfaces (`#000000`, `#161616`) and as solid button fill
+/// behind `#000000` text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Sky,
+    Red,
+    Orange,
+    Amber,
+    Green,
+    Violet,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 6] = [
+        Accent::Sky,
+        Accent::Red,
+        Accent::Orange,
+        Accent::Amber,
+        Accent::Green,
+        Accent::Violet,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Sky => "Sky",
+            Accent::Red => "Red",
+            Accent::Orange => "Orange",
+            Accent::Amber => "Amber",
+            Accent::Green => "Green",
+            Accent::Violet => "Violet",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Accent::Sky => "sky",
+            Accent::Red => "red",
+            Accent::Orange => "orange",
+            Accent::Amber => "amber",
+            Accent::Green => "green",
+            Accent::Violet => "violet",
+        }
+    }
+
+    pub fn hex(self) -> &'static str {
+        match self {
+            Accent::Sky => "#7dd3fc",
+            Accent::Red => "#f87171",
+            Accent::Orange => "#fb923c",
+            Accent::Amber => "#fbbf24",
+            Accent::Green => "#4ade80",
+            Accent::Violet => "#a78bfa",
+        }
+    }
+
+    pub fn hover_hex(self) -> &'static str {
+        match self {
+            Accent::Sky => "#bae6fd",
+            Accent::Red => "#fca5a5",
+            Accent::Orange => "#fdba74",
+            Accent::Amber => "#fde68a",
+            Accent::Green => "#86efac",
+            Accent::Violet => "#c4b5fd",
+        }
+    }
+
+    pub fn swatch_css_class(self) -> String {
+        format!("accent-swatch-{}", self.key())
+    }
+}
+
 thread_local! {
     static UI_FONT_PROVIDER: RefCell<Option<gtk4::CssProvider>> = const { RefCell::new(None) };
+    static ACCENT_PROVIDER: RefCell<Option<gtk4::CssProvider>> = const { RefCell::new(None) };
 }
 
 /// Installs the Studio CSS provider on the default display and forces dark mode.
@@ -24,6 +101,46 @@ pub fn install_theme() {
             gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+    apply_accent(Accent::default());
+}
+
+/// Builds the GTK CSS defining `@studio_accent`, `@studio_accent_hover`, and
+/// the static swatch background colors for each accent preset.
+pub fn accent_css(accent: Accent) -> String {
+    let mut css = format!(
+        "@define-color studio_accent {};\n@define-color studio_accent_hover {};\n",
+        accent.hex(),
+        accent.hover_hex()
+    );
+    for preset in Accent::ALL {
+        css.push_str(&format!(
+            ".{} {{\n  background-color: {};\n}}\n",
+            preset.swatch_css_class(),
+            preset.hex()
+        ));
+    }
+    css
+}
+
+/// Applies the chosen accent preset to the entire GTK UI live.
+pub fn apply_accent(accent: Accent) {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    let css = accent_css(accent);
+    ACCENT_PROVIDER.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let provider = guard.get_or_insert_with(|| {
+            let p = gtk4::CssProvider::new();
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &p,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+            p
+        });
+        provider.load_from_string(&css);
+    });
 }
 
 /// Builds a GTK CSS rule that applies the user's chosen terminal font family
@@ -92,11 +209,82 @@ mod tests {
         assert!(STUDIO_CSS.contains("#d4d4d8"));
         assert!(STUDIO_CSS.contains("#a1a1aa"));
         assert!(STUDIO_CSS.contains("#8a8a93"));
-        assert!(STUDIO_CSS.contains("#7dd3fc"));
+        assert!(STUDIO_CSS.contains("@studio_accent"));
+        assert!(STUDIO_CSS.contains("@studio_accent_hover"));
+        assert!(
+            !STUDIO_CSS.contains("#7dd3fc"),
+            "studio.css should use @studio_accent instead of literal #7dd3fc"
+        );
+        assert!(
+            !STUDIO_CSS.contains("#bae6fd"),
+            "studio.css should use @studio_accent_hover instead of literal #bae6fd"
+        );
+        assert!(
+            !STUDIO_CSS.contains("rgba(125, 211, 252"),
+            "studio.css should use alpha(@studio_accent, ...) instead of literal sky rgba"
+        );
         assert!(STUDIO_CSS.contains("IBM Plex Mono"));
         assert!(STUDIO_CSS.contains("DejaVu Sans Mono"));
         assert!(!STUDIO_CSS.contains("IBM Plex Sans"));
         assert!(STUDIO_CSS.contains("font-size: 16px;"));
+    }
+
+    fn relative_luminance(hex: &str) -> f64 {
+        let rgb = crate::term_theme::Rgb::parse(hex).expect("valid hex");
+        let lin = |c: u8| {
+            let s = f64::from(c) / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(rgb.0) + 0.7152 * lin(rgb.1) + 0.0722 * lin(rgb.2)
+    }
+
+    fn contrast_ratio(a: &str, b: &str) -> f64 {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn accent_css_defines_studio_accent_and_swatches() {
+        let sky = accent_css(Accent::default());
+        assert!(sky.contains("@define-color studio_accent #7dd3fc;"));
+        assert!(sky.contains("@define-color studio_accent_hover #bae6fd;"));
+
+        let red = accent_css(Accent::Red);
+        assert!(red.contains("@define-color studio_accent #f87171;"));
+        assert!(red.contains("@define-color studio_accent_hover #fca5a5;"));
+        for preset in Accent::ALL {
+            assert!(
+                red.contains(&format!(".{}", preset.swatch_css_class())),
+                "missing swatch rule for {:?}",
+                preset
+            );
+        }
+    }
+
+    #[test]
+    fn all_accent_presets_are_readable_on_dark_surfaces() {
+        for preset in Accent::ALL {
+            let on_black = contrast_ratio(preset.hex(), "#000000");
+            let on_surface = contrast_ratio(preset.hex(), "#161616");
+            assert!(
+                on_black >= 4.5,
+                "{:?} ({}) contrast on #000000 is {on_black:.2}, expected >= 4.5",
+                preset,
+                preset.hex()
+            );
+            assert!(
+                on_surface >= 4.5,
+                "{:?} ({}) contrast on #161616 is {on_surface:.2}, expected >= 4.5",
+                preset,
+                preset.hex()
+            );
+        }
     }
 
     #[test]

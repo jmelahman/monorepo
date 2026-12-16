@@ -7,6 +7,7 @@ import {
   pauseText,
   withPermission,
 } from "@/components/settings/directorPrefs";
+import { ACCENTS, DEFAULT_ACCENT, parseAccent } from "@/hooks/useAccent";
 import {
   clampFontSize,
   fontStack,
@@ -94,5 +95,18 @@ describe("terminal prefs", () => {
     expect(
       terminalColors({ useBackground: true, background: "#ffffff", foreground: "#111111" }, theme),
     ).toEqual({ background: "#ffffff", foreground: "#111111" });
+  });
+});
+
+describe("accent preference", () => {
+  test("defaults to blue and accepts every known accent preset", () => {
+    expect(DEFAULT_ACCENT).toBe("blue");
+    expect(parseAccent(null)).toBe("blue");
+    expect(parseAccent("")).toBe("blue");
+    expect(parseAccent("chartreuse")).toBe("blue");
+    expect(parseAccent("red")).toBe("red");
+    for (const accent of ACCENTS) {
+      expect(parseAccent(accent)).toBe(accent);
+    }
   });
 });
