@@ -1,0 +1,274 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/session"
+)
+
+type landTicketReq struct {
+	DryRun     bool   `json:"dry_run,omitempty"`
+	MoveToDone bool   `json:"move_to_done,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+}
+
+type landTicketResp struct {
+	git.LandResult
+	MovedToDone bool `json:"moved_to_done,omitempty"`
+}
+
+type landConflictResp struct {
+	Error     string   `json:"error"`
+	Conflicts []string `json:"conflicts,omitempty"`
+}
+
+// landTicket linearly rebases a ticket branch onto the board's base branch in
+// a temporary worktree and fast-forwards the base branch to the result:
+// POST /api/boards/{id}/tickets/{slug}/land.
+//
+// Only the board's director (X-Kanban-Actor: director, without a worker
+// session header) or the user (no actor / X-Kanban-Actor: user, without a
+// worker session header) may call this endpoint; worker sessions receive 403.
+func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
+	actor, err := authorizeLand(r)
+	if err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+
+	var req landTicketReq
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			h.httpError(w, err, http.StatusBadRequest)
+			return
+		}
+	}
+	if r.URL.Query().Get("dry_run") == "true" {
+		req.DryRun = true
+	}
+	if r.URL.Query().Get("move_to_done") == "true" {
+		req.MoveToDone = true
+	}
+
+	ctx := r.Context()
+	b, err := h.store.GetBoard(ctx, pathID(r))
+	if err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+	paths := session.ResolvePaths(b, nil)
+	if !paths.HasRepo {
+		h.httpError(w, errors.New("board has no associated git repository"), http.StatusBadRequest)
+		return
+	}
+
+	slug := strings.TrimSpace(r.PathValue("slug"))
+	if slug == "" || strings.HasPrefix(slug, "-") {
+		h.httpError(w, errors.New("invalid ticket slug"), http.StatusBadRequest)
+		return
+	}
+
+	t, _ := h.findTicket(ctx, b.ID, slug)
+	branch, err := h.resolveLandBranch(ctx, b, paths.RepoPath, t, slug, strings.TrimSpace(req.Branch))
+	if err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+
+	base := strings.TrimSpace(b.BaseBranch)
+	if base == "" {
+		base, _ = git.DefaultBranch(paths.RepoPath)
+	}
+	if base == "" {
+		base = "master"
+	}
+
+	tempDir := ""
+	if h.config != nil && h.config.DataDir != "" {
+		candidate := filepath.Join(h.config.DataDir, "tmp")
+		if err := os.MkdirAll(candidate, 0o755); err == nil {
+			tempDir = candidate
+		}
+	}
+
+	h.land.Lock()
+	res, err := git.Land(paths.RepoPath, branch, base, git.LandOptions{
+		TempDir:  tempDir,
+		DryRun:   req.DryRun,
+		Identity: git.Identity{Name: b.GitAuthorName, Email: b.GitAuthorEmail},
+	})
+	h.land.Unlock()
+
+	if err != nil {
+		if ce, ok := errors.AsType[*git.LandConflictError](err); ok {
+			writeJSON(w, http.StatusConflict, landConflictResp{
+				Error:     ce.Error(),
+				Conflicts: ce.Conflicts,
+			})
+			return
+		}
+		if _, ok := errors.AsType[*git.LandDirtyCheckoutError](err); ok {
+			h.httpError(w, err, http.StatusConflict)
+			return
+		}
+		if errors.Is(err, git.ErrNothingToLand) {
+			h.httpError(w, err, http.StatusConflict)
+			return
+		}
+		h.httpError(w, err, http.StatusConflict)
+		return
+	}
+
+	resp := landTicketResp{LandResult: *res}
+	if req.MoveToDone && !req.DryRun {
+		resp.MovedToDone = h.markTicketLandedDone(ctx, b, t, slug, actor, res)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func authorizeLand(r *http.Request) (string, error) {
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
+		return "", errors.New("worker sessions may not land branches; only the board director or user may land")
+	}
+	actor := strings.TrimSpace(r.Header.Get(ActorHeader))
+	switch actor {
+	case "", "user":
+		return "user", nil
+	case director.Actor:
+		return director.Actor, nil
+	default:
+		return "", fmt.Errorf("actor %q may not land branches; only the board director or user may land", actor)
+	}
+}
+
+func (h *handlers) resolveLandBranch(ctx context.Context, b *db.Board, repoPath string, t *db.Ticket, slug, override string) (string, error) {
+	if override != "" {
+		if !git.BranchExists(repoPath, override) {
+			return "", fmt.Errorf("branch %q not found", override)
+		}
+		return override, nil
+	}
+
+	var candidates []string
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name != "" && !slices.Contains(candidates, name) {
+			candidates = append(candidates, name)
+		}
+	}
+
+	if t != nil {
+		if sess, err := h.store.GetSessionByTicket(ctx, t.ID); err == nil && sess != nil && sess.BranchName != "" {
+			add(sess.BranchName)
+		}
+	}
+	add(boardBranchPrefix(b, repoPath) + "/" + slug)
+	if b.ProjectDir != "" {
+		add("kanban/" + filepath.Base(filepath.FromSlash(b.ProjectDir)) + "/" + slug)
+	}
+	add("kanban/" + b.Slug + "/" + slug)
+
+	for _, cand := range candidates {
+		if git.BranchExists(repoPath, cand) {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("ticket branch not found for %q (tried %s)", slug, strings.Join(candidates, ", "))
+}
+
+func boardBranchPrefix(b *db.Board, repoPath string) string {
+	if p := strings.TrimSpace(b.BranchPrefix); p != "" {
+		return p
+	}
+	cfg := kanbantoml.Load(repoPath)
+	if cfg.Branches != nil && cfg.Branches.Prefix != nil {
+		if p := strings.TrimSpace(*cfg.Branches.Prefix); p != "" {
+			return p
+		}
+	}
+	return "kanban/" + b.Slug
+}
+
+func (h *handlers) markTicketLandedDone(ctx context.Context, b *db.Board, t *db.Ticket, slug, actor string, res *git.LandResult) bool {
+	noteText := formatLandNote(res)
+	moved := false
+
+	if root := filesync.Root(b); root != "" {
+		if fs, err := board.Open(root); err == nil {
+			if fb, err := fs.Board(); err == nil && len(fb.Columns) > 0 {
+				doneCol := fb.Columns[len(fb.Columns)-1]
+				for _, col := range fb.Columns {
+					if strings.EqualFold(col, "Done") {
+						doneCol = col
+						break
+					}
+				}
+				if _, err := fs.AddNote(slug, board.Note{Author: actor, Text: noteText}); err != nil {
+					log.Printf("land: add note to %s: %v", slug, err)
+				}
+				if _, err := fs.Move(slug, doneCol, "", actor); err != nil {
+					log.Printf("land: move file ticket %s to %s: %v", slug, doneCol, err)
+				} else {
+					moved = true
+					if h.kick != nil {
+						h.kick(b.ID)
+					}
+				}
+			}
+		}
+	}
+
+	if t != nil {
+		cols, err := h.store.ListColumns(ctx, b.ID)
+		if err == nil && len(cols) > 0 {
+			doneCol := cols[len(cols)-1]
+			for _, col := range cols {
+				if strings.EqualFold(col.Name, "Done") {
+					doneCol = col
+					break
+				}
+			}
+			if maxPos, err := h.store.MaxTicketPosition(ctx, doneCol.ID); err == nil {
+				if err := h.store.MoveTicket(ctx, t.ID, doneCol.ID, maxPos+1); err != nil {
+					log.Printf("land: move db ticket %d to %s: %v", t.ID, doneCol.Name, err)
+				} else {
+					moved = true
+					if updated, _ := h.store.GetTicket(ctx, t.ID); updated != nil {
+						h.bus.Publish(updated.BoardID, "ticket_moved", updated)
+					}
+				}
+			}
+		}
+	}
+
+	return moved
+}
+
+func formatLandNote(res *git.LandResult) string {
+	shortMaster := res.MasterSHA
+	if len(shortMaster) > 8 {
+		shortMaster = shortMaster[:8]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Landed %s onto %s (%s):", res.Branch, res.BaseBranch, shortMaster)
+	for _, c := range res.Commits {
+		fmt.Fprintf(&b, "\n- %s %s", c.Short, c.Subject)
+	}
+	return b.String()
+}

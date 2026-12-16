@@ -37,6 +37,9 @@ type handlers struct {
 	// budget holds the director's budget checks and what they allow
 	// together, so two requests at once can't both pass a limit.
 	budget sync.Mutex
+	// land serializes branch landing operations so concurrent requests cannot
+	// race on advancing the base branch.
+	land sync.Mutex
 
 	store    *db.Store
 	sessions *session.Manager
@@ -1736,6 +1739,10 @@ func decodeBody[T any](r *http.Request) (T, error) {
 // ActorHeader names who is making a request, such as the director, so the
 // activity it causes can be told apart from the user's.
 const ActorHeader = "X-Kanban-Actor"
+
+// SessionIDHeader identifies a worker session calling back into the server
+// (populated by the CLI from $KANBAN_SESSION_ID).
+const SessionIDHeader = "X-Kanban-Session-ID"
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

@@ -1,0 +1,344 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+)
+
+type landFixture struct {
+	e     *testEnv
+	board *db.Board
+	tk    *db.Ticket
+	sess  db.Session
+}
+
+func newLandFixture(t *testing.T, title string) *landFixture {
+	t.Helper()
+	redirectUserConfig(t)
+	e := newEnv(t)
+	// Rename the default branch to master to exercise the exact master flow.
+	mustGit(t, e.repoPath, "branch", "-M", "master")
+	commitFile(t, e.repoPath, "tracked.txt", "original\n", "add tracked.txt")
+	b := &db.Board{
+		Name:         "Land " + title,
+		Slug:         "myproj",
+		RepoPath:     e.repoPath,
+		WorktreeRoot: filepath.Join(e.dir, "worktrees", "myproj"),
+		BaseBranch:   "master",
+	}
+	if err := e.store.CreateBoard(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	tk := e.seedTicket(b, title)
+	resp := e.post(fmt.Sprintf("/api/tickets/%d/session", tk.ID), nil)
+	assertStatus(t, resp, http.StatusCreated)
+	f := &landFixture{e: e, board: b, tk: tk, sess: decodeJSON[db.Session](t, resp)}
+	mustGit(t, f.wt(), "add", "-A")
+	mustGit(t, f.wt(), "commit", "-q", "-m", "session files")
+	return f
+}
+
+func (f *landFixture) repo() string { return f.e.repoPath }
+func (f *landFixture) wt() string   { return f.sess.WorktreePath }
+
+func (f *landFixture) postLand(t *testing.T, body any, headers map[string]string) *http.Response {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := fmt.Sprintf("/api/boards/%d/tickets/%s/land", f.board.ID, f.tk.Slug)
+	req, err := http.NewRequest(http.MethodPost, f.e.srv.URL+path, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func assertNoTempLandWorktrees(t *testing.T, repoPath string) {
+	t.Helper()
+	out := gitOut(t, repoPath, "worktree", "list", "--porcelain")
+	if strings.Contains(out, "kanban-land-") {
+		t.Fatalf("leftover temporary land worktree found:\n%s", out)
+	}
+}
+
+func TestLandCleanLinearFastForward(t *testing.T) {
+	f := newLandFixture(t, "Add Feature")
+
+	// Advance master with a non-conflicting commit so rebase is required.
+	commitFile(t, f.repo(), "master-only.txt", "from master\n", "master advances")
+	prevMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	// Add two commits on the ticket branch.
+	commitFile(t, f.wt(), "feat1.txt", "one\n", "feat(kanban): first change")
+	commitFile(t, f.wt(), "feat2.txt", "two\n", "feat(kanban): second change")
+
+	// Dry-run first: should report commits without touching master.
+	dryResp := f.postLand(t, map[string]any{"dry_run": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, dryResp, http.StatusOK)
+	dryRes := decodeJSON[client.LandResult](t, dryResp)
+	if !dryRes.DryRun {
+		t.Fatalf("expected dry_run=true, got false")
+	}
+	if len(dryRes.Commits) != 3 { // session files + 2 feature commits
+		t.Fatalf("expected 3 commits in dry-run, got %d: %+v", len(dryRes.Commits), dryRes.Commits)
+	}
+	assertGitOut(t, f.repo(), prevMaster, "rev-parse", "refs/heads/master")
+	assertNoTempLandWorktrees(t, f.repo())
+
+	// Real land as director.
+	resp := f.postLand(t, nil, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+
+	if res.PreviousSHA != prevMaster {
+		t.Fatalf("previous_sha = %q, want %q", res.PreviousSHA, prevMaster)
+	}
+	if res.MasterSHA == "" || res.MasterSHA == prevMaster {
+		t.Fatalf("expected master_sha to advance from %q, got %q", prevMaster, res.MasterSHA)
+	}
+	if len(res.Commits) != 3 {
+		t.Fatalf("expected 3 landed commits, got %d: %+v", len(res.Commits), res.Commits)
+	}
+	if res.Commits[1].Subject != "feat(kanban): first change" || res.Commits[2].Subject != "feat(kanban): second change" {
+		t.Fatalf("unexpected commit subjects: %+v", res.Commits)
+	}
+
+	// Verify master fast-forwarded linearly with zero merge commits.
+	assertGitOut(t, f.repo(), res.MasterSHA, "rev-parse", "refs/heads/master")
+	assertGitOut(t, f.repo(), res.MasterSHA, "rev-parse", "HEAD")
+	assertGitOut(t, f.repo(), "", "rev-list", "--merges", prevMaster+".."+res.MasterSHA)
+	assertFileExists(t, f.repo(), "master-only.txt")
+	assertFileExists(t, f.repo(), "feat1.txt")
+	assertFileExists(t, f.repo(), "feat2.txt")
+	assertNoTempLandWorktrees(t, f.repo())
+}
+
+func TestLandWhenMasterNotCheckedOut(t *testing.T) {
+	f := newLandFixture(t, "Detached Target")
+	commitFile(t, f.wt(), "newfile.txt", "hello\n", "feat(kanban): add newfile")
+
+	prevMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	// Switch the main checkout to another branch so master is not checked out.
+	mustGit(t, f.repo(), "checkout", "-q", "-b", "user-wip")
+	writeFile(t, f.repo(), "newfile.txt", "user uncommitted file on wip\n")
+
+	resp := f.postLand(t, nil, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+
+	// master ref advanced via update-ref, while main checkout stays on user-wip untouched.
+	assertGitOut(t, f.repo(), res.MasterSHA, "rev-parse", "refs/heads/master")
+	assertGitOut(t, f.repo(), "user-wip", "symbolic-ref", "--short", "HEAD")
+	assertGitOut(t, f.repo(), "", "rev-list", "--merges", prevMaster+".."+res.MasterSHA)
+
+	got, err := os.ReadFile(filepath.Join(f.repo(), "newfile.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "user uncommitted file on wip\n" {
+		t.Fatalf("main checkout file was modified: %q", string(got))
+	}
+	assertNoTempLandWorktrees(t, f.repo())
+}
+
+func TestLandConflictRefusedAndUntouched(t *testing.T) {
+	f := newLandFixture(t, "Conflict Land")
+	commitFile(t, f.wt(), "shared.txt", "ticket version\n", "ticket edits shared")
+	commitFile(t, f.repo(), "shared.txt", "master version\n", "master edits shared")
+
+	beforeMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	resp := f.postLand(t, nil, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusConflict)
+
+	var errResp struct {
+		Error     string   `json:"error"`
+		Conflicts []string `json:"conflicts"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	if !strings.Contains(errResp.Error, "shared.txt") {
+		t.Fatalf("expected error to mention shared.txt, got %q", errResp.Error)
+	}
+	if len(errResp.Conflicts) != 1 || errResp.Conflicts[0] != "shared.txt" {
+		t.Fatalf("expected conflicts=[shared.txt], got %v", errResp.Conflicts)
+	}
+
+	// Master and checkout must be completely untouched, no leftover worktree.
+	assertGitOut(t, f.repo(), beforeMaster, "rev-parse", "refs/heads/master")
+	assertTrackedClean(t, f.repo())
+	assertNoOperationInProgress(t, f.repo())
+	assertNoTempLandWorktrees(t, f.repo())
+}
+
+func TestLandDirtyCheckoutRefused(t *testing.T) {
+	f := newLandFixture(t, "Dirty Checkout")
+	commitFile(t, f.wt(), "tracked.txt", "ticket change\n", "ticket edits tracked.txt")
+
+	beforeMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	// User has uncommitted changes in the same file on master.
+	writeFile(t, f.repo(), "tracked.txt", "user uncommitted work\n")
+
+	resp := f.postLand(t, nil, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusConflict)
+	var errResp struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !strings.Contains(strings.ToLower(errResp.Error), "uncommitted") && !strings.Contains(strings.ToLower(errResp.Error), "overwritten") {
+		t.Fatalf("expected clear dirty-checkout refusal, got %q", errResp.Error)
+	}
+
+	// Master must not move and user's uncommitted edits must be preserved.
+	assertGitOut(t, f.repo(), beforeMaster, "rev-parse", "refs/heads/master")
+	got, err := os.ReadFile(filepath.Join(f.repo(), "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "user uncommitted work\n" {
+		t.Fatalf("user uncommitted edit was lost: %q", string(got))
+	}
+	assertNoTempLandWorktrees(t, f.repo())
+}
+
+func TestLandAuthorization(t *testing.T) {
+	f := newLandFixture(t, "Auth Check")
+	commitFile(t, f.wt(), "auth.txt", "ok\n", "feat(kanban): auth test")
+	beforeMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	// Worker session header -> 403.
+	resp := f.postLand(t, nil, map[string]string{
+		api.SessionIDHeader: "7",
+	})
+	assertStatus(t, resp, http.StatusForbidden)
+	_ = resp.Body.Close()
+
+	// Worker session header even with spoofed director actor -> 403.
+	resp = f.postLand(t, nil, map[string]string{
+		api.SessionIDHeader: "7",
+		api.ActorHeader:     director.Actor,
+	})
+	assertStatus(t, resp, http.StatusForbidden)
+	_ = resp.Body.Close()
+
+	// Explicit worker actor -> 403.
+	resp = f.postLand(t, nil, map[string]string{
+		api.ActorHeader: "worker",
+	})
+	assertStatus(t, resp, http.StatusForbidden)
+	_ = resp.Body.Close()
+
+	// Master still untouched after all forbidden calls.
+	assertGitOut(t, f.repo(), beforeMaster, "rev-parse", "refs/heads/master")
+
+	// User (no actor / no session header) -> 200.
+	resp = f.postLand(t, nil, nil)
+	assertStatus(t, resp, http.StatusOK)
+	_ = resp.Body.Close()
+}
+
+func TestLandMoveToDoneWithNote(t *testing.T) {
+	f := newLandFixture(t, "Move Done")
+
+	// Initialize a .board/ file store in the repo so note + move are verified on disk too.
+	fs, err := board.Init(f.repo(), board.Board{
+		Name:    "Land Move Done",
+		Columns: []string{"Backlog", "In Progress", "Done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: f.tk.Title, Column: "In Progress"}, director.Actor); err != nil {
+		t.Fatal(err)
+	}
+	// Commit .board/ so the main checkout is clean on master.
+	mustGit(t, f.repo(), "add", ".board")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: init board")
+
+	commitFile(t, f.wt(), "done-feature.txt", "done\n", "feat(kanban): implement done feature")
+
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+
+	if !res.MovedToDone {
+		t.Fatalf("expected moved_to_done=true")
+	}
+
+	// Verify file-backed ticket moved to Done and has a note naming master SHA and commits.
+	ft, err := fs.Get(f.tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(ft.Column, "Done") {
+		t.Fatalf("file ticket column = %q, want Done", ft.Column)
+	}
+	if len(ft.Notes) == 0 {
+		t.Fatalf("expected landing note on file ticket, got none")
+	}
+	note := ft.Notes[len(ft.Notes)-1].Text
+	if !strings.Contains(note, res.MasterSHA[:8]) || !strings.Contains(note, "feat(kanban): implement done feature") {
+		t.Fatalf("landing note %q missing master sha %q or commit subject", note, res.MasterSHA[:8])
+	}
+
+	// Verify DB ticket also moved to Done.
+	updated, err := f.e.store.GetTicket(context.Background(), f.tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := f.e.store.ListColumns(context.Background(), f.board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doneCol := cols[len(cols)-1]
+	if updated.ColumnID != doneCol.ID {
+		t.Fatalf("db ticket column_id = %d, want Done column %d", updated.ColumnID, doneCol.ID)
+	}
+}

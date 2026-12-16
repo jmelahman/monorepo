@@ -565,6 +565,46 @@ func (c *Client) ConfigPatch(ctx context.Context, a ConfigPatchArgs) (json.RawMe
 	return c.do(ctx, http.MethodPatch, "/api/config", a, http.StatusOK)
 }
 
+// LandArgs is the request body for POST /api/boards/{id}/tickets/{slug}/land.
+type LandArgs struct {
+	DryRun     bool   `json:"dry_run,omitempty"`
+	MoveToDone bool   `json:"move_to_done,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+}
+
+// LandedCommit is one commit replayed onto the base branch during LandTicket.
+type LandedCommit struct {
+	SHA     string `json:"sha"`
+	Short   string `json:"short"`
+	Subject string `json:"subject"`
+}
+
+// LandResult is the response from POST /api/boards/{id}/tickets/{slug}/land.
+type LandResult struct {
+	Branch      string         `json:"branch"`
+	BaseBranch  string         `json:"base_branch"`
+	PreviousSHA string         `json:"previous_sha"`
+	MasterSHA   string         `json:"master_sha"`
+	Commits     []LandedCommit `json:"commits"`
+	DryRun      bool           `json:"dry_run,omitempty"`
+	MovedToDone bool           `json:"moved_to_done,omitempty"`
+}
+
+// LandTicket calls POST /api/boards/{id}/tickets/{slug}/land to linearly
+// rebase a ticket branch onto the base branch and fast-forward it.
+func (c *Client) LandTicket(ctx context.Context, boardID int64, slug string, args LandArgs) (*LandResult, error) {
+	path := fmt.Sprintf("/api/boards/%d/tickets/%s/land", boardID, url.PathEscape(slug))
+	raw, err := c.do(ctx, http.MethodPost, path, args, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var res LandResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 // ResolveBoardID resolves a board identifier (numeric id or slug) to a
 // numeric id by listing boards. The REST endpoints under /api/boards/{id}
 // (state, archived, etc.) require numeric ids; this helper lets callers
@@ -609,6 +649,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, expectSt
 	}
 	if actor := os.Getenv("KANBAN_ACTOR"); actor != "" {
 		req.Header.Set("X-Kanban-Actor", actor) // api.ActorHeader
+	}
+	if sid := os.Getenv("KANBAN_SESSION_ID"); sid != "" {
+		req.Header.Set("X-Kanban-Session-ID", sid) // api.SessionIDHeader
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {

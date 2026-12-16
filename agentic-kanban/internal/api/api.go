@@ -149,6 +149,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/events", h.boardsEvents)
 
 	mux.HandleFunc("POST /api/boards/{id}/tickets", h.createTicket)
+	mux.HandleFunc("POST /api/boards/{id}/tickets/{slug}/land", h.landTicket)
 	mux.HandleFunc("GET /api/boards/{id}/archived", h.listArchivedTickets)
 	mux.HandleFunc("DELETE /api/boards/{id}/archived", h.deleteAllArchived)
 	mux.HandleFunc("POST /api/columns/{id}/archive-all", h.archiveColumnTickets)

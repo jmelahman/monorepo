@@ -1019,7 +1019,55 @@ than one: Left/Right choose among them.`,
 	}
 	mergeCmd.Flags().StringVar(&mergeStrategy, "strategy", "", "Merge strategy: merge-commit, squash, or rebase (default: merge.default_strategy)")
 
-	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, restart)
+	var (
+		landDryRun bool
+		landDone   bool
+		landBranch string
+		landJSON   bool
+	)
+	landCmd := &cobra.Command{
+		Use:   "land <slug>",
+		Short: "Rebase a ticket branch onto master and fast-forward linearly",
+		Long: `Linearly replay a ticket branch's commits onto the board's base branch
+(master) in a temporary worktree, then fast-forward the base branch to the
+result without creating merge commits, pushing, or force-updating.
+
+If the main checkout has the base branch checked out, fast-forwarding uses
+git merge --ff-only so uncommitted changes in touched files are refused
+rather than overwritten. Only the board director or user may land branches.`,
+		Example: `  kanban ticket land fix-login
+  kanban ticket land fix-login --dry-run
+  kanban ticket land fix-login --done --board 3`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			url := resolveURL(cmd, serverURL)
+			ident := boardIdent
+			if ident == "" {
+				ident = os.Getenv("KANBAN_BOARD_ID")
+			}
+			resolved, err := resolveBoardIdent(ctx, url, boardArgs(ident))
+			if err != nil {
+				return err
+			}
+			c := client.New(url, nil)
+			boardID, err := c.ResolveBoardID(ctx, resolved)
+			if err != nil {
+				return err
+			}
+			return runTicketLand(ctx, c, cmd.OutOrStdout(), boardID, args[0], client.LandArgs{
+				DryRun:     landDryRun,
+				MoveToDone: landDone,
+				Branch:     landBranch,
+			}, landJSON)
+		},
+	}
+	landCmd.Flags().BoolVar(&landDryRun, "dry-run", false, "Rebase in a temporary worktree and show what would land without updating master")
+	landCmd.Flags().BoolVar(&landDone, "done", false, "Move the ticket to Done with a note naming the landed commits")
+	landCmd.Flags().StringVar(&landBranch, "branch", "", "Explicit branch name to land (default: ticket's session branch or kanban/<project>/<slug>)")
+	landCmd.Flags().BoolVar(&landJSON, "json", false, "Print the result as JSON")
+
+	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, landCmd, restart)
 	// A cancelled picker or a failed API call isn't a usage error; don't
 	// bury any of them under the flag table.
 	for _, c := range parent.Commands() {
@@ -1265,6 +1313,38 @@ func runTicketMerge(ctx context.Context, url string, out io.Writer, id int64, st
 		return nil
 	}
 	fmt.Fprintf(out, "merged ticket %d (%s)\n", id, strategy)
+	return nil
+}
+
+func runTicketLand(ctx context.Context, c *client.Client, out io.Writer, boardID int64, slug string, args client.LandArgs, asJSON bool) error {
+	res, err := c.LandTicket(ctx, boardID, slug, args)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return writeJSONOut(out, res)
+	}
+	shortNew := res.MasterSHA
+	if len(shortNew) > 8 {
+		shortNew = shortNew[:8]
+	}
+	shortPrev := res.PreviousSHA
+	if len(shortPrev) > 8 {
+		shortPrev = shortPrev[:8]
+	}
+	if res.DryRun {
+		fmt.Fprintf(out, "dry-run: would fast-forward %s (%s -> %s) with %d commit(s) from %s:\n",
+			res.BaseBranch, shortPrev, shortNew, len(res.Commits), res.Branch)
+	} else {
+		fmt.Fprintf(out, "landed %s onto %s (%s, %d commit(s)):\n",
+			res.Branch, res.BaseBranch, shortNew, len(res.Commits))
+	}
+	for _, commit := range res.Commits {
+		fmt.Fprintf(out, "  %s %s\n", commit.Short, commit.Subject)
+	}
+	if res.MovedToDone {
+		fmt.Fprintf(out, "moved %s to Done\n", slug)
+	}
 	return nil
 }
 
