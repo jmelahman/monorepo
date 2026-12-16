@@ -24,6 +24,7 @@ pub struct DirectorWidgets {
     pub header_state_label: gtk4::Label,
     pub driver_chip_btn: gtk4::MenuButton,
     pub driver_chip_label: gtk4::Label,
+    pub fullscreen_btn: gtk4::Button,
     pub hide_btn: gtk4::Button,
     pub board_dropdown: gtk4::DropDown,
     pub status_label: gtk4::Label,
@@ -64,6 +65,15 @@ pub fn director_state_text(running: bool, paused: bool, busy: bool, workers: usi
         0 => state.to_string(),
         1 => format!("{state} · 1 worker"),
         n => format!("{state} · {n} workers"),
+    }
+}
+
+/// Label and tooltip for the director fullscreen toggle button.
+pub fn director_fullscreen_button(fullscreen: bool) -> (&'static str, &'static str) {
+    if fullscreen {
+        ("Restore", "Restore split view (Ctrl+Shift+F)")
+    } else {
+        ("Fullscreen", "Fullscreen the director (Ctrl+Shift+F)")
     }
 }
 
@@ -227,6 +237,14 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
 
     let spacer = gtk4::Box::builder().hexpand(true).build();
 
+    let (fs_label, fs_tooltip) = director_fullscreen_button(false);
+    let fullscreen_btn = gtk4::Button::builder()
+        .label(fs_label)
+        .css_classes(["studio-btn-quiet"])
+        .valign(gtk4::Align::Center)
+        .tooltip_text(fs_tooltip)
+        .build();
+
     let hide_btn = gtk4::Button::builder()
         .label("Hide")
         .css_classes(["studio-btn-quiet"])
@@ -238,6 +256,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     header.append(&driver_chip_btn);
     header.append(&header_state_label);
     header.append(&spacer);
+    header.append(&fullscreen_btn);
     header.append(&hide_btn);
 
     // Waiting-on-you inbox: a column to the right of the terminal.
@@ -281,10 +300,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     // Body: VTE terminal (the director's TUI is the only input) or stopped state
     let terminal = PtyTerminalWidget::new(tokio);
     terminal.widget().add_css_class("pty-terminal-director");
-    terminal.widget().set_margin_start(16);
-    terminal.widget().set_margin_end(16);
-    terminal.widget().set_margin_top(8);
-    terminal.widget().set_margin_bottom(8);
 
     let stopped_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -348,6 +363,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         header_state_label,
         driver_chip_btn,
         driver_chip_label,
+        fullscreen_btn,
         hide_btn,
         board_dropdown,
         status_label,
@@ -366,8 +382,67 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
 }
 
 impl StudioWindow {
+    pub(super) fn set_director_fullscreen(self: &Rc<Self>, fullscreen: bool) {
+        let was_folded = {
+            let mut st = self.state.borrow_mut();
+            st.director_fullscreen = fullscreen;
+            if fullscreen && st.director_folded {
+                st.director_folded = false;
+                true
+            } else {
+                false
+            }
+        };
+        let (label, tooltip) = director_fullscreen_button(fullscreen);
+        self.director.fullscreen_btn.set_label(label);
+        self.director.fullscreen_btn.set_tooltip_text(Some(tooltip));
+
+        if fullscreen {
+            if was_folded {
+                self.director.folded_strip.set_visible(false);
+                self.director.expanded_pane.set_visible(true);
+            }
+            self.main_stack.set_visible(false);
+            if self.director.body_stack.visible_child_name().as_deref() == Some("terminal") {
+                self.director.terminal.focus_deferred();
+            }
+        } else {
+            self.main_stack.set_visible(true);
+            if !self.state.borrow().director_folded {
+                self.apply_director_height();
+                let weak = Rc::downgrade(self);
+                glib::idle_add_local_once(move || {
+                    if let Some(s) = weak.upgrade() {
+                        let should_apply = {
+                            let st = s.state.borrow();
+                            !st.director_folded && !st.director_fullscreen
+                        };
+                        if should_apply {
+                            s.apply_director_height();
+                        }
+                    }
+                });
+            }
+        }
+    }
+
     pub(super) fn set_director_folded(self: &Rc<Self>, folded: bool) {
-        self.state.borrow_mut().director_folded = folded;
+        let exited_fullscreen = {
+            let mut st = self.state.borrow_mut();
+            st.director_folded = folded;
+            if folded && st.director_fullscreen {
+                st.director_fullscreen = false;
+                true
+            } else {
+                false
+            }
+        };
+        if exited_fullscreen {
+            let (label, tooltip) = director_fullscreen_button(false);
+            self.director.fullscreen_btn.set_label(label);
+            self.director.fullscreen_btn.set_tooltip_text(Some(tooltip));
+            self.main_stack.set_visible(true);
+        }
         let folded_height = self.studio_paned.height();
         self.director.expanded_pane.set_visible(!folded);
         self.director.folded_strip.set_visible(folded);
@@ -386,7 +461,11 @@ impl StudioWindow {
                 if paned.height() == folded_height && frames.get() < 10 {
                     return glib::ControlFlow::Continue;
                 }
-                if !s.state.borrow().director_folded {
+                let should_apply = {
+                    let st = s.state.borrow();
+                    !st.director_folded && !st.director_fullscreen
+                };
+                if should_apply {
                     s.apply_director_height();
                 }
                 glib::ControlFlow::Break
@@ -754,5 +833,16 @@ mod tests {
         assert_eq!(clamp_director_height(5000, 900), 900 - DIRECTOR_MIN_HEIGHT);
         // A window too short for both still yields the minimum, not a panic.
         assert_eq!(clamp_director_height(320, 100), DIRECTOR_MIN_HEIGHT);
+    }
+
+    #[test]
+    fn director_fullscreen_button_labels_and_tooltips() {
+        let (label, tip) = director_fullscreen_button(false);
+        assert_eq!(label, "Fullscreen");
+        assert!(tip.contains("Ctrl+Shift+F"));
+
+        let (label, tip) = director_fullscreen_button(true);
+        assert_eq!(label, "Restore");
+        assert!(tip.contains("Ctrl+Shift+F"));
     }
 }

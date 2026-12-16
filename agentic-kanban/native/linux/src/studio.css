@@ -565,7 +565,7 @@ button:focus-visible {
 
 .pty-terminal-director {
   background-color: #000000;
-  padding: 8px 12px;
+  padding: 0;
 }
 
 .pty-terminal-ticket {

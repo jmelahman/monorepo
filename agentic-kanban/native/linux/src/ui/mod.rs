@@ -93,6 +93,7 @@ pub(super) struct AppState {
     pub top_view: TopView,
     pub main_view: MainView,
     pub director_folded: bool,
+    pub director_fullscreen: bool,
     pub sse_abort: Option<tokio::task::AbortHandle>,
     pub sse_board_ids: Vec<i64>,
 }
@@ -366,6 +367,7 @@ impl StudioWindow {
                 top_view: TopView::Board,
                 main_view: MainView::Board,
                 director_folded: false,
+                director_fullscreen: false,
                 sse_abort: None,
                 sse_board_ids: Vec::new(),
             }),
@@ -455,8 +457,12 @@ impl StudioWindow {
     }
 
     /// Switches the main section between Board view and Sidebar + ticket view.
-    pub(super) fn set_main_view(&self, view: MainView) {
-        self.state.borrow_mut().main_view = view;
+    pub(super) fn set_main_view(self: &Rc<Self>, view: MainView) {
+        let was_fullscreen = {
+            let mut st = self.state.borrow_mut();
+            st.main_view = view;
+            st.director_fullscreen
+        };
         for (btn, active) in [
             (&self.view_board_btn, view == MainView::Board),
             (&self.view_ticket_btn, view == MainView::Ticket),
@@ -468,6 +474,9 @@ impl StudioWindow {
             }
         }
         self.main_stack.set_visible_child_name(view.page_name());
+        if was_fullscreen {
+            self.set_director_fullscreen(false);
+        }
     }
 
     /// Re-renders everything built from the board data: the overview list
@@ -506,14 +515,23 @@ impl StudioWindow {
         self.studio_paned
             .connect_notify_local(Some("max-position"), move |paned, _| {
                 let Some(s) = weak.upgrade() else { return };
-                if paned.height() <= 0 || s.state.borrow().director_folded {
-                    return;
+                {
+                    let st = s.state.borrow();
+                    if paned.height() <= 0 || st.director_folded || st.director_fullscreen {
+                        return;
+                    }
                 }
                 // Defer: a position set inside size-allocate is applied next frame.
                 let weak = Rc::downgrade(&s);
                 glib::idle_add_local_once(move || {
                     if let Some(s) = weak.upgrade() {
-                        s.apply_director_height();
+                        let should_apply = {
+                            let st = s.state.borrow();
+                            !st.director_folded && !st.director_fullscreen
+                        };
+                        if should_apply {
+                            s.apply_director_height();
+                        }
                     }
                 });
             });
@@ -524,11 +542,17 @@ impl StudioWindow {
             let total = paned.height();
             // Only a drag moves the divider without the paned changing
             // height; startup sizing and window resizes must not be saved.
+            let (folded, fullscreen) = {
+                let st = s.state.borrow();
+                (st.director_folded, st.director_fullscreen)
+            };
             if s.director_height_applying.get()
                 || total <= 0
                 || total != s.director_paned_height.get()
-                || s.state.borrow().director_folded
+                || folded
+                || fullscreen
                 || !s.director.expanded_pane.is_visible()
+                || !s.main_stack.is_visible()
             {
                 return;
             }
@@ -667,6 +691,21 @@ impl StudioWindow {
         }
         self.window.add_action(&act_director);
         app.set_accels_for_action("win.toggle-director", &["<Ctrl><Shift>D"]);
+
+        // Fullscreen / restore the director: Ctrl+Shift+F
+        let act_director_fs = gio::SimpleAction::new("toggle-director-fullscreen", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_director_fs.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    s.set_top_view(TopView::Board);
+                    let fullscreen = s.state.borrow().director_fullscreen;
+                    s.set_director_fullscreen(!fullscreen);
+                }
+            });
+        }
+        self.window.add_action(&act_director_fs);
+        app.set_accels_for_action("win.toggle-director-fullscreen", &["<Ctrl><Shift>F"]);
     }
 
     fn wire_signals(self: &Rc<Self>, setup: SetupWidgets) {
@@ -721,6 +760,7 @@ impl StudioWindow {
             self.queue_chip_btn.connect_clicked(move |_| {
                 let Some(s) = weak.upgrade() else { return };
                 s.set_top_view(TopView::Board);
+                s.set_director_fullscreen(false);
                 s.set_director_folded(false);
                 let (stalled_target, first_slug) = {
                     let st = s.state.borrow();
@@ -819,7 +859,16 @@ impl StudioWindow {
         }
         setup.entry.connect_activate(move |_| trigger_setup());
 
-        // Director fold / unfold
+        // Director fullscreen / restore and fold / unfold
+        {
+            let weak = Rc::downgrade(self);
+            self.director.fullscreen_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    let fullscreen = s.state.borrow().director_fullscreen;
+                    s.set_director_fullscreen(!fullscreen);
+                }
+            });
+        }
         {
             let weak = Rc::downgrade(self);
             self.director.hide_btn.connect_clicked(move |_| {

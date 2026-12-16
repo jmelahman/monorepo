@@ -8,7 +8,7 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 - **Main section** — switches between two views (`Ctrl+Shift+B` toggles):
   - **Board view** — the boards' columns in workflow order (Backlog, Ready, Doing or In Progress, Review, any other column, then Done; only columns some board has) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card opens it in Sidebar + ticket view.
   - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right: a VTE4 terminal attached to the ticket's agent session (`/ws/sessions/{id}/pty`) and an **Info** tab with the description, session metadata, and notes.
-- **Director (bottom, full width)** — the director's own terminal (`/ws/boards/{id}/director`) is its only input. The driver chip holds the director board switcher and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
+- **Director (bottom, full width)** — the director's own terminal (`/ws/boards/{id}/director`) is its only input. The driver chip holds the director board switcher and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Fullscreen** (`Ctrl+Shift+F`) expands the director to fill the Studio area (toggling back with **Restore** restores the split height), and **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
 
 | Board view | Sidebar + ticket view |
 |---|---|
@@ -127,6 +127,7 @@ hand off to an already running one.
 | `Ctrl+Shift+R` | Refresh / reconnect |
 | `Ctrl+Shift+B` | Toggle Board view / Sidebar + ticket view |
 | `Ctrl+Shift+D` | Hide / show the director |
+| `Ctrl+Shift+F` | Fullscreen / restore the director |
 | `Ctrl+Shift+W` | Close selected ticket pane |
 | `Ctrl+Shift+C` | Copy terminal selection to clipboard |
 | `Ctrl+C` | Copy terminal selection to clipboard (or send `SIGINT` when nothing is selected) |
