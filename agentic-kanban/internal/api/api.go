@@ -127,6 +127,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/boards/{id}/files", h.createFileTicket)
 	mux.HandleFunc("GET /api/boards/{id}/wait", h.waitActivity)
 	mux.HandleFunc("GET /api/boards/{id}/activity", h.listActivity)
+	mux.HandleFunc("GET /api/boards/{id}/queue", h.boardQueue)
 	mux.HandleFunc("GET /api/boards/{id}/sessions", h.listBoardSessions)
 	mux.HandleFunc("POST /api/sessions/{id}/send", h.sendSession)
 	mux.HandleFunc("GET /api/sessions/{id}/log", h.sessionLog)

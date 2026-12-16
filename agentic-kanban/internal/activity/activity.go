@@ -80,6 +80,7 @@ type Feed struct {
 	seq      int64
 	boards   map[int64][]Entry
 	cursors  map[cursorKey]int64
+	waiters  map[cursorKey]int
 	sessions map[int64]string // session id → last status seen
 	actors   map[int64]string // session id → who asked it to stop
 	changed  chan struct{}    // closed and replaced on every Add
@@ -90,6 +91,7 @@ func New() *Feed {
 	return &Feed{
 		boards:   map[int64][]Entry{},
 		cursors:  map[cursorKey]int64{},
+		waiters:  map[cursorKey]int{},
 		sessions: map[int64]string{},
 		actors:   map[int64]string{},
 		changed:  make(chan struct{}),
@@ -190,8 +192,21 @@ func (f *Feed) WaitBoards(ctx context.Context, boardIDs []int64, consumer string
 		if _, ok := f.cursors[key]; !ok {
 			f.cursors[key] = f.seq
 		}
+		f.waiters[key]++
 	}
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		for _, b := range boardIDs {
+			key := cursorKey{b, consumer}
+			if n := f.waiters[key] - 1; n <= 0 {
+				delete(f.waiters, key)
+			} else {
+				f.waiters[key] = n
+			}
+		}
+		f.mu.Unlock()
+	}()
 	for {
 		f.mu.Lock()
 		var out []Entry
@@ -278,6 +293,39 @@ func (f *Feed) Take(ctx context.Context, boardIDs []int64, consumer string, filt
 // make the directors share, and steal from, one cursor per board.
 func Consumer(actor string, boardID int64) string {
 	return fmt.Sprintf("%s@%d", actor, boardID)
+}
+
+// Waiters returns the sorted list of consumer names currently blocked in Wait
+// or WaitBoards on boardID.
+func (f *Feed) Waiters(boardID int64) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for k, n := range f.waiters {
+		if k.board == boardID && n > 0 {
+			out = append(out, k.consumer)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HasWaiter reports whether a consumer is currently blocked waiting on boardID.
+// Matches either an exact consumer name or a board-scoped Consumer(actor, id)
+// name ("<consumer>@<id>"). When consumer is empty, any active waiter matches.
+func (f *Feed) HasWaiter(boardID int64, consumer string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prefix := consumer + "@"
+	for k, n := range f.waiters {
+		if k.board != boardID || n <= 0 {
+			continue
+		}
+		if consumer == "" || k.consumer == consumer || strings.HasPrefix(k.consumer, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Observe turns event bus events into entries: filesync's activity, jobs

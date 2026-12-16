@@ -257,6 +257,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		set:     s,
 		harness: harnessID,
 		marker:  marker,
+		started: time.Now(),
 		ready:   true, // it was running before the server restarted
 		buf:     buf,
 		clients: map[*websocket.Conn]*clientView{},

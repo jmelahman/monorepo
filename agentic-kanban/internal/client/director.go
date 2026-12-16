@@ -106,13 +106,55 @@ func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt, h
 	return out, json.Unmarshal(raw, &out)
 }
 
-// BoardSession is a session with whether its agent is running.
+// BoardSession is a session with its live agent activity and harness.
 type BoardSession struct {
 	Session
 	AgentRunning bool `json:"agent_running"`
 	// AgentHarness is the harness its running agent was started with, else
 	// the one its agent would start with.
-	AgentHarness string `json:"agent_harness"`
+	AgentHarness string     `json:"agent_harness"`
+	Activity     string     `json:"activity,omitempty"`
+	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
+}
+
+// QueueWorker is one worker session in a board's queue summary.
+type QueueWorker struct {
+	SessionID    int64      `json:"session_id"`
+	TicketID     int64      `json:"ticket_id"`
+	Slug         string     `json:"slug"`
+	Title        string     `json:"title"`
+	Activity     string     `json:"activity"`
+	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
+	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+}
+
+// QueueSummary is the response of GET /api/boards/{id}/queue.
+type QueueSummary struct {
+	BoardID         int64         `json:"board_id"`
+	State           string        `json:"state"`
+	Reason          string        `json:"reason,omitempty"`
+	RunningWorkers  int           `json:"running_workers"`
+	WaitingWorkers  int           `json:"waiting_workers"`
+	ActiveWorkers   int           `json:"active_workers"`
+	Slots           int           `json:"slots"`
+	ReadyCount      int           `json:"ready_count"`
+	DoingCount      int           `json:"doing_count"`
+	DirectorRunning bool          `json:"director_running"`
+	DirectorPaused  bool          `json:"director_paused"`
+	DirectorWaiting bool          `json:"director_waiting"`
+	StalledSession  *QueueWorker  `json:"stalled_session,omitempty"`
+	Workers         []QueueWorker `json:"workers"`
+}
+
+// Queue returns the board's queue summary.
+func (c *Client) Queue(ctx context.Context, boardID int64) (QueueSummary, error) {
+	var out QueueSummary
+	raw, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/queue", boardID), nil, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
 }
 
 // BoardSessions lists a board's sessions.

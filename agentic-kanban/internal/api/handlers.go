@@ -412,6 +412,11 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	if h.sessions != nil {
+		for i := range sessions {
+			sessions[i].Activity = h.sessions.SessionActivity(sessions[i].ID, sessions[i].Status).State
+		}
+	}
 	writeJSON(w, 200, boardStateResp{
 		Board:          board,
 		Columns:        cols,

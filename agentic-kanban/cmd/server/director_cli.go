@@ -39,6 +39,60 @@ func envActor(def string) string {
 	return def
 }
 
+// ---------- queue ----------
+
+func queueCmd() *cobra.Command {
+	var (
+		serverURL string
+		boardID   int64
+		asJSON    bool
+	)
+	cmd := &cobra.Command{
+		Use:   "queue",
+		Short: "Show whether a board's work queue is running, stalled, or idle",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			id, err := envBoard(boardID)
+			if err != nil {
+				return err
+			}
+			q, err := client.New(resolveURL(cmd, serverURL), nil).Queue(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return writeJSONOut(out, q)
+			}
+			fmt.Fprintln(out, formatQueueLine(q))
+			return nil
+		},
+	}
+	addServerFlag(cmd, &serverURL)
+	cmd.Flags().Int64Var(&boardID, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
+	return cmd
+}
+
+func formatQueueLine(q client.QueueSummary) string {
+	state := strings.ToUpper(q.State)
+	if state == "" {
+		state = "IDLE"
+	}
+	parts := []string{
+		fmt.Sprintf("%s %d/%d", state, q.RunningWorkers, q.Slots),
+	}
+	if q.WaitingWorkers > 0 {
+		parts = append(parts, fmt.Sprintf("%d waiting", q.WaitingWorkers))
+	}
+	parts = append(parts, fmt.Sprintf("Ready %d", q.ReadyCount))
+	line := strings.Join(parts, " · ")
+	if q.Reason != "" {
+		line += " — " + q.Reason
+	}
+	return line
+}
+
 // ---------- wait ----------
 
 // defaultConsumer names a wait that gave no --consumer. A worker's is its
@@ -199,13 +253,13 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 				return writeJSONOut(out, ss)
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tTICKET\tSTATUS\tHARNESS\tAGENT")
+			fmt.Fprintln(tw, "ID\tTICKET\tACTIVITY\tHARNESS\tAGENT")
 			for _, s := range ss {
 				agent := "-"
 				if s.AgentRunning {
 					agent = "running"
 				}
-				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\n", s.ID, s.TicketID, s.Status, cmp.Or(s.AgentHarness, "-"), agent)
+				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\n", s.ID, s.TicketID, cmp.Or(s.Activity, s.Status), cmp.Or(s.AgentHarness, "-"), agent)
 			}
 			return tw.Flush()
 		},

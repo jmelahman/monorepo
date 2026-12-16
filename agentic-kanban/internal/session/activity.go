@@ -1,0 +1,202 @@
+package session
+
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Activity states for a session's agent PTY.
+const (
+	ActivityWorking         = "working"
+	ActivityWaitingForInput = "waiting-for-input"
+	ActivityPromptBlocked   = "prompt-blocked"
+	ActivityExited          = "exited"
+)
+
+const (
+	// WorkingWindow is how recently a PTY must have produced output to be
+	// considered actively working without a hook update.
+	WorkingWindow = 30 * time.Second
+	// StartupGrace treats a newly spawned agent PTY with no output yet as
+	// working while its TUI initializes.
+	StartupGrace = 15 * time.Second
+	// PromptBlockedGrace avoids falsely flagging streaming output that mentions
+	// confirmation words while the agent is still actively printing.
+	PromptBlockedGrace = 5 * time.Second
+	// HookWorkingMaxIdle caps how long a "working" DB hook status keeps an
+	// agent classified as working with zero PTY output.
+	HookWorkingMaxIdle = 2 * time.Minute
+)
+
+// ActivityInfo summarizes the live activity state of a session's agent.
+type ActivityInfo struct {
+	State        string     `json:"activity"`
+	AgentRunning bool       `json:"agent_running"`
+	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
+	Harness      string     `json:"harness,omitempty"`
+}
+
+func (b *sessionPTY) activitySnapshot() (harnessID string, startedAt, lastOutputAt time.Time, screen []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.harness, b.started, b.lastOutput, b.buf.Snapshot()
+}
+
+// SessionActivity classifies the live activity of a session's agent PTY using
+// PTY output recency, the screen tail's prompt markers, and the DB status.
+func (m *Manager) SessionActivity(id int64, dbStatus string) ActivityInfo {
+	if m == nil {
+		return ClassifyActivity(time.Now().UTC(), false, dbStatus, "", time.Time{}, time.Time{}, nil)
+	}
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return ClassifyActivity(time.Now().UTC(), false, dbStatus, "", time.Time{}, time.Time{}, nil)
+	}
+	harnessID, startedAt, lastOutputAt, screen := b.activitySnapshot()
+	return ClassifyActivity(time.Now().UTC(), true, dbStatus, harnessID, startedAt, lastOutputAt, screen)
+}
+
+// ClassifyActivity computes an ActivityInfo from raw broker observations.
+// Exposed for deterministic unit tests.
+func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, startedAt, lastOutputAt time.Time, rawScreen []byte) ActivityInfo {
+	if !running {
+		return ActivityInfo{
+			State:        ActivityExited,
+			AgentRunning: false,
+			Harness:      harnessID,
+		}
+	}
+
+	ref := startedAt
+	var lastOut *time.Time
+	if !lastOutputAt.IsZero() {
+		ref = lastOutputAt
+		t := lastOutputAt.UTC()
+		lastOut = &t
+	}
+	var idle time.Duration
+	if !ref.IsZero() && now.After(ref) {
+		idle = now.Sub(ref)
+	}
+	info := ActivityInfo{
+		AgentRunning: true,
+		LastOutputAt: lastOut,
+		IdleSeconds:  int64(idle.Seconds()),
+		Harness:      harnessID,
+	}
+
+	if dbStatus == "awaiting_perm" {
+		info.State = ActivityPromptBlocked
+		return info
+	}
+
+	tailLines := screenTailLines(rawScreen, 8)
+	if idle >= PromptBlockedGrace && looksPromptBlocked(tailLines) {
+		info.State = ActivityPromptBlocked
+		return info
+	}
+
+	// If a harness hook explicitly reported idle and the screen shows a ready
+	// input prompt, report waiting-for-input immediately rather than waiting
+	// for WorkingWindow to expire.
+	if dbStatus == "idle" && looksWaitingForInput(harnessID, tailLines) {
+		info.State = ActivityWaitingForInput
+		return info
+	}
+
+	if !lastOutputAt.IsZero() && idle <= WorkingWindow {
+		info.State = ActivityWorking
+		return info
+	}
+	if lastOutputAt.IsZero() && !startedAt.IsZero() && idle <= StartupGrace {
+		info.State = ActivityWorking
+		return info
+	}
+	if dbStatus == "working" && idle <= HookWorkingMaxIdle {
+		info.State = ActivityWorking
+		return info
+	}
+
+	info.State = ActivityWaitingForInput
+	return info
+}
+
+var activityAnsiRe = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+
+// screenTailLines strips ANSI control sequences from the tail of raw PTY bytes
+// and returns up to maxLines non-empty trimmed lines from the end.
+func screenTailLines(raw []byte, maxLines int) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	const maxScan = 2048
+	if len(raw) > maxScan {
+		raw = raw[len(raw)-maxScan:]
+	}
+	cleaned := activityAnsiRe.ReplaceAllString(string(raw), "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
+	parts := strings.Split(cleaned, "\n")
+	lines := make([]string, 0, maxLines)
+	for i := len(parts) - 1; i >= 0 && len(lines) < maxLines; i-- {
+		line := strings.TrimSpace(parts[i])
+		if line == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+var promptBlockedPatterns = []string{
+	"do you want to proceed",
+	"allow once",
+	"allow always",
+	"allow for this session",
+	"approve this",
+	"permission required",
+	"needs your permission",
+	"trust this folder",
+	"press enter to continue",
+	"(y/n)",
+	"[y/n]",
+	"[y/n/a]",
+}
+
+func looksPromptBlocked(tailLines []string) bool {
+	for _, line := range tailLines {
+		lower := strings.ToLower(line)
+		for _, pat := range promptBlockedPatterns {
+			if strings.Contains(lower, pat) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var readyPromptMarkers = []string{
+	"type your message",
+	"ask anything",
+	"send a message",
+	"enter a prompt",
+	"? for shortcuts",
+	"shift+tab to cycle",
+}
+
+func looksWaitingForInput(_ string, tailLines []string) bool {
+	limit := min(len(tailLines), 5)
+	for _, line := range tailLines[:limit] {
+		lower := strings.ToLower(line)
+		if line == ">" || line == "❯" || strings.HasPrefix(line, "❯ ") || strings.HasPrefix(line, "> ") {
+			return true
+		}
+		for _, pat := range readyPromptMarkers {
+			if strings.Contains(lower, pat) {
+				return true
+			}
+		}
+	}
+	return false
+}

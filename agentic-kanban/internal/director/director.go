@@ -396,6 +396,32 @@ func (d *Director) SandboxFor(ctx context.Context, boardID int64) *sandbox.Sandb
 	return nil
 }
 
+// RunningFor reports whether the board's own director or its repo-root
+// director is currently running (and whether that director is paused).
+func (d *Director) RunningFor(ctx context.Context, boardID int64) (running, paused bool) {
+	if d.cfg.Sessions.AgentRunning(ptyID(boardID)) {
+		return true, false
+	}
+	st := d.load(boardID)
+	b, err := d.cfg.Store.GetBoard(ctx, boardID)
+	if err != nil || b.ProjectDir == "" {
+		return false, st.Paused
+	}
+	all, err := d.cfg.Store.ListBoards(ctx)
+	if err != nil {
+		return false, st.Paused
+	}
+	for _, o := range all {
+		if o.RepoPath == b.RepoPath && o.ProjectDir == "" && o.Kind == "" {
+			if d.cfg.Sessions.AgentRunning(ptyID(o.ID)) {
+				return true, false
+			}
+			return false, d.load(o.ID).Paused
+		}
+	}
+	return false, st.Paused
+}
+
 // Limits returns the board's director limits from its board.json.
 func (d *Director) Limits(ctx context.Context, boardID int64) board.Director {
 	_, _, fb, err := d.open(ctx, boardID)

@@ -290,8 +290,8 @@ func (h *handlers) directorLimits(ctx context.Context, boardID int64) board.Dire
 	return (*board.Board)(nil).Limits()
 }
 
-// listBoardSessions returns a board's sessions, each with whether its agent
-// is running and the harness it runs: GET /api/boards/{id}/sessions.
+// listBoardSessions returns a board's sessions, each with its live agent
+// activity and the harness it runs: GET /api/boards/{id}/sessions.
 func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 	sessions, err := h.store.ListSessionsByBoard(r.Context(), pathID(r))
 	if err != nil {
@@ -307,7 +307,10 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		AgentRunning bool `json:"agent_running"`
 		// AgentHarness is the harness its running agent was started with,
 		// else the one its agent would start with.
-		AgentHarness string `json:"agent_harness"`
+		AgentHarness string     `json:"agent_harness"`
+		Activity     string     `json:"activity"`
+		LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+		IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	}
 	out := make([]row, 0, len(sessions))
 	for _, s := range sessions {
@@ -315,7 +318,16 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		if !running {
 			id = harness.ForSession(s.Harness, repoPath).ID
 		}
-		out = append(out, row{Session: s, AgentRunning: running, AgentHarness: id})
+		info := h.sessions.SessionActivity(s.ID, s.Status)
+		s.Activity = info.State
+		out = append(out, row{
+			Session:      s,
+			AgentRunning: info.AgentRunning,
+			AgentHarness: id,
+			Activity:     info.State,
+			LastOutputAt: info.LastOutputAt,
+			IdleSeconds:  info.IdleSeconds,
+		})
 	}
 	writeJSON(w, 200, out)
 }
@@ -439,25 +451,41 @@ func queryInt(r *http.Request, key string, def int) int {
 // live workers and its unfinished jobs.
 type directorView struct {
 	*director.Status
+	Waiting bool         `json:"waiting"`
 	Workers []workerView `json:"workers"`
 	Jobs    []jobs.Job   `json:"jobs"`
 }
 
 type workerView struct {
-	SessionID int64  `json:"session_id"`
-	Slug      string `json:"slug"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
+	SessionID   int64  `json:"session_id"`
+	TicketID    int64  `json:"ticket_id"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Status      string `json:"status"`
+	Activity    string `json:"activity"`
+	IdleSeconds int64  `json:"idle_seconds,omitempty"`
 }
 
 func (h *handlers) directorView(ctx context.Context, st *director.Status) directorView {
-	v := directorView{Status: st, Workers: []workerView{}, Jobs: []jobs.Job{}}
+	v := directorView{
+		Status:  st,
+		Waiting: h.feed != nil && h.feed.HasWaiter(st.BoardID, director.Actor),
+		Workers: []workerView{},
+		Jobs:    []jobs.Job{},
+	}
 	if sessions, err := h.store.ListSessionsByBoard(ctx, st.BoardID); err == nil {
 		for _, s := range sessions {
-			if !h.sessions.AgentRunning(s.ID) {
+			info := h.sessions.SessionActivity(s.ID, s.Status)
+			if !info.AgentRunning {
 				continue
 			}
-			wv := workerView{SessionID: s.ID, Status: s.Status}
+			wv := workerView{
+				SessionID:   s.ID,
+				TicketID:    s.TicketID,
+				Status:      s.Status,
+				Activity:    info.State,
+				IdleSeconds: info.IdleSeconds,
+			}
 			if t, err := h.store.GetTicket(ctx, s.TicketID); err == nil {
 				wv.Slug, wv.Title = t.Slug, t.Title
 			}

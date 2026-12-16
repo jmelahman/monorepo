@@ -166,3 +166,38 @@ func TestTakeClaimsAndUndoes(t *testing.T) {
 		t.Fatalf("after undo = %+v, want the entry again", out)
 	}
 }
+
+func TestFeedWaiters(t *testing.T) {
+	f := activity.New()
+	if f.HasWaiter(1, "director") {
+		t.Fatal("expected no waiter initially")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = f.WaitBoards(ctx, []int64{1, 2}, "director", activity.Filter{})
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !f.HasWaiter(1, "director") {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("timed out waiting for active waiter")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !f.HasWaiter(2, "director") || !f.HasWaiter(1, "") {
+		t.Fatal("expected waiter recorded on both boards")
+	}
+	if got := f.Waiters(1); len(got) != 1 || got[0] != "director" {
+		t.Fatalf("Waiters(1) = %v, want [director]", got)
+	}
+
+	cancel()
+	<-done
+	if f.HasWaiter(1, "director") || f.HasWaiter(2, "director") {
+		t.Fatal("expected waiter cleared after cancel")
+	}
+}
