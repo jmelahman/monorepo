@@ -92,15 +92,19 @@ func stopKanbanServer(t *testing.T, cmd *exec.Cmd, sig syscall.Signal) {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
-	case <-done:
+	case err := <-done:
+		// Exiting on the signal is the point; how it exited doesn't matter.
+		_ = err
 	case <-time.After(10 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Fatalf("server did not exit after %v", sig)
 	}
 }
 
-func apiJSON(t *testing.T, method, url string, body any, out any) {
+// apiJSON POSTs body as JSON to url and decodes the 2xx reply into out.
+func apiJSON(t *testing.T, url string, body any, out any) {
 	t.Helper()
+	const method = http.MethodPost
 	var r io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -147,9 +151,9 @@ func dialAttachWS(t *testing.T, addr string, sessionID int64) *websocket.Conn {
 	return conn
 }
 
-func readWSUntil(t *testing.T, conn *websocket.Conn, substr string, timeout time.Duration) string {
+func readWSUntil(t *testing.T, conn *websocket.Conn, substr string) string {
 	t.Helper()
-	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var buf strings.Builder
 	for {
 		_, data, err := conn.ReadMessage()
@@ -210,7 +214,7 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 			var board struct {
 				ID int64 `json:"id"`
 			}
-			apiJSON(t, http.MethodPost, baseURL+"/api/boards", map[string]any{
+			apiJSON(t, baseURL+"/api/boards", map[string]any{
 				"name":       "Restart Test",
 				"mount_path": projDir,
 			}, &board)
@@ -218,7 +222,7 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 			var ticket struct {
 				ID int64 `json:"id"`
 			}
-			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/boards/%d/tickets", baseURL, board.ID), map[string]any{
+			apiJSON(t, fmt.Sprintf("%s/api/boards/%d/tickets", baseURL, board.ID), map[string]any{
 				"title": "Survive server restart",
 			}, &ticket)
 
@@ -227,15 +231,15 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 				Status      string `json:"status"`
 				ContainerID string `json:"container_id"`
 			}
-			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &sess)
-			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/sessions/%d/start", baseURL, sess.ID), nil, &sess)
+			apiJSON(t, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &sess)
+			apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/start", baseURL, sess.ID), nil, &sess)
 			if sess.ContainerID == "" {
 				t.Fatalf("expected non-empty container_id after start, got %+v", sess)
 			}
 			origContainerID := sess.ContainerID
 
 			ws1 := dialAttachWS(t, addr, sess.ID)
-			readyOut := readWSUntil(t, ws1, "WORKER_READY pid=", 5*time.Second)
+			readyOut := readWSUntil(t, ws1, "WORKER_READY pid=")
 			m := regexp.MustCompile(`WORKER_READY pid=(\d+)`).FindStringSubmatch(readyOut)
 			if len(m) < 2 {
 				t.Fatalf("could not parse agent pid from %q", readyOut)
@@ -251,7 +255,7 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 			if err := ws1.WriteMessage(websocket.BinaryMessage, []byte("before-restart\n")); err != nil {
 				t.Fatalf("ws1 write: %v", err)
 			}
-			readWSUntil(t, ws1, fmt.Sprintf("WORKER_ECHO:before-restart pid=%d", agentPID), 5*time.Second)
+			readWSUntil(t, ws1, fmt.Sprintf("WORKER_ECHO:before-restart pid=%d", agentPID))
 			_ = ws1.Close()
 
 			// 2. Stop/kill the first server and confirm the worker agent stays alive.
@@ -269,7 +273,7 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 				Status      string `json:"status"`
 				ContainerID string `json:"container_id"`
 			}
-			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &afterSess)
+			apiJSON(t, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &afterSess)
 			if afterSess.Status == "stopped" || afterSess.Status == "error" {
 				t.Fatalf("session marked %q after server restart; want running", afterSess.Status)
 			}
@@ -279,18 +283,18 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 
 			// Reattaching via WebSocket must replay prior output and talk to the exact same PID.
 			ws2 := dialAttachWS(t, addr, sess.ID)
-			replayOut := readWSUntil(t, ws2, "WORKER_ECHO:before-restart", 5*time.Second)
+			replayOut := readWSUntil(t, ws2, "WORKER_ECHO:before-restart")
 			if !strings.Contains(replayOut, fmt.Sprintf("WORKER_READY pid=%d", agentPID)) {
 				t.Errorf("reattached replay missing original READY line: %q", replayOut)
 			}
 			if err := ws2.WriteMessage(websocket.BinaryMessage, []byte("after-restart\n")); err != nil {
 				t.Fatalf("ws2 write: %v", err)
 			}
-			readWSUntil(t, ws2, fmt.Sprintf("WORKER_ECHO:after-restart pid=%d", agentPID), 5*time.Second)
+			readWSUntil(t, ws2, fmt.Sprintf("WORKER_ECHO:after-restart pid=%d", agentPID))
 			_ = ws2.Close()
 
 			// 4. Stopping the session on the new server must actually terminate the worker.
-			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/sessions/%d/stop", baseURL, sess.ID), nil, nil)
+			apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/stop", baseURL, sess.ID), nil, nil)
 			deadline := time.Now().Add(5 * time.Second)
 			for time.Now().Before(deadline) {
 				if err := syscall.Kill(agentPID, 0); err != nil {
