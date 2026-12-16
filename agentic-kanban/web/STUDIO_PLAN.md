@@ -53,6 +53,20 @@ committed screenshot of the Board view. Ticket 3 should add one.
 | Labs | ![](../native/linux/screenshots/labs-screen.png) | ![](docs/studio-plan/web-labs.png) (the seed has no lab; this is the empty state) |
 | Phone | Phone mockup | ![](docs/studio-plan/web-phone-studio.png) ![](docs/studio-plan/web-phone-overview.png) |
 
+### After ticket 1 (the Studio shell)
+
+Captured headless at 1440x900 and 390x844 from a throwaway server, with the
+director's status and terminal stood in as the e2e suite does.
+
+| Screen | Native (reference) | Web after ticket 1 |
+|---|---|---|
+| Studio, nothing open | ![](../native/linux/screenshots/director-flush.png) | ![](docs/studio-plan/web-shell-studio.png) |
+| Studio, ticket open | ![](../native/linux/screenshots/overview-sidebar.png) | ![](docs/studio-plan/web-shell-ticket.png) |
+| Director fullscreen | ![](../native/linux/screenshots/director-fullscreen.png) | ![](docs/studio-plan/web-shell-director-fullscreen.png) |
+| Director hidden | (not in the repo) | ![](docs/studio-plan/web-shell-director-hidden.png) |
+| Board (placeholder until ticket 3) | (no native screenshot yet) | ![](docs/studio-plan/web-shell-board.png) |
+| Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-shell-phone.png) |
+
 ## Native inventory mapped to web
 
 Verdicts: **keep** (works as native does), **restyle** (right behaviour, wrong
