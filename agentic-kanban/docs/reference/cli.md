@@ -481,7 +481,7 @@ kanban wait --event answered,job.done --json
 | `--timeout`    | `30m`                           | Give up after this long and exit 0 with no output. `0` waits forever. |
 | `--json`       | `false`                         | Print the events as JSON. |
 
-The kinds are `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.waiting`, `session.error` and `session.stopped`. Each line has the time, the kind and whichever of the ticket slug, session, job, state, actor and text apply.
+The kinds are `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job.done`, `session.idle`, `session.finished`, `session.waiting`, `session.error` and `session.stopped`. Each line has the time, the kind and whichever of the ticket slug, session, job, state, actor and text apply.
 
 A director whose repo has project boards (`$KANBAN_PROJECT_BOARDS`) waits on them too, unless `--board` picks one. Such a wait returns as soon as any of the boards has something, and every event it prints counts as seen on its own board. A later wait never prints that event again, even when another wait by the same consumer was already running.
 

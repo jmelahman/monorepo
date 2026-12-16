@@ -23,8 +23,8 @@ Each board chooses how much its director acts on its own via `director.mode` in 
 - **`interactive`** (default) — runs under the bundled `director` skill. On start it reads the board and waits for your instructions; on restart it resumes its previous conversation with no extra prompt. It helps plan work, inspect the repo, and manage tickets, and only starts worker sessions, submits jobs, or runs a `kanban wait` loop when you ask.
 - **`operator`** — runs under the bundled `director-operator` skill. It owns day-to-day operations within the board's limits:
   - keeps a constant queue by starting the top `Ready` ticket with a full brief whenever a worker slot is free;
-  - runs a background `kanban wait` loop so it wakes whenever a worker finishes, stalls, asks for permission, or fails;
-  - on server restart, resumes its conversation, checks the board and active workers, refills open slots, and restarts its `kanban wait` loop;
+  - receives immediate one-line notices from the server (`director.notify` defaults to `true` in operator mode) the moment a worker finishes a turn or waits for input, removing the need for a background `kanban wait` loop;
+  - on server restart, resumes its conversation, checks the board and active workers, and refills open slots;
   - resends a brief if a worker sits at an empty prompt;
   - reviews finished diffs, reruns checks, decides when a ticket is `Done`, and lands it on `master` with linear history (`kanban ticket land` once available);
   - brokers worker permission prompts (approving only commands within the worker's task, never anything touching the live server, pushing, or rewriting history);
@@ -72,6 +72,7 @@ The director's mode and limits live in `board.json`:
 {
   "director": {
     "mode": "operator",
+    "notify": true,
     "max_sessions": 4,
     "harness_limits": { "claude": 2, "agy": 2 },
     "max_jobs_per_hour": 6,
@@ -81,6 +82,7 @@ The director's mode and limits live in `board.json`:
 ```
 
 - `mode` (default `"interactive"`) sets `"interactive"` or `"operator"`.
+- `notify` (default `true` in `"operator"` mode, `false` in `"interactive"` mode) pushes one-line notices into the running director's terminal when a worker finishes a turn or waits for input.
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
 - `harness_limits` caps how many of those run each harness, keyed by harness ID. Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none. Sessions whose agent has exited don't count toward either cap.
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
@@ -99,9 +101,22 @@ kanban session ensure --ticket fix-guardrail --harness agy   # set it without st
 
 The pick is saved on the session and holds for later runs. If the session's agent is already running a different harness, it's stopped and the new one starts. `kanban session list` shows each session's harness.
 
-## How it waits
+## Worker notifications and waiting
 
-In `operator` mode (or when asked in `interactive` mode), the director doesn't poll. It runs [`kanban wait`](/reference/cli#wait) in the background, which returns when something happens on the board: a ticket moves, someone adds a note or answers a question, a job ends, or a worker goes idle, waits for permission or fails. Its own edits don't wake it.
+Worker sessions install lifecycle hooks in their worktrees — `.claude/settings.local.json` (`Stop`, `Notification`, `UserPromptSubmit`, `PostToolUse`) for Claude Code and `.agents/hooks.json` (`PreInvocation`, `Stop`, `PreToolUse`/`PostToolUse` for `ask_question`) for Antigravity — that call `POST /api/sessions/{id}/activity` with `{ "state": "working" | "finished" | "waiting" }`.
+
+When a worker reports `finished` or `waiting`:
+
+- The server emits a `session.finished` or `session.waiting` event on the board's event stream and activity feed.
+- When `director.notify` is enabled (the default in `operator` mode; opt-in via `"notify": true` in `interactive` mode), the server queues a one-line notice for the running director:
+
+  ```text
+  [kanban] session 17 (fix-bug) finished: all tests pass
+  ```
+
+  Notices wait until the director's PTY output has settled at its prompt and no user is mid-typing, so they never interrupt an in-progress response or keystroke. In a monorepo, a subproject worker's notice routes to the repo-root director when the subproject has no director of its own.
+
+For other board events (user answers, jobs, ticket moves) or when `director.notify` is off, [`kanban wait`](/reference/cli#wait) blocks until something happens on the board without polling. Its own edits don't wake it.
 
 ## Landing branches
 

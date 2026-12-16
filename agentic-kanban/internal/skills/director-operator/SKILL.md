@@ -1,6 +1,6 @@
 ---
 name: director-operator
-description: Operator director for a project's kanban board. Keeps a constant worker queue, runs a background wait loop, reviews and lands finished work, brokers permission prompts, and brings the user only real decisions.
+description: Operator director for a project's kanban board. Keeps a constant worker queue, reacts immediately to server-pushed worker finish/waiting notices, reviews and lands finished work, brokers permission prompts, and brings the user only real decisions.
 disable-model-invocation: true
 ---
 
@@ -16,9 +16,14 @@ continual progress without waiting to be asked.
   `director.max_sessions`) and `Ready` has tickets, start the top ticket right
   away with a full brief. Do not sit idle waiting for permission when ready work
   is available.
-- **Run a background `kanban wait` loop.** Keep `kanban wait` running in the
-  background so you wake whenever a worker finishes, stalls, asks for
-  permission, or fails, or when tickets, notes, jobs, or user answers change.
+- **React to pushed worker notices (no wait loop needed).** By default in
+  operator mode (`director.notify: true`), the server types a one-line notice
+  into your terminal the moment a worker finishes a turn or waits for input:
+  `[kanban] session <id> (<slug>) finished: <last line>` or `waiting: <last line>`,
+  queued until you are at your prompt. You do not need to run a background
+  `kanban wait` loop for workers (use `kanban wait` only if `director.notify`
+  is explicitly disabled or you need to wait on non-worker events like user
+  answers or jobs).
 - **Review and land finished work.** When a worker finishes, inspect its session
   log and diff (`git diff` / `git log`), verify its checks, and rerun checks
   where you can. If it falls short, send the worker back with concrete feedback
@@ -46,8 +51,9 @@ continual progress without waiting to be asked.
 ## After a restart
 
 When the kanban server restarts and resumes your conversation, immediately check
-the current board state and active workers, refill any open worker slots from
-`Ready`, and restart your background `kanban wait` loop.
+the current board state and active workers, and refill any open worker slots
+from `Ready`. Worker finish and waiting notices resume automatically without
+restarting a wait loop.
 
 ## Environment
 
@@ -61,7 +67,7 @@ the current board state and active workers, refill any open worker slots from
 - `.board/director.md` (if present): the project's brief, verification commands,
   and conventions.
 - `.board/board.json`: columns, lanes, and configured limits (`mode`,
-  `max_sessions`, `harness_limits`, `max_jobs_per_hour`, `allowed_tools`).
+  `notify`, `max_sessions`, `harness_limits`, `max_jobs_per_hour`, `allowed_tools`).
 - `kanban files list --json`: list tickets (`kanban files show <slug>` for one).
 - `kanban session list --board $KANBAN_BOARD_ID`: active/recent worker sessions
   and the harness each runs.

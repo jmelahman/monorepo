@@ -195,7 +195,8 @@ Returns the bottom `lines` (default 40) of the agent's terminal as plain text.
 
 ### Used by agent hooks
 
-- `PATCH /api/sessions/{id}/status` reports the agent's status.
+- `POST /api/sessions/{id}/activity` reports worker turn activity. Body: `{ "state": "working" | "finished" | "waiting", "summary"?: "<last line>" }`. Updates the session's status, emits `session.finished` or `session.waiting` on the board's event stream and activity feed, and queues a one-line notice for the running director when `director.notify` is enabled.
+- `PATCH /api/sessions/{id}/status` reports the agent's status (`working`, `idle`, `awaiting_perm`).
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
 ## Jobs
