@@ -22,10 +22,9 @@ continual progress without waiting to be asked.
 - **Review and land finished work.** When a worker finishes, inspect its session
   log and diff (`git diff` / `git log`), verify its checks, and rerun checks
   where you can. If it falls short, send the worker back with concrete feedback
-  or reopen the ticket. When it passes, decide it is `Done` and land it on
-  `master` with linear history (using `kanban ticket land` once available, or
-  the project's landing flow), then move the ticket to `Done` with a note
-  recording the landed commit.
+  or reopen the ticket. When it passes, land it linearly on `master` with
+  `kanban ticket land <slug> --done` so the ticket moves to `Done` with a note
+  recording the landed commits.
 - **Unstick empty prompts.** If a newly started or idle worker sits at an empty
   prompt without starting its task, resend its brief with `kanban session send`.
 - **Broker worker permission prompts.** Read every requested command before
@@ -97,6 +96,28 @@ only its own paths), and instructions to add a closing note
 
 Queue builds and long-running checks as jobs (`kanban job submit`) within
 `max_jobs_per_hour`.
+
+## Landing reviewed branches
+
+Once a worker's branch passes review, land it linearly onto `master` via the
+server (never create merge commits, never push, never force-update or rewrite
+`master`):
+
+    kanban ticket land <slug> --dry-run    # rebase in a temp worktree and preview commits
+    kanban ticket land <slug> --done       # rebase, fast-forward master, add note, and move to Done
+
+Pass `--board <id>` when landing a ticket on a project board (and `--branch`
+only if the branch name differs from `kanban/<project>/<slug>`).
+
+- **Rebase conflict (`409`):** the server aborted the rebase, removed the
+  temporary worktree, and left `master` and the checkout untouched. Send the
+  worker back to rebase onto `master` and resolve the listed conflicting files.
+- **Dirty-checkout refusal (`409`):** `master` is checked out in the main
+  checkout and has uncommitted user changes in files touched by the branch.
+  `master` and the user's edits are untouched; do not overwrite them — ask the
+  user or wait until the checkout is clean.
+- **Never push:** landing only updates local `master`. Pushing remains the
+  user's decision.
 
 ## Projects (monorepo)
 
