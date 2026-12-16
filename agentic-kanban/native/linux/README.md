@@ -80,6 +80,15 @@ chosen_director_board_id = 1
 | `Ctrl+Shift+P` | Open Preferences (change server URL) |
 | `Ctrl+Shift+R` | Refresh / reconnect |
 | `Ctrl+Shift+W` | Close selected ticket pane |
+| `Ctrl+Shift+C` | Copy terminal selection to clipboard |
+| `Ctrl+C` | Copy terminal selection to clipboard (or send `SIGINT` when nothing is selected) |
+| `Ctrl+Shift+V` | Paste from clipboard into terminal |
+
+### Terminal Selection & Copy
+
+- **Mouse drag** selects text in the director and ticket terminals and copies it to `PRIMARY` for middle-click paste.
+- **`Shift+drag`** (and `Shift` + double/triple-click) forces local text selection even when an agent or director TUI enables terminal mouse reporting.
+- **Right-click** opens the **Copy / Paste** context menu without altering the current selection (even when mouse reporting is active).
 
 ## Development
 

@@ -32,10 +32,19 @@ pub enum TerminalKeyAction {
 
 /// Classifies a key press on a VTE terminal.
 ///
-/// Only exact `Ctrl+Shift+C` (Copy) and `Ctrl+Shift+V` (Paste) are intercepted.
-/// Plain `Ctrl+C` (SIGINT) and all other key combinations pass through to VTE.
-pub fn classify_terminal_key(key: gdk::Key, state: gdk::ModifierType) -> TerminalKeyAction {
+/// - `Ctrl+Shift+C` always intercepts as `Copy` (copies when a selection exists).
+/// - `Ctrl+Shift+V` always intercepts as `Paste`.
+/// - Plain `Ctrl+C` intercepts as `Copy` when `has_selection` is true, and
+///   passes through to VTE as `SIGINT` when nothing is selected.
+/// - All other key combinations (including bare `Shift` for `Shift+drag`
+///   selection bypass) pass through to VTE.
+pub fn classify_terminal_key(
+    key: gdk::Key,
+    state: gdk::ModifierType,
+    has_selection: bool,
+) -> TerminalKeyAction {
     let mods = state & SIGNIFICANT_MODS;
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
     let ctrl_shift = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
     if mods == ctrl_shift {
         match key {
@@ -43,8 +52,16 @@ pub fn classify_terminal_key(key: gdk::Key, state: gdk::ModifierType) -> Termina
             gdk::Key::V | gdk::Key::v => return TerminalKeyAction::Paste,
             _ => {}
         }
+    } else if mods == ctrl && has_selection && matches!(key, gdk::Key::C | gdk::Key::c) {
+        return TerminalKeyAction::Copy;
     }
     TerminalKeyAction::PassThrough
+}
+
+fn copy_selection_to_clipboard(term: &vte4::Terminal) {
+    if term.has_selection() {
+        term.copy_clipboard_format(vte4::Format::Text);
+    }
 }
 
 /// A native VTE4 terminal widget bridged to an agentic-kanban PTY WebSocket.
@@ -73,18 +90,18 @@ impl PtyTerminalWidget {
         let font = pango::FontDescription::from_string("Monospace 11");
         terminal.set_font(Some(&font));
 
-        // Keyboard controller (Capture phase): intercept Ctrl+Shift+C/V for
-        // clipboard copy/paste while letting plain Ctrl+C (SIGINT) pass through.
+        // Keyboard controller (Capture phase): intercept Ctrl+Shift+C/V and
+        // Ctrl+C when text is selected for clipboard copy/paste, while letting
+        // plain Ctrl+C without a selection (SIGINT) and Shift (for Shift+drag
+        // selection over mouse-reporting TUIs) pass through to VTE.
         let key_ctrl = gtk4::EventControllerKey::new();
         key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
         {
             let term = terminal.clone();
             key_ctrl.connect_key_pressed(move |_ctrl, key, _keycode, state| {
-                match classify_terminal_key(key, state) {
+                match classify_terminal_key(key, state, term.has_selection()) {
                     TerminalKeyAction::Copy => {
-                        if term.has_selection() {
-                            term.copy_clipboard_format(vte4::Format::Text);
-                        }
+                        copy_selection_to_clipboard(&term);
                         glib::Propagation::Stop
                     }
                     TerminalKeyAction::Paste => {
@@ -100,16 +117,25 @@ impl PtyTerminalWidget {
         // Right-click Copy / Paste context menu.
         let action_group = gio::SimpleActionGroup::new();
         let copy_action = gio::SimpleAction::new("copy", None);
+        copy_action.set_enabled(false);
         {
             let term = terminal.clone();
             copy_action.connect_activate(move |_, _| {
-                if term.has_selection() {
-                    term.copy_clipboard_format(vte4::Format::Text);
-                }
+                copy_selection_to_clipboard(&term);
                 term.grab_focus();
             });
         }
         action_group.add_action(&copy_action);
+
+        // Keep the Copy action's enabled state synced with VTE's selection.
+        // VTE automatically copies mouse-drag (and Shift+drag) selections to
+        // PRIMARY for middle-click paste.
+        {
+            let copy_act = copy_action.clone();
+            terminal.connect_selection_changed(move |term| {
+                copy_act.set_enabled(term.has_selection());
+            });
+        }
 
         let paste_action = gio::SimpleAction::new("paste", None);
         {
@@ -140,8 +166,12 @@ impl PtyTerminalWidget {
             });
         }
 
+        // Capture phase ensures right-click opens the context menu before VTE's
+        // internal click gesture can extend/clear the selection or forward
+        // button-3 to a mouse-reporting TUI.
         let right_click = gtk4::GestureClick::builder()
             .button(gdk::BUTTON_SECONDARY)
+            .propagation_phase(gtk4::PropagationPhase::Capture)
             .build();
         {
             let term = terminal.clone();
@@ -322,53 +352,78 @@ mod tests {
     #[test]
     fn ctrl_shift_c_and_v_trigger_clipboard_actions() {
         let ctrl_shift = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
-        assert_eq!(
-            classify_terminal_key(gdk::Key::C, ctrl_shift),
-            TerminalKeyAction::Copy
-        );
-        assert_eq!(
-            classify_terminal_key(gdk::Key::c, ctrl_shift),
-            TerminalKeyAction::Copy
-        );
-        assert_eq!(
-            classify_terminal_key(gdk::Key::V, ctrl_shift),
-            TerminalKeyAction::Paste
-        );
-        assert_eq!(
-            classify_terminal_key(gdk::Key::v, ctrl_shift),
-            TerminalKeyAction::Paste
-        );
+        for has_selection in [false, true] {
+            assert_eq!(
+                classify_terminal_key(gdk::Key::C, ctrl_shift, has_selection),
+                TerminalKeyAction::Copy
+            );
+            assert_eq!(
+                classify_terminal_key(gdk::Key::c, ctrl_shift, has_selection),
+                TerminalKeyAction::Copy
+            );
+            assert_eq!(
+                classify_terminal_key(gdk::Key::V, ctrl_shift, has_selection),
+                TerminalKeyAction::Paste
+            );
+            assert_eq!(
+                classify_terminal_key(gdk::Key::v, ctrl_shift, has_selection),
+                TerminalKeyAction::Paste
+            );
+        }
     }
 
     #[test]
-    fn plain_ctrl_c_passes_through_for_sigint() {
+    fn ctrl_c_copies_when_selection_exists_and_sends_sigint_otherwise() {
         let ctrl = gdk::ModifierType::CONTROL_MASK;
         assert_eq!(
-            classify_terminal_key(gdk::Key::c, ctrl),
+            classify_terminal_key(gdk::Key::c, ctrl, true),
+            TerminalKeyAction::Copy
+        );
+        assert_eq!(
+            classify_terminal_key(gdk::Key::C, ctrl, true),
+            TerminalKeyAction::Copy
+        );
+        assert_eq!(
+            classify_terminal_key(gdk::Key::c, ctrl, false),
             TerminalKeyAction::PassThrough
         );
         assert_eq!(
-            classify_terminal_key(gdk::Key::C, ctrl),
+            classify_terminal_key(gdk::Key::C, ctrl, false),
+            TerminalKeyAction::PassThrough
+        );
+        // Plain Ctrl+V always passes through regardless of selection.
+        assert_eq!(
+            classify_terminal_key(gdk::Key::v, ctrl, true),
             TerminalKeyAction::PassThrough
         );
         assert_eq!(
-            classify_terminal_key(gdk::Key::v, ctrl),
+            classify_terminal_key(gdk::Key::v, ctrl, false),
             TerminalKeyAction::PassThrough
         );
     }
 
     #[test]
-    fn lock_modifiers_do_not_break_ctrl_shift_copy_paste() {
-        let with_caps = gdk::ModifierType::CONTROL_MASK
+    fn lock_modifiers_do_not_break_copy_and_paste() {
+        let ctrl_shift_caps = gdk::ModifierType::CONTROL_MASK
             | gdk::ModifierType::SHIFT_MASK
             | gdk::ModifierType::LOCK_MASK;
         assert_eq!(
-            classify_terminal_key(gdk::Key::c, with_caps),
+            classify_terminal_key(gdk::Key::c, ctrl_shift_caps, false),
             TerminalKeyAction::Copy
         );
         assert_eq!(
-            classify_terminal_key(gdk::Key::v, with_caps),
+            classify_terminal_key(gdk::Key::v, ctrl_shift_caps, false),
             TerminalKeyAction::Paste
+        );
+
+        let ctrl_caps = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::LOCK_MASK;
+        assert_eq!(
+            classify_terminal_key(gdk::Key::c, ctrl_caps, true),
+            TerminalKeyAction::Copy
+        );
+        assert_eq!(
+            classify_terminal_key(gdk::Key::c, ctrl_caps, false),
+            TerminalKeyAction::PassThrough
         );
     }
 
@@ -377,21 +432,33 @@ mod tests {
         let ctrl_shift_alt = gdk::ModifierType::CONTROL_MASK
             | gdk::ModifierType::SHIFT_MASK
             | gdk::ModifierType::ALT_MASK;
-        assert_eq!(
-            classify_terminal_key(gdk::Key::C, ctrl_shift_alt),
-            TerminalKeyAction::PassThrough
-        );
-        assert_eq!(
-            classify_terminal_key(gdk::Key::C, gdk::ModifierType::SHIFT_MASK),
-            TerminalKeyAction::PassThrough
-        );
-        assert_eq!(
-            classify_terminal_key(
-                gdk::Key::R,
-                gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK
-            ),
-            TerminalKeyAction::PassThrough
-        );
+        let ctrl_alt = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK;
+        for has_selection in [false, true] {
+            assert_eq!(
+                classify_terminal_key(gdk::Key::C, ctrl_shift_alt, has_selection),
+                TerminalKeyAction::PassThrough
+            );
+            assert_eq!(
+                classify_terminal_key(gdk::Key::c, ctrl_alt, has_selection),
+                TerminalKeyAction::PassThrough
+            );
+            assert_eq!(
+                classify_terminal_key(gdk::Key::C, gdk::ModifierType::SHIFT_MASK, has_selection),
+                TerminalKeyAction::PassThrough
+            );
+            assert_eq!(
+                classify_terminal_key(gdk::Key::Shift_L, gdk::ModifierType::empty(), has_selection),
+                TerminalKeyAction::PassThrough
+            );
+            assert_eq!(
+                classify_terminal_key(
+                    gdk::Key::R,
+                    gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
+                    has_selection
+                ),
+                TerminalKeyAction::PassThrough
+            );
+        }
     }
 
     #[test]
