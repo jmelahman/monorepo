@@ -122,6 +122,7 @@ impl StudioWindow {
             .css_classes(["text-dim", "mono", "settings-row-note"])
             .halign(gtk4::Align::Start)
             .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+            .max_width_chars(60)
             .build();
         container.append(&source_note);
 
@@ -133,7 +134,7 @@ impl StudioWindow {
             .build();
         let fg_note = gtk4::Label::builder()
             .label(fg_subtitle(&settings))
-            .css_classes(["text-dim", "mono"])
+            .css_classes(["text-dim", "mono", "settings-row-note"])
             .build();
         let fg_reset = gtk4::Button::builder()
             .label("Reset")
