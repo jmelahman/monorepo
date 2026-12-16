@@ -167,6 +167,105 @@ test.describe("Director pane", () => {
     await studio.director.expectHidden(false);
   });
 
+  test("answering a WAITING ON YOU question posts the answer and clears the row", async ({
+    page,
+    directorBoard: { board, repo },
+  }) => {
+    await standInDirector(page, board.id);
+    await askUser(repo, "pick-a-colour", "Red or blue?", ["Red", "Blue"]);
+    await askUser(repo, "free-text-note", "What should the tagline be?", []);
+
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+
+    await expect(studio.director.waitingOnYou).toBeVisible();
+    await expect(studio.director.question("pick-a-colour")).toBeVisible();
+    await expect(studio.director.question("free-text-note")).toBeVisible();
+
+    // WAITING ON YOU sits to the right of the terminal, not stacked above it.
+    const termBox = (await studio.director.terminal.boundingBox())!;
+    const inboxBox = (await studio.director.waitingOnYou.boundingBox())!;
+    expect(inboxBox.x).toBeGreaterThanOrEqual(termBox.x + termBox.width - 2);
+    // And the terminal has left padding instead of sitting flush on pixel 0.
+    expect(termBox.x).toBeGreaterThanOrEqual(16);
+
+    // Click an option button to answer the first question.
+    await studio.director.waitingOnYou.getByRole("button", { name: "Red" }).click();
+    await expect(studio.director.question("pick-a-colour")).toBeHidden();
+
+    // Submit a free-text answer to clear the last question and hide the column.
+    await studio.director.waitingOnYou
+      .getByRole("textbox", { name: "Answer: free-text-note" })
+      .fill("Ship it");
+    await studio.director.waitingOnYou.getByRole("button", { name: "Answer" }).click();
+    await expect(studio.director.waitingOnYou).toBeHidden();
+  });
+
+  test("stopped director shows Start Director, and the driver chip switches agent and pauses", async ({
+    page,
+    directorBoard: { board },
+  }) => {
+    const director = await standInDirector(page, board.id, { running: false, agent: "agy" });
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+
+    await expect(studio.director.driverChip).toHaveText("Antigravity ▾");
+    await expect(studio.director.root).toContainText("Director is stopped");
+    await expect(studio.director.root).toContainText("Start the director (agy)");
+    await expect(studio.director.startButton).toHaveText("Start Director");
+
+    await studio.director.startButton.click();
+    await expect.poll(() => director.connected()).toBe(true);
+    await expect(studio.director.terminal).toBeVisible();
+
+    // Open the driver chip menu: switch harness to Claude Code, then pause.
+    await studio.director.driverChip.click();
+    await expect(studio.director.driverMenu).toBeVisible();
+    await studio.director.driverMenu.getByRole("button", { name: "Claude Code" }).click();
+    await expect(studio.director.driverChip).toHaveText("Claude Code ▾");
+
+    await studio.director.driverMenu.getByRole("button", { name: "Pause" }).click();
+    await expect(studio.director.root).toContainText("Director is paused");
+    await expect(studio.director.root).toContainText("Resume the director (claude)");
+    await expect(studio.director.startButton).toHaveText("Resume Director");
+  });
+
+  test("switching director boards via the driver chip reattaches the terminal", async ({
+    page,
+    directorBoard: { board: boardA },
+  }, testInfo) => {
+    const repoB = await createDirectorRepo(mountRootFromConfig(testInfo));
+    const boardB = await api.createBoard({
+      name: `e2e-director-b-${Date.now()}-${testInfo.workerIndex}`,
+      repo_path: repoB,
+    });
+    try {
+      const dirA = await standInDirector(page, boardA.id);
+      const dirB = await standInDirector(page, boardB.id);
+      const studio = new StudioPage(page);
+      await studio.goto(boardA.id);
+
+      await expect.poll(() => dirA.connected()).toBe(true);
+      await studio.director.focusTerminal();
+      await studio.director.typeInTerminal("alpha");
+      await expect.poll(() => dirA.typed()).toBe("alpha");
+
+      await studio.director.driverChip.click();
+      await studio.director.driverMenu
+        .getByRole("combobox", { name: "Director board" })
+        .selectOption(String(boardB.id));
+
+      await expect.poll(() => dirB.connected()).toBe(true);
+      await studio.director.focusTerminal();
+      await studio.director.typeInTerminal("beta");
+      await expect.poll(() => dirB.typed()).toBe("beta");
+      expect(dirA.typed()).toBe("alpha");
+    } finally {
+      await api.deleteBoard(boardB.id).catch(() => {});
+      await rm(repoB, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
   test("the phone composer keeps focus through updates and grows for a long message", async ({
     page,
     directorBoard: { board },

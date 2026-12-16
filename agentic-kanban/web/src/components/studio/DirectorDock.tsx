@@ -1,21 +1,23 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { api, type Board } from "@/api/client";
+import { api, formatApiError, type Board, type DirectorAgent } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
-import { DirectorPanel, useInbox } from "../DirectorDrawer";
+import { useToast } from "@/toast";
+import { useInbox } from "../DirectorDrawer";
 import { readJSON, writeJSON } from "../studioHelpers";
+import { DirectorBody } from "./DirectorBody";
+import { DriverChip } from "./DriverChip";
 import {
   clampDirectorHeight,
   DIRECTOR_DEFAULT_HEIGHT,
   DIRECTOR_MIN_HEIGHT,
   directorStateText,
 } from "./shell";
+import type { FocusTicket } from "./WaitingOnYou";
 
 export const DIRECTOR_HEIGHT_KEY = "studio.director.height";
-
-type FocusTicket = (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => void;
 
 function shortcutHint(actionId: string): string {
   const b = getBinding(actionId);
@@ -23,9 +25,10 @@ function shortcutHint(actionId: string): string {
 }
 
 // DirectorDock is the full-width director along the bottom of the Studio:
-// a drag divider on top, a header with Fullscreen and Hide, and the
-// director's terminal. Hidden, it folds to a thin bar with the state and
-// waiting count; fullscreen, it takes the whole main area.
+// a drag divider on top, a header with the driver chip, state, Fullscreen and
+// Hide, and the director's terminal beside the WAITING ON YOU column. Hidden,
+// it folds to a thin bar with the state and waiting count; fullscreen, it
+// takes the whole main area.
 export function DirectorDock({
   director,
   withDirector,
@@ -47,13 +50,46 @@ export function DirectorDock({
   onFocusTicket: FocusTicket;
   hasLabs: boolean;
 }) {
+  const qc = useQueryClient();
+  const { push } = useToast();
   const waiting = useInbox(director.id, true).data?.length ?? 0;
   const statusQ = useQuery({
     queryKey: queryKeys.director(director.id),
     queryFn: () => api.director(director.id),
     refetchInterval: 4000,
   });
-  const state = directorStateText(statusQ.data);
+
+  const [popoverError, setPopoverError] = useState<string | null>(null);
+
+  const powerMut = useMutation({
+    mutationFn: (action: "start" | "pause") =>
+      action === "start" ? api.startDirector(director.id) : api.stopDirector(director.id, true),
+    onSuccess: (s) => {
+      setPopoverError(null);
+      qc.setQueryData(queryKeys.director(director.id), s);
+    },
+    onError: (e) => {
+      const msg = formatApiError(e);
+      setPopoverError(msg);
+      push("error", msg);
+    },
+  });
+
+  const agentMut = useMutation({
+    mutationFn: (agent: DirectorAgent) => api.setDirectorAgent(director.id, agent),
+    onSuccess: (s) => {
+      setPopoverError(null);
+      qc.setQueryData(queryKeys.director(director.id), s);
+    },
+    onError: (e) => {
+      const msg = formatApiError(e);
+      setPopoverError(msg);
+      push("error", msg);
+    },
+  });
+
+  const busy = powerMut.isPending || agentMut.isPending;
+  const state = directorStateText(statusQ.data, busy);
   const [height, setHeight] = useState(() =>
     readJSON<number>(DIRECTOR_HEIGHT_KEY, DIRECTOR_DEFAULT_HEIGHT),
   );
@@ -73,7 +109,7 @@ export function DirectorDock({
         aria-label="Show the director"
         title={`Show the director${shortcutHint("director.hide")}`}
         onClick={() => onHiddenChange(false)}
-        className="flex h-9 w-full shrink-0 items-center gap-3.5 border-t border-border bg-bg px-5 font-mono text-[12px] text-fg-muted hover:bg-surface-2 hover:text-fg"
+        className="flex h-9 w-full shrink-0 items-center gap-3.5 border-t border-accent-500/35 bg-bg px-5 font-mono text-[12px] text-fg-muted hover:bg-surface-2 hover:text-fg"
       >
         <span className="uppercase tracking-[0.08em] text-accent-500">Director</span>
         <span data-director-state>{state}</span>
@@ -102,22 +138,23 @@ export function DirectorDock({
       className={`flex min-w-0 flex-col bg-bg ${fullscreen ? "min-h-0 flex-1" : "shrink-0"}`}
     >
       {!fullscreen && <DockDivider height={height} onHeight={setHeight} />}
-      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border px-5 font-mono text-[13px]">
+      <div className="flex h-10 shrink-0 items-center gap-3 border-t border-accent-500/35 border-b border-b-border px-5 font-mono text-[13px]">
         <span className="shrink-0 uppercase tracking-[0.08em] text-accent-500">Director</span>
-        {withDirector.length > 1 && (
-          <select
-            aria-label="Whose director"
-            className="h-7 min-w-0 cursor-pointer border border-border-strong bg-bg px-2 font-mono text-[12px] text-fg"
-            value={director.id}
-            onChange={(e) => onChoose(Number(e.target.value))}
-          >
-            {withDirector.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        )}
+        <DriverChip
+          director={director}
+          withDirector={withDirector}
+          onChoose={(id) => {
+            setPopoverError(null);
+            onChoose(id);
+          }}
+          status={statusQ.data}
+          busy={busy}
+          onStart={() => powerMut.mutate("start")}
+          onPause={() => powerMut.mutate("pause")}
+          onSwitchAgent={(agent) => agentMut.mutate(agent)}
+          error={popoverError}
+          onClearError={() => setPopoverError(null)}
+        />
         <span data-director-state className="truncate text-[12px] text-fg-muted">
           {state}
         </span>
@@ -141,7 +178,15 @@ export function DirectorDock({
           </button>
         </div>
       </div>
-      <DirectorPanel boardId={director.id} onFocusTicket={onFocusTicket} hasLabs={hasLabs} />
+      <DirectorBody
+        key={director.id}
+        boardId={director.id}
+        status={statusQ.data}
+        busy={busy}
+        onStart={() => powerMut.mutate("start")}
+        onFocusTicket={onFocusTicket}
+        hasLabs={hasLabs}
+      />
     </aside>
   );
 }

@@ -57,6 +57,29 @@ export function queueTarget(
 
 export const DIRECTOR_DEFAULT_HEIGHT = 320;
 export const DIRECTOR_MIN_HEIGHT = 120;
+export const NEEDS_YOU_WIDTH = 380;
+
+export const DIRECTOR_DRIVERS = [
+  { id: "claude", label: "Claude Code" },
+  { id: "agy", label: "Antigravity" },
+] as const;
+
+// directorAgentLabel normalizes the raw director agent identifier ("claude" or "agy").
+export function directorAgentLabel(agent: string | null | undefined): string {
+  const lower = (agent ?? "").trim().toLowerCase();
+  if (lower === "claude" || lower === "claude-code") return "claude";
+  if (lower === "agy" || lower === "antigravity" || lower === "") return "agy";
+  return lower;
+}
+
+// formatDriverChip formats the raw director agent identifier into the Studio driver chip label.
+export function formatDriverChip(agent: string | null | undefined): string {
+  const trimmed = (agent ?? "").trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "claude" || lower === "claude-code") return "Claude Code ▾";
+  if (lower === "agy" || lower === "antigravity" || lower === "") return "Antigravity ▾";
+  return `${trimmed} ▾`;
+}
 
 // clampDirectorHeight keeps the dock usable and leaves the main section above
 // at least DIRECTOR_MIN_HEIGHT too.
@@ -68,9 +91,18 @@ export function clampDirectorHeight(height: number, available: number): number {
 // directorStateText is the dock header's state: "Running · 2 workers".
 export function directorStateText(
   status: { running: boolean; paused: boolean; workers?: unknown[] } | undefined,
+  busy = false,
 ): string {
   if (!status) return "…";
-  const state = status.running ? "Running" : status.paused ? "Paused" : "Stopped";
+  const state = status.running
+    ? busy
+      ? "Pausing…"
+      : "Running"
+    : busy
+      ? "Starting…"
+      : status.paused
+        ? "Paused"
+        : "Stopped";
   const n = status.workers?.length ?? 0;
   if (n === 0) return state;
   return n === 1 ? `${state} · 1 worker` : `${state} · ${n} workers`;

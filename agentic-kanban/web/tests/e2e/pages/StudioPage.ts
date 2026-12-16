@@ -88,6 +88,10 @@ export class DirectorPane {
   readonly root: Locator;
   readonly terminal: Locator;
   readonly title: Locator;
+  readonly driverChip: Locator;
+  readonly driverMenu: Locator;
+  readonly waitingOnYou: Locator;
+  readonly startButton: Locator;
   readonly fullscreenButton: Locator;
   readonly hideButton: Locator;
   readonly divider: Locator;
@@ -98,6 +102,10 @@ export class DirectorPane {
     this.root = page.getByRole("complementary", { name: "Director" });
     this.terminal = this.root.locator('[data-terminal="true"]');
     this.title = this.root.getByText("Director", { exact: true });
+    this.driverChip = this.root.getByRole("button", { name: /▾$/ });
+    this.driverMenu = this.root.getByRole("dialog", { name: "Director controls" });
+    this.waitingOnYou = this.root.getByRole("region", { name: "Waiting on you" });
+    this.startButton = this.root.getByRole("button", { name: /^(Start|Resume) Director$/ });
     this.fullscreenButton = this.root.getByRole("button", { name: /^(Fullscreen|Restore)$/ });
     this.hideButton = this.root.getByRole("button", { name: "Hide" });
     this.divider = this.root.locator("[data-dock-divider]");
@@ -105,7 +113,7 @@ export class DirectorPane {
   }
 
   question(slug: string): Locator {
-    return this.root.getByRole("region", { name: "Needs you" }).getByText(slug);
+    return this.waitingOnYou.getByText(slug);
   }
 
   async typeInTerminal(text: string) {

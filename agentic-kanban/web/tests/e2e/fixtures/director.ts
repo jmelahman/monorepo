@@ -22,29 +22,62 @@ export type DirectorStandIn = {
   sent: () => string[];
 };
 
-export async function standInDirector(page: Page, boardId: number): Promise<DirectorStandIn> {
+export type StandInOptions = {
+  running?: boolean;
+  paused?: boolean;
+  agent?: "agy" | "claude";
+};
+
+export async function standInDirector(
+  page: Page,
+  boardId: number,
+  opts: StandInOptions = {},
+): Promise<DirectorStandIn> {
   let socket: WebSocketRoute | null = null;
   let typed = "";
   let said = 0;
   let lastReply = "Watching the board.";
   const sent: string[] = [];
+  let running = opts.running ?? true;
+  let paused = opts.paused ?? false;
+  let agent: "agy" | "claude" = opts.agent ?? "agy";
+
+  const statusPayload = () => ({
+    board_id: boardId,
+    enabled: true,
+    paused,
+    running,
+    agent,
+    brief: true,
+    limits: {},
+    workers: [],
+    jobs: [],
+  });
 
   await page.route(`**/api/boards/${boardId}/director`, (route) =>
     route.request().method() === "GET"
-      ? route.fulfill({
-          json: {
-            board_id: boardId,
-            enabled: true,
-            paused: false,
-            running: true,
-            brief: true,
-            limits: {},
-            workers: [],
-            jobs: [],
-          },
-        })
+      ? route.fulfill({ json: statusPayload() })
       : route.fallback(),
   );
+  await page.route(`**/api/boards/${boardId}/director/start`, (route) => {
+    running = true;
+    paused = false;
+    return route.fulfill({ json: statusPayload() });
+  });
+  await page.route(`**/api/boards/${boardId}/director/stop**`, (route) => {
+    const url = new URL(route.request().url());
+    const p = url.searchParams.get("pause");
+    running = false;
+    paused = p === "true" || p === "1";
+    return route.fulfill({ json: statusPayload() });
+  });
+  await page.route(`**/api/boards/${boardId}/director/agent`, (route) => {
+    const body = route.request().postDataJSON() as { agent?: "agy" | "claude" } | null;
+    if (body?.agent === "claude" || body?.agent === "agy") {
+      agent = body.agent;
+    }
+    return route.fulfill({ json: statusPayload() });
+  });
   await page.route(`**/api/boards/${boardId}/director/log**`, (route) =>
     route.fulfill({ json: [{ role: "assistant", text: lastReply }] }),
   );

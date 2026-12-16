@@ -3,7 +3,9 @@ import type { QueueSummary } from "@/api/client";
 import {
   clampDirectorHeight,
   DIRECTOR_MIN_HEIGHT,
+  directorAgentLabel,
   directorStateText,
+  formatDriverChip,
   queueChipLabel,
   queueTarget,
   queueTone,
@@ -78,13 +80,34 @@ describe("director dock", () => {
   });
 
   test("states the director and its workers", () => {
+    expect(directorStateText(undefined)).toBe("…");
     expect(directorStateText({ running: false, paused: false })).toBe("Stopped");
     expect(directorStateText({ running: false, paused: true })).toBe("Paused");
+    expect(directorStateText({ running: false, paused: false }, true)).toBe("Starting…");
+    expect(directorStateText({ running: true, paused: false }, true)).toBe("Pausing…");
     expect(directorStateText({ running: true, paused: false, workers: [1] })).toBe(
       "Running · 1 worker",
     );
     expect(directorStateText({ running: true, paused: false, workers: [1, 2, 3] })).toBe(
       "Running · 3 workers",
     );
+  });
+
+  test("formats the driver chip and agent labels the way native does", () => {
+    expect(formatDriverChip("claude")).toBe("Claude Code ▾");
+    expect(formatDriverChip("claude-code")).toBe("Claude Code ▾");
+    expect(formatDriverChip("agy")).toBe("Antigravity ▾");
+    expect(formatDriverChip("antigravity")).toBe("Antigravity ▾");
+    expect(formatDriverChip("")).toBe("Antigravity ▾");
+    expect(formatDriverChip(undefined)).toBe("Antigravity ▾");
+    expect(formatDriverChip("codex")).toBe("codex ▾");
+
+    expect(directorAgentLabel("claude")).toBe("claude");
+    expect(directorAgentLabel("claude-code")).toBe("claude");
+    expect(directorAgentLabel("agy")).toBe("agy");
+    expect(directorAgentLabel("antigravity")).toBe("agy");
+    expect(directorAgentLabel("")).toBe("agy");
+    expect(directorAgentLabel(undefined)).toBe("agy");
+    expect(directorAgentLabel("codex")).toBe("codex");
   });
 });
