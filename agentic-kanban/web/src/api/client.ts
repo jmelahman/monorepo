@@ -1,3 +1,4 @@
+import { observeApiVersion } from "@/api/apiVersion";
 import { sseStatus, trackRequestEnd, trackRequestStart } from "@/api/runtimeSignals";
 
 export type Board = {
@@ -356,6 +357,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
       ...init,
     });
+    observeApiVersion(res);
     if (!res.ok) {
       const text = await res.text();
       let message = text;

@@ -2,6 +2,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
+import { ApiVersionBanner } from "@/components/ApiVersionBanner";
 import { AppSettings } from "@/components/AppSettings";
 import { ArchivedDrawer } from "@/components/ArchivedDrawer";
 import { Board } from "@/components/Board";
@@ -238,6 +239,7 @@ export default function App() {
   if (isMobile && effectiveView !== "board" && effectiveView !== "overview") {
     return (
       <div className="flex h-full min-w-0 flex-col bg-bg">
+        <ApiVersionBanner />
         <PhoneStudio director={director} onOpenSettings={() => setShowAppSettings(true)} />
         {showAppSettings && (
           <AppSettings
@@ -304,6 +306,8 @@ export default function App() {
           </button>
         </span>
       </header>
+
+      <ApiVersionBanner />
 
       {effectiveView === "board" && activeId != null && showStreamError && (
         <div

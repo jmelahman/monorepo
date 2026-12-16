@@ -88,6 +88,55 @@ pub fn build_setup_page() -> SetupWidgets {
     }
 }
 
+/// A strip under the top bar warning that the server speaks another API
+/// version than this app was built for.
+pub struct ApiVersionBanner {
+    pub root: gtk4::Box,
+    pub label: gtk4::Label,
+}
+
+impl ApiVersionBanner {
+    /// Shows `text`, or hides the banner for `None`.
+    pub fn show(&self, text: Option<String>) {
+        match text {
+            Some(text) => {
+                self.label.set_text(&text);
+                self.root.set_visible(true);
+            }
+            None => self.root.set_visible(false),
+        }
+    }
+}
+
+pub fn build_api_version_banner() -> ApiVersionBanner {
+    let root = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["api-version-banner"])
+        .visible(false)
+        .build();
+    let label = gtk4::Label::builder()
+        .css_classes(["mono"])
+        .wrap(true)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let dismiss = gtk4::Button::builder()
+        .label("Dismiss")
+        .css_classes(["studio-btn"])
+        .valign(gtk4::Align::Center)
+        .build();
+    let weak_root = root.downgrade();
+    dismiss.connect_clicked(move |_| {
+        if let Some(root) = weak_root.upgrade() {
+            root.set_visible(false);
+        }
+    });
+    root.append(&label);
+    root.append(&dismiss);
+    ApiVersionBanner { root, label }
+}
+
 pub struct OfflineWidgets {
     pub root: gtk4::Box,
     pub desc_label: gtk4::Label,

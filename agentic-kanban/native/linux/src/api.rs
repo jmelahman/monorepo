@@ -4,6 +4,67 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+/// The HTTP API version this app was built for. Bump it with `APIVersion` in
+/// `internal/api/apiversion.go`; a Go test fails until they agree. See
+/// `docs/guide/api-versions.md`.
+pub const API_VERSION: u32 = 1;
+
+/// `GET /api/version`: the server's build and the API version it speaks.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ServerInfo {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub commit: String,
+    /// 0 from a server too old to report one.
+    #[serde(default)]
+    pub api_version: u32,
+}
+
+/// The server speaks a different API version than this app was built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiVersionMismatch {
+    /// The server lacks endpoints this app calls: deploy master.
+    ServerOlder { server: u32, client: u32 },
+    /// The server has moved on: this app needs rebuilding.
+    ServerNewer { server: u32, client: u32 },
+}
+
+impl ApiVersionMismatch {
+    /// Compares a server's API version with this app's; `None` when they match.
+    pub fn check(server: u32, client: u32) -> Option<Self> {
+        match server.cmp(&client) {
+            std::cmp::Ordering::Less => Some(Self::ServerOlder { server, client }),
+            std::cmp::Ordering::Greater => Some(Self::ServerNewer { server, client }),
+            std::cmp::Ordering::Equal => None,
+        }
+    }
+
+    /// The banner text, naming the server's build when it reports one.
+    pub fn message(&self, info: &ServerInfo) -> String {
+        let build = [info.version.trim(), info.commit.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .map(|b| format!(", build {}", b.chars().take(12).collect::<String>()))
+            .unwrap_or_default();
+        match *self {
+            Self::ServerOlder { server, client } => format!(
+                "Server is older than this app (API v{server}{build}; app needs v{client}): deploy master. Until then some features will fail."
+            ),
+            Self::ServerNewer { server, client } => format!(
+                "Server is newer than this app (API v{server}{build}; app built for v{client}): rebuild the app."
+            ),
+        }
+    }
+}
+
+/// The banner to show for a server's `/api/version`, or `None` when it speaks
+/// this app's API version (or couldn't be asked).
+pub fn api_version_banner(info: Option<&ServerInfo>) -> Option<String> {
+    let info = info?;
+    ApiVersionMismatch::check(info.api_version, API_VERSION).map(|m| m.message(info))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Board {
     pub id: i64,
@@ -608,6 +669,11 @@ impl ApiClient {
         }
     }
 
+    /// The server's build and API version (`GET /api/version`).
+    pub async fn server_info(&self) -> Result<ServerInfo, String> {
+        self.get_json("/api/version").await
+    }
+
     pub async fn list_boards(&self) -> Result<Vec<Board>, String> {
         self.get_json("/api/boards").await
     }
@@ -1048,6 +1114,94 @@ pub async fn run_sse_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_version_mismatch_compares_both_ways() {
+        assert_eq!(ApiVersionMismatch::check(API_VERSION, API_VERSION), None);
+        assert_eq!(
+            ApiVersionMismatch::check(1, 2),
+            Some(ApiVersionMismatch::ServerOlder {
+                server: 1,
+                client: 2
+            })
+        );
+        assert_eq!(
+            ApiVersionMismatch::check(3, 2),
+            Some(ApiVersionMismatch::ServerNewer {
+                server: 3,
+                client: 2
+            })
+        );
+    }
+
+    #[test]
+    fn api_version_message_says_what_to_do() {
+        let info = ServerInfo {
+            version: "v1.2.3".into(),
+            commit: "abc".into(),
+            api_version: 1,
+        };
+        let older = ApiVersionMismatch::check(1, 2).unwrap().message(&info);
+        assert!(
+            older.starts_with("Server is older than this app"),
+            "{older}"
+        );
+        assert!(older.contains("deploy master"), "{older}");
+        assert!(older.contains("v1.2.3"), "{older}");
+        let newer = ApiVersionMismatch::check(3, 2)
+            .unwrap()
+            .message(&ServerInfo::default());
+        assert!(newer.contains("rebuild the app"), "{newer}");
+        assert!(!newer.contains("build ,"), "{newer}");
+    }
+
+    /// Serves one HTTP response on a loopback port and returns its base URL.
+    fn serve_once(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = conn.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = conn.write_all(resp.as_bytes());
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn an_older_server_without_api_version_is_reported_older() {
+        // What /api/version returned before servers reported an API version.
+        let base = serve_once(r#"{"version":"v0.9.0","commit":"deadbeefcafe"}"#);
+        let info = ApiClient::new(base).unwrap().server_info().await.unwrap();
+        assert_eq!(info.api_version, 0);
+        let banner = api_version_banner(Some(&info)).unwrap();
+        assert!(
+            banner.starts_with("Server is older than this app"),
+            "{banner}"
+        );
+        assert!(banner.contains("deploy master"), "{banner}");
+        assert!(banner.contains("v0.9.0"), "{banner}");
+    }
+
+    #[tokio::test]
+    async fn a_matching_server_is_no_mismatch() {
+        let body: &'static str = Box::leak(
+            format!(r#"{{"version":"dev","commit":"x","api_version":{API_VERSION}}}"#)
+                .into_boxed_str(),
+        );
+        let info = ApiClient::new(serve_once(body))
+            .unwrap()
+            .server_info()
+            .await
+            .unwrap();
+        assert_eq!(api_version_banner(Some(&info)), None);
+        assert_eq!(api_version_banner(None), None);
+    }
 
     #[test]
     fn session_harness_falls_back_to_board_default() {

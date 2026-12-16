@@ -43,6 +43,8 @@ type ServerVersion struct {
 	BinPath        string `json:"bin_path,omitempty"`
 	HasPrev        bool   `json:"has_prev"`
 	Action         string `json:"action,omitempty"`
+	// APIVersion is the HTTP API version the running server speaks.
+	APIVersion int `json:"api_version"`
 }
 
 type serverDeployReq struct {
@@ -60,6 +62,8 @@ func (h *handlers) serverVersion(w http.ResponseWriter, r *http.Request) {
 		Short:   deploy.ShortSHA(h.build.Commit),
 		BinPath: binPath,
 		HasPrev: deploy.HasPrev(binPath),
+		// The API version is the server's, whatever deploy state says.
+		APIVersion: APIVersion,
 	}
 	if st, err := deploy.ReadState(binPath); err == nil && st != nil {
 		if resp.Commit == "" {

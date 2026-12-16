@@ -638,6 +638,9 @@ type ServerVersion struct {
 	BinPath        string `json:"bin_path,omitempty"`
 	HasPrev        bool   `json:"has_prev"`
 	Action         string `json:"action,omitempty"`
+	// APIVersion is the HTTP API version the server speaks; 0 from a server
+	// too old to report one.
+	APIVersion int `json:"api_version"`
 }
 
 // ServerDeployArgs is the request body for POST /api/server/deploy.

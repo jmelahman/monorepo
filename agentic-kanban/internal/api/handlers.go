@@ -70,10 +70,6 @@ func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (h *handlers) version(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, h.build)
-}
-
 // Boards
 
 type createBoardReq struct {

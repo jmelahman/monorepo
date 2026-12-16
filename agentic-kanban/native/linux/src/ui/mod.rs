@@ -9,15 +9,16 @@ mod terminal_prefs;
 mod ticket;
 
 use crate::api::{
-    run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, Job, Lab,
-    PRDetail, ProgressStill, QueueSummary, SessionDiff, SseNotification, TaskRun,
+    api_version_banner, run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket,
+    InboxItem, Job, Lab, PRDetail, ProgressStill, QueueSummary, SessionDiff, SseNotification,
+    TaskRun,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board, project_boards_for};
 use board::{build_board_view, BoardViewWidgets};
 use dialogs::{
-    build_offline_page, build_settings_overlay, build_setup_page, OfflineWidgets, SettingsOverlay,
-    SetupWidgets,
+    build_api_version_banner, build_offline_page, build_settings_overlay, build_setup_page,
+    ApiVersionBanner, OfflineWidgets, SettingsOverlay, SetupWidgets,
 };
 use director::{
     build_director_pane, clamp_director_height, DirectorWidgets, DIRECTOR_DEFAULT_HEIGHT,
@@ -273,6 +274,9 @@ pub struct StudioWindow {
     queue_chip_btn: gtk4::Button,
     settings_btn: gtk4::Button,
 
+    /// Shown while the server speaks another API version than this app.
+    api_banner: ApiVersionBanner,
+
     // Top-level stack: "setup", "offline", "studio"
     root_stack: gtk4::Stack,
     // Studio view stack: "board", "progress", "labs"
@@ -507,7 +511,9 @@ impl StudioWindow {
             .vexpand(true)
             .css_classes(["studio-root"])
             .build();
+        let api_banner = build_api_version_banner();
         main_vbox.append(&top_bar_handle);
+        main_vbox.append(&api_banner.root);
         main_vbox.append(&root_stack);
 
         let settings = build_settings_overlay();
@@ -570,6 +576,7 @@ impl StudioWindow {
             project_filter_dropdown,
             queue_chip_btn,
             settings_btn,
+            api_banner,
             root_stack,
             view_stack,
             offline,
@@ -1421,6 +1428,7 @@ impl StudioWindow {
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
+        self.api_banner.show(None);
         self.director.terminal.disconnect();
         self.disconnect_ticket_terminals();
         self.refresh_all();
@@ -1453,6 +1461,9 @@ impl StudioWindow {
             let res = tokio
                 .spawn(async move {
                     api.health().await?;
+                    // A failure here leaves the banner as it was rather than
+                    // keeping a server that does answer offline.
+                    let info = api.server_info().await.ok();
                     let boards = api.list_boards().await?;
                     let mut states = HashMap::new();
                     for b in &boards {
@@ -1460,13 +1471,16 @@ impl StudioWindow {
                             states.insert(b.id, st);
                         }
                     }
-                    Ok::<(Vec<Board>, HashMap<i64, BoardState>), String>((boards, states))
+                    Ok::<_, String>((info, boards, states))
                 })
                 .await;
 
             let Some(s) = weak.upgrade() else { return };
             match res {
-                Ok(Ok((boards, states))) => {
+                Ok(Ok((info, boards, states))) => {
+                    if let Some(info) = info {
+                        s.api_banner.show(api_version_banner(Some(&info)));
+                    }
                     let chosen = s.state.borrow().config.chosen_director_board_id;
                     let dirs = director_boards(&boards);
                     let picked = pick_director_board(&dirs, chosen);

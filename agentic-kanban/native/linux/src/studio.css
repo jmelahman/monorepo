@@ -53,6 +53,14 @@ window.background,
   color: #fca5a5;
 }
 
+/* Server speaks another API version than this app */
+.api-version-banner {
+  background-color: #422006;
+  border-bottom: 1px solid #a16207;
+  color: #fde68a;
+  padding: 6px 20px;
+}
+
 /* Top bar */
 .top-bar {
   background-color: #000000;
