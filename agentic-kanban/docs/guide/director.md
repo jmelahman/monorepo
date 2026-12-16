@@ -20,10 +20,11 @@ Its own shell runs only `kanban`, read-only `git` and file reads without asking.
 
 Each board chooses how much its director acts on its own via `director.mode` in `.board/board.json`:
 
-- **`interactive`** (default) — runs under the bundled `director` skill. On start or restart it reads the board and waits for your instructions. It helps plan work, inspect the repo, and manage tickets, and only starts worker sessions, submits jobs, or runs a `kanban wait` loop when you ask.
+- **`interactive`** (default) — runs under the bundled `director` skill. On start it reads the board and waits for your instructions; on restart it resumes its previous conversation with no extra prompt. It helps plan work, inspect the repo, and manage tickets, and only starts worker sessions, submits jobs, or runs a `kanban wait` loop when you ask.
 - **`operator`** — runs under the bundled `director-operator` skill. It owns day-to-day operations within the board's limits:
   - keeps a constant queue by starting the top `Ready` ticket with a full brief whenever a worker slot is free;
   - runs a background `kanban wait` loop so it wakes whenever a worker finishes, stalls, asks for permission, or fails;
+  - on server restart, resumes its conversation, checks the board and active workers, refills open slots, and restarts its `kanban wait` loop;
   - resends a brief if a worker sits at an empty prompt;
   - reviews finished diffs, reruns checks, decides when a ticket is `Done`, and lands it on `master` with linear history (`kanban ticket land` once available);
   - brokers worker permission prompts (approving only commands within the worker's task, never anything touching the live server, pushing, or rewriting history);

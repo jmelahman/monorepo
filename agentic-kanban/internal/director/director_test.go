@@ -2,11 +2,14 @@ package director
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
 )
 
@@ -17,13 +20,11 @@ func TestDefaultAgentIsAgy(t *testing.T) {
 }
 
 func TestPromptsAreInteractiveFirst(t *testing.T) {
-	for name, p := range map[string]string{"start": startPrompt, "resume": resumePrompt} {
-		if strings.Contains(p, "run your loop") || strings.Contains(p, "carry on with your loop") {
-			t.Errorf("%s prompt still asks for an autonomous loop: %q", name, p)
-		}
-		if !strings.Contains(p, "Do not start worker sessions") {
-			t.Errorf("%s prompt should forbid unprompted worker sessions: %q", name, p)
-		}
+	if strings.Contains(startPrompt, "run your loop") || strings.Contains(startPrompt, "carry on with your loop") {
+		t.Errorf("start prompt still asks for an autonomous loop: %q", startPrompt)
+	}
+	if !strings.Contains(startPrompt, "Do not start worker sessions") {
+		t.Errorf("start prompt should forbid unprompted worker sessions: %q", startPrompt)
 	}
 }
 
@@ -190,7 +191,7 @@ func TestCommandSelectsSkillAndPromptByMode(t *testing.T) {
 		}
 	})
 
-	for _, p := range []string{startPrompt, resumePrompt, operatorStartPrompt, operatorResumePrompt} {
+	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt} {
 		if !isServerPrompt(p) {
 			t.Errorf("isServerPrompt(%q) = false, want true", p)
 		}
@@ -198,4 +199,108 @@ func TestCommandSelectsSkillAndPromptByMode(t *testing.T) {
 	if isServerPrompt("Please triage Ready") {
 		t.Error("isServerPrompt matched user text")
 	}
+}
+
+func TestCommandResume(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	claudeID := "11111111-1111-4111-8111-111111111111"
+	claudeFile := filepath.Join(home, ".claude", "projects", "test", claudeID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(claudeFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudeFile, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agyID := "agy-conv-123"
+	agyFile := filepath.Join(home, ".gemini", "antigravity-cli", "conversations", agyID+".db")
+	if err := os.MkdirAll(filepath.Dir(agyFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agyFile, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projects := []db.Board{{ID: 2, ProjectDir: "subproj"}}
+	d := New(Config{})
+
+	t.Run("interactive claude resumes with no prompt", func(t *testing.T) {
+		st := State{Agent: "claude", ClaudeSessionID: claudeID}
+		fb := &board.Board{Version: board.Version, Name: "Test", Columns: []string{"Backlog"}}
+		h := harness.Get("claude")
+		argv, err := d.command(h, &st, fb, projects)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		rest := argv[len(h.PTYCommand):]
+		if len(rest) < 2 || rest[0] != "--resume" || rest[1] != claudeID {
+			t.Errorf("expected --resume %s with no positional prompt, got %v", claudeID, rest)
+		}
+		for _, a := range rest {
+			if strings.Contains(a, "subproj") {
+				t.Errorf("resume argv should not include projects note: %v", rest)
+			}
+		}
+	})
+
+	t.Run("interactive agy resumes with no prompt", func(t *testing.T) {
+		st := State{Agent: "agy", AgyConversationID: agyID}
+		fb := &board.Board{Version: board.Version, Name: "Test", Columns: []string{"Backlog"}}
+		h := harness.Get("agy")
+		argv, err := d.command(h, &st, fb, projects)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		got, ok := flagValue(argv, "--conversation")
+		if !ok || got != agyID {
+			t.Errorf("expected --conversation %s in %v", agyID, argv)
+		}
+		if slices.Contains(argv, "-i") {
+			t.Errorf("interactive agy resume should not pass -i: %v", argv)
+		}
+	})
+
+	t.Run("operator claude resumes with neutral prompt and no projects note", func(t *testing.T) {
+		st := State{Agent: "claude", ClaudeSessionID: claudeID}
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{Mode: board.ModeOperator},
+		}
+		h := harness.Get("claude")
+		argv, err := d.command(h, &st, fb, projects)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		rest := argv[len(h.PTYCommand):]
+		if len(rest) < 3 || rest[0] != operatorResumePrompt || rest[1] != "--resume" || rest[2] != claudeID {
+			t.Errorf("expected [%q --resume %s], got %v", operatorResumePrompt, claudeID, rest)
+		}
+	})
+
+	t.Run("operator agy resumes with neutral prompt and no projects note", func(t *testing.T) {
+		st := State{Agent: "agy", AgyConversationID: agyID}
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{Mode: board.ModeOperator},
+		}
+		h := harness.Get("agy")
+		argv, err := d.command(h, &st, fb, projects)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		gotConv, ok := flagValue(argv, "--conversation")
+		if !ok || gotConv != agyID {
+			t.Errorf("expected --conversation %s in %v", agyID, argv)
+		}
+		gotPrompt, ok := flagValue(argv, "-i")
+		if !ok || gotPrompt != operatorResumePrompt {
+			t.Errorf("expected -i %q, got (%q, %v) in %v", operatorResumePrompt, gotPrompt, ok, argv)
+		}
+	})
 }

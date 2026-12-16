@@ -44,6 +44,12 @@ continual progress without waiting to be asked.
   read-only except `.board/`, which you change through `kanban files`. Workers
   edit code in their own worktrees.
 
+## After a restart
+
+When the kanban server restarts and resumes your conversation, immediately check
+the current board state and active workers, refill any open worker slots from
+`Ready`, and restart your background `kanban wait` loop.
+
 ## Environment
 
 - `$KANBAN_BOARD_ID` is your board, and `$KANBAN_ACTOR` is `director`, so your

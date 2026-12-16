@@ -61,15 +61,14 @@ var baseTools = []string{
 }
 
 const (
-	startPrompt  = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
-	resumePrompt = "You were restarted. Briefly check the current board state if needed, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
+	startPrompt = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
 
 	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, fill open worker slots from Ready, and start your background kanban wait loop."
-	operatorResumePrompt = "You were restarted in operator mode. Check the current board state and active workers, fill any open worker slots from Ready, and resume your background kanban wait loop."
+	operatorResumePrompt = "The kanban server restarted; carry on."
 )
 
 func isServerPrompt(text string) bool {
-	for _, p := range []string{startPrompt, resumePrompt, operatorStartPrompt, operatorResumePrompt} {
+	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt} {
 		if strings.HasPrefix(text, p) {
 			return true
 		}
@@ -244,7 +243,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
 	limits := fb.Limits()
 	skillName := "director"
-	start, resume := startPrompt, resumePrompt
+	start, resume := startPrompt, ""
 	if limits.Mode == board.ModeOperator {
 		skillName = "director-operator"
 		start, resume = operatorStartPrompt, operatorResumePrompt
@@ -255,7 +254,6 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 	}
 	if note := projectsNote(projects); note != "" {
 		start += " " + note
-		resume += " " + note
 	}
 	cmd := append([]string(nil), h.PTYCommand...)
 	if h.ID == "agy" {
@@ -265,7 +263,11 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
 		cmd = append(cmd, "--dangerously-skip-permissions")
 		if st.AgyConversationID != "" && harness.AgyConversation(st.AgyConversationID) != "" {
-			return append(cmd, "--conversation", st.AgyConversationID, "-i", resume), nil
+			cmd = append(cmd, "--conversation", st.AgyConversationID)
+			if resume != "" {
+				cmd = append(cmd, "-i", resume)
+			}
+			return cmd, nil
 		}
 		st.AgyConversationID = ""
 		return append(cmd, "-i", brief+"\n\n"+start), nil
@@ -274,7 +276,10 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 		return nil, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
 	}
 	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
-		cmd = append(cmd, resume, "--resume", st.ClaudeSessionID)
+		if resume != "" {
+			cmd = append(cmd, resume)
+		}
+		cmd = append(cmd, "--resume", st.ClaudeSessionID)
 	} else {
 		st.ClaudeSessionID = newUUID()
 		cmd = append(cmd, start, "--session-id", st.ClaudeSessionID)
@@ -626,7 +631,7 @@ func (d *Director) projects(ctx context.Context, b *db.Board) ([]db.Board, []str
 }
 
 // projectsNote tells a director which project boards it runs besides its own,
-// in its start and resume prompts, so a restart that adds one isn't missed.
+// in its start prompt.
 func projectsNote(projects []db.Board) string {
 	if len(projects) == 0 {
 		return ""
