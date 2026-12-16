@@ -7,7 +7,10 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 - **Top bar** — `STUDIO` / `PROGRESS` / `LABS` tabs, the **Board | Ticket** switch for the main section, the project filter (one project or all), the waiting-on-you counter, and Settings.
 - **Main section** — switches between two views (`Ctrl+Shift+B` toggles):
   - **Board view** — the boards' columns in workflow order (Backlog, Ready, Doing or In Progress, Review, any other column, then Done; only columns some board has) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card opens it in Sidebar + ticket view.
-  - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right: a VTE4 terminal attached to the ticket's agent session (`/ws/sessions/{id}/pty`) and an **Info** tab with the description, session metadata, and notes.
+  - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right. Its header is a mono tag (project · lane · column) above the title, with three tabs:
+    - **Agent** — the worker's own terminal under a `driver · worktree` line. You type into it directly; there is no separate composer. It attaches with `/ws/sessions/{id}/pty?attach=existing`, so opening a ticket never starts an agent: with no agent running the tab says so and offers **Start Session**, the only control in the pane that starts one. A ticket opens on Agent when its worker is running, otherwise on Info.
+    - **Terminal** — a plain shell in the ticket's worktree (`/ws/sessions/{id}/shell`), while its session is running.
+    - **Info** — the ticket's stills with an **A/B** toggle (B is the latest still, A the one before), or *No stills yet*; then **Status** and **What changed** (the latest notes), then the description.
 - **Director (bottom, full width)** — the director's own terminal (`/ws/boards/{id}/director`) is its only input. The driver chip holds the director board switcher and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Fullscreen** (`Ctrl+Shift+F`) expands the director to fill the Studio area (toggling back with **Restore** restores the split height), and **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
 
 | Board view | Sidebar + ticket view |
@@ -17,6 +20,14 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | ![Director hidden](screenshots/studio-director-hidden.png) | ![Settings with the Terminal section](screenshots/studio-settings-terminal.png) |
 | **Settings: Director section** | **Editing the brief** |
 | ![Settings with the Director section](screenshots/studio-settings-director.png) | ![The brief editor over Settings](screenshots/studio-settings-brief.png) |
+
+| Ticket: Agent | Ticket: Terminal |
+|---|---|
+| ![Agent tab attached to the worker's terminal](screenshots/ticket-agent.png) | ![Terminal tab with a shell in the worktree](screenshots/ticket-terminal.png) |
+| **Ticket: Info, still B** | **Ticket: Info, still A** |
+| ![Info tab showing still B](screenshots/ticket-info.png) | ![Info tab showing still A](screenshots/ticket-info-a.png) |
+| **Done ticket: no agent running** | **Done ticket: no stills yet** |
+| ![Agent tab on a Done ticket, no agent started](screenshots/ticket-done-agent.png) | ![Info tab with no stills](screenshots/ticket-done-info.png) |
 
 ## Build & Run (Nix)
 
@@ -208,7 +219,8 @@ cargo fmt --check
 - `src/ui/mod.rs` — Studio window: top bar, main-section stack, director divider, actions and shortcuts.
 - `src/ui/board.rs` — Board view: columns merged across projects, ticket cards.
 - `src/ui/overview.rs` — Sidebar ticket list and the project / director dropdowns.
-- `src/ui/ticket.rs` — Ticket pane (header, Terminal / Info tabs, session start).
+- `src/ui/ticket.rs` — Ticket pane (header, Agent / Terminal / Info tabs; attaches only to a running agent).
+- `src/ticket_view.rs` — Pure helpers for the ticket pane (header tag, A/B still pairing, status, latest notes).
 - `src/ui/director.rs` — Bottom director pane, hidden-state bar, and waiting-on-you inbox.
 - `src/ui/dialogs.rs` — Setup, offline, placeholder, and Settings views.
 - `src/ui/director_prefs.rs` — the Settings overlay's Director section and the brief editor.

@@ -113,7 +113,10 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     let meta_label = gtk4::Label::builder()
         .label("")
         .css_classes(["mono-tag"])
-        .halign(gtk4::Align::Start)
+        // Fill, not Start: GTK sizes an ellipsized label without its CSS
+        // letter-spacing, so a Start-aligned tag got cut to "Doin…".
+        .halign(gtk4::Align::Fill)
+        .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
     let title_label = gtk4::Label::builder()
