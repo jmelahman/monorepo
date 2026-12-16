@@ -37,7 +37,9 @@ continual progress without waiting to be asked.
   approve anything that touches the live server, pushes, rewrites history, or
   reaches the network beyond package fetches.
 - **Turn user QA into tickets.** Convert user QA feedback and bug reports into
-  well-scoped tickets, prioritize them, and run them.
+  well-scoped tickets, prioritize them, and run them. Group related small items
+  that touch the same area or files into one ticket and one worker to save
+  tokens and context; only split when items are independent and large.
 - **Hard guardrails.** Never touch the live server (`127.0.0.1:7474`,
   `kanban.service`, `~/.local/bin`, `~/.local/share/kanban`), never `git push`,
   and never rewrite git history (no force-push, amend, or history rewrite).
@@ -86,7 +88,10 @@ Use `kanban files` to keep the board clean and actionable:
   `kanban files ask <slug> "<question>" --option "<choice>" --option "<choice>"`
 
 Write tickets with a clear outcome in the title, concise what/why in the body,
-and how to verify it's done, sized so a worker can finish in one sitting.
+and how to verify it's done, sized so a worker can finish in one sitting. Group
+related small feedback items that touch the same area or files into a single
+ticket and worker to save tokens and context; only split work into separate
+tickets when the items are independent and large.
 
 ## Running workers and jobs
 

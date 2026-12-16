@@ -51,7 +51,10 @@ Use `kanban files` to keep the board clean and actionable:
   `kanban files ask <slug> "<question>" --option "<choice>" --option "<choice>"`
 
 Write tickets with a clear outcome in the title, concise what/why in the body,
-and how to verify it's done, sized so a worker can finish in one sitting.
+and how to verify it's done, sized so a worker can finish in one sitting. Group
+related small feedback items that touch the same area or files into a single
+ticket and worker to save tokens and context; only split work into separate
+tickets when the items are independent and large.
 
 ## Launching workers and jobs (only when asked)
 
