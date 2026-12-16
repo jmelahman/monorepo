@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api, type DirectorAgent } from "@/api/client";
+import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { setDevToolbarPrefs, useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
@@ -18,6 +18,8 @@ import { FormField, FormInput } from "./FormField";
 import { KeybindingsSettings } from "./KeybindingsSettings";
 import { Modal } from "./Modal";
 import { NotificationSettings } from "./NotificationSettings";
+import { DirectorSettings } from "./settings/DirectorSettings";
+import { TerminalSettings } from "./settings/TerminalSettings";
 import { Tab } from "./Tab";
 
 const ACCENT_LABELS: Record<Accent, string> = {
@@ -33,7 +35,7 @@ const ACCENT_LABELS: Record<Accent, string> = {
 };
 
 type SettingsTab =
-  "studio" | "general" | "appearance" | "notifications" | "shortcuts" | "developer";
+  "studio" | "general" | "terminal" | "appearance" | "notifications" | "shortcuts" | "developer";
 
 export function AppSettings({
   open,
@@ -47,11 +49,6 @@ export function AppSettings({
   const qc = useQueryClient();
   const { push } = useToast();
   const hasDirector = directorBoardId != null && directorBoardId > 0;
-  const directorQ = useQuery({
-    queryKey: queryKeys.director(directorBoardId ?? 0),
-    queryFn: () => api.director(directorBoardId!),
-    enabled: open && hasDirector,
-  });
   const settingsQ = useQuery({
     queryKey: queryKeys.settings,
     queryFn: api.getSettings,
@@ -73,9 +70,7 @@ export function AppSettings({
   const [harness, setHarness] = useState<string>("");
   const [worktreesRoot, setWorktreesRoot] = useState<string>("");
   const [signCommits, setSignCommits] = useState<boolean>(false);
-  const [maxSessions, setMaxSessions] = useState<number>(2);
-  const [maxJobsPerHour, setMaxJobsPerHour] = useState<number>(6);
-  const [autocompactTokens, setAutocompactTokens] = useState<number>(200000);
+  const [briefOpen, setBriefOpen] = useState(false);
   const savedOrientation = useTerminalOrientation();
   const [orientation, setOrientation] = useState<TerminalOrientation>(savedOrientation);
   const { mode } = useThemeMode();
@@ -84,25 +79,6 @@ export function AppSettings({
   const devToolbarEnabled = useDevToolbarEnabled();
   const devToolbarPrefs = useDevToolbarPrefs();
 
-  const agentMut = useMutation({
-    mutationFn: (agent: DirectorAgent) => api.setDirectorAgent(directorBoardId!, agent),
-    onSuccess: (s) => {
-      if (directorBoardId) qc.setQueryData(queryKeys.director(directorBoardId), s);
-    },
-    onError: (e) => push("error", String(e)),
-  });
-
-  const powerMut = useMutation({
-    mutationFn: (action: "start" | "pause") =>
-      action === "start"
-        ? api.startDirector(directorBoardId!)
-        : api.stopDirector(directorBoardId!, true),
-    onSuccess: (s) => {
-      if (directorBoardId) qc.setQueryData(queryKeys.director(directorBoardId), s);
-    },
-    onError: (e) => push("error", String(e)),
-  });
-
   useEffect(() => {
     if (settingsQ.data) {
       setHarness(settingsQ.data.harness);
@@ -110,14 +86,6 @@ export function AppSettings({
       setSignCommits(settingsQ.data.sign_commits);
     }
   }, [settingsQ.data]);
-
-  useEffect(() => {
-    if (directorQ.data?.limits) {
-      setMaxSessions(directorQ.data.limits.max_sessions ?? 2);
-      setMaxJobsPerHour(directorQ.data.limits.max_jobs_per_hour ?? 6);
-      setAutocompactTokens(directorQ.data.limits.autocompact_tokens ?? 200000);
-    }
-  }, [directorQ.data?.limits]);
 
   // Re-sync the form to the persisted value each time the modal opens.
   // only `open` toggles re-sync; the saved value is read at that moment.
@@ -129,27 +97,9 @@ export function AppSettings({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [open, hasDirector]);
 
-  const savedMaxSessions = directorQ.data?.limits?.max_sessions ?? 2;
-  const savedMaxJobsPerHour = directorQ.data?.limits?.max_jobs_per_hour ?? 6;
-  const savedAutocompactTokens = directorQ.data?.limits?.autocompact_tokens ?? 200000;
-  const directorLimitsDirty =
-    hasDirector &&
-    !!directorQ.data?.limits &&
-    (maxSessions !== savedMaxSessions ||
-      maxJobsPerHour !== savedMaxJobsPerHour ||
-      autocompactTokens !== savedAutocompactTokens);
-
   const updateMut = useMutation({
     mutationFn: async () => {
       if (orientation !== savedOrientation) setTerminalOrientation(orientation);
-      if (directorLimitsDirty && directorBoardId) {
-        const updated = await api.setDirectorLimits(directorBoardId, {
-          max_sessions: maxSessions,
-          max_jobs_per_hour: maxJobsPerHour,
-          autocompact_tokens: autocompactTokens,
-        });
-        qc.setQueryData(queryKeys.director(directorBoardId), updated);
-      }
       const payload: { harness?: string; worktrees_root?: string; sign_commits?: boolean } = {};
       if (settingsQ.data && harness !== settingsQ.data.harness) payload.harness = harness;
       if (
@@ -181,22 +131,17 @@ export function AppSettings({
     : false;
   const orientationDirty = orientation !== savedOrientation;
   const signCommitsDirty = settingsQ.data ? signCommits !== settingsQ.data.sign_commits : false;
-  const dirty =
-    harnessDirty ||
-    orientationDirty ||
-    worktreesRootDirty ||
-    signCommitsDirty ||
-    directorLimitsDirty;
+  const dirty = harnessDirty || orientationDirty || worktreesRootDirty || signCommitsDirty;
   const busy = updateMut.isPending;
   const harnesses = harnessesQ.data ?? [];
   const worktreesLocked = settingsQ.data?.worktrees_root_locked ?? false;
   const worktreesResolved = settingsQ.data?.worktrees_root_resolved ?? "";
-
-  const director = directorQ.data;
-  const directorAgent = agentMut.isPending ? agentMut.variables : (director?.agent ?? "agy");
+  // Director, Terminal, Appearance, Notifications and Shortcuts apply as
+  // they change; only General has a form to save.
+  const formTab = tab === "general";
 
   return (
-    <Modal open={open} onClose={onClose} title="Settings" busy={busy}>
+    <Modal open={open} onClose={onClose} title="Settings" busy={busy || briefOpen}>
       <div className="flex flex-nowrap gap-x-2.5 overflow-x-auto border-b border-border px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {hasDirector && (
           <Tab
@@ -210,6 +155,12 @@ export function AppSettings({
           active={tab === "general"}
           onClick={() => setTab("general")}
           label="general"
+          className="text-[10.5px] tracking-[0.04em]"
+        />
+        <Tab
+          active={tab === "terminal"}
+          onClick={() => setTab("terminal")}
+          label="terminal"
           className="text-[10.5px] tracking-[0.04em]"
         />
         <Tab
@@ -248,159 +199,9 @@ export function AppSettings({
         }}
       >
         {tab === "studio" && hasDirector && (
-          <>
-            <div>
-              <div className="mb-2 text-fg">Director runs on</div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant={directorAgent === "claude" ? "primary" : "neutral"}
-                  disabled={!director || agentMut.isPending}
-                  onClick={() => agentMut.mutate("claude")}
-                >
-                  Claude Code
-                </Button>
-                <Button
-                  type="button"
-                  variant={directorAgent === "agy" ? "primary" : "neutral"}
-                  disabled={!director || agentMut.isPending}
-                  onClick={() => agentMut.mutate("agy")}
-                >
-                  Antigravity
-                </Button>
-              </div>
-              <div className="mt-1.5 text-[13px] text-fg-muted">
-                Either picks up where the other left off: the board, roadmap and brief are files.
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-2 text-fg">Workers run on</div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant={harness === "" ? "primary" : "neutral"}
-                  onClick={() => setHarness("")}
-                >
-                  Director picks
-                </Button>
-                {harnesses.map((h) => (
-                  <Button
-                    key={h.id}
-                    type="button"
-                    variant={harness === h.id ? "primary" : "neutral"}
-                    onClick={() => setHarness(h.id)}
-                  >
-                    {h.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center">
-              <div className="flex-1">
-                <div className="text-fg">Brief</div>
-                <div className="font-mono text-[12px] text-fg-muted">
-                  .board/director.md{director && !director.brief ? " (not created yet)" : ""}
-                </div>
-              </div>
-            </div>
-
-            {director?.limits && (
-              <>
-                <div className="grid gap-1.5">
-                  <div className="flex items-baseline justify-between">
-                    <label htmlFor="director-max-sessions">Workers at once</label>
-                    <span className="font-mono text-xs text-fg-muted">
-                      {director.workers?.length ?? 0} / {maxSessions}
-                    </span>
-                  </div>
-                  <input
-                    id="director-max-sessions"
-                    type="range"
-                    min={1}
-                    max={6}
-                    value={Math.min(6, Math.max(1, maxSessions))}
-                    onChange={(e) => setMaxSessions(Number(e.target.value))}
-                    aria-label="Workers at once"
-                    className="w-full"
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <div className="flex items-baseline justify-between">
-                    <label htmlFor="director-max-jobs">Jobs per hour</label>
-                    <span className="font-mono text-xs text-fg-muted">{maxJobsPerHour}</span>
-                  </div>
-                  <input
-                    id="director-max-jobs"
-                    type="range"
-                    min={1}
-                    max={20}
-                    value={Math.min(20, Math.max(1, maxJobsPerHour))}
-                    onChange={(e) => setMaxJobsPerHour(Number(e.target.value))}
-                    aria-label="Jobs per hour"
-                    className="w-full"
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <div className="flex items-baseline justify-between">
-                    <label htmlFor="director-autocompact">Context limit (auto-compact)</label>
-                    <span className="font-mono text-xs text-fg-muted">
-                      {Math.round(autocompactTokens / 1000)}k tokens
-                    </span>
-                  </div>
-                  <input
-                    id="director-autocompact"
-                    type="number"
-                    min={100000}
-                    step={25000}
-                    value={autocompactTokens}
-                    onChange={(e) => setAutocompactTokens(Math.max(100000, Number(e.target.value)))}
-                    aria-label="Context limit (auto-compact tokens)"
-                    className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
-                  />
-                  <div className="text-[12px] text-fg-muted">
-                    Claude Code only. Antigravity has no auto-compact limit. Saved to{" "}
-                    <span className="font-mono">.board/board.json</span>; takes effect on next
-                    director start.
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div className="flex items-center gap-2 border-t border-border pt-4">
-              <div className="flex-1">
-                <div className="text-fg">Director</div>
-                <div className="text-[13px] text-fg-muted">
-                  {director?.running
-                    ? "Running. Pausing stops new work; workers finish theirs."
-                    : director?.paused
-                      ? "Paused. Resume to let the director start new work."
-                      : "Stopped. Start to watch the board."}
-                </div>
-              </div>
-              {director?.running ? (
-                <Button
-                  type="button"
-                  variant="neutral"
-                  disabled={powerMut.isPending}
-                  onClick={() => powerMut.mutate("pause")}
-                >
-                  Pause
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="primary"
-                  disabled={!director || powerMut.isPending}
-                  onClick={() => powerMut.mutate("start")}
-                >
-                  {director?.paused ? "Resume" : "Start"}
-                </Button>
-              )}
-            </div>
-          </>
+          <DirectorSettings boardId={directorBoardId} onBriefOpenChange={setBriefOpen} />
         )}
+        {tab === "terminal" && <TerminalSettings />}
         {tab === "general" && (
           <>
             <FormField label="Agent harness">
@@ -519,7 +320,7 @@ export function AppSettings({
             </span>
           </fieldset>
         )}
-        <div className="mt-auto flex items-center justify-end gap-2">
+        <div className={`mt-auto flex items-center justify-end gap-2 ${formTab ? "" : "hidden"}`}>
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>

@@ -25,14 +25,19 @@
 }
 
 /*
- * Theme tokens. The Studio look is black (#000), off-white text, IBM Plex Sans
- * & Mono, square corners, 1px #262626 rules, and one deliberate OKLCH cobalt
- * accent (chroma ~0.17, >= 4.5:1 contrast on bg/surface in both dark and light
- * themes). Light theme stays available via data-theme="light".
+ * Theme tokens. The Studio look is black (#000), off-white text, IBM Plex
+ * Mono (or the user's terminal font), square corners, 1px #262626 rules, and
+ * one deliberate OKLCH cobalt accent (chroma ~0.17, >= 4.5:1 contrast on
+ * bg/surface in both dark and light themes). Light theme stays available via data-theme="light".
  */
 @theme {
-  --font-sans: "IBM Plex Sans", Arial, sans-serif;
-  --font-mono: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  /*
+   * The UI text follows the terminal font, as the native client does.
+   * --font-terminal is set on <html> from Settings → Terminal
+   * (src/hooks/useTerminalPrefs.ts); the fallback is the Studio default.
+   */
+  --font-sans: var(--font-terminal, "IBM Plex Mono", "DejaVu Sans Mono", monospace);
+  --font-mono: var(--font-terminal, "IBM Plex Mono", "DejaVu Sans Mono", monospace);
 
   --radius-xs: 0px;
   --radius-sm: 0px;

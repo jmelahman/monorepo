@@ -189,6 +189,35 @@ export type PushEvent = (typeof PUSH_EVENTS)[number];
 
 export type DirectorAgent = "claude" | "agy";
 
+// DirectorAct is something the director may be kept from doing on its own
+// (board.json director.forbid): starting and stopping workers, submitting
+// jobs, landing tickets.
+export type DirectorAct = "workers" | "jobs" | "land";
+
+// DirectorLimits is the director block of the board's .board/board.json.
+export type DirectorLimits = {
+  max_sessions?: number;
+  max_jobs_per_hour?: number;
+  autocompact_tokens?: number;
+  // mode "operator" runs the board on its own; "interactive" (the default)
+  // waits to be asked.
+  mode?: "interactive" | "operator" | string;
+  // worker_harness is the harness every worker runs; empty lets the
+  // director pick one per ticket.
+  worker_harness?: string;
+  forbid?: DirectorAct[];
+};
+
+// DirectorSettingsPatch is PATCH /api/boards/{id}/director/limits: fields
+// left out keep their values.
+export type DirectorSettingsPatch = Omit<DirectorLimits, "forbid" | "mode"> & {
+  mode?: "interactive" | "operator";
+  forbid?: DirectorAct[];
+};
+
+// DirectorBrief is GET/PUT /api/boards/{id}/director/brief.
+export type DirectorBrief = { path: string; text: string; exists: boolean };
+
 // DirectorStatus is a board's director: the agent that runs the board.
 export type DirectorStatus = {
   board_id: number;
@@ -201,7 +230,7 @@ export type DirectorStatus = {
   root?: string;
   // brief reports whether the project has written .board/director.md.
   brief: boolean;
-  limits?: { max_sessions?: number; max_jobs_per_hour?: number; autocompact_tokens?: number };
+  limits?: DirectorLimits;
   // last_active is when its conversation last changed.
   last_active?: string;
   workers?: DirectorWorker[];
@@ -466,13 +495,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ agent }),
     }),
-  setDirectorLimits: (
-    boardId: number,
-    limits: { max_sessions?: number; max_jobs_per_hour?: number; autocompact_tokens?: number },
-  ) =>
+  setDirectorLimits: (boardId: number, limits: DirectorSettingsPatch) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/limits`, {
       method: "PATCH",
       body: JSON.stringify(limits),
+    }),
+  directorBrief: (boardId: number) =>
+    request<DirectorBrief>(`/api/boards/${boardId}/director/brief`),
+  putDirectorBrief: (boardId: number, text: string) =>
+    request<DirectorBrief>(`/api/boards/${boardId}/director/brief`, {
+      method: "PUT",
+      body: JSON.stringify({ text }),
     }),
   startDirector: (boardId: number) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/start`, { method: "POST" }),

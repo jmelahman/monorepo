@@ -5,6 +5,7 @@ import App from "@/App";
 import { ApiError, formatApiError, postError } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { installTerminalPrefs } from "@/hooks/useTerminalPrefs";
 import { installRuntimeReporting } from "@/instrumentation/runtimeReport";
 import { installPush } from "@/push";
 import { ToastProvider, useToast } from "@/toast";
@@ -12,6 +13,7 @@ import "@/index.css";
 
 installRuntimeReporting();
 installPush();
+installTerminalPrefs();
 
 // reportRuntimeError forwards unexpected errors to the backend. 4xx ApiErrors
 // are user-visible business errors (board renamed in another tab, validation

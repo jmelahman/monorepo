@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { ITheme, Terminal as GhosttyTerminal } from "ghostty-web";
+import { readTerminalPrefs, TERMINAL_PREFS_EVENT } from "@/hooks/useTerminalPrefs";
 import { APPEARANCE_EVENT } from "@/hooks/useThemeMode";
+import { fontStack, terminalColors, terminalFontSize } from "@/terminalStyle";
 import { attachSoftKeyboardInput } from "@/terminalInput";
 
 // ghostty-web is a ~600 KB WASM module. Both importing it (which pulls the WASM
@@ -21,12 +23,14 @@ function loadGhostty(): Promise<typeof import("ghostty-web")> {
   return ghosttyReady;
 }
 
+// getTerminalTheme is the page theme's colours under the user's Settings →
+// Terminal overrides.
 function getTerminalTheme(): ITheme {
   const cs = getComputedStyle(document.documentElement);
-  return {
+  return terminalColors(readTerminalPrefs(), {
     background: cs.getPropertyValue("--color-bg").trim(),
     foreground: cs.getPropertyValue("--color-fg").trim(),
-  };
+  });
 }
 
 type Props = {
@@ -65,9 +69,10 @@ export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
     loadGhostty().then(({ Terminal }) => {
       if (cancelled) return;
 
+      const prefs = readTerminalPrefs();
       const term = new Terminal({
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-        fontSize: 13,
+        fontFamily: fontStack(prefs.fontFamily),
+        fontSize: terminalFontSize(prefs),
         theme: getTerminalTheme(),
       });
       termRef.current = term;
@@ -94,8 +99,9 @@ export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
       //     divides the canvas rect by the cell size) stays accurate.
       //
       // ghostty only rewrites the inline canvas size from term.resize() and
-      // font changes; we own every resize via this function and never change
-      // the font at runtime, so re-applying the stretch here is sufficient.
+      // font changes; we own every resize via this function and refit after
+      // every font change (applyFont below), so re-applying the stretch here
+      // is sufficient.
       // See REGRESSIONS.md: "ghostty-web canvas doesn't fill its container".
       const fitToHost = () => {
         const m = term.renderer?.getMetrics();
@@ -177,10 +183,38 @@ export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
       };
       window.addEventListener(APPEARANCE_EVENT, onAppearance);
 
+      // Settings → Terminal changes apply live. A font change resizes the
+      // canvas to the new cell grid, so refit to the host straight after.
+      let disposed = false;
+      const applyFont = () => {
+        if (disposed) return;
+        const p = readTerminalPrefs();
+        term.options.fontFamily = fontStack(p.fontFamily);
+        term.options.fontSize = terminalFontSize(p);
+        fitToHost();
+      };
+      const onTerminalPrefs = () => {
+        applyFont();
+        onAppearance();
+      };
+      window.addEventListener(TERMINAL_PREFS_EVENT, onTerminalPrefs);
+      // A web font that finishes loading after open() leaves the cells sized
+      // for its fallback; measure again once fonts are in. ghostty ignores a
+      // same-value option set, so nudge the size to force a re-measure.
+      if (document.fonts?.status === "loading") {
+        void document.fonts.ready.then(() => {
+          if (disposed) return;
+          term.options.fontSize = terminalFontSize(readTerminalPrefs()) + 0.5;
+          applyFont();
+        });
+      }
+
       cleanup = () => {
+        disposed = true;
         if (fitTimer != null) clearTimeout(fitTimer);
         observer.disconnect();
         window.removeEventListener(APPEARANCE_EVENT, onAppearance);
+        window.removeEventListener(TERMINAL_PREFS_EVENT, onTerminalPrefs);
         dataDisp.dispose();
         detachSoftKeyboard();
         resizeDisp.dispose();
