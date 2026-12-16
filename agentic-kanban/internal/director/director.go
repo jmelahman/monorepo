@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -434,9 +435,12 @@ func (d *Director) Limits(ctx context.Context, boardID int64) board.Director {
 // Settings is a change to the director settings in board.json. Nil fields
 // are left unchanged.
 type Settings struct {
-	MaxSessions       *int `json:"max_sessions,omitempty"`
-	MaxJobsPerHour    *int `json:"max_jobs_per_hour,omitempty"`
-	AutocompactTokens *int `json:"autocompact_tokens,omitempty"`
+	MaxSessions *int `json:"max_sessions,omitempty"`
+	// HarnessLimits replaces the per-harness worker session caps. An empty map
+	// clears all per-harness caps; nil leaves them unchanged.
+	HarnessLimits     *map[string]int `json:"harness_limits,omitempty"`
+	MaxJobsPerHour    *int            `json:"max_jobs_per_hour,omitempty"`
+	AutocompactTokens *int            `json:"autocompact_tokens,omitempty"`
 	// Mode is board.ModeInteractive or board.ModeOperator.
 	Mode *string `json:"mode,omitempty"`
 	// WorkerHarness is a harness id, or "" to let the director pick.
@@ -448,6 +452,16 @@ type Settings struct {
 func (c Settings) validate() error {
 	if c.MaxSessions != nil && *c.MaxSessions < 1 {
 		return errors.New("max_sessions must be at least 1")
+	}
+	if c.HarnessLimits != nil {
+		for id, limit := range *c.HarnessLimits {
+			if !harness.IsKnown(id) {
+				return fmt.Errorf("unknown harness %q in harness_limits", id)
+			}
+			if limit < 0 {
+				return fmt.Errorf("harness_limits[%q] must be at least 0", id)
+			}
+		}
 	}
 	if c.MaxJobsPerHour != nil && *c.MaxJobsPerHour < 1 {
 		return errors.New("max_jobs_per_hour must be at least 1")
@@ -488,6 +502,13 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 	_, err = fs.UpdateDirector(func(dir *board.Director) {
 		if c.MaxSessions != nil {
 			dir.MaxSessions = *c.MaxSessions
+		}
+		if c.HarnessLimits != nil {
+			if len(*c.HarnessLimits) == 0 {
+				dir.HarnessLimits = nil
+			} else {
+				dir.HarnessLimits = maps.Clone(*c.HarnessLimits)
+			}
 		}
 		if c.MaxJobsPerHour != nil {
 			dir.MaxJobsPerHour = *c.MaxJobsPerHour

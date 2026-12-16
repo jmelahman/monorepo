@@ -1778,6 +1778,11 @@ type updateSessionHarnessReq struct {
 // different harness than the one it now resolves to, that agent is stopped
 // so the next attach starts the new harness; the container, worktree and
 // shell stay up.
+//
+// It does not enforce director.harness_limits because it never starts an
+// agent — it only stops a running one when the harness changes, so it can
+// never push a harness past its cap. Starting a worker through
+// POST /api/boards/{id}/run enforces both max_sessions and harness_limits.
 func (h *handlers) updateSessionHarness(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
 	req, err := decodeBody[updateSessionHarnessReq](r)

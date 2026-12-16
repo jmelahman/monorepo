@@ -132,4 +132,33 @@ func TestEvaluateQueue(t *testing.T) {
 			t.Fatalf("got reason %q", got.Reason)
 		}
 	})
+
+	t.Run("reports per-harness used and configured limits", func(t *testing.T) {
+		got := EvaluateQueue(queueInput{
+			BoardID:         1,
+			Slots:           6,
+			HarnessLimits:   map[string]int{"claude": 0, "agy": 2},
+			DirectorRunning: true,
+			DirectorWaiting: true,
+			Workers: []QueueWorker{
+				{SessionID: 1, TicketID: 10, Slug: "a", Harness: "agy", Activity: session.ActivityWorking},
+				{SessionID: 2, TicketID: 11, Slug: "b", Harness: "opencode", Activity: session.ActivityWorking},
+			},
+		})
+		if got.State != QueueStateRunning {
+			t.Fatalf("got %q, want %q", got.State, QueueStateRunning)
+		}
+		claude, ok := got.HarnessSlots["claude"]
+		if !ok || claude.Used != 0 || claude.Limit == nil || *claude.Limit != 0 {
+			t.Fatalf("claude slot = %+v (ok=%v), want used=0 limit=0", claude, ok)
+		}
+		agy, ok := got.HarnessSlots["agy"]
+		if !ok || agy.Used != 1 || agy.Limit == nil || *agy.Limit != 2 {
+			t.Fatalf("agy slot = %+v (ok=%v), want used=1 limit=2", agy, ok)
+		}
+		opencode, ok := got.HarnessSlots["opencode"]
+		if !ok || opencode.Used != 1 || opencode.Limit != nil {
+			t.Fatalf("opencode slot = %+v (ok=%v), want used=1 limit=nil", opencode, ok)
+		}
+	})
 }

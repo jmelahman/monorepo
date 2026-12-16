@@ -89,7 +89,7 @@ The director's mode and limits live in `board.json`:
 - `mode` (default `"interactive"`) sets `"interactive"` or `"operator"`.
 - `notify` (default `true` in `"operator"` mode, `false` in `"interactive"` mode) pushes one-line notices into the running director's terminal when a worker finishes a turn or waits for input.
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
-- `harness_limits` caps how many of those run each harness, keyed by harness ID. Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none. Sessions whose agent has exited don't count toward either cap.
+- `harness_limits` caps how many of those run each harness, keyed by harness ID (values must be `>= 0`). Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none (for example `{"claude": 0, "agy": 2, "opencode": 4}`). Sessions whose agent has exited don't count toward either cap. `GET /api/boards/{id}/queue` and `kanban queue` report per-harness usage (`harness_slots`), and `PATCH /api/boards/{id}/director/limits` updates `harness_limits` (an empty object clears all per-harness caps).
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 - `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.

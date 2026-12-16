@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 )
 
@@ -70,5 +71,21 @@ func TestBoardQueueEndpoint(t *testing.T) {
 	q = getQueue()
 	if q.State != api.QueueStateStalled || q.ReadyCount != 1 {
 		t.Fatalf("expected stalled/1, got %+v", q)
+	}
+
+	// Configured director.harness_limits appear in queue harness_slots.
+	env.initBoardFiles("Queue Test", &board.Director{
+		MaxSessions:   6,
+		HarnessLimits: map[string]int{"claude": 0, "agy": 2, "opencode": 4},
+	})
+	q = getQueue()
+	if q.Slots != 6 {
+		t.Fatalf("slots = %d, want 6", q.Slots)
+	}
+	for id, wantLimit := range map[string]int{"claude": 0, "agy": 2, "opencode": 4} {
+		hs, ok := q.HarnessSlots[id]
+		if !ok || hs.Used != 0 || hs.Limit == nil || *hs.Limit != wantLimit {
+			t.Fatalf("harness_slots[%q] = %+v (ok=%v), want used=0 limit=%d", id, hs, ok, wantLimit)
+		}
 	}
 }

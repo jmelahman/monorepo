@@ -124,27 +124,37 @@ type QueueWorker struct {
 	TicketID     int64      `json:"ticket_id"`
 	Slug         string     `json:"slug"`
 	Title        string     `json:"title"`
+	Harness      string     `json:"harness,omitempty"`
 	Activity     string     `json:"activity"`
 	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
 }
 
+// HarnessSlot reports how many active workers are running a harness and its
+// configured cap from director.harness_limits (nil when uncapped beyond
+// director.max_sessions).
+type HarnessSlot struct {
+	Used  int  `json:"used"`
+	Limit *int `json:"limit,omitempty"`
+}
+
 // QueueSummary is the response of GET /api/boards/{id}/queue.
 type QueueSummary struct {
-	BoardID         int64         `json:"board_id"`
-	State           string        `json:"state"`
-	Reason          string        `json:"reason,omitempty"`
-	RunningWorkers  int           `json:"running_workers"`
-	WaitingWorkers  int           `json:"waiting_workers"`
-	ActiveWorkers   int           `json:"active_workers"`
-	Slots           int           `json:"slots"`
-	ReadyCount      int           `json:"ready_count"`
-	DoingCount      int           `json:"doing_count"`
-	DirectorRunning bool          `json:"director_running"`
-	DirectorPaused  bool          `json:"director_paused"`
-	DirectorWaiting bool          `json:"director_waiting"`
-	StalledSession  *QueueWorker  `json:"stalled_session,omitempty"`
-	Workers         []QueueWorker `json:"workers"`
+	BoardID         int64                  `json:"board_id"`
+	State           string                 `json:"state"`
+	Reason          string                 `json:"reason,omitempty"`
+	RunningWorkers  int                    `json:"running_workers"`
+	WaitingWorkers  int                    `json:"waiting_workers"`
+	ActiveWorkers   int                    `json:"active_workers"`
+	Slots           int                    `json:"slots"`
+	HarnessSlots    map[string]HarnessSlot `json:"harness_slots,omitempty"`
+	ReadyCount      int                    `json:"ready_count"`
+	DoingCount      int                    `json:"doing_count"`
+	DirectorRunning bool                   `json:"director_running"`
+	DirectorPaused  bool                   `json:"director_paused"`
+	DirectorWaiting bool                   `json:"director_waiting"`
+	StalledSession  *QueueWorker           `json:"stalled_session,omitempty"`
+	Workers         []QueueWorker          `json:"workers"`
 }
 
 // Queue returns the board's queue summary.

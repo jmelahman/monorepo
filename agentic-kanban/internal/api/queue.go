@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -28,29 +29,39 @@ type QueueWorker struct {
 	TicketID     int64      `json:"ticket_id"`
 	Slug         string     `json:"slug"`
 	Title        string     `json:"title"`
+	Harness      string     `json:"harness,omitempty"`
 	Activity     string     `json:"activity"`
 	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+}
+
+// HarnessSlot reports how many active workers are running a harness and its
+// configured cap from director.harness_limits (nil when bounded only by
+// director.max_sessions).
+type HarnessSlot struct {
+	Used  int  `json:"used"`
+	Limit *int `json:"limit,omitempty"`
 }
 
 // QueueSummary summarizes whether a board's work queue is running, stalled, or
 // idle, combining live session PTY activity, slot budget, Ready/Doing counts,
 // and director liveness.
 type QueueSummary struct {
-	BoardID         int64         `json:"board_id"`
-	State           string        `json:"state"`
-	Reason          string        `json:"reason,omitempty"`
-	RunningWorkers  int           `json:"running_workers"`
-	WaitingWorkers  int           `json:"waiting_workers"`
-	ActiveWorkers   int           `json:"active_workers"`
-	Slots           int           `json:"slots"`
-	ReadyCount      int           `json:"ready_count"`
-	DoingCount      int           `json:"doing_count"`
-	DirectorRunning bool          `json:"director_running"`
-	DirectorPaused  bool          `json:"director_paused"`
-	DirectorWaiting bool          `json:"director_waiting"`
-	StalledSession  *QueueWorker  `json:"stalled_session,omitempty"`
-	Workers         []QueueWorker `json:"workers"`
+	BoardID         int64                  `json:"board_id"`
+	State           string                 `json:"state"`
+	Reason          string                 `json:"reason,omitempty"`
+	RunningWorkers  int                    `json:"running_workers"`
+	WaitingWorkers  int                    `json:"waiting_workers"`
+	ActiveWorkers   int                    `json:"active_workers"`
+	Slots           int                    `json:"slots"`
+	HarnessSlots    map[string]HarnessSlot `json:"harness_slots,omitempty"`
+	ReadyCount      int                    `json:"ready_count"`
+	DoingCount      int                    `json:"doing_count"`
+	DirectorRunning bool                   `json:"director_running"`
+	DirectorPaused  bool                   `json:"director_paused"`
+	DirectorWaiting bool                   `json:"director_waiting"`
+	StalledSession  *QueueWorker           `json:"stalled_session,omitempty"`
+	Workers         []QueueWorker          `json:"workers"`
 }
 
 // queueInput holds the collected inputs for EvaluateQueue so the state machine
@@ -58,6 +69,7 @@ type QueueSummary struct {
 type queueInput struct {
 	BoardID         int64
 	Slots           int
+	HarnessLimits   map[string]int
 	ReadyCount      int
 	DoingCount      int
 	DirectorRunning bool
@@ -102,6 +114,24 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		}
 	}
 	summary.ActiveWorkers = len(summary.Workers)
+	if len(in.HarnessLimits) > 0 || len(summary.Workers) > 0 {
+		slots := make(map[string]HarnessSlot, len(in.HarnessLimits))
+		for id, lim := range in.HarnessLimits {
+			v := max(lim, 0)
+			slots[id] = HarnessSlot{Limit: &v}
+		}
+		for _, w := range summary.Workers {
+			if w.Harness == "" {
+				continue
+			}
+			s := slots[w.Harness]
+			s.Used++
+			slots[w.Harness] = s
+		}
+		if len(slots) > 0 {
+			summary.HarnessSlots = slots
+		}
+	}
 
 	// 1. A worker sitting at an empty prompt or permission prompt past the
 	//    stall threshold stalls the queue and names the offending session.
@@ -226,16 +256,26 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		}
 	}
 
+	repoPath := ""
+	if b, err := h.store.GetBoard(ctx, boardID); err == nil {
+		repoPath = b.RepoPath
+	}
+
 	var workers []QueueWorker
 	var exitedDoing []QueueWorker
 	for _, s := range sessions {
 		info := h.sessions.SessionActivity(s.ID, s.Status)
+		harnessID, running := h.sessions.AgentHarness(s.ID)
+		if !running {
+			harnessID = harness.ForSession(s.Harness, repoPath).ID
+		}
 		tmeta := ticketByID[s.TicketID]
 		qw := QueueWorker{
 			SessionID:    s.ID,
 			TicketID:     s.TicketID,
 			Slug:         tmeta.Slug,
 			Title:        tmeta.Title,
+			Harness:      harnessID,
 			Activity:     info.State,
 			IdleSeconds:  info.IdleSeconds,
 			LastOutputAt: info.LastOutputAt,
@@ -253,10 +293,12 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		dirRunning, dirPaused = h.director.RunningFor(ctx, boardID)
 	}
 	dirWaiting := h.feed != nil && h.feed.HasWaiter(boardID, director.Actor)
+	limits := h.directorLimits(ctx, boardID)
 
 	return EvaluateQueue(queueInput{
 		BoardID:         boardID,
-		Slots:           h.directorLimits(ctx, boardID).MaxSessions,
+		Slots:           limits.MaxSessions,
+		HarnessLimits:   limits.HarnessLimits,
 		ReadyCount:      readyCount,
 		DoingCount:      doingCount,
 		DirectorRunning: dirRunning,

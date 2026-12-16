@@ -46,6 +46,7 @@ Boards with no repo, such as the error reports board, have no files.
 | `auto_columns` | Optional. `false` stops the server moving tickets between columns as their workers start and finish. Default on. See [Automatic column moves](#automatic-column-moves). |
 | `lanes` | Optional themes that group tickets on the roadmap. A ticket's `lane` is empty or one of them. |
 | `director.max_sessions` | How many worker agents can run on the board at once. Default `2`. `kanban session run` past it fails with 429. Starting a session another way isn't counted against it. |
+| `director.harness_limits` | Optional per-harness worker caps, keyed by harness ID (e.g. `{"claude": 0, "agy": 2, "opencode": 4}`). Values must be `>= 0`; `0` allows none; unlisted harnesses are bounded only by `max_sessions`. |
 | `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own) and lab runs. Default `6`. Past it the job is refused with 429. |
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 

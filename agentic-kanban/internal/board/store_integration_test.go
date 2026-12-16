@@ -363,3 +363,51 @@ func TestDirectorModeParsingAndValidation(t *testing.T) {
 		t.Fatal("Open accepted invalid director mode in board.json")
 	}
 }
+
+func TestDirectorHarnessLimitsValidation(t *testing.T) {
+	s := newBoard(t)
+	want := map[string]int{"claude": 0, "agy": 2, "opencode": 4}
+	updated, err := s.UpdateDirector(func(d *Director) { d.HarnessLimits = want })
+	if err != nil {
+		t.Fatalf("UpdateDirector valid harness_limits: %v", err)
+	}
+	for id, lim := range want {
+		got, ok := updated.Limits().HarnessLimit(id)
+		if !ok || got != lim {
+			t.Fatalf("HarnessLimit(%q) = (%d, %v), want (%d, true)", id, got, ok, lim)
+		}
+	}
+	if _, ok := updated.Limits().HarnessLimit("codex"); ok {
+		t.Fatal("unlisted harness should not report a limit")
+	}
+
+	// Negative limits and empty harness names are rejected on Init,
+	// UpdateDirector, and hand-edited board.json.
+	for _, bad := range []map[string]int{
+		{"agy": -1},
+		{"": 2},
+		{"  ": 1},
+	} {
+		if _, err := Init(t.TempDir(), Board{
+			Name:     "Bad",
+			Columns:  []string{"Backlog"},
+			Director: &Director{HarnessLimits: bad},
+		}); err == nil {
+			t.Fatalf("Init accepted invalid harness_limits %v", bad)
+		}
+		if _, err := s.UpdateDirector(func(d *Director) { d.HarnessLimits = bad }); err == nil {
+			t.Fatalf("UpdateDirector accepted invalid harness_limits %v", bad)
+		}
+	}
+	badRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(badRoot, Dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"version":1,"name":"Hand","columns":["Backlog"],"director":{"harness_limits":{"claude":-1}}}`
+	if err := os.WriteFile(filepath.Join(badRoot, Dir, "board.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(badRoot); err == nil {
+		t.Fatal("Open accepted negative harness_limits in board.json")
+	}
+}

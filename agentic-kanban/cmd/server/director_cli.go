@@ -79,9 +79,20 @@ func formatQueueLine(q client.QueueSummary) string {
 	if state == "" {
 		state = "IDLE"
 	}
-	parts := []string{
-		fmt.Sprintf("%s %d/%d", state, q.RunningWorkers, q.Slots),
+	slotStr := fmt.Sprintf("%s %d/%d", state, q.RunningWorkers, q.Slots)
+	if len(q.HarnessSlots) > 0 {
+		caps := make([]string, 0, len(q.HarnessSlots))
+		for _, id := range slices.Sorted(maps.Keys(q.HarnessSlots)) {
+			hs := q.HarnessSlots[id]
+			if hs.Limit != nil {
+				caps = append(caps, fmt.Sprintf("%s %d/%d", id, hs.Used, *hs.Limit))
+			} else {
+				caps = append(caps, fmt.Sprintf("%s %d", id, hs.Used))
+			}
+		}
+		slotStr += " (" + strings.Join(caps, ", ") + ")"
 	}
+	parts := []string{slotStr}
 	if q.WaitingWorkers > 0 {
 		parts = append(parts, fmt.Sprintf("%d waiting", q.WaitingWorkers))
 	}

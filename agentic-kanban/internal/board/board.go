@@ -269,11 +269,21 @@ func (b *Board) validate() error {
 	if err := uniqueNames("lane", b.Lanes); err != nil {
 		return err
 	}
-	if b.Director != nil && b.Director.Mode != "" {
-		switch b.Director.Mode {
-		case ModeInteractive, ModeOperator:
-		default:
-			return fmt.Errorf("director mode %q is not one of %q, %q", b.Director.Mode, ModeInteractive, ModeOperator)
+	if b.Director != nil {
+		if b.Director.Mode != "" {
+			switch b.Director.Mode {
+			case ModeInteractive, ModeOperator:
+			default:
+				return fmt.Errorf("director mode %q is not one of %q, %q", b.Director.Mode, ModeInteractive, ModeOperator)
+			}
+		}
+		for id, limit := range b.Director.HarnessLimits {
+			if strings.TrimSpace(id) == "" {
+				return errors.New("director harness_limits has empty harness name")
+			}
+			if limit < 0 {
+				return fmt.Errorf("director harness_limits[%q] must be >= 0, got %d", id, limit)
+			}
 		}
 	}
 	return nil

@@ -144,7 +144,7 @@ Counts active sessions across all boards: `{ "running", "working", "awaiting_per
 
 ### `PUT /api/sessions/{id}/harness`
 
-Sets the session's agent. Body: `{ "harness": "<id>" }`, using an ID from `/api/harnesses`. An empty string goes back to the default. If a different agent is running, it's stopped, and the new one starts the next time someone attaches. The container and shell keep running.
+Sets the session's agent. Body: `{ "harness": "<id>" }`, using an ID from `/api/harnesses`. An empty string goes back to the default. If a different agent is running, it's stopped, and the new one starts the next time someone attaches. The container and shell keep running. Because this never starts an agent, it cannot push a harness past `director.harness_limits`; caps are enforced when `POST /api/boards/{id}/run` starts a worker.
 
 ### `GET /ws/sessions/{id}/pty?attach=existing`, `GET /ws/sessions/{id}/shell`
 
@@ -280,7 +280,11 @@ Switches the harness the director runs on. Body: `{ "agent": "claude" | "agy" }`
 
 ### `PATCH /api/boards/{id}/director/limits`
 
-Changes the director settings in `.board/board.json`. Body, every field optional (left out keeps its value): `{ "mode", "max_sessions", "max_jobs_per_hour", "autocompact_tokens", "worker_harness", "forbid" }`. `mode` is `"interactive"` or `"operator"` and applies at the director's next start. `worker_harness` is a harness ID, or `""` to let the director pick. `forbid` replaces the list of what the director may not do: any of `"workers"`, `"jobs"`, `"land"`. Returns the status, or 400 for a bad value without writing anything. Returns 403 from a worker session or the director: only the user changes these. See [Budgets](/guide/director#budgets).
+Changes the director settings in `.board/board.json`. Body, every field optional (left out keeps its value): `{ "mode", "max_sessions", "harness_limits", "max_jobs_per_hour", "autocompact_tokens", "worker_harness", "forbid" }`. `mode` is `"interactive"` or `"operator"` and applies at the director's next start. `harness_limits` replaces the per-harness worker caps (known harness IDs mapped to integers `>= 0`; `{}` clears all per-harness caps). `worker_harness` is a harness ID, or `""` to let the director pick. `forbid` replaces the list of what the director may not do: any of `"workers"`, `"jobs"`, `"land"`. Returns the status, or 400 for a bad value without writing anything. Returns 403 from a worker session or the director: only the user changes these. See [Budgets](/guide/director#budgets).
+
+### `GET /api/boards/{id}/queue`
+
+Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle"`: `{ "board_id", "state", "reason", "running_workers", "waiting_workers", "active_workers", "slots", "harness_slots", "ready_count", "doing_count", "director_running", "director_paused", "director_waiting", "stalled_session", "workers" }`. Each worker includes its `"harness"`, and `harness_slots` (when `director.harness_limits` is configured or workers are running) maps each harness ID to `{ "used", "limit" }` (with `limit` omitted when uncapped beyond `max_sessions`).
 
 ### `GET /api/boards/{id}/director/brief`, `PUT /api/boards/{id}/director/brief`
 

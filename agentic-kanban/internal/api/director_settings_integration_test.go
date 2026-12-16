@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,39 +77,54 @@ func TestDirectorSettingsPatch(t *testing.T) {
 
 	resp := e.patch(limits, map[string]any{
 		"max_sessions":      5,
+		"harness_limits":    map[string]int{"claude": 0, "agy": 2, "opencode": 4},
 		"max_jobs_per_hour": 12,
 		"mode":              "operator",
 		"worker_harness":    "claude",
 		"forbid":            []string{"land", "jobs", "land"},
 	})
 	assertStatus(t, resp, http.StatusOK)
+	wantCaps := map[string]int{"claude": 0, "agy": 2, "opencode": 4}
 	st := decodeJSON[statusView](t, resp)
 	if st.Limits.MaxSessions != 5 || st.Limits.MaxJobsPerHour != 12 || st.Limits.Mode != board.ModeOperator ||
-		st.Limits.WorkerHarness != "claude" || !slices.Equal(st.Limits.Forbid, []string{"jobs", "land"}) {
+		st.Limits.WorkerHarness != "claude" || !slices.Equal(st.Limits.Forbid, []string{"jobs", "land"}) ||
+		!maps.Equal(st.Limits.HarnessLimits, wantCaps) {
 		t.Fatalf("limits after patch = %+v", st.Limits)
 	}
 	got := e.boardFile().Director
 	if got.MaxSessions != 5 || got.WorkerHarness != "claude" || !slices.Equal(got.Forbid, []string{"jobs", "land"}) ||
-		!slices.Equal(got.AllowedTools, []string{"Bash(make:*)"}) {
+		!slices.Equal(got.AllowedTools, []string{"Bash(make:*)"}) || !maps.Equal(got.HarnessLimits, wantCaps) {
 		t.Fatalf("board.json director = %+v", got)
 	}
 
 	// Fields left out stay; empty values clear.
 	resp = e.patch(limits, map[string]any{"worker_harness": "", "forbid": []string{}})
 	assertStatus(t, resp, http.StatusOK)
-	if got := e.boardFile().Director; got.WorkerHarness != "" || len(got.Forbid) != 0 || got.MaxSessions != 5 || got.Mode != board.ModeOperator {
+	if got := e.boardFile().Director; got.WorkerHarness != "" || len(got.Forbid) != 0 || got.MaxSessions != 5 || got.Mode != board.ModeOperator || !maps.Equal(got.HarnessLimits, wantCaps) {
 		t.Fatalf("board.json director after clearing = %+v", got)
 	}
+
+	// Empty harness_limits map clears per-harness caps.
+	resp = e.patch(limits, map[string]any{"harness_limits": map[string]int{}})
+	assertStatus(t, resp, http.StatusOK)
+	if got := e.boardFile().Director; len(got.HarnessLimits) != 0 || got.MaxSessions != 5 {
+		t.Fatalf("board.json director after clearing harness_limits = %+v", got)
+	}
+
+	// Restore harness_limits so we can assert refused patches don't overwrite them.
+	assertStatus(t, e.patch(limits, map[string]any{"harness_limits": wantCaps}), http.StatusOK)
 
 	for _, bad := range []map[string]any{
 		{"mode": "autopilot"},
 		{"worker_harness": "nope"},
 		{"forbid": []string{"everything"}},
 		{"max_sessions": 0},
+		{"harness_limits": map[string]int{"agy": -1}},
+		{"harness_limits": map[string]int{"nope": 2}},
 	} {
 		assertStatus(t, e.patch(limits, bad), http.StatusBadRequest)
 	}
-	if got := e.boardFile().Director; got.Mode != board.ModeOperator || got.MaxSessions != 5 {
+	if got := e.boardFile().Director; got.Mode != board.ModeOperator || got.MaxSessions != 5 || !maps.Equal(got.HarnessLimits, wantCaps) {
 		t.Fatalf("a refused patch changed board.json: %+v", got)
 	}
 
