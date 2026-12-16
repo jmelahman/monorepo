@@ -10,9 +10,11 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
   - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right: a VTE4 terminal attached to the ticket's agent session (`/ws/sessions/{id}/pty`) and an **Info** tab with the description, session metadata, and notes.
 - **Director (bottom, full width)** — the director's own terminal (`/ws/boards/{id}/director`) is its only input. The driver chip holds the director board switcher and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
 
-| Board view | Sidebar + ticket view | Director hidden |
-|---|---|---|
-| ![Board view](screenshots/studio-board.png) | ![Sidebar + ticket view](screenshots/studio-ticket.png) | ![Director hidden](screenshots/studio-director-hidden.png) |
+| Board view | Sidebar + ticket view |
+|---|---|
+| ![Board view](screenshots/studio-board.png) | ![Sidebar + ticket view](screenshots/studio-ticket.png) |
+| **Director hidden** | **Settings: Terminal section** |
+| ![Director hidden](screenshots/studio-director-hidden.png) | ![Settings with the Terminal section](screenshots/studio-settings-terminal.png) |
 
 ## Build & Run (Nix)
 
