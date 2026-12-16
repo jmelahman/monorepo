@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(t.cursor, Some(Rgb(255, 0, 0)));
         assert_eq!(t.font_family.as_deref(), Some("JetBrains Mono"));
         assert_eq!(t.font_size, Some(12.0));
-        assert_eq!(t.palette[4], Some(Rgb(0x11, 0x22, 0x33)));
+        assert_eq!(t.palette[4], Some(Rgb(0x3d, 0x7b, 0xff)));
         // Not set in the config itself: comes from the theme later.
         assert_eq!(t.background, None);
     }
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(t.selection_background, Some(Rgb(0x44, 0x44, 0x44)));
         assert_eq!(t.palette[1], Some(Rgb(0xcc, 0x00, 0x00)));
         // The config's palette entry beats the theme's.
-        assert_eq!(t.palette[4], Some(Rgb(0x11, 0x22, 0x33)));
+        assert_eq!(t.palette[4], Some(Rgb(0x3d, 0x7b, 0xff)));
         // The theme's font is ignored in favour of the config's.
         assert_eq!(t.font_family.as_deref(), Some("JetBrains Mono"));
     }

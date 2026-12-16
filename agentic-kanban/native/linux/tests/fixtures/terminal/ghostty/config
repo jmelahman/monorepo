@@ -4,7 +4,7 @@ background-opacity = 0.7
 foreground = #ff0000
 cursor-color = #ff0000
 theme = Fixture Theme
-palette = 4=#112233
+palette = 4=#3d7bff
 palette = 99=#ffffff
 
 font-family = "JetBrains Mono"
