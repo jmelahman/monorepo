@@ -1,6 +1,6 @@
 use crate::protocol::project_label;
 use crate::terminal::PtyTerminalWidget;
-use crate::ui::{clear_box, SelectedTicket, StudioWindow, TicketTab};
+use crate::ui::{clear_box, MainView, SelectedTicket, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::rc::Rc;
@@ -218,6 +218,9 @@ impl StudioWindow {
         if changed {
             self.ticket.terminal.disconnect();
         }
+        // Opening a ticket (from a Board card, the sidebar or the inbox)
+        // always shows it in Sidebar + ticket view.
+        self.set_main_view(MainView::Ticket);
         self.ticket.content_stack.set_visible_child_name("open");
 
         self.render_tickets_list();

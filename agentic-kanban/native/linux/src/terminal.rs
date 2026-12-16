@@ -259,15 +259,6 @@ impl PtyTerminalWidget {
         self.connected_path.borrow().clone()
     }
 
-    /// Sends text directly to the active PTY WebSocket if connected.
-    pub fn send_input(&self, text: &str) -> bool {
-        if let Some(tx) = self.cmd_tx.borrow().as_ref() {
-            tx.send(PtyCommand::Input(text.to_string())).is_ok()
-        } else {
-            false
-        }
-    }
-
     /// Connects (or reconnects) the terminal to the given server + WebSocket path.
     /// No-op if already connected to the exact same path.
     pub fn connect(&self, server_base: &str, ws_path: &str) {

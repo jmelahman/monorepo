@@ -2,12 +2,13 @@
 
 A native Linux desktop client for [Agentic Kanban](../../README.md), built with Rust, GTK4, libadwaita, and VTE4.
 
-It connects to a running `kanban serve` instance (local or remote) and provides a three-pane Studio workspace with native VTE terminals instead of an embedded browser:
+It connects to a running `kanban serve` instance (local or remote) and provides a Studio workspace with native VTE terminals instead of an embedded browser:
 
-- **Tickets sidebar (left)** — Project filter dropdown and live ticket list kept in sync via Server-Sent Events (`/api/events`).
-- **Director pane (centre)** — Director board switcher, start/pause controls, **Needs You** inbox for answering open questions, and a VTE4 terminal attached to the director PTY (`/ws/boards/{id}/director`).
-- **Ticket pane (right, closable)** — VTE4 terminal attached to the ticket's agent session (`/ws/sessions/{id}/pty`), plus an **Info** tab with the ticket description, session metadata, and notes.
-- **Browser handoff** — Header button to open the web UI in your default browser for stills, labs, and progress views.
+- **Top bar** — `STUDIO` / `PROGRESS` / `LABS` tabs, the **Board | Ticket** switch for the main section, the project filter (one project or all), the waiting-on-you counter, and Settings.
+- **Main section** — switches between two views (`Ctrl+Shift+B` toggles):
+  - **Board view** — the board's columns (Backlog / Ready / Doing / Review / Done, then any other column) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card opens it in Sidebar + ticket view.
+  - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right: a VTE4 terminal attached to the ticket's agent session (`/ws/sessions/{id}/pty`) and an **Info** tab with the description, session metadata, and notes.
+- **Director (bottom, full width)** — the director's own terminal (`/ws/boards/{id}/director`) is its only input. The driver chip holds the director board switcher and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
 
 ## Build & Run (Nix)
 
@@ -71,6 +72,7 @@ Example `native.toml`:
 ```toml
 server_url = "http://127.0.0.1:7474"
 chosen_director_board_id = 1
+director_height = 320  # bottom director pane height, saved when you drag its divider
 ```
 
 ### Terminal Colors & Font
@@ -117,6 +119,8 @@ hand off to an already running one.
 | --- | --- |
 | `Ctrl+Shift+P` | Open Settings (server URL, terminal colors and font) |
 | `Ctrl+Shift+R` | Refresh / reconnect |
+| `Ctrl+Shift+B` | Toggle Board view / Sidebar + ticket view |
+| `Ctrl+Shift+D` | Hide / show the director |
 | `Ctrl+Shift+W` | Close selected ticket pane |
 | `Ctrl+Shift+C` | Copy terminal selection to clipboard |
 | `Ctrl+C` | Copy terminal selection to clipboard (or send `SIGINT` when nothing is selected) |
@@ -168,5 +172,11 @@ cargo fmt --check
 - `src/pty_ws.rs` — Async WebSocket bridge for director and session PTYs.
 - `src/term_theme.rs` — Ghostty/kitty config parsing and terminal color/font resolution.
 - `src/terminal.rs` — `vte4::Terminal` widget wrapper with styling, input forwarding, and resize tracking.
-- `src/ui.rs` — GTK4/libadwaita Studio window, setup/offline views, inbox cards, and preferences dialog.
+- `src/ui/mod.rs` — Studio window: top bar, main-section stack, director divider, actions and shortcuts.
+- `src/ui/board.rs` — Board view: columns merged across projects, ticket cards.
+- `src/ui/overview.rs` — Sidebar ticket list and the project / director dropdowns.
+- `src/ui/ticket.rs` — Ticket pane (header, Terminal / Info tabs, session start).
+- `src/ui/director.rs` — Bottom director pane, hidden-state bar, and waiting-on-you inbox.
+- `src/ui/dialogs.rs` — Setup, offline, placeholder, and Settings views.
 - `src/ui/terminal_prefs.rs` — the Settings overlay's Terminal section.
+- `src/theme.rs`, `src/studio.css` — Studio black flat theme.

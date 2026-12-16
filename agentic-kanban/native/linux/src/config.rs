@@ -15,6 +15,10 @@ pub struct AppConfig {
     pub chosen_director_board_id: Option<i64>,
     #[serde(default)]
     pub terminal: TerminalSettings,
+    /// Height in pixels of the bottom director terminal pane, remembered
+    /// across launches after the user drags its divider.
+    #[serde(default)]
+    pub director_height: Option<i32>,
 }
 
 impl AppConfig {
@@ -111,6 +115,7 @@ mod tests {
                 foreground: Some("#ff0000".to_string()),
                 ..Default::default()
             },
+            director_height: Some(280),
         };
         cfg.save_to(&path).expect("save config");
         let loaded = AppConfig::load_from(&path);

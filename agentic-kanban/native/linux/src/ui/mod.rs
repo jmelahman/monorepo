@@ -1,3 +1,4 @@
+mod board;
 mod dialogs;
 mod director;
 mod overview;
@@ -10,11 +11,14 @@ use crate::api::{
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board};
+use board::{build_board_view, BoardViewWidgets};
 use dialogs::{
     build_offline_page, build_placeholder_page, build_settings_overlay, build_setup_page,
     OfflineWidgets, SettingsOverlay, SetupWidgets,
 };
-use director::{build_director_pane, DirectorWidgets};
+use director::{
+    build_director_pane, clamp_director_height, DirectorWidgets, DIRECTOR_DEFAULT_HEIGHT,
+};
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -40,6 +44,31 @@ pub(super) enum TicketTab {
     Info,
 }
 
+/// What the main section above the director shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MainView {
+    /// The board's columns with ticket cards.
+    Board,
+    /// The overview list beside the selected ticket.
+    Ticket,
+}
+
+impl MainView {
+    fn toggled(self) -> Self {
+        match self {
+            MainView::Board => MainView::Ticket,
+            MainView::Ticket => MainView::Board,
+        }
+    }
+
+    fn page_name(self) -> &'static str {
+        match self {
+            MainView::Board => "board",
+            MainView::Ticket => "ticket",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TopView {
     Board,
@@ -61,6 +90,7 @@ pub(super) struct AppState {
     pub selected_file_ticket: Option<FileTicket>,
     pub ticket_tab: TicketTab,
     pub top_view: TopView,
+    pub main_view: MainView,
     pub director_folded: bool,
     pub sse_abort: Option<tokio::task::AbortHandle>,
     pub sse_board_ids: Vec<i64>,
@@ -75,6 +105,10 @@ pub struct StudioWindow {
     tab_board_btn: gtk4::Button,
     tab_progress_btn: gtk4::Button,
     tab_labs_btn: gtk4::Button,
+    view_toggle: gtk4::Box,
+    view_board_btn: gtk4::Button,
+    view_ticket_btn: gtk4::Button,
+    project_filter_dropdown: gtk4::DropDown,
     waiting_btn: gtk4::Button,
     settings_btn: gtk4::Button,
 
@@ -85,10 +119,15 @@ pub struct StudioWindow {
     offline: OfflineWidgets,
     settings: SettingsOverlay,
 
-    // Three-pane studio shell
+    // Studio shell: main section (board | overview + ticket) over the director
+    main_stack: gtk4::Stack,
+    studio_paned: gtk4::Paned,
+    board_view: BoardViewWidgets,
     director: DirectorWidgets,
     overview: OverviewWidgets,
     ticket: TicketWidgets,
+    director_height_applied: Cell<bool>,
+    director_height_save: RefCell<Option<glib::SourceId>>,
 
     // Sync guards & cached UI keys
     project_filter_ids: RefCell<Vec<Option<i64>>>,
@@ -144,6 +183,31 @@ impl StudioWindow {
         nav_box.append(&tab_progress_btn);
         nav_box.append(&tab_labs_btn);
 
+        // Main section switch: Board view | Sidebar + ticket view
+        let view_toggle = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(0)
+            .valign(gtk4::Align::Center)
+            .css_classes(["view-toggle"])
+            .build();
+        let view_board_btn = gtk4::Button::builder()
+            .label("BOARD")
+            .css_classes(["view-toggle-btn", "active"])
+            .tooltip_text("Board view (Ctrl+Shift+B toggles)")
+            .build();
+        let view_ticket_btn = gtk4::Button::builder()
+            .label("TICKET")
+            .css_classes(["view-toggle-btn"])
+            .tooltip_text("Sidebar + ticket view (Ctrl+Shift+B toggles)")
+            .build();
+        view_toggle.append(&view_board_btn);
+        view_toggle.append(&view_ticket_btn);
+
+        let project_filter_dropdown = gtk4::DropDown::from_strings(&["All projects"]);
+        project_filter_dropdown.add_css_class("overview-filter-dropdown");
+        project_filter_dropdown.set_valign(gtk4::Align::Center);
+        project_filter_dropdown.set_tooltip_text(Some("Project shown in both views"));
+
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
         let right_box = gtk4::Box::builder()
@@ -166,6 +230,8 @@ impl StudioWindow {
         right_box.append(&settings_btn);
 
         top_bar.append(&nav_box);
+        top_bar.append(&view_toggle);
+        top_bar.append(&project_filter_dropdown);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
 
@@ -181,19 +247,53 @@ impl StudioWindow {
         root_stack.add_named(&setup.root, Some("setup"));
         root_stack.add_named(&offline.root, Some("offline"));
 
-        // Studio three-pane shell: Director (380px / 40px) | Overview (360px) | Ticket (flex)
+        // Studio shell: the main section (Board view, or Overview sidebar +
+        // Ticket) above a full-width director terminal with a draggable divider.
         let director = build_director_pane(tokio.clone());
+        let board_view = build_board_view();
         let overview = build_overview_pane();
         let ticket = build_ticket_pane(tokio.clone());
 
-        let board_shell = gtk4::Box::builder()
+        let sidebar_ticket = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
             .hexpand(true)
             .vexpand(true)
             .build();
-        board_shell.append(&director.root);
-        board_shell.append(&overview.root);
-        board_shell.append(&ticket.root);
+        sidebar_ticket.append(&overview.root);
+        sidebar_ticket.append(&ticket.root);
+
+        let main_stack = gtk4::Stack::builder()
+            .transition_type(gtk4::StackTransitionType::None)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        main_stack.add_named(&board_view.root, Some(MainView::Board.page_name()));
+        main_stack.add_named(&sidebar_ticket, Some(MainView::Ticket.page_name()));
+        main_stack.set_visible_child_name(MainView::Board.page_name());
+
+        // The director keeps its height when the window resizes; while it is
+        // hidden the paned's end child is invisible, so the main section gets
+        // all of the paned and the thin state bar sits below it.
+        let studio_paned = gtk4::Paned::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .start_child(&main_stack)
+            .end_child(&director.expanded_pane)
+            .resize_start_child(true)
+            .resize_end_child(false)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["studio-paned"])
+            .build();
+
+        let board_shell = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        board_shell.append(&studio_paned);
+        board_shell.append(&director.folded_strip);
 
         let progress_page = build_placeholder_page(
             "Progress",
@@ -257,6 +357,7 @@ impl StudioWindow {
                 selected_file_ticket: None,
                 ticket_tab: TicketTab::Terminal,
                 top_view: TopView::Board,
+                main_view: MainView::Board,
                 director_folded: false,
                 sse_abort: None,
                 sse_board_ids: Vec::new(),
@@ -264,15 +365,24 @@ impl StudioWindow {
             tab_board_btn,
             tab_progress_btn,
             tab_labs_btn,
+            view_toggle,
+            view_board_btn,
+            view_ticket_btn,
+            project_filter_dropdown,
             waiting_btn,
             settings_btn,
             root_stack,
             view_stack,
             offline,
             settings,
+            main_stack,
+            studio_paned,
+            board_view,
             director,
             overview,
             ticket,
+            director_height_applied: Cell::new(false),
+            director_height_save: RefCell::new(None),
             project_filter_ids: RefCell::new(vec![None]),
             updating_filter: RefCell::new(false),
             director_board_ids: RefCell::new(Vec::new()),
@@ -285,6 +395,7 @@ impl StudioWindow {
         studio.wire_signals(setup);
         studio.build_terminal_section();
         studio.apply_terminal_settings();
+        studio.wire_director_divider();
 
         // Periodic light poll for director status & inbox (matches web's 4s poll).
         let weak_poll = Rc::downgrade(&studio);
@@ -330,6 +441,110 @@ impl StudioWindow {
             TopView::Labs => "labs",
         };
         self.view_stack.set_visible_child_name(name);
+        self.view_toggle.set_visible(view == TopView::Board);
+        self.project_filter_dropdown
+            .set_visible(view == TopView::Board);
+    }
+
+    /// Switches the main section between Board view and Sidebar + ticket view.
+    pub(super) fn set_main_view(&self, view: MainView) {
+        self.state.borrow_mut().main_view = view;
+        for (btn, active) in [
+            (&self.view_board_btn, view == MainView::Board),
+            (&self.view_ticket_btn, view == MainView::Ticket),
+        ] {
+            if active {
+                btn.add_css_class("active");
+            } else {
+                btn.remove_css_class("active");
+            }
+        }
+        self.main_stack.set_visible_child_name(view.page_name());
+    }
+
+    /// Re-renders everything built from the board data: the overview list
+    /// and the Board view.
+    pub(super) fn render_tickets_list(self: &Rc<Self>) {
+        self.render_overview_list();
+        self.render_board_view();
+    }
+
+    /// Bottom height the director should have: remembered, or the default.
+    fn wanted_director_height(&self) -> i32 {
+        self.state
+            .borrow()
+            .config
+            .director_height
+            .unwrap_or(DIRECTOR_DEFAULT_HEIGHT)
+    }
+
+    /// Moves the divider so the director is its remembered height.
+    pub(super) fn apply_director_height(&self) {
+        let total = self.studio_paned.height();
+        if total <= 0 {
+            return;
+        }
+        let height = clamp_director_height(self.wanted_director_height(), total);
+        self.studio_paned.set_position(total - height);
+    }
+
+    /// Places the divider once the paned first has a size, then remembers
+    /// the director's height whenever the user drags it.
+    fn wire_director_divider(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.studio_paned
+            .connect_notify_local(Some("max-position"), move |paned, _| {
+                let Some(s) = weak.upgrade() else { return };
+                if s.director_height_applied.get() || paned.height() <= 0 {
+                    return;
+                }
+                s.director_height_applied.set(true);
+                if s.state.borrow().director_folded {
+                    return;
+                }
+                // Defer: a position set inside size-allocate is applied next frame.
+                let weak = Rc::downgrade(&s);
+                glib::idle_add_local_once(move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.apply_director_height();
+                    }
+                });
+            });
+
+        let weak = Rc::downgrade(self);
+        self.studio_paned.connect_position_notify(move |paned| {
+            let Some(s) = weak.upgrade() else { return };
+            if !s.director_height_applied.get()
+                || s.state.borrow().director_folded
+                || !s.director.expanded_pane.is_visible()
+            {
+                return;
+            }
+            let total = paned.height();
+            if total <= 0 {
+                return;
+            }
+            let height = clamp_director_height(total - paned.position(), total);
+            if s.state.borrow().config.director_height == Some(height) {
+                return;
+            }
+            s.state.borrow_mut().config.director_height = Some(height);
+            s.schedule_director_height_save();
+        });
+    }
+
+    /// Saves the config shortly after the divider stops moving.
+    fn schedule_director_height_save(self: &Rc<Self>) {
+        if let Some(id) = self.director_height_save.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            let Some(s) = weak.upgrade() else { return };
+            s.director_height_save.borrow_mut().take();
+            let _ = s.state.borrow().config.save();
+        });
+        *self.director_height_save.borrow_mut() = Some(id);
     }
 
     pub(super) fn update_waiting_counter(&self, count: usize) {
@@ -399,6 +614,35 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_browser);
+
+        // Toggle Board view / Sidebar + ticket view: Ctrl+Shift+B
+        let act_view = gio::SimpleAction::new("toggle-main-view", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_view.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    let next = s.state.borrow().main_view.toggled();
+                    s.set_top_view(TopView::Board);
+                    s.set_main_view(next);
+                }
+            });
+        }
+        self.window.add_action(&act_view);
+        app.set_accels_for_action("win.toggle-main-view", &["<Ctrl><Shift>B"]);
+
+        // Hide / show the director: Ctrl+Shift+D
+        let act_director = gio::SimpleAction::new("toggle-director", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_director.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    let folded = s.state.borrow().director_folded;
+                    s.set_director_folded(!folded);
+                }
+            });
+        }
+        self.window.add_action(&act_director);
+        app.set_accels_for_action("win.toggle-director", &["<Ctrl><Shift>D"]);
     }
 
     fn wire_signals(self: &Rc<Self>, setup: SetupWidgets) {
@@ -434,7 +678,20 @@ impl StudioWindow {
             });
         }
 
-        // Waiting counter button: jump to Board, unfold Director, open first waiting ticket if any
+        // Main section view toggle
+        for (btn, view) in [
+            (&self.view_board_btn, MainView::Board),
+            (&self.view_ticket_btn, MainView::Ticket),
+        ] {
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.set_main_view(view);
+                }
+            });
+        }
+
+        // Waiting counter button: jump to Studio, unfold Director, open first waiting ticket if any
         {
             let weak = Rc::downgrade(self);
             self.waiting_btn.connect_clicked(move |_| {
@@ -536,26 +793,10 @@ impl StudioWindow {
             });
         }
 
-        // Director composer: send line + CR into director PTY when connected
-        {
-            let weak = Rc::downgrade(self);
-            self.director.composer_entry.connect_activate(move |entry| {
-                let Some(s) = weak.upgrade() else { return };
-                let text = entry.text().to_string();
-                if text.trim().is_empty() {
-                    return;
-                }
-                if s.director.terminal.send_input(&format!("{text}\r")) {
-                    entry.set_text("");
-                }
-            });
-        }
-
         // Project filter dropdown
         {
             let weak = Rc::downgrade(self);
-            self.overview
-                .project_filter_dropdown
+            self.project_filter_dropdown
                 .connect_selected_notify(move |dd| {
                     let Some(s) = weak.upgrade() else { return };
                     if *s.updating_filter.borrow() {

@@ -1,21 +1,27 @@
 use crate::api::DirectorStatus;
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::{clear_box, StudioWindow, TicketTab};
-use crate::vertical_label::VerticalLabel;
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::rc::Rc;
 use tokio::runtime::Handle as TokioHandle;
 
-pub const DIRECTOR_EXPANDED_WIDTH: i32 = 380;
-pub const DIRECTOR_FOLDED_WIDTH: i32 = 40;
+/// Height of the bottom director pane before the user drags its divider.
+pub const DIRECTOR_DEFAULT_HEIGHT: i32 = 320;
+/// Smallest height the remembered director pane height is clamped to.
+pub const DIRECTOR_MIN_HEIGHT: i32 = 120;
+/// Width of the "waiting on you" column beside the director terminal.
+pub const NEEDS_YOU_WIDTH: i32 = 380;
 
 pub struct DirectorWidgets {
-    pub root: gtk4::Box,
+    /// Full-width bottom pane: header, then terminal beside the inbox.
     pub expanded_pane: gtk4::Box,
+    /// Thin full-width bar shown instead of the pane while it is hidden.
     pub folded_strip: gtk4::Box,
     pub strip_btn: gtk4::Button,
+    pub strip_state_label: gtk4::Label,
     pub strip_count_label: gtk4::Label,
+    pub header_state_label: gtk4::Label,
     pub driver_chip_btn: gtk4::MenuButton,
     pub driver_chip_label: gtk4::Label,
     pub hide_btn: gtk4::Button,
@@ -32,7 +38,6 @@ pub struct DirectorWidgets {
     pub stopped_desc: gtk4::Label,
     pub stopped_btn: gtk4::Button,
     pub terminal: Rc<PtyTerminalWidget>,
-    pub composer_entry: gtk4::Entry,
 }
 
 /// Formats the raw director agent identifier into the Studio driver chip label.
@@ -45,68 +50,89 @@ pub fn format_driver_chip(agent: &str) -> String {
     format!("{label} ▾")
 }
 
-pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
-    let root = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .hexpand(false)
-        .vexpand(true)
-        .build();
+/// One-line director state for the pane header and the hidden bar,
+/// e.g. `Running · 2 workers`.
+pub fn director_state_text(running: bool, paused: bool, busy: bool, workers: usize) -> String {
+    let state = match (running, paused, busy) {
+        (true, _, true) => "Pausing…",
+        (true, _, false) => "Running",
+        (false, _, true) => "Starting…",
+        (false, true, false) => "Paused",
+        (false, false, false) => "Stopped",
+    };
+    match workers {
+        0 => state.to_string(),
+        1 => format!("{state} · 1 worker"),
+        n => format!("{state} · {n} workers"),
+    }
+}
 
-    // Folded 40px vertical strip
+/// Clamps a remembered director height so the pane stays usable and the
+/// main section above keeps at least `DIRECTOR_MIN_HEIGHT` too.
+pub fn clamp_director_height(height: i32, available: i32) -> i32 {
+    let max = (available - DIRECTOR_MIN_HEIGHT).max(DIRECTOR_MIN_HEIGHT);
+    height.clamp(DIRECTOR_MIN_HEIGHT, max)
+}
+
+pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
+    // Hidden state: a thin full-width bar that still shows the director's state.
     let folded_strip = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .width_request(DIRECTOR_FOLDED_WIDTH)
-        .hexpand(false)
-        .vexpand(true)
+        .orientation(gtk4::Orientation::Horizontal)
+        .hexpand(true)
+        .vexpand(false)
         .visible(false)
         .css_classes(["pane-director-strip"])
         .build();
 
     let strip_inner = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .halign(gtk4::Align::Center)
-        .valign(gtk4::Align::Start)
+        .orientation(gtk4::Orientation::Horizontal)
         .spacing(14)
-        .margin_top(16)
         .build();
-
+    let strip_title = gtk4::Label::builder()
+        .label("DIRECTOR")
+        .css_classes(["section-label-white"])
+        .build();
+    let strip_state_label = gtk4::Label::builder()
+        .label("Stopped")
+        .css_classes(["mono-tag"])
+        .build();
     let strip_count_label = gtk4::Label::builder()
         .label("")
-        .css_classes(["mono", "text-primary"])
+        .css_classes(["mono-tag", "text-primary"])
         .visible(false)
         .build();
-
-    let strip_vertical_title = VerticalLabel::new("DIRECTOR");
-    strip_vertical_title.add_css_class("mono");
-    strip_vertical_title.set_halign(gtk4::Align::Center);
-
+    let strip_spacer = gtk4::Box::builder().hexpand(true).build();
+    let strip_show = gtk4::Label::builder()
+        .label("Show")
+        .css_classes(["mono-tag"])
+        .build();
+    strip_inner.append(&strip_title);
+    strip_inner.append(&strip_state_label);
     strip_inner.append(&strip_count_label);
-    strip_inner.append(&strip_vertical_title);
+    strip_inner.append(&strip_spacer);
+    strip_inner.append(&strip_show);
 
     let strip_btn = gtk4::Button::builder()
         .child(&strip_inner)
-        .tooltip_text("Show the director")
+        .tooltip_text("Show the director (Ctrl+Shift+D)")
         .css_classes(["director-strip-btn"])
         .hexpand(true)
-        .vexpand(true)
         .build();
-
     folded_strip.append(&strip_btn);
 
-    // Expanded 380px Director pane
+    // Expanded full-width director pane along the bottom of the window.
     let expanded_pane = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .width_request(DIRECTOR_EXPANDED_WIDTH)
-        .hexpand(false)
+        .hexpand(true)
         .vexpand(true)
         .css_classes(["pane-director"])
         .build();
 
-    // Header: DIRECTOR | [Driver ▾] ... Hide
+    // Header: DIRECTOR | [Driver ▾] | state ... Hide
     let header = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(10)
-        .height_request(44)
+        .spacing(12)
+        .height_request(36)
         .css_classes(["pane-header", "pane-header-director"])
         .build();
 
@@ -193,24 +219,33 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .tooltip_text("Director controls and board")
         .build();
 
+    let header_state_label = gtk4::Label::builder()
+        .label("Stopped")
+        .css_classes(["mono-tag"])
+        .valign(gtk4::Align::Center)
+        .build();
+
     let spacer = gtk4::Box::builder().hexpand(true).build();
 
     let hide_btn = gtk4::Button::builder()
         .label("Hide")
         .css_classes(["studio-btn-quiet"])
         .valign(gtk4::Align::Center)
-        .tooltip_text("Fold director pane")
+        .tooltip_text("Hide the director (Ctrl+Shift+D)")
         .build();
 
     header.append(&title_lbl);
     header.append(&driver_chip_btn);
+    header.append(&header_state_label);
     header.append(&spacer);
     header.append(&hide_btn);
 
-    // Needs you inbox section
+    // Waiting-on-you inbox: a column to the right of the terminal.
     let needs_you_frame = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
+        .width_request(NEEDS_YOU_WIDTH)
+        .hexpand(false)
         .visible(false)
         .css_classes(["needs-you-section"])
         .build();
@@ -235,8 +270,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .spacing(8)
         .build();
     let needs_you_scroll = gtk4::ScrolledWindow::builder()
-        .max_content_height(240)
-        .propagate_natural_height(true)
+        .vexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Never)
         .child(&needs_you_list)
         .build();
@@ -244,13 +278,13 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     needs_you_frame.append(&needs_you_hdr);
     needs_you_frame.append(&needs_you_scroll);
 
-    // Body: VTE terminal or flat stopped state
+    // Body: VTE terminal (the director's TUI is the only input) or stopped state
     let terminal = PtyTerminalWidget::new(tokio);
     terminal.widget().add_css_class("pty-terminal-director");
     terminal.widget().set_margin_start(16);
     terminal.widget().set_margin_end(16);
-    terminal.widget().set_margin_top(12);
-    terminal.widget().set_margin_bottom(12);
+    terminal.widget().set_margin_top(8);
+    terminal.widget().set_margin_bottom(8);
 
     let stopped_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -271,7 +305,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .label("Start the director to attach to its terminal here.")
         .css_classes(["text-dim", "mono"])
         .wrap(true)
-        .max_width_chars(36)
+        .max_width_chars(60)
         .justify(gtk4::Justification::Center)
         .build();
     let stopped_btn = gtk4::Button::builder()
@@ -294,39 +328,24 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     body_stack.add_named(&stopped_box, Some("stopped"));
     body_stack.set_visible_child_name("stopped");
 
-    // Bordered composer at the bottom
-    let composer_box = gtk4::Box::builder()
+    let body_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .css_classes(["composer-box"])
-        .build();
-    let prompt_lbl = gtk4::Label::builder()
-        .label(">")
-        .css_classes(["mono", "text-dim"])
-        .valign(gtk4::Align::Center)
-        .build();
-    let composer_entry = gtk4::Entry::builder()
-        .placeholder_text("Talk to the director")
-        .css_classes(["composer-entry"])
         .hexpand(true)
+        .vexpand(true)
         .build();
-    composer_box.append(&prompt_lbl);
-    composer_box.append(&composer_entry);
+    body_row.append(&body_stack);
+    body_row.append(&needs_you_frame);
 
     expanded_pane.append(&header);
-    expanded_pane.append(&needs_you_frame);
-    expanded_pane.append(&body_stack);
-    expanded_pane.append(&composer_box);
-
-    root.append(&folded_strip);
-    root.append(&expanded_pane);
+    expanded_pane.append(&body_row);
 
     DirectorWidgets {
-        root,
         expanded_pane,
         folded_strip,
         strip_btn,
+        strip_state_label,
         strip_count_label,
+        header_state_label,
         driver_chip_btn,
         driver_chip_label,
         hide_btn,
@@ -343,7 +362,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         stopped_desc,
         stopped_btn,
         terminal,
-        composer_entry,
     }
 }
 
@@ -352,6 +370,12 @@ impl StudioWindow {
         self.state.borrow_mut().director_folded = folded;
         self.director.expanded_pane.set_visible(!folded);
         self.director.folded_strip.set_visible(folded);
+        if !folded {
+            self.apply_director_height();
+            if self.director.body_stack.visible_child_name().as_deref() == Some("terminal") {
+                self.director.terminal.focus_deferred();
+            }
+        }
     }
 
     pub(super) fn render_director(self: &Rc<Self>) {
@@ -416,6 +440,9 @@ impl StudioWindow {
         });
 
         let workers = status.as_ref().map(|s| s.workers.as_slice()).unwrap_or(&[]);
+        let state_text = director_state_text(running, paused, busy, workers.len());
+        self.director.header_state_label.set_text(&state_text);
+        self.director.strip_state_label.set_text(&state_text);
         if workers.is_empty() {
             self.director.workers_label.set_visible(false);
         } else {
@@ -472,7 +499,7 @@ impl StudioWindow {
                         .css_classes(["text-term"])
                         .halign(gtk4::Align::Start)
                         .wrap(true)
-                        .max_width_chars(38)
+                        .max_width_chars(44)
                         .xalign(0.0)
                         .build();
 
@@ -683,5 +710,30 @@ mod tests {
         assert_eq!(format_driver_chip("antigravity"), "Antigravity ▾");
         assert_eq!(format_driver_chip(""), "Antigravity ▾");
         assert_eq!(format_driver_chip("codex"), "codex ▾");
+    }
+
+    #[test]
+    fn director_state_text_covers_each_state() {
+        assert_eq!(director_state_text(false, false, false, 0), "Stopped");
+        assert_eq!(director_state_text(false, true, false, 0), "Paused");
+        assert_eq!(director_state_text(false, false, true, 0), "Starting…");
+        assert_eq!(director_state_text(true, false, true, 0), "Pausing…");
+        assert_eq!(
+            director_state_text(true, false, false, 1),
+            "Running · 1 worker"
+        );
+        assert_eq!(
+            director_state_text(true, false, false, 3),
+            "Running · 3 workers"
+        );
+    }
+
+    #[test]
+    fn clamp_director_height_keeps_both_sections_usable() {
+        assert_eq!(clamp_director_height(320, 900), 320);
+        assert_eq!(clamp_director_height(10, 900), DIRECTOR_MIN_HEIGHT);
+        assert_eq!(clamp_director_height(5000, 900), 900 - DIRECTOR_MIN_HEIGHT);
+        // A window too short for both still yields the minimum, not a panic.
+        assert_eq!(clamp_director_height(320, 100), DIRECTOR_MIN_HEIGHT);
     }
 }

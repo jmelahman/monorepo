@@ -9,7 +9,6 @@ pub const OVERVIEW_WIDTH: i32 = 360;
 
 pub struct OverviewWidgets {
     pub root: gtk4::Box,
-    pub project_filter_dropdown: gtk4::DropDown,
     pub tickets_box: gtk4::Box,
 }
 
@@ -35,15 +34,7 @@ pub fn build_overview_pane() -> OverviewWidgets {
         .halign(gtk4::Align::Start)
         .build();
 
-    let spacer = gtk4::Box::builder().hexpand(true).build();
-
-    let project_filter_dropdown = gtk4::DropDown::from_strings(&["All projects"]);
-    project_filter_dropdown.add_css_class("overview-filter-dropdown");
-    project_filter_dropdown.set_valign(gtk4::Align::Center);
-
     header.append(&title);
-    header.append(&spacer);
-    header.append(&project_filter_dropdown);
 
     let tickets_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -61,11 +52,7 @@ pub fn build_overview_pane() -> OverviewWidgets {
     root.append(&header);
     root.append(&tickets_scroll);
 
-    OverviewWidgets {
-        root,
-        project_filter_dropdown,
-        tickets_box,
-    }
+    OverviewWidgets { root, tickets_box }
 }
 
 impl StudioWindow {
@@ -97,7 +84,7 @@ impl StudioWindow {
             .set_selected(selected_dir_idx as u32);
         *self.updating_director_dropdown.borrow_mut() = false;
 
-        // Project filter dropdown
+        // Project filter dropdown (top bar; shared by Board and Ticket views)
         *self.updating_filter.borrow_mut() = true;
         let mut filter_labels = vec!["All projects".to_string()];
         let mut filter_ids: Vec<Option<i64>> = vec![None];
@@ -106,21 +93,19 @@ impl StudioWindow {
             filter_ids.push(Some(b.id));
         }
         let filter_strs: Vec<&str> = filter_labels.iter().map(String::as_str).collect();
-        self.overview
-            .project_filter_dropdown
+        self.project_filter_dropdown
             .set_model(Some(&gtk4::StringList::new(&filter_strs)));
         let selected_filter_idx = st
             .selected_project_filter
             .and_then(|fid| filter_ids.iter().position(|id| *id == Some(fid)))
             .unwrap_or(0);
         *self.project_filter_ids.borrow_mut() = filter_ids;
-        self.overview
-            .project_filter_dropdown
+        self.project_filter_dropdown
             .set_selected(selected_filter_idx as u32);
         *self.updating_filter.borrow_mut() = false;
     }
 
-    pub(super) fn render_tickets_list(self: &Rc<Self>) {
+    pub(super) fn render_overview_list(self: &Rc<Self>) {
         clear_box(&self.overview.tickets_box);
 
         let st = self.state.borrow();

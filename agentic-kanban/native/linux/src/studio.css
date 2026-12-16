@@ -207,23 +207,55 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* Main section switch (top bar) */
+.view-toggle {
+  border: 1px solid #4a4a4a;
+}
+
+.view-toggle-btn {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #a1a1aa;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  padding: 3px 12px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.view-toggle-btn:hover {
+  color: #ffffff;
+  background-color: #111111;
+}
+
+.view-toggle-btn.active {
+  color: #0a0a0a;
+  background-color: #f4f4f5;
+}
+
 /* Panes & borders */
+.studio-paned > separator {
+  background-color: #262626;
+  min-height: 1px;
+}
+
 .pane-director {
   background-color: #000000;
-  border-right: 1px solid #262626;
 }
 
 .pane-director-strip {
   background-color: #000000;
-  border-right: 1px solid #262626;
+  border-top: 1px solid #262626;
 }
 
 .director-strip-btn {
   background-color: #000000;
   background-image: none;
   border: 0;
-  padding: 0;
-  min-width: 40px;
+  padding: 6px 16px 6px 20px;
+  min-height: 0;
   color: #a1a1aa;
 }
 
@@ -249,7 +281,52 @@ button:focus-visible {
 }
 
 .pane-header-director {
+  min-height: 36px;
   padding: 0 16px 0 20px;
+}
+
+/* Board view */
+.pane-board {
+  background-color: #000000;
+}
+
+.board-column {
+  border-right: 1px solid #262626;
+}
+
+.board-column-header {
+  border-bottom: 1px solid #262626;
+  padding: 12px 16px;
+}
+
+.board-column-cards {
+  padding: 12px;
+}
+
+.board-card {
+  background-color: #0b0b0b;
+  background-image: none;
+  border: 1px solid #262626;
+  padding: 10px 12px;
+  min-height: 0;
+  color: #d4d4d8;
+}
+
+.board-card:hover {
+  background-color: #161616;
+  border-color: #4a4a4a;
+  color: #ffffff;
+}
+
+.board-card-selected,
+.board-card-selected:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.board-card-title {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 14px;
 }
 
 .section-label {
@@ -276,39 +353,11 @@ button:focus-visible {
   color: #8a8a93;
 }
 
-/* Director composer */
-.composer-box {
-  background-color: #000000;
-  border: 1px solid #4a4a4a;
-  padding: 8px 12px;
-  margin: 0 16px 16px 16px;
-}
-
-.composer-box:focus-within {
-  border-color: #ffffff;
-}
-
-.composer-entry {
-  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
-  font-size: 13px;
-  color: #ffffff;
-  caret-color: #ffffff;
-  background-color: transparent;
-  background-image: none;
-  border: 0;
-  padding: 2px 0;
-  min-height: 0;
-}
-
-.composer-entry placeholder {
-  color: #8a8a93;
-}
-
 /* Needs you inbox */
 .needs-you-section {
   background-color: #000000;
-  border-bottom: 1px solid #262626;
-  padding: 10px 16px 12px 20px;
+  border-left: 1px solid #262626;
+  padding: 10px 16px 12px 16px;
 }
 
 .needs-you-card {

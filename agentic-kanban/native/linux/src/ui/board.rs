@@ -1,0 +1,361 @@
+use crate::api::{BoardState, Session, Ticket};
+use crate::protocol::{project_boards_for, project_label};
+use crate::ui::{clear_box, SelectedTicket, StudioWindow};
+use gtk4::prelude::*;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// Column order of the Board view; columns with other names follow these.
+const CANONICAL_COLUMNS: [&str; 5] = ["Backlog", "Ready", "Doing", "Review", "Done"];
+
+/// Smallest width of one Board view column.
+const BOARD_COLUMN_WIDTH: i32 = 240;
+
+pub struct BoardViewWidgets {
+    pub root: gtk4::Box,
+    pub columns_box: gtk4::Box,
+}
+
+/// One Board view column, merged across every visible project by name.
+#[derive(Debug)]
+pub struct MergedColumn<'a> {
+    pub name: String,
+    /// `(board id, ticket)` in project order, then ticket position.
+    pub tickets: Vec<(i64, &'a Ticket)>,
+}
+
+/// Merges the columns of `states` by case-insensitive name, ordered
+/// Backlog / Ready / Doing / Review / Done and then any other column by its
+/// position. Archived tickets are left out; empty canonical columns are kept so
+/// the board's shape stays stable.
+pub fn merge_columns<'a>(states: &[&'a BoardState]) -> Vec<MergedColumn<'a>> {
+    let mut merged: Vec<(usize, i64, MergedColumn<'a>)> = CANONICAL_COLUMNS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            (
+                i,
+                0,
+                MergedColumn {
+                    name: (*name).to_string(),
+                    tickets: Vec::new(),
+                },
+            )
+        })
+        .collect();
+
+    for bs in states {
+        let mut cols = bs.columns.clone();
+        cols.sort_by_key(|c| c.position);
+        for col in cols {
+            let key = col.name.trim().to_ascii_lowercase();
+            let idx = match merged
+                .iter()
+                .position(|(_, _, m)| m.name.to_ascii_lowercase() == key)
+            {
+                Some(i) => i,
+                None => {
+                    merged.push((
+                        CANONICAL_COLUMNS.len(),
+                        col.position,
+                        MergedColumn {
+                            name: col.name.trim().to_string(),
+                            tickets: Vec::new(),
+                        },
+                    ));
+                    merged.len() - 1
+                }
+            };
+            let mut tickets: Vec<&Ticket> = bs
+                .tickets
+                .iter()
+                .filter(|t| t.column_id == col.id && t.archived_at.is_none())
+                .collect();
+            tickets.sort_by_key(|t| t.position);
+            merged[idx]
+                .2
+                .tickets
+                .extend(tickets.into_iter().map(|t| (bs.board.id, t)));
+        }
+    }
+
+    merged.sort_by_key(|(rank, pos, _)| (*rank, *pos));
+    merged.into_iter().map(|(_, _, m)| m).collect()
+}
+
+pub fn build_board_view() -> BoardViewWidgets {
+    let root = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["pane-board"])
+        .build();
+
+    let columns_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .homogeneous(true)
+        .spacing(0)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+
+    let scroll = gtk4::ScrolledWindow::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&columns_box)
+        .build();
+
+    root.append(&scroll);
+
+    BoardViewWidgets { root, columns_box }
+}
+
+impl StudioWindow {
+    pub(super) fn render_board_view(self: &Rc<Self>) {
+        clear_box(&self.board_view.columns_box);
+
+        let st = self.state.borrow();
+        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+        let visible: Vec<_> = projects
+            .iter()
+            .filter(|b| {
+                st.selected_project_filter
+                    .map(|fid| b.id == fid)
+                    .unwrap_or(true)
+            })
+            .collect();
+        let states: Vec<&BoardState> = visible
+            .iter()
+            .filter_map(|b| st.board_states.get(&b.id))
+            .collect();
+        let show_project = visible.len() > 1;
+        let labels: HashMap<i64, String> = visible
+            .iter()
+            .map(|b| (b.id, project_label(*b, st.director_board.as_ref())))
+            .collect();
+        let waiting: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
+        let sessions: HashMap<(i64, i64), (&BoardState, &Session)> = states
+            .iter()
+            .flat_map(|bs| {
+                bs.sessions
+                    .iter()
+                    .map(move |s| ((bs.board.id, s.ticket_id), (*bs, s)))
+            })
+            .collect();
+        let selected = st.selected_ticket.clone();
+
+        for col in merge_columns(&states) {
+            let column = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .width_request(BOARD_COLUMN_WIDTH)
+                .vexpand(true)
+                .css_classes(["board-column"])
+                .build();
+
+            let header = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(8)
+                .css_classes(["board-column-header"])
+                .build();
+            header.append(
+                &gtk4::Label::builder()
+                    .label(col.name.to_uppercase())
+                    .css_classes(["section-label-white"])
+                    .build(),
+            );
+            header.append(
+                &gtk4::Label::builder()
+                    .label(col.tickets.len().to_string())
+                    .css_classes(["mono-tag"])
+                    .build(),
+            );
+            column.append(&header);
+
+            let cards = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(8)
+                .css_classes(["board-column-cards"])
+                .build();
+
+            for (board_id, ticket) in &col.tickets {
+                let card_box = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Vertical)
+                    .spacing(6)
+                    .build();
+                card_box.append(
+                    &gtk4::Label::builder()
+                        .label(&ticket.title)
+                        .css_classes(["board-card-title"])
+                        .halign(gtk4::Align::Start)
+                        .xalign(0.0)
+                        .wrap(true)
+                        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                        .lines(3)
+                        .ellipsize(gtk4::pango::EllipsizeMode::End)
+                        .build(),
+                );
+
+                let meta = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .spacing(10)
+                    .build();
+                if show_project {
+                    if let Some(label) = labels.get(board_id) {
+                        meta.append(
+                            &gtk4::Label::builder()
+                                .label(label)
+                                .css_classes(["mono-tag"])
+                                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                                .build(),
+                        );
+                    }
+                }
+                let meta_spacer = gtk4::Box::builder().hexpand(true).build();
+                meta.append(&meta_spacer);
+                if waiting.contains(ticket.slug.as_str()) {
+                    meta.append(
+                        &gtk4::Label::builder()
+                            .label("waiting on you")
+                            .css_classes(["ticket-flag-waiting"])
+                            .tooltip_text("Needs your answer")
+                            .build(),
+                    );
+                } else if let Some((bs, sess)) = sessions.get(&(*board_id, ticket.id)) {
+                    if matches!(
+                        sess.status.as_str(),
+                        "working" | "idle" | "awaiting_perm" | "starting"
+                    ) {
+                        let tag = bs
+                            .session_harness(sess)
+                            .map(|h| format!("● {h}"))
+                            .unwrap_or_else(|| format!("● {}", sess.status));
+                        meta.append(
+                            &gtk4::Label::builder()
+                                .label(&tag)
+                                .css_classes(["ticket-flag-session"])
+                                .build(),
+                        );
+                    }
+                }
+                card_box.append(&meta);
+
+                let card = gtk4::Button::builder()
+                    .child(&card_box)
+                    .css_classes(["board-card"])
+                    .tooltip_text(&ticket.title)
+                    .build();
+                if selected.as_ref()
+                    == Some(&SelectedTicket {
+                        board_id: *board_id,
+                        ticket_id: ticket.id,
+                    })
+                {
+                    card.add_css_class("board-card-selected");
+                }
+                let weak = Rc::downgrade(self);
+                let (bid, tid) = (*board_id, ticket.id);
+                card.connect_clicked(move |_| {
+                    if let Some(s) = weak.upgrade() {
+                        s.open_ticket(bid, tid, None);
+                    }
+                });
+                cards.append(&card);
+            }
+
+            let scroll = gtk4::ScrolledWindow::builder()
+                .vexpand(true)
+                .hscrollbar_policy(gtk4::PolicyType::Never)
+                .child(&cards)
+                .build();
+            column.append(&scroll);
+            self.board_view.columns_box.append(&column);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn board_state(
+        id: i64,
+        cols: &[(i64, &str, i64)],
+        tickets: &[(i64, i64, &str, i64)],
+    ) -> BoardState {
+        serde_json::from_value(json!({
+            "board": {"id": id, "name": format!("board-{id}")},
+            "columns": cols
+                .iter()
+                .map(|&(id, name, position)| json!({"id": id, "name": name, "position": position}))
+                .collect::<Vec<_>>(),
+            "tickets": tickets
+                .iter()
+                .map(|&(id, column_id, title, position)| json!({
+                    "id": id, "column_id": column_id, "title": title, "position": position,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+        .expect("board state fixture")
+    }
+
+    fn shape(cols: &[MergedColumn]) -> Vec<(String, Vec<String>)> {
+        cols.iter()
+            .map(|c| {
+                (
+                    c.name.clone(),
+                    c.tickets.iter().map(|(_, t)| t.title.clone()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn merges_projects_into_canonical_column_order() {
+        let a = board_state(
+            1,
+            &[(10, "Done", 4), (11, "Backlog", 0), (12, "Doing", 2)],
+            &[
+                (1, 11, "a-backlog-2", 2),
+                (2, 11, "a-backlog-1", 1),
+                (3, 10, "a-done", 0),
+            ],
+        );
+        let b = board_state(
+            2,
+            &[(20, "doing", 2), (21, "Blocked", 9), (22, "Review", 3)],
+            &[(4, 20, "b-doing", 0), (5, 21, "b-blocked", 0)],
+        );
+        let merged = merge_columns(&[&a, &b]);
+        assert_eq!(
+            shape(&merged),
+            vec![
+                (
+                    "Backlog".into(),
+                    vec!["a-backlog-1".into(), "a-backlog-2".into()]
+                ),
+                ("Ready".into(), vec![]),
+                ("Doing".into(), vec!["b-doing".into()]),
+                ("Review".into(), vec![]),
+                ("Done".into(), vec!["a-done".into()]),
+                ("Blocked".into(), vec!["b-blocked".into()]),
+            ]
+        );
+        assert_eq!(merged[2].tickets[0].0, 2, "keeps the ticket's board id");
+    }
+
+    #[test]
+    fn leaves_out_archived_tickets() {
+        let mut a = board_state(
+            1,
+            &[(10, "Ready", 1)],
+            &[(1, 10, "live", 0), (2, 10, "gone", 1)],
+        );
+        a.tickets[1].archived_at = Some(1);
+        let merged = merge_columns(&[&a]);
+        assert_eq!(merged[1].name, "Ready");
+        assert_eq!(shape(&merged)[1].1, vec!["live".to_string()]);
+    }
+}

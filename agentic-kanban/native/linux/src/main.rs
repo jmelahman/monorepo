@@ -6,7 +6,6 @@ mod term_theme;
 mod terminal;
 mod theme;
 mod ui;
-mod vertical_label;
 
 use gtk4::gio;
 use gtk4::prelude::*;
