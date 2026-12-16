@@ -1,5 +1,5 @@
 use crate::pty_ws::{run_pty_websocket, PtyCommand, PtyOutput};
-use crate::theme::TERMINAL_FONT;
+use crate::term_theme::{resolve_theme, ResolvedTerminal, Rgb, TerminalSettings, TerminalSource};
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -87,9 +87,14 @@ impl PtyTerminalWidget {
         terminal.set_bold_is_bright(true);
         terminal.set_cursor_blink_mode(vte4::CursorBlinkMode::System);
 
-        apply_studio_palette(&terminal);
-        let font = pango::FontDescription::from_string(TERMINAL_FONT);
-        terminal.set_font(Some(&font));
+        apply_style(
+            &terminal,
+            &resolve_theme(
+                &TerminalSettings::default(),
+                TerminalSource::BuiltIn,
+                Default::default(),
+            ),
+        );
 
         // Keyboard controller (Capture phase): intercept Ctrl+Shift+C/V and
         // Ctrl+C when text is selected for clipboard copy/paste, while letting
@@ -309,6 +314,12 @@ impl PtyTerminalWidget {
         });
     }
 
+    /// Re-styles the terminal live (colors, cursor, selection and font).
+    pub fn apply_style(&self, style: &ResolvedTerminal) {
+        apply_style(&self.terminal, style);
+        set_container_background(style.background);
+    }
+
     pub fn disconnect(&self) {
         if let Some(tx) = self.cmd_tx.borrow_mut().take() {
             let _ = tx.send(PtyCommand::Close);
@@ -326,33 +337,60 @@ impl Drop for PtyTerminalWidget {
     }
 }
 
-fn rgba(hex: &str) -> gdk::RGBA {
-    gdk::RGBA::parse(hex).unwrap_or(gdk::RGBA::BLACK)
+fn rgba(c: Rgb) -> gdk::RGBA {
+    gdk::RGBA::new(
+        f32::from(c.0) / 255.0,
+        f32::from(c.1) / 255.0,
+        f32::from(c.2) / 255.0,
+        1.0,
+    )
 }
 
-fn apply_studio_palette(terminal: &vte4::Terminal) {
-    let fg = rgba("#d4d4d8");
-    let bg = rgba("#000000");
-    let palette_colors = [
-        rgba("#000000"), // black
-        rgba("#fca5a5"), // red (Studio diff -)
-        rgba("#86efac"), // green (Studio diff +)
-        rgba("#fde68a"), // yellow
-        rgba("#7dd3fc"), // blue (Studio tool accent)
-        rgba("#d8b4fe"), // magenta
-        rgba("#67e8f9"), // cyan
-        rgba("#d4d4d8"), // white (Studio terminal text)
-        rgba("#8a8a93"), // bright black (Studio dim)
-        rgba("#fecaca"), // bright red
-        rgba("#bbf7d0"), // bright green
-        rgba("#fef08a"), // bright yellow
-        rgba("#bae6fd"), // bright blue
-        rgba("#e9d5ff"), // bright magenta
-        rgba("#a5f3fc"), // bright cyan
-        rgba("#ffffff"), // bright white
-    ];
-    let refs: Vec<&gdk::RGBA> = palette_colors.iter().collect();
+thread_local! {
+    static BACKGROUND_CSS: RefCell<Option<gtk4::CssProvider>> = const { RefCell::new(None) };
+}
+
+/// Keeps the padded container around the VTE grid the same color as the
+/// terminal background, overriding the Studio stylesheet's black.
+fn set_container_background(bg: Rgb) {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    BACKGROUND_CSS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let provider = slot.get_or_insert_with(|| {
+            let p = gtk4::CssProvider::new();
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &p,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+            p
+        });
+        let hex = bg.to_hex();
+        provider.load_from_string(&format!(
+            ".pty-terminal, .pty-terminal-director, .pty-terminal-ticket {{ background-color: {hex}; }}"
+        ));
+    });
+}
+
+/// Applies resolved colors and font to a VTE terminal. Unset cursor and
+/// selection colors reset to VTE's defaults.
+fn apply_style(terminal: &vte4::Terminal, style: &ResolvedTerminal) {
+    let fg = rgba(style.foreground);
+    let bg = rgba(style.background);
+    let palette: Vec<gdk::RGBA> = style.palette.iter().map(|c| rgba(*c)).collect();
+    let refs: Vec<&gdk::RGBA> = palette.iter().collect();
     terminal.set_colors(Some(&fg), Some(&bg), &refs);
+    terminal.set_color_cursor(style.cursor.map(rgba).as_ref());
+    terminal.set_color_cursor_foreground(style.cursor_text.map(rgba).as_ref());
+    terminal.set_color_highlight(style.selection_background.map(rgba).as_ref());
+    terminal.set_color_highlight_foreground(style.selection_foreground.map(rgba).as_ref());
+
+    let mut font = pango::FontDescription::new();
+    font.set_family(&style.font_family);
+    font.set_size((style.font_size * f64::from(pango::SCALE)).round() as i32);
+    terminal.set_font(Some(&font));
 }
 
 #[cfg(test)]

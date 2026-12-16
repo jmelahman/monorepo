@@ -73,11 +73,49 @@ server_url = "http://127.0.0.1:7474"
 chosen_director_board_id = 1
 ```
 
+### Terminal Colors & Font
+
+The director and ticket terminals use the colors and font from your terminal
+emulator's config:
+
+1. **Ghostty** — `${XDG_CONFIG_HOME:-~/.config}/ghostty/config`: `foreground`,
+   `background`, `cursor-color`, `cursor-text`, `selection-foreground`,
+   `selection-background`, `palette = N=#hex`, `font-family`, `font-size`.
+   `theme = <name>` is looked up in `~/.config/ghostty/themes`, then the
+   install's `share/ghostty/themes`; keys in the config override the theme.
+2. **kitty** — `kitty.conf`: `foreground`, `background`, `cursor`,
+   `selection_foreground`, `selection_background`, `color0`–`color15`,
+   `font_family`, `font_size`.
+3. **Built-in** Studio palette (IBM Plex Mono 13px on black).
+
+Unsupported keys are ignored and a broken config never stops the client. The
+Studio black background is kept unless you turn on **Use the terminal's
+background**.
+
+The **Terminal** section of **Settings** (`Ctrl+Shift+P`) picks the source (defaulting to
+whichever config is found), overrides the text color, font family and size,
+and applies changes live. They are saved under `[terminal]` in `native.toml`:
+
+```toml
+[terminal]
+source = "ghostty"        # "ghostty", "kitty" or "builtin"
+foreground = "#ff0000"
+font_family = "JetBrains Mono"
+font_size = 12.0
+use_terminal_background = false
+```
+
+Point the client at other config files with `KANBAN_NATIVE_GHOSTTY_CONFIG`,
+`KANBAN_NATIVE_GHOSTTY_THEMES` (an extra themes directory, searched first) and
+`KANBAN_NATIVE_KITTY_CONFIG`. `KANBAN_NATIVE_APP_ID` changes the GTK
+application id, so a second instance (for example under `xvfb-run`) does not
+hand off to an already running one.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Shift+P` | Open Preferences (change server URL) |
+| `Ctrl+Shift+P` | Open Settings (server URL, terminal colors and font) |
 | `Ctrl+Shift+R` | Refresh / reconnect |
 | `Ctrl+Shift+W` | Close selected ticket pane |
 | `Ctrl+Shift+C` | Copy terminal selection to clipboard |
@@ -128,5 +166,7 @@ cargo fmt --check
 - `src/api.rs` — HTTP API client and reconnecting SSE stream.
 - `src/protocol.rs` — WebSocket URL/Origin helpers, PTY resize framing, SSE parser, and board/director grouping logic.
 - `src/pty_ws.rs` — Async WebSocket bridge for director and session PTYs.
-- `src/terminal.rs` — `vte4::Terminal` widget wrapper with dark palette, input forwarding, and resize tracking.
+- `src/term_theme.rs` — Ghostty/kitty config parsing and terminal color/font resolution.
+- `src/terminal.rs` — `vte4::Terminal` widget wrapper with styling, input forwarding, and resize tracking.
 - `src/ui.rs` — GTK4/libadwaita Studio window, setup/offline views, inbox cards, and preferences dialog.
+- `src/ui/terminal_prefs.rs` — the Settings overlay's Terminal section.

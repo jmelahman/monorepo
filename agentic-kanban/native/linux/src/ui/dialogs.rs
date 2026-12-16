@@ -177,6 +177,8 @@ pub struct SettingsOverlay {
     pub error_label: gtk4::Label,
     pub save_btn: gtk4::Button,
     pub close_btn: gtk4::Button,
+    /// Filled by `StudioWindow::build_terminal_section`.
+    pub terminal_box: gtk4::Box,
 }
 
 pub fn build_settings_overlay() -> SettingsOverlay {
@@ -289,6 +291,13 @@ pub fn build_settings_overlay() -> SettingsOverlay {
     panel.append(&error_label);
     panel.append(&footer);
 
+    let terminal_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(10)
+        .css_classes(["settings-section"])
+        .build();
+    panel.append(&terminal_box);
+
     center.append(&panel);
     backdrop.append(&center);
 
@@ -298,5 +307,6 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         error_label,
         save_btn,
         close_btn,
+        terminal_box,
     }
 }

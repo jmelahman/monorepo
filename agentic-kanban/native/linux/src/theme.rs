@@ -3,8 +3,7 @@ use gtk4::gdk;
 /// The Studio flat black stylesheet, matching `Studio.dc.html`.
 pub const STUDIO_CSS: &str = include_str!("studio.css");
 
-/// VTE terminal font string (IBM Plex Mono 13px, falling back to DejaVu Sans Mono).
-pub const TERMINAL_FONT: &str = "IBM Plex Mono, DejaVu Sans Mono 13px";
+// The VTE terminal's built-in palette and font live in term_theme.rs.
 
 /// Installs the Studio CSS provider on the default display and forces dark mode.
 pub fn install_theme() {

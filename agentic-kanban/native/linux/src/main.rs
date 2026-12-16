@@ -2,11 +2,13 @@ mod api;
 mod config;
 mod protocol;
 mod pty_ws;
+mod term_theme;
 mod terminal;
 mod theme;
 mod ui;
 mod vertical_label;
 
+use gtk4::gio;
 use gtk4::prelude::*;
 
 const APP_ID: &str = "dev.jmelahman.AgenticKanban";
@@ -38,7 +40,13 @@ fn main() {
         .expect("create tokio runtime");
     let handle = rt.handle().clone();
 
-    let app = gtk4::Application::builder().application_id(APP_ID).build();
+    // A distinct id keeps a second instance (tests, screenshots) from handing
+    // off to an already running client.
+    let app_id = std::env::var("KANBAN_NATIVE_APP_ID")
+        .ok()
+        .filter(|id| gio::Application::id_is_valid(id))
+        .unwrap_or_else(|| APP_ID.to_string());
+    let app = gtk4::Application::builder().application_id(&app_id).build();
 
     app.connect_startup(|_| {
         theme::install_theme();

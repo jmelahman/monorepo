@@ -1,3 +1,4 @@
+use crate::term_theme::TerminalSettings;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,12 +7,14 @@ use url::Url;
 pub const SUGGESTED_LOCAL_URL: &str = "http://127.0.0.1:7474";
 pub const SUGGESTED_TAILNET_URL: &str = "https://amber.snapper-pride.ts.net:8443";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AppConfig {
     #[serde(default)]
     pub server_url: Option<String>,
     #[serde(default)]
     pub chosen_director_board_id: Option<i64>,
+    #[serde(default)]
+    pub terminal: TerminalSettings,
 }
 
 impl AppConfig {
@@ -104,6 +107,10 @@ mod tests {
         let cfg = AppConfig {
             server_url: Some(SUGGESTED_LOCAL_URL.to_string()),
             chosen_director_board_id: Some(42),
+            terminal: TerminalSettings {
+                foreground: Some("#ff0000".to_string()),
+                ..Default::default()
+            },
         };
         cfg.save_to(&path).expect("save config");
         let loaded = AppConfig::load_from(&path);

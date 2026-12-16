@@ -1,6 +1,7 @@
 mod dialogs;
 mod director;
 mod overview;
+mod terminal_prefs;
 mod ticket;
 
 use crate::api::{
@@ -282,6 +283,8 @@ impl StudioWindow {
 
         studio.wire_actions(app);
         studio.wire_signals(setup);
+        studio.build_terminal_section();
+        studio.apply_terminal_settings();
 
         // Periodic light poll for director status & inbox (matches web's 4s poll).
         let weak_poll = Rc::downgrade(&studio);

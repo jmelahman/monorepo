@@ -551,3 +551,61 @@ separator {
   font-weight: 500;
   color: #ffffff;
 }
+
+/* Settings overlay: Terminal section */
+.settings-section {
+  border-top: 1px solid #262626;
+  padding-top: 16px;
+}
+
+.settings-row-title {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 13px;
+  color: #d4d4d8;
+}
+
+.settings-row-note {
+  font-size: 11px;
+  margin-top: -4px;
+}
+
+.studio-spin {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 13px;
+  color: #ffffff;
+  background-color: #0b0b0b;
+  background-image: none;
+  border: 1px solid #4a4a4a;
+  border-radius: 0;
+}
+
+.studio-spin > button {
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  color: #a1a1aa;
+}
+
+.studio-spin > button:hover {
+  color: #ffffff;
+}
+
+.modal-panel switch {
+  background-color: #262626;
+  border: 1px solid #4a4a4a;
+}
+
+.modal-panel switch:checked {
+  background-color: #d4d4d8;
+}
+
+.modal-panel switch > slider {
+  background-color: #ffffff;
+  background-image: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.modal-panel switch:checked > slider {
+  background-color: #000000;
+}

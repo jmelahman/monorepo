@@ -1,0 +1,14 @@
+# Fixture Ghostty config (not a real user's config).
+background-opacity = 0.7
+
+foreground = #ff0000
+cursor-color = #ff0000
+theme = Fixture Theme
+palette = 4=#112233
+palette = 99=#ffffff
+
+font-family = "JetBrains Mono"
+font-size = 12
+
+cursor-style = block
+window-decoration = false
