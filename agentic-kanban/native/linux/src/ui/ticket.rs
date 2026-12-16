@@ -106,6 +106,10 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
 
     let terminal = PtyTerminalWidget::new(tokio);
     terminal.widget().add_css_class("pty-terminal-ticket");
+    terminal.widget().set_margin_start(20);
+    terminal.widget().set_margin_end(20);
+    terminal.widget().set_margin_top(16);
+    terminal.widget().set_margin_bottom(16);
 
     let status_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)

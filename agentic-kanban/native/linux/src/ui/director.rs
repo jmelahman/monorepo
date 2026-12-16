@@ -17,6 +17,7 @@ pub struct DirectorWidgets {
     pub strip_btn: gtk4::Button,
     pub strip_count_label: gtk4::Label,
     pub driver_chip_btn: gtk4::MenuButton,
+    pub driver_chip_label: gtk4::Label,
     pub hide_btn: gtk4::Button,
     pub board_dropdown: gtk4::DropDown,
     pub status_label: gtk4::Label,
@@ -179,8 +180,13 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .has_arrow(false)
         .build();
 
-    let driver_chip_btn = gtk4::MenuButton::builder()
+    let driver_chip_label = gtk4::Label::builder()
         .label("Antigravity ▾")
+        .css_classes(["mono", "text-primary"])
+        .build();
+
+    let driver_chip_btn = gtk4::MenuButton::builder()
+        .child(&driver_chip_label)
         .popover(&driver_popover)
         .css_classes(["driver-chip"])
         .valign(gtk4::Align::Center)
@@ -241,6 +247,10 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     // Body: VTE terminal or flat stopped state
     let terminal = PtyTerminalWidget::new(tokio);
     terminal.widget().add_css_class("pty-terminal-director");
+    terminal.widget().set_margin_start(16);
+    terminal.widget().set_margin_end(16);
+    terminal.widget().set_margin_top(12);
+    terminal.widget().set_margin_bottom(12);
 
     let stopped_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -261,6 +271,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .label("Start the director to attach to its terminal here.")
         .css_classes(["text-dim", "mono"])
         .wrap(true)
+        .max_width_chars(36)
         .justify(gtk4::Justification::Center)
         .build();
     let stopped_btn = gtk4::Button::builder()
@@ -273,7 +284,11 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     stopped_box.append(&stopped_desc);
     stopped_box.append(&stopped_btn);
 
-    let body_stack = gtk4::Stack::builder().hexpand(true).vexpand(true).build();
+    let body_stack = gtk4::Stack::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .hhomogeneous(false)
+        .build();
     body_stack.add_named(terminal.widget(), Some("terminal"));
     body_stack.add_named(&stopped_box, Some("stopped"));
     body_stack.set_visible_child_name("stopped");
@@ -312,6 +327,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         strip_btn,
         strip_count_label,
         driver_chip_btn,
+        driver_chip_label,
         hide_btn,
         board_dropdown,
         status_label,
@@ -359,8 +375,8 @@ impl StudioWindow {
 
         // Driver chip label
         self.director
-            .driver_chip_btn
-            .set_label(&format_driver_chip(agent));
+            .driver_chip_label
+            .set_text(&format_driver_chip(agent));
         self.director
             .driver_chip_btn
             .set_tooltip_text(Some(&format!("Director agent: {agent}")));
@@ -455,6 +471,7 @@ impl StudioWindow {
                         .css_classes(["text-term"])
                         .halign(gtk4::Align::Start)
                         .wrap(true)
+                        .max_width_chars(38)
                         .xalign(0.0)
                         .build();
 
@@ -462,11 +479,9 @@ impl StudioWindow {
                     card.append(&q_lbl);
 
                     if !item.options.is_empty() {
-                        let opts_box = gtk4::FlowBox::builder()
-                            .selection_mode(gtk4::SelectionMode::None)
-                            .row_spacing(6)
-                            .column_spacing(6)
-                            .homogeneous(false)
+                        let opts_box = gtk4::Box::builder()
+                            .orientation(gtk4::Orientation::Vertical)
+                            .spacing(6)
                             .build();
                         for opt in &item.options {
                             let is_rec = item.recommended.as_deref() == Some(opt.as_str());
@@ -493,7 +508,7 @@ impl StudioWindow {
                                     );
                                 }
                             });
-                            opts_box.insert(&btn, -1);
+                            opts_box.append(&btn);
                         }
                         card.append(&opts_box);
                     } else {

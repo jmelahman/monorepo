@@ -54,7 +54,7 @@ pub fn build_overview_pane() -> OverviewWidgets {
 
     let tickets_scroll = gtk4::ScrolledWindow::builder()
         .vexpand(true)
-        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .hscrollbar_policy(gtk4::PolicyType::External)
         .child(&tickets_box)
         .build();
 

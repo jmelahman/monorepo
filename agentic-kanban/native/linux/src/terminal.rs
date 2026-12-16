@@ -190,7 +190,7 @@ impl PtyTerminalWidget {
         let container = gtk4::ScrolledWindow::builder()
             .hexpand(true)
             .vexpand(true)
-            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .hscrollbar_policy(gtk4::PolicyType::External)
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
             .child(&terminal)
             .build();

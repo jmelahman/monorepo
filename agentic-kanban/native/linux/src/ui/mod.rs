@@ -215,13 +215,15 @@ impl StudioWindow {
 
         root_stack.add_named(&view_stack, Some("studio"));
 
+        let top_bar_handle = gtk4::WindowHandle::builder().child(&top_bar).build();
+
         let main_vbox = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .hexpand(true)
             .vexpand(true)
             .css_classes(["studio-root"])
             .build();
-        main_vbox.append(&top_bar);
+        main_vbox.append(&top_bar_handle);
         main_vbox.append(&root_stack);
 
         let settings = build_settings_overlay();

@@ -178,6 +178,15 @@ window.background,
 }
 
 .driver-chip {
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.driver-chip > button {
   font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
   font-size: 12px;
   color: #ffffff;
@@ -189,7 +198,7 @@ window.background,
   min-width: 0;
 }
 
-.driver-chip:hover {
+.driver-chip > button:hover {
   background-color: #161616;
 }
 
