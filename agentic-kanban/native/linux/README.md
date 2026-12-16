@@ -28,6 +28,10 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | ![Info tab showing still B](screenshots/ticket-info.png) | ![Info tab showing still A](screenshots/ticket-info-a.png) |
 | **Done ticket: no agent running** | **Done ticket: no stills yet** |
 | ![Agent tab on a Done ticket, no agent started](screenshots/ticket-done-agent.png) | ![Info tab with no stills](screenshots/ticket-done-info.png) |
+| **Ticket: Diff** | **Ticket: Tasks** |
+| ![Diff tab: per-file +/- counts over a colored unified diff against master](screenshots/ticket-diff.png) | ![Tasks tab: the ticket's jobs and task runs with state and duration](screenshots/ticket-tasks.png) |
+| **Agent exited** | |
+| ![Agent tab when the worker's agent has exited](screenshots/ticket-exited-agent.png) | |
 
 ## Build & Run (Nix)
 
@@ -205,6 +209,26 @@ cargo clippy -- -D warnings
 cargo fmt --check
 ```
 
+### Screenshots
+
+The screenshots above are taken headless, against a scratch `kanban serve
+--addr 127.0.0.1:<free port> --data-dir <temp dir>` with a stub `claude`/`agy`
+script first on `PATH`, never the live server or your desktop:
+
+```sh
+unset WAYLAND_DISPLAY DISPLAY
+Xvfb :91 -screen 0 1600x1000x24 -nolisten tcp &
+DISPLAY=:91 GDK_BACKEND=x11 GSK_RENDERER=cairo KANBAN_NATIVE_CONFIG=/tmp/shots/native.toml \
+  cargo run -- --server http://127.0.0.1:<port> --app-id dev.scratch.shots --non-unique &
+DISPLAY=:91 xdotool mousemove <x> <y> click 1     # open a ticket / tab
+DISPLAY=:91 import -window "$(DISPLAY=:91 xdotool search --name 'Agentic Kanban' | head -1)" shot.png
+```
+
+`Xvfb`, `xdotool` and `import` come from `nix shell nixpkgs#xorg.xorgserver
+nixpkgs#xdotool nixpkgs#imagemagick`. `GSK_RENDERER=cairo` gives a
+non-blank capture on Xvfb, which has no GPU. Open each PNG to check it before
+committing. PNGs are git-ignored by default, so add them with `git add -f`.
+
 ### Source Layout
 
 - `bin/kanban` — Lightweight POSIX dispatcher routing bare `kanban` / `--server <url>` to `agentic-kanban-native` and all other invocations to `kanban-server`.
@@ -219,7 +243,7 @@ cargo fmt --check
 - `src/ui/mod.rs` — Studio window: top bar, main-section stack, director divider, actions and shortcuts.
 - `src/ui/board.rs` — Board view: columns merged across projects, ticket cards.
 - `src/ui/overview.rs` — Sidebar ticket list and the project / director dropdowns.
-- `src/ui/ticket.rs` — Ticket pane (header, Agent / Terminal / Info tabs; attaches only to a running agent).
+- `src/ui/ticket.rs` — Ticket pane (header, Agent / Terminal / Diff / Tasks / Info tabs; attaches only to a running agent).
 - `src/ticket_view.rs` — Pure helpers for the ticket pane (header tag, A/B still pairing, status, latest notes).
 - `src/ui/director.rs` — Bottom director pane, hidden-state bar, and waiting-on-you inbox.
 - `src/ui/dialogs.rs` — Setup, offline, placeholder, and Settings views.
