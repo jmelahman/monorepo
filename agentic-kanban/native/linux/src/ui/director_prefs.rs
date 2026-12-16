@@ -17,10 +17,11 @@ use std::time::Duration;
 pub const DRIVERS: [(&str, &str); 2] = [("claude", "Claude Code"), ("agy", "Antigravity")];
 
 /// Choices for the workers' harness; `""` lets the director pick.
-pub const WORKER_CHOICES: [(&str, &str); 3] = [
+pub const WORKER_CHOICES: [(&str, &str); 4] = [
     ("", "Director picks"),
     ("claude", "Claude Code"),
     ("agy", "Antigravity"),
+    ("opencode", "OpenCode"),
 ];
 
 /// What the director may be kept from doing, as `(forbid value, label)`.
@@ -857,7 +858,10 @@ mod tests {
     #[test]
     fn choices_match_the_server_ids() {
         assert_eq!(DRIVERS.map(|(id, _)| id), ["claude", "agy"]);
-        assert_eq!(WORKER_CHOICES[0].0, "");
+        assert_eq!(
+            WORKER_CHOICES.map(|(id, _)| id),
+            ["", "claude", "agy", "opencode"]
+        );
         assert_eq!(PERMISSIONS.map(|(id, _)| id), ["workers", "jobs", "land"]);
     }
 }
