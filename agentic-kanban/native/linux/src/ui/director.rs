@@ -366,12 +366,31 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
 }
 
 impl StudioWindow {
-    pub(super) fn set_director_folded(&self, folded: bool) {
+    pub(super) fn set_director_folded(self: &Rc<Self>, folded: bool) {
         self.state.borrow_mut().director_folded = folded;
+        let folded_height = self.studio_paned.height();
         self.director.expanded_pane.set_visible(!folded);
         self.director.folded_strip.set_visible(folded);
         if !folded {
             self.apply_director_height();
+            // Hiding the bar gives its height back to the paned a frame or
+            // two later, and the paned hands it to the director; place the
+            // divider again once that has happened.
+            let weak = Rc::downgrade(self);
+            let frames = std::cell::Cell::new(0);
+            self.studio_paned.add_tick_callback(move |paned, _| {
+                let Some(s) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                frames.set(frames.get() + 1);
+                if paned.height() == folded_height && frames.get() < 10 {
+                    return glib::ControlFlow::Continue;
+                }
+                if !s.state.borrow().director_folded {
+                    s.apply_director_height();
+                }
+                glib::ControlFlow::Break
+            });
             if self.director.body_stack.visible_child_name().as_deref() == Some("terminal") {
                 self.director.terminal.focus_deferred();
             }
