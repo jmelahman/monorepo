@@ -61,10 +61,11 @@ fn row(title: &str, control: &impl IsA<gtk4::Widget>) -> gtk4::Box {
 
 impl StudioWindow {
     /// Resolves the terminal style from settings and the user's terminal
-    /// config, and applies it to every VTE pane.
+    /// config, and applies it to the UI chrome and every VTE pane live.
     pub(super) fn apply_terminal_settings(&self) {
         let settings = self.state.borrow().config.terminal.clone();
         let style = term_theme::resolve(&settings, &ConfigLocations::from_env());
+        crate::theme::apply_ui_font(&style.font_family);
         self.director.terminal.apply_style(&style);
         self.style_ticket_terminals(&style);
     }
@@ -152,10 +153,11 @@ impl StudioWindow {
         fg_controls.append(&fg_reset);
         container.append(&row("Text color", &fg_controls));
 
-        // Font family: empty means the config's font; Enter applies.
+        // Font family: empty means the config's font; Enter applies live to terminals and UI.
         let font_entry = gtk4::Entry::builder()
             .text(settings.font_family.clone().unwrap_or_default())
             .placeholder_text(&resolved.font_family)
+            .tooltip_text("Applies live to terminals and UI chrome (press Enter)")
             .css_classes(["studio-entry"])
             .width_chars(24)
             .build();

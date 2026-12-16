@@ -69,13 +69,9 @@ pub(super) fn default_ticket_tab(is_waiting: bool, session: Option<&Session>) ->
     }
 }
 
-fn pane_terminal(tokio: TokioHandle, margin_top: i32) -> Rc<PtyTerminalWidget> {
+fn pane_terminal(tokio: TokioHandle) -> Rc<PtyTerminalWidget> {
     let terminal = PtyTerminalWidget::new(tokio);
     terminal.widget().add_css_class("pty-terminal-ticket");
-    terminal.widget().set_margin_start(20);
-    terminal.widget().set_margin_end(20);
-    terminal.widget().set_margin_top(margin_top);
-    terminal.widget().set_margin_bottom(16);
     terminal
 }
 
@@ -181,20 +177,18 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .build();
     let agent_line = gtk4::Label::builder()
         .label("")
-        .css_classes(["mono-tag"])
-        .halign(gtk4::Align::Start)
+        .css_classes(["mono-tag", "ticket-agent-bar"])
+        .halign(gtk4::Align::Fill)
+        .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::Middle)
         .selectable(true)
-        .margin_start(20)
-        .margin_end(20)
-        .margin_top(14)
         .build();
-    let terminal = pane_terminal(tokio.clone(), 10);
+    let terminal = pane_terminal(tokio.clone());
     terminal.widget().set_vexpand(true);
     agent_box.append(&agent_line);
     agent_box.append(terminal.widget());
 
-    let shell = pane_terminal(tokio, 16);
+    let shell = pane_terminal(tokio);
     shell.widget().add_css_class("pty-terminal-shell");
 
     let status_box = gtk4::Box::builder()
