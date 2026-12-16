@@ -26,7 +26,7 @@ import (
 // running `kanban serve`. For dockerized deploys curl against the REST API
 // is friendlier (no host install).
 func addClientCommands(root *cobra.Command) {
-	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), directorCmd(), configCmd(), envCmd())
+	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), directorCmd(), configCmd(), envCmd(), serverCmd())
 }
 
 // resolveURL returns the effective server URL for a leaf command. When
