@@ -98,7 +98,9 @@ Start the top `Ready` ticket whenever a slot is free:
 
 Pick the worker's harness with `--harness claude` or `--harness agy` (it sticks
 to the session; without it the session keeps its current one, the board
-default at first). `director.harness_limits` in `board.json` caps the workers
+default at first). If `director.worker_harness` is set, every worker runs it: leave `--harness`
+off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
+`land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers
 on each harness, such as `{"claude": 2, "agy": 2}`, on top of `max_sessions`.
 A run refused with 429 names the full cap: start the ticket on a harness that
 has room, or wait for a worker to finish. To set a harness without starting the

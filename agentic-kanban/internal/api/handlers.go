@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
@@ -955,6 +956,10 @@ func (h *handlers) sessionStartOrRestart(
 	action func(context.Context, int64) (*db.Session, error),
 ) {
 	id := pathID(r)
+	if err := h.directorMaySession(r, board.ActWorkers); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
 	sess, err := action(r.Context(), id)
 	if err != nil {
 		h.httpError(w, err, 500)
@@ -966,6 +971,10 @@ func (h *handlers) sessionStartOrRestart(
 
 func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
+	if err := h.directorMaySession(r, board.ActWorkers); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
 	if actor := r.Header.Get(ActorHeader); actor != "" {
 		h.feed.Attribute(id, actor)
 	}

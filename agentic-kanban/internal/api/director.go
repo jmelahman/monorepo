@@ -143,6 +143,18 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	if err := h.directorMay(r, b.ID, board.ActWorkers); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	limits := h.directorLimits(ctx, b.ID)
+	if fixed := limits.WorkerHarness; fixed != "" {
+		if req.Harness != "" && req.Harness != fixed {
+			h.httpError(w, fmt.Errorf("workers on this board run %s (director.worker_harness in board.json), not %s", fixed, req.Harness), 400)
+			return
+		}
+		req.Harness = fixed
+	}
 	t, err := h.findTicket(ctx, b.ID, req.Ticket)
 	if err != nil {
 		h.httpError(w, err, 404)
@@ -171,7 +183,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	if want == "" {
 		want = harness.Resolve(b.RepoPath).ID
 	}
-	if err := checkWorkerBudget(h.directorLimits(ctx, b.ID), running, want); err != nil {
+	if err := checkWorkerBudget(limits, running, want); err != nil {
 		h.httpError(w, err, http.StatusTooManyRequests)
 		return
 	}
@@ -548,25 +560,118 @@ func (h *handlers) directorAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
-type directorLimitsReq struct {
-	MaxSessions       *int `json:"max_sessions,omitempty"`
-	MaxJobsPerHour    *int `json:"max_jobs_per_hour,omitempty"`
-	AutocompactTokens *int `json:"autocompact_tokens,omitempty"`
-}
-
-// directorSetLimits updates the board's director limits in .board/board.json.
+// directorSetLimits updates the board's director settings in
+// .board/board.json: PATCH /api/boards/{id}/director/limits. Fields left out
+// keep their values.
 func (h *handlers) directorSetLimits(w http.ResponseWriter, r *http.Request) {
-	req, err := decodeBody[directorLimitsReq](r)
+	if err := userOnly(r, "change the director's settings"); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	req, err := decodeBody[director.Settings](r)
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
 	}
-	st, err := h.director.SetLimits(r.Context(), pathID(r), req.MaxSessions, req.MaxJobsPerHour, req.AutocompactTokens)
+	st, err := h.director.SetLimits(r.Context(), pathID(r), req)
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
 	}
 	writeJSON(w, 200, h.directorView(r.Context(), st))
+}
+
+// directorBrief is the board's director brief, .board/director.md.
+type directorBrief struct {
+	Path   string `json:"path"`
+	Text   string `json:"text"`
+	Exists bool   `json:"exists"`
+}
+
+// directorGetBrief returns the brief: GET /api/boards/{id}/director/brief.
+func (h *handlers) directorGetBrief(w http.ResponseWriter, r *http.Request) {
+	text, ok, err := h.director.ReadBrief(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	writeJSON(w, 200, directorBrief{Path: director.Brief, Text: text, Exists: ok})
+}
+
+// directorPutBrief replaces the brief: PUT /api/boards/{id}/director/brief
+// with {"text": "..."}. It answers with the brief as written.
+func (h *handlers) directorPutBrief(w http.ResponseWriter, r *http.Request) {
+	if err := userOnly(r, "edit the director's brief"); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	req, err := decodeBody[sendReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if _, err := h.director.WriteBrief(r.Context(), pathID(r), req.Text); err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	h.directorGetBrief(w, r)
+}
+
+// userOnly refuses a request from a worker session or the director: the
+// settings that steer the director are the user's to change.
+func userOnly(r *http.Request, what string) error {
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
+		return fmt.Errorf("worker sessions may not %s", what)
+	}
+	if actor := strings.TrimSpace(r.Header.Get(ActorHeader)); actor != "" && actor != "user" {
+		return fmt.Errorf("%s may not %s; only the user may", actor, what)
+	}
+	return nil
+}
+
+// actWords says in words what each board.Act is, for refusals.
+var actWords = map[string]string{
+	board.ActWorkers: "start or stop workers",
+	board.ActJobs:    "submit jobs",
+	board.ActLand:    "land tickets",
+}
+
+// directorMay refuses act when the request is the board's director's own
+// (X-Kanban-Actor: director, no worker session) and the board's
+// director.forbid lists it. The user, and worker sessions, aren't affected.
+func (h *handlers) directorMay(r *http.Request, boardID int64, act string) error {
+	if strings.TrimSpace(r.Header.Get(ActorHeader)) != director.Actor || strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
+		return nil
+	}
+	if h.directorLimits(r.Context(), boardID).May(act) {
+		return nil
+	}
+	return fmt.Errorf("the director may not %s on this board (director.forbid in board.json): ask the user to", actWords[act])
+}
+
+// sessionBoard returns the id of the board a session's ticket is on.
+func (h *handlers) sessionBoard(ctx context.Context, sessionID int64) (int64, error) {
+	sess, err := h.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	t, err := h.store.GetTicket(ctx, sess.TicketID)
+	if err != nil {
+		return 0, err
+	}
+	return t.BoardID, nil
+}
+
+// directorMaySession is directorMay for a route on a session.
+func (h *handlers) directorMaySession(r *http.Request, act string) error {
+	if strings.TrimSpace(r.Header.Get(ActorHeader)) != director.Actor {
+		return nil
+	}
+	boardID, err := h.sessionBoard(r.Context(), pathID(r))
+	if err != nil {
+		return nil //nolint:nilerr // the route itself reports a missing session
+	}
+	return h.directorMay(r, boardID, act)
 }
 
 func (h *handlers) directorSend(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +725,9 @@ func (h *handlers) checkJobBudget(ctx context.Context, boardID int64) error {
 func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, int, error) {
 	if h.director == nil {
 		return nil, 400, errors.New("session_id is required")
+	}
+	if !h.directorLimits(ctx, boardID).May(board.ActJobs) {
+		return nil, http.StatusForbidden, fmt.Errorf("the director may not %s on this board (director.forbid in board.json): ask the user to", actWords[board.ActJobs])
 	}
 	sb := h.director.SandboxFor(ctx, boardID)
 	if sb == nil {

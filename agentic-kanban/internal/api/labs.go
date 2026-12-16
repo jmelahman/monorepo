@@ -116,6 +116,10 @@ func (h *handlers) runLab(w http.ResponseWriter, r *http.Request) {
 		spec.Dir = sb.Spec.Dir
 	}
 
+	if err := h.directorMay(r, b.ID, board.ActJobs); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
 	h.budget.Lock()
 	defer h.budget.Unlock()
 	if err := h.checkJobBudget(r.Context(), b.ID); err != nil {

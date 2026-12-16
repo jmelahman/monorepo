@@ -179,7 +179,7 @@ Lists the board's sessions, each with `agent_running` and `agent_harness`: the h
 
 ### `POST /api/boards/{id}/run`
 
-Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count.
+Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness or one other than the board's `director.worker_harness` (a run that names none takes that one), 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count.
 
 ### `POST /api/sessions/{id}/send`
 
@@ -268,6 +268,18 @@ Returns the director's status: `{ "board_id", "enabled", "paused", "running", "c
 ### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop?pause=true`
 
 Starts the director, or stops it. Stopping with `pause=true` keeps it on, to resume later. Both return the status.
+
+### `POST /api/boards/{id}/director/agent`
+
+Switches the harness the director runs on. Body: `{ "agent": "claude" | "agy" }`. A running director restarts on the new one. Returns the status.
+
+### `PATCH /api/boards/{id}/director/limits`
+
+Changes the director settings in `.board/board.json`. Body, every field optional (left out keeps its value): `{ "mode", "max_sessions", "max_jobs_per_hour", "autocompact_tokens", "worker_harness", "forbid" }`. `mode` is `"interactive"` or `"operator"` and applies at the director's next start. `worker_harness` is a harness ID, or `""` to let the director pick. `forbid` replaces the list of what the director may not do: any of `"workers"`, `"jobs"`, `"land"`. Returns the status, or 400 for a bad value without writing anything. Returns 403 from a worker session or the director: only the user changes these. See [Budgets](/guide/director#budgets).
+
+### `GET /api/boards/{id}/director/brief`, `PUT /api/boards/{id}/director/brief`
+
+Reads or replaces the director's brief, `.board/director.md`. `GET` returns `{ "path", "text", "exists" }`. `PUT` takes `{ "text" }`, writes it with a trailing newline, and returns the same shape. A running director isn't restarted; it reads the brief again when it next looks. `PUT` returns 403 from a worker session or the director.
 
 ### `POST /api/boards/{id}/director/send`, `GET /api/boards/{id}/director/log?n=<count>`, `GET /api/boards/{id}/director/screen?lines=<count>`
 

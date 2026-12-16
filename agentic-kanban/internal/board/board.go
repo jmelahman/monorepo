@@ -69,7 +69,29 @@ type Director struct {
 	// when a worker finishes a turn or waits for input. Unset (nil)
 	// defaults to true in operator mode and false in interactive mode.
 	Notify *bool `json:"notify,omitempty"`
+	// WorkerHarness is the harness every worker runs, such as "claude" or
+	// "agy". Empty lets the director pick one per ticket.
+	WorkerHarness string `json:"worker_harness,omitempty"`
+	// Forbid lists what the director may not do on its own: ActWorkers,
+	// ActJobs or ActLand. The user still may.
+	Forbid []string `json:"forbid,omitempty"`
 }
+
+// What a director may be forbidden to do, in Director.Forbid.
+const (
+	// ActWorkers is starting, stopping and restarting worker sessions.
+	ActWorkers = "workers"
+	// ActJobs is submitting jobs and running labs.
+	ActJobs = "jobs"
+	// ActLand is landing tickets on the base branch.
+	ActLand = "land"
+)
+
+// Acts are the values Director.Forbid takes.
+var Acts = []string{ActWorkers, ActJobs, ActLand}
+
+// May reports whether the director may do act on its own.
+func (d Director) May(act string) bool { return !slices.Contains(d.Forbid, act) }
 
 // Director modes.
 const (

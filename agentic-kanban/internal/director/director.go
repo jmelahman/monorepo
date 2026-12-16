@@ -431,17 +431,51 @@ func (d *Director) Limits(ctx context.Context, boardID int64) board.Director {
 	return fb.Limits()
 }
 
-// SetLimits updates the director limits in the board's .board/board.json.
-// Nil fields are left unchanged.
-func (d *Director) SetLimits(ctx context.Context, boardID int64, maxSessions, maxJobsPerHour, autocompactTokens *int) (*Status, error) {
-	if maxSessions != nil && *maxSessions < 1 {
-		return nil, errors.New("max_sessions must be at least 1")
+// Settings is a change to the director settings in board.json. Nil fields
+// are left unchanged.
+type Settings struct {
+	MaxSessions       *int `json:"max_sessions,omitempty"`
+	MaxJobsPerHour    *int `json:"max_jobs_per_hour,omitempty"`
+	AutocompactTokens *int `json:"autocompact_tokens,omitempty"`
+	// Mode is board.ModeInteractive or board.ModeOperator.
+	Mode *string `json:"mode,omitempty"`
+	// WorkerHarness is a harness id, or "" to let the director pick.
+	WorkerHarness *string `json:"worker_harness,omitempty"`
+	// Forbid replaces the list of what the director may not do.
+	Forbid *[]string `json:"forbid,omitempty"`
+}
+
+func (c Settings) validate() error {
+	if c.MaxSessions != nil && *c.MaxSessions < 1 {
+		return errors.New("max_sessions must be at least 1")
 	}
-	if maxJobsPerHour != nil && *maxJobsPerHour < 1 {
-		return nil, errors.New("max_jobs_per_hour must be at least 1")
+	if c.MaxJobsPerHour != nil && *c.MaxJobsPerHour < 1 {
+		return errors.New("max_jobs_per_hour must be at least 1")
 	}
-	if autocompactTokens != nil && *autocompactTokens < board.MinAutocompactTokens {
-		return nil, fmt.Errorf("autocompact_tokens must be at least %d", board.MinAutocompactTokens)
+	if c.AutocompactTokens != nil && *c.AutocompactTokens < board.MinAutocompactTokens {
+		return fmt.Errorf("autocompact_tokens must be at least %d", board.MinAutocompactTokens)
+	}
+	if c.Mode != nil && *c.Mode != board.ModeInteractive && *c.Mode != board.ModeOperator {
+		return fmt.Errorf("mode must be %q or %q, not %q", board.ModeInteractive, board.ModeOperator, *c.Mode)
+	}
+	if c.WorkerHarness != nil && *c.WorkerHarness != "" && !harness.IsKnown(*c.WorkerHarness) {
+		return fmt.Errorf("unknown worker_harness %q", *c.WorkerHarness)
+	}
+	if c.Forbid != nil {
+		for _, act := range *c.Forbid {
+			if !slices.Contains(board.Acts, act) {
+				return fmt.Errorf("forbid takes %v, not %q", board.Acts, act)
+			}
+		}
+	}
+	return nil
+}
+
+// SetLimits updates the director settings in the board's .board/board.json.
+// A new mode takes effect the next time the director starts.
+func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*Status, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
 	}
 	_, root, _, err := d.open(ctx, boardID)
 	if err != nil {
@@ -452,20 +486,89 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, maxSessions, ma
 		return nil, err
 	}
 	_, err = fs.UpdateDirector(func(dir *board.Director) {
-		if maxSessions != nil {
-			dir.MaxSessions = *maxSessions
+		if c.MaxSessions != nil {
+			dir.MaxSessions = *c.MaxSessions
 		}
-		if maxJobsPerHour != nil {
-			dir.MaxJobsPerHour = *maxJobsPerHour
+		if c.MaxJobsPerHour != nil {
+			dir.MaxJobsPerHour = *c.MaxJobsPerHour
 		}
-		if autocompactTokens != nil {
-			dir.AutocompactTokens = *autocompactTokens
+		if c.AutocompactTokens != nil {
+			dir.AutocompactTokens = *c.AutocompactTokens
+		}
+		if c.Mode != nil {
+			dir.Mode = *c.Mode
+		}
+		if c.WorkerHarness != nil {
+			dir.WorkerHarness = *c.WorkerHarness
+		}
+		if c.Forbid != nil {
+			// Kept in board.Acts order, without repeats, so the file is stable.
+			dir.Forbid = nil
+			for _, act := range board.Acts {
+				if slices.Contains(*c.Forbid, act) {
+					dir.Forbid = append(dir.Forbid, act)
+				}
+			}
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
 	return d.published(ctx, boardID)
+}
+
+// ReadBrief returns the board's .board/director.md, and whether it exists.
+func (d *Director) ReadBrief(ctx context.Context, boardID int64) (string, bool, error) {
+	_, root, _, err := d.open(ctx, boardID)
+	if err != nil {
+		return "", false, err
+	}
+	data, err := os.ReadFile(filepath.Join(root, Brief))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return string(data), true, nil
+}
+
+// WriteBrief replaces the board's .board/director.md. A running director
+// reads it again when it next looks; it isn't restarted.
+func (d *Director) WriteBrief(ctx context.Context, boardID int64, text string) (*Status, error) {
+	_, root, _, err := d.open(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	if err := writeFileAtomic(filepath.Join(root, Brief), []byte(text)); err != nil {
+		return nil, err
+	}
+	return d.published(ctx, boardID)
+}
+
+// writeFileAtomic writes data to a temporary file beside path and renames it
+// over path, so a reader never sees half a file.
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Send types a message to the director, as the user would in its pane.

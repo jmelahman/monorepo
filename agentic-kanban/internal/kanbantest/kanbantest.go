@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/gittest"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
@@ -118,9 +119,13 @@ func New(t testing.TB) *Env {
 	}
 	t.Cleanup(jobQueue.Close)
 
+	directors := director.New(director.Config{
+		Store: store, Sessions: sessionMgr, StateDir: filepath.Join(dir, "director"),
+	})
+
 	handler := api.NewMux(api.Deps{
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
-		Push: pushSvc, Jobs: jobQueue,
+		Push: pushSvc, Jobs: jobQueue, Director: directors,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

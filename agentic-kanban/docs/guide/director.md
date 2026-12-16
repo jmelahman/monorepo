@@ -76,7 +76,9 @@ The director's mode and limits live in `board.json`:
     "max_sessions": 4,
     "harness_limits": { "claude": 2, "agy": 2 },
     "max_jobs_per_hour": 6,
-    "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"]
+    "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"],
+    "worker_harness": "claude",
+    "forbid": ["land"]
   }
 }
 ```
@@ -87,6 +89,10 @@ The director's mode and limits live in `board.json`:
 - `harness_limits` caps how many of those run each harness, keyed by harness ID. Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none. Sessions whose agent has exited don't count toward either cap.
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
+- `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.
+- `forbid` lists what the director may not do on its own: `"workers"` (start, stop or restart worker sessions), `"jobs"` (submit jobs or run labs), `"land"` (land tickets). Its calls get 403 naming the setting; yours aren't affected.
+
+The native client's Settings sheet and the web board settings edit these through [`PATCH /api/boards/{id}/director/limits`](/reference/api#patch-api-boards-id-director-limits), and the brief, `.board/director.md`, through [`/director/brief`](/reference/api#get-api-boards-id-director-brief-put-api-boards-id-director-brief).
 
 The rest of `.board/`, and how the web UI shows stills, pinned notes and labs, is in [Board files](/guide/board-files).
 

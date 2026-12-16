@@ -62,7 +62,9 @@ When the user asks you to run a worker on a ticket:
     EOF
 
 Add `--harness claude` or `--harness agy` to pick the worker's agent (it sticks
-to the session). `director.harness_limits` in `board.json` caps the workers on
+to the session). If `director.worker_harness` is set, every worker runs it: leave `--harness`
+off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
+`land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers on
 each harness; a run refused with 429 names the full cap.
 
 Include the ticket goal, relevant files, verification steps, and instruct the

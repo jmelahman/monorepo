@@ -72,6 +72,10 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusNotFound)
 		return
 	}
+	if err := h.directorMay(r, b.ID, board.ActLand); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
 	paths := session.ResolvePaths(b, nil)
 	if !paths.HasRepo {
 		h.httpError(w, errors.New("board has no associated git repository"), http.StatusBadRequest)
