@@ -110,6 +110,25 @@ is internal and kept out of the published `docs/` site.
   `clean` and `smudge` while it's set, and config can't unset it.
 - Anything else setting `GIT_CONFIG_COUNT` must add to it, not replace it.
 
+### Land's temporary worktree looked dirty
+
+- A file committed raw under `filter=lfs` reads as modified in every fresh
+  checkout, and smudge fails when an LFS object was never fetched. The user's
+  `rebase.autoStash` then stashed (into the stash every worktree shares) and
+  the rebase failed on a branch that rebases cleanly.
+- Git in Land's temp worktree runs with `GIT_ATTR_SOURCE` at the empty tree
+  (no filters, no eol conversion), `GIT_LFS_SKIP_SMUDGE=1`, autostash and
+  updateRefs off and no hooks. It only checks out and rebases there, never
+  `git add`s, so nothing gets committed unfiltered.
+
+### `core.worktree` in the shared git config
+
+- `git config core.worktree ...` in a linked worktree writes the shared
+  `.git/config`; workers must use `git config --worktree`. Linked worktrees
+  ignore it, but the main checkout then acts on the other directory: land's
+  ff-merge moved HEAD and the index while the files on disk stayed behind.
+- `git.CheckWorkTree` detects it: Land refuses and the server warns at start.
+
 ### Piping a daemonizing helper's stdio hangs `cmd.Run()`
 
 - When shelling out to anything that may daemonize (`xclip`, `wl-copy`),

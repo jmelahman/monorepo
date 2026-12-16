@@ -342,3 +342,104 @@ func TestLandMoveToDoneWithNote(t *testing.T) {
 		t.Fatalf("db ticket column_id = %d, want Done column %d", updated.ColumnID, doneCol.ID)
 	}
 }
+
+// A branch that is behind master, where master added files the branch lacks,
+// must land even when the repo has a file committed raw under a filter
+// attribute (as git-lfs files are when committed without git-lfs installed).
+// Such a file reads as modified in every fresh checkout, and its smudge fails
+// when the object was never fetched, so the rebase in the temporary worktree
+// used to autostash it or fail to check it out. The landed files must be
+// on disk in the main checkout afterwards.
+func TestLandBranchBehindMasterWithRawFilteredFile(t *testing.T) {
+	f := newLandFixture(t, "Behind Master")
+	// A clean filter that rewrites content makes the raw blob look modified,
+	// like a raw file under `filter=lfs`; a failing smudge is git-lfs with
+	// the object never fetched. Autostash and updateRefs on, like the user's
+	// global config.
+	mustGit(t, f.repo(), "config", "filter.rawlfs.clean", "sed s/raw/cleaned/")
+	mustGit(t, f.repo(), "config", "filter.rawlfs.smudge", "false")
+	mustGit(t, f.repo(), "config", "filter.rawlfs.required", "true")
+	mustGit(t, f.repo(), "config", "rebase.autoStash", "true")
+	mustGit(t, f.repo(), "config", "rebase.updateRefs", "true")
+	writeFile(t, f.repo(), ".gitattributes", "*.png filter=rawlfs -text\n")
+	writeFile(t, f.repo(), "img.png", "raw image bytes\n")
+	mustGit(t, f.repo(), "-c", "filter.rawlfs.clean=cat", "add", ".gitattributes", "img.png")
+	mustGit(t, f.repo(), "-c", "filter.rawlfs.clean=cat", "commit", "-q", "-m", "add raw png")
+
+	// Master adds files the ticket branch doesn't have.
+	commitFile(t, f.repo(), "master-new-1.txt", "m1\n", "master adds file 1")
+	commitFile(t, f.repo(), "master-new-2.txt", "m2\n", "master adds file 2")
+	prevMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): feature")
+	ticketTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+	resp := f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if res.PreviousSHA != prevMaster || res.MasterSHA == prevMaster {
+		t.Fatalf("master did not advance: %+v", res)
+	}
+	assertGitOut(t, f.repo(), res.MasterSHA, "rev-parse", "refs/heads/master")
+	assertGitOut(t, f.repo(), res.MasterSHA, "rev-parse", "HEAD")
+	assertGitOut(t, f.repo(), "", "rev-list", "--merges", prevMaster+".."+res.MasterSHA)
+	// The ticket branch is not moved by rebase.updateRefs.
+	assertGitOut(t, f.repo(), ticketTip, "rev-parse", "refs/heads/"+f.sess.BranchName)
+
+	// The files on disk match the landed commit, not the old master.
+	for path, want := range map[string]string{
+		"feature.txt":      "feature\n",
+		"master-new-1.txt": "m1\n",
+		"master-new-2.txt": "m2\n",
+		"tracked.txt":      "original\n",
+	} {
+		got, err := os.ReadFile(filepath.Join(f.repo(), path))
+		if err != nil {
+			t.Fatalf("landed file %s not on disk: %v", path, err)
+		}
+		if string(got) != want {
+			t.Fatalf("%s = %q, want %q", path, got, want)
+		}
+	}
+	assertGitOut(t, f.repo(), "", "stash", "list")
+	assertNoOperationInProgress(t, f.repo())
+	assertNoTempLandWorktrees(t, f.repo())
+}
+
+// core.worktree set in the shared config (by `git config` rather than
+// `git config --worktree` in a linked worktree) makes git in the main checkout
+// act on another directory. Land must refuse instead of moving master's ref
+// and index while the checkout's files stay behind.
+func TestLandRefusesSharedCoreWorktree(t *testing.T) {
+	f := newLandFixture(t, "Core Worktree")
+	commitFile(t, f.repo(), "master-new.txt", "m\n", "master adds a file")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): feature")
+	prevMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	mustGit(t, f.repo(), "config", "core.worktree", f.wt())
+	resp := f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusConflict)
+	var errResp struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !strings.Contains(errResp.Error, "core.worktree") {
+		t.Fatalf("expected the refusal to name core.worktree, got %q", errResp.Error)
+	}
+	mustGit(t, f.repo(), "config", "--unset", "core.worktree")
+
+	assertGitOut(t, f.repo(), prevMaster, "rev-parse", "refs/heads/master")
+	if _, err := os.Stat(filepath.Join(f.repo(), "feature.txt")); !os.IsNotExist(err) {
+		t.Fatalf("feature.txt should not be in the main checkout: %v", err)
+	}
+	assertNoTempLandWorktrees(t, f.repo())
+
+	// With the config fixed, the same land goes through.
+	resp = f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	if got, err := os.ReadFile(filepath.Join(f.repo(), "feature.txt")); err != nil || string(got) != "feature\n" {
+		t.Fatalf("feature.txt after land = %q, %v", got, err)
+	}
+}

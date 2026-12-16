@@ -380,7 +380,7 @@ Linearly replays a ticket branch's commits onto the board's base branch (`master
 - `--branch` overrides the branch to land (defaults to the ticket's session branch or `kanban/<project>/<slug>`).
 - `--json` prints the result as JSON.
 
-If the main checkout has the base branch checked out, fast-forwarding uses `git merge --ff-only`, refusing if uncommitted changes in touched files would be overwritten. Only the board's director or the user may run this command; worker sessions are rejected with `403`.
+If the main checkout has the base branch checked out, fast-forwarding uses `git merge --ff-only`, refusing if uncommitted changes in touched files would be overwritten. The rebase ignores the repo's `.gitattributes` filters (so git-lfs files never make the temporary worktree look dirty), hooks, `rebase.autoStash` and `rebase.updateRefs`. Landing refuses while `core.worktree` is set in the repository's shared `.git/config`, since git in the main checkout would then update another directory; remove it and set per-worktree values with `git config --worktree`. Only the board's director or the user may run this command; worker sessions are rejected with `403`.
 
 ### `ticket restart [id]`
 

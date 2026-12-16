@@ -204,6 +204,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		return fmt.Errorf("open db: %w", err)
 	}
 	defer store.Close()
+	warnForeignWorkTrees(store)
 
 	// Board env var values are encrypted at rest. The key lives next to the
 	// DB; --in-memory keeps its "no on-disk state" promise with an ephemeral
@@ -426,4 +427,28 @@ func logRequests(h http.Handler) http.Handler {
 		h.ServeHTTP(rec, r)
 		log.Printf("%s %s %d %s", r.Method, r.URL.Path, rec.status, time.Since(start))
 	})
+}
+
+// warnForeignWorkTrees logs a warning for each board whose checkout git would
+// not act on, typically because core.worktree was set in the repository's
+// shared config. Landing refuses such a board until it is fixed.
+//
+// See REGRESSIONS.md: "core.worktree in the shared git config".
+func warnForeignWorkTrees(store *db.Store) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	boards, err := store.ListBoards(ctx)
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, b := range boards {
+		if b.RepoPath == "" || seen[b.RepoPath] {
+			continue
+		}
+		seen[b.RepoPath] = true
+		if err := git.CheckWorkTree(b.RepoPath); err != nil {
+			log.Printf("WARNING: board %q: %v", b.Name, err)
+		}
+	}
 }

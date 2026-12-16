@@ -92,13 +92,18 @@ func BranchExists(repoPath, branch string) bool {
 // rewrites existing base history. If repoPath has base checked out, it uses
 // `git -C repoPath merge --ff-only <sha>` so uncommitted changes in touched
 // files are refused rather than overwritten; otherwise it advances
-// refs/heads/<base> via `git update-ref` guarded by the previous SHA.
+// refs/heads/<base> via `git update-ref` guarded by the previous SHA. It
+// refuses with a *ForeignWorkTreeError when git in repoPath would act on
+// another directory (see CheckWorkTree).
 func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) {
 	if branch == "" || strings.HasPrefix(branch, "-") {
 		return nil, fmt.Errorf("invalid branch name %q", branch)
 	}
 	if base == "" || strings.HasPrefix(base, "-") {
 		return nil, fmt.Errorf("invalid base branch name %q", base)
+	}
+	if err := CheckWorkTree(repoPath); err != nil {
+		return nil, err
 	}
 	baseSHA, err := revParse(repoPath, "refs/heads/"+base)
 	if err != nil {
@@ -122,7 +127,9 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
 	wtDir := filepath.Join(parentDir, "wt")
-	if err := run("-C", repoPath, "worktree", "add", "--detach", wtDir, branchSHA); err != nil {
+	env := landWorktreeEnv()
+	addArgs := append(append([]string{}, landWorktreeArgs...), "-C", repoPath, "worktree", "add", "--detach", wtDir, branchSHA)
+	if err := runEnv(env, addArgs...); err != nil {
 		_ = os.RemoveAll(parentDir)
 		return nil, fmt.Errorf("create temp worktree: %w", err)
 	}
@@ -131,11 +138,12 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		_ = os.RemoveAll(parentDir)
 	}()
 
-	rebaseArgs := append([]string{}, opts.Identity.configArgs()...)
-	rebaseArgs = append(rebaseArgs, "rebase", baseSHA)
-	if err := runCommitting(wtDir, rebaseArgs...); err != nil {
+	rebaseArgs := append([]string{}, landWorktreeArgs...)
+	rebaseArgs = append(rebaseArgs, opts.Identity.configArgs()...)
+	rebaseArgs = append(rebaseArgs, "rebase", "--no-autostash", "--no-update-refs", baseSHA)
+	if err := runCommittingEnv(env, wtDir, rebaseArgs...); err != nil {
 		conflicts := conflictedFiles(wtDir)
-		RebaseAbort(wtDir)
+		_ = runEnv(env, append(append([]string{}, landWorktreeArgs...), "-C", wtDir, "rebase", "--abort")...)
 		return nil, &LandConflictError{
 			Branch:    branch,
 			Base:      base,
@@ -198,6 +206,99 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 	}
 
 	return res, nil
+}
+
+// emptyTreeSHA is git's well-known empty tree, which every repository can
+// resolve without storing it.
+const emptyTreeSHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// landWorktreeArgs are config overrides for every git command Land runs in
+// its temporary worktree. The user's rebase.autoStash must not stash (into
+// the stash stack every worktree shares) or make the rebase depend on what
+// the fresh checkout looks like; rebase.updateRefs must not move other
+// branches; and the repo's hooks (post-checkout, git-lfs's, prek's) have no
+// business in a throwaway replay of commits that were already made.
+//
+// See REGRESSIONS.md: "Land's temporary worktree looked dirty".
+var landWorktreeArgs = []string{
+	"-c", "rebase.autoStash=false",
+	"-c", "rebase.updateRefs=false",
+	"-c", "core.hooksPath=" + os.DevNull,
+}
+
+// landWorktreeEnv is the environment for git in Land's temporary worktree.
+// GIT_ATTR_SOURCE points attribute lookup at the empty tree, so no in-tree
+// .gitattributes applies: no clean/smudge filters (git-lfs) and no eol
+// conversion. Blobs are written and read back byte for byte, so the fresh
+// checkout is clean even when a file was committed raw under an lfs
+// attribute, a state that otherwise shows as modified forever and made the
+// rebase autostash and then fail. GIT_LFS_SKIP_SMUDGE covers a git-lfs run
+// some other way (a hook or an older git).
+func landWorktreeEnv() []string {
+	return append(os.Environ(), "GIT_ATTR_SOURCE="+emptyTreeSHA, "GIT_LFS_SKIP_SMUDGE=1")
+}
+
+// ForeignWorkTreeError is returned when git run in a checkout acts on a
+// different directory, usually because core.worktree was set in the
+// repository's shared config (by `git config` instead of
+// `git config --worktree` in a linked worktree). Every git command in the
+// main checkout then reads and writes that other directory: a fast-forward
+// moves HEAD and the index but leaves the files on disk behind.
+type ForeignWorkTreeError struct {
+	RepoPath     string
+	WorkTree     string
+	CoreWorktree string
+	ConfigFile   string
+}
+
+func (e *ForeignWorkTreeError) Error() string {
+	if e.CoreWorktree != "" {
+		return fmt.Sprintf("git in %s acts on %s because core.worktree = %s is set in %s; remove it with `git config --file %s --unset core.worktree` (set per-worktree values with `git config --worktree`)",
+			e.RepoPath, e.WorkTree, e.CoreWorktree, e.ConfigFile, e.ConfigFile)
+	}
+	return fmt.Sprintf("git in %s acts on a different working tree, %s", e.RepoPath, e.WorkTree)
+}
+
+// CheckWorkTree reports a *ForeignWorkTreeError when git run in repoPath
+// would act on a working tree that does not contain repoPath. A path that
+// isn't a working tree at all (a bare repo) is not an error here.
+//
+// See REGRESSIONS.md: "core.worktree in the shared git config".
+func CheckWorkTree(repoPath string) error {
+	// An error here means no working tree (a bare repo), which is fine.
+	top, _ := captureGit("-C", repoPath, "rev-parse", "--show-toplevel")
+	top = strings.TrimSpace(top)
+	if top == "" || pathWithin(repoPath, top) {
+		return nil
+	}
+	e := &ForeignWorkTreeError{RepoPath: repoPath, WorkTree: top}
+	if common, err := captureGit("-C", repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
+		cfgFile := filepath.Join(strings.TrimSpace(common), "config")
+		if v, err := captureGit("config", "--file", cfgFile, "--get", "core.worktree"); err == nil {
+			e.CoreWorktree = strings.TrimSpace(v)
+			e.ConfigFile = cfgFile
+		}
+	}
+	return e
+}
+
+// pathWithin reports whether path is dir or inside it, after resolving
+// symlinks on both.
+func pathWithin(path, dir string) bool {
+	resolve := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		return filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(resolve(dir), resolve(path))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func conflictedFiles(wtDir string) []string {

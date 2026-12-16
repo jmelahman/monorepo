@@ -532,16 +532,29 @@ func signerArgs(dir string) []string {
 // runCommitting runs a git command in dir that may create commits and so may
 // sign them (commit, merge, rebase). args must not repeat the `-C dir`.
 func runCommitting(dir string, args ...string) error {
+	return runCommittingEnv(nil, dir, args...)
+}
+
+// runCommittingEnv is runCommitting with an explicit environment (nil
+// inherits the process environment).
+func runCommittingEnv(env []string, dir string, args ...string) error {
 	full := append([]string{}, signerArgs(dir)...)
 	full = append(full, "-C", dir)
-	return run(append(full, args...)...)
+	return runEnv(env, append(full, args...)...)
 }
 
 func run(args ...string) error {
+	return runEnv(nil, args...)
+}
+
+func runEnv(env []string, args ...string) error {
 	if !signCommits.Load() {
 		args = append(append([]string{}, noSignArgs...), args...)
 	}
 	cmd := exec.Command("git", args...)
+	if env != nil {
+		cmd.Env = env
+	}
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {
