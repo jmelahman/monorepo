@@ -526,6 +526,20 @@ kanban env set playground MY_API_KEY=sk-abc123 OTHER_TOKEN=xyz
 kanban env unset playground MY_API_KEY
 ```
 
+## `server`
+
+Inspects, deploys, and rolls back the live kanban server binary (`$KANBAN_SERVER_BIN`, defaulting to `$KANBAN_DATA_DIR/bin/kanban-server`). Only the user or a board director may call `deploy` or `rollback`; worker sessions receive `403`.
+
+```sh
+kanban server version [--json]
+kanban server deploy [--dry-run] [--ref <ref>] [--json]
+kanban server rollback [--json]
+```
+
+- `server version` prints the running binary's version, commit, last deploy/rollback metadata, binary path, and whether a `.prev` backup is available.
+- `server deploy` asks the server to archive `master` (or `--ref`) into a temp dir, build the web frontend and Go binary (`-tags=embed`), smoke-test it on a free loopback port against a temp data dir (`GET /` and `GET /api/boards`), save the previous binary as `.prev`, atomically rename the new binary into place, and restart via systemd (`Restart=on-failure`). `--dry-run` stops after the smoke test.
+- `server rollback` atomically restores `.prev` over the server binary and restarts. If the server cannot start at all, run `scripts/rollback-server.sh` directly on the host.
+
 ## Environment variables
 
 | Variable               | Equivalent flag         |

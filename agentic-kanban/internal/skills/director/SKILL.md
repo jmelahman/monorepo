@@ -88,6 +88,20 @@ rebase conflicts or uncommitted changes in the user's checkout, report the
 conflicting files to the user — `master` and the checkout remain untouched.
 Pass `--board <id>` when landing a ticket on a project board.
 
+## Deploying the live server (only when asked)
+
+When the user asks you to deploy `master` to the live kanban server (or check
+what commit is currently running):
+
+    kanban server version             # check running commit and rollback availability
+    kanban server deploy --dry-run    # build + smoke-test master without swapping
+    kanban server deploy              # build, smoke-test, swap (.prev saved), and restart
+    kanban server rollback            # restore .prev and restart
+
+The server performs the build, smoke test, atomic swap, and systemd restart on
+the host while `~/.local/bin` stays read-only. If a deploy restarts the server,
+your session will resume automatically afterward.
+
 ## Projects (monorepo)
 
 When `$KANBAN_PROJECT_BOARDS` is set, you can also inspect and manage those

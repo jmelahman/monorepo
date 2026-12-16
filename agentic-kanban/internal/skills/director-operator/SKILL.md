@@ -128,6 +128,21 @@ only if the branch name differs from `kanban/<project>/<slug>`).
 - **Never push:** landing only updates local `master`. Pushing remains the
   user's decision.
 
+## Deploying the live server
+
+After landing server changes to `master` (and once the host has run the
+one-time `scripts/migrate-server-bin.sh` setup), you can check what's live,
+deploy, or roll back via the server itself:
+
+    kanban server version             # check running commit and rollback availability
+    kanban server deploy --dry-run    # build + smoke-test master without swapping
+    kanban server deploy              # build, smoke-test, swap (.prev saved), and restart
+    kanban server rollback            # restore .prev and restart
+
+The server exits non-zero (75) after flushing the response so systemd
+(`Restart=on-failure`) restarts it with the new binary; your session resumes
+automatically afterward. Workers are rejected with `403`.
+
 ## Projects (monorepo)
 
 When `$KANBAN_PROJECT_BOARDS` is set, you also manage those project boards:

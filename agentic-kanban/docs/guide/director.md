@@ -114,3 +114,21 @@ On the host, the server locates the ticket's branch (`kanban/<project>/<slug>`),
 - If the main checkout has `master` checked out, the server uses `git merge --ff-only`, which refuses rather than overwriting uncommitted changes in touched files; otherwise it updates the ref with `git update-ref` guarded by the previous SHA.
 - The server never pushes, force-updates, or rewrites `master`.
 - Only the board's director or the user may call it; worker sessions receive `403`.
+
+## Deploying the live server
+
+The director's sandbox cannot write to `~/.local/bin`, so self-deployment runs inside the server process against a server-owned binary path (`$KANBAN_DATA_DIR/bin/kanban-server`):
+
+1. **One-time host setup:** run `scripts/migrate-server-bin.sh` once. It copies `kanban-server` into `$KANBAN_DATA_DIR/bin/kanban-server`, writes a systemd drop-in (`~/.config/systemd/user/kanban.service.d/server-bin.conf`) setting `Environment=KANBAN_SERVER_BIN=...` (which the `~/.local/bin/kanban` dispatcher honors), and reloads/restarts `kanban.service`. `~/.local/bin` stays read-only.
+2. **Deploy or verify:**
+
+```sh
+kanban server version            # check what commit is live
+kanban server deploy --dry-run   # build and smoke-test master without swapping
+kanban server deploy             # build, smoke-test, swap (.prev saved), and restart
+kanban server rollback           # swap .prev back and restart
+```
+
+**Why exit non-zero instead of `exec`:** After flushing the deploy/rollback HTTP response, the server shuts down cleanly and exits with code `75` (`EX_TEMPFAIL`). Because `kanban.service` sets `Restart=on-failure` and `KillMode=control-group`, systemd tears down the old cgroup cleanly and starts the unit fresh through `ExecStart=%h/.local/bin/kanban serve ...`, which execs the newly swapped `$KANBAN_SERVER_BIN`.
+
+If a newly deployed binary ever fails to start, run `scripts/rollback-server.sh` on the host to restore `<kanban-server>.prev` and restart `kanban.service`.
