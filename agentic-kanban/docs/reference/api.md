@@ -280,6 +280,17 @@ Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "colu
 
 Answers a ticket's open question, or adds a note, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). Both return the ticket. Inside a session, `kanban files note` and `kanban files answer` use these, because a worker's worktree holds only its branch's copy of `.board/`.
 
+### `POST /api/boards/{id}/tickets/{slug}/land`
+
+Linearly rebases a ticket's branch (`kanban/<project>/<slug>`, or the session's branch) onto the board's base branch in a temporary worktree on the host, then fast-forwards the base branch without creating merge commits, pushing, or force-updating.
+
+Body (all optional): `{ "dry_run": false, "move_to_done": false, "branch": "" }`. `dry_run=true` and `move_to_done=true` are also accepted as query parameters.
+
+Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`.
+
+- Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
+- Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, or when the branch has no commits ahead of the base branch. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
+
 ## Push notifications
 
 See [Mobile](/guide/mobile#notifications). A subscription is one browser's registration with its push service, identified by its `endpoint` URL.

@@ -85,3 +85,19 @@ The director's mode and limits live in `board.json`:
 ## How it waits
 
 In `operator` mode (or when asked in `interactive` mode), the director doesn't poll. It runs [`kanban wait`](/reference/cli#wait) in the background, which returns when something happens on the board: a ticket moves, someone adds a note or answers a question, a job ends, or a worker goes idle, waits for permission or fails. Its own edits don't wake it.
+
+## Landing branches
+
+Once a worker's branch is reviewed, the director (or the user) can land it linearly onto `master` without leaving its read-only sandbox:
+
+```sh
+kanban ticket land <slug> --dry-run   # rebase in a temp worktree and preview commits
+kanban ticket land <slug> --done      # land onto master and move the ticket to Done
+```
+
+On the host, the server locates the ticket's branch (`kanban/<project>/<slug>`), rebases its commits onto current `master` in a temporary worktree outside the checkout, and fast-forwards `master` with no merge commits:
+
+- If rebasing conflicts, the server aborts, cleans up the temporary worktree, leaves `master` and the checkout untouched, and reports the conflicting files.
+- If the main checkout has `master` checked out, the server uses `git merge --ff-only`, which refuses rather than overwriting uncommitted changes in touched files; otherwise it updates the ref with `git update-ref` guarded by the previous SHA.
+- The server never pushes, force-updates, or rewrites `master`.
+- Only the board's director or the user may call it; worker sessions receive `403`.

@@ -69,6 +69,21 @@ When the user asks you to review a finished worker or job, inspect
 `kanban session log <id>` or the job output/artifacts and summarize what you
 found.
 
+## Landing reviewed branches (only when asked)
+
+When the user asks you to land a reviewed ticket branch onto `master`, use the
+server's linear landing command (never merge commits, never push or rewrite
+`master`):
+
+    kanban ticket land <slug> --dry-run    # preview the rebased commits first
+    kanban ticket land <slug> --done       # rebase, fast-forward master, and move to Done
+
+The server rebases `kanban/<project>/<slug>` onto current `master` in a
+temporary worktree on the host and fast-forwards `master` cleanly. If it reports
+rebase conflicts or uncommitted changes in the user's checkout, report the
+conflicting files to the user — `master` and the checkout remain untouched.
+Pass `--board <id>` when landing a ticket on a project board.
+
 ## Projects (monorepo)
 
 When `$KANBAN_PROJECT_BOARDS` is set, you can also inspect and manage those

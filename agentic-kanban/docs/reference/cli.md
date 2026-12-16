@@ -31,6 +31,7 @@ kanban
 │   ├── done           Move tickets to the last column and stop their sessions
 │   ├── sync           Update a ticket's branch from its base
 │   ├── merge          Merge a ticket's branch into its base
+│   ├── land           Rebase a ticket branch onto master and fast-forward linearly
 │   └── restart        Restart a ticket's session
 ├── column
 │   └── archive-all    Archive every ticket in a column
@@ -369,6 +370,17 @@ Without a ticket ID or `--strategy`, the ticket list has a **Strategy** row when
 With a ticket ID and no `--strategy`, it uses the board's default strategy, or the only allowed one. Otherwise `--strategy` is required.
 
 The base branch must be checked out in the repo with no uncommitted changes to tracked files.
+
+### `ticket land <slug> [--dry-run] [--done] [--branch <name>] [--json]`
+
+Linearly replays a ticket branch's commits onto the board's base branch (`master`) in a temporary worktree on the host and fast-forwards the base branch without merge commits, pushing, or force-updating.
+
+- `--dry-run` rebases in the temporary worktree and prints the commits that would land without updating the base branch.
+- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list.
+- `--branch` overrides the branch to land (defaults to the ticket's session branch or `kanban/<project>/<slug>`).
+- `--json` prints the result as JSON.
+
+If the main checkout has the base branch checked out, fast-forwarding uses `git merge --ff-only`, refusing if uncommitted changes in touched files would be overwritten. Only the board's director or the user may run this command; worker sessions are rejected with `403`.
 
 ### `ticket restart [id]`
 
