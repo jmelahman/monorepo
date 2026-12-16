@@ -47,8 +47,8 @@ export function BriefEditor({
 
   return (
     <Modal open={open} onClose={close} title="Brief" busy={saveMut.isPending} wide>
-      <div className="flex flex-col gap-3 px-6 pb-6">
-        <div className="-mt-2 font-mono text-[12px] text-fg-muted" data-brief-path>
+      <div className="flex flex-col gap-3 px-6 pt-4 pb-6">
+        <div className="font-mono text-[12px] text-fg-muted" data-brief-path>
           {brief && !brief.exists ? `${path} · not written yet` : path}
         </div>
         <textarea

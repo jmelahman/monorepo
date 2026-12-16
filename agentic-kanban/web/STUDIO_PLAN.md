@@ -67,6 +67,20 @@ director's status and terminal stood in as the e2e suite does.
 | Board (placeholder until ticket 3) | (no native screenshot yet) | ![](docs/studio-plan/web-shell-board.png) |
 | Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-shell-phone.png) |
 
+### After ticket 6 (Settings parity)
+
+Captured headless at 1440x900 and 390x844 from a throwaway server (temp data
+dir, stub `agy`/`claude` on `PATH`) on a board with `forbid: ["land"]`,
+`worker_harness: "claude"` and a brief. Every Director control writes to the
+board as it changes; the terminal font is also the UI font.
+
+| Screen | Native (reference) | Web after ticket 6 |
+|---|---|---|
+| Settings: director | ![](../native/linux/screenshots/studio-settings-director.png) | ![](docs/studio-plan/web-settings-director.png) |
+| Settings: brief | ![](../native/linux/screenshots/studio-settings-brief.png) | ![](docs/studio-plan/web-settings-brief.png) |
+| Settings: terminal | ![](../native/linux/screenshots/terminal-preferences.png) | ![](docs/studio-plan/web-settings-terminal.png) |
+| Phone | (none) | ![](docs/studio-plan/web-settings-phone.png) |
+
 ## Native inventory mapped to web
 
 Verdicts: **keep** (works as native does), **restyle** (right behaviour, wrong

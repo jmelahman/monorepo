@@ -58,6 +58,8 @@ The studio shows the director in the centre, between the overview and the ticket
 - **Needs you** lists the director's open questions, pinned at the top. Its recommended answer comes first and is highlighted. Click an answer or type your own. Answering wakes the director.
 - **The terminal** below is the director's own agent session, live. Click it and type to direct it. New output and arriving questions never take focus away from what you're typing.
 
+**Terminal font and colours.** **Settings → terminal** sets the font family, size, text colour and (with **Use the terminal's background**) background of every terminal in this browser. The font family is the UI font too, as on native. Each browser keeps its own.
+
 **Fullscreen.** Maximize, or press **Ctrl+Shift+F** (rebindable under Settings → shortcuts), to give the director the whole studio; press it again, click **Restore**, or press **Esc** to go back. Esc typed inside the terminal goes to the director (its agent uses it to interrupt), so click outside the terminal first. Each browser remembers whether the pane was fullscreen.
 
 **On a phone** the studio shows the director's latest message with a box to reply. The box grows with what you type, up to about half the screen, then scrolls. Enter sends; Shift+Enter starts a new line.
@@ -94,7 +96,7 @@ The director's mode and limits live in `board.json`:
 - `review_required_for` (default unset) lists harness IDs whose work must be reviewed before it lands. Landing a ticket whose worker ran one of them fails with 409 until the ticket has a note starting `Review:` (any case), such as `kanban files note <slug> "Review: diff correct, tests pass"`. `--dry-run` still works. See [OpenCode workers](/guide/opencode).
 - `forbid` lists what the director may not do on its own: `"workers"` (start, stop or restart worker sessions), `"jobs"` (submit jobs or run labs), `"land"` (land tickets). Its calls get 403 naming the setting; yours aren't affected.
 
-The native client's Settings sheet and the web board settings edit these through [`PATCH /api/boards/{id}/director/limits`](/reference/api#patch-api-boards-id-director-limits), and the brief, `.board/director.md`, through [`/director/brief`](/reference/api#get-api-boards-id-director-brief-put-api-boards-id-director-brief).
+In the web UI, **Settings → director** edits them as you change each control, like the native client's Settings sheet: who the director and its workers run on (`worker_harness`), the **The director may** checkboxes (`forbid`), **Run the board on its own** (`mode: "operator"`, applied when it next starts), the brief, the limits, and the `kanban director attach --board N` command to copy. Both edit these through [`PATCH /api/boards/{id}/director/limits`](/reference/api#patch-api-boards-id-director-limits), and the brief, `.board/director.md`, through [`/director/brief`](/reference/api#get-api-boards-id-director-brief-put-api-boards-id-director-brief).
 
 The rest of `.board/`, and how the web UI shows stills, pinned notes and labs, is in [Board files](/guide/board-files).
 

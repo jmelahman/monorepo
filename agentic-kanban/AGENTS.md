@@ -41,7 +41,9 @@ starts from zero and shutdown discards everything.
 - Desktop client: `cd desktop && bun test` and `bun run format:check`.
 - Playwright E2E: `cd web && bun run test:e2e` (first run `test:e2e:install`
   for Chromium; on NixOS, where that Chromium can't run, set
-  `KANBAN_E2E_CHROMIUM` to nixpkgs' `chromium` binary instead). Read
+  `KANBAN_E2E_CHROMIUM` to nixpkgs' `chromium` binary instead). It reuses
+  servers already on :17474/:5174; when another checkout's suite may hold
+  them, set `KANBAN_E2E_BACKEND_PORT`/`KANBAN_E2E_FRONTEND_PORT`. Read
   `web/tests/e2e/README.md` before adding or modifying a spec.
 - Pre-commit hooks: `prek run --all-files` (run before committing).
 - DB perf: `go test -tags=perfbench -run TestPerfReport -v ./internal/db/`
