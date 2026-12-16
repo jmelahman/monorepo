@@ -78,6 +78,7 @@ The director's mode and limits live in `board.json`:
     "max_jobs_per_hour": 6,
     "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"],
     "worker_harness": "claude",
+    "review_required_for": ["opencode"],
     "forbid": ["land"]
   }
 }
@@ -90,6 +91,7 @@ The director's mode and limits live in `board.json`:
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 - `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.
+- `review_required_for` (default unset) lists harness IDs whose work must be reviewed before it lands. Landing a ticket whose worker ran one of them fails with 409 until the ticket has a note starting `Review:` (any case), such as `kanban files note <slug> "Review: diff correct, tests pass"`. `--dry-run` still works. See [OpenCode workers](/guide/opencode).
 - `forbid` lists what the director may not do on its own: `"workers"` (start, stop or restart worker sessions), `"jobs"` (submit jobs or run labs), `"land"` (land tickets). Its calls get 403 naming the setting; yours aren't affected.
 
 The native client's Settings sheet and the web board settings edit these through [`PATCH /api/boards/{id}/director/limits`](/reference/api#patch-api-boards-id-director-limits), and the brief, `.board/director.md`, through [`/director/brief`](/reference/api#get-api-boards-id-director-brief-put-api-boards-id-director-brief).
@@ -103,15 +105,16 @@ Each worker runs the board's default harness unless told otherwise. Pass `--harn
 ```sh
 kanban session run --ticket fix-guardrail --harness claude --prompt "Read the ticket and do it."
 kanban session ensure --ticket fix-guardrail --harness agy   # set it without starting the agent
+kanban session run --ticket fix-typo --harness opencode --prompt "Read the ticket and do it."
 ```
 
 The pick is saved on the session and holds for later runs. If the session's agent is already running a different harness, it's stopped and the new one starts. `kanban session list` shows each session's harness.
 
 ## Worker notifications and waiting
 
-Worker sessions install lifecycle hooks in their worktrees — `.claude/settings.local.json` (`Stop`, `Notification`, `UserPromptSubmit`, `PostToolUse`) for Claude Code and `.agents/hooks.json` (`PreInvocation`, `Stop`, `PreToolUse`/`PostToolUse` for `ask_question`) for Antigravity — that call `POST /api/sessions/{id}/activity` with `{ "state": "working" | "finished" | "waiting" }`.
+Worker sessions install lifecycle hooks in their worktrees — `.claude/settings.local.json` (`Stop`, `Notification`, `UserPromptSubmit`, `PostToolUse`) for Claude Code and `.agents/hooks.json` (`PreInvocation`, `Stop`, `PreToolUse`/`PostToolUse` for `ask_question`) for Antigravity, plus a plugin for OpenCode that reports its turns and permission prompts — that call `POST /api/sessions/{id}/activity` with `{ "state": "working" | "finished" | "waiting" }`.
 
-Antigravity fires no hook when it stops to ask before running a command, so the server also watches an Antigravity worker's screen: once a permission prompt such as `Run this command?` (or any other approval dialog) has sat there for 5 seconds, it reports the worker as `waiting` and the session as `awaiting_perm`, and reports `working` again once the prompt is gone.
+Antigravity fires no hook when it stops to ask before running a command, so the server also watches an Antigravity or OpenCode worker's screen: once a permission prompt such as `Run this command?` (or any other approval dialog) has sat there for 5 seconds, it reports the worker as `waiting` and the session as `awaiting_perm`, and reports `working` again once the prompt is gone.
 
 When a worker reports `finished` or `waiting`:
 

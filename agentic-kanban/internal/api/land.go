@@ -95,6 +95,13 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !req.DryRun {
+		if err := h.checkReviewed(ctx, b, t, slug); err != nil {
+			h.httpError(w, err, http.StatusConflict)
+			return
+		}
+	}
+
 	base := strings.TrimSpace(b.BaseBranch)
 	if base == "" {
 		base, _ = git.DefaultBranch(paths.RepoPath)
@@ -144,6 +151,30 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		resp.MovedToDone = h.markTicketLandedDone(ctx, b, t, slug, actor, res)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// checkReviewed refuses to land a ticket whose worker ran a harness the
+// board lists in director.review_required_for until the ticket has a review
+// note.
+func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket, slug string) error {
+	need := h.directorLimits(ctx, b.ID).ReviewRequiredFor
+	if len(need) == 0 || t == nil {
+		return nil
+	}
+	sess, _ := h.store.GetSessionByTicket(ctx, t.ID)
+	if sess == nil || !slices.Contains(need, sess.Harness) {
+		return nil
+	}
+	if root := filesync.Root(b); root != "" {
+		if fs, err := board.Open(root); err == nil {
+			if ft, err := fs.Get(slug); err == nil && ft.HasReview() {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("ticket %q was worked by %s, which this board's director.review_required_for lists: "+
+		"have a Claude or agy session review it, then record that with a note starting %q before landing",
+		slug, sess.Harness, "Review:")
 }
 
 func authorizeLand(r *http.Request) (string, error) {

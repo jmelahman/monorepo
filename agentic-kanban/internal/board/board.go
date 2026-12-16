@@ -69,9 +69,14 @@ type Director struct {
 	// when a worker finishes a turn or waits for input. Unset (nil)
 	// defaults to true in operator mode and false in interactive mode.
 	Notify *bool `json:"notify,omitempty"`
-	// WorkerHarness is the harness every worker runs, such as "claude" or
-	// "agy". Empty lets the director pick one per ticket.
+	// WorkerHarness is the harness every worker runs, such as "claude",
+	// "agy" or "opencode". Empty lets the director pick one per ticket.
 	WorkerHarness string `json:"worker_harness,omitempty"`
+	// ReviewRequiredFor lists harness ids, such as ["opencode"], whose work
+	// may not land until someone has reviewed it: landing a ticket whose
+	// worker ran one of them is refused until the ticket has a review note
+	// (see IsReviewNote).
+	ReviewRequiredFor []string `json:"review_required_for,omitempty"`
 	// Forbid lists what the director may not do on its own: ActWorkers,
 	// ActJobs or ActLand. The user still may.
 	Forbid []string `json:"forbid,omitempty"`
@@ -144,6 +149,20 @@ func (d Director) NotifyEnabled() bool {
 	}
 	return d.Mode == ModeOperator
 }
+
+// ReviewNotePrefix starts a note that records a review of a ticket's work,
+// such as "Review: diff reads correctly, tests pass".
+const ReviewNotePrefix = "review:"
+
+// IsReviewNote reports whether n records a review: its text starts with
+// ReviewNotePrefix, in any case.
+func IsReviewNote(n Note) bool {
+	t := strings.TrimSpace(n.Text)
+	return len(t) >= len(ReviewNotePrefix) && strings.EqualFold(t[:len(ReviewNotePrefix)], ReviewNotePrefix)
+}
+
+// HasReview reports whether the ticket has a review note.
+func (t *Ticket) HasReview() bool { return slices.ContainsFunc(t.Notes, IsReviewNote) }
 
 // Ticket is .board/tickets/<slug>.json. The slug is the file's name and is
 // not stored in the file.

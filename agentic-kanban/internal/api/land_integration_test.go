@@ -443,3 +443,77 @@ func TestLandRefusesSharedCoreWorktree(t *testing.T) {
 		t.Fatalf("feature.txt after land = %q, %v", got, err)
 	}
 }
+
+// A board that lists a harness in director.review_required_for refuses to
+// land that harness's work until the ticket carries a "Review:" note, and
+// still lets the director preview it with a dry run.
+func TestLandRequiresReviewForListedHarness(t *testing.T) {
+	f := newLandFixture(t, "Cheap Worker")
+	ctx := context.Background()
+	fs, err := board.Init(f.repo(), board.Board{
+		Name:     "Land Review",
+		Columns:  []string{"Backlog", "In Progress", "Done"},
+		Director: &board.Director{ReviewRequiredFor: []string{"opencode"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: f.tk.Title, Column: "In Progress"}, director.Actor); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, f.repo(), "add", ".board")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: init board")
+	if err := f.e.store.UpdateSessionHarness(ctx, f.sess.ID, "opencode"); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, f.wt(), "cheap.txt", "cheap\n", "feat(kanban): trivial change")
+	prevMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+	asDirector := map[string]string{api.ActorHeader: director.Actor}
+
+	assertStatus(t, f.postLand(t, map[string]any{"dry_run": true}, asDirector), http.StatusOK)
+
+	resp := f.postLand(t, nil, asDirector)
+	assertStatus(t, resp, http.StatusConflict)
+	var body struct{ Error string }
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.Error, "review_required_for") {
+		t.Fatalf("refusal = %q, want it to name review_required_for", body.Error)
+	}
+	assertGitOut(t, f.repo(), prevMaster, "rev-parse", "refs/heads/master")
+
+	// A note that merely mentions a review doesn't count.
+	if _, err := fs.AddNote(f.tk.Slug, board.Note{Author: director.Actor, Text: "needs a review"}); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, f.postLand(t, nil, asDirector), http.StatusConflict)
+
+	if _, err := fs.AddNote(f.tk.Slug, board.Note{Author: director.Actor, Text: "Review: diff is correct, tests pass"}); err != nil {
+		t.Fatal(err)
+	}
+	// .board/ changes would leave the main checkout dirty; commit them.
+	mustGit(t, f.repo(), "add", ".board")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: review note")
+	assertStatus(t, f.postLand(t, nil, asDirector), http.StatusOK)
+	assertFileExists(t, f.repo(), "cheap.txt")
+}
+
+// A harness the board doesn't list lands without a review note.
+func TestLandSkipsReviewForUnlistedHarness(t *testing.T) {
+	f := newLandFixture(t, "Claude Worker")
+	if _, err := board.Init(f.repo(), board.Board{
+		Name:     "Land Review",
+		Columns:  []string{"Backlog", "Done"},
+		Director: &board.Director{ReviewRequiredFor: []string{"opencode"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, f.repo(), "add", ".board")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: init board")
+	if err := f.e.store.UpdateSessionHarness(context.Background(), f.sess.ID, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, f.wt(), "ok.txt", "ok\n", "feat(kanban): reviewed elsewhere")
+	assertStatus(t, f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor}), http.StatusOK)
+}

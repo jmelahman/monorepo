@@ -321,7 +321,7 @@ Body (all optional): `{ "dry_run": false, "move_to_done": false, "branch": "" }`
 Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`.
 
 - Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
-- Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, or when the branch has no commits ahead of the base branch. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
+- Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, when the branch has no commits ahead of the base branch, or (not on a dry run) when the ticket's session ran a harness listed in `director.review_required_for` and the ticket has no note starting `Review:`. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
 
 A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the web UI does when you click a still. `on` must match one of the ticket's attachment paths, and `x` and `y` are both required, each from 0 to 1. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
 

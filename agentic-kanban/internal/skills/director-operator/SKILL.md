@@ -101,7 +101,8 @@ Start the top `Ready` ticket whenever a slot is free:
     <task>
     EOF
 
-Pick the worker's harness with `--harness claude` or `--harness agy` (it sticks
+Pick the worker's harness with `--harness claude`, `--harness agy` or
+`--harness opencode` (it sticks
 to the session; without it the session keeps its current one, the board
 default at first). If `director.worker_harness` is set, every worker runs it: leave `--harness`
 off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
@@ -110,6 +111,10 @@ on each harness, such as `{"claude": 2, "agy": 2}`, on top of `max_sessions`.
 A run refused with 429 names the full cap: start the ticket on a harness that
 has room, or wait for a worker to finish. To set a harness without starting the
 agent, use `kanban session ensure --ticket <slug> --harness <id>`.
+
+`opencode` runs OpenCode on a cheap DeepSeek model. Give it only trivial,
+well-specified tickets (a typo, a one-line config change, a rename), with
+exact files and checks in the brief, and expect to send it back more often.
 
 Every worker brief must include the ticket goal, relevant files, verification
 steps, hard rules (never touch the live server, never push or amend, commit
@@ -127,6 +132,16 @@ server (never create merge commits, never push, never force-update or rewrite
 
     kanban ticket land <slug> --dry-run    # rebase in a temp worktree and preview commits
     kanban ticket land <slug> --done       # rebase, fast-forward master, add note, and move to Done
+
+**OpenCode work needs a review before it lands.** A ticket worked by an
+`opencode` session must be reviewed by a Claude or agy session (you, or a
+reviewer worker you start) before `kanban ticket land`: read the whole diff,
+rerun its checks, and confirm it does only what the ticket asked. Record the
+review as a note starting `Review:`, such as
+`kanban files note <slug> "Review: diff correct, go test passes" --as director`.
+When `director.review_required_for` lists a harness (such as `["opencode"]`),
+land refuses that harness's tickets with `409` until such a note exists;
+`--dry-run` still works.
 
 Pass `--board <id>` when landing a ticket on a project board (and `--branch`
 only if the branch name differs from `kanban/<project>/<slug>`).
