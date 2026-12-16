@@ -1,5 +1,6 @@
 use crate::api::DirectorStatus;
 use crate::terminal::PtyTerminalWidget;
+use crate::ui::director_prefs::DRIVERS;
 use crate::ui::{clear_box, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -27,6 +28,9 @@ pub struct DirectorWidgets {
     pub fullscreen_btn: gtk4::Button,
     pub hide_btn: gtk4::Button,
     pub board_dropdown: gtk4::DropDown,
+    pub harness_current_label: gtk4::Label,
+    pub harness_btns: Vec<gtk4::Button>,
+    pub popover_error_label: gtk4::Label,
     pub status_label: gtk4::Label,
     pub workers_label: gtk4::Label,
     pub start_btn: gtk4::Button,
@@ -49,6 +53,17 @@ pub fn format_driver_chip(agent: &str) -> String {
         other => return format!("{other} ▾"),
     };
     format!("{label} ▾")
+}
+
+/// Returns the `DRIVERS` index matching a director agent identifier.
+pub fn selected_driver_index(agent: &str) -> Option<usize> {
+    let lower = agent.trim().to_ascii_lowercase();
+    let id = match lower.as_str() {
+        "claude" | "claude-code" => "claude",
+        "agy" | "antigravity" | "" => "agy",
+        other => other,
+    };
+    DRIVERS.iter().position(|(k, _)| *k == id)
 }
 
 /// One-line director state for the pane header and the hidden bar,
@@ -151,7 +166,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .css_classes(["section-label-white"])
         .build();
 
-    // Driver chip popover holds director controls (board selector, status, start/pause)
+    // Driver chip popover holds director controls (board selector, harness switch, status, start/pause)
     let popover_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
@@ -159,7 +174,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .margin_bottom(6)
         .margin_start(6)
         .margin_end(6)
-        .width_request(240)
+        .width_request(260)
         .build();
 
     let board_hdr = gtk4::Label::builder()
@@ -169,6 +184,43 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .build();
     let board_dropdown = gtk4::DropDown::from_strings(&["No board"]);
     board_dropdown.add_css_class("overview-filter-dropdown");
+
+    let harness_hdr_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    let harness_hdr = gtk4::Label::builder()
+        .label("HARNESS")
+        .css_classes(["mono-tag"])
+        .halign(gtk4::Align::Start)
+        .hexpand(true)
+        .build();
+    let harness_current_label = gtk4::Label::builder()
+        .label("agy")
+        .css_classes(["mono-tag", "text-primary"])
+        .halign(gtk4::Align::End)
+        .build();
+    harness_hdr_row.append(&harness_hdr);
+    harness_hdr_row.append(&harness_current_label);
+
+    let harness_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .homogeneous(true)
+        .build();
+    let harness_btns: Vec<gtk4::Button> = DRIVERS
+        .iter()
+        .map(|(id, label)| {
+            let btn = gtk4::Button::builder()
+                .label(*label)
+                .css_classes(["studio-btn"])
+                .hexpand(true)
+                .tooltip_text(format!("Switch director harness to {id}"))
+                .build();
+            harness_row.append(&btn);
+            btn
+        })
+        .collect();
 
     let status_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -206,10 +258,21 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     actions_row.append(&start_btn);
     actions_row.append(&pause_btn);
 
+    let popover_error_label = gtk4::Label::builder()
+        .css_classes(["text-error", "mono"])
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .build();
+
     popover_box.append(&board_hdr);
     popover_box.append(&board_dropdown);
+    popover_box.append(&harness_hdr_row);
+    popover_box.append(&harness_row);
     popover_box.append(&status_row);
     popover_box.append(&actions_row);
+    popover_box.append(&popover_error_label);
 
     let driver_popover = gtk4::Popover::builder()
         .child(&popover_box)
@@ -366,6 +429,9 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         fullscreen_btn,
         hide_btn,
         board_dropdown,
+        harness_current_label,
+        harness_btns,
+        popover_error_label,
         status_label,
         workers_label,
         start_btn,
@@ -496,13 +562,24 @@ impl StudioWindow {
             .unwrap_or("agy");
         let busy = self.director_busy.get();
 
-        // Driver chip label
+        // Driver chip label & harness switch inside popover
         self.director
             .driver_chip_label
             .set_text(&format_driver_chip(agent));
         self.director
             .driver_chip_btn
             .set_tooltip_text(Some(&format!("Director agent: {agent}")));
+        self.director.harness_current_label.set_text(agent);
+        let chosen_driver = selected_driver_index(agent);
+        let connected = status.is_some();
+        for (i, btn) in self.director.harness_btns.iter().enumerate() {
+            if Some(i) == chosen_driver {
+                btn.add_css_class("studio-btn-on");
+            } else {
+                btn.remove_css_class("studio-btn-on");
+            }
+            btn.set_sensitive(connected && !busy);
+        }
 
         // Status + controls inside popover
         if running {
@@ -625,12 +702,17 @@ impl StudioWindow {
                                 "studio-btn"
                             });
                             let weak = Rc::downgrade(self);
+                            let item_board_id = if item.board_id > 0 {
+                                item.board_id
+                            } else {
+                                dir_id
+                            };
                             let slug = item.slug.clone();
                             let answer_text = opt.clone();
                             btn.connect_clicked(move |_| {
                                 if let Some(s) = weak.upgrade() {
                                     s.answer_inbox_question(
-                                        dir_id,
+                                        item_board_id,
                                         slug.clone(),
                                         answer_text.clone(),
                                     );
@@ -655,6 +737,11 @@ impl StudioWindow {
                             .build();
                         let submit = {
                             let weak = Rc::downgrade(self);
+                            let item_board_id = if item.board_id > 0 {
+                                item.board_id
+                            } else {
+                                dir_id
+                            };
                             let slug = item.slug.clone();
                             let e = entry.clone();
                             move || {
@@ -664,7 +751,7 @@ impl StudioWindow {
                                 }
                                 e.set_text("");
                                 if let Some(s) = weak.upgrade() {
-                                    s.answer_inbox_question(dir_id, slug.clone(), text);
+                                    s.answer_inbox_question(item_board_id, slug.clone(), text);
                                 }
                             }
                         };
@@ -774,6 +861,53 @@ impl StudioWindow {
         });
     }
 
+    pub(super) fn switch_director_agent(self: &Rc<Self>, agent: &'static str) {
+        if self.director_busy.get() {
+            return;
+        }
+        let (api, dir_id, current) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let Some(dir) = st.director_board.as_ref() else {
+                return;
+            };
+            let cur = st
+                .director_status
+                .as_ref()
+                .map(|s| s.agent_label().to_string());
+            (api, dir.id, cur)
+        };
+        if current.as_deref() == Some(agent) {
+            return;
+        }
+        self.director.popover_error_label.set_visible(false);
+        self.director_busy.set(true);
+        self.render_director();
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.set_director_agent(dir_id, agent).await })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            let Some(s) = weak.upgrade() else { return };
+            s.director_busy.set(false);
+            match res {
+                Ok(status) => {
+                    s.state.borrow_mut().director_status = Some(status);
+                    s.director.terminal.disconnect();
+                    s.director.popover_error_label.set_visible(false);
+                }
+                Err(err) => {
+                    s.director.popover_error_label.set_text(&err);
+                    s.director.popover_error_label.set_visible(true);
+                }
+            }
+            s.render_director();
+        });
+    }
+
     pub(super) fn answer_inbox_question(
         self: &Rc<Self>,
         board_id: i64,
@@ -810,6 +944,16 @@ mod tests {
         assert_eq!(format_driver_chip("antigravity"), "Antigravity ▾");
         assert_eq!(format_driver_chip(""), "Antigravity ▾");
         assert_eq!(format_driver_chip("codex"), "codex ▾");
+    }
+
+    #[test]
+    fn selected_driver_index_matches_claude_and_agy() {
+        assert_eq!(selected_driver_index("claude"), Some(0));
+        assert_eq!(selected_driver_index("claude-code"), Some(0));
+        assert_eq!(selected_driver_index("agy"), Some(1));
+        assert_eq!(selected_driver_index("antigravity"), Some(1));
+        assert_eq!(selected_driver_index(""), Some(1));
+        assert_eq!(selected_driver_index("unknown"), None);
     }
 
     #[test]

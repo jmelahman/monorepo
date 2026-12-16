@@ -760,6 +760,7 @@ impl StudioWindow {
                 return;
             }
             st.selected_project_filter = chosen;
+            st.queue_summary = None;
         }
         *self.updating_filter.borrow_mut() = true;
         let idx = self
@@ -771,6 +772,7 @@ impl StudioWindow {
         self.project_filter_dropdown.set_selected(idx as u32);
         *self.updating_filter.borrow_mut() = false;
 
+        self.render_queue_chip();
         self.render_tickets_list();
         self.render_progress_page();
         self.render_labs_page();
@@ -895,8 +897,63 @@ impl StudioWindow {
         }
     }
 
+    fn queue_board_ids(st: &AppState) -> Vec<i64> {
+        if let Some(bid) = st.selected_project_filter {
+            return vec![bid];
+        }
+        let mut ids: Vec<i64> = project_boards_for(&st.boards, st.director_board.as_ref())
+            .into_iter()
+            .map(|b| b.id)
+            .collect();
+        if let Some(dir) = st.director_board.as_ref() {
+            if !ids.contains(&dir.id) {
+                ids.insert(0, dir.id);
+            }
+        }
+        ids
+    }
+
+    fn inbox_board_ids(st: &AppState) -> Vec<i64> {
+        let mut ids = Vec::new();
+        if let Some(dir) = st.director_board.as_ref() {
+            ids.push(dir.id);
+        }
+        for b in project_boards_for(&st.boards, st.director_board.as_ref()) {
+            if !ids.contains(&b.id) {
+                ids.push(b.id);
+            }
+        }
+        ids
+    }
+
+    fn effective_queue_summary(st: &AppState) -> Option<QueueSummary> {
+        if let Some(q) = &st.queue_summary {
+            return Some(q.clone());
+        }
+        let ids = Self::queue_board_ids(st);
+        let states: Vec<&BoardState> = ids
+            .iter()
+            .filter_map(|id| st.board_states.get(id))
+            .collect();
+        if states.is_empty() {
+            return None;
+        }
+        let primary_id = st
+            .selected_project_filter
+            .or_else(|| st.director_board.as_ref().map(|b| b.id))
+            .unwrap_or(states[0].board.id);
+        Some(QueueSummary::from_board_states(
+            primary_id,
+            &states,
+            st.director_status.as_ref(),
+        ))
+    }
+
     pub(super) fn render_queue_chip(&self) {
-        let summary = self.state.borrow().queue_summary.clone();
+        let summary = {
+            let st = self.state.borrow();
+            Self::effective_queue_summary(&st)
+        };
         for cls in [
             "queue-running",
             "queue-stalled",
@@ -1075,16 +1132,31 @@ impl StudioWindow {
                 s.set_director_folded(false);
                 let (stalled_target, first_slug) = {
                     let st = s.state.borrow();
-                    let target = st.queue_summary.as_ref().and_then(|q| {
+                    let target = Self::effective_queue_summary(&st).and_then(|q| {
                         q.stalled_session
                             .as_ref()
                             .filter(|w| w.ticket_id > 0)
-                            .map(|w| (q.board_id, w.ticket_id))
+                            .map(|w| {
+                                (
+                                    if w.board_id > 0 {
+                                        w.board_id
+                                    } else {
+                                        q.board_id
+                                    },
+                                    w.ticket_id,
+                                )
+                            })
                             .or_else(|| {
-                                q.workers
-                                    .iter()
-                                    .find(|w| w.ticket_id > 0)
-                                    .map(|w| (q.board_id, w.ticket_id))
+                                q.workers.iter().find(|w| w.ticket_id > 0).map(|w| {
+                                    (
+                                        if w.board_id > 0 {
+                                            w.board_id
+                                        } else {
+                                            q.board_id
+                                        },
+                                        w.ticket_id,
+                                    )
+                                })
                             })
                     });
                     let slug = st.inbox.first().map(|i| i.slug.clone());
@@ -1236,6 +1308,21 @@ impl StudioWindow {
                     s.director.terminal.disconnect();
                     s.refresh_all();
                 });
+        }
+
+        // Director harness switch inside driver chip popover
+        for (btn, (id, _)) in self
+            .director
+            .harness_btns
+            .iter()
+            .zip(director_prefs::DRIVERS)
+        {
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.switch_director_agent(id);
+                }
+            });
         }
 
         // Director start / resume / pause buttons
@@ -1493,6 +1580,7 @@ impl StudioWindow {
                     }
                     s.root_stack.set_visible_child_name("studio");
                     s.sync_dropdowns();
+                    s.render_queue_chip();
                     s.render_tickets_list();
                     s.ensure_sse(board_ids);
                     s.refresh_director_and_inbox();
@@ -1575,6 +1663,7 @@ impl StudioWindow {
             let Some(s) = weak.upgrade() else { return };
             if let Ok(Ok(bs)) = res {
                 s.state.borrow_mut().board_states.insert(board_id, bs);
+                s.render_queue_chip();
                 s.render_tickets_list();
                 s.sync_ticket_view(false);
                 s.refresh_selected_file_ticket(board_id);
@@ -1585,14 +1674,16 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_director_and_inbox(self: &Rc<Self>) {
-        let (api, dir_id, queue_board_id) = {
+        let (api, dir_id, primary_queue_id, queue_board_ids, inbox_board_ids) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
             let Some(dir) = st.director_board.as_ref() else {
                 return;
             };
-            let qid = st.selected_project_filter.unwrap_or(dir.id);
-            (api, dir.id, qid)
+            let primary_qid = st.selected_project_filter.unwrap_or(dir.id);
+            let qids = Self::queue_board_ids(&st);
+            let iids = Self::inbox_board_ids(&st);
+            (api, dir.id, primary_qid, qids, iids)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -1601,20 +1692,41 @@ impl StudioWindow {
             let res = tokio
                 .spawn(async move {
                     let status = api.director_status(dir_id).await;
-                    let inbox = api.inbox(dir_id).await.unwrap_or_default();
-                    let queue = api.board_queue(queue_board_id).await.ok();
-                    (status, inbox, queue)
+                    let mut inbox = Vec::new();
+                    for bid in inbox_board_ids {
+                        if let Ok(mut items) = api.inbox(bid).await {
+                            for item in &mut items {
+                                item.board_id = bid;
+                            }
+                            inbox.extend(items);
+                        }
+                    }
+                    let mut queues = Vec::new();
+                    for bid in queue_board_ids {
+                        if let Ok(q) = api.board_queue(bid).await {
+                            queues.push(q);
+                        }
+                    }
+                    (status, inbox, queues)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((status_res, inbox, queue)) = res {
+            if let Ok((status_res, inbox, queues)) = res {
                 {
                     let mut st = s.state.borrow_mut();
                     if let Ok(status) = status_res {
                         st.director_status = Some(status);
                     }
                     st.inbox = inbox;
-                    st.queue_summary = queue;
+                    st.queue_summary = if queues.is_empty() {
+                        None
+                    } else {
+                        Some(QueueSummary::aggregate(
+                            primary_queue_id,
+                            &queues,
+                            st.director_status.as_ref(),
+                        ))
+                    };
                 }
                 s.render_queue_chip();
                 s.render_director();
