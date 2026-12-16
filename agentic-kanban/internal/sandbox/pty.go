@@ -22,9 +22,25 @@ type PTY struct {
 	closeOnce sync.Once
 }
 
+// ptyDefaults are the terminal capabilities advertised to processes started on
+// a PTY when the sandbox spec does not set them. kanban.service runs under
+// systemd without TERM or COLORTERM, so inheriting os.Environ() alone leaves
+// agent TUIs monochrome.
+var ptyDefaults = [][2]string{
+	{"TERM", "xterm-256color"},
+	{"COLORTERM", "truecolor"},
+}
+
 // StartPTY starts argv in the sandbox on a new pseudo-terminal.
 func (s *Sandbox) StartPTY(argv []string, dir string, extraEnv []string) (*PTY, error) {
-	cmd := s.Command(context.TODO(), argv, dir, extraEnv)
+	env := make([]string, 0, len(ptyDefaults)+len(extraEnv))
+	for _, kv := range ptyDefaults {
+		if _, set := s.Spec.Env[kv[0]]; !set {
+			env = append(env, kv[0]+"="+kv[1])
+		}
+	}
+	env = append(env, extraEnv...)
+	cmd := s.Command(context.TODO(), argv, dir, env)
 	// pty.Start makes the child a session leader with the terminal as its
 	// controlling terminal, which implies its own process group.
 	cmd.SysProcAttr = nil
