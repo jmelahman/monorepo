@@ -1,6 +1,6 @@
 use crate::api::{BoardState, Session, Ticket};
 use crate::protocol::{project_boards_for, project_label};
-use crate::ui::{clear_box, SelectedTicket, StudioWindow};
+use crate::ui::{clear_box, BoardCardKey, BoardColumnKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -110,39 +110,101 @@ pub fn build_board_view() -> BoardViewWidgets {
 
 impl StudioWindow {
     pub(super) fn render_board_view(self: &Rc<Self>) {
+        let column_keys: Vec<BoardColumnKey> = {
+            let st = self.state.borrow();
+            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let visible: Vec<_> = projects
+                .iter()
+                .filter(|b| {
+                    st.selected_project_filter
+                        .map(|fid| b.id == fid)
+                        .unwrap_or(true)
+                })
+                .collect();
+            let states: Vec<&BoardState> = visible
+                .iter()
+                .filter_map(|b| st.board_states.get(&b.id))
+                .collect();
+            let show_project = visible.len() > 1;
+            let labels: HashMap<i64, String> = visible
+                .iter()
+                .map(|b| (b.id, project_label(*b, st.director_board.as_ref())))
+                .collect();
+            let waiting: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
+            let sessions: HashMap<(i64, i64), (&BoardState, &Session)> = states
+                .iter()
+                .flat_map(|bs| {
+                    bs.sessions
+                        .iter()
+                        .map(move |s| ((bs.board.id, s.ticket_id), (*bs, s)))
+                })
+                .collect();
+            let selected = st.selected_ticket.clone();
+
+            merge_columns(&states)
+                .into_iter()
+                .map(|col| {
+                    let cards = col
+                        .tickets
+                        .into_iter()
+                        .map(|(board_id, ticket)| {
+                            let proj = labels.get(&board_id).filter(|_| show_project).cloned();
+                            let (badge_text, badge_class, badge_tooltip) = if waiting
+                                .contains(ticket.slug.as_str())
+                            {
+                                (
+                                    Some("waiting on you".to_string()),
+                                    Some("ticket-flag-waiting"),
+                                    Some("Needs your answer".to_string()),
+                                )
+                            } else if let Some((bs, sess)) = sessions.get(&(board_id, ticket.id)) {
+                                if matches!(
+                                    sess.status.as_str(),
+                                    "working" | "idle" | "awaiting_perm" | "starting"
+                                ) {
+                                    let tag = bs
+                                        .session_harness(sess)
+                                        .map(|h| format!("● {h}"))
+                                        .unwrap_or_else(|| format!("● {}", sess.status));
+                                    (Some(tag), Some("ticket-flag-session"), None)
+                                } else {
+                                    (None, None, None)
+                                }
+                            } else {
+                                (None, None, None)
+                            };
+                            let is_selected = selected.as_ref()
+                                == Some(&SelectedTicket {
+                                    board_id,
+                                    ticket_id: ticket.id,
+                                });
+                            BoardCardKey {
+                                board_id,
+                                ticket_id: ticket.id,
+                                title: ticket.title.clone(),
+                                project_label: proj,
+                                badge_text,
+                                badge_class,
+                                badge_tooltip,
+                                selected: is_selected,
+                            }
+                        })
+                        .collect();
+                    BoardColumnKey {
+                        name: col.name,
+                        cards,
+                    }
+                })
+                .collect()
+        };
+
+        if self.last_rendered_board.borrow().as_ref() == Some(&column_keys) {
+            return;
+        }
+        *self.last_rendered_board.borrow_mut() = Some(column_keys.clone());
         clear_box(&self.board_view.columns_box);
 
-        let st = self.state.borrow();
-        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
-        let visible: Vec<_> = projects
-            .iter()
-            .filter(|b| {
-                st.selected_project_filter
-                    .map(|fid| b.id == fid)
-                    .unwrap_or(true)
-            })
-            .collect();
-        let states: Vec<&BoardState> = visible
-            .iter()
-            .filter_map(|b| st.board_states.get(&b.id))
-            .collect();
-        let show_project = visible.len() > 1;
-        let labels: HashMap<i64, String> = visible
-            .iter()
-            .map(|b| (b.id, project_label(*b, st.director_board.as_ref())))
-            .collect();
-        let waiting: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
-        let sessions: HashMap<(i64, i64), (&BoardState, &Session)> = states
-            .iter()
-            .flat_map(|bs| {
-                bs.sessions
-                    .iter()
-                    .map(move |s| ((bs.board.id, s.ticket_id), (*bs, s)))
-            })
-            .collect();
-        let selected = st.selected_ticket.clone();
-
-        for col in merge_columns(&states) {
+        for col in column_keys {
             let column = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
                 .width_request(BOARD_COLUMN_WIDTH)
@@ -163,7 +225,7 @@ impl StudioWindow {
             );
             header.append(
                 &gtk4::Label::builder()
-                    .label(col.tickets.len().to_string())
+                    .label(col.cards.len().to_string())
                     .css_classes(["mono-tag"])
                     .build(),
             );
@@ -175,7 +237,7 @@ impl StudioWindow {
                 .css_classes(["board-column-cards"])
                 .build();
 
-            for (board_id, ticket) in &col.tickets {
+            for ticket in col.cards {
                 let card_box = gtk4::Box::builder()
                     .orientation(gtk4::Orientation::Vertical)
                     .spacing(6)
@@ -199,7 +261,7 @@ impl StudioWindow {
                     .build();
                 // The project name takes the row's free space (ellipsized only
                 // when a tag needs the room); otherwise a spacer right-aligns tags.
-                match labels.get(board_id).filter(|_| show_project) {
+                match ticket.project_label.as_deref() {
                     Some(label) => meta.append(
                         &gtk4::Label::builder()
                             .label(label)
@@ -211,30 +273,17 @@ impl StudioWindow {
                     ),
                     None => meta.append(&gtk4::Box::builder().hexpand(true).build()),
                 }
-                if waiting.contains(ticket.slug.as_str()) {
-                    meta.append(
-                        &gtk4::Label::builder()
-                            .label("waiting on you")
-                            .css_classes(["ticket-flag-waiting"])
-                            .tooltip_text("Needs your answer")
-                            .build(),
-                    );
-                } else if let Some((bs, sess)) = sessions.get(&(*board_id, ticket.id)) {
-                    if matches!(
-                        sess.status.as_str(),
-                        "working" | "idle" | "awaiting_perm" | "starting"
-                    ) {
-                        let tag = bs
-                            .session_harness(sess)
-                            .map(|h| format!("● {h}"))
-                            .unwrap_or_else(|| format!("● {}", sess.status));
-                        meta.append(
-                            &gtk4::Label::builder()
-                                .label(&tag)
-                                .css_classes(["ticket-flag-session"])
-                                .build(),
-                        );
+                if let (Some(text), Some(css_class)) =
+                    (ticket.badge_text.as_deref(), ticket.badge_class)
+                {
+                    let badge = gtk4::Label::builder()
+                        .label(text)
+                        .css_classes([css_class])
+                        .build();
+                    if let Some(tip) = ticket.badge_tooltip.as_deref() {
+                        badge.set_tooltip_text(Some(tip));
                     }
+                    meta.append(&badge);
                 }
                 card_box.append(&meta);
 
@@ -243,16 +292,11 @@ impl StudioWindow {
                     .css_classes(["board-card"])
                     .tooltip_text(&ticket.title)
                     .build();
-                if selected.as_ref()
-                    == Some(&SelectedTicket {
-                        board_id: *board_id,
-                        ticket_id: ticket.id,
-                    })
-                {
+                if ticket.selected {
                     card.add_css_class("board-card-selected");
                 }
                 let weak = Rc::downgrade(self);
-                let (bid, tid) = (*board_id, ticket.id);
+                let (bid, tid) = (ticket.board_id, ticket.ticket_id);
                 card.connect_clicked(move |_| {
                     if let Some(s) = weak.upgrade() {
                         s.open_ticket(bid, tid, None);

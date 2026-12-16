@@ -1,6 +1,6 @@
 use crate::api::{attachment_path, job_output_path, Job, Lab, LabParam, ProgressStill};
 use crate::protocol::{project_boards_for, project_label};
-use crate::ui::{clear_box, StudioWindow};
+use crate::ui::{clear_box, LabListItemKey, StudioWindow, TopView};
 use gtk4::glib;
 use gtk4::prelude::*;
 use serde_json::{Map, Value};
@@ -482,6 +482,9 @@ impl StudioWindow {
     }
 
     pub(super) fn render_labs_page(self: &Rc<Self>) {
+        if self.state.borrow().top_view != TopView::Labs {
+            return;
+        }
         let labs = self.visible_labs();
         if labs.is_empty() {
             self.labs.root.set_visible_child_name("empty");
@@ -510,62 +513,75 @@ impl StudioWindow {
             labs.iter().any(|bl| bl.board_id != first)
         };
 
-        // Render left sidebar list
-        clear_box(&self.labs.labs_list_box);
-        for bl in &labs {
-            let is_sel =
-                (bl.board_id, bl.lab.name.as_str()) == (active_key.0, active_key.1.as_str());
-            let item_box = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Vertical)
-                .spacing(2)
-                .build();
-            let name_text = if bl.lab.title.trim().is_empty() {
-                bl.lab.name.as_str()
-            } else {
-                bl.lab.title.as_str()
-            };
-            item_box.append(
-                &gtk4::Label::builder()
-                    .label(name_text)
-                    .halign(gtk4::Align::Start)
-                    .xalign(0.0)
-                    .ellipsize(gtk4::pango::EllipsizeMode::End)
-                    .build(),
-            );
-            if multi_board {
+        // Render left sidebar list only when items or selection changed
+        let list_key: (bool, Vec<LabListItemKey>) = (
+            multi_board,
+            labs.iter()
+                .map(|bl| LabListItemKey {
+                    board_id: bl.board_id,
+                    name: bl.lab.name.clone(),
+                    display_name: if bl.lab.title.trim().is_empty() {
+                        bl.lab.name.clone()
+                    } else {
+                        bl.lab.title.clone()
+                    },
+                    board_label: bl.board_label.clone(),
+                    selected: (bl.board_id, bl.lab.name.as_str())
+                        == (active_key.0, active_key.1.as_str()),
+                })
+                .collect(),
+        );
+        if self.last_rendered_labs_list.borrow().as_ref() != Some(&list_key) {
+            *self.last_rendered_labs_list.borrow_mut() = Some(list_key.clone());
+            clear_box(&self.labs.labs_list_box);
+            for item in &list_key.1 {
+                let item_box = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Vertical)
+                    .spacing(2)
+                    .build();
                 item_box.append(
                     &gtk4::Label::builder()
-                        .label(&bl.board_label)
-                        .css_classes(["mono-tag"])
+                        .label(&item.display_name)
                         .halign(gtk4::Align::Start)
                         .xalign(0.0)
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
-            }
-
-            let btn = gtk4::Button::builder()
-                .child(&item_box)
-                .css_classes(if is_sel {
-                    vec!["lab-item", "lab-item-selected"]
-                } else {
-                    vec!["lab-item"]
-                })
-                .build();
-            let weak = Rc::downgrade(self);
-            let target_key = (bl.board_id, bl.lab.name.clone());
-            btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    {
-                        let mut st = s.state.borrow_mut();
-                        st.labs_selected = Some(target_key.clone());
-                        st.lab_run_error = None;
-                    }
-                    s.render_labs_page();
-                    s.refresh_board_jobs(target_key.0);
+                if multi_board {
+                    item_box.append(
+                        &gtk4::Label::builder()
+                            .label(&item.board_label)
+                            .css_classes(["mono-tag"])
+                            .halign(gtk4::Align::Start)
+                            .xalign(0.0)
+                            .ellipsize(gtk4::pango::EllipsizeMode::End)
+                            .build(),
+                    );
                 }
-            });
-            self.labs.labs_list_box.append(&btn);
+
+                let btn = gtk4::Button::builder()
+                    .child(&item_box)
+                    .css_classes(if item.selected {
+                        vec!["lab-item", "lab-item-selected"]
+                    } else {
+                        vec!["lab-item"]
+                    })
+                    .build();
+                let weak = Rc::downgrade(self);
+                let target_key = (item.board_id, item.name.clone());
+                btn.connect_clicked(move |_| {
+                    if let Some(s) = weak.upgrade() {
+                        {
+                            let mut st = s.state.borrow_mut();
+                            st.labs_selected = Some(target_key.clone());
+                            st.lab_run_error = None;
+                        }
+                        s.render_labs_page();
+                        s.refresh_board_jobs(target_key.0);
+                    }
+                });
+                self.labs.labs_list_box.append(&btn);
+            }
         }
 
         let active = labs
@@ -648,9 +664,12 @@ impl StudioWindow {
             );
         } else {
             self.labs.baseline_badge.set_text("Baseline");
-            self.labs
-                .baseline_picture
-                .set_paintable(Option::<&gtk4::gdk::Paintable>::None);
+            self.labs.baseline_picture.set_widget_name("");
+            if self.labs.baseline_picture.paintable().is_some() {
+                self.labs
+                    .baseline_picture
+                    .set_paintable(Option::<&gtk4::gdk::Paintable>::None);
+            }
             self.labs
                 .baseline_empty_label
                 .set_text("No baseline still yet");
@@ -670,9 +689,12 @@ impl StudioWindow {
             );
         } else {
             self.labs.try_badge.set_text("Your last try");
-            self.labs
-                .try_picture
-                .set_paintable(Option::<&gtk4::gdk::Paintable>::None);
+            self.labs.try_picture.set_widget_name("");
+            if self.labs.try_picture.paintable().is_some() {
+                self.labs
+                    .try_picture
+                    .set_paintable(Option::<&gtk4::gdk::Paintable>::None);
+            }
             let hint = if job_active {
                 "Rendering…"
             } else {

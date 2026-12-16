@@ -31,10 +31,99 @@ use progress::{build_progress_page, ProgressWidgets};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use ticket::{build_ticket_pane, TicketWidgets};
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
+
+const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
+
+#[derive(Clone)]
+pub(super) enum ImageCacheEntry {
+    Loaded(gdk::Texture),
+    Failed {
+        message: &'static str,
+        failed_at: Instant,
+    },
+}
+
+pub(super) struct PendingImageTarget {
+    picture: glib::WeakRef<gtk4::Picture>,
+    empty_label: Option<glib::WeakRef<gtk4::Label>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BoardCardKey {
+    pub board_id: i64,
+    pub ticket_id: i64,
+    pub title: String,
+    pub project_label: Option<String>,
+    pub badge_text: Option<String>,
+    pub badge_class: Option<&'static str>,
+    pub badge_tooltip: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BoardColumnKey {
+    pub name: String,
+    pub cards: Vec<BoardCardKey>,
+}
+
+pub(super) type OverviewFiltersKey = (Vec<(Option<i64>, String)>, Option<i64>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OverviewTicketKey {
+    pub board_id: i64,
+    pub ticket_id: i64,
+    pub title: String,
+    pub badge_label: Option<String>,
+    pub badge_class: Option<&'static str>,
+    pub badge_tooltip: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OverviewColumnKey {
+    pub name: String,
+    pub tickets: Vec<OverviewTicketKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OverviewBoardKey {
+    pub label: String,
+    pub columns: Vec<OverviewColumnKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProgressThumbKey {
+    pub board_id: i64,
+    pub slug: String,
+    pub index: usize,
+    pub version: String,
+    pub title: String,
+    pub is_current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LabListItemKey {
+    pub board_id: i64,
+    pub name: String,
+    pub display_name: String,
+    pub board_label: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TicketInfoKey {
+    pub board_id: i64,
+    pub ticket_id: i64,
+    pub col_name: String,
+    pub slug: String,
+    pub session_line: Option<String>,
+    pub body_text: String,
+    pub notes: Vec<(String, String, String)>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SelectedTicket {
@@ -152,16 +241,26 @@ pub struct StudioWindow {
 
     // Sync guards & cached UI keys
     project_filter_ids: RefCell<Vec<Option<i64>>>,
+    project_filter_labels: RefCell<Vec<String>>,
     updating_filter: RefCell<bool>,
     director_board_ids: RefCell<Vec<i64>>,
+    director_board_labels: RefCell<Vec<String>>,
     updating_director_dropdown: RefCell<bool>,
     director_busy: Cell<bool>,
     last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>)>,
+    last_rendered_board: RefCell<Option<Vec<BoardColumnKey>>>,
+    last_rendered_overview_filters: RefCell<Option<OverviewFiltersKey>>,
+    last_rendered_overview: RefCell<Option<Vec<OverviewBoardKey>>>,
+    last_rendered_ticket_info: RefCell<Option<TicketInfoKey>>,
     progress_camera_keys: RefCell<Vec<String>>,
+    progress_camera_labels: RefCell<Vec<String>>,
     updating_progress_camera: RefCell<bool>,
     updating_progress_scrubber: RefCell<bool>,
+    last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
+    last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
     last_rendered_lab_params: RefCell<Option<(i64, String)>>,
-    image_cache: RefCell<HashMap<String, gdk::Texture>>,
+    image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
+    image_in_flight: RefCell<HashMap<String, Vec<PendingImageTarget>>>,
 }
 
 impl StudioWindow {
@@ -420,16 +519,26 @@ impl StudioWindow {
             director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
             project_filter_ids: RefCell::new(vec![None]),
+            project_filter_labels: RefCell::new(vec!["All projects".to_string()]),
             updating_filter: RefCell::new(false),
             director_board_ids: RefCell::new(Vec::new()),
+            director_board_labels: RefCell::new(Vec::new()),
             updating_director_dropdown: RefCell::new(false),
             director_busy: Cell::new(false),
             last_rendered_inbox: RefCell::new((None, Vec::new())),
+            last_rendered_board: RefCell::new(None),
+            last_rendered_overview_filters: RefCell::new(None),
+            last_rendered_overview: RefCell::new(None),
+            last_rendered_ticket_info: RefCell::new(None),
             progress_camera_keys: RefCell::new(Vec::new()),
+            progress_camera_labels: RefCell::new(Vec::new()),
             updating_progress_camera: RefCell::new(false),
             updating_progress_scrubber: RefCell::new(false),
+            last_rendered_progress_thumbs: RefCell::new(None),
+            last_rendered_labs_list: RefCell::new(None),
             last_rendered_lab_params: RefCell::new(None),
             image_cache: RefCell::new(HashMap::new()),
+            image_in_flight: RefCell::new(HashMap::new()),
         });
 
         studio.wire_actions(app);
@@ -533,7 +642,9 @@ impl StudioWindow {
                 self.render_labs_page();
                 self.refresh_progress_and_labs();
             }
-            TopView::Board => {}
+            TopView::Board => {
+                self.render_tickets_list();
+            }
         }
     }
 
@@ -558,6 +669,7 @@ impl StudioWindow {
         if was_fullscreen {
             self.set_director_fullscreen(false);
         }
+        self.render_tickets_list();
     }
 
     /// Updates the active project filter and keeps both the top-bar dropdown
@@ -586,11 +698,20 @@ impl StudioWindow {
         self.refresh_director_and_inbox();
     }
 
-    /// Re-renders everything built from the board data: the overview list
-    /// and the Board view.
+    /// Re-renders the currently visible board/overview view. Hidden tabs and
+    /// subviews are skipped until the user switches back to them.
     pub(super) fn render_tickets_list(self: &Rc<Self>) {
-        self.render_overview_list();
-        self.render_board_view();
+        let (top_view, main_view) = {
+            let st = self.state.borrow();
+            (st.top_view, st.main_view)
+        };
+        if top_view != TopView::Board {
+            return;
+        }
+        match main_view {
+            MainView::Board => self.render_board_view(),
+            MainView::Ticket => self.render_overview_list(),
+        }
     }
 
     /// Bottom height the director should have: remembered, or the default.
@@ -1215,6 +1336,14 @@ impl StudioWindow {
             st.lab_run_error = None;
         }
         self.image_cache.borrow_mut().clear();
+        self.image_in_flight.borrow_mut().clear();
+        *self.last_rendered_inbox.borrow_mut() = (None, Vec::new());
+        *self.last_rendered_board.borrow_mut() = None;
+        *self.last_rendered_overview_filters.borrow_mut() = None;
+        *self.last_rendered_overview.borrow_mut() = None;
+        *self.last_rendered_ticket_info.borrow_mut() = None;
+        *self.last_rendered_progress_thumbs.borrow_mut() = None;
+        *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
         self.director.terminal.disconnect();
         self.ticket.terminal.disconnect();
@@ -1473,78 +1602,185 @@ impl StudioWindow {
     }
 
     /// Loads an image from a server-relative path into `picture`, using an
-    /// in-memory `gdk::Texture` cache and ignoring stale async completions.
+    /// in-memory cache (including failed-fetch cooldown), deduplicating
+    /// in-flight requests and `GWeakRef` registrations, and ignoring stale
+    /// async completions.
     pub(super) fn load_image_into_picture(
         self: &Rc<Self>,
         path: &str,
         picture: &gtk4::Picture,
         empty_label: Option<&gtk4::Label>,
     ) {
-        picture.set_widget_name(path);
-        if let Some(tex) = self.image_cache.borrow().get(path).cloned() {
-            picture.set_paintable(Some(&tex));
+        // Fast path: picture is already displaying this exact path.
+        if picture.widget_name() == path && picture.paintable().is_some() {
             if let Some(lbl) = empty_label {
-                lbl.set_visible(false);
+                if lbl.is_visible() {
+                    lbl.set_visible(false);
+                }
             }
             return;
         }
-        picture.set_paintable(Option::<&gdk::Paintable>::None);
-        if let Some(lbl) = empty_label {
-            lbl.set_text("Loading…");
-            lbl.set_visible(true);
+        if picture.widget_name() != path {
+            picture.set_widget_name(path);
         }
+
+        if let Some(entry) = self.image_cache.borrow().get(path).cloned() {
+            match entry {
+                ImageCacheEntry::Loaded(tex) => {
+                    picture.set_paintable(Some(&tex));
+                    if let Some(lbl) = empty_label {
+                        if lbl.is_visible() {
+                            lbl.set_visible(false);
+                        }
+                    }
+                    return;
+                }
+                ImageCacheEntry::Failed { message, failed_at }
+                    if failed_at.elapsed() < IMAGE_RETRY_COOLDOWN =>
+                {
+                    if picture.paintable().is_some() {
+                        picture.set_paintable(Option::<&gdk::Paintable>::None);
+                    }
+                    if let Some(lbl) = empty_label {
+                        if lbl.text() != message {
+                            lbl.set_text(message);
+                        }
+                        if !lbl.is_visible() {
+                            lbl.set_visible(true);
+                        }
+                    }
+                    return;
+                }
+                ImageCacheEntry::Failed { .. } => {}
+            }
+        }
+
+        if picture.paintable().is_some() {
+            picture.set_paintable(Option::<&gdk::Paintable>::None);
+        }
+        if let Some(lbl) = empty_label {
+            if lbl.text() != "Loading…" {
+                lbl.set_text("Loading…");
+            }
+            if !lbl.is_visible() {
+                lbl.set_visible(true);
+            }
+        }
+
         let Some(api) = self.state.borrow().api.clone() else {
             return;
         };
+
+        // Deduplicate concurrent fetches for the same path and avoid stacking
+        // duplicate GWeakRefs on the same Picture / Label widgets.
+        {
+            let mut in_flight = self.image_in_flight.borrow_mut();
+            if let Some(waiters) = in_flight.get_mut(path) {
+                waiters.retain(|w| w.picture.upgrade().is_some());
+                let already_waiting = waiters
+                    .iter()
+                    .any(|w| w.picture.upgrade().as_ref() == Some(picture));
+                if !already_waiting {
+                    waiters.push(PendingImageTarget {
+                        picture: picture.downgrade(),
+                        empty_label: empty_label.map(|l| l.downgrade()),
+                    });
+                }
+                return;
+            }
+            in_flight.insert(
+                path.to_string(),
+                vec![PendingImageTarget {
+                    picture: picture.downgrade(),
+                    empty_label: empty_label.map(|l| l.downgrade()),
+                }],
+            );
+        }
+
         let req_path = path.to_string();
         let tokio = self.tokio.clone();
         let weak_self = Rc::downgrade(self);
-        let weak_pic = picture.downgrade();
-        let weak_lbl = empty_label.map(|l| l.downgrade());
         glib::MainContext::default().spawn_local(async move {
             let fetch_path = req_path.clone();
             let res = tokio
                 .spawn(async move { api.fetch_bytes(&fetch_path).await })
                 .await;
             let Some(s) = weak_self.upgrade() else { return };
-            let Some(pic) = weak_pic.upgrade() else {
-                return;
-            };
-            match res {
+            let waiters = s
+                .image_in_flight
+                .borrow_mut()
+                .remove(&req_path)
+                .unwrap_or_default();
+
+            let entry = match res {
                 Ok(Ok(bytes)) => {
                     let gbytes = glib::Bytes::from_owned(bytes);
                     match gdk::Texture::from_bytes(&gbytes) {
-                        Ok(tex) => {
-                            s.image_cache
-                                .borrow_mut()
-                                .insert(req_path.clone(), tex.clone());
-                            if pic.widget_name() == req_path {
-                                pic.set_paintable(Some(&tex));
-                                if let Some(lbl) = weak_lbl.and_then(|w| w.upgrade()) {
-                                    lbl.set_visible(false);
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            if pic.widget_name() == req_path {
-                                if let Some(lbl) = weak_lbl.and_then(|w| w.upgrade()) {
-                                    lbl.set_text("Unable to decode image");
-                                    lbl.set_visible(true);
-                                }
-                            }
-                        }
+                        Ok(tex) => ImageCacheEntry::Loaded(tex),
+                        Err(_) => ImageCacheEntry::Failed {
+                            message: "Unable to decode image",
+                            failed_at: Instant::now(),
+                        },
                     }
                 }
-                _ => {
-                    if pic.widget_name() == req_path {
-                        if let Some(lbl) = weak_lbl.and_then(|w| w.upgrade()) {
-                            lbl.set_text("Image unavailable");
+                _ => ImageCacheEntry::Failed {
+                    message: "Image unavailable",
+                    failed_at: Instant::now(),
+                },
+            };
+
+            s.image_cache
+                .borrow_mut()
+                .insert(req_path.clone(), entry.clone());
+
+            for target in waiters {
+                let Some(pic) = target.picture.upgrade() else {
+                    continue;
+                };
+                if pic.widget_name() != req_path {
+                    continue;
+                }
+                let lbl = target.empty_label.and_then(|w| w.upgrade());
+                match &entry {
+                    ImageCacheEntry::Loaded(tex) => {
+                        pic.set_paintable(Some(tex));
+                        if let Some(lbl) = lbl {
+                            lbl.set_visible(false);
+                        }
+                    }
+                    ImageCacheEntry::Failed { message, .. } => {
+                        if pic.paintable().is_some() {
+                            pic.set_paintable(Option::<&gdk::Paintable>::None);
+                        }
+                        if let Some(lbl) = lbl {
+                            lbl.set_text(message);
                             lbl.set_visible(true);
                         }
                     }
                 }
             }
         });
+    }
+}
+
+/// Replaces a `DropDown`'s `StringList` model only when its labels actually
+/// changed, and updates its selection only when needed. Repeatedly calling
+/// `DropDown::set_model(Some(&StringList::new(...)))` on every poll churns
+/// GTK4's internal selection/expression `GWeakRef`s on the long-lived widget.
+pub(super) fn sync_dropdown_model(
+    dropdown: &gtk4::DropDown,
+    cached_labels: &RefCell<Vec<String>>,
+    new_labels: Vec<String>,
+    selected_idx: u32,
+) {
+    let mut cached = cached_labels.borrow_mut();
+    if *cached != new_labels {
+        let refs: Vec<&str> = new_labels.iter().map(String::as_str).collect();
+        dropdown.set_model(Some(&gtk4::StringList::new(&refs)));
+        *cached = new_labels;
+    }
+    if dropdown.selected() != selected_idx {
+        dropdown.set_selected(selected_idx);
     }
 }
 

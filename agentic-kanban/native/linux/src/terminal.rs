@@ -338,7 +338,7 @@ fn rgba(c: Rgb) -> gdk::RGBA {
 }
 
 thread_local! {
-    static BACKGROUND_CSS: RefCell<Option<gtk4::CssProvider>> = const { RefCell::new(None) };
+    static BACKGROUND_CSS: RefCell<Option<(gtk4::CssProvider, String)>> = const { RefCell::new(None) };
 }
 
 /// Keeps the padded container around the VTE grid the same color as the
@@ -347,21 +347,24 @@ fn set_container_background(bg: Rgb) {
     let Some(display) = gdk::Display::default() else {
         return;
     };
+    let hex = bg.to_hex();
     BACKGROUND_CSS.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let provider = slot.get_or_insert_with(|| {
+        let (provider, last_hex) = slot.get_or_insert_with(|| {
             let p = gtk4::CssProvider::new();
             gtk4::style_context_add_provider_for_display(
                 &display,
                 &p,
                 gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             );
-            p
+            (p, String::new())
         });
-        let hex = bg.to_hex();
-        provider.load_from_string(&format!(
-            ".pty-terminal, .pty-terminal-director, .pty-terminal-ticket {{ background-color: {hex}; }}"
-        ));
+        if *last_hex != hex {
+            provider.load_from_string(&format!(
+                ".pty-terminal, .pty-terminal-director, .pty-terminal-ticket {{ background-color: {hex}; }}"
+            ));
+            *last_hex = hex;
+        }
     });
 }
 

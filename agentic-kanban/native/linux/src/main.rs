@@ -97,10 +97,16 @@ fn main() {
         gio::ApplicationFlags::FLAGS_NONE
     };
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .expect("create tokio runtime");
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("failed to create tokio runtime: {err}");
+            std::process::exit(1);
+        }
+    };
     let handle = rt.handle().clone();
 
     let app = gtk4::Application::builder()

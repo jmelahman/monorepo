@@ -1,6 +1,9 @@
 use crate::api::{Board, Column, Session, Ticket};
 use crate::protocol::{director_boards, project_boards_for, project_label};
-use crate::ui::{clear_box, SelectedTicket, StudioWindow};
+use crate::ui::{
+    clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
+    SelectedTicket, StudioWindow,
+};
 use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -211,10 +214,6 @@ impl StudioWindow {
         } else {
             dirs.iter().map(|b| b.name.clone()).collect()
         };
-        let dir_strs: Vec<&str> = dir_names.iter().map(String::as_str).collect();
-        self.director
-            .board_dropdown
-            .set_model(Some(&gtk4::StringList::new(&dir_strs)));
         let dir_ids: Vec<i64> = dirs.iter().map(|b| b.id).collect();
         let selected_dir_idx = st
             .director_board
@@ -222,9 +221,12 @@ impl StudioWindow {
             .and_then(|d| dir_ids.iter().position(|&id| id == d.id))
             .unwrap_or(0);
         *self.director_board_ids.borrow_mut() = dir_ids;
-        self.director
-            .board_dropdown
-            .set_selected(selected_dir_idx as u32);
+        sync_dropdown_model(
+            &self.director.board_dropdown,
+            &self.director_board_labels,
+            dir_names,
+            selected_dir_idx as u32,
+        );
         *self.updating_director_dropdown.borrow_mut() = false;
 
         // Project filter dropdown (top bar; shared by Board and Ticket views)
@@ -235,22 +237,21 @@ impl StudioWindow {
             filter_labels.push(project_label(b, st.director_board.as_ref()));
             filter_ids.push(Some(b.id));
         }
-        let filter_strs: Vec<&str> = filter_labels.iter().map(String::as_str).collect();
-        self.project_filter_dropdown
-            .set_model(Some(&gtk4::StringList::new(&filter_strs)));
         let selected_filter_idx = st
             .selected_project_filter
             .and_then(|fid| filter_ids.iter().position(|id| *id == Some(fid)))
             .unwrap_or(0);
         *self.project_filter_ids.borrow_mut() = filter_ids;
-        self.project_filter_dropdown
-            .set_selected(selected_filter_idx as u32);
+        sync_dropdown_model(
+            &self.project_filter_dropdown,
+            &self.project_filter_labels,
+            filter_labels,
+            selected_filter_idx as u32,
+        );
         *self.updating_filter.borrow_mut() = false;
     }
 
     pub(super) fn render_overview_filters(self: &Rc<Self>) {
-        clear_box(&self.overview.filter_box);
-
         let (items, selected_filter) = {
             let st = self.state.borrow();
             let projects = project_boards_for(&st.boards, st.director_board.as_ref());
@@ -264,6 +265,13 @@ impl StudioWindow {
                 .filter(|fid| projects.iter().any(|b| b.id == *fid));
             (items, active)
         };
+
+        let key = (items.clone(), selected_filter);
+        if self.last_rendered_overview_filters.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *self.last_rendered_overview_filters.borrow_mut() = Some(key);
+        clear_box(&self.overview.filter_box);
 
         for (filter_id, label) in items {
             let btn = gtk4::Button::builder()
@@ -286,23 +294,101 @@ impl StudioWindow {
 
     pub(super) fn render_overview_list(self: &Rc<Self>) {
         self.render_overview_filters();
+
+        let board_keys: Vec<OverviewBoardKey> = {
+            let st = self.state.borrow();
+            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let waiting_slugs: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
+            let selected = st.selected_ticket.clone();
+
+            let visible_boards: Vec<&Board> = projects
+                .iter()
+                .filter(|b| {
+                    st.selected_project_filter
+                        .map(|fid| b.id == fid)
+                        .unwrap_or(true)
+                })
+                .collect();
+
+            let mut out = Vec::with_capacity(visible_boards.len());
+            for board in visible_boards {
+                let label = project_label(board, st.director_board.as_ref()).to_uppercase();
+                let Some(bs) = st.board_states.get(&board.id) else {
+                    out.push(OverviewBoardKey {
+                        label,
+                        columns: Vec::new(),
+                    });
+                    continue;
+                };
+
+                let selected_col_id = selected
+                    .as_ref()
+                    .filter(|sel| sel.board_id == board.id)
+                    .and_then(|sel| {
+                        bs.tickets
+                            .iter()
+                            .find(|t| t.id == sel.ticket_id)
+                            .map(|t| t.column_id)
+                    });
+                let cols = order_overview_columns(&bs.columns, selected_col_id);
+                let session_by_ticket: HashMap<i64, &Session> =
+                    bs.sessions.iter().map(|s| (s.ticket_id, s)).collect();
+
+                let mut col_keys = Vec::new();
+                for col in cols {
+                    let mut tickets: Vec<&Ticket> = bs
+                        .tickets
+                        .iter()
+                        .filter(|t| t.column_id == col.id && t.archived_at.is_none())
+                        .collect();
+                    if tickets.is_empty() {
+                        continue;
+                    }
+                    tickets.sort_by_key(|t| t.position);
+
+                    let mut ticket_keys = Vec::with_capacity(tickets.len());
+                    for ticket in tickets {
+                        let is_waiting = waiting_slugs.contains(ticket.slug.as_str());
+                        let sess = session_by_ticket.get(&ticket.id).copied();
+                        let harness = sess.and_then(|s| bs.session_harness(s));
+                        let tag = ticket_status_tag(&col.name, is_waiting, sess, harness);
+                        let is_selected = selected.as_ref()
+                            == Some(&SelectedTicket {
+                                board_id: board.id,
+                                ticket_id: ticket.id,
+                            });
+                        ticket_keys.push(OverviewTicketKey {
+                            board_id: board.id,
+                            ticket_id: ticket.id,
+                            title: ticket.title.clone(),
+                            badge_label: tag.as_ref().map(|t| t.label.clone()),
+                            badge_class: tag.as_ref().map(|t| t.css_class),
+                            badge_tooltip: tag.and_then(|t| t.tooltip),
+                            selected: is_selected,
+                        });
+                    }
+
+                    col_keys.push(OverviewColumnKey {
+                        name: col.name.clone(),
+                        tickets: ticket_keys,
+                    });
+                }
+
+                out.push(OverviewBoardKey {
+                    label,
+                    columns: col_keys,
+                });
+            }
+            out
+        };
+
+        if self.last_rendered_overview.borrow().as_ref() == Some(&board_keys) {
+            return;
+        }
+        *self.last_rendered_overview.borrow_mut() = Some(board_keys.clone());
         clear_box(&self.overview.tickets_box);
 
-        let st = self.state.borrow();
-        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
-        let waiting_slugs: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
-        let selected = st.selected_ticket.clone();
-
-        let visible_boards: Vec<&Board> = projects
-            .iter()
-            .filter(|b| {
-                st.selected_project_filter
-                    .map(|fid| b.id == fid)
-                    .unwrap_or(true)
-            })
-            .collect();
-
-        if visible_boards.is_empty() {
+        if board_keys.is_empty() {
             let empty = gtk4::Label::builder()
                 .label("No boards found.")
                 .css_classes(["text-dim", "mono"])
@@ -312,58 +398,28 @@ impl StudioWindow {
             return;
         }
 
-        for board in visible_boards {
+        for board in board_keys {
             let group = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(0)
                 .build();
 
-            let label_text = project_label(board, st.director_board.as_ref()).to_uppercase();
             let board_hdr = gtk4::Label::builder()
-                .label(&label_text)
+                .label(&board.label)
                 .css_classes(["board-group-header"])
                 .halign(gtk4::Align::Start)
                 .build();
             group.append(&board_hdr);
 
-            let Some(bs) = st.board_states.get(&board.id) else {
-                self.overview.tickets_box.append(&group);
-                continue;
-            };
-
-            let selected_col_id = selected
-                .as_ref()
-                .filter(|sel| sel.board_id == board.id)
-                .and_then(|sel| {
-                    bs.tickets
-                        .iter()
-                        .find(|t| t.id == sel.ticket_id)
-                        .map(|t| t.column_id)
-                });
-            let cols = order_overview_columns(&bs.columns, selected_col_id);
-
-            let session_by_ticket: HashMap<i64, &Session> =
-                bs.sessions.iter().map(|s| (s.ticket_id, s)).collect();
-
-            for col in cols {
-                let mut tickets: Vec<&Ticket> = bs
-                    .tickets
-                    .iter()
-                    .filter(|t| t.column_id == col.id && t.archived_at.is_none())
-                    .collect();
-                if tickets.is_empty() {
-                    continue;
-                }
-                tickets.sort_by_key(|t| t.position);
-
+            for col in board.columns {
                 let col_lbl = gtk4::Label::builder()
-                    .label(format!("{}  {}", col.name, tickets.len()))
+                    .label(format!("{}  {}", col.name, col.tickets.len()))
                     .css_classes(["column-group-header"])
                     .halign(gtk4::Align::Start)
                     .build();
                 group.append(&col_lbl);
 
-                for ticket in tickets {
+                for ticket in col.tickets {
                     let row_box = gtk4::Box::builder()
                         .orientation(gtk4::Orientation::Horizontal)
                         .spacing(10)
@@ -378,17 +434,16 @@ impl StudioWindow {
                         .build();
                     row_box.append(&title_lbl);
 
-                    let is_waiting = waiting_slugs.contains(ticket.slug.as_str());
-                    let sess = session_by_ticket.get(&ticket.id).copied();
-                    let harness = sess.and_then(|s| bs.session_harness(s));
-                    if let Some(tag) = ticket_status_tag(&col.name, is_waiting, sess, harness) {
+                    if let (Some(label), Some(css_class)) =
+                        (ticket.badge_label.as_deref(), ticket.badge_class)
+                    {
                         let badge = gtk4::Label::builder()
-                            .label(&tag.label)
-                            .css_classes([tag.css_class])
+                            .label(label)
+                            .css_classes([css_class])
                             .halign(gtk4::Align::End)
                             .hexpand(false)
                             .build();
-                        if let Some(tip) = tag.tooltip.as_deref() {
+                        if let Some(tip) = ticket.badge_tooltip.as_deref() {
                             badge.set_tooltip_text(Some(tip));
                         }
                         row_box.append(&badge);
@@ -401,18 +456,13 @@ impl StudioWindow {
                         .tooltip_text(&ticket.title)
                         .build();
 
-                    if selected.as_ref()
-                        == Some(&SelectedTicket {
-                            board_id: board.id,
-                            ticket_id: ticket.id,
-                        })
-                    {
+                    if ticket.selected {
                         btn.add_css_class("ticket-row-selected");
                     }
 
                     let weak = Rc::downgrade(self);
-                    let bid = board.id;
-                    let tid = ticket.id;
+                    let bid = ticket.board_id;
+                    let tid = ticket.ticket_id;
                     btn.connect_clicked(move |_| {
                         if let Some(s) = weak.upgrade() {
                             s.open_ticket(bid, tid, None);

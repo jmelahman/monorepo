@@ -1,6 +1,6 @@
 use crate::api::{attachment_path, ProgressStill};
 use crate::protocol::project_boards_for;
-use crate::ui::StudioWindow;
+use crate::ui::{sync_dropdown_model, ProgressThumbKey, StudioWindow, TopView};
 use gtk4::prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -403,6 +403,9 @@ impl StudioWindow {
     }
 
     pub(super) fn render_progress_page(self: &Rc<Self>) {
+        if self.state.borrow().top_view != TopView::Progress {
+            return;
+        }
         let stills = self.visible_progress_stills();
         let groups = group_stills_by_caption(&stills);
         if groups.is_empty() {
@@ -424,22 +427,21 @@ impl StudioWindow {
             chosen
         };
 
-        // Sync camera dropdown
+        // Sync camera dropdown (only replace model when labels change)
         *self.updating_progress_camera.borrow_mut() = true;
         let labels: Vec<String> = groups
             .iter()
             .map(|g| format!("{} ({})", g.label, g.items.len()))
             .collect();
-        let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-        self.progress
-            .camera_dropdown
-            .set_model(Some(&gtk4::StringList::new(&label_refs)));
         let keys: Vec<String> = groups.iter().map(|g| g.key.clone()).collect();
         let active_group_idx = keys.iter().position(|k| k == &active_key).unwrap_or(0);
         *self.progress_camera_keys.borrow_mut() = keys;
-        self.progress
-            .camera_dropdown
-            .set_selected(active_group_idx as u32);
+        sync_dropdown_model(
+            &self.progress.camera_dropdown,
+            &self.progress_camera_labels,
+            labels,
+            active_group_idx as u32,
+        );
         self.progress.camera_dropdown.set_visible(groups.len() > 1);
         *self.updating_progress_camera.borrow_mut() = false;
 
@@ -489,14 +491,19 @@ impl StudioWindow {
             Some(&self.progress.stage_empty_label),
         );
 
-        // Sync scrubber
+        // Sync scrubber (avoid redundant adjustment/value churn)
         *self.updating_progress_scrubber.borrow_mut() = true;
         if items.len() > 1 {
             self.progress.scrubber_row.set_visible(true);
-            self.progress
-                .scrubber
-                .set_range(0.0, (items.len() - 1) as f64);
-            self.progress.scrubber.set_value(version_idx as f64);
+            let upper = (items.len() - 1) as f64;
+            let adj = self.progress.scrubber.adjustment();
+            if (adj.upper() - upper).abs() > f64::EPSILON || adj.lower().abs() > f64::EPSILON {
+                self.progress.scrubber.set_range(0.0, upper);
+            }
+            let target_val = version_idx as f64;
+            if (self.progress.scrubber.value() - target_val).abs() > f64::EPSILON {
+                self.progress.scrubber.set_value(target_val);
+            }
             self.progress.scrubber_count_label.set_text(&format!(
                 "{} / {}",
                 version_idx + 1,
@@ -507,15 +514,29 @@ impl StudioWindow {
         }
         *self.updating_progress_scrubber.borrow_mut() = false;
 
-        // Rebuild thumbnail strip
+        // Rebuild thumbnail strip only when items or active selection changed
+        let thumb_keys: Vec<ProgressThumbKey> = items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| ProgressThumbKey {
+                board_id: item.board_id,
+                slug: item.still.slug.clone(),
+                index: item.still.index,
+                version: version_label(&item.still, idx),
+                title: item.still.title.clone(),
+                is_current: idx == version_idx,
+            })
+            .collect();
+
+        if self.last_rendered_progress_thumbs.borrow().as_ref() == Some(&thumb_keys) {
+            return;
+        }
+        *self.last_rendered_progress_thumbs.borrow_mut() = Some(thumb_keys.clone());
         while let Some(child) = self.progress.thumbs_box.first_child() {
             self.progress.thumbs_box.remove(&child);
         }
 
-        for (idx, item) in items.iter().enumerate() {
-            let is_cur = idx == version_idx;
-            let thumb_v = version_label(&item.still, idx);
-
+        for (idx, item) in thumb_keys.iter().enumerate() {
             let card_box = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(0)
@@ -530,7 +551,7 @@ impl StudioWindow {
                 .build();
 
             let lbl = gtk4::Label::builder()
-                .label(&thumb_v)
+                .label(&item.version)
                 .css_classes(["mono", "progress-thumb-label"])
                 .halign(gtk4::Align::Start)
                 .xalign(0.0)
@@ -542,12 +563,12 @@ impl StudioWindow {
 
             let btn = gtk4::Button::builder()
                 .child(&card_box)
-                .css_classes(if is_cur {
+                .css_classes(if item.is_current {
                     vec!["progress-thumb", "progress-thumb-active"]
                 } else {
                     vec!["progress-thumb"]
                 })
-                .tooltip_text(format!("{} — {}", thumb_v, item.still.title))
+                .tooltip_text(format!("{} — {}", item.version, item.title))
                 .build();
 
             let weak = Rc::downgrade(self);
@@ -558,7 +579,7 @@ impl StudioWindow {
                 }
             });
 
-            let thumb_path = attachment_path(item.board_id, &item.still.slug, item.still.index);
+            let thumb_path = attachment_path(item.board_id, &item.slug, item.index);
             self.load_image_into_picture(&thumb_path, &pic, None);
 
             self.progress.thumbs_box.append(&btn);

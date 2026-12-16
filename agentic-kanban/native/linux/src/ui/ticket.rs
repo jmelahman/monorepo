@@ -1,7 +1,7 @@
 use crate::api::Session;
 use crate::protocol::project_label;
 use crate::terminal::PtyTerminalWidget;
-use crate::ui::{clear_box, MainView, SelectedTicket, StudioWindow, TicketTab};
+use crate::ui::{clear_box, MainView, SelectedTicket, StudioWindow, TicketInfoKey, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::rc::Rc;
@@ -491,46 +491,102 @@ impl StudioWindow {
     }
 
     pub(super) fn render_ticket_info(&self) {
+        let key: Option<TicketInfoKey> = {
+            let st = self.state.borrow();
+            let Some(sel) = st.selected_ticket.as_ref() else {
+                *self.last_rendered_ticket_info.borrow_mut() = None;
+                clear_box(&self.ticket.info_box);
+                return;
+            };
+            let Some(bs) = st.board_states.get(&sel.board_id) else {
+                *self.last_rendered_ticket_info.borrow_mut() = None;
+                clear_box(&self.ticket.info_box);
+                return;
+            };
+            let Some(ticket) = bs.tickets.iter().find(|t| t.id == sel.ticket_id) else {
+                *self.last_rendered_ticket_info.borrow_mut() = None;
+                clear_box(&self.ticket.info_box);
+                return;
+            };
+            let col_name = bs
+                .columns
+                .iter()
+                .find(|c| c.id == ticket.column_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "Unknown".to_string());
+
+            let session_line = bs
+                .sessions
+                .iter()
+                .find(|s| s.ticket_id == sel.ticket_id)
+                .map(|sess| {
+                    let mut parts = vec![format!("Session: {}", sess.status)];
+                    if let Some(h) = sess.harness.as_deref().filter(|s| !s.is_empty()) {
+                        parts.push(format!("Harness: {h}"));
+                    }
+                    if !sess.branch_name.is_empty() {
+                        parts.push(format!("Branch: {}", sess.branch_name));
+                    }
+                    if !sess.worktree_path.is_empty() {
+                        parts.push(format!("Worktree: {}", sess.worktree_path));
+                    }
+                    parts.join("   ·   ")
+                });
+
+            let body_text = st
+                .selected_file_ticket
+                .as_ref()
+                .and_then(|ft| ft.body.as_deref())
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or(ticket.body.as_str())
+                .trim()
+                .to_string();
+
+            let notes = st
+                .selected_file_ticket
+                .as_ref()
+                .map(|ft| {
+                    ft.notes
+                        .iter()
+                        .map(|n| (n.author.clone(), n.at.clone(), n.text.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            Some(TicketInfoKey {
+                board_id: sel.board_id,
+                ticket_id: sel.ticket_id,
+                col_name,
+                slug: ticket.slug.clone(),
+                session_line,
+                body_text,
+                notes,
+            })
+        };
+
+        let Some(info) = key else {
+            return;
+        };
+        if self.last_rendered_ticket_info.borrow().as_ref() == Some(&info) {
+            return;
+        }
+        *self.last_rendered_ticket_info.borrow_mut() = Some(info.clone());
         clear_box(&self.ticket.info_box);
 
-        let st = self.state.borrow();
-        let Some(sel) = st.selected_ticket.as_ref() else {
-            return;
-        };
-        let Some(bs) = st.board_states.get(&sel.board_id) else {
-            return;
-        };
-        let Some(ticket) = bs.tickets.iter().find(|t| t.id == sel.ticket_id) else {
-            return;
-        };
-        let col_name = bs
-            .columns
-            .iter()
-            .find(|c| c.id == ticket.column_id)
-            .map(|c| c.name.as_str())
-            .unwrap_or("Unknown");
-
         let meta_lbl = gtk4::Label::builder()
-            .label(format!("Column: {col_name}   ·   Slug: {}", ticket.slug))
+            .label(format!(
+                "Column: {}   ·   Slug: {}",
+                info.col_name, info.slug
+            ))
             .css_classes(["mono-tag"])
             .halign(gtk4::Align::Start)
             .selectable(true)
             .build();
         self.ticket.info_box.append(&meta_lbl);
 
-        if let Some(sess) = bs.sessions.iter().find(|s| s.ticket_id == sel.ticket_id) {
-            let mut parts = vec![format!("Session: {}", sess.status)];
-            if let Some(h) = sess.harness.as_deref().filter(|s| !s.is_empty()) {
-                parts.push(format!("Harness: {h}"));
-            }
-            if !sess.branch_name.is_empty() {
-                parts.push(format!("Branch: {}", sess.branch_name));
-            }
-            if !sess.worktree_path.is_empty() {
-                parts.push(format!("Worktree: {}", sess.worktree_path));
-            }
+        if let Some(sess_text) = info.session_line.as_deref() {
             let sess_lbl = gtk4::Label::builder()
-                .label(parts.join("   ·   "))
+                .label(sess_text)
                 .css_classes(["mono-tag"])
                 .halign(gtk4::Align::Start)
                 .wrap(true)
@@ -540,14 +596,7 @@ impl StudioWindow {
             self.ticket.info_box.append(&sess_lbl);
         }
 
-        let body_text = st
-            .selected_file_ticket
-            .as_ref()
-            .and_then(|ft| ft.body.as_deref())
-            .filter(|b| !b.trim().is_empty())
-            .unwrap_or(ticket.body.as_str());
-
-        if !body_text.trim().is_empty() {
+        if !info.body_text.is_empty() {
             let body_hdr = gtk4::Label::builder()
                 .label("DESCRIPTION")
                 .css_classes(["section-label"])
@@ -555,7 +604,7 @@ impl StudioWindow {
                 .margin_top(6)
                 .build();
             let body_lbl = gtk4::Label::builder()
-                .label(body_text.trim())
+                .label(&info.body_text)
                 .css_classes(["text-term"])
                 .halign(gtk4::Align::Start)
                 .wrap(true)
@@ -566,39 +615,37 @@ impl StudioWindow {
             self.ticket.info_box.append(&body_lbl);
         }
 
-        if let Some(ft) = st.selected_file_ticket.as_ref() {
-            if !ft.notes.is_empty() {
-                let notes_hdr = gtk4::Label::builder()
-                    .label(format!("NOTES ({})", ft.notes.len()))
-                    .css_classes(["section-label"])
-                    .halign(gtk4::Align::Start)
-                    .margin_top(8)
-                    .build();
-                self.ticket.info_box.append(&notes_hdr);
+        if !info.notes.is_empty() {
+            let notes_hdr = gtk4::Label::builder()
+                .label(format!("NOTES ({})", info.notes.len()))
+                .css_classes(["section-label"])
+                .halign(gtk4::Align::Start)
+                .margin_top(8)
+                .build();
+            self.ticket.info_box.append(&notes_hdr);
 
-                for note in &ft.notes {
-                    let note_card = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Vertical)
-                        .spacing(4)
-                        .css_classes(["ticket-note-card"])
-                        .build();
-                    let who = gtk4::Label::builder()
-                        .label(format!("{} · {}", note.author, note.at))
-                        .css_classes(["mono-tag"])
-                        .halign(gtk4::Align::Start)
-                        .build();
-                    let text = gtk4::Label::builder()
-                        .label(&note.text)
-                        .css_classes(["text-term"])
-                        .halign(gtk4::Align::Start)
-                        .wrap(true)
-                        .xalign(0.0)
-                        .selectable(true)
-                        .build();
-                    note_card.append(&who);
-                    note_card.append(&text);
-                    self.ticket.info_box.append(&note_card);
-                }
+            for (author, at, text_str) in &info.notes {
+                let note_card = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Vertical)
+                    .spacing(4)
+                    .css_classes(["ticket-note-card"])
+                    .build();
+                let who = gtk4::Label::builder()
+                    .label(format!("{author} · {at}"))
+                    .css_classes(["mono-tag"])
+                    .halign(gtk4::Align::Start)
+                    .build();
+                let text = gtk4::Label::builder()
+                    .label(text_str)
+                    .css_classes(["text-term"])
+                    .halign(gtk4::Align::Start)
+                    .wrap(true)
+                    .xalign(0.0)
+                    .selectable(true)
+                    .build();
+                note_card.append(&who);
+                note_card.append(&text);
+                self.ticket.info_box.append(&note_card);
             }
         }
     }
