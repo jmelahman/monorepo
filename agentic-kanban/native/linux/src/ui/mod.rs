@@ -1,6 +1,7 @@
 mod board;
 mod dialogs;
 mod director;
+mod director_prefs;
 mod labs;
 mod overview;
 mod progress;
@@ -21,6 +22,7 @@ use dialogs::{
 use director::{
     build_director_pane, clamp_director_height, DirectorWidgets, DIRECTOR_DEFAULT_HEIGHT,
 };
+use director_prefs::{build_brief_editor, BriefEditor, DirectorPrefs};
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -28,7 +30,7 @@ use gtk4::prelude::*;
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets};
 use progress::{build_progress_page, ProgressWidgets};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -222,6 +224,9 @@ pub struct StudioWindow {
     view_stack: gtk4::Stack,
     offline: OfflineWidgets,
     settings: SettingsOverlay,
+    /// The Settings overlay's Director section, once built.
+    director_prefs: OnceCell<DirectorPrefs>,
+    brief_editor: BriefEditor,
 
     // Studio shell: main section (board | overview + ticket) over the director
     main_stack: gtk4::Stack,
@@ -453,6 +458,8 @@ impl StudioWindow {
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&main_vbox));
         overlay.add_overlay(&settings.backdrop);
+        let brief_editor = build_brief_editor();
+        overlay.add_overlay(&brief_editor.backdrop);
         overlay.add_css_class("studio-root");
 
         window.set_child(Some(&overlay));
@@ -507,6 +514,8 @@ impl StudioWindow {
             view_stack,
             offline,
             settings,
+            director_prefs: OnceCell::new(),
+            brief_editor,
             main_stack,
             studio_paned,
             board_view,
@@ -543,6 +552,7 @@ impl StudioWindow {
 
         studio.wire_actions(app);
         studio.wire_signals(setup);
+        studio.build_director_settings();
         studio.build_terminal_section();
         studio.apply_terminal_settings();
         studio.wire_director_divider();
@@ -944,6 +954,10 @@ impl StudioWindow {
             key_ctrl.connect_key_pressed(move |_, key, _, _| {
                 if key == gdk::Key::Escape {
                     if let Some(s) = weak.upgrade() {
+                        if s.brief_editor_open() {
+                            s.close_brief_editor();
+                            return glib::Propagation::Stop;
+                        }
                         if s.settings.backdrop.is_visible() {
                             s.hide_settings();
                             return glib::Propagation::Stop;
@@ -1294,11 +1308,13 @@ impl StudioWindow {
             .unwrap_or_else(|| SUGGESTED_LOCAL_URL.to_string());
         self.settings.server_entry.set_text(&current);
         self.settings.error_label.set_visible(false);
+        self.render_director_settings();
         self.settings.backdrop.set_visible(true);
         self.settings.server_entry.grab_focus();
     }
 
     fn hide_settings(&self) {
+        self.close_brief_editor();
         self.settings.backdrop.set_visible(false);
     }
 

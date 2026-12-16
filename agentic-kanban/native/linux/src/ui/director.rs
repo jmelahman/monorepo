@@ -537,6 +537,8 @@ impl StudioWindow {
             "Start Director"
         });
 
+        self.render_director_settings();
+
         let workers = status.as_ref().map(|s| s.workers.as_slice()).unwrap_or(&[]);
         let state_text = director_state_text(running, paused, busy, workers.len());
         self.director.header_state_label.set_text(&state_text);

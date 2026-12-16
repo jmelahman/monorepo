@@ -944,3 +944,62 @@ scale.studio-scale slider:hover {
   background-color: #ffffff;
   border-color: #a1a1aa;
 }
+
+/* Settings overlay: Director section */
+.studio-btn.studio-btn-on {
+  color: #0a0a0a;
+  background-color: #f4f4f5;
+  border-color: #f4f4f5;
+  font-weight: 500;
+}
+
+.studio-btn.studio-btn-on:hover {
+  background-color: #ffffff;
+}
+
+.settings-sub {
+  font-size: 12px;
+}
+
+.settings-path,
+.settings-board-name {
+  font-size: 12px;
+}
+
+.studio-check {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 13px;
+  color: #d4d4d8;
+}
+
+.studio-check check {
+  background-color: #0b0b0b;
+  background-image: none;
+  border: 1px solid #4a4a4a;
+  border-radius: 0;
+  color: #0a0a0a;
+}
+
+.studio-check check:checked {
+  background-color: #f4f4f5;
+  border-color: #f4f4f5;
+}
+
+scale.studio-scale value {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+.brief-scroller {
+  border: 1px solid #4a4a4a;
+  background-color: #000000;
+}
+
+.brief-text,
+.brief-text text {
+  background-color: #000000;
+  color: #ffffff;
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 13px;
+}

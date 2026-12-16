@@ -246,14 +246,75 @@ impl QueueSummary {
     }
 }
 
+/// The director settings in the board's `.board/board.json`, defaults filled in.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct DirectorLimits {
+    /// `"interactive"` or `"operator"`.
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub max_sessions: i64,
+    #[serde(default)]
+    pub max_jobs_per_hour: i64,
+    /// The harness every worker runs; empty lets the director pick.
+    #[serde(default)]
+    pub worker_harness: String,
+    /// What the director may not do on its own: `workers`, `jobs`, `land`.
+    #[serde(default)]
+    pub forbid: Vec<String>,
+}
+
+impl DirectorLimits {
+    pub fn operator(&self) -> bool {
+        self.mode == "operator"
+    }
+
+    pub fn may(&self, act: &str) -> bool {
+        !self.forbid.iter().any(|f| f == act)
+    }
+}
+
+/// A change to the director settings; `None` fields are left as they are.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct DirectorSettingsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_jobs_per_hour: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forbid: Option<Vec<String>>,
+}
+
+/// The director's brief, `.board/director.md`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct DirectorBrief {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub exists: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct DirectorStatus {
+    #[serde(default)]
+    pub enabled: bool,
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
     pub running: bool,
     #[serde(default)]
     pub agent: Option<String>,
+    /// Whether `.board/director.md` exists.
+    #[serde(default)]
+    pub brief: bool,
+    #[serde(default)]
+    pub limits: DirectorLimits,
     #[serde(default)]
     pub workers: Vec<DirectorWorker>,
 }
@@ -479,6 +540,50 @@ impl ApiClient {
             .await
     }
 
+    pub async fn set_director_agent(
+        &self,
+        board_id: i64,
+        agent: &str,
+    ) -> Result<DirectorStatus, String> {
+        self.send_json(
+            reqwest::Method::POST,
+            &format!("/api/boards/{board_id}/director/agent"),
+            &serde_json::json!({ "agent": agent }),
+        )
+        .await
+    }
+
+    pub async fn patch_director_settings(
+        &self,
+        board_id: i64,
+        patch: &DirectorSettingsPatch,
+    ) -> Result<DirectorStatus, String> {
+        self.send_json(
+            reqwest::Method::PATCH,
+            &format!("/api/boards/{board_id}/director/limits"),
+            patch,
+        )
+        .await
+    }
+
+    pub async fn director_brief(&self, board_id: i64) -> Result<DirectorBrief, String> {
+        self.get_json(&format!("/api/boards/{board_id}/director/brief"))
+            .await
+    }
+
+    pub async fn put_director_brief(
+        &self,
+        board_id: i64,
+        text: &str,
+    ) -> Result<DirectorBrief, String> {
+        self.send_json(
+            reqwest::Method::PUT,
+            &format!("/api/boards/{board_id}/director/brief"),
+            &serde_json::json!({ "text": text }),
+        )
+        .await
+    }
+
     pub async fn inbox(&self, board_id: i64) -> Result<Vec<InboxItem>, String> {
         let resp = self
             .http
@@ -650,6 +755,22 @@ impl ApiClient {
         Self::parse_json(resp).await
     }
 
+    async fn send_json<T: for<'de> Deserialize<'de>, B: Serialize + ?Sized>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T, String> {
+        let resp = self
+            .http
+            .request(method.clone(), self.url(path))
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| format!("{method} {path}: {e}"))?;
+        Self::parse_json(resp).await
+    }
+
     async fn parse_json<T: for<'de> Deserialize<'de>>(
         resp: reqwest::Response,
     ) -> Result<T, String> {
@@ -766,6 +887,35 @@ mod tests {
             serde_json::from_str(r#"{"running":false,"paused":true,"agent":"  "}"#)
                 .expect("parse blank agent");
         assert_eq!(blank_agent.agent_label(), "agy");
+    }
+
+    #[test]
+    fn director_status_parses_limits_and_brief() {
+        let st: DirectorStatus = serde_json::from_str(
+            r#"{"enabled":true,"running":true,"brief":true,
+                "limits":{"mode":"operator","max_sessions":4,"max_jobs_per_hour":6,
+                          "worker_harness":"claude","forbid":["land"],"allowed_tools":["Read"]}}"#,
+        )
+        .unwrap();
+        assert!(st.enabled && st.brief);
+        assert!(st.limits.operator());
+        assert_eq!(st.limits.max_sessions, 4);
+        assert_eq!(st.limits.worker_harness, "claude");
+        assert!(st.limits.may("workers"));
+        assert!(!st.limits.may("land"));
+    }
+
+    #[test]
+    fn settings_patch_sends_only_set_fields() {
+        let patch = DirectorSettingsPatch {
+            max_sessions: Some(3),
+            worker_harness: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&patch).unwrap(),
+            r#"{"max_sessions":3,"worker_harness":""}"#
+        );
     }
 
     #[test]

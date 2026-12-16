@@ -151,6 +151,8 @@ pub struct SettingsOverlay {
     pub close_btn: gtk4::Button,
     /// Filled by `StudioWindow::build_terminal_section`.
     pub terminal_box: gtk4::Box,
+    /// Filled by `StudioWindow::build_director_settings`.
+    pub director_box: gtk4::Box,
 }
 
 pub fn build_settings_overlay() -> SettingsOverlay {
@@ -256,19 +258,45 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .build();
     footer.append(&save_btn);
 
-    panel.append(&hdr);
-    panel.append(&url_label);
-    panel.append(&server_entry);
-    panel.append(&quick_box);
-    panel.append(&error_label);
-    panel.append(&footer);
+    // Director first, as in the mockup; then the connection and terminal.
+    let body = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
+        .build();
+    let director_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
+        .build();
+    body.append(&director_box);
+
+    let server_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(10)
+        .css_classes(["settings-section"])
+        .build();
+    server_box.append(&url_label);
+    server_box.append(&server_entry);
+    server_box.append(&quick_box);
+    server_box.append(&error_label);
+    server_box.append(&footer);
+    body.append(&server_box);
 
     let terminal_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
         .css_classes(["settings-section"])
         .build();
-    panel.append(&terminal_box);
+    body.append(&terminal_box);
+
+    let scroller = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(720)
+        .child(&body)
+        .build();
+
+    panel.append(&hdr);
+    panel.append(&scroller);
 
     center.append(&panel);
     backdrop.append(&center);
@@ -280,5 +308,6 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         save_btn,
         close_btn,
         terminal_box,
+        director_box,
     }
 }
