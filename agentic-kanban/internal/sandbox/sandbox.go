@@ -61,6 +61,13 @@ var DefaultHomeBinds = []string{
 	".claude",
 	".gemini",
 	".codex",
+	// OpenCode keeps its credentials, sessions database and logs in its
+	// data dir and its model and prompt history in its state dir, and
+	// writes both on every start. Its config dir (~/.config/opencode) is
+	// only read, so it stays read-only.
+	// See REGRESSIONS.md: "OpenCode workers must run --standalone".
+	".local/share/opencode",
+	".local/state/opencode",
 	".cache",
 	"go",
 	".npm",

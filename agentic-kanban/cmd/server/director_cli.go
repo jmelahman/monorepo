@@ -321,7 +321,7 @@ director.harness_limits how many run each harness; a full cap is refused
 	run.Flags().StringVar(&runTicket, "ticket", "", "Ticket slug or id (required)")
 	run.Flags().StringVar(&runPrompt, "prompt", "", "What to tell the agent")
 	run.Flags().BoolVar(&runPromptStdin, "prompt-stdin", false, "Read the prompt from stdin")
-	run.Flags().StringVar(&runHarness, "harness", "", "Harness the worker runs, such as claude or agy (default: the session's current one)")
+	run.Flags().StringVar(&runHarness, "harness", "", "Harness the worker runs, such as claude, agy or opencode (default: the session's current one)")
 	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
 	_ = run.MarkFlagRequired("ticket")
 

@@ -123,8 +123,11 @@ function formatWorkerLine(
   slug?: string,
 ): string {
   const h = (session?.harness ?? "").toLowerCase();
-  const driver =
-    h.includes("agy") || h.includes("antigravity") ? "Antigravity · Gemini" : "Claude Code";
+  const driver = h.includes("opencode")
+    ? "OpenCode"
+    : h.includes("agy") || h.includes("antigravity")
+      ? "Antigravity · Gemini"
+      : "Claude Code";
   const rawPath = session?.worktree_path ?? "";
   const displayPath = rawPath
     ? rawPath.replace(/^\/home\/[^/]+/, "~")

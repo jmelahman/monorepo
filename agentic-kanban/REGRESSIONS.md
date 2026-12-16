@@ -301,3 +301,18 @@ is internal and kept out of the published `docs/` site.
   text sits well above the last few "lines" `screenTailLines` returns:
   `promptTailLines` must cover it. `testdata/agy-run-command-prompt.raw` is a
   real capture; re-capture it when agy's dialog changes.
+
+### OpenCode workers must run --standalone
+
+- Without `--standalone`, `opencode` attaches to (or starts) a background
+  server shared by every OpenCode client on the host. That server runs the
+  agent's tools, so a worker's shell commands and file edits would run
+  outside its bwrap sandbox, with the host's view of the filesystem. Keep
+  `--standalone` in the harness's `PTYCommand` (`internal/harness`), so each
+  worker runs a private server inside its own sandbox.
+- OpenCode writes its log and database into `~/.local/share/opencode` on
+  start and dies with `EROFS` when that dir is read-only, so it is a
+  read-write home bind in `sandbox.DefaultHomeBinds`, as is
+  `~/.local/state/opencode`.
+- OpenCode loads a plugin only from a package directory: a lone `.js` path in
+  `plugins` is dropped with "configured plugin path must be a directory".

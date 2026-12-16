@@ -435,7 +435,11 @@ func mergeEnv(base, protect map[string]string) map[string]string {
 // CLIs' state under $HOME and whatever [sandbox].binds adds. Everything else
 // is read-only.
 func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Session, paths ResolvedPaths, projectRoot string) sandbox.Spec {
-	cfg := sandboxConfig(paths, sess.WorktreePath, projectRoot)
+	file := boardConfig(paths, sess.WorktreePath, projectRoot)
+	cfg := file.Sandbox
+	if cfg == nil {
+		cfg = &kanbantoml.SandboxSection{}
+	}
 	spec := sandbox.Spec{Dir: projectRoot, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
@@ -472,6 +476,9 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 			env["CLAUDE_CONFIG_DIR"] = dir
 		}
 	}
+	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
+		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
+	}
 	if board != nil {
 		if vars, err := m.store.GetBoardEnvVars(ctx, board.ID); err != nil {
 			log.Printf("session %d: load board %d env vars: %v", sess.ID, board.ID, err)
@@ -495,20 +502,34 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	return spec
 }
 
-// sandboxConfig reads the [sandbox] section that confines a session. It
+// boardConfig reads the .kanban.toml a session's sandbox is built from. It
 // comes from the board's own checkout, not the session's worktree: the
 // session can write its worktree, and a [sandbox] it wrote there could turn
 // the sandbox off or bind any host path on its next start. Boards without a
 // repo have nothing else to read.
-func sandboxConfig(paths ResolvedPaths, worktree, projectRoot string) *kanbantoml.SandboxSection {
+func boardConfig(paths ResolvedPaths, worktree, projectRoot string) kanbantoml.File {
 	root, project := worktree, projectRoot
 	if paths.HasRepo {
 		root, project = paths.RepoPath, paths.ProjectRoot(paths.RepoPath)
 	}
-	if cfg := kanbantoml.LoadFrom(root, project).Sandbox; cfg != nil {
-		return cfg
+	return kanbantoml.LoadFrom(root, project)
+}
+
+// opencodeConfig is the OPENCODE_CONFIG_CONTENT every session gets, so an
+// OpenCode worker runs [harness].opencode_model and reports its activity.
+// The plugin lives under ~/.cache, which sessions can read; a write failure
+// only costs the activity reports.
+func opencodeConfig(home string, h *kanbantoml.HarnessSection) string {
+	model := ""
+	if h != nil && h.OpencodeModel != nil {
+		model = *h.OpencodeModel
 	}
-	return &kanbantoml.SandboxSection{}
+	dir := filepath.Join(home, ".cache", "kanban", "opencode-plugin")
+	if err := harness.WriteOpencodePlugin(dir); err != nil {
+		log.Printf("write opencode plugin: %v", err)
+		dir = ""
+	}
+	return harness.OpencodeConfig(model, dir)
 }
 
 // expandPath expands a leading ~ and $VARS in a path from .kanban.toml.

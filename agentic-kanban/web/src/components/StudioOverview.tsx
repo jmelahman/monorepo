@@ -36,6 +36,7 @@ function orderColumns(columns: Column[]): Column[] {
 
 function formatDriverFlag(harness?: string): string {
   const h = (harness ?? "").toLowerCase();
+  if (h.includes("opencode")) return "● opencode";
   if (h.includes("agy") || h.includes("antigravity")) return "● antigravity";
   return "● claude";
 }

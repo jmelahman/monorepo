@@ -42,6 +42,10 @@ type BoardSection struct {
 
 type HarnessSection struct {
 	ID *string `toml:"id"`
+	// OpencodeModel is the provider/model OpenCode workers run, such as
+	// "opencode-go/deepseek-v4.1-flash" (harness.OpencodeDefaultModel when
+	// unset).
+	OpencodeModel *string `toml:"opencode_model"`
 }
 
 type WorktreesSection struct {
@@ -429,9 +433,15 @@ func mergeErrors(p, u *ErrorsSection) *ErrorsSection {
 }
 
 func mergeHarness(p, u *HarnessSection) *HarnessSection {
-	return mergeSinglePtrField(p, u, (*string)(nil),
+	out := mergeSinglePtrField(p, u, (*string)(nil),
 		func(s *HarnessSection) *string { return s.ID },
 		func(s *HarnessSection, v *string) { s.ID = v })
+	if model := mergeSinglePtrField(p, u, (*string)(nil),
+		func(s *HarnessSection) *string { return s.OpencodeModel },
+		func(s *HarnessSection, v *string) { s.OpencodeModel = v }); model != nil {
+		out.OpencodeModel = model.OpencodeModel
+	}
+	return out
 }
 
 func mergeSync(p, u *SyncSection) *SyncSection {

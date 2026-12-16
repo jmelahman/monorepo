@@ -328,7 +328,7 @@ command is non-interactive and only prints the created ticket unless
 	create.Flags().BoolVar(&tcJSON, "json", false, "Print the full ticket JSON instead of a one-line summary")
 	create.Flags().BoolVar(&tcAttach, "attach", false, "Start the ticket's session and attach to its agent after creating (default: true when prompted, false with --title)")
 	create.Flags().StringVar(&tcDetachKeys, "detach-keys", defaultDetachKeys, "Key sequence that detaches from the agent, docker-style (e.g. ctrl-p,ctrl-q or ctrl-])")
-	create.Flags().StringVar(&tcHarness, "harness", "", "Agent harness for the ticket's session, e.g. claude or agy (default: the user/project harness; needs --attach)")
+	create.Flags().StringVar(&tcHarness, "harness", "", "Agent harness for the ticket's session, e.g. claude, agy or opencode (default: the user/project harness; needs --attach)")
 	return create
 }
 
@@ -402,7 +402,7 @@ shell in the container is attached instead of the agent.`,
 	}
 	attach.Flags().BoolVar(&taShell, "shell", false, "Attach an interactive shell in the session's sandbox instead of the agent")
 	attach.Flags().StringVar(&taDetachKeys, "detach-keys", defaultDetachKeys, "Key sequence that detaches, docker-style (e.g. ctrl-p,ctrl-q or ctrl-])")
-	attach.Flags().StringVar(&taHarness, "harness", "", "Switch the ticket's agent to this harness, e.g. claude or agy (restarts a running agent on another harness)")
+	attach.Flags().StringVar(&taHarness, "harness", "", "Switch the ticket's agent to this harness, e.g. claude, agy or opencode (restarts a running agent on another harness)")
 	return attach
 }
 
@@ -1472,7 +1472,7 @@ harness the session's agent runs before it starts.`,
 	}
 	ensure.Flags().StringVar(&seTicket, "ticket", "", "Ticket id, or slug on --board (required)")
 	ensure.Flags().Int64Var(&seBoard, "board", 0, "Board id for a ticket slug (default $KANBAN_BOARD_ID)")
-	ensure.Flags().StringVar(&seHarness, "harness", "", "Harness the session's agent runs, such as claude or agy (default: unchanged)")
+	ensure.Flags().StringVar(&seHarness, "harness", "", "Harness the session's agent runs, such as claude, agy or opencode (default: unchanged)")
 	ensure.Flags().BoolVar(&seJSON, "json", false, "Print the full session JSON instead of a one-line summary")
 	_ = ensure.MarkFlagRequired("ticket")
 

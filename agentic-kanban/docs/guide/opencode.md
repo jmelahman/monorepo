@@ -1,0 +1,40 @@
+# OpenCode workers
+
+Kanban can run [OpenCode](https://opencode.ai) as a worker harness (`opencode`). By default it runs DeepSeek through the OpenCode Go subscription. That costs far less than Claude Code, so the director can hand OpenCode the trivial tickets, such as a typo, a one-line config change or a rename, and keep Claude or Antigravity for the rest.
+
+## Setup
+
+1. Install `opencode` on the `PATH` of the machine running `kanban serve`. On Nix, add `pkgs.opencode` to your profile or home-manager packages (`nix profile install nixpkgs#opencode` works too).
+2. Sign in once outside kanban, for example with `opencode auth login`, and pick the OpenCode Go provider. That creates `~/.local/share/opencode` and `~/.local/state/opencode`. Sessions bind both read-write, since OpenCode writes its database, credentials and logs there. Your config in `~/.config/opencode` stays read-only inside the sandbox.
+3. Restart `kanban serve` so it picks up the new binary. **OpenCode** then appears in the harness pickers.
+
+## How a session runs it
+
+Kanban starts `opencode --standalone --auto --prompt "<brief>"`:
+
+- `--standalone` runs OpenCode's server privately inside the session's sandbox. Without it, OpenCode would attach to a background server shared across the host, and the worker's tools would run outside the sandbox.
+- `--auto` approves tool calls that your config doesn't deny, as Claude Code workers run without asking. Rules you set in `permission` in your OpenCode config still apply, and a prompt they raise shows the session as waiting.
+- The model comes from [`[harness].opencode_model`](/guide/configuration#agent-harness) and defaults to `opencode-go/deepseek-v4.1-flash`.
+
+A small plugin, written to `~/.cache/kanban/opencode-plugin`, reports the worker's turns and permission prompts to `POST /api/sessions/{id}/activity`. The director therefore hears `finished` and `waiting` from an OpenCode worker just as it does from the other harnesses.
+
+OpenCode workers don't write commit messages for the **Commit** button, and they don't resume a previous conversation: each start is fresh.
+
+## Review before landing
+
+Cheap models make more mistakes, so the director-operator skill requires that a Claude or Antigravity session review an OpenCode worker's diff before `kanban ticket land`. The reviewer records the review as a note starting `Review:`.
+
+To have the server enforce this, list the harness in `board.json`:
+
+```json
+{ "director": { "review_required_for": ["opencode"] } }
+```
+
+Landing a ticket whose worker ran a listed harness then fails with 409 until the ticket has such a note:
+
+```sh
+kanban files note fix-typo "Review: diff correct, go test passes" --as director
+kanban ticket land fix-typo --done
+```
+
+To route OpenCode work without the director choosing it, cap it with `director.harness_limits`, such as `{"opencode": 2}`, or make every worker run it with `director.worker_harness: "opencode"`.

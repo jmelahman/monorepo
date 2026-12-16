@@ -82,6 +82,28 @@ var Registry = []Harness{
 		// still wake the director: agy's hooks don't fire for it.
 		WatchPermissionPrompt: true,
 	},
+	{
+		ID:    "opencode",
+		Label: "OpenCode",
+		// --standalone runs OpenCode's server inside this process, so in the
+		// session's sandbox: by default the TUI attaches to a background
+		// service shared with the host, which would run the worker's tools
+		// outside kanban's bwrap. --auto approves every permission the
+		// config doesn't deny, the way agy's --dangerously-skip-permissions
+		// does. The model and the activity plugin come from
+		// OPENCODE_CONFIG_CONTENT (see OpencodeConfig), set on every session.
+		// See REGRESSIONS.md: "OpenCode workers must run --standalone".
+		PTYCommand:        []string{"opencode", "--standalone", "--auto"},
+		CommitMsgTemplate: ``,
+		PromptFlag:        "--prompt",
+		// The footer's agent switch hint shows on the home screen and in a
+		// session, whatever the mode.
+		ReadyMarker: OpencodeReadyMarker,
+		// --auto should keep "Permission required" away, and the activity
+		// plugin reports one that shows anyway; watch the screen too in case
+		// the plugin didn't load.
+		WatchPermissionPrompt: true,
+	},
 }
 
 // CommandWithPrompt returns cmd with prompt added as the harness's first

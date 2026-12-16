@@ -26,7 +26,8 @@ Every key is shown below with its default unless noted.
 default = "kanban"            # board for CLI commands that aren't given one (unset by default)
 
 [harness]
-id = "claude"                 # default agent: "claude" or "agy"
+id = "claude"                 # default agent: "claude", "agy" or "opencode"
+opencode_model = "opencode-go/deepseek-v4.1-flash"  # model OpenCode workers run (this is the default)
 
 [worktrees]
 root = "/path/to/worktrees"   # where new worktrees go (unset by default)
@@ -106,6 +107,8 @@ A value that matches no board, or more than one, is an error, and commands don't
 
 `[harness].id` sets the default agent. To use a different one on a single ticket, pick it on the **Harness** row of `kanban ticket create` or `kanban ticket attach`, or pass `--harness <id>`. The choice is saved on the ticket's session and overrides both config files. Switching stops an agent that's already running. See [`ticket attach`](/reference/cli#ticket-attach-id).
 
+`[harness].opencode_model` picks the model OpenCode sessions run, as `provider/model`. It defaults to `opencode-go/deepseek-v4.1-flash`, DeepSeek through the OpenCode Go subscription. Kanban passes it, together with its activity plugin, in `OPENCODE_CONFIG_CONTENT`, layered over your own OpenCode config. To replace that value completely, set `OPENCODE_CONFIG_CONTENT` in `[sandbox].env` or the board's env vars. See [OpenCode workers](/guide/opencode).
+
 ## Sync and merge
 
 `[sync]` and `[merge]` control which options appear in the ticket's **Sync** and **Merge** menus. Sync uses rebase unless `allow_rebase = false`, in which case it merges.
@@ -149,7 +152,7 @@ Kanban reads a GitHub token from `$GH_TOKEN`, then `$GITHUB_TOKEN`, then `gh aut
 Each session runs in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox on the machine running `kanban serve`, so `bwrap` must be on the server's `PATH`. Every process a session starts (the agent, a shell, a task) is its own sandbox, and it ends when the server does. The sandbox:
 
 - sees the whole filesystem read-only, with a private `/tmp`;
-- can write to the ticket's worktree, the repo's `.git`, and the agent and tool state in your home: `~/.claude`, `~/.gemini`, `~/.codex`, `~/.cache`, `~/go`, `~/.npm` and `~/.bun`;
+- can write to the ticket's worktree, the repo's `.git`, and the agent and tool state in your home: `~/.claude`, `~/.gemini`, `~/.codex`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache`, `~/go`, `~/.npm` and `~/.bun`;
 - shares the host's network, so a session reaches the kanban API and the internet directly.
 
 Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `CLAUDE_CONFIG_DIR=~/.claude` and keep that file as `~/.claude/.claude.json`. Kanban copies your `~/.claude.json` there the first time, and after that the two are separate: a folder you trust in a session isn't trusted outside one, and the reverse. Set `CLAUDE_CONFIG_DIR` in `[sandbox].env` to use another directory.

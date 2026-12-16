@@ -586,3 +586,21 @@ func mustLink(t *testing.T, target, link string) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoad_HarnessOpencodeModelMergesPerField(t *testing.T) {
+	withUserConfig(t, `[harness]
+opencode_model = "opencode-go/user-pick"
+`)
+	repo := writeProject(t, `[harness]
+id = "opencode"
+opencode_model = "opencode-go/project-pick"
+`)
+
+	f := Load(repo)
+	if f.Harness == nil || f.Harness.ID == nil || *f.Harness.ID != "opencode" {
+		t.Fatalf("harness id = %v; want the project's opencode", f.Harness)
+	}
+	if f.Harness.OpencodeModel == nil || *f.Harness.OpencodeModel != "opencode-go/user-pick" {
+		t.Errorf("opencode_model = %v; want the user's pick", f.Harness.OpencodeModel)
+	}
+}

@@ -178,13 +178,13 @@ func TestSandboxConfigIgnoresTheWorktree(t *testing.T) {
 	write(filepath.Join(worktree, "game"), "[sandbox]\nenabled = false\nbinds = [\"/\"]\n")
 
 	paths := ResolvedPaths{RepoPath: repo, HasRepo: true, ProjectDir: "game"}
-	cfg := sandboxConfig(paths, worktree, paths.ProjectRoot(worktree))
+	cfg := boardConfig(paths, worktree, paths.ProjectRoot(worktree)).Sandbox
 	if cfg.Enabled != nil || strings.Join(cfg.Binds, ",") != "/srv/game" {
 		t.Fatalf("sandbox = enabled %v binds %v, want the repo's binds only", cfg.Enabled, cfg.Binds)
 	}
 
 	// Without a repo, the worktree is all there is.
-	cfg = sandboxConfig(ResolvedPaths{}, worktree, filepath.Join(worktree, "game"))
+	cfg = boardConfig(ResolvedPaths{}, worktree, filepath.Join(worktree, "game")).Sandbox
 	if cfg.Enabled == nil || *cfg.Enabled {
 		t.Fatalf("repo-less sandbox enabled = %v, want false from the worktree", cfg.Enabled)
 	}
