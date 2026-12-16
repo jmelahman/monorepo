@@ -28,6 +28,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/web"
@@ -146,6 +147,18 @@ the UI. The database and worktrees live under --data-dir.`,
 
 	cmd.AddCommand(serve)
 
+	var holdSpec string
+	ptyHold := &cobra.Command{
+		Use:    "_pty-hold",
+		Hidden: true,
+		Short:  "Internal PTY holder process for persistent sessions",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return ptyhold.Run(holdSpec)
+		},
+	}
+	ptyHold.Flags().StringVar(&holdSpec, "spec", "", "path to JSON launch spec")
+	cmd.AddCommand(ptyHold)
+
 	cmd.AddCommand(newWebCmd())
 	cmd.AddCommand(newManCmd())
 	cmd.AddCommand(newSkillCmd())
@@ -218,6 +231,12 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	log.Printf("session callback api base: %s", apiBase)
 	sessionMgr.SetAPIBase(apiBase)
+	if !inMemory {
+		sessionMgr.SetPTYDir(filepath.Join(cfg.DataDir, "ptys"))
+		if n := sessionMgr.Recover(context.Background()); n > 0 {
+			log.Printf("recovered %d running session PTY(s)", n)
+		}
+	}
 
 	bus := api.NewEventBus()
 

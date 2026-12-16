@@ -17,8 +17,9 @@ Environment=KANBAN_DATA_DIR=%h/.local/share/kanban
 # Loopback only: kanban has no login, and anyone who reaches it gets a shell
 # as you.
 ExecStart=%h/.local/bin/kanban serve --addr 127.0.0.1:7474
-# A session's processes are its sandboxes' children: stopping the server
-# ends them all.
+# Worker session PTYs run in their own transient systemd scopes
+# (systemd-run --user --scope) outside this cgroup, so restarting kanban.service
+# leaves active worker agents running and the new server reattaches to them.
 KillMode=control-group
 Restart=on-failure
 RestartSec=2

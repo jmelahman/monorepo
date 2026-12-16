@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -127,8 +128,10 @@ type brokerKey struct {
 
 // brokerSet manages the set of active brokers, one per (session id, kind).
 type brokerSet struct {
-	mu      sync.Mutex
-	perSess map[brokerKey]*sessionPTY
+	mu        sync.Mutex
+	perSess   map[brokerKey]*sessionPTY
+	ptyDir    string   // when non-empty, sessionID > 0 PTYs run in detached ptyhold processes
+	holderCmd []string // optional holder binary override for tests
 }
 
 func newBrokerSet() *brokerSet {
@@ -154,11 +157,41 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		s.mu.Unlock()
 		return nil, errors.New("session not running")
 	}
+	ptyDir := s.ptyDir
+	holderCmd := s.holderCmd
 	marker := kind + "-" + rand.Text()
-	proc, err := sb.StartPTY(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+	var (
+		proc   ptyProc
+		replay []byte
+		err    error
+	)
+	if ptyDir != "" && sessionID > 0 {
+		cmdArgv, cmdDir, cmdEnv := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+		proc, replay, err = ptyhold.Start(ptyDir, ptyhold.StartOptions{
+			Argv:      cmdArgv,
+			Dir:       cmdDir,
+			Env:       cmdEnv,
+			Cols:      120,
+			Rows:      40,
+			HolderCmd: holderCmd,
+			Meta: ptyhold.Meta{
+				SessionID: sessionID,
+				Kind:      kind,
+				SandboxID: sb.ID,
+				Harness:   harnessID,
+				Marker:    marker,
+			},
+		})
+	} else {
+		proc, err = sb.StartPTY(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+	}
 	if err != nil {
 		s.mu.Unlock()
 		return nil, err
+	}
+	buf := newRingBuffer(replayBufferSize)
+	if len(replay) > 0 {
+		buf.Write(replay)
 	}
 	b := &sessionPTY{
 		key:     key,
@@ -166,13 +199,42 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		set:     s,
 		harness: harnessID,
 		marker:  marker,
-		buf:     newRingBuffer(replayBufferSize),
+		buf:     buf,
 		clients: map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
 	s.mu.Unlock()
 	go b.readLoop()
 	return b, nil
+}
+
+// attachExisting registers an already-running PTY (recovered from a detached
+// holder after a server restart) into the broker set and starts pumping its
+// output.
+func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte) *sessionPTY {
+	s.mu.Lock()
+	if b, ok := s.perSess[key]; ok {
+		s.mu.Unlock()
+		proc.Close()
+		return b
+	}
+	buf := newRingBuffer(replayBufferSize)
+	if len(replay) > 0 {
+		buf.Write(replay)
+	}
+	b := &sessionPTY{
+		key:     key,
+		proc:    proc,
+		set:     s,
+		harness: harnessID,
+		marker:  marker,
+		buf:     buf,
+		clients: map[*websocket.Conn]*clientView{},
+	}
+	s.perSess[key] = b
+	s.mu.Unlock()
+	go b.readLoop()
+	return b
 }
 
 // get returns the running broker for a session and kind, or nil.

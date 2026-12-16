@@ -20,6 +20,7 @@ import (
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -78,6 +79,80 @@ func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 // SetDirect makes sessions run on the host without bwrap, whatever
 // .kanban.toml says. For tests and hosts without bubblewrap.
 func (m *Manager) SetDirect(direct bool) { m.direct = direct }
+
+// SetPTYDir enables persistent out-of-process PTY holders stored under dir so
+// worker sessions survive server restarts. Leave unset for --in-memory servers
+// and unit tests that run PTYs in-process.
+func (m *Manager) SetPTYDir(dir string) {
+	m.brokers.mu.Lock()
+	m.brokers.ptyDir = dir
+	m.brokers.mu.Unlock()
+}
+
+// SetHolderCmd overrides the command invoked to launch PTY holder processes
+// (default: [os.Executable(), "_pty-hold"]). Intended for tests.
+func (m *Manager) SetHolderCmd(cmd []string) {
+	m.brokers.mu.Lock()
+	m.brokers.holderCmd = append([]string(nil), cmd...)
+	m.brokers.mu.Unlock()
+}
+
+// Recover discovers live PTY holders from a previous server instance under the
+// configured ptyDir, reattaches their brokers, and restores their sessions'
+// sandboxes in memory so Reconcile treats them as running and clients can
+// reattach seamlessly. Stale holder files are removed. Returns the number of
+// recovered PTYs.
+func (m *Manager) Recover(ctx context.Context) int {
+	m.brokers.mu.Lock()
+	ptyDir := m.brokers.ptyDir
+	m.brokers.mu.Unlock()
+	if ptyDir == "" {
+		return 0
+	}
+	metas := ptyhold.Discover(ptyDir)
+	recovered := 0
+	for _, meta := range metas {
+		if meta.SessionID <= 0 {
+			continue
+		}
+		sockPath := ptyhold.SocketPath(ptyDir, meta.SessionID, meta.Kind)
+		metaPath := ptyhold.MetaPath(ptyDir, meta.SessionID, meta.Kind)
+		client, replay, err := ptyhold.Dial(ctx, sockPath, metaPath, meta)
+		if err != nil {
+			ptyhold.CleanupStale(ptyDir, meta)
+			continue
+		}
+		sess, err := m.store.GetSession(ctx, meta.SessionID)
+		if err != nil || sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError ||
+			sess.ContainerID == nil || *sess.ContainerID != meta.SandboxID {
+			// Holder belongs to a session that was stopped, deleted, or
+			// replaced; end it so it doesn't linger orphaned.
+			_ = client.End(ctx, 2*time.Second)
+			continue
+		}
+		m.sbMu.Lock()
+		if _, exists := m.sandboxes[sess.ID]; !exists {
+			board, _ := m.boardForSession(ctx, sess)
+			paths := ResolvePaths(board, sess)
+			// See REGRESSIONS.md: "Process sites recompute the session's workspace folder".
+			projectRoot := sess.WorkspaceDir()
+			spec := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+			m.sandboxes[sess.ID] = &sandbox.Sandbox{ID: meta.SandboxID, Spec: spec}
+		}
+		m.sbMu.Unlock()
+
+		m.brokers.attachExisting(
+			brokerKey{sessionID: meta.SessionID, kind: meta.Kind},
+			client,
+			meta.Harness,
+			meta.Marker,
+			replay,
+		)
+		log.Printf("session %d: recovered %s pty (pid %d)", meta.SessionID, meta.Kind, client.Pid())
+		recovered++
+	}
+	return recovered
+}
 
 // Sandbox returns the running sandbox for a session, or nil.
 func (m *Manager) Sandbox(sessionID int64) *sandbox.Sandbox {
@@ -543,10 +618,14 @@ func (m *Manager) StopAgentUnless(ctx context.Context, sessionID int64, harnessI
 	return true
 }
 
+type ptyEnder interface {
+	End(ctx context.Context, grace time.Duration) error
+}
+
 // endPTYProcess is the default endPTY: it hangs up the broker's terminal
 // and kills the process group if it is still there five seconds later.
 func endPTYProcess(ctx context.Context, b *sessionPTY) error {
-	p, ok := b.proc.(*sandbox.PTY)
+	p, ok := b.proc.(ptyEnder)
 	if !ok {
 		return nil
 	}

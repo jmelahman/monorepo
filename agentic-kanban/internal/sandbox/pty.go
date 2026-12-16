@@ -31,8 +31,10 @@ var ptyDefaults = [][2]string{
 	{"COLORTERM", "truecolor"},
 }
 
-// StartPTY starts argv in the sandbox on a new pseudo-terminal.
-func (s *Sandbox) StartPTY(argv []string, dir string, extraEnv []string) (*PTY, error) {
+// PTYCommand returns the argv, working directory and merged environment for
+// starting argv in the sandbox on a pseudo-terminal. Used by StartPTY and by
+// out-of-process PTY holders so both launch identical processes.
+func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdArgv []string, cmdDir string, cmdEnv []string) {
 	env := make([]string, 0, len(ptyDefaults)+len(extraEnv))
 	for _, kv := range ptyDefaults {
 		if _, set := s.Spec.Env[kv[0]]; !set {
@@ -40,7 +42,23 @@ func (s *Sandbox) StartPTY(argv []string, dir string, extraEnv []string) (*PTY, 
 		}
 	}
 	env = append(env, extraEnv...)
-	cmd := s.Command(context.TODO(), argv, dir, env)
+	cmdArgv = s.Args(argv, dir)
+	if s.Spec.Direct {
+		cmdDir = dir
+		if cmdDir == "" {
+			cmdDir = s.Spec.Dir
+		}
+	}
+	cmdEnv = MergeEnv(os.Environ(), s.Spec.Env, env)
+	return cmdArgv, cmdDir, cmdEnv
+}
+
+// StartPTY starts argv in the sandbox on a new pseudo-terminal.
+func (s *Sandbox) StartPTY(argv []string, dir string, extraEnv []string) (*PTY, error) {
+	cmdArgv, cmdDir, cmdEnv := s.PTYCommand(argv, dir, extraEnv)
+	cmd := exec.Command(cmdArgv[0], cmdArgv[1:]...)
+	cmd.Dir = cmdDir
+	cmd.Env = cmdEnv
 	// pty.Start makes the child a session leader with the terminal as its
 	// controlling terminal, which implies its own process group.
 	cmd.SysProcAttr = nil
