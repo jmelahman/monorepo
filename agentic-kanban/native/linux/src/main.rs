@@ -59,12 +59,12 @@ fn parse_non_unique() -> bool {
 fn main() {
     let server_override = parse_server_override();
     let app_id = parse_app_id_override()
-        .filter(|id| gtk4::gio::Application::id_is_valid(id))
+        .filter(|id| gio::Application::id_is_valid(id))
         .unwrap_or_else(|| APP_ID.to_string());
     let flags = if parse_non_unique() {
-        gtk4::gio::ApplicationFlags::NON_UNIQUE
+        gio::ApplicationFlags::NON_UNIQUE
     } else {
-        gtk4::gio::ApplicationFlags::FLAGS_NONE
+        gio::ApplicationFlags::FLAGS_NONE
     };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
