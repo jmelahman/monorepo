@@ -20,6 +20,7 @@ import (
 // BuildInfo is the build metadata surfaced via /api/version.
 type BuildInfo struct {
 	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
 }
 
 // Deps wires together the dependencies for the HTTP layer.
@@ -37,6 +38,8 @@ type Deps struct {
 	Jobs *jobs.Queue
 	// Director runs the boards' directors; nil leaves their routes out.
 	Director *director.Director
+	// Deploy customizes /api/server/* self-deploy routes; nil uses defaults.
+	Deploy *DeployConfig
 	// Kick asks for a board's files to be synced soon, after a route edits
 	// them; nil waits for the syncer's own pass.
 	Kick func(boardID int64)
@@ -70,20 +73,21 @@ func NewMux(d Deps) http.Handler {
 	}
 
 	h := &handlers{
-		push:     pushSvc,
-		store:    d.Store,
-		sessions: d.Sessions,
-		hooks:    d.Hooks,
-		config:   d.Config,
-		tasks:    taskRunner,
-		bus:      bus,
-		build:    d.Build,
-		reporter: d.Reporter,
-		jobs:     d.Jobs,
-		director: d.Director,
-		feed:     activity.New(),
-		kick:     d.Kick,
-		sync:     d.Sync,
+		push:      pushSvc,
+		store:     d.Store,
+		sessions:  d.Sessions,
+		hooks:     d.Hooks,
+		config:    d.Config,
+		tasks:     taskRunner,
+		bus:       bus,
+		build:     d.Build,
+		reporter:  d.Reporter,
+		jobs:      d.Jobs,
+		director:  d.Director,
+		deployCfg: d.Deploy,
+		feed:      activity.New(),
+		kick:      d.Kick,
+		sync:      d.Sync,
 	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
@@ -96,6 +100,9 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /api/health", h.health)
 	mux.HandleFunc("GET /api/version", h.version)
+	mux.HandleFunc("GET /api/server/version", h.serverVersion)
+	mux.HandleFunc("POST /api/server/deploy", h.serverDeploy)
+	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)
 
 	if d.Jobs != nil {
 		mux.HandleFunc("POST /api/jobs", h.submitJob)

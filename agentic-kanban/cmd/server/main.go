@@ -33,22 +33,32 @@ import (
 	"github.com/jmelahman/kanban/web"
 )
 
-// version is populated at build time via -ldflags -X (see Dockerfile /
-// compose.yaml). Use `git describe --tags --always --dirty` so a single
-// string carries tag, distance, short sha, and dirty marker. Falls back to
-// runtime/debug VCS info for dev builds without ldflags.
-var version = ""
+// version and commit are populated at build time via -ldflags -X (see
+// Dockerfile / compose.yaml / internal/deploy). Falls back to runtime/debug
+// VCS info for dev builds without ldflags.
+var (
+	version = ""
+	commit  = ""
+)
 
 // BuildInfo describes the running binary.
 type BuildInfo struct {
 	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
 }
 
 // Build returns the build metadata for the running binary, falling back to
 // runtime/debug VCS info when ldflags weren't set.
 func Build() BuildInfo {
-	if version != "" {
-		return BuildInfo{Version: version}
+	if version != "" || commit != "" {
+		v := version
+		if v == "" {
+			v = commit
+			if len(v) > 8 {
+				v = v[:8]
+			}
+		}
+		return BuildInfo{Version: v, Commit: commit}
 	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		var rev string
@@ -69,11 +79,21 @@ func Build() BuildInfo {
 			if modified {
 				short += "-dirty"
 			}
-			return BuildInfo{Version: short}
+			return BuildInfo{Version: short, Commit: rev}
 		}
 	}
 	return BuildInfo{Version: "dev"}
 }
+
+// restartExitCode is EX_TEMPFAIL (75), a non-zero exit code returned after a
+// self-deploy or rollback swaps the binary so systemd's Restart=on-failure
+// restarts the service with the new executable.
+const restartExitCode = 75
+
+type restartError struct{}
+
+func (restartError) Error() string { return "restarting server after deploy" }
+func (restartError) ExitCode() int { return restartExitCode }
 
 func Root() *cobra.Command {
 	var addr string
@@ -250,6 +270,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		APIBase:  apiBase,
 	})
 
+	restartCh := make(chan struct{}, 1)
 	mux := api.NewMux(api.Deps{
 		Store:    store,
 		Sessions: sessionMgr,
@@ -260,8 +281,16 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Reporter: reporter,
 		Jobs:     jobQueue,
 		Director: directors,
-		Kick:     syncer.Kick,
-		Sync:     syncer.Sync,
+		Deploy: &api.DeployConfig{
+			RequestRestart: func() {
+				select {
+				case restartCh <- struct{}{}:
+				default:
+				}
+			},
+		},
+		Kick: syncer.Kick,
+		Sync: syncer.Sync,
 	})
 
 	root := mux
@@ -294,12 +323,24 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
-	log.Println("shutting down")
+	restarting := false
+	select {
+	case <-stop:
+		log.Println("shutting down")
+	case <-restartCh:
+		restarting = true
+		log.Println("restarting server to load newly deployed binary")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(ctx)
+	if err := srv.Shutdown(ctx); err != nil {
+		return err
+	}
+	if restarting {
+		return restartError{}
+	}
+	return nil
 }
 
 type statusRecorder struct {

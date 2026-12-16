@@ -41,21 +41,24 @@ type handlers struct {
 	// land serializes branch landing operations so concurrent requests cannot
 	// race on advancing the base branch.
 	land sync.Mutex
+	// deployMu serializes server self-deploy and rollback operations.
+	deployMu sync.Mutex
 
-	store    *db.Store
-	sessions *session.Manager
-	hooks    *hooks.Runner
-	config   *config.Config
-	tasks    *tasks.Runner
-	bus      *EventBus
-	build    BuildInfo
-	reporter *errreport.Reporter
-	push     *push.Service
-	jobs     *jobs.Queue
-	director *director.Director
-	feed     *activity.Feed
-	kick     func(boardID int64)
-	sync     func(ctx context.Context, boardID int64) error
+	store     *db.Store
+	sessions  *session.Manager
+	hooks     *hooks.Runner
+	config    *config.Config
+	tasks     *tasks.Runner
+	bus       *EventBus
+	build     BuildInfo
+	reporter  *errreport.Reporter
+	push      *push.Service
+	jobs      *jobs.Queue
+	director  *director.Director
+	deployCfg *DeployConfig
+	feed      *activity.Feed
+	kick      func(boardID int64)
+	sync      func(ctx context.Context, boardID int64) error
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
