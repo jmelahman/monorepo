@@ -288,6 +288,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .hexpand(true)
         .vexpand(true)
         .hhomogeneous(false)
+        .vhomogeneous(false)
         .build();
     body_stack.add_named(terminal.widget(), Some("terminal"));
     body_stack.add_named(&stopped_box, Some("stopped"));

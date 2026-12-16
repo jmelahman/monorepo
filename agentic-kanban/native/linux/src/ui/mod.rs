@@ -127,7 +127,7 @@ impl StudioWindow {
             .build();
 
         let tab_board_btn = gtk4::Button::builder()
-            .label("BOARD")
+            .label("STUDIO")
             .css_classes(["top-tab", "active"])
             .build();
         let tab_progress_btn = gtk4::Button::builder()
