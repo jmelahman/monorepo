@@ -5,6 +5,10 @@
 # [sandbox].nix_develop) must be on PATH. Put machine-specific settings
 # (PATH, SSH_AUTH_SOCK) in a drop-in:
 #   systemctl --user edit kanban
+# To let `kanban server deploy` (and the board director) swap the live server
+# binary while ~/.local/bin stays read-only, run scripts/migrate-server-bin.sh
+# once to copy kanban-server into $KANBAN_DATA_DIR/bin/kanban-server and write
+# a drop-in setting Environment=KANBAN_SERVER_BIN=... .
 [Unit]
 Description=kanban server
 
