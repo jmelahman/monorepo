@@ -494,6 +494,29 @@ func TestSessions(t *testing.T) {
 		}
 	})
 
+	t.Run("pty_attach_existing_without_agent_409", func(t *testing.T) {
+		// A row that claims an idle session but has no agent running: an
+		// attach-only client (opening the ticket) gets 409 rather than
+		// launching an agent.
+		other := e.seedTicket(board, "AttachOnly")
+		sess := e.seedSession(other)
+		sess.Status = db.SessionStatusIdle
+		if err := e.store.UpsertSession(context.Background(), sess); err != nil {
+			t.Fatal(err)
+		}
+		resp := e.get(fmt.Sprintf("/ws/sessions/%d/pty?attach=existing", sess.ID))
+		assertStatus(t, resp, http.StatusConflict)
+		if body := string(readBody(t, resp)); !strings.Contains(body, "no agent is running") {
+			t.Errorf("409 body = %q", body)
+		}
+		// Without the flag the route still tries to attach (and so launch).
+		resp = e.get(fmt.Sprintf("/ws/sessions/%d/pty", sess.ID))
+		if resp.StatusCode == http.StatusConflict {
+			t.Errorf("plain attach answered 409; only ?attach=existing should")
+		}
+		_ = resp.Body.Close()
+	})
+
 	t.Run("stop_no_container_204", func(t *testing.T) {
 		other := e.seedTicket(board, "Stopper")
 		sess := e.seedSession(other)

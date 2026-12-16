@@ -1562,6 +1562,14 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	// ?attach=existing joins the agent only if one is already running:
+	// attaching otherwise launches it, and a client that only opened the
+	// ticket must not start an agent. See REGRESSIONS.md: "Opening a ticket
+	// starts its agent".
+	if r.URL.Query().Get("attach") == "existing" && !h.sessions.AgentRunning(sess.ID) {
+		h.httpError(w, errors.New("no agent is running for this session"), http.StatusConflict)
+		return
+	}
 	harnessID, cmd := h.agentCommand(r.Context(), sess)
 	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
 		h.reconcileAfterAttach(r.Context(), sess)

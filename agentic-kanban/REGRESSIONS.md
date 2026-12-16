@@ -205,6 +205,15 @@ is internal and kept out of the published `docs/` site.
 - Never write config through a predictable path: temp files use
   `os.CreateTemp`, not `<path>.tmp`, which a planted link can redirect.
 
+### Opening a ticket starts its agent
+
+- Attaching to `/ws/sessions/{id}/pty` launches the agent when no broker is
+  running, and `POST /api/sessions/{id}/start` starts the sandbox. A client
+  that called either just because a ticket was opened started stray agents,
+  even on Done tickets.
+- Viewing a ticket attaches with `?attach=existing` (409 when no agent runs)
+  and never calls `ensure`/`start`; starting an agent is an explicit action.
+
 ### Proxying `/ws` must preserve `Host`
 
 - Anything proxying to kanban forwards the browser's `Host` unchanged

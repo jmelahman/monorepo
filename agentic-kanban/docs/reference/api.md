@@ -145,6 +145,10 @@ Counts active sessions across all boards: `{ "running", "working", "awaiting_per
 
 Sets the session's agent. Body: `{ "harness": "<id>" }`, using an ID from `/api/harnesses`. An empty string goes back to the default. If a different agent is running, it's stopped, and the new one starts the next time someone attaches. The container and shell keep running.
 
+### `GET /ws/sessions/{id}/pty?attach=existing`, `GET /ws/sessions/{id}/shell`
+
+The session's agent terminal and a plain shell in its worktree, as WebSockets: binary frames carry terminal bytes, and a text frame `{ "type": "resize", "cols", "rows" }` resizes. Both need the session's sandbox running. Attaching to `/pty` starts the agent if it isn't running; with `attach=existing` it answers `409` instead, so a client that only shows the ticket never launches an agent. `/shell` starts a shell, never an agent.
+
 ### `GET /api/harnesses?board=<id>`
 
 Lists available agents as `[{ "id", "label" }]`. With `board`, the board's default is marked `"default": true`.
