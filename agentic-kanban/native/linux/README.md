@@ -33,6 +33,12 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | ![Diff tab: per-file +/- counts over a colored unified diff against master](screenshots/ticket-diff.png) | ![Tasks tab: the ticket's jobs and task runs with state and duration](screenshots/ticket-tasks.png) |
 | **Agent exited** | **Server older than the app** |
 | ![Agent tab when the worker's agent has exited](screenshots/ticket-exited-agent.png) | ![Banner: the server is older than this app, deploy master](screenshots/api-version-banner.png) |
+| **Visual polish: before (Agent)** | **Visual polish: after (Agent)** |
+| ![Before: smaller sans chrome, monochrome nav/selection/tabs, padded ticket terminal](screenshots/polish-before-ticket-agent.png) | ![After: larger UI text in the terminal font, sky accent chrome, flush ticket terminal](screenshots/polish-after-ticket-agent.png) |
+| **Visual polish: before (Terminal)** | **Visual polish: after (Terminal)** |
+| ![Before: padded ticket shell terminal](screenshots/polish-before-ticket-terminal.png) | ![After: flush ticket shell terminal with accented active tab](screenshots/polish-after-ticket-terminal.png) |
+| **Visual polish: after (Settings)** | |
+| ![After: Settings overlay with larger terminal-font text and sky accents](screenshots/polish-after-settings.png) | |
 
 ## Build & Run (Nix)
 
@@ -144,7 +150,8 @@ background**.
 
 The **Terminal** section of **Settings** (`Ctrl+Shift+P`) picks the source (defaulting to
 whichever config is found), overrides the text color, font family and size,
-and applies changes live. They are saved under `[terminal]` in `native.toml`:
+and applies changes live (including updating the UI chrome's font family live so
+chrome and terminals match). They are saved under `[terminal]` in `native.toml`:
 
 ```toml
 [terminal]
