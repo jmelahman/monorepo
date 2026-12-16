@@ -111,12 +111,21 @@ type sessionPTY struct {
 	harness string
 	marker  string
 
-	mu      sync.Mutex
-	buf     *ringBuffer
-	cols    uint // currently-applied PTY size (aggregated across clients)
-	rows    uint
-	clients map[*websocket.Conn]*clientView
-	closed  bool
+	// readyMarker is the harness's ReadyMarker, waited for before typing
+	// into an agent started at started; ready latches once it was seen (or
+	// the agent was recovered running). lastOutput is when the process last
+	// wrote to its terminal. See waitReady.
+	readyMarker string
+	started     time.Time
+
+	mu         sync.Mutex
+	ready      bool
+	lastOutput time.Time
+	buf        *ringBuffer
+	cols       uint // currently-applied PTY size (aggregated across clients)
+	rows       uint
+	clients    map[*websocket.Conn]*clientView
+	closed     bool
 }
 
 // brokerKey identifies a broker by session id and kind ("agent", "shell"),
@@ -194,13 +203,15 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		buf.Write(replay)
 	}
 	b := &sessionPTY{
-		key:     key,
-		proc:    proc,
-		set:     s,
-		harness: harnessID,
-		marker:  marker,
-		buf:     buf,
-		clients: map[*websocket.Conn]*clientView{},
+		key:         key,
+		proc:        proc,
+		set:         s,
+		harness:     harnessID,
+		marker:      marker,
+		readyMarker: readyMarkerFor(kind, harnessID),
+		started:     time.Now(),
+		buf:         buf,
+		clients:     map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
 	s.mu.Unlock()
@@ -228,6 +239,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		set:     s,
 		harness: harnessID,
 		marker:  marker,
+		ready:   true, // it was running before the server restarted
 		buf:     buf,
 		clients: map[*websocket.Conn]*clientView{},
 	}
@@ -296,6 +308,7 @@ func (b *sessionPTY) readLoop() {
 				return
 			}
 			b.buf.Write(chunk)
+			b.lastOutput = time.Now()
 			b.broadcastBinaryLocked(chunk)
 			b.mu.Unlock()
 		}

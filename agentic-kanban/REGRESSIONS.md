@@ -223,3 +223,17 @@ is internal and kept out of the published `docs/` site.
   on the `agy` harness `PTYCommand` and avoid passing `--mode auto` (the
   director uses `--dangerously-skip-permissions` instead; kanban's `bwrap`
   already enforces the filesystem boundary).
+
+### Text typed into a starting agent is lost
+
+- An agent's TUI drops input that arrives before it is up (splash, trust
+  dialog). Typing a worker's first prompt after a fixed 3 s sleep left about
+  half of new `agy` workers at an empty prompt (`? for shortcuts`).
+- Give the first prompt on the command line where the harness takes one
+  (`PromptPositional` / `PromptFlag` in `internal/harness`, agy's
+  `--prompt-interactive`). `SendAgent` waits for the harness's `ReadyMarker`
+  and a quiet terminal before typing into an agent started under a minute ago.
+- Only set a `ReadyMarker` the TUI shows on every start in every mode:
+  Claude Code's footer hint changes with its permission mode, so it has none.
+- `internal/session/ready_integration_test.go` drives a real script that drops
+  early input; don't replace it with a mock.

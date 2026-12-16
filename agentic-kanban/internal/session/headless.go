@@ -65,12 +65,14 @@ func (m *Manager) AgentHarness(id int64) (string, bool) {
 
 // SendAgent types text into the session's agent and presses Enter, as a user
 // at its terminal would. The text goes in as a bracketed paste, so newlines
-// in it don't submit early.
+// in it don't submit early. Sent to an agent that is still starting, it
+// waits for the harness's ReadyMarker first: typed too early it is lost.
 func (m *Manager) SendAgent(id int64, text string) error {
 	b := m.brokers.get(id, "agent")
 	if b == nil {
 		return ErrAgentNotRunning
 	}
+	b.waitReady()
 	if _, err := b.proc.Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
 		return err
 	}

@@ -94,3 +94,34 @@ func TestAgyHarnessRegistered(t *testing.T) {
 		t.Errorf("PTYCommand = %v; want --dangerously-skip-permissions", h.PTYCommand)
 	}
 }
+
+func TestCommandWithPrompt(t *testing.T) {
+	base := []string{"tool", "--flag"}
+	for _, tc := range []struct {
+		name   string
+		h      Harness
+		prompt string
+		want   []string
+		inArgv bool
+	}{
+		{"positional", Harness{PromptPositional: true}, "go", []string{"tool", "--flag", "go"}, true},
+		{"flag", Harness{PromptFlag: "-i"}, "go", []string{"tool", "--flag", "-i", "go"}, true},
+		{"typed", Harness{}, "go", base, false},
+		{"no prompt", Harness{PromptFlag: "-i"}, "", base, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, inArgv := tc.h.CommandWithPrompt(base, tc.prompt)
+			if !slices.Equal(got, tc.want) || inArgv != tc.inArgv {
+				t.Errorf("CommandWithPrompt = %q, %v; want %q, %v", got, inArgv, tc.want, tc.inArgv)
+			}
+		})
+	}
+	if len(base) != 2 {
+		t.Errorf("base modified: %q", base)
+	}
+	// agy loses typed text sent before its TUI is up: it must take the
+	// prompt on its command line, and have a marker to wait for otherwise.
+	if agy := Get("agy"); agy.PromptFlag == "" || agy.ReadyMarker == "" {
+		t.Errorf("agy PromptFlag = %q, ReadyMarker = %q; want both set", agy.PromptFlag, agy.ReadyMarker)
+	}
+}

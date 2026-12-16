@@ -6,6 +6,7 @@ package harness
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"text/template"
 )
@@ -22,6 +23,18 @@ type Harness struct {
 	// before execution. An empty value disables AI commit messages for this
 	// harness, falling back to the ticket title.
 	CommitMsgTemplate string `json:"-"`
+	// PromptPositional and PromptFlag say how the harness takes its first
+	// message on the command line: as a trailing argument, or as the value
+	// of PromptFlag. A harness with neither has its first message typed in
+	// once ReadyMarker shows. See CommandWithPrompt.
+	PromptPositional bool   `json:"-"`
+	PromptFlag       string `json:"-"`
+	// ReadyMarker is text the harness's TUI shows once it reads typed input,
+	// such as a footer hint. Text typed into its terminal before then is
+	// lost, so typing into a freshly started agent waits for it (whitespace
+	// and terminal escapes ignored). Empty means no wait: leave it empty
+	// unless the text shows on every start, whatever the mode.
+	ReadyMarker string `json:"-"`
 }
 
 // Registry is the ordered list of supported harnesses. The first entry is the
@@ -36,6 +49,10 @@ var Registry = []Harness{
 		// with no pathspec ignores cwd — and -c diff.relative=false keeps it
 		// that way against a user gitconfig that would scope it.
 		CommitMsgTemplate: `cd {{.WorkDir}} && git -c diff.relative=false diff --staged --no-color | claude --model haiku -p {{.Prompt}}`,
+		PromptPositional:  true,
+		// No ReadyMarker: Claude Code's footer hint changes with its
+		// permission mode ("? for shortcuts", "bypass permissions on", ...),
+		// and its first message goes on the command line anyway.
 	},
 	{
 		ID:    "agy",
@@ -50,7 +67,28 @@ var Registry = []Harness{
 		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
 		PTYCommand:        []string{"agy", "--settings", `{"agentMode":"accept-edits","enableTerminalSandbox":false}`, "--dangerously-skip-permissions"},
 		CommitMsgTemplate: ``,
+		// Typing the first message raced agy's start-up: about half of new
+		// workers sat at an empty prompt. Pass it on the command line, and
+		// make anything typed later wait for the footer.
+		// See REGRESSIONS.md: "Text typed into a starting agent is lost"
+		PromptFlag:  "--prompt-interactive",
+		ReadyMarker: "? for shortcuts",
 	},
+}
+
+// CommandWithPrompt returns cmd with prompt added as the harness's first
+// message, and whether the harness takes one on its command line. When it
+// doesn't, cmd comes back unchanged and the caller types prompt in.
+func (h Harness) CommandWithPrompt(cmd []string, prompt string) ([]string, bool) {
+	switch {
+	case prompt == "":
+		return cmd, true
+	case h.PromptFlag != "":
+		return append(slices.Clone(cmd), h.PromptFlag, prompt), true
+	case h.PromptPositional:
+		return append(slices.Clone(cmd), prompt), true
+	}
+	return cmd, false
 }
 
 func Default() Harness { return Registry[0] }

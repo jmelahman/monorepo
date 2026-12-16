@@ -209,12 +209,12 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		harnessID, cmd := h.agentCommand(ctx, sess)
-		if harnessID == "claude" && req.Prompt != "" {
-			cmd = append(slices.Clone(cmd), req.Prompt)
-		}
+		// On the command line when the harness takes it there, else typed
+		// in once the agent is ready (SendAgent waits for its ReadyMarker).
+		cmd, inArgv := harness.Get(harnessID).CommandWithPrompt(cmd, req.Prompt)
 		resp.Started, err = h.sessions.StartAgent(sess, harnessID, cmd, sess.WorkspaceDir())
-		if err == nil && harnessID != "claude" && req.Prompt != "" {
-			time.Sleep(3 * time.Second) // let its interface come up
+		// Started false: another request started the agent first, without it.
+		if err == nil && req.Prompt != "" && (!inArgv || !resp.Started) {
 			err = h.sessions.SendAgent(sess.ID, req.Prompt)
 		}
 	}

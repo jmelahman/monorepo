@@ -401,8 +401,8 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session stop <id>`              | Stops a session. |
 | `session restart <id>`           | Restarts a session. |
 | `session list`                   | Lists the board's sessions, the harness each one runs, and whether its agent is running. |
-| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt, or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. `--harness <id>` picks the agent, such as `claude` or `agy`, and keeps it for the session; without it the session keeps its current one. The board's `max_sessions` caps how many agents run at once and `harness_limits` how many run each harness: a full cap fails with 429 naming it. |
-| `session send <id> <text>`       | Types a message into the session's running agent and presses Enter. |
+| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt (on the agent's command line), or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. `--harness <id>` picks the agent, such as `claude` or `agy`, and keeps it for the session; without it the session keeps its current one. The board's `max_sessions` caps how many agents run at once and `harness_limits` how many run each harness: a full cap fails with 429 naming it. |
+| `session send <id> <text>`       | Types a message into the session's running agent and presses Enter. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
 | `session log <id> [-n 10]`       | Prints the last messages of the session's conversation (Claude Code only). |
 | `session screen <id> [--lines 40]` | Prints the bottom of the agent's terminal as plain text. |
 
