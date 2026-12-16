@@ -7,7 +7,7 @@ mod ticket;
 
 use crate::api::{
     run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem,
-    SseNotification,
+    QueueSummary, SseNotification,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board};
@@ -84,6 +84,7 @@ pub(super) struct AppState {
     pub board_states: HashMap<i64, BoardState>,
     pub director_board: Option<Board>,
     pub director_status: Option<DirectorStatus>,
+    pub queue_summary: Option<QueueSummary>,
     pub inbox: Vec<InboxItem>,
     pub selected_project_filter: Option<i64>,
     pub selected_ticket: Option<SelectedTicket>,
@@ -109,7 +110,7 @@ pub struct StudioWindow {
     view_board_btn: gtk4::Button,
     view_ticket_btn: gtk4::Button,
     project_filter_dropdown: gtk4::DropDown,
-    waiting_btn: gtk4::Button,
+    queue_chip_btn: gtk4::Button,
     settings_btn: gtk4::Button,
 
     // Top-level stack: "setup", "offline", "studio"
@@ -220,9 +221,10 @@ impl StudioWindow {
             .valign(gtk4::Align::Center)
             .build();
 
-        let waiting_btn = gtk4::Button::builder()
-            .label("Nothing waiting")
-            .css_classes(["top-bar-btn", "top-bar-waiting-empty"])
+        let queue_chip_btn = gtk4::Button::builder()
+            .label("○ IDLE · READY 0")
+            .css_classes(["queue-chip", "queue-idle"])
+            .tooltip_text("Work queue status")
             .build();
         let settings_btn = gtk4::Button::builder()
             .label("Settings")
@@ -230,7 +232,7 @@ impl StudioWindow {
             .tooltip_text("Settings (Ctrl+Shift+P)")
             .build();
 
-        right_box.append(&waiting_btn);
+        right_box.append(&queue_chip_btn);
         right_box.append(&settings_btn);
 
         top_bar.append(&nav_box);
@@ -355,6 +357,7 @@ impl StudioWindow {
                 board_states: HashMap::new(),
                 director_board: None,
                 director_status: None,
+                queue_summary: None,
                 inbox: Vec::new(),
                 selected_project_filter: None,
                 selected_ticket: None,
@@ -373,7 +376,7 @@ impl StudioWindow {
             view_board_btn,
             view_ticket_btn,
             project_filter_dropdown,
-            waiting_btn,
+            queue_chip_btn,
             settings_btn,
             root_stack,
             view_stack,
@@ -553,18 +556,35 @@ impl StudioWindow {
 
     pub(super) fn update_waiting_counter(&self, count: usize) {
         if count > 0 {
-            self.waiting_btn.set_label(&format!("{count} waiting"));
-            self.waiting_btn.add_css_class("top-bar-waiting");
-            self.waiting_btn.remove_css_class("top-bar-waiting-empty");
             self.director.strip_count_label.set_text(&count.to_string());
             self.director.strip_count_label.set_visible(true);
         } else {
-            self.waiting_btn.set_label("Nothing waiting");
-            self.waiting_btn.remove_css_class("top-bar-waiting");
-            self.waiting_btn.add_css_class("top-bar-waiting-empty");
             self.director.strip_count_label.set_text("");
             self.director.strip_count_label.set_visible(false);
         }
+    }
+
+    pub(super) fn render_queue_chip(&self) {
+        let summary = self.state.borrow().queue_summary.clone();
+        for cls in [
+            "queue-running",
+            "queue-stalled",
+            "queue-stalled-critical",
+            "queue-idle",
+        ] {
+            self.queue_chip_btn.remove_css_class(cls);
+        }
+        let Some(q) = summary else {
+            self.queue_chip_btn.set_label("○ IDLE · READY 0");
+            self.queue_chip_btn.add_css_class("queue-idle");
+            self.queue_chip_btn
+                .set_tooltip_text(Some("Work queue status"));
+            return;
+        };
+        self.queue_chip_btn.set_label(&q.chip_label());
+        self.queue_chip_btn.add_css_class(q.chip_css_class());
+        self.queue_chip_btn
+            .set_tooltip_text(Some(&q.chip_tooltip()));
     }
 
     fn wire_actions(self: &Rc<Self>, app: &gtk4::Application) {
@@ -695,16 +715,36 @@ impl StudioWindow {
             });
         }
 
-        // Waiting counter button: jump to Studio, unfold Director, open first waiting ticket if any
+        // Queue status chip: jump to Board, open stalled session (or first inbox / active worker)
         {
             let weak = Rc::downgrade(self);
-            self.waiting_btn.connect_clicked(move |_| {
+            self.queue_chip_btn.connect_clicked(move |_| {
                 let Some(s) = weak.upgrade() else { return };
                 s.set_top_view(TopView::Board);
                 s.set_director_folded(false);
-                let first_slug = s.state.borrow().inbox.first().map(|i| i.slug.clone());
-                if let Some(slug) = first_slug {
+                let (stalled_target, first_slug) = {
+                    let st = s.state.borrow();
+                    let target = st.queue_summary.as_ref().and_then(|q| {
+                        q.stalled_session
+                            .as_ref()
+                            .filter(|w| w.ticket_id > 0)
+                            .map(|w| (q.board_id, w.ticket_id))
+                            .or_else(|| {
+                                q.workers
+                                    .iter()
+                                    .find(|w| w.ticket_id > 0)
+                                    .map(|w| (q.board_id, w.ticket_id))
+                            })
+                    });
+                    let slug = st.inbox.first().map(|i| i.slug.clone());
+                    (target, slug)
+                };
+                if let Some((board_id, ticket_id)) = stalled_target {
+                    s.open_ticket(board_id, ticket_id, None);
+                } else if let Some(slug) = first_slug {
                     s.open_ticket_by_slug(&slug, TicketTab::Info);
+                } else {
+                    s.refresh_director_and_inbox();
                 }
             });
         }
@@ -810,6 +850,7 @@ impl StudioWindow {
                     let chosen = s.project_filter_ids.borrow().get(idx).copied().flatten();
                     s.state.borrow_mut().selected_project_filter = chosen;
                     s.render_tickets_list();
+                    s.refresh_director_and_inbox();
                 });
         }
 
@@ -1079,13 +1120,14 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_director_and_inbox(self: &Rc<Self>) {
-        let (api, dir_id) = {
+        let (api, dir_id, queue_board_id) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
             let Some(dir) = st.director_board.as_ref() else {
                 return;
             };
-            (api, dir.id)
+            let qid = st.selected_project_filter.unwrap_or(dir.id);
+            (api, dir.id, qid)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -1095,18 +1137,21 @@ impl StudioWindow {
                 .spawn(async move {
                     let status = api.director_status(dir_id).await;
                     let inbox = api.inbox(dir_id).await.unwrap_or_default();
-                    (status, inbox)
+                    let queue = api.board_queue(queue_board_id).await.ok();
+                    (status, inbox, queue)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((status_res, inbox)) = res {
+            if let Ok((status_res, inbox, queue)) = res {
                 {
                     let mut st = s.state.borrow_mut();
                     if let Ok(status) = status_res {
                         st.director_status = Some(status);
                     }
                     st.inbox = inbox;
+                    st.queue_summary = queue;
                 }
+                s.render_queue_chip();
                 s.render_director();
                 s.render_tickets_list();
             }

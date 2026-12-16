@@ -30,8 +30,42 @@ fn parse_server_override() -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
+fn parse_app_id_override() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--app-id" {
+            if let Some(val) = args.get(i + 1) {
+                return Some(val.clone());
+            }
+        } else if let Some(rest) = args[i].strip_prefix("--app-id=") {
+            return Some(rest.to_string());
+        }
+        i += 1;
+    }
+    std::env::var("KANBAN_NATIVE_APP_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn parse_non_unique() -> bool {
+    std::env::args().any(|a| a == "--non-unique")
+        || matches!(
+            std::env::var("KANBAN_NATIVE_NON_UNIQUE").as_deref(),
+            Ok("1" | "true" | "TRUE")
+        )
+}
+
 fn main() {
     let server_override = parse_server_override();
+    let app_id = parse_app_id_override()
+        .filter(|id| gtk4::gio::Application::id_is_valid(id))
+        .unwrap_or_else(|| APP_ID.to_string());
+    let flags = if parse_non_unique() {
+        gtk4::gio::ApplicationFlags::NON_UNIQUE
+    } else {
+        gtk4::gio::ApplicationFlags::FLAGS_NONE
+    };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -39,13 +73,10 @@ fn main() {
         .expect("create tokio runtime");
     let handle = rt.handle().clone();
 
-    // A distinct id keeps a second instance (tests, screenshots) from handing
-    // off to an already running client.
-    let app_id = std::env::var("KANBAN_NATIVE_APP_ID")
-        .ok()
-        .filter(|id| gio::Application::id_is_valid(id))
-        .unwrap_or_else(|| APP_ID.to_string());
-    let app = gtk4::Application::builder().application_id(&app_id).build();
+    let app = gtk4::Application::builder()
+        .application_id(&app_id)
+        .flags(flags)
+        .build();
 
     app.connect_startup(|_| {
         theme::install_theme();

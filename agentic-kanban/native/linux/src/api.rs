@@ -63,6 +63,8 @@ pub struct Session {
     #[serde(default)]
     pub status: String,
     #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
     pub harness: Option<String>,
 }
 
@@ -95,11 +97,153 @@ impl BoardState {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct DirectorWorker {
     #[serde(default)]
+    pub ticket_id: i64,
+    #[serde(default)]
     pub slug: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub status: String,
+    #[serde(default)]
+    pub activity: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct QueueWorker {
+    #[serde(default)]
+    pub session_id: i64,
+    #[serde(default)]
+    pub ticket_id: i64,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
+    pub idle_seconds: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct QueueSummary {
+    #[serde(default)]
+    pub board_id: i64,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub running_workers: i64,
+    #[serde(default)]
+    pub waiting_workers: i64,
+    #[serde(default)]
+    pub active_workers: i64,
+    #[serde(default)]
+    pub slots: i64,
+    #[serde(default)]
+    pub ready_count: i64,
+    #[serde(default)]
+    pub doing_count: i64,
+    #[serde(default)]
+    pub director_running: bool,
+    #[serde(default)]
+    pub director_paused: bool,
+    #[serde(default)]
+    pub director_waiting: bool,
+    #[serde(default)]
+    pub stalled_session: Option<QueueWorker>,
+    #[serde(default)]
+    pub workers: Vec<QueueWorker>,
+}
+
+impl QueueSummary {
+    pub fn chip_label(&self) -> String {
+        let slots = self.slots.max(1);
+        match self.state.as_str() {
+            "running" => {
+                if self.waiting_workers > 0 {
+                    format!(
+                        "● RUNNING {}/{} · {} WAITING · READY {}",
+                        self.running_workers, slots, self.waiting_workers, self.ready_count
+                    )
+                } else {
+                    format!(
+                        "● RUNNING {}/{} · READY {}",
+                        self.running_workers, slots, self.ready_count
+                    )
+                }
+            }
+            "stalled" => {
+                if !self.reason.is_empty() {
+                    format!("● STALLED · {} · READY {}", self.reason, self.ready_count)
+                } else {
+                    format!(
+                        "● STALLED {}/{} · READY {}",
+                        self.running_workers, slots, self.ready_count
+                    )
+                }
+            }
+            _ => format!("○ IDLE · READY {}", self.ready_count),
+        }
+    }
+
+    pub fn chip_css_class(&self) -> &'static str {
+        match self.state.as_str() {
+            "running" => "queue-running",
+            "stalled" => {
+                if self.running_workers == 0 && self.ready_count > 0 {
+                    "queue-stalled-critical"
+                } else {
+                    "queue-stalled"
+                }
+            }
+            _ => "queue-idle",
+        }
+    }
+
+    pub fn chip_tooltip(&self) -> String {
+        let mut lines = Vec::new();
+        let state = if self.state.is_empty() {
+            "idle"
+        } else {
+            self.state.as_str()
+        };
+        lines.push(format!(
+            "Queue: {} ({}/{} running, {} waiting, {} ready)",
+            state,
+            self.running_workers,
+            self.slots.max(1),
+            self.waiting_workers,
+            self.ready_count
+        ));
+        if !self.reason.is_empty() {
+            lines.push(format!("Reason: {}", self.reason));
+        }
+        let dir_state = if self.director_running {
+            if self.director_waiting {
+                "running (waiting on events)"
+            } else {
+                "running (not waiting on events)"
+            }
+        } else if self.director_paused {
+            "paused"
+        } else {
+            "stopped"
+        };
+        lines.push(format!("Director: {dir_state}"));
+        for w in &self.workers {
+            let name = if !w.title.is_empty() {
+                w.title.as_str()
+            } else {
+                w.slug.as_str()
+            };
+            lines.push(format!("• {name}: {} ({}s)", w.activity, w.idle_seconds));
+        }
+        if self.stalled_session.is_some() {
+            lines.push("Click to open stalled session".to_string());
+        }
+        lines.join("\n")
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -212,6 +356,11 @@ impl ApiClient {
 
     pub async fn director_status(&self, board_id: i64) -> Result<DirectorStatus, String> {
         self.get_json(&format!("/api/boards/{board_id}/director"))
+            .await
+    }
+
+    pub async fn board_queue(&self, board_id: i64) -> Result<QueueSummary, String> {
+        self.get_json(&format!("/api/boards/{board_id}/queue"))
             .await
     }
 
@@ -455,5 +604,85 @@ mod tests {
         assert_eq!(full.workers[0].slug, "fix-bug");
         assert_eq!(full.workers[0].title, "Fix bug");
         assert_eq!(full.workers[0].status, "working");
+    }
+
+    #[test]
+    fn queue_summary_formats_running_stalled_and_idle() {
+        let running: QueueSummary = serde_json::from_str(
+            r#"{
+                "board_id": 1,
+                "state": "running",
+                "running_workers": 2,
+                "waiting_workers": 0,
+                "active_workers": 2,
+                "slots": 2,
+                "ready_count": 7,
+                "director_running": true,
+                "director_waiting": true
+            }"#,
+        )
+        .expect("parse running queue");
+        assert_eq!(running.chip_label(), "● RUNNING 2/2 · READY 7");
+        assert_eq!(running.chip_css_class(), "queue-running");
+
+        let running_waiting = QueueSummary {
+            waiting_workers: 1,
+            running_workers: 1,
+            ..running.clone()
+        };
+        assert_eq!(
+            running_waiting.chip_label(),
+            "● RUNNING 1/2 · 1 WAITING · READY 7"
+        );
+
+        let stalled: QueueSummary = serde_json::from_str(
+            r#"{
+                "board_id": 1,
+                "state": "stalled",
+                "reason": "director not running",
+                "running_workers": 0,
+                "slots": 2,
+                "ready_count": 9
+            }"#,
+        )
+        .expect("parse stalled queue");
+        assert_eq!(
+            stalled.chip_label(),
+            "● STALLED · director not running · READY 9"
+        );
+        assert_eq!(stalled.chip_css_class(), "queue-stalled-critical");
+
+        let stalled_worker = QueueSummary {
+            state: "stalled".to_string(),
+            reason: "fix-auth waiting at prompt (3m)".to_string(),
+            running_workers: 1,
+            waiting_workers: 1,
+            ready_count: 2,
+            stalled_session: Some(QueueWorker {
+                session_id: 5,
+                ticket_id: 42,
+                slug: "fix-auth".to_string(),
+                title: "Fix auth".to_string(),
+                activity: "waiting-for-input".to_string(),
+                idle_seconds: 185,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(stalled_worker.chip_css_class(), "queue-stalled");
+        assert!(stalled_worker
+            .chip_tooltip()
+            .contains("Click to open stalled session"));
+
+        let idle: QueueSummary = serde_json::from_str(
+            r#"{
+                "board_id": 1,
+                "state": "idle",
+                "slots": 2,
+                "ready_count": 0
+            }"#,
+        )
+        .expect("parse idle queue");
+        assert_eq!(idle.chip_label(), "○ IDLE · READY 0");
+        assert_eq!(idle.chip_css_class(), "queue-idle");
     }
 }

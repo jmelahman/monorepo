@@ -197,18 +197,38 @@ impl StudioWindow {
                             .build();
                         row_box.append(&badge);
                     } else if let Some(sess) = session_by_ticket.get(&ticket.id) {
-                        if matches!(
-                            sess.status.as_str(),
-                            "working" | "idle" | "awaiting_perm" | "starting"
-                        ) {
-                            let tag_text = bs
-                                .session_harness(sess)
-                                .map(|h| format!("● {h}"))
-                                .unwrap_or_else(|| format!("● {}", sess.status));
+                        let harness = bs.session_harness(sess);
+                        let tag_spec = match sess.activity.as_str() {
+                            "working" => Some(("● working".to_string(), "ticket-flag-working")),
+                            "waiting-for-input" => {
+                                Some(("● waiting".to_string(), "ticket-flag-session"))
+                            }
+                            "prompt-blocked" => {
+                                Some(("● prompt".to_string(), "ticket-flag-stalled"))
+                            }
+                            "exited" if sess.status != "stopped" => {
+                                Some(("● exited".to_string(), "ticket-flag-stalled"))
+                            }
+                            "" if matches!(
+                                sess.status.as_str(),
+                                "working" | "idle" | "awaiting_perm" | "starting"
+                            ) =>
+                            {
+                                let text = harness
+                                    .map(|h| format!("● {h}"))
+                                    .unwrap_or_else(|| format!("● {}", sess.status));
+                                Some((text, "ticket-flag-session"))
+                            }
+                            _ => None,
+                        };
+                        if let Some((tag_text, css_class)) = tag_spec {
                             let dot = gtk4::Label::builder()
                                 .label(&tag_text)
-                                .css_classes(["ticket-flag-session"])
+                                .css_classes([css_class])
                                 .build();
+                            if let Some(h) = harness {
+                                dot.set_tooltip_text(Some(&format!("Harness: {h}")));
+                            }
                             row_box.append(&dot);
                         }
                     }

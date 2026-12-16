@@ -111,6 +111,54 @@ window.background,
   color: #8a8a93;
 }
 
+.queue-chip {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  padding: 4px 10px;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 0;
+  background-image: none;
+}
+
+.queue-running {
+  color: #86efac;
+  background-color: transparent;
+  border: 1px solid #262626;
+}
+
+.queue-running:hover {
+  border-color: #86efac;
+  background-color: transparent;
+}
+
+.queue-stalled,
+.queue-stalled-critical {
+  color: #fca5a5;
+  background-color: rgba(239, 68, 68, 0.12);
+  border: 1px solid #ef4444;
+}
+
+.queue-stalled:hover,
+.queue-stalled-critical:hover {
+  color: #ffffff;
+  background-color: rgba(239, 68, 68, 0.22);
+}
+
+.queue-idle {
+  color: #8a8a93;
+  background-color: transparent;
+  border: 1px solid #262626;
+}
+
+.queue-idle:hover {
+  color: #ffffff;
+  border-color: #4a4a4a;
+  background-color: transparent;
+}
+
 /* Buttons */
 .studio-btn {
   font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
@@ -440,6 +488,20 @@ button:focus-visible {
   font-size: 11px;
   font-weight: 500;
   color: #8a8a93;
+}
+
+.ticket-flag-working {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: #86efac;
+}
+
+.ticket-flag-stalled {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: #fca5a5;
 }
 
 /* Ticket pane */
