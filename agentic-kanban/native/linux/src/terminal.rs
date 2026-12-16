@@ -1,4 +1,5 @@
 use crate::pty_ws::{run_pty_websocket, PtyCommand, PtyOutput};
+use crate::theme::TERMINAL_FONT;
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -86,8 +87,8 @@ impl PtyTerminalWidget {
         terminal.set_bold_is_bright(true);
         terminal.set_cursor_blink_mode(vte4::CursorBlinkMode::System);
 
-        apply_dark_palette(&terminal);
-        let font = pango::FontDescription::from_string("Monospace 11");
+        apply_studio_palette(&terminal);
+        let font = pango::FontDescription::from_string(TERMINAL_FONT);
         terminal.set_font(Some(&font));
 
         // Keyboard controller (Capture phase): intercept Ctrl+Shift+C/V and
@@ -253,6 +254,15 @@ impl PtyTerminalWidget {
         self.connected_path.borrow().clone()
     }
 
+    /// Sends text directly to the active PTY WebSocket if connected.
+    pub fn send_input(&self, text: &str) -> bool {
+        if let Some(tx) = self.cmd_tx.borrow().as_ref() {
+            tx.send(PtyCommand::Input(text.to_string())).is_ok()
+        } else {
+            false
+        }
+    }
+
     /// Connects (or reconnects) the terminal to the given server + WebSocket path.
     /// No-op if already connected to the exact same path.
     pub fn connect(&self, server_base: &str, ws_path: &str) {
@@ -320,26 +330,26 @@ fn rgba(hex: &str) -> gdk::RGBA {
     gdk::RGBA::parse(hex).unwrap_or(gdk::RGBA::BLACK)
 }
 
-fn apply_dark_palette(terminal: &vte4::Terminal) {
-    let fg = rgba("#e6eaf0");
-    let bg = rgba("#14161a");
+fn apply_studio_palette(terminal: &vte4::Terminal) {
+    let fg = rgba("#d4d4d8");
+    let bg = rgba("#000000");
     let palette_colors = [
-        rgba("#1e222a"), // black
-        rgba("#f26d6d"), // red
-        rgba("#5fd38d"), // green
-        rgba("#f0b95b"), // yellow
-        rgba("#4d9bff"), // blue (cobalt accent)
-        rgba("#c792ea"), // magenta
-        rgba("#5ccfe6"), // cyan
-        rgba("#cdd6e4"), // white
-        rgba("#5c6773"), // bright black
-        rgba("#ff8585"), // bright red
-        rgba("#7ee6a6"), // bright green
-        rgba("#ffd07b"), // bright yellow
-        rgba("#75b3ff"), // bright blue
-        rgba("#d9b3f5"), // bright magenta
-        rgba("#82e0f5"), // bright cyan
-        rgba("#f4f7fb"), // bright white
+        rgba("#000000"), // black
+        rgba("#fca5a5"), // red (Studio diff -)
+        rgba("#86efac"), // green (Studio diff +)
+        rgba("#fde68a"), // yellow
+        rgba("#7dd3fc"), // blue (Studio tool accent)
+        rgba("#d8b4fe"), // magenta
+        rgba("#67e8f9"), // cyan
+        rgba("#d4d4d8"), // white (Studio terminal text)
+        rgba("#8a8a93"), // bright black (Studio dim)
+        rgba("#fecaca"), // bright red
+        rgba("#bbf7d0"), // bright green
+        rgba("#fef08a"), // bright yellow
+        rgba("#bae6fd"), // bright blue
+        rgba("#e9d5ff"), // bright magenta
+        rgba("#a5f3fc"), // bright cyan
+        rgba("#ffffff"), // bright white
     ];
     let refs: Vec<&gdk::RGBA> = palette_colors.iter().collect();
     terminal.set_colors(Some(&fg), Some(&bg), &refs);

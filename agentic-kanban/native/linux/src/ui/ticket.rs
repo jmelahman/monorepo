@@ -1,0 +1,541 @@
+use crate::protocol::project_label;
+use crate::terminal::PtyTerminalWidget;
+use crate::ui::{clear_box, SelectedTicket, StudioWindow, TicketTab};
+use gtk4::glib;
+use gtk4::prelude::*;
+use std::rc::Rc;
+use tokio::runtime::Handle as TokioHandle;
+
+pub struct TicketWidgets {
+    pub root: gtk4::Box,
+    pub content_stack: gtk4::Stack,
+    pub meta_label: gtk4::Label,
+    pub title_label: gtk4::Label,
+    pub tab_terminal_btn: gtk4::Button,
+    pub tab_info_btn: gtk4::Button,
+    pub body_stack: gtk4::Stack,
+    pub status_title: gtk4::Label,
+    pub status_desc: gtk4::Label,
+    pub terminal: Rc<PtyTerminalWidget>,
+    pub info_box: gtk4::Box,
+}
+
+pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
+    let root = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["pane-ticket"])
+        .build();
+
+    let empty_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .spacing(6)
+        .build();
+    let empty_lbl = gtk4::Label::builder()
+        .label("Select a ticket from the overview")
+        .css_classes(["mono", "text-dim"])
+        .build();
+    empty_box.append(&empty_lbl);
+
+    // Open ticket view
+    let open_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+
+    let header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["ticket-pane-header"])
+        .build();
+
+    let titles = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .spacing(2)
+        .build();
+    let meta_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono-tag"])
+        .halign(gtk4::Align::Start)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    let title_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["ticket-pane-title"])
+        .halign(gtk4::Align::Start)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    titles.append(&meta_label);
+    titles.append(&title_label);
+
+    let close_btn = gtk4::Button::builder()
+        .label("Close")
+        .css_classes(["studio-btn-quiet"])
+        .valign(gtk4::Align::Start)
+        .tooltip_text("Close ticket (Ctrl+Shift+W)")
+        .action_name("win.close-ticket")
+        .build();
+
+    header.append(&titles);
+    header.append(&close_btn);
+
+    // Ticket tabs bar
+    let tabs_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(20)
+        .css_classes(["ticket-tabs-bar"])
+        .build();
+
+    let tab_terminal_btn = gtk4::Button::builder()
+        .label("TERMINAL")
+        .css_classes(["ticket-tab", "active"])
+        .build();
+    let tab_info_btn = gtk4::Button::builder()
+        .label("INFO")
+        .css_classes(["ticket-tab"])
+        .build();
+    tabs_bar.append(&tab_terminal_btn);
+    tabs_bar.append(&tab_info_btn);
+
+    let terminal = PtyTerminalWidget::new(tokio);
+    terminal.widget().add_css_class("pty-terminal-ticket");
+
+    let status_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .spacing(8)
+        .margin_start(24)
+        .margin_end(24)
+        .build();
+    let status_title = gtk4::Label::builder()
+        .label("STARTING SESSION…")
+        .css_classes(["section-label-white"])
+        .build();
+    let status_desc = gtk4::Label::builder()
+        .label("Preparing the ticket's agent terminal.")
+        .css_classes(["mono", "text-dim"])
+        .wrap(true)
+        .justify(gtk4::Justification::Center)
+        .build();
+    status_box.append(&status_title);
+    status_box.append(&status_desc);
+
+    let info_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(12)
+        .css_classes(["ticket-info-body"])
+        .build();
+    let info_scroll = gtk4::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&info_box)
+        .build();
+
+    let body_stack = gtk4::Stack::builder().hexpand(true).vexpand(true).build();
+    body_stack.add_named(terminal.widget(), Some("terminal"));
+    body_stack.add_named(&status_box, Some("starting"));
+    body_stack.add_named(&info_scroll, Some("info"));
+
+    open_box.append(&header);
+    open_box.append(&tabs_bar);
+    open_box.append(&body_stack);
+
+    let content_stack = gtk4::Stack::builder().hexpand(true).vexpand(true).build();
+    content_stack.add_named(&empty_box, Some("empty"));
+    content_stack.add_named(&open_box, Some("open"));
+    content_stack.set_visible_child_name("empty");
+
+    root.append(&content_stack);
+
+    TicketWidgets {
+        root,
+        content_stack,
+        meta_label,
+        title_label,
+        tab_terminal_btn,
+        tab_info_btn,
+        body_stack,
+        status_title,
+        status_desc,
+        terminal,
+        info_box,
+    }
+}
+
+impl StudioWindow {
+    pub(super) fn open_ticket_by_slug(self: &Rc<Self>, slug: &str, tab: TicketTab) {
+        let found = {
+            let st = self.state.borrow();
+            st.board_states.iter().find_map(|(&bid, bs)| {
+                bs.tickets
+                    .iter()
+                    .find(|t| t.slug == slug)
+                    .map(|t| (bid, t.id))
+            })
+        };
+        if let Some((bid, tid)) = found {
+            self.open_ticket(bid, tid, Some(tab));
+        }
+    }
+
+    pub(super) fn open_ticket(
+        self: &Rc<Self>,
+        board_id: i64,
+        ticket_id: i64,
+        force_tab: Option<TicketTab>,
+    ) {
+        let changed = {
+            let mut st = self.state.borrow_mut();
+            let next = SelectedTicket {
+                board_id,
+                ticket_id,
+            };
+            let is_new = st.selected_ticket.as_ref() != Some(&next);
+            st.selected_ticket = Some(next);
+            if let Some(tab) = force_tab {
+                st.ticket_tab = tab;
+            }
+            if is_new {
+                st.selected_file_ticket = None;
+            }
+            is_new
+        };
+
+        if changed {
+            self.ticket.terminal.disconnect();
+        }
+        self.ticket.content_stack.set_visible_child_name("open");
+
+        self.render_tickets_list();
+        self.sync_ticket_view(true);
+        self.ensure_and_start_ticket_session(board_id, ticket_id);
+        self.fetch_selected_file_ticket(board_id, ticket_id);
+    }
+
+    pub(super) fn close_ticket(self: &Rc<Self>) {
+        self.state.borrow_mut().selected_ticket = None;
+        self.state.borrow_mut().selected_file_ticket = None;
+        self.ticket.terminal.disconnect();
+        self.ticket.content_stack.set_visible_child_name("empty");
+        self.render_tickets_list();
+        if !self.state.borrow().director_folded
+            && self.director.body_stack.visible_child_name().as_deref() == Some("terminal")
+        {
+            self.director.terminal.focus_deferred();
+        }
+    }
+
+    fn fetch_selected_file_ticket(self: &Rc<Self>, board_id: i64, ticket_id: i64) {
+        let (api, slug) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let slug = st
+                .board_states
+                .get(&board_id)
+                .and_then(|bs| bs.tickets.iter().find(|t| t.id == ticket_id))
+                .map(|t| t.slug.clone())
+                .unwrap_or_default();
+            (api, slug)
+        };
+        if slug.is_empty() {
+            return;
+        }
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.get_file_ticket(board_id, &slug).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok(Ok(ft)) = res {
+                let matches = s.state.borrow().selected_ticket
+                    == Some(SelectedTicket {
+                        board_id,
+                        ticket_id,
+                    });
+                if matches {
+                    s.state.borrow_mut().selected_file_ticket = ft;
+                    s.render_ticket_info();
+                }
+            }
+        });
+    }
+
+    fn ensure_and_start_ticket_session(self: &Rc<Self>, board_id: i64, ticket_id: i64) {
+        let (api, existing_session) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let sess = st
+                .board_states
+                .get(&board_id)
+                .and_then(|bs| bs.sessions.iter().find(|s| s.ticket_id == ticket_id))
+                .cloned();
+            (api, sess)
+        };
+
+        let needs_start = match existing_session.as_ref() {
+            None => true,
+            Some(sess) => !matches!(sess.status.as_str(), "working" | "idle" | "awaiting_perm"),
+        };
+        if !needs_start {
+            return;
+        }
+
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move {
+                    let sess = match existing_session {
+                        Some(s) => s,
+                        None => api.ensure_session(ticket_id).await?,
+                    };
+                    if matches!(sess.status.as_str(), "working" | "idle" | "awaiting_perm") {
+                        Ok(sess)
+                    } else {
+                        api.start_session(sess.id).await
+                    }
+                })
+                .await;
+
+            let Some(s) = weak.upgrade() else { return };
+            match res {
+                Ok(Ok(sess)) => {
+                    {
+                        let mut st = s.state.borrow_mut();
+                        if let Some(bs) = st.board_states.get_mut(&board_id) {
+                            if let Some(slot) = bs.sessions.iter_mut().find(|x| x.id == sess.id) {
+                                *slot = sess;
+                            } else {
+                                bs.sessions.push(sess);
+                            }
+                        }
+                    }
+                    let still_selected = s.state.borrow().selected_ticket
+                        == Some(SelectedTicket {
+                            board_id,
+                            ticket_id,
+                        });
+                    s.sync_ticket_view(still_selected);
+                }
+                Ok(Err(err)) => {
+                    s.ticket.status_title.set_text("SESSION FAILED TO START");
+                    s.ticket.status_desc.set_text(&err);
+                }
+                Err(err) => {
+                    s.ticket.status_title.set_text("SESSION FAILED TO START");
+                    s.ticket.status_desc.set_text(&err.to_string());
+                }
+            }
+        });
+    }
+
+    pub(super) fn sync_ticket_view(&self, focus_terminal: bool) {
+        let (selected, tab, ticket, col_name, project_name, session, base_url) = {
+            let st = self.state.borrow();
+            let Some(sel) = st.selected_ticket.clone() else {
+                self.ticket.content_stack.set_visible_child_name("empty");
+                return;
+            };
+            let bs = st.board_states.get(&sel.board_id);
+            let ticket = bs.and_then(|b| b.tickets.iter().find(|t| t.id == sel.ticket_id).cloned());
+            let col_name = ticket
+                .as_ref()
+                .and_then(|t| bs.and_then(|b| b.columns.iter().find(|c| c.id == t.column_id)))
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
+            let project_name = bs
+                .map(|b| project_label(&b.board, st.director_board.as_ref()))
+                .unwrap_or_default();
+            let session = bs.and_then(|b| {
+                b.sessions
+                    .iter()
+                    .find(|s| s.ticket_id == sel.ticket_id)
+                    .cloned()
+            });
+            let base_url = st.api.as_ref().map(|a| a.base_url().to_string());
+            (
+                sel,
+                st.ticket_tab,
+                ticket,
+                col_name,
+                project_name,
+                session,
+                base_url,
+            )
+        };
+
+        let Some(ticket) = ticket else {
+            return;
+        };
+        self.ticket.content_stack.set_visible_child_name("open");
+        self.ticket.title_label.set_text(&ticket.title);
+        let status_str = session
+            .as_ref()
+            .map(|s| format!(" · {}", s.status))
+            .unwrap_or_default();
+        self.ticket
+            .meta_label
+            .set_text(&format!("{project_name} · {col_name}{status_str}"));
+
+        match tab {
+            TicketTab::Terminal => {
+                self.ticket.tab_terminal_btn.add_css_class("active");
+                self.ticket.tab_info_btn.remove_css_class("active");
+                if let (Some(sess), Some(base)) = (session, base_url) {
+                    if matches!(sess.status.as_str(), "working" | "idle" | "awaiting_perm") {
+                        let ws_path = format!("/ws/sessions/{}/pty", sess.id);
+                        self.ticket.body_stack.set_visible_child_name("terminal");
+                        if self.ticket.terminal.current_path().as_deref() != Some(&ws_path) {
+                            self.ticket.terminal.connect(&base, &ws_path);
+                        }
+                        if focus_terminal {
+                            self.ticket.terminal.focus_deferred();
+                        }
+                    } else {
+                        self.ticket.status_title.set_text("STARTING SESSION…");
+                        self.ticket
+                            .status_desc
+                            .set_text(&format!("Ticket #{} ({})", selected.ticket_id, sess.status));
+                        self.ticket.body_stack.set_visible_child_name("starting");
+                    }
+                } else {
+                    self.ticket.status_title.set_text("STARTING SESSION…");
+                    self.ticket
+                        .status_desc
+                        .set_text("Creating session worktree and sandbox…");
+                    self.ticket.body_stack.set_visible_child_name("starting");
+                }
+            }
+            TicketTab::Info => {
+                self.ticket.tab_terminal_btn.remove_css_class("active");
+                self.ticket.tab_info_btn.add_css_class("active");
+                self.render_ticket_info();
+                self.ticket.body_stack.set_visible_child_name("info");
+            }
+        }
+    }
+
+    pub(super) fn render_ticket_info(&self) {
+        clear_box(&self.ticket.info_box);
+
+        let st = self.state.borrow();
+        let Some(sel) = st.selected_ticket.as_ref() else {
+            return;
+        };
+        let Some(bs) = st.board_states.get(&sel.board_id) else {
+            return;
+        };
+        let Some(ticket) = bs.tickets.iter().find(|t| t.id == sel.ticket_id) else {
+            return;
+        };
+        let col_name = bs
+            .columns
+            .iter()
+            .find(|c| c.id == ticket.column_id)
+            .map(|c| c.name.as_str())
+            .unwrap_or("Unknown");
+
+        let meta_lbl = gtk4::Label::builder()
+            .label(format!("Column: {col_name}   ·   Slug: {}", ticket.slug))
+            .css_classes(["mono-tag"])
+            .halign(gtk4::Align::Start)
+            .selectable(true)
+            .build();
+        self.ticket.info_box.append(&meta_lbl);
+
+        if let Some(sess) = bs.sessions.iter().find(|s| s.ticket_id == sel.ticket_id) {
+            let mut parts = vec![format!("Session: {}", sess.status)];
+            if let Some(h) = sess.harness.as_deref().filter(|s| !s.is_empty()) {
+                parts.push(format!("Harness: {h}"));
+            }
+            if !sess.branch_name.is_empty() {
+                parts.push(format!("Branch: {}", sess.branch_name));
+            }
+            if !sess.worktree_path.is_empty() {
+                parts.push(format!("Worktree: {}", sess.worktree_path));
+            }
+            let sess_lbl = gtk4::Label::builder()
+                .label(parts.join("   ·   "))
+                .css_classes(["mono-tag"])
+                .halign(gtk4::Align::Start)
+                .wrap(true)
+                .xalign(0.0)
+                .selectable(true)
+                .build();
+            self.ticket.info_box.append(&sess_lbl);
+        }
+
+        let body_text = st
+            .selected_file_ticket
+            .as_ref()
+            .and_then(|ft| ft.body.as_deref())
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or(ticket.body.as_str());
+
+        if !body_text.trim().is_empty() {
+            let body_hdr = gtk4::Label::builder()
+                .label("DESCRIPTION")
+                .css_classes(["section-label"])
+                .halign(gtk4::Align::Start)
+                .margin_top(6)
+                .build();
+            let body_lbl = gtk4::Label::builder()
+                .label(body_text.trim())
+                .css_classes(["text-term"])
+                .halign(gtk4::Align::Start)
+                .wrap(true)
+                .xalign(0.0)
+                .selectable(true)
+                .build();
+            self.ticket.info_box.append(&body_hdr);
+            self.ticket.info_box.append(&body_lbl);
+        }
+
+        if let Some(ft) = st.selected_file_ticket.as_ref() {
+            if !ft.notes.is_empty() {
+                let notes_hdr = gtk4::Label::builder()
+                    .label(format!("NOTES ({})", ft.notes.len()))
+                    .css_classes(["section-label"])
+                    .halign(gtk4::Align::Start)
+                    .margin_top(8)
+                    .build();
+                self.ticket.info_box.append(&notes_hdr);
+
+                for note in &ft.notes {
+                    let note_card = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Vertical)
+                        .spacing(4)
+                        .css_classes(["ticket-note-card"])
+                        .build();
+                    let who = gtk4::Label::builder()
+                        .label(format!("{} · {}", note.author, note.at))
+                        .css_classes(["mono-tag"])
+                        .halign(gtk4::Align::Start)
+                        .build();
+                    let text = gtk4::Label::builder()
+                        .label(&note.text)
+                        .css_classes(["text-term"])
+                        .halign(gtk4::Align::Start)
+                        .wrap(true)
+                        .xalign(0.0)
+                        .selectable(true)
+                        .build();
+                    note_card.append(&who);
+                    note_card.append(&text);
+                    self.ticket.info_box.append(&note_card);
+                }
+            }
+        }
+    }
+}

@@ -3,84 +3,13 @@ mod config;
 mod protocol;
 mod pty_ws;
 mod terminal;
+mod theme;
 mod ui;
+mod vertical_label;
 
-use gtk4::gdk;
 use gtk4::prelude::*;
-use libadwaita as adw;
 
 const APP_ID: &str = "dev.jmelahman.AgenticKanban";
-
-/// Cobalt accent matching the web client's `oklch(70% 0.165 250)` with minimal
-/// libadwaita-native styling.
-const APP_CSS: &str = r#"
-:root {
-  --accent-bg-color: #3b82f6;
-  --accent-fg-color: #ffffff;
-  --accent-color: #4d9bff;
-}
-
-.accent-text {
-  color: #4d9bff;
-}
-
-.status-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background-color: alpha(currentColor, 0.10);
-}
-
-.accent-pill {
-  color: #4d9bff;
-  background-color: alpha(#4d9bff, 0.18);
-}
-
-.agent-pill {
-  font-family: monospace;
-  color: alpha(currentColor, 0.85);
-  background-color: alpha(currentColor, 0.12);
-}
-
-.status-running {
-  color: #5fd38d;
-  background-color: alpha(#5fd38d, 0.16);
-}
-
-.status-paused {
-  color: #f0b95b;
-  background-color: alpha(#f0b95b, 0.16);
-}
-
-.status-stopped {
-  color: alpha(currentColor, 0.65);
-  background-color: alpha(currentColor, 0.08);
-}
-
-.needs-you-section {
-  background-color: alpha(#4d9bff, 0.05);
-}
-
-.needs-you-card {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background-color: alpha(currentColor, 0.05);
-}
-
-.ticket-row {
-  padding: 4px 8px;
-  border-radius: 6px;
-}
-
-.ticket-row-selected {
-  background-color: alpha(#4d9bff, 0.22);
-}
-
-.pty-terminal {
-  background-color: #14161a;
-}
-"#;
 
 fn parse_server_override() -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
@@ -109,19 +38,10 @@ fn main() {
         .expect("create tokio runtime");
     let handle = rt.handle().clone();
 
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    let app = gtk4::Application::builder().application_id(APP_ID).build();
 
     app.connect_startup(|_| {
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::PreferDark);
-        if let Some(display) = gdk::Display::default() {
-            let provider = gtk4::CssProvider::new();
-            provider.load_from_string(APP_CSS);
-            gtk4::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        theme::install_theme();
     });
 
     app.connect_activate(move |app| {
