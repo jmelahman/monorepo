@@ -11,6 +11,7 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
     - **Agent** — the worker's own terminal under a `driver · worktree` line. You type into it directly; there is no separate composer. It attaches with `/ws/sessions/{id}/pty?attach=existing`, so opening a ticket never starts an agent: with no agent running the tab says so and offers **Start Session**, the only control in the pane that starts one. A ticket opens on Agent when its worker is running, otherwise on Info.
     - **Terminal** — a plain shell in the ticket's worktree (`/ws/sessions/{id}/shell`), while its session is running.
     - **Info** — the ticket's stills with an **A/B** toggle (B is the latest still, A the one before), or *No stills yet*; then **Status** and **What changed** (the latest notes), then the description.
+- **API version banner** — on connect the app asks the server's `/api/version`. If the server speaks an older or newer API than the app was built for, a banner under the top bar says so (*Server is older than this app … deploy master*) instead of letting missing endpoints fail silently. See [API versions](../../docs/guide/api-versions.md).
 - **Director (bottom, full width)** — the director's own terminal (`/ws/boards/{id}/director`) is its only input. The driver chip holds the director board switcher and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Fullscreen** (`Ctrl+Shift+F`) expands the director to fill the Studio area (toggling back with **Restore** restores the split height), and **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
 
 | Board view | Sidebar + ticket view |
@@ -30,8 +31,8 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | ![Agent tab on a Done ticket, no agent started](screenshots/ticket-done-agent.png) | ![Info tab with no stills](screenshots/ticket-done-info.png) |
 | **Ticket: Diff** | **Ticket: Tasks** |
 | ![Diff tab: per-file +/- counts over a colored unified diff against master](screenshots/ticket-diff.png) | ![Tasks tab: the ticket's jobs and task runs with state and duration](screenshots/ticket-tasks.png) |
-| **Agent exited** | |
-| ![Agent tab when the worker's agent has exited](screenshots/ticket-exited-agent.png) | |
+| **Agent exited** | **Server older than the app** |
+| ![Agent tab when the worker's agent has exited](screenshots/ticket-exited-agent.png) | ![Banner: the server is older than this app, deploy master](screenshots/api-version-banner.png) |
 
 ## Build & Run (Nix)
 

@@ -12,6 +12,7 @@ The API has no authentication. Only expose it on `127.0.0.1`.
 - `{id}` in a board path accepts the numeric ID or the slug.
 - Errors return `{ "error": "<message>" }` with a 4xx or 5xx status.
 - Responses of 1 KB or more are gzipped when the client sends `Accept-Encoding: gzip`.
+- Every response carries `X-Kanban-Api-Version: <n>`, the [API version](/guide/api-versions) the server speaks.
 
 ## Tickets
 
@@ -415,8 +416,8 @@ Writes rewrite the whole file, dropping comments.
 | Endpoint                     | Description |
 | ---------------------------- | ----------- |
 | `GET /api/health`            | `200 {"status":"ok"}` when the database is reachable, `503` otherwise. |
-| `GET /api/version`           | `{ "version": "...", "commit": "..." }` |
-| `GET /api/server/version`    | Running version/commit plus the last deploy metadata (`previous_commit`, `deployed_at`, `deployed_by`, `bin_path`, `has_prev`, `action`). |
+| `GET /api/version`           | `{ "version": "...", "commit": "...", "api_version": <n> }`. `api_version` is the [API version](/guide/api-versions); older servers omit it. |
+| `GET /api/server/version`    | Running version/commit and `api_version`, plus the last deploy metadata (`previous_commit`, `deployed_at`, `deployed_by`, `bin_path`, `has_prev`, `action`). |
 | `POST /api/server/deploy`    | Builds `master` (or `{ "ref": "..." }`) with the web UI embedded, smoke-tests on a spare loopback port, atomically swaps `$KANBAN_SERVER_BIN` (saving `.prev`), responds with `{ "old_commit", "new_commit", "restarting", ... }`, and exits non-zero (75) so systemd restarts it. Pass `{ "dry_run": true }` to build and smoke-test only. Director or user only; worker sessions get `403`. |
 | `POST /api/server/rollback`  | Atomically restores `<bin>.prev` over `$KANBAN_SERVER_BIN`, records the rollback in `deploy.json`, responds with old/new commits, and exits non-zero (75) so systemd restarts it. Returns `409` if no `.prev` binary exists. Director or user only; worker sessions get `403`. |
 | `GET /api/fs/check?path=<p>` | `{ "state": "git" \| "not_git" \| "unknown" }`. `unknown` means kanban can't see the path. |

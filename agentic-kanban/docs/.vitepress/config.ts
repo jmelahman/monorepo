@@ -47,6 +47,7 @@ export default defineConfig({
             { text: 'Monorepos', link: '/guide/monorepos' },
             { text: 'Mobile', link: '/guide/mobile' },
             { text: 'Desktop app', link: '/guide/desktop' },
+            { text: 'API versions', link: '/guide/api-versions' },
           ],
         },
       ],
