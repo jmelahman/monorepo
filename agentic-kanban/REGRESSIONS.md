@@ -58,9 +58,10 @@ is internal and kept out of the published `docs/` site.
 
 - Before acting on a session's sandbox from the row alone, call
   `Manager.Reconcile`.
-- Sandboxes live only as long as the server process (`--die-with-parent`),
-  and their ids carry a per-process instance, so a row from an earlier
-  server never matches a live sandbox: Reconcile marks it stopped.
+- Sandbox ids carry a per-process instance; on startup `Manager.Recover`
+  reattaches any surviving detached PTY holders (`internal/ptyhold`) and
+  restores their original sandbox ids in memory. Any row without a recovered
+  holder never matches a live sandbox, so Reconcile marks it stopped.
 - Keep reconciliation off hot polled reads (`/state`, summaries).
 
 ### Closing a PTY broker doesn't end its process

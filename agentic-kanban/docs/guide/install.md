@@ -25,6 +25,8 @@ systemctl --user daemon-reload && systemctl --user enable --now kanban
 
 Put machine-specific settings, such as `PATH` or `SSH_AUTH_SOCK`, in a drop-in with `systemctl --user edit kanban`.
 
+Worker session PTYs run in detached per-PTY holder processes placed in their own transient systemd scopes (`systemd-run --user --scope`), outside `kanban.service`'s cgroup. Restarting `kanban.service` (e.g., for an upgrade or crash recovery) leaves active worker agents running, and the new server reattaches to their PTYs automatically on startup.
+
 ## From GitHub Releases
 
 Download a Linux, macOS, or Windows binary from the [Releases page](https://github.com/jmelahman/agentic-kanban/releases) and put it on your `PATH`.

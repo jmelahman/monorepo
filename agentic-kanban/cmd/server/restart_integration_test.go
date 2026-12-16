@@ -1,0 +1,308 @@
+package server_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen free port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+func cleanServerEnv(extra ...string) []string {
+	drop := map[string]bool{
+		"KANBAN_SESSION_ID": true,
+		"KANBAN_BOARD_ID":   true,
+		"KANBAN_API_URL":    true,
+		"KANBAN_DATA_DIR":   true,
+		"KANBAN_PTY_ID":     true,
+		"KANBAN_CONFIG":     true,
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if drop[k] {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, extra...)
+}
+
+func startKanbanServer(t *testing.T, bin, addr, dataDir string, env []string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(bin, "serve", "--addr", addr, "--data-dir", dataDir)
+	cmd.Env = env
+	var logs bytes.Buffer
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start kanban serve: %v", err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			_ = cmd.Wait()
+		}
+	})
+
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := client.Get("http://" + addr + "/api/boards")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return cmd
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("server at %s did not become ready; logs:\n%s", addr, logs.String())
+	return nil
+}
+
+func stopKanbanServer(t *testing.T, cmd *exec.Cmd, sig syscall.Signal) {
+	t.Helper()
+	if err := cmd.Process.Signal(sig); err != nil {
+		t.Fatalf("signal server (%v): %v", sig, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatalf("server did not exit after %v", sig)
+	}
+}
+
+func apiJSON(t *testing.T, method, url string, body any, out any) {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal %s %s: %v", method, url, err)
+		}
+		r = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, url, r)
+	if err != nil {
+		t.Fatalf("new request %s %s: %v", method, url, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		t.Fatalf("%s %s: status %d: %s", method, url, resp.StatusCode, string(raw))
+	}
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatalf("decode %s %s: %v (body: %s)", method, url, err, string(raw))
+		}
+	}
+}
+
+func dialAttachWS(t *testing.T, addr string, sessionID int64) *websocket.Conn {
+	t.Helper()
+	wsURL := fmt.Sprintf("ws://%s/ws/sessions/%d/pty", addr, sessionID)
+	hdr := http.Header{"Origin": {"http://" + addr}}
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		if resp != nil {
+			raw, _ := io.ReadAll(resp.Body)
+			t.Fatalf("dial %s: %v (status %d: %s)", wsURL, err, resp.StatusCode, string(raw))
+		}
+		t.Fatalf("dial %s: %v", wsURL, err)
+	}
+	return conn
+}
+
+func readWSUntil(t *testing.T, conn *websocket.Conn, substr string, timeout time.Duration) string {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	var buf strings.Builder
+	for {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("ws read before %q (got %q): %v", substr, buf.String(), err)
+		}
+		buf.Write(data)
+		if strings.Contains(buf.String(), substr) {
+			return buf.String()
+		}
+	}
+}
+
+func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
+	binDir := t.TempDir()
+	kanbanBin := filepath.Join(binDir, "kanban")
+	build := exec.Command("go", "build", "-o", kanbanBin, "../..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build kanban: %v\n%s", err, string(out))
+	}
+
+	// Place an interactive agent script named "claude" on PATH so the default
+	// harness launches it without needing an external LLM CLI.
+	agentScript := filepath.Join(binDir, "claude")
+	script := "#!/bin/sh\necho \"WORKER_READY pid=$$\"\nwhile IFS= read -r line; do\n  echo \"WORKER_ECHO:$line pid=$$\"\ndone\n"
+	if err := os.WriteFile(agentScript, []byte(script), 0o755); err != nil {
+		t.Fatalf("write agent script: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		sig  syscall.Signal
+	}{
+		{name: "graceful_sigterm", sig: syscall.SIGTERM},
+		{name: "crash_sigkill", sig: syscall.SIGKILL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(projDir, ".kanban.toml"), []byte("[sandbox]\nenabled = false\n"), 0o644); err != nil {
+				t.Fatalf("write .kanban.toml: %v", err)
+			}
+
+			dataDir := t.TempDir()
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			addr := freeLoopbackAddr(t)
+			baseURL := "http://" + addr
+
+			env := cleanServerEnv(
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"KANBAN_CONFIG="+cfgPath,
+				"KANBAN_BOARD_COMMIT=0",
+				"KANBAN_NO_SYSTEMD_SCOPE=1",
+			)
+
+			// 1. Start the first server instance, create a board/ticket/session, and attach.
+			srv1 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+
+			var board struct {
+				ID int64 `json:"id"`
+			}
+			apiJSON(t, http.MethodPost, baseURL+"/api/boards", map[string]any{
+				"name":       "Restart Test",
+				"mount_path": projDir,
+			}, &board)
+
+			var ticket struct {
+				ID int64 `json:"id"`
+			}
+			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/boards/%d/tickets", baseURL, board.ID), map[string]any{
+				"title": "Survive server restart",
+			}, &ticket)
+
+			var sess struct {
+				ID          int64  `json:"id"`
+				Status      string `json:"status"`
+				ContainerID string `json:"container_id"`
+			}
+			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &sess)
+			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/sessions/%d/start", baseURL, sess.ID), nil, &sess)
+			if sess.ContainerID == "" {
+				t.Fatalf("expected non-empty container_id after start, got %+v", sess)
+			}
+			origContainerID := sess.ContainerID
+
+			ws1 := dialAttachWS(t, addr, sess.ID)
+			readyOut := readWSUntil(t, ws1, "WORKER_READY pid=", 5*time.Second)
+			m := regexp.MustCompile(`WORKER_READY pid=(\d+)`).FindStringSubmatch(readyOut)
+			if len(m) < 2 {
+				t.Fatalf("could not parse agent pid from %q", readyOut)
+			}
+			agentPID, err := strconv.Atoi(m[1])
+			if err != nil || agentPID <= 0 {
+				t.Fatalf("invalid agent pid %q", m[1])
+			}
+			t.Cleanup(func() {
+				_ = syscall.Kill(-agentPID, syscall.SIGKILL)
+			})
+
+			if err := ws1.WriteMessage(websocket.BinaryMessage, []byte("before-restart\n")); err != nil {
+				t.Fatalf("ws1 write: %v", err)
+			}
+			readWSUntil(t, ws1, fmt.Sprintf("WORKER_ECHO:before-restart pid=%d", agentPID), 5*time.Second)
+			_ = ws1.Close()
+
+			// 2. Stop/kill the first server and confirm the worker agent stays alive.
+			stopKanbanServer(t, srv1, tc.sig)
+			if err := syscall.Kill(agentPID, 0); err != nil {
+				t.Fatalf("worker agent pid %d died when server stopped (%v): %v", agentPID, tc.sig, err)
+			}
+
+			// 3. Start a second server against the same data dir and verify recovery.
+			srv2 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+
+			// Reconcile (triggered by Ensure) must see the recovered sandbox as live.
+			var afterSess struct {
+				ID          int64  `json:"id"`
+				Status      string `json:"status"`
+				ContainerID string `json:"container_id"`
+			}
+			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &afterSess)
+			if afterSess.Status == "stopped" || afterSess.Status == "error" {
+				t.Fatalf("session marked %q after server restart; want running", afterSess.Status)
+			}
+			if afterSess.ContainerID != origContainerID {
+				t.Fatalf("container_id = %q after restart; want %q", afterSess.ContainerID, origContainerID)
+			}
+
+			// Reattaching via WebSocket must replay prior output and talk to the exact same PID.
+			ws2 := dialAttachWS(t, addr, sess.ID)
+			replayOut := readWSUntil(t, ws2, "WORKER_ECHO:before-restart", 5*time.Second)
+			if !strings.Contains(replayOut, fmt.Sprintf("WORKER_READY pid=%d", agentPID)) {
+				t.Errorf("reattached replay missing original READY line: %q", replayOut)
+			}
+			if err := ws2.WriteMessage(websocket.BinaryMessage, []byte("after-restart\n")); err != nil {
+				t.Fatalf("ws2 write: %v", err)
+			}
+			readWSUntil(t, ws2, fmt.Sprintf("WORKER_ECHO:after-restart pid=%d", agentPID), 5*time.Second)
+			_ = ws2.Close()
+
+			// 4. Stopping the session on the new server must actually terminate the worker.
+			apiJSON(t, http.MethodPost, fmt.Sprintf("%s/api/sessions/%d/stop", baseURL, sess.ID), nil, nil)
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if err := syscall.Kill(agentPID, 0); err != nil {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if err := syscall.Kill(agentPID, 0); err == nil {
+				t.Fatalf("worker agent pid %d still alive after session stop", agentPID)
+			}
+
+			stopKanbanServer(t, srv2, syscall.SIGTERM)
+		})
+	}
+}
