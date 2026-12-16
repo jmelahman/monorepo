@@ -479,6 +479,30 @@ impl StudioWindow {
         }
     }
 
+    /// Updates the active project filter and keeps both the top-bar dropdown
+    /// and the overview sidebar filter links in sync.
+    pub(super) fn set_project_filter(self: &Rc<Self>, chosen: Option<i64>) {
+        {
+            let mut st = self.state.borrow_mut();
+            if st.selected_project_filter == chosen {
+                return;
+            }
+            st.selected_project_filter = chosen;
+        }
+        *self.updating_filter.borrow_mut() = true;
+        let idx = self
+            .project_filter_ids
+            .borrow()
+            .iter()
+            .position(|id| *id == chosen)
+            .unwrap_or(0);
+        self.project_filter_dropdown.set_selected(idx as u32);
+        *self.updating_filter.borrow_mut() = false;
+
+        self.render_tickets_list();
+        self.refresh_director_and_inbox();
+    }
+
     /// Re-renders everything built from the board data: the overview list
     /// and the Board view.
     pub(super) fn render_tickets_list(self: &Rc<Self>) {
@@ -886,7 +910,7 @@ impl StudioWindow {
             });
         }
 
-        // Project filter dropdown
+        // Project filter dropdown (kept in sync with overview filter links)
         {
             let weak = Rc::downgrade(self);
             self.project_filter_dropdown
@@ -897,9 +921,7 @@ impl StudioWindow {
                     }
                     let idx = dd.selected() as usize;
                     let chosen = s.project_filter_ids.borrow().get(idx).copied().flatten();
-                    s.state.borrow_mut().selected_project_filter = chosen;
-                    s.render_tickets_list();
-                    s.refresh_director_and_inbox();
+                    s.set_project_filter(chosen);
                 });
         }
 
@@ -955,7 +977,7 @@ impl StudioWindow {
             });
         }
 
-        // Ticket tab switcher
+        // Ticket tab switcher & explicit session start
         {
             let weak = Rc::downgrade(self);
             self.ticket.tab_terminal_btn.connect_clicked(move |_| {
@@ -971,6 +993,14 @@ impl StudioWindow {
                 if let Some(s) = weak.upgrade() {
                     s.state.borrow_mut().ticket_tab = TicketTab::Info;
                     s.sync_ticket_view(false);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.ticket.start_session_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.start_selected_ticket_session();
                 }
             });
         }

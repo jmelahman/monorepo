@@ -1,3 +1,4 @@
+use crate::api::Session;
 use crate::protocol::project_label;
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::{clear_box, MainView, SelectedTicket, StudioWindow, TicketTab};
@@ -16,8 +17,25 @@ pub struct TicketWidgets {
     pub body_stack: gtk4::Stack,
     pub status_title: gtk4::Label,
     pub status_desc: gtk4::Label,
+    pub start_session_btn: gtk4::Button,
     pub terminal: Rc<PtyTerminalWidget>,
     pub info_box: gtk4::Box,
+}
+
+/// Returns true when a ticket's session already has a live PTY to attach to.
+pub fn is_session_attachable(session: Option<&Session>) -> bool {
+    session.is_some_and(|s| matches!(s.status.as_str(), "working" | "idle" | "awaiting_perm"))
+}
+
+/// Picks the initial tab when opening a ticket without an explicit tab:
+/// Info for waiting tickets or tickets without an active session, Terminal
+/// when a live worker session is already running.
+pub(super) fn default_ticket_tab(is_waiting: bool, session: Option<&Session>) -> TicketTab {
+    if is_waiting || !is_session_attachable(session) {
+        TicketTab::Info
+    } else {
+        TicketTab::Terminal
+    }
 }
 
 pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
@@ -122,17 +140,24 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .margin_end(24)
         .build();
     let status_title = gtk4::Label::builder()
-        .label("STARTING SESSION…")
+        .label("NO ACTIVE SESSION")
         .css_classes(["section-label-white"])
         .build();
     let status_desc = gtk4::Label::builder()
-        .label("Preparing the ticket's agent terminal.")
+        .label("Start a worker session to attach a terminal here.")
         .css_classes(["mono", "text-dim"])
         .wrap(true)
         .justify(gtk4::Justification::Center)
         .build();
+    let start_session_btn = gtk4::Button::builder()
+        .label("Start Session")
+        .css_classes(["studio-btn-primary"])
+        .halign(gtk4::Align::Center)
+        .margin_top(6)
+        .build();
     status_box.append(&status_title);
     status_box.append(&status_desc);
+    status_box.append(&start_session_btn);
 
     let info_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -171,6 +196,7 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         body_stack,
         status_title,
         status_desc,
+        start_session_btn,
         terminal,
         info_box,
     }
@@ -205,10 +231,18 @@ impl StudioWindow {
                 ticket_id,
             };
             let is_new = st.selected_ticket.as_ref() != Some(&next);
+            let is_waiting = st
+                .board_states
+                .get(&board_id)
+                .and_then(|bs| bs.tickets.iter().find(|t| t.id == ticket_id))
+                .is_some_and(|t| st.inbox.iter().any(|q| q.slug == t.slug));
+            let session = st
+                .board_states
+                .get(&board_id)
+                .and_then(|bs| bs.sessions.iter().find(|s| s.ticket_id == ticket_id));
+            let next_tab = force_tab.unwrap_or_else(|| default_ticket_tab(is_waiting, session));
             st.selected_ticket = Some(next);
-            if let Some(tab) = force_tab {
-                st.ticket_tab = tab;
-            }
+            st.ticket_tab = next_tab;
             if is_new {
                 st.selected_file_ticket = None;
             }
@@ -219,14 +253,26 @@ impl StudioWindow {
             self.ticket.terminal.disconnect();
         }
         // Opening a ticket (from a Board card, the sidebar or the inbox)
-        // always shows it in Sidebar + ticket view.
+        // always shows it in Sidebar + ticket view without auto-starting a
+        // stray worker session.
         self.set_main_view(MainView::Ticket);
         self.ticket.content_stack.set_visible_child_name("open");
 
         self.render_tickets_list();
         self.sync_ticket_view(true);
-        self.ensure_and_start_ticket_session(board_id, ticket_id);
         self.fetch_selected_file_ticket(board_id, ticket_id);
+    }
+
+    pub(super) fn start_selected_ticket_session(self: &Rc<Self>) {
+        let Some(sel) = self.state.borrow().selected_ticket.clone() else {
+            return;
+        };
+        self.ticket.status_title.set_text("STARTING SESSION…");
+        self.ticket
+            .status_desc
+            .set_text("Preparing the ticket's agent terminal.");
+        self.ticket.start_session_btn.set_visible(false);
+        self.ensure_and_start_ticket_session(sel.board_id, sel.ticket_id);
     }
 
     pub(super) fn close_ticket(self: &Rc<Self>) {
@@ -338,10 +384,12 @@ impl StudioWindow {
                 Ok(Err(err)) => {
                     s.ticket.status_title.set_text("SESSION FAILED TO START");
                     s.ticket.status_desc.set_text(&err);
+                    s.ticket.start_session_btn.set_visible(true);
                 }
                 Err(err) => {
                     s.ticket.status_title.set_text("SESSION FAILED TO START");
                     s.ticket.status_desc.set_text(&err.to_string());
+                    s.ticket.start_session_btn.set_visible(true);
                 }
             }
         });
@@ -400,7 +448,7 @@ impl StudioWindow {
                 self.ticket.tab_terminal_btn.add_css_class("active");
                 self.ticket.tab_info_btn.remove_css_class("active");
                 if let (Some(sess), Some(base)) = (session, base_url) {
-                    if matches!(sess.status.as_str(), "working" | "idle" | "awaiting_perm") {
+                    if is_session_attachable(Some(&sess)) {
                         let ws_path = format!("/ws/sessions/{}/pty", sess.id);
                         self.ticket.body_stack.set_visible_child_name("terminal");
                         if self.ticket.terminal.current_path().as_deref() != Some(&ws_path) {
@@ -409,18 +457,27 @@ impl StudioWindow {
                         if focus_terminal {
                             self.ticket.terminal.focus_deferred();
                         }
-                    } else {
+                    } else if sess.status == "starting" {
                         self.ticket.status_title.set_text("STARTING SESSION…");
                         self.ticket
                             .status_desc
-                            .set_text(&format!("Ticket #{} ({})", selected.ticket_id, sess.status));
+                            .set_text(&format!("Ticket #{} (starting)", selected.ticket_id));
+                        self.ticket.start_session_btn.set_visible(false);
+                        self.ticket.body_stack.set_visible_child_name("starting");
+                    } else {
+                        self.ticket.status_title.set_text("SESSION STOPPED");
+                        self.ticket.status_desc.set_text(
+                            "Start a worker session to attach a terminal to this ticket.",
+                        );
+                        self.ticket.start_session_btn.set_visible(true);
                         self.ticket.body_stack.set_visible_child_name("starting");
                     }
                 } else {
-                    self.ticket.status_title.set_text("STARTING SESSION…");
+                    self.ticket.status_title.set_text("NO ACTIVE SESSION");
                     self.ticket
                         .status_desc
-                        .set_text("Creating session worktree and sandbox…");
+                        .set_text("Start a worker session to attach a terminal to this ticket.");
+                    self.ticket.start_session_btn.set_visible(true);
                     self.ticket.body_stack.set_visible_child_name("starting");
                 }
             }
@@ -544,5 +601,39 @@ impl StudioWindow {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(status: &str) -> Session {
+        Session {
+            id: 1,
+            ticket_id: 2,
+            worktree_path: String::new(),
+            branch_name: String::new(),
+            status: status.to_string(),
+            activity: String::new(),
+            harness: None,
+        }
+    }
+
+    #[test]
+    fn default_tab_opens_info_without_live_session_and_terminal_when_running() {
+        assert_eq!(default_ticket_tab(false, None), TicketTab::Info);
+        assert_eq!(
+            default_ticket_tab(false, Some(&session("stopped"))),
+            TicketTab::Info
+        );
+        assert_eq!(
+            default_ticket_tab(false, Some(&session("working"))),
+            TicketTab::Terminal
+        );
+        assert_eq!(
+            default_ticket_tab(true, Some(&session("working"))),
+            TicketTab::Info
+        );
     }
 }

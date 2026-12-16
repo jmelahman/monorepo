@@ -415,6 +415,34 @@ button:focus-visible {
 }
 
 /* Overview ticket list */
+.overview-filter-bar {
+  padding: 0;
+}
+
+.overview-filter-link {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12px;
+  font-weight: 400;
+  color: #8a8a93;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  padding: 2px 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.overview-filter-link:hover {
+  color: #ffffff;
+  background-color: transparent;
+}
+
+.overview-filter-link.active {
+  color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
 .overview-filter-dropdown > button {
   font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
   font-size: 12px;
@@ -467,13 +495,15 @@ button:focus-visible {
 .ticket-row-selected {
   background-color: #161616;
   color: #ffffff;
-  box-shadow: inset 2px 0 0 #ffffff;
+  border-left: 2px solid #ffffff;
+  padding-left: 38px;
 }
 
 .ticket-row-selected:hover {
   background-color: #161616;
   color: #ffffff;
-  box-shadow: inset 2px 0 0 #ffffff;
+  border-left: 2px solid #ffffff;
+  padding-left: 38px;
 }
 
 .ticket-flag-waiting {
@@ -481,6 +511,20 @@ button:focus-visible {
   font-size: 11px;
   font-weight: 500;
   color: #ffffff;
+}
+
+.ticket-flag-attention {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: #fde68a;
+}
+
+.ticket-flag-review {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: #7dd3fc;
 }
 
 .ticket-flag-session {
