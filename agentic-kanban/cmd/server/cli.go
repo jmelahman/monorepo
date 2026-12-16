@@ -242,7 +242,7 @@ func ticketCreateCmd(serverURLp, boardIdentp *string) *cobra.Command {
   kanban ticket create --attach=false
 
   # From a script.
-  kanban ticket create --board playground --title "Wire CI" --column "In Progress"`,
+  kanban ticket create --board playground --title "Wire CI" --column Doing`,
 		Long: `Create a ticket on a board.
 
 Without --board the board is the board.default config key, else it is

@@ -58,6 +58,10 @@ type fileBoard struct {
 	mu    sync.Mutex // one sync at a time
 	snap  map[string]state
 	order map[string][]string // column → active slugs, top first
+	// cols are the columns both sides had after the last sync, so a column
+	// one side lacks can be told apart as added on the other or removed
+	// from this one.
+	cols []string
 
 	dirty  bool // synced since the last commit
 	lastWr time.Time
@@ -204,6 +208,15 @@ func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoar
 	}
 	fb := &fileBoard{id: b.ID, store: fs}
 	s.report(fb) // remember what's there, so only later activity is reported
+	// Like the tickets, the columns start as the database's, so a column
+	// taken out of board.json while the server was down is removed.
+	dbCols, err := s.db.ListColumns(ctx, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range dbCols {
+		fb.cols = append(fb.cols, c.Name)
+	}
 	// The snapshot starts as the database, so whatever differs in the files
 	// was edited while the server was down and wins. A fresh board's files
 	// start empty instead, so the database's tickets are written out.
@@ -435,7 +448,11 @@ func (s *Syncer) report(fb *fileBoard) {
 	fb.seen = seen
 }
 
-// syncColumns gives each side the columns only the other has.
+// syncColumns makes both sides have the same columns. A column only
+// board.json has is added to the database. A column only the database has is
+// added to board.json, unless board.json had it at the last sync: then it was
+// taken out of board.json, and it is deleted from the database, its tickets,
+// in both places, moving to the board's first column.
 func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
 	cols, err := s.db.ListColumns(ctx, fb.id)
 	if err != nil {
@@ -451,6 +468,7 @@ func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
 		inDB[c.Name] = true
 		maxPos = max(maxPos, c.Position)
 	}
+	changed := false
 	for _, name := range fbBoard.Columns {
 		if inDB[name] {
 			continue
@@ -459,21 +477,53 @@ func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
 		if err := s.db.CreateColumn(ctx, &db.Column{BoardID: fb.id, Name: name, Position: maxPos}); err != nil {
 			return err
 		}
-		s.bus.Publish(fb.id, "board_updated", map[string]any{"id": fb.id})
+		changed = true
 	}
-	var missing []string
+	var missing, removed []string
+	var removedCols []db.Column
 	for _, c := range cols {
-		if !slices.Contains(fbBoard.Columns, c.Name) {
+		switch {
+		case slices.Contains(fbBoard.Columns, c.Name):
+		case slices.Contains(fb.cols, c.Name):
+			removed = append(removed, c.Name)
+			removedCols = append(removedCols, c)
+		default:
 			missing = append(missing, c.Name)
 		}
 	}
+	if len(removed) > 0 {
+		home := fbBoard.Columns[0]
+		moved, err := fb.store.Rehome(removed, home, Actor)
+		if err != nil {
+			return fmt.Errorf("move tickets out of removed columns %q: %w", removed, err)
+		}
+		if len(moved) > 0 {
+			log.Printf("filesync: board %d: columns %q were removed from board.json; moved %d tickets to %s", fb.id, removed, len(moved), home)
+		}
+		to, err := s.db.FindColumnByName(ctx, fb.id, home)
+		if err != nil {
+			return fmt.Errorf("column %q: %w", home, err)
+		}
+		for _, c := range removedCols {
+			if err := s.db.DeleteColumn(ctx, c.ID, to.ID); err != nil {
+				return fmt.Errorf("delete column %q: %w", c.Name, err)
+			}
+		}
+		changed = true
+	}
 	if len(missing) > 0 {
-		_, err = fb.store.UpdateBoard(func(b *board.Board) error {
+		if fbBoard, err = fb.store.UpdateBoard(func(b *board.Board) error {
 			b.Columns = append(b.Columns, missing...)
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
 	}
-	return err
+	fb.cols = slices.Clone(fbBoard.Columns)
+	if changed {
+		s.bus.Publish(fb.id, "board_updated", map[string]any{"id": fb.id})
+	}
+	return nil
 }
 
 // toDB applies a ticket's file to the database.

@@ -43,12 +43,35 @@ Boards with no repo, such as the error reports board, have no files.
 | `version` | File format. Always `1`. |
 | `name` | Board name. Required. |
 | `columns` | The workflow stages, left to right. At least one, with unique names. A ticket's `column` must name one of them, and new tickets go to the first. |
+| `auto_columns` | Optional. `false` stops the server moving tickets between columns as their workers start and finish. Default on. See [Automatic column moves](#automatic-column-moves). |
 | `lanes` | Optional themes that group tickets on the roadmap. A ticket's `lane` is empty or one of them. |
 | `director.max_sessions` | How many worker agents can run on the board at once. Default `2`. `kanban session run` past it fails with 429. Starting a session another way isn't counted against it. |
 | `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own) and lab runs. Default `6`. Past it the job is refused with 429. |
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 
 A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
+
+### Removing a column
+
+Take a column out of `columns` and the server deletes it from the board too. Its tickets, archived ones included, move to the bottom of the first column, and each ticket's history records the move by `kanban`. Renaming a column in `board.json` counts as removing the old name and adding the new one, so its tickets also land in the first column unless you change their `column` in the same edit.
+
+### Automatic column moves
+
+Unless `auto_columns` is `false`, the server moves a ticket as its worker runs. It finds the columns by name, ignoring case:
+
+- **Doing** is `Doing`, or else `In Progress`.
+- **Review** is `Review`, or else `In Review`.
+- **Done** is `Done`, or else the last column.
+
+It moves a ticket in these cases:
+
+| When | From | To |
+| --- | --- | --- |
+| A session starts (`POST /api/sessions/{id}/start`), or its worker starts a turn | A column left of Doing | Doing |
+| `kanban session run` sends the ticket to a worker | Any column left of Done | Doing |
+| The worker finishes a turn or is stopped, and its branch has commits ahead of the base branch | Doing | Review |
+
+A ticket already past the target stays put, so a session starting on a Review ticket leaves it in Review. Done and archived tickets never move. A board without the target column is left alone. Each move lands at the bottom of the column, is written to the ticket's file, and is recorded in its history by `kanban`. Opening a ticket or creating its session doesn't move it.
 
 ## Ticket files
 

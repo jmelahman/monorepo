@@ -228,11 +228,11 @@ test.describe("Overview / BoardTree", () => {
     await overview.goto();
 
     const state = await api.boardState(seed.board.id);
-    const inProgress = state.columns.find((c) => c.name === "In Progress")!;
+    const doing = state.columns.find((c) => c.name === "Doing")!;
 
     const node = overview.boardNode(seed.board.id);
     const sourceTicket = overview.treeTicket(seed.ticket.id);
-    const targetCol = node.column(inProgress.id, "In Progress");
+    const targetCol = node.column(doing.id, "Doing");
 
     await sourceTicket.dragTo(targetCol);
 
@@ -247,9 +247,9 @@ test.describe("Overview / BoardTree", () => {
         },
         { timeout: 10_000 },
       )
-      .toBe(inProgress.id);
+      .toBe(doing.id);
 
-    // And the row should render under the In Progress column in the tree.
+    // And the row should render under the Doing column in the tree.
     await expect(targetCol.root).toContainText(seed.ticket.title);
   });
 });

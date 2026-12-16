@@ -962,6 +962,7 @@ func (h *handlers) sessionStartOrRestart(
 		return
 	}
 	h.publishSessionUpdated(r.Context(), sess.ID)
+	h.autoMoveToDoing(r.Context(), sess.TicketID, doingFromEarlier)
 	writeJSON(w, 200, sess)
 }
 
@@ -974,11 +975,15 @@ func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 	if actor := r.Header.Get(ActorHeader); actor != "" {
 		h.feed.Attribute(id, actor)
 	}
+	before, _ := h.store.GetSession(r.Context(), id)
 	if err := h.sessions.Stop(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
 	h.publishSessionUpdated(r.Context(), id)
+	if before != nil && wasWorking(before.Status) {
+		h.autoMoveToReview(r.Context(), before)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

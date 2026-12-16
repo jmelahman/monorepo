@@ -101,6 +101,14 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 		h.push.NotifySession(sess.ID, push.EventFinished)
 	}
 
+	// Tickets follow their workers between columns; see auto_columns.go.
+	switch {
+	case req.State == "working" && sess.Status != db.SessionStatusWorking:
+		h.autoMoveToDoing(ctx, sess.TicketID, doingFromEarlier)
+	case req.State == "finished" && wasWorking(sess.Status):
+		h.autoMoveToReview(ctx, sess)
+	}
+
 	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
 	var summary string
 	if eventKind != "" && ticket != nil {

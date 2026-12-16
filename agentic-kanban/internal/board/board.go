@@ -41,6 +41,17 @@ type Board struct {
 	// Director limits the board's director agent. Unset fields take the
 	// defaults in Limits.
 	Director *Director `json:"director,omitempty"`
+	// AutoColumns moves tickets as their workers run: into the Doing column
+	// when a worker starts on one, and on to Review when it finishes with
+	// commits ahead of the base branch. Unset (nil) is on; false turns it
+	// off.
+	AutoColumns *bool `json:"auto_columns,omitempty"`
+}
+
+// AutoColumnsEnabled reports whether tickets move between columns on their
+// own as their workers run (see Board.AutoColumns). A nil board is on.
+func (b *Board) AutoColumnsEnabled() bool {
+	return b == nil || b.AutoColumns == nil || *b.AutoColumns
 }
 
 // Director limits what the board's director agent may do on its own.

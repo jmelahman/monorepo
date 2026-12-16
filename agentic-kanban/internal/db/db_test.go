@@ -272,7 +272,7 @@ func assertBoardLifecycle(t *testing.T, store *db.Store) {
 	if err != nil {
 		t.Fatalf("ListColumns: %v", err)
 	}
-	wantCols := []string{"Backlog", "In Progress", "Review", "Done"}
+	wantCols := []string{"Backlog", "Ready", "Doing", "Review", "Done"}
 	if len(cols) != len(wantCols) {
 		t.Fatalf("default columns = %d; want %d (%v)", len(cols), len(wantCols), wantCols)
 	}
@@ -436,5 +436,60 @@ func TestMigrateAddsSessionHarness(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.DB().Exec(`SELECT harness FROM sessions`); err != nil {
 		t.Errorf("sessions.harness missing after migrate: %v", err)
+	}
+}
+
+// DeleteColumn moves the column's tickets, archived ones too, to the bottom
+// of another column on the same board before the cascade could take them.
+func TestDeleteColumnMovesTickets(t *testing.T) {
+	ctx := t.Context()
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	b := &db.Board{Name: "B", Slug: "b", BaseBranch: "main", RepoPath: "/tmp/b"}
+	other := &db.Board{Name: "O", Slug: "o", BaseBranch: "main", RepoPath: "/tmp/o"}
+	for _, x := range []*db.Board{b, other} {
+		if err := store.CreateBoard(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cols, _ := store.ListColumns(ctx, b.ID)
+	backlog, doing := cols[0], cols[2]
+	otherCols, _ := store.ListColumns(ctx, other.ID)
+	mk := func(slug string, col int64, pos int) db.Ticket {
+		tk := db.Ticket{BoardID: b.ID, ColumnID: col, Title: slug, Slug: slug, Position: pos}
+		if err := store.CreateTicket(ctx, &tk); err != nil {
+			t.Fatal(err)
+		}
+		return tk
+	}
+	mk("queued", backlog.ID, 0)
+	mk("started", doing.ID, 0)
+	shelved := mk("shelved", doing.ID, 1)
+	if err := store.ArchiveTicket(ctx, shelved.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteColumn(ctx, doing.ID, doing.ID); err == nil {
+		t.Error("deleting a column into itself succeeded")
+	}
+	if err := store.DeleteColumn(ctx, doing.ID, otherCols[0].ID); err == nil {
+		t.Error("moving tickets to another board's column succeeded")
+	}
+	if err := store.DeleteColumn(ctx, doing.ID, backlog.ID); err != nil {
+		t.Fatal(err)
+	}
+	ts, _ := store.ListTicketsInColumn(ctx, backlog.ID)
+	if len(ts) != 2 || ts[0].Slug != "queued" || ts[1].Slug != "started" {
+		t.Errorf("Backlog = %+v, want queued then started", ts)
+	}
+	arch, _ := store.ListArchivedTickets(ctx, b.ID)
+	if len(arch) != 1 || arch[0].ColumnID != backlog.ID {
+		t.Errorf("archived = %+v, want shelved in Backlog", arch)
+	}
+	if left, _ := store.ListColumns(ctx, b.ID); len(left) != 4 {
+		t.Errorf("columns left = %d, want 4", len(left))
 	}
 }

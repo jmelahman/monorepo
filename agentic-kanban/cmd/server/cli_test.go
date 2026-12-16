@@ -72,7 +72,7 @@ func TestRunTicketCreate(t *testing.T) {
 		_, err := runTicketCreate(t.Context(), srv.URL, &out, client.CreateTicketArgs{
 			Board:  board.Slug,
 			Title:  "Named Col",
-			Column: "in progress",
+			Column: "doing",
 		}, true)
 		if err != nil {
 			t.Fatal(err)
@@ -82,8 +82,8 @@ func TestRunTicketCreate(t *testing.T) {
 			t.Fatalf("output not JSON: %q (%v)", out.String(), err)
 		}
 		cols, _ := store.ListColumns(t.Context(), board.ID)
-		if tk.ColumnID != cols[1].ID {
-			t.Errorf("ColumnID = %d, want %d (In Progress)", tk.ColumnID, cols[1].ID)
+		if tk.ColumnID != cols[2].ID {
+			t.Errorf("ColumnID = %d, want %d (Doing)", tk.ColumnID, cols[2].ID)
 		}
 	})
 

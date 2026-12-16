@@ -117,8 +117,8 @@ func TestBoards_Lifecycle(t *testing.T) {
 		state := decodeJSON[map[string]json.RawMessage](t, resp)
 		var cols []db.Column
 		_ = json.Unmarshal(state["columns"], &cols)
-		if len(cols) != 4 {
-			t.Errorf("default columns = %d; want 4 (Backlog/In Progress/Review/Done)", len(cols))
+		if len(cols) != 5 {
+			t.Errorf("default columns = %d; want 5 (Backlog/Ready/Doing/Review/Done)", len(cols))
 		}
 	})
 
@@ -259,12 +259,12 @@ func TestTickets_Lifecycle(t *testing.T) {
 	t.Run("create_column_by_name", func(t *testing.T) {
 		resp := e.post(fmt.Sprintf("/api/boards/%d/tickets", board.ID), map[string]any{
 			"title":  "named column",
-			"column": "in progress",
+			"column": "doing",
 		})
 		assertStatus(t, resp, 201)
 		tk := decodeJSON[db.Ticket](t, resp)
-		if tk.ColumnID != cols[1].ID {
-			t.Errorf("ColumnID = %d, want %d (In Progress)", tk.ColumnID, cols[1].ID)
+		if tk.ColumnID != cols[2].ID {
+			t.Errorf("ColumnID = %d, want %d (Doing)", tk.ColumnID, cols[2].ID)
 		}
 	})
 

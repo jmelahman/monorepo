@@ -34,7 +34,7 @@ func (s *Store) CreateBoard(ctx context.Context, b *Board) error {
 }
 
 // CreateBoardRaw inserts a board row without seeding the default
-// Backlog/In Progress/Review/Done columns. Callers are responsible for
+// Backlog/Ready/Doing/Review/Done columns. Callers are responsible for
 // installing whatever column layout they need afterwards. Used by
 // errreport to bootstrap an Errors board with its own three-column flow.
 func (s *Store) CreateBoardRaw(ctx context.Context, b *Board) error {
@@ -76,13 +76,65 @@ func (s *Store) CreateColumn(ctx context.Context, c *Column) error {
 	return nil
 }
 
+// DeleteColumn removes a column after moving every ticket in it, archived
+// ones too, to the column moveTo on the same board: the active ones go to
+// the bottom of moveTo in their order. Deleting a column would otherwise
+// cascade to its tickets. Both moves and the delete are one transaction.
+func (s *Store) DeleteColumn(ctx context.Context, id, moveTo int64) error {
+	if id == moveTo {
+		return errors.New("delete column: tickets can't move to the column being deleted")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var from, to int64
+	if err := tx.QueryRowContext(ctx, `SELECT board_id FROM columns WHERE id=?`, id).Scan(&from); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT board_id FROM columns WHERE id=?`, moveTo).Scan(&to); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if from != to {
+		return errors.New("delete column: tickets can only move to a column on the same board")
+	}
+	var maxPos sql.NullInt64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT MAX(position) FROM tickets WHERE column_id=? AND archived_at IS NULL`, moveTo,
+	).Scan(&maxPos); err != nil {
+		return err
+	}
+	// Positions in a column are 1..n, so shifting the moved ones past
+	// moveTo's last keeps every position distinct and the moved order.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE tickets SET column_id=?, position=position+? WHERE column_id=? AND archived_at IS NULL`,
+		moveTo, maxPos.Int64, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tickets SET column_id=? WHERE column_id=?`, moveTo, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM columns WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) createDefaultColumns(ctx context.Context, boardID int64) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO columns (board_id, name, position) VALUES (?,?,?),(?,?,?),(?,?,?),(?,?,?)`,
+		`INSERT INTO columns (board_id, name, position) VALUES (?,?,?),(?,?,?),(?,?,?),(?,?,?),(?,?,?)`,
 		boardID, "Backlog", 0,
-		boardID, "In Progress", 1,
-		boardID, "Review", 2,
-		boardID, "Done", 3,
+		boardID, "Ready", 1,
+		boardID, "Doing", 2,
+		boardID, "Review", 3,
+		boardID, "Done", 4,
 	)
 	return err
 }

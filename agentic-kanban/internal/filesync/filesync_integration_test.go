@@ -165,7 +165,7 @@ func TestAdoptWritesTheDatabasesTickets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(b.Columns, []string{"Backlog", "In Progress", "Review", "Done"}) {
+	if !slices.Equal(b.Columns, []string{"Backlog", "Ready", "Doing", "Review", "Done"}) {
 		t.Errorf("columns = %v", b.Columns)
 	}
 	ts, _, _ := fs.List(false)
@@ -287,7 +287,7 @@ func TestDatabaseEditsReachTheFiles(t *testing.T) {
 	if _, err := fs.AddNote("from-the-ui", board.Note{Author: "agent", Text: "keep me"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.MoveTicket(context.Background(), tk.ID, f.cols["In Progress"], 1); err != nil {
+	if err := f.db.MoveTicket(context.Background(), tk.ID, f.cols["Doing"], 1); err != nil {
 		t.Fatal(err)
 	}
 	tk.Body = "now with a body"
@@ -297,7 +297,7 @@ func TestDatabaseEditsReachTheFiles(t *testing.T) {
 	s.Kick(f.board.ID)
 	f.eventually("the move and body in the file", func() bool {
 		ft, err := fs.Get("from-the-ui")
-		return err == nil && ft.Column == "In Progress" && ft.Body == "now with a body"
+		return err == nil && ft.Column == "Doing" && ft.Body == "now with a body"
 	})
 	ft, _ := fs.Get("from-the-ui")
 	if len(ft.Notes) != 1 || ft.Notes[0].Text != "keep me" {
@@ -432,4 +432,82 @@ func historyKinds(t board.Ticket) []string {
 		out = append(out, e.Kind)
 	}
 	return out
+}
+
+// A column taken out of board.json is deleted from the database, and its
+// tickets, archived ones too, move to the board's first column in both
+// places instead of being left broken (or deleted by the cascade).
+func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Started", "started", "Doing")
+	gone := f.newTicket("Shelved", "shelved", "Doing")
+	if err := f.db.ArchiveTicket(context.Background(), gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.newTicket("Queued", "queued", "Backlog")
+	s := f.start()
+	fs := f.files()
+	f.eventually("three ticket files", func() bool {
+		ts, _, err := fs.List(true)
+		return err == nil && len(ts) == 3
+	})
+
+	if _, err := fs.UpdateBoard(func(b *board.Board) error {
+		b.Columns = slices.DeleteFunc(b.Columns, func(c string) bool { return c == "Doing" })
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+
+	f.eventually("Doing gone from the database", func() bool {
+		_, err := f.db.FindColumnByName(context.Background(), f.board.ID, "Doing")
+		return err != nil
+	})
+	f.eventually("the tickets in Backlog on both sides", func() bool {
+		for _, sl := range []string{"started", "shelved"} {
+			ft, err := fs.Get(sl)
+			if err != nil || ft.Column != "Backlog" {
+				return false
+			}
+			dt, ok := f.dbTicket(sl)
+			if !ok || dt.ColumnID != f.cols["Backlog"] {
+				return false
+			}
+		}
+		return true
+	})
+	if dt, _ := f.dbTicket("shelved"); dt.ArchivedAt == nil {
+		t.Error("the archived ticket was unarchived")
+	}
+	if got := f.dbOrder("Backlog"); !slices.Equal(got, []string{"queued", "started"}) {
+		t.Errorf("Backlog = %v, want queued then started", got)
+	}
+	ft, _ := fs.Get("started")
+	last := ft.History[len(ft.History)-1]
+	if last.Kind != board.EventMoved || last.From != "Doing" || last.To != "Backlog" || last.Actor != Actor {
+		t.Errorf("last history event = %+v, want a move Doing → Backlog by %s", last, Actor)
+	}
+	_, problems, _ := fs.List(true)
+	if len(problems) != 0 {
+		t.Errorf("broken ticket files: %v", problems)
+	}
+
+	// The column stays gone: board.json doesn't get it back.
+	s.Kick(f.board.ID)
+	time.Sleep(100 * time.Millisecond)
+	b, _ := fs.Board()
+	if slices.Contains(b.Columns, "Doing") {
+		t.Errorf("board.json columns = %v, Doing came back", b.Columns)
+	}
+
+	// A column added in the database still reaches board.json.
+	if err := f.db.CreateColumn(context.Background(), &db.Column{BoardID: f.board.ID, Name: "Parked", Position: 99}); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("Parked in board.json", func() bool {
+		b, err := fs.Board()
+		return err == nil && slices.Contains(b.Columns, "Parked")
+	})
 }

@@ -237,4 +237,14 @@ Resume relies on a hook in `.claude/settings.local.json`, which kanban writes in
 
 ## Board files
 
-A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes and director budgets live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files).
+A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes, director budgets and `auto_columns` switch live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files).
+
+### Automatic column moves
+
+The server moves a ticket to the board's Doing column when its worker starts, and to Review when the worker finishes with commits ahead of the base branch. Turn this off for a board in `.board/board.json`:
+
+```json
+{ "auto_columns": false }
+```
+
+It's on by default. See [Automatic column moves](/guide/board-files#automatic-column-moves) for the exact rules.

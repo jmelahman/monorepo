@@ -136,7 +136,7 @@ The same for a ticket on the board named by slug or ID. Body: `{ "ticket": "<slu
 
 ### `POST /api/sessions/{id}/start`, `stop`, `restart`
 
-Starts, stops, or restarts a session. Starting a running session does nothing.
+Starts, stops, or restarts a session. Starting a running session does nothing. Unless the board sets `auto_columns: false`, start and restart move a ticket left of Doing to Doing, and stopping a working session whose branch has commits moves it from Doing to Review. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 ### `GET /api/sessions/summary`
 
@@ -184,7 +184,7 @@ Lists the board's sessions, each with `agent_running` and `agent_harness`: the h
 
 ### `POST /api/boards/{id}/run`
 
-Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness or one other than the board's `director.worker_harness` (a run that names none takes that one), 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count.
+Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness or one other than the board's `director.worker_harness` (a run that names none takes that one), 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 ### `POST /api/sessions/{id}/send`
 
@@ -200,7 +200,7 @@ Returns the bottom `lines` (default 40) of the agent's terminal as plain text.
 
 ### Used by agent hooks
 
-- `POST /api/sessions/{id}/activity` reports worker turn activity. Body: `{ "state": "working" | "finished" | "waiting", "summary"?: "<last line>" }`. Updates the session's status, emits `session.finished` or `session.waiting` on the board's event stream and activity feed, and queues a one-line notice for the running director when `director.notify` is enabled.
+- `POST /api/sessions/{id}/activity` reports worker turn activity. Body: `{ "state": "working" | "finished" | "waiting", "summary"?: "<last line>" }`. Updates the session's status, emits `session.finished` or `session.waiting` on the board's event stream and activity feed, and queues a one-line notice for the running director when `director.notify` is enabled. Unless the board sets `auto_columns: false`, `working` moves a ticket left of Doing to Doing, and `finished` after a turn moves it from Doing to Review when its branch has commits ahead of the base branch.
 - `PATCH /api/sessions/{id}/status` reports the agent's status (`working`, `idle`, `awaiting_perm`).
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 

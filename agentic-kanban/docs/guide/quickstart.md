@@ -16,7 +16,7 @@ Click **New board**. Give it a name and the path to a git repository on your mac
 <img class="light-only" src="/quickstart-02-create-board-light.png" alt="Create board dialog" />
 <img class="dark-only" src="/quickstart-02-create-board-dark.png" alt="Create board dialog" />
 
-The board opens with four columns: `Backlog`, `In Progress`, `Review`, and `Done`.
+The board opens with five columns: `Backlog`, `Ready`, `Doing`, `Review`, and `Done`. A ticket moves to `Doing` when its worker starts and to `Review` when the worker finishes with commits; see [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 <img class="light-only" src="/quickstart-03-empty-board-light.png" alt="Empty board" />
 <img class="dark-only" src="/quickstart-03-empty-board-dark.png" alt="Empty board" />

@@ -203,6 +203,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
+	h.autoMoveToDoing(ctx, t.ID, doingFromAnyOpen)
 	resp := runTicketResp{Session: sess}
 	if h.sessions.AgentRunning(sess.ID) {
 		if req.Prompt != "" {

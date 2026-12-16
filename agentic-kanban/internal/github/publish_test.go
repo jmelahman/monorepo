@@ -47,7 +47,7 @@ func TestRecordPRPublishesPRFields(t *testing.T) {
 	for i := range cols {
 		colByName[cols[i].Name] = &cols[i]
 	}
-	t1 := db.Ticket{BoardID: board.ID, ColumnID: colByName["In Progress"].ID, Title: "t", Slug: "t", Position: 0}
+	t1 := db.Ticket{BoardID: board.ID, ColumnID: colByName["Doing"].ID, Title: "t", Slug: "t", Position: 0}
 	if err := store.CreateTicket(ctx, &t1); err != nil {
 		t.Fatal(err)
 	}

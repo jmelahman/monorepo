@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -358,4 +359,17 @@ func isDirtyCheckoutError(msg string) bool {
 	return strings.Contains(lower, "would be overwritten") ||
 		strings.Contains(lower, "local changes") ||
 		strings.Contains(lower, "untracked working tree files")
+}
+
+// CommitsAhead counts the commits on branch that base doesn't have, in
+// repoPath. It errs when either ref doesn't exist.
+func CommitsAhead(repoPath, branch, base string) (int, error) {
+	if branch == "" || base == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(base, "-") {
+		return 0, fmt.Errorf("commits ahead: branch %q and base %q must both be set", branch, base)
+	}
+	out, err := captureGit("-C", repoPath, "rev-list", "--count", base+".."+branch, "--")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
 }

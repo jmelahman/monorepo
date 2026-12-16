@@ -331,6 +331,61 @@ func (s *Store) Move(sl, column, before, actor string) (Ticket, error) {
 	})
 }
 
+// Rehome moves every ticket file whose column is one of from, and no longer
+// on the board, to the bottom of column to, recording the move in its
+// history. It is for tickets left behind when a column is taken out of
+// board.json: until then they fail to validate. It returns the slugs moved.
+func (s *Store) Rehome(from []string, to, actor string) ([]string, error) {
+	var moved []string
+	err := s.locked(func() error {
+		b, err := s.Board()
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(b.Columns, to) {
+			return fmt.Errorf("column %q is not one of %q", to, b.Columns)
+		}
+		entries, err := os.ReadDir(s.ticketDir())
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		rank := s.bottomRank(to)
+		now := s.stamp()
+		for _, e := range entries {
+			sl, ok := slugOf(e.Name())
+			if !ok || e.IsDir() {
+				continue
+			}
+			var t Ticket
+			if err := readJSON(s.ticketPath(sl), &t); err != nil {
+				continue // broken for another reason; List reports it
+			}
+			if !slices.Contains(from, t.Column) || slices.Contains(b.Columns, t.Column) {
+				continue
+			}
+			t.Slug = sl
+			t.History = append(t.History, Event{At: now, Actor: actor, Kind: EventMoved, From: t.Column, To: to})
+			t.Column, t.Updated = to, now
+			if !t.Archived {
+				t.Rank = rank
+				rank++
+			}
+			if err := t.validate(&b); err != nil {
+				continue // still broken for another reason
+			}
+			if err := writeJSON(s.ticketPath(sl), &t); err != nil {
+				return err
+			}
+			moved = append(moved, sl)
+		}
+		return nil
+	})
+	return moved, err
+}
+
 // AddNote appends a note to a ticket.
 func (s *Store) AddNote(sl string, n Note) (Ticket, error) {
 	return s.Update(sl, n.Author, func(t *Ticket) error {

@@ -16,7 +16,7 @@ When the work looks good, you sync the branch with its base and merge it, both f
 ## Concepts
 
 **Board**
-:   A workspace for one git repository. Its columns default to `Backlog`, `In Progress`, `Review`, and `Done`.
+:   A workspace for one git repository. Its columns default to `Backlog`, `Ready`, `Doing`, `Review`, and `Done`.
 
 **Ticket**
 :   A unit of work with a title and a markdown description. A started ticket has one session.
