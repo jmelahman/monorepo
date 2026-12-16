@@ -499,6 +499,7 @@ mod tests {
             status: status.to_string(),
             activity: activity.to_string(),
             harness: harness.map(str::to_string),
+            pr_number: None,
         }
     }
 

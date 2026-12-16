@@ -2112,6 +2112,10 @@ func (h *handlers) getSessionDiff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, sessionDiff{})
 		return
 	}
+	if _, err := os.Stat(sess.WorktreePath); errors.Is(err, os.ErrNotExist) {
+		writeJSON(w, 200, sessionDiff{})
+		return
+	}
 	board, err := h.boardForSession(r.Context(), sess)
 	if err != nil {
 		h.httpError(w, err, 500)

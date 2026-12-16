@@ -10,7 +10,7 @@ mod ticket;
 
 use crate::api::{
     run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, Job, Lab,
-    ProgressStill, QueueSummary, SseNotification,
+    PRDetail, ProgressStill, QueueSummary, SessionDiff, SseNotification, TaskRun,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board, project_boards_for};
@@ -139,6 +139,39 @@ pub(super) struct TicketInfoKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TicketDiffState {
+    Loading,
+    NoSession,
+    Loaded(SessionDiff),
+    Error(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct TicketTasksData {
+    pub loaded: bool,
+    pub jobs: Vec<Job>,
+    pub task_runs: Vec<TaskRun>,
+    pub pr_detail: Option<PRDetail>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TicketDiffKey {
+    pub board_id: i64,
+    pub ticket_id: i64,
+    pub state: TicketDiffState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TicketTasksKey {
+    pub board_id: i64,
+    pub ticket_id: i64,
+    pub loaded: bool,
+    pub rows: Vec<crate::ticket_view::TaskRow>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SelectedTicket {
     pub board_id: i64,
     pub ticket_id: i64,
@@ -150,6 +183,10 @@ pub(super) enum TicketTab {
     Agent,
     /// A plain shell in the ticket's worktree.
     Terminal,
+    /// Unified diff of the ticket branch against its base branch.
+    Diff,
+    /// Jobs, task runs, and checks for the ticket.
+    Tasks,
     Info,
 }
 
@@ -207,6 +244,8 @@ pub(super) struct AppState {
     pub selected_project_filter: Option<i64>,
     pub selected_ticket: Option<SelectedTicket>,
     pub selected_file_ticket: Option<FileTicket>,
+    pub selected_diff: Option<TicketDiffState>,
+    pub selected_tasks: Option<TicketTasksData>,
     pub ticket_tab: TicketTab,
     pub top_view: TopView,
     pub main_view: MainView,
@@ -273,6 +312,8 @@ pub struct StudioWindow {
     last_rendered_overview_filters: RefCell<Option<OverviewFiltersKey>>,
     last_rendered_overview: RefCell<Option<Vec<OverviewBoardKey>>>,
     last_rendered_ticket_info: RefCell<Option<TicketInfoKey>>,
+    last_rendered_ticket_diff: RefCell<Option<TicketDiffKey>>,
+    last_rendered_ticket_tasks: RefCell<Option<TicketTasksKey>>,
     progress_camera_keys: RefCell<Vec<String>>,
     progress_camera_labels: RefCell<Vec<String>>,
     updating_progress_camera: RefCell<bool>,
@@ -510,6 +551,8 @@ impl StudioWindow {
                 selected_project_filter: None,
                 selected_ticket: None,
                 selected_file_ticket: None,
+                selected_diff: None,
+                selected_tasks: None,
                 ticket_tab: TicketTab::Agent,
                 top_view: TopView::Board,
                 main_view: MainView::Board,
@@ -556,6 +599,8 @@ impl StudioWindow {
             last_rendered_overview_filters: RefCell::new(None),
             last_rendered_overview: RefCell::new(None),
             last_rendered_ticket_info: RefCell::new(None),
+            last_rendered_ticket_diff: RefCell::new(None),
+            last_rendered_ticket_tasks: RefCell::new(None),
             progress_camera_keys: RefCell::new(Vec::new()),
             progress_camera_labels: RefCell::new(Vec::new()),
             updating_progress_camera: RefCell::new(false),
@@ -1216,13 +1261,16 @@ impl StudioWindow {
         for (btn, tab) in [
             (&self.ticket.tab_agent_btn, TicketTab::Agent),
             (&self.ticket.tab_terminal_btn, TicketTab::Terminal),
+            (&self.ticket.tab_diff_btn, TicketTab::Diff),
+            (&self.ticket.tab_tasks_btn, TicketTab::Tasks),
             (&self.ticket.tab_info_btn, TicketTab::Info),
         ] {
             let weak = Rc::downgrade(self);
             btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
                     s.state.borrow_mut().ticket_tab = tab;
-                    s.sync_ticket_view(tab != TicketTab::Info);
+                    s.sync_ticket_view(matches!(tab, TicketTab::Agent | TicketTab::Terminal));
+                    s.fetch_active_ticket_tab_data();
                 }
             });
         }
@@ -1490,6 +1538,9 @@ impl StudioWindow {
                         if ev.event_type == "director_updated" {
                             s.refresh_director_and_inbox();
                         }
+                        if ev.event_type == "job_updated" {
+                            s.refresh_selected_ticket_tasks(ev.board_id);
+                        }
                     }
                     SseNotification::Disconnected => {}
                 }
@@ -1513,6 +1564,8 @@ impl StudioWindow {
                 s.render_tickets_list();
                 s.sync_ticket_view(false);
                 s.refresh_selected_file_ticket(board_id);
+                s.refresh_selected_ticket_diff(board_id);
+                s.refresh_selected_ticket_tasks(board_id);
             }
         });
     }

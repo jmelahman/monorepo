@@ -633,6 +633,93 @@ button:focus-visible {
   padding: 10px 12px;
 }
 
+.ticket-empty-card {
+  background-color: #0a0a0a;
+  border: 1px solid #262626;
+  padding: 36px 24px;
+}
+
+/* Diff tab */
+.diff-container {
+  background-color: #000000;
+  border: 1px solid #262626;
+}
+
+.diff-file-header {
+  background-color: #000000;
+  padding: 8px 12px;
+  border-bottom: 1px solid #262626;
+}
+
+.diff-file-header-sep {
+  border-top: 1px solid #262626;
+}
+
+.diff-file-path {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12.5px;
+  color: #ffffff;
+}
+
+.diff-stat-add {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12.5px;
+  color: #86efac;
+}
+
+.diff-stat-del {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12.5px;
+  color: #fca5a5;
+}
+
+.diff-code,
+.diff-code text {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12.5px;
+  background-color: #000000;
+  color: #d4d4d8;
+}
+
+/* Tasks tab */
+.tasks-list {
+  background-color: #262626;
+  border: 1px solid #262626;
+}
+
+.task-row {
+  background-color: #000000;
+  padding: 10px 14px;
+}
+
+.task-title {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.task-meta {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 13px;
+  color: #a1a1aa;
+}
+
+.task-meta-running {
+  color: #7dd3fc;
+}
+
+.task-meta-passed {
+  color: #86efac;
+}
+
+.task-meta-failed {
+  color: #fca5a5;
+}
+
+.task-meta-queued {
+  color: #fde68a;
+}
+
 /* Terminal container */
 .pty-terminal {
   background-color: #000000;

@@ -66,6 +66,69 @@ pub struct Session {
     pub activity: String,
     #[serde(default)]
     pub harness: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct SessionDiff {
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub patch: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct TaskRun {
+    pub id: i64,
+    #[serde(default)]
+    pub session_id: i64,
+    #[serde(default)]
+    pub task_label: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default)]
+    pub stopped_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct PRCheckEntry {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct PRChecks {
+    #[serde(default)]
+    pub total: i32,
+    #[serde(default)]
+    pub success: i32,
+    #[serde(default)]
+    pub failure: i32,
+    #[serde(default)]
+    pub pending: i32,
+    #[serde(default)]
+    pub failing: Vec<PRCheckEntry>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct PRDetail {
+    #[serde(default)]
+    pub additions: i64,
+    #[serde(default)]
+    pub deletions: i64,
+    #[serde(default)]
+    pub review_decision: String,
+    #[serde(default)]
+    pub checks: PRChecks,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -444,7 +507,7 @@ pub struct Lab {
     pub shots: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Job {
     pub id: i64,
     #[serde(default)]
@@ -756,6 +819,63 @@ impl ApiClient {
             return Ok(Vec::new());
         }
         Self::parse_json(resp).await
+    }
+
+    pub async fn list_ticket_jobs(&self, ticket_id: i64) -> Result<Vec<Job>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/jobs?ticket_id={ticket_id}&limit=50")))
+            .send()
+            .await
+            .map_err(|e| format!("list ticket jobs: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn session_diff(&self, session_id: i64) -> Result<SessionDiff, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/sessions/{session_id}/diff")))
+            .send()
+            .await
+            .map_err(|e| format!("session diff: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(SessionDiff::default());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn list_task_runs(&self, session_id: i64) -> Result<Vec<TaskRun>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/sessions/{session_id}/task-runs")))
+            .send()
+            .await
+            .map_err(|e| format!("list task runs: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn pr_detail(&self, session_id: i64) -> Result<Option<PRDetail>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/sessions/{session_id}/pr-detail")))
+            .send()
+            .await
+            .map_err(|e| format!("pr detail: {e}"))?;
+        if matches!(
+            resp.status(),
+            reqwest::StatusCode::NOT_FOUND
+                | reqwest::StatusCode::BAD_REQUEST
+                | reqwest::StatusCode::BAD_GATEWAY
+        ) {
+            return Ok(None);
+        }
+        Self::parse_json(resp).await.map(Some)
     }
 
     pub async fn run_lab(

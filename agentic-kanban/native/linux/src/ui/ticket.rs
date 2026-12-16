@@ -2,15 +2,19 @@ use crate::api::Session;
 use crate::protocol::project_label;
 use crate::terminal::PtyTerminalWidget;
 use crate::ticket_view::{
-    agent_line, header_tag, latest_notes, pick_stills, session_is_live, short_time, status_text,
-    Still,
+    agent_line, build_task_rows, header_tag, latest_notes, parse_unified_diff, pick_stills,
+    session_is_live, short_time, status_text, DiffLine, DiffLineKind, Still, TaskStateTone,
 };
-use crate::ui::{clear_box, MainView, SelectedTicket, StudioWindow, TicketInfoKey, TicketTab};
+use crate::ui::{
+    clear_box, MainView, SelectedTicket, StudioWindow, TicketDiffKey, TicketDiffState,
+    TicketInfoKey, TicketTab, TicketTasksData, TicketTasksKey,
+};
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::runtime::Handle as TokioHandle;
 
 /// A loaded still, keyed by board, ticket slug and attachment index.
@@ -23,6 +27,8 @@ pub struct TicketWidgets {
     pub title_label: gtk4::Label,
     pub tab_agent_btn: gtk4::Button,
     pub tab_terminal_btn: gtk4::Button,
+    pub tab_diff_btn: gtk4::Button,
+    pub tab_tasks_btn: gtk4::Button,
     pub tab_info_btn: gtk4::Button,
     pub body_stack: gtk4::Stack,
     pub status_title: gtk4::Label,
@@ -34,6 +40,8 @@ pub struct TicketWidgets {
     pub terminal: Rc<PtyTerminalWidget>,
     /// A plain shell in the ticket's worktree.
     pub shell: Rc<PtyTerminalWidget>,
+    pub diff_box: gtk4::Box,
+    pub tasks_box: gtk4::Box,
     pub info_box: gtk4::Box,
     /// Which still the Info tab shows: A (the earlier) or B (the latest).
     show_still_a: Cell<bool>,
@@ -155,9 +163,13 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     };
     let tab_agent_btn = tab("AGENT", "The worker's terminal: type to talk to it");
     let tab_terminal_btn = tab("TERMINAL", "A shell in the ticket's worktree");
+    let tab_diff_btn = tab("DIFF", "Unified diff of the ticket branch against base");
+    let tab_tasks_btn = tab("TASKS", "Ticket jobs, task runs, and checks");
     let tab_info_btn = tab("INFO", "Stills, status and what changed");
     tabs_bar.append(&tab_agent_btn);
     tabs_bar.append(&tab_terminal_btn);
+    tabs_bar.append(&tab_diff_btn);
+    tabs_bar.append(&tab_tasks_btn);
     tabs_bar.append(&tab_info_btn);
 
     // Agent tab: "driver · worktree" over the worker's terminal.
@@ -215,6 +227,28 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     status_box.append(&status_desc);
     status_box.append(&start_session_btn);
 
+    let diff_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(14)
+        .css_classes(["ticket-info-body"])
+        .build();
+    let diff_scroll = gtk4::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .child(&diff_box)
+        .build();
+
+    let tasks_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(14)
+        .css_classes(["ticket-info-body"])
+        .build();
+    let tasks_scroll = gtk4::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&tasks_box)
+        .build();
+
     let info_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(14)
@@ -230,6 +264,8 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     body_stack.add_named(&agent_box, Some("agent"));
     body_stack.add_named(shell.widget(), Some("terminal"));
     body_stack.add_named(&status_box, Some("idle"));
+    body_stack.add_named(&diff_scroll, Some("diff"));
+    body_stack.add_named(&tasks_scroll, Some("tasks"));
     body_stack.add_named(&info_scroll, Some("info"));
 
     open_box.append(&header);
@@ -250,6 +286,8 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         title_label,
         tab_agent_btn,
         tab_terminal_btn,
+        tab_diff_btn,
+        tab_tasks_btn,
         tab_info_btn,
         body_stack,
         status_title,
@@ -258,6 +296,8 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         agent_line,
         terminal,
         shell,
+        diff_box,
+        tasks_box,
         info_box,
         show_still_a: Cell::new(false),
         stills: RefCell::new(HashMap::new()),
@@ -335,6 +375,8 @@ impl StudioWindow {
             st.ticket_tab = next_tab;
             if is_new {
                 st.selected_file_ticket = None;
+                st.selected_diff = None;
+                st.selected_tasks = None;
             }
             is_new
         };
@@ -353,6 +395,7 @@ impl StudioWindow {
         self.render_tickets_list();
         self.sync_ticket_view(true);
         self.fetch_selected_file_ticket(board_id, ticket_id);
+        self.fetch_active_ticket_tab_data();
     }
 
     /// Starts the selected ticket's session: the Start Session button's
@@ -436,8 +479,13 @@ impl StudioWindow {
     }
 
     pub(super) fn close_ticket(self: &Rc<Self>) {
-        self.state.borrow_mut().selected_ticket = None;
-        self.state.borrow_mut().selected_file_ticket = None;
+        {
+            let mut st = self.state.borrow_mut();
+            st.selected_ticket = None;
+            st.selected_file_ticket = None;
+            st.selected_diff = None;
+            st.selected_tasks = None;
+        }
         self.ticket.disconnect_terminals();
         self.ticket.content_stack.set_visible_child_name("empty");
         self.render_tickets_list();
@@ -507,6 +555,8 @@ impl StudioWindow {
         for (btn, t) in [
             (&self.ticket.tab_agent_btn, TicketTab::Agent),
             (&self.ticket.tab_terminal_btn, TicketTab::Terminal),
+            (&self.ticket.tab_diff_btn, TicketTab::Diff),
+            (&self.ticket.tab_tasks_btn, TicketTab::Tasks),
             (&self.ticket.tab_info_btn, TicketTab::Info),
         ] {
             if t == tab {
@@ -641,6 +691,14 @@ impl StudioWindow {
                     );
                 }
             },
+            TicketTab::Diff => {
+                self.render_ticket_diff();
+                self.ticket.body_stack.set_visible_child_name("diff");
+            }
+            TicketTab::Tasks => {
+                self.render_ticket_tasks();
+                self.ticket.body_stack.set_visible_child_name("tasks");
+            }
             TicketTab::Info => {
                 self.render_ticket_info();
                 self.ticket.body_stack.set_visible_child_name("info");
@@ -925,6 +983,455 @@ impl StudioWindow {
         row.append(&hint);
         row
     }
+
+    /// Fetches data for whichever data-backed ticket tab (`Diff` or `Tasks`)
+    /// is currently active.
+    pub(super) fn fetch_active_ticket_tab_data(self: &Rc<Self>) {
+        let (sel, tab) = {
+            let st = self.state.borrow();
+            (st.selected_ticket.clone(), st.ticket_tab)
+        };
+        let Some(sel) = sel else { return };
+        match tab {
+            TicketTab::Diff => self.fetch_selected_ticket_diff(sel.board_id, sel.ticket_id),
+            TicketTab::Tasks => self.fetch_selected_ticket_tasks(sel.board_id, sel.ticket_id),
+            TicketTab::Agent | TicketTab::Terminal | TicketTab::Info => {}
+        }
+    }
+
+    /// Refreshes the Diff tab when the selected ticket lives on `board_id`
+    /// and Diff is active.
+    pub(super) fn refresh_selected_ticket_diff(self: &Rc<Self>, board_id: i64) {
+        let sel = {
+            let st = self.state.borrow();
+            if st.ticket_tab != TicketTab::Diff {
+                return;
+            }
+            st.selected_ticket.clone()
+        };
+        if let Some(sel) = sel.filter(|s| s.board_id == board_id) {
+            self.fetch_selected_ticket_diff(sel.board_id, sel.ticket_id);
+        }
+    }
+
+    /// Refreshes the Tasks tab when the selected ticket lives on `board_id`
+    /// and Tasks is active.
+    pub(super) fn refresh_selected_ticket_tasks(self: &Rc<Self>, board_id: i64) {
+        let sel = {
+            let st = self.state.borrow();
+            if st.ticket_tab != TicketTab::Tasks {
+                return;
+            }
+            st.selected_ticket.clone()
+        };
+        if let Some(sel) = sel.filter(|s| s.board_id == board_id) {
+            self.fetch_selected_ticket_tasks(sel.board_id, sel.ticket_id);
+        }
+    }
+
+    fn fetch_selected_ticket_diff(self: &Rc<Self>, board_id: i64, ticket_id: i64) {
+        let (api, session_id) = {
+            let mut st = self.state.borrow_mut();
+            let Some(api) = st.api.clone() else { return };
+            let sid = st
+                .board_states
+                .get(&board_id)
+                .and_then(|bs| bs.sessions.iter().find(|s| s.ticket_id == ticket_id))
+                .map(|s| s.id);
+            if sid.is_none() {
+                st.selected_diff = Some(TicketDiffState::NoSession);
+            } else if st.selected_diff.is_none() {
+                st.selected_diff = Some(TicketDiffState::Loading);
+            }
+            (api, sid)
+        };
+        let Some(session_id) = session_id else {
+            self.render_ticket_diff();
+            return;
+        };
+        self.render_ticket_diff();
+
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.session_diff(session_id).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            let matches = s.state.borrow().selected_ticket
+                == Some(SelectedTicket {
+                    board_id,
+                    ticket_id,
+                });
+            if !matches {
+                return;
+            }
+            let next = match res {
+                Ok(Ok(diff)) => TicketDiffState::Loaded(diff),
+                Ok(Err(err)) => TicketDiffState::Error(err),
+                Err(err) => TicketDiffState::Error(err.to_string()),
+            };
+            s.state.borrow_mut().selected_diff = Some(next);
+            if s.state.borrow().ticket_tab == TicketTab::Diff {
+                s.render_ticket_diff();
+            }
+        });
+    }
+
+    fn fetch_selected_ticket_tasks(self: &Rc<Self>, board_id: i64, ticket_id: i64) {
+        let (api, session_id, has_pr) = {
+            let mut st = self.state.borrow_mut();
+            let Some(api) = st.api.clone() else { return };
+            let sess = st
+                .board_states
+                .get(&board_id)
+                .and_then(|bs| bs.sessions.iter().find(|s| s.ticket_id == ticket_id));
+            let sid = sess.map(|s| s.id);
+            let has_pr = sess.and_then(|s| s.pr_number).is_some_and(|n| n > 0);
+            if st.selected_tasks.is_none() {
+                st.selected_tasks = Some(TicketTasksData::default());
+            }
+            (api, sid, has_pr)
+        };
+        self.render_ticket_tasks();
+
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move {
+                    let jobs_res = api.list_ticket_jobs(ticket_id).await;
+                    let runs_res = match session_id {
+                        Some(sid) => api.list_task_runs(sid).await,
+                        None => Ok(Vec::new()),
+                    };
+                    let pr_detail = match (session_id, has_pr) {
+                        (Some(sid), true) => api.pr_detail(sid).await.ok().flatten(),
+                        _ => None,
+                    };
+                    (jobs_res, runs_res, pr_detail)
+                })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            let matches = s.state.borrow().selected_ticket
+                == Some(SelectedTicket {
+                    board_id,
+                    ticket_id,
+                });
+            if !matches {
+                return;
+            }
+            let next = match res {
+                Ok((jobs_res, runs_res, pr_detail)) => {
+                    let error = match (&jobs_res, &runs_res) {
+                        (Err(e), Err(_)) => Some(e.clone()),
+                        _ => None,
+                    };
+                    TicketTasksData {
+                        loaded: true,
+                        jobs: jobs_res.unwrap_or_default(),
+                        task_runs: runs_res.unwrap_or_default(),
+                        pr_detail,
+                        error,
+                    }
+                }
+                Err(err) => TicketTasksData {
+                    loaded: true,
+                    error: Some(err.to_string()),
+                    ..TicketTasksData::default()
+                },
+            };
+            s.state.borrow_mut().selected_tasks = Some(next);
+            if s.state.borrow().ticket_tab == TicketTab::Tasks {
+                s.render_ticket_tasks();
+            }
+        });
+    }
+
+    fn ticket_diff_key(&self) -> Option<TicketDiffKey> {
+        let st = self.state.borrow();
+        let sel = st.selected_ticket.as_ref()?;
+        let state = st.selected_diff.clone().unwrap_or(TicketDiffState::Loading);
+        Some(TicketDiffKey {
+            board_id: sel.board_id,
+            ticket_id: sel.ticket_id,
+            state,
+        })
+    }
+
+    pub(super) fn render_ticket_diff(&self) {
+        let Some(key) = self.ticket_diff_key() else {
+            *self.last_rendered_ticket_diff.borrow_mut() = None;
+            clear_box(&self.ticket.diff_box);
+            return;
+        };
+        if self.last_rendered_ticket_diff.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *self.last_rendered_ticket_diff.borrow_mut() = Some(key.clone());
+        clear_box(&self.ticket.diff_box);
+
+        match &key.state {
+            TicketDiffState::Loading => {
+                self.ticket
+                    .diff_box
+                    .append(&empty_tab_card("Loading diff…", ""));
+            }
+            TicketDiffState::NoSession => {
+                self.ticket.diff_box.append(&empty_tab_card(
+                    "No diff yet",
+                    "This ticket does not have a branch or worktree yet.",
+                ));
+            }
+            TicketDiffState::Error(err) => {
+                self.ticket
+                    .diff_box
+                    .append(&empty_tab_card("Could not load diff", err));
+            }
+            TicketDiffState::Loaded(diff) => {
+                let files = parse_unified_diff(&diff.patch);
+                if files.is_empty() {
+                    let sub = if diff.base.trim().is_empty() {
+                        "No changes on this ticket's branch.".to_string()
+                    } else {
+                        format!("No changes against {}.", diff.base.trim())
+                    };
+                    self.ticket
+                        .diff_box
+                        .append(&empty_tab_card("No diff yet", &sub));
+                    return;
+                }
+
+                let container = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Vertical)
+                    .css_classes(["diff-container"])
+                    .build();
+
+                for (idx, file) in files.iter().enumerate() {
+                    let hdr = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(10)
+                        .css_classes(if idx == 0 {
+                            vec!["diff-file-header"]
+                        } else {
+                            vec!["diff-file-header", "diff-file-header-sep"]
+                        })
+                        .build();
+                    let path_lbl = gtk4::Label::builder()
+                        .label(&file.path)
+                        .css_classes(["diff-file-path"])
+                        .hexpand(true)
+                        .halign(gtk4::Align::Start)
+                        .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+                        .selectable(true)
+                        .build();
+                    let add_lbl = gtk4::Label::builder()
+                        .label(format!("+{}", file.additions))
+                        .css_classes(["diff-stat-add"])
+                        .build();
+                    let del_lbl = gtk4::Label::builder()
+                        .label(format!("-{}", file.deletions))
+                        .css_classes(["diff-stat-del"])
+                        .build();
+                    hdr.append(&path_lbl);
+                    hdr.append(&add_lbl);
+                    hdr.append(&del_lbl);
+                    container.append(&hdr);
+
+                    if !file.lines.is_empty() {
+                        container.append(&build_diff_file_code(&file.lines));
+                    }
+                }
+                self.ticket.diff_box.append(&container);
+            }
+        }
+    }
+
+    fn ticket_tasks_key(&self) -> Option<TicketTasksKey> {
+        let st = self.state.borrow();
+        let sel = st.selected_ticket.as_ref()?;
+        let data = st.selected_tasks.as_ref();
+        let loaded = data.is_some_and(|d| d.loaded);
+        let rows = data
+            .map(|d| build_task_rows(&d.jobs, &d.task_runs, d.pr_detail.as_ref(), now_unix_secs()))
+            .unwrap_or_default();
+        let error = data.and_then(|d| d.error.clone());
+        Some(TicketTasksKey {
+            board_id: sel.board_id,
+            ticket_id: sel.ticket_id,
+            loaded,
+            rows,
+            error,
+        })
+    }
+
+    pub(super) fn render_ticket_tasks(&self) {
+        let Some(key) = self.ticket_tasks_key() else {
+            *self.last_rendered_ticket_tasks.borrow_mut() = None;
+            clear_box(&self.ticket.tasks_box);
+            return;
+        };
+        if self.last_rendered_ticket_tasks.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *self.last_rendered_ticket_tasks.borrow_mut() = Some(key.clone());
+        clear_box(&self.ticket.tasks_box);
+
+        if !key.loaded {
+            self.ticket
+                .tasks_box
+                .append(&empty_tab_card("Loading tasks…", ""));
+            return;
+        }
+        if let Some(err) = key.error.as_deref() {
+            self.ticket
+                .tasks_box
+                .append(&empty_tab_card("Could not load tasks", err));
+            return;
+        }
+        if key.rows.is_empty() {
+            self.ticket.tasks_box.append(&empty_tab_card(
+                "No tasks or checks yet",
+                "Jobs, task runs, and PR checks for this ticket appear here.",
+            ));
+            return;
+        }
+
+        let list = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(1)
+            .css_classes(["tasks-list"])
+            .build();
+        for row in &key.rows {
+            let item = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(12)
+                .css_classes(["task-row"])
+                .build();
+            let title = gtk4::Label::builder()
+                .label(&row.title)
+                .css_classes(["task-title"])
+                .hexpand(true)
+                .halign(gtk4::Align::Start)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .selectable(true)
+                .build();
+            let tone_class = match row.tone {
+                TaskStateTone::Running => "task-meta-running",
+                TaskStateTone::Passed => "task-meta-passed",
+                TaskStateTone::Failed => "task-meta-failed",
+                TaskStateTone::Queued => "task-meta-queued",
+                TaskStateTone::Neutral => "task-meta",
+            };
+            let meta = gtk4::Label::builder()
+                .label(&row.meta)
+                .css_classes(["task-meta", tone_class])
+                .halign(gtk4::Align::End)
+                .selectable(true)
+                .build();
+            item.append(&title);
+            item.append(&meta);
+            list.append(&item);
+        }
+        self.ticket.tasks_box.append(&list);
+    }
+}
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn empty_tab_card(title: &str, subtitle: &str) -> gtk4::Box {
+    let card = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk4::Align::Fill)
+        .valign(gtk4::Align::Start)
+        .css_classes(["ticket-empty-card"])
+        .build();
+    let title_lbl = gtk4::Label::builder()
+        .label(title)
+        .css_classes(["ticket-still-empty"])
+        .halign(gtk4::Align::Center)
+        .build();
+    card.append(&title_lbl);
+    if !subtitle.trim().is_empty() {
+        let sub_lbl = gtk4::Label::builder()
+            .label(subtitle)
+            .css_classes(["mono-tag"])
+            .halign(gtk4::Align::Center)
+            .wrap(true)
+            .justify(gtk4::Justification::Center)
+            .build();
+        card.append(&sub_lbl);
+    }
+    card
+}
+
+fn build_diff_file_code(lines: &[DiffLine]) -> gtk4::TextView {
+    let buf = gtk4::TextBuffer::new(None);
+    let table = buf.tag_table();
+
+    let mk_tag = |name: &str, fg: &str, bg: Option<&str>| {
+        let tag = gtk4::TextTag::new(Some(name));
+        if let Ok(rgba) = gdk::RGBA::parse(fg) {
+            tag.set_foreground_rgba(Some(&rgba));
+        }
+        if let Some(bg_str) = bg {
+            if let Ok(rgba) = gdk::RGBA::parse(bg_str) {
+                tag.set_paragraph_background_rgba(Some(&rgba));
+            }
+        }
+        table.add(&tag);
+        tag
+    };
+
+    let tag_hunk = mk_tag("hunk", "#7dd3fc", None);
+    let tag_ctx = mk_tag("ctx", "#d4d4d8", None);
+    let tag_add = mk_tag("add", "#dcfce7", Some("rgba(34, 197, 94, 0.12)"));
+    let tag_del = mk_tag("del", "#fee2e2", Some("rgba(239, 68, 68, 0.12)"));
+    let tag_meta = mk_tag("meta", "#8a8a93", None);
+
+    let mut iter = buf.end_iter();
+    for (idx, line) in lines.iter().enumerate() {
+        let start_offset = iter.offset();
+        if idx > 0 {
+            buf.insert(&mut iter, "\n");
+        }
+        let line_start_offset = if idx > 0 {
+            start_offset + 1
+        } else {
+            start_offset
+        };
+        buf.insert(&mut iter, &line.text);
+        let start_it = buf.iter_at_offset(line_start_offset);
+        let tag = match line.kind {
+            DiffLineKind::Hunk => &tag_hunk,
+            DiffLineKind::Add => &tag_add,
+            DiffLineKind::Del => &tag_del,
+            DiffLineKind::Context => &tag_ctx,
+            DiffLineKind::Meta => &tag_meta,
+        };
+        buf.apply_tag(tag, &start_it, &iter);
+    }
+
+    gtk4::TextView::builder()
+        .buffer(&buf)
+        .editable(false)
+        .cursor_visible(false)
+        .monospace(true)
+        .wrap_mode(gtk4::WrapMode::None)
+        .left_margin(12)
+        .right_margin(12)
+        .top_margin(4)
+        .bottom_margin(4)
+        .pixels_above_lines(2)
+        .pixels_below_lines(2)
+        .css_classes(["diff-code"])
+        .build()
 }
 
 #[cfg(test)]
@@ -940,6 +1447,7 @@ mod tests {
             status: status.to_string(),
             activity: String::new(),
             harness: None,
+            pr_number: None,
         }
     }
 

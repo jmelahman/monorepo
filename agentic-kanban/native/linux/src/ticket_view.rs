@@ -1,7 +1,7 @@
 //! Pure helpers for the ticket pane: what its header, Agent line and Info
 //! tab say, kept apart from GTK so they can be unit tested.
 
-use crate::api::{FileAttachment, FileNote};
+use crate::api::{FileAttachment, FileNote, Job, PRDetail, TaskRun};
 
 /// Session statuses whose sandbox is up, so its agent and shell sockets can
 /// be attached to.
@@ -158,6 +158,431 @@ pub fn pick_stills(attachments: &[FileAttachment]) -> StillPair {
     }
 }
 
+/// Kind of a line inside a parsed unified diff file section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffLineKind {
+    Hunk,
+    Add,
+    Del,
+    Context,
+    Meta,
+}
+
+/// One displayable line inside a parsed unified diff file section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    pub text: String,
+}
+
+/// One file's diff section: header path, +/- counts, and colored hunk lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffFile {
+    pub path: String,
+    pub additions: usize,
+    pub deletions: usize,
+    pub lines: Vec<DiffLine>,
+}
+
+fn strip_diff_prefix(raw: &str) -> &str {
+    let trimmed = raw.trim().trim_matches('"');
+    trimmed
+        .strip_prefix("a/")
+        .or_else(|| trimmed.strip_prefix("b/"))
+        .unwrap_or(trimmed)
+}
+
+fn parse_git_diff_header_path(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("diff --git ")?;
+    // Standard format: `a/<old> b/<new>`. Split on ` b/` from the right so
+    // paths without spaces (and most paths with spaces) resolve cleanly.
+    if let Some((_, right)) = rest.rsplit_once(" b/") {
+        return Some(right.trim_matches('"').to_string());
+    }
+    rest.split_whitespace()
+        .last()
+        .map(|s| strip_diff_prefix(s).to_string())
+}
+
+/// Parses a unified diff (`git diff --no-color -M`) into per-file sections
+/// with addition/deletion counts and classified hunk lines.
+pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
+    let mut files: Vec<DiffFile> = Vec::new();
+    let mut current: Option<DiffFile> = None;
+    let mut in_hunk = false;
+    let mut rename_from: Option<String> = None;
+
+    let flush = |files: &mut Vec<DiffFile>, cur: &mut Option<DiffFile>| {
+        if let Some(f) = cur.take() {
+            files.push(f);
+        }
+    };
+
+    for raw_line in patch.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+
+        if line.starts_with("diff --git ") {
+            flush(&mut files, &mut current);
+            in_hunk = false;
+            rename_from = None;
+            let path = parse_git_diff_header_path(line).unwrap_or_else(|| line.to_string());
+            current = Some(DiffFile {
+                path,
+                additions: 0,
+                deletions: 0,
+                lines: Vec::new(),
+            });
+            continue;
+        }
+
+        if let Some(from) = line.strip_prefix("rename from ") {
+            rename_from = Some(from.trim().to_string());
+            continue;
+        }
+        if let Some(to) = line.strip_prefix("rename to ") {
+            if let Some(file) = current.as_mut() {
+                let to = to.trim();
+                file.path = match rename_from.take() {
+                    Some(from) if !from.is_empty() && from != to => format!("{from} → {to}"),
+                    _ => to.to_string(),
+                };
+            }
+            continue;
+        }
+
+        if line.starts_with("--- ") {
+            if current.is_none() {
+                let path = strip_diff_prefix(line.trim_start_matches("--- "));
+                current = Some(DiffFile {
+                    path: path.to_string(),
+                    additions: 0,
+                    deletions: 0,
+                    lines: Vec::new(),
+                });
+            }
+            in_hunk = false;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("+++ ") {
+            if let Some(file) = current.as_mut() {
+                let p = strip_diff_prefix(rest);
+                if p != "/dev/null" && !p.is_empty() && !file.path.contains('→') {
+                    file.path = p.to_string();
+                }
+            }
+            in_hunk = false;
+            continue;
+        }
+
+        if line.starts_with("@@ ") {
+            in_hunk = true;
+            if let Some(file) = current.as_mut() {
+                file.lines.push(DiffLine {
+                    kind: DiffLineKind::Hunk,
+                    text: line.to_string(),
+                });
+            }
+            continue;
+        }
+
+        if in_hunk {
+            if let Some(file) = current.as_mut() {
+                if line.starts_with('+') {
+                    file.additions += 1;
+                    file.lines.push(DiffLine {
+                        kind: DiffLineKind::Add,
+                        text: line.to_string(),
+                    });
+                } else if line.starts_with('-') {
+                    file.deletions += 1;
+                    file.lines.push(DiffLine {
+                        kind: DiffLineKind::Del,
+                        text: line.to_string(),
+                    });
+                } else if line.starts_with('\\') {
+                    file.lines.push(DiffLine {
+                        kind: DiffLineKind::Meta,
+                        text: line.to_string(),
+                    });
+                } else {
+                    file.lines.push(DiffLine {
+                        kind: DiffLineKind::Context,
+                        text: line.to_string(),
+                    });
+                }
+            }
+            continue;
+        }
+
+        if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            if let Some(file) = current.as_mut() {
+                file.lines.push(DiffLine {
+                    kind: DiffLineKind::Meta,
+                    text: line.to_string(),
+                });
+            }
+        }
+    }
+
+    flush(&mut files, &mut current);
+    files
+}
+
+/// Visual tone for a Tasks tab row's state/duration badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskStateTone {
+    Running,
+    Passed,
+    Failed,
+    Queued,
+    Neutral,
+}
+
+/// One row in the ticket pane's Tasks tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRow {
+    pub title: String,
+    pub meta: String,
+    pub tone: TaskStateTone,
+    sort_bucket: u8,
+    sort_ts: i64,
+}
+
+/// Formats a non-negative duration in seconds concisely (`38 s`, `4 min`, `1 h 12 m`).
+pub fn format_duration_secs(secs: i64) -> String {
+    let secs = secs.max(0);
+    if secs < 60 {
+        format!("{secs} s")
+    } else if secs < 3600 {
+        format!("{} min", secs / 60)
+    } else {
+        let hours = secs / 3600;
+        let mins = (secs % 3600) / 60;
+        if mins == 0 {
+            format!("{hours} h")
+        } else {
+            format!("{hours} h {mins} m")
+        }
+    }
+}
+
+/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`)
+/// into Unix epoch seconds without external date crates.
+pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
+    let s = ts.trim();
+    if s.len() < 20 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || !matches!(bytes.get(10), Some(b'T' | b't' | b' '))
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: i64 = s.get(5..7)?.parse().ok()?;
+    let day: i64 = s.get(8..10)?.parse().ok()?;
+    let hour: i64 = s.get(11..13)?.parse().ok()?;
+    let min: i64 = s.get(14..16)?.parse().ok()?;
+    let sec: i64 = s.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=60).contains(&sec)
+    {
+        return None;
+    }
+
+    // Skip optional fractional seconds (`.123456`).
+    let mut rest = s.get(19..)?;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
+        rest = after_dot.get(digits..)?;
+    }
+
+    let offset_secs: i64 = if rest.eq_ignore_ascii_case("Z") {
+        0
+    } else if rest.len() == 6 && matches!(rest.as_bytes().first(), Some(b'+' | b'-')) {
+        if rest.as_bytes().get(3) != Some(&b':') {
+            return None;
+        }
+        let sign = if rest.starts_with('-') { -1 } else { 1 };
+        let oh: i64 = rest.get(1..3)?.parse().ok()?;
+        let om: i64 = rest.get(4..6)?.parse().ok()?;
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+
+    // Howard Hinnant's civil-to-days algorithm (epoch 1970-01-01).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m_adj = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m_adj + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    Some(days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs)
+}
+
+fn job_title(job: &Job) -> String {
+    let base = if !job.name.trim().is_empty() {
+        job.name.trim()
+    } else {
+        job.command.trim()
+    };
+    let resource = job.resource.trim();
+    if resource.is_empty()
+        || base
+            .to_ascii_lowercase()
+            .starts_with(&resource.to_ascii_lowercase())
+    {
+        if base.is_empty() {
+            format!("Job #{}", job.id)
+        } else {
+            base.to_string()
+        }
+    } else if base.is_empty() {
+        resource.to_string()
+    } else {
+        format!("{resource}: {base}")
+    }
+}
+
+/// Combines a ticket's jobs, session task runs, and PR checks into display
+/// rows ordered with active items first, then newest finished items.
+pub fn build_task_rows(
+    jobs: &[Job],
+    task_runs: &[TaskRun],
+    pr_detail: Option<&PRDetail>,
+    now_unix: i64,
+) -> Vec<TaskRow> {
+    let mut rows = Vec::new();
+
+    for job in jobs {
+        let title = job_title(job);
+        let (state_label, tone, bucket) = match job.state.as_str() {
+            "running" if job.stalled => ("stalled", TaskStateTone::Failed, 0),
+            "running" => ("running", TaskStateTone::Running, 0),
+            "queued" => ("queued", TaskStateTone::Queued, 1),
+            "succeeded" => ("done", TaskStateTone::Passed, 2),
+            "failed" => ("failed", TaskStateTone::Failed, 2),
+            "timed_out" => ("timed out", TaskStateTone::Failed, 2),
+            "canceled" => ("canceled", TaskStateTone::Neutral, 2),
+            other => (
+                if other.is_empty() { "unknown" } else { other },
+                TaskStateTone::Neutral,
+                2,
+            ),
+        };
+        let started = job.started_at.as_deref().and_then(parse_rfc3339_unix);
+        let finished = job.finished_at.as_deref().and_then(parse_rfc3339_unix);
+        let created = parse_rfc3339_unix(&job.created_at).unwrap_or(0);
+        let meta = if let Some(s) = started {
+            let end = finished.unwrap_or(now_unix);
+            format!("{state_label} · {}", format_duration_secs(end - s))
+        } else if job.state == "queued" {
+            match job.position.filter(|&p| p > 0) {
+                Some(pos) => format!("queued · #{pos}"),
+                None => "queued".to_string(),
+            }
+        } else {
+            state_label.to_string()
+        };
+        let sort_ts = finished.or(started).unwrap_or(created);
+        rows.push(TaskRow {
+            title,
+            meta,
+            tone,
+            sort_bucket: bucket,
+            sort_ts,
+        });
+    }
+
+    for run in task_runs {
+        let title = if !run.task_label.trim().is_empty() {
+            run.task_label.trim().to_string()
+        } else if !run.command.trim().is_empty() {
+            run.command.trim().to_string()
+        } else {
+            format!("Task #{}", run.id)
+        };
+        let (state_label, tone, bucket) = match run.status.as_str() {
+            "running" => ("running", TaskStateTone::Running, 0),
+            "exited" if run.exit_code == Some(0) => ("passed", TaskStateTone::Passed, 2),
+            "exited" => ("failed", TaskStateTone::Failed, 2),
+            "stopped" => ("stopped", TaskStateTone::Neutral, 2),
+            other => (
+                if other.is_empty() { "unknown" } else { other },
+                TaskStateTone::Neutral,
+                2,
+            ),
+        };
+        let meta = if run.started_at > 0 {
+            let end = run.stopped_at.unwrap_or(now_unix);
+            format!(
+                "{state_label} · {}",
+                format_duration_secs(end - run.started_at)
+            )
+        } else {
+            state_label.to_string()
+        };
+        let sort_ts = run.stopped_at.unwrap_or(run.started_at);
+        rows.push(TaskRow {
+            title,
+            meta,
+            tone,
+            sort_bucket: bucket,
+            sort_ts,
+        });
+    }
+
+    if let Some(detail) = pr_detail {
+        let c = &detail.checks;
+        if c.total > 0 {
+            for failing in &c.failing {
+                rows.push(TaskRow {
+                    title: failing.name.clone(),
+                    meta: "failed".to_string(),
+                    tone: TaskStateTone::Failed,
+                    sort_bucket: 2,
+                    sort_ts: 0,
+                });
+            }
+            if c.failure == 0 && c.pending == 0 {
+                rows.push(TaskRow {
+                    title: "PR checks".to_string(),
+                    meta: format!("passed · {}/{}", c.success, c.total),
+                    tone: TaskStateTone::Passed,
+                    sort_bucket: 2,
+                    sort_ts: 0,
+                });
+            } else if c.pending > 0 {
+                rows.push(TaskRow {
+                    title: "PR checks".to_string(),
+                    meta: format!("running · {}/{} passed", c.success, c.total),
+                    tone: TaskStateTone::Running,
+                    sort_bucket: 0,
+                    sort_ts: now_unix,
+                });
+            }
+        }
+    }
+
+    rows.sort_by(|a, b| {
+        a.sort_bucket
+            .cmp(&b.sort_bucket)
+            .then_with(|| b.sort_ts.cmp(&a.sort_ts))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +704,135 @@ mod tests {
         assert!(session_is_live("idle"));
         assert!(!session_is_live("stopped"));
         assert!(!session_is_live(""));
+    }
+
+    #[test]
+    fn parse_unified_diff_counts_files_and_lines() {
+        let patch = "\
+diff --git a/scripts/oc_climb.py b/scripts/oc_climb.py
+index 1111111..2222222 100644
+--- a/scripts/oc_climb.py
++++ b/scripts/oc_climb.py
+@@ -88,4 +88,6 @@ def rail_material(look):
+     base = look.get(\"rail_steel\", STEEL)
+-    rough = 0.35
++    rough = 0.35 + 0.3 * look[\"rust\"]
++    streaks = rain_streaks(scale=0.8)
++    base = darken(base)
+     return Material(base, rough)
+diff --git a/old.txt b/new.txt
+similarity index 100%
+rename from old.txt
+rename to new.txt
+diff --git a/bin.png b/bin.png
+Binary files a/bin.png and b/bin.png differ
+";
+        let files = parse_unified_diff(patch);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].path, "scripts/oc_climb.py");
+        assert_eq!(files[0].additions, 3);
+        assert_eq!(files[0].deletions, 1);
+        assert_eq!(files[0].lines[0].kind, DiffLineKind::Hunk);
+        assert_eq!(files[0].lines[2].kind, DiffLineKind::Del);
+        assert_eq!(files[0].lines[3].kind, DiffLineKind::Add);
+        assert_eq!(files[1].path, "old.txt → new.txt");
+        assert_eq!(files[1].additions, 0);
+        assert_eq!(files[2].path, "bin.png");
+        assert_eq!(files[2].lines.len(), 1);
+        assert_eq!(files[2].lines[0].kind, DiffLineKind::Meta);
+    }
+
+    #[test]
+    fn parse_unified_diff_empty_patch() {
+        assert!(parse_unified_diff("").is_empty());
+        assert!(parse_unified_diff("   \n").is_empty());
+    }
+
+    #[test]
+    fn duration_formatting_matches_studio_style() {
+        assert_eq!(format_duration_secs(-5), "0 s");
+        assert_eq!(format_duration_secs(38), "38 s");
+        assert_eq!(format_duration_secs(240), "4 min");
+        assert_eq!(format_duration_secs(1860), "31 min");
+        assert_eq!(format_duration_secs(3600), "1 h");
+        assert_eq!(format_duration_secs(4320), "1 h 12 m");
+    }
+
+    #[test]
+    fn rfc3339_parser_handles_utc_and_offsets() {
+        assert_eq!(parse_rfc3339_unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339_unix("2026-12-16T02:17:44.123Z"),
+            parse_rfc3339_unix("2026-12-15T20:17:44-06:00")
+        );
+        assert_eq!(parse_rfc3339_unix("not-a-time"), None);
+    }
+
+    #[test]
+    fn build_task_rows_orders_active_first_and_formats_durations() {
+        let now = parse_rfc3339_unix("2026-12-16T03:00:00Z").unwrap_or(0);
+        let jobs = vec![
+            Job {
+                id: 1,
+                name: "build-level, dress stage".into(),
+                board_id: 1,
+                ticket_id: Some(10),
+                session_id: 2,
+                resource: "Unreal".into(),
+                command: "ue build".into(),
+                dir: String::new(),
+                artifacts: vec![],
+                outputs: vec![],
+                state: "succeeded".into(),
+                exit_code: Some(0),
+                error: String::new(),
+                stalled: false,
+                position: None,
+                created_at: "2026-12-16T02:00:00Z".into(),
+                started_at: Some("2026-12-16T02:00:00Z".into()),
+                finished_at: Some("2026-12-16T02:31:00Z".into()),
+            },
+            Job {
+                id: 2,
+                name: "look, 2 variants".into(),
+                board_id: 1,
+                ticket_id: Some(10),
+                session_id: 2,
+                resource: "Unreal".into(),
+                command: "ue look".into(),
+                dir: String::new(),
+                artifacts: vec![],
+                outputs: vec![],
+                state: "running".into(),
+                exit_code: None,
+                error: String::new(),
+                stalled: false,
+                position: None,
+                created_at: "2026-12-16T02:56:00Z".into(),
+                started_at: Some("2026-12-16T02:56:00Z".into()),
+                finished_at: None,
+            },
+        ];
+        let runs = vec![TaskRun {
+            id: 5,
+            session_id: 2,
+            task_label: "Lint and tests".into(),
+            command: "go test ./...".into(),
+            status: "exited".into(),
+            exit_code: Some(0),
+            started_at: now - 100,
+            stopped_at: Some(now - 62),
+        }];
+        let rows = build_task_rows(&jobs, &runs, None, now);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].title, "Unreal: look, 2 variants");
+        assert_eq!(rows[0].meta, "running · 4 min");
+        assert_eq!(rows[0].tone, TaskStateTone::Running);
+        assert_eq!(rows[1].title, "Lint and tests");
+        assert_eq!(rows[1].meta, "passed · 38 s");
+        assert_eq!(rows[1].tone, TaskStateTone::Passed);
+        assert_eq!(rows[2].title, "Unreal: build-level, dress stage");
+        assert_eq!(rows[2].meta, "done · 31 min");
+        assert_eq!(rows[2].tone, TaskStateTone::Passed);
     }
 }
