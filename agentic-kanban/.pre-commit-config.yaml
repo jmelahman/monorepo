@@ -1,3 +1,7 @@
+# Test fixtures are bytes meant to be exactly what they are, such as raw
+# terminal captures.
+exclude: ^internal/[^/]+/testdata/
+
 default_install_hook_types:
   - pre-commit
   - post-checkout

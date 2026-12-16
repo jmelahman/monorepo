@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/db"
@@ -44,6 +47,19 @@ func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request)
 		h.httpError(w, err, http.StatusBadRequest)
 		return
 	}
+	if code, err := h.applySessionActivity(r.Context(), id, req); err != nil {
+		h.httpError(w, err, code)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// errSessionActivityState rejects an activity report with an unknown state.
+var errSessionActivityState = errors.New("state must be working, finished, or waiting")
+
+// applySessionActivity does the work of reportSessionActivity. On failure it
+// returns the HTTP status code that fits the error.
+func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessionActivityReq) (int, error) {
 	var (
 		dbStatus  string
 		eventKind string
@@ -62,18 +78,15 @@ func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request)
 		eventKind = activity.KindSessionWaiting
 		hookEvent = hooks.EventSessionWaiting
 	default:
-		h.httpError(w, errors.New("state must be working, finished, or waiting"), http.StatusBadRequest)
-		return
+		return http.StatusBadRequest, errSessionActivityState
 	}
 
-	sess, err := h.store.GetSession(r.Context(), id)
+	sess, err := h.store.GetSession(ctx, id)
 	if err != nil {
-		h.httpError(w, err, http.StatusNotFound)
-		return
+		return http.StatusNotFound, err
 	}
-	if err := h.store.UpdateSessionStatus(r.Context(), id, dbStatus); err != nil {
-		h.httpError(w, err, http.StatusInternalServerError)
-		return
+	if err := h.store.UpdateSessionStatus(ctx, id, dbStatus); err != nil {
+		return http.StatusInternalServerError, err
 	}
 
 	// Push notifications key off the transition from the row read before the
@@ -88,7 +101,7 @@ func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request)
 		h.push.NotifySession(sess.ID, push.EventFinished)
 	}
 
-	ticket, _ := h.store.GetTicket(r.Context(), sess.TicketID)
+	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
 	var summary string
 	if eventKind != "" && ticket != nil {
 		summary = h.sessionSummaryLine(sess, req.Summary)
@@ -103,7 +116,7 @@ func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request)
 			Summary:   summary,
 		})
 	}
-	h.publishSessionUpdated(r.Context(), sess.ID)
+	h.publishSessionUpdated(ctx, sess.ID)
 
 	if ticket != nil {
 		boardID := ticket.BoardID
@@ -119,7 +132,7 @@ func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request)
 			notify := req.State == "finished" ||
 				(sess.Status != db.SessionStatusAwaitingPerm && sess.Status != db.SessionStatusIdle)
 			if notify {
-				h.director.NotifyWorker(r.Context(), boardID, director.WorkerNotice{
+				h.director.NotifyWorker(ctx, boardID, director.WorkerNotice{
 					SessionID: sess.ID,
 					Slug:      ticket.Slug,
 					State:     req.State,
@@ -128,8 +141,7 @@ func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-
-	w.WriteHeader(http.StatusNoContent)
+	return http.StatusOK, nil
 }
 
 // sessionSummaryLine returns a single-line summary of the worker's latest
@@ -171,4 +183,31 @@ func lastNonEmptyLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// reportPermissionPrompt is the session manager's PermissionNotifier: it
+// reports a worker whose screen shows a permission prompt (and which has no
+// hook for it, like agy) as waiting, and as working again once the prompt
+// is gone, exactly as the worker's own activity hook would. A status a hook
+// already reported is left alone.
+func (h *handlers) reportPermissionPrompt(id int64, waiting bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sess, err := h.store.GetSession(ctx, id)
+	if err != nil {
+		return
+	}
+	req := sessionActivityReq{State: "working"}
+	switch {
+	case sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError:
+		return
+	case waiting && sess.Status != db.SessionStatusAwaitingPerm:
+		req = sessionActivityReq{State: "waiting", Summary: "Waiting for permission: a prompt is on its screen"}
+	case !waiting && sess.Status == db.SessionStatusAwaitingPerm:
+	default:
+		return
+	}
+	if _, err := h.applySessionActivity(ctx, id, req); err != nil {
+		log.Printf("session %d: report permission prompt: %v", id, err)
+	}
 }

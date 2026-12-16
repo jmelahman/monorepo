@@ -111,6 +111,8 @@ The pick is saved on the session and holds for later runs. If the session's agen
 
 Worker sessions install lifecycle hooks in their worktrees — `.claude/settings.local.json` (`Stop`, `Notification`, `UserPromptSubmit`, `PostToolUse`) for Claude Code and `.agents/hooks.json` (`PreInvocation`, `Stop`, `PreToolUse`/`PostToolUse` for `ask_question`) for Antigravity — that call `POST /api/sessions/{id}/activity` with `{ "state": "working" | "finished" | "waiting" }`.
 
+Antigravity fires no hook when it stops to ask before running a command, so the server also watches an Antigravity worker's screen: once a permission prompt such as `Run this command?` (or any other approval dialog) has sat there for 5 seconds, it reports the worker as `waiting` and the session as `awaiting_perm`, and reports `working` again once the prompt is gone.
+
 When a worker reports `finished` or `waiting`:
 
 - The server emits a `session.finished` or `session.waiting` event on the board's event stream and activity feed.

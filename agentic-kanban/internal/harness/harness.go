@@ -35,6 +35,10 @@ type Harness struct {
 	// and terminal escapes ignored). Empty means no wait: leave it empty
 	// unless the text shows on every start, whatever the mode.
 	ReadyMarker string `json:"-"`
+	// WatchPermissionPrompt says the harness fires no hook when it stops to
+	// ask permission, such as before running a command, so the server
+	// watches its screen for the prompt and reports the worker as waiting.
+	WatchPermissionPrompt bool `json:"-"`
 }
 
 // Registry is the ordered list of supported harnesses. The first entry is the
@@ -73,6 +77,10 @@ var Registry = []Harness{
 		// See REGRESSIONS.md: "Text typed into a starting agent is lost"
 		PromptFlag:  "--prompt-interactive",
 		ReadyMarker: "? for shortcuts",
+		// --dangerously-skip-permissions should keep "Run this command?"
+		// away, but a worker that shows it (or any approval dialog) must
+		// still wake the director: agy's hooks don't fire for it.
+		WatchPermissionPrompt: true,
 	},
 }
 

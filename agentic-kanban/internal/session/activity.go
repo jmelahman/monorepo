@@ -92,7 +92,7 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 		return info
 	}
 
-	tailLines := screenTailLines(rawScreen, 8)
+	tailLines := screenTailLines(rawScreen)
 	if idle >= PromptBlockedGrace && looksPromptBlocked(tailLines) {
 		info.State = ActivityPromptBlocked
 		return info
@@ -126,12 +126,13 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 var activityAnsiRe = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
 
 // screenTailLines strips ANSI control sequences from the tail of raw PTY bytes
-// and returns up to maxLines non-empty trimmed lines from the end.
-func screenTailLines(raw []byte, maxLines int) []string {
+// and returns up to promptTailLines non-empty trimmed lines from the end.
+func screenTailLines(raw []byte) []string {
+	const maxLines = promptTailLines
 	if len(raw) == 0 {
 		return nil
 	}
-	const maxScan = 2048
+	const maxScan = 4096
 	if len(raw) > maxScan {
 		raw = raw[len(raw)-maxScan:]
 	}
@@ -149,7 +150,18 @@ func screenTailLines(raw []byte, maxLines int) []string {
 	return lines
 }
 
+// promptTailLines is how many of the screen's last lines are searched for a
+// prompt. Escape sequences split a TUI's footer into many short pieces: agy's
+// "Run this command?" sits 14 pieces above the bottom of its screen.
+const promptTailLines = 20
+
 var promptBlockedPatterns = []string{
+	// Antigravity (agy): "Requesting permission for: <cmd>", "Run this
+	// command?", then "1. Yes, run command", "2. Yes, and always allow ...".
+	// See testdata/agy-run-command-prompt.raw.
+	"requesting permission for",
+	"run this command?",
+	"yes, and always allow",
 	"do you want to proceed",
 	"allow once",
 	"allow always",
@@ -162,6 +174,14 @@ var promptBlockedPatterns = []string{
 	"(y/n)",
 	"[y/n]",
 	"[y/n/a]",
+}
+
+// permissionPromptShown reports whether rawScreen ends on a permission or
+// approval prompt rather than the agent's ready input prompt, whose footer
+// replaces the prompt's once it is answered.
+func permissionPromptShown(rawScreen []byte) bool {
+	tail := screenTailLines(rawScreen)
+	return looksPromptBlocked(tail) && !looksWaitingForInput("", tail)
 }
 
 func looksPromptBlocked(tailLines []string) bool {

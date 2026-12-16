@@ -96,6 +96,9 @@ func NewMux(d Deps) http.Handler {
 		return ""
 	}
 	bus.OnEvent(h.feed.Observe)
+	if d.Sessions != nil {
+		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
+	}
 
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /api/health", h.health)

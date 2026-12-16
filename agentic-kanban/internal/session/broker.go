@@ -159,6 +159,9 @@ type brokerSet struct {
 	perSess   map[brokerKey]*sessionPTY
 	ptyDir    string   // when non-empty, sessionID > 0 PTYs run in detached ptyhold processes
 	holderCmd []string // optional holder binary override for tests
+	// onPermission hears about permission prompts on agents' screens; see
+	// watchPermission. Nil when nothing is listening.
+	onPermission PermissionNotifier
 }
 
 func newBrokerSet() *brokerSet {
@@ -232,8 +235,12 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		clients:     map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
+	onPermission := s.onPermission
 	s.mu.Unlock()
 	go b.readLoop()
+	if onPermission != nil && watchesPermission(key.kind, harnessID) {
+		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
+	}
 	return b, nil
 }
 
@@ -263,8 +270,12 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		clients: map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
+	onPermission := s.onPermission
 	s.mu.Unlock()
 	go b.readLoop()
+	if onPermission != nil && watchesPermission(key.kind, harnessID) {
+		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
+	}
 	return b
 }
 

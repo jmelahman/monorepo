@@ -288,3 +288,16 @@ is internal and kept out of the published `docs/` site.
   builds (the director's skill, in `internal/director`) passes
   `--system-prompt-snapshot off`. Check the argv of a resumed launch, not
   only a fresh one.
+
+### Antigravity's permission prompts fire no hook
+
+- agy's `.agents/hooks.json` events don't fire when it stops at "Run this
+  command?" (or the trust-folder dialog), so a worker there never reported
+  `waiting` and `kanban wait` never woke the director. Harnesses with
+  `WatchPermissionPrompt` get a screen watcher (`watchPermission` in
+  `internal/session`) that reports through the same path as the activity
+  hook.
+- Escape sequences split agy's footer into many short pieces, so the prompt
+  text sits well above the last few "lines" `screenTailLines` returns:
+  `promptTailLines` must cover it. `testdata/agy-run-command-prompt.raw` is a
+  real capture; re-capture it when agy's dialog changes.
