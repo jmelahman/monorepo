@@ -126,7 +126,11 @@ pub struct StudioWindow {
     director: DirectorWidgets,
     overview: OverviewWidgets,
     ticket: TicketWidgets,
-    director_height_applied: Cell<bool>,
+    /// Paned height the divider was last placed for; a position change at
+    /// the same height is a user drag, one at a new height is a resize.
+    director_paned_height: Cell<i32>,
+    /// Set while the app itself moves the divider, so that isn't saved.
+    director_height_applying: Cell<bool>,
     director_height_save: RefCell<Option<glib::SourceId>>,
 
     // Sync guards & cached UI keys
@@ -381,7 +385,8 @@ impl StudioWindow {
             director,
             overview,
             ticket,
-            director_height_applied: Cell::new(false),
+            director_paned_height: Cell::new(0),
+            director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
             project_filter_ids: RefCell::new(vec![None]),
             updating_filter: RefCell::new(false),
@@ -485,21 +490,20 @@ impl StudioWindow {
             return;
         }
         let height = clamp_director_height(self.wanted_director_height(), total);
+        self.director_paned_height.set(total);
+        self.director_height_applying.set(true);
         self.studio_paned.set_position(total - height);
+        self.director_height_applying.set(false);
     }
 
-    /// Places the divider once the paned first has a size, then remembers
-    /// the director's height whenever the user drags it.
+    /// Keeps the director at its remembered height as the window resizes,
+    /// and remembers a new height only when the user drags the divider.
     fn wire_director_divider(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.studio_paned
             .connect_notify_local(Some("max-position"), move |paned, _| {
                 let Some(s) = weak.upgrade() else { return };
-                if s.director_height_applied.get() || paned.height() <= 0 {
-                    return;
-                }
-                s.director_height_applied.set(true);
-                if s.state.borrow().director_folded {
+                if paned.height() <= 0 || s.state.borrow().director_folded {
                     return;
                 }
                 // Defer: a position set inside size-allocate is applied next frame.
@@ -514,14 +518,15 @@ impl StudioWindow {
         let weak = Rc::downgrade(self);
         self.studio_paned.connect_position_notify(move |paned| {
             let Some(s) = weak.upgrade() else { return };
-            if !s.director_height_applied.get()
+            let total = paned.height();
+            // Only a drag moves the divider without the paned changing
+            // height; startup sizing and window resizes must not be saved.
+            if s.director_height_applying.get()
+                || total <= 0
+                || total != s.director_paned_height.get()
                 || s.state.borrow().director_folded
                 || !s.director.expanded_pane.is_visible()
             {
-                return;
-            }
-            let total = paned.height();
-            if total <= 0 {
                 return;
             }
             let height = clamp_director_height(total - paned.position(), total);
@@ -533,7 +538,6 @@ impl StudioWindow {
         });
     }
 
-    /// Saves the config shortly after the divider stops moving.
     fn schedule_director_height_save(self: &Rc<Self>) {
         if let Some(id) = self.director_height_save.borrow_mut().take() {
             id.remove();

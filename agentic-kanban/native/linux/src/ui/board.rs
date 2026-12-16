@@ -5,8 +5,18 @@ use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Column order of the Board view; columns with other names follow these.
-const CANONICAL_COLUMNS: [&str; 5] = ["Backlog", "Ready", "Doing", "Review", "Done"];
+/// Board view order for a column name: Backlog, Ready, Doing (or In
+/// Progress), Review, then any other column, then Done.
+fn column_rank(name: &str) -> u8 {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "backlog" => 0,
+        "ready" | "todo" | "to do" => 1,
+        "doing" | "in progress" => 2,
+        "review" | "in review" => 3,
+        "done" => 5,
+        _ => 4,
+    }
+}
 
 /// Smallest width of one Board view column.
 const BOARD_COLUMN_WIDTH: i32 = 240;
@@ -24,42 +34,28 @@ pub struct MergedColumn<'a> {
     pub tickets: Vec<(i64, &'a Ticket)>,
 }
 
-/// Merges the columns of `states` by case-insensitive name, ordered
-/// Backlog / Ready / Doing / Review / Done and then any other column by its
-/// position. Archived tickets are left out; empty canonical columns are kept so
-/// the board's shape stays stable.
+/// Merges the columns of `states` by case-insensitive name, ordered by
+/// [`column_rank`] and then by position. Only columns some board has are
+/// shown; archived tickets are left out.
 pub fn merge_columns<'a>(states: &[&'a BoardState]) -> Vec<MergedColumn<'a>> {
-    let mut merged: Vec<(usize, i64, MergedColumn<'a>)> = CANONICAL_COLUMNS
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            (
-                i,
-                0,
-                MergedColumn {
-                    name: (*name).to_string(),
-                    tickets: Vec::new(),
-                },
-            )
-        })
-        .collect();
+    let mut merged: Vec<(u8, i64, MergedColumn<'a>)> = Vec::new();
 
     for bs in states {
         let mut cols = bs.columns.clone();
         cols.sort_by_key(|c| c.position);
         for col in cols {
-            let key = col.name.trim().to_ascii_lowercase();
+            let name = col.name.trim();
             let idx = match merged
                 .iter()
-                .position(|(_, _, m)| m.name.to_ascii_lowercase() == key)
+                .position(|(_, _, m)| m.name.eq_ignore_ascii_case(name))
             {
                 Some(i) => i,
                 None => {
                     merged.push((
-                        CANONICAL_COLUMNS.len(),
+                        column_rank(name),
                         col.position,
                         MergedColumn {
-                            name: col.name.trim().to_string(),
+                            name: name.to_string(),
                             tickets: Vec::new(),
                         },
                     ));
@@ -201,19 +197,20 @@ impl StudioWindow {
                     .orientation(gtk4::Orientation::Horizontal)
                     .spacing(10)
                     .build();
-                if show_project {
-                    if let Some(label) = labels.get(board_id) {
-                        meta.append(
-                            &gtk4::Label::builder()
-                                .label(label)
-                                .css_classes(["mono-tag"])
-                                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                                .build(),
-                        );
-                    }
+                // The project name takes the row's free space (ellipsized only
+                // when a tag needs the room); otherwise a spacer right-aligns tags.
+                match labels.get(board_id).filter(|_| show_project) {
+                    Some(label) => meta.append(
+                        &gtk4::Label::builder()
+                            .label(label)
+                            .css_classes(["mono-tag"])
+                            .hexpand(true)
+                            .xalign(0.0)
+                            .ellipsize(gtk4::pango::EllipsizeMode::End)
+                            .build(),
+                    ),
+                    None => meta.append(&gtk4::Box::builder().hexpand(true).build()),
                 }
-                let meta_spacer = gtk4::Box::builder().hexpand(true).build();
-                meta.append(&meta_spacer);
                 if waiting.contains(ticket.slug.as_str()) {
                     meta.append(
                         &gtk4::Label::builder()
@@ -313,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn merges_projects_into_canonical_column_order() {
+    fn merges_projects_into_board_column_order() {
         let a = board_state(
             1,
             &[(10, "Done", 4), (11, "Backlog", 0), (12, "Doing", 2)],
@@ -325,7 +322,7 @@ mod tests {
         );
         let b = board_state(
             2,
-            &[(20, "doing", 2), (21, "Blocked", 9), (22, "Review", 3)],
+            &[(20, "doing", 2), (21, "Blocked", 9), (22, "Ready", 1)],
             &[(4, 20, "b-doing", 0), (5, 21, "b-blocked", 0)],
         );
         let merged = merge_columns(&[&a, &b]);
@@ -338,12 +335,27 @@ mod tests {
                 ),
                 ("Ready".into(), vec![]),
                 ("Doing".into(), vec!["b-doing".into()]),
-                ("Review".into(), vec![]),
-                ("Done".into(), vec!["a-done".into()]),
                 ("Blocked".into(), vec!["b-blocked".into()]),
+                ("Done".into(), vec!["a-done".into()]),
             ]
         );
         assert_eq!(merged[2].tickets[0].0, 2, "keeps the ticket's board id");
+    }
+
+    #[test]
+    fn default_columns_keep_their_order() {
+        let a = board_state(
+            1,
+            &[
+                (1, "Backlog", 0),
+                (2, "In Progress", 1),
+                (3, "Review", 2),
+                (4, "Done", 3),
+            ],
+            &[],
+        );
+        let names: Vec<String> = merge_columns(&[&a]).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["Backlog", "In Progress", "Review", "Done"]);
     }
 
     #[test]
@@ -355,7 +367,6 @@ mod tests {
         );
         a.tickets[1].archived_at = Some(1);
         let merged = merge_columns(&[&a]);
-        assert_eq!(merged[1].name, "Ready");
-        assert_eq!(shape(&merged)[1].1, vec!["live".to_string()]);
+        assert_eq!(shape(&merged), vec![("Ready".into(), vec!["live".into()])]);
     }
 }
