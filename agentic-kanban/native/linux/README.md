@@ -15,6 +15,8 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | ![Board view](screenshots/studio-board.png) | ![Sidebar + ticket view](screenshots/studio-ticket.png) |
 | **Director hidden** | **Settings: Terminal section** |
 | ![Director hidden](screenshots/studio-director-hidden.png) | ![Settings with the Terminal section](screenshots/studio-settings-terminal.png) |
+| **Settings: Director section** | **Editing the brief** |
+| ![Settings with the Director section](screenshots/studio-settings-director.png) | ![The brief editor over Settings](screenshots/studio-settings-brief.png) |
 
 ## Build & Run (Nix)
 
@@ -81,6 +83,30 @@ chosen_director_board_id = 1
 director_height = 320  # bottom director pane height, saved when you drag its divider
 ```
 
+### Director Settings
+
+The **Director** section at the top of **Settings** (`Ctrl+Shift+P`) controls
+the director board picked in the driver chip. Every control writes through the
+server, so the change lands in that board's `.board/board.json` (or
+`.board/director.md`) and other clients see it:
+
+- **Director runs on** — Claude Code or Antigravity (`POST /director/agent`).
+  The director restarts on the new agent if it was running.
+- **Workers run on** — *Director picks*, Claude Code or Antigravity
+  (`director.worker_harness`); a fixed choice applies to every worker it starts.
+- **The director may** — start and stop workers, submit jobs, land finished
+  tickets (each unchecked one goes in `director.forbid`, and the server refuses
+  the director that action), and **Run the board on its own** (operator mode,
+  applied when it next starts).
+- **Brief** — **Edit** opens `.board/director.md` in an editor over Settings;
+  **Save** writes it (`PUT /director/brief`). `Esc` closes the editor first.
+- **Workers at once** and **Jobs per hour** — `director.max_sessions` and
+  `director.max_jobs_per_hour`, sent once the slider rests.
+- **Director** — **Pause** stops new work while running workers finish;
+  **Resume** or **Start** brings it back.
+
+![Paused, with landing allowed and five workers at once](screenshots/studio-settings-paused.png)
+
 ### Terminal Colors & Font
 
 The director and ticket terminals use the colors and font from your terminal
@@ -123,7 +149,7 @@ hand off to an already running one.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Shift+P` | Open Settings (server URL, terminal colors and font) |
+| `Ctrl+Shift+P` | Open Settings (director, server URL, terminal colors and font) |
 | `Ctrl+Shift+R` | Refresh / reconnect |
 | `Ctrl+Shift+B` | Toggle Board view / Sidebar + ticket view |
 | `Ctrl+Shift+D` | Hide / show the director |
@@ -185,5 +211,6 @@ cargo fmt --check
 - `src/ui/ticket.rs` — Ticket pane (header, Terminal / Info tabs, session start).
 - `src/ui/director.rs` — Bottom director pane, hidden-state bar, and waiting-on-you inbox.
 - `src/ui/dialogs.rs` — Setup, offline, placeholder, and Settings views.
+- `src/ui/director_prefs.rs` — the Settings overlay's Director section and the brief editor.
 - `src/ui/terminal_prefs.rs` — the Settings overlay's Terminal section.
 - `src/theme.rs`, `src/studio.css` — Studio black flat theme.

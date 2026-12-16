@@ -262,6 +262,7 @@ pub fn build_settings_overlay() -> SettingsOverlay {
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(16)
+        .margin_end(16)
         .build();
     let director_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)

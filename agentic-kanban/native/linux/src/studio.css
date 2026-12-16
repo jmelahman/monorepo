@@ -989,6 +989,7 @@ scale.studio-scale value {
   font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
   font-size: 13px;
   color: #ffffff;
+  min-width: 28px;
 }
 
 .brief-scroller {
