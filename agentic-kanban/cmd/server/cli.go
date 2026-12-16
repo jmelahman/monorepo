@@ -1448,23 +1448,32 @@ func sessionCmd() *cobra.Command {
 	parent := &cobra.Command{
 		Use:   "session",
 		Short: "Manage agent sessions",
-		Long: `Manage agent sessions. These subcommands take a session id, except ensure,
-which takes a ticket id.`,
+		Long: `Manage agent sessions. These subcommands take a session id, except ensure
+and run, which take a ticket.`,
 	}
 	addServerFlag(parent, &serverURL)
 
 	var (
-		seTicket int64
-		seJSON   bool
+		seTicket  string
+		seBoard   int64
+		seHarness string
+		seJSON    bool
 	)
 	ensure := &cobra.Command{
 		Use:   "ensure",
 		Short: "Ensure a session exists for a ticket (create if absent)",
+		Long: `Ensure a session exists for a ticket, creating it if absent. --ticket takes a
+ticket id, or a slug on --board (default $KANBAN_BOARD_ID). --harness sets the
+harness the session's agent runs before it starts.`,
+		Example: `  kanban session ensure --ticket fix-guardrail --harness claude
+  kanban session ensure --ticket 42`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSessionEnsure(cmd.Context(), resolveURL(cmd, serverURL), cmd.OutOrStdout(), seTicket, seJSON)
+			return runSessionEnsure(cmd.Context(), resolveURL(cmd, serverURL), cmd.OutOrStdout(), seBoard, seTicket, seHarness, seJSON)
 		},
 	}
-	ensure.Flags().Int64Var(&seTicket, "ticket", 0, "Ticket id (required)")
+	ensure.Flags().StringVar(&seTicket, "ticket", "", "Ticket id, or slug on --board (required)")
+	ensure.Flags().Int64Var(&seBoard, "board", 0, "Board id for a ticket slug (default $KANBAN_BOARD_ID)")
+	ensure.Flags().StringVar(&seHarness, "harness", "", "Harness the session's agent runs, such as claude or agy (default: unchanged)")
 	ensure.Flags().BoolVar(&seJSON, "json", false, "Print the full session JSON instead of a one-line summary")
 	_ = ensure.MarkFlagRequired("ticket")
 
@@ -1499,10 +1508,24 @@ which takes a ticket id.`,
 	return parent
 }
 
-func runSessionEnsure(ctx context.Context, url string, out io.Writer, ticketID int64, asJSON bool) error {
-	raw, err := client.New(url, nil).EnsureSession(ctx, ticketID)
-	if err != nil {
-		return err
+// runSessionEnsure ensures a ticket's session. A numeric ticket with no
+// --board is a ticket id; anything else is looked up on the board.
+func runSessionEnsure(ctx context.Context, url string, out io.Writer, boardID int64, ticket, harnessID string, asJSON bool) error {
+	c := client.New(url, nil)
+	var raw json.RawMessage
+	if id, err := strconv.ParseInt(ticket, 10, 64); err == nil && boardID == 0 {
+		raw, err = c.EnsureSessionHarness(ctx, id, harnessID)
+		if err != nil {
+			return err
+		}
+	} else {
+		board, err := envBoard(boardID)
+		if err != nil {
+			return fmt.Errorf("ticket %q: %w", ticket, err)
+		}
+		if raw, err = c.EnsureBoardSession(ctx, board, ticket, harnessID); err != nil {
+			return err
+		}
 	}
 	return printSessionSummary(out, raw, asJSON)
 }
@@ -1541,12 +1564,16 @@ func printSessionSummary(out io.Writer, raw json.RawMessage, asJSON bool) error 
 		TicketID int64  `json:"ticket_id"`
 		Status   string `json:"status"`
 		Branch   string `json:"branch_name"`
+		Harness  string `json:"harness"`
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
 		_, perr := fmt.Fprintln(out, string(raw))
 		return perr
 	}
-	fmt.Fprintf(out, "session #%d ticket=%d status=%s branch=%s\n", s.ID, s.TicketID, s.Status, s.Branch)
+	if s.Harness == "" {
+		s.Harness = "default"
+	}
+	fmt.Fprintf(out, "session #%d ticket=%d status=%s branch=%s harness=%s\n", s.ID, s.TicketID, s.Status, s.Branch, s.Harness)
 	return nil
 }
 

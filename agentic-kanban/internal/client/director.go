@@ -92,10 +92,14 @@ type RunResult struct {
 }
 
 // RunTicket gives a ticket (slug or id) to a worker session with a prompt.
-func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt string) (RunResult, error) {
+// A non-empty harnessID sets the session's harness before its agent starts.
+func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt, harnessID string) (RunResult, error) {
 	var out RunResult
-	raw, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/run", boardID),
-		map[string]string{"ticket": ticket, "prompt": prompt}, http.StatusOK)
+	body := map[string]string{"ticket": ticket, "prompt": prompt}
+	if harnessID != "" {
+		body["harness"] = harnessID
+	}
+	raw, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/run", boardID), body, http.StatusOK)
 	if err != nil {
 		return out, err
 	}
@@ -106,6 +110,9 @@ func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt st
 type BoardSession struct {
 	Session
 	AgentRunning bool `json:"agent_running"`
+	// AgentHarness is the harness its running agent was started with, else
+	// the one its agent would start with.
+	AgentHarness string `json:"agent_harness"`
 }
 
 // BoardSessions lists a board's sessions.
@@ -174,9 +181,10 @@ type DirectorStatus struct {
 	Root            string `json:"root,omitempty"`
 	Brief           bool   `json:"brief"`
 	Limits          struct {
-		MaxSessions    int      `json:"max_sessions"`
-		MaxJobsPerHour int      `json:"max_jobs_per_hour"`
-		AllowedTools   []string `json:"allowed_tools,omitempty"`
+		MaxSessions    int            `json:"max_sessions"`
+		HarnessLimits  map[string]int `json:"harness_limits,omitempty"`
+		MaxJobsPerHour int            `json:"max_jobs_per_hour"`
+		AllowedTools   []string       `json:"allowed_tools,omitempty"`
 	} `json:"limits"`
 }
 

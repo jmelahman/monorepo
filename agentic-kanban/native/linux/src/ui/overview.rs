@@ -216,10 +216,8 @@ impl StudioWindow {
                             sess.status.as_str(),
                             "working" | "idle" | "awaiting_perm" | "starting"
                         ) {
-                            let tag_text = sess
-                                .harness
-                                .as_deref()
-                                .filter(|h| !h.is_empty())
+                            let tag_text = bs
+                                .session_harness(sess)
                                 .map(|h| format!("● {h}"))
                                 .unwrap_or_else(|| format!("● {}", sess.status));
                             let dot = gtk4::Label::builder()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -375,12 +376,15 @@ func validateEnvKey(key string) error {
 }
 
 type boardStateResp struct {
-	Board       *db.Board    `json:"board"`
-	Columns     []db.Column  `json:"columns"`
-	Tickets     []db.Ticket  `json:"tickets"`
-	Sessions    []db.Session `json:"sessions"`
-	MergeConfig MergeConfig  `json:"merge_config"`
-	SyncConfig  SyncConfig   `json:"sync_config"`
+	Board    *db.Board    `json:"board"`
+	Columns  []db.Column  `json:"columns"`
+	Tickets  []db.Ticket  `json:"tickets"`
+	Sessions []db.Session `json:"sessions"`
+	// DefaultHarness is the harness a session with no harness of its own
+	// runs: the user/project default for the board's repo.
+	DefaultHarness string      `json:"default_harness"`
+	MergeConfig    MergeConfig `json:"merge_config"`
+	SyncConfig     SyncConfig  `json:"sync_config"`
 }
 
 func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
@@ -406,12 +410,13 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, boardStateResp{
-		Board:       board,
-		Columns:     cols,
-		Tickets:     tickets,
-		Sessions:    sessions,
-		MergeConfig: loadMergeConfig(board.RepoPath),
-		SyncConfig:  loadSyncConfig(board.RepoPath),
+		Board:          board,
+		Columns:        cols,
+		Tickets:        tickets,
+		Sessions:       sessions,
+		DefaultHarness: harness.Resolve(board.RepoPath).ID,
+		MergeConfig:    loadMergeConfig(board.RepoPath),
+		SyncConfig:     loadSyncConfig(board.RepoPath),
 	})
 }
 
@@ -858,16 +863,72 @@ func (h *handlers) doneTicket(w http.ResponseWriter, r *http.Request) {
 // Sessions
 
 func (h *handlers) ensureSession(w http.ResponseWriter, r *http.Request) {
-	ticketID := pathID(r)
-	t, board, code, err := h.ticketBoard(r.Context(), ticketID)
+	req, err := decodeEnsureReq(r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	t, board, code, err := h.ticketBoard(r.Context(), pathID(r))
 	if err != nil {
 		h.httpError(w, err, code)
 		return
 	}
+	h.ensureAndReply(w, r, board, t, req.Harness)
+}
+
+// ensureBoardSession is ensureSession for a ticket named by slug or id on a
+// board: POST /api/boards/{id}/session.
+func (h *handlers) ensureBoardSession(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeEnsureReq(r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	board, err := h.store.GetBoard(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	t, err := h.findTicket(r.Context(), board.ID, req.Ticket)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	h.ensureAndReply(w, r, board, t, req.Harness)
+}
+
+type ensureSessionReq struct {
+	// Ticket is the ticket's slug or id (POST /api/boards/{id}/session only).
+	Ticket string `json:"ticket,omitempty"`
+	// Harness, when set, is stored as the session's harness before its
+	// agent starts.
+	Harness string `json:"harness,omitempty"`
+}
+
+// decodeEnsureReq reads an ensure request; the body is optional.
+func decodeEnsureReq(r *http.Request) (ensureSessionReq, error) {
+	req, err := decodeBody[ensureSessionReq](r)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return req, err
+	}
+	req.Harness = strings.TrimSpace(req.Harness)
+	if req.Harness != "" && !harness.IsKnown(req.Harness) {
+		return req, fmt.Errorf("unknown harness %q", req.Harness)
+	}
+	return req, nil
+}
+
+func (h *handlers) ensureAndReply(w http.ResponseWriter, r *http.Request, board *db.Board, t *db.Ticket, harnessID string) {
 	sess, err := h.sessions.Ensure(r.Context(), board, t)
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
+	}
+	if harnessID != "" {
+		if sess, err = h.setSessionHarness(r.Context(), sess, harnessID); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
 	}
 	h.publishSessionUpdated(r.Context(), sess.ID)
 	writeJSON(w, 201, sess)
@@ -1689,34 +1750,40 @@ func (h *handlers) updateSessionHarness(w http.ResponseWriter, r *http.Request) 
 		h.httpError(w, err, 404)
 		return
 	}
+	fresh, err := h.setSessionHarness(r.Context(), sess, next)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			h.httpError(w, err, 404)
+			return
+		}
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, fresh)
+}
+
+// setSessionHarness stores a session's harness pick (a known id, or "" for
+// the default) and stops its agent if that runs a different harness than
+// the session now resolves to. It returns the session as stored.
+func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next string) (*db.Session, error) {
 	repoPath := ""
-	if board, err := h.boardForSession(r.Context(), sess); err == nil && board != nil {
+	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
 		repoPath = board.RepoPath
 	}
 	changed := next != sess.Harness
 	if changed {
-		if err := h.store.UpdateSessionHarness(r.Context(), id, next); err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				h.httpError(w, err, 404)
-				return
-			}
-			h.httpError(w, err, 500)
-			return
+		if err := h.store.UpdateSessionHarness(ctx, sess.ID, next); err != nil {
+			return nil, err
 		}
 	}
 	// Compare against the harness the running agent was launched with, not
 	// the session's previous setting: with no explicit pick, the default it
 	// launched under may have changed since.
-	stopped := h.sessions.StopAgentUnless(r.Context(), id, harness.ForSession(next, repoPath).ID)
+	stopped := h.sessions.StopAgentUnless(ctx, sess.ID, harness.ForSession(next, repoPath).ID)
 	if changed || stopped {
-		h.publishSessionUpdated(r.Context(), id)
+		h.publishSessionUpdated(ctx, sess.ID)
 	}
-	fresh, err := h.store.GetSession(r.Context(), id)
-	if err != nil {
-		h.httpError(w, err, 500)
-		return
-	}
-	writeJSON(w, 200, fresh)
+	return h.store.GetSession(ctx, sess.ID)
 }
 
 // helpers

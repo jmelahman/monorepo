@@ -75,6 +75,21 @@ pub struct BoardState {
     pub tickets: Vec<Ticket>,
     #[serde(default)]
     pub sessions: Vec<Session>,
+    /// The harness a session with no harness of its own runs.
+    #[serde(default)]
+    pub default_harness: Option<String>,
+}
+
+impl BoardState {
+    /// Returns the harness a session runs: its own pick, else the board's
+    /// default. `None` when neither is known.
+    pub fn session_harness<'a>(&'a self, sess: &'a Session) -> Option<&'a str> {
+        [sess.harness.as_deref(), self.default_harness.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|h| !h.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -395,6 +410,17 @@ pub async fn run_sse_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_harness_falls_back_to_board_default() {
+        let state: BoardState = serde_json::from_str(
+            r#"{"board":{"id":1,"name":"b","slug":"b"},"default_harness":"agy",
+                "sessions":[{"id":1,"ticket_id":1},{"id":2,"ticket_id":2,"harness":"claude"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(state.session_harness(&state.sessions[0]), Some("agy"));
+        assert_eq!(state.session_harness(&state.sessions[1]), Some("claude"));
+    }
 
     #[test]
     fn director_status_defaults_agent_to_agy() {

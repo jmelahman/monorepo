@@ -349,7 +349,28 @@ func (c *Client) ArchiveColumnTickets(ctx context.Context, columnID int64) error
 // EnsureSession calls POST /api/tickets/{id}/session and returns the raw
 // session JSON.
 func (c *Client) EnsureSession(ctx context.Context, ticketID int64) (json.RawMessage, error) {
-	return c.do(ctx, http.MethodPost, "/api/tickets/"+strconv.FormatInt(ticketID, 10)+"/session", nil, http.StatusCreated)
+	return c.EnsureSessionHarness(ctx, ticketID, "")
+}
+
+// EnsureSessionHarness is EnsureSession that also sets the session's harness
+// when harnessID is not empty.
+func (c *Client) EnsureSessionHarness(ctx context.Context, ticketID int64, harnessID string) (json.RawMessage, error) {
+	var body any
+	if harnessID != "" {
+		body = map[string]string{"harness": harnessID}
+	}
+	return c.do(ctx, http.MethodPost, "/api/tickets/"+strconv.FormatInt(ticketID, 10)+"/session", body, http.StatusCreated)
+}
+
+// EnsureBoardSession calls POST /api/boards/{id}/session: it ensures a
+// session for a ticket named by slug or id on that board, setting its
+// harness when harnessID is not empty.
+func (c *Client) EnsureBoardSession(ctx context.Context, boardID int64, ticket, harnessID string) (json.RawMessage, error) {
+	body := map[string]string{"ticket": ticket}
+	if harnessID != "" {
+		body["harness"] = harnessID
+	}
+	return c.do(ctx, http.MethodPost, "/api/boards/"+strconv.FormatInt(boardID, 10)+"/session", body, http.StatusCreated)
 }
 
 // StartSession calls POST /api/sessions/{id}/start.

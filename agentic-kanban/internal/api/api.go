@@ -166,6 +166,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/sessions/summary", h.sessionSummary)
 
 	mux.HandleFunc("POST /api/tickets/{id}/session", h.ensureSession)
+	mux.HandleFunc("POST /api/boards/{id}/session", h.ensureBoardSession)
 	mux.HandleFunc("POST /api/sessions/{id}/start", h.startSession)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", h.stopSession)
 	mux.HandleFunc("POST /api/sessions/{id}/restart", h.restartSession)

@@ -52,6 +52,17 @@ func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, comm
 // AgentRunning reports whether the session's agent is running.
 func (m *Manager) AgentRunning(id int64) bool { return m.brokers.get(id, "agent") != nil }
 
+// AgentHarness returns the harness id the session's running agent was
+// started with, and whether an agent is running. An agent that has exited
+// is not running.
+func (m *Manager) AgentHarness(id int64) (string, bool) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return "", false
+	}
+	return b.harness, true
+}
+
 // SendAgent types text into the session's agent and presses Enter, as a user
 // at its terminal would. The text goes in as a bracketed paste, so newlines
 // in it don't submit early.

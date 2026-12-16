@@ -119,6 +119,9 @@ type runTicketReq struct {
 	// Ticket is the ticket's slug or database id.
 	Ticket string `json:"ticket"`
 	Prompt string `json:"prompt"`
+	// Harness, when set, is the harness the ticket's session runs from now
+	// on (see PUT /api/sessions/{id}/harness); "" keeps its current one.
+	Harness string `json:"harness,omitempty"`
 }
 
 type runTicketResp struct {
@@ -129,14 +132,21 @@ type runTicketResp struct {
 }
 
 // runTicket gives a ticket to a worker: POST /api/boards/{id}/run. It makes
-// and starts the ticket's session if needed, then starts its agent on the
-// prompt, or types the prompt into the agent if it's already running. The
-// board's director.max_sessions caps the agents running at once.
+// and starts the ticket's session if needed, sets its harness when one is
+// asked for, then starts its agent on the prompt, or types the prompt into
+// the agent if it's already running. The board's director.max_sessions caps
+// the agents running at once and director.harness_limits those running each
+// harness.
 func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	req, err := decodeBody[runTicketReq](r)
 	if err != nil {
 		h.httpError(w, err, 400)
+		return
+	}
+	req.Harness = strings.TrimSpace(req.Harness)
+	if req.Harness != "" && !harness.IsKnown(req.Harness) {
+		h.httpError(w, fmt.Errorf("unknown harness %q", req.Harness), 400)
 		return
 	}
 	b, err := h.store.GetBoard(ctx, pathID(r))
@@ -156,20 +166,36 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	running := 0
+	want := req.Harness
+	var running []string
 	for _, s := range sessions {
-		if s.TicketID != t.ID && h.sessions.AgentRunning(s.ID) {
-			running++
+		if s.TicketID == t.ID {
+			if want == "" {
+				want = harness.ForSession(s.Harness, b.RepoPath).ID
+			}
+			continue
+		}
+		if id, ok := h.sessions.AgentHarness(s.ID); ok {
+			running = append(running, id)
 		}
 	}
-	if limit := h.directorLimits(ctx, b.ID).MaxSessions; running >= limit {
-		h.httpError(w, fmt.Errorf("%d workers are running, the board's limit (director.max_sessions in board.json): wait for one to finish or stop one", running), http.StatusTooManyRequests)
+	if want == "" {
+		want = harness.Resolve(b.RepoPath).ID
+	}
+	if err := checkWorkerBudget(h.directorLimits(ctx, b.ID), running, want); err != nil {
+		h.httpError(w, err, http.StatusTooManyRequests)
 		return
 	}
 	sess, err := h.sessions.Ensure(ctx, b, t)
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
+	}
+	if req.Harness != "" {
+		if sess, err = h.setSessionHarness(ctx, sess, req.Harness); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
 	}
 	if sess, err = h.sessions.Start(ctx, sess.ID); err != nil {
 		h.httpError(w, err, 500)
@@ -197,6 +223,29 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, resp)
+}
+
+// checkWorkerBudget says whether one more worker running harness want fits
+// the board's limits, given the harnesses of the other workers whose agents
+// are running now. Sessions whose agent has exited aren't in running.
+func checkWorkerBudget(limits board.Director, running []string, want string) error {
+	if len(running) >= limits.MaxSessions {
+		return fmt.Errorf("%d workers are running, the board's limit (director.max_sessions in board.json): wait for one to finish or stop one", len(running))
+	}
+	limit, ok := limits.HarnessLimit(want)
+	if !ok {
+		return nil
+	}
+	n := 0
+	for _, id := range running {
+		if id == want {
+			n++
+		}
+	}
+	if n >= limit {
+		return fmt.Errorf("%d %s workers are running, the board's limit for %s (director.harness_limits in board.json): wait for one to finish, stop one, or pick another harness", n, want, want)
+	}
+	return nil
 }
 
 var numeric = regexp.MustCompile(`^[0-9]+$`)
@@ -253,20 +302,31 @@ func (h *handlers) directorLimits(ctx context.Context, boardID int64) board.Dire
 }
 
 // listBoardSessions returns a board's sessions, each with whether its agent
-// is running: GET /api/boards/{id}/sessions.
+// is running and the harness it runs: GET /api/boards/{id}/sessions.
 func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 	sessions, err := h.store.ListSessionsByBoard(r.Context(), pathID(r))
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
+	repoPath := ""
+	if b, err := h.store.GetBoard(r.Context(), pathID(r)); err == nil {
+		repoPath = b.RepoPath
+	}
 	type row struct {
 		db.Session
 		AgentRunning bool `json:"agent_running"`
+		// AgentHarness is the harness its running agent was started with,
+		// else the one its agent would start with.
+		AgentHarness string `json:"agent_harness"`
 	}
 	out := make([]row, 0, len(sessions))
 	for _, s := range sessions {
-		out = append(out, row{Session: s, AgentRunning: h.sessions.AgentRunning(s.ID)})
+		id, running := h.sessions.AgentHarness(s.ID)
+		if !running {
+			id = harness.ForSession(s.Harness, repoPath).ID
+		}
+		out = append(out, row{Session: s, AgentRunning: running, AgentHarness: id})
 	}
 	writeJSON(w, 200, out)
 }

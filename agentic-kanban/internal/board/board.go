@@ -51,6 +51,10 @@ type Director struct {
 	Mode string `json:"mode,omitempty"`
 	// MaxSessions caps the worker sessions it runs at once.
 	MaxSessions int `json:"max_sessions,omitempty"`
+	// HarnessLimits caps the worker sessions running each harness at once,
+	// keyed by harness id, such as {"claude": 2, "agy": 2}. A harness left
+	// out is bounded only by MaxSessions; 0 allows none.
+	HarnessLimits map[string]int `json:"harness_limits,omitempty"`
 	// MaxJobsPerHour caps the jobs it submits in any hour.
 	MaxJobsPerHour int `json:"max_jobs_per_hour,omitempty"`
 	// AutocompactTokens sets Claude Code's --autocompact window size in tokens.
@@ -96,6 +100,13 @@ func (b *Board) Limits() Director {
 		d.AutocompactTokens = DefaultAutocompactTokens
 	}
 	return d
+}
+
+// HarnessLimit returns the cap on workers running harness id at once, and
+// whether the board sets one.
+func (d Director) HarnessLimit(id string) (int, bool) {
+	n, ok := d.HarnessLimits[id]
+	return max(n, 0), ok
 }
 
 // Ticket is .board/tickets/<slug>.json. The slug is the file's name and is

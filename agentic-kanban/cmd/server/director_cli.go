@@ -1,11 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -183,13 +186,13 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 				return writeJSONOut(out, ss)
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tTICKET\tSTATUS\tAGENT")
+			fmt.Fprintln(tw, "ID\tTICKET\tSTATUS\tHARNESS\tAGENT")
 			for _, s := range ss {
 				agent := "-"
 				if s.AgentRunning {
 					agent = "running"
 				}
-				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\n", s.ID, s.TicketID, s.Status, agent)
+				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\n", s.ID, s.TicketID, s.Status, cmp.Or(s.AgentHarness, "-"), agent)
 			}
 			return tw.Flush()
 		},
@@ -201,6 +204,7 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 		runBoard       int64
 		runTicket      string
 		runPrompt      string
+		runHarness     string
 		runJSON        bool
 		runPromptStdin bool
 	)
@@ -209,9 +213,15 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 		Short: "Give a ticket to a worker agent",
 		Long: `Give a ticket to a worker agent: start the ticket's session if it isn't
 running and its agent with the prompt, or type the prompt into the agent that
-already is. The board's max_sessions budget caps how many agents run at once.`,
-		Example: `  kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."`,
-		Args:    cobra.NoArgs,
+already is. --harness picks the harness the session's agent runs (stopping one
+running another harness); without it the session keeps its current one.
+
+The board's director.max_sessions caps how many agents run at once, and
+director.harness_limits how many run each harness; a full cap is refused
+(HTTP 429) naming the limit. Agents that have exited don't count.`,
+		Example: `  kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
+  kanban session run --ticket fix-guardrail --harness claude --prompt "Read the ticket and do it."`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			id, err := envBoard(runBoard)
 			if err != nil {
@@ -224,7 +234,7 @@ already is. The board's max_sessions budget caps how many agents run at once.`,
 				}
 				runPrompt = string(b)
 			}
-			res, err := cl(cmd).RunTicket(cmd.Context(), id, runTicket, runPrompt)
+			res, err := cl(cmd).RunTicket(cmd.Context(), id, runTicket, runPrompt, runHarness)
 			if err != nil {
 				return err
 			}
@@ -244,6 +254,7 @@ already is. The board's max_sessions budget caps how many agents run at once.`,
 	run.Flags().StringVar(&runTicket, "ticket", "", "Ticket slug or id (required)")
 	run.Flags().StringVar(&runPrompt, "prompt", "", "What to tell the agent")
 	run.Flags().BoolVar(&runPromptStdin, "prompt-stdin", false, "Read the prompt from stdin")
+	run.Flags().StringVar(&runHarness, "harness", "", "Harness the worker runs, such as claude or agy (default: the session's current one)")
 	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
 	_ = run.MarkFlagRequired("ticket")
 
@@ -477,5 +488,13 @@ func printDirector(w io.Writer, st client.DirectorStatus) {
 	if !st.Brief {
 		fmt.Fprintln(w, "brief: none (write .board/director.md)")
 	}
-	fmt.Fprintf(w, "budgets: %d sessions, %d jobs/hour\n", st.Limits.MaxSessions, st.Limits.MaxJobsPerHour)
+	sessions := fmt.Sprintf("%d sessions", st.Limits.MaxSessions)
+	if len(st.Limits.HarnessLimits) > 0 {
+		caps := make([]string, 0, len(st.Limits.HarnessLimits))
+		for _, id := range slices.Sorted(maps.Keys(st.Limits.HarnessLimits)) {
+			caps = append(caps, fmt.Sprintf("%s %d", id, st.Limits.HarnessLimits[id]))
+		}
+		sessions += " (" + strings.Join(caps, ", ") + ")"
+	}
+	fmt.Fprintf(w, "budgets: %s, %d jobs/hour\n", sessions, st.Limits.MaxJobsPerHour)
 }
