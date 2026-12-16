@@ -63,7 +63,7 @@ var baseTools = []string{
 const (
 	startPrompt = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
 
-	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, fill open worker slots from Ready, and start your background kanban wait loop."
+	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, and fill open worker slots from Ready. The server will notify you here as workers finish or wait for input."
 	operatorResumePrompt = "The kanban server restarted; carry on."
 )
 
@@ -80,7 +80,10 @@ func isServerPrompt(text string) bool {
 type Config struct {
 	Store    *db.Store
 	Sessions *session.Manager
-	Bus      eventbus.Publisher
+	// AgentIO overrides Sessions for notice-queue PTY checks and sends;
+	// nil uses Sessions.
+	AgentIO AgentIO
+	Bus     eventbus.Publisher
 	// StateDir keeps each board's director state across restarts.
 	StateDir string
 	// APIBase is the server URL the director's CLI calls.
@@ -136,7 +139,8 @@ type Status struct {
 
 // Director starts, stops and talks to the boards' directors.
 type Director struct {
-	cfg Config
+	cfg     Config
+	notices *noticeQueue
 
 	mu  sync.Mutex
 	sbs map[int64]*sandbox.Sandbox
@@ -149,7 +153,16 @@ type Director struct {
 
 // New returns a Director. Call Restore to start the directors that were on.
 func New(cfg Config) *Director {
-	return &Director{cfg: cfg, sbs: map[int64]*sandbox.Sandbox{}, agy: map[int64]agyStart{}}
+	io := cfg.AgentIO
+	if io == nil && cfg.Sessions != nil {
+		io = cfg.Sessions
+	}
+	return &Director{
+		cfg:     cfg,
+		notices: newNoticeQueue(io),
+		sbs:     map[int64]*sandbox.Sandbox{},
+		agy:     map[int64]agyStart{},
+	}
 }
 
 // ptyID keys a director's agent among the session manager's PTYs, which
@@ -309,6 +322,7 @@ func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status
 	defer d.life.Unlock()
 	st := d.load(boardID)
 	d.findAgy(boardID, &st)
+	d.notices.Clear(boardID)
 	d.cfg.Sessions.StopAgent(ctx, ptyID(boardID))
 	d.mu.Lock()
 	delete(d.sbs, boardID)

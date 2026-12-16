@@ -1,0 +1,174 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/push"
+)
+
+type sessionActivityReq struct {
+	State   string `json:"state"`
+	Summary string `json:"summary,omitempty"`
+}
+
+type sessionActivityEvent struct {
+	SessionID int64  `json:"session_id"`
+	TicketID  int64  `json:"ticket_id"`
+	Slug      string `json:"slug,omitempty"`
+	State     string `json:"state"`
+	Summary   string `json:"summary,omitempty"`
+}
+
+// reportSessionActivity is called by worker hooks (Claude Code Stop /
+// Notification / UserPromptSubmit / PostToolUse, and Antigravity Stop /
+// PreInvocation / PreToolUse) to report when a worker starts working,
+// finishes a turn, or waits for input.
+//
+// It updates the session's status, emits session.finished or session.waiting
+// events on the board's event bus and activity feed, sends transition-based
+// Web Push notifications, fires board hooks, and queues a one-line notice for
+// the running director when director.notify is enabled.
+func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	req, err := decodeBody[sessionActivityReq](r)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	var (
+		dbStatus  string
+		eventKind string
+		hookEvent string
+	)
+	switch req.State {
+	case "working":
+		dbStatus = db.SessionStatusWorking
+		hookEvent = hooks.EventSessionWorking
+	case "finished":
+		dbStatus = db.SessionStatusIdle
+		eventKind = activity.KindSessionFinished
+		hookEvent = hooks.EventSessionFinished
+	case "waiting":
+		dbStatus = db.SessionStatusAwaitingPerm
+		eventKind = activity.KindSessionWaiting
+		hookEvent = hooks.EventSessionWaiting
+	default:
+		h.httpError(w, errors.New("state must be working, finished, or waiting"), http.StatusBadRequest)
+		return
+	}
+
+	sess, err := h.store.GetSession(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+	if err := h.store.UpdateSessionStatus(r.Context(), id, dbStatus); err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+
+	// Push notifications key off the transition from the row read before the
+	// update so repeated hooks and Claude's idle Notification reminder stay
+	// quiet.
+	// See REGRESSIONS.md: "Status hooks repeat, so push notifications key off the transition".
+	switch {
+	case req.State == "waiting" && sess.Status == db.SessionStatusWorking:
+		h.push.NotifySession(sess.ID, push.EventAwaitingPerm)
+	case req.State == "finished" &&
+		(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
+		h.push.NotifySession(sess.ID, push.EventFinished)
+	}
+
+	ticket, _ := h.store.GetTicket(r.Context(), sess.TicketID)
+	var summary string
+	if eventKind != "" && ticket != nil {
+		summary = h.sessionSummaryLine(sess, req.Summary)
+		// Publish session.finished / session.waiting before session_updated so
+		// activity.Feed records awaiting_perm first and does not emit a
+		// duplicate session.waiting entry on the accompanying session_updated.
+		h.bus.Publish(ticket.BoardID, eventKind, sessionActivityEvent{
+			SessionID: sess.ID,
+			TicketID:  sess.TicketID,
+			Slug:      ticket.Slug,
+			State:     req.State,
+			Summary:   summary,
+		})
+	}
+	h.publishSessionUpdated(r.Context(), sess.ID)
+
+	if ticket != nil {
+		boardID := ticket.BoardID
+		h.hooks.Fire(&boardID, hookEvent, map[string]string{
+			"session_id": strconv.FormatInt(sess.ID, 10),
+			"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
+		})
+		if h.director != nil && eventKind != "" {
+			// For "finished", notify even if DB status was already idle
+			// (e.g. an agy worker whose Stop hook fired without a prior
+			// working hook). For "waiting", ignore repeated notifications
+			// and Claude's idle reminder (idle -> waiting).
+			notify := req.State == "finished" ||
+				(sess.Status != db.SessionStatusAwaitingPerm && sess.Status != db.SessionStatusIdle)
+			if notify {
+				h.director.NotifyWorker(r.Context(), boardID, director.WorkerNotice{
+					SessionID: sess.ID,
+					Slug:      ticket.Slug,
+					State:     req.State,
+					Summary:   summary,
+				})
+			}
+		}
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sessionSummaryLine returns a single-line summary of the worker's latest
+// output: the caller-provided summary if present, else the last assistant
+// line from a Claude transcript, else the last non-empty line on the
+// worker's PTY screen.
+func (h *handlers) sessionSummaryLine(sess *db.Session, explicit string) string {
+	if line := lastNonEmptyLine(explicit); line != "" {
+		return line
+	}
+	if sess.ClaudeSessionID != "" {
+		if path := harness.ClaudeTranscript(sess.ClaudeSessionID); path != "" {
+			if turns, err := harness.ClaudeTail(path, 2); err == nil {
+				for _, turn := range slices.Backward(turns) {
+					if turn.Role == "assistant" {
+						if line := lastNonEmptyLine(turn.Text); line != "" {
+							return line
+						}
+					}
+				}
+			}
+		}
+	}
+	if h.sessions != nil {
+		if raw, err := h.sessions.AgentScreen(sess.ID); err == nil {
+			if line := lastNonEmptyLine(plainText(raw)); line != "" {
+				return line
+			}
+		}
+	}
+	return ""
+}
+
+func lastNonEmptyLine(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for _, line := range slices.Backward(lines) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

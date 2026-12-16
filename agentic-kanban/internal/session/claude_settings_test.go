@@ -46,32 +46,43 @@ func TestWriteClaudeSettings_PreservesExistingFile(t *testing.T) {
 	}
 }
 
-// A worktree created before the PostToolUse hook holds the old generated
-// file. It isn't hand-authored, so it must pick up the new hooks.
+// A worktree created by an earlier kanban holds an older generated file.
+// It isn't hand-authored, so it must pick up the new hooks.
 func TestWriteClaudeSettings_UpgradesLegacyGeneratedFile(t *testing.T) {
-	dir := t.TempDir()
-	settingsDir := filepath.Join(dir, ".claude")
-	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	path := filepath.Join(settingsDir, "settings.local.json")
-	if err := os.WriteFile(path, []byte(legacyClaudeSettings), 0o644); err != nil {
-		t.Fatalf("seed file: %v", err)
-	}
-	if err := writeClaudeSettings(dir); err != nil {
-		t.Fatalf("writeClaudeSettings: %v", err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(got) != claudeSettings {
-		t.Errorf("legacy generated file was not upgraded")
+	for name, legacy := range map[string]string{
+		"v1": legacyClaudeSettingsV1,
+		"v2": legacyClaudeSettingsV2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			settingsDir := filepath.Join(dir, ".claude")
+			if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			path := filepath.Join(settingsDir, "settings.local.json")
+			if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+				t.Fatalf("seed file: %v", err)
+			}
+			if err := writeClaudeSettings(dir); err != nil {
+				t.Fatalf("writeClaudeSettings: %v", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if string(got) != claudeSettings {
+				t.Errorf("legacy %s generated file was not upgraded", name)
+			}
+		})
 	}
 }
 
 func TestClaudeSettingsAreValidJSON(t *testing.T) {
-	for name, raw := range map[string]string{"current": claudeSettings, "legacy": legacyClaudeSettings} {
+	for name, raw := range map[string]string{
+		"current":   claudeSettings,
+		"legacy-v1": legacyClaudeSettingsV1,
+		"legacy-v2": legacyClaudeSettingsV2,
+	} {
 		var v struct {
 			Hooks map[string]json.RawMessage `json:"hooks"`
 		}
@@ -79,7 +90,7 @@ func TestClaudeSettingsAreValidJSON(t *testing.T) {
 			t.Fatalf("%s settings: %v", name, err)
 		}
 		_, hasPost := v.Hooks["PostToolUse"]
-		if hasPost != (name == "current") {
+		if hasPost != (name != "legacy-v1") {
 			t.Errorf("%s settings: PostToolUse present = %v", name, hasPost)
 		}
 	}

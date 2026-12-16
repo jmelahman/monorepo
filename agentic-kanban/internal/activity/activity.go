@@ -22,12 +22,13 @@ const EventType = "activity"
 // Entry kinds besides the board history kinds (created, moved, archived,
 // asked, answered).
 const (
-	KindNoted          = "noted"
-	KindJobDone        = "job.done"
-	KindSessionIdle    = "session.idle"
-	KindSessionWaiting = "session.waiting"
-	KindSessionError   = "session.error"
-	KindSessionStopped = "session.stopped"
+	KindNoted           = "noted"
+	KindJobDone         = "job.done"
+	KindSessionIdle     = "session.idle"
+	KindSessionFinished = "session.finished"
+	KindSessionWaiting  = "session.waiting"
+	KindSessionError    = "session.error"
+	KindSessionStopped  = "session.stopped"
 )
 
 // Entry is one thing that happened on a board.
@@ -288,6 +289,32 @@ func (f *Feed) Observe(boardID int64, typ string, data any) {
 		if e, ok := data.(Entry); ok {
 			f.Add(boardID, e)
 		}
+	case KindSessionFinished, KindSessionWaiting:
+		var s struct {
+			SessionID int64  `json:"session_id"`
+			TicketID  int64  `json:"ticket_id"`
+			Slug      string `json:"slug"`
+			State     string `json:"state"`
+			Summary   string `json:"summary"`
+		}
+		if !decode(data, &s) {
+			return
+		}
+		if typ == KindSessionWaiting && s.SessionID != 0 {
+			// Record awaiting_perm so the accompanying session_updated
+			// event doesn't emit a duplicate session.waiting entry.
+			f.mu.Lock()
+			f.sessions[s.SessionID] = "awaiting_perm"
+			f.mu.Unlock()
+		}
+		f.Add(boardID, Entry{
+			Kind:      typ,
+			SessionID: s.SessionID,
+			TicketID:  s.TicketID,
+			Slug:      s.Slug,
+			State:     s.State,
+			Text:      s.Summary,
+		})
 	case "job_updated":
 		var j struct {
 			ID       int64  `json:"id"`

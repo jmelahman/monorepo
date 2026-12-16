@@ -236,9 +236,15 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 			}
 		}
 		if err := checkProjectRoot(board, paths, sess.WorktreePath); err != nil {
-			log.Printf("skip claude settings for ticket %d: %v", ticket.ID, err)
-		} else if err := writeClaudeSettings(paths.ProjectRoot(sess.WorktreePath)); err != nil {
-			log.Printf("write claude settings for ticket %d: %v", ticket.ID, err)
+			log.Printf("skip agent hooks for ticket %d: %v", ticket.ID, err)
+		} else {
+			projectRoot := paths.ProjectRoot(sess.WorktreePath)
+			if err := writeClaudeSettings(projectRoot); err != nil {
+				log.Printf("write claude settings for ticket %d: %v", ticket.ID, err)
+			}
+			if err := writeAgyHooks(projectRoot); err != nil {
+				log.Printf("write agy hooks for ticket %d: %v", ticket.ID, err)
+			}
 		}
 		return m.Reconcile(ctx, sess)
 	}
@@ -301,8 +307,12 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 	if err := m.store.UpsertSession(ctx, sess); err != nil {
 		return nil, err
 	}
-	if err := writeClaudeSettings(paths.ProjectRoot(worktreePath)); err != nil {
+	projectRoot := paths.ProjectRoot(worktreePath)
+	if err := writeClaudeSettings(projectRoot); err != nil {
 		log.Printf("write claude settings for ticket %d: %v", ticket.ID, err)
+	}
+	if err := writeAgyHooks(projectRoot); err != nil {
+		log.Printf("write agy hooks for ticket %d: %v", ticket.ID, err)
 	}
 	return sess, nil
 }

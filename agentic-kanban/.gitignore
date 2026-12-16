@@ -56,6 +56,7 @@ plans/
 !desktop/assets/*.png
 .claude-tmp/
 .claude/settings.local.json
+.agents/hooks.json
 .claude/scheduled_tasks.lock
 
 # python packaging

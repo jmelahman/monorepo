@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -116,6 +117,87 @@ func TestRingBuffer_OversizedSingleWrite(t *testing.T) {
 	r.Write([]byte("ab"))
 	if got, want := r.Snapshot(), []byte("89ab"); !bytes.Equal(got, want) {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestTrackTyping(t *testing.T) {
+	cur := 0
+	if cur = trackTyping(cur, []byte("hello")); cur != 5 {
+		t.Fatalf("after 'hello' = %d, want 5", cur)
+	}
+	// Focus-in / focus-out and arrow keys must not count as typing.
+	if cur = trackTyping(cur, []byte("\x1b[I\x1b[A\x1b[O")); cur != 5 {
+		t.Fatalf("after escape sequences = %d, want 5", cur)
+	}
+	// Backspace reduces count.
+	if cur = trackTyping(cur, []byte{0x7f, 0x7f}); cur != 3 {
+		t.Fatalf("after 2 backspaces = %d, want 3", cur)
+	}
+	// Enter submits and resets typing count.
+	if cur = trackTyping(cur, []byte("\r")); cur != 0 {
+		t.Fatalf("after Enter = %d, want 0", cur)
+	}
+	// Focus event alone leaves typing at 0.
+	if cur = trackTyping(cur, []byte("\x1b[I")); cur != 0 {
+		t.Fatalf("after focus-in = %d, want 0", cur)
+	}
+	// Ctrl+C and Ctrl+U clear partial input.
+	if cur = trackTyping(trackTyping(0, []byte("abc")), []byte{0x03}); cur != 0 {
+		t.Fatalf("after Ctrl+C = %d, want 0", cur)
+	}
+	if cur = trackTyping(trackTyping(0, []byte("abc")), []byte{0x15}); cur != 0 {
+		t.Fatalf("after Ctrl+U = %d, want 0", cur)
+	}
+}
+
+func TestAgentActivityTracksOutputAndTyping(t *testing.T) {
+	m := &Manager{brokers: newBrokerSet()}
+	b, peer := addFakeBroker(t, m.brokers, -5, "agent", "claude")
+	go b.readLoop()
+
+	if act := m.AgentActivity(-5); !act.Running || act.HasOutput || act.UserTyping {
+		t.Fatalf("initial activity = %+v, want Running=true HasOutput=false UserTyping=false", act)
+	}
+	if _, err := peer.Write([]byte("ready> ")); err != nil {
+		t.Fatalf("peer write: %v", err)
+	}
+	// Wait briefly for readLoop to process the pipe write.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if m.AgentActivity(-5).HasOutput {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	act := m.AgentActivity(-5)
+	if !act.HasOutput || act.LastOutput.IsZero() {
+		t.Fatalf("after output activity = %+v, want HasOutput=true and non-zero LastOutput", act)
+	}
+
+	// Simulate an attached client typing a partial command.
+	fakeConn := new(websocket.Conn)
+	b.mu.Lock()
+	b.clients[fakeConn] = &clientView{}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.clients, fakeConn)
+		b.mu.Unlock()
+	}()
+	go func() {
+		_, _ = io.Copy(io.Discard, peer)
+	}()
+	if err := b.write(fakeConn, []byte("status")); err != nil {
+		t.Fatalf("b.write: %v", err)
+	}
+	if act := m.AgentActivity(-5); !act.UserTyping || act.LastInput.IsZero() {
+		t.Fatalf("while typing activity = %+v, want UserTyping=true", act)
+	}
+	if err := b.write(fakeConn, []byte("\r")); err != nil {
+		t.Fatalf("b.write enter: %v", err)
+	}
+	if act := m.AgentActivity(-5); act.UserTyping {
+		t.Fatalf("after enter activity = %+v, want UserTyping=false", act)
 	}
 }
 

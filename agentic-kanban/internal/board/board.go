@@ -65,6 +65,10 @@ type Director struct {
 	// asking, on top of the kanban CLI and reading the project, such as
 	// "Bash(scripts/gemini_review.sh:*)".
 	AllowedTools []string `json:"allowed_tools,omitempty"`
+	// Notify pushes one-line notices into the running director's terminal
+	// when a worker finishes a turn or waits for input. Unset (nil)
+	// defaults to true in operator mode and false in interactive mode.
+	Notify *bool `json:"notify,omitempty"`
 }
 
 // Director modes.
@@ -107,6 +111,16 @@ func (b *Board) Limits() Director {
 func (d Director) HarnessLimit(id string) (int, bool) {
 	n, ok := d.HarnessLimits[id]
 	return max(n, 0), ok
+}
+
+// NotifyEnabled reports whether worker finish/waiting notices are pushed to
+// the director. Unset (nil) defaults to true in operator mode and false in
+// interactive mode.
+func (d Director) NotifyEnabled() bool {
+	if d.Notify != nil {
+		return *d.Notify
+	}
+	return d.Mode == ModeOperator
 }
 
 // Ticket is .board/tickets/<slug>.json. The slug is the file's name and is

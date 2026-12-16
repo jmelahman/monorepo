@@ -1109,6 +1109,25 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 			"session_id": strconv.FormatInt(sess.ID, 10),
 			"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
 		})
+		if h.director != nil {
+			switch {
+			case req.Status == db.SessionStatusAwaitingPerm && sess.Status == db.SessionStatusWorking:
+				h.director.NotifyWorker(r.Context(), boardID, director.WorkerNotice{
+					SessionID: sess.ID,
+					Slug:      t.Slug,
+					State:     "waiting",
+					Summary:   h.sessionSummaryLine(sess, ""),
+				})
+			case req.Status == db.SessionStatusIdle &&
+				(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
+				h.director.NotifyWorker(r.Context(), boardID, director.WorkerNotice{
+					SessionID: sess.ID,
+					Slug:      t.Slug,
+					State:     "finished",
+					Summary:   h.sessionSummaryLine(sess, ""),
+				})
+			}
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

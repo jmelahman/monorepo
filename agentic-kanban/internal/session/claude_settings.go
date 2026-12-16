@@ -3,13 +3,14 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // claudeSettings is the contents of .claude/settings.local.json dropped into
 // each worktree. Hooks call back into the kanban API with the session's
-// active state so the ticket badge in the UI reflects what claude is doing,
-// and to record the Claude Code session UUID so it can be `--resume`d after
-// a container/Kanban restart.
+// activity state so the ticket badge, activity feed, and director notices
+// reflect what claude is doing, and to record the Claude Code session UUID so
+// it can be `--resume`d after a container/Kanban restart.
 //
 // The hook commands rely on KANBAN_SESSION_ID and KANBAN_API_URL being
 // injected into the session container's environment by the session manager.
@@ -25,13 +26,75 @@ import (
 //
 // writeClaudeSettings never overwrites a file it didn't write, so a
 // hand-authored settings.local.json is left alone and opts out of these
-// hooks. It does replace legacyClaudeSettings, the previous generated file.
-const claudeSettings = claudeSettingsHead + claudeSettingsPostToolUse + claudeSettingsTail
+// hooks. It does replace any previous kanban-generated file in
+// legacyClaudeSettings.
+const claudeSettings = `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sid=$(sed -n 's/.*\"session_id\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p'); [ -n \"$sid\" ] && curl -fsS -m 2 -X PATCH -H 'Content-Type: application/json' -d \"{\\\"claude_session_id\\\":\\\"$sid\\\"}\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/claude-session\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"working\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"finished\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"working\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"waiting\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}
+`
 
-// legacyClaudeSettings is what kanban wrote before the PostToolUse hook.
-const legacyClaudeSettings = claudeSettingsHead + claudeSettingsTail
+// legacyClaudeSettings holds the templates written by earlier versions of
+// kanban (before PostToolUse, and before POST /api/sessions/{id}/activity).
+var legacyClaudeSettings = []string{
+	legacyClaudeSettingsV1,
+	legacyClaudeSettingsV2,
+}
 
-const claudeSettingsHead = `{
+const legacyClaudeSettingsV1 = legacyClaudeSettingsHead + legacyClaudeSettingsTail
+const legacyClaudeSettingsV2 = legacyClaudeSettingsHead + legacyClaudeSettingsPostToolUse + legacyClaudeSettingsTail
+
+const legacyClaudeSettingsHead = `{
   "hooks": {
     "SessionStart": [
       {
@@ -65,7 +128,7 @@ const claudeSettingsHead = `{
     ],
 `
 
-const claudeSettingsPostToolUse = `    "PostToolUse": [
+const legacyClaudeSettingsPostToolUse = `    "PostToolUse": [
       {
         "hooks": [
           {
@@ -77,7 +140,7 @@ const claudeSettingsPostToolUse = `    "PostToolUse": [
     ],
 `
 
-const claudeSettingsTail = `    "Notification": [
+const legacyClaudeSettingsTail = `    "Notification": [
       {
         "hooks": [
           {
@@ -92,8 +155,8 @@ const claudeSettingsTail = `    "Notification": [
 `
 
 // writeClaudeSettings writes .claude/settings.local.json into the worktree
-// when no file is present, or when the file is byte-for-byte the one an
-// older kanban generated. Anything else is left untouched, so hand-authored
+// when no file is present, or when the file is byte-for-byte one an older
+// kanban generated. Anything else is left untouched, so hand-authored
 // settings keep their file (and opt out of the features the hooks enable,
 // e.g. automatic resume).
 func writeClaudeSettings(worktreePath string) error {
@@ -103,7 +166,7 @@ func writeClaudeSettings(worktreePath string) error {
 	}
 	path := filepath.Join(dir, "settings.local.json")
 	existing, err := os.ReadFile(path)
-	if err == nil && string(existing) != legacyClaudeSettings {
+	if err == nil && !slices.Contains(legacyClaudeSettings, string(existing)) {
 		return nil
 	}
 	if err != nil && !os.IsNotExist(err) {

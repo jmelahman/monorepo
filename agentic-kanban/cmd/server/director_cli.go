@@ -74,7 +74,7 @@ It prints nothing and exits 0 when --timeout passes first. Your own edits
 (--skip-actor, default $KANBAN_ACTOR) don't wake you.
 
 Kinds: noted, moved, created, archived, asked, answered, job.done,
-session.idle, session.waiting, session.error, session.stopped.`,
+session.idle, session.finished, session.waiting, session.error, session.stopped.`,
 		Example: `  kanban wait --timeout 30m
   kanban wait --event answered,job.done --json`,
 		Args: cobra.NoArgs,

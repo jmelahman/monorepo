@@ -63,6 +63,27 @@ func (m *Manager) AgentHarness(id int64) (string, bool) {
 	return b.harness, true
 }
 
+// AgentActivity reports recent PTY output and user typing state for the
+// session's running agent.
+func (m *Manager) AgentActivity(id int64) AgentActivity {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return AgentActivity{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return AgentActivity{}
+	}
+	return AgentActivity{
+		Running:    true,
+		HasOutput:  b.hasOutput,
+		LastOutput: b.lastOutput,
+		LastInput:  b.lastInput,
+		UserTyping: b.typingLen > 0,
+	}
+}
+
 // SendAgent types text into the session's agent and presses Enter, as a user
 // at its terminal would. The text goes in as a bracketed paste, so newlines
 // in it don't submit early. Sent to an agent that is still starting, it
@@ -73,11 +94,19 @@ func (m *Manager) SendAgent(id int64, text string) error {
 		return ErrAgentNotRunning
 	}
 	b.waitReady()
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	b.mu.Lock()
+	b.lastInput = time.Now()
+	b.mu.Unlock()
 	if _, err := b.proc.Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
 		return err
 	}
 	time.Sleep(pasteSettle)
 	_, err := b.proc.Write([]byte("\r"))
+	b.mu.Lock()
+	b.lastInput = time.Now()
+	b.mu.Unlock()
 	return err
 }
 

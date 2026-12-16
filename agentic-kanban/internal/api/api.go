@@ -181,6 +181,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/stop", h.stopSession)
 	mux.HandleFunc("POST /api/sessions/{id}/restart", h.restartSession)
 	mux.HandleFunc("PATCH /api/sessions/{id}/status", h.updateSessionStatus)
+	mux.HandleFunc("POST /api/sessions/{id}/activity", h.reportSessionActivity)
 	mux.HandleFunc("PATCH /api/sessions/{id}/claude-session", h.updateClaudeSessionID)
 	mux.HandleFunc("PATCH /api/sessions/{id}/branch", h.updateSessionBranch)
 	mux.HandleFunc("PUT /api/sessions/{id}/harness", h.updateSessionHarness)

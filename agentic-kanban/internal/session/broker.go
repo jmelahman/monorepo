@@ -90,6 +90,17 @@ type ptyProc interface {
 	Close()
 }
 
+// AgentActivity reports a running agent PTY's recent output and user input,
+// used by the director notice queue to wait until the agent is settled at its
+// prompt and the user is not mid-typing.
+type AgentActivity struct {
+	Running    bool
+	HasOutput  bool
+	LastOutput time.Time
+	LastInput  time.Time
+	UserTyping bool
+}
+
 // sessionPTY brokers a single PTY process for a session. It owns the
 // process's terminal and survives WebSocket attach/detach so that
 // clients can reconnect (e.g. after a page refresh) without killing the
@@ -118,6 +129,10 @@ type sessionPTY struct {
 	readyMarker string
 	started     time.Time
 
+	// sendMu serializes SendAgent bracketed-paste + Enter writes so
+	// concurrent callers never interleave.
+	sendMu sync.Mutex
+
 	mu         sync.Mutex
 	ready      bool
 	lastOutput time.Time
@@ -126,6 +141,9 @@ type sessionPTY struct {
 	rows       uint
 	clients    map[*websocket.Conn]*clientView
 	closed     bool
+	hasOutput  bool
+	lastInput  time.Time
+	typingLen  int
 }
 
 // brokerKey identifies a broker by session id and kind ("agent", "shell"),
@@ -308,6 +326,7 @@ func (b *sessionPTY) readLoop() {
 				return
 			}
 			b.buf.Write(chunk)
+			b.hasOutput = true
 			b.lastOutput = time.Now()
 			b.broadcastBinaryLocked(chunk)
 			b.mu.Unlock()
@@ -403,6 +422,9 @@ func (b *sessionPTY) unregister(ws *websocket.Conn) {
 		return
 	}
 	delete(b.clients, ws)
+	if len(b.clients) == 0 {
+		b.typingLen = 0
+	}
 	cols, rows := b.aggregateSizeLocked()
 	apply := cols != 0 && rows != 0 && (cols != b.cols || rows != b.rows)
 	if apply {
@@ -428,9 +450,67 @@ func (b *sessionPTY) write(from *websocket.Conn, p []byte) error {
 		b.mu.Unlock()
 		return nil
 	}
+	b.lastInput = time.Now()
+	b.typingLen = trackTyping(b.typingLen, p)
 	b.mu.Unlock()
 	_, err := b.proc.Write(p)
 	return err
+}
+
+// trackTyping updates an approximate count of unsubmitted characters typed by
+// an attached terminal client. Escape sequences (focus events, arrows, mouse
+// reports) are skipped so terminal chatter never looks like active typing.
+func trackTyping(cur int, p []byte) int {
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c == '\r' || c == '\n' || c == 0x03 || c == 0x15:
+			cur = 0
+		case c == 0x7f || c == 0x08:
+			if cur > 0 {
+				cur--
+			}
+		case c == 0x1b:
+			i = skipEscape(p, i)
+		case c >= 0x20 && (c < 0x7f || c >= 0xc0):
+			cur++
+		}
+	}
+	return cur
+}
+
+// skipEscape advances past an ANSI escape sequence starting at p[i] == 0x1b
+// and returns the index of its last byte.
+func skipEscape(p []byte, i int) int {
+	if i+1 >= len(p) {
+		return i
+	}
+	switch p[i+1] {
+	case '[': // CSI: parameters/intermediates then final byte 0x40..0x7e
+		for j := i + 2; j < len(p); j++ {
+			if p[j] >= 0x40 && p[j] <= 0x7e {
+				return j
+			}
+		}
+		return len(p) - 1
+	case ']': // OSC: terminated by BEL or ST (ESC \)
+		for j := i + 2; j < len(p); j++ {
+			if p[j] == 0x07 {
+				return j
+			}
+			if p[j] == 0x1b && j+1 < len(p) && p[j+1] == '\\' {
+				return j + 1
+			}
+		}
+		return len(p) - 1
+	case 'O': // SS3: ESC O <byte>
+		if i+2 < len(p) {
+			return i + 2
+		}
+		return len(p) - 1
+	default:
+		return i + 1
+	}
 }
 
 // resize records this client's reported dimensions and applies the
