@@ -67,6 +67,16 @@ director's status and terminal stood in as the e2e suite does.
 | Board (placeholder until ticket 3) | (no native screenshot yet) | ![](docs/studio-plan/web-shell-board.png) |
 | Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-shell-phone.png) |
 
+### After ticket 2 (director dock contents)
+
+Captured headless at 1440×900 and 390×844 from a throwaway server (`127.0.0.1:17622`, temp data dir, stub `agy`/`claude`), with the director status and terminal stood in as the e2e suite does.
+
+| Screen | Native (reference) | Web after ticket 2 |
+|---|---|---|
+| Director running + WAITING ON YOU | ![](../native/linux/screenshots/overview-sidebar.png) | ![](docs/studio-plan/web-dock-waiting.png) |
+| Driver chip menu + stopped state | ![](../native/linux/screenshots/director-dropdown.png) | ![](docs/studio-plan/web-dock-driver-menu.png) |
+| Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-dock-phone.png) |
+
 ### After ticket 6 (Settings parity)
 
 Captured headless at 1440x900 and 390x844 from a throwaway server (temp data
