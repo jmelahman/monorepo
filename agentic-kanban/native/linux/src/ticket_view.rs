@@ -9,6 +9,13 @@ pub fn session_is_live(status: &str) -> bool {
     matches!(status, "working" | "idle" | "awaiting_perm")
 }
 
+/// Whether the Agent tab attaches to a session's agent: its sandbox is up
+/// and its agent hasn't exited. `user_started` (the user just pressed Start
+/// Session) lets the socket relaunch an exited agent.
+pub fn agent_attachable(status: &str, activity: &str, user_started: bool) -> bool {
+    session_is_live(status) && (user_started || activity != "exited")
+}
+
 /// The mono tag above the ticket title: `project · lane · column`, leaving
 /// out any part that is empty.
 pub fn header_tag(project: &str, lane: &str, column: &str) -> String {
@@ -756,6 +763,14 @@ Binary files a/bin.png and b/bin.png differ
         assert_eq!(format_duration_secs(1860), "31 min");
         assert_eq!(format_duration_secs(3600), "1 h");
         assert_eq!(format_duration_secs(4320), "1 h 12 m");
+    }
+
+    #[test]
+    fn agent_attachable_skips_an_exited_agent_unless_started() {
+        assert!(agent_attachable("idle", "", false));
+        assert!(!agent_attachable("idle", "exited", false));
+        assert!(agent_attachable("idle", "exited", true));
+        assert!(!agent_attachable("stopped", "", true));
     }
 
     #[test]

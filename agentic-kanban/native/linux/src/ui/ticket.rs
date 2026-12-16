@@ -2,8 +2,9 @@ use crate::api::Session;
 use crate::protocol::project_label;
 use crate::terminal::PtyTerminalWidget;
 use crate::ticket_view::{
-    agent_line, build_task_rows, header_tag, latest_notes, parse_unified_diff, pick_stills,
-    session_is_live, short_time, status_text, DiffLine, DiffLineKind, Still, TaskStateTone,
+    agent_attachable, agent_line, build_task_rows, header_tag, latest_notes, parse_unified_diff,
+    pick_stills, session_is_live, short_time, status_text, DiffLine, DiffLineKind, Still,
+    TaskStateTone,
 };
 use crate::ui::{
     clear_box, MainView, SelectedTicket, StudioWindow, TicketDiffKey, TicketDiffState,
@@ -629,7 +630,13 @@ impl StudioWindow {
             .zip(base_url);
 
         match tab {
-            TicketTab::Agent => match live {
+            TicketTab::Agent => match live.filter(|(sess, _)| {
+                agent_attachable(
+                    &sess.status,
+                    &sess.activity,
+                    self.ticket.spawn_agent_for.get() == Some(sess.id),
+                )
+            }) {
                 Some((sess, base)) => {
                     self.ticket
                         .agent_line
@@ -661,6 +668,9 @@ impl StudioWindow {
                         other => {
                             let why = match other {
                                 None => "This ticket has no session.".to_string(),
+                                Some(sess) if sess.activity == "exited" => {
+                                    "Its agent exited.".to_string()
+                                }
                                 Some(sess) => format!("Its session is {}.", sess.status),
                             };
                             self.ticket.show_idle(
