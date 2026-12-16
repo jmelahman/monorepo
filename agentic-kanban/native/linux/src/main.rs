@@ -5,6 +5,7 @@ mod pty_ws;
 mod term_theme;
 mod terminal;
 mod theme;
+mod ticket_view;
 mod ui;
 
 use gtk4::gio;

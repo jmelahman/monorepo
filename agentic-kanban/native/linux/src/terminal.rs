@@ -262,8 +262,14 @@ impl PtyTerminalWidget {
     /// Connects (or reconnects) the terminal to the given server + WebSocket path.
     /// No-op if already connected to the exact same path.
     pub fn connect(&self, server_base: &str, ws_path: &str) {
+        // A socket whose task has ended (the server closed it, or refused
+        // it) is reconnected on the next call.
         if self.connected_path.borrow().as_deref() == Some(ws_path)
-            && self.cmd_tx.borrow().is_some()
+            && self
+                .cmd_tx
+                .borrow()
+                .as_ref()
+                .is_some_and(|tx| !tx.is_closed())
         {
             return;
         }

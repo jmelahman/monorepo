@@ -596,6 +596,37 @@ button:focus-visible {
   padding: 16px 20px;
 }
 
+.ticket-h2 {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #8a8a93;
+}
+
+.ticket-changed-text {
+  color: #d4d4d8;
+}
+
+.ticket-still {
+  background-color: #0a0a0a;
+  border: 1px solid #262626;
+}
+
+.ticket-still-empty {
+  color: #8a8a93;
+}
+
+.ticket-still-caption {
+  background-image: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
+  color: #e4e4e7;
+  padding: 18px 12px 9px 12px;
+}
+
+.still-toggle.active {
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
 .ticket-note-card {
   background-color: #0b0b0b;
   border: 1px solid #262626;

@@ -351,12 +351,51 @@ pub struct FileNote {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct FileAttachment {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub added: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct FileQuestion {
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub answer: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct FileTicket {
     #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
+    pub lane: String,
+    #[serde(default)]
     pub notes: Vec<FileNote>,
+    #[serde(default)]
+    pub attachments: Vec<FileAttachment>,
+    #[serde(default)]
+    pub needs_user: Option<FileQuestion>,
+}
+
+impl FileTicket {
+    /// The open question put to the user, if any.
+    pub fn open_question(&self) -> Option<&str> {
+        self.needs_user
+            .as_ref()
+            .filter(|q| q.answer.trim().is_empty())
+            .map(|q| q.question.trim())
+            .filter(|q| !q.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -643,6 +682,33 @@ impl ApiClient {
         Self::parse_json(resp).await.map(Some)
     }
 
+    /// Fetches attachment `n`'s image bytes:
+    /// `GET /api/boards/{id}/files/{slug}/attachments/{n}`.
+    pub async fn attachment_bytes(
+        &self,
+        board_id: i64,
+        slug: &str,
+        n: usize,
+    ) -> Result<Vec<u8>, String> {
+        let path = format!("/api/boards/{board_id}/files/{slug}/attachments/{n}");
+        let resp = self
+            .http
+            .get(self.url(&path))
+            .send()
+            .await
+            .map_err(|e| format!("GET {path}: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
+        }
+        resp.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("read attachment: {e}"))
+    }
+
+    /// Creates (or returns) the ticket's session. Only the ticket pane's
+    /// explicit Start Session button calls this; opening a ticket never does.
     pub async fn ensure_session(&self, ticket_id: i64) -> Result<Session, String> {
         self.post_empty_json(&format!("/api/tickets/{ticket_id}/session"))
             .await

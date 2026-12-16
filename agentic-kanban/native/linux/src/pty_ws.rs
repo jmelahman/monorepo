@@ -19,6 +19,17 @@ pub enum PtyOutput {
     Closed(String),
 }
 
+/// Explains a failed connect. A 409 is the server refusing an
+/// `?attach=existing` agent socket because no agent is running.
+fn connect_error_text(e: &tokio_tungstenite::tungstenite::Error) -> String {
+    match e {
+        tokio_tungstenite::tungstenite::Error::Http(resp) if resp.status().as_u16() == 409 => {
+            "no agent is running; opening a ticket doesn't start one".to_string()
+        }
+        _ => format!("connect failed: {e}"),
+    }
+}
+
 /// Connects a PTY WebSocket (`GET /ws/boards/{id}/director` or `/ws/sessions/{id}/pty`),
 /// sending the `Origin` header required by `CheckSameOrigin` and bridging input/resize/output.
 pub async fn run_pty_websocket(
@@ -64,7 +75,7 @@ pub async fn run_pty_websocket(
     let (ws_stream, _) = match connect_async(request).await {
         Ok(pair) => pair,
         Err(e) => {
-            let _ = out_tx.send(PtyOutput::Closed(format!("connect failed: {e}")));
+            let _ = out_tx.send(PtyOutput::Closed(connect_error_text(&e)));
             return;
         }
     };

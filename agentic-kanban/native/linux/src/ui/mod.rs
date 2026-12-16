@@ -122,9 +122,20 @@ pub(super) struct TicketInfoKey {
     pub ticket_id: i64,
     pub col_name: String,
     pub slug: String,
-    pub session_line: Option<String>,
+    pub session_status: Option<String>,
+    pub open_question: Option<String>,
+    /// Whether the ticket's `.board/` file has loaded (notes say "Loading…"
+    /// until then).
+    pub file_loaded: bool,
     pub body_text: String,
+    /// The latest notes, as (author, at, text).
     pub notes: Vec<(String, String, String)>,
+    pub stills: crate::ticket_view::StillPair,
+    /// The still on show (A or B per the toggle).
+    pub shown: Option<crate::ticket_view::Still>,
+    /// Whether the shown still's texture is cached, so a finished load
+    /// re-renders.
+    pub still_loaded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +146,9 @@ pub(super) struct SelectedTicket {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TicketTab {
+    /// The worker's agent terminal.
+    Agent,
+    /// A plain shell in the ticket's worktree.
     Terminal,
     Info,
 }
@@ -206,6 +220,8 @@ pub struct StudioWindow {
     window: gtk4::ApplicationWindow,
     tokio: TokioHandle,
     state: RefCell<AppState>,
+    /// This window, for callbacks made from `&self` methods.
+    self_weak: std::rc::Weak<Self>,
 
     // Top bar
     tab_board_btn: gtk4::Button,
@@ -468,9 +484,10 @@ impl StudioWindow {
             .clone()
             .or_else(|| config.server_url.clone());
 
-        let studio = Rc::new(Self {
+        let studio = Rc::new_cyclic(|self_weak| Self {
             window,
             tokio,
+            self_weak: self_weak.clone(),
             state: RefCell::new(AppState {
                 config,
                 server_override,
@@ -493,7 +510,7 @@ impl StudioWindow {
                 selected_project_filter: None,
                 selected_ticket: None,
                 selected_file_ticket: None,
-                ticket_tab: TicketTab::Terminal,
+                ticket_tab: TicketTab::Agent,
                 top_view: TopView::Board,
                 main_view: MainView::Board,
                 director_folded: false,
@@ -1196,21 +1213,16 @@ impl StudioWindow {
         }
 
         // Ticket tab switcher & explicit session start
-        {
+        for (btn, tab) in [
+            (&self.ticket.tab_agent_btn, TicketTab::Agent),
+            (&self.ticket.tab_terminal_btn, TicketTab::Terminal),
+            (&self.ticket.tab_info_btn, TicketTab::Info),
+        ] {
             let weak = Rc::downgrade(self);
-            self.ticket.tab_terminal_btn.connect_clicked(move |_| {
+            btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.state.borrow_mut().ticket_tab = TicketTab::Terminal;
-                    s.sync_ticket_view(true);
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(self);
-            self.ticket.tab_info_btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.state.borrow_mut().ticket_tab = TicketTab::Info;
-                    s.sync_ticket_view(false);
+                    s.state.borrow_mut().ticket_tab = tab;
+                    s.sync_ticket_view(tab != TicketTab::Info);
                 }
             });
         }
@@ -1362,7 +1374,7 @@ impl StudioWindow {
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
         self.director.terminal.disconnect();
-        self.ticket.terminal.disconnect();
+        self.disconnect_ticket_terminals();
         self.refresh_all();
     }
 
@@ -1500,6 +1512,7 @@ impl StudioWindow {
                 s.state.borrow_mut().board_states.insert(board_id, bs);
                 s.render_tickets_list();
                 s.sync_ticket_view(false);
+                s.refresh_selected_file_ticket(board_id);
             }
         });
     }

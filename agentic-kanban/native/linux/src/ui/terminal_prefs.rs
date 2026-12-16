@@ -66,7 +66,7 @@ impl StudioWindow {
         let settings = self.state.borrow().config.terminal.clone();
         let style = term_theme::resolve(&settings, &ConfigLocations::from_env());
         self.director.terminal.apply_style(&style);
-        self.ticket.terminal.apply_style(&style);
+        self.style_ticket_terminals(&style);
     }
 
     /// Changes the terminal settings, saves them, and applies them live.
