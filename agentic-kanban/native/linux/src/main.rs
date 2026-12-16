@@ -56,8 +56,38 @@ fn parse_non_unique() -> bool {
         )
 }
 
+fn parse_initial_view() -> ui::TopView {
+    let args: Vec<String> = std::env::args().collect();
+    let mut raw: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--view" {
+            if let Some(val) = args.get(i + 1) {
+                raw = Some(val.clone());
+                break;
+            }
+        } else if let Some(rest) = args[i].strip_prefix("--view=") {
+            raw = Some(rest.to_string());
+            break;
+        }
+        i += 1;
+    }
+    let val = raw.or_else(|| std::env::var("KANBAN_NATIVE_VIEW").ok());
+    match val
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("progress") => ui::TopView::Progress,
+        Some("labs") => ui::TopView::Labs,
+        _ => ui::TopView::Board,
+    }
+}
+
 fn main() {
     let server_override = parse_server_override();
+    let initial_view = parse_initial_view();
     let app_id = parse_app_id_override()
         .filter(|id| gio::Application::id_is_valid(id))
         .unwrap_or_else(|| APP_ID.to_string());
@@ -83,7 +113,8 @@ fn main() {
     });
 
     app.connect_activate(move |app| {
-        let studio = ui::StudioWindow::build(app, handle.clone(), server_override.clone());
+        let studio =
+            ui::StudioWindow::build(app, handle.clone(), server_override.clone(), initial_view);
         studio.present();
         // Keep the Rc<StudioWindow> alive until the window is closed.
         std::mem::forget(studio);

@@ -143,34 +143,6 @@ pub fn build_offline_page() -> OfflineWidgets {
     OfflineWidgets { root, desc_label }
 }
 
-pub fn build_placeholder_page(heading: &str, subtitle: &str) -> gtk4::Box {
-    let root = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .hexpand(true)
-        .vexpand(true)
-        .margin_top(24)
-        .margin_start(28)
-        .margin_end(28)
-        .spacing(8)
-        .build();
-
-    let title = gtk4::Label::builder()
-        .label(heading)
-        .css_classes(["placeholder-heading"])
-        .halign(gtk4::Align::Start)
-        .build();
-
-    let sub = gtk4::Label::builder()
-        .label(subtitle)
-        .css_classes(["text-dim", "mono"])
-        .halign(gtk4::Align::Start)
-        .build();
-
-    root.append(&title);
-    root.append(&sub);
-    root
-}
-
 pub struct SettingsOverlay {
     pub backdrop: gtk4::Box,
     pub server_entry: gtk4::Entry,

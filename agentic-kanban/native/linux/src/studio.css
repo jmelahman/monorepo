@@ -764,3 +764,183 @@ separator {
 .modal-panel switch:checked > slider {
   background-color: #000000;
 }
+
+/* Progress & Labs screens */
+.pane-progress,
+.pane-labs {
+  background-color: #000000;
+}
+
+.progress-content,
+.labs-content {
+  background-color: #000000;
+  padding: 24px 28px;
+}
+
+.studio-empty-state {
+  padding: 28px;
+}
+
+.studio-code-block {
+  font-size: 12px;
+  color: #a1a1aa;
+  background-color: #0b0b0b;
+  border: 1px solid #262626;
+  padding: 14px 16px;
+}
+
+.screen-title {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 20px;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.screen-subtitle {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 13px;
+  color: #a1a1aa;
+}
+
+.still-frame {
+  background-color: #0a0a0a;
+  border: 1px solid #262626;
+}
+
+.still-thumb-frame {
+  background-color: #0a0a0a;
+}
+
+.image-caption-overlay {
+  font-size: 12px;
+  color: #e4e4e7;
+  background-image: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.0));
+  padding: 20px 12px 9px 12px;
+}
+
+.progress-meta-col {
+  padding-top: 2px;
+}
+
+.progress-meta-title {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 18px;
+  font-weight: 400;
+  color: #ffffff;
+}
+
+.progress-scrubber-row {
+  padding: 4px 0;
+}
+
+.progress-thumb {
+  background-color: #000000;
+  background-image: none;
+  border: 1px solid #262626;
+  padding: 0;
+  color: #a1a1aa;
+}
+
+.progress-thumb:hover {
+  border-color: #4a4a4a;
+  color: #ffffff;
+  background-color: #0b0b0b;
+}
+
+.progress-thumb-active,
+.progress-thumb-active:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+  background-color: #0b0b0b;
+}
+
+.progress-thumb-label {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.labs-list {
+  border: 1px solid #262626;
+  background-color: #262626;
+}
+
+.lab-item {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 14px;
+  color: #d4d4d8;
+  background-color: #000000;
+  background-image: none;
+  border: 0;
+  border-bottom: 1px solid #262626;
+  padding: 12px 14px;
+  min-height: 0;
+}
+
+.lab-item:last-child {
+  border-bottom: 0;
+}
+
+.lab-item:hover {
+  background-color: #111111;
+  color: #ffffff;
+}
+
+.lab-item-selected,
+.lab-item-selected:hover {
+  background-color: #161616;
+  color: #ffffff;
+  border-left: 2px solid #ffffff;
+  padding-left: 12px;
+}
+
+.lab-knob-label {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+.lab-checkbox {
+  font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+.lab-checkbox check {
+  background-color: #0b0b0b;
+  background-image: none;
+  border: 1px solid #4a4a4a;
+  min-width: 16px;
+  min-height: 16px;
+}
+
+.lab-checkbox check:checked {
+  background-color: #f4f4f5;
+  border-color: #f4f4f5;
+  color: #000000;
+}
+
+scale.studio-scale trough {
+  background-color: #262626;
+  min-height: 4px;
+  border: 0;
+}
+
+scale.studio-scale highlight {
+  background-color: #f4f4f5;
+  min-height: 4px;
+  border: 0;
+}
+
+scale.studio-scale slider {
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #000000;
+  min-width: 14px;
+  min-height: 14px;
+  margin: -5px 0;
+}
+
+scale.studio-scale slider:hover {
+  background-color: #ffffff;
+  border-color: #a1a1aa;
+}

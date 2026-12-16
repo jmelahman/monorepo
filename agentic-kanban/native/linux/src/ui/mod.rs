@@ -1,20 +1,22 @@
 mod board;
 mod dialogs;
 mod director;
+mod labs;
 mod overview;
+mod progress;
 mod terminal_prefs;
 mod ticket;
 
 use crate::api::{
-    run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem,
-    QueueSummary, SseNotification,
+    run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, Job, Lab,
+    ProgressStill, QueueSummary, SseNotification,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
-use crate::protocol::{director_boards, pick_director_board};
+use crate::protocol::{director_boards, pick_director_board, project_boards_for};
 use board::{build_board_view, BoardViewWidgets};
 use dialogs::{
-    build_offline_page, build_placeholder_page, build_settings_overlay, build_setup_page,
-    OfflineWidgets, SettingsOverlay, SetupWidgets,
+    build_offline_page, build_settings_overlay, build_setup_page, OfflineWidgets, SettingsOverlay,
+    SetupWidgets,
 };
 use director::{
     build_director_pane, clamp_director_height, DirectorWidgets, DIRECTOR_DEFAULT_HEIGHT,
@@ -23,7 +25,9 @@ use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
+use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets};
+use progress::{build_progress_page, ProgressWidgets};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -70,7 +74,7 @@ impl MainView {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TopView {
+pub enum TopView {
     Board,
     Progress,
     Labs,
@@ -82,6 +86,15 @@ pub(super) struct AppState {
     pub api: Option<ApiClient>,
     pub boards: Vec<Board>,
     pub board_states: HashMap<i64, BoardState>,
+    pub progress_by_board: HashMap<i64, Vec<ProgressStill>>,
+    pub labs_by_board: HashMap<i64, Vec<Lab>>,
+    pub jobs_by_board: HashMap<i64, Vec<Job>>,
+    pub progress_selected_camera: Option<String>,
+    pub progress_selected_version: Option<usize>,
+    pub labs_selected: Option<(i64, String)>,
+    pub lab_param_values: HashMap<(i64, String), serde_json::Map<String, serde_json::Value>>,
+    pub lab_run_submitting: bool,
+    pub lab_run_error: Option<String>,
     pub director_board: Option<Board>,
     pub director_status: Option<DirectorStatus>,
     pub queue_summary: Option<QueueSummary>,
@@ -128,6 +141,8 @@ pub struct StudioWindow {
     director: DirectorWidgets,
     overview: OverviewWidgets,
     ticket: TicketWidgets,
+    progress: ProgressWidgets,
+    labs: LabsWidgets,
     /// Paned height the divider was last placed for; a position change at
     /// the same height is a user drag, one at a new height is a resize.
     director_paned_height: Cell<i32>,
@@ -142,6 +157,11 @@ pub struct StudioWindow {
     updating_director_dropdown: RefCell<bool>,
     director_busy: Cell<bool>,
     last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>)>,
+    progress_camera_keys: RefCell<Vec<String>>,
+    updating_progress_camera: RefCell<bool>,
+    updating_progress_scrubber: RefCell<bool>,
+    last_rendered_lab_params: RefCell<Option<(i64, String)>>,
+    image_cache: RefCell<HashMap<String, gdk::Texture>>,
 }
 
 impl StudioWindow {
@@ -149,6 +169,7 @@ impl StudioWindow {
         app: &gtk4::Application,
         tokio: TokioHandle,
         server_override: Option<String>,
+        initial_view: TopView,
     ) -> Rc<Self> {
         let config = AppConfig::load();
 
@@ -302,14 +323,8 @@ impl StudioWindow {
         board_shell.append(&studio_paned);
         board_shell.append(&director.folded_strip);
 
-        let progress_page = build_placeholder_page(
-            "Progress",
-            "Camera timeline and version stills — coming soon.",
-        );
-        let labs_page = build_placeholder_page(
-            "Labs",
-            "Parameter tuning and side-by-side renders — coming soon.",
-        );
+        let progress = build_progress_page();
+        let labs = build_labs_page();
 
         let view_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
@@ -317,8 +332,8 @@ impl StudioWindow {
             .vexpand(true)
             .build();
         view_stack.add_named(&board_shell, Some("board"));
-        view_stack.add_named(&progress_page, Some("progress"));
-        view_stack.add_named(&labs_page, Some("labs"));
+        view_stack.add_named(&progress.root, Some("progress"));
+        view_stack.add_named(&labs.root, Some("labs"));
         view_stack.set_visible_child_name("board");
 
         root_stack.add_named(&view_stack, Some("studio"));
@@ -356,6 +371,15 @@ impl StudioWindow {
                 api: None,
                 boards: Vec::new(),
                 board_states: HashMap::new(),
+                progress_by_board: HashMap::new(),
+                labs_by_board: HashMap::new(),
+                jobs_by_board: HashMap::new(),
+                progress_selected_camera: None,
+                progress_selected_version: None,
+                labs_selected: None,
+                lab_param_values: HashMap::new(),
+                lab_run_submitting: false,
+                lab_run_error: None,
                 director_board: None,
                 director_status: None,
                 queue_summary: None,
@@ -390,6 +414,8 @@ impl StudioWindow {
             director,
             overview,
             ticket,
+            progress,
+            labs,
             director_paned_height: Cell::new(0),
             director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
@@ -399,6 +425,11 @@ impl StudioWindow {
             updating_director_dropdown: RefCell::new(false),
             director_busy: Cell::new(false),
             last_rendered_inbox: RefCell::new((None, Vec::new())),
+            progress_camera_keys: RefCell::new(Vec::new()),
+            updating_progress_camera: RefCell::new(false),
+            updating_progress_scrubber: RefCell::new(false),
+            last_rendered_lab_params: RefCell::new(None),
+            image_cache: RefCell::new(HashMap::new()),
         });
 
         studio.wire_actions(app);
@@ -406,8 +437,9 @@ impl StudioWindow {
         studio.build_terminal_section();
         studio.apply_terminal_settings();
         studio.wire_director_divider();
+        studio.set_top_view(initial_view);
 
-        // Periodic light poll for director status & inbox (matches web's 4s poll).
+        // Periodic light poll for director status, inbox, and active lab jobs.
         let weak_poll = Rc::downgrade(&studio);
         glib::timeout_add_local(Duration::from_secs(4), move || {
             let Some(s) = weak_poll.upgrade() else {
@@ -415,6 +447,45 @@ impl StudioWindow {
             };
             if s.root_stack.visible_child_name().as_deref() == Some("studio") {
                 s.refresh_director_and_inbox();
+                let (top_view, active_lab_board) = {
+                    let st = s.state.borrow();
+                    let active_bid = st
+                        .jobs_by_board
+                        .iter()
+                        .find_map(|(&bid, jobs)| jobs.iter().any(Job::is_active).then_some(bid))
+                        .or_else(|| {
+                            (st.top_view == TopView::Labs)
+                                .then(|| st.labs_selected.as_ref().map(|(bid, _)| *bid))
+                                .flatten()
+                        });
+                    (st.top_view, active_bid)
+                };
+                if let Some(bid) = active_lab_board {
+                    s.refresh_board_jobs(bid);
+                } else if top_view == TopView::Progress {
+                    s.refresh_progress_and_labs();
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+
+        // Faster 2s poll while a lab job is actively queued or running.
+        let weak_job_poll = Rc::downgrade(&studio);
+        glib::timeout_add_local(Duration::from_secs(2), move || {
+            let Some(s) = weak_job_poll.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if s.root_stack.visible_child_name().as_deref() == Some("studio") {
+                let active_bids: Vec<i64> = s
+                    .state
+                    .borrow()
+                    .jobs_by_board
+                    .iter()
+                    .filter_map(|(&bid, jobs)| jobs.iter().any(Job::is_active).then_some(bid))
+                    .collect();
+                for bid in active_bids {
+                    s.refresh_board_jobs(bid);
+                }
             }
             glib::ControlFlow::Continue
         });
@@ -432,7 +503,7 @@ impl StudioWindow {
         self.window.present();
     }
 
-    fn set_top_view(&self, view: TopView) {
+    fn set_top_view(self: &Rc<Self>, view: TopView) {
         self.state.borrow_mut().top_view = view;
         for (btn, active) in [
             (&self.tab_board_btn, view == TopView::Board),
@@ -452,8 +523,18 @@ impl StudioWindow {
         };
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
-        self.project_filter_dropdown
-            .set_visible(view == TopView::Board);
+        self.project_filter_dropdown.set_visible(true);
+        match view {
+            TopView::Progress => {
+                self.render_progress_page();
+                self.refresh_progress_and_labs();
+            }
+            TopView::Labs => {
+                self.render_labs_page();
+                self.refresh_progress_and_labs();
+            }
+            TopView::Board => {}
+        }
     }
 
     /// Switches the main section between Board view and Sidebar + ticket view.
@@ -500,6 +581,8 @@ impl StudioWindow {
         *self.updating_filter.borrow_mut() = false;
 
         self.render_tickets_list();
+        self.render_progress_page();
+        self.render_labs_page();
         self.refresh_director_and_inbox();
     }
 
@@ -1004,6 +1087,77 @@ impl StudioWindow {
                 }
             });
         }
+
+        // Progress camera selector, scrubber, and Prev/Next buttons
+        {
+            let weak = Rc::downgrade(self);
+            self.progress
+                .camera_dropdown
+                .connect_selected_notify(move |dd| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if *s.updating_progress_camera.borrow() {
+                        return;
+                    }
+                    let idx = dd.selected() as usize;
+                    let key = s.progress_camera_keys.borrow().get(idx).cloned();
+                    if let Some(k) = key {
+                        {
+                            let mut st = s.state.borrow_mut();
+                            st.progress_selected_camera = Some(k);
+                            st.progress_selected_version = None;
+                        }
+                        s.render_progress_page();
+                    }
+                });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.progress.scrubber.connect_value_changed(move |sc| {
+                let Some(s) = weak.upgrade() else { return };
+                if *s.updating_progress_scrubber.borrow() {
+                    return;
+                }
+                let next_idx = sc.value().round().max(0.0) as usize;
+                let changed = {
+                    let mut st = s.state.borrow_mut();
+                    if st.progress_selected_version == Some(next_idx) {
+                        false
+                    } else {
+                        st.progress_selected_version = Some(next_idx);
+                        true
+                    }
+                };
+                if changed {
+                    s.render_progress_page();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.progress.prev_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.step_progress_version(-1);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.progress.next_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.step_progress_version(1);
+                }
+            });
+        }
+
+        // Labs Render button
+        {
+            let weak = Rc::downgrade(self);
+            self.labs.render_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.trigger_active_lab_render();
+                }
+            });
+        }
     }
 
     fn active_server_url(&self) -> Option<String> {
@@ -1055,7 +1209,13 @@ impl StudioWindow {
                 handle.abort();
             }
             st.sse_board_ids.clear();
+            st.progress_by_board.clear();
+            st.labs_by_board.clear();
+            st.jobs_by_board.clear();
+            st.lab_run_error = None;
         }
+        self.image_cache.borrow_mut().clear();
+        *self.last_rendered_lab_params.borrow_mut() = None;
         self.director.terminal.disconnect();
         self.ticket.terminal.disconnect();
         self.refresh_all();
@@ -1117,6 +1277,7 @@ impl StudioWindow {
                     s.render_tickets_list();
                     s.ensure_sse(board_ids);
                     s.refresh_director_and_inbox();
+                    s.refresh_progress_and_labs();
                     s.sync_ticket_view(false);
                 }
                 Ok(Err(err)) => {
@@ -1233,6 +1394,155 @@ impl StudioWindow {
                 s.render_queue_chip();
                 s.render_director();
                 s.render_tickets_list();
+            }
+        });
+    }
+
+    pub(super) fn refresh_progress_and_labs(self: &Rc<Self>) {
+        let (api, board_ids) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let ids: Vec<i64> = projects.iter().map(|b| b.id).collect();
+            (api, ids)
+        };
+        if board_ids.is_empty() {
+            return;
+        }
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move {
+                    let mut progress = HashMap::new();
+                    let mut labs = HashMap::new();
+                    let mut jobs = HashMap::new();
+                    for bid in board_ids {
+                        if let Ok(stills) = api.board_progress(bid).await {
+                            progress.insert(bid, stills);
+                        }
+                        if let Ok(board_labs) = api.list_labs(bid).await {
+                            let has_labs = !board_labs.is_empty();
+                            labs.insert(bid, board_labs);
+                            if has_labs {
+                                if let Ok(board_jobs) = api.list_board_jobs(bid).await {
+                                    jobs.insert(bid, board_jobs);
+                                }
+                            }
+                        }
+                    }
+                    (progress, labs, jobs)
+                })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok((progress, labs, jobs)) = res {
+                {
+                    let mut st = s.state.borrow_mut();
+                    for (bid, stills) in progress {
+                        st.progress_by_board.insert(bid, stills);
+                    }
+                    for (bid, board_labs) in labs {
+                        st.labs_by_board.insert(bid, board_labs);
+                    }
+                    for (bid, board_jobs) in jobs {
+                        st.jobs_by_board.insert(bid, board_jobs);
+                    }
+                }
+                s.render_progress_page();
+                s.render_labs_page();
+            }
+        });
+    }
+
+    pub(super) fn refresh_board_jobs(self: &Rc<Self>, board_id: i64) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.list_board_jobs(board_id).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok(Ok(jobs)) = res {
+                s.state.borrow_mut().jobs_by_board.insert(board_id, jobs);
+                s.render_labs_page();
+            }
+        });
+    }
+
+    /// Loads an image from a server-relative path into `picture`, using an
+    /// in-memory `gdk::Texture` cache and ignoring stale async completions.
+    pub(super) fn load_image_into_picture(
+        self: &Rc<Self>,
+        path: &str,
+        picture: &gtk4::Picture,
+        empty_label: Option<&gtk4::Label>,
+    ) {
+        picture.set_widget_name(path);
+        if let Some(tex) = self.image_cache.borrow().get(path).cloned() {
+            picture.set_paintable(Some(&tex));
+            if let Some(lbl) = empty_label {
+                lbl.set_visible(false);
+            }
+            return;
+        }
+        picture.set_paintable(Option::<&gdk::Paintable>::None);
+        if let Some(lbl) = empty_label {
+            lbl.set_text("Loading…");
+            lbl.set_visible(true);
+        }
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        let req_path = path.to_string();
+        let tokio = self.tokio.clone();
+        let weak_self = Rc::downgrade(self);
+        let weak_pic = picture.downgrade();
+        let weak_lbl = empty_label.map(|l| l.downgrade());
+        glib::MainContext::default().spawn_local(async move {
+            let fetch_path = req_path.clone();
+            let res = tokio
+                .spawn(async move { api.fetch_bytes(&fetch_path).await })
+                .await;
+            let Some(s) = weak_self.upgrade() else { return };
+            let Some(pic) = weak_pic.upgrade() else {
+                return;
+            };
+            match res {
+                Ok(Ok(bytes)) => {
+                    let gbytes = glib::Bytes::from_owned(bytes);
+                    match gdk::Texture::from_bytes(&gbytes) {
+                        Ok(tex) => {
+                            s.image_cache
+                                .borrow_mut()
+                                .insert(req_path.clone(), tex.clone());
+                            if pic.widget_name() == req_path {
+                                pic.set_paintable(Some(&tex));
+                                if let Some(lbl) = weak_lbl.and_then(|w| w.upgrade()) {
+                                    lbl.set_visible(false);
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            if pic.widget_name() == req_path {
+                                if let Some(lbl) = weak_lbl.and_then(|w| w.upgrade()) {
+                                    lbl.set_text("Unable to decode image");
+                                    lbl.set_visible(true);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if pic.widget_name() == req_path {
+                        if let Some(lbl) = weak_lbl.and_then(|w| w.upgrade()) {
+                            lbl.set_text("Image unavailable");
+                            lbl.set_visible(true);
+                        }
+                    }
+                }
             }
         });
     }

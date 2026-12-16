@@ -298,6 +298,106 @@ pub struct FileTicket {
     pub notes: Vec<FileNote>,
 }
 
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ProgressStill {
+    pub slug: String,
+    pub title: String,
+    pub index: usize,
+    pub caption: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub added: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct LabParam {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Lab {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub params: Vec<LabParam>,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub resource: String,
+    #[serde(default)]
+    pub shots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Job {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub board_id: i64,
+    #[serde(default)]
+    pub ticket_id: Option<i64>,
+    #[serde(default)]
+    pub session_id: i64,
+    #[serde(default)]
+    pub resource: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub dir: String,
+    #[serde(default)]
+    pub artifacts: Vec<String>,
+    #[serde(default)]
+    pub outputs: Vec<String>,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub stalled: bool,
+    #[serde(default)]
+    pub position: Option<i64>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+}
+
+impl Job {
+    pub fn is_active(&self) -> bool {
+        matches!(self.state.as_str(), "queued" | "running")
+    }
+}
+
+pub fn attachment_path(board_id: i64, slug: &str, index: usize) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(slug.as_bytes()).collect();
+    format!("/api/boards/{board_id}/files/{encoded}/attachments/{index}")
+}
+
+pub fn job_output_path(job_id: i64, index: usize) -> String {
+    format!("/api/jobs/{job_id}/outputs/{index}")
+}
+
 #[derive(Debug, Clone)]
 pub enum SseNotification {
     Connected,
@@ -446,6 +546,88 @@ impl ApiClient {
     pub async fn start_session(&self, session_id: i64) -> Result<Session, String> {
         self.post_empty_json(&format!("/api/sessions/{session_id}/start"))
             .await
+    }
+
+    pub async fn board_progress(&self, board_id: i64) -> Result<Vec<ProgressStill>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/boards/{board_id}/progress")))
+            .send()
+            .await
+            .map_err(|e| format!("board progress: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn list_labs(&self, board_id: i64) -> Result<Vec<Lab>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/boards/{board_id}/labs")))
+            .send()
+            .await
+            .map_err(|e| format!("list labs: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn list_board_jobs(&self, board_id: i64) -> Result<Vec<Job>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/jobs?board_id={board_id}&limit=50")))
+            .send()
+            .await
+            .map_err(|e| format!("list jobs: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn run_lab(
+        &self,
+        board_id: i64,
+        lab_name: &str,
+        values: &serde_json::Map<String, serde_json::Value>,
+        session_id: Option<i64>,
+    ) -> Result<Job, String> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            values: &'a serde_json::Map<String, serde_json::Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            session_id: Option<i64>,
+        }
+        let encoded_name: String =
+            url::form_urlencoded::byte_serialize(lab_name.as_bytes()).collect();
+        let resp = self
+            .http
+            .post(self.url(&format!("/api/boards/{board_id}/labs/{encoded_name}/run")))
+            .json(&Body { values, session_id })
+            .send()
+            .await
+            .map_err(|e| format!("run lab: {e}"))?;
+        Self::parse_json(resp).await
+    }
+
+    pub async fn fetch_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let resp = self
+            .http
+            .get(self.url(path))
+            .send()
+            .await
+            .map_err(|e| format!("GET {path}: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!("HTTP {status}: {text}"));
+        }
+        resp.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("read bytes {path}: {e}"))
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T, String> {
@@ -684,5 +866,64 @@ mod tests {
         .expect("parse idle queue");
         assert_eq!(idle.chip_label(), "○ IDLE · READY 0");
         assert_eq!(idle.chip_css_class(), "queue-idle");
+    }
+
+    #[test]
+    fn progress_still_and_lab_job_shapes_parse() {
+        let still: ProgressStill = serde_json::from_str(
+            r#"{
+                "slug": "coast-pass",
+                "title": "Coastal cliff pass",
+                "index": 2,
+                "caption": "coast descent",
+                "group": "v12",
+                "added": "2026-12-15T20:10:00Z"
+            }"#,
+        )
+        .expect("parse progress still");
+        assert_eq!(still.slug, "coast-pass");
+        assert_eq!(still.index, 2);
+        assert_eq!(still.group, "v12");
+        assert_eq!(
+            attachment_path(4, "coast-pass", 2),
+            "/api/boards/4/files/coast-pass/attachments/2"
+        );
+
+        let lab: Lab = serde_json::from_str(
+            r#"{
+                "name": "sun-lighting",
+                "title": "Sun lighting",
+                "params": [
+                    {"name": "colour_warmth", "label": "Colour warmth", "type": "number", "min": -1, "max": 1, "step": 0.1, "default": 0},
+                    {"name": "fog", "type": "bool", "default": true},
+                    {"name": "preset", "type": "enum", "options": ["dawn", "noon"], "default": "dawn"}
+                ],
+                "command": "scripts/look.sh --warmth {colour_warmth}",
+                "resource": "gpu",
+                "shots": ["out/*.png"]
+            }"#,
+        )
+        .expect("parse lab");
+        assert_eq!(lab.name, "sun-lighting");
+        assert_eq!(lab.params.len(), 3);
+        assert_eq!(lab.params[0].kind, "number");
+        assert_eq!(lab.params[2].options, vec!["dawn", "noon"]);
+
+        let job: Job = serde_json::from_str(
+            r#"{
+                "id": 9,
+                "name": "lab:sun-lighting",
+                "board_id": 4,
+                "session_id": 0,
+                "command": "scripts/look.sh",
+                "dir": "/tmp/repo",
+                "outputs": ["out/coast.png"],
+                "state": "succeeded",
+                "created_at": "2026-12-15T20:11:00Z"
+            }"#,
+        )
+        .expect("parse job");
+        assert!(!job.is_active());
+        assert_eq!(job_output_path(job.id, 0), "/api/jobs/9/outputs/0");
     }
 }
