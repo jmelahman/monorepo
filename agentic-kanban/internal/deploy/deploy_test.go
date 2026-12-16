@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-func initTestRepo(t *testing.T) (repoDir, subDir, commit1, commit2 string) {
+func initTestRepo(t *testing.T) (subDir, commit1, commit2 string) {
 	t.Helper()
-	repoDir = t.TempDir()
+	repoDir := t.TempDir()
 	runGit(t, repoDir, "init", "-b", "master")
 	runGit(t, repoDir, "config", "user.name", "Test User")
 	runGit(t, repoDir, "config", "user.email", "test@example.com")
@@ -38,12 +38,13 @@ func initTestRepo(t *testing.T) (repoDir, subDir, commit1, commit2 string) {
 	runGit(t, repoDir, "add", "-A")
 	runGit(t, repoDir, "commit", "--no-verify", "-m", "bump to v2")
 	commit2 = strings.TrimSpace(runGit(t, repoDir, "rev-parse", "HEAD"))
-	return repoDir, subDir, commit1, commit2
+	return subDir, commit1, commit2
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = cleanGitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -155,7 +156,7 @@ func main() {
 }
 
 func TestArchiveSubdir(t *testing.T) {
-	_, subDir, _, commit2 := initTestRepo(t)
+	subDir, _, commit2 := initTestRepo(t)
 	dest := t.TempDir()
 
 	if err := Archive(context.Background(), subDir, commit2, dest); err != nil {
@@ -282,7 +283,7 @@ func TestSwapAndRollback(t *testing.T) {
 }
 
 func TestDeployPipeline(t *testing.T) {
-	_, subDir, commit1, commit2 := initTestRepo(t)
+	subDir, commit1, commit2 := initTestRepo(t)
 	dataDir := t.TempDir()
 	binPath := filepath.Join(dataDir, "bin", "kanban-server")
 
@@ -295,7 +296,7 @@ func TestDeployPipeline(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(workDir, "version.txt")); err != nil {
 				return err
 			}
-			return copyFileAtomicStage(srcBin, outBin, 0o755)
+			return copyFileAtomicStage(srcBin, outBin)
 		}
 	}
 

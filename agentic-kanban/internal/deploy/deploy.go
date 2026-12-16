@@ -124,16 +124,13 @@ func HasPrev(binPath string) bool {
 }
 
 // ReadState reads the persisted deploy state alongside binPath. If no state
-// file exists yet, it returns (nil, nil).
+// file exists yet, it returns os.ErrNotExist.
 func ReadState(binPath string) (*State, error) {
 	if binPath == "" {
-		return nil, nil
+		return nil, os.ErrNotExist
 	}
 	raw, err := os.ReadFile(StatePath(binPath))
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	var st State
@@ -297,7 +294,7 @@ func Rollback(binPath, actor, runningCommit string) (*RollbackResult, error) {
 	}
 
 	tmpNew := binPath + ".new"
-	if err := copyFileAtomicStage(prevPath, tmpNew, 0o755); err != nil {
+	if err := copyFileAtomicStage(prevPath, tmpNew); err != nil {
 		return nil, fmt.Errorf("stage rollback binary: %w", err)
 	}
 	if err := os.Rename(tmpNew, binPath); err != nil {
@@ -352,6 +349,7 @@ func Archive(ctx context.Context, sourceDir, commit, destDir string) error {
 		return fmt.Errorf("invalid commit %q", commit)
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", sourceDir, "archive", "--format=tar", commit, ".")
+	cmd.Env = cleanGitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -448,11 +446,11 @@ func SmokeTest(ctx context.Context, binPath string, timeout time.Duration) error
 
 		select {
 		case <-done:
-			return fmt.Errorf("smoke server exited early (%v)\n%s", waitErr, logs.String())
+			return fmt.Errorf("smoke server exited early (%w)\n%s", waitErr, logs.String())
 		case <-ctx.Done():
 			return fmt.Errorf("smoke test cancelled: %w\n%s", ctx.Err(), logs.String())
 		case <-deadline.C:
-			return fmt.Errorf("smoke test timed out after %s (last error: %v)\n%s", timeout, lastErr, logs.String())
+			return fmt.Errorf("smoke test timed out after %s (last error: %w)\n%s", timeout, lastErr, logs.String())
 		case <-ticker.C:
 		}
 	}
@@ -468,7 +466,7 @@ func Swap(newBin, binPath string) (string, error) {
 	}
 
 	staged := binPath + ".new"
-	if err := copyFileAtomicStage(newBin, staged, 0o755); err != nil {
+	if err := copyFileAtomicStage(newBin, staged); err != nil {
 		return "", fmt.Errorf("stage new binary: %w", err)
 	}
 
@@ -476,7 +474,7 @@ func Swap(newBin, binPath string) (string, error) {
 	if fi, err := os.Stat(binPath); err == nil && fi.Mode().IsRegular() {
 		prevPath = PrevPath(binPath)
 		prevStaged := prevPath + ".new"
-		if err := copyFileAtomicStage(binPath, prevStaged, 0o755); err != nil {
+		if err := copyFileAtomicStage(binPath, prevStaged); err != nil {
 			_ = os.Remove(staged)
 			return "", fmt.Errorf("backup previous binary: %w", err)
 		}
@@ -528,18 +526,33 @@ func runWithTool(ctx context.Context, dir, tool, nixPkg, name string, args ...st
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v\n%s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = cleanGitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+func cleanGitEnv() []string {
+	environ := os.Environ()
+	env := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR":
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
 }
 
 func extractTar(r io.Reader, destDir string) error {
@@ -601,14 +614,14 @@ func extractTar(r io.Reader, destDir string) error {
 	}
 }
 
-func copyFileAtomicStage(src, dst string, mode os.FileMode) error {
+func copyFileAtomicStage(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
 		return err
 	}
