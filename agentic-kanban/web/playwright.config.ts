@@ -11,8 +11,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Not the app's default 7474: reuseExistingServer would adopt a kanban already
 // running there, and the specs would create boards on its real database.
-const BACKEND_PORT = 17474;
-const FRONTEND_PORT = 5174;
+// KANBAN_E2E_BACKEND_PORT / KANBAN_E2E_FRONTEND_PORT move them, so a second
+// checkout's suite doesn't adopt the first one's servers.
+const BACKEND_PORT = Number(process.env.KANBAN_E2E_BACKEND_PORT) || 17474;
+const FRONTEND_PORT = Number(process.env.KANBAN_E2E_FRONTEND_PORT) || 5174;
+// The fixtures talk to the backend directly.
+process.env.KANBAN_E2E_BACKEND ??= `http://localhost:${BACKEND_PORT}`;
 
 // Container-aware mount root and host-path translation.
 //

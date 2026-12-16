@@ -74,6 +74,14 @@ export const api = {
   restartSession: (id: number) =>
     request<Session>(`/api/sessions/${id}/restart`, { method: "POST" }),
   boardState: (id: number) => request<BoardState>(`/api/boards/${id}/state`),
+  director: (boardId: number) =>
+    request<{ limits?: { forbid?: string[]; mode?: string; worker_harness?: string } }>(
+      `/api/boards/${boardId}/director`,
+    ),
+  directorBrief: (boardId: number) =>
+    request<{ path: string; text: string; exists: boolean }>(
+      `/api/boards/${boardId}/director/brief`,
+    ),
 };
 
 // Polls `boardState` until the named session matches `predicate`. Used to

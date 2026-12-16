@@ -57,6 +57,9 @@ export function DirectorSettings({
     onSuccess: onStatus,
     onError,
   });
+  // pending shows a change as made from the click that makes it, not a
+  // render later, so a checkbox never flicks back while the write is out.
+  const [pending, setPending] = useState<DirectorSettingsPatch | null>(null);
   const limitsMut = useMutation({
     mutationFn: (patch: DirectorSettingsPatch) => api.setDirectorLimits(boardId, patch),
     onSuccess: onStatus,
@@ -64,7 +67,12 @@ export function DirectorSettings({
       onError(e);
       void qc.invalidateQueries({ queryKey: queryKeys.director(boardId) });
     },
+    onSettled: () => setPending(null),
   });
+  const setLimits = (patch: DirectorSettingsPatch) => {
+    setPending(patch);
+    limitsMut.mutate(patch);
+  };
   const powerMut = useMutation({
     mutationFn: (action: "start" | "pause") =>
       action === "start" ? api.startDirector(boardId) : api.stopDirector(boardId, true),
@@ -82,7 +90,6 @@ export function DirectorSettings({
   const attach = attachCommand(boardId);
 
   const agent = agentMut.isPending ? agentMut.variables : director?.agent;
-  const pending = limitsMut.isPending ? limitsMut.variables : undefined;
   const workerHarness = pending?.worker_harness ?? limits.worker_harness ?? "";
   const forbid = pending?.forbid ?? limits.forbid;
   const operator = (pending?.mode ?? limits.mode) === "operator";
@@ -119,7 +126,7 @@ export function DirectorSettings({
               key={c.id || "director"}
               chosen={connected && workerHarness === c.id}
               disabled={!connected || limitsMut.isPending}
-              onClick={() => limitsMut.mutate({ worker_harness: c.id })}
+              onClick={() => setLimits({ worker_harness: c.id })}
             >
               {c.label}
             </Choice>
@@ -136,7 +143,7 @@ export function DirectorSettings({
               label={p.label}
               checked={mayAct(forbid, p.act)}
               disabled={!connected || limitsMut.isPending}
-              onChange={(on) => limitsMut.mutate({ forbid: withPermission(forbid, p.act, on) })}
+              onChange={(on) => setLimits({ forbid: withPermission(forbid, p.act, on) })}
             />
           ))}
           <Check
@@ -144,7 +151,7 @@ export function DirectorSettings({
             title="Operator mode: it fills worker slots from Ready without waiting to be asked. Applies when it next starts."
             checked={operator}
             disabled={!connected || limitsMut.isPending}
-            onChange={(on) => limitsMut.mutate({ mode: on ? "operator" : "interactive" })}
+            onChange={(on) => setLimits({ mode: on ? "operator" : "interactive" })}
           />
         </div>
       </fieldset>
@@ -173,7 +180,7 @@ export function DirectorSettings({
         max={WORKERS_MAX}
         saved={limits.max_sessions}
         disabled={!connected}
-        onCommit={(v) => limitsMut.mutate({ max_sessions: v })}
+        onCommit={(v) => setLimits({ max_sessions: v })}
         show={(v) => `${director?.workers?.length ?? 0} / ${v}`}
       />
       <LimitSlider
@@ -182,12 +189,12 @@ export function DirectorSettings({
         max={JOBS_MAX}
         saved={limits.max_jobs_per_hour}
         disabled={!connected}
-        onCommit={(v) => limitsMut.mutate({ max_jobs_per_hour: v })}
+        onCommit={(v) => setLimits({ max_jobs_per_hour: v })}
       />
       <AutocompactField
         saved={limits.autocompact_tokens}
         disabled={!connected}
-        onCommit={(v) => limitsMut.mutate({ autocompact_tokens: v })}
+        onCommit={(v) => setLimits({ autocompact_tokens: v })}
       />
 
       <Row title="Director" sub={pauseText(director)}>

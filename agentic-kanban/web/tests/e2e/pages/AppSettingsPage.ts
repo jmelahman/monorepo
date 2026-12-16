@@ -10,6 +10,9 @@ export class AppSettingsPage {
     testButton: Locator;
   };
 
+  readonly director: DirectorSection;
+  readonly terminal: TerminalSection;
+
   constructor(readonly page: Page) {
     const dialog = page.getByRole("dialog");
     this.dialog = dialog;
@@ -18,6 +21,14 @@ export class AppSettingsPage {
       checkboxes: dialog.getByRole("group").getByRole("checkbox"),
       testButton: dialog.getByRole("button", { name: "send test notification" }),
     };
+    this.director = new DirectorSection(page);
+    this.terminal = new TerminalSection(page);
+  }
+
+  // openFromStudio opens Settings from the Studio header that's already up.
+  async openFromStudio() {
+    await this.page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(this.dialog).toBeVisible();
   }
 
   async open() {
@@ -27,7 +38,9 @@ export class AppSettingsPage {
     await expect(this.dialog).toBeVisible();
   }
 
-  async openTab(name: "general" | "appearance" | "notifications" | "shortcuts") {
+  async openTab(
+    name: "director" | "general" | "terminal" | "appearance" | "notifications" | "shortcuts",
+  ) {
     await this.page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
   }
 
@@ -59,5 +72,79 @@ export class AppSettingsPage {
         }),
       )
       .toMatch(/\/sw\.js$/);
+  }
+}
+
+// Settings → Director.
+export class DirectorSection {
+  readonly root: Locator;
+  readonly brief: BriefEditor;
+  readonly attachCommand: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="director"]');
+    this.brief = new BriefEditor(page);
+    this.attachCommand = this.root.locator("[data-attach-command]");
+  }
+
+  // may is a "The director may" checkbox, such as "Land finished tickets" or
+  // "Run the board on its own".
+  may(label: string): Locator {
+    return this.root.getByRole("group", { name: "The director may" }).getByLabel(label);
+  }
+
+  workersRunOn(label: string): Locator {
+    return this.root.getByRole("button", { name: label, exact: true });
+  }
+
+  async openBrief() {
+    await this.root.getByRole("button", { name: /^(Edit|Write)$/ }).click();
+    await expect(this.brief.textarea).toBeVisible();
+  }
+}
+
+// The brief editor that opens over Settings.
+export class BriefEditor {
+  readonly dialog: Locator;
+  readonly textarea: Locator;
+
+  constructor(readonly page: Page) {
+    this.dialog = page.getByRole("dialog", { name: "Brief" });
+    this.textarea = this.dialog.getByRole("textbox", { name: "Brief" });
+  }
+
+  async write(text: string) {
+    await expect(this.textarea).toBeEnabled();
+    await this.textarea.fill(text);
+  }
+
+  async save() {
+    await this.dialog.getByRole("button", { name: "Save" }).click();
+    await expect(this.dialog).toBeHidden();
+  }
+}
+
+// Settings → Terminal.
+export class TerminalSection {
+  readonly root: Locator;
+  readonly fontFamily: Locator;
+  readonly fontSize: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="terminal"]');
+    this.fontFamily = this.root.getByLabel("Font family");
+    this.fontSize = this.root.getByLabel("Font size");
+  }
+
+  async setFontFamily(family: string) {
+    await this.fontFamily.fill(family);
+    await this.fontFamily.press("Enter");
+  }
+
+  // expectUIFont checks the UI chrome draws in the family's font stack.
+  async expectUIFont(pattern: RegExp) {
+    await expect
+      .poll(() => this.page.evaluate(() => getComputedStyle(document.body).fontFamily))
+      .toMatch(pattern);
   }
 }
