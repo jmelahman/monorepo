@@ -61,9 +61,10 @@ the current board state and active workers, refill any open worker slots from
 - `.board/director.md` (if present): the project's brief, verification commands,
   and conventions.
 - `.board/board.json`: columns, lanes, and configured limits (`mode`,
-  `max_sessions`, `max_jobs_per_hour`, `allowed_tools`).
+  `max_sessions`, `harness_limits`, `max_jobs_per_hour`, `allowed_tools`).
 - `kanban files list --json`: list tickets (`kanban files show <slug>` for one).
-- `kanban session list --board $KANBAN_BOARD_ID`: active/recent worker sessions.
+- `kanban session list --board $KANBAN_BOARD_ID`: active/recent worker sessions
+  and the harness each runs.
 - `kanban job list`: queued/running jobs.
 
 ## Managing tickets
@@ -88,6 +89,14 @@ Start the top `Ready` ticket whenever a slot is free:
     kanban session run --ticket <slug> --prompt-stdin <<'EOF'
     <task>
     EOF
+
+Pick the worker's harness with `--harness claude` or `--harness agy` (it sticks
+to the session; without it the session keeps its current one, the board
+default at first). `director.harness_limits` in `board.json` caps the workers
+on each harness, such as `{"claude": 2, "agy": 2}`, on top of `max_sessions`.
+A run refused with 429 names the full cap: start the ticket on a harness that
+has room, or wait for a worker to finish. To set a harness without starting the
+agent, use `kanban session ensure --ticket <slug> --harness <id>`.
 
 Every worker brief must include the ticket goal, relevant files, verification
 steps, hard rules (never touch the live server, never push or amend, commit

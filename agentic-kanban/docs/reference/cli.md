@@ -396,17 +396,17 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 
 | Command                          | Description |
 | -------------------------------- | ----------- |
-| `session ensure --ticket <id>`   | Creates the ticket's session if it has none. |
+| `session ensure --ticket <id or slug>` | Creates the ticket's session if it has none. A slug is looked up on `--board`. `--harness <id>` sets the session's harness before its agent starts. |
 | `session start <id>`             | Starts a session. |
 | `session stop <id>`              | Stops a session. |
 | `session restart <id>`           | Restarts a session. |
-| `session list`                   | Lists the board's sessions and whether each one's agent is running. |
-| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt, or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. The board's `max_sessions` budget caps how many agents run at once. |
+| `session list`                   | Lists the board's sessions, the harness each one runs, and whether its agent is running. |
+| `session run --ticket <slug> --prompt <text>` | Gives a ticket to a worker agent. It starts the ticket's session and its agent with the prompt, or types the prompt into the agent that's already running. `--prompt-stdin` reads the prompt from stdin. `--harness <id>` picks the agent, such as `claude` or `agy`, and keeps it for the session; without it the session keeps its current one. The board's `max_sessions` caps how many agents run at once and `harness_limits` how many run each harness: a full cap fails with 429 naming it. |
 | `session send <id> <text>`       | Types a message into the session's running agent and presses Enter. |
 | `session log <id> [-n 10]`       | Prints the last messages of the session's conversation (Claude Code only). |
 | `session screen <id> [--lines 40]` | Prints the bottom of the agent's terminal as plain text. |
 
-`ensure` and `run` take a ticket; the others take a session ID. `list` and `run` take `--board`, which defaults to `$KANBAN_BOARD_ID`.
+`ensure` and `run` take a ticket; the others take a session ID. `ensure`, `list` and `run` take `--board`, which defaults to `$KANBAN_BOARD_ID`. `ensure` treats a numeric `--ticket` as a ticket ID unless `--board` is given.
 
 ## `wait`
 

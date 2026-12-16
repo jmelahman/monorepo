@@ -127,7 +127,11 @@ The same stream for a single board, without `board_id`. When watching several bo
 
 ### `POST /api/tickets/{id}/session`
 
-Returns the ticket's session, creating it if needed. If the session's container has stopped since it started (after a reboot, for example), the session is marked `stopped`.
+Returns the ticket's session, creating it if needed. If the session's container has stopped since it started (after a reboot, for example), the session is marked `stopped`. An optional body `{ "harness": "<id>" }` sets the session's agent as `PUT /api/sessions/{id}/harness` does.
+
+### `POST /api/boards/{id}/session`
+
+The same for a ticket on the board named by slug or ID. Body: `{ "ticket": "<slug or id>", "harness": "<id>" }`, where `harness` is optional. Returns 404 for an unknown ticket.
 
 ### `POST /api/sessions/{id}/start`, `stop`, `restart`
 
@@ -171,11 +175,11 @@ Lists the session's forwarded ports.
 
 ### `GET /api/boards/{id}/sessions`
 
-Lists the board's sessions, each with `agent_running`.
+Lists the board's sessions, each with `agent_running` and `agent_harness`: the harness its running agent was started with, or else the one its agent would start with.
 
 ### `POST /api/boards/{id}/run`
 
-Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>" }`. It creates and starts the ticket's session if needed, then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 429 when the board already runs `max_sessions` agents.
+Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count.
 
 ### `POST /api/sessions/{id}/send`
 
