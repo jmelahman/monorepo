@@ -1,6 +1,12 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/api/client";
+import {
+  api,
+  type Board as BoardType,
+  type Lab,
+  type ProgressStill,
+  type QueueSummary,
+} from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ApiVersionBanner } from "@/components/ApiVersionBanner";
 import { AppSettings } from "@/components/AppSettings";
@@ -9,23 +15,25 @@ import { Board } from "@/components/Board";
 import { BoardSettings } from "@/components/BoardSettings";
 import { Button } from "@/components/Button";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
-import { DirectorDrawer, useInbox } from "@/components/DirectorDrawer";
+import { DirectorDrawer } from "@/components/DirectorDrawer";
 import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { LabsView } from "@/components/LabsView";
 import { Overview } from "@/components/Overview/Overview";
 import { PhoneStudio } from "@/components/PhoneStudio";
 import { ProgressView } from "@/components/ProgressView";
-import { Studio } from "@/components/Studio";
+import { Studio, type RevealRequest } from "@/components/Studio";
+import { queueTarget, type MainView } from "@/components/studio/shell";
+import { TopBar } from "@/components/studio/TopBar";
 import {
   directorBoard,
   directors,
   ignoreNotFound,
   projectBoardsFor,
+  projectLabel,
   readJSON,
   writeJSON,
 } from "@/components/studioHelpers";
-import { Tab } from "@/components/Tab";
 import { TerminalsRoot } from "@/components/TerminalsRoot";
 import { useAccent } from "@/hooks/useAccent";
 import { useBoardSubscription, type StreamStatus } from "@/hooks/useBoardSubscription";
@@ -40,6 +48,8 @@ import { activeTicketStore, openTicketRequestStore, useScalarStore } from "@/sto
 
 const VIEW_KEY = "app.view";
 const DIRECTOR_BOARD_KEY = "studio.director.board";
+const MAIN_VIEW_KEY = "studio.main";
+const PROJECT_KEY = "studio.project";
 const VIEWS = ["studio", "progress", "labs", "board", "overview"] as const;
 type AppView = (typeof VIEWS)[number];
 
@@ -86,8 +96,13 @@ export default function App() {
   const [chosenDirector, setChosenDirector] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
   );
-  const [selectedProject, setSelectedProject] = useState<string>("all");
-  const [waitingSignal, setWaitingSignal] = useState(0);
+  const [selectedProject, setSelectedProject] = useState<string>(() =>
+    readJSON(PROJECT_KEY, "all"),
+  );
+  const [mainView, setMainView] = useState<MainView>(() =>
+    readJSON<MainView>(MAIN_VIEW_KEY, "ticket") === "board" ? "board" : "ticket",
+  );
+  const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("closed");
   const [showStreamError, setShowStreamError] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -100,6 +115,8 @@ export default function App() {
   const devToolbarPrefs = useDevToolbarPrefs();
 
   useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosenDirector), [chosenDirector]);
+  useEffect(() => writeJSON(PROJECT_KEY, selectedProject), [selectedProject]);
+  useEffect(() => writeJSON(MAIN_VIEW_KEY, mainView), [mainView]);
 
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
   const withDirector = useMemo(() => directors(boards), [boards]);
@@ -161,8 +178,13 @@ export default function App() {
     return out;
   }, [projectBoards, labsQueries, progressQueries, activeProjectFilter]);
 
-  const inboxQ = useInbox(director?.id ?? 0, view === "studio");
-  const waitingCount = director ? (inboxQ.data?.length ?? 0) : 0;
+  const projectOptions = useMemo(
+    () => projectBoards.map((b) => ({ id: String(b.id), label: projectLabel(b, director) })),
+    [projectBoards, director],
+  );
+  // The chip reads the filtered project's queue, else the director board's.
+  const queueBoardId =
+    activeProjectFilter !== "all" ? Number(activeProjectFilter) : (director?.id ?? null);
 
   const onBoardCreated = (b: { id: number }) => {
     qc.invalidateQueries({ queryKey: queryKeys.boards });
@@ -231,9 +253,11 @@ export default function App() {
 
   useBoardSubscription(effectiveView === "board" ? activeId : null, setStreamStatus);
 
-  const handleGoWaiting = () => {
+  useShortcut("app.refresh", () => void qc.invalidateQueries());
+
+  const handleQueueOpen = (summary: QueueSummary | null) => {
     setView("studio");
-    setWaitingSignal((n) => n + 1);
+    setReveal((prev) => ({ seq: (prev?.seq ?? 0) + 1, target: queueTarget(summary) }));
   };
 
   if (isMobile && effectiveView !== "board" && effectiveView !== "overview") {
@@ -254,25 +278,22 @@ export default function App() {
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">
-      <header className="flex shrink-0 items-center gap-[22px] border-b border-border bg-bg px-5">
-        <nav aria-label="Views" className="flex gap-[22px]">
-          <Tab
-            active={effectiveView === "studio"}
-            onClick={() => setView("studio")}
-            label="Studio"
-          />
-          <Tab
-            active={effectiveView === "progress"}
-            onClick={() => setView("progress")}
-            label="Progress"
-          />
-          <Tab active={effectiveView === "labs"} onClick={() => setView("labs")} label="Labs" />
-        </nav>
-
+      <TopBar
+        view={effectiveView}
+        onView={setView}
+        mainView={mainView}
+        onMainView={setMainView}
+        projects={projectOptions}
+        selectedProject={activeProjectFilter}
+        onSelectProject={setSelectedProject}
+        queueBoardId={queueBoardId}
+        onQueueOpen={handleQueueOpen}
+        onOpenSettings={() => setShowAppSettings(true)}
+      >
         {effectiveView === "board" && (
           <select
             aria-label="Board"
-            className="h-7 min-w-0 max-w-[30vw] cursor-pointer border border-border-strong bg-surface px-2 text-xs text-fg"
+            className="h-8 min-w-0 max-w-[30vw] cursor-pointer border border-border-strong bg-surface px-2 text-xs text-fg"
             value={activeId ?? ""}
             onChange={(e) => setActiveId(e.target.value ? Number(e.target.value) : null)}
           >
@@ -284,28 +305,7 @@ export default function App() {
             ))}
           </select>
         )}
-
-        <span className="ml-auto flex items-center gap-5">
-          <button
-            type="button"
-            onClick={handleGoWaiting}
-            className={
-              waitingCount > 0
-                ? "border border-accent-500/40 bg-accent-500/15 px-2 py-0.5 font-mono text-[12px] font-medium text-accent-500 hover:bg-accent-500/25"
-                : "font-mono text-[12px] text-fg-muted hover:text-fg"
-            }
-          >
-            {waitingCount > 0 ? `${waitingCount} waiting` : "Nothing waiting"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAppSettings(true)}
-            className="font-mono text-[12px] text-fg-muted hover:text-fg"
-          >
-            Settings
-          </button>
-        </span>
-      </header>
+      </TopBar>
 
       <ApiVersionBanner />
 
@@ -325,7 +325,9 @@ export default function App() {
             onChooseDirector={setChosenDirector}
             selectedProject={activeProjectFilter}
             onSelectProject={setSelectedProject}
-            waitingSignal={waitingSignal}
+            mainView={mainView}
+            onMainViewChange={setMainView}
+            reveal={reveal}
           />
         ) : effectiveView === "progress" ? (
           <div className="h-full overflow-y-auto">

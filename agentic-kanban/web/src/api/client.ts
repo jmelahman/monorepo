@@ -223,6 +223,35 @@ export type DirectorJob = {
   started_at?: string;
 };
 
+// QueueWorker is one worker session counted in a board's queue summary.
+export type QueueWorker = {
+  session_id: number;
+  ticket_id: number;
+  slug: string;
+  title: string;
+  activity: string;
+  idle_seconds?: number;
+};
+
+// QueueSummary is GET /api/boards/{id}/queue: whether the board's work queue
+// is running, stalled or idle, and why.
+export type QueueSummary = {
+  board_id: number;
+  state: "running" | "stalled" | "idle" | string;
+  reason?: string;
+  running_workers: number;
+  waiting_workers: number;
+  active_workers: number;
+  slots: number;
+  ready_count: number;
+  doing_count: number;
+  director_running: boolean;
+  director_paused: boolean;
+  director_waiting: boolean;
+  stalled_session?: QueueWorker;
+  workers: QueueWorker[];
+};
+
 // Turn is one message of an agent's conversation.
 export type Turn = { role: "user" | "assistant" | string; text: string };
 
@@ -431,6 +460,7 @@ export const api = {
     request<void>(`/api/tickets/${id}/unarchive`, { method: "POST" }),
   listArchivedTickets: (boardId: number) => request<Ticket[]>(`/api/boards/${boardId}/archived`),
   director: (boardId: number) => request<DirectorStatus>(`/api/boards/${boardId}/director`),
+  queue: (boardId: number) => request<QueueSummary>(`/api/boards/${boardId}/queue`),
   setDirectorAgent: (boardId: number, agent: DirectorAgent) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/agent`, {
       method: "POST",

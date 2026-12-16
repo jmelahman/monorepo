@@ -1,10 +1,16 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-// Page objects for the studio (`web/src/components/Studio.tsx`) and its
-// director pane (`DirectorDrawer.tsx`), plus the phone's director view
+// Page objects for the studio (`web/src/components/Studio.tsx`), its top bar
+// and director dock (`components/studio/`), plus the phone's director view
 // (`PhoneStudio.tsx`).
 
-const DIRECTOR_KEYS = ["studio.director.maximized", "studio.active"];
+const STUDIO_KEYS = [
+  "studio.director.fullscreen",
+  "studio.director.hidden",
+  "studio.director.height",
+  "studio.active",
+  "studio.main",
+];
 
 // Opens the studio on the given board's director, once per page session so a
 // reload keeps whatever the test changed.
@@ -17,17 +23,21 @@ async function primeStudio(page: Page, directorBoardId: number) {
       localStorage.setItem("studio.director.board", JSON.stringify(id));
       for (const k of keys) localStorage.removeItem(k);
     },
-    { id: directorBoardId, keys: DIRECTOR_KEYS },
+    { id: directorBoardId, keys: STUDIO_KEYS },
   );
 }
 
 export class StudioPage {
   readonly director: DirectorPane;
+  readonly topBar: TopBar;
   readonly overview: Locator;
+  readonly boardView: Locator;
 
   constructor(readonly page: Page) {
     this.director = new DirectorPane(page);
+    this.topBar = new TopBar(page);
     this.overview = page.getByRole("navigation", { name: "Overview" });
+    this.boardView = page.getByRole("region", { name: "Board" });
   }
 
   async goto(directorBoardId: number) {
@@ -36,9 +46,41 @@ export class StudioPage {
     await expect(this.director.root).toBeVisible();
   }
 
+  // reload waits for the dock or, when it's hidden, its folded bar.
   async reload() {
     await this.page.reload();
-    await expect(this.director.root).toBeVisible();
+    await expect(this.director.root.or(this.director.folded)).toBeVisible();
+  }
+}
+
+export class TopBar {
+  readonly root: Locator;
+  readonly queueChip: Locator;
+  readonly boardSwitch: Locator;
+  readonly ticketSwitch: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.getByRole("banner");
+    this.queueChip = this.root.locator("[data-queue-state]");
+    const mainView = this.root.getByRole("group", { name: "Main view" });
+    this.boardSwitch = mainView.getByRole("button", { name: "Board" });
+    this.ticketSwitch = mainView.getByRole("button", { name: "Ticket" });
+  }
+
+  async toggleMainViewByKey() {
+    await this.page.keyboard.press("Control+Shift+B");
+  }
+
+  async expectMainView(view: "board" | "ticket") {
+    await expect(view === "board" ? this.boardSwitch : this.ticketSwitch).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  }
+
+  async expectQueue(state: "running" | "stalled" | "idle", label: string) {
+    await expect(this.queueChip).toHaveAttribute("data-queue-state", state);
+    await expect(this.queueChip).toHaveText(label);
   }
 }
 
@@ -46,15 +88,20 @@ export class DirectorPane {
   readonly root: Locator;
   readonly terminal: Locator;
   readonly title: Locator;
-  readonly maximizeButton: Locator;
-  readonly restoreButton: Locator;
+  readonly fullscreenButton: Locator;
+  readonly hideButton: Locator;
+  readonly divider: Locator;
+  // folded is the thin bar the dock becomes when hidden.
+  readonly folded: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.getByRole("complementary", { name: "Director" });
     this.terminal = this.root.locator('[data-terminal="true"]');
     this.title = this.root.getByText("Director", { exact: true });
-    this.maximizeButton = this.root.getByRole("button", { name: "Maximize director pane" });
-    this.restoreButton = this.root.getByRole("button", { name: "Restore director pane" });
+    this.fullscreenButton = this.root.getByRole("button", { name: /^(Fullscreen|Restore)$/ });
+    this.hideButton = this.root.getByRole("button", { name: "Hide" });
+    this.divider = this.root.locator("[data-dock-divider]");
+    this.folded = page.getByRole("button", { name: "Show the director" });
   }
 
   question(slug: string): Locator {
@@ -71,9 +118,36 @@ export class DirectorPane {
   }
 
   async toggleFullscreenByButton() {
-    await (
-      (await this.restoreButton.isVisible()) ? this.restoreButton : this.maximizeButton
-    ).click();
+    await this.fullscreenButton.click();
+  }
+
+  async hideByButton() {
+    await this.hideButton.click();
+  }
+
+  async toggleHiddenByKey() {
+    await this.page.keyboard.press("Control+Shift+D");
+  }
+
+  async expectHidden(hidden: boolean) {
+    await expect(hidden ? this.folded : this.root).toBeVisible();
+    await expect(hidden ? this.root : this.folded).toBeHidden();
+  }
+
+  // dragDividerBy moves the divider dy pixels (negative is up, a taller dock).
+  async dragDividerBy(dy: number) {
+    const box = (await this.divider.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await this.page.mouse.move(x, y);
+    await this.page.mouse.down();
+    await this.page.mouse.move(x, y + dy / 2);
+    await this.page.mouse.move(x, y + dy);
+    await this.page.mouse.up();
+  }
+
+  async height(): Promise<number> {
+    return Math.round((await this.root.boundingBox())?.height ?? 0);
   }
 
   async toggleFullscreenByKey() {
@@ -92,7 +166,8 @@ export class DirectorPane {
   }
 
   async expectFullscreen(on: boolean) {
-    await expect(on ? this.restoreButton : this.maximizeButton).toBeVisible();
+    await expect(this.fullscreenButton).toHaveAttribute("aria-pressed", String(on));
+    await expect(this.fullscreenButton).toHaveText(on ? "Restore" : "Fullscreen");
   }
 }
 

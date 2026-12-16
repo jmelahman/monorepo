@@ -1,15 +1,16 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Board } from "@/api/client";
+import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { formatBinding } from "@/keys/serialize";
-import { getBinding } from "@/keys/storage";
 import { useShortcut } from "@/keys/useShortcut";
 import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
-import { DirectorPanel, useInbox } from "./DirectorDrawer";
+import { useInbox } from "./DirectorDrawer";
 import { Overview } from "./Overview/Overview";
 import { SessionView } from "./SessionView";
+import { BoardPlaceholder } from "./studio/BoardPlaceholder";
+import { DirectorDock } from "./studio/DirectorDock";
+import type { MainView } from "./studio/shell";
 import {
   directorBoard,
   directors,
@@ -22,40 +23,33 @@ import {
 import { StudioOverview } from "./StudioOverview";
 
 const DIRECTOR_BOARD_KEY = "studio.director.board";
-const DIRECTOR_MAXIMIZED_KEY = "studio.director.maximized";
+const DIRECTOR_FULLSCREEN_KEY = "studio.director.fullscreen";
+const DIRECTOR_HIDDEN_KEY = "studio.director.hidden";
 const ACTIVE_KEY = "studio.active";
-const DOCK_KEY = "studio.ticket.dock";
 
 type Active = { boardId: number; ticketId: number };
-type DockMode = "right" | "below";
 
-// Studio is the main desktop view in three panels: overview on the left,
-// director always shown in the centre, and the selected ticket on the right
-// (or docked below the director).
-export function Studio({
-  chosenDirector,
-  onChooseDirector,
-  selectedProject,
-  onSelectProject,
-  waitingSignal = 0,
-}: {
+// RevealRequest asks the Studio to bring work into view (the queue chip):
+// open target's ticket, else the first waiting question. seq makes each
+// click a new request.
+export type RevealRequest = { seq: number; target: Active | null };
+
+type StudioProps = {
   chosenDirector?: number | null;
   onChooseDirector?: (id: number | null) => void;
   selectedProject?: string;
   onSelectProject?: (project: string) => void;
-  waitingSignal?: number;
-} = {}) {
+  mainView?: MainView;
+  onMainViewChange?: (view: MainView) => void;
+  reveal?: RevealRequest | null;
+};
+
+// Studio is the main desktop view: the main area (the Board view, or the
+// overview sidebar and the open ticket) above the full-width director dock.
+export function Studio(props: StudioProps = {}) {
   const isMobile = useMediaQuery("(max-width: 639px)");
   if (isMobile) return <Overview />;
-  return (
-    <DesktopStudio
-      chosenDirector={chosenDirector}
-      onChooseDirector={onChooseDirector}
-      selectedProject={selectedProject}
-      onSelectProject={onSelectProject}
-      waitingSignal={waitingSignal}
-    />
-  );
+  return <DesktopStudio {...props} />;
 }
 
 function DesktopStudio({
@@ -63,17 +57,22 @@ function DesktopStudio({
   onChooseDirector,
   selectedProject,
   onSelectProject,
-  waitingSignal,
-}: {
-  chosenDirector?: number | null;
-  onChooseDirector?: (id: number | null) => void;
-  selectedProject?: string;
-  onSelectProject?: (project: string) => void;
-  waitingSignal: number;
-}) {
+  mainView: controlledMainView,
+  onMainViewChange,
+  reveal,
+}: StudioProps) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
-  const [dirMaximized, setDirMaximized] = useState(() => readJSON(DIRECTOR_MAXIMIZED_KEY, false));
-  const [dock, setDock] = useState<DockMode>(() => readJSON<DockMode>(DOCK_KEY, "right"));
+  const [fullscreen, setFullscreen] = useState(() => readJSON(DIRECTOR_FULLSCREEN_KEY, false));
+  const [hidden, setHidden] = useState(() => readJSON(DIRECTOR_HIDDEN_KEY, false));
+  const [localMainView, setLocalMainView] = useState<MainView>("ticket");
+  const mainView = controlledMainView ?? localMainView;
+  const setMainView = useCallback(
+    (v: MainView) => {
+      setLocalMainView(v);
+      onMainViewChange?.(v);
+    },
+    [onMainViewChange],
+  );
   const [localChosen, setLocalChosen] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
   );
@@ -91,9 +90,9 @@ function DesktopStudio({
   } | null>(null);
 
   useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosen), [chosen]);
-  useEffect(() => writeJSON(DIRECTOR_MAXIMIZED_KEY, dirMaximized), [dirMaximized]);
+  useEffect(() => writeJSON(DIRECTOR_FULLSCREEN_KEY, fullscreen), [fullscreen]);
+  useEffect(() => writeJSON(DIRECTOR_HIDDEN_KEY, hidden), [hidden]);
   useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
-  useEffect(() => writeJSON(DOCK_KEY, dock), [dock]);
 
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
   const withDirector = useMemo(() => directors(boards), [boards]);
@@ -140,10 +139,13 @@ function DesktopStudio({
     [projectBoards, structures],
   );
 
+  // Opening a ticket shows it: the Ticket view, with the director out of
+  // fullscreen so the pane is visible.
   const selectTicket = useCallback(
     (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => {
       setActive({ boardId, ticketId });
-      setDirMaximized(false);
+      setFullscreen(false);
+      setMainView("ticket");
       if (opts?.tab) {
         setRequestedTab((prev) => ({
           ticketId,
@@ -153,7 +155,7 @@ function DesktopStudio({
         }));
       }
     },
-    [],
+    [setMainView],
   );
 
   const focusTicketBySlug = useCallback(
@@ -166,219 +168,132 @@ function DesktopStudio({
     [findTicketBySlug, selectTicket],
   );
 
-  // Header "N waiting" button restores the layout and selects the first waiting ticket.
+  // The queue chip brings the director back and opens the stalled worker's
+  // ticket, or the first waiting question.
   useEffect(() => {
-    if (waitingSignal <= 0) return;
-    setDirMaximized(false);
-    const first = inbox[0];
-    if (first) {
-      focusTicketBySlug(first.slug, { tab: "info", openLab: false });
+    if (!reveal) return;
+    setFullscreen(false);
+    setHidden(false);
+    if (reveal.target) {
+      selectTicket(reveal.target.boardId, reveal.target.ticketId);
+    } else if (inbox[0]) {
+      focusTicketBySlug(inbox[0].slug, { tab: "info", openLab: false });
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [waitingSignal]);
+  }, [reveal?.seq]);
 
   // A tapped notification asks for a ticket.
   const openRequest = useScalarStore(openTicketRequestStore);
   useEffect(() => {
     if (!openRequest) return;
-    setActive(openRequest);
-    setDirMaximized(false);
+    selectTicket(openRequest.boardId, openRequest.ticketId);
     openTicketRequestStore.set(null);
-  }, [openRequest]);
+  }, [openRequest, selectTicket]);
 
-  useShortcut("director.fullscreen", () => setDirMaximized((v) => !v), {
-    enabled: Boolean(director),
-  });
+  const hasDirector = Boolean(director);
+  useShortcut(
+    "director.fullscreen",
+    () => {
+      setHidden(false);
+      setFullscreen((v) => !v);
+    },
+    { enabled: hasDirector },
+  );
+  useShortcut(
+    "director.hide",
+    () => {
+      setFullscreen(false);
+      setHidden((v) => !v);
+    },
+    { enabled: hasDirector },
+  );
+  useShortcut("studio.mainView", () => setMainView(mainView === "board" ? "ticket" : "board"));
+  useShortcut("studio.closeTicket", () => setActive(null));
+
+  const isFullscreen = hasDirector && fullscreen && !hidden;
 
   // Escape leaves fullscreen, except from inside a terminal: there it belongs
   // to the agent (Claude Code interrupts on Escape).
   useEffect(() => {
-    if (!dirMaximized) return;
+    if (!isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector('[role="dialog"]')) return;
       if (e.target instanceof Element && e.target.closest('[data-terminal="true"]')) return;
-      setDirMaximized(false);
+      setFullscreen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dirMaximized]);
+  }, [isFullscreen]);
 
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
   const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
-  const isDockedRight = dock === "right";
-  const isDirMaximized = Boolean(director && dirMaximized);
 
   return (
-    <div className="flex h-full min-w-0 bg-bg">
-      <nav
-        aria-label="Overview"
-        className={`flex min-h-0 flex-col bg-bg ${
-          isDirMaximized
-            ? "hidden"
-            : director || (shown && isDockedRight)
-              ? "w-[320px] shrink-0 border-r border-border"
-              : "min-w-0 flex-1"
-        }`}
-      >
-        <StudioOverview
-          boards={projectBoards}
-          director={director}
-          selectedProject={selectedProject}
-          onSelectProject={onSelectProject}
-          waitingSlugs={waitingSlugs}
-          selectedTicketId={shown?.ticketId ?? null}
-          onSelectTicket={selectTicket}
-        />
-      </nav>
-
-      {(director || shown) && (
-        <div
-          className={`flex min-h-0 min-w-0 flex-1 ${
-            isDockedRight || isDirMaximized ? "flex-row" : "flex-col"
-          }`}
-        >
-          {director && (
-            <DirectorColumn
-              director={director}
-              withDirector={withDirector}
-              maximized={isDirMaximized}
-              onMaximizedChange={setDirMaximized}
-              onChoose={setChosen}
-              onFocusTicket={focusTicketBySlug}
-              hasLabs={hasAnyLabs}
-            />
-          )}
-
-          {shown && (
-            <section
-              aria-label="Ticket"
-              className={`min-h-0 min-w-0 flex-col bg-bg ${
-                isDirMaximized
-                  ? "hidden"
-                  : !director
-                    ? "flex flex-1"
-                    : isDockedRight
-                      ? "flex w-[40vw] max-w-[55%] min-w-[360px] shrink-0 border-l border-border"
-                      : "flex h-[42%] min-h-[260px] shrink-0 border-t border-border"
-              }`}
-            >
-              <TicketPane
-                key={`${shown.boardId}:${shown.ticketId}`}
-                boardId={shown.boardId}
-                ticketId={shown.ticketId}
-                projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
-                waitingSlugs={waitingSlugs}
-                directorBoardId={director?.id}
-                requestedTab={
-                  requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
-                }
-                dock={dock}
-                onToggleDock={() => setDock((d) => (d === "right" ? "below" : "right"))}
-                onClose={() => setActive(null)}
-              />
-            </section>
+    <div className="flex h-full min-w-0 flex-col bg-bg">
+      {!isFullscreen && (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {mainView === "board" ? (
+            <BoardPlaceholder onShowTickets={() => setMainView("ticket")} />
+          ) : (
+            <>
+              <nav
+                aria-label="Overview"
+                className="flex min-h-0 w-[320px] shrink-0 flex-col border-r border-border bg-bg"
+              >
+                <StudioOverview
+                  boards={projectBoards}
+                  director={director}
+                  selectedProject={selectedProject}
+                  onSelectProject={onSelectProject}
+                  waitingSlugs={waitingSlugs}
+                  selectedTicketId={shown?.ticketId ?? null}
+                  onSelectTicket={selectTicket}
+                />
+              </nav>
+              <section aria-label="Ticket" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+                {shown ? (
+                  <TicketPane
+                    key={`${shown.boardId}:${shown.ticketId}`}
+                    boardId={shown.boardId}
+                    ticketId={shown.ticketId}
+                    projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
+                    waitingSlugs={waitingSlugs}
+                    directorBoardId={director?.id}
+                    requestedTab={
+                      requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
+                    }
+                    onClose={() => setActive(null)}
+                  />
+                ) : (
+                  <p className="m-auto font-mono text-[13px] text-fg-dim">
+                    Select a ticket from the overview
+                  </p>
+                )}
+              </section>
+            </>
           )}
         </div>
       )}
+
+      {director && (
+        <DirectorDock
+          director={director}
+          withDirector={withDirector}
+          onChoose={setChosen}
+          hidden={hidden}
+          onHiddenChange={(h) => {
+            setHidden(h);
+            if (h) setFullscreen(false);
+          }}
+          fullscreen={isFullscreen}
+          onFullscreenChange={setFullscreen}
+          onFocusTicket={focusTicketBySlug}
+          hasLabs={hasAnyLabs}
+        />
+      )}
     </div>
-  );
-}
-
-// DirectorColumn owns the centre director pane.
-function DirectorColumn({
-  director,
-  withDirector,
-  maximized,
-  onMaximizedChange,
-  onChoose,
-  onFocusTicket,
-  hasLabs,
-}: {
-  director: Board;
-  withDirector: Board[];
-  maximized: boolean;
-  onMaximizedChange: (maximized: boolean) => void;
-  onChoose: (id: number) => void;
-  onFocusTicket: (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => void;
-  hasLabs: boolean;
-}) {
-  const waiting = useInbox(director.id, true).data?.length ?? 0;
-  const [copied, setCopied] = useState(false);
-  const attachCmd = `kanban director attach --board ${director.id}`;
-  const fullscreenKey = getBinding("director.fullscreen");
-  const fullscreenTitle = maximized ? "Leave fullscreen" : "Fullscreen";
-
-  const copyAttachCmd = () => {
-    void navigator.clipboard?.writeText(attachCmd).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
-  };
-
-  useEffect(() => {
-    const base = document.title.replace(/^\(\d+\) /, "");
-    document.title = waiting > 0 ? `(${waiting}) ${base}` : base;
-    return () => {
-      document.title = base;
-    };
-  }, [waiting]);
-
-  return (
-    <aside aria-label="Director" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
-      <div className="flex h-[44px] shrink-0 items-center gap-2 border-b border-border px-4">
-        <span className="shrink-0 font-mono text-[12px] uppercase tracking-[0.08em] text-fg">
-          Director
-        </span>
-        {withDirector.length > 1 && (
-          <select
-            aria-label="Whose director"
-            className="h-7 min-w-0 cursor-pointer border border-border-strong bg-surface px-2 font-mono text-[11px] text-fg"
-            value={director.id}
-            onChange={(e) => onChoose(Number(e.target.value))}
-          >
-            {withDirector.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <div className="ml-auto flex min-w-0 items-center gap-2">
-          <div className="flex min-w-0 items-center border border-border bg-surface">
-            <code
-              title={attachCmd}
-              className="max-w-[280px] truncate px-2 py-0.5 font-mono text-[11px] text-fg-muted"
-            >
-              {attachCmd}
-            </code>
-            <button
-              type="button"
-              onClick={copyAttachCmd}
-              aria-label="Copy director attach command"
-              className="shrink-0 border-l border-border px-2 py-0.5 font-mono text-[11px] text-fg-muted hover:bg-surface-2 hover:text-fg"
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <button
-            type="button"
-            aria-label={maximized ? "Restore director pane" : "Maximize director pane"}
-            title={
-              fullscreenKey
-                ? `${fullscreenTitle} (${formatBinding(fullscreenKey)})`
-                : fullscreenTitle
-            }
-            className="shrink-0 font-mono text-[12px] text-fg-muted hover:text-fg"
-            onClick={() => onMaximizedChange(!maximized)}
-          >
-            {maximized ? "Restore" : "Maximize"}
-          </button>
-        </div>
-      </div>
-      <DirectorPanel boardId={director.id} onFocusTicket={onFocusTicket} hasLabs={hasLabs} />
-    </aside>
   );
 }
 
@@ -389,8 +304,6 @@ function TicketPane({
   waitingSlugs,
   directorBoardId,
   requestedTab,
-  dock,
-  onToggleDock,
   onClose,
 }: {
   boardId: number;
@@ -399,8 +312,6 @@ function TicketPane({
   waitingSlugs: ReadonlySet<string>;
   directorBoardId?: number;
   requestedTab: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
-  dock: DockMode;
-  onToggleDock: () => void;
   onClose: () => void;
 }) {
   const boardQ = useQuery({
@@ -434,15 +345,6 @@ function TicketPane({
       asking={asking}
       directorBoardId={directorBoardId}
       requestedTab={requestedTab}
-      headerExtras={
-        <button
-          type="button"
-          onClick={onToggleDock}
-          className="font-mono text-[12px] text-fg-muted hover:text-fg"
-        >
-          {dock === "right" ? "Dock below" : "Dock right"}
-        </button>
-      }
     />
   );
 }

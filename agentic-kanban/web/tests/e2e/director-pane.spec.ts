@@ -1,12 +1,14 @@
 import { test as base, expect } from "@playwright/test";
 import { rm } from "node:fs/promises";
 import { api, type Board } from "./fixtures/api";
-import { askUser, createDirectorRepo, standInDirector } from "./fixtures/director";
+import { askUser, createDirectorRepo, stalledQueue, standInDirector } from "./fixtures/director";
 import { mountRootFromConfig } from "./fixtures/seed";
 import { PhoneDirector, StudioPage } from "./pages/StudioPage";
 
-// The director pane: typing survives the director's updates, fullscreen is a
-// remembered toggle, and the phone's composer grows to fit long messages.
+// The director dock and the Studio shell around it: typing survives the
+// director's updates; fullscreen, hide, the divider's height and the
+// BOARD | TICKET switch are remembered; the queue chip reports a stall; and
+// the phone's composer grows to fit long messages.
 
 const test = base.extend<{ directorBoard: { board: Board; repo: string } }>({
   directorBoard: async ({}, use, testInfo) => {
@@ -79,6 +81,90 @@ test.describe("Director pane", () => {
     await studio.director.expectFullscreen(true);
     await studio.director.toggleFullscreenByButton();
     await studio.director.expectFullscreen(false);
+  });
+
+  test("hide folds the dock to a bar, by button and by key, and survives reload", async ({
+    page,
+    directorBoard: { board },
+  }) => {
+    await standInDirector(page, board.id);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    await studio.director.expectHidden(false);
+
+    await studio.director.hideByButton();
+    await studio.director.expectHidden(true);
+    await expect(studio.director.folded).toContainText("Running");
+    await studio.reload();
+    await studio.director.expectHidden(true);
+
+    await studio.director.toggleHiddenByKey();
+    await studio.director.expectHidden(false);
+    await studio.director.toggleHiddenByKey();
+    await studio.director.expectHidden(true);
+    await studio.director.folded.click();
+    await studio.director.expectHidden(false);
+
+    // Hiding leaves fullscreen, so showing again restores the split.
+    await studio.director.toggleFullscreenByKey();
+    await studio.director.expectFullscreen(true);
+    await studio.director.toggleHiddenByKey();
+    await studio.director.expectHidden(true);
+    await expect(studio.overview).toBeVisible();
+    await studio.director.toggleHiddenByKey();
+    await studio.director.expectFullscreen(false);
+  });
+
+  test("the divider's height survives a reload", async ({ page, directorBoard: { board } }) => {
+    await standInDirector(page, board.id);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    const before = await studio.director.height();
+
+    await studio.director.dragDividerBy(-150);
+    await expect.poll(() => studio.director.height()).toBeGreaterThan(before + 140);
+    const dragged = await studio.director.height();
+
+    await studio.reload();
+    await expect.poll(() => studio.director.height()).toBe(dragged);
+  });
+
+  test("BOARD | TICKET switches the main area and is remembered", async ({
+    page,
+    directorBoard: { board },
+  }) => {
+    await standInDirector(page, board.id);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    await studio.topBar.expectMainView("ticket");
+    await expect(studio.overview).toBeVisible();
+
+    await studio.topBar.toggleMainViewByKey();
+    await studio.topBar.expectMainView("board");
+    await expect(studio.boardView).toBeVisible();
+    await expect(studio.overview).toBeHidden();
+    await studio.reload();
+    await studio.topBar.expectMainView("board");
+
+    await studio.topBar.ticketSwitch.click();
+    await studio.topBar.expectMainView("ticket");
+    await expect(studio.overview).toBeVisible();
+  });
+
+  test("the queue chip shows a stalled queue and brings back a hidden director", async ({
+    page,
+    directorBoard: { board },
+  }) => {
+    await standInDirector(page, board.id);
+    await stalledQueue(page, board.id, 3);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    await studio.topBar.expectQueue("stalled", "● STALLED · director not running · READY 3");
+
+    await studio.director.hideByButton();
+    await studio.director.expectHidden(true);
+    await studio.topBar.queueChip.click();
+    await studio.director.expectHidden(false);
   });
 
   test("the phone composer keeps focus through updates and grows for a long message", async ({

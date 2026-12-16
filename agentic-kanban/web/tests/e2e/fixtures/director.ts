@@ -108,3 +108,27 @@ export async function askUser(repo: string, slug: string, question: string, opti
     }),
   );
 }
+
+// stalledQueue answers the board's queue poll with a stalled queue, the way
+// the server reports a director that isn't running while tickets are Ready.
+export async function stalledQueue(page: Page, boardId: number, readyCount: number) {
+  await page.route(`**/api/boards/${boardId}/queue`, (route) =>
+    route.fulfill({
+      json: {
+        board_id: boardId,
+        state: "stalled",
+        reason: "director not running",
+        running_workers: 0,
+        waiting_workers: 0,
+        active_workers: 0,
+        slots: 2,
+        ready_count: readyCount,
+        doing_count: 0,
+        director_running: false,
+        director_paused: false,
+        director_waiting: false,
+        workers: [],
+      },
+    }),
+  );
+}
