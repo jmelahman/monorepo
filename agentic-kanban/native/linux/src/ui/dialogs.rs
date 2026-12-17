@@ -302,7 +302,7 @@ pub fn build_settings_overlay() -> SettingsOverlay {
 
     let panel = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .width_request(540)
+        .width_request(600)
         .spacing(12)
         .css_classes(["modal-panel"])
         .build();
@@ -390,6 +390,8 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .css_classes(["text-error", "mono"])
         .visible(false)
         .halign(gtk4::Align::Start)
+        .wrap(true)
+        .xalign(0.0)
         .build();
 
     let footer = gtk4::Box::builder()

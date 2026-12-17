@@ -199,10 +199,17 @@ pub fn build_brief_editor() -> BriefEditor {
 }
 
 /// A row of buttons where one is chosen, like the mockup's segmented picks.
-fn choice_row(labels: &[&str]) -> (gtk4::Box, Vec<gtk4::Button>) {
-    let row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+/// It wraps rather than widening the Settings panel when space is tight.
+fn choice_row(labels: &[&str]) -> (gtk4::FlowBox, Vec<gtk4::Button>) {
+    let row = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(false)
+        .min_children_per_line(1)
+        .max_children_per_line(labels.len().max(1) as u32)
+        .column_spacing(8)
+        .row_spacing(8)
+        .halign(gtk4::Align::Start)
+        .css_classes(["settings-choice-row"])
         .build();
     let btns = labels
         .iter()
@@ -210,6 +217,7 @@ fn choice_row(labels: &[&str]) -> (gtk4::Box, Vec<gtk4::Button>) {
             let b = gtk4::Button::builder()
                 .label(*l)
                 .css_classes(["studio-btn"])
+                .halign(gtk4::Align::Start)
                 .build();
             row.append(&b);
             b
@@ -261,17 +269,13 @@ impl StudioWindow {
     pub(super) fn build_director_settings(self: &Rc<Self>) {
         let container = &self.settings.director_box;
 
-        let head = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(10)
-            .build();
         let board_label = gtk4::Label::builder()
             .css_classes(["text-dim", "mono", "settings-board-name"])
             .halign(gtk4::Align::Start)
             .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .visible(false)
             .build();
-        head.append(&board_label);
-        container.append(&head);
+        container.append(&board_label);
 
         // Director runs on
         let (driver_row, driver_btns) =
@@ -720,6 +724,8 @@ impl StudioWindow {
         p.syncing.set(true);
 
         p.board_label.set_text(board_name.as_deref().unwrap_or(""));
+        p.board_label
+            .set_visible(board_name.as_deref().is_some_and(|name| !name.is_empty()));
         let agent = status.as_ref().map(DirectorStatus::agent_label);
         set_chosen(
             &p.driver_btns,

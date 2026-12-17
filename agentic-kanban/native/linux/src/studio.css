@@ -1017,6 +1017,10 @@ separator {
   border-bottom-color: @studio_accent;
 }
 
+.settings-choice-row > flowboxchild {
+  padding: 0;
+}
+
 /* Settings overlay: Terminal section */
 .settings-section {
   border-top: 1px solid #262626;
