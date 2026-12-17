@@ -176,13 +176,10 @@ func TestAutoReviewLGTMRoundOne(t *testing.T) {
 	input := filepath.Join(a.e.dir, "review-input.txt")
 	started := filepath.Join(a.e.dir, "review-started")
 	release := filepath.Join(a.e.dir, "review-release")
-	t.Setenv("REVIEW_INPUT", input)
-	t.Setenv("REVIEW_STARTED", started)
-	t.Setenv("REVIEW_RELEASE", release)
 	writeReviewerScript(t, `
-cat > "$REVIEW_INPUT"
-: > "$REVIEW_STARTED"
-while [ ! -f "$REVIEW_RELEASE" ]; do sleep 0.05; done
+cat > `+shellQuote(input)+`
+: > `+shellQuote(started)+`
+while [ ! -f `+shellQuote(release)+` ]; do sleep 0.05; done
 printf 'LGTM\nlooks good\n'
 `)
 
@@ -293,15 +290,13 @@ func TestAutoReviewChangesThenLGTM(t *testing.T) {
 	reviewInput := filepath.Join(a.e.dir, "review-input.txt")
 	reviewCount := filepath.Join(a.e.dir, "review-count")
 	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
-	t.Setenv("REVIEW_INPUT", reviewInput)
-	t.Setenv("REVIEW_COUNT", reviewCount)
 	writeReviewerScript(t, `
 n=0
-if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+if [ -f `+shellQuote(reviewCount)+` ]; then n=$(cat `+shellQuote(reviewCount)+`); fi
 n=$((n+1))
-echo "$n" > "$REVIEW_COUNT"
-cat >> "$REVIEW_INPUT"
-printf '\n---\n' >> "$REVIEW_INPUT"
+echo "$n" > `+shellQuote(reviewCount)+`
+cat >> `+shellQuote(reviewInput)+`
+printf '\n---\n' >> `+shellQuote(reviewInput)+`
 if [ "$n" -eq 1 ]; then
   printf 'CHANGES NEEDED\n- fix the bug in foo.go\n'
 else
@@ -355,12 +350,11 @@ func TestAutoReviewMaxRoundsEscalation(t *testing.T) {
 	a := newAutoReviewBoard(t, rec)
 	reviewCount := filepath.Join(a.e.dir, "review-count")
 	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
-	t.Setenv("REVIEW_COUNT", reviewCount)
 	writeReviewerScript(t, `
 n=0
-if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+if [ -f `+shellQuote(reviewCount)+` ]; then n=$(cat `+shellQuote(reviewCount)+`); fi
 n=$((n+1))
-echo "$n" > "$REVIEW_COUNT"
+echo "$n" > `+shellQuote(reviewCount)+`
 printf 'CHANGES NEEDED\n- still broken\n'
 `)
 
@@ -416,11 +410,9 @@ func TestAutoReviewCancelledWhenWorkerStoppedOrRestarted(t *testing.T) {
 			a := newAutoReviewBoard(t, rec)
 			input := filepath.Join(a.e.dir, "review-input.txt")
 			started := filepath.Join(a.e.dir, "review-started")
-			t.Setenv("REVIEW_INPUT", input)
-			t.Setenv("REVIEW_STARTED", started)
 			writeReviewerScript(t, `
-cat > "$REVIEW_INPUT"
-: > "$REVIEW_STARTED"
+cat > `+shellQuote(input)+`
+: > `+shellQuote(started)+`
 sleep 30
 printf 'LGTM\nlate verdict\n'
 `)
@@ -470,12 +462,11 @@ func TestAutoReviewDuplicateFinishedDuringAwaitingFix(t *testing.T) {
 	a := newAutoReviewBoard(t, rec)
 	reviewCount := filepath.Join(a.e.dir, "review-count")
 	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
-	t.Setenv("REVIEW_COUNT", reviewCount)
 	writeReviewerScript(t, `
 n=0
-if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+if [ -f `+shellQuote(reviewCount)+` ]; then n=$(cat `+shellQuote(reviewCount)+`); fi
 n=$((n+1))
-echo "$n" > "$REVIEW_COUNT"
+echo "$n" > `+shellQuote(reviewCount)+`
 if [ "$n" -eq 1 ]; then
   printf 'CHANGES NEEDED\n- fix the duplicate hook bug\n'
 else
@@ -529,12 +520,11 @@ func TestAutoReviewDuplicateFinishedAfterSettled(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
 	a := newAutoReviewBoard(t, rec)
 	reviewCount := filepath.Join(a.e.dir, "review-count")
-	t.Setenv("REVIEW_COUNT", reviewCount)
 	writeReviewerScript(t, `
 n=0
-if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+if [ -f `+shellQuote(reviewCount)+` ]; then n=$(cat `+shellQuote(reviewCount)+`); fi
 n=$((n+1))
-echo "$n" > "$REVIEW_COUNT"
+echo "$n" > `+shellQuote(reviewCount)+`
 printf 'LGTM\nlooks good\n'
 `)
 
@@ -574,11 +564,9 @@ func TestAutoReviewCancelledOnHarnessSwitch(t *testing.T) {
 	a := newAutoReviewBoard(t, rec)
 	input := filepath.Join(a.e.dir, "review-input.txt")
 	started := filepath.Join(a.e.dir, "review-started")
-	t.Setenv("REVIEW_INPUT", input)
-	t.Setenv("REVIEW_STARTED", started)
 	writeReviewerScript(t, `
-cat > "$REVIEW_INPUT"
-: > "$REVIEW_STARTED"
+cat > `+shellQuote(input)+`
+: > `+shellQuote(started)+`
 sleep 30
 printf 'LGTM\nlate verdict\n'
 `)

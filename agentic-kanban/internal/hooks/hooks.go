@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 const (
@@ -52,11 +52,7 @@ func (r *Runner) fire(boardID *int64, event string, vars map[string]string) {
 		return
 	}
 
-	env := os.Environ()
-	env = append(env, "KANBAN_EVENT="+event)
-	for k, v := range vars {
-		env = append(env, fmt.Sprintf("KANBAN_%s=%s", strings.ToUpper(k), v))
-	}
+	env := hookEnv(event, vars)
 
 	for _, h := range hooks {
 		cmd := exec.CommandContext(ctx, "sh", "-c", h.Command)
@@ -66,4 +62,13 @@ func (r *Runner) fire(boardID *int64, event string, vars map[string]string) {
 			log.Printf("hook %d (%s) failed: %v: %s", h.ID, event, err, strings.TrimSpace(string(out)))
 		}
 	}
+}
+
+func hookEnv(event string, vars map[string]string) []string {
+	env := sandbox.BaseEnv()
+	env = append(env, "KANBAN_EVENT="+event)
+	for k, v := range vars {
+		env = append(env, fmt.Sprintf("KANBAN_%s=%s", strings.ToUpper(k), v))
+	}
+	return env
 }

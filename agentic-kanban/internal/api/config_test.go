@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/db"
 )
 
@@ -254,4 +255,72 @@ func TestConfig_LocalScopeSymlinks(t *testing.T) {
 	if data, _ := os.ReadFile(victim); string(data) != victimBody {
 		t.Fatalf("outside file changed through planted temp link: %q", data)
 	}
+}
+
+// Worker sessions and the director may not change global config or the
+// sandbox/host keys even in a board's local config; the user still can.
+func TestConfig_UserOnlyWrites(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Guarded Config")
+	session := map[string]string{api.SessionIDHeader: "7"}
+	director := map[string]string{api.ActorHeader: "director"}
+
+	// Global writes are user-only, including sandbox.enabled.
+	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{
+		"scope": "global",
+		"set":   map[string]any{"sandbox.enabled": false},
+	}, session), http.StatusForbidden)
+	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{
+		"scope": "global",
+		"set":   map[string]any{"sync.allow_rebase": true},
+	}, director), http.StatusForbidden)
+
+	assertStatus(t, e.patch("/api/config", map[string]any{
+		"scope": "global",
+		"set":   map[string]any{"sandbox.enabled": false},
+	}), http.StatusOK)
+	view := decodeJSON[cfgView](t, e.get("/api/config?scope=global"))
+	if entry, ok := view.find("sandbox.enabled"); !ok || entry.Value != false {
+		t.Fatalf("user global sandbox.enabled = %+v ok=%v", entry, ok)
+	}
+
+	// Refused unsets leave the value alone.
+	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{
+		"scope": "global",
+		"unset": []string{"sandbox.enabled"},
+	}, session), http.StatusForbidden)
+	view = decodeJSON[cfgView](t, e.get("/api/config?scope=global"))
+	if entry, ok := view.find("sandbox.enabled"); !ok || entry.Value != false {
+		t.Fatalf("refused unset changed sandbox.enabled: %+v ok=%v", entry, ok)
+	}
+
+	// Local writes to sandbox and host keys are also user-only.
+	sensitive := []map[string]any{
+		{"sandbox.enabled": false},
+		{"sandbox.binds": []string{"/tmp"}},
+		{"sandbox.ro_binds": []string{"/tmp"}},
+		{"sandbox.env.FOO": "bar"},
+		{"agents.bin_dir": "/tmp/bin"},
+		{"plans.dir": "/tmp/plans"},
+		{"worktrees.root": "/tmp/wt"},
+	}
+	for _, set := range sensitive {
+		body := map[string]any{"scope": "local", "board": b.Slug, "set": set}
+		assertStatus(t, e.sendAs("PATCH", "/api/config", body, session), http.StatusForbidden)
+		assertStatus(t, e.sendAs("PATCH", "/api/config", body, director), http.StatusForbidden)
+		assertStatus(t, e.patch("/api/config", body), http.StatusOK)
+	}
+	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{
+		"scope": "local",
+		"board": b.Slug,
+		"unset": []string{"sandbox.binds"},
+	}, session), http.StatusForbidden)
+
+	// Non-sensitive local config remains editable.
+	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{
+		"scope": "local",
+		"board": b.Slug,
+		"set":   map[string]any{"branches.prefix": "feat"},
+	}, session), http.StatusOK)
 }

@@ -415,6 +415,7 @@ Values are JSON matching the key's type: an array for `sandbox.binds`, an object
 Errors:
 
 - `400` for an unknown key, a wrong type, or a missing `board` on a `local` write.
+- `403` for a worker session or non-user actor (`X-Kanban-Session-ID` / `X-Kanban-Actor`) changing `global` scope or any of `sandbox.*`, `agents.bin_dir`, `plans.dir`, `worktrees.root`.
 - `409` when `worktrees.root` is fixed by `--worktrees-dir`.
 - `422` when the board has no repo on disk.
 

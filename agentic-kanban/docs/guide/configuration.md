@@ -89,7 +89,7 @@ kanban config set branches.prefix feat --local --board playground  # the board's
 kanban config unset plans.dir --global
 ```
 
-Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config).
+Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config). Changing global config, or any sandbox or host key (`sandbox.*`, `agents.bin_dir`, `plans.dir`, `worktrees.root`) even in local scope, is user-only: requests carrying a worker session ID or a non-user actor header are refused with `403`.
 
 ## Default board
 
@@ -166,6 +166,7 @@ Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `
 
 - `binds` and `ro_binds` add paths, read-write or read-only. `~` and `$VARS` are expanded; a path that doesn't exist is skipped.
 - `env` sets environment variables. Board variables and kanban's own win on conflict.
+- Session processes and hooks inherit only an allowlisted slice of the server's environment: `PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR` and `SSH_AUTH_SOCK`. Server-only variables such as `GH_TOKEN` and `GITHUB_TOKEN` are not passed through; put anything sessions need in `[sandbox].env` or the board's environment variables.
 - `nix_develop` runs each session process as `nix develop <ref> -c <command>`, so the agent gets the project's devShell.
 - `enabled = false` runs sessions without a sandbox. Only do this on a machine where the agent may change anything you can.
 

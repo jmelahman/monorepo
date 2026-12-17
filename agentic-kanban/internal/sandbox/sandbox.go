@@ -181,9 +181,48 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 	return append(args, inner...)
 }
 
+// baseEnvKeys are the server environment variables inherited by sandboxed
+// processes and hooks. Server-only secrets such as GH_TOKEN are intentionally
+// excluded; sessions get what they need through Spec.Env ([sandbox].env and
+// board env vars).
+var baseEnvKeys = map[string]bool{
+	"PATH":          true,
+	"HOME":          true,
+	"USER":          true,
+	"LANG":          true,
+	"TERM":          true,
+	"COLORTERM":     true,
+	"TZ":            true,
+	"TMPDIR":        true,
+	"SSH_AUTH_SOCK": true,
+}
+
+func isBaseEnvKey(key string) bool {
+	return baseEnvKeys[key] || strings.HasPrefix(key, "LC_")
+}
+
+// BaseEnv returns the allowlisted subset of the server's environment.
+func BaseEnv() []string {
+	return BaseEnvFrom(os.Environ())
+}
+
+// BaseEnvFrom returns the entries of environ whose keys are safe to pass into
+// sandboxed processes and hooks.
+func BaseEnvFrom(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		key, _, ok := strings.Cut(kv, "=")
+		if ok && isBaseEnvKey(key) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 // Command builds the exec.Cmd for argv in the sandbox. extraEnv ("K=V") wins
-// over Spec.Env, which wins over the server's environment. The command runs
-// in its own process group, so Signal reaches everything it starts.
+// over Spec.Env, which wins over the allowlisted server environment. The
+// command runs in its own process group, so Signal reaches everything it
+// starts.
 func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraEnv []string) *exec.Cmd {
 	args := s.Args(argv, dir)
 	var cmd *exec.Cmd
@@ -198,7 +237,7 @@ func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraE
 			cmd.Dir = s.Spec.Dir
 		}
 	}
-	cmd.Env = mergeEnv(os.Environ(), s.Spec.Env, extraEnv, s.Spec.Unset, s.Spec.UnsetPrefixes)
+	cmd.Env = mergeEnv(BaseEnv(), s.Spec.Env, extraEnv, s.Spec.Unset, s.Spec.UnsetPrefixes)
 	newGroup(cmd)
 	return cmd
 }

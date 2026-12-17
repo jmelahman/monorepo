@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/harness"
@@ -59,6 +60,12 @@ func (h *handlers) patchConfig(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 400)
 		return
 	}
+	if req.Scope == "global" {
+		if err := userOnly(r, "change global config"); err != nil {
+			h.httpError(w, err, http.StatusForbidden)
+			return
+		}
+	}
 
 	path, status, err := h.configTargetPath(r.Context(), req.Scope, req.Board)
 	if err != nil {
@@ -71,6 +78,12 @@ func (h *handlers) patchConfig(w http.ResponseWriter, r *http.Request) {
 	sets := make(map[string]any, len(req.Set))
 	signTouched := false
 	for key, raw := range req.Set {
+		if userOnlyConfigKey(key) {
+			if err := userOnly(r, "change sandbox or host config"); err != nil {
+				h.httpError(w, err, http.StatusForbidden)
+				return
+			}
+		}
 		v, err := kanbantoml.NormalizeValue(key, raw)
 		if err != nil {
 			h.httpError(w, err, 400)
@@ -86,6 +99,12 @@ func (h *handlers) patchConfig(w http.ResponseWriter, r *http.Request) {
 		sets[key] = v
 	}
 	for _, key := range req.Unset {
+		if userOnlyConfigKey(key) {
+			if err := userOnly(r, "change sandbox or host config"); err != nil {
+				h.httpError(w, err, http.StatusForbidden)
+				return
+			}
+		}
 		if _, _, ok := kanbantoml.Lookup(key); !ok {
 			h.httpError(w, fmt.Errorf("unknown config key %q", key), 400)
 			return
@@ -117,6 +136,17 @@ func (h *handlers) patchConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, resp)
+}
+
+// userOnlyConfigKey reports whether a config key controls the sandbox or
+// host paths/executables, which only the user may change even in a board's
+// local config.
+func userOnlyConfigKey(key string) bool {
+	switch key {
+	case "agents.bin_dir", "plans.dir", "worktrees.root":
+		return true
+	}
+	return key == "sandbox" || strings.HasPrefix(key, "sandbox.")
 }
 
 // guardKey applies the runtime-only validations that can't live in the
