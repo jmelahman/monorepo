@@ -1050,30 +1050,6 @@ pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
 }
 
 impl UsageResponse {
-    #[allow(dead_code)]
-    pub fn compact_summary(&self) -> Vec<String> {
-        let mut parts = Vec::new();
-        for h in &self.harnesses {
-            if h.id == "claude" {
-                let pct = h
-                    .plan
-                    .as_ref()
-                    .and_then(|p| p.weekly_percent.or(p.session_percent));
-                if let Some(pct) = pct {
-                    parts.push(format!("Claude {}", format_percent(pct)));
-                }
-            }
-            if h.id == "opencode" {
-                if let Some(cost) = h.plan.as_ref().and_then(|p| p.cost_usd) {
-                    if cost > 0.0 {
-                        parts.push(format!("OpenCode {}", format_cost(cost)));
-                    }
-                }
-            }
-        }
-        parts
-    }
-
     pub fn worker_groups(&self) -> Vec<UsageWorkerGroup> {
         worker_groups_from_workers(&self.workers, &self.harnesses)
     }
@@ -1088,18 +1064,6 @@ impl UsageResponse {
 }
 
 impl QueueSummary {
-    #[allow(dead_code)]
-    pub fn chip_label_with_usage(&self, usage: Option<&UsageResponse>) -> String {
-        let base = self.chip_label();
-        let Some(parts) = usage.map(UsageResponse::compact_summary) else {
-            return base;
-        };
-        if parts.is_empty() {
-            base
-        } else {
-            format!("{base} · {}", parts.join(" · "))
-        }
-    }
     pub fn fallback_worker_groups(&self) -> Vec<UsageWorkerGroup> {
         worker_groups_from_workers(&fallback_usage_workers(self), &[])
     }
@@ -2326,10 +2290,6 @@ mod tests {
         assert_eq!(usage.harnesses[2].chip_text(), "OpenCode 1/4 · $0.42 7d");
         assert!(usage.harnesses[0].warning());
         assert!(!usage.harnesses[1].warning());
-        assert_eq!(
-            usage.compact_summary(),
-            vec!["Claude 92.5%".to_string(), "OpenCode $0.42".to_string()]
-        );
         let claude = usage.harnesses[0].tooltip();
         assert!(claude.contains("Weekly limit: 92.5%"));
         assert!(claude.contains("2026-12-18 18:00 UTC"));
@@ -2349,18 +2309,6 @@ mod tests {
         assert_eq!(activity_label("waiting-for-input"), "waiting");
         assert_eq!(format_duration(3725), "1h 2m");
         assert_eq!(format_tokens(1500), "1.5k");
-
-        let q = QueueSummary {
-            state: "running".to_string(),
-            running_workers: 2,
-            slots: 2,
-            ..Default::default()
-        };
-        assert_eq!(
-            q.chip_label_with_usage(Some(&usage)),
-            "● RUNNING 2/2 · READY 0 · Claude 92.5% · OpenCode $0.42"
-        );
-        assert_eq!(q.chip_label_with_usage(None), "● RUNNING 2/2 · READY 0");
 
         let mut repolled = usage.clone();
         repolled.generated_at = "2026-12-16T18:04:00Z".to_string();

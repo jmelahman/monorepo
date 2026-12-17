@@ -69,6 +69,18 @@ impl Accent {
         }
     }
 
+    /// The preset as normalized `(r, g, b)` channels for cairo drawing.
+    pub fn rgb(self) -> (f64, f64, f64) {
+        match crate::term_theme::Rgb::parse(self.hex()) {
+            Some(crate::term_theme::Rgb(r, g, b)) => (
+                f64::from(r) / 255.0,
+                f64::from(g) / 255.0,
+                f64::from(b) / 255.0,
+            ),
+            None => (1.0, 1.0, 1.0),
+        }
+    }
+
     pub fn hover_hex(self) -> &'static str {
         match self {
             Accent::Sky => "#bae6fd",

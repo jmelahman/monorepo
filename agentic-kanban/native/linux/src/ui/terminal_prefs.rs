@@ -86,6 +86,7 @@ impl StudioWindow {
             }
         }
         crate::theme::apply_accent(accent);
+        self.render_queue_chip();
     }
 
     /// Changes the terminal settings, saves them, and applies them live.

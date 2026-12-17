@@ -1,5 +1,7 @@
 use crate::api::{harness_rings, HarnessRing, UsageResponse, HEADER_HARNESS_IDS};
+use crate::theme::Accent;
 use gtk4::cairo;
+use gtk4::gdk;
 use gtk4::prelude::*;
 use std::cell::Cell;
 use std::f64::consts::PI;
@@ -7,11 +9,14 @@ use std::rc::Rc;
 
 const RING_SIZE: i32 = 16;
 const LOGO_SIZE: i32 = 13;
-const ICON_RESOURCE_PREFIX: &str = "/dev/jmelahman/AgenticKanban/icons";
+
+const CLAUDE_SVG: &[u8] = include_bytes!("../../resources/icons/claude.svg");
+const AGY_SVG: &[u8] = include_bytes!("../../resources/icons/agy.svg");
+const OPENCODE_SVG: &[u8] = include_bytes!("../../resources/icons/opencode.svg");
 
 const TRACK_RGB: (f64, f64, f64) = (0.25, 0.25, 0.29);
 const DIM_TRACK_RGB: (f64, f64, f64) = (0.16, 0.16, 0.18);
-const FILL_RGB: (f64, f64, f64) = (0.49, 0.83, 0.99);
+/// Matches `theme::WARNING_HEX` (#fbbf24), used above 80% usage.
 const WARNING_RGB: (f64, f64, f64) = (0.98, 0.75, 0.14);
 
 #[derive(Clone, Copy, Default)]
@@ -19,6 +24,7 @@ struct RingVisual {
     fraction: f64,
     dimmed: bool,
     warning: bool,
+    accent_rgb: (f64, f64, f64),
 }
 
 struct RingItem {
@@ -56,12 +62,33 @@ impl UsageRingsWidget {
         &self.root
     }
 
-    pub(super) fn update(&self, usage: Option<&UsageResponse>) {
+    pub(super) fn update(&self, usage: Option<&UsageResponse>, accent: Accent) {
         let rings = harness_rings(usage);
+        let accent_rgb = accent.rgb();
         for (item, ring) in self.items.iter().zip(rings.iter()) {
-            update_ring_item(item, ring);
+            update_ring_item(item, ring, accent_rgb);
         }
     }
+}
+
+fn logo_bytes(id: &str) -> &'static [u8] {
+    match id {
+        "claude" => CLAUDE_SVG,
+        "agy" => AGY_SVG,
+        "opencode" => OPENCODE_SVG,
+        _ => &[],
+    }
+}
+
+fn build_logo(id: &str) -> gtk4::Image {
+    let bytes = gtk4::glib::Bytes::from_static(logo_bytes(id));
+    let logo = match gdk::Texture::from_bytes(&bytes) {
+        Ok(texture) => gtk4::Image::from_paintable(Some(&texture)),
+        Err(_) => gtk4::Image::new(),
+    };
+    logo.set_pixel_size(LOGO_SIZE);
+    logo.set_valign(gtk4::Align::Center);
+    logo
 }
 
 fn build_ring_item(id: &str) -> RingItem {
@@ -72,11 +99,7 @@ fn build_ring_item(id: &str) -> RingItem {
         .css_classes(["usage-ring"])
         .build();
 
-    let icon_path = format!("{ICON_RESOURCE_PREFIX}/{id}.svg");
-    let logo = gtk4::Image::from_resource(&icon_path);
-    logo.set_pixel_size(LOGO_SIZE);
-    logo.set_valign(gtk4::Align::Center);
-    logo.set_tooltip_text(Some(&format!("{id} usage")));
+    let logo = build_logo(id);
 
     let drawing = gtk4::DrawingArea::builder()
         .content_width(RING_SIZE)
@@ -101,12 +124,13 @@ fn build_ring_item(id: &str) -> RingItem {
     }
 }
 
-fn update_ring_item(item: &RingItem, ring: &HarnessRing) {
+fn update_ring_item(item: &RingItem, ring: &HarnessRing, accent_rgb: (f64, f64, f64)) {
     let warning = ring.fraction > 0.8 && !ring.dimmed;
     item.visual.set(RingVisual {
         fraction: ring.fraction.clamp(0.0, 1.0),
         dimmed: ring.dimmed,
         warning,
+        accent_rgb,
     });
     item.container.set_tooltip_text(Some(&ring.tooltip));
     item.drawing.queue_draw();
@@ -136,7 +160,7 @@ fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) 
         let color = if visual.warning {
             WARNING_RGB
         } else {
-            FILL_RGB
+            visual.accent_rgb
         };
         ctx.set_source_rgb(color.0, color.1, color.2);
         let start = -PI / 2.0;

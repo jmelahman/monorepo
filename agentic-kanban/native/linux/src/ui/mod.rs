@@ -533,7 +533,7 @@ impl StudioWindow {
             .has_arrow(false)
             .build();
         let usage_rings = UsageRingsWidget::new();
-        usage_rings.update(None);
+        usage_rings.update(None, config.accent);
         let queue_chip_label = gtk4::Label::new(Some("○ IDLE · READY 0"));
         let queue_chip_content = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
@@ -1328,9 +1328,13 @@ impl StudioWindow {
     }
 
     pub(super) fn render_queue_chip(&self) {
-        let (summary, usage) = {
+        let (summary, usage, accent) = {
             let st = self.state.borrow();
-            (Self::effective_queue_summary(&st), st.usage.clone())
+            (
+                Self::effective_queue_summary(&st),
+                st.usage.clone(),
+                st.config.accent,
+            )
         };
         for cls in [
             "queue-running",
@@ -1340,7 +1344,7 @@ impl StudioWindow {
         ] {
             self.queue_chip_btn.remove_css_class(cls);
         }
-        self.usage_rings.update(usage.as_ref());
+        self.usage_rings.update(usage.as_ref(), accent);
         let Some(q) = summary else {
             self.queue_chip_label.set_text("○ IDLE · READY 0");
             self.queue_chip_btn.add_css_class("queue-idle");
