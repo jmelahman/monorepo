@@ -1,7 +1,7 @@
 use crate::api::DirectorStatus;
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::director_prefs::DRIVERS;
-use crate::ui::widgets::{set_active, style_dropdown, underline_tabs};
+use crate::ui::widgets::{flush_dropdown, set_active, style_dropdown, underline_tabs};
 use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -279,10 +279,10 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     let driver_chip_btn = gtk4::MenuButton::builder()
         .child(&driver_chip_label)
         .popover(&driver_popover)
-        .valign(gtk4::Align::Center)
         .tooltip_text("Director controls")
         .build();
     style_dropdown(&driver_chip_btn);
+    flush_dropdown(&driver_chip_btn);
 
     let (fs_icon, fs_tooltip) = director_fullscreen_button(false);
     let fullscreen_btn = gtk4::Button::builder()

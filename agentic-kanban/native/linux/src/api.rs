@@ -824,18 +824,24 @@ impl HarnessUsage {
         })
     }
 
-    /// The plan percentage to show in the header ring. When Claude reports both
-    /// a session and a weekly limit, the fuller one is the useful at-a-glance
-    /// signal. Plans that only carry cost/token totals (OpenCode) expose no
-    /// percentage here and fall back to worker slots.
-    pub fn plan_percent(&self) -> Option<f64> {
+    /// The most-constrained plan window: its percentage and short window label
+    /// (`ses` or `wk`). Plans that only carry cost/token totals (OpenCode)
+    /// expose no percentage here and fall back to worker slots or cost.
+    pub fn plan_headline(&self) -> Option<(f64, &'static str)> {
         let plan = self.plan.as_ref()?;
         match (plan.session_percent, plan.weekly_percent) {
-            (Some(session), Some(weekly)) => Some(session.max(weekly)),
-            (Some(session), None) => Some(session),
-            (None, Some(weekly)) => Some(weekly),
+            (Some(session), Some(weekly)) if session > weekly => Some((session, "ses")),
+            (Some(_), Some(weekly)) => Some((weekly, "wk")),
+            (Some(session), None) => Some((session, "ses")),
+            (None, Some(weekly)) => Some((weekly, "wk")),
             (None, None) => None,
         }
+    }
+
+    /// The plan percentage to show in the header ring: the fuller of the
+    /// session and weekly limits.
+    pub fn plan_percent(&self) -> Option<f64> {
+        self.plan_headline().map(|(pct, _)| pct)
     }
 
     /// Fraction in `0.0..=1.0` for the header usage ring: the plan percentage
@@ -864,12 +870,10 @@ impl HarnessUsage {
             None => self.used.to_string(),
         };
         let mut out = format!("{label} {count}");
+        if let Some((pct, unit)) = self.plan_headline() {
+            out.push_str(&format!(" · {} {unit}", format_percent(pct)));
+        }
         if let Some(plan) = &self.plan {
-            if let Some(pct) = plan.weekly_percent {
-                out.push_str(&format!(" · {} wk", format_percent(pct)));
-            } else if let Some(pct) = plan.session_percent {
-                out.push_str(&format!(" · {} ses", format_percent(pct)));
-            }
             if self.id == "opencode" {
                 if let Some(cost) = plan.cost_usd {
                     out.push_str(&format!(
@@ -2608,7 +2612,7 @@ mod tests {
             }"#,
         )
         .expect("parse usage response");
-        assert_eq!(usage.harnesses[0].chip_text(), "Claude 0/0 · 92.5% wk");
+        assert_eq!(usage.harnesses[0].chip_text(), "Claude 0/0 · 99% ses");
         assert_eq!(usage.harnesses[1].chip_text(), "agy 2/2 · 79.1% ses");
         assert_eq!(usage.harnesses[2].chip_text(), "OpenCode 1/4 · $0.42 7d");
         assert!(usage.harnesses[0].warning());
@@ -2695,6 +2699,8 @@ mod tests {
         )
         .expect("parse weekly usage");
         assert!((weekly_only.usage_fraction() - 0.42).abs() < 1e-9);
+        assert_eq!(weekly_only.chip_text(), "Claude 0/0 · 42% wk");
+        assert_eq!(claude.chip_text(), "Claude 1/2 · 99% ses");
         assert!(!weekly_only.ring_dimmed());
 
         let capped: HarnessUsage =

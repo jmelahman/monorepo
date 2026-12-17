@@ -66,7 +66,7 @@ window.background,
   background-color: #000000;
   border-bottom: 1px solid alpha(@studio_accent, 0.35);
   padding: 0 16px;
-  min-height: 46px;
+  min-height: 38px;
 }
 
 .top-bar-btn {
@@ -275,13 +275,20 @@ window.background,
 }
 
 .studio-btn-icon {
-  padding: 2px;
+  /* 20px content + 4px padding on each side = 28px hit target. */
+  padding: 4px;
   min-width: 20px;
   min-height: 20px;
 }
 
 .studio-btn-icon image {
-  -gtk-icon-size: 12px;
+  -gtk-icon-size: 16px;
+}
+
+.studio-btn-icon:hover,
+.studio-btn-icon:active {
+  color: @studio_accent;
+  background-color: transparent;
 }
 
 button:focus-visible {
@@ -517,6 +524,12 @@ button:focus-visible {
   padding: 4px 0;
   min-height: 0;
   min-width: 0;
+}
+
+/* Header dropdowns fill their bar so the underline sits on its bottom border,
+   matching .tab/.tab-strip. Only the button stretches; popovers are untouched. */
+.studio-dropdown-flush > button {
+  padding: 8px 0 6px 0;
 }
 
 .studio-dropdown > button:hover {

@@ -55,3 +55,17 @@ pub fn style_dropdown(widget: &impl IsA<gtk4::Widget>) {
         dropdown.set_valign(gtk4::Align::Center);
     }
 }
+
+/// Makes a header dropdown fill its bar, mirroring `.tab`/`.tab-strip` so its
+/// underline sits on the bar's bottom border. The popover is left untouched.
+pub fn flush_dropdown(widget: &impl IsA<gtk4::Widget>) {
+    widget.add_css_class("studio-dropdown-flush");
+    widget.set_valign(gtk4::Align::Fill);
+    if let Some(button) = widget
+        .upcast_ref::<gtk4::Widget>()
+        .first_child()
+        .and_then(|child| child.downcast::<gtk4::Button>().ok())
+    {
+        button.set_valign(gtk4::Align::Fill);
+    }
+}

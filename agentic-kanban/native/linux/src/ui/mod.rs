@@ -47,7 +47,7 @@ use ticket::{build_ticket_pane, TicketWidgets};
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
 use usage_rings::UsageRingsWidget;
-use widgets::{set_active, studio_dropdown, underline_tabs};
+use widgets::{flush_dropdown, set_active, studio_dropdown, underline_tabs};
 
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
 /// Below this window width the header status chip uses its compact label.
@@ -525,6 +525,7 @@ impl StudioWindow {
         set_active(&[view_board_btn.clone(), view_ticket_btn.clone()], Some(0));
 
         let project_filter_dropdown = studio_dropdown(&["All projects"]);
+        flush_dropdown(&project_filter_dropdown);
         project_filter_dropdown.set_tooltip_text(Some("Project shown in both views"));
         project_filter_dropdown.set_hexpand(true);
         project_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(24)));
