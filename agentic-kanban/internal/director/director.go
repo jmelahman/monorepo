@@ -646,12 +646,12 @@ func (d *Director) Attach(boardID int64, w http.ResponseWriter, r *http.Request)
 
 // AttachShell connects a browser terminal to a plain shell at the board's
 // checkout: its repo root, or its project_dir under that. The shell runs in
-// its own standalone sandbox built like a ticket session's (the checkout and
-// the repo's .git writable, the user's agent-state home binds, and the
-// board's [sandbox] config; [sandbox] enabled = false runs it on the host).
-// It is keyed under the director's negative id with kind "shell", so it is
-// independent of the director agent and survives director pauses and tab
-// switches, just as a ticket's shell outlives its pane.
+// its own standalone sandbox built like a ticket session's (the full checkout,
+// mount path and the repo's .git directory writable, the user's agent-state
+// home binds, and the board's [sandbox] config; [sandbox] enabled = false runs
+// it on the host). It is keyed under the director's negative id with kind
+// "shell", so it is independent of the director agent and survives director
+// pauses and tab switches, just as a ticket's shell outlives its pane.
 func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.ResponseWriter, r *http.Request) error {
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil {
@@ -664,10 +664,27 @@ func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.Respon
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return err
 	}
-	spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, []string{root, filepath.Join(b.RepoPath, ".git")}, map[string]string{
+	binds := []string{root}
+	if b.RepoPath != "" && b.RepoPath != root {
+		binds = append(binds, b.RepoPath)
+	}
+	if b.MountPath != "" && b.MountPath != root && b.MountPath != b.RepoPath {
+		binds = append(binds, b.MountPath)
+	}
+	if b.RepoPath != "" {
+		gitDir := filepath.Join(b.RepoPath, ".git")
+		if fi, err := os.Stat(gitDir); err == nil && fi.IsDir() {
+			binds = append(binds, gitDir)
+		}
+	}
+	spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, map[string]string{
 		"KANBAN_BOARD_ID": strconv.FormatInt(b.ID, 10),
 		"KANBAN_API_URL":  d.cfg.APIBase,
 	})
+	// A board shell is not a worker session, even if the server environment
+	// or an old board env row still carries KANBAN_SESSION_ID.
+	delete(spec.Env, "KANBAN_SESSION_ID")
+	spec.Unset = append(spec.Unset, "KANBAN_SESSION_ID")
 	if !spec.Direct {
 		if err := sandbox.Available(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

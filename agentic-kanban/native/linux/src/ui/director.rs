@@ -830,20 +830,7 @@ impl StudioWindow {
 
         self.set_director_tab_active(tab);
 
-        // Director agent terminal or stopped page
-        if running {
-            if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref()) {
-                let ws_path = format!("/ws/boards/{}/director", board.id);
-                let was_connected =
-                    self.director.terminal.current_path().as_deref() == Some(&ws_path);
-                self.director.terminal.connect(base, &ws_path);
-                if !was_connected && !has_selected_ticket && !folded && tab == DirectorTab::Director
-                {
-                    self.director.terminal.focus_deferred();
-                }
-            }
-        } else {
-            self.director.terminal.disconnect();
+        if !running {
             self.director.stopped_title.set_text(if paused {
                 "DIRECTOR IS PAUSED"
             } else {
@@ -856,17 +843,33 @@ impl StudioWindow {
             });
         }
 
-        // Switch the visible body: Director shows the agent (or stopped
-        // page), Terminal shows the plain shell at the board's checkout.
+        // Only the visible tab's WebSocket stays attached. Switching tabs
+        // disconnects the outgoing terminal so both sockets aren't live at
+        // once and a hidden shell can't linger on a stale board.
         match tab {
             DirectorTab::Director => {
-                if running && dir_board.is_some() && base_url.is_some() {
-                    self.director.body_stack.set_visible_child_name("terminal");
-                } else if !running {
+                self.director.shell.disconnect();
+                if running {
+                    if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref()) {
+                        let ws_path = format!("/ws/boards/{}/director", board.id);
+                        let was_connected =
+                            self.director.terminal.current_path().as_deref() == Some(&ws_path);
+                        self.director.terminal.connect(base, &ws_path);
+                        if !was_connected && !has_selected_ticket && !folded {
+                            self.director.terminal.focus_deferred();
+                        }
+                        self.director.body_stack.set_visible_child_name("terminal");
+                    } else {
+                        self.director.terminal.disconnect();
+                        self.director.body_stack.set_visible_child_name("stopped");
+                    }
+                } else {
+                    self.director.terminal.disconnect();
                     self.director.body_stack.set_visible_child_name("stopped");
                 }
             }
             DirectorTab::Terminal => {
+                self.director.terminal.disconnect();
                 if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref()) {
                     let ws_path = format!("/ws/boards/{}/shell", board.id);
                     let was_connected =

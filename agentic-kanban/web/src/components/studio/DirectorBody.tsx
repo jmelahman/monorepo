@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DirectorStatus } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
@@ -13,8 +13,10 @@ export type DirectorTab = "director" | "terminal";
 
 // DirectorBody splits the director dock into the active tab's terminal (the
 // director agent, or a plain shell at the board checkout) on the left and the
-// WAITING ON YOU column on the right. Switching tabs only detaches the shell's
-// WebSocket; the server keeps the per-board shell alive for reattach.
+// WAITING ON YOU column on the right. Only the active terminal is mounted:
+// hiding the other with display:none would let its ResizeObserver send a 1x1
+// size to the live PTY. Switching tabs unmounts the outgoing socket, and the
+// server keeps the per-board shell alive for reattach.
 export function DirectorBody({
   boardId,
   status,
@@ -36,6 +38,13 @@ export function DirectorBody({
   const { push } = useToast();
   const inboxQ = useInbox(boardId, true);
   const [deferred, setDeferred] = useState<string[]>([]);
+  const activePaneRef = useRef<HTMLDivElement | null>(null);
+  const running = Boolean(status?.running);
+
+  useEffect(() => {
+    const terminal = activePaneRef.current?.querySelector<HTMLElement>('[data-terminal="true"]');
+    terminal?.focus({ preventScroll: true });
+  }, [tab, boardId, running]);
 
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
   const activeInbox = useMemo(
@@ -60,41 +69,30 @@ export function DirectorBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-row bg-bg">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div
-          className={
-            tab === "director"
-              ? "flex min-h-0 min-w-0 flex-1 flex-col"
-              : "hidden min-h-0 min-w-0 flex-1 flex-col"
-          }
-        >
-          {status?.running ? (
-            <DirectorTerminal key={`${boardId}:${agent}`} boardId={boardId} />
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center font-mono">
-              <p className="text-[14px] font-medium uppercase tracking-[0.08em] text-fg">
-                {status?.paused ? "Director is paused" : "Director is stopped"}
-              </p>
-              <p className="max-w-[60ch] text-[13px] text-fg-muted">
-                {status?.paused
-                  ? `Resume the director (${agent}) to reconnect to its terminal here.`
-                  : `Start the director (${agent}) to attach to its terminal here.`}
-              </p>
-              <Button
-                size="sm"
-                variant="primary"
-                className="mt-1.5"
-                disabled={!status || busy}
-                onClick={onStart}
-              >
-                {status?.paused ? "Resume Director" : "Start Director"}
-              </Button>
-            </div>
-          )}
-        </div>
-        {tab === "terminal" && (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <DirectorShellTerminal boardId={boardId} />
+      <div ref={activePaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {tab === "terminal" ? (
+          <DirectorShellTerminal key={`${boardId}:shell`} boardId={boardId} />
+        ) : status?.running ? (
+          <DirectorTerminal key={`${boardId}:${agent}`} boardId={boardId} />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center font-mono">
+            <p className="text-[14px] font-medium uppercase tracking-[0.08em] text-fg">
+              {status?.paused ? "Director is paused" : "Director is stopped"}
+            </p>
+            <p className="max-w-[60ch] text-[13px] text-fg-muted">
+              {status?.paused
+                ? `Resume the director (${agent}) to reconnect to its terminal here.`
+                : `Start the director (${agent}) to attach to its terminal here.`}
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              className="mt-1.5"
+              disabled={!status || busy}
+              onClick={onStart}
+            >
+              {status?.paused ? "Resume Director" : "Start Director"}
+            </Button>
           </div>
         )}
       </div>

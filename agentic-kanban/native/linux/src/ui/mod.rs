@@ -1315,6 +1315,7 @@ impl StudioWindow {
                                     focus.is_ancestor(s.ticket.terminal.widget())
                                         || focus.is_ancestor(s.ticket.shell.widget())
                                         || focus.is_ancestor(s.director.terminal.widget())
+                                        || focus.is_ancestor(s.director.shell.widget())
                                 });
                             if !focus_in_terminal {
                                 s.close_ticket();

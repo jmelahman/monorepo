@@ -49,6 +49,27 @@ func readPTYOutput(t *testing.T, p *PTY) string {
 	return strings.TrimSpace(buf.String())
 }
 
+func TestStartPTY_UnsetEnv(t *testing.T) {
+	t.Setenv("KANBAN_SESSION_ID", "inherited")
+	sb := &Sandbox{Spec: Spec{
+		Dir:    t.TempDir(),
+		Direct: true,
+		Env:    map[string]string{"KANBAN_SESSION_ID": "overlay"},
+		Unset:  []string{"KANBAN_SESSION_ID"},
+	}}
+	p, err := sb.StartPTY(
+		[]string{"sh", "-c", `if [ -n "${KANBAN_SESSION_ID+x}" ]; then echo set; else echo unset; fi`},
+		"",
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("StartPTY: %v", err)
+	}
+	if got := readPTYOutput(t, p); got != "unset" {
+		t.Fatalf("PTY output = %q, want %q", got, "unset")
+	}
+}
+
 func TestStartPTY_ColorTermEnv(t *testing.T) {
 	unsetEnvForTest(t, "TERM", "COLORTERM")
 	dir := t.TempDir()

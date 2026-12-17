@@ -40,6 +40,10 @@ type Spec struct {
 	ROBinds []string
 	// Env is added to every process's environment, over the server's own.
 	Env map[string]string
+	// Unset names environment keys removed from the final environment after
+	// base, Env and extra env are layered, so a value can't leak in from the
+	// server or any overlay.
+	Unset []string
 	// NixDevelop, when set, runs every command through `nix develop <ref> -c`,
 	// so the session gets the project's devShell.
 	NixDevelop string
@@ -191,7 +195,7 @@ func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraE
 			cmd.Dir = s.Spec.Dir
 		}
 	}
-	cmd.Env = MergeEnv(os.Environ(), s.Spec.Env, extraEnv)
+	cmd.Env = mergeEnv(os.Environ(), s.Spec.Env, extraEnv, s.Spec.Unset)
 	newGroup(cmd)
 	return cmd
 }
@@ -211,6 +215,10 @@ func (s *Sandbox) Run(ctx context.Context, argv []string, dir string) (string, e
 // MergeEnv layers env maps and K=V lists over base, later layers winning,
 // and returns a sorted K=V list with each key once.
 func MergeEnv(base []string, layer map[string]string, extra []string) []string {
+	return mergeEnv(base, layer, extra, nil)
+}
+
+func mergeEnv(base []string, layer map[string]string, extra []string, unset []string) []string {
 	m := map[string]string{}
 	add := func(kvs []string) {
 		for _, kv := range kvs {
@@ -222,6 +230,9 @@ func MergeEnv(base []string, layer map[string]string, extra []string) []string {
 	add(base)
 	maps.Copy(m, layer)
 	add(extra)
+	for _, k := range unset {
+		delete(m, k)
+	}
 	keys := slices.Collect(maps.Keys(m))
 	sort.Strings(keys)
 	out := make([]string, 0, len(keys))

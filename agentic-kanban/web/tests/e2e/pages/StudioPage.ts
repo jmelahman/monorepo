@@ -128,6 +128,8 @@ export class DirectorPane {
   readonly root: Locator;
   readonly terminal: Locator;
   readonly title: Locator;
+  readonly directorTab: Locator;
+  readonly terminalTab: Locator;
   readonly driverChip: Locator;
   readonly driverMenu: Locator;
   readonly waitingOnYou: Locator;
@@ -142,6 +144,8 @@ export class DirectorPane {
     this.root = page.getByRole("complementary", { name: "Director" });
     this.terminal = this.root.locator('[data-terminal="true"]');
     this.title = this.root.getByText("Director", { exact: true });
+    this.directorTab = this.root.getByRole("tab", { name: "Director" });
+    this.terminalTab = this.root.getByRole("tab", { name: "Terminal" });
     this.driverChip = this.root.getByRole("button", { name: /▾$/ });
     this.driverMenu = this.root.getByRole("dialog", { name: "Director controls" });
     this.waitingOnYou = this.root.getByRole("region", { name: "Waiting on you" });
@@ -163,6 +167,14 @@ export class DirectorPane {
   async focusTerminal() {
     await this.terminal.click();
     await expect(this.terminal).toBeFocused();
+  }
+
+  async openTerminalTab() {
+    await this.terminalTab.click();
+  }
+
+  async openDirectorTab() {
+    await this.directorTab.click();
   }
 
   async toggleFullscreenByButton() {

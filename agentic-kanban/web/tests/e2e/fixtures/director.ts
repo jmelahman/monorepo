@@ -11,6 +11,8 @@ import { git } from "./repo";
 export type DirectorStandIn = {
   // connected reports whether the browser's terminal has attached.
   connected: () => boolean;
+  // connections counts director PTY WebSocket attachments so far.
+  connections: () => number;
   // say prints a line in the director's terminal, as an update would, and
   // returns how many updates it has sent.
   say: (line: string) => number;
@@ -34,6 +36,7 @@ export async function standInDirector(
   opts: StandInOptions = {},
 ): Promise<DirectorStandIn> {
   let socket: WebSocketRoute | null = null;
+  let connections = 0;
   let typed = "";
   let said = 0;
   let lastReply = "Watching the board.";
@@ -88,6 +91,7 @@ export async function standInDirector(
   });
   await page.routeWebSocket(new RegExp(`/ws/boards/${boardId}/director$`), (ws) => {
     socket = ws;
+    connections += 1;
     ws.onMessage((m) => {
       const s = typeof m === "string" ? m : m.toString();
       // Resize messages and the redraw request aren't typing.
@@ -99,6 +103,7 @@ export async function standInDirector(
 
   return {
     connected: () => socket !== null,
+    connections: () => connections,
     say: (line) => {
       if (!socket) throw new Error("the director terminal isn't attached yet");
       socket.send(`\r\n● ${line}\r\n> `);
@@ -109,6 +114,35 @@ export async function standInDirector(
       lastReply = text;
     },
     sent: () => [...sent],
+  };
+}
+
+export type DirectorShellStandIn = {
+  connected: () => boolean;
+  typed: () => string;
+};
+
+// standInDirectorShell answers the browser's director-shell WebSocket with a
+// stand-in PTY, so the suite can verify the Terminal tab attaches and focuses
+// a terminal without spawning a real login shell.
+export async function standInDirectorShell(
+  page: Page,
+  boardId: number,
+): Promise<DirectorShellStandIn> {
+  let connections = 0;
+  let typed = "";
+  await page.routeWebSocket(new RegExp(`/ws/boards/${boardId}/shell$`), (ws) => {
+    connections += 1;
+    ws.onMessage((m) => {
+      const s = typeof m === "string" ? m : m.toString();
+      if (s.startsWith("{") || s === "\x0c") return;
+      typed += s;
+    });
+    ws.send("$ ");
+  });
+  return {
+    connected: () => connections > 0,
+    typed: () => typed,
   };
 }
 

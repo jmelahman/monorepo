@@ -1,7 +1,13 @@
 import { test as base, expect } from "@playwright/test";
 import { rm } from "node:fs/promises";
 import { api, type Board } from "./fixtures/api";
-import { askUser, createDirectorRepo, stalledQueue, standInDirector } from "./fixtures/director";
+import {
+  askUser,
+  createDirectorRepo,
+  stalledQueue,
+  standInDirector,
+  standInDirectorShell,
+} from "./fixtures/director";
 import { mountRootFromConfig } from "./fixtures/seed";
 import { PhoneDirector, StudioPage } from "./pages/StudioPage";
 
@@ -45,6 +51,30 @@ test.describe("Director pane", () => {
     await expect(studio.director.terminal).toBeFocused();
     await studio.director.typeInTerminal("world");
     await expect.poll(() => director.typed()).toBe("hello world");
+  });
+
+  test("the Terminal tab attaches and focuses a shell PTY", async ({
+    page,
+    directorBoard: { board },
+  }) => {
+    const director = await standInDirector(page, board.id);
+    const shell = await standInDirectorShell(page, board.id);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    await expect.poll(() => director.connected()).toBe(true);
+
+    await studio.director.openTerminalTab();
+    await expect.poll(() => shell.connected()).toBe(true);
+    await expect(studio.director.terminal).toBeVisible();
+    await expect(studio.director.terminal).toBeFocused();
+    await studio.director.typeInTerminal("pwd");
+    await expect.poll(() => shell.typed()).toBe("pwd");
+
+    // Switching back reattaches the director agent terminal and focuses it.
+    await studio.director.openDirectorTab();
+    await expect.poll(() => director.connections()).toBe(2);
+    await expect(studio.director.terminal).toBeVisible();
+    await expect(studio.director.terminal).toBeFocused();
   });
 
   test("fullscreen toggles by key and button, survives reload, and Esc leaves it", async ({

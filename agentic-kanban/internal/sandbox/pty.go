@@ -49,7 +49,7 @@ func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdA
 			cmdDir = s.Spec.Dir
 		}
 	}
-	cmdEnv = MergeEnv(os.Environ(), s.Spec.Env, env)
+	cmdEnv = mergeEnv(os.Environ(), s.Spec.Env, env, s.Spec.Unset)
 	return cmdArgv, cmdDir, cmdEnv
 }
 

@@ -78,6 +78,21 @@ func TestDirectorShellStartsAtBoardCheckout(t *testing.T) {
 	})
 }
 
+func TestDirectorShellStripsSessionID(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Shell Env")
+	if err := e.store.SetBoardEnvVar(context.Background(), b.ID, "KANBAN_SESSION_ID", "from-board"); err != nil {
+		t.Fatalf("SetBoardEnvVar: %v", err)
+	}
+	t.Setenv("KANBAN_SESSION_ID", "from-server")
+
+	conn := dialBoardShell(t, e, b.ID)
+	runShellAndWait(t, conn, `if [ -n "${KANBAN_SESSION_ID+x}" ]; then printf '__LEAK_%s__\n' "$KANBAN_SESSION_ID"; else printf '__%s__\n' UNSET; fi`, "__UNSET__")
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("exit\r")); err != nil {
+		t.Fatalf("exit shell: %v", err)
+	}
+}
+
 func TestDirectorShellPersistsAndIsIndependentOfDirectorAgent(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Shell Lifecycle")
