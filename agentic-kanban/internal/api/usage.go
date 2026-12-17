@@ -142,7 +142,8 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 
 	home, _ := os.UserHomeDir()
 	claudePlan := h.claudePlan(home, claudeScreens, now)
-	opencodePlan := h.opencodePlan(home, now)
+	opencodePlan := h.opencodePlan(ctx, home, now)
+	agyPlan := h.agyPlan(home, now)
 
 	seen := map[string]bool{}
 	out := UsageResponse{GeneratedAt: now.UTC(), Workers: workers}
@@ -168,6 +169,8 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 			hu.Plan = claudePlan
 		case "opencode":
 			hu.Plan = opencodePlan
+		case "agy":
+			hu.Plan = agyPlan
 		}
 		out.Harnesses = append(out.Harnesses, hu)
 	}
@@ -235,9 +238,27 @@ func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usa
 	return existing
 }
 
-func (h *handlers) opencodePlan(home string, now time.Time) *usage.PlanUsage {
+// opencodePlan prefers OpenCode's local SQLite history. When the database
+// can't be read — missing, locked, or a schema kanban doesn't know — it falls
+// back to running `opencode stats --days 7 --json` (resolved like any harness
+// binary) and parsing that; only both failing returns nil.
+func (h *handlers) opencodePlan(ctx context.Context, home string, now time.Time) *usage.PlanUsage {
 	path := usage.OpencodeDBPath(home)
-	plan, err := usage.ReadOpencodeDB(path, now, 7)
+	if plan, err := usage.ReadOpencodeDB(path, now, 7); err == nil {
+		return plan
+	}
+	bin, err := harness.ResolveBinary("opencode")
+	if err != nil {
+		return nil
+	}
+	return usage.RunOpencodeStats(ctx, bin, now, 7)
+}
+
+// agyPlan reads the token counts Antigravity records per conversation under
+// ~/.gemini/antigravity-cli/conversations. See usage.ReadAgyDBs for what that
+// covers; no local signal (no conversation in the window) returns nil.
+func (h *handlers) agyPlan(home string, now time.Time) *usage.PlanUsage {
+	plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7)
 	if err != nil {
 		return nil
 	}

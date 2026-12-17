@@ -1,15 +1,19 @@
 // Package usage reads local plan-usage signals for the harnesses kanban runs.
 // It never makes network calls: Claude Code's cached utilization slide or a
-// worker screen's limit line, and OpenCode's local SQLite history (or the JSON
-// from `opencode stats --json`) are all it looks at.
+// worker screen's limit line, OpenCode's local SQLite history (or the JSON
+// from `opencode stats --json` when that database can't be read), and the
+// token counts Antigravity records per conversation are all it looks at.
 package usage
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -30,9 +34,11 @@ type cachedPlan struct {
 }
 
 var (
-	usageCacheMu    sync.Mutex
-	claudeCacheMemo = map[string]cachedPlan{}
-	opencodeCache   = map[string]cachedPlan{}
+	usageCacheMu       sync.Mutex
+	claudeCacheMemo    = map[string]cachedPlan{}
+	opencodeCache      = map[string]cachedPlan{}
+	agyCache           = map[string]cachedPlan{}
+	opencodeStatsCache = map[string]cachedPlan{}
 )
 
 // ClearCache drops the short-lived cache of local usage reads. Tests that
@@ -42,6 +48,16 @@ func ClearCache() {
 	defer usageCacheMu.Unlock()
 	clear(claudeCacheMemo)
 	clear(opencodeCache)
+	clear(agyCache)
+	clear(opencodeStatsCache)
+}
+
+// cacheNil remembers that cacheKey currently has no plan, so a poll-heavy
+// caller doesn't rescan for one between TTLs.
+func cacheNil(cache map[string]cachedPlan, cacheKey string, now time.Time) {
+	usageCacheMu.Lock()
+	cache[cacheKey] = cachedPlan{plan: nil, expires: now.Add(cacheTTL)}
+	usageCacheMu.Unlock()
 }
 
 func copyTimePtr(t *time.Time) *time.Time {
@@ -638,6 +654,51 @@ func ParseOpencodeStats(raw []byte, now time.Time) (*PlanUsage, error) {
 		CostUSD:    &cost,
 		Tokens:     tokens,
 	}, nil
+}
+
+// opencodeStatsTimeout bounds each `opencode stats` run, and
+// opencodeStatsCacheTTL keeps an unreadable local database from turning every
+// header poll into a subprocess.
+const (
+	opencodeStatsTimeout  = 15 * time.Second
+	opencodeStatsCacheTTL = time.Minute
+)
+
+// RunOpencodeStats runs `<bin> stats --days <days> --json` and parses the
+// JSON with ParseOpencodeStats. It is the fallback when OpenCode's local
+// database can't be read; nil means the CLI reported nothing usable. The
+// result (including nil) is cached for opencodeStatsCacheTTL keyed by the
+// resolved binary, so callers polling every few seconds don't spawn the CLI
+// on every request.
+func RunOpencodeStats(ctx context.Context, bin string, now time.Time, days int) *PlanUsage {
+	if days <= 0 {
+		days = 7
+	}
+	if bin == "" {
+		return nil
+	}
+	cacheKey := fmt.Sprintf("stats:%s|%d", bin, days)
+	usageCacheMu.Lock()
+	if entry, ok := opencodeStatsCache[cacheKey]; ok && now.Before(entry.expires) {
+		plan := clonePlan(entry.plan)
+		usageCacheMu.Unlock()
+		return plan
+	}
+	usageCacheMu.Unlock()
+
+	runCtx, cancel := context.WithTimeout(ctx, opencodeStatsTimeout)
+	defer cancel()
+	var out bytes.Buffer
+	cmd := exec.CommandContext(runCtx, bin, "stats", "--days", strconv.Itoa(days), "--json")
+	cmd.Stdout = &out
+	var plan *PlanUsage
+	if err := cmd.Run(); err == nil {
+		plan, _ = ParseOpencodeStats(out.Bytes(), now)
+	}
+	usageCacheMu.Lock()
+	opencodeStatsCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(opencodeStatsCacheTTL)}
+	usageCacheMu.Unlock()
+	return plan
 }
 
 // ReadOpencodeDB reads OpenCode's local SQLite database for sessions updated

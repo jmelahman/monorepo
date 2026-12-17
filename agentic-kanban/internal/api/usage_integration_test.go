@@ -17,6 +17,69 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
+// pbVarint encodes v as a protobuf varint.
+func pbVarint(v uint64) []byte {
+	var enc []byte
+	for v >= 0x80 {
+		enc = append(enc, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(enc, byte(v))
+}
+
+// pbPutInt appends a protobuf varint field to buf.
+func pbPutInt(buf []byte, num, v uint64) []byte {
+	return append(append(buf, pbVarint(num<<3)...), pbVarint(v)...)
+}
+
+// pbPutMsg appends a protobuf length-delimited field to buf.
+func pbPutMsg(buf []byte, num uint64, body []byte) []byte {
+	return append(append(append(buf, pbVarint(num<<3|2)...), pbVarint(uint64(len(body)))...), body...)
+}
+
+// agyGenRecord builds one gen_metadata blob shaped like Antigravity's: the
+// generation message (field 1) carrying the usage stats (field 4) and the
+// context pair (field 9 → 10). pairs are the usage submessage's (num, value)
+// varint fields; ctx pairs the conversation's used/limit context counts.
+func agyGenRecord(pairs []uint64, ctx []byte) []byte {
+	var stats []byte
+	for i := 0; i+1 < len(pairs); i += 2 {
+		stats = pbPutInt(stats, pairs[i], pairs[i+1])
+	}
+	var gen []byte
+	gen = pbPutMsg(gen, 4, stats)
+	if ctx != nil {
+		gen = pbPutMsg(gen, 9, pbPutMsg(nil, 10, ctx))
+	}
+	return pbPutMsg(nil, 1, gen)
+}
+
+// seedAgyConversation writes one Antigravity conversation database with a
+// gen_metadata row per record under home's conversations dir.
+func seedAgyConversation(t *testing.T, home, name string, records ...[]byte) {
+	t.Helper()
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))`); err != nil {
+		t.Fatal(err)
+	}
+	for i, rec := range records {
+		if _, err := db.Exec(`INSERT INTO gen_metadata (idx, data) VALUES (?, ?)`, i, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	home := t.TempDir()
 	dataHome := t.TempDir()
@@ -58,6 +121,15 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = odb.Close()
+
+	// One recent Antigravity conversation with two generations. The usage
+	// stats' field numbers match what the CLI writes today; see
+	// usage.ReadAgyDBs for the field map.
+	seedAgyConversation(t, home, "a1b2c3d4.db",
+		agyGenRecord([]uint64{1, 1533, 2, 1000, 5, 5000, 6, 24, 9, 50, 10, 200}, nil),
+		agyGenRecord([]uint64{1, 1533, 2, 800, 5, 9000, 6, 24, 9, 30, 10, 120},
+			append(pbPutInt(nil, 1, 10000), pbPutInt(nil, 4, 512000)...)),
+	)
 
 	e := newEnv(t)
 	ctx := context.Background()
@@ -152,8 +224,27 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 		op.WindowDays != 7 || op.Tokens == nil || op.Tokens.Input != 100 {
 		t.Fatalf("opencode plan = %+v", op)
 	}
-	if byID["agy"].Plan != nil {
-		t.Fatalf("agy should expose no local plan, got %+v", byID["agy"].Plan)
+	ag := byID["agy"].Plan
+	if ag == nil || ag.Source != "agy-db" || ag.WindowDays != 7 || ag.Tokens == nil {
+		t.Fatalf("agy plan = %+v", ag)
+	}
+	if ag.Tokens.Input != 4914 || ag.Tokens.CacheRead != 14000 ||
+		ag.Tokens.Output != 320 || ag.Tokens.Reasoning != 80 {
+		t.Fatalf("agy tokens = %+v", ag.Tokens)
+	}
+	if ag.Tokens.Total != 19314 {
+		t.Fatalf("agy token total = %d", ag.Tokens.Total)
+	}
+	// The session percentage is the conversation's latest context pair:
+	// 10000 of the 512000-token compaction ceiling.
+	if ag.SessionPercent == nil || *ag.SessionPercent < 1.95 || *ag.SessionPercent > 1.96 {
+		t.Fatalf("agy session percent = %v", ag.SessionPercent)
+	}
+	if ag.CostUSD != nil {
+		t.Fatalf("agy plan should expose no cost, got %+v", ag.CostUSD)
+	}
+	if ag.LastSeenAt == nil {
+		t.Fatal("agy plan has no last_seen_at")
 	}
 	if len(got.Workers) != 2 {
 		t.Fatalf("workers = %+v, want 2", got.Workers)
@@ -247,5 +338,51 @@ func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
 		if h.ID == "claude" && (h.Plan == nil || h.Plan.WeeklyPercent == nil || *h.Plan.WeeklyPercent != 91) {
 			t.Fatalf("claude plan after stop = %+v", h.Plan)
 		}
+	}
+}
+
+// With no readable OpenCode database, the plan falls back to running the
+// resolved `opencode stats --days 7 --json` and parsing its output.
+func TestUsageOpencodeStatsFallbackRunsCLI(t *testing.T) {
+	home := t.TempDir()
+	dataHome := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	// No opencode.db under XDG_DATA_HOME, so the database read fails and
+	// the CLI runs instead. Pin the agents bin dir so the resolved opencode
+	// is the script below, not whatever is on this machine.
+	binDir := t.TempDir()
+	statsJSON := `{"range":{"from":1796882400000,"to":1797467336875},"sessions":6,"tokens":{"input":396713,"output":33489,"reasoning":22348,"cache":{"read":4276096,"write":0}},"cost":0.42}`
+	script := "#!/bin/sh\ncat <<'JSON'\n" + statsJSON + "\nJSON\n"
+	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnv(t)
+	resp := e.get("/api/usage")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/usage status=%d", resp.StatusCode)
+	}
+	var got api.UsageResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var op *api.HarnessUsage
+	for i, h := range got.Harnesses {
+		if h.ID == "opencode" {
+			op = &got.Harnesses[i]
+		}
+	}
+	if op == nil || op.Plan == nil || op.Plan.Source != "opencode-stats" {
+		t.Fatalf("opencode plan = %+v", op)
+	}
+	if op.Plan.CostUSD == nil || *op.Plan.CostUSD != 0.42 || op.Plan.WindowDays != 7 {
+		t.Fatalf("opencode plan = %+v", op.Plan)
+	}
+	if op.Plan.Tokens == nil || op.Plan.Tokens.Input != 396713 || op.Plan.Tokens.Output != 33489 {
+		t.Fatalf("opencode tokens = %+v", op.Plan.Tokens)
 	}
 }
