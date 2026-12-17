@@ -5,27 +5,22 @@ import { queryKeys } from "@/api/keys";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { fetchBoardStructure, type BoardStructure, useSession, useTicket } from "@/store";
 import { projectLabel } from "./studioHelpers";
-
-const RUNNING_STATUSES: ReadonlySet<string> = new Set([
-  "working",
-  "awaiting_perm",
-  "idle",
-  "starting",
-]);
+import { type SidebarFlagTone, ticketStatusTag } from "./studio/ticketPane";
 
 function columnRank(name: string): number {
   const n = name.trim().toLowerCase();
-  if (n.includes("review")) return 0;
-  if (n === "doing" || n.includes("progress") || n === "active") return 1;
-  if (n === "ready" || n === "todo" || n === "to do") return 2;
-  if (n === "backlog") return 3;
+  if (n === "review" || n === "in review") return 0;
+  if (n === "doing" || n === "in progress" || n === "active") return 1;
+  if (n === "blocked") return 2;
+  if (n === "ready" || n === "todo" || n === "to do") return 3;
+  if (n === "backlog") return 4;
   if (n === "done" || n === "completed" || n === "closed") return 99;
-  return 4;
+  return 5;
 }
 
-function orderColumns(columns: Column[]): Column[] {
+function orderColumns(columns: Column[], selectedColumnId: number | null): Column[] {
   return [...columns]
-    .filter((c) => columnRank(c.name) < 99)
+    .filter((c) => columnRank(c.name) < 99 || c.id === selectedColumnId)
     .sort((a, b) => {
       const ra = columnRank(a.name);
       const rb = columnRank(b.name);
@@ -34,12 +29,14 @@ function orderColumns(columns: Column[]): Column[] {
     });
 }
 
-function formatDriverFlag(harness?: string): string {
-  const h = (harness ?? "").toLowerCase();
-  if (h.includes("opencode")) return "● opencode";
-  if (h.includes("agy") || h.includes("antigravity")) return "● antigravity";
-  return "● claude";
-}
+const FLAG_TONE_CLASS: Record<SidebarFlagTone, string> = {
+  waiting: "text-accent-500",
+  review: "text-accent-500",
+  working: "text-success",
+  stalled: "text-danger",
+  attention: "text-warning",
+  session: "text-fg-dim",
+};
 
 export function StudioOverview({
   boards,
@@ -168,9 +165,17 @@ function ProjectSection({
 }) {
   useBoardSubscription(board.id);
 
+  const selectedColumnId = useMemo(() => {
+    if (!structure || selectedTicketId == null) return null;
+    for (const [colId, ids] of Object.entries(structure.ticketIdsByColumn)) {
+      if (ids.includes(selectedTicketId)) return Number(colId);
+    }
+    return null;
+  }, [structure, selectedTicketId]);
+
   const orderedCols = useMemo(
-    () => (structure ? orderColumns(structure.columns) : []),
-    [structure],
+    () => (structure ? orderColumns(structure.columns, selectedColumnId) : []),
+    [structure, selectedColumnId],
   );
 
   return (
@@ -198,6 +203,7 @@ function ProjectSection({
                 key={tid}
                 boardId={board.id}
                 ticketId={tid}
+                columnName={col.name}
                 sessionId={structure?.sessionIdByTicket[tid] ?? null}
                 waitingSlugs={waitingSlugs}
                 selected={selectedTicketId === tid}
@@ -214,6 +220,7 @@ function ProjectSection({
 function StudioTicketRow({
   boardId,
   ticketId,
+  columnName,
   sessionId,
   waitingSlugs,
   selected,
@@ -221,6 +228,7 @@ function StudioTicketRow({
 }: {
   boardId: number;
   ticketId: number;
+  columnName: string;
   sessionId: number | null;
   waitingSlugs: ReadonlySet<string>;
   selected: boolean;
@@ -235,30 +243,27 @@ function StudioTicketRow({
   if (!ticket) return null;
 
   const isWaiting = Boolean(ticket.slug && waitingSlugs.has(ticket.slug));
-  const isRunning = Boolean(session && RUNNING_STATUSES.has(session.status));
-  const flag = isWaiting ? "waiting on you" : isRunning ? formatDriverFlag(session?.harness) : "";
+  const tag = ticketStatusTag(columnName, isWaiting, session);
 
   return (
     <button
       type="button"
-      onClick={() =>
-        onSelect(boardId, ticketId, { tab: isWaiting ? "info" : "agent", openLab: false })
-      }
+      onClick={() => onSelect(boardId, ticketId)}
       aria-current={selected ? "true" : undefined}
-      className={`flex w-full items-baseline gap-2.5 py-1.5 pl-10 pr-4 text-left text-sm ${
+      title={ticket.title}
+      className={`flex w-full items-baseline gap-2.5 py-1.5 pr-4 text-left text-sm ${
         selected
-          ? "bg-accent-500/15 font-medium text-accent-500"
-          : "bg-transparent text-fg-soft hover:bg-surface hover:text-fg"
+          ? "border-l-[3px] border-accent-500 bg-accent-500/12 pl-[37px] font-medium text-accent-500"
+          : "bg-transparent pl-10 text-fg-soft hover:bg-surface hover:text-fg"
       }`}
     >
       <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
-      {flag && (
+      {tag && (
         <span
-          className={`shrink-0 font-mono text-[11px] font-medium tracking-[0.04em] ${
-            isWaiting ? "text-accent-500" : "text-fg-dim"
-          }`}
+          title={tag.tooltip}
+          className={`shrink-0 font-mono text-[11px] font-medium tracking-[0.04em] ${FLAG_TONE_CLASS[tag.tone]}`}
         >
-          {flag}
+          {tag.label}
         </span>
       )}
     </button>

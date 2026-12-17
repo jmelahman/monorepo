@@ -1,11 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { sessionStore, useTerminalSlot } from "@/store";
+import { clearAgentSpawn, sessionStore, useAgentSpawnRequested, useTerminalSlot } from "@/store";
 import type { BoardStructure } from "@/store";
 import { PtyTerminal } from "./PtyTerminal";
-
-const ATTACHABLE = new Set(["idle", "working", "awaiting_perm"]);
+import { agentAttachable, sessionIsLive } from "./studio/ticketPane";
 
 // Renders one PtyTerminal per known session, regardless of which view is
 // hosting that session's UI. Each PtyTerminal portals into the slot DOM
@@ -35,21 +34,41 @@ function SessionTerminals({ sessionId }: { sessionId: number }) {
   // re-rendering the parent map.
   const session = useSessionEntity(sessionId);
   const slot = useTerminalSlot(session?.ticket_id ?? null);
+  const spawnRequested = useAgentSpawnRequested(sessionId);
   // Mirror the original Board.tsx logic: only mount the shell PTY once it's
   // been requested at least once for this session.
   const [shellEverOpened, setShellEverOpened] = useState(false);
   useEffect(() => {
     if (slot?.shell) setShellEverOpened(true);
   }, [slot?.shell]);
-  if (!session || !ATTACHABLE.has(session.status)) return null;
+
+  // If a user-started agent runs and later exits (or stops), clear the spawn
+  // flag so the pane returns to the exited state instead of auto-relaunching.
+  const prevActivityRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const prev = prevActivityRef.current;
+    prevActivityRef.current = session?.activity;
+    if (!spawnRequested) return;
+    if (!session || !sessionIsLive(session.status)) {
+      clearAgentSpawn(sessionId);
+    } else if (prev && prev !== "exited" && session.activity === "exited") {
+      clearAgentSpawn(sessionId);
+    }
+  }, [session, sessionId, spawnRequested]);
+
+  if (!session || !sessionIsLive(session.status)) return null;
+  const canAttachAgent = agentAttachable(session.status, session.activity, spawnRequested);
   return (
     <>
-      <PtyTerminal
-        key={`agent:${session.started_at ?? 0}`}
-        sessionId={session.id}
-        kind="agent"
-        mountTarget={slot?.agent ?? null}
-      />
+      {canAttachAgent && (
+        <PtyTerminal
+          key={`agent:${session.started_at ?? 0}`}
+          sessionId={session.id}
+          kind="agent"
+          attachExisting={!spawnRequested}
+          mountTarget={slot?.agent ?? null}
+        />
+      )}
       {shellEverOpened && (
         <PtyTerminal
           key={`shell:${session.started_at ?? 0}`}

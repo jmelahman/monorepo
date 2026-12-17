@@ -52,6 +52,7 @@ export type Session = {
   container_id?: string;
   container_name?: string;
   status: string;
+  activity?: string;
   started_at?: number;
   stopped_at?: number;
   pr_state?: PRState | "";
@@ -405,6 +406,15 @@ export function jobOutputUrl(jobId: number, n: number): string {
   return `/api/jobs/${jobId}/outputs/${n}`;
 }
 
+// sessionPtyWsPath builds the agent PTY WebSocket path. Opening a ticket passes
+// attachExisting=true so the server joins an already-running agent (or returns
+// 409) instead of launching a stray agent. Only an explicit Start Session click
+// omits the flag. See REGRESSIONS.md: "Opening a ticket starts its agent".
+export function sessionPtyWsPath(sessionId: number, opts?: { attachExisting?: boolean }): string {
+  const base = `/ws/sessions/${sessionId}/pty`;
+  return opts?.attachExisting ? `${base}?attach=existing` : base;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Count the request as in-flight for the developer toolbar. finally covers
   // every exit (network reject, !ok throw, 204, JSON body) so the gauge can't
@@ -538,6 +548,7 @@ export const api = {
       body: JSON.stringify(sessionId ? { values, session_id: sessionId } : { values }),
     }),
   listBoardJobs: (boardId: number) => request<Job[]>(`/api/jobs?board_id=${boardId}&limit=50`),
+  listTicketJobs: (ticketId: number) => request<Job[]>(`/api/jobs?ticket_id=${ticketId}&limit=50`),
   getFileTicket: (boardId: number, slug: string) =>
     request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}`),
   answerQuestion: (boardId: number, slug: string, text: string) =>

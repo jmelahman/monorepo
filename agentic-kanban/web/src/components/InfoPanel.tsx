@@ -18,121 +18,183 @@ import { forwardedPortUrl } from "@/forwardedPort";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
 import { StillsSection } from "./StillsSection";
 import { ignoreNotFound } from "./studioHelpers";
+import { latestNotes, sessionIsLive, shortTime, statusText } from "./studio/ticketPane";
 import { STATUS_LABEL } from "./Ticket";
 
 export function InfoPanel({
+  ticketId,
+  boardId,
   session,
   columnName,
   asking = false,
   directorBoardId,
   initialLabOpen = false,
+  studioMode = false,
 }: {
-  session: Session;
+  ticketId: number;
+  boardId: number;
+  session: Session | null;
   columnName?: string;
   asking?: boolean;
   directorBoardId?: number;
   initialLabOpen?: boolean;
+  studioMode?: boolean;
 }) {
-  const ticket = useTicket(session.ticket_id);
+  const ticket = useTicket(ticketId);
+  const fileQ = useQuery({
+    queryKey: queryKeys.fileTicket(boardId, ticket?.slug ?? ""),
+    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, ticket!.slug), null),
+    enabled: Boolean(ticket?.slug),
+    retry: false,
+    refetchInterval: 5000,
+  });
   const portsQ = useQuery({
-    queryKey: queryKeys.ports(session.id),
-    queryFn: () => api.listPorts(session.id),
-    refetchInterval: session.status === "running" ? 2000 : false,
+    queryKey: queryKeys.ports(session?.id ?? 0),
+    queryFn: () => api.listPorts(session!.id),
+    enabled: session != null,
+    refetchInterval: session && sessionIsLive(session.status) ? 2000 : false,
   });
   const labsQ = useQuery({
-    queryKey: queryKeys.labs(ticket?.board_id ?? 0),
-    queryFn: () => ignoreNotFound(() => api.listLabs(ticket!.board_id), []),
-    enabled: ticket != null,
+    queryKey: queryKeys.labs(boardId),
+    queryFn: () => ignoreNotFound(() => api.listLabs(boardId), []),
     retry: false,
   });
+
+  const fileTicket = fileQ.data ?? null;
   const ports = portsQ.data ?? [];
   const labs = labsQ.data ?? [];
-  const body = ticket?.body ?? "";
-  const statusDisplay = asking
-    ? "Waiting on you"
-    : columnName || STATUS_LABEL[session.status] || session.status;
+  const openQuestion =
+    fileTicket?.needs_user && !fileTicket.needs_user.answer
+      ? fileTicket.needs_user.question
+      : undefined;
+  const statusDisplay = statusText(openQuestion, session?.status, columnName);
+  const notes = latestNotes(fileTicket?.notes, 3);
+  const body = (fileTicket?.body?.trim() ? fileTicket.body : (ticket?.body ?? "")).trim();
+  const headingTone = studioMode ? "text-accent-500" : "text-fg-muted";
 
   return (
     <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">
       {ticket && ticket.slug && (
         <StillsSection
-          boardId={ticket.board_id}
+          boardId={boardId}
           slug={ticket.slug}
           asking={asking}
           directorBoardId={directorBoardId}
           labs={labs}
-          sessionId={session.status === "running" ? session.id : undefined}
+          sessionId={session && sessionIsLive(session.status) ? session.id : undefined}
           initialLabOpen={initialLabOpen}
         />
       )}
 
-      <div className="mt-1.5 grid max-w-[760px] grid-cols-1 gap-5 sm:grid-cols-2">
+      <div className="mt-1.5 grid max-w-[920px] grid-cols-1 gap-5 sm:grid-cols-2">
         <div>
-          <h2 className="mb-3 font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
+          <h2
+            className={`mb-2 font-mono text-[12px] font-medium uppercase tracking-[0.08em] ${headingTone}`}
+          >
             Status
           </h2>
           <div className="text-fg">{statusDisplay}</div>
         </div>
-        <DescriptionSection ticketId={session.ticket_id} body={body} />
-      </div>
-
-      <div className="mt-2 flex flex-col gap-4 border-t border-border pt-4">
-        <Section title="Session">
-          <Row label="Status" value={<StatusValue status={session.status} />} />
-          <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
-          {session.claude_session_id && (
-            <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
-          )}
-          <Row label="Started" value={formatTime(session.started_at)} />
-          {session.stopped_at != null && (
-            <Row label="Stopped" value={formatTime(session.stopped_at)} />
-          )}
-        </Section>
-
-        <Section title="Workspace">
-          <BranchRow session={session} />
-          <Row label="Worktree" value={<Copyable text={session.worktree_path} />} />
-        </Section>
-
-        {session.pr_number != null && session.pr_url && <PRSection session={session} />}
-
-        {ports.length > 0 && (
-          <Section title="Ports">
-            <ul className="flex flex-col gap-1">
-              {ports.map((p) => (
-                <li
-                  key={p.id}
-                  className="flex items-center justify-between border border-border bg-surface px-2.5 py-1.5"
-                >
-                  <div>
-                    <div className="font-medium">{p.label}</div>
-                    <div className="font-mono text-xs text-fg-muted">
-                      container :{p.container_port} → host :{p.host_port}
-                    </div>
+        <div>
+          <h2
+            className={`mb-2 font-mono text-[12px] font-medium uppercase tracking-[0.08em] ${headingTone}`}
+          >
+            What changed
+          </h2>
+          {notes.length === 0 ? (
+            <div className="text-fg-dim">
+              {fileQ.isLoading && ticket?.slug ? "Loading…" : "No notes yet"}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {notes.map((n) => (
+                <div key={`${n.at}-${n.author}-${n.text}`} className="flex flex-col gap-0.5">
+                  <div className="font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+                    {n.author} · {shortTime(n.at)}
                   </div>
-                  {p.proxy_active ? (
-                    <a
-                      className="font-mono text-xs text-fg underline"
-                      href={forwardedPortUrl(p.host_port)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      open ↗
-                    </a>
-                  ) : (
-                    <span className="font-mono text-xs text-fg-muted">inactive</span>
-                  )}
-                </li>
+                  <div className="whitespace-pre-wrap break-words leading-[1.55] text-fg-soft">
+                    {n.text.trim()}
+                  </div>
+                </div>
               ))}
-            </ul>
-          </Section>
-        )}
+            </div>
+          )}
+        </div>
       </div>
+
+      <div className="mt-1 max-w-[920px]">
+        <DescriptionSection ticketId={ticketId} body={body} headingTone={headingTone} />
+      </div>
+
+      {session && (
+        <div className="mt-2 flex flex-col gap-4 border-t border-border pt-4">
+          <Section title="Session" headingTone={headingTone}>
+            <Row label="Status" value={<StatusValue status={session.status} />} />
+            <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
+            {session.claude_session_id && (
+              <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
+            )}
+            <Row label="Started" value={formatTime(session.started_at)} />
+            {session.stopped_at != null && (
+              <Row label="Stopped" value={formatTime(session.stopped_at)} />
+            )}
+          </Section>
+
+          <Section title="Workspace" headingTone={headingTone}>
+            <BranchRow session={session} />
+            <Row label="Worktree" value={<Copyable text={session.worktree_path} />} />
+          </Section>
+
+          {session.pr_number != null && session.pr_url && (
+            <PRSection session={session} headingTone={headingTone} />
+          )}
+
+          {ports.length > 0 && (
+            <Section title="Ports" headingTone={headingTone}>
+              <ul className="flex flex-col gap-1">
+                {ports.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center justify-between border border-border bg-surface px-2.5 py-1.5"
+                  >
+                    <div>
+                      <div className="font-medium">{p.label}</div>
+                      <div className="font-mono text-xs text-fg-muted">
+                        container :{p.container_port} → host :{p.host_port}
+                      </div>
+                    </div>
+                    {p.proxy_active ? (
+                      <a
+                        className="font-mono text-xs text-fg underline"
+                        href={forwardedPortUrl(p.host_port)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        open ↗
+                      </a>
+                    ) : (
+                      <span className="font-mono text-xs text-fg-muted">inactive</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-function DescriptionSection({ ticketId, body }: { ticketId: number; body: string }) {
+function DescriptionSection({
+  ticketId,
+  body,
+  headingTone,
+}: {
+  ticketId: number;
+  body: string;
+  headingTone: string;
+}) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -171,7 +233,8 @@ function DescriptionSection({ ticketId, body }: { ticketId: number; body: string
 
   return (
     <Section
-      title="What changed"
+      title="Description"
+      headingTone={headingTone}
       action={
         <div className="flex items-center gap-2">
           {!editing && (
@@ -332,15 +395,19 @@ function Section({
   title,
   children,
   action,
+  headingTone = "text-fg-muted",
 }: {
   title: string;
   children: ReactNode;
   action?: ReactNode;
+  headingTone?: string;
 }) {
   return (
     <section>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3
+          className={`font-mono text-[12px] font-medium uppercase tracking-[0.08em] ${headingTone}`}
+        >
           {title}
         </h3>
         {action}
@@ -418,7 +485,13 @@ function Copyable({ text, display }: { text: string; display?: string }) {
   );
 }
 
-function PRSection({ session }: { session: Session }) {
+function PRSection({
+  session,
+  headingTone = "text-fg-muted",
+}: {
+  session: Session;
+  headingTone?: string;
+}) {
   const detailQ = useQuery({
     queryKey: queryKeys.prDetail(session.id),
     queryFn: () => api.prDetail(session.id),
@@ -430,7 +503,7 @@ function PRSection({ session }: { session: Session }) {
   const detail = detailQ.data;
 
   return (
-    <Section title="Pull request">
+    <Section title="Pull request" headingTone={headingTone}>
       <Row
         label="PR"
         value={

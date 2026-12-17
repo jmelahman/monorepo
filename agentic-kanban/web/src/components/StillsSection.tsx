@@ -4,7 +4,6 @@ import {
   api,
   attachmentUrl,
   formatApiError,
-  type FileAttachment,
   type FileNote,
   type Lab,
   type LabParam,
@@ -13,66 +12,9 @@ import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
 import { ignoreNotFound, labParamLabel } from "./studioHelpers";
-
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
-
-type IndexedStill = {
-  index: number;
-  attachment: FileAttachment;
-  url: string;
-  label: string;
-  groupName: string;
-};
-
-type StillGroup = {
-  name: string;
-  label: string;
-  latestMs: number;
-  items: IndexedStill[];
-};
+import { pickStills, shortTime } from "./studio/ticketPane";
 
 type ParamValue = number | string | boolean;
-
-function baseName(path: string): string {
-  const parts = path.split(/[/\\]/);
-  return parts[parts.length - 1] || path;
-}
-
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function groupStills(boardId: number, slug: string, attachments: FileAttachment[]): StillGroup[] {
-  const byGroup = new Map<string, StillGroup>();
-  attachments.forEach((att, index) => {
-    if (!IMAGE_EXT_RE.test(att.path)) return;
-    const name = att.group?.trim() ?? "";
-    const label = name || "still";
-    const ms = Date.parse(att.added) || 0;
-    const item: IndexedStill = {
-      index,
-      attachment: att,
-      url: attachmentUrl(boardId, slug, index),
-      label: att.caption?.trim() || baseName(att.path),
-      groupName: label,
-    };
-    const existing = byGroup.get(name);
-    if (existing) {
-      existing.items.push(item);
-      if (ms > existing.latestMs) existing.latestMs = ms;
-    } else {
-      byGroup.set(name, { name, label, latestMs: ms, items: [item] });
-    }
-  });
-  return [...byGroup.values()].sort((a, b) => b.latestMs - a.latestMs);
-}
 
 function defaultLabValues(params: LabParam[]): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
@@ -129,10 +71,7 @@ export function StillsSection({
   const rawAttachments = fileQ.data?.attachments;
   const rawNotes = fileQ.data?.notes;
 
-  const groups = useMemo(
-    () => groupStills(boardId, slug, rawAttachments ?? []),
-    [boardId, slug, rawAttachments],
-  );
+  const pair = useMemo(() => pickStills(rawAttachments), [rawAttachments]);
 
   const notesByPath = useMemo(() => {
     const map = new Map<string, FileNote[]>();
@@ -166,12 +105,12 @@ export function StillsSection({
     onError: (e) => push("error", formatApiError(e)),
   });
 
-  // Pair latest group (B) with previous group (A), or last two stills in single group.
-  const latestStill: IndexedStill | null = groups[0]?.items[0] ?? null;
-  const prevStill: IndexedStill | null =
-    groups[1]?.items[0] ?? (groups[0]?.items.length > 1 ? groups[0].items[1] : null);
-  const shown: IndexedStill | null =
-    flip === "a" && prevStill ? prevStill : (latestStill ?? prevStill);
+  // B is the latest still; A is the earlier still (previous group's latest, or
+  // the second-newest in a single group).
+  const stillA = pair.a;
+  const stillB = pair.b;
+  const shown = flip === "a" && stillA ? stillA : (stillB ?? stillA);
+  const shownUrl = shown ? attachmentUrl(boardId, slug, shown.index) : null;
 
   // Pick a matching lab for this ticket if available.
   const matchedLab = useMemo(() => {
@@ -191,19 +130,18 @@ export function StillsSection({
     );
   }
 
-  if (!shown) {
+  if (!shown || !shownUrl) {
     return (
-      <div className="flex aspect-video w-full items-center justify-center border border-border bg-[#0a0a0a] text-sm text-fg-dim">
+      <div className="flex h-[220px] w-full items-center justify-center border border-border bg-[#0a0a0a] text-sm text-fg-dim">
         No stills yet
       </div>
     );
   }
 
   const pinnedNotes = notesByPath.get(shown.attachment.path) ?? [];
-  const shownCaption =
-    shown.groupName && shown.label !== shown.groupName
-      ? `${shown.groupName} · ${shown.label}`
-      : shown.label;
+  const shownCaption = shown.label;
+  const hasBothStills = Boolean(stillA && stillB && stillA.index !== stillB.index);
+  const showingA = hasBothStills && shown.index === stillA!.index;
 
   const handleStillClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (asking) {
@@ -232,7 +170,7 @@ export function StillsSection({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative aspect-video w-full overflow-hidden border border-border bg-bg">
+      <div className="relative aspect-video w-full max-w-[392px] overflow-hidden border border-border bg-[#0a0a0a]">
         <button
           type="button"
           onClick={handleStillClick}
@@ -240,12 +178,12 @@ export function StillsSection({
           className="block h-full w-full cursor-pointer border-0 bg-transparent p-0 text-left"
         >
           <img
-            src={shown.url}
+            src={shownUrl}
             alt={shownCaption}
             draggable={false}
             className="h-full w-full object-cover"
           />
-          <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
+          <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
             {shownCaption}
           </span>
         </button>
@@ -276,40 +214,52 @@ export function StillsSection({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {prevStill && latestStill && prevStill.index !== latestStill.index && (
+      <div className="flex flex-wrap items-center gap-3">
+        {hasBothStills && stillA && stillB && (
           <>
-            <Button
+            <button
               type="button"
-              variant={flip === "a" ? "primary" : "neutral"}
-              size="md"
+              aria-pressed={showingA}
               onClick={() => {
                 setFlip("a");
                 setDraftPin(null);
               }}
+              className={`border-b-2 bg-transparent pb-0.5 font-mono text-[12px] transition-colors ${
+                showingA
+                  ? "border-accent-500 text-fg"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
             >
-              {prevStill.groupName}
-            </Button>
-            <Button
+              A · {stillA.label}
+            </button>
+            <button
               type="button"
-              variant={flip === "b" ? "primary" : "neutral"}
-              size="md"
+              aria-pressed={!showingA}
               onClick={() => {
                 setFlip("b");
                 setDraftPin(null);
               }}
+              className={`border-b-2 bg-transparent pb-0.5 font-mono text-[12px] transition-colors ${
+                !showingA
+                  ? "border-accent-500 text-fg"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
             >
-              {latestStill.groupName}
-            </Button>
+              B · {stillB.label}
+            </button>
           </>
         )}
         {matchedLab && (
-          <Button type="button" variant="neutral" size="md" onClick={() => setLabOpen(true)}>
+          <Button type="button" variant="neutral" size="sm" onClick={() => setLabOpen(true)}>
             Tune it
           </Button>
         )}
         <span className="ml-auto font-mono text-[12px] text-fg-dim">
-          {asking ? "Click the still to use it" : "Click the still to pin a note"}
+          {hasBothStills
+            ? "A is the earlier still, B the latest"
+            : asking
+              ? "Click the still to use it"
+              : "Click the still to pin a note"}
         </span>
       </div>
 
@@ -376,7 +326,7 @@ export function StillsSection({
                 <div className="min-w-0 flex-1">
                   <div className="text-fg">{n.text}</div>
                   <div className="font-mono text-[11px] text-fg-dim">
-                    {n.author} · {formatDateTime(n.at)}
+                    {n.author} · {shortTime(n.at)}
                   </div>
                 </div>
               </button>

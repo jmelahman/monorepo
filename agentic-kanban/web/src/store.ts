@@ -114,6 +114,24 @@ export type TerminalSlot = {
 };
 export const terminalSlotStore = new EntityStore<TerminalSlot>();
 
+// Sessions for which the user explicitly clicked Start Session: their agent
+// PTY WebSocket omits `?attach=existing` so the server may launch (or relaunch)
+// the agent. Every other attach passes `?attach=existing`.
+// See REGRESSIONS.md: "Opening a ticket starts its agent".
+export const agentSpawnStore = new EntityStore<boolean>();
+
+export function requestAgentSpawn(sessionId: number): void {
+  agentSpawnStore.set(sessionId, true);
+}
+
+export function clearAgentSpawn(sessionId: number): void {
+  agentSpawnStore.delete(sessionId);
+}
+
+export function useAgentSpawnRequested(sessionId: number | null | undefined): boolean {
+  return Boolean(useEntity(agentSpawnStore, sessionId ?? -1));
+}
+
 export function useTerminalSlot(ticketId: number | null | undefined): TerminalSlot | undefined {
   return useEntity(terminalSlotStore, ticketId ?? -1);
 }

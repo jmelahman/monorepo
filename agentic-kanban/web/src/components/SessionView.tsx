@@ -20,7 +20,15 @@ import {
 } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useSessionDiff } from "@/hooks/useSessionDiff";
-import { sessionStore, setTerminalSlot, useSession, useTicket } from "@/store";
+import {
+  clearAgentSpawn,
+  requestAgentSpawn,
+  sessionStore,
+  setTerminalSlot,
+  useAgentSpawnRequested,
+  useSession,
+  useTicket,
+} from "@/store";
 import { useToast } from "@/toast";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useShortcut } from "@/keys/useShortcut";
@@ -40,6 +48,14 @@ import { ActionButton } from "./ActionButton";
 import { Button } from "./Button";
 import { InfoPanel } from "./InfoPanel";
 import { PlansPanel } from "./PlansPanel";
+import { ignoreNotFound } from "./studioHelpers";
+import {
+  agentAttachable,
+  agentLine,
+  defaultTicketTab,
+  headerTag,
+  sessionIsLive,
+} from "./studio/ticketPane";
 import { Tab } from "./Tab";
 import { TasksPanel } from "./TasksPanel";
 
@@ -52,6 +68,7 @@ const importDiffPanel = () => import("./DiffPanel");
 const DiffPanel = lazy(() => importDiffPanel().then((m) => ({ default: m.DiffPanel })));
 
 const TAB_ORDER = ["agent", "shell", "diff", "tasks", "plans", "info"] as const;
+const STUDIO_TAB_ORDER = ["agent", "shell", "diff", "tasks", "info"] as const;
 type TabId = (typeof TAB_ORDER)[number];
 
 function loadInitialTab(sessionId: number | null): TabId {
@@ -117,26 +134,6 @@ export type SessionViewProps = {
   requestedTab?: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
 };
 
-function formatWorkerLine(
-  session: { harness?: string; worktree_path?: string } | null,
-  projectName?: string,
-  slug?: string,
-): string {
-  const h = (session?.harness ?? "").toLowerCase();
-  const driver = h.includes("opencode")
-    ? "OpenCode"
-    : h.includes("agy") || h.includes("antigravity")
-      ? "Antigravity · Gemini"
-      : "Claude Code";
-  const rawPath = session?.worktree_path ?? "";
-  const displayPath = rawPath
-    ? rawPath.replace(/^\/home\/[^/]+/, "~")
-    : projectName && slug
-      ? `~/worktrees/${projectName}/${slug}`
-      : "";
-  return displayPath ? `${driver} · ${displayPath}` : driver;
-}
-
 // Inner content of the session pane: the action header, tab bar, and tab
 // body. Owns its own ticket via props (no activeTicketStore dependency) and
 // publishes its terminal slot DOM nodes into the global terminalSlotStore so
@@ -160,10 +157,15 @@ export function SessionView({
 }: SessionViewProps) {
   const sessionId = sessionIdByTicket[ticketId] ?? null;
   const session = useSession(sessionId) ?? null;
+  const spawnRequested = useAgentSpawnRequested(sessionId);
   const ticket = useTicket(ticketId);
   const qc = useQueryClient();
   const toast = useToast();
-  const [tab, setTab] = useState<TabId>(() => requestedTab?.tab ?? loadInitialTab(sessionId));
+  const [tab, setTab] = useState<TabId>(
+    () =>
+      requestedTab?.tab ??
+      (studioMode ? defaultTicketTab(asking, session) : loadInitialTab(sessionId)),
+  );
   const tabsEnabled = shortcutsEnabled;
 
   useEffect(() => {
@@ -172,26 +174,40 @@ export function SessionView({
     }
   }, [requestedTab]);
 
-  // The Plans tab only appears when the session's plans directory has at
-  // least one .md file. The poll catches files created mid-session (e.g.
-  // via Claude Code's /plan mode) without a manual refresh.
+  // Read the ticket's .board/ file so Studio can show the lane in the header
+  // tag and Info works even before a session exists. React Query shares this
+  // cache entry with InfoPanel and StillsSection.
+  const fileTicketQ = useQuery({
+    queryKey: queryKeys.fileTicket(boardId, ticket?.slug ?? ""),
+    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, ticket!.slug), null),
+    enabled: studioMode && Boolean(ticket?.slug),
+    retry: false,
+    refetchInterval: 5000,
+  });
+
+  // The Plans tab only appears in non-Studio views when the session's plans
+  // directory has at least one .md file. Studio has no Plans tab.
   const plansQ = useQuery({
     queryKey: queryKeys.sessionPlans(sessionId ?? 0),
     queryFn: () => api.listSessionPlans(sessionId as number),
-    enabled: sessionId != null,
+    enabled: !studioMode && sessionId != null,
     refetchInterval: 5000,
   });
-  const hasPlans = (plansQ.data?.length ?? 0) > 0;
+  const hasPlans = !studioMode && (plansQ.data?.length ?? 0) > 0;
 
-  // The Diff tab needs a worktree to diff; it appears once the session has one.
+  // The Diff tab needs a worktree to diff in legacy views; Studio always shows
+  // it (with a "No diff yet" card when there is no worktree).
   const hasWorktree = !!session?.worktree_path;
 
   // Visible tabs follow `TAB_ORDER` minus any conditionally-hidden ones.
   // Shortcuts and the bounce-on-hidden effect both consult this so a
   // hidden tab is treated as if it never existed.
   const visibleTabs = useMemo<readonly TabId[]>(
-    () => TAB_ORDER.filter((t) => (t !== "plans" || hasPlans) && (t !== "diff" || hasWorktree)),
-    [hasPlans, hasWorktree],
+    () =>
+      studioMode
+        ? STUDIO_TAB_ORDER
+        : TAB_ORDER.filter((t) => (t !== "plans" || hasPlans) && (t !== "diff" || hasWorktree)),
+    [studioMode, hasPlans, hasWorktree],
   );
 
   // Keep the diff warm in the background while the user is on another tab, so
@@ -246,16 +262,26 @@ export function SessionView({
   const headerGhostRef = useRef<HTMLDivElement | null>(null);
   const autoStartedRef = useRef<number | null>(null);
 
-  // Reload the persisted tab when the sessionId changes — each session has
-  // its own tab memory under sessionPane.tab.{sessionId}.
+  // Reload the persisted tab when the sessionId changes in legacy views —
+  // each session has its own tab memory under sessionPane.tab.{sessionId}.
+  // Studio picks Agent vs Info on open and does not jump tabs mid-session.
   useEffect(() => {
+    if (studioMode) return;
     setTab(loadInitialTab(sessionId));
-  }, [sessionId]);
+  }, [sessionId, studioMode]);
 
   useEffect(() => {
-    if (sessionId == null) return;
+    if (studioMode || sessionId == null) return;
     writeSessionTab(sessionId, tab);
-  }, [tab, sessionId]);
+  }, [tab, sessionId, studioMode]);
+
+  // Clear any user-requested agent spawn flag when closing/switching tickets
+  // so reopening a ticket later attaches passively with ?attach=existing.
+  useEffect(() => {
+    return () => {
+      if (sessionId != null) clearAgentSpawn(sessionId);
+    };
+  }, [sessionId]);
 
   useClickOutside(syncMenuRef, () => setSyncMenuOpen(false), {
     enabled: syncMenuOpen,
@@ -294,7 +320,10 @@ export function SessionView({
   const startMut = useMutation({
     mutationFn: (id: number) => api.startSession(id),
     onMutate: (id) => optimisticStatus(id, "starting"),
-    onSuccess: (sess) => reconcileFromStartResponse(sess),
+    onSuccess: (sess) => {
+      requestAgentSpawn(sess.id);
+      reconcileFromStartResponse(sess);
+    },
     onError: (_err, id, ctx) => rollbackStatus(id, ctx?.prev ?? null),
   });
   // No onError reset of autoStartedRef: doing so combined with `ensureMut` in
@@ -308,15 +337,34 @@ export function SessionView({
     onSuccess: (created) => {
       sessionStore.set(created.id, created);
       qc.invalidateQueries({ queryKey: boardKey });
-      startMut.mutate(created.id);
+      if (sessionIsLive(created.status)) {
+        requestAgentSpawn(created.id);
+      } else {
+        startMut.mutate(created.id);
+      }
     },
   });
   useEffect(() => {
+    // Opening a ticket in Studio never creates or starts a session.
+    // See REGRESSIONS.md: "Opening a ticket starts its agent".
+    if (studioMode) return;
     if (session) return;
     if (autoStartedRef.current === ticketId) return;
     autoStartedRef.current = ticketId;
     ensureMut.mutate();
-  }, [ticketId, session, ensureMut]);
+  }, [studioMode, ticketId, session, ensureMut]);
+
+  const handleStartSession = () => {
+    if (!session) {
+      ensureMut.mutate();
+    } else if (!sessionIsLive(session.status)) {
+      startMut.mutate(session.id);
+    } else {
+      // Live sandbox whose agent exited: ask TerminalsRoot to open the agent
+      // socket without ?attach=existing so the server relaunches the agent.
+      requestAgentSpawn(session.id);
+    }
+  };
 
   // Active recovery for stuck "starting". The layered defenses (SSE filter,
   // reconcileFromStartResponse, fetchBoardStructure self-heal) each cover a
@@ -674,20 +722,38 @@ export function SessionView({
     </>
   );
 
-  const metaParts = [projectName, columnName].filter(Boolean);
-  const workerLine = formatWorkerLine(session, projectName, ticket?.slug);
+  const studioMetaTag = headerTag(projectName, fileTicketQ.data?.lane, columnName);
+  const workerLine = agentLine(session?.harness, session?.worktree_path);
+  const canAttachAgent =
+    session != null && agentAttachable(session.status, session.activity, spawnRequested);
+  const canAttachShell = session != null && sessionIsLive(session.status);
+  const isStarting = status === "starting" || ensureMut.isPending || startMut.isPending;
+  const startError = ensureMut.isError
+    ? formatApiError(ensureMut.error)
+    : startMut.isError
+      ? formatApiError(startMut.error)
+      : null;
+
+  const agentIdleReason = !session
+    ? "This ticket has no session."
+    : session.activity === "exited"
+      ? "Its agent exited."
+      : `Its session is ${session.status}.`;
+
+  const tabClass = (active: boolean) =>
+    `pb-[9px] pt-3 ${studioMode && active ? "text-accent-500" : ""}`;
 
   return (
     <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
       {studioMode ? (
         <div className="flex items-start gap-3 px-5 pt-3">
           <div className="min-w-0 flex-1">
-            {metaParts.length > 0 && (
-              <div className="font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
-                {metaParts.join(" · ")}
+            {studioMetaTag && (
+              <div className="truncate font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+                {studioMetaTag}
               </div>
             )}
-            <div className="mt-0.5 truncate text-[17px] font-medium text-fg">
+            <div className="mt-0.5 truncate text-[19px] font-medium text-fg">
               {ticket?.title ?? `#${ticketId}`}
             </div>
           </div>
@@ -697,6 +763,7 @@ export function SessionView({
               type="button"
               onClick={onClose}
               aria-label="Close ticket"
+              title="Close ticket (Ctrl+Shift+W)"
               className="font-mono text-[12px] text-fg-muted hover:text-fg"
             >
               Close
@@ -720,7 +787,7 @@ export function SessionView({
           </div>
         </>
       )}
-      {!session && ensureMut.isError && (
+      {!studioMode && !session && ensureMut.isError && (
         <div className="border-b border-border bg-danger/10 px-5 py-2 text-xs text-danger">
           <div className="font-medium">Couldn't create session</div>
           <div className="mt-1 whitespace-pre-wrap break-words font-mono">
@@ -733,54 +800,76 @@ export function SessionView({
           active={tab === "agent"}
           onClick={() => setTab("agent")}
           label="Agent"
-          className="pb-[9px] pt-3"
+          className={tabClass(tab === "agent")}
         />
         <Tab
           active={tab === "shell"}
           onClick={() => setTab("shell")}
           label="Terminal"
-          className="pb-[9px] pt-3"
+          className={tabClass(tab === "shell")}
         />
-        {hasWorktree && (
+        {(studioMode || hasWorktree) && (
           <Tab
             active={tab === "diff"}
             onClick={() => setTab("diff")}
             label="Diff"
-            className="pb-[9px] pt-3"
+            className={tabClass(tab === "diff")}
           />
         )}
         <Tab
           active={tab === "tasks"}
           onClick={() => setTab("tasks")}
           label="Tasks"
-          className="pb-[9px] pt-3"
+          className={tabClass(tab === "tasks")}
         />
         {hasPlans && (
           <Tab
             active={tab === "plans"}
             onClick={() => setTab("plans")}
             label="Plans"
-            className="pb-[9px] pt-3"
+            className={tabClass(tab === "plans")}
           />
         )}
         <Tab
           active={tab === "info"}
           onClick={() => setTab("info")}
           label="Info"
-          className="pb-[9px] pt-3"
+          className={tabClass(tab === "info")}
         />
       </nav>
       <div className="min-h-0 flex-1 bg-bg">
         {tab === "agent" && (
           <div className="flex h-full flex-col">
-            {studioMode && (
-              <div className="shrink-0 px-5 pt-3.5 font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+            {studioMode && canAttachAgent && (
+              <div
+                title={session.branch_name || undefined}
+                className="shrink-0 truncate border-b border-border bg-bg px-3 py-1 font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim"
+              >
                 {workerLine}
               </div>
             )}
             <div className="min-h-0 flex-1">
-              {session && isRunning ? (
+              {canAttachAgent ? (
                 <div ref={onAgentSlot} className="h-full w-full" />
+              ) : studioMode ? (
+                <StudioIdleState
+                  title={
+                    isStarting
+                      ? "STARTING SESSION…"
+                      : startError
+                        ? "SESSION FAILED TO START"
+                        : "NO AGENT RUNNING"
+                  }
+                  description={
+                    isStarting
+                      ? "Preparing the ticket's agent terminal."
+                      : startError
+                        ? startError
+                        : `${agentIdleReason} Opening a ticket never starts an agent.`
+                  }
+                  showStart={!isStarting}
+                  onStart={handleStartSession}
+                />
               ) : (
                 <div className="flex items-center gap-3 px-5 py-4 text-sm text-fg-muted">
                   <span>Start the session to attach the agent.</span>
@@ -801,8 +890,19 @@ export function SessionView({
         )}
         {tab === "shell" && (
           <div className="h-full">
-            {session && isRunning ? (
+            {canAttachShell ? (
               <div ref={onShellSlot} className="h-full w-full" />
+            ) : studioMode ? (
+              <StudioIdleState
+                title={isStarting ? "STARTING SESSION…" : "NO SESSION RUNNING"}
+                description={
+                  isStarting
+                    ? "Preparing the ticket's session sandbox."
+                    : "The shell runs in the ticket's session sandbox, which isn't running."
+                }
+                showStart={!isStarting}
+                onStart={handleStartSession}
+              />
             ) : (
               <p className="px-5 py-4 text-sm text-fg-muted">
                 Start the session to attach a shell.
@@ -810,28 +910,71 @@ export function SessionView({
             )}
           </div>
         )}
-        {tab === "diff" && session && (
-          <Suspense
-            fallback={<p className="px-5 py-4 text-sm text-fg-muted">Loading diff viewer…</p>}
-          >
-            <DiffPanel session={session} />
-          </Suspense>
-        )}
-        {tab === "tasks" && session && <TasksPanel session={session} boardId={boardId} />}
-        {tab === "plans" && session && <PlansPanel session={session} />}
-        {tab === "info" &&
-          (session ? (
-            <InfoPanel
-              session={session}
-              columnName={columnName}
-              asking={asking}
-              directorBoardId={directorBoardId}
-              initialLabOpen={Boolean(requestedTab?.openLab)}
-            />
+        {tab === "diff" &&
+          (session && hasWorktree ? (
+            <Suspense
+              fallback={<p className="px-5 py-4 text-sm text-fg-muted">Loading diff viewer…</p>}
+            >
+              <DiffPanel session={session} />
+            </Suspense>
           ) : (
-            <p className="px-5 py-4 text-sm text-fg-muted">Create a session to see its info.</p>
+            <div className="p-5">
+              <div className="flex flex-col items-center gap-1.5 border border-border bg-surface/40 px-6 py-8 text-center">
+                <div className="text-sm text-fg-dim">No diff yet</div>
+                <div className="font-mono text-[11px] text-fg-dim">
+                  This ticket does not have a branch or worktree yet.
+                </div>
+              </div>
+            </div>
           ))}
+        {tab === "tasks" && (
+          <TasksPanel
+            ticketId={ticketId}
+            session={session}
+            boardId={boardId}
+            studioMode={studioMode}
+          />
+        )}
+        {tab === "plans" && session && <PlansPanel session={session} />}
+        {tab === "info" && (
+          <InfoPanel
+            ticketId={ticketId}
+            boardId={boardId}
+            session={session}
+            columnName={columnName}
+            asking={asking}
+            directorBoardId={directorBoardId}
+            initialLabOpen={Boolean(requestedTab?.openLab)}
+            studioMode={studioMode}
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+function StudioIdleState({
+  title,
+  description,
+  showStart,
+  onStart,
+}: {
+  title: string;
+  description: string;
+  showStart: boolean;
+  onStart: () => void;
+}) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+      <div className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg">
+        {title}
+      </div>
+      <p className="max-w-[52ch] font-mono text-[12px] text-fg-dim">{description}</p>
+      {showStart && (
+        <Button type="button" variant="primary" size="md" className="mt-1.5" onClick={onStart}>
+          Start Session
+        </Button>
+      )}
     </div>
   );
 }

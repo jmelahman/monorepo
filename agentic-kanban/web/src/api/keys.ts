@@ -10,6 +10,7 @@ export const queryKeys = {
   progress: (boardId: number) => ["progress", boardId] as const,
   labs: (boardId: number) => ["labs", boardId] as const,
   boardJobs: (boardId: number) => ["boardJobs", boardId] as const,
+  ticketJobs: (ticketId: number) => ["ticketJobs", ticketId] as const,
   fileTicket: (boardId: number, slug: string) => ["fileTicket", boardId, slug] as const,
   tasks: (sessionId: number) => ["tasks", sessionId] as const,
   runs: (sessionId: number) => ["runs", sessionId] as const,

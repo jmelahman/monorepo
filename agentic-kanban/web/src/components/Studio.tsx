@@ -4,7 +4,13 @@ import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useShortcut } from "@/keys/useShortcut";
-import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
+import {
+  fetchBoardStructure,
+  openTicketRequestStore,
+  ticketStore,
+  useScalarStore,
+  useTicket,
+} from "@/store";
 import { useInbox } from "./DirectorDrawer";
 import { Overview } from "./Overview/Overview";
 import { SessionView } from "./SessionView";
@@ -325,6 +331,7 @@ function TicketPane({
     queryKey: queryKeys.board(boardId),
     queryFn: () => fetchBoardStructure(boardId),
   });
+  const ticket = useTicket(ticketId);
   const s = boardQ.data;
   if (!s) {
     return (
@@ -333,7 +340,6 @@ function TicketPane({
       </div>
     );
   }
-  const ticket = ticketStore.get(ticketId);
   const columnName = s.columns.find((c) => c.id === ticket?.column_id)?.name ?? "";
   const asking = Boolean(ticket?.slug && waitingSlugs.has(ticket.slug));
 

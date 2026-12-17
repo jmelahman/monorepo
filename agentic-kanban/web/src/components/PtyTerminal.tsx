@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ITheme, Terminal as GhosttyTerminal } from "ghostty-web";
+import { sessionPtyWsPath } from "@/api/client";
 import { readTerminalPrefs, TERMINAL_PREFS_EVENT } from "@/hooks/useTerminalPrefs";
 import { APPEARANCE_EVENT } from "@/hooks/useThemeMode";
 import { fontStack, terminalColors, terminalFontSize } from "@/terminalStyle";
@@ -39,9 +40,19 @@ type Props = {
   mountTarget: HTMLElement | null;
   // wsPath overrides the session's socket, e.g. for a director's agent.
   wsPath?: string;
+  // When true (the default for agent sockets), pass ?attach=existing so
+  // opening a ticket joins a running agent without starting a new one.
+  // See REGRESSIONS.md: "Opening a ticket starts its agent".
+  attachExisting?: boolean;
 };
 
-export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
+export function PtyTerminal({
+  sessionId,
+  kind,
+  mountTarget,
+  wsPath,
+  attachExisting = true,
+}: Props) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
@@ -128,8 +139,12 @@ export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
       if (wrapper.parentElement !== getOffscreenContainer()) host.focus({ preventScroll: true });
 
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const path = kind === "shell" ? "shell" : "pty";
-      const wsUrl = `${proto}//${window.location.host}${wsPath ?? `/ws/sessions/${sessionId}/${path}`}`;
+      const resolvedPath =
+        wsPath ??
+        (kind === "shell"
+          ? `/ws/sessions/${sessionId}/shell`
+          : sessionPtyWsPath(sessionId, { attachExisting }));
+      const wsUrl = `${proto}//${window.location.host}${resolvedPath}`;
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
 
@@ -245,7 +260,7 @@ export function PtyTerminal({ sessionId, kind, mountTarget, wsPath }: Props) {
       fitRef.current = null;
       termRef.current = null;
     };
-  }, [sessionId, kind, wsPath]);
+  }, [sessionId, kind, wsPath, attachExisting]);
 
   useEffect(() => {
     const wrapper = wrapperRef.current;
