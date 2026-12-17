@@ -308,15 +308,11 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		StateDir: filepath.Join(cfg.DataDir, "director"),
 		APIBase:  apiBase,
 	})
-	// Wire SRE alerts through the staff-session API when this build has it.
-	// The interface is declared here so the error-intake pipeline compiles on
-	// its own; *director.Director.SendStaff satisfies it once staff sessions
-	// land. See REGRESSIONS.md: "Error alerts to staff need a running agent".
-	if s, ok := any(directors).(interface {
-		SendStaff(ctx context.Context, boardID int64, name, text string) error
-	}); ok {
-		reporter.SetStaffSender(s)
-	}
+	// SRE alerts go through the staff-session API. The compiler enforces
+	// *director.Director.SendStaff; delivery is asynchronous inside the
+	// reporter so a slow agent terminal never blocks error intake.
+	// See REGRESSIONS.md: "Error alerts to staff need a running agent".
+	reporter.SetStaffSender(directors)
 	if errCfg.Enabled && errCfg.NotifyStaff != "" {
 		log.Printf("error alerts target staff=%q board=%q", errCfg.NotifyStaff, errCfg.NotifyBoard)
 	}

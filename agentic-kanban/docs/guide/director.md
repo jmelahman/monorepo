@@ -39,7 +39,7 @@ How the director works comes from kanban's bundled `director` or `director-opera
 
 ## Staff agents
 
-A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, pause, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked example is a **scout** that scopes Ready tickets into precise worker briefs. See [Staff agents](/guide/staff-agents).
+A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, pause, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes Ready tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).
 
 ## Start and stop
 
@@ -136,63 +136,6 @@ kanban session run --ticket fix-typo --harness opencode --prompt "Read the ticke
 ```
 
 The pick is saved on the session and holds for later runs. If the session's agent is already running a different harness, it's stopped and the new one starts. `kanban session list` shows each session's harness.
-
-## SRE staff agent and error alerts
-
-A board can run long-lived specialist agents beside its director. Configure
-them in `board.json` under `director.staff`, each with a short `name`, a
-supported `harness`, and a `brief_file` relative to the board root:
-
-```json
-{
-  "director": {
-    "staff": [
-      { "name": "sre", "harness": "opencode", "brief_file": ".board/sre.md" }
-    ]
-  }
-}
-```
-
-The director's `kanban director start` starts and restores the staff agents
-with their own PTYs and saved conversations; `kanban director stop` stops
-them. They see the board's `.board/` (writable) and project checkouts
-read-only unless `[sandbox]` says otherwise. Send one a message with
-`kanban staff send <name> --board <id> --prompt "..."` (or `--prompt-stdin`
-for multi-line messages).
-
-### SRE worked example
-
-The SRE staff agent watches the server's **Errors** board (columns `New`,
-`Investigating`, `Resolved`). Its brief is `.board/sre.md`; the example in
-this repo shows the full triage loop: read the error ticket and reproduce it
-statically without touching the live server, close noise with a reason, file a
-scoped bug ticket on the owning project board linking back to the error
-ticket, move the error ticket to `Investigating`, and escalate security,
-data-loss or live-server problems to the director with a waiting note.
-
-Error alerts are opt-in per `[errors]` config:
-
-```toml
-[errors]
-enabled = true
-board_name = "Errors"
-notify_staff = "sre"
-notify_board = "agentic-kanban"   # board whose board.json defines staff "sre"
-```
-
-When the error intake files a **new** error ticket, the server immediately
-sends one line to the configured staff agent naming the ticket id, slug and
-title, and the errors board id. Repeat occurrences of the same ticket are
-**batched per ticket for 5 minutes** and sent as one line with the count of
-new occurrences and the total. Repeats for a ticket already in
-`Investigating` are dropped, so triage isn't re-alerted while the bug is being
-worked. `notify_board` takes a board id, slug or name; it exists because the
-errors board is database-only and has no `.board/` files of its own, so the
-SRE staff entry normally lives on an ordinary repo board. Alert delivery uses
-the staff agent's running session (`SendStaff`); if the agent isn't running
-the alert is logged and the ticket still records the error. See
-[Configuration](/guide/configuration#error-alerts-to-a-staff-agent) for the
-keys.
 
 ## Worker notifications and waiting
 

@@ -8,7 +8,13 @@ most every 5 minutes when an existing ticket recurs. Alerts look like:
 ```text
 [kanban] error ticket #123 (err-abcd1234) on errors board 29: <title> (first occurrence)
 [kanban] error ticket #123 (err-abcd1234) on errors board 29: <title> (4 new occurrences, 7 total)
+[kanban] errors board 29: 3 error updates: #123 (...) <title> [2 new, 7 total]; #124 (...) <title> [new]; #125 (...) <title> [new]
 ```
+
+A storm of distinct errors arrives as one combined `error updates` line with
+counts, at most one alert per 5 minutes; read the board if the summary is
+truncated. Once you move an error ticket to `Investigating`, its later
+recurrences stay there and are not re-alerted.
 
 An error ticket is the system of record. Your job is triage, not fixing the
 application error yourself.
@@ -51,8 +57,10 @@ application error yourself.
      ```
 
      Then move the error ticket to **Investigating** so repeat alerts are
-     suppressed while the bug is being worked. Don't file duplicate bugs for
-     the same error ticket; add context to the existing bug ticket instead.
+     suppressed while the bug is being worked; recurrences keep the ticket in
+     `Investigating` rather than bumping it back to `New`. Don't file
+     duplicate bugs for the same error ticket; add context to the existing
+     bug ticket instead.
    - **Escalate:** for anything touching **security**, **data loss**, or the
      **live server**, do not act on it. Add a `Waiting on director: <why>` note
      to the error ticket (or a `kanban files ask` on the project board) and

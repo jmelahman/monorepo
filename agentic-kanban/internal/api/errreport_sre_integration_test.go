@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,8 +72,11 @@ func TestErrorIntakeNotifiesSREStaffBatchDedup(t *testing.T) {
 	ctx := context.Background()
 	stack := "at broken.tsx:10\nat index.tsx:4"
 
-	// First occurrence: a new ticket and an immediate alert.
+	// First occurrence: a new ticket and an alert delivered asynchronously.
 	postClientError(t, env.srv, stack)
+	waitFor(t, 2*time.Second, "first staff alert", func() bool {
+		return len(env.staff.Messages()) >= 1
+	})
 	msgs := env.staff.Messages()
 	if len(msgs) != 1 {
 		t.Fatalf("after first error got %d staff messages; want 1", len(msgs))
@@ -117,8 +121,6 @@ func TestErrorIntakeNotifiesSREStaffBatchDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	postClientError(t, env.srv, stack)
-	// Intake bumps the ticket back to New for visibility; a further repeat
-	// still must not re-alert because the ticket was already triaged.
 	postClientError(t, env.srv, stack)
 	time.Sleep(120 * time.Millisecond)
 	if got := len(env.staff.Messages()); got != 2 {
@@ -127,6 +129,9 @@ func TestErrorIntakeNotifiesSREStaffBatchDedup(t *testing.T) {
 	tickets, err = env.store.ListTickets(ctx, board.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if tickets[0].ColumnID != invest.ID {
+		t.Fatalf("Investigating ticket moved to column %d; want %d", tickets[0].ColumnID, invest.ID)
 	}
 	if !strings.Contains(tickets[0].Title, "(×5)") {
 		t.Fatalf("recurrence was not recorded on the ticket: %q", tickets[0].Title)
@@ -143,6 +148,9 @@ func TestErrorIntakeNotifyBoardOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	postClientError(t, env.srv, "at x.ts:1")
+	waitFor(t, 2*time.Second, "staff alert", func() bool {
+		return len(env.staff.Messages()) >= 1
+	})
 	msgs := env.staff.Messages()
 	if len(msgs) != 1 {
 		t.Fatalf("got %d staff messages; want 1", len(msgs))
@@ -153,4 +161,69 @@ func TestErrorIntakeNotifyBoardOverride(t *testing.T) {
 	if !strings.Contains(msgs[0].Text, "errors board ") {
 		t.Fatalf("alert should name the errors board: %q", msgs[0].Text)
 	}
+}
+
+// TestErrorIntakeStormCoalescesNewTickets pins that a storm of distinct new
+// errors cannot flood the agent with one prompt per ticket: at most one
+// message per batch window, with later updates coalesced into one summary.
+func TestErrorIntakeStormCoalescesNewTickets(t *testing.T) {
+	env := newSREErrorEnv(t, 200*time.Millisecond, "")
+	for i := range 8 {
+		postClientError(t, env.srv, fmt.Sprintf("at file%d.ts:1", i))
+	}
+	time.Sleep(500 * time.Millisecond)
+	msgs := env.staff.Messages()
+	if len(msgs) == 0 {
+		t.Fatal("storm produced no alert at all")
+	}
+	if len(msgs) > 2 {
+		t.Fatalf("storm produced %d staff prompts; want at most 2 (one per window)", len(msgs))
+	}
+	board, err := env.store.GetBoardBySlug(context.Background(), "errors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tickets, err := env.store.ListTickets(context.Background(), board.ID)
+	if err != nil || len(tickets) != 8 {
+		t.Fatalf("storm tickets = %d, %v; want 8", len(tickets), err)
+	}
+	last := msgs[len(msgs)-1].Text
+	if len(msgs) == 2 && !strings.Contains(last, "error updates") {
+		t.Fatalf("batched storm alert missing summary: %q", last)
+	}
+}
+
+// TestErrorIntakeDoesNotBlockOnDelivery pins that a stuck staff terminal never
+// stalls HTTP error intake or the reporter's re-entrancy guard: both requests
+// return and both tickets are filed while the first alert is still blocked.
+func TestErrorIntakeDoesNotBlockOnDelivery(t *testing.T) {
+	env := newSREErrorEnv(t, 20*time.Millisecond, "")
+	gate := make(chan struct{})
+	env.staff.Block = gate
+	t.Cleanup(func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	})
+
+	start := time.Now()
+	postClientError(t, env.srv, "at blocked-one.ts:1")
+	postClientError(t, env.srv, "at blocked-two.ts:1")
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("error intake blocked for %s on a stuck staff terminal", elapsed)
+	}
+	board, err := env.store.GetBoardBySlug(context.Background(), "errors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tickets, err := env.store.ListTickets(context.Background(), board.ID)
+	if err != nil || len(tickets) != 2 {
+		t.Fatalf("tickets filed while delivery stuck = %d, %v; want 2", len(tickets), err)
+	}
+	close(gate)
+	waitFor(t, 2*time.Second, "queued alert after unblocking", func() bool {
+		return len(env.staff.Messages()) >= 2
+	})
 }

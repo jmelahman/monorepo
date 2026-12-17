@@ -250,12 +250,17 @@ is internal and kept out of the published `docs/` site.
 ### Error alerts to staff need a running agent
 
 - The error reporter delivers SRE alerts through `errreport.StaffSender`
-  (`SendStaff(ctx, boardID, name, text)`), wired in `cmd/server` with an
-  interface assertion so the pipeline builds independently of staff sessions.
-- Keep alert delivery best-effort and bounded: one line per new ticket,
-  repeats batched per ticket over 5 minutes with counts, and repeats for a
-  ticket already in `Investigating` dropped. The error ticket stays the system
-  of record; never make alert delivery block or fail error intake.
+  (`SendStaff(ctx, boardID, name, text)`), wired in `cmd/server` directly to
+  `*director.Director` so the compiler enforces the interface.
+- Keep alert delivery asynchronous and bounded: `Report` enqueues a coalesced
+  update after releasing its re-entrancy guard, and a single worker flushes at
+  most one prompt per agent per 5-minute window. `SendAgent` can block for up
+  to 60 seconds waiting for a TUI prompt, so never call it in the intake path
+  or hold the reporting guard across it.
+- Batch both new-ticket storms and repeats with counts; drop updates for
+  tickets in `Investigating`. Recurrences must leave an `Investigating` ticket
+  in place (not bump it to New), so that triage state is durable across
+  restarts instead of relying on in-memory mute state.
 - `[errors].notify_board` names the board that hosts the staff agent because
   the errors board is database-only and has no `.board/` root.
 

@@ -78,7 +78,7 @@ Two more sections are mainly for people working on kanban itself: `[errors]` fil
 ### Error alerts to a staff agent
 
 `[errors]` can hand new error reports to a long-running staff agent such as an
-SRE (see [SRE staff agent and error alerts](/guide/director#sre-staff-agent-and-error-alerts)):
+SRE (see [SRE error alerts](/guide/staff-agents#sre-error-alerts)):
 
 ```toml
 [errors]
@@ -95,11 +95,13 @@ notify_board = "agentic-kanban"
   slug or name. Leave it empty to send to the errors board itself; because
   the errors board is database-only (no `.board/` files), an ordinary repo
   board such as `agentic-kanban` is the usual target.
-- A brand-new error ticket alerts immediately. Repeat occurrences of the same
-  ticket are batched **per ticket over 5 minutes** with occurrence counts, and
-  repeats for a ticket already in `Investigating` are never re-alerted.
-  Delivery is best-effort to the agent's running session; the error ticket on
-  the Errors board remains the system of record.
+- Alerts are delivered asynchronously and rate-limited per agent to one
+  message per **5 minutes**. Inside that window, updates (including repeats
+  of one ticket and a storm of distinct new tickets) are coalesced into one
+  counted message instead of flooding the agent. Repeats for a ticket already
+  in `Investigating` are dropped, and an `Investigating` ticket stays there on
+  recurrence. Delivery is best-effort to the agent's running session; the
+  error ticket on the Errors board remains the system of record.
 
 ## How the files merge
 

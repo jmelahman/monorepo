@@ -57,13 +57,6 @@ type StaffSender interface {
 	SendStaff(ctx context.Context, boardID int64, name, text string) error
 }
 
-// repeatBatch tracks a single error ticket's pending repeat occurrences.
-type repeatBatch struct {
-	pending  int
-	lastSent time.Time
-	timer    *time.Timer
-}
-
 // Reporter funnels captured errors into the errors board. Safe for
 // concurrent use; a single instance lives for the process lifetime.
 type Reporter struct {
@@ -80,12 +73,22 @@ type Reporter struct {
 	reporting bool  // re-entrancy guard: blocks recursion if Report's own writes log errors
 
 	sender StaffSender
-	// notifyMu guards batches and the sender read/write.
-	notifyMu sync.Mutex
-	batches  map[int64]*repeatBatch
-	// muted remembers tickets triaged into Investigating so a recurrence that
-	// intake bumps back to New does not start alerting again.
-	muted map[int64]bool
+	// notifyMu guards the pending alert batch, worker state and sender.
+	notifyMu    sync.Mutex
+	pending     map[int64]*pendingAlert
+	order       []int64
+	overflow    int
+	sending     bool
+	timer       *time.Timer
+	lastAttempt time.Time
+}
+
+// reportResult is what one intake call produced for the asynchronous alert
+// pipeline; delivery happens after the reporting guard is released.
+type reportResult struct {
+	boardID int64
+	created *db.Ticket
+	repeat  *repeatAlert
 }
 
 // New constructs a Reporter. cfg.BoardName falls back to "Errors" when empty.
@@ -144,38 +147,70 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 	}
 	r.reporting = true
 	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.reporting = false
-		r.mu.Unlock()
-		if rec := recover(); rec != nil {
-			log.Printf("errreport: panic during Report: %v", rec)
-		}
+
+	var res reportResult
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("errreport: panic during Report: %v", rec)
+			}
+		}()
+		res = r.record(ctx, source, title, stack, meta)
 	}()
 
+	// Release the re-entrancy guard before enqueueing alerts; enqueueing
+	// never blocks on a staff agent's terminal anyway, but this keeps error
+	// intake free of any delivery path.
+	r.mu.Lock()
+	r.reporting = false
+	r.mu.Unlock()
+
+	switch {
+	case res.created != nil:
+		r.enqueueNew(res.boardID, res.created)
+	case res.repeat != nil:
+		r.enqueueRepeat(res.boardID, *res.repeat)
+	}
+}
+
+// record files or updates the ticket and returns what alert to enqueue. It
+// runs inside Report's panic guard.
+func (r *Reporter) record(ctx context.Context, source, title, stack string, meta map[string]string) reportResult {
 	boardID, newColID, investColID, err := r.ensureBoard(ctx)
 	if err != nil {
 		log.Printf("errreport: ensure errors board: %v", err)
-		return
+		return reportResult{}
 	}
 
 	fp := computeFingerprint(source, title, stack)
 	if existing, err := r.store.FindOpenTicketByFingerprint(ctx, boardID, fp); err == nil && existing != nil {
 		investigating := investColID != 0 && existing.ColumnID == investColID
 		occurrences := strings.Count(existing.Body, "Seen again at") + 2
-		existing.Title = titleWithCount(stripOccurrenceCount(existing.Title), occurrences)
+		baseTitle := stripOccurrenceCount(existing.Title)
+		existing.Title = titleWithCount(baseTitle, occurrences)
 		existing.Body = appendOccurrence(existing.Body, time.Now().UTC())
 		if err := r.store.UpdateTicket(ctx, existing); err != nil {
 			log.Printf("errreport: update existing ticket %d: %v", existing.ID, err)
 		}
 		// Bump the ticket back to the top of "New" so a recurrence is visible
-		// in the UI even if the user previously moved it to Investigating /
-		// Resolved. A no-op when the ticket is already at (newCol, 0).
-		if err := r.store.MoveTicket(ctx, existing.ID, newColID, 0); err != nil {
-			log.Printf("errreport: bump existing ticket %d: %v", existing.ID, err)
+		// in the UI, except while it is Investigating: triaged tickets stay
+		// put (and keep their mute) across restarts. A no-op when already at
+		// (newCol, 0).
+		if !investigating {
+			if err := r.store.MoveTicket(ctx, existing.ID, newColID, 0); err != nil {
+				log.Printf("errreport: bump existing ticket %d: %v", existing.ID, err)
+			}
 		}
-		r.notifyRepeat(boardID, existing.ID, investigating)
-		return
+		return reportResult{
+			boardID: boardID,
+			repeat: &repeatAlert{
+				ticketID:      existing.ID,
+				slug:          existing.Slug,
+				title:         baseTitle,
+				occurrences:   occurrences,
+				investigating: investigating,
+			},
+		}
 	}
 
 	t := &db.Ticket{
@@ -188,9 +223,9 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 	}
 	if err := r.store.CreateTicket(ctx, t); err != nil {
 		log.Printf("errreport: create ticket: %v", err)
-		return
+		return reportResult{boardID: boardID}
 	}
-	r.notifyNew(boardID, t)
+	return reportResult{boardID: boardID, created: t}
 }
 
 // Capture grabs the current goroutine's stack and reports err. Convenience

@@ -81,3 +81,54 @@ If a message is unclear, ask a short clarifying question instead of guessing.
 ```
 
 Add that brief as `.board/scout.md` and the `staff` entry above to `.board/board.json`, then start or restart the board's director (`kanban director start --board 3`). The scout starts alongside it and resumes its conversation after a server restart.
+
+## SRE error alerts
+
+A worked **SRE** staff agent watches the server's **Errors** board (columns
+`New`, `Investigating`, `Resolved`). Its brief is `.board/sre.md` (the repo's
+example): on each alert it reads the error ticket, reproduces the problem
+statically without touching the live server, closes noise with a reason, files
+a scoped bug ticket on the owning project board linking back to the error
+ticket, moves the error ticket to `Investigating`, and escalates security,
+data-loss or live-server issues to the director with a waiting note.
+
+Configure the staff entry on an ordinary repo board's `board.json`:
+
+```json
+{
+  "director": {
+    "staff": [
+      { "name": "sre", "harness": "opencode", "brief_file": ".board/sre.md" }
+    ]
+  }
+}
+```
+
+Then opt the error reporter into alerting it from `[errors]` config:
+
+```toml
+[errors]
+enabled = true
+board_name = "Errors"
+notify_staff = "sre"
+notify_board = "agentic-kanban"   # board whose board.json defines staff "sre"
+```
+
+- `notify_staff` names the staff agent to alert. Empty (the default) disables
+  alerts.
+- `notify_board` names the board that runs that staff agent, as a board id,
+  slug or name. Leave it empty to target the errors board itself; because the
+  errors board is database-only (no `.board/` files), the SRE entry normally
+  lives on an ordinary repo board such as `agentic-kanban`.
+- Alerts are delivered asynchronously through the staff agent's running
+  session (`SendStaff`), so a slow or absent agent terminal never blocks or
+  fails error filing. If the agent isn't running the alert is logged and the
+  error ticket still records the error.
+- A new error ticket is delivered as a one-line alert naming the ticket id,
+  slug, title and the errors board id. Alerts are rate-limited per agent: at
+  most one message per **5 minutes**, and updates arriving inside that window
+  are coalesced into the next message with per-ticket occurrence counts (a
+  storm of distinct new tickets becomes one counted summary, not N prompts).
+- Repeats for a ticket already in `Investigating` are dropped, and a
+  recurrence no longer moves an `Investigating` ticket back to `New`; that
+  triage state persists across server restarts.

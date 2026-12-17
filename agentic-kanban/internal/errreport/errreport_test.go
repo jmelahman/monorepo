@@ -111,12 +111,11 @@ func TestReporter_DeduplicatesOnSecondOccurrence(t *testing.T) {
 	}
 }
 
-// TestReporter_RecurrenceBumpsToNew verifies that when a user moves a
-// recurring error ticket to "Investigating" (or "Resolved") and the error
-// happens again, the ticket is bumped back to the "New" column so the
-// recurrence is visible. Without this, dedup silently appends to a ticket
-// that may be in a column the user has stopped watching.
-func TestReporter_RecurrenceBumpsToNew(t *testing.T) {
+// TestReporter_RecurrenceColumnRules verifies that a recurring ticket moves
+// back to "New" so the recurrence is visible, except while it is actively
+// Investigating: that state must stick across recurrences (and restarts) so
+// triage isn't bounced or re-alerted.
+func TestReporter_RecurrenceColumnRules(t *testing.T) {
 	store := newStore(t)
 	r := errreport.New(store, errreport.Config{Enabled: true, BoardName: "Errors"})
 	stack := "main.go:42\nfoo.go:10\nbar.go:99"
@@ -128,18 +127,16 @@ func TestReporter_RecurrenceBumpsToNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newCol, investigating := cols[0], cols[1]
+	newCol, investigating, resolved := cols[0], cols[1], cols[2]
 
 	tickets, _ := store.ListTickets(ctx, board.ID)
 	if len(tickets) != 1 || tickets[0].ColumnID != newCol.ID {
 		t.Fatalf("setup: expected 1 ticket in New, got %+v", tickets)
 	}
-	// User moves it off "New" — pretend they're investigating.
-	if err := store.MoveTicket(ctx, tickets[0].ID, investigating.ID, 0); err != nil {
+	// A resolved ticket bumps back to New when it recurs.
+	if err := store.MoveTicket(ctx, tickets[0].ID, resolved.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-
-	// Same error recurs.
 	r.Report(ctx, "panic", "boom", stack, nil)
 
 	tickets, _ = store.ListTickets(ctx, board.ID)
@@ -147,15 +144,25 @@ func TestReporter_RecurrenceBumpsToNew(t *testing.T) {
 		t.Fatalf("expected dedup, got %d tickets", len(tickets))
 	}
 	if tickets[0].ColumnID != newCol.ID {
-		t.Fatalf("recurrence should bump ticket back to 'New' column %d, got %d", newCol.ID, tickets[0].ColumnID)
+		t.Fatalf("recurrence should bump resolved ticket back to 'New' column %d, got %d", newCol.ID, tickets[0].ColumnID)
 	}
 	if tickets[0].Position != 0 {
 		t.Fatalf("recurrence should bump ticket to position 0, got %d", tickets[0].Position)
 	}
+	if !strings.HasSuffix(tickets[0].Title, "(×2)") {
+		t.Fatalf("title should reflect 2 occurrences: %q", tickets[0].Title)
+	}
 
-	// A third occurrence updates the count without compounding the suffix.
+	// Once triaged into Investigating, a recurrence stays there and keeps
+	// counting without moving.
+	if err := store.MoveTicket(ctx, tickets[0].ID, investigating.ID, 0); err != nil {
+		t.Fatal(err)
+	}
 	r.Report(ctx, "panic", "boom", stack, nil)
 	tickets, _ = store.ListTickets(ctx, board.ID)
+	if tickets[0].ColumnID != investigating.ID {
+		t.Fatalf("recurrence should leave Investigating ticket in column %d, got %d", investigating.ID, tickets[0].ColumnID)
+	}
 	if !strings.HasSuffix(tickets[0].Title, "(×3)") {
 		t.Fatalf("title should reflect 3 occurrences: %q", tickets[0].Title)
 	}
