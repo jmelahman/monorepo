@@ -66,10 +66,11 @@ const (
 
 	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, and fill open worker slots from Ready. The server will notify you here as workers finish or wait for input."
 	operatorResumePrompt = "The kanban server restarted; carry on."
+	compactPrompt        = "/compact Keep: active workers and their tickets, open user questions, pending reviews/landings, decisions and constraints the user gave."
 )
 
 func isServerPrompt(text string) bool {
-	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt} {
+	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt, compactPrompt} {
 		if strings.HasPrefix(text, p) {
 			return true
 		}
@@ -204,10 +205,11 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		h := harness.Get(st.agent())
 		d.findAgy(boardID, &st)
 		projects, dirs := d.projects(ctx, b)
-		cmd, err := d.command(h, &st, fb, projects)
+		plan, err := d.commandPlan(h, &st, fb, projects)
 		if err != nil {
 			return nil, err
 		}
+		cmd := plan.argv
 		env := map[string]string{
 			"KANBAN_BOARD_ID": strconv.FormatInt(boardID, 10),
 			"KANBAN_API_URL":  d.cfg.APIBase,
@@ -248,6 +250,9 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		d.mu.Lock()
 		d.sbs[boardID] = sb
 		d.mu.Unlock()
+		if plan.followUp != "" {
+			d.notices.EnqueuePrompt(boardID, plan.followUp)
+		}
 	}
 	st.Enabled, st.Paused = true, false
 	if err := d.save(boardID, st); err != nil {
@@ -262,6 +267,18 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 // skill ahead of its first prompt. Antigravity approves its own tool calls;
 // the sandbox still lets it write only the board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
+	plan, err := d.commandPlan(h, st, fb, projects)
+	return plan.argv, err
+}
+
+// commandPlan is the command and, after a resumed compaction, the prompt to
+// send once the director is idle at its prompt again.
+type commandPlan struct {
+	argv     []string
+	followUp string
+}
+
+func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board) (commandPlan, error) {
 	limits := fb.Limits()
 	skillName := "director"
 	start, resume := startPrompt, ""
@@ -271,7 +288,7 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 	}
 	brief, err := skills.Body(skillName)
 	if err != nil {
-		return nil, err
+		return commandPlan{}, err
 	}
 	if note := projectsNote(projects); note != "" {
 		start += " " + note
@@ -288,17 +305,29 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 			if resume != "" {
 				cmd = append(cmd, "-i", resume)
 			}
-			return cmd, nil
+			return commandPlan{argv: cmd}, nil
 		}
 		st.AgyConversationID = ""
-		return append(cmd, "-i", brief+"\n\n"+start), nil
+		return commandPlan{argv: append(cmd, "-i", brief+"\n\n"+start)}, nil
 	}
 	if h.ID != "claude" {
-		return nil, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
+		return commandPlan{}, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
 	}
-	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
-		if resume != "" {
-			cmd = append(cmd, resume)
+	followUp := ""
+	transcript := ""
+	if st.ClaudeSessionID != "" {
+		transcript = harness.ClaudeTranscript(st.ClaudeSessionID)
+	}
+	if st.ClaudeSessionID != "" && transcript != "" {
+		prompt := resume
+		if threshold := limits.ResumeCompactThreshold(); threshold > 0 {
+			if tokens, err := harness.ClaudeContextTokens(transcript); err == nil && tokens >= threshold {
+				prompt = compactPrompt
+				followUp = resume
+			}
+		}
+		if prompt != "" {
+			cmd = append(cmd, prompt)
 		}
 		cmd = append(cmd, "--resume", st.ClaudeSessionID)
 	} else {
@@ -317,7 +346,7 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 	cmd = append(cmd, "--system-prompt-snapshot", "off")
 	cmd = append(cmd, "--append-system-prompt", brief, "--allowedTools")
 	cmd = append(cmd, baseTools...)
-	return append(cmd, limits.AllowedTools...), nil
+	return commandPlan{argv: append(cmd, limits.AllowedTools...), followUp: followUp}, nil
 }
 
 // Stop stops the board's director. Pausing keeps it on, to be resumed;
@@ -445,6 +474,9 @@ type Settings struct {
 	HarnessLimits     *map[string]int `json:"harness_limits,omitempty"`
 	MaxJobsPerHour    *int            `json:"max_jobs_per_hour,omitempty"`
 	AutocompactTokens *int            `json:"autocompact_tokens,omitempty"`
+	// ResumeCompactTokens is the context size at or above which a resumed
+	// Claude conversation is compacted first; 0 disables it.
+	ResumeCompactTokens *int `json:"resume_compact_tokens,omitempty"`
 	// Mode is board.ModeInteractive or board.ModeOperator.
 	Mode *string `json:"mode,omitempty"`
 	// WorkerHarness is a harness id, or "" to let the director pick.
@@ -472,6 +504,9 @@ func (c Settings) validate() error {
 	}
 	if c.AutocompactTokens != nil && *c.AutocompactTokens < board.MinAutocompactTokens {
 		return fmt.Errorf("autocompact_tokens must be at least %d", board.MinAutocompactTokens)
+	}
+	if c.ResumeCompactTokens != nil && *c.ResumeCompactTokens < 0 {
+		return errors.New("resume_compact_tokens must be at least 0")
 	}
 	if c.Mode != nil && *c.Mode != board.ModeInteractive && *c.Mode != board.ModeOperator {
 		return fmt.Errorf("mode must be %q or %q, not %q", board.ModeInteractive, board.ModeOperator, *c.Mode)
@@ -519,6 +554,10 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 		}
 		if c.AutocompactTokens != nil {
 			dir.AutocompactTokens = *c.AutocompactTokens
+		}
+		if c.ResumeCompactTokens != nil {
+			v := *c.ResumeCompactTokens
+			dir.ResumeCompactTokens = &v
 		}
 		if c.Mode != nil {
 			dir.Mode = *c.Mode

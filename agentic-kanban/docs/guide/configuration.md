@@ -256,7 +256,7 @@ Resume relies on a hook in `.claude/settings.local.json`, which kanban writes in
 
 ## Board files
 
-A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes, director budgets and auto-review (`director.max_sessions`, `director.harness_limits`, e.g. `{"claude": 0, "agy": 2, "opencode": 4}`, `director.max_jobs_per_hour`, `director.auto_review`, and `auto_columns`) live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files) and [Budgets](/guide/director#budgets).
+A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes, director budgets and auto-review (`director.max_sessions`, `director.harness_limits`, e.g. `{"claude": 0, "agy": 2, "opencode": 4}`, `director.max_jobs_per_hour`, `director.autocompact_tokens`, `director.resume_compact_tokens`, `director.auto_review`, and `auto_columns`) live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files) and [Budgets](/guide/director#budgets).
 
 `director.auto_review` runs a fresh-context reviewer before the director is notified that a matching worker finished:
 

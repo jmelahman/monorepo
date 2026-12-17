@@ -80,6 +80,8 @@ The director's mode and limits live in `board.json`:
     "max_sessions": 4,
     "harness_limits": { "claude": 2, "agy": 2 },
     "max_jobs_per_hour": 6,
+    "autocompact_tokens": 200000,
+    "resume_compact_tokens": 100000,
     "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"],
     "worker_harness": "claude",
     "review_required_for": ["opencode"],
@@ -99,6 +101,8 @@ The director's mode and limits live in `board.json`:
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
 - `harness_limits` caps how many of those run each harness, keyed by harness ID (values must be `>= 0`). Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none (for example `{"claude": 0, "agy": 2, "opencode": 4}`). Sessions whose agent has exited don't count toward either cap. `GET /api/boards/{id}/queue` and `kanban queue` report per-harness usage (`harness_slots`), and `PATCH /api/boards/{id}/director/limits` updates `harness_limits` (an empty object clears all per-harness caps).
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
+- `autocompact_tokens` (default `200000`, minimum `100000`) sets Claude Code's `--autocompact` context window in tokens. Claude Code only; Antigravity ignores it.
+- `resume_compact_tokens` (default `100000`) is the context size, in tokens, at or above which resuming a large Claude director conversation starts with `/compact` (keeping active workers and their tickets, open user questions, pending reviews and landings, and decisions and constraints you gave) before sending the normal resume prompt. Claude Code only; Antigravity resumes unchanged. `0` disables it; a transcript that can't be read or has no usage resumes normally.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 - `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.
 - `review_required_for` (default unset) lists harness IDs whose work must be reviewed before it lands. Landing a ticket whose worker ran one of them fails with 409 until the ticket has a note starting `Review:` (any case), such as `kanban files note <slug> "Review: diff correct, tests pass"`. `--dry-run` still works. See [OpenCode workers](/guide/opencode).

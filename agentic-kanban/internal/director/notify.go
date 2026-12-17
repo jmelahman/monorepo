@@ -162,6 +162,39 @@ func (q *noticeQueue) Enqueue(boardID int64, n WorkerNotice) {
 	q.mu.Unlock()
 }
 
+// EnqueuePrompt queues a one-line prompt for the board's director ahead of any
+// worker notices, sent once its PTY is settled at a prompt. It's used for the
+// resume prompt that follows a restart-time /compact.
+func (q *noticeQueue) EnqueuePrompt(boardID int64, line string) {
+	if q == nil || q.io == nil || line == "" {
+		return
+	}
+	q.mu.Lock()
+	bq := q.boards[boardID]
+	if bq == nil {
+		bq = &boardNoticeQueue{wake: make(chan struct{}, 1)}
+		q.boards[boardID] = bq
+	}
+	items := []queuedNotice{{key: "prompt", line: line}}
+	for _, it := range bq.items {
+		if it.key != "prompt" {
+			items = append(items, it)
+		}
+	}
+	bq.items = items
+	if !bq.running {
+		bq.running = true
+		bq.cancel = make(chan struct{})
+		go q.flushLoop(boardID, bq)
+	} else {
+		select {
+		case bq.wake <- struct{}{}:
+		default:
+		}
+	}
+	q.mu.Unlock()
+}
+
 func (q *noticeQueue) Clear(boardID int64) {
 	if q == nil {
 		return
