@@ -195,19 +195,20 @@ impl StudioWindow {
         if self.state.borrow().top_view != TopView::Insights {
             return;
         }
-        let (key, response) = {
+        let (key, hours, response) = {
             let st = self.state.borrow();
-            let key = st.selected_project_filter.unwrap_or(0);
-            (key, st.insights_by_board.get(&key).cloned())
+            let hours = st.insights_hours;
+            let key = (st.selected_project_filter.unwrap_or(0), hours);
+            (key, hours, st.insights_by_board.get(&key).cloned())
         };
-        let Some(resp) = response else {
+        let Some(resp) = response.filter(|r| r.window.hours == hours) else {
             self.insights.root.set_visible_child_name("empty");
             *self.last_rendered_insights.borrow_mut() = None;
             return;
         };
         self.insights.root.set_visible_child_name("content");
 
-        let render_key = (key, resp.clone());
+        let render_key = (key.0, key.1, resp.clone());
         if self.last_rendered_insights.borrow().as_ref() == Some(&render_key) {
             return;
         }

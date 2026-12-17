@@ -360,7 +360,7 @@ pub(super) struct AppState {
     pub boards: Vec<Board>,
     pub board_states: HashMap<i64, BoardState>,
     pub progress_by_board: HashMap<i64, Vec<ProgressStill>>,
-    pub insights_by_board: HashMap<i64, InsightsResponse>,
+    pub insights_by_board: HashMap<(i64, i64), InsightsResponse>,
     pub insights_hours: i64,
     pub labs_by_board: HashMap<i64, Vec<Lab>>,
     pub jobs_by_board: HashMap<i64, Vec<Job>>,
@@ -475,7 +475,7 @@ pub struct StudioWindow {
     updating_progress_camera: RefCell<bool>,
     updating_progress_scrubber: RefCell<bool>,
     last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
-    last_rendered_insights: RefCell<Option<(i64, InsightsResponse)>>,
+    last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
     last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
     last_rendered_lab_params: RefCell<Option<(i64, String)>>,
     image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
@@ -879,7 +879,8 @@ impl StudioWindow {
                     s.refresh_board_jobs(bid);
                 } else if top_view == TopView::Progress {
                     s.refresh_progress_and_labs();
-                } else if top_view == TopView::Insights {
+                }
+                if top_view == TopView::Insights {
                     s.refresh_insights();
                 }
             }
@@ -2212,8 +2213,6 @@ impl StudioWindow {
                             false
                         } else {
                             st.insights_hours = hours;
-                            let key = st.selected_project_filter.unwrap_or(0);
-                            st.insights_by_board.remove(&key);
                             true
                         }
                     };
@@ -2906,7 +2905,8 @@ impl StudioWindow {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
             let scope = st.selected_project_filter;
-            (api, scope, scope.unwrap_or(0), st.insights_hours)
+            let hours = st.insights_hours;
+            (api, scope, (scope.unwrap_or(0), hours), hours)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -2918,7 +2918,7 @@ impl StudioWindow {
             if let Ok(Ok(resp)) = res {
                 let still_current = {
                     let st = s.state.borrow();
-                    st.selected_project_filter.unwrap_or(0) == key && st.insights_hours == hours
+                    st.selected_project_filter.unwrap_or(0) == key.0 && st.insights_hours == hours
                 };
                 if still_current {
                     s.state.borrow_mut().insights_by_board.insert(key, resp);
