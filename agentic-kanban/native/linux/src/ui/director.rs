@@ -291,8 +291,11 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .tooltip_text("Hide the director (Ctrl+Shift+D)")
         .build();
 
+    let header_spacer = gtk4::Box::builder().hexpand(true).build();
+
     header.append(&tabs_box);
     header.append(&driver_chip_btn);
+    header.append(&header_spacer);
     header.append(&fullscreen_btn);
     header.append(&hide_btn);
 
