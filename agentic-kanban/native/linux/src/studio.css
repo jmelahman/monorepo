@@ -966,14 +966,16 @@ separator {
   background-color: #000000;
 }
 
-/* Progress & Labs screens */
+/* Progress, Labs & Insights screens */
 .pane-progress,
-.pane-labs {
+.pane-labs,
+.pane-insights {
   background-color: #000000;
 }
 
 .progress-content,
-.labs-content {
+.labs-content,
+.insights-content {
   background-color: #000000;
   padding: 24px 28px;
 }
@@ -1055,6 +1057,35 @@ separator {
 .progress-thumb-label {
   font-size: 14px;
   padding: 6px 8px;
+}
+
+.insights-section {
+  background-color: #0b0b0b;
+  border: 1px solid #262626;
+  padding: 16px 18px;
+}
+
+.insights-section-note {
+  font-size: 13px;
+}
+
+.insights-row {
+  padding: 3px 0;
+}
+
+.insights-row-label {
+  font-size: 15px;
+  color: #a1a1aa;
+}
+
+.insights-row-detail {
+  font-size: 13px;
+}
+
+.insights-row-value {
+  font-size: 15px;
+  color: #ffffff;
+  font-weight: 500;
 }
 
 .labs-list {

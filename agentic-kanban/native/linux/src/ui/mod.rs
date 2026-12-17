@@ -3,6 +3,7 @@ mod dialogs;
 mod director;
 mod director_prefs;
 mod form_modal;
+mod insights;
 mod labs;
 mod overview;
 mod progress;
@@ -13,9 +14,9 @@ mod widgets;
 
 use crate::api::{
     activity_label, api_version_banner, format_duration, run_sse_stream, worker_duration_seconds,
-    ApiClient, Board, BoardState, DirectorStatus, FileTicket, HarnessUsage, InboxItem, Job, Lab,
-    PRDetail, ProgressStill, QueueSummary, SessionDiff, SseNotification, TaskRun, UsageResponse,
-    UsageWorker,
+    ApiClient, Board, BoardState, DirectorStatus, FileTicket, HarnessUsage, InboxItem,
+    InsightsResponse, Job, Lab, PRDetail, ProgressStill, QueueSummary, SessionDiff,
+    SseNotification, TaskRun, UsageResponse, UsageWorker,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board, project_boards_for};
@@ -34,6 +35,7 @@ use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
+use insights::{build_insights_page, InsightsWidgets};
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressWidgets};
@@ -348,6 +350,7 @@ pub enum TopView {
     Board,
     Progress,
     Labs,
+    Insights,
 }
 
 pub(super) struct AppState {
@@ -357,6 +360,8 @@ pub(super) struct AppState {
     pub boards: Vec<Board>,
     pub board_states: HashMap<i64, BoardState>,
     pub progress_by_board: HashMap<i64, Vec<ProgressStill>>,
+    pub insights_by_board: HashMap<i64, InsightsResponse>,
+    pub insights_hours: i64,
     pub labs_by_board: HashMap<i64, Vec<Lab>>,
     pub jobs_by_board: HashMap<i64, Vec<Job>>,
     pub progress_selected_camera: Option<String>,
@@ -398,6 +403,7 @@ pub struct StudioWindow {
     tab_board_btn: gtk4::Button,
     tab_progress_btn: gtk4::Button,
     tab_labs_btn: gtk4::Button,
+    tab_insights_btn: gtk4::Button,
     view_toggle: gtk4::Box,
     view_board_btn: gtk4::Button,
     view_ticket_btn: gtk4::Button,
@@ -443,6 +449,7 @@ pub struct StudioWindow {
     ticket: TicketWidgets,
     progress: ProgressWidgets,
     labs: LabsWidgets,
+    insights: InsightsWidgets,
     /// Paned height the divider was last placed for; a position change at
     /// the same height is a user drag, one at a new height is a resize.
     director_paned_height: Cell<i32>,
@@ -468,6 +475,7 @@ pub struct StudioWindow {
     updating_progress_camera: RefCell<bool>,
     updating_progress_scrubber: RefCell<bool>,
     last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
+    last_rendered_insights: RefCell<Option<(i64, InsightsResponse)>>,
     last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
     last_rendered_lab_params: RefCell<Option<(i64, String)>>,
     image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
@@ -498,13 +506,14 @@ impl StudioWindow {
             .css_classes(["top-bar"])
             .build();
 
-        let (nav_box, [tab_board_btn, tab_progress_btn, tab_labs_btn]) =
-            underline_tabs(["STUDIO", "PROGRESS", "LABS"]);
+        let (nav_box, [tab_board_btn, tab_progress_btn, tab_labs_btn, tab_insights_btn]) =
+            underline_tabs(["STUDIO", "PROGRESS", "LABS", "INSIGHTS"]);
         set_active(
             &[
                 tab_board_btn.clone(),
                 tab_progress_btn.clone(),
                 tab_labs_btn.clone(),
+                tab_insights_btn.clone(),
             ],
             Some(0),
         );
@@ -680,6 +689,7 @@ impl StudioWindow {
 
         let progress = build_progress_page();
         let labs = build_labs_page();
+        let insights = build_insights_page();
 
         let view_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
@@ -691,6 +701,7 @@ impl StudioWindow {
         view_stack.add_named(&board_shell, Some("board"));
         view_stack.add_named(&progress.root, Some("progress"));
         view_stack.add_named(&labs.root, Some("labs"));
+        view_stack.add_named(&insights.root, Some("insights"));
         view_stack.set_visible_child_name("board");
 
         root_stack.add_named(&view_stack, Some("studio"));
@@ -736,6 +747,8 @@ impl StudioWindow {
                 boards: Vec::new(),
                 board_states: HashMap::new(),
                 progress_by_board: HashMap::new(),
+                insights_by_board: HashMap::new(),
+                insights_hours: 24,
                 labs_by_board: HashMap::new(),
                 jobs_by_board: HashMap::new(),
                 progress_selected_camera: None,
@@ -767,6 +780,7 @@ impl StudioWindow {
             tab_board_btn,
             tab_progress_btn,
             tab_labs_btn,
+            tab_insights_btn,
             view_toggle,
             view_board_btn,
             view_ticket_btn,
@@ -800,6 +814,7 @@ impl StudioWindow {
             ticket,
             progress,
             labs,
+            insights,
             director_paned_height: Cell::new(0),
             director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
@@ -820,6 +835,7 @@ impl StudioWindow {
             updating_progress_camera: RefCell::new(false),
             updating_progress_scrubber: RefCell::new(false),
             last_rendered_progress_thumbs: RefCell::new(None),
+            last_rendered_insights: RefCell::new(None),
             last_rendered_labs_list: RefCell::new(None),
             last_rendered_lab_params: RefCell::new(None),
             image_cache: RefCell::new(HashMap::new()),
@@ -863,6 +879,8 @@ impl StudioWindow {
                     s.refresh_board_jobs(bid);
                 } else if top_view == TopView::Progress {
                     s.refresh_progress_and_labs();
+                } else if top_view == TopView::Insights {
+                    s.refresh_insights();
                 }
             }
             glib::ControlFlow::Continue
@@ -909,17 +927,20 @@ impl StudioWindow {
                 self.tab_board_btn.clone(),
                 self.tab_progress_btn.clone(),
                 self.tab_labs_btn.clone(),
+                self.tab_insights_btn.clone(),
             ],
             match view {
                 TopView::Board => Some(0),
                 TopView::Progress => Some(1),
                 TopView::Labs => Some(2),
+                TopView::Insights => Some(3),
             },
         );
         let name = match view {
             TopView::Board => "board",
             TopView::Progress => "progress",
             TopView::Labs => "labs",
+            TopView::Insights => "insights",
         };
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
@@ -932,6 +953,10 @@ impl StudioWindow {
             TopView::Labs => {
                 self.render_labs_page();
                 self.refresh_progress_and_labs();
+            }
+            TopView::Insights => {
+                self.render_insights_page();
+                self.refresh_insights();
             }
             TopView::Board => {
                 self.render_tickets_list();
@@ -1201,6 +1226,10 @@ impl StudioWindow {
         self.render_tickets_list();
         self.render_progress_page();
         self.render_labs_page();
+        self.render_insights_page();
+        if self.state.borrow().top_view == TopView::Insights {
+            self.refresh_insights();
+        }
         self.refresh_director_and_inbox();
     }
 
@@ -1905,6 +1934,7 @@ impl StudioWindow {
             (&self.tab_board_btn, TopView::Board),
             (&self.tab_progress_btn, TopView::Progress),
             (&self.tab_labs_btn, TopView::Labs),
+            (&self.tab_insights_btn, TopView::Insights),
         ] {
             let weak = Rc::downgrade(self);
             btn.connect_clicked(move |_| {
@@ -2166,6 +2196,33 @@ impl StudioWindow {
                     s.start_selected_ticket_session();
                 }
             });
+        }
+
+        // Insights window selector: 24h / 7d
+        {
+            let weak = Rc::downgrade(self);
+            self.insights
+                .window_dropdown
+                .connect_selected_notify(move |dd| {
+                    let Some(s) = weak.upgrade() else { return };
+                    let hours = if dd.selected() == 1 { 7 * 24 } else { 24 };
+                    let changed = {
+                        let mut st = s.state.borrow_mut();
+                        if st.insights_hours == hours {
+                            false
+                        } else {
+                            st.insights_hours = hours;
+                            let key = st.selected_project_filter.unwrap_or(0);
+                            st.insights_by_board.remove(&key);
+                            true
+                        }
+                    };
+                    if changed {
+                        *s.last_rendered_insights.borrow_mut() = None;
+                        s.render_insights_page();
+                        s.refresh_insights();
+                    }
+                });
         }
 
         // Progress camera selector, scrubber, and Prev/Next buttons
@@ -2546,6 +2603,7 @@ impl StudioWindow {
             }
             st.sse_board_ids.clear();
             st.progress_by_board.clear();
+            st.insights_by_board.clear();
             st.labs_by_board.clear();
             st.jobs_by_board.clear();
             st.lab_run_error = None;
@@ -2559,6 +2617,7 @@ impl StudioWindow {
         *self.last_rendered_overview.borrow_mut() = None;
         *self.last_rendered_ticket_info.borrow_mut() = None;
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
+        *self.last_rendered_insights.borrow_mut() = None;
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
         self.api_banner.show(None);
@@ -2631,6 +2690,7 @@ impl StudioWindow {
                     s.ensure_sse(board_ids);
                     s.refresh_director_and_inbox();
                     s.refresh_progress_and_labs();
+                    s.refresh_insights();
                     s.sync_ticket_view(false);
                 }
                 Ok(Err(err)) => {
@@ -2837,6 +2897,33 @@ impl StudioWindow {
                 }
                 s.render_progress_page();
                 s.render_labs_page();
+            }
+        });
+    }
+
+    pub(super) fn refresh_insights(self: &Rc<Self>) {
+        let (api, scope, key, hours) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let scope = st.selected_project_filter;
+            (api, scope, scope.unwrap_or(0), st.insights_hours)
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.insights(scope, hours).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok(Ok(resp)) = res {
+                let still_current = {
+                    let st = s.state.borrow();
+                    st.selected_project_filter.unwrap_or(0) == key && st.insights_hours == hours
+                };
+                if still_current {
+                    s.state.borrow_mut().insights_by_board.insert(key, resp);
+                    s.render_insights_page();
+                }
             }
         });
     }

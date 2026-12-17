@@ -1,6 +1,7 @@
 use crate::protocol::{BoardEventEnvelope, BoardGrouping, SseParser};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -1106,6 +1107,236 @@ pub fn activity_label(activity: &str) -> String {
     }
 }
 
+/// The rolling window an insights report covers.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct InsightsWindow {
+    #[serde(default)]
+    pub hours: i64,
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub until: String,
+    #[serde(default)]
+    pub board_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsThroughput {
+    #[serde(default)]
+    pub done_tickets: i64,
+    #[serde(default)]
+    pub done_per_hour: f64,
+    #[serde(default)]
+    pub landed_commits: i64,
+    #[serde(default)]
+    pub landed_commits_per_day: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub median_ready_to_done_seconds: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsHarnessSpend {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub window_days: i64,
+    #[serde(default)]
+    pub tokens: Option<UsageTokens>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub percent_only: bool,
+    #[serde(default)]
+    pub weekly_percent: Option<f64>,
+    #[serde(default)]
+    pub weekly_resets_at: Option<String>,
+    #[serde(default)]
+    pub session_percent: Option<f64>,
+    #[serde(default)]
+    pub session_resets_at: Option<String>,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+}
+
+impl InsightsHarnessSpend {
+    pub fn display_label(&self) -> String {
+        harness_short_label(&self.id, &self.label)
+    }
+
+    /// One-line summary of whatever usage signal this harness reports.
+    pub fn summary_text(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(pct) = self.weekly_percent {
+            parts.push(format!("{} wk", format_percent(pct)));
+        }
+        if let Some(pct) = self.session_percent {
+            parts.push(format!("{} ses", format_percent(pct)));
+        }
+        if let Some(cost) = self.cost_usd {
+            parts.push(format_cost(cost));
+        }
+        if let Some(tokens) = &self.tokens {
+            parts.push(format!("{} tokens", format_tokens(tokens.total)));
+        }
+        if self.percent_only {
+            parts.push("percent only".to_string());
+        }
+        if parts.is_empty() {
+            "no usage recorded".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsSpend {
+    #[serde(default)]
+    pub window_days: i64,
+    #[serde(default)]
+    pub harnesses: Vec<InsightsHarnessSpend>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct InsightsQuality {
+    #[serde(default)]
+    pub auto_review_rounds: i64,
+    #[serde(default)]
+    pub auto_review_lgtm: i64,
+    #[serde(default)]
+    pub auto_review_changes_needed: i64,
+    #[serde(default)]
+    pub auto_review_errors: i64,
+    #[serde(default)]
+    pub auto_review_max_round: i64,
+    #[serde(default)]
+    pub review_notes: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct InsightsHarnessWorkforce {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub used: i64,
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+impl InsightsHarnessWorkforce {
+    pub fn display_label(&self) -> String {
+        harness_short_label(&self.id, &self.label)
+    }
+
+    pub fn usage_text(&self) -> String {
+        match self.limit {
+            Some(limit) => format!("{} / {}", self.used, limit),
+            None => format!("{} (uncapped)", self.used),
+        }
+    }
+
+    /// Fraction in `0.0..=1.0` of the harness cap, for the workforce bar.
+    pub fn usage_fraction(&self) -> f64 {
+        match self.limit {
+            Some(limit) if limit > 0 => (self.used.max(0) as f64 / limit as f64).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsWorkforce {
+    #[serde(default)]
+    pub worker_seconds: i64,
+    #[serde(default)]
+    pub worker_hours: f64,
+    #[serde(default)]
+    pub sessions_started: i64,
+    #[serde(default)]
+    pub sessions_stopped: i64,
+    #[serde(default)]
+    pub harnesses: Vec<InsightsHarnessWorkforce>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct InsightsReliability {
+    #[serde(default)]
+    pub error_board_id: Option<i64>,
+    #[serde(default)]
+    pub error_tickets_filed: i64,
+    #[serde(default)]
+    pub error_tickets_closed_as_noise: i64,
+    #[serde(default)]
+    pub error_tickets_noise_total: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsResponse {
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub window: InsightsWindow,
+    #[serde(default)]
+    pub throughput: InsightsThroughput,
+    #[serde(default)]
+    pub spend: InsightsSpend,
+    #[serde(default)]
+    pub quality_loop: InsightsQuality,
+    #[serde(default)]
+    pub workforce: InsightsWorkforce,
+    #[serde(default)]
+    pub reliability: InsightsReliability,
+}
+
+/// Humanizes a duration in seconds, e.g. `45s`, `12m`, `2h 15m`, `1d 3h`.
+pub fn format_human_duration(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return "—".to_string();
+    }
+    let s = seconds.round() as i64;
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m", s / 60)
+    } else if s < 86_400 {
+        let h = s / 3600;
+        let m = (s % 3600) / 60;
+        if m > 0 {
+            format!("{h}h {m}m")
+        } else {
+            format!("{h}h")
+        }
+    } else {
+        let d = s / 86_400;
+        let h = (s % 86_400) / 3600;
+        if h > 0 {
+            format!("{d}d {h}h")
+        } else {
+            format!("{d}d")
+        }
+    }
+}
+
+/// Formats a per-hour rate without trailing zeros (`2`, `0.5`, `1.25`).
+pub fn format_rate(per_hour: f64) -> String {
+    if !per_hour.is_finite() {
+        return "—".to_string();
+    }
+    let s = format!("{per_hour:.2}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed.is_empty() || trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// The director settings in the board's `.board/board.json`, defaults filled in.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct DirectorLimits {
@@ -1488,6 +1719,19 @@ impl ApiClient {
 
     pub async fn usage(&self) -> Result<UsageResponse, String> {
         self.get_json("/api/usage").await
+    }
+
+    /// Fetches `GET /api/insights?hours=N` (optionally scoped to one board).
+    pub async fn insights(
+        &self,
+        board_id: Option<i64>,
+        hours: i64,
+    ) -> Result<InsightsResponse, String> {
+        let mut path = format!("/api/insights?hours={hours}");
+        if let Some(id) = board_id {
+            path.push_str(&format!("&board_id={id}"));
+        }
+        self.get_json(&path).await
     }
 
     pub async fn start_director(&self, board_id: i64) -> Result<DirectorStatus, String> {
@@ -2520,6 +2764,106 @@ mod tests {
         assert!(missing
             .iter()
             .all(|r| r.fraction == 0.0 && r.dimmed && r.tooltip.contains("unavailable")));
+    }
+
+    #[test]
+    fn insights_response_parses_and_formats() {
+        let insights: InsightsResponse = serde_json::from_str(
+            r#"{
+                "generated_at": "2026-12-17T12:00:00Z",
+                "window": {"hours": 24, "since": "2026-12-16T12:00:00Z",
+                           "until": "2026-12-17T12:00:00Z", "board_id": 30},
+                "throughput": {"done_tickets": 6, "done_per_hour": 0.25,
+                               "landed_commits": 9,
+                               "landed_commits_per_day": {"2026-12-16": 4, "2026-12-17": 5},
+                               "median_ready_to_done_seconds": 8100},
+                "spend": {"window_days": 7, "harnesses": [
+                    {"id": "claude", "label": "Claude Code", "source": "claude-cache",
+                     "percent_only": true, "weekly_percent": 92.5,
+                     "weekly_resets_at": "2026-12-18T18:00:00Z",
+                     "session_percent": 99, "last_seen_at": "2026-12-17T11:00:00Z"},
+                    {"id": "agy", "label": "Antigravity CLI", "source": "agy-db",
+                     "window_days": 7, "session_percent": 79.1,
+                     "tokens": {"input": 50000, "output": 9000, "reasoning": 3000,
+                                "cache_read": 120000, "cache_write": 0, "total": 182000},
+                     "last_seen_at": "2026-12-17T10:00:00Z"},
+                    {"id": "opencode", "label": "OpenCode", "source": "opencode-db",
+                     "window_days": 7, "cost_usd": 0.42,
+                     "tokens": {"input": 100, "output": 20, "reasoning": 5,
+                                "cache_read": 1000, "cache_write": 0, "total": 1125},
+                     "last_seen_at": "2026-12-17T09:00:00Z"}
+                ]},
+                "quality_loop": {"auto_review_rounds": 7, "auto_review_lgtm": 4,
+                                 "auto_review_changes_needed": 2, "auto_review_errors": 1,
+                                 "auto_review_max_round": 3, "review_notes": 5},
+                "workforce": {"worker_seconds": 8100, "worker_hours": 2.25,
+                              "sessions_started": 8, "sessions_stopped": 6,
+                              "harnesses": [
+                                  {"id": "claude", "label": "Claude Code",
+                                   "used": 1, "limit": 2},
+                                  {"id": "opencode", "label": "OpenCode", "used": 2}
+                              ]},
+                "reliability": {"error_board_id": 29, "error_tickets_filed": 4,
+                                "error_tickets_closed_as_noise": 2,
+                                "error_tickets_noise_total": 3}
+            }"#,
+        )
+        .expect("parse insights response");
+        assert_eq!(insights.generated_at, "2026-12-17T12:00:00Z");
+        assert_eq!(insights.window.hours, 24);
+        assert_eq!(insights.window.board_id, Some(30));
+        assert_eq!(insights.throughput.done_tickets, 6);
+        assert_eq!(insights.throughput.done_per_hour, 0.25);
+        assert_eq!(insights.throughput.landed_commits_per_day["2026-12-17"], 5);
+        assert_eq!(
+            insights
+                .throughput
+                .median_ready_to_done_seconds
+                .map(format_human_duration),
+            Some("2h 15m".to_string())
+        );
+        assert_eq!(insights.spend.window_days, 7);
+        assert_eq!(insights.spend.harnesses.len(), 3);
+        let claude = &insights.spend.harnesses[0];
+        assert!(claude.percent_only);
+        assert_eq!(claude.display_label(), "Claude");
+        assert_eq!(claude.summary_text(), "92.5% wk · 99% ses · percent only");
+        let agy = &insights.spend.harnesses[1];
+        assert_eq!(agy.summary_text(), "79.1% ses · 182.0k tokens");
+        let opencode = &insights.spend.harnesses[2];
+        assert_eq!(opencode.summary_text(), "$0.42 · 1.1k tokens");
+        assert_eq!(insights.quality_loop.auto_review_max_round, 3);
+        assert_eq!(insights.quality_loop.review_notes, 5);
+        assert_eq!(insights.workforce.worker_seconds, 8100);
+        assert_eq!(insights.workforce.worker_hours, 2.25);
+        assert_eq!(insights.workforce.harnesses[0].usage_text(), "1 / 2");
+        assert_eq!(insights.workforce.harnesses[0].display_label(), "Claude");
+        assert!((insights.workforce.harnesses[0].usage_fraction() - 0.5).abs() < 1e-9);
+        assert_eq!(insights.workforce.harnesses[1].usage_text(), "2 (uncapped)");
+        assert_eq!(insights.workforce.harnesses[1].usage_fraction(), 0.0);
+        assert_eq!(insights.reliability.error_board_id, Some(29));
+        assert_eq!(insights.reliability.error_tickets_closed_as_noise, 2);
+        assert_eq!(insights.reliability.error_tickets_noise_total, 3);
+
+        assert_eq!(format_human_duration(45.0), "45s");
+        assert_eq!(format_human_duration(720.0), "12m");
+        assert_eq!(format_human_duration(8100.0), "2h 15m");
+        assert_eq!(format_human_duration(90_000.0), "1d 1h");
+        assert_eq!(format_human_duration(-1.0), "—");
+        assert_eq!(format_rate(2.0), "2");
+        assert_eq!(format_rate(0.5), "0.5");
+        assert_eq!(format_rate(1.25), "1.25");
+
+        // Sparse payloads fall back to defaults rather than failing to parse.
+        let sparse: InsightsResponse =
+            serde_json::from_str(r#"{"throughput": {"done_tickets": 1}}"#)
+                .expect("parse sparse insights");
+        assert_eq!(sparse.throughput.done_tickets, 1);
+        assert_eq!(sparse.spend.harnesses.len(), 0);
+        assert_eq!(sparse.quality_loop.auto_review_rounds, 0);
+        assert_eq!(sparse.workforce.worker_seconds, 0);
+        assert_eq!(sparse.reliability.error_tickets_filed, 0);
+        assert_eq!(sparse.window.board_id, None);
     }
 
     #[test]
