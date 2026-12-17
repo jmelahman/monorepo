@@ -1571,21 +1571,29 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, errors.New("no agent is running for this session"), http.StatusConflict)
 		return
 	}
-	harnessID, cmd := h.agentCommand(r.Context(), sess)
+	harnessID, cmd, err := h.agentCommand(r.Context(), sess)
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
 	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
 		h.reconcileAfterAttach(r.Context(), sess)
 	}
 }
 
 // agentCommand returns the session's harness and the argv that starts its
-// agent, resuming its last conversation where it can.
-func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, []string) {
+// agent, resuming its last conversation where it can. cmd[0] is resolved
+// against KANBAN_AGENTS_BIN (or [agents].bin_dir) when set, else PATH.
+func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, []string, error) {
 	repoPath := ""
 	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
 		repoPath = board.RepoPath
 	}
 	resolved := harness.ForSession(sess.Harness, repoPath)
-	cmd := resolved.PTYCommand
+	cmd, err := harness.ResolveCommand(resolved.PTYCommand)
+	if err != nil {
+		return "", nil, err
+	}
 	// Resume the prior Claude Code conversation when we have its UUID. The
 	// SessionStart hook in .claude/settings.local.json captures the UUID on
 	// every launch, so this preserves the conversation across container
@@ -1610,7 +1618,7 @@ func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, 
 			}
 		}
 	}
-	return resolved.ID, cmd
+	return resolved.ID, cmd, nil
 }
 
 // reconcileAfterAttach runs when attaching to a session's container failed.
@@ -1738,10 +1746,15 @@ func readUserWorktreesRoot() string {
 }
 
 // harnessEntry is one row of GET /api/harnesses. Default marks the harness
-// a session without its own choice launches for the requested board.
+// a session without its own choice launches for the requested board. Binary,
+// Version, and Error report the resolved agent CLI binary and its --version
+// output (cached).
 type harnessEntry struct {
 	harness.Harness
-	Default bool `json:"default,omitempty"`
+	Default bool   `json:"default,omitempty"`
+	Binary  string `json:"binary,omitempty"`
+	Version string `json:"version,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // listHarnesses returns the harness registry. With ?board=<id> the entry the
@@ -1762,9 +1775,17 @@ func (h *handlers) listHarnesses(w http.ResponseWriter, r *http.Request) {
 		}
 		defaultID = harness.Resolve(board.RepoPath).ID
 	}
+	probed := harness.ProbeAll(r.Context())
 	out := make([]harnessEntry, len(harness.Registry))
 	for i, hr := range harness.Registry {
-		out[i] = harnessEntry{Harness: hr, Default: hr.ID == defaultID}
+		info := probed[hr.ID]
+		out[i] = harnessEntry{
+			Harness: hr,
+			Default: hr.ID == defaultID,
+			Binary:  info.Binary,
+			Version: info.Version,
+			Error:   info.Error,
+		}
 	}
 	writeJSON(w, 200, out)
 }

@@ -499,7 +499,23 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		system["KANBAN_BOARD_ID"] = strconv.FormatInt(board.ID, 10)
 	}
 	spec.Env = mergeEnv(env, system)
+	applyAgentsBinPath(spec.Env)
 	return spec
+}
+
+// applyAgentsBinPath puts the configured pinned-agents bin directory first on
+// PATH when set, so shell commands (like commit-message templates) and nested
+// agent invocations resolve the same pinned CLIs as PTYCommand[0].
+func applyAgentsBinPath(env map[string]string) {
+	binDir := harness.AgentsBinDir()
+	if binDir == "" {
+		return
+	}
+	basePath, ok := env["PATH"]
+	if !ok {
+		basePath = os.Getenv("PATH")
+	}
+	env["PATH"] = harness.PrependAgentsBin(basePath, binDir)
 }
 
 // boardConfig reads the .kanban.toml a session's sandbox is built from. It

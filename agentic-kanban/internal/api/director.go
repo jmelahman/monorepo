@@ -210,14 +210,19 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 			err = h.sessions.SendAgent(sess.ID, req.Prompt)
 		}
 	} else {
-		harnessID, cmd := h.agentCommand(ctx, sess)
-		// On the command line when the harness takes it there, else typed
-		// in once the agent is ready (SendAgent waits for its ReadyMarker).
-		cmd, inArgv := harness.Get(harnessID).CommandWithPrompt(cmd, req.Prompt)
-		resp.Started, err = h.sessions.StartAgent(sess, harnessID, cmd, sess.WorkspaceDir())
-		// Started false: another request started the agent first, without it.
-		if err == nil && req.Prompt != "" && (!inArgv || !resp.Started) {
-			err = h.sessions.SendAgent(sess.ID, req.Prompt)
+		var harnessID string
+		var cmd []string
+		harnessID, cmd, err = h.agentCommand(ctx, sess)
+		if err == nil {
+			// On the command line when the harness takes it there, else typed
+			// in once the agent is ready (SendAgent waits for its ReadyMarker).
+			var inArgv bool
+			cmd, inArgv = harness.Get(harnessID).CommandWithPrompt(cmd, req.Prompt)
+			resp.Started, err = h.sessions.StartAgent(sess, harnessID, cmd, sess.WorkspaceDir())
+			// Started false: another request started the agent first, without it.
+			if err == nil && req.Prompt != "" && (!inArgv || !resp.Started) {
+				err = h.sessions.SendAgent(sess.ID, req.Prompt)
+			}
 		}
 	}
 	if err != nil {

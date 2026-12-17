@@ -4,9 +4,11 @@ Kanban can run [OpenCode](https://opencode.ai) as a worker harness (`opencode`).
 
 ## Setup
 
-1. Install `opencode` on the `PATH` of the machine running `kanban serve`. On Nix, add `pkgs.opencode` to your profile or home-manager packages (`nix profile install nixpkgs#opencode` works too).
+1. Provide `opencode` to `kanban serve`:
+   - **Recommended (Nix flake):** `opencode` is pinned alongside `claude` and `agy` in `agentic-kanban`'s `flake.lock` (`.#agents`). The home-manager module wires `KANBAN_AGENTS_BIN` automatically; for a standalone systemd service, run `./scripts/update-agents.sh` (bump pins with `nix flake update`).
+   - **Without Nix / `KANBAN_AGENTS_BIN` unset:** install `opencode` on the `PATH` of the machine running `kanban serve`.
 2. Sign in once outside kanban, for example with `opencode auth login`, and pick the OpenCode Go provider. That creates `~/.local/share/opencode` and `~/.local/state/opencode`. Sessions bind both read-write, since OpenCode writes its database, credentials and logs there. Your config in `~/.config/opencode` stays read-only inside the sandbox.
-3. Restart `kanban serve` so it picks up the new binary. **OpenCode** then appears in the harness pickers.
+3. Restart `kanban serve` (if you didn't use `scripts/update-agents.sh`) and run `kanban server version` to confirm the resolved `opencode` binary and version. **OpenCode** then appears in the harness pickers.
 
 ## How a session runs it
 

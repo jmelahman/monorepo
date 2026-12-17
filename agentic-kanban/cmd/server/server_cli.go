@@ -156,5 +156,22 @@ func runServerVersion(ctx context.Context, serverURL string, w io.Writer, asJSON
 	if res.BinPath != "" {
 		fmt.Fprintf(w, "binary:  %s (rollback available: %t)\n", res.BinPath, res.HasPrev)
 	}
+	if res.AgentsBinDir != "" {
+		fmt.Fprintf(w, "agents:  %s\n", res.AgentsBinDir)
+	} else if len(res.Harnesses) > 0 {
+		fmt.Fprintln(w, "agents:  (PATH)")
+	}
+	for _, h := range res.Harnesses {
+		switch {
+		case h.Error != "" && h.Binary != "":
+			fmt.Fprintf(w, "  %-9s %s (%s)\n", h.ID+":", h.Binary, h.Error)
+		case h.Error != "":
+			fmt.Fprintf(w, "  %-9s missing (%s)\n", h.ID+":", h.Error)
+		case h.Version != "":
+			fmt.Fprintf(w, "  %-9s %s (%s)\n", h.ID+":", h.Version, h.Binary)
+		default:
+			fmt.Fprintf(w, "  %-9s %s\n", h.ID+":", h.Binary)
+		}
+	}
 	return nil
 }

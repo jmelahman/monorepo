@@ -661,6 +661,7 @@ func smokeEnv(smokeDir string) []string {
 		"KANBAN_PTY_ID":        true,
 		"KANBAN_ACTOR":         true,
 		"KANBAN_SERVER_BIN":    true,
+		"KANBAN_AGENTS_BIN":    true,
 		"KANBAN_CONFIG":        true,
 		"KANBAN_URL":           true,
 		"KANBAN_API_BASE":      true,

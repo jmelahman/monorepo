@@ -194,6 +194,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		maps.Copy(env, vars)
 	}
 	spec.Env = mergeEnv(env, protect)
+	applyAgentsBinPath(spec.Env)
 	return spec
 }
 

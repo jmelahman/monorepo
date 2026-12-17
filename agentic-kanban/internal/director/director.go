@@ -238,6 +238,10 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 			d.agy[boardID] = agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
 			d.mu.Unlock()
 		}
+		cmd, err = harness.ResolveCommand(cmd)
+		if err != nil {
+			return nil, fmt.Errorf("start the director: %w", err)
+		}
 		if _, err := d.cfg.Sessions.StartStandalone(ptyID(boardID), sb, h.ID, cmd, root); err != nil {
 			return nil, fmt.Errorf("start the director: %w", err)
 		}

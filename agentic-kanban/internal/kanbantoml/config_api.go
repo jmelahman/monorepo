@@ -57,6 +57,8 @@ var schema = []KeySpec{
 
 	{Key: "worktrees.root", Kind: KindString},
 
+	{Key: "agents.bin_dir", Kind: KindString},
+
 	{Key: "git.sign_commits", Kind: KindBool},
 
 	{Key: "plans.dir", Kind: KindString},
@@ -301,6 +303,10 @@ func getRepoValue(f File, key string) (any, bool) {
 	case "worktrees.root":
 		if f.Worktrees != nil && f.Worktrees.Root != nil {
 			return *f.Worktrees.Root, true
+		}
+	case "agents.bin_dir":
+		if f.Agents != nil && f.Agents.BinDir != nil {
+			return *f.Agents.BinDir, true
 		}
 	case "git.sign_commits":
 		if f.Git != nil && f.Git.SignCommits != nil {

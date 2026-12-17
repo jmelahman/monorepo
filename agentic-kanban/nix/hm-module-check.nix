@@ -30,6 +30,9 @@ pkgs.runCommand "kanban-hm-module-check" { passthru = { inherit unit; }; } ''
   u=${unit}
   cat $u
   grep -qxF 'Description=kanban server' $u
+  grep -qxF 'Environment="KANBAN_AGENTS_BIN=${
+    self.packages.${pkgs.stdenv.hostPlatform.system}.agents
+  }/bin"' $u
   grep -qxF 'Environment="KANBAN_DATA_DIR=/home/kanban-check/.local/share/kanban"' $u
   grep -qxF 'Environment="SSH_AUTH_SOCK=%t/ssh-agent"' $u
   grep -qxF 'ExecStart=${

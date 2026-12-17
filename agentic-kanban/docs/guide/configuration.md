@@ -29,6 +29,9 @@ default = "kanban"            # board for CLI commands that aren't given one (un
 id = "claude"                 # default agent: "claude", "agy" or "opencode"
 opencode_model = "opencode-go/deepseek-v4.1-flash"  # model OpenCode workers run (this is the default)
 
+[agents]
+bin_dir = "~/.local/share/kanban/agents/bin"  # pinned agent CLIs dir (user config only; unset falls back to PATH)
+
 [worktrees]
 root = "/path/to/worktrees"   # where new worktrees go (unset by default)
 
@@ -108,6 +111,8 @@ A value that matches no board, or more than one, is an error, and commands don't
 `[harness].id` sets the default agent. To use a different one on a single ticket, pick it on the **Harness** row of `kanban ticket create` or `kanban ticket attach`, or pass `--harness <id>`. The choice is saved on the ticket's session and overrides both config files. Switching stops an agent that's already running. See [`ticket attach`](/reference/cli#ticket-attach-id).
 
 `[harness].opencode_model` picks the model OpenCode sessions run, as `provider/model`. It defaults to `opencode-go/deepseek-v4.1-flash`, DeepSeek through the OpenCode Go subscription. Kanban passes it, together with its activity plugin, in `OPENCODE_CONFIG_CONTENT`, layered over your own OpenCode config. To replace that value completely, set `OPENCODE_CONFIG_CONTENT` in `[sandbox].env` or the board's env vars. See [OpenCode workers](/guide/opencode).
+
+`[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. When unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
 
 ## Sync and merge
 

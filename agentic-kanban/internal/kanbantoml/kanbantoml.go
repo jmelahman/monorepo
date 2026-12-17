@@ -21,6 +21,7 @@ import (
 type File struct {
 	Board      *BoardSection      `toml:"board"`
 	Harness    *HarnessSection    `toml:"harness"`
+	Agents     *AgentsSection     `toml:"agents"`
 	Sync       *SyncSection       `toml:"sync"`
 	Merge      *MergeSection      `toml:"merge"`
 	Worktrees  *WorktreesSection  `toml:"worktrees"`
@@ -50,6 +51,14 @@ type HarnessSection struct {
 
 type WorktreesSection struct {
 	Root *string `toml:"root"`
+}
+
+// AgentsSection configures where the server looks for pinned agent CLI
+// binaries (claude, agy, opencode). Only the user-level config is honored by
+// the server (overridden by $KANBAN_AGENTS_BIN); a repo's .kanban.toml cannot
+// redirect host binaries.
+type AgentsSection struct {
+	BinDir *string `toml:"bin_dir"`
 }
 
 // GitSection configures how kanban makes its own commits. SignCommits, when
@@ -342,6 +351,7 @@ func merge(project, user File) File {
 
 	out.Board = mergeBoard(project.Board, user.Board)
 	out.Harness = mergeHarness(project.Harness, user.Harness)
+	out.Agents = mergeAgents(project.Agents, user.Agents)
 	out.Sync = mergeSync(project.Sync, user.Sync)
 	out.Merge = mergeMerge(project.Merge, user.Merge)
 	out.Worktrees = mergeWorktrees(project.Worktrees, user.Worktrees)
@@ -386,6 +396,12 @@ func mergeWorktrees(p, u *WorktreesSection) *WorktreesSection {
 	return mergeSinglePtrField(p, u, (*string)(nil),
 		func(s *WorktreesSection) *string { return s.Root },
 		func(s *WorktreesSection, v *string) { s.Root = v })
+}
+
+func mergeAgents(p, u *AgentsSection) *AgentsSection {
+	return mergeSinglePtrField(p, u, (*string)(nil),
+		func(s *AgentsSection) *string { return s.BinDir },
+		func(s *AgentsSection, v *string) { s.BinDir = v })
 }
 
 func mergeGit(p, u *GitSection) *GitSection {

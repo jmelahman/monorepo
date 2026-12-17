@@ -86,6 +86,9 @@ type Harness struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Default bool   `json:"default,omitempty"`
+	Binary  string `json:"binary,omitempty"`
+	Version string `json:"version,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // Port mirrors one entry of GET /api/sessions/{id}/ports.
@@ -626,6 +629,14 @@ func (c *Client) LandTicket(ctx context.Context, boardID int64, slug string, arg
 	return &res, nil
 }
 
+// HarnessVersion mirrors one entry of ServerVersion.Harnesses.
+type HarnessVersion struct {
+	ID      string `json:"id"`
+	Binary  string `json:"binary,omitempty"`
+	Version string `json:"version,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
 // ServerVersion is the response from GET /api/server/version.
 type ServerVersion struct {
 	Version        string `json:"version"`
@@ -640,7 +651,9 @@ type ServerVersion struct {
 	Action         string `json:"action,omitempty"`
 	// APIVersion is the HTTP API version the server speaks; 0 from a server
 	// too old to report one.
-	APIVersion int `json:"api_version"`
+	APIVersion   int              `json:"api_version"`
+	AgentsBinDir string           `json:"agents_bin_dir,omitempty"`
+	Harnesses    []HarnessVersion `json:"harnesses,omitempty"`
 }
 
 // ServerDeployArgs is the request body for POST /api/server/deploy.

@@ -32,6 +32,11 @@ func TestServerCLI(t *testing.T) {
 				Action:         "deploy",
 				DeployedBy:     "director",
 				DeployedAt:     "2026-12-16T00:00:00Z",
+				AgentsBinDir:   "/tmp/kanban/agents/bin",
+				Harnesses: []client.HarnessVersion{
+					{ID: "claude", Binary: "/tmp/kanban/agents/bin/claude", Version: "2.1.345 (Claude Code)"},
+					{ID: "opencode", Error: "harness binary \"opencode\" not available"},
+				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/server/deploy":
 			var req client.ServerDeployArgs
@@ -76,6 +81,11 @@ func TestServerCLI(t *testing.T) {
 	vOut := run("version")
 	if !strings.Contains(vOut, "abc1234500000000") || !strings.Contains(vOut, "rollback available: true") {
 		t.Fatalf("unexpected version output:\n%s", vOut)
+	}
+	if !strings.Contains(vOut, "agents:  /tmp/kanban/agents/bin") ||
+		!strings.Contains(vOut, "2.1.345 (Claude Code)") ||
+		!strings.Contains(vOut, "missing (harness binary") {
+		t.Fatalf("expected agent versions in output:\n%s", vOut)
 	}
 
 	dryOut := run("deploy", "--dry-run")

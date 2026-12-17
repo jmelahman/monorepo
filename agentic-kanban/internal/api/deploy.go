@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/deploy"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -31,6 +32,14 @@ type DeployConfig struct {
 	RestartDelay time.Duration
 }
 
+// HarnessVersion reports the resolved binary and version for one harness CLI.
+type HarnessVersion struct {
+	ID      string `json:"id"`
+	Binary  string `json:"binary,omitempty"`
+	Version string `json:"version,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
 // ServerVersion is returned by GET /api/server/version.
 type ServerVersion struct {
 	Version        string `json:"version"`
@@ -45,6 +54,11 @@ type ServerVersion struct {
 	Action         string `json:"action,omitempty"`
 	// APIVersion is the HTTP API version the running server speaks.
 	APIVersion int `json:"api_version"`
+	// AgentsBinDir is the configured pinned-agents directory (KANBAN_AGENTS_BIN
+	// or [agents].bin_dir), or empty when falling back to PATH.
+	AgentsBinDir string `json:"agents_bin_dir,omitempty"`
+	// Harnesses lists each registered harness's resolved binary and version.
+	Harnesses []HarnessVersion `json:"harnesses,omitempty"`
 }
 
 type serverDeployReq struct {
@@ -56,6 +70,17 @@ type serverDeployReq struct {
 // recorded deploy state (GET /api/server/version).
 func (h *handlers) serverVersion(w http.ResponseWriter, r *http.Request) {
 	binPath := h.deployBinPath()
+	probed := harness.ProbeAll(r.Context())
+	harnesses := make([]HarnessVersion, len(harness.Registry))
+	for i, hr := range harness.Registry {
+		info := probed[hr.ID]
+		harnesses[i] = HarnessVersion{
+			ID:      hr.ID,
+			Binary:  info.Binary,
+			Version: info.Version,
+			Error:   info.Error,
+		}
+	}
 	resp := ServerVersion{
 		Version: h.build.Version,
 		Commit:  h.build.Commit,
@@ -63,7 +88,9 @@ func (h *handlers) serverVersion(w http.ResponseWriter, r *http.Request) {
 		BinPath: binPath,
 		HasPrev: deploy.HasPrev(binPath),
 		// The API version is the server's, whatever deploy state says.
-		APIVersion: APIVersion,
+		APIVersion:   APIVersion,
+		AgentsBinDir: harness.AgentsBinDir(),
+		Harnesses:    harnesses,
 	}
 	if st, err := deploy.ReadState(binPath); err == nil && st != nil {
 		if resp.Commit == "" {

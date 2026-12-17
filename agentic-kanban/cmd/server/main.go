@@ -121,6 +121,7 @@ Environment variables, which an explicitly passed flag overrides:
 - KANBAN_CONFIG: serve --config
 - KANBAN_DATA_DIR: serve --data-dir
 - KANBAN_WORKTREES_DIR: serve --worktrees-dir
+- KANBAN_AGENTS_BIN: directory of pinned agent CLIs (claude, agy, opencode)
 - KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git
 - KANBAN_API_BASE: the URL sessions call the API at (default: loopback)`,
 		Version: Build().Version,

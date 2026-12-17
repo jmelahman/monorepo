@@ -25,14 +25,38 @@
       # hash holds for this system only. Add a system with its own hash.
       systems = [ "x86_64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      unfreeAgents = [
+        "antigravity-cli"
+        "claude-code"
+      ];
+      agentPkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          config.allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) unfreeAgents;
+        };
     in
     {
-      packages = forAllSystems (pkgs: rec {
-        kanban = pkgs.callPackage ./nix/package.nix {
-          version = self.shortRev or self.dirtyShortRev or "dev";
-        };
-        default = kanban;
-      });
+      packages = forAllSystems (
+        pkgs:
+        let
+          agentPkgs = agentPkgsFor pkgs.stdenv.hostPlatform.system;
+        in
+        rec {
+          kanban = pkgs.callPackage ./nix/package.nix {
+            version = self.shortRev or self.dirtyShortRev or "dev";
+          };
+          agents = pkgs.symlinkJoin {
+            name = "kanban-agents";
+            paths = [
+              agentPkgs.claude-code
+              agentPkgs.antigravity-cli
+              agentPkgs.opencode
+            ];
+          };
+          default = kanban;
+        }
+      );
 
       homeManagerModules = rec {
         kanban = import ./nix/hm-module.nix { inherit self; };

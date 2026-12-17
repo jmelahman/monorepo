@@ -827,6 +827,34 @@ func TestListHarnessesFlagsBoardDefault(t *testing.T) {
 	assertStatus(t, e.get("/api/harnesses?board=abc"), 400)
 }
 
+func TestListHarnessesReportsResolvedBinaries(t *testing.T) {
+	binDir := t.TempDir()
+	claudeBin := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\necho '2.1.345 (Claude Code)'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnv(t)
+	resp := e.get("/api/harnesses")
+	assertStatus(t, resp, 200)
+	byID := map[string]map[string]any{}
+	for _, h := range decodeJSON[[]map[string]any](t, resp) {
+		if id, ok := h["id"].(string); ok {
+			byID[id] = h
+		}
+	}
+	if byID["claude"]["binary"] != claudeBin {
+		t.Errorf("claude binary = %v, want %s", byID["claude"]["binary"], claudeBin)
+	}
+	if byID["claude"]["version"] != "2.1.345 (Claude Code)" {
+		t.Errorf("claude version = %v, want 2.1.345 (Claude Code)", byID["claude"]["version"])
+	}
+	if errMsg, _ := byID["opencode"]["error"].(string); errMsg == "" {
+		t.Errorf("expected error for missing opencode in KANBAN_AGENTS_BIN, got %+v", byID["opencode"])
+	}
+}
+
 // ---------- Tasks ----------
 
 func TestTasks(t *testing.T) {

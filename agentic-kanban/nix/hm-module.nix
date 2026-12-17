@@ -26,6 +26,18 @@ in
       description = "The kanban package to run.";
     };
 
+    agentsPackage = mkOption {
+      type = types.nullOr types.package;
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.agents;
+      defaultText = lib.literalExpression "agentic-kanban.packages.\${system}.agents";
+      description = ''
+        Package providing the pinned agent CLIs (claude, agy, opencode) under
+        `bin/`. Passed to the server as `KANBAN_AGENTS_BIN` so worker and
+        director sessions run the flake-pinned binaries instead of whatever is
+        on PATH. Set to `null` to fall back to PATH.
+      '';
+    };
+
     addr = mkOption {
       type = types.str;
       default = "127.0.0.1:7474";
@@ -77,7 +89,13 @@ in
       Unit.Description = "kanban server";
       Service = {
         Environment = lib.mapAttrsToList (n: v: quote "${n}=${v}") (
-          { KANBAN_DATA_DIR = cfg.dataDir; } // cfg.environment
+          {
+            KANBAN_DATA_DIR = cfg.dataDir;
+          }
+          // lib.optionalAttrs (cfg.agentsPackage != null) {
+            KANBAN_AGENTS_BIN = "${cfg.agentsPackage}/bin";
+          }
+          // cfg.environment
         );
         ExecStart = lib.escapeShellArgs (
           [
