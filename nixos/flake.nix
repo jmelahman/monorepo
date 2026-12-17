@@ -7,10 +7,19 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    zwift = {
+      url = "github:netbrain/zwift";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, home-manager, ... }:
+    {
+      nixpkgs,
+      home-manager,
+      zwift,
+      ...
+    }:
     let
       # Each host is hosts/<name>/default.nix. `nixos-rebuild switch` builds
       # the entry matching the machine's hostname.
@@ -20,6 +29,8 @@
           modules = [
             ./hosts/${name}
             { networking.hostName = name; }
+            # Options only; each host opts in via modules/zwift.nix.
+            zwift.nixosModules.zwift
             home-manager.nixosModules.home-manager
             {
               home-manager = {

@@ -5,6 +5,7 @@
     ../../modules/server.nix
     ../../modules/veloverse-runner.nix
     ../../modules/windows-vm.nix
+    ../../modules/zwift.nix
   ];
 
   # The NixOS release amber was first installed with. Don't change it.

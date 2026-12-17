@@ -39,7 +39,28 @@
     "root": {
       "inputs": {
         "home-manager": "home-manager",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "zwift": "zwift"
+      }
+    },
+    "zwift": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797512213,
+        "narHash": "sha256-qmvWS257XMXzMu/ePaogXGyv1XyQtpO4+nng1x8kClU=",
+        "owner": "netbrain",
+        "repo": "zwift",
+        "rev": "7b354d57153d52e69095d29314d21ea35f9dc031",
+        "type": "github"
+      },
+      "original": {
+        "owner": "netbrain",
+        "repo": "zwift",
+        "type": "github"
       }
     }
   },
