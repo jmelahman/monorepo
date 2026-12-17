@@ -40,16 +40,26 @@ func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, comm
 	if len(command) == 0 {
 		return false, errors.New("no command configured")
 	}
-	if harnessID == "claude" {
-		prepareClaude(sb, workDir)
-	}
-	if harnessID == "agy" {
-		prepareAgy(workDir)
-	}
+	prepareHarness("agent", harnessID, sb, workDir)
 	if _, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// prepareHarness answers the prompts a fresh agent would otherwise wait at
+// before it reads its first message, for both headless starts and interactive
+// WebSocket attaches.
+func prepareHarness(kind, harnessID string, sb *sandbox.Sandbox, workDir string) {
+	if kind != "agent" {
+		return
+	}
+	switch harnessID {
+	case "claude":
+		prepareClaude(sb, workDir)
+	case "agy":
+		prepareAgy(workDir)
+	}
 }
 
 // AgentRunning reports whether the session's agent is running.

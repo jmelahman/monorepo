@@ -61,6 +61,12 @@ var errSessionActivityState = errors.New("state must be working, finished, or wa
 // applySessionActivity does the work of reportSessionActivity. On failure it
 // returns the HTTP status code that fits the error.
 func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessionActivityReq) (int, error) {
+	h.activityMu.Lock()
+	defer h.activityMu.Unlock()
+	return h.applySessionActivityLocked(ctx, id, req)
+}
+
+func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req sessionActivityReq) (int, error) {
 	switch req.State {
 	case "working", "finished", "waiting":
 	default:
@@ -73,11 +79,17 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 	}
 	// agy's Stop hook fires when the agent's turn ends even while a background
 	// task is still running. Keep the worker working (and the ticket in Doing)
-	// until the task settles and a later Stop hook reports finished.
+	// until the task settles and a later Stop hook reports finished, or the
+	// watcher below applies the deferred finish once the screen clears.
 	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
-	if req.State == "finished" && h.agyBackgroundTasksRunning(sess) {
+	deferredSummary := req.Summary
+	deferred := req.State == "finished" && h.agyBackgroundTasksRunning(sess.ID)
+	if deferred {
 		req.State = "working"
 	}
+	// Any explicit activity report supersedes a pending deferred finish; a
+	// deferred report installs a fresh one below.
+	h.cancelDeferredFinish(id)
 
 	var (
 		dbStatus  string
@@ -100,6 +112,9 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 
 	if err := h.store.UpdateSessionStatus(ctx, id, dbStatus); err != nil {
 		return http.StatusInternalServerError, err
+	}
+	if deferred {
+		h.deferSessionFinishLocked(id, deferredSummary)
 	}
 
 	// Push notifications key off the transition from the row read before the
@@ -165,17 +180,138 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 	return http.StatusOK, nil
 }
 
+// deferredFinishPoll and deferredFinishSettleChecks make the settle watcher
+// wait for the live screen to stay clear of background tasks across a few
+// polls, so a gap between spinner redraws doesn't finish the worker early.
+const (
+	deferredFinishPoll         = 200 * time.Millisecond
+	deferredFinishSettleChecks = 3
+)
+
+type deferredFinish struct {
+	cancel  context.CancelFunc
+	summary string
+}
+
+// deferSessionFinishLocked records a deferred finished report and starts the
+// watcher that applies it once the session's screen settles. Caller holds
+// activityMu.
+func (h *handlers) deferSessionFinishLocked(sessionID int64, summary string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	d := &deferredFinish{cancel: cancel, summary: summary}
+	h.deferredMu.Lock()
+	if h.deferredFinishes == nil {
+		h.deferredFinishes = map[int64]*deferredFinish{}
+	}
+	if old := h.deferredFinishes[sessionID]; old != nil {
+		old.cancel()
+	}
+	h.deferredFinishes[sessionID] = d
+	h.deferredMu.Unlock()
+	go h.watchDeferredFinish(ctx, sessionID, d)
+}
+
+func (h *handlers) cancelDeferredFinish(sessionID int64) {
+	h.deferredMu.Lock()
+	d := h.deferredFinishes[sessionID]
+	if d != nil {
+		delete(h.deferredFinishes, sessionID)
+	}
+	h.deferredMu.Unlock()
+	if d != nil {
+		d.cancel()
+	}
+}
+
+// cancelDeferredFinishForStop cancels a pending finish under activityMu, so
+// it can't land alongside the session being stopped.
+func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
+	h.activityMu.Lock()
+	defer h.activityMu.Unlock()
+	h.cancelDeferredFinish(sessionID)
+}
+
+func (h *handlers) isDeferredFinish(sessionID int64, d *deferredFinish) bool {
+	h.deferredMu.Lock()
+	defer h.deferredMu.Unlock()
+	return h.deferredFinishes[sessionID] == d
+}
+
+func (h *handlers) clearDeferredFinish(sessionID int64, d *deferredFinish) bool {
+	h.deferredMu.Lock()
+	defer h.deferredMu.Unlock()
+	if h.deferredFinishes[sessionID] != d {
+		return false
+	}
+	delete(h.deferredFinishes, sessionID)
+	return true
+}
+
+// watchDeferredFinish polls until the agy worker's screen no longer shows a
+// background task, then re-applies the finished report. It exits without
+// finishing when superseded or when the session is no longer working.
+func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *deferredFinish) {
+	ticker := time.NewTicker(deferredFinishPoll)
+	defer ticker.Stop()
+	defer d.cancel()
+	settled := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if !h.isDeferredFinish(sessionID, d) {
+			return
+		}
+		h.activityMu.Lock()
+		if !h.isDeferredFinish(sessionID, d) {
+			h.activityMu.Unlock()
+			return
+		}
+		sess, err := h.store.GetSession(ctx, sessionID)
+		if err != nil || sess.Status != db.SessionStatusWorking {
+			h.clearDeferredFinish(sessionID, d)
+			h.activityMu.Unlock()
+			return
+		}
+		if h.agyBackgroundTasksRunning(sessionID) {
+			settled = 0
+			h.activityMu.Unlock()
+			continue
+		}
+		settled++
+		if settled < deferredFinishSettleChecks {
+			h.activityMu.Unlock()
+			continue
+		}
+		if !h.clearDeferredFinish(sessionID, d) {
+			h.activityMu.Unlock()
+			return
+		}
+		_, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
+			State:   "finished",
+			Summary: d.summary,
+		})
+		h.activityMu.Unlock()
+		if err != nil {
+			log.Printf("session %d: apply deferred finish: %v", sessionID, err)
+		}
+		return
+	}
+}
+
 // agyBackgroundTasksRunning reports whether the session's running agy agent
 // still shows a background task on its screen.
-func (h *handlers) agyBackgroundTasksRunning(sess *db.Session) bool {
+func (h *handlers) agyBackgroundTasksRunning(sessionID int64) bool {
 	if h.sessions == nil {
 		return false
 	}
-	harnessID, running := h.sessions.AgentHarness(sess.ID)
+	harnessID, running := h.sessions.AgentHarness(sessionID)
 	if !running || harnessID != "agy" {
 		return false
 	}
-	raw, err := h.sessions.AgentScreen(sess.ID)
+	raw, err := h.sessions.AgentScreen(sessionID)
 	if err != nil {
 		return false
 	}

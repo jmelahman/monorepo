@@ -124,6 +124,16 @@ func TestClassifyActivity(t *testing.T) {
 			wantState: ActivityWaitingForInput,
 		},
 		{
+			name:      "agy settled screen after background frames is waiting-for-input",
+			running:   true,
+			dbStatus:  "idle",
+			harness:   "agy",
+			startedAt: now.Add(-5 * time.Minute),
+			lastOut:   now.Add(-2 * time.Minute),
+			screen:    bgScreen + "\r\n" + settledScreen,
+			wantState: ActivityWaitingForInput,
+		},
+		{
 			name:      "working db status silent past 2m becomes waiting-for-input",
 			running:   true,
 			dbStatus:  "working",
@@ -156,6 +166,17 @@ func TestAgyBackgroundTasksRunning(t *testing.T) {
 	}{
 		{"captured background task screen", agyTestScreen(t, "agy-background-task.raw"), true},
 		{"captured settled screen", agyTestScreen(t, "agy-settled.raw"), false},
+		{
+			"settled screen after earlier background frames",
+			agyTestScreen(t, "agy-background-task.raw") + "\r\n" + agyTestScreen(t, "agy-settled.raw"),
+			false,
+		},
+		{
+			"settled prompt after earlier background frames",
+			agyTestScreen(t, "agy-background-task.raw") +
+				"\r\n\x1b[94m>\x1b[m \r\n\x1b[2m?\x1b[1Cfor\x1b[1Cshortcuts\x1b[m\r\n",
+			false,
+		},
 		{"task count split by cursor moves", "\x1b[2m1 \x1b[1Ctask(s)\x1b[0m", true},
 		{"multiple tasks", "12 task(s)\r\n", true},
 		{"zero tasks", "0 task(s)\r\n", false},

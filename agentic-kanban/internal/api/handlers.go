@@ -44,6 +44,13 @@ type handlers struct {
 	land sync.Mutex
 	// deployMu serializes server self-deploy and rollback operations.
 	deployMu sync.Mutex
+	// activityMu serializes activity reports with deferred finish checks, so a
+	// new working hook and a settle watcher can't interleave.
+	activityMu sync.Mutex
+	// deferredMu guards deferredFinishes, pending finishes for agy sessions
+	// whose Stop hook fired while a background task was still running.
+	deferredMu       sync.Mutex
+	deferredFinishes map[int64]*deferredFinish
 
 	store     *db.Store
 	sessions  *session.Manager
@@ -846,6 +853,7 @@ func (h *handlers) doneTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	doneCol := cols[len(cols)-1]
 	if sess, err := h.store.GetSessionByTicket(r.Context(), id); err == nil && sess != nil {
+		h.cancelDeferredFinishForStop(sess.ID)
 		if err := h.sessions.Stop(r.Context(), sess.ID); err != nil {
 			log.Printf("done: stop session %d: %v", sess.ID, err)
 		}
@@ -976,6 +984,7 @@ func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 		h.feed.Attribute(id, actor)
 	}
 	before, _ := h.store.GetSession(r.Context(), id)
+	h.cancelDeferredFinishForStop(id)
 	if err := h.sessions.Stop(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
@@ -992,6 +1001,7 @@ func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 // callers use it as fire-and-forget before archiving.
 func (h *handlers) stopSessionForTicket(ctx context.Context, ticketID int64) {
 	if sess, err := h.store.GetSessionByTicket(ctx, ticketID); err == nil && sess != nil {
+		h.cancelDeferredFinishForStop(sess.ID)
 		_ = h.sessions.Stop(ctx, sess.ID)
 	}
 }
@@ -1001,6 +1011,7 @@ func (h *handlers) stopSessionForTicket(ctx context.Context, ticketID int64) {
 // just stopping the agent.
 func (h *handlers) destroySessionForTicket(ctx context.Context, ticketID int64) {
 	if sess, err := h.store.GetSessionByTicket(ctx, ticketID); err == nil && sess != nil {
+		h.cancelDeferredFinishForStop(sess.ID)
 		_ = h.sessions.Destroy(ctx, sess.ID)
 	}
 }
@@ -1851,6 +1862,9 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 	// the session's previous setting: with no explicit pick, the default it
 	// launched under may have changed since.
 	stopped := h.sessions.StopAgentUnless(ctx, sess.ID, harness.ForSession(next, repoPath).ID)
+	if stopped {
+		h.cancelDeferredFinishForStop(sess.ID)
+	}
 	if changed || stopped {
 		h.publishSessionUpdated(ctx, sess.ID)
 	}

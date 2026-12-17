@@ -159,10 +159,15 @@ func screenTailLines(raw []byte) []string {
 	return lines
 }
 
-// promptTailLines is how many of the screen's last lines are searched for a
-// prompt. Escape sequences split a TUI's footer into many short pieces: agy's
-// "Run this command?" sits 14 pieces above the bottom of its screen.
-const promptTailLines = 20
+const (
+	// promptTailLines is how many of the screen's last lines are searched for
+	// a prompt. Escape sequences split a TUI's footer into many short pieces:
+	// agy's "Run this command?" sits 14 pieces above the bottom of its screen.
+	promptTailLines = 20
+	// agyFooterLines bounds the fallback search when no prompt line anchors
+	// the live footer, so old scrollback frames can't keep a worker working.
+	agyFooterLines = 5
+)
 
 var promptBlockedPatterns = []string{
 	// Antigravity (agy): "Requesting permission for: <cmd>", "Run this
@@ -216,20 +221,41 @@ var readyPromptMarkers = []string{
 
 var agyTaskCountRe = regexp.MustCompile(`[1-9][0-9]*task\(s\)`)
 
-// AgyBackgroundTasksRunning reports whether an agy screen still shows a
-// running background task: its "<N> task(s)" footer or the spinner glyph it
-// animates with. a turn's Stop hook can fire while one is still running.
+// AgyBackgroundTasksRunning reports whether an agy screen's live footer still
+// shows a running background task: its "<N> task(s)" footer or the spinner
+// glyph it animates with. A turn's Stop hook can fire while one is running.
+// Only the current footer/prompt area below the newest prompt line is
+// checked, so old redraw frames earlier in the raw PTY history are ignored.
 func AgyBackgroundTasksRunning(rawScreen []byte) bool {
-	if len(rawScreen) == 0 {
+	lines := screenTailLines(rawScreen)
+	if len(lines) == 0 {
 		return false
 	}
-	const maxScan = 4096
-	if len(rawScreen) > maxScan {
-		rawScreen = rawScreen[len(rawScreen)-maxScan:]
+	end := len(lines)
+	anchored := false
+	for i, line := range lines {
+		if isAgyPromptLine(line) {
+			end = i + 1
+			anchored = true
+			break
+		}
+		if isAgyShortcutsFooter(lines, i) {
+			end = i + 3
+			anchored = true
+			break
+		}
 	}
-	// screenText strips escapes and whitespace, joining letters that the TUI
-	// drew with cursor moves (e.g. "1 task(s)" split across pieces).
-	text := string(screenText(rawScreen))
+	if !anchored {
+		end = min(end, agyFooterLines)
+	}
+	// screenTailLines returns newest-first pieces. Reverse them, then strip
+	// escapes/whitespace so text the TUI split with cursor moves (such as
+	// "1 task(s)") still matches.
+	var b strings.Builder
+	for i := end - 1; i >= 0; i-- {
+		b.WriteString(lines[i])
+	}
+	text := string(screenText([]byte(b.String())))
 	if agyTaskCountRe.MatchString(text) {
 		return true
 	}
@@ -240,6 +266,28 @@ func AgyBackgroundTasksRunning(rawScreen []byte) bool {
 		}
 	}
 	return false
+}
+
+func isAgyPromptLine(line string) bool {
+	if line == ">" || line == "❯" || strings.HasPrefix(line, "> ") || strings.HasPrefix(line, "❯ ") {
+		return true
+	}
+	lower := strings.ToLower(line)
+	for _, pat := range readyPromptMarkers {
+		if strings.Contains(lower, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// isAgyShortcutsFooter spots agy's "? for shortcuts" footer when cursor moves
+// split it into three screenTailLines pieces (newest-first: shortcuts, for, ?).
+func isAgyShortcutsFooter(lines []string, i int) bool {
+	return i+2 < len(lines) &&
+		strings.EqualFold(lines[i], "shortcuts") &&
+		strings.EqualFold(lines[i+1], "for") &&
+		lines[i+2] == "?"
 }
 
 func looksWaitingForInput(_ string, tailLines []string) bool {
