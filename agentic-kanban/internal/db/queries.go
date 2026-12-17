@@ -76,6 +76,55 @@ func (s *Store) CreateColumn(ctx context.Context, c *Column) error {
 	return nil
 }
 
+// UpdateColumnPosition moves a column to position among its board's columns.
+func (s *Store) UpdateColumnPosition(ctx context.Context, id int64, position int) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE columns SET position=? WHERE id=?`,
+		position, id,
+	)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ReorderColumns puts the board's columns in the order of names, whose entries
+// must match the board's columns. It swaps in temporary positions first so the
+// unique (board_id, position) constraint holds throughout.
+func (s *Store) ReorderColumns(ctx context.Context, boardID int64, names []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE columns SET position=-id WHERE board_id=?`, boardID); err != nil {
+		return err
+	}
+	for i, name := range names {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE columns SET position=? WHERE board_id=? AND name=?`,
+			i, boardID, name,
+		)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return fmt.Errorf("column %q: %w", name, ErrNotFound)
+		}
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM columns WHERE board_id=?`, boardID).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(names) {
+		return fmt.Errorf("reorder columns: %d names for %d columns", len(names), count)
+	}
+	return tx.Commit()
+}
+
 // DeleteColumn removes a column after moving every ticket in it, archived
 // ones too, to the column moveTo on the same board: the active ones go to
 // the bottom of moveTo in their order. Deleting a column would otherwise

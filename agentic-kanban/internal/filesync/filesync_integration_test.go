@@ -434,6 +434,58 @@ func historyKinds(t board.Ticket) []string {
 	return out
 }
 
+// A column added in the middle of board.json lands in the middle of the
+// database's columns, and an existing board follows board.json's reorder.
+func TestColumnsFollowBoardJSONOrder(t *testing.T) {
+	f := newFixture(t)
+	s := f.start()
+	fs := f.files()
+	f.eventually("board.json", func() bool {
+		_, err := fs.Board()
+		return err == nil
+	})
+	columns := func() []string {
+		t.Helper()
+		cols, err := f.db.ListColumns(context.Background(), f.board.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, len(cols))
+		for i, c := range cols {
+			names[i] = c.Name
+			if c.Position != i {
+				t.Errorf("column %q position = %d, want %d", c.Name, c.Position, i)
+			}
+		}
+		return names
+	}
+	if got := columns(); !slices.Equal(got, []string{"Backlog", "Ready", "Doing", "Review", "Done"}) {
+		t.Fatalf("initial columns = %v", got)
+	}
+
+	if _, err := fs.UpdateBoard(func(b *board.Board) error {
+		b.Columns = []string{"Backlog", "Ready", "Blocked", "Doing", "Review", "Done"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("Blocked in the middle", func() bool {
+		return slices.Equal(columns(), []string{"Backlog", "Ready", "Blocked", "Doing", "Review", "Done"})
+	})
+
+	if _, err := fs.UpdateBoard(func(b *board.Board) error {
+		b.Columns = []string{"Backlog", "Review", "Done", "Ready", "Blocked", "Doing"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("existing columns reordered", func() bool {
+		return slices.Equal(columns(), []string{"Backlog", "Review", "Done", "Ready", "Blocked", "Doing"})
+	})
+}
+
 // A column taken out of board.json is deleted from the database, and its
 // tickets, archived ones too, move to the board's first column in both
 // places instead of being left broken (or deleted by the cascade).

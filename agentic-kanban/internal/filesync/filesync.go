@@ -519,6 +519,25 @@ func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
 			return err
 		}
 	}
+	// Keep the database's column order in step with board.json, including
+	// columns that were already there in a different order.
+	cols, err = s.db.ListColumns(ctx, fb.id)
+	if err != nil {
+		return err
+	}
+	inOrder := len(cols) == len(fbBoard.Columns)
+	for i, c := range cols {
+		if !inOrder || c.Name != fbBoard.Columns[i] || c.Position != i {
+			inOrder = false
+			break
+		}
+	}
+	if !inOrder {
+		if err := s.db.ReorderColumns(ctx, fb.id, fbBoard.Columns); err != nil {
+			return err
+		}
+		changed = true
+	}
 	fb.cols = slices.Clone(fbBoard.Columns)
 	if changed {
 		s.bus.Publish(fb.id, "board_updated", map[string]any{"id": fb.id})

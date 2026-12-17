@@ -174,6 +174,31 @@ func TestAutoColumnsReviewWhenWorkerFinishesWithCommits(t *testing.T) {
 	a.want(t, "Doing")
 }
 
+// Done stays put even when it sits left of Doing in the column order.
+func TestAutoColumnsDoneLeftOfDoingStaysDone(t *testing.T) {
+	a := newAutoBoard(t, nil)
+	names := []string{"Backlog", "Review", "Done", "Doing", "Ready"}
+	if err := a.e.store.ReorderColumns(t.Context(), a.board.ID, names); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.fs.UpdateBoard(func(b *board.Board) error {
+		b.Columns = names
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	a.put(t, "Done")
+	sess := a.session(t, db.SessionStatusIdle)
+	a.activity(t, sess, "working")
+	a.want(t, "Done")
+
+	// Review left of Doing still only moves to Doing on run.
+	a.put(t, "Review")
+	a.activity(t, sess, "working")
+	a.want(t, "Review")
+}
+
 func TestAutoColumnsOptOut(t *testing.T) {
 	off := false
 	a := newAutoBoard(t, &off)

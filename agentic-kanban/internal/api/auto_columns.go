@@ -100,15 +100,17 @@ func (h *handlers) autoMoveToDoing(ctx context.Context, ticketID int64, how doin
 		return
 	}
 	names, cur := columnNames(cols, t.ColumnID)
-	doing, _, done := columnRoles(names)
-	if doing < 0 || cur < 0 || cur == doing {
+	doing, review, done := columnRoles(names)
+	if doing < 0 || cur < 0 || cur == doing || cur == done {
 		return
 	}
-	switch {
-	case cur < doing:
-	case how == doingFromAnyOpen && cur < done:
-	default:
-		return
+	switch how {
+	case doingFromAnyOpen:
+		// A run brings the ticket back to Doing from any open column.
+	case doingFromEarlier:
+		if cur > doing || cur == review {
+			return
+		}
 	}
 	h.autoMove(ctx, b, t, cols[doing], fs)
 }
