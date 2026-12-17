@@ -62,7 +62,7 @@ export const api = {
   }) => request<Board>("/api/boards", { method: "POST", body: JSON.stringify(input) }),
   deleteBoard: (id: number) => request<void>(`/api/boards/${id}`, { method: "DELETE" }),
   listBoards: () => request<Board[]>("/api/boards"),
-  createTicket: (boardId: number, input: { title: string; body?: string }) =>
+  createTicket: (boardId: number, input: { title: string; body?: string; column_id?: number }) =>
     request<Ticket>(`/api/boards/${boardId}/tickets`, {
       method: "POST",
       body: JSON.stringify(input),

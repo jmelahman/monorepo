@@ -58,6 +58,7 @@ export class TopBar {
   readonly queueChip: Locator;
   readonly boardSwitch: Locator;
   readonly ticketSwitch: Locator;
+  readonly projectFilter: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.getByRole("banner");
@@ -65,6 +66,7 @@ export class TopBar {
     const mainView = this.root.getByRole("group", { name: "Main view" });
     this.boardSwitch = mainView.getByRole("button", { name: "Board" });
     this.ticketSwitch = mainView.getByRole("button", { name: "Ticket" });
+    this.projectFilter = this.root.getByRole("combobox", { name: "Project" });
   }
 
   async toggleMainViewByKey() {

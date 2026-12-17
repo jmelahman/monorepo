@@ -112,6 +112,7 @@ export type BoardState = {
   sessions: Session[];
   merge_config: MergeConfig;
   sync_config: SyncConfig;
+  default_harness?: string;
 };
 
 export type DiscoveredTask = {

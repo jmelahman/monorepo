@@ -77,6 +77,22 @@ Captured headless at 1440×900 and 390×844 from a throwaway server (`127.0.0.1:
 | Driver chip menu + stopped state | ![](../native/linux/screenshots/director-dropdown.png) | ![](docs/studio-plan/web-dock-driver-menu.png) |
 | Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-dock-phone.png) |
 
+### After ticket 3 (Board view)
+
+Captured headless at 1440×900 and 390×844 from a throwaway server (temp data
+dir, stub `agy`/`claude` on `PATH`) with a root director board and two project
+boards (`veloverse`, `agilecbt`). Columns merge case-insensitively across
+projects in native's order (`Backlog`, `Ready`, `Doing`/`In Progress`,
+`Review`, other, `Done`; min width 240px) and obey the top-bar project filter.
+The native Board view screenshot is still missing (no native build or `xvfb-run`
+was at hand).
+
+| Screen | Native (reference) | Web after ticket 3 |
+|---|---|---|
+| Board (all projects) | (no native screenshot yet) | ![](docs/studio-plan/web-board-all.png) |
+| Board (filtered to one project) | (no native screenshot yet) | ![](docs/studio-plan/web-board-filtered.png) |
+| Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-board-phone.png) |
+
 ### After ticket 6 (Settings parity)
 
 Captured headless at 1440x900 and 390x844 from a throwaway server (temp data

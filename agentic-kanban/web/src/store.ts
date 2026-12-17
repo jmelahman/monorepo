@@ -166,6 +166,7 @@ export type BoardStructure = {
   sessionIdByTicket: Record<number, number>;
   merge_config: MergeConfig;
   sync_config: SyncConfig;
+  defaultHarness?: string;
 };
 
 // fetchBoardStructure: fetch the server snapshot, fan content out into the
@@ -270,5 +271,6 @@ export async function fetchBoardStructure(boardId: number): Promise<BoardStructu
     sessionIdByTicket,
     merge_config: data.merge_config,
     sync_config: data.sync_config,
+    defaultHarness: data.default_harness,
   };
 }

@@ -8,9 +8,9 @@ import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStor
 import { useInbox } from "./DirectorDrawer";
 import { Overview } from "./Overview/Overview";
 import { SessionView } from "./SessionView";
-import { BoardPlaceholder } from "./studio/BoardPlaceholder";
 import { DirectorDock } from "./studio/DirectorDock";
 import type { MainView } from "./studio/shell";
+import { StudioBoard } from "./studio/StudioBoard";
 import {
   directorBoard,
   directors,
@@ -235,7 +235,14 @@ function DesktopStudio({
       {!isFullscreen && (
         <div className="flex min-h-0 min-w-0 flex-1">
           {mainView === "board" ? (
-            <BoardPlaceholder onShowTickets={() => setMainView("ticket")} />
+            <StudioBoard
+              boards={projectBoards}
+              director={director}
+              selectedProject={selectedProject}
+              waitingSlugs={waitingSlugs}
+              selectedTicketId={shown?.ticketId ?? null}
+              onSelectTicket={selectTicket}
+            />
           ) : (
             <>
               <nav

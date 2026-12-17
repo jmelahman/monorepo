@@ -1,0 +1,149 @@
+import { test as base, expect } from "@playwright/test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { api, type Board } from "./fixtures/api";
+import { createDirectorRepo, standInDirector } from "./fixtures/director";
+import { git } from "./fixtures/repo";
+import { mountRootFromConfig } from "./fixtures/seed";
+import { StudioPage } from "./pages/StudioPage";
+
+// Board view (ticket 3): merges columns by name across visible project boards
+// in native's order, obeys the top-bar project filter, and opens a clicked
+// card in the TICKET view.
+
+type MultiProjectFixture = {
+  repo: string;
+  director: Board;
+  alpha: Board;
+  beta: Board;
+};
+
+const test = base.extend<{ projects: MultiProjectFixture }>({
+  projects: async ({}, use, testInfo) => {
+    const repo = await createDirectorRepo(mountRootFromConfig(testInfo));
+    await mkdir(join(repo, "alpha", ".board", "tickets"), { recursive: true });
+    await mkdir(join(repo, "beta", ".board", "tickets"), { recursive: true });
+    await writeFile(
+      join(repo, "alpha", ".board", "board.json"),
+      JSON.stringify({ version: 1, name: "alpha", columns: ["Backlog", "Doing", "Done"] }),
+    );
+    await writeFile(
+      join(repo, "beta", ".board", "board.json"),
+      JSON.stringify({ version: 1, name: "beta", columns: ["Ready", "doing", "Review", "Done"] }),
+    );
+    await writeFile(join(repo, "alpha", "README.md"), "# alpha\n");
+    await writeFile(join(repo, "beta", "README.md"), "# beta\n");
+    git(repo, "add", ".");
+    git(
+      repo,
+      "-c",
+      "user.name=E2E",
+      "-c",
+      "user.email=e2e@example.com",
+      "commit",
+      "--no-verify",
+      "-m",
+      "initial",
+    );
+
+    const suffix = `${Date.now()}-${testInfo.workerIndex}`;
+    const director = await api.createBoard({
+      name: `e2e-studio-board-${suffix}`,
+      repo_path: repo,
+    });
+    const alpha = await api.createBoard({
+      name: `alpha-${suffix}`,
+      repo_path: repo,
+      project_dir: "alpha",
+    });
+    const beta = await api.createBoard({
+      name: `beta-${suffix}`,
+      repo_path: repo,
+      project_dir: "beta",
+    });
+
+    const alphaState = await api.boardState(alpha.id);
+    const betaState = await api.boardState(beta.id);
+    const colId = (cols: { id: number; name: string }[], name: string) =>
+      cols.find((c) => c.name.toLowerCase() === name.toLowerCase())!.id;
+
+    await api.createTicket(alpha.id, {
+      title: "Alpha backlog item",
+      column_id: colId(alphaState.columns, "Backlog"),
+    });
+    await api.createTicket(alpha.id, {
+      title: "Alpha active work",
+      column_id: colId(alphaState.columns, "Doing"),
+    });
+    await api.createTicket(beta.id, {
+      title: "Beta active work",
+      column_id: colId(betaState.columns, "doing"),
+    });
+    await api.createTicket(beta.id, {
+      title: "Beta review item",
+      column_id: colId(betaState.columns, "Review"),
+    });
+
+    await use({ repo, director, alpha, beta });
+
+    await api.deleteBoard(beta.id).catch(() => {});
+    await api.deleteBoard(alpha.id).catch(() => {});
+    await api.deleteBoard(director.id).catch(() => {});
+    await rm(repo, { recursive: true, force: true }).catch(() => {});
+  },
+});
+
+test.describe("Studio board view", () => {
+  test("merges columns across projects, filters by project, and opens a clicked card in TICKET", async ({
+    page,
+    projects: { director, alpha },
+  }) => {
+    await standInDirector(page, director.id);
+    const studio = new StudioPage(page);
+    await studio.goto(director.id);
+
+    // Switch to BOARD view.
+    await studio.topBar.boardSwitch.click();
+    await studio.topBar.expectMainView("board");
+    await expect(studio.boardView).toBeVisible();
+
+    // Columns appear in native order, merged across alpha and beta (Doing + doing merged).
+    const columnNames = studio.boardView.locator("[data-board-column]");
+    await expect(columnNames).toHaveCount(5);
+    await expect(columnNames.nth(0)).toHaveAttribute("data-board-column", "Backlog");
+    await expect(columnNames.nth(1)).toHaveAttribute("data-board-column", "Ready");
+    await expect(columnNames.nth(2)).toHaveAttribute("data-board-column", "Doing");
+    await expect(columnNames.nth(3)).toHaveAttribute("data-board-column", "Review");
+    await expect(columnNames.nth(4)).toHaveAttribute("data-board-column", "Done");
+
+    // Doing merges both projects' cards and labels each with its project.
+    const doing = studio.boardView.locator('[data-board-column="Doing"]');
+    const alphaCard = doing.locator('[data-ticket-card="true"]', {
+      hasText: "Alpha active work",
+    });
+    const betaCard = doing.locator('[data-ticket-card="true"]', {
+      hasText: "Beta active work",
+    });
+    await expect(alphaCard).toBeVisible();
+    await expect(betaCard).toBeVisible();
+    await expect(alphaCard.locator("[data-card-project]")).toHaveText("alpha");
+    await expect(betaCard.locator("[data-card-project]")).toHaveText("beta");
+
+    // Filtering to one project hides the other project's cards and drops the redundant project tag.
+    await studio.topBar.projectFilter.selectOption(String(alpha.id));
+    await expect(alphaCard).toBeVisible();
+    await expect(betaCard).toBeHidden();
+    await expect(alphaCard.locator("[data-card-project]")).toHaveCount(0);
+
+    // Restoring All projects brings beta back.
+    await studio.topBar.projectFilter.selectOption("all");
+    await expect(betaCard).toBeVisible();
+
+    // Clicking a card switches to TICKET with that ticket open.
+    await betaCard.click();
+    await studio.topBar.expectMainView("ticket");
+    await expect(studio.overview).toBeVisible();
+    const ticketPane = page.getByRole("region", { name: "Ticket" });
+    await expect(ticketPane).toContainText("Beta active work");
+  });
+});
