@@ -9,7 +9,7 @@ The API has no authentication. `kanban serve` binds `127.0.0.1:7474` by default.
 ## Conventions
 
 - Request and response bodies are JSON.
-- `{id}` in a board path accepts the numeric ID or the slug.
+- `{id}` in a board path is the numeric board ID; a board slug returns `404`. `POST /api/boards/{id}/tickets` also accepts a board slug, as do the `board` field of `/api/config` and `/api/worktrees/prune`. Other `{id}` path parameters identify numeric database IDs.
 - Errors return `{ "error": "<message>" }` with a 4xx or 5xx status.
 - Responses of 1 KB or more are gzipped when the client sends `Accept-Encoding: gzip`.
 - Every response carries `X-Kanban-Api-Version: <n>`, the [API version](/guide/api-versions) the server speaks.
@@ -126,9 +126,17 @@ event: ticket_updated
 data: {"type":"ticket_updated","data":{...},"board_id":42}
 ```
 
-Event types include `ticket_created`, `ticket_updated`, `ticket_moved`, `ticket_archived`, `session_status_changed`, `session_pull_progress`, and `task_run_*`.
+Each stream opens with `event: ready` and `data: {}`. Board events are:
 
-`session_pull_progress` reports image download progress while a session starts: `{ session_id, image, current, total, layers, status, done }`, where `current` and `total` are bytes.
+| Event | Data |
+| ----- | ---- |
+| `ticket_created`, `ticket_updated`, `ticket_moved`, `ticket_archived`, `ticket_unarchived`, `ticket_deleted` | The ticket. |
+| `session_updated` | The session. |
+| `session.finished`, `session.waiting` | `{ "session_id", "ticket_id", "slug", "state", "summary" }` from a worker activity report. |
+| `board_updated` | `{ "id": <board id> }` when the board's `.board/board.json` changes its name, columns, or order. |
+| `job_updated` | The job. |
+| `director_updated` | The director's status. |
+| `activity` | An activity feed entry `{ "seq", "at", "kind", "slug", "ticket_id", "session_id", "job_id", "actor", "text", "state" }`. |
 
 ### `GET /api/boards/{id}/events`
 
@@ -142,7 +150,7 @@ Returns the ticket's session, creating it if needed. If the session's container 
 
 ### `POST /api/boards/{id}/session`
 
-The same for a ticket on the board named by slug or ID. Body: `{ "ticket": "<slug or id>", "harness": "<id>" }`, where `harness` is optional. Returns 404 for an unknown ticket.
+The same for a ticket on the board `{id}`. Body: `{ "ticket": "<slug or id>", "harness": "<id>" }`, where `harness` is optional. Returns 404 for an unknown ticket.
 
 ### `POST /api/sessions/{id}/start`, `stop`, `restart`
 
@@ -418,7 +426,7 @@ Sends a test notification to one subscription. Body: `{ "endpoint": "<url>" }`. 
 
 ## Config
 
-Reads and writes the [configuration](/guide/configuration) files. `global` is your user config and `local` is a board's project file (`.kanban.toml` or `.config/kanban/config.toml`). A local write returns `422` when that file is a symlink that resolves outside the repo. Keys use dots, such as `sync.allow_rebase`.
+Reads and writes the [configuration](/guide/configuration) files. `global` is your user config and `local` is a board's project file (`.kanban.toml` or `.config/kanban/config.toml`). `board` accepts a board ID or slug. A local write returns `422` when that file is a symlink that resolves outside the repo, or when it sets a key read only from the user config (`server.allowed_hosts`, `worktrees.root`, `plans.dir`, `agents.bin_dir`). Keys use dots, such as `sync.allow_rebase`.
 
 ### `GET /api/config?scope=<scope>&board=<id>`
 
@@ -437,7 +445,7 @@ Errors:
 - `400` for an unknown key, a wrong type, or a missing `board` on a `local` write.
 - `403` for a worker session or non-user actor (`X-Kanban-Session-ID` / `X-Kanban-Actor`) changing `global` scope or any of `sandbox.*`, `agents.bin_dir`, `plans.dir`, `worktrees.root`.
 - `409` when `worktrees.root` is fixed by `--worktrees-dir`.
-- `422` when the board has no repo on disk.
+- `422` when the board has no repo on disk, or a `local` write targets a user-file-only key (`server.allowed_hosts`, `worktrees.root`, `plans.dir`, `agents.bin_dir`).
 
 Writes rewrite the whole file, dropping comments.
 

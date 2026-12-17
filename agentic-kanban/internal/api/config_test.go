@@ -295,28 +295,45 @@ func TestConfig_UserOnlyWrites(t *testing.T) {
 		t.Fatalf("refused unset changed sandbox.enabled: %+v ok=%v", entry, ok)
 	}
 
-	// Local writes to sandbox and host keys are also user-only.
-	sensitive := []map[string]any{
+	// Local writes to sandbox keys are user-only, but the user may still set
+	// them in the board's checkout config ([sandbox] is read from there).
+	localSandbox := []map[string]any{
 		{"sandbox.enabled": false},
 		{"sandbox.binds": []string{"/tmp"}},
 		{"sandbox.ro_binds": []string{"/tmp"}},
 		{"sandbox.inherit_env": []string{"SECRET_FOO"}},
 		{"sandbox.env.FOO": "bar"},
-		{"agents.bin_dir": "/tmp/bin"},
-		{"plans.dir": "/tmp/plans"},
-		{"worktrees.root": "/tmp/wt"},
 	}
-	for _, set := range sensitive {
+	for _, set := range localSandbox {
 		body := map[string]any{"scope": "local", "board": b.Slug, "set": set}
 		assertStatus(t, e.sendAs("PATCH", "/api/config", body, session), http.StatusForbidden)
 		assertStatus(t, e.sendAs("PATCH", "/api/config", body, director), http.StatusForbidden)
 		assertStatus(t, e.patch("/api/config", body), http.StatusOK)
+	}
+
+	// Keys read from the user file only are rejected in local scope for
+	// everyone, so a project write can't appear to succeed and be ignored.
+	userFileOnly := []map[string]any{
+		{"agents.bin_dir": "/tmp/bin"},
+		{"plans.dir": "/tmp/plans"},
+		{"worktrees.root": "/tmp/wt"},
+	}
+	for _, set := range userFileOnly {
+		body := map[string]any{"scope": "local", "board": b.Slug, "set": set}
+		assertStatus(t, e.sendAs("PATCH", "/api/config", body, session), http.StatusForbidden)
+		assertStatus(t, e.sendAs("PATCH", "/api/config", body, director), http.StatusForbidden)
+		assertStatus(t, e.patch("/api/config", body), http.StatusUnprocessableEntity)
 	}
 	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{
 		"scope": "local",
 		"board": b.Slug,
 		"unset": []string{"sandbox.binds"},
 	}, session), http.StatusForbidden)
+	assertStatus(t, e.patch("/api/config", map[string]any{
+		"scope": "local",
+		"board": b.Slug,
+		"unset": []string{"plans.dir"},
+	}), http.StatusUnprocessableEntity)
 
 	// Non-sensitive local config remains editable.
 	assertStatus(t, e.sendAs("PATCH", "/api/config", map[string]any{

@@ -7,6 +7,8 @@ Kanban reads settings from two TOML files that share the same schema:
 
 Both are optional. When both set a key, the user file wins. On a [monorepo](./monorepos) board, a project file in the subproject sits between the two. It overrides the repo root's file and is overridden by yours.
 
+Some host settings are read from your user file only: `[server].allowed_hosts`, `[agents].bin_dir`, `[worktrees].root`, and `[plans].dir`. They are ignored in a project file, and a local config write (`kanban config set --local` or `PATCH /api/config` with `scope: "local"`) for them returns `422`.
+
 To use a different user file, pass `kanban serve --config <path>` or set `$KANBAN_CONFIG`.
 
 ### Keeping the project file out of the repo root
@@ -36,13 +38,13 @@ opencode_model = "opencode-go/deepseek-v4.1-flash"  # model OpenCode workers run
 bin_dir = "~/.local/share/kanban/agents/bin"  # pinned agent CLIs dir (user config only; unset falls back to PATH)
 
 [worktrees]
-root = "/path/to/worktrees"   # where new worktrees go (unset by default)
+root = "/path/to/worktrees"   # where new worktrees go (user config only; unset by default)
 
 [branches]
-prefix = "kanban"             # ticket branches are named <prefix>/<ticket-slug>
+prefix = "kanban/<board-slug>" # ticket branches are named <prefix>/<ticket-slug>
 
 [plans]
-dir = "~/.claude/plans"       # directory shown in the ticket's "plans" tab
+dir = "~/.claude/plans"       # directory shown in the ticket's "plans" tab (user config only)
 
 [sync]
 allow_rebase = true
@@ -73,7 +75,7 @@ label          = "Start Frontend"
 container_port = 3000
 ```
 
-Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board, and `[dev_toolbar]` adds a frontend performance widget to the app settings. Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
+Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board (`enabled`, `board_name`, `notify_staff`, `notify_board`), and `[dev_toolbar]` adds a frontend performance widget to the app settings (`enabled`). Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
 
 ### Error alerts to a staff agent
 
@@ -130,7 +132,7 @@ kanban config set branches.prefix feat --local --board playground  # the board's
 kanban config unset plans.dir --global
 ```
 
-Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config). Changing global config, or any sandbox or host key (`sandbox.*`, `agents.bin_dir`, `plans.dir`, `worktrees.root`) even in local scope, is user-only: requests carrying a worker session ID or a non-user actor header are refused with `403`.
+Writes rewrite the whole file, so comments and key order are lost. The same operations are available over [REST](/reference/api#config). Changing global config, or any sandbox or host key (`sandbox.*`, `agents.bin_dir`, `plans.dir`, `worktrees.root`) even in local scope, is user-only: requests carrying a worker session ID or a non-user actor header are refused with `403`. The user-file-only keys (`server.allowed_hosts`, `agents.bin_dir`, `plans.dir`, `worktrees.root`) can't be written to a project file at all: local writes return `422`.
 
 ## Default board
 
@@ -243,7 +245,7 @@ On a monorepo board, tasks come from the subproject's `.vscode/tasks.json`, so p
 
 ## Plans
 
-The ticket's **plans** tab lists the markdown files in `[plans].dir`. It only appears when that directory has at least one `.md` file. An absolute path is shared by every ticket. A relative path such as `./plans` is resolved inside each ticket's worktree, so each ticket sees its own plans.
+The ticket's **plans** tab lists the markdown files in `[plans].dir` (set in your user config). It only appears when that directory has at least one `.md` file. An absolute path is shared by every ticket. A relative path such as `./plans` is resolved inside each ticket's worktree, so each ticket sees its own plans.
 
 ## Board environment variables
 

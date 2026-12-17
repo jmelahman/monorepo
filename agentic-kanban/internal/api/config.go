@@ -157,12 +157,20 @@ func userOnlyConfigKey(key string) bool {
 	return key == "sandbox" || strings.HasPrefix(key, "sandbox.")
 }
 
-// guardConfigScope keeps server-wide keys out of repo-controlled project
-// config: a checked-out .kanban.toml must not be able to authorize a Host for
-// DNS-rebinding attacks.
+// guardConfigScope keeps keys that are only read from the user config out of
+// a board's project file. server.allowed_hosts is host-wide (a checked-out
+// .kanban.toml must not be able to authorize a Host for DNS-rebinding
+// attacks), and the worktree/plans/agents paths are ignored by the server when
+// set in project scope, so accepting them locally would silently do nothing.
 func guardConfigScope(scope, key string) error {
-	if scope == "local" && key == "server.allowed_hosts" {
+	if scope != "local" {
+		return nil
+	}
+	switch key {
+	case "server.allowed_hosts":
 		return errors.New("server.allowed_hosts can only be set in the user config")
+	case "worktrees.root", "plans.dir", "agents.bin_dir":
+		return fmt.Errorf("%s can only be set in the user config", key)
 	}
 	return nil
 }
