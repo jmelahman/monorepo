@@ -68,13 +68,15 @@ that change or delete a board always need an explicit id.`,
 	}
 	addServerFlag(parent, &serverURL)
 
+	var blJSON bool
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List kanban boards as a table",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runBoardList(cmd.Context(), resolveURL(cmd, serverURL), cmd.OutOrStdout())
+			return runBoardListMode(cmd.Context(), resolveURL(cmd, serverURL), cmd.OutOrStdout(), blJSON)
 		},
 	}
+	list.Flags().BoolVar(&blJSON, "json", false, "Print the boards as JSON")
 
 	var (
 		bcName, bcRepo, bcMount, bcProjectDir        string
@@ -407,7 +409,20 @@ shell in the container is attached instead of the agent.`,
 }
 
 func runBoardList(ctx context.Context, url string, out io.Writer) error {
-	boards, err := client.New(url, nil).ListBoards(ctx)
+	return runBoardListMode(ctx, url, out, false)
+}
+
+func runBoardListMode(ctx context.Context, url string, out io.Writer, asJSON bool) error {
+	c := client.New(url, nil)
+	if asJSON {
+		raw, err := c.ListBoardsJSON(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, string(raw))
+		return err
+	}
+	boards, err := c.ListBoards(ctx)
 	if err != nil {
 		return err
 	}
@@ -1066,7 +1081,7 @@ rather than overwritten. Only the board director or user may land branches.`,
 	landCmd.Flags().StringVar(&landBranch, "branch", "", "Explicit branch name to land (default: ticket's session branch or kanban/<project>/<slug>)")
 	landCmd.Flags().BoolVar(&landJSON, "json", false, "Print the result as JSON")
 
-	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, landCmd, restart)
+	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), ticketReviewCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, landCmd, restart)
 	// A cancelled picker or a failed API call isn't a usage error; don't
 	// bury any of them under the flag table.
 	for _, c := range parent.Commands() {

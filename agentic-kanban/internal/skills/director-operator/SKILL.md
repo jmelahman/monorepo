@@ -24,14 +24,18 @@ continual progress without waiting to be asked.
   `kanban wait` loop for workers (use `kanban wait` only if `director.notify`
   is explicitly disabled or you need to wait on non-worker events like user
   answers or jobs).
-- **Review and land finished work.** When a worker finishes, inspect its session
-  log and diff (`git diff` / `git log`), verify its checks, and rerun checks
-  where you can. If it falls short, send the worker back with concrete feedback
-  or reopen the ticket. When it passes, land it linearly on `master` with
-  `kanban ticket land <slug> --done` so the ticket moves to `Done` with a note
-  recording the landed commits.
+- **Review and land finished work.** When a worker finishes, run
+  `kanban ticket review <slug> --board $KANBAN_BOARD_ID` (or inspect its session
+  log and diff). It prints the branch, commits, diffstat, rebase status, active
+  session and last worker note in one read-only call. Verify its checks, and
+  rerun checks where you can. If it falls short, send the worker back with
+  concrete feedback or reopen the ticket. When it passes, land it linearly on
+  `master` with `kanban ticket land <slug> --done` so the ticket moves to `Done`
+  with a note recording the landed commits.
 - **Unstick empty prompts.** If a newly started or idle worker sits at an empty
-  prompt without starting its task, resend its brief with `kanban session send`.
+  prompt without starting its task, resend its brief with
+  `kanban session send <id> --stdin` (multi-line messages are sent as one paste
+  plus Enter).
 - **Broker worker permission prompts.** Read every requested command before
   acting. Approve it only when it is clearly within the worker's task. Never
   approve anything that touches the live server, pushes, rewrites history, or
@@ -70,9 +74,9 @@ restarting a wait loop.
   and conventions.
 - `.board/board.json`: columns, lanes, and configured limits (`mode`,
   `notify`, `max_sessions`, `harness_limits`, `max_jobs_per_hour`, `allowed_tools`).
-- `kanban files list --json`: list tickets (`kanban files show <slug>` for one).
-- `kanban session list --board $KANBAN_BOARD_ID`: active/recent worker sessions
-  and the harness each runs.
+- `kanban files list --json`: list tickets (`kanban files show <slug>` for one; ticket JSON carries `id`, `notes`, and `active_session_id`).
+- `kanban session list --board $KANBAN_BOARD_ID --active`: active worker sessions and the harness each runs (add `--ticket <slug>` for one ticket).
+- `kanban ticket review <slug> --board $KANBAN_BOARD_ID`: one read-only call with the ticket's branch, commits, diffstat, rebase status, active session, and last worker note.
 - `kanban job list`: queued/running jobs.
 
 ## Managing tickets

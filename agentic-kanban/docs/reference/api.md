@@ -45,7 +45,7 @@ curl -fsS -X POST http://localhost:7474/api/boards/playground/tickets \
 
 ### `GET /api/tickets/{id}`
 
-Returns one ticket, including its `board_id` and `column_id`.
+Returns one ticket, including its `board_id`, `column_id`, and `active_session_id` when one of its sessions' agents hasn't exited. The ticket `id` is the number session listings show as `ticket_id` and `kanban ticket` commands accept.
 
 ### `PATCH /api/tickets/{id}`
 
@@ -352,7 +352,7 @@ A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the we
 
 ### `GET /api/boards/{id}/files/{slug}`
 
-Returns the ticket's `.board/` file with its `slug`: notes, attachments, `needs_user` and history included. See [Ticket files](/guide/board-files#ticket-files).
+Returns the ticket's `.board/` file with its `slug`, database `id` and `active_session_id` when one exists: notes, attachments, `needs_user` and history included. See [Ticket files](/guide/board-files#ticket-files).
 
 ### `GET /api/boards/{id}/files/{slug}/attachments/{n}`
 

@@ -331,6 +331,12 @@ type FileTicket struct {
 	As     string   `json:"as"`
 }
 
+// GetFileTicket gets a ticket from the board's .board/ files, including its
+// notes, history, attachments and needs_user: GET /api/boards/{id}/files/{slug}.
+func (c *Client) GetFileTicket(ctx context.Context, boardID int64, slug string) (json.RawMessage, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/files/%s", boardID, url.PathEscape(slug)), nil, http.StatusOK)
+}
+
 // CreateFileTicket adds a ticket.
 func (c *Client) CreateFileTicket(ctx context.Context, boardID int64, t FileTicket) (json.RawMessage, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files", boardID), t, http.StatusCreated)

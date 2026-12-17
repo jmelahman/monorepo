@@ -50,6 +50,9 @@ type Ticket struct {
 	CreatedAt   int64  `json:"created_at"`
 	ArchivedAt  *int64 `json:"archived_at,omitempty"`
 	Fingerprint string `json:"-"`
+	// ActiveSessionID is the id of the ticket's session whose agent is not
+	// exited, populated at read time by the API layer and never persisted.
+	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
 }
 
 type Session struct {

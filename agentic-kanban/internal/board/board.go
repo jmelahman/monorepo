@@ -223,6 +223,11 @@ func (t *Ticket) HasReview() bool { return slices.ContainsFunc(t.Notes, IsReview
 // Ticket is .board/tickets/<slug>.json. The slug is the file's name and is
 // not stored in the file.
 type Ticket struct {
+	// ID is the server database ticket id (and the number session listings
+	// and `kanban ticket` commands use), written by the files syncer so a
+	// file ticket's JSON carries the same number when read without a server.
+	// It is omitted until the server has assigned one.
+	ID     int64    `json:"id,omitempty"`
 	Slug   string   `json:"-"`
 	Title  string   `json:"title"`
 	Column string   `json:"column"`

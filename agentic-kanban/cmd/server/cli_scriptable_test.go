@@ -1,0 +1,256 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func runCLICommand(t *testing.T, cmd interface {
+	SetOut(io.Writer)
+	SetErr(io.Writer)
+	SetArgs([]string)
+	Execute() error
+}, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func TestReadCommandsJSONShapes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/boards":
+			fmt.Fprint(w, `[{"id":1,"name":"Main","slug":"main","repo_path":"/repo","project_dir":""}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/queue":
+			fmt.Fprint(w, `{"board_id":7,"state":"running","running_workers":1,"slots":2,"ready_count":3,"workers":[]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/server/version":
+			fmt.Fprint(w, `{"version":"1.2.3","commit":"abc123"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs":
+			fmt.Fprint(w, `[{"id":42,"board_id":7,"command":"go test ./...","state":"running","log_path":"/tmp/j.log"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Run("board list --json", func(t *testing.T) {
+		out, err := runCLICommand(t, boardCmd(), "list", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var boards []map[string]any
+		if err := json.Unmarshal([]byte(out), &boards); err != nil {
+			t.Fatalf("board list --json = %q: %v", out, err)
+		}
+		if len(boards) != 1 || boards[0]["slug"] != "main" {
+			t.Fatalf("boards = %v", boards)
+		}
+	})
+
+	t.Run("queue --json", func(t *testing.T) {
+		out, err := runCLICommand(t, queueCmd(), "--board", "7", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var q map[string]any
+		if err := json.Unmarshal([]byte(out), &q); err != nil {
+			t.Fatalf("queue --json = %q: %v", out, err)
+		}
+		if q["state"] != "running" || q["board_id"] != float64(7) {
+			t.Fatalf("queue = %v", q)
+		}
+	})
+
+	t.Run("server version --json", func(t *testing.T) {
+		out, err := runCLICommand(t, serverCmd(), "version", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatalf("server version --json = %q: %v", out, err)
+		}
+		if v["version"] != "1.2.3" {
+			t.Fatalf("version = %v", v)
+		}
+	})
+
+	t.Run("job list --json", func(t *testing.T) {
+		out, err := runCLICommand(t, jobCmd(), "list", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var jobs []map[string]any
+		if err := json.Unmarshal([]byte(out), &jobs); err != nil {
+			t.Fatalf("job list --json = %q: %v", out, err)
+		}
+		if len(jobs) != 1 || jobs[0]["id"] != float64(42) {
+			t.Fatalf("jobs = %v", jobs)
+		}
+	})
+}
+
+func TestSessionListFiltersAndSendStdin(t *testing.T) {
+	var sentText string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/sessions":
+			fmt.Fprint(w, `[
+				{"id":1,"ticket_id":9,"status":"working","activity":"working","agent_running":true,"agent_harness":"claude"},
+				{"id":2,"ticket_id":9,"status":"stopped","activity":"exited","agent_running":false,"agent_harness":"claude"},
+				{"id":3,"ticket_id":10,"status":"idle","activity":"waiting-for-input","agent_running":true,"agent_harness":"agy"}
+			]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/state":
+			fmt.Fprint(w, `{"tickets":[{"id":9,"slug":"scan-me"},{"id":10,"slug":"other"}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/sessions/7/send":
+			var body struct {
+				Text string `json:"text"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			sentText = body.Text
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	decode := func(t *testing.T, out string) []map[string]any {
+		t.Helper()
+		var rows []map[string]any
+		if err := json.Unmarshal([]byte(out), &rows); err != nil {
+			t.Fatalf("output = %q: %v", out, err)
+		}
+		return rows
+	}
+
+	t.Run("active", func(t *testing.T) {
+		out, err := runCLICommand(t, sessionCmd(), "list", "--board", "7", "--active", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := decode(t, out)
+		if len(rows) != 2 || rows[0]["id"] != float64(1) || rows[1]["id"] != float64(3) {
+			t.Fatalf("active sessions = %v", rows)
+		}
+	})
+
+	t.Run("ticket slug", func(t *testing.T) {
+		out, err := runCLICommand(t, sessionCmd(), "list", "--board", "7", "--active", "--ticket", "other", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := decode(t, out)
+		if len(rows) != 1 || rows[0]["id"] != float64(3) {
+			t.Fatalf("other ticket active sessions = %v", rows)
+		}
+	})
+
+	t.Run("send --stdin", func(t *testing.T) {
+		sentText = ""
+		cmd := sessionCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetIn(strings.NewReader("line one\nline two\nline three\n"))
+		cmd.SetArgs([]string{"send", "7", "--stdin", "--server", srv.URL})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %s", err, out.String())
+		}
+		if sentText != "line one\nline two\nline three\n" {
+			t.Fatalf("sent text = %q", sentText)
+		}
+	})
+
+	t.Run("send refuses text and stdin", func(t *testing.T) {
+		cmd := sessionCmd()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetIn(strings.NewReader("x"))
+		cmd.SetArgs([]string{"send", "7", "hello", "--stdin", "--server", srv.URL})
+		if err := cmd.Execute(); err == nil {
+			t.Fatal("expected an error combining text with --stdin")
+		}
+	})
+}
+
+func TestFilesJSONCarriesIDActiveSessionAndNotes(t *testing.T) {
+	root := t.TempDir()
+	if out, err := runFiles(t, root, "init", "--name", "Demo"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := runFiles(t, root, "new", "Guardrail lab"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := runFiles(t, root, "note", "guardrail-lab", "checked the posts"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/state" {
+			fmt.Fprint(w, `{
+				"board":{"id":7,"name":"Demo","slug":"demo"},
+				"tickets":[{"id":848,"slug":"guardrail-lab","active_session_id":55}],
+				"sessions":[{"id":55,"ticket_id":848,"status":"working","activity":"working"}]
+			}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("KANBAN_API_URL", srv.URL)
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_BOARD_ID", "7")
+	t.Setenv("KANBAN_SESSION_ID", "")
+	t.Chdir(root)
+
+	// Executing through filesCmd with cwd inference exercises the same path
+	// a director uses.
+	run := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		cmd := filesCmd()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append(args, "--as", "worker"))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("files %v: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+
+	var showed ticketJSON
+	if err := json.Unmarshal([]byte(run("show", "guardrail-lab", "--json")), &showed); err != nil {
+		t.Fatalf("files show --json: %v", err)
+	}
+	if showed.ID != 848 || showed.ActiveSessionID == nil || *showed.ActiveSessionID != 55 {
+		t.Fatalf("show = %+v, want id 848 and active session 55", showed)
+	}
+	if len(showed.Notes) != 1 || showed.Notes[0].Author != "tester" || showed.Notes[0].Text != "checked the posts" || showed.Notes[0].At.IsZero() {
+		t.Fatalf("notes = %+v", showed.Notes)
+	}
+
+	var listed struct {
+		Tickets []ticketJSON `json:"tickets"`
+	}
+	if err := json.Unmarshal([]byte(run("list", "--json")), &listed); err != nil {
+		t.Fatalf("files list --json: %v", err)
+	}
+	if len(listed.Tickets) != 1 || listed.Tickets[0].ID != 848 || listed.Tickets[0].ActiveSessionID == nil || *listed.Tickets[0].ActiveSessionID != 55 {
+		t.Fatalf("list = %+v", listed.Tickets)
+	}
+}

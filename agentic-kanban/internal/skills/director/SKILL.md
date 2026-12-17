@@ -34,8 +34,9 @@ user plan work, inspect the codebase, and manage tickets on the kanban board.
 
 - `.board/director.md` (if present): the project's brief and conventions.
 - `.board/board.json`: columns, lanes, and configured limits.
-- `kanban files list --json`: list tickets (`kanban files show <slug>` for one).
-- `kanban session list --board $KANBAN_BOARD_ID`: active/recent worker sessions.
+- `kanban files list --json`: list tickets (`kanban files show <slug>` for one; ticket JSON carries `id`, `notes`, and `active_session_id`).
+- `kanban session list --board $KANBAN_BOARD_ID --active`: running/waiting worker sessions (add `--ticket <slug>` for one ticket).
+- `kanban ticket review <slug> --board $KANBAN_BOARD_ID`: one read-only call with the ticket's branch, commits, diffstat, rebase status, active session, and last worker note.
 - `kanban job list`: queued/running jobs.
 
 ## Managing tickets
@@ -74,7 +75,9 @@ Include the ticket goal, relevant files, verification steps, and instruct the
 worker to commit its changes, add a note (`kanban files note <slug> "..." --as worker`),
 and stop when done.
 
-When the user asks you to review a finished worker or job, inspect
+When the user asks you to review a finished worker or job, start with
+`kanban ticket review <slug> --board $KANBAN_BOARD_ID` for the branch, commits,
+diffstat, rebase cleanliness, active session and last worker note, then inspect
 `kanban session log <id>` or the job output/artifacts and summarize what you
 found.
 

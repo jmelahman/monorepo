@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -243,8 +244,10 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 	cl := func(cmd *cobra.Command) *client.Client { return client.New(resolveURL(cmd, *serverURL), nil) }
 
 	var (
-		lsBoard int64
-		lsJSON  bool
+		lsBoard  int64
+		lsJSON   bool
+		lsActive bool
+		lsTicket string
 	)
 	list := &cobra.Command{
 		Use:   "list",
@@ -255,10 +258,29 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			ss, err := cl(cmd).BoardSessions(cmd.Context(), id)
+			c := cl(cmd)
+			ss, err := c.BoardSessions(cmd.Context(), id)
 			if err != nil {
 				return err
 			}
+			ticketID := int64(0)
+			if lsTicket != "" {
+				ticketID, err = resolveSessionListTicket(cmd.Context(), c, id, lsTicket)
+				if err != nil {
+					return err
+				}
+			}
+			filtered := ss[:0]
+			for _, s := range ss {
+				if lsActive && !sessionListActive(s) {
+					continue
+				}
+				if ticketID != 0 && s.TicketID != ticketID {
+					continue
+				}
+				filtered = append(filtered, s)
+			}
+			ss = filtered
 			out := cmd.OutOrStdout()
 			if lsJSON {
 				return writeJSONOut(out, ss)
@@ -277,6 +299,8 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 	}
 	list.Flags().Int64Var(&lsBoard, "board", 0, "Board id (default $KANBAN_BOARD_ID)")
 	list.Flags().BoolVar(&lsJSON, "json", false, "Print JSON")
+	list.Flags().BoolVar(&lsActive, "active", false, "Only sessions whose agent hasn't exited (working, waiting, idle-running, reviewing)")
+	list.Flags().StringVar(&lsTicket, "ticket", "", "Only this ticket's sessions (slug or id)")
 
 	var (
 		runBoard       int64
@@ -336,18 +360,50 @@ director.harness_limits how many run each harness; a full cap is refused
 	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
 	_ = run.MarkFlagRequired("ticket")
 
+	var sendStdin bool
 	send := &cobra.Command{
-		Use:   "send <id> <text>...",
+		Use:   "send <id> [text...]",
 		Short: "Type a message into a session's running agent",
-		Args:  cobra.MinimumNArgs(2),
+		Long: `Type a message into a session's running agent and press Enter. With
+--stdin the message is read from stdin instead of the arguments, so it can
+span multiple lines; it is sent as one bracketed paste followed by Enter.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return errors.New("requires a session id")
+			}
+			if sendStdin {
+				if len(args) > 1 {
+					return errors.New("--stdin cannot be combined with message arguments")
+				}
+				return nil
+			}
+			if len(args) < 2 {
+				return errors.New("requires a message argument or --stdin")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseInt64(args[0], "session id")
 			if err != nil {
 				return err
 			}
-			return cl(cmd).SendSession(cmd.Context(), id, strings.Join(args[1:], " "))
+			var text string
+			if sendStdin {
+				b, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				text = string(b)
+			} else {
+				text = strings.Join(args[1:], " ")
+			}
+			if strings.TrimSpace(text) == "" {
+				return errors.New("message is empty")
+			}
+			return cl(cmd).SendSession(cmd.Context(), id, text)
 		},
 	}
+	send.Flags().BoolVar(&sendStdin, "stdin", false, "Read the message from stdin (multi-line, sent as one paste plus Enter)")
 
 	var logN int
 	logCmd := &cobra.Command{
@@ -385,6 +441,57 @@ director.harness_limits how many run each harness; a full cap is refused
 	screen.Flags().IntVar(&screenLines, "lines", 40, "How many lines")
 
 	return []*cobra.Command{list, run, send, logCmd, screen}
+}
+
+// resolveSessionListTicket turns session list --ticket's slug or numeric id
+// into a ticket id, asking the board state for a slug's id.
+func resolveSessionListTicket(ctx context.Context, c *client.Client, boardID int64, ref string) (int64, error) {
+	if id, err := strconv.ParseInt(ref, 10, 64); err == nil && id > 0 {
+		return id, nil
+	}
+	raw, err := c.BoardState(ctx, boardID)
+	if err != nil {
+		return 0, err
+	}
+	var state struct {
+		Tickets []struct {
+			ID   int64  `json:"id"`
+			Slug string `json:"slug"`
+		} `json:"tickets"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return 0, fmt.Errorf("decode board state: %w", err)
+	}
+	for _, t := range state.Tickets {
+		if t.Slug == ref {
+			return t.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("ticket %q not found on board %d", ref, boardID)
+}
+
+// sessionListActive reports whether a session's agent hasn't exited.
+func sessionListActive(s client.BoardSession) bool {
+	if s.Status == "stopped" || s.Status == "error" {
+		return false
+	}
+	if s.AgentRunning {
+		return true
+	}
+	switch s.Activity {
+	case "exited":
+		return false
+	case "reviewing":
+		return true
+	case "":
+		switch s.Status {
+		case "working", "idle", "awaiting_perm", "reviewing", "starting":
+			return true
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 func printTurns(w io.Writer, turns []client.Turn) {

@@ -24,6 +24,7 @@ kanban
 │   ├── attach         Attach your terminal to a ticket's agent
 │   ├── tasks          List, run, and stop a ticket's tasks
 │   ├── diff           Show a ticket's changes against its base branch
+│   ├── review         Review a ticket's branch, commits, diffstat, rebase, session and note in one call
 │   ├── update         Change a ticket's title or description
 │   ├── move           Move a ticket to another column
 │   ├── archive        Archive tickets
@@ -167,7 +168,7 @@ The command fails, even with `--force`, if the skill's directory or `SKILL.md` u
 
 ### `board list`
 
-Prints every board as an `ID SLUG NAME KIND` table. `KIND` is blank for ordinary boards, and `errors` for the board kanban files its own errors on.
+Prints every board as an `ID SLUG NAME KIND` table. `KIND` is blank for ordinary boards, and `errors` for the board kanban files its own errors on. `--json` prints the full board list as JSON.
 
 ### `board create`
 
@@ -357,6 +358,10 @@ The ticket needs a session with a worktree; if it has none, `ticket attach` crea
 | `--json`  | `false`              | Print the base branch and patch as JSON. |
 | `--board` | current repo's board | Board to pick a ticket from. |
 
+### `ticket review <slug> [--board <id>] [--json]`
+
+Prints a read-only review summary for one ticket in a single call: its title and column, its branch, the commits ahead of the board's base branch (`git log --oneline base..branch`), the diffstat, whether the branch rebases cleanly onto the base (using the same dry-run as `ticket land --dry-run`), the active session and its state, and the last worker note. `--json` prints the same summary as an object (`ticket`, `branch`, `base_branch`, `commits`, `diffstat`, `rebase_clean`, `active_session`, `last_worker_note`).
+
 ### `ticket update [id]`
 
 Changes a ticket's `--title` and/or `--body`.
@@ -448,9 +453,9 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session start <id>`              | Starts a stopped session. |
 | `session stop <id>`               | Stops a running session. |
 | `session restart <id>`            | Restarts a session. |
-| `session list`                    | Lists the board's sessions as an `ID TICKET STATUS HARNESS AGENT` table. `AGENT` is `running` while the session's agent runs. |
+| `session list`                    | Lists the board's sessions as an `ID TICKET STATUS HARNESS AGENT` table. `AGENT` is `running` while the session's agent runs. `--active` keeps only sessions whose agent hasn't exited (working, waiting, idle-running, reviewing), and `--ticket <slug|id>` keeps one ticket's sessions. `--json` prints the rows as JSON. |
 | `session run --ticket <slug>`     | Gives a ticket to a worker agent: starts the ticket's session and its agent with the prompt (on the agent's command line), or types the prompt into the agent that's already running. Prints `started session N` or `sent to session N`. |
-| `session send <id> <text>...`     | Types a message into the session's running agent and presses Enter. The words are joined with spaces. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
+| `session send <id> <text>...`     | Types a message into the session's running agent and presses Enter. The words are joined with spaces. With `--stdin` the message is read from stdin instead, so it can span multiple lines; either form is sent as one bracketed paste plus Enter. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
 | `session log <id>`                | Prints the last messages of the session's conversation, as `## role` and text. Claude Code only. |
 | `session screen <id>`             | Prints the bottom of the agent's terminal as plain text. |
 
@@ -465,6 +470,9 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `--prompt-stdin` | `run`                                       | `false`             | Read the prompt from stdin instead. |
 | `-n`, `--n`      | `log`                                       | `10`                | How many messages. |
 | `--lines`        | `screen`                                    | `40`                | How many lines. |
+| `--active`       | `list`                                      | `false`             | Only sessions whose agent hasn't exited. |
+| `--ticket`       | `list`                                      | all                 | Only this ticket's sessions (slug or id). |
+| `--stdin`        | `send`                                      | `false`             | Read the message from stdin (multi-line, sent as one paste plus Enter). |
 | `--json`         | `ensure`, `start`, `restart`, `list`, `run` | `false`             | Print JSON. |
 
 `session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. `start` and `restart` aren't capped.
@@ -475,6 +483,10 @@ kanban session run --ticket fix-guardrail --harness agy --prompt "Read the ticke
 kanban ticket info fix-guardrail --json | jq -r .session.id
 kanban session log 7 -n 3
 kanban session send 7 "Also update the docs."
+kanban session send 7 --stdin <<'EOF'
+Line one
+Line two
+EOF
 ```
 
 ## `wait`
@@ -552,7 +564,7 @@ Every `files` command takes these flags:
 | `--as`   | `$KANBAN_ACTOR`, else `$USER`               | Who's making the change, for the ticket's history and a note's author. |
 | `--json` | `false`                                     | Print JSON: the ticket for commands that change one, `{tickets, problems}` for `list`, the board for `init`. |
 
-Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes.
+Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes. Ticket JSON includes the ticket's `id` (the number session listings and `kanban ticket` commands use, when the server has assigned one), its `notes` array (`at`, `author`, `text`), and `active_session_id` when one of its sessions' agents hasn't exited.
 
 ### Inside a session
 

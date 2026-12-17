@@ -400,6 +400,11 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 		}
 	}
 
+	// Backfill the database ticket ids onto files written before ids were
+	// mirrored, so `kanban files list --json` and `files show --json` carry
+	// the same number session listings use even without a server.
+	s.mirrorTicketIDs(boardID, fb, d.tickets)
+
 	fb.snap, fb.order = snap, order
 	// Whoever wrote the files, they may now differ from git; the commit
 	// finds out.
@@ -636,6 +641,7 @@ func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Tick
 			return errStale
 		}
 		ft.Title, ft.Body, ft.Column, ft.Archived = d.Title, d.Body, d.Column, d.Archived
+		ft.ID = t.ID
 		if created {
 			// Keep when the ticket was made and archived, not when its file
 			// was first written.
@@ -648,6 +654,25 @@ func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Tick
 		return nil
 	})
 	return err
+}
+
+// mirrorTicketIDs writes the database ticket ids onto files written before
+// ids were mirrored.
+func (s *Syncer) mirrorTicketIDs(boardID int64, fb *fileBoard, tickets map[string]db.Ticket) {
+	for sl, t := range tickets {
+		ft, err := fb.store.Get(sl)
+		if err != nil || ft.ID == t.ID {
+			continue
+		}
+		if _, err := fb.store.Put(sl, Actor, func(ft *board.Ticket, _ bool) error {
+			ft.ID = t.ID
+			return nil
+		}); err != nil {
+			log.Printf("filesync: board %d: mirror id onto %s: %v", boardID, sl, err)
+			continue
+		}
+		fb.dirty = true
+	}
 }
 
 // reorderDB puts a column's tickets in the database in the files' order.

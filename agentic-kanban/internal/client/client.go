@@ -200,6 +200,11 @@ func (c *Client) ListBoards(ctx context.Context) ([]Board, error) {
 	return out, nil
 }
 
+// ListBoardsJSON calls GET /api/boards and returns the raw board list JSON.
+func (c *Client) ListBoardsJSON(ctx context.Context) (json.RawMessage, error) {
+	return c.do(ctx, http.MethodGet, "/api/boards", nil, http.StatusOK)
+}
+
 // CreateBoard calls POST /api/boards and returns the raw board JSON.
 func (c *Client) CreateBoard(ctx context.Context, a CreateBoardArgs) (json.RawMessage, error) {
 	if strings.TrimSpace(a.Name) == "" {

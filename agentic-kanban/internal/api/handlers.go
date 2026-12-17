@@ -430,6 +430,7 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 			sessions[i].Activity = h.sessionActivityInfo(&sessions[i]).State
 		}
 	}
+	h.decorateTickets(r.Context(), tickets)
 	writeJSON(w, 200, boardStateResp{
 		Board:          board,
 		Columns:        cols,
@@ -486,6 +487,7 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		"ticket_id": strconv.FormatInt(t.ID, 10),
 		"board":     board.Name,
 	})
+	h.decorateTicket(r.Context(), t)
 	writeJSON(w, 201, t)
 }
 
@@ -498,6 +500,7 @@ func (h *handlers) getTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	h.decorateTicket(r.Context(), t)
 	writeJSON(w, 200, t)
 }
 
@@ -534,6 +537,7 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.bus.Publish(t.BoardID, "ticket_updated", t)
+	h.decorateTicket(r.Context(), t)
 	writeJSON(w, 200, t)
 }
 
@@ -656,6 +660,7 @@ func (h *handlers) listArchivedTickets(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.decorateTickets(r.Context(), tickets)
 	writeJSON(w, 200, tickets)
 }
 

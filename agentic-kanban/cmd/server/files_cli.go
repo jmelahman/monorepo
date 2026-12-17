@@ -81,7 +81,11 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 					return true, fmt.Errorf("the server's reply: %w", err)
 				}
 				t.Ticket.Slug = t.Slug
-				return true, emitTicket(cmd.OutOrStdout(), o.asJSON, t.Ticket)
+				ts := []ticketJSON{t}
+				if o.asJSON {
+					o.annotateTickets(cmd.Context(), ts)
+				}
+				return true, emitTicketValue(cmd.OutOrStdout(), o.asJSON, ts[0])
 			}
 			// A worker's worktree holds its branch's copy of .board/, which
 			// the board never reads: its edits go to the server.
@@ -110,7 +114,11 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 			if err != nil {
 				return err
 			}
-			return emitTicket(cmd.OutOrStdout(), o.asJSON, t)
+			ts := []ticketJSON{{Slug: t.Slug, Ticket: t}}
+			if o.asJSON {
+				o.annotateTickets(cmd.Context(), ts)
+			}
+			return emitTicketValue(cmd.OutOrStdout(), o.asJSON, ts[0])
 		},
 	}
 }
@@ -250,10 +258,14 @@ func (o *filesOpts) listCmd() *cobra.Command {
 				}
 			}
 			out := cmd.OutOrStdout()
+			tsj := toJSON(kept)
+			if o.asJSON {
+				o.annotateTickets(cmd.Context(), tsj)
+			}
 			return o.emit(out, struct {
 				Tickets  []ticketJSON    `json:"tickets"`
 				Problems []board.Problem `json:"problems"`
-			}{toJSON(kept), orEmpty(problems)}, func() { printList(out, kept, problems) })
+			}{tsj, orEmpty(problems)}, func() { printList(out, kept, problems) })
 		},
 	}
 	c.Flags().BoolVar(&all, "all", false, "include archived tickets")
@@ -468,10 +480,78 @@ func parsePoint(s string) (float64, float64, error) {
 	return x, y, nil
 }
 
-// ticketJSON is a ticket as the CLI prints it: the file's fields plus its slug.
+// ticketJSON is a ticket as the CLI prints it: the file's fields (including
+// the server ticket id when known, as board.Ticket.ID) plus its slug and the
+// id of its active session, if any.
 type ticketJSON struct {
-	Slug string `json:"slug"`
+	Slug            string `json:"slug"`
+	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
 	board.Ticket
+}
+
+// annotateTickets fills in the server-assigned ticket id and active session
+// id when this CLI runs with a session's server environment. It is best
+// effort: standalone boards keep working with no server.
+func (o *filesOpts) annotateTickets(ctx context.Context, ts []ticketJSON) {
+	if len(ts) == 0 {
+		return
+	}
+	c, boardID, ok := o.serverBoard(ctx)
+	if !ok {
+		return
+	}
+	raw, err := c.BoardState(ctx, boardID)
+	if err != nil {
+		return
+	}
+	var state struct {
+		Tickets []struct {
+			ID              int64  `json:"id"`
+			Slug            string `json:"slug"`
+			ActiveSessionID *int64 `json:"active_session_id"`
+		} `json:"tickets"`
+		Sessions []struct {
+			ID           int64  `json:"id"`
+			TicketID     int64  `json:"ticket_id"`
+			Status       string `json:"status"`
+			Activity     string `json:"activity"`
+			AgentRunning bool   `json:"agent_running"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return
+	}
+	ids := make(map[string]int64, len(state.Tickets))
+	active := map[string]*int64{}
+	for _, t := range state.Tickets {
+		ids[t.Slug] = t.ID
+		active[t.Slug] = t.ActiveSessionID
+	}
+	for _, s := range state.Sessions {
+		if !sessionListActive(client.BoardSession{
+			ID: s.ID, TicketID: s.TicketID, Status: s.Status,
+			AgentRunning: s.AgentRunning,
+			Activity:     s.Activity,
+		}) {
+			continue
+		}
+		for slug, id := range ids {
+			if id != s.TicketID || active[slug] != nil {
+				continue
+			}
+			sid := s.ID
+			active[slug] = &sid
+		}
+	}
+	for i := range ts {
+		if id := ids[ts[i].Slug]; id != 0 {
+			ts[i].ID = id
+		}
+		if a := active[ts[i].Slug]; a != nil && ts[i].ActiveSessionID == nil {
+			sid := *a
+			ts[i].ActiveSessionID = &sid
+		}
+	}
 }
 
 func toJSON(ts []board.Ticket) []ticketJSON {
@@ -489,12 +569,13 @@ func orEmpty[T any](s []T) []T {
 	return s
 }
 
-func emitTicket(out io.Writer, asJSON bool, t board.Ticket) error {
+func emitTicketValue(out io.Writer, asJSON bool, tj ticketJSON) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(ticketJSON{Slug: t.Slug, Ticket: t})
+		return enc.Encode(tj)
 	}
+	t := tj.Ticket
 	fmt.Fprintf(out, "%s  [%s]  %s\n", t.Slug, t.Column, t.Title)
 	if t.Lane != "" {
 		fmt.Fprintf(out, "lane: %s\n", t.Lane)
