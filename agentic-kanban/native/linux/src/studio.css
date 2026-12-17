@@ -164,6 +164,57 @@ window.background,
   background-color: transparent;
 }
 
+/* Header agent status / usage dropdown */
+.usage-section-label {
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  color: #8a8a93;
+}
+
+.usage-row {
+  padding: 2px 0;
+  font-size: 13px;
+}
+
+.usage-warning {
+  color: @studio_warning;
+}
+
+.usage-accent {
+  color: @studio_accent;
+}
+
+.usage-dim {
+  color: #8a8a93;
+  font-size: 12px;
+}
+
+.usage-worker-row {
+  padding: 5px 6px;
+  min-height: 0;
+  min-width: 0;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  border-radius: 0;
+  color: #d4d4d8;
+}
+
+.usage-worker-row:hover {
+  background-color: alpha(@studio_accent, 0.14);
+  color: @studio_accent;
+}
+
+.usage-worker-title {
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.usage-worker-meta {
+  color: #8a8a93;
+  font-size: 11px;
+}
+
 /* Buttons */
 .studio-btn {
   font-size: 15px;

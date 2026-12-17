@@ -1,0 +1,244 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/usage"
+)
+
+// UsageWorker is one running worker agent contributing to a harness's used
+// count on GET /api/usage.
+type UsageWorker struct {
+	SessionID      int64      `json:"session_id"`
+	BoardID        int64      `json:"board_id"`
+	Project        string     `json:"project"`
+	TicketID       int64      `json:"ticket_id"`
+	Slug           string     `json:"slug"`
+	Title          string     `json:"title"`
+	Harness        string     `json:"harness"`
+	Activity       string     `json:"activity"`
+	IdleSeconds    int64      `json:"idle_seconds,omitempty"`
+	RunningSeconds int64      `json:"running_seconds,omitempty"`
+	LastOutputAt   *time.Time `json:"last_output_at,omitempty"`
+}
+
+// HarnessUsage is one harness's running workers vs its cap (summed across
+// boards) plus local plan usage when available.
+type HarnessUsage struct {
+	ID    string           `json:"id"`
+	Label string           `json:"label"`
+	Used  int              `json:"used"`
+	Limit *int             `json:"limit,omitempty"`
+	Plan  *usage.PlanUsage `json:"plan,omitempty"`
+}
+
+// UsageResponse is GET /api/usage: per-harness worker usage and local plan
+// usage, plus the running workers behind the counts.
+type UsageResponse struct {
+	GeneratedAt time.Time      `json:"generated_at"`
+	Harnesses   []HarnessUsage `json:"harnesses"`
+	Workers     []UsageWorker  `json:"workers"`
+}
+
+func (h *handlers) usage(w http.ResponseWriter, r *http.Request) {
+	resp, err := h.collectUsage(r.Context(), time.Now())
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageResponse, error) {
+	boards, err := h.store.ListBoards(ctx)
+	if err != nil {
+		return UsageResponse{}, err
+	}
+
+	caps := map[string]int{}
+	hasCap := map[string]bool{}
+	used := map[string]int{}
+	workers := []UsageWorker{}
+	var claudeScreens [][]byte
+
+	for _, b := range boards {
+		limits := h.directorLimits(ctx, b.ID)
+		for id, lim := range limits.HarnessLimits {
+			caps[id] += max(lim, 0)
+			hasCap[id] = true
+		}
+		if h.sessions == nil {
+			continue
+		}
+		sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+		if err != nil {
+			return UsageResponse{}, err
+		}
+		tickets, _ := h.store.ListTickets(ctx, b.ID)
+		ticketByID := make(map[int64]struct{ Slug, Title string }, len(tickets))
+		for _, t := range tickets {
+			ticketByID[t.ID] = struct{ Slug, Title string }{t.Slug, t.Title}
+		}
+		for _, s := range sessions {
+			harnessID, running := h.sessions.AgentHarness(s.ID)
+			if !running {
+				continue
+			}
+			info := h.sessions.SessionActivity(s.ID, s.Status)
+			if !info.AgentRunning {
+				continue
+			}
+			if harnessID == "" {
+				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
+			}
+			meta := ticketByID[s.TicketID]
+			var runningSecs int64
+			if s.StartedAt != nil && *s.StartedAt > 0 {
+				if d := now.Unix() - *s.StartedAt; d > 0 {
+					runningSecs = d
+				}
+			}
+			workers = append(workers, UsageWorker{
+				SessionID:      s.ID,
+				BoardID:        b.ID,
+				Project:        b.Name,
+				TicketID:       s.TicketID,
+				Slug:           meta.Slug,
+				Title:          meta.Title,
+				Harness:        harnessID,
+				Activity:       info.State,
+				IdleSeconds:    info.IdleSeconds,
+				RunningSeconds: runningSecs,
+				LastOutputAt:   info.LastOutputAt,
+			})
+			used[harnessID]++
+			if harnessID == "claude" {
+				if raw, err := h.sessions.AgentScreen(s.ID); err == nil && len(raw) > 0 {
+					claudeScreens = append(claudeScreens, raw)
+				}
+			}
+		}
+	}
+
+	sort.Slice(workers, func(i, j int) bool {
+		a, b := workers[i], workers[j]
+		if a.Harness != b.Harness {
+			return harnessOrder(a.Harness) < harnessOrder(b.Harness)
+		}
+		if a.Project != b.Project {
+			return a.Project < b.Project
+		}
+		if a.Title != b.Title {
+			return a.Title < b.Title
+		}
+		return a.SessionID < b.SessionID
+	})
+
+	home, _ := os.UserHomeDir()
+	claudePlan := h.claudePlan(home, claudeScreens, now)
+	opencodePlan := h.opencodePlan(home, now)
+
+	seen := map[string]bool{}
+	out := UsageResponse{GeneratedAt: now.UTC(), Workers: workers}
+	addHarness := func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		label := id
+		for _, reg := range harness.Registry {
+			if reg.ID == id {
+				label = reg.Label
+				break
+			}
+		}
+		hu := HarnessUsage{ID: id, Label: label, Used: used[id]}
+		if hasCap[id] {
+			v := caps[id]
+			hu.Limit = &v
+		}
+		switch id {
+		case "claude":
+			hu.Plan = claudePlan
+		case "opencode":
+			hu.Plan = opencodePlan
+		}
+		out.Harnesses = append(out.Harnesses, hu)
+	}
+	for _, reg := range harness.Registry {
+		addHarness(reg.ID)
+	}
+	for id := range hasCap {
+		addHarness(id)
+	}
+	for id := range used {
+		addHarness(id)
+	}
+	sort.SliceStable(out.Harnesses, func(i, j int) bool {
+		return harnessOrder(out.Harnesses[i].ID) < harnessOrder(out.Harnesses[j].ID)
+	})
+	if out.Workers == nil {
+		out.Workers = []UsageWorker{}
+	}
+	return out, nil
+}
+
+func harnessOrder(id string) int {
+	for i, reg := range harness.Registry {
+		if reg.ID == id {
+			return i
+		}
+	}
+	return len(harness.Registry)
+}
+
+// claudePlan prefers Claude Code's cached utilization in ~/.claude/.claude.json,
+// falling back to the "You've used N% of your weekly limit · resets ..." line
+// printed on Claude worker screens. The screen-parsed value is cached under the
+// data dir so it survives the line scrolling away.
+func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+	if plan := usage.ReadClaudeCache(home); plan != nil {
+		return plan
+	}
+	var limits []usage.ClaudeLimit
+	nowText := plainText
+	for _, raw := range screens {
+		limits = append(limits, usage.ParseClaudeScreen(nowText(raw), now)...)
+	}
+	cachePath := ""
+	if h.config != nil && h.config.DataDir != "" {
+		cachePath = filepath.Join(h.config.DataDir, "usage-claude-screen.json")
+	}
+	if len(limits) > 0 {
+		// Prefer the newest parsed value; screens can be from older workers
+		// still displaying a prior limit line.
+		merged := usage.MergeClaudeScreen(nil, limits, now)
+		h.usageMu.Lock()
+		if cachePath != "" {
+			_ = usage.WriteClaudeScreenCache(cachePath, merged)
+		}
+		h.usageMu.Unlock()
+		return merged
+	}
+	if cachePath != "" {
+		h.usageMu.Lock()
+		defer h.usageMu.Unlock()
+		return usage.ReadClaudeScreenCache(cachePath)
+	}
+	return nil
+}
+
+func (h *handlers) opencodePlan(home string, now time.Time) *usage.PlanUsage {
+	path := usage.OpencodeDBPath(home)
+	plan, err := usage.ReadOpencodeDB(path, now, 7)
+	if err != nil {
+		return nil
+	}
+	return plan
+}

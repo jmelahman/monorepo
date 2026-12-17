@@ -9,9 +9,10 @@ mod terminal_prefs;
 mod ticket;
 
 use crate::api::{
-    api_version_banner, run_sse_stream, ApiClient, Board, BoardState, DirectorStatus, FileTicket,
-    InboxItem, Job, Lab, PRDetail, ProgressStill, QueueSummary, SessionDiff, SseNotification,
-    TaskRun,
+    activity_label, api_version_banner, format_duration, run_sse_stream, worker_duration_seconds,
+    ApiClient, Board, BoardState, DirectorStatus, FileTicket, HarnessUsage, InboxItem, Job, Lab,
+    PRDetail, ProgressStill, QueueSummary, SessionDiff, SseNotification, TaskRun, UsageResponse,
+    UsageWorker,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board, project_boards_for};
@@ -323,6 +324,7 @@ pub(super) struct AppState {
     pub director_board: Option<Board>,
     pub director_status: Option<DirectorStatus>,
     pub queue_summary: Option<QueueSummary>,
+    pub usage: Option<UsageResponse>,
     pub inbox: Vec<InboxItem>,
     pub selected_project_filter: Option<i64>,
     pub selected_ticket: Option<SelectedTicket>,
@@ -356,7 +358,8 @@ pub struct StudioWindow {
     view_board_btn: gtk4::Button,
     view_ticket_btn: gtk4::Button,
     project_filter_dropdown: gtk4::DropDown,
-    queue_chip_btn: gtk4::Button,
+    queue_chip_btn: gtk4::MenuButton,
+    queue_popover_box: gtk4::Box,
     settings_btn: gtk4::Button,
 
     /// Shown while the server speaks another API version than this app.
@@ -502,10 +505,24 @@ impl StudioWindow {
             .valign(gtk4::Align::Center)
             .build();
 
-        let queue_chip_btn = gtk4::Button::builder()
+        let queue_popover_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(8)
+            .margin_top(8)
+            .margin_bottom(8)
+            .margin_start(8)
+            .margin_end(8)
+            .width_request(360)
+            .build();
+        let queue_popover = gtk4::Popover::builder()
+            .child(&queue_popover_box)
+            .has_arrow(false)
+            .build();
+        let queue_chip_btn = gtk4::MenuButton::builder()
             .label("○ IDLE · READY 0")
+            .popover(&queue_popover)
             .css_classes(["queue-chip", "queue-idle"])
-            .tooltip_text("Work queue status")
+            .tooltip_text("Agent status and usage")
             .build();
         let settings_btn = gtk4::Button::builder()
             .label("Settings")
@@ -675,6 +692,7 @@ impl StudioWindow {
                 director_board: None,
                 director_status: None,
                 queue_summary: None,
+                usage: None,
                 inbox: Vec::new(),
                 selected_project_filter: None,
                 selected_ticket: None,
@@ -699,6 +717,7 @@ impl StudioWindow {
             view_ticket_btn,
             project_filter_dropdown,
             queue_chip_btn,
+            queue_popover_box,
             settings_btn,
             api_banner,
             root_stack,
@@ -1281,9 +1300,9 @@ impl StudioWindow {
     }
 
     pub(super) fn render_queue_chip(&self) {
-        let summary = {
+        let (summary, usage) = {
             let st = self.state.borrow();
-            Self::effective_queue_summary(&st)
+            (Self::effective_queue_summary(&st), st.usage.clone())
         };
         for cls in [
             "queue-running",
@@ -1294,16 +1313,236 @@ impl StudioWindow {
             self.queue_chip_btn.remove_css_class(cls);
         }
         let Some(q) = summary else {
-            self.queue_chip_btn.set_label("○ IDLE · READY 0");
+            let label = match usage.as_ref().map(UsageResponse::compact_summary) {
+                Some(parts) if !parts.is_empty() => {
+                    format!("○ IDLE · READY 0 · {}", parts.join(" · "))
+                }
+                _ => "○ IDLE · READY 0".to_string(),
+            };
+            self.queue_chip_btn.set_label(&label);
             self.queue_chip_btn.add_css_class("queue-idle");
             self.queue_chip_btn
-                .set_tooltip_text(Some("Work queue status"));
+                .set_tooltip_text(Some("Agent status and usage"));
+            self.render_queue_popover(None, usage.as_ref());
             return;
         };
-        self.queue_chip_btn.set_label(&q.chip_label());
+        self.queue_chip_btn
+            .set_label(&q.chip_label_with_usage(usage.as_ref()));
         self.queue_chip_btn.add_css_class(q.chip_css_class());
         self.queue_chip_btn
             .set_tooltip_text(Some(&q.chip_tooltip()));
+        self.render_queue_popover(Some(&q), usage.as_ref());
+    }
+
+    fn render_queue_popover(&self, q: Option<&QueueSummary>, usage: Option<&UsageResponse>) {
+        let bx = &self.queue_popover_box;
+        while let Some(child) = bx.first_child() {
+            bx.remove(&child);
+        }
+
+        let queue_heading = gtk4::Label::builder()
+            .label("AGENT STATUS")
+            .css_classes(["usage-section-label"])
+            .halign(gtk4::Align::Start)
+            .build();
+        bx.append(&queue_heading);
+
+        if let Some(q) = q {
+            let state = if q.state.is_empty() {
+                "idle"
+            } else {
+                q.state.as_str()
+            };
+            let state_line = gtk4::Label::builder()
+                .label(format!(
+                    "{} · READY {} · {}/{} slots",
+                    state.to_ascii_uppercase(),
+                    q.ready_count,
+                    q.active_workers,
+                    q.slots.max(1)
+                ))
+                .css_classes(["usage-row"])
+                .halign(gtk4::Align::Start)
+                .build();
+            bx.append(&state_line);
+            if !q.reason.is_empty() {
+                let reason = gtk4::Label::builder()
+                    .label(&q.reason)
+                    .css_classes(["usage-dim"])
+                    .halign(gtk4::Align::Start)
+                    .wrap(true)
+                    .xalign(0.0)
+                    .build();
+                bx.append(&reason);
+            }
+        } else {
+            let idle = gtk4::Label::builder()
+                .label("○ IDLE · READY 0")
+                .css_classes(["usage-row"])
+                .halign(gtk4::Align::Start)
+                .build();
+            bx.append(&idle);
+        }
+
+        bx.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+
+        let harness_heading = gtk4::Label::builder()
+            .label("HARNESSES")
+            .css_classes(["usage-section-label"])
+            .halign(gtk4::Align::Start)
+            .build();
+        bx.append(&harness_heading);
+
+        let harnesses: Vec<HarnessUsage> = usage.map(|u| u.harnesses.clone()).unwrap_or_default();
+        if harnesses.is_empty() {
+            let none = gtk4::Label::builder()
+                .label("Usage unavailable (server older than this app?)")
+                .css_classes(["usage-dim"])
+                .halign(gtk4::Align::Start)
+                .wrap(true)
+                .xalign(0.0)
+                .build();
+            bx.append(&none);
+        } else {
+            for h in &harnesses {
+                let row = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .spacing(8)
+                    .css_classes(["usage-row"])
+                    .build();
+                let chip = gtk4::Label::builder()
+                    .label(h.chip_text())
+                    .css_classes(if h.warning() {
+                        vec!["usage-warning"]
+                    } else {
+                        vec!["text-primary"]
+                    })
+                    .halign(gtk4::Align::Start)
+                    .hexpand(true)
+                    .xalign(0.0)
+                    .build();
+                row.append(&chip);
+                if let Some(p) = &h.plan {
+                    let seen = p.last_seen_text();
+                    if !seen.is_empty() {
+                        let tag = gtk4::Label::builder()
+                            .label("last seen")
+                            .css_classes(["usage-dim"])
+                            .halign(gtk4::Align::End)
+                            .build();
+                        row.append(&tag);
+                    }
+                }
+                row.set_tooltip_text(Some(&h.tooltip()));
+                bx.append(&row);
+            }
+        }
+
+        bx.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+
+        let workers_heading = gtk4::Label::builder()
+            .label(format!(
+                "RUNNING WORKERS · {}",
+                usage.map(|u| u.workers.len()).unwrap_or(0)
+            ))
+            .css_classes(["usage-section-label"])
+            .halign(gtk4::Align::Start)
+            .build();
+        bx.append(&workers_heading);
+
+        let groups = usage.map(UsageResponse::worker_groups).unwrap_or_default();
+        if groups.is_empty() {
+            let none = gtk4::Label::builder()
+                .label("No running workers")
+                .css_classes(["usage-dim"])
+                .halign(gtk4::Align::Start)
+                .build();
+            bx.append(&none);
+        } else {
+            for group in groups {
+                let group_label = gtk4::Label::builder()
+                    .label(format!("{} · {}", group.label, group.workers.len()))
+                    .css_classes(["usage-dim"])
+                    .halign(gtk4::Align::Start)
+                    .build();
+                bx.append(&group_label);
+                for w in group.workers {
+                    bx.append(&self.worker_row(&w));
+                }
+            }
+        }
+
+        let footer = gtk4::Label::builder()
+            .label("Usage is read locally; values are last seen at the timestamp in each tooltip.")
+            .css_classes(["usage-dim"])
+            .halign(gtk4::Align::Start)
+            .wrap(true)
+            .xalign(0.0)
+            .build();
+        bx.append(&footer);
+    }
+
+    fn worker_row(&self, w: &UsageWorker) -> gtk4::Button {
+        let row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .build();
+        let title_text = if !w.title.is_empty() {
+            w.title.clone()
+        } else if !w.slug.is_empty() {
+            w.slug.clone()
+        } else {
+            format!("Session {}", w.session_id)
+        };
+        let title = gtk4::Label::builder()
+            .label(&title_text)
+            .css_classes(["usage-worker-title"])
+            .halign(gtk4::Align::Start)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(44)
+            .build();
+        let meta_parts: Vec<String> = vec![
+            w.project.clone(),
+            activity_label(&w.activity),
+            format_duration(worker_duration_seconds(w)),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+        let meta = gtk4::Label::builder()
+            .label(meta_parts.join(" · "))
+            .css_classes(["usage-worker-meta"])
+            .halign(gtk4::Align::Start)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(52)
+            .build();
+        row.append(&title);
+        row.append(&meta);
+
+        let btn = gtk4::Button::builder()
+            .child(&row)
+            .css_classes(["usage-worker-row"])
+            .tooltip_text("Open this ticket")
+            .build();
+        let board_id = w.board_id;
+        let ticket_id = w.ticket_id;
+        let weak = self.self_weak.clone();
+        btn.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            if ticket_id > 0 && board_id > 0 {
+                if let Some(p) = s
+                    .queue_popover_box
+                    .ancestor(gtk4::Popover::static_type())
+                    .and_then(|w| w.downcast::<gtk4::Popover>().ok())
+                {
+                    p.popdown();
+                }
+                s.open_ticket(board_id, ticket_id, None);
+            }
+        });
+        btn
     }
 
     fn wire_actions(self: &Rc<Self>, app: &gtk4::Application) {
@@ -1474,56 +1713,6 @@ impl StudioWindow {
             btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
                     s.set_main_view(view);
-                }
-            });
-        }
-
-        // Queue status chip: jump to Board, open stalled session (or first inbox / active worker)
-        {
-            let weak = Rc::downgrade(self);
-            self.queue_chip_btn.connect_clicked(move |_| {
-                let Some(s) = weak.upgrade() else { return };
-                s.set_top_view(TopView::Board);
-                s.set_director_fullscreen(false);
-                s.set_director_folded(false);
-                let (stalled_target, first_slug) = {
-                    let st = s.state.borrow();
-                    let target = Self::effective_queue_summary(&st).and_then(|q| {
-                        q.stalled_session
-                            .as_ref()
-                            .filter(|w| w.ticket_id > 0)
-                            .map(|w| {
-                                (
-                                    if w.board_id > 0 {
-                                        w.board_id
-                                    } else {
-                                        q.board_id
-                                    },
-                                    w.ticket_id,
-                                )
-                            })
-                            .or_else(|| {
-                                q.workers.iter().find(|w| w.ticket_id > 0).map(|w| {
-                                    (
-                                        if w.board_id > 0 {
-                                            w.board_id
-                                        } else {
-                                            q.board_id
-                                        },
-                                        w.ticket_id,
-                                    )
-                                })
-                            })
-                    });
-                    let slug = st.inbox.first().map(|i| i.slug.clone());
-                    (target, slug)
-                };
-                if let Some((board_id, ticket_id)) = stalled_target {
-                    s.open_ticket(board_id, ticket_id, None);
-                } else if let Some(slug) = first_slug {
-                    s.open_ticket_by_slug(&slug, TicketTab::Info);
-                } else {
-                    s.refresh_director_and_inbox();
                 }
             });
         }
@@ -1884,6 +2073,7 @@ impl StudioWindow {
             st.labs_by_board.clear();
             st.jobs_by_board.clear();
             st.lab_run_error = None;
+            st.usage = None;
         }
         self.image_cache.borrow_mut().clear();
         self.image_in_flight.borrow_mut().clear();
@@ -2088,15 +2278,19 @@ impl StudioWindow {
                             queues.push(q);
                         }
                     }
-                    (status, inbox, queues)
+                    let usage_res = api.usage().await;
+                    (status, inbox, queues, usage_res)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((status_res, inbox, queues)) = res {
+            if let Ok((status_res, inbox, queues, usage_res)) = res {
                 {
                     let mut st = s.state.borrow_mut();
                     if let Ok(status) = status_res {
                         st.director_status = Some(status);
+                    }
+                    if let Ok(usage) = usage_res {
+                        st.usage = Some(usage);
                     }
                     st.inbox = inbox;
                     st.queue_summary = if queues.is_empty() {

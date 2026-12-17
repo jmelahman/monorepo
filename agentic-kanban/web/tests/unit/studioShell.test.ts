@@ -122,3 +122,145 @@ describe("director dock", () => {
     expect(directorAgentLabel("codex")).toBe("codex");
   });
 });
+
+import type { UsageResponse } from "@/api/client";
+import {
+  activityLabel,
+  fallbackUsageWorkers,
+  formatDuration,
+  formatTokens,
+  harnessUsageChip,
+  harnessUsageWarning,
+  usageCompactSummary,
+  usageHarnessTooltip,
+  usageWorkerGroups,
+  workerDurationSeconds,
+} from "@/components/studio/shell";
+
+function usage(over: Partial<UsageResponse> = {}): UsageResponse {
+  return {
+    generated_at: "2026-12-16T18:00:00Z",
+    harnesses: [
+      {
+        id: "claude",
+        label: "Claude Code",
+        used: 0,
+        limit: 0,
+        plan: {
+          source: "claude-cache",
+          weekly_percent: 92.5,
+          weekly_resets_at: "2026-12-18T18:00:00Z",
+          session_percent: 99,
+          last_seen_at: "2026-12-16T18:00:00Z",
+        },
+      },
+      { id: "agy", label: "Antigravity CLI", used: 2, limit: 2 },
+      {
+        id: "opencode",
+        label: "OpenCode",
+        used: 1,
+        limit: 4,
+        plan: {
+          source: "opencode-db",
+          window_days: 7,
+          cost_usd: 0.42,
+          tokens: {
+            input: 100,
+            output: 20,
+            reasoning: 5,
+            cache_read: 1000,
+            cache_write: 0,
+            total: 1125,
+          },
+          last_seen_at: "2026-12-16T17:00:00Z",
+        },
+      },
+    ],
+    workers: [
+      {
+        session_id: 11,
+        board_id: 7,
+        project: "agentic-kanban",
+        ticket_id: 101,
+        slug: "fix-usage",
+        title: "Show usage",
+        harness: "claude",
+        activity: "working",
+        idle_seconds: 30,
+        running_seconds: 125,
+      },
+      {
+        session_id: 12,
+        board_id: 7,
+        project: "agentic-kanban",
+        ticket_id: 102,
+        slug: "waiting",
+        title: "Waiting task",
+        harness: "opencode",
+        activity: "waiting-for-input",
+        idle_seconds: 185,
+      },
+    ],
+    ...over,
+  };
+}
+
+describe("header usage helpers", () => {
+  test("formats per-harness chips and warnings", () => {
+    const u = usage();
+    expect(harnessUsageChip(u.harnesses[0])).toBe("Claude 0/0 · 92.5% wk");
+    expect(harnessUsageChip(u.harnesses[1])).toBe("agy 2/2");
+    expect(harnessUsageChip(u.harnesses[2])).toBe("OpenCode 1/4 · $0.42 7d");
+    expect(harnessUsageWarning(u.harnesses[0])).toBe(true);
+    expect(harnessUsageWarning(u.harnesses[1])).toBe(false);
+    expect(usageCompactSummary(u)).toBe("Claude 92.5% · OpenCode $0.42");
+    expect(queueChipLabel(summary({ state: "running", running_workers: 2 }), u)).toBe(
+      "● RUNNING 2/2 · READY 0 · Claude 92.5% · OpenCode $0.42",
+    );
+    expect(usageCompactSummary(null)).toBe("");
+  });
+
+  test("tooltips carry reset time, last seen and token details", () => {
+    const u = usage();
+    const claude = usageHarnessTooltip(u.harnesses[0]);
+    expect(claude).toContain("Claude Code: 0/0 workers");
+    expect(claude).toContain("Weekly limit: 92.5%");
+    expect(claude).toContain("2026-12-18T18:00:00Z");
+    expect(claude).toContain("Last seen at 2026-12-16T18:00:00Z (claude-cache)");
+    const opencode = usageHarnessTooltip(u.harnesses[2]);
+    expect(opencode).toContain("Last 7 days: $0.42");
+    expect(opencode).toContain("1.1k tokens");
+    expect(usageHarnessTooltip(u.harnesses[1])).toContain("No local quota exposed");
+  });
+
+  test("groups workers by harness in harness order", () => {
+    const groups = usageWorkerGroups(usage());
+    expect(groups.map((g) => [g.harness, g.workers.length])).toEqual([
+      ["claude", 1],
+      ["opencode", 1],
+    ]);
+    expect(groups[0].label).toBe("Claude Code");
+    expect(activityLabel("waiting-for-input")).toBe("waiting");
+    expect(activityLabel("prompt-blocked")).toBe("prompt-blocked");
+    expect(workerDurationSeconds(usage().workers[0])).toBe(125);
+    expect(workerDurationSeconds(usage().workers[1])).toBe(185);
+    expect(formatDuration(185)).toBe("3m");
+    expect(formatDuration(3725)).toBe("1h 2m");
+    expect(formatTokens(1500)).toBe("1.5k");
+    expect(formatTokens(2_500_000)).toBe("2.5M");
+  });
+
+  test("falls back to a single board's queue workers when /api/usage is absent", () => {
+    const workers = fallbackUsageWorkers(
+      summary({ workers: [{ ...worker, harness: "agy" }] }),
+      "agentic-kanban",
+    );
+    expect(workers).toHaveLength(1);
+    expect(workers[0]).toMatchObject({
+      board_id: 7,
+      project: "agentic-kanban",
+      harness: "agy",
+      title: "A",
+    });
+  });
+});

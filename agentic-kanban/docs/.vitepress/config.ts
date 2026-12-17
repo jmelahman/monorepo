@@ -44,6 +44,7 @@ export default defineConfig({
             { text: 'Overview', link: '/guide/overview' },
             { text: 'Director', link: '/guide/director' },
             { text: 'OpenCode workers', link: '/guide/opencode' },
+            { text: 'Header usage', link: '/guide/usage' },
             { text: 'Board files', link: '/guide/board-files' },
             { text: 'Monorepos', link: '/guide/monorepos' },
             { text: 'Mobile', link: '/guide/mobile' },

@@ -1,4 +1,11 @@
-import type { QueueSummary } from "@/api/client";
+import type {
+  HarnessUsage,
+  PlanUsage,
+  QueueSummary,
+  QueueWorker,
+  UsageResponse,
+  UsageWorker,
+} from "@/api/client";
 
 // Pure helpers for the Studio shell, ported from native/linux
 // (`api.rs` QueueSummary, `ui/director.rs`) so both clients read the same.
@@ -8,20 +15,30 @@ export type MainView = "board" | "ticket";
 export type QueueTone = "running" | "stalled" | "idle";
 
 // queueChipLabel is the top-bar chip text for a board's queue summary.
-export function queueChipLabel(q: QueueSummary | null | undefined): string {
-  if (!q) return "○ IDLE · READY 0";
-  const slots = Math.max(q.slots, 1);
-  if (q.state === "running") {
-    return q.waiting_workers > 0
-      ? `● RUNNING ${q.running_workers}/${slots} · ${q.waiting_workers} WAITING · READY ${q.ready_count}`
-      : `● RUNNING ${q.running_workers}/${slots} · READY ${q.ready_count}`;
+export function queueChipLabel(
+  q: QueueSummary | null | undefined,
+  usage?: UsageResponse | null,
+): string {
+  let base: string;
+  if (!q) {
+    base = "○ IDLE · READY 0";
+  } else {
+    const slots = Math.max(q.slots, 1);
+    if (q.state === "running") {
+      base =
+        q.waiting_workers > 0
+          ? `● RUNNING ${q.running_workers}/${slots} · ${q.waiting_workers} WAITING · READY ${q.ready_count}`
+          : `● RUNNING ${q.running_workers}/${slots} · READY ${q.ready_count}`;
+    } else if (q.state === "stalled") {
+      base = q.reason
+        ? `● STALLED · ${q.reason} · READY ${q.ready_count}`
+        : `● STALLED ${q.running_workers}/${slots} · READY ${q.ready_count}`;
+    } else {
+      base = `○ IDLE · READY ${q.ready_count}`;
+    }
   }
-  if (q.state === "stalled") {
-    return q.reason
-      ? `● STALLED · ${q.reason} · READY ${q.ready_count}`
-      : `● STALLED ${q.running_workers}/${slots} · READY ${q.ready_count}`;
-  }
-  return `○ IDLE · READY ${q.ready_count}`;
+  const compact = usageCompactSummary(usage);
+  return compact ? `${base} · ${compact}` : base;
 }
 
 export function queueTone(q: QueueSummary | null | undefined): QueueTone {
@@ -117,4 +134,187 @@ export function directorStateText(
   const n = status.workers?.length ?? 0;
   if (n === 0) return state;
   return n === 1 ? `${state} · 1 worker` : `${state} · ${n} workers`;
+}
+
+// Usage helpers shared by the header dropdown. They mirror the native
+// client's formatting in native/linux/src/api.rs.
+
+const HARNESS_SHORT: Record<string, string> = {
+  claude: "Claude",
+  agy: "agy",
+  opencode: "OpenCode",
+};
+
+export function harnessShortLabel(id: string, fallback?: string): string {
+  return HARNESS_SHORT[id] ?? fallback ?? id;
+}
+
+export function formatPercent(p: number): string {
+  return Number.isInteger(p) ? `${p}%` : `${p.toFixed(1)}%`;
+}
+
+export function formatCost(usd: number): string {
+  return `$${usd.toFixed(2)}`;
+}
+
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+export function usagePlanWarning(plan: PlanUsage | undefined): boolean {
+  if (!plan) return false;
+  return (
+    (plan.weekly_percent != null && plan.weekly_percent > 80) ||
+    (plan.session_percent != null && plan.session_percent > 80)
+  );
+}
+
+export function harnessUsageWarning(h: HarnessUsage): boolean {
+  return usagePlanWarning(h.plan);
+}
+
+export function harnessUsageChip(h: HarnessUsage): string {
+  const label = harnessShortLabel(h.id, h.label);
+  const count = h.limit != null ? `${h.used}/${h.limit}` : `${h.used}`;
+  const plan = h.plan;
+  let suffix = "";
+  if (plan?.weekly_percent != null) {
+    suffix = ` · ${formatPercent(plan.weekly_percent)} wk`;
+  } else if (plan?.session_percent != null) {
+    suffix = ` · ${formatPercent(plan.session_percent)} ses`;
+  }
+  if (h.id === "opencode" && plan?.cost_usd != null) {
+    suffix += ` · ${formatCost(plan.cost_usd)} ${plan.window_days ?? 7}d`;
+  }
+  return `${label} ${count}${suffix}`;
+}
+
+// usageCompactSummary is the short bit appended to the header button.
+export function usageCompactSummary(usage: UsageResponse | null | undefined): string {
+  if (!usage) return "";
+  const parts: string[] = [];
+  for (const h of usage.harnesses) {
+    if (h.id === "claude") {
+      const pct = h.plan?.weekly_percent != null ? h.plan.weekly_percent : h.plan?.session_percent;
+      if (pct != null) parts.push(`Claude ${formatPercent(pct)}`);
+    }
+    if (h.id === "opencode" && (h.plan?.cost_usd ?? 0) > 0) {
+      parts.push(`OpenCode ${formatCost(h.plan!.cost_usd!)}`);
+    }
+  }
+  return parts.join(" · ");
+}
+
+export function usageHarnessTooltip(h: HarnessUsage): string {
+  const label = h.label || harnessShortLabel(h.id);
+  const cap = h.limit != null ? `${h.used}/${h.limit}` : `${h.used}`;
+  const lines = [`${label}: ${cap} workers`];
+  const p = h.plan;
+  if (p) {
+    if (p.weekly_percent != null) {
+      const reset = p.weekly_resets_at ?? p.weekly_reset_text;
+      lines.push(
+        `Weekly limit: ${formatPercent(p.weekly_percent)}${reset ? ` · resets ${reset}` : ""}`,
+      );
+    }
+    if (p.session_percent != null) {
+      const reset = p.session_resets_at ?? p.session_reset_text;
+      lines.push(
+        `Session limit: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}`,
+      );
+    }
+    if (p.cost_usd != null) {
+      const days = p.window_days ?? 7;
+      const tok = p.tokens
+        ? ` · ${formatTokens(p.tokens.total)} tokens (${p.tokens.input} in, ${p.tokens.output} out)`
+        : "";
+      lines.push(`Last ${days} days: ${formatCost(p.cost_usd)}${tok}`);
+    }
+    if (p.last_seen_at) {
+      const source = p.source ? ` (${p.source})` : "";
+      lines.push(`Last seen at ${p.last_seen_at}${source}`);
+    }
+  } else if (h.id === "agy") {
+    lines.push("No local quota exposed; showing workers vs cap.");
+  }
+  return lines.join("\n");
+}
+
+export type UsageWorkerGroup = {
+  harness: string;
+  label: string;
+  workers: UsageWorker[];
+};
+
+export function usageWorkerGroups(usage: UsageResponse | null | undefined): UsageWorkerGroup[] {
+  if (!usage) return [];
+  return usageWorkerGroupsFromWorkers(usage.workers ?? [], usage.harnesses);
+}
+
+export function usageWorkerGroupsFromWorkers(
+  workers: UsageWorker[],
+  harnesses: { id: string; label: string }[],
+): UsageWorkerGroup[] {
+  const order = harnesses.map((h) => h.id);
+  const labels = new Map(harnesses.map((h) => [h.id, h.label]));
+  const groups = new Map<string, UsageWorker[]>();
+  for (const w of workers) {
+    const id = w.harness || "agent";
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(w);
+  }
+  const ids = [...groups.keys()].sort((a, b) => {
+    const ai = order.indexOf(a);
+    const bi = order.indexOf(b);
+    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+  });
+  return ids.map((id) => ({
+    harness: id,
+    label: labels.get(id) ?? harnessShortLabel(id),
+    workers: groups.get(id)!,
+  }));
+}
+
+// fallbackUsageWorkers turns a single board's queue workers into the display
+// shape when /api/usage isn't available.
+export function fallbackUsageWorkers(
+  q: QueueSummary | null | undefined,
+  boardName?: string,
+): UsageWorker[] {
+  if (!q) return [];
+  return (q.workers ?? []).map((w: QueueWorker) => ({
+    session_id: w.session_id,
+    board_id: q.board_id,
+    project: boardName ?? "",
+    ticket_id: w.ticket_id,
+    slug: w.slug,
+    title: w.title,
+    harness: w.harness ?? "agent",
+    activity: w.activity,
+    idle_seconds: w.idle_seconds,
+  }));
+}
+
+export function activityLabel(activity: string): string {
+  if (activity === "waiting-for-input") return "waiting";
+  if (activity === "prompt-blocked") return "prompt-blocked";
+  if (activity === "working") return "working";
+  if (activity === "exited") return "exited";
+  return activity || "unknown";
+}
+
+export function workerDurationSeconds(w: UsageWorker): number {
+  if (w.activity === "working") return w.running_seconds ?? w.idle_seconds ?? 0;
+  return w.idle_seconds ?? w.running_seconds ?? 0;
 }

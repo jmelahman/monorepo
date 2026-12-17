@@ -7,6 +7,7 @@ export const queryKeys = {
   directorLog: (boardId: number) => ["directorLog", boardId] as const,
   inbox: (boardId: number) => ["inbox", boardId] as const,
   queue: (boardId: number) => ["queue", boardId] as const,
+  usage: ["usage"] as const,
   progress: (boardId: number) => ["progress", boardId] as const,
   labs: (boardId: number) => ["labs", boardId] as const,
   boardJobs: (boardId: number) => ["boardJobs", boardId] as const,

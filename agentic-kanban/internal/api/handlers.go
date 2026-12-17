@@ -51,6 +51,8 @@ type handlers struct {
 	// whose Stop hook fired while a background task was still running.
 	deferredMu       sync.Mutex
 	deferredFinishes map[int64]*deferredFinish
+	// usageMu guards the cached Claude screen-derived usage file.
+	usageMu sync.Mutex
 
 	store     *db.Store
 	sessions  *session.Manager

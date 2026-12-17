@@ -260,6 +260,7 @@ export type QueueWorker = {
   ticket_id: number;
   slug: string;
   title: string;
+  harness?: string;
   activity: string;
   idle_seconds?: number;
 };
@@ -281,6 +282,63 @@ export type QueueSummary = {
   director_waiting: boolean;
   stalled_session?: QueueWorker;
   workers: QueueWorker[];
+};
+
+// UsageTokens breaks down OpenCode's token usage over a rolling window.
+export type UsageTokens = {
+  input: number;
+  output: number;
+  reasoning: number;
+  cache_read: number;
+  cache_write: number;
+  total: number;
+};
+
+// PlanUsage is a harness's locally-read plan usage (Claude limits, OpenCode
+// cost/tokens). Numeric fields are optional so zero is distinguishable from
+// "not available".
+export type PlanUsage = {
+  source: string;
+  last_seen_at?: string;
+  weekly_percent?: number;
+  weekly_resets_at?: string;
+  weekly_reset_text?: string;
+  session_percent?: number;
+  session_resets_at?: string;
+  session_reset_text?: string;
+  window_days?: number;
+  cost_usd?: number;
+  tokens?: UsageTokens;
+};
+
+export type HarnessUsage = {
+  id: string;
+  label: string;
+  used: number;
+  limit?: number;
+  plan?: PlanUsage;
+};
+
+export type UsageWorker = {
+  session_id: number;
+  board_id: number;
+  project: string;
+  ticket_id: number;
+  slug: string;
+  title: string;
+  harness: string;
+  activity: string;
+  idle_seconds?: number;
+  running_seconds?: number;
+  last_output_at?: string;
+};
+
+// UsageResponse is GET /api/usage: per-harness workers vs caps and local plan
+// usage, plus the running workers behind the counts.
+export type UsageResponse = {
+  generated_at: string;
+  harnesses: HarnessUsage[];
+  workers: UsageWorker[];
 };
 
 // Turn is one message of an agent's conversation.
@@ -501,6 +559,7 @@ export const api = {
   listArchivedTickets: (boardId: number) => request<Ticket[]>(`/api/boards/${boardId}/archived`),
   director: (boardId: number) => request<DirectorStatus>(`/api/boards/${boardId}/director`),
   queue: (boardId: number) => request<QueueSummary>(`/api/boards/${boardId}/queue`),
+  usage: () => request<UsageResponse>("/api/usage"),
   setDirectorAgent: (boardId: number, agent: DirectorAgent) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/agent`, {
       method: "POST",

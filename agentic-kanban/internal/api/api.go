@@ -103,6 +103,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /api/health", h.health)
 	mux.HandleFunc("GET /api/version", h.version)
+	mux.HandleFunc("GET /api/usage", h.usage)
 	mux.HandleFunc("GET /api/server/version", h.serverVersion)
 	mux.HandleFunc("POST /api/server/deploy", h.serverDeploy)
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)

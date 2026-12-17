@@ -1,12 +1,6 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import {
-  api,
-  type Board as BoardType,
-  type Lab,
-  type ProgressStill,
-  type QueueSummary,
-} from "@/api/client";
+import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ApiVersionBanner } from "@/components/ApiVersionBanner";
 import { AppSettings } from "@/components/AppSettings";
@@ -19,7 +13,7 @@ import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
 import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
 import { Studio, type RevealRequest } from "@/components/Studio";
-import { queueTarget, type MainView } from "@/components/studio/shell";
+import type { MainView } from "@/components/studio/shell";
 import { TopBar } from "@/components/studio/TopBar";
 import {
   directorBoard,
@@ -191,6 +185,7 @@ export default function App() {
   // The chip reads the filtered project's queue, else the director board's.
   const queueBoardId =
     activeProjectFilter !== "all" ? Number(activeProjectFilter) : (director?.id ?? null);
+  const queueBoardName = boards.find((b) => b.id === queueBoardId)?.name;
 
   const onBoardCreated = (b: { id: number }) => {
     qc.invalidateQueries({ queryKey: queryKeys.boards });
@@ -217,9 +212,9 @@ export default function App() {
   useShortcut("board.create", () => setCreateBoardOpen(true), { enabled: !isMobile });
   useShortcut("app.refresh", () => void qc.invalidateQueries());
 
-  const handleQueueOpen = (summary: QueueSummary | null) => {
+  const handleOpenTicket = (boardId: number, ticketId: number) => {
     setView("studio");
-    setReveal((prev) => ({ seq: (prev?.seq ?? 0) + 1, target: queueTarget(summary) }));
+    setReveal((prev) => ({ seq: (prev?.seq ?? 0) + 1, target: { boardId, ticketId } }));
   };
 
   const boardSettingsBoard = boards.find((b) => b.id === boardSettingsId) ?? null;
@@ -293,7 +288,8 @@ export default function App() {
         selectedProject={activeProjectFilter}
         onSelectProject={setSelectedProject}
         queueBoardId={queueBoardId}
-        onQueueOpen={handleQueueOpen}
+        queueBoardName={queueBoardName}
+        onOpenTicket={handleOpenTicket}
         onOpenSettings={() => setShowAppSettings(true)}
       />
 

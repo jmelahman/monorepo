@@ -1,4 +1,3 @@
-import type { QueueSummary } from "@/api/client";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
 import { QueueChip } from "./QueueChip";
@@ -25,7 +24,8 @@ export function TopBar({
   selectedProject,
   onSelectProject,
   queueBoardId,
-  onQueueOpen,
+  queueBoardName,
+  onOpenTicket,
   onOpenSettings,
 }: {
   view: TopView;
@@ -36,7 +36,8 @@ export function TopBar({
   selectedProject: string;
   onSelectProject: (project: string) => void;
   queueBoardId: number | null;
-  onQueueOpen: (summary: QueueSummary | null) => void;
+  queueBoardName?: string;
+  onOpenTicket: (boardId: number, ticketId: number) => void;
   onOpenSettings: () => void;
 }) {
   const inStudio = view === "studio";
@@ -73,7 +74,7 @@ export function TopBar({
       )}
 
       <span className="ml-auto flex min-w-0 items-center gap-5">
-        <QueueChip boardId={queueBoardId} onOpen={onQueueOpen} />
+        <QueueChip boardId={queueBoardId} boardName={queueBoardName} onOpenTicket={onOpenTicket} />
         <button
           type="button"
           onClick={onOpenSettings}

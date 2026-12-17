@@ -7,6 +7,9 @@ pub const STUDIO_CSS: &str = include_str!("studio.css");
 
 const FALLBACK_UI_FONTS: [&str; 2] = ["IBM Plex Mono", "DejaVu Sans Mono"];
 
+/// Warning color for usage figures past 80% (matches the web warning token).
+pub const WARNING_HEX: &str = "#fbbf24";
+
 /// Selectable UI accent color presets for Studio.
 /// Every preset is chosen for high contrast (>= 6.5:1) both as foreground text
 /// on Studio's dark surfaces (`#000000`, `#161616`) and as solid button fill
@@ -108,9 +111,10 @@ pub fn install_theme() {
 /// the static swatch background colors for each accent preset.
 pub fn accent_css(accent: Accent) -> String {
     let mut css = format!(
-        "@define-color studio_accent {};\n@define-color studio_accent_hover {};\n",
+        "@define-color studio_accent {};\n@define-color studio_accent_hover {};\n@define-color studio_warning {};\n",
         accent.hex(),
-        accent.hover_hex()
+        accent.hover_hex(),
+        WARNING_HEX
     );
     for preset in Accent::ALL {
         css.push_str(&format!(
@@ -211,6 +215,8 @@ mod tests {
         assert!(STUDIO_CSS.contains("#8a8a93"));
         assert!(STUDIO_CSS.contains("@studio_accent"));
         assert!(STUDIO_CSS.contains("@studio_accent_hover"));
+        assert!(STUDIO_CSS.contains("@studio_warning"));
+        assert!(accent_css(Accent::default()).contains(WARNING_HEX));
         assert!(
             !STUDIO_CSS.contains("#7dd3fc"),
             "studio.css should use @studio_accent instead of literal #7dd3fc"

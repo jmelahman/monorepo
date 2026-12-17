@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 /// The HTTP API version this app was built for. Bump it with `APIVersion` in
 /// `internal/api/apiversion.go`; a Go test fails until they agree. See
 /// `docs/guide/api-versions.md`.
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 /// `GET /api/version`: the server's build and the API version it speaks.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -244,6 +244,8 @@ pub struct QueueWorker {
     pub slug: String,
     #[serde(default)]
     pub title: String,
+    #[serde(default)]
+    pub harness: String,
     #[serde(default)]
     pub activity: String,
     #[serde(default)]
@@ -537,6 +539,7 @@ impl QueueSummary {
                         ticket_id: sess.ticket_id,
                         slug: ticket.map(|t| t.slug.clone()).unwrap_or_default(),
                         title: ticket.map(|t| t.title.clone()).unwrap_or_default(),
+                        harness: bs.session_harness(sess).unwrap_or_default().to_string(),
                         activity: activity.to_string(),
                         idle_seconds: 0,
                     });
@@ -582,6 +585,386 @@ impl QueueSummary {
             stalled_session: None,
             workers,
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct UsageTokens {
+    #[serde(default)]
+    pub input: i64,
+    #[serde(default)]
+    pub output: i64,
+    #[serde(default)]
+    pub reasoning: i64,
+    #[serde(default)]
+    pub cache_read: i64,
+    #[serde(default)]
+    pub cache_write: i64,
+    #[serde(default)]
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct PlanUsage {
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    #[serde(default)]
+    pub weekly_percent: Option<f64>,
+    #[serde(default)]
+    pub weekly_resets_at: Option<String>,
+    #[serde(default)]
+    pub weekly_reset_text: Option<String>,
+    #[serde(default)]
+    pub session_percent: Option<f64>,
+    #[serde(default)]
+    pub session_resets_at: Option<String>,
+    #[serde(default)]
+    pub session_reset_text: Option<String>,
+    #[serde(default)]
+    pub window_days: Option<i64>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub tokens: Option<UsageTokens>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct HarnessUsage {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub used: i64,
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub plan: Option<PlanUsage>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct UsageWorker {
+    #[serde(default)]
+    pub session_id: i64,
+    #[serde(default)]
+    pub board_id: i64,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub ticket_id: i64,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
+    pub idle_seconds: i64,
+    #[serde(default)]
+    pub running_seconds: i64,
+    #[serde(default)]
+    pub last_output_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct UsageResponse {
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub harnesses: Vec<HarnessUsage>,
+    #[serde(default)]
+    pub workers: Vec<UsageWorker>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageWorkerGroup {
+    pub harness: String,
+    pub label: String,
+    pub workers: Vec<UsageWorker>,
+}
+
+pub fn harness_short_label(id: &str, fallback: &str) -> String {
+    match id {
+        "claude" => "Claude".to_string(),
+        "agy" => "agy".to_string(),
+        "opencode" => "OpenCode".to_string(),
+        _ if !fallback.is_empty() => fallback.to_string(),
+        _ => id.to_string(),
+    }
+}
+
+pub fn format_percent(p: f64) -> String {
+    if (p.fract()).abs() < f64::EPSILON {
+        format!("{p:.0}%")
+    } else {
+        format!("{p:.1}%")
+    }
+}
+
+pub fn format_cost(usd: f64) -> String {
+    format!("${usd:.2}")
+}
+
+pub fn format_tokens(n: i64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+pub fn format_duration(seconds: i64) -> String {
+    let s = seconds.max(0);
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m", s / 60)
+    } else {
+        let h = s / 3600;
+        let m = (s % 3600) / 60;
+        if m > 0 {
+            format!("{h}h {m}m")
+        } else {
+            format!("{h}h")
+        }
+    }
+}
+
+pub fn format_iso_time(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed.len() >= 16 {
+        let date = &trimmed[0..10];
+        let time = &trimmed[11..16];
+        if date.as_bytes()[4] == b'-' && time.as_bytes()[2] == b':' {
+            return format!("{date} {time} UTC");
+        }
+    }
+    trimmed.to_string()
+}
+
+impl PlanUsage {
+    pub fn last_seen_text(&self) -> String {
+        self.last_seen_at
+            .as_deref()
+            .map(format_iso_time)
+            .unwrap_or_default()
+    }
+}
+
+impl HarnessUsage {
+    pub fn warning(&self) -> bool {
+        self.plan.as_ref().is_some_and(|p| {
+            p.weekly_percent.is_some_and(|v| v > 80.0)
+                || p.session_percent.is_some_and(|v| v > 80.0)
+        })
+    }
+
+    pub fn chip_text(&self) -> String {
+        let label = harness_short_label(&self.id, &self.label);
+        let count = match self.limit {
+            Some(limit) => format!("{}/{}", self.used, limit),
+            None => self.used.to_string(),
+        };
+        let mut out = format!("{label} {count}");
+        if let Some(plan) = &self.plan {
+            if let Some(pct) = plan.weekly_percent {
+                out.push_str(&format!(" · {} wk", format_percent(pct)));
+            } else if let Some(pct) = plan.session_percent {
+                out.push_str(&format!(" · {} ses", format_percent(pct)));
+            }
+            if self.id == "opencode" {
+                if let Some(cost) = plan.cost_usd {
+                    out.push_str(&format!(
+                        " · {} {}d",
+                        format_cost(cost),
+                        plan.window_days.unwrap_or(7)
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn tooltip(&self) -> String {
+        let label = if self.label.is_empty() {
+            harness_short_label(&self.id, &self.id)
+        } else {
+            self.label.clone()
+        };
+        let cap = match self.limit {
+            Some(limit) => format!("{}/{}", self.used, limit),
+            None => self.used.to_string(),
+        };
+        let mut lines = vec![format!("{label}: {cap} workers")];
+        if let Some(p) = &self.plan {
+            if let Some(pct) = p.weekly_percent {
+                let reset = p
+                    .weekly_resets_at
+                    .as_deref()
+                    .map(format_iso_time)
+                    .or_else(|| p.weekly_reset_text.clone());
+                let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
+                lines.push(format!("Weekly limit: {}{}", format_percent(pct), reset));
+            }
+            if let Some(pct) = p.session_percent {
+                let reset = p
+                    .session_resets_at
+                    .as_deref()
+                    .map(format_iso_time)
+                    .or_else(|| p.session_reset_text.clone());
+                let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
+                lines.push(format!("Session limit: {}{}", format_percent(pct), reset));
+            }
+            if let Some(cost) = p.cost_usd {
+                let tok = p
+                    .tokens
+                    .as_ref()
+                    .map(|t| {
+                        format!(
+                            " · {} tokens ({} in, {} out)",
+                            format_tokens(t.total),
+                            t.input,
+                            t.output
+                        )
+                    })
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "Last {} days: {}{}",
+                    p.window_days.unwrap_or(7),
+                    format_cost(cost),
+                    tok
+                ));
+            }
+            if let Some(seen) = p.last_seen_at.as_deref() {
+                let source = if p.source.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", p.source)
+                };
+                lines.push(format!("Last seen at {}{}", format_iso_time(seen), source));
+            }
+        } else if self.id == "agy" {
+            lines.push("No local quota exposed; showing workers vs cap.".to_string());
+        }
+        lines.join("\n")
+    }
+}
+
+impl UsageResponse {
+    pub fn compact_summary(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        for h in &self.harnesses {
+            if h.id == "claude" {
+                let pct = h
+                    .plan
+                    .as_ref()
+                    .and_then(|p| p.weekly_percent.or(p.session_percent));
+                if let Some(pct) = pct {
+                    parts.push(format!("Claude {}", format_percent(pct)));
+                }
+            }
+            if h.id == "opencode" {
+                if let Some(cost) = h.plan.as_ref().and_then(|p| p.cost_usd) {
+                    if cost > 0.0 {
+                        parts.push(format!("OpenCode {}", format_cost(cost)));
+                    }
+                }
+            }
+        }
+        parts
+    }
+
+    pub fn worker_groups(&self) -> Vec<UsageWorkerGroup> {
+        let mut groups: Vec<UsageWorkerGroup> = Vec::new();
+        for h in &self.harnesses {
+            let workers: Vec<UsageWorker> = self
+                .workers
+                .iter()
+                .filter(|w| w.harness == h.id)
+                .cloned()
+                .collect();
+            if !workers.is_empty() {
+                groups.push(UsageWorkerGroup {
+                    harness: h.id.clone(),
+                    label: if h.label.is_empty() {
+                        harness_short_label(&h.id, &h.id)
+                    } else {
+                        h.label.clone()
+                    },
+                    workers,
+                });
+            }
+        }
+        for w in &self.workers {
+            let id = if w.harness.is_empty() {
+                "agent".to_string()
+            } else {
+                w.harness.clone()
+            };
+            if groups.iter().any(|g| g.harness == id) {
+                continue;
+            }
+            let workers: Vec<UsageWorker> = self
+                .workers
+                .iter()
+                .filter(|x| {
+                    let xid = if x.harness.is_empty() {
+                        "agent"
+                    } else {
+                        x.harness.as_str()
+                    };
+                    xid == id
+                })
+                .cloned()
+                .collect();
+            groups.push(UsageWorkerGroup {
+                label: harness_short_label(&id, &id),
+                harness: id,
+                workers,
+            });
+        }
+        groups
+    }
+}
+
+impl QueueSummary {
+    pub fn chip_label_with_usage(&self, usage: Option<&UsageResponse>) -> String {
+        let base = self.chip_label();
+        let Some(parts) = usage.map(UsageResponse::compact_summary) else {
+            return base;
+        };
+        if parts.is_empty() {
+            base
+        } else {
+            format!("{base} · {}", parts.join(" · "))
+        }
+    }
+}
+
+pub fn worker_duration_seconds(w: &UsageWorker) -> i64 {
+    if w.activity == "working" {
+        if w.running_seconds > 0 {
+            w.running_seconds
+        } else {
+            w.idle_seconds.max(0)
+        }
+    } else {
+        w.idle_seconds.max(0)
+    }
+}
+
+pub fn activity_label(activity: &str) -> String {
+    match activity {
+        "waiting-for-input" => "waiting".to_string(),
+        "working" | "prompt-blocked" | "exited" => activity.to_string(),
+        "" => "unknown".to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -908,6 +1291,10 @@ impl ApiClient {
     pub async fn board_queue(&self, board_id: i64) -> Result<QueueSummary, String> {
         self.get_json(&format!("/api/boards/{board_id}/queue"))
             .await
+    }
+
+    pub async fn usage(&self) -> Result<UsageResponse, String> {
+        self.get_json("/api/usage").await
     }
 
     pub async fn start_director(&self, board_id: i64) -> Result<DirectorStatus, String> {
@@ -1553,6 +1940,7 @@ mod tests {
                 ticket_id: 42,
                 slug: "fix-auth".to_string(),
                 title: "Fix auth".to_string(),
+                harness: "agy".to_string(),
                 activity: "waiting-for-input".to_string(),
                 idle_seconds: 185,
             }),
@@ -1649,6 +2037,7 @@ mod tests {
                     ticket_id: 101,
                     slug: "t1".to_string(),
                     title: "Ticket 1".to_string(),
+                    harness: "claude".to_string(),
                     activity: "working".to_string(),
                     idle_seconds: 0,
                 },
@@ -1658,6 +2047,7 @@ mod tests {
                     ticket_id: 102,
                     slug: "t2".to_string(),
                     title: "Ticket 2".to_string(),
+                    harness: "claude".to_string(),
                     activity: "working".to_string(),
                     idle_seconds: 0,
                 },
@@ -1742,5 +2132,76 @@ mod tests {
         .expect("parse job");
         assert!(!job.is_active());
         assert_eq!(job_output_path(job.id, 0), "/api/jobs/9/outputs/0");
+    }
+    #[test]
+    fn usage_response_formats_chips_tooltips_and_groups() {
+        let usage: UsageResponse = serde_json::from_str(
+            r#"{
+                "generated_at": "2026-12-16T18:00:00Z",
+                "harnesses": [
+                    {"id": "claude", "label": "Claude Code", "used": 0, "limit": 0,
+                     "plan": {"source": "claude-cache", "weekly_percent": 92.5,
+                              "weekly_resets_at": "2026-12-18T18:00:00Z",
+                              "session_percent": 99, "last_seen_at": "2026-12-16T18:00:00Z"}},
+                    {"id": "agy", "label": "Antigravity CLI", "used": 2, "limit": 2},
+                    {"id": "opencode", "label": "OpenCode", "used": 1, "limit": 4,
+                     "plan": {"source": "opencode-db", "window_days": 7, "cost_usd": 0.42,
+                              "tokens": {"input": 100, "output": 20, "reasoning": 5,
+                                         "cache_read": 1000, "cache_write": 0, "total": 1125},
+                              "last_seen_at": "2026-12-16T17:00:00Z"}}
+                ],
+                "workers": [
+                    {"session_id": 11, "board_id": 7, "project": "agentic-kanban",
+                     "ticket_id": 101, "slug": "fix-usage", "title": "Show usage",
+                     "harness": "claude", "activity": "working",
+                     "idle_seconds": 30, "running_seconds": 125},
+                    {"session_id": 12, "board_id": 7, "project": "agentic-kanban",
+                     "ticket_id": 102, "slug": "waiting", "title": "Waiting task",
+                     "harness": "opencode", "activity": "waiting-for-input",
+                     "idle_seconds": 185}
+                ]
+            }"#,
+        )
+        .expect("parse usage response");
+        assert_eq!(usage.harnesses[0].chip_text(), "Claude 0/0 · 92.5% wk");
+        assert_eq!(usage.harnesses[1].chip_text(), "agy 2/2");
+        assert_eq!(usage.harnesses[2].chip_text(), "OpenCode 1/4 · $0.42 7d");
+        assert!(usage.harnesses[0].warning());
+        assert!(!usage.harnesses[1].warning());
+        assert_eq!(
+            usage.compact_summary(),
+            vec!["Claude 92.5%".to_string(), "OpenCode $0.42".to_string()]
+        );
+        let claude = usage.harnesses[0].tooltip();
+        assert!(claude.contains("Weekly limit: 92.5%"));
+        assert!(claude.contains("2026-12-18 18:00 UTC"));
+        assert!(claude.contains("Last seen at 2026-12-16 18:00 UTC (claude-cache)"));
+        assert!(usage.harnesses[2]
+            .tooltip()
+            .contains("Last 7 days: $0.42 · 1.1k tokens"));
+        assert!(usage.harnesses[1]
+            .tooltip()
+            .contains("No local quota exposed"));
+        let groups = usage.worker_groups();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].harness, "claude");
+        assert_eq!(groups[0].workers.len(), 1);
+        assert_eq!(worker_duration_seconds(&usage.workers[0]), 125);
+        assert_eq!(worker_duration_seconds(&usage.workers[1]), 185);
+        assert_eq!(activity_label("waiting-for-input"), "waiting");
+        assert_eq!(format_duration(3725), "1h 2m");
+        assert_eq!(format_tokens(1500), "1.5k");
+
+        let q = QueueSummary {
+            state: "running".to_string(),
+            running_workers: 2,
+            slots: 2,
+            ..Default::default()
+        };
+        assert_eq!(
+            q.chip_label_with_usage(Some(&usage)),
+            "● RUNNING 2/2 · READY 0 · Claude 92.5% · OpenCode $0.42"
+        );
+        assert_eq!(q.chip_label_with_usage(None), "● RUNNING 2/2 · READY 0");
     }
 }

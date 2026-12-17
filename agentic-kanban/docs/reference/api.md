@@ -286,6 +286,11 @@ Changes the director settings in `.board/board.json`. Body, every field optional
 
 Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle"`: `{ "board_id", "state", "reason", "running_workers", "waiting_workers", "active_workers", "slots", "harness_slots", "ready_count", "doing_count", "director_running", "director_paused", "director_waiting", "stalled_session", "workers" }`. Each worker includes its `"harness"`, and `harness_slots` (when `director.harness_limits` is configured or workers are running) maps each harness ID to `{ "used", "limit" }` (with `limit` omitted when uncapped beyond `max_sessions`).
 
+### `GET /api/usage`
+
+Returns per-harness running workers vs caps plus local plan usage:
+`{ "generated_at", "harnesses": [{ "id", "label", "used", "limit", "plan" }], "workers": [{ "session_id", "board_id", "project", "ticket_id", "slug", "title", "harness", "activity", "idle_seconds", "running_seconds", "last_output_at" }] }`. `used` counts running worker agents across all boards and `limit` is the sum of `director.harness_limits` values for that harness across boards (omitted when no board caps it). `plan` is present when kanban can read local usage without network calls: Claude Code's cached weekly/session percentages and resets (or a last-seen value parsed from worker screens and cached under the data dir) or OpenCode's 7-day cost and tokens from its local SQLite database. Each plan carries `source` and `last_seen_at`. See [Header usage](/guide/usage).
+
 ### `GET /api/boards/{id}/director/brief`, `PUT /api/boards/{id}/director/brief`
 
 Reads or replaces the director's brief, `.board/director.md`. `GET` returns `{ "path", "text", "exists" }`. `PUT` takes `{ "text" }`, writes it with a trailing newline, and returns the same shape. A running director isn't restarted; it reads the brief again when it next looks. `PUT` returns 403 from a worker session or the director.
