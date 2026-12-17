@@ -27,7 +27,7 @@ export type DirectorStandIn = {
 export type StandInOptions = {
   running?: boolean;
   paused?: boolean;
-  agent?: "agy" | "claude";
+  agent?: "agy" | "claude" | "opencode";
 };
 
 export async function standInDirector(
@@ -43,7 +43,7 @@ export async function standInDirector(
   const sent: string[] = [];
   let running = opts.running ?? true;
   let paused = opts.paused ?? false;
-  let agent: "agy" | "claude" = opts.agent ?? "agy";
+  let agent: "agy" | "claude" | "opencode" = opts.agent ?? "agy";
 
   const statusPayload = () => ({
     board_id: boardId,
@@ -75,8 +75,8 @@ export async function standInDirector(
     return route.fulfill({ json: statusPayload() });
   });
   await page.route(`**/api/boards/${boardId}/director/agent`, (route) => {
-    const body = route.request().postDataJSON() as { agent?: "agy" | "claude" } | null;
-    if (body?.agent === "claude" || body?.agent === "agy") {
+    const body = route.request().postDataJSON() as { agent?: "agy" | "claude" | "opencode" } | null;
+    if (body?.agent === "claude" || body?.agent === "agy" || body?.agent === "opencode") {
       agent = body.agent;
     }
     return route.fulfill({ json: statusPayload() });

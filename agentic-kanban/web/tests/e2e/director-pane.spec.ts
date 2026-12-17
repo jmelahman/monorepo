@@ -253,6 +253,10 @@ test.describe("Director pane", () => {
     await expect(studio.director.driverMenu).toBeVisible();
     await studio.director.driverMenu.getByRole("button", { name: "Claude Code" }).click();
     await expect(studio.director.driverChip).toHaveText("Claude Code ▾");
+    await studio.director.driverMenu.getByRole("button", { name: "OpenCode" }).click();
+    await expect(studio.director.driverChip).toHaveText("OpenCode ▾");
+    await studio.director.driverMenu.getByRole("button", { name: "Claude Code" }).click();
+    await expect(studio.director.driverChip).toHaveText("Claude Code ▾");
 
     await studio.director.driverMenu.getByRole("button", { name: "Pause" }).click();
     await expect(studio.director.root).toContainText("Director is paused");

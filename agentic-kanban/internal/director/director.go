@@ -147,17 +147,20 @@ type State struct {
 	// server restart unless Paused.
 	Enabled bool `json:"enabled"`
 	Paused  bool `json:"paused"`
-	// Agent is the harness the director runs on: "agy" (the default) or
-	// "claude". Its state is all files, so either can pick up from the other.
+	// Agent is the harness the director runs on: "agy" (the default),
+	// "claude" or "opencode". Its state is all files, so any of them can
+	// pick up from another.
 	Agent string `json:"agent,omitempty"`
 	// ClaudeSessionID is the director's conversation, resumed on restart.
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
 	// AgyConversationID is its Antigravity conversation, once found.
 	AgyConversationID string `json:"agy_conversation_id,omitempty"`
+	// OpencodeSessionID is its OpenCode session, resumed on restart.
+	OpencodeSessionID string `json:"opencode_session_id,omitempty"`
 }
 
 // Agents are the harnesses a director can run on.
-var Agents = []string{"agy", "claude"}
+var Agents = []string{"agy", "claude", "opencode"}
 
 // agent is the harness the director runs on.
 func (s State) agent() string {
@@ -309,9 +312,10 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 
 // command is the director's argv, resuming its conversation when there is
 // one: Claude Code with the director skill as its system prompt and its
-// allowed tools, or Antigravity, which has no system prompt flag, with the
-// skill ahead of its first prompt. Antigravity approves its own tool calls;
-// the sandbox still lets it write only the board.
+// allowed tools, or Antigravity/OpenCode, which have no system prompt flag,
+// with the skill ahead of their first prompt. Their permissions are approved
+// with their permissive flags; the sandbox still lets them write only the
+// board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
 	plan, err := d.commandPlan(h, st, fb, projects, "")
 	return plan.argv, err
@@ -354,8 +358,25 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		st.AgyConversationID = ""
 		return commandPlan{argv: append(cmd, "-i", brief+"\n\n"+start)}, nil
 	}
+	if h.ID == "opencode" {
+		// OpenCode takes a session id on every launch, and --session creates
+		// the session when it doesn't exist yet, so the id can be chosen at
+		// the fresh start and resumed after a restart. The id must start with
+		// "ses": OpenCode rejects anything else.
+		// See REGRESSIONS.md: "OpenCode director session tracking".
+		if st.OpencodeSessionID != "" && harness.OpencodeSession(st.OpencodeSessionID) != "" {
+			cmd = append(cmd, "--session", st.OpencodeSessionID)
+			if resume != "" {
+				cmd = append(cmd, "--prompt", resume)
+			}
+			return commandPlan{argv: cmd}, nil
+		}
+		st.OpencodeSessionID = "ses_" + strings.ReplaceAll(newUUID(), "-", "")
+		cmd = append(cmd, "--session", st.OpencodeSessionID)
+		return commandPlan{argv: append(cmd, "--prompt", brief+"\n\n"+start)}, nil
+	}
 	if h.ID != "claude" {
-		return commandPlan{}, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
+		return commandPlan{}, fmt.Errorf("the director runs on Claude Code, Antigravity or OpenCode, not %q", h.ID)
 	}
 	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
 		if resume != "" {
@@ -699,16 +720,28 @@ func (d *Director) ScreenSize(boardID int64) ([]byte, uint, uint, error) {
 // Log returns the last n messages of the director's conversation.
 func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	st := d.load(boardID)
-	if st.agent() != "claude" {
+	var (
+		turns []harness.Turn
+		err   error
+	)
+	switch st.agent() {
+	case "claude":
+		path := harness.ClaudeTranscript(st.ClaudeSessionID)
+		if path == "" {
+			return []harness.Turn{}, nil
+		}
+		turns, err = harness.ClaudeTail(path, n)
+	case "opencode":
+		path := harness.OpencodeSession(st.OpencodeSessionID)
+		if path == "" {
+			return []harness.Turn{}, nil
+		}
+		turns, err = harness.OpencodeTail(path, st.OpencodeSessionID, n)
+	default:
 		// Antigravity's conversations aren't a format we read; the UI shows
 		// its terminal instead.
 		return []harness.Turn{}, nil
 	}
-	path := harness.ClaudeTranscript(st.ClaudeSessionID)
-	if path == "" {
-		return []harness.Turn{}, nil
-	}
-	turns, err := harness.ClaudeTail(path, n)
 	if err != nil {
 		return nil, err
 	}
@@ -873,9 +906,12 @@ func (d *Director) findAgy(boardID int64, st *State) {
 
 // transcript is the file of the director's current conversation, or "".
 func (d *Director) transcript(boardID int64, st State) string {
-	if st.agent() == "agy" {
+	switch st.agent() {
+	case "agy":
 		d.findAgy(boardID, &st)
 		return harness.AgyConversation(st.AgyConversationID)
+	case "opencode":
+		return harness.OpencodeSession(st.OpencodeSessionID)
 	}
 	return harness.ClaudeTranscript(st.ClaudeSessionID)
 }

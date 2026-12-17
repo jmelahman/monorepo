@@ -203,7 +203,8 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	if paths.HasRepo {
 		root = paths.RepoPath
 	}
-	cfg := kanbantoml.LoadFrom(root, dir).Sandbox
+	file := kanbantoml.LoadFrom(root, dir)
+	cfg := file.Sandbox
 	if cfg == nil {
 		cfg = &kanbantoml.SandboxSection{}
 	}
@@ -228,6 +229,9 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		if d, err := sandbox.ClaudeConfigDir(home); err == nil {
 			env["CLAUDE_CONFIG_DIR"] = d
 		}
+	}
+	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
+		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
 	}
 	if vars, err := m.store.GetBoardEnvVars(ctx, b.ID); err == nil {
 		maps.Copy(env, vars)

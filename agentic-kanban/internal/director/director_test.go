@@ -1,6 +1,7 @@
 package director
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -346,6 +347,98 @@ func TestCommandLeanContext(t *testing.T) {
 			if strings.Contains(arg, "disableBundledSkills") || strings.Contains(arg, "enabledPlugins") {
 				t.Errorf("lean settings should not be passed to agy: %v", argv)
 			}
+		}
+	})
+}
+
+func TestCommandOpencode(t *testing.T) {
+	d := New(Config{})
+	skill, err := os.ReadFile(filepath.Join("..", "skills", "director-operator", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(strings.TrimPrefix(string(skill), "---\n"), "\n---\n")
+	body = strings.TrimSpace(body)
+
+	t.Run("fresh interactive", func(t *testing.T) {
+		st := State{Agent: "opencode"}
+		fb := &board.Board{Version: board.Version, Name: "Test", Columns: []string{"Backlog"}}
+		argv, err := d.command(harness.Get("opencode"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if !slices.Contains(argv, "--standalone") || !slices.Contains(argv, "--auto") {
+			t.Errorf("opencode director argv missing flags: %v", argv)
+		}
+		if id, ok := flagValue(argv, "--session"); !ok || !strings.HasPrefix(id, "ses_") {
+			t.Errorf("--session = (%q, %v), want a ses_ id in %v", id, ok, argv)
+		} else if st.OpencodeSessionID != id {
+			t.Errorf("saved session id = %q, want %q", st.OpencodeSessionID, id)
+		}
+		prompt, ok := flagValue(argv, "--prompt")
+		if !ok || !strings.Contains(prompt, startPrompt) || !strings.Contains(prompt, "Never start worker sessions") {
+			t.Errorf("--prompt = (%q, %v); want the interactive skill and start prompt", prompt, ok)
+		}
+	})
+
+	t.Run("fresh operator", func(t *testing.T) {
+		st := State{Agent: "opencode"}
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{Mode: board.ModeOperator},
+		}
+		argv, err := d.command(harness.Get("opencode"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		prompt, ok := flagValue(argv, "--prompt")
+		if !ok || !strings.Contains(prompt, operatorStartPrompt) || !strings.Contains(prompt, body) {
+			t.Errorf("operator opencode prompt missing skill or start prompt: %q", prompt)
+		}
+	})
+
+	t.Run("resume", func(t *testing.T) {
+		dataHome := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", dataHome)
+		dbPath := harness.OpencodeDBPath()
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", "file:"+dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`CREATE TABLE session_v2 (id text PRIMARY KEY)`); err != nil {
+			t.Fatal(err)
+		}
+		id := "ses_resume"
+		if _, err := db.Exec(`INSERT INTO session_v2 (id) VALUES (?)`, id); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+
+		fb := &board.Board{Version: board.Version, Name: "Test", Columns: []string{"Backlog"}}
+		st := State{Agent: "opencode", OpencodeSessionID: id}
+		argv, err := d.command(harness.Get("opencode"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if got, ok := flagValue(argv, "--session"); !ok || got != id {
+			t.Errorf("--session = (%q, %v), want %q in %v", got, ok, id, argv)
+		}
+		if slices.Contains(argv, "--prompt") {
+			t.Errorf("interactive resume should not pass --prompt: %v", argv)
+		}
+
+		fb.Director = &board.Director{Mode: board.ModeOperator}
+		argv, err = d.command(harness.Get("opencode"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if got, ok := flagValue(argv, "--prompt"); !ok || got != operatorResumePrompt {
+			t.Errorf("operator resume --prompt = (%q, %v), want %q", got, ok, operatorResumePrompt)
 		}
 	})
 }

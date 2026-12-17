@@ -119,6 +119,7 @@ describe("director dock", () => {
     expect(formatDriverChip("antigravity")).toBe("Antigravity ▾");
     expect(formatDriverChip("")).toBe("Antigravity ▾");
     expect(formatDriverChip(undefined)).toBe("Antigravity ▾");
+    expect(formatDriverChip("opencode")).toBe("OpenCode ▾");
     expect(formatDriverChip("codex")).toBe("codex ▾");
 
     expect(directorAgentLabel("claude")).toBe("claude");
@@ -127,6 +128,7 @@ describe("director dock", () => {
     expect(directorAgentLabel("antigravity")).toBe("agy");
     expect(directorAgentLabel("")).toBe("agy");
     expect(directorAgentLabel(undefined)).toBe("agy");
+    expect(directorAgentLabel("opencode")).toBe("opencode");
     expect(directorAgentLabel("codex")).toBe("codex");
   });
 });

@@ -186,7 +186,7 @@ function BoardDirectorEditor({ boardId, active }: { boardId: number; active: boo
         <span className="text-xs font-medium text-fg">Director harness</span>
         <DirectorAgentSwitch boardId={boardId} />
         <span className="text-xs text-fg-muted">
-          Either harness picks up where the other left off: the board, roadmap and brief are files.
+          Any harness picks up where another left off: the board, roadmap and brief are files.
         </span>
       </div>
 
@@ -238,7 +238,7 @@ function BoardDirectorEditor({ boardId, active }: { boardId: number; active: boo
               onChange={(e) => setAutocompactTokens(Math.max(100000, Number(e.target.value)))}
             />
             <span className="text-xs text-fg-muted">
-              Claude Code only. Antigravity has no auto-compact limit. Saved to{" "}
+              Claude Code only. Antigravity and OpenCode have no auto-compact limit. Saved to{" "}
               <span className="font-mono">.board/board.json</span>; takes effect on next director
               start.
             </span>

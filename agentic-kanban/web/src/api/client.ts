@@ -190,7 +190,7 @@ export function formatApiError(err: unknown): string {
 export const PUSH_EVENTS = ["awaiting_perm", "finished", "error"] as const;
 export type PushEvent = (typeof PUSH_EVENTS)[number];
 
-export type DirectorAgent = "claude" | "agy";
+export type DirectorAgent = "claude" | "agy" | "opencode";
 
 // DirectorAct is something the director may be kept from doing on its own
 // (board.json director.forbid): starting and stopping workers, submitting
@@ -227,7 +227,7 @@ export type DirectorStatus = {
   enabled: boolean;
   paused: boolean;
   running: boolean;
-  // agent is the harness it runs on: "agy" (the default) or "claude".
+  // agent is the harness it runs on: "agy" (the default), "claude" or "opencode".
   agent?: DirectorAgent;
   claude_session_id?: string;
   root?: string;

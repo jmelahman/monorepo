@@ -25,6 +25,7 @@ import {
 const DRIVERS: { id: DirectorAgent; label: string }[] = [
   { id: "claude", label: "Claude Code" },
   { id: "agy", label: "Antigravity" },
+  { id: "opencode", label: "OpenCode" },
 ];
 
 // DirectorSettings is Settings → Director, native's director_prefs.rs. Every
@@ -115,7 +116,7 @@ export function DirectorSettings({
           ))}
         </div>
         <Note>
-          Either picks up where the other left off: the board, roadmap and brief are files.
+          Any of them picks up where another left off: the board, roadmap and brief are files.
         </Note>
       </Group>
 
@@ -421,8 +422,8 @@ function AutocompactField({
         className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
       />
       <div className="text-[12px] text-fg-muted">
-        Claude Code only. Antigravity has no auto-compact limit. Takes effect on the next director
-        start.
+        Claude Code only. Antigravity and OpenCode have no auto-compact limit. Takes effect on the
+        next director start.
       </div>
     </div>
   );

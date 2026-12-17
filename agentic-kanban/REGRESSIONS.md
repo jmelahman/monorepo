@@ -374,3 +374,13 @@ is internal and kept out of the published `docs/` site.
   `~/.local/state/opencode`.
 - OpenCode loads a plugin only from a package directory: a lone `.js` path in
   `plugins` is dropped with "configured plugin path must be a directory".
+- OpenCode `--session` IDs must start with `ses`; anything else is rejected with
+  `Expected a string starting with "ses"`. Director ids are generated as
+  `ses_<uuid without hyphens>`.
+
+### OpenCode director session tracking
+
+- The director chooses its own OpenCode session id (`--session ses_...`), so
+  `State.OpencodeSessionID` can resume it across restarts and `director log`
+  can read its messages from OpenCode's SQLite database. See REGRESSIONS.md:
+  "OpenCode workers must run --standalone".

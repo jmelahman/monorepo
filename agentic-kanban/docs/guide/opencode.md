@@ -1,6 +1,6 @@
-# OpenCode workers
+# OpenCode
 
-Kanban can run [OpenCode](https://opencode.ai) as a worker harness (`opencode`). By default it runs DeepSeek through the OpenCode Go subscription. That costs far less than Claude Code, so the director can hand OpenCode the trivial tickets, such as a typo, a one-line config change or a rename, and keep Claude or Antigravity for the rest.
+Kanban can run [OpenCode](https://opencode.ai) as a worker harness (`opencode`) and as the board's director. By default it runs DeepSeek through the OpenCode Go subscription. That costs far less than Claude Code, so the director can hand OpenCode the trivial tickets, such as a typo, a one-line config change or a rename, and keep Claude or Antigravity for the rest.
 
 ## Setup
 
@@ -20,7 +20,7 @@ Kanban starts `opencode --standalone --auto --prompt "<brief>"`:
 
 A small plugin, written to `~/.cache/kanban/opencode-plugin`, reports the worker's turns and permission prompts to `POST /api/sessions/{id}/activity`. The director therefore hears `finished` and `waiting` from an OpenCode worker just as it does from the other harnesses.
 
-OpenCode workers don't write commit messages for the **Commit** button, and they don't resume a previous conversation: each start is fresh.
+OpenCode workers don't write commit messages for the **Commit** button, and they don't resume a previous conversation: each start is fresh. An OpenCode director does resume: Kanban gives it a `ses_` session ID with `--session` and reuses it across restarts. Pick OpenCode for the director with the driver chip in the director pane or **Settings → director**.
 
 ## Review before landing
 

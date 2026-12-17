@@ -97,13 +97,15 @@ export function clampTicketSidebarWidth(width: number, available: number): numbe
 export const DIRECTOR_DRIVERS = [
   { id: "claude", label: "Claude Code" },
   { id: "agy", label: "Antigravity" },
+  { id: "opencode", label: "OpenCode" },
 ] as const;
 
-// directorAgentLabel normalizes the raw director agent identifier ("claude" or "agy").
+// directorAgentLabel normalizes the raw director agent identifier ("claude", "agy" or "opencode").
 export function directorAgentLabel(agent: string | null | undefined): string {
   const lower = (agent ?? "").trim().toLowerCase();
   if (lower === "claude" || lower === "claude-code") return "claude";
   if (lower === "agy" || lower === "antigravity" || lower === "") return "agy";
+  if (lower === "opencode" || lower === "open-code") return "opencode";
   return lower;
 }
 
@@ -113,6 +115,7 @@ export function formatDriverChip(agent: string | null | undefined): string {
   const lower = trimmed.toLowerCase();
   if (lower === "claude" || lower === "claude-code") return "Claude Code ▾";
   if (lower === "agy" || lower === "antigravity" || lower === "") return "Antigravity ▾";
+  if (lower === "opencode" || lower === "open-code") return "OpenCode ▾";
   return `${trimmed} ▾`;
 }
 

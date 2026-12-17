@@ -286,7 +286,7 @@ Starts the director, or stops it. Stopping with `pause=true` keeps it on, to res
 
 ### `POST /api/boards/{id}/director/agent`
 
-Switches the harness the director runs on. Body: `{ "agent": "claude" | "agy" }`. A running director restarts on the new one. Returns the status.
+Switches the harness the director runs on. Body: `{ "agent": "claude" | "agy" | "opencode" }`. A running director restarts on the new one. Returns the status.
 
 ### `PATCH /api/boards/{id}/director/limits`
 

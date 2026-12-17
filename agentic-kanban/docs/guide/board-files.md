@@ -48,10 +48,10 @@ Boards with no repo, such as the error reports board, have no files.
 | `director.max_sessions` | How many worker agents can run on the board at once. Default `2`. `kanban session run` past it fails with 429. Starting a session another way isn't counted against it. |
 | `director.harness_limits` | Optional per-harness worker caps, keyed by harness ID (e.g. `{"claude": 0, "agy": 2, "opencode": 4}`). Values must be `>= 0`; `0` allows none; unlisted harnesses are bounded only by `max_sessions`. |
 | `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own) and lab runs. Default `6`. Past it the job is refused with 429. |
-| `director.lean_context` | Trim the Claude director's fixed context: no MCP servers or claude.ai connectors, no bundled skills, no plugins enabled in the user/project Claude settings, and only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools. User/project settings stay loaded, so the model, env and permissions still apply. Default `true`; set `false` to restore Claude Code's normal configuration. Ignored by Antigravity. See [Budgets](/guide/director#budgets). |
+| `director.lean_context` | Trim the Claude director's fixed context: no MCP servers or claude.ai connectors, no bundled skills, no plugins enabled in the user/project Claude settings, and only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools. User/project settings stay loaded, so the model, env and permissions still apply. Default `true`; set `false` to restore Claude Code's normal configuration. Ignored by Antigravity and OpenCode. See [Budgets](/guide/director#budgets). |
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 | `director.auto_review` | Optional first-pass peer review before notifying the director: `{ "enabled", "for": ["opencode"], "reviewer": "opencode", "max_rounds": 2 }`. `enabled` defaults to `false`, `reviewer` to `"opencode"`, and `max_rounds` to `2`. See [Budgets](/guide/director#budgets). |
-| `director.autocompact_tokens` | Claude Code's `--autocompact` window in tokens. Default `200000`, minimum `100000`. Ignored by Antigravity. |
+| `director.autocompact_tokens` | Claude Code's `--autocompact` window in tokens. Default `200000`, minimum `100000`. Ignored by Antigravity and OpenCode. |
 
 A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
 
