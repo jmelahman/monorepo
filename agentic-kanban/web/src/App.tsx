@@ -18,10 +18,10 @@ import { CreateBoardModal } from "@/components/CreateBoardForm";
 import { DirectorDrawer } from "@/components/DirectorDrawer";
 import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
-import { LabsView } from "@/components/LabsView";
+import { LabsView, type BoardLab } from "@/components/LabsView";
 import { Overview } from "@/components/Overview/Overview";
 import { PhoneStudio } from "@/components/PhoneStudio";
-import { ProgressView } from "@/components/ProgressView";
+import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
 import { Studio, type RevealRequest } from "@/components/Studio";
 import { queueTarget, type MainView } from "@/components/studio/shell";
 import { TopBar } from "@/components/studio/TopBar";
@@ -178,6 +178,29 @@ export default function App() {
     return out;
   }, [projectBoards, labsQueries, progressQueries, activeProjectFilter]);
 
+  // Progress and Labs span every visible project board (already filtered by
+  // the top-bar project selector), not just the first one.
+  const allProgressStills = useMemo<BoardProgressStill[]>(
+    () =>
+      progressBoards.flatMap(({ board, stills }) =>
+        stills.map((still) => ({ boardId: board.id, still })),
+      ),
+    [progressBoards],
+  );
+
+  const allLabs = useMemo<BoardLab[]>(
+    () =>
+      labsBoards.flatMap(({ board, labs, stills }) =>
+        labs.map((lab) => ({
+          boardId: board.id,
+          boardLabel: projectLabel(board, director),
+          lab,
+          progressStills: stills,
+        })),
+      ),
+    [labsBoards, director],
+  );
+
   const projectOptions = useMemo(
     () => projectBoards.map((b) => ({ id: String(b.id), label: projectLabel(b, director) })),
     [projectBoards, director],
@@ -331,18 +354,11 @@ export default function App() {
           />
         ) : effectiveView === "progress" ? (
           <div className="h-full overflow-y-auto">
-            <ProgressView
-              boardId={progressBoards[0]?.board.id ?? null}
-              stills={progressBoards[0]?.stills ?? []}
-            />
+            <ProgressView stills={allProgressStills} />
           </div>
         ) : effectiveView === "labs" ? (
           <div className="h-full overflow-y-auto">
-            <LabsView
-              boardId={labsBoards[0]?.board.id ?? null}
-              labs={labsBoards[0]?.labs ?? []}
-              progressStills={labsBoards[0]?.stills ?? []}
-            />
+            <LabsView labs={allLabs} />
           </div>
         ) : effectiveView === "overview" ? (
           <Overview />

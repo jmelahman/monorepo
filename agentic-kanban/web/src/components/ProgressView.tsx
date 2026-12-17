@@ -1,40 +1,76 @@
 import { useMemo, useState } from "react";
 import { attachmentUrl, type ProgressStill } from "@/api/client";
 
-function formatShortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-type CaptionGroup = {
-  key: string;
-  label: string;
-  items: ProgressStill[];
+export type BoardProgressStill = {
+  boardId: number;
+  still: ProgressStill;
 };
 
-function groupByCaption(stills: ProgressStill[]): CaptionGroup[] {
+export function formatShortDate(iso: string): string {
+  const datePart = iso.split("T")[0]?.trim() ?? "";
+  const [year, month, day] = datePart.split("-");
+  const monthIdx = Number(month) - 1;
+  const dayNum = Number(day);
+  if (
+    !year ||
+    !month ||
+    !day ||
+    !Number.isInteger(monthIdx) ||
+    monthIdx < 0 ||
+    monthIdx > 11 ||
+    !Number.isFinite(dayNum)
+  ) {
+    return "";
+  }
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  return `${months[monthIdx]} ${dayNum}, ${year}`;
+}
+
+export function versionLabel(still: ProgressStill, idx: number): string {
+  const trimmed = still.group?.trim();
+  return trimmed ? trimmed : `v${idx + 1}`;
+}
+
+export type CaptionGroup = {
+  key: string;
+  label: string;
+  items: BoardProgressStill[];
+};
+
+export function groupByCaption(stills: BoardProgressStill[]): CaptionGroup[] {
   const map = new Map<string, CaptionGroup>();
-  for (const s of stills) {
-    const key = s.caption.trim().toLowerCase();
+  for (const item of stills) {
+    const label = item.still.caption.trim();
+    const key = label.toLowerCase();
     if (!key) continue;
     const existing = map.get(key);
     if (existing) {
-      existing.items.push(s);
+      existing.items.push(item);
     } else {
-      map.set(key, { key, label: s.caption.trim(), items: [s] });
+      map.set(key, { key, label, items: [item] });
     }
   }
   return [...map.values()];
 }
 
 export function ProgressView({
-  boardId,
   stills,
   currentSlug,
 }: {
-  boardId: number | null;
-  stills: ProgressStill[];
+  stills: BoardProgressStill[];
   currentSlug?: string;
 }) {
   const groups = useMemo(() => groupByCaption(stills), [stills]);
@@ -43,7 +79,7 @@ export function ProgressView({
 
   const defaultKey = useMemo(() => {
     if (currentSlug) {
-      const match = groups.find((g) => g.items.some((i) => i.slug === currentSlug));
+      const match = groups.find((g) => g.items.some((i) => i.still.slug === currentSlug));
       if (match) return match.key;
     }
     return groups[0]?.key ?? "";
@@ -52,7 +88,7 @@ export function ProgressView({
   const activeKey = chosenKey && groups.some((g) => g.key === chosenKey) ? chosenKey : defaultKey;
   const activeGroup = groups.find((g) => g.key === activeKey) ?? null;
 
-  if (boardId == null || !activeGroup || activeGroup.items.length === 0) {
+  if (!activeGroup || activeGroup.items.length === 0) {
     return (
       <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
         <div className="w-full max-w-xl space-y-3 font-mono text-[13px] leading-relaxed text-fg-dim">
@@ -79,7 +115,12 @@ export function ProgressView({
       ? selectedVersionIdx
       : items.length - 1;
   const chosen = items[versionIdx];
-  const chosenName = chosen.group || `v${versionIdx + 1}`;
+  const chosenName = versionLabel(chosen.still, versionIdx);
+  const formattedDate = formatShortDate(chosen.still.added);
+
+  const selectVersion = (idx: number) => {
+    setSelectedVersionIdx(Math.max(0, Math.min(items.length - 1, idx)));
+  };
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto bg-bg px-7 py-6">
@@ -105,38 +146,83 @@ export function ProgressView({
         )}
       </div>
 
-      <div className="flex items-start gap-5">
-        <div className="relative aspect-video w-[72%] shrink-0 overflow-hidden border border-border bg-bg">
+      <div className="flex flex-wrap items-start gap-5">
+        <div className="relative aspect-video min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-bg">
           <img
-            src={attachmentUrl(boardId, chosen.slug, chosen.index)}
-            alt={`${chosen.caption} (${chosenName})`}
+            src={attachmentUrl(chosen.boardId, chosen.still.slug, chosen.still.index)}
+            alt={`${chosen.still.caption} (${chosenName})`}
             className="h-full w-full object-cover"
           />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
             {chosenName}
           </div>
         </div>
 
-        <div className="min-w-0 flex-1 pt-1">
+        <div className="ml-auto w-[280px] shrink-0 pt-1">
           <div className="font-mono text-[13px] text-fg-muted">{chosenName}</div>
-          <div className="mt-1 text-[18px] text-fg">{chosen.title}</div>
-          {chosen.added && (
-            <div className="mt-2 font-mono text-[12px] text-fg-dim">
-              {formatShortDate(chosen.added)}
+          <div className="mt-1 text-[18px] leading-snug text-fg">{chosen.still.title}</div>
+          {formattedDate && (
+            <div className="mt-2 font-mono text-[12px] text-fg-dim">{formattedDate}</div>
+          )}
+          {chosen.still.slug && (
+            <div className="mt-1 break-all font-mono text-[12px] text-fg-dim">
+              {chosen.still.slug}
+            </div>
+          )}
+          {items.length > 1 && (
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => selectVersion(versionIdx - 1)}
+                disabled={versionIdx <= 0}
+                className="h-7 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50"
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                onClick={() => selectVersion(versionIdx + 1)}
+                disabled={versionIdx + 1 >= items.length}
+                className="h-7 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50"
+              >
+                Next →
+              </button>
             </div>
           )}
         </div>
       </div>
 
-      <div className="grid w-[72%] grid-cols-5 gap-2.5">
+      {items.length > 1 && (
+        <div className="flex items-center gap-3">
+          <span className="shrink-0 pt-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-fg-muted">
+            Timeline
+          </span>
+          <input
+            type="range"
+            aria-label="Timeline"
+            min={0}
+            max={items.length - 1}
+            step={1}
+            value={versionIdx}
+            onChange={(e) => selectVersion(Number(e.target.value))}
+            className="h-1 min-w-0 flex-1 cursor-pointer [accent-color:var(--color-fg)]"
+          />
+          <span className="shrink-0 font-mono text-[12px] text-fg-dim">
+            {versionIdx + 1} / {items.length}
+          </span>
+        </div>
+      )}
+
+      <div className="grid w-full grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-5">
         {items.map((item, idx) => {
           const isCur = idx === versionIdx;
-          const vName = item.group || `v${idx + 1}`;
+          const vName = versionLabel(item.still, idx);
           return (
             <button
-              key={`${item.slug}-${item.index}-${item.added}`}
+              key={`${item.boardId}-${item.still.slug}-${item.still.index}-${item.still.added}`}
               type="button"
-              onClick={() => setSelectedVersionIdx(idx)}
+              onClick={() => selectVersion(idx)}
+              title={`${vName} — ${item.still.title}`}
               aria-current={isCur ? "true" : undefined}
               className={`border bg-transparent p-0 text-left ${
                 isCur
@@ -146,8 +232,8 @@ export function ProgressView({
             >
               <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
                 <img
-                  src={attachmentUrl(boardId, item.slug, item.index)}
-                  alt={`${item.caption} (${vName})`}
+                  src={attachmentUrl(item.boardId, item.still.slug, item.still.index)}
+                  alt={`${item.still.caption} (${vName})`}
                   loading="lazy"
                   className="h-full w-full object-cover"
                 />
