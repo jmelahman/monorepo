@@ -176,15 +176,24 @@ hand off to an already running one.
 
 ## Keyboard Shortcuts
 
+Settings → **Shortcuts** lists the same table read-only; the bindings match the
+web app's defaults. Bare-letter shortcuts (`N`, `B`, `A`) only fire when focus is
+not inside a terminal, text entry or text view.
+
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Shift+P` | Open Settings on its last tab (server URL, director, terminal colors and font, appearance) |
-| `Ctrl+Shift+R` | Refresh / reconnect |
-| `Ctrl+Shift+B` | Toggle Board view / Sidebar + ticket view |
-| `Ctrl+Shift+D` | Hide / show the director |
-| `Ctrl+Shift+F` | Fullscreen / restore the director |
-| `Ctrl+Shift+W` | Close selected ticket pane |
-| `Esc` | Close the ticket sidebar (when focus is not inside a terminal) |
+| `Ctrl+Alt+PageDown` | Next tab |
+| `Ctrl+Alt+PageUp` | Previous tab |
+| `Ctrl+Shift+F` | Toggle director fullscreen |
+| `Ctrl+Shift+D` | Hide or show the director |
+| `Ctrl+Shift+B` | Switch between Board and Ticket |
+| `Ctrl+Shift+W` | Close the open ticket |
+| `Ctrl+Shift+R` | Refresh everything from the server |
+| `Ctrl+Shift+P` | Open Settings on its last tab (server URL, director, terminal colors and font, appearance, shortcuts) |
+| `B` | New board |
+| `N` | New ticket |
+| `A` | Archive ticket |
+| `Esc` | Close the ticket sidebar or dialog (sidebar only when focus is not inside a terminal) |
 | `Ctrl+Shift+C` | Copy terminal selection to clipboard |
 | `Ctrl+C` | Copy terminal selection to clipboard (or send `SIGINT` when nothing is selected) |
 | `Ctrl+Shift+V` | Paste from clipboard into terminal |
@@ -264,4 +273,6 @@ committing. PNGs are git-ignored by default, so add them with `git add -f`.
 - `src/ui/dialogs.rs` — Setup, offline, placeholder, and Settings views.
 - `src/ui/director_prefs.rs` — the Settings overlay's Director section and the brief editor.
 - `src/ui/terminal_prefs.rs` — the Settings overlay's Terminal section.
+- `src/shortcuts.rs` — the shared shortcut action table (Settings, accels, README).
+- `src/ui/form_modal.rs` — the new-ticket / new-board forms behind `N` and `B`.
 - `src/theme.rs`, `src/studio.css` — Studio black flat theme.

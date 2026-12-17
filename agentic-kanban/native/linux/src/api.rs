@@ -1419,9 +1419,64 @@ impl ApiClient {
         self.get_json("/api/boards").await
     }
 
+    /// Creates a board: `POST /api/boards`.
+    pub async fn create_board(
+        &self,
+        name: &str,
+        repo_path: &str,
+        project_dir: &str,
+    ) -> Result<Board, String> {
+        self.send_json(
+            reqwest::Method::POST,
+            "/api/boards",
+            &serde_json::json!({
+                "name": name,
+                "repo_path": repo_path,
+                "project_dir": project_dir,
+            }),
+        )
+        .await
+    }
+
     pub async fn board_state(&self, board_id: i64) -> Result<BoardState, String> {
         self.get_json(&format!("/api/boards/{board_id}/state"))
             .await
+    }
+
+    /// Creates a ticket in a column: `POST /api/boards/{id}/tickets`.
+    pub async fn create_ticket(
+        &self,
+        board_id: i64,
+        column_id: i64,
+        title: &str,
+    ) -> Result<Ticket, String> {
+        self.send_json(
+            reqwest::Method::POST,
+            &format!("/api/boards/{board_id}/tickets"),
+            &serde_json::json!({
+                "column_id": column_id,
+                "title": title,
+            }),
+        )
+        .await
+    }
+
+    /// Archives a ticket: `POST /api/tickets/{id}/archive`.
+    pub async fn archive_ticket(&self, ticket_id: i64) -> Result<(), String> {
+        let path = format!("/api/tickets/{ticket_id}/archive");
+        let resp = self
+            .http
+            .post(self.url(&path))
+            .send()
+            .await
+            .map_err(|e| format!("POST {path}: {e}"))?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            let body = resp.text().await.unwrap_or_default();
+            Err(format!("HTTP {status}: {body}"))
+        }
     }
 
     pub async fn director_status(&self, board_id: i64) -> Result<DirectorStatus, String> {

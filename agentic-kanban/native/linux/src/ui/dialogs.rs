@@ -11,14 +11,16 @@ pub enum SettingsTab {
     Director,
     Terminal,
     Appearance,
+    Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 4] = [
+    pub const ALL: [SettingsTab; 5] = [
         SettingsTab::Server,
         SettingsTab::Director,
         SettingsTab::Terminal,
         SettingsTab::Appearance,
+        SettingsTab::Shortcuts,
     ];
 
     pub fn label(self) -> &'static str {
@@ -27,6 +29,7 @@ impl SettingsTab {
             SettingsTab::Director => "DIRECTOR",
             SettingsTab::Terminal => "TERMINAL",
             SettingsTab::Appearance => "APPEARANCE",
+            SettingsTab::Shortcuts => "SHORTCUTS",
         }
     }
 }
@@ -327,6 +330,55 @@ impl SettingsOverlay {
     }
 }
 
+/// Fills the read-only Shortcuts page from the shared action table.
+fn build_shortcuts_section(container: &gtk4::Box) {
+    let intro = gtk4::Label::builder()
+        .label("Read-only for now; shortcuts use the web app's default bindings.")
+        .css_classes(["text-dim", "settings-row-title"])
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .build();
+    container.append(&intro);
+
+    for (group, actions) in crate::shortcuts::grouped_actions() {
+        let section = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(4)
+            .build();
+        let heading = gtk4::Label::builder()
+            .label(group.to_uppercase())
+            .css_classes(["section-label"])
+            .halign(gtk4::Align::Start)
+            .build();
+        section.append(&heading);
+        for action in actions {
+            let row = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(12)
+                .css_classes(["settings-row"])
+                .build();
+            let label = gtk4::Label::builder()
+                .label(action.label)
+                .css_classes(["settings-row-title"])
+                .halign(gtk4::Align::Start)
+                .hexpand(true)
+                .wrap(true)
+                .xalign(0.0)
+                .build();
+            let binding = gtk4::Label::builder()
+                .label(action.binding.label())
+                .css_classes(["shortcut-binding", "mono"])
+                .halign(gtk4::Align::End)
+                .valign(gtk4::Align::Center)
+                .build();
+            row.append(&label);
+            row.append(&binding);
+            section.append(&row);
+        }
+        container.append(&section);
+    }
+}
+
 pub fn build_settings_overlay() -> SettingsOverlay {
     let backdrop = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -469,6 +521,12 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .spacing(10)
         .build();
 
+    let shortcuts_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(10)
+        .build();
+    build_shortcuts_section(&shortcuts_box);
+
     let make_page = |child: &gtk4::Box, visible: bool| {
         let page = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -483,11 +541,13 @@ pub fn build_settings_overlay() -> SettingsOverlay {
     let director_page = make_page(&director_box, false);
     let terminal_page = make_page(&terminal_box, false);
     let appearance_page = make_page(&appearance_box, false);
+    let shortcuts_page = make_page(&shortcuts_box, false);
     let pages = vec![
         (SettingsTab::Server, server_page),
         (SettingsTab::Director, director_page),
         (SettingsTab::Terminal, terminal_page),
         (SettingsTab::Appearance, appearance_page),
+        (SettingsTab::Shortcuts, shortcuts_page),
     ];
 
     let body = gtk4::Box::builder()

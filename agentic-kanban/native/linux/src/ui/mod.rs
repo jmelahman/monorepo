@@ -2,6 +2,7 @@ mod board;
 mod dialogs;
 mod director;
 mod director_prefs;
+mod form_modal;
 mod labs;
 mod overview;
 mod progress;
@@ -18,6 +19,7 @@ use crate::api::{
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board, project_boards_for};
+use crate::shortcuts;
 use board::{build_board_view, BoardViewWidgets};
 use dialogs::{
     build_api_version_banner, build_offline_page, build_settings_overlay, build_setup_page,
@@ -27,6 +29,7 @@ use director::{
     build_director_pane, clamp_director_height, DirectorWidgets, DIRECTOR_DEFAULT_HEIGHT,
 };
 use director_prefs::{build_brief_editor, BriefEditor, DirectorPrefs};
+use form_modal::{build_form_modal, FieldSpec, FormModal};
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -47,6 +50,14 @@ use widgets::{set_active, studio_dropdown, underline_tabs};
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
 /// Below this window width the header status chip uses its compact label.
 const QUEUE_CHIP_COMPACT_WIDTH: i32 = 1100;
+
+/// Modifiers that participate in shortcut matching (lock keys ignored).
+const SHORTCUT_MODIFIERS: gdk::ModifierType = gdk::ModifierType::CONTROL_MASK
+    .union(gdk::ModifierType::SHIFT_MASK)
+    .union(gdk::ModifierType::ALT_MASK)
+    .union(gdk::ModifierType::SUPER_MASK)
+    .union(gdk::ModifierType::HYPER_MASK)
+    .union(gdk::ModifierType::META_MASK);
 
 /// Default width of the ticket sidebar docked over the Board view.
 pub(super) const TICKET_SIDEBAR_DEFAULT_WIDTH: i32 = 560;
@@ -272,6 +283,33 @@ pub(super) enum TicketTab {
     Info,
 }
 
+impl TicketTab {
+    /// Tab order in the ticket header, used when cycling tabs.
+    pub const ALL: [TicketTab; 5] = [
+        TicketTab::Agent,
+        TicketTab::Terminal,
+        TicketTab::Diff,
+        TicketTab::Tasks,
+        TicketTab::Info,
+    ];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+
+    pub(super) fn stepped(self, delta: i32) -> Self {
+        let len = Self::ALL.len() as i32;
+        let next = (self.index() as i32 + delta).rem_euclid(len) as usize;
+        Self::ALL[next]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormModalKind {
+    NewTicket,
+    NewBoard,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DirectorTab {
     /// The director agent's terminal.
@@ -385,6 +423,8 @@ pub struct StudioWindow {
     /// The Settings overlay's Director section, once built.
     director_prefs: OnceCell<DirectorPrefs>,
     brief_editor: BriefEditor,
+    form_modal: FormModal,
+    form_modal_kind: Cell<FormModalKind>,
 
     // Studio shell: main section (board with floating ticket sidebar, or
     // overview + ticket) over the director.
@@ -675,6 +715,8 @@ impl StudioWindow {
         overlay.add_overlay(&settings.backdrop);
         let brief_editor = build_brief_editor();
         overlay.add_overlay(&brief_editor.backdrop);
+        let form_modal = build_form_modal();
+        overlay.add_overlay(&form_modal.backdrop);
         overlay.add_css_class("studio-root");
 
         window.set_child(Some(&overlay));
@@ -744,6 +786,8 @@ impl StudioWindow {
             settings,
             director_prefs: OnceCell::new(),
             brief_editor,
+            form_modal,
+            form_modal_kind: Cell::new(FormModalKind::NewTicket),
             main_overlay,
             main_left_stack,
             sidebar_root,
@@ -1622,7 +1666,6 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_prefs);
-        app.set_accels_for_action("win.preferences", &["<Ctrl><Shift>P"]);
 
         // Close selected ticket: Ctrl+Shift+W
         let act_close = gio::SimpleAction::new("close-ticket", None);
@@ -1635,7 +1678,6 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_close);
-        app.set_accels_for_action("win.close-ticket", &["<Ctrl><Shift>W"]);
 
         // Refresh / reconnect: Ctrl+Shift+R
         let act_refresh = gio::SimpleAction::new("refresh", None);
@@ -1648,7 +1690,6 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_refresh);
-        app.set_accels_for_action("win.refresh", &["<Ctrl><Shift>R"]);
 
         // Open in browser
         let act_browser = gio::SimpleAction::new("open-browser", None);
@@ -1675,7 +1716,6 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_view);
-        app.set_accels_for_action("win.toggle-main-view", &["<Ctrl><Shift>B"]);
 
         // Hide / show the director: Ctrl+Shift+D
         let act_director = gio::SimpleAction::new("toggle-director", None);
@@ -1689,7 +1729,6 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_director);
-        app.set_accels_for_action("win.toggle-director", &["<Ctrl><Shift>D"]);
 
         // Fullscreen / restore the director: Ctrl+Shift+F
         let act_director_fs = gio::SimpleAction::new("toggle-director-fullscreen", None);
@@ -1704,50 +1743,144 @@ impl StudioWindow {
             });
         }
         self.window.add_action(&act_director_fs);
-        app.set_accels_for_action("win.toggle-director-fullscreen", &["<Ctrl><Shift>F"]);
+
+        // Next / previous ticket tab: Ctrl+Alt+PageDown / PageUp
+        let act_next_tab = gio::SimpleAction::new("next-tab", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_next_tab.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    s.cycle_ticket_tab(1);
+                }
+            });
+        }
+        self.window.add_action(&act_next_tab);
+
+        let act_prev_tab = gio::SimpleAction::new("prev-tab", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_prev_tab.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    s.cycle_ticket_tab(-1);
+                }
+            });
+        }
+        self.window.add_action(&act_prev_tab);
+
+        // New ticket: N (bare key; guarded by the key controller)
+        let act_new_ticket = gio::SimpleAction::new("new-ticket", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_new_ticket.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_new_ticket_modal();
+                }
+            });
+        }
+        self.window.add_action(&act_new_ticket);
+
+        // New board: B (bare key; guarded by the key controller)
+        let act_new_board = gio::SimpleAction::new("new-board", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_new_board.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_new_board_modal();
+                }
+            });
+        }
+        self.window.add_action(&act_new_board);
+
+        // Archive the open ticket: A (bare key; guarded by the key controller)
+        let act_archive = gio::SimpleAction::new("archive-ticket", None);
+        {
+            let weak = Rc::downgrade(self);
+            act_archive.connect_activate(move |_, _| {
+                if let Some(s) = weak.upgrade() {
+                    s.archive_selected_ticket();
+                }
+            });
+        }
+        self.window.add_action(&act_archive);
+
+        // Register every non-bare accelerator from the shared action table so
+        // the Settings list and real bindings cannot drift.
+        for shortcut in &shortcuts::ACTIONS {
+            let Some(action) = shortcut.action else {
+                continue;
+            };
+            if shortcut.binding.is_bare() {
+                continue;
+            }
+            let accel = shortcut.binding.gtk_accel();
+            app.set_accels_for_action(&format!("win.{action}"), &[accel.as_str()]);
+        }
     }
 
     fn wire_signals(self: &Rc<Self>, setup: SetupWidgets) {
-        // Escape closes settings overlay
+        // Escape closes dialogs/settings; bare-letter shortcuts come from the
+        // shared action table and only fire outside terminals and text fields.
         let key_ctrl = gtk4::EventControllerKey::new();
         {
             let weak = Rc::downgrade(self);
-            key_ctrl.connect_key_pressed(move |_, key, _, _| {
+            key_ctrl.connect_key_pressed(move |_, key, _, state| {
+                let Some(s) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
                 if key == gdk::Key::Escape {
-                    if let Some(s) = weak.upgrade() {
-                        if s.brief_editor_open() {
-                            s.close_brief_editor();
-                            return glib::Propagation::Stop;
-                        }
-                        if s.settings.backdrop.is_visible() {
-                            s.hide_settings();
-                            return glib::Propagation::Stop;
-                        }
-                        let sidebar_open = {
-                            let st = s.state.borrow();
-                            st.main_view == MainView::Board
-                                && st.ticket_sidebar_open
-                                && st.top_view == TopView::Board
-                                && !st.director_fullscreen
-                        };
-                        if sidebar_open
-                            && s.sidebar_root.is_visible()
-                            && s.ticket.root.is_visible()
-                            && s.main_overlay.is_visible()
-                            && s.main_overlay.is_mapped()
-                        {
-                            let focus_in_terminal = gtk4::prelude::GtkWindowExt::focus(&s.window)
-                                .is_some_and(|focus| {
-                                    focus.is_ancestor(s.ticket.terminal.widget())
-                                        || focus.is_ancestor(s.ticket.shell.widget())
-                                        || focus.is_ancestor(s.director.terminal.widget())
-                                        || focus.is_ancestor(s.director.shell.widget())
-                                });
-                            if !focus_in_terminal {
-                                s.close_ticket();
-                                return glib::Propagation::Stop;
-                            }
-                        }
+                    if s.form_modal.is_open() {
+                        s.form_modal.close();
+                        return glib::Propagation::Stop;
+                    }
+                    if s.brief_editor_open() {
+                        s.close_brief_editor();
+                        return glib::Propagation::Stop;
+                    }
+                    if s.settings.backdrop.is_visible() {
+                        s.hide_settings();
+                        return glib::Propagation::Stop;
+                    }
+                    let sidebar_open = {
+                        let st = s.state.borrow();
+                        st.main_view == MainView::Board
+                            && st.ticket_sidebar_open
+                            && st.top_view == TopView::Board
+                            && !st.director_fullscreen
+                    };
+                    if sidebar_open
+                        && s.sidebar_root.is_visible()
+                        && s.ticket.root.is_visible()
+                        && s.main_overlay.is_visible()
+                        && s.main_overlay.is_mapped()
+                        && s.focus_kind() != shortcuts::FocusKind::Terminal
+                    {
+                        s.close_ticket();
+                        return glib::Propagation::Stop;
+                    }
+                }
+
+                let Some(key_name) = key.name() else {
+                    return glib::Propagation::Proceed;
+                };
+                let mods = state & SHORTCUT_MODIFIERS;
+                let action = shortcuts::bare_action_for(
+                    key_name.as_str(),
+                    mods.contains(gdk::ModifierType::CONTROL_MASK),
+                    mods.contains(gdk::ModifierType::ALT_MASK),
+                    mods.contains(gdk::ModifierType::SHIFT_MASK),
+                    mods.contains(gdk::ModifierType::SUPER_MASK)
+                        || mods.contains(gdk::ModifierType::META_MASK),
+                );
+                if let Some(action) = action {
+                    if s.settings.backdrop.is_visible()
+                        || s.brief_editor.backdrop.is_visible()
+                        || s.form_modal.is_open()
+                    {
+                        return glib::Propagation::Proceed;
+                    }
+                    if shortcuts::bare_shortcut_allowed(s.focus_kind()) {
+                        s.activate_shortcut_action(action);
+                        return glib::Propagation::Stop;
                     }
                 }
                 glib::Propagation::Proceed
@@ -1835,6 +1968,23 @@ impl StudioWindow {
                 }
             });
         }
+        {
+            let weak = Rc::downgrade(self);
+            self.form_modal.cancel_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.form_modal.close();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.form_modal.submit_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.submit_form_modal();
+                }
+            });
+        }
+
         let apply_settings = {
             let weak = Rc::downgrade(self);
             move || {
@@ -2005,9 +2155,7 @@ impl StudioWindow {
             let weak = Rc::downgrade(self);
             btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.state.borrow_mut().ticket_tab = tab;
-                    s.sync_ticket_view(matches!(tab, TicketTab::Agent | TicketTab::Terminal));
-                    s.fetch_active_ticket_tab_data();
+                    s.set_ticket_tab(tab);
                 }
             });
         }
@@ -2090,6 +2238,257 @@ impl StudioWindow {
                 }
             });
         }
+    }
+
+    fn focus_kind(&self) -> shortcuts::FocusKind {
+        let focus = gtk4::prelude::GtkWindowExt::focus(&self.window);
+        let in_terminal = focus
+            .as_ref()
+            .is_some_and(|widget| self.focus_is_in_terminal(widget));
+        let in_text_input = focus.as_ref().is_some_and(Self::widget_is_text_input);
+        shortcuts::classify_focus(in_terminal, in_text_input)
+    }
+
+    fn focus_is_in_terminal(&self, focus: &gtk4::Widget) -> bool {
+        focus.is_ancestor(self.ticket.terminal.widget())
+            || focus.is_ancestor(self.ticket.shell.widget())
+            || focus.is_ancestor(self.director.terminal.widget())
+            || focus.is_ancestor(self.director.shell.widget())
+    }
+
+    fn widget_is_text_input(widget: &gtk4::Widget) -> bool {
+        let mut current = Some(widget.clone());
+        while let Some(widget) = current {
+            if widget.dynamic_cast_ref::<gtk4::Entry>().is_some()
+                || widget.dynamic_cast_ref::<gtk4::TextView>().is_some()
+                || widget.dynamic_cast_ref::<gtk4::SpinButton>().is_some()
+                || widget.dynamic_cast_ref::<gtk4::Text>().is_some()
+                || widget.dynamic_cast_ref::<gtk4::SearchEntry>().is_some()
+            {
+                return true;
+            }
+            current = widget.parent();
+        }
+        false
+    }
+
+    fn activate_shortcut_action(self: &Rc<Self>, id: &str) {
+        let Some(shortcut) = shortcuts::action_by_id(id) else {
+            return;
+        };
+        let Some(action) = shortcut.action else {
+            return;
+        };
+        let qualified = format!("win.{action}");
+        let _ = gtk4::prelude::WidgetExt::activate_action(&self.window, &qualified, None);
+    }
+
+    fn cycle_ticket_tab(self: &Rc<Self>, delta: i32) {
+        let Some(next) = ({
+            let st = self.state.borrow();
+            st.selected_ticket
+                .is_some()
+                .then(|| st.ticket_tab.stepped(delta))
+        }) else {
+            return;
+        };
+        self.set_ticket_tab(next);
+    }
+
+    pub(super) fn set_ticket_tab(self: &Rc<Self>, tab: TicketTab) {
+        self.state.borrow_mut().ticket_tab = tab;
+        self.sync_ticket_view(matches!(tab, TicketTab::Agent | TicketTab::Terminal));
+        self.fetch_active_ticket_tab_data();
+    }
+
+    fn open_new_ticket_modal(self: &Rc<Self>) {
+        self.form_modal_kind.set(FormModalKind::NewTicket);
+        self.form_modal.open(
+            "New ticket",
+            &[FieldSpec {
+                label: "TITLE",
+                placeholder: "ticket title",
+                value: "",
+                mono: false,
+            }],
+            "Create",
+        );
+    }
+
+    fn open_new_board_modal(self: &Rc<Self>) {
+        self.form_modal_kind.set(FormModalKind::NewBoard);
+        self.form_modal.open(
+            "New board",
+            &[
+                FieldSpec {
+                    label: "NAME",
+                    placeholder: "board name",
+                    value: "",
+                    mono: false,
+                },
+                FieldSpec {
+                    label: "REPOSITORY PATH",
+                    placeholder: "/host/path/to/repo",
+                    value: "",
+                    mono: true,
+                },
+                FieldSpec {
+                    label: "PROJECT DIRECTORY (OPTIONAL)",
+                    placeholder: "services/api",
+                    value: "",
+                    mono: true,
+                },
+            ],
+            "Create",
+        );
+    }
+
+    fn submit_form_modal(self: &Rc<Self>) {
+        match self.form_modal_kind.get() {
+            FormModalKind::NewTicket => self.submit_new_ticket(),
+            FormModalKind::NewBoard => self.submit_new_board(),
+        }
+    }
+
+    fn submit_new_ticket(self: &Rc<Self>) {
+        let values = self.form_modal.values();
+        let title = values
+            .first()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if title.is_empty() {
+            self.form_modal.show_error("Enter a ticket title.");
+            return;
+        }
+        let target = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else {
+                self.form_modal.show_error("Not connected to a server yet.");
+                return;
+            };
+            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let board = st
+                .selected_project_filter
+                .and_then(|id| projects.iter().find(|b| b.id == id).cloned())
+                .or_else(|| st.director_board.clone())
+                .or_else(|| projects.first().cloned());
+            let Some(board) = board else {
+                self.form_modal.show_error("No board is available yet.");
+                return;
+            };
+            let column = st
+                .board_states
+                .get(&board.id)
+                .and_then(|bs| bs.columns.first().cloned());
+            let Some(column) = column else {
+                self.form_modal.show_error("That board has no columns yet.");
+                return;
+            };
+            (api, board.id, column.id)
+        };
+        self.form_modal.set_busy(true);
+        let (api, board_id, column_id) = target;
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.create_ticket(board_id, column_id, &title).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            match res {
+                Ok(Ok(ticket)) => {
+                    s.form_modal.close();
+                    {
+                        let mut st = s.state.borrow_mut();
+                        if let Some(bs) = st.board_states.get_mut(&board_id) {
+                            if !bs.tickets.iter().any(|t| t.id == ticket.id) {
+                                bs.tickets.push(ticket.clone());
+                            }
+                        }
+                    }
+                    s.open_ticket(board_id, ticket.id, None);
+                    s.refresh_single_board(board_id);
+                }
+                Ok(Err(err)) => s.form_modal.show_error(&err),
+                Err(err) => s.form_modal.show_error(&err.to_string()),
+            }
+        });
+    }
+
+    fn submit_new_board(self: &Rc<Self>) {
+        let values = self.form_modal.values();
+        let name = values
+            .first()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let repo_path = values
+            .get(1)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let project_dir = values
+            .get(2)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if name.is_empty() {
+            self.form_modal.show_error("Enter a board name.");
+            return;
+        }
+        if repo_path.is_empty() {
+            self.form_modal.show_error("Enter the repository path.");
+            return;
+        }
+        let Some(api) = self.state.borrow().api.clone() else {
+            self.form_modal.show_error("Not connected to a server yet.");
+            return;
+        };
+        self.form_modal.set_busy(true);
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.create_board(&name, &repo_path, &project_dir).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            match res {
+                Ok(Ok(board)) => {
+                    s.form_modal.close();
+                    s.state.borrow_mut().selected_project_filter = Some(board.id);
+                    s.refresh_all();
+                }
+                Ok(Err(err)) => s.form_modal.show_error(&err),
+                Err(err) => s.form_modal.show_error(&err.to_string()),
+            }
+        });
+    }
+
+    fn archive_selected_ticket(self: &Rc<Self>) {
+        let (api, sel) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let Some(sel) = st.selected_ticket.clone() else {
+                return;
+            };
+            (api, sel)
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.archive_ticket(sel.ticket_id).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if matches!(res, Ok(Ok(()))) {
+                let still_selected = s.state.borrow().selected_ticket
+                    == Some(SelectedTicket {
+                        board_id: sel.board_id,
+                        ticket_id: sel.ticket_id,
+                    });
+                if still_selected {
+                    s.close_ticket();
+                }
+                s.refresh_single_board(sel.board_id);
+            }
+        });
     }
 
     fn active_server_url(&self) -> Option<String> {

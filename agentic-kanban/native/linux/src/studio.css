@@ -1209,3 +1209,12 @@ scale.studio-scale value {
   outline: 1px solid #000000;
   outline-offset: -3px;
 }
+
+/* Settings overlay: Shortcuts section */
+.shortcut-binding {
+  font-size: 13px;
+  color: #ffffff;
+  background-color: #0b0b0b;
+  border: 1px solid #3a3a3a;
+  padding: 3px 8px;
+}

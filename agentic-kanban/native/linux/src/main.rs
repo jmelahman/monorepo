@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod protocol;
 mod pty_ws;
+mod shortcuts;
 mod term_theme;
 mod terminal;
 mod theme;
