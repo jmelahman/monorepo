@@ -37,6 +37,10 @@ Write the project's direction in `.board/director.md`: what the project is for, 
 
 How the director works comes from kanban's bundled `director` or `director-operator` skill (selected by `director.mode`), so the brief only needs what's special about your project.
 
+## Staff agents
+
+A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, pause, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked example is a **scout** that scopes Ready tickets into precise worker briefs. See [Staff agents](/guide/staff-agents).
+
 ## Start and stop
 
 ```sh

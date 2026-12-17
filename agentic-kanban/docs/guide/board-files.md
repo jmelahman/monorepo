@@ -4,8 +4,9 @@ A board whose repo is set keeps its tickets in the repo as well as in the server
 
 ```text
 <project root>/.board/
-├── board.json            the board: name, columns, lanes, director budgets
+├── board.json            the board: name, columns, lanes, director budgets, staff
 ├── director.md           the director's brief (optional, see Director)
+├── scout.md              a staff agent's brief (optional, see Staff agents)
 ├── tickets/<slug>.json   one file per ticket, named by its slug
 └── labs/<name>.json      lab definitions (optional)
 ```
@@ -33,7 +34,10 @@ Boards with no repo, such as the error reports board, have no files.
   "director": {
     "max_sessions": 2,
     "max_jobs_per_hour": 6,
-    "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"]
+    "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"],
+    "staff": [
+      { "name": "scout", "harness": "opencode", "brief_file": ".board/scout.md" }
+    ]
   }
 }
 ```
@@ -52,6 +56,7 @@ Boards with no repo, such as the error reports board, have no files.
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 | `director.auto_review` | Optional first-pass peer review before notifying the director: `{ "enabled", "for": ["opencode"], "reviewer": "opencode", "max_rounds": 2, "timeout": "10m" }`. `enabled` defaults to `false`, `reviewer` to `"opencode"`, `max_rounds` to `2`, and `timeout` to `"10m"`. `timeout` is a Go duration string such as `"10m"` or `"2m30s"`; zero takes the default, and negative values or values over `60m` are rejected. See [Budgets](/guide/director#budgets). |
 | `director.autocompact_tokens` | Director context cap in tokens. Default `200000`, minimum `100000`. Claude Code gets native `--autocompact`; when a resumed Antigravity or OpenCode conversation's estimated size reaches the cap, the director starts a fresh conversation seeded with a short handover from the recent transcript and saves its new id. Checked on start/resume. See [Budgets](/guide/director#budgets). |
+| `director.staff` | Optional long-running staff agents beside the director: `[{ "name": "scout", "harness": "opencode", "brief_file": ".board/scout.md" }]`. Names are unique lowercase letters, digits and dashes; `harness` is `claude`, `agy` or `opencode`; `brief_file` is an existing file relative to the board root. They start, stop and resume with the director and are messaged with `kanban staff send`. See [Staff agents](/guide/staff-agents). |
 
 A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
 

@@ -86,6 +86,8 @@ kanban
 │   ├── send           Tell the director something
 │   ├── log            Print the director's last messages
 │   └── screen         Print the bottom of the director's terminal
+├── staff
+│   └── send           Type a message into a named staff agent
 ├── config
 │   ├── list           List settings
 │   ├── get            Print one setting
@@ -547,6 +549,26 @@ Press `Ctrl+P` then `Ctrl+Q` to detach. The director keeps running in the backgr
 | --------------- | ---------------- | ----------- |
 | `--board`       | `$KANBAN_BOARD_ID`, else `board.default` or the current repo's board | Board ID. |
 | `--detach-keys` | `ctrl-p,ctrl-q`  | Keys that detach without stopping the director. |
+
+## `staff`
+
+Talks to the long-lived [staff agents](/guide/staff-agents) configured in `.board/board.json`'s `director.staff`. The board's director starts and restores them along with itself.
+
+```sh
+kanban staff send <name> --board <id> --prompt "scope <slug>"
+kanban staff send <name> --board <id> --prompt-stdin --json <<'EOF'
+scope <slug>
+EOF
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--board` | `$KANBAN_BOARD_ID` | Board ID. |
+| `--prompt` | none | What to tell the staff agent. One of `--prompt` or `--prompt-stdin` is required. |
+| `--prompt-stdin` | `false` | Read the prompt from stdin instead, so it can span multiple lines. Sent as one bracketed paste plus Enter. |
+| `--json` | `false` | Print `{ "board_id", "name", "sent": true }` as JSON. |
+
+Without `--json`, a successful send prints `sent to staff <name> on board <id>`.
 
 ## `files`
 
