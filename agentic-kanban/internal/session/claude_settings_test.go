@@ -95,3 +95,44 @@ func TestClaudeSettingsAreValidJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteClaudeSettings_RejectsSymlinks(t *testing.T) {
+	t.Run("symlinked .claude directory", func(t *testing.T) {
+		worktree := t.TempDir()
+		target := t.TempDir()
+		if err := os.Symlink(target, filepath.Join(worktree, ".claude")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeClaudeSettings(worktree); err == nil {
+			t.Fatal("writeClaudeSettings accepted a symlinked .claude directory")
+		}
+		if _, err := os.Stat(filepath.Join(target, "settings.local.json")); !os.IsNotExist(err) {
+			t.Fatalf("target settings.local.json was touched (err = %v)", err)
+		}
+	})
+
+	t.Run("symlinked settings file", func(t *testing.T) {
+		worktree := t.TempDir()
+		if err := os.Mkdir(filepath.Join(worktree, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(t.TempDir(), "settings.local.json")
+		const existing = "do not touch"
+		if err := os.WriteFile(target, []byte(existing), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(worktree, ".claude", "settings.local.json")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeClaudeSettings(worktree); err == nil {
+			t.Fatal("writeClaudeSettings accepted a symlinked settings.local.json")
+		}
+		got, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != existing {
+			t.Fatalf("target changed: got %q, want %q", got, existing)
+		}
+	})
+}

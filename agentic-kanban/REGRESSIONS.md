@@ -226,6 +226,22 @@ is internal and kept out of the published `docs/` site.
 - Never write config through a predictable path: temp files use
   `os.CreateTemp`, not `<path>.tmp`, which a planted link can redirect.
 
+### Ticket slugs are paths, not free-form input
+
+- `.board/tickets/<slug>.json` is built from the route's `{slug}`, and Go's
+  `ServeMux` unescapes `%2F` inside a wildcard. `board.ValidSlug` is the one
+  allowlist (`^[a-z0-9][a-z0-9-]*$`): every `Store.ticketPath` join validates
+  through it, and the `/files/{slug}` HTTP routes reject bad slugs with 400.
+- Don't add another path join from a caller-supplied slug without going
+  through `ticketPath`.
+
+### Host hook files must not follow worktree symlinks
+
+- The agent owns its worktree. A symlinked `.claude` or `.agents` can point at
+  a host directory, so `prepareHookFile` Lstats every component and rejects
+  symlinks, checks `EvalSymlinks` stays inside the worktree, and writes through
+  an `os.Root` (temp file + rename) before rechecking the resolved target.
+
 ### Opening a ticket starts its agent
 
 - Attaching to `/ws/sessions/{id}/pty` launches the agent when no broker is

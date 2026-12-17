@@ -128,6 +128,15 @@ type StaffAgent struct {
 	BriefFile string `json:"brief_file"`
 }
 
+var ticketSlugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// ValidSlug reports whether sl is a valid ticket slug. Slugs become file names
+// under .board/tickets, so Store only joins slugs that pass this allowlist.
+func ValidSlug(sl string) bool { return ticketSlugRE.MatchString(sl) }
+
+// ErrInvalidSlug is returned when a ticket slug fails ValidSlug.
+var ErrInvalidSlug = errors.New("invalid ticket slug")
+
 var staffNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // AutoReview configures the first-pass peer review run when a worker finishes.

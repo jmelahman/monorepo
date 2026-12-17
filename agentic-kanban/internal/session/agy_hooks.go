@@ -1,10 +1,5 @@
 package session
 
-import (
-	"os"
-	"path/filepath"
-)
-
 // agyHooks is the contents of .agents/hooks.json dropped into each worktree
 // for Antigravity (agy) workers. Hooks call back into the kanban API with the
 // session's activity state so the server learns immediately when an agy turn
@@ -60,15 +55,13 @@ const agyHooks = `{
 // writeAgyHooks writes .agents/hooks.json into the worktree when no file is
 // present. Anything already there is left untouched.
 func writeAgyHooks(worktreePath string) error {
-	dir := filepath.Join(worktreePath, ".agents")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	hf, err := prepareHookFile(worktreePath, ".agents", "hooks.json")
+	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "hooks.json")
-	if _, err := os.Stat(path); err == nil {
+	defer hf.Close()
+	if hf.exists {
 		return nil
-	} else if !os.IsNotExist(err) {
-		return err
 	}
-	return os.WriteFile(path, []byte(agyHooks), 0o644)
+	return hf.write([]byte(agyHooks))
 }

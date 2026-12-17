@@ -37,6 +37,17 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 	return fs, 0, nil
 }
 
+// fileSlug reads the ticket slug from the route path and rejects anything that
+// is not a valid ticket slug before the store touches the filesystem.
+func (h *handlers) fileSlug(w http.ResponseWriter, r *http.Request) (string, bool) {
+	sl := r.PathValue("slug")
+	if !board.ValidSlug(sl) {
+		h.httpError(w, fmt.Errorf("%w: %q", board.ErrInvalidSlug, sl), http.StatusBadRequest)
+		return "", false
+	}
+	return sl, true
+}
+
 // InboxItem is a question waiting on the user.
 type InboxItem struct {
 	Slug        string    `json:"slug"`
@@ -139,13 +150,20 @@ type fileTicketResp struct {
 // getFileTicket returns a ticket's .board/ file data (attachments, notes,
 // needs_user, history): GET /api/boards/{id}/files/{slug}.
 func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
 	fs, code, err := h.boardFiles(r)
 	if err != nil {
 		h.httpError(w, err, code)
 		return
 	}
-	t, err := fs.Get(r.PathValue("slug"))
+	t, err := fs.Get(slug)
 	switch {
+	case errors.Is(err, board.ErrInvalidSlug):
+		h.httpError(w, err, http.StatusBadRequest)
+		return
 	case errors.Is(err, board.ErrNotFound):
 		h.httpError(w, err, http.StatusNotFound)
 		return
@@ -170,13 +188,20 @@ func isAllowedImageExt(path string) bool {
 // GET /api/boards/{id}/files/{slug}/attachments/{n}.
 // Only regular files with an image extension may be served.
 func (h *handlers) getFileAttachment(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
 	fs, code, err := h.boardFiles(r)
 	if err != nil {
 		h.httpError(w, err, code)
 		return
 	}
-	t, err := fs.Get(r.PathValue("slug"))
+	t, err := fs.Get(slug)
 	switch {
+	case errors.Is(err, board.ErrInvalidSlug):
+		h.httpError(w, err, http.StatusBadRequest)
+		return
 	case errors.Is(err, board.ErrNotFound):
 		h.httpError(w, err, http.StatusNotFound)
 		return
@@ -288,6 +313,10 @@ func (h *handlers) createFileTicket(w http.ResponseWriter, r *http.Request) {
 // moveFileTicket moves a ticket to a column, at its bottom or above another:
 // POST /api/boards/{id}/files/{slug}/move {"column": "...", "before": "...", "as": "director"}.
 func (h *handlers) moveFileTicket(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
 	req, err := decodeBody[fileMoveReq](r)
 	if err != nil {
 		h.httpError(w, err, 400)
@@ -298,7 +327,7 @@ func (h *handlers) moveFileTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
-		return fs.Move(r.PathValue("slug"), req.Column, req.Before, actorOr(req.As))
+		return fs.Move(slug, req.Column, req.Before, actorOr(req.As))
 	})
 }
 
@@ -348,6 +377,10 @@ func actorOr(as string) string {
 
 // editFile makes an edit that takes a text, such as a note or an answer.
 func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*board.Store, string, fileEditReq) (board.Ticket, error)) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
 	req, err := decodeBody[fileEditReq](r)
 	if err != nil {
 		h.httpError(w, err, 400)
@@ -360,7 +393,7 @@ func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*b
 	}
 	req.As = actorOr(req.As)
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
-		return edit(fs, r.PathValue("slug"), req)
+		return edit(fs, slug, req)
 	})
 }
 
@@ -374,6 +407,9 @@ func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, w
 	}
 	t, err := write(fs)
 	switch {
+	case errors.Is(err, board.ErrInvalidSlug):
+		h.httpError(w, err, http.StatusBadRequest)
+		return
 	case errors.Is(err, board.ErrNotFound):
 		h.httpError(w, err, 404)
 		return

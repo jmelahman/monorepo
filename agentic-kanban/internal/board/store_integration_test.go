@@ -411,3 +411,32 @@ func TestDirectorHarnessLimitsValidation(t *testing.T) {
 		t.Fatal("Open accepted negative harness_limits in board.json")
 	}
 }
+
+func TestInvalidSlugsRejectedBeforeFilesystemAccess(t *testing.T) {
+	s := newBoard(t)
+	if _, err := s.Create(Ticket{Title: "safe"}, "u"); err != nil {
+		t.Fatal(err)
+	}
+	bad := []string{"", ".", "..", "../x", "..%2F..%2Fx", "/etc/passwd", "a/b", "UPPER", "-lead", "under_score"}
+	for _, sl := range bad {
+		if _, err := s.Get(sl); !errors.Is(err, ErrInvalidSlug) {
+			t.Errorf("Get(%q) = %v; want ErrInvalidSlug", sl, err)
+		}
+		if _, err := s.Update(sl, "u", func(t *Ticket) error { return nil }); !errors.Is(err, ErrInvalidSlug) {
+			t.Errorf("Update(%q) = %v; want ErrInvalidSlug", sl, err)
+		}
+		if _, err := s.Put(sl, "u", func(t *Ticket, created bool) error { return nil }); !errors.Is(err, ErrInvalidSlug) {
+			t.Errorf("Put(%q) = %v; want ErrInvalidSlug", sl, err)
+		}
+		if _, err := s.Move(sl, "Doing", "", "u"); !errors.Is(err, ErrInvalidSlug) {
+			t.Errorf("Move(%q) = %v; want ErrInvalidSlug", sl, err)
+		}
+		if err := s.Remove(sl); !errors.Is(err, ErrInvalidSlug) {
+			t.Errorf("Remove(%q) = %v; want ErrInvalidSlug", sl, err)
+		}
+	}
+	// A file named like a traversal target outside tickets is never created.
+	if _, err := os.Stat(filepath.Join(s.Root(), "outside.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("outside.json exists after invalid slug operations: %v", err)
+	}
+}

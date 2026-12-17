@@ -1,8 +1,8 @@
 package session
 
 import (
-	"os"
-	"path/filepath"
+	"errors"
+	"io/fs"
 	"slices"
 )
 
@@ -160,17 +160,17 @@ const legacyClaudeSettingsTail = `    "Notification": [
 // settings keep their file (and opt out of the features the hooks enable,
 // e.g. automatic resume).
 func writeClaudeSettings(worktreePath string) error {
-	dir := filepath.Join(worktreePath, ".claude")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	hf, err := prepareHookFile(worktreePath, ".claude", "settings.local.json")
+	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "settings.local.json")
-	existing, err := os.ReadFile(path)
+	defer hf.Close()
+	existing, err := hf.read()
 	if err == nil && !slices.Contains(legacyClaudeSettings, string(existing)) {
 		return nil
 	}
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.WriteFile(path, []byte(claudeSettings), 0o644)
+	return hf.write([]byte(claudeSettings))
 }

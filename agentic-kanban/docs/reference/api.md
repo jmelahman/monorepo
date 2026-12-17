@@ -378,7 +378,7 @@ Runs a lab: `{ "values": { "<param>": <value> }, "session_id": 7 }`. Missing val
 
 Serves the job's output at index `n` of its `outputs`, with the same image-only rule as attachments.
 
-The routes in this section answer 404 for a board that keeps no `.board/` files.
+The routes in this section answer 404 for a board that keeps no `.board/` files. Ticket slugs in `/files/{slug}` routes must match `^[a-z0-9][a-z0-9-]*$`; an invalid slug returns 400.
 
 ## Push notifications
 

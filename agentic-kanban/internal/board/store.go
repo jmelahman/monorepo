@@ -72,8 +72,11 @@ func (s *Store) dir() string       { return filepath.Join(s.root, Dir) }
 func (s *Store) boardPath() string { return filepath.Join(s.dir(), "board.json") }
 func (s *Store) ticketDir() string { return filepath.Join(s.dir(), "tickets") }
 func (s *Store) lockPath() string  { return filepath.Join(s.dir(), ".lock") }
-func (s *Store) ticketPath(sl string) string {
-	return filepath.Join(s.ticketDir(), sl+".json")
+func (s *Store) ticketPath(sl string) (string, error) {
+	if !ValidSlug(sl) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidSlug, sl)
+	}
+	return filepath.Join(s.ticketDir(), sl+".json"), nil
 }
 
 // Board reads board.json.
@@ -168,7 +171,11 @@ func (s *Store) Create(t Ticket, actor string) (Ticket, error) {
 		if t.Column == "" {
 			t.Column = b.Columns[0]
 		}
-		t.Slug = s.freeSlug(slug.Make(t.Title, "ticket"))
+		sl, err := s.freeSlug(slug.Make(t.Title, "ticket"))
+		if err != nil {
+			return err
+		}
+		t.Slug = sl
 		now := s.stamp()
 		t.Created, t.Updated = now, now
 		t.Archived = false
@@ -179,7 +186,11 @@ func (s *Store) Create(t Ticket, actor string) (Ticket, error) {
 		if err := t.validate(&b); err != nil {
 			return err
 		}
-		return writeJSON(s.ticketPath(t.Slug), &t)
+		path, err := s.ticketPath(t.Slug)
+		if err != nil {
+			return err
+		}
+		return writeJSON(path, &t)
 	})
 	return t, err
 }
@@ -214,7 +225,11 @@ func (s *Store) Update(sl, actor string, edit func(*Ticket) error) (Ticket, erro
 		if err := t.validate(&b); err != nil {
 			return err
 		}
-		return writeJSON(s.ticketPath(sl), &t)
+		path, err := s.ticketPath(sl)
+		if err != nil {
+			return err
+		}
+		return writeJSON(path, &t)
 	})
 	return t, err
 }
@@ -257,15 +272,23 @@ func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) 
 		if err := t.validate(&b); err != nil {
 			return err
 		}
-		return writeJSON(s.ticketPath(sl), &t)
+		path, err := s.ticketPath(sl)
+		if err != nil {
+			return err
+		}
+		return writeJSON(path, &t)
 	})
 	return t, err
 }
 
 // Remove deletes a ticket's file. A missing ticket is not an error.
 func (s *Store) Remove(sl string) error {
+	path, err := s.ticketPath(sl)
+	if err != nil {
+		return err
+	}
 	return s.locked(func() error {
-		err := os.Remove(s.ticketPath(sl))
+		err := os.Remove(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -359,8 +382,12 @@ func (s *Store) Rehome(from []string, to, actor string) ([]string, error) {
 			if !ok || e.IsDir() {
 				continue
 			}
+			path, err := s.ticketPath(sl)
+			if err != nil {
+				continue
+			}
 			var t Ticket
-			if err := readJSON(s.ticketPath(sl), &t); err != nil {
+			if err := readJSON(path, &t); err != nil {
 				continue // broken for another reason; List reports it
 			}
 			if !slices.Contains(from, t.Column) || slices.Contains(b.Columns, t.Column) {
@@ -376,7 +403,7 @@ func (s *Store) Rehome(from []string, to, actor string) ([]string, error) {
 			if err := t.validate(&b); err != nil {
 				continue // still broken for another reason
 			}
-			if err := writeJSON(s.ticketPath(sl), &t); err != nil {
+			if err := writeJSON(path, &t); err != nil {
 				return err
 			}
 			moved = append(moved, sl)
@@ -440,8 +467,12 @@ func (s *Store) Answer(sl, answer, actor string) (Ticket, error) {
 }
 
 func (s *Store) read(b *Board, sl string) (Ticket, error) {
+	path, err := s.ticketPath(sl)
+	if err != nil {
+		return Ticket{}, err
+	}
 	var t Ticket
-	if err := readJSON(s.ticketPath(sl), &t); err != nil {
+	if err := readJSON(path, &t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return t, fmt.Errorf("%s: %w", sl, ErrNotFound)
 		}
@@ -454,11 +485,18 @@ func (s *Store) read(b *Board, sl string) (Ticket, error) {
 	return t, nil
 }
 
-func (s *Store) freeSlug(base string) string {
+func (s *Store) freeSlug(base string) (string, error) {
+	if !ValidSlug(base) {
+		base = "ticket"
+	}
 	sl := base
 	for i := 2; ; i++ {
-		if _, err := os.Lstat(s.ticketPath(sl)); errors.Is(err, fs.ErrNotExist) {
-			return sl
+		path, err := s.ticketPath(sl)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return sl, nil
 		}
 		sl = base + "-" + strconv.Itoa(i)
 	}
@@ -562,7 +600,11 @@ func slugOf(name string) (string, bool) {
 	if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
 		return "", false
 	}
-	return strings.TrimSuffix(name, ".json"), true
+	sl := strings.TrimSuffix(name, ".json")
+	if !ValidSlug(sl) {
+		return "", false
+	}
+	return sl, true
 }
 
 func readJSON(path string, v any) error {
