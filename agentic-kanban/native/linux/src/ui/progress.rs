@@ -98,6 +98,8 @@ pub struct ProgressWidgets {
 pub fn build_progress_page() -> ProgressWidgets {
     let root = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
         .hexpand(true)
         .vexpand(true)
         .css_classes(["pane-progress"])

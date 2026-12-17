@@ -452,13 +452,13 @@ impl StudioWindow {
         // Custom flat black top bar (no AdwHeaderBar)
         let top_bar = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
-            .spacing(22)
+            .spacing(16)
             .css_classes(["top-bar"])
             .build();
 
         let nav_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
-            .spacing(22)
+            .spacing(16)
             .build();
 
         let tab_board_btn = gtk4::Button::builder()
@@ -502,12 +502,15 @@ impl StudioWindow {
         project_filter_dropdown.add_css_class("overview-filter-dropdown");
         project_filter_dropdown.set_valign(gtk4::Align::Center);
         project_filter_dropdown.set_tooltip_text(Some("Project shown in both views"));
+        project_filter_dropdown.set_hexpand(true);
+        project_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(24)));
+        project_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(60)));
 
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
         let right_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
-            .spacing(20)
+            .spacing(16)
             .valign(gtk4::Align::Center)
             .build();
 
@@ -534,7 +537,12 @@ impl StudioWindow {
             .build();
         let usage_rings = UsageRingsWidget::new();
         usage_rings.update(None, config.accent);
-        let queue_chip_label = gtk4::Label::new(Some("○ IDLE · READY 0"));
+        let queue_chip_label = gtk4::Label::builder()
+            .label("○ IDLE · READY 0")
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(48)
+            .xalign(0.0)
+            .build();
         let queue_chip_content = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
             .spacing(8)
@@ -566,6 +574,8 @@ impl StudioWindow {
         // Root stack: setup / offline / studio
         let root_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -589,6 +599,8 @@ impl StudioWindow {
         overview.root.set_halign(gtk4::Align::Start);
         let main_left_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -656,6 +668,8 @@ impl StudioWindow {
 
         let view_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -804,6 +818,7 @@ impl StudioWindow {
         studio.apply_terminal_settings();
         studio.wire_director_divider();
         studio.wire_sidebar_divider();
+        studio.wire_settings_fit();
         studio.set_top_view(initial_view);
 
         // Periodic light poll for director status, inbox, and active lab jobs.
@@ -1030,6 +1045,23 @@ impl StudioWindow {
             MainView::Ticket => self.apply_ticket_view_width(),
             _ => {}
         }
+    }
+
+    /// Keeps the Settings panel fitted to the window while it is open.
+    fn wire_settings_fit(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.settings
+            .backdrop
+            .add_tick_callback(move |backdrop, _| {
+                let Some(s) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if backdrop.is_visible() {
+                    s.settings
+                        .fit_to_window(s.window.width(), s.window.height());
+                }
+                glib::ControlFlow::Continue
+            });
     }
 
     /// Keeps the floating ticket sidebar at its remembered width as the
@@ -2104,6 +2136,8 @@ impl StudioWindow {
         self.settings.server_entry.set_text(&current);
         self.settings.error_label.set_visible(false);
         self.render_director_settings();
+        self.settings
+            .fit_to_window(self.window.width(), self.window.height());
         self.settings.backdrop.set_visible(true);
         let tab = self.settings.active_tab();
         self.settings.show_tab(tab, true);
@@ -2617,6 +2651,37 @@ impl StudioWindow {
             }
         });
     }
+}
+
+/// A `DropDown` item factory whose label ellipsizes instead of forcing the
+/// dropdown (and the window) to at least the longest item's width.
+pub(super) fn ellipsizing_dropdown_factory(max_width_chars: i32) -> gtk4::SignalListItemFactory {
+    let factory = gtk4::SignalListItemFactory::new();
+    factory.connect_setup(move |_, object| {
+        let Some(item) = object.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let label = gtk4::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(max_width_chars)
+            .build();
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let Some(string) = item.item().and_downcast::<gtk4::StringObject>() else {
+            return;
+        };
+        let Some(label) = item.child().and_downcast::<gtk4::Label>() else {
+            return;
+        };
+        label.set_text(&string.string());
+    });
+    factory
 }
 
 /// Replaces a `DropDown`'s `StringList` model only when its labels actually

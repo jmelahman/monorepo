@@ -100,6 +100,9 @@ pub fn build_board_view() -> BoardViewWidgets {
         .vexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Never)
+        // Let the columns overflow horizontally and scroll instead of
+        // propagating their combined width as the window's minimum width.
+        .min_content_width(0)
         .child(&columns_box)
         .build();
 

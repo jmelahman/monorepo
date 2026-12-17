@@ -205,6 +205,8 @@ pub struct LabsWidgets {
 pub fn build_labs_page() -> LabsWidgets {
     let root = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
         .hexpand(true)
         .vexpand(true)
         .css_classes(["pane-labs"])

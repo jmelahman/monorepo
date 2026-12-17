@@ -221,8 +221,37 @@ pub fn build_offline_page() -> OfflineWidgets {
     OfflineWidgets { root, desc_label }
 }
 
+/// Maximum width of the Settings panel; it shrinks with the window below this.
+pub const SETTINGS_PANEL_MAX_WIDTH: i32 = 600;
+/// Maximum height of the Settings content area (header and tabs sit outside it).
+pub const SETTINGS_PANEL_MAX_CONTENT_HEIGHT: i32 = 600;
+/// Gap kept between the Settings panel and the window edges.
+const SETTINGS_PANEL_MARGIN: i32 = 20;
+/// Approximate height of the panel's header, tabs, padding and spacing.
+const SETTINGS_PANEL_CHROME_HEIGHT: i32 = 150;
+
+/// Width the Settings panel should request for a window of `window_width`.
+pub fn settings_panel_width(window_width: i32) -> i32 {
+    if window_width <= 0 {
+        return SETTINGS_PANEL_MAX_WIDTH;
+    }
+    (window_width - 2 * SETTINGS_PANEL_MARGIN).clamp(0, SETTINGS_PANEL_MAX_WIDTH)
+}
+
+/// Height the Settings content area should request for a window of
+/// `window_height`, capped at 600 and leaving room for the panel chrome.
+pub fn settings_panel_content_height(window_height: i32) -> i32 {
+    if window_height <= 0 {
+        return SETTINGS_PANEL_MAX_CONTENT_HEIGHT;
+    }
+    (window_height - 2 * SETTINGS_PANEL_MARGIN - SETTINGS_PANEL_CHROME_HEIGHT)
+        .clamp(0, SETTINGS_PANEL_MAX_CONTENT_HEIGHT)
+}
+
 pub struct SettingsOverlay {
     pub backdrop: gtk4::Box,
+    panel: gtk4::Box,
+    scroller: gtk4::ScrolledWindow,
     pub server_entry: gtk4::Entry,
     pub error_label: gtk4::Label,
     pub save_btn: gtk4::Button,
@@ -277,6 +306,22 @@ impl SettingsOverlay {
             if let Some((_, page)) = self.pages.iter().find(|(t, _)| *t == tab) {
                 focus_first_focusable(page.upcast_ref());
             }
+        }
+    }
+
+    /// Keeps the panel within the window: at most 600 wide/tall, shrinking to
+    /// fit with the panel's content scrolling when there isn't room.
+    pub fn fit_to_window(&self, window_width: i32, window_height: i32) {
+        let width = settings_panel_width(window_width);
+        if self.panel.width_request() != width {
+            self.panel.set_width_request(width);
+        }
+        let content_height = settings_panel_content_height(window_height);
+        if self.scroller.min_content_height() != content_height {
+            self.scroller.set_min_content_height(content_height);
+        }
+        if self.scroller.max_content_height() != content_height {
+            self.scroller.set_max_content_height(content_height);
         }
     }
 }
@@ -460,13 +505,15 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         body.append(page);
     }
 
-    // A fixed-height content area keeps the panel the same size (and its top
-    // edge in place) across tabs; taller content scrolls inside it.
+    // A capped content area keeps the panel the same size across tabs when
+    // there is room; taller content scrolls inside it and the cap follows the
+    // window height via `fit_to_window`.
     let scroller = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
         .propagate_natural_height(true)
-        .min_content_height(600)
-        .max_content_height(600)
+        .min_content_height(SETTINGS_PANEL_MAX_CONTENT_HEIGHT)
+        .max_content_height(SETTINGS_PANEL_MAX_CONTENT_HEIGHT)
         .child(&body)
         .build();
 
@@ -479,6 +526,8 @@ pub fn build_settings_overlay() -> SettingsOverlay {
 
     SettingsOverlay {
         backdrop,
+        panel,
+        scroller,
         server_entry,
         error_label,
         save_btn,
@@ -489,5 +538,30 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         tab_buttons,
         pages,
         active_tab: Cell::new(SettingsTab::Server),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_panel_width_caps_at_600_and_shrinks_with_window() {
+        assert_eq!(settings_panel_width(1440), 600);
+        assert_eq!(settings_panel_width(900), 600);
+        assert_eq!(settings_panel_width(800), 600);
+        assert_eq!(settings_panel_width(620), 580);
+        assert_eq!(settings_panel_width(360), 320);
+        assert_eq!(settings_panel_width(0), 600);
+    }
+
+    #[test]
+    fn settings_content_height_caps_at_600_and_fits_window() {
+        assert_eq!(settings_panel_content_height(900), 600);
+        assert_eq!(settings_panel_content_height(700), 510);
+        assert_eq!(settings_panel_content_height(600), 410);
+        assert_eq!(settings_panel_content_height(300), 110);
+        assert_eq!(settings_panel_content_height(100), 0);
+        assert_eq!(settings_panel_content_height(0), 600);
     }
 }

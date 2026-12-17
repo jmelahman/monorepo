@@ -65,7 +65,7 @@ window.background,
 .top-bar {
   background-color: #000000;
   border-bottom: 1px solid alpha(@studio_accent, 0.35);
-  padding: 0 20px;
+  padding: 0 16px;
   min-height: 46px;
 }
 
@@ -1229,13 +1229,17 @@ separator {
 scale.studio-scale trough {
   background-color: #262626;
   min-height: 4px;
+  min-width: 0;
   border: 0;
+  margin: 0;
 }
 
 scale.studio-scale highlight {
   background-color: @studio_accent;
   min-height: 4px;
+  min-width: 0;
   border: 0;
+  margin: 0;
 }
 
 scale.studio-scale slider {
