@@ -207,6 +207,9 @@ type Runner struct {
 
 	mu       sync.Mutex
 	channels map[int64]*broadcastChan
+	// closedOrder tracks retired closed channels in insertion order so their
+	// retained output history stays bounded. See retireChannel.
+	closedOrder []int64
 
 	// live holds the runs this process is watching: Start's output goroutine
 	// records their exit. Any other run the DB calls running was started by
@@ -229,6 +232,11 @@ type Runner struct {
 // execInspectTimeout bounds each exec inspect Reconcile makes, so a hung
 // daemon can't stall the polled task-run list.
 const execInspectTimeout = 2 * time.Second
+
+// maxRetainedClosedChannels bounds completed runs whose output history stays
+// available for later subscribers (the UI opens /output after a run ends).
+// Each channel keeps up to 1000 lines.
+const maxRetainedClosedChannels = 32
 
 func NewRunner(store *db.Store, sb Sandboxes, h *hooks.Runner) *Runner {
 	r := &Runner{store: store, sandboxes: sb, hooks: h, channels: map[int64]*broadcastChan{}, live: map[int64]bool{}}
@@ -275,6 +283,7 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 		r.liveMu.Unlock()
 		return nil, err
 	}
+	bc := r.getOrCreateChannel(tr.ID)
 	r.live[tr.ID] = true
 	r.liveMu.Unlock()
 	started := false
@@ -283,6 +292,8 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 			r.liveMu.Lock()
 			delete(r.live, tr.ID)
 			r.liveMu.Unlock()
+			bc.close()
+			r.retireChannel(tr.ID, bc)
 		}
 	}()
 
@@ -311,7 +322,6 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 	}
 	tr.ExecID = &execID
 
-	bc := r.getOrCreateChannel(tr.ID)
 	started = true
 
 	go func() {
@@ -341,7 +351,7 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 		delete(r.live, tr.ID)
 		r.liveMu.Unlock()
 		bc.close()
-		r.removeChannel(tr.ID, bc)
+		r.retireChannel(tr.ID, bc)
 
 		boardID := boardIDForSession(context.Background(), r.store, sess.ID)
 		r.hooks.Fire(boardID, hooks.EventTaskExited, map[string]string{
@@ -494,11 +504,15 @@ func (r *Runner) Reconcile(ctx context.Context, sess *db.Session) error {
 
 // Subscribe returns a channel of output lines and a cancel func. Unknown or
 // already-evicted runs get an already-closed channel so callers don't leak a
-// channel/history entry by subscribing to an arbitrary ID.
+// channel/history entry by subscribing to an arbitrary ID. A live run that
+// hasn't registered its channel yet joins the channel Start is about to use.
 func (r *Runner) Subscribe(taskRunID int64) (<-chan string, func()) {
 	r.mu.Lock()
 	bc := r.channels[taskRunID]
 	r.mu.Unlock()
+	if bc == nil && r.isLive(taskRunID) {
+		bc = r.getOrCreateChannel(taskRunID)
+	}
 	if bc == nil {
 		ch := make(chan string)
 		close(ch)
@@ -530,12 +544,25 @@ func (r *Runner) getOrCreateChannel(id int64) *broadcastChan {
 	return c
 }
 
-// removeChannel drops a closed channel (and its history) from the map.
-func (r *Runner) removeChannel(id int64, c *broadcastChan) {
+// retireChannel keeps a closed channel's history available for replay by
+// later subscribers, but evicts the oldest closed channels once more than
+// maxRetainedClosedChannels are retained.
+func (r *Runner) retireChannel(id int64, c *broadcastChan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.channels[id] == c {
-		delete(r.channels, id)
+	if r.channels[id] != c {
+		return
+	}
+	r.closedOrder = append(r.closedOrder, id)
+	for len(r.closedOrder) > maxRetainedClosedChannels {
+		old := r.closedOrder[0]
+		r.closedOrder = r.closedOrder[1:]
+		if old == id {
+			continue
+		}
+		if oc, ok := r.channels[old]; ok && oc.isClosed() {
+			delete(r.channels, old)
+		}
 	}
 }
 
@@ -548,6 +575,12 @@ type broadcastChan struct {
 }
 
 func newBroadcastChan() *broadcastChan { return &broadcastChan{} }
+
+func (b *broadcastChan) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
 
 func (b *broadcastChan) publish(s string) {
 	b.mu.Lock()
