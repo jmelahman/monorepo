@@ -41,9 +41,6 @@ type handlers struct {
 	// budget holds the director's budget checks and what they allow
 	// together, so two requests at once can't both pass a limit.
 	budget sync.Mutex
-	// land serializes branch landing operations so concurrent requests cannot
-	// race on advancing the base branch.
-	land sync.Mutex
 	// deployMu serializes server self-deploy and rollback operations.
 	deployMu sync.Mutex
 	// activityMu serializes activity reports with deferred finish checks, so a

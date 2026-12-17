@@ -517,3 +517,49 @@ func TestLandSkipsReviewForUnlistedHarness(t *testing.T) {
 	commitFile(t, f.wt(), "ok.txt", "ok\n", "feat(kanban): reviewed elsewhere")
 	assertStatus(t, f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor}), http.StatusOK)
 }
+
+// An empty session harness still resolves to the board's default harness
+// (claude unless configured otherwise), so a review requirement naming that
+// default must not be bypassed.
+func TestLandRequiresReviewForEmptyHarnessDefault(t *testing.T) {
+	f := newLandFixture(t, "Default Harness Worker")
+	ctx := context.Background()
+	fs, err := board.Init(f.repo(), board.Board{
+		Name:     "Land Review Default",
+		Columns:  []string{"Backlog", "In Progress", "Done"},
+		Director: &board.Director{ReviewRequiredFor: []string{"claude"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: f.tk.Title, Column: "In Progress"}, director.Actor); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, f.repo(), "add", ".board")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: init board")
+	if err := f.e.store.UpdateSessionHarness(ctx, f.sess.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, f.wt(), "default-worker.txt", "work\n", "feat(kanban): default harness change")
+	prevMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+	asDirector := map[string]string{api.ActorHeader: director.Actor}
+
+	resp := f.postLand(t, nil, asDirector)
+	assertStatus(t, resp, http.StatusConflict)
+	var body struct{ Error string }
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.Error, "review_required_for") || !strings.Contains(body.Error, "claude") {
+		t.Fatalf("refusal = %q, want it to name review_required_for and resolved harness claude", body.Error)
+	}
+	assertGitOut(t, f.repo(), prevMaster, "rev-parse", "refs/heads/master")
+
+	if _, err := fs.AddNote(f.tk.Slug, board.Note{Author: director.Actor, Text: "Review: looks good"}); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, f.repo(), "add", ".board")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: review note")
+	assertStatus(t, f.postLand(t, nil, asDirector), http.StatusOK)
+	assertFileExists(t, f.repo(), "default-worker.txt")
+}

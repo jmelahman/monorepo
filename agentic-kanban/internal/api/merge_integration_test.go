@@ -3,12 +3,16 @@ package api_test
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 )
 
 // mergeFixture is a ticket with a real worktree on its own branch.
@@ -334,4 +338,142 @@ func TestTicketDone_MovesToLastColumn(t *testing.T) {
 	t.Run("without session", func(t *testing.T) {
 		assertDone(t, f.e.seedTicket(f.board, "NoSession").ID)
 	})
+}
+
+// A merge refused for any precondition — dirty source repo, wrong checked-out
+// branch, or unknown strategy — must leave the worktree's uncommitted changes
+// alone instead of creating a commit on the ticket branch first.
+func TestTicketMerge_RejectedPreconditionsLeaveWorktreeDirty(t *testing.T) {
+	assertWorktreeStillDirty := func(t *testing.T, wt, before string) {
+		t.Helper()
+		assertGitOut(t, wt, before, "rev-parse", "HEAD")
+		if status := gitOut(t, wt, "status", "--porcelain"); !strings.Contains(status, "wip.txt") {
+			t.Fatalf("worktree status = %q, want uncommitted wip.txt", status)
+		}
+	}
+
+	t.Run("dirty source repo", func(t *testing.T) {
+		f := newMergeFixture(t, "DirtySourceDirtyWorktree")
+		commitFile(t, f.wt(), "feature.txt", "feature\n", "add feature")
+		commitFile(t, f.repo(), "tracked.txt", "committed\n", "add tracked")
+		writeFile(t, f.repo(), "tracked.txt", "edited\n")
+		writeFile(t, f.wt(), "wip.txt", "wip\n")
+		before := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		path, body := f.merge("squash")
+		if got := errorBody(t, f.e, path, body, 409); !strings.Contains(got, "source repo has uncommitted changes") {
+			t.Fatalf("dirty source error = %q", got)
+		}
+		assertWorktreeStillDirty(t, f.wt(), before)
+	})
+
+	t.Run("wrong checked-out branch", func(t *testing.T) {
+		f := newMergeFixture(t, "WrongBranchDirtyWorktree")
+		commitFile(t, f.wt(), "feature.txt", "feature\n", "add feature")
+		mustGit(t, f.repo(), "checkout", "-q", "-b", "side")
+		writeFile(t, f.wt(), "wip.txt", "wip\n")
+		before := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		path, body := f.merge("squash")
+		if got := errorBody(t, f.e, path, body, 409); !strings.Contains(got, "must have main checked out") {
+			t.Fatalf("wrong branch error = %q", got)
+		}
+		assertWorktreeStillDirty(t, f.wt(), before)
+	})
+
+	t.Run("unknown strategy", func(t *testing.T) {
+		f := newMergeFixture(t, "UnknownStrategyDirtyWorktree")
+		writeFile(t, f.wt(), "wip.txt", "wip\n")
+		before := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		err := f.e.sessions.Merge(context.Background(), f.sess.ID, "bogus")
+		if err == nil || !strings.Contains(err.Error(), "unknown strategy") {
+			t.Fatalf("Merge bogus strategy = %v, want unknown strategy error", err)
+		}
+		assertWorktreeStillDirty(t, f.wt(), before)
+	})
+}
+
+// Merge and Land against the same repo are serialized by the shared per-repo
+// lock: one wins and the other gets a clean conflict/nothing-to-land refusal,
+// leaving base and checkouts clean with no operation in progress.
+func TestTicketMerge_ConcurrentWithLandStaysConsistent(t *testing.T) {
+	for i := range 3 {
+		t.Run(fmt.Sprintf("run-%d", i), func(t *testing.T) {
+			f := newMergeFixture(t, fmt.Sprintf("Concurrent%d", i))
+			commitFile(t, f.wt(), "concurrent.txt", "concurrent\n", "feat: concurrent change")
+			commitFile(t, f.repo(), "base.txt", "base\n", "base advances")
+			before := gitOut(t, f.repo(), "rev-parse", "main")
+
+			type result struct {
+				label  string
+				status int
+				err    error
+			}
+			start := make(chan struct{})
+			results := make(chan result, 2)
+			var wg sync.WaitGroup
+			run := func(label, path, body string, headers map[string]string) {
+				defer wg.Done()
+				req, err := http.NewRequest(http.MethodPost, f.e.srv.URL+path, strings.NewReader(body))
+				if err != nil {
+					results <- result{label: label, err: err}
+					return
+				}
+				if body != "" {
+					req.Header.Set("Content-Type", "application/json")
+				}
+				for k, v := range headers {
+					req.Header.Set(k, v)
+				}
+				<-start
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					results <- result{label: label, err: err}
+					return
+				}
+				defer resp.Body.Close()
+				results <- result{label: label, status: resp.StatusCode}
+			}
+			mergePath, mergeBody := f.merge("squash")
+			mergeJSON := fmt.Sprintf(`{"strategy":%q}`, mergeBody["strategy"])
+			landPath := fmt.Sprintf("/api/boards/%d/tickets/%s/land", f.board.ID, f.tk.Slug)
+			wg.Add(2)
+			go run("merge", mergePath, mergeJSON, nil)
+			go run("land", landPath, "", map[string]string{api.ActorHeader: director.Actor})
+			close(start)
+			wg.Wait()
+			close(results)
+
+			successes, conflicts := 0, 0
+			for res := range results {
+				if res.err != nil {
+					t.Fatalf("%s request: %v", res.label, res.err)
+				}
+				switch res.status {
+				case http.StatusNoContent, http.StatusOK:
+					successes++
+				case http.StatusConflict:
+					conflicts++
+				default:
+					t.Fatalf("%s status = %d, want 200/204 or 409", res.label, res.status)
+				}
+			}
+			if successes != 1 || conflicts != 1 {
+				t.Fatalf("concurrent merge+land = %d successes, %d conflicts; want one of each", successes, conflicts)
+			}
+
+			assertFileExists(t, f.repo(), "concurrent.txt")
+			assertFileExists(t, f.repo(), "base.txt")
+			if got, err := os.ReadFile(filepath.Join(f.repo(), "concurrent.txt")); err != nil || string(got) != "concurrent\n" {
+				t.Fatalf("concurrent.txt = %q, %v", got, err)
+			}
+			if after := gitOut(t, f.repo(), "rev-parse", "main"); after == before {
+				t.Fatalf("main stayed at %s; want the successful operation to advance it", before)
+			}
+			assertTrackedClean(t, f.repo())
+			assertNoOperationInProgress(t, f.repo())
+			assertNoOperationInProgress(t, f.wt())
+		})
+	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/session"
 )
@@ -86,6 +87,15 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Share the per-repo mutex with session Merge/Sync so concurrent
+	// operations can't race on the base branch, reset/abort cleanup or
+	// temporary worktrees.
+	unlock := func() {}
+	if h.sessions != nil {
+		unlock = h.sessions.LockRepo(paths.RepoPath)
+	}
+	defer unlock()
+
 	t, _ := h.findTicket(ctx, b.ID, slug)
 	branch, err := h.resolveLandBranch(ctx, b, paths.RepoPath, t, slug, strings.TrimSpace(req.Branch))
 	if err != nil {
@@ -116,13 +126,11 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.land.Lock()
 	res, err := git.Land(paths.RepoPath, branch, base, git.LandOptions{
 		TempDir:  tempDir,
 		DryRun:   req.DryRun,
 		Identity: git.Identity{Name: b.GitAuthorName, Email: b.GitAuthorEmail},
 	})
-	h.land.Unlock()
 
 	if err != nil {
 		if ce, ok := errors.AsType[*git.LandConflictError](err); ok {
@@ -170,7 +178,20 @@ func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket,
 		return nil
 	}
 	sess, _ := h.store.GetSessionByTicket(ctx, t.ID)
-	if sess == nil || !slices.Contains(need, sess.Harness) {
+	if sess == nil {
+		return nil
+	}
+	harnessID := ""
+	if h.sessions != nil {
+		if id, running := h.sessions.AgentHarness(sess.ID); running && id != "" {
+			harnessID = id
+		}
+	}
+	if harnessID == "" {
+		repoPath := session.ResolvePaths(b, nil).RepoPath
+		harnessID = harness.ForSession(sess.Harness, repoPath).ID
+	}
+	if !slices.Contains(need, harnessID) {
 		return nil
 	}
 	if root := filesync.Root(b); root != "" {
@@ -182,7 +203,7 @@ func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket,
 	}
 	return fmt.Errorf("ticket %q was worked by %s, which this board's director.review_required_for lists: "+
 		"have a Claude or agy session review it, then record that with a note starting %q before landing",
-		slug, sess.Harness, "Review:")
+		slug, harnessID, "Review:")
 }
 
 func authorizeLand(r *http.Request) (string, error) {
