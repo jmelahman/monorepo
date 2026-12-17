@@ -202,7 +202,6 @@ export type DirectorLimits = {
   max_sessions?: number;
   max_jobs_per_hour?: number;
   autocompact_tokens?: number;
-  resume_compact_tokens?: number;
   // mode "operator" runs the board on its own; "interactive" (the default)
   // waits to be asked.
   mode?: "interactive" | "operator" | string;

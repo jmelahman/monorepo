@@ -72,11 +72,6 @@ type Director struct {
 	// Claude Code requires at least MinAutocompactTokens (100000); 0 uses
 	// DefaultAutocompactTokens (200000). Ignored by Antigravity.
 	AutocompactTokens int `json:"autocompact_tokens,omitempty"`
-	// ResumeCompactTokens is the context size, in tokens, at or above which
-	// resuming a large Claude conversation starts with /compact before sending
-	// the resume prompt. Unset uses DefaultResumeCompactTokens (100000); 0
-	// disables it. Ignored by Antigravity.
-	ResumeCompactTokens *int `json:"resume_compact_tokens,omitempty"`
 	// AllowedTools are Claude Code permission rules it may use without
 	// asking, on top of the kanban CLI and reading the project, such as
 	// "Bash(scripts/gemini_review.sh:*)".
@@ -173,11 +168,10 @@ const (
 
 // Default director limits.
 const (
-	DefaultMaxSessions         = 2
-	DefaultMaxJobsPerHour      = 6
-	DefaultAutocompactTokens   = 200000
-	MinAutocompactTokens       = 100000
-	DefaultResumeCompactTokens = 100000
+	DefaultMaxSessions       = 2
+	DefaultMaxJobsPerHour    = 6
+	DefaultAutocompactTokens = 200000
+	MinAutocompactTokens     = 100000
 )
 
 // Limits returns the board's director limits with the defaults filled in.
@@ -198,24 +192,7 @@ func (b *Board) Limits() Director {
 	if d.AutocompactTokens <= 0 {
 		d.AutocompactTokens = DefaultAutocompactTokens
 	}
-	if d.ResumeCompactTokens == nil {
-		v := DefaultResumeCompactTokens
-		d.ResumeCompactTokens = &v
-	} else if *d.ResumeCompactTokens < 0 {
-		v := 0
-		d.ResumeCompactTokens = &v
-	}
 	return d
-}
-
-// ResumeCompactThreshold returns the context size in tokens at or above
-// which a resumed Claude director conversation is compacted first. Zero
-// disables it.
-func (d Director) ResumeCompactThreshold() int {
-	if d.ResumeCompactTokens == nil {
-		return DefaultResumeCompactTokens
-	}
-	return max(*d.ResumeCompactTokens, 0)
 }
 
 // HarnessLimit returns the cap on workers running harness id at once, and

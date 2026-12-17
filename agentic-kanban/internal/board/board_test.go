@@ -49,25 +49,6 @@ func TestLeanContextDefaultAndOverride(t *testing.T) {
 	}
 }
 
-func TestResumeCompactTokensDefaultAndDisable(t *testing.T) {
-	if got := (*Board)(nil).Limits().ResumeCompactThreshold(); got != DefaultResumeCompactTokens {
-		t.Fatalf("nil board ResumeCompactThreshold = %d, want %d", got, DefaultResumeCompactTokens)
-	}
-	if got := (&Board{}).Limits().ResumeCompactThreshold(); got != DefaultResumeCompactTokens {
-		t.Fatalf("unset ResumeCompactThreshold = %d, want %d", got, DefaultResumeCompactTokens)
-	}
-	zero := 0
-	b := &Board{Director: &Director{ResumeCompactTokens: &zero}}
-	if got := b.Limits().ResumeCompactThreshold(); got != 0 {
-		t.Fatalf("explicit zero ResumeCompactThreshold = %d, want 0", got)
-	}
-	custom := 250000
-	b = &Board{Director: &Director{ResumeCompactTokens: &custom}}
-	if got := b.Limits().ResumeCompactThreshold(); got != custom {
-		t.Fatalf("custom ResumeCompactThreshold = %d, want %d", got, custom)
-	}
-}
-
 func TestAutoReviewValidation(t *testing.T) {
 	if _, err := Init(t.TempDir(), Board{
 		Name:     "Bad",

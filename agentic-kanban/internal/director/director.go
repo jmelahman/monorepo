@@ -116,11 +116,10 @@ const (
 
 	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, and fill open worker slots from Ready. The server will notify you here as workers finish or wait for input."
 	operatorResumePrompt = "The kanban server restarted; carry on."
-	compactPrompt        = "/compact Keep: active workers and their tickets, open user questions, pending reviews/landings, decisions and constraints the user gave."
 )
 
 func isServerPrompt(text string) bool {
-	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt, compactPrompt} {
+	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt} {
 		if strings.HasPrefix(text, p) {
 			return true
 		}
@@ -300,9 +299,6 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		d.mu.Lock()
 		d.sbs[boardID] = sb
 		d.mu.Unlock()
-		if plan.followUp != "" {
-			d.notices.EnqueuePrompt(boardID, plan.followUp)
-		}
 	}
 	st.Enabled, st.Paused = true, false
 	if err := d.save(boardID, st); err != nil {
@@ -321,11 +317,9 @@ func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projec
 	return plan.argv, err
 }
 
-// commandPlan is the command and, after a resumed compaction, the prompt to
-// send once the director is idle at its prompt again.
+// commandPlan is the director's command line.
 type commandPlan struct {
-	argv     []string
-	followUp string
+	argv []string
 }
 
 func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root string) (commandPlan, error) {
@@ -363,21 +357,9 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 	if h.ID != "claude" {
 		return commandPlan{}, fmt.Errorf("the director runs on Claude Code or Antigravity, not %q", h.ID)
 	}
-	followUp := ""
-	transcript := ""
-	if st.ClaudeSessionID != "" {
-		transcript = harness.ClaudeTranscript(st.ClaudeSessionID)
-	}
-	if st.ClaudeSessionID != "" && transcript != "" {
-		prompt := resume
-		if threshold := limits.ResumeCompactThreshold(); threshold > 0 {
-			if tokens, err := harness.ClaudeContextTokens(transcript); err == nil && tokens >= threshold {
-				prompt = compactPrompt
-				followUp = resume
-			}
-		}
-		if prompt != "" {
-			cmd = append(cmd, prompt)
+	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
+		if resume != "" {
+			cmd = append(cmd, resume)
 		}
 		cmd = append(cmd, "--resume", st.ClaudeSessionID)
 	} else {
@@ -413,7 +395,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 			"--tools", strings.Join(leanBuiltinTools, ","),
 		)
 	}
-	return commandPlan{argv: cmd, followUp: followUp}, nil
+	return commandPlan{argv: cmd}, nil
 }
 
 // Stop stops the board's director. Pausing keeps it on, to be resumed;
@@ -541,9 +523,6 @@ type Settings struct {
 	HarnessLimits     *map[string]int `json:"harness_limits,omitempty"`
 	MaxJobsPerHour    *int            `json:"max_jobs_per_hour,omitempty"`
 	AutocompactTokens *int            `json:"autocompact_tokens,omitempty"`
-	// ResumeCompactTokens is the context size at or above which a resumed
-	// Claude conversation is compacted first; 0 disables it.
-	ResumeCompactTokens *int `json:"resume_compact_tokens,omitempty"`
 	// Mode is board.ModeInteractive or board.ModeOperator.
 	Mode *string `json:"mode,omitempty"`
 	// WorkerHarness is a harness id, or "" to let the director pick.
@@ -571,9 +550,6 @@ func (c Settings) validate() error {
 	}
 	if c.AutocompactTokens != nil && *c.AutocompactTokens < board.MinAutocompactTokens {
 		return fmt.Errorf("autocompact_tokens must be at least %d", board.MinAutocompactTokens)
-	}
-	if c.ResumeCompactTokens != nil && *c.ResumeCompactTokens < 0 {
-		return errors.New("resume_compact_tokens must be at least 0")
 	}
 	if c.Mode != nil && *c.Mode != board.ModeInteractive && *c.Mode != board.ModeOperator {
 		return fmt.Errorf("mode must be %q or %q, not %q", board.ModeInteractive, board.ModeOperator, *c.Mode)
@@ -621,10 +597,6 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 		}
 		if c.AutocompactTokens != nil {
 			dir.AutocompactTokens = *c.AutocompactTokens
-		}
-		if c.ResumeCompactTokens != nil {
-			v := *c.ResumeCompactTokens
-			dir.ResumeCompactTokens = &v
 		}
 		if c.Mode != nil {
 			dir.Mode = *c.Mode

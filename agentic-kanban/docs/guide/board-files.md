@@ -52,9 +52,8 @@ Boards with no repo, such as the error reports board, have no files.
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 | `director.auto_review` | Optional first-pass peer review before notifying the director: `{ "enabled", "for": ["opencode"], "reviewer": "opencode", "max_rounds": 2 }`. `enabled` defaults to `false`, `reviewer` to `"opencode"`, and `max_rounds` to `2`. See [Budgets](/guide/director#budgets). |
 | `director.autocompact_tokens` | Claude Code's `--autocompact` window in tokens. Default `200000`, minimum `100000`. Ignored by Antigravity. |
-| `director.resume_compact_tokens` | Context size in tokens at or above which resuming a large Claude director conversation starts with `/compact` before the resume prompt. Default `100000`; `0` disables it. Ignored by Antigravity. |
 
-A missing or zero budget takes its default, except `director.resume_compact_tokens`, where `0` disables restart compaction. `kanban director status` prints the budgets in force.
+A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
 
 ### Removing a column
 

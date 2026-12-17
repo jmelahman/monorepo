@@ -149,57 +149,6 @@ func TestNoticeQueueWaitsForIdlePromptAndNeverInterruptsTyping(t *testing.T) {
 	}
 }
 
-func TestNoticeQueueSendsCompactFollowUpBeforeNoticesWhenIdle(t *testing.T) {
-	pty := newFakePTY()
-	d := New(Config{AgentIO: pty})
-	q := d.notices
-	q.quietWindow = 25 * time.Millisecond
-	q.inputQuietWindow = 25 * time.Millisecond
-	q.pollInterval = 5 * time.Millisecond
-
-	boardID := int64(3)
-	now := time.Now()
-	// Still busy: output just landed, so the compact is running.
-	pty.set(boardID, session.AgentActivity{
-		Running:    true,
-		HasOutput:  true,
-		LastOutput: now,
-	})
-	q.EnqueuePrompt(boardID, operatorResumePrompt)
-	q.Enqueue(boardID, WorkerNotice{SessionID: 21, Slug: "task", State: "finished", Summary: "ok"})
-	if q.Pending(boardID) != 2 {
-		t.Fatalf("pending = %d, want 2", q.Pending(boardID))
-	}
-	select {
-	case got := <-pty.ch:
-		t.Fatalf("sent while director was still active: %q", got)
-	case <-time.After(20 * time.Millisecond):
-	}
-
-	// Compaction finished and the director is back at its prompt.
-	pty.set(boardID, session.AgentActivity{
-		Running:    true,
-		HasOutput:  true,
-		LastOutput: now.Add(-time.Second),
-	})
-	var got []string
-	for range 2 {
-		select {
-		case msg := <-pty.ch:
-			got = append(got, msg)
-		case <-time.After(time.Second):
-			t.Fatalf("timed out waiting for follow-up and notice; got %q", got)
-		}
-	}
-	want := []string{
-		operatorResumePrompt,
-		"[kanban] session 21 (task) finished: ok",
-	}
-	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("sent = %q, want %q", got, want)
-	}
-}
-
 func TestNoticeQueueDeduplicatesAndOrdersFIFO(t *testing.T) {
 	pty := newFakePTY()
 	q := newNoticeQueue(pty)

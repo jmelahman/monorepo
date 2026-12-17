@@ -81,7 +81,6 @@ The director's mode and limits live in `board.json`:
     "harness_limits": { "claude": 2, "agy": 2 },
     "max_jobs_per_hour": 6,
     "autocompact_tokens": 200000,
-    "resume_compact_tokens": 100000,
     "lean_context": true,
     "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"],
     "worker_harness": "claude",
@@ -103,7 +102,6 @@ The director's mode and limits live in `board.json`:
 - `harness_limits` caps how many of those run each harness, keyed by harness ID (values must be `>= 0`). Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none (for example `{"claude": 0, "agy": 2, "opencode": 4}`). Sessions whose agent has exited don't count toward either cap. `GET /api/boards/{id}/queue` and `kanban queue` report per-harness usage (`harness_slots`), and `PATCH /api/boards/{id}/director/limits` updates `harness_limits` (an empty object clears all per-harness caps).
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
 - `autocompact_tokens` (default `200000`, minimum `100000`) sets Claude Code's `--autocompact` context window in tokens. Claude Code only; Antigravity ignores it.
-- `resume_compact_tokens` (default `100000`) is the context size, in tokens, at or above which resuming a large Claude director conversation starts with `/compact` (keeping active workers and their tickets, open user questions, pending reviews and landings, and decisions and constraints you gave) before sending the normal resume prompt. Claude Code only; Antigravity resumes unchanged. `0` disables it; a transcript that can't be read or has no usage resumes normally.
 - `lean_context` (default `true`) trims the fixed context Claude Code loads before any messages for the director: it passes `--strict-mcp-config` (dropping user/project MCP servers, plugin MCP servers and claude.ai connectors), lists only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools via `--tools`, and passes an inline `--settings` JSON that disables bundled skills and turns off every plugin enabled in `~/.claude/settings.json`, `.claude/settings.json` and `.claude/settings.local.json` (those files are read best-effort). The user's setting sources stay enabled, so their model, effort, env, permissions and autoMode still apply. It deliberately does not use `--disable-slash-commands` (that drops `/compact` and `/context`, including restart compaction) or `--bare` (that skips hooks and OAuth/keychain auth). Set `false` to restore Claude Code's normal configuration. Claude Code only; Antigravity ignores it.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 - `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.
