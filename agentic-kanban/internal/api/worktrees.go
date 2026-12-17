@@ -1,0 +1,501 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/session"
+)
+
+// worktreeCleanupOutcome is the result of removing one session's worktree.
+type worktreeCleanupOutcome struct {
+	RemovedPath   string
+	RemovedBranch string
+	SkippedReason string
+	Warnings      []string
+}
+
+// cleanupSessionWorktree stops the session and removes its worktree and
+// branch when doing so cannot lose work. Untracked files are discarded with
+// the worktree; tracked changes and commits not patch-equivalent in base keep
+// it in place with a warning/skip reason.
+//
+// See REGRESSIONS.md: "Cleaning worktrees after landing".
+func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string) worktreeCleanupOutcome {
+	var out worktreeCleanupOutcome
+	paths := session.ResolvePaths(b, sess)
+	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
+		out.SkippedReason = "session has no worktree in a git repository"
+		return out
+	}
+	pathExists := false
+	if _, err := os.Stat(sess.WorktreePath); err == nil {
+		pathExists = true
+	}
+	branchExists := sess.BranchName != "" && git.BranchExists(paths.RepoPath, sess.BranchName)
+	if !pathExists && !branchExists {
+		if sess.WorktreeCleanedAt == nil {
+			if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err == nil {
+				h.publishSessionUpdated(ctx, sess.ID)
+			}
+		}
+		out.SkippedReason = "worktree and branch are already gone"
+		return out
+	}
+
+	if blocked := git.WorktreeRemovalBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base); blocked != "" {
+		out.SkippedReason = blocked
+		return out
+	}
+
+	if h.sessions != nil {
+		if err := h.sessions.Stop(ctx, sess.ID); err != nil {
+			out.SkippedReason = fmt.Sprintf("stop session: %v", err)
+			return out
+		}
+	}
+
+	if pathExists {
+		if err := git.RemoveWorktree(paths.RepoPath, sess.WorktreePath); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("git worktree remove %s: %v", sess.WorktreePath, err))
+		}
+		if err := os.RemoveAll(sess.WorktreePath); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("remove worktree %s: %v", sess.WorktreePath, err))
+			out.SkippedReason = "worktree removal failed"
+			return out
+		}
+		out.RemovedPath = sess.WorktreePath
+	}
+
+	if branchExists && sess.BranchName != base {
+		if err := git.DeleteBranch(paths.RepoPath, sess.BranchName); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("delete branch %s: %v", sess.BranchName, err))
+		} else {
+			out.RemovedBranch = sess.BranchName
+		}
+	}
+
+	if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("mark session %d cleaned up: %v", sess.ID, err))
+	}
+	h.publishSessionUpdated(ctx, sess.ID)
+	return out
+}
+
+func resolveBoardBase(b *db.Board, repoPath string) string {
+	base := strings.TrimSpace(b.BaseBranch)
+	if base == "" {
+		base, _ = git.DefaultBranch(repoPath)
+	}
+	if base == "" {
+		base = "master"
+	}
+	return base
+}
+
+// Worktree prune request/response shapes.
+
+type pruneWorktreesReq struct {
+	Board  json.RawMessage `json:"board,omitempty"`
+	DryRun bool            `json:"dry_run,omitempty"`
+}
+
+type worktreePruneEntry struct {
+	Path      string `json:"path"`
+	Size      int64  `json:"size"`
+	Action    string `json:"action"`
+	Reason    string `json:"reason"`
+	Kind      string `json:"kind,omitempty"`
+	BoardID   int64  `json:"board_id,omitempty"`
+	SessionID int64  `json:"session_id,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Removed   bool   `json:"removed,omitempty"`
+}
+
+type worktreePruneResult struct {
+	DryRun      bool                 `json:"dry_run,omitempty"`
+	Entries     []worktreePruneEntry `json:"entries"`
+	PrunedRepos []string             `json:"pruned_repos,omitempty"`
+	Warnings    []string             `json:"warnings,omitempty"`
+}
+
+// pruneWorktrees removes worktrees and branches for sessions whose ticket is
+// in Done and whose branch is fully merged, plus orphan directories under the
+// boards' worktree roots. With dry_run it only reports each path, its size and
+// why it would be kept or removed:
+// POST /api/worktrees/prune.
+func (h *handlers) pruneWorktrees(w http.ResponseWriter, r *http.Request) {
+	if _, err := authorizeLand(r); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	req, err := decodeOptionalBody[pruneWorktreesReq](r)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	if r.URL.Query().Get("dry_run") == "true" {
+		req.DryRun = true
+	}
+	boardIdent := ""
+	if len(req.Board) > 0 && string(req.Board) != "null" {
+		var id int64
+		if err := json.Unmarshal(req.Board, &id); err == nil {
+			if id > 0 {
+				boardIdent = strconv.FormatInt(id, 10)
+			}
+		} else {
+			var slug string
+			if err := json.Unmarshal(req.Board, &slug); err != nil {
+				h.httpError(w, errors.New("board must be an id or slug"), http.StatusBadRequest)
+				return
+			}
+			boardIdent = strings.TrimSpace(slug)
+		}
+	}
+	if qb := strings.TrimSpace(r.URL.Query().Get("board")); qb != "" {
+		boardIdent = qb
+	}
+
+	ctx := r.Context()
+	allBoards, err := h.store.ListBoards(ctx)
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	selected := allBoards
+	if boardIdent != "" {
+		b, err := h.resolvePruneBoard(ctx, boardIdent)
+		if err != nil {
+			h.httpError(w, err, http.StatusNotFound)
+			return
+		}
+		if err := h.directorMay(r, b.ID, board.ActLand); err != nil {
+			h.httpError(w, err, http.StatusForbidden)
+			return
+		}
+		selected = []db.Board{*b}
+	}
+
+	referenced := map[string]bool{}
+	protected := map[string]bool{}
+	for i := range allBoards {
+		b := &allBoards[i]
+		for _, p := range []string{b.RepoPath, b.MountPath} {
+			if strings.TrimSpace(p) != "" {
+				protected[cleanAbsPath(p)] = true
+			}
+		}
+		sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+		if err != nil {
+			h.httpError(w, err, http.StatusInternalServerError)
+			return
+		}
+		for i := range sessions {
+			if sessions[i].WorktreePath != "" {
+				referenced[cleanAbsPath(sessions[i].WorktreePath)] = true
+			}
+		}
+	}
+
+	res := worktreePruneResult{DryRun: req.DryRun, Entries: []worktreePruneEntry{}}
+	seenEntries := map[string]bool{}
+	prunedRepos := map[string]bool{}
+
+	for i := range selected {
+		b := &selected[i]
+		if b.RepoPath == "" {
+			continue
+		}
+		base := resolveBoardBase(b, b.RepoPath)
+
+		doneColID := int64(0)
+		if cols, err := h.store.ListColumns(ctx, b.ID); err == nil {
+			for _, c := range cols {
+				if strings.EqualFold(c.Name, "Done") {
+					doneColID = c.ID
+					break
+				}
+			}
+		}
+
+		h.pruneBoardSessions(ctx, b, base, doneColID, req.DryRun, &res, seenEntries)
+		h.pruneOrphanDirs(b, base, req.DryRun, referenced, protected, seenEntries, &res)
+
+		if req.DryRun {
+			continue
+		}
+		if err := git.PruneWorktrees(b.RepoPath); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("git worktree prune in %s: %v", b.RepoPath, err))
+		} else if !prunedRepos[cleanAbsPath(b.RepoPath)] {
+			prunedRepos[cleanAbsPath(b.RepoPath)] = true
+			res.PrunedRepos = append(res.PrunedRepos, b.RepoPath)
+		}
+	}
+
+	sort.Slice(res.Entries, func(i, j int) bool { return res.Entries[i].Path < res.Entries[j].Path })
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handlers) pruneBoardSessions(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, res *worktreePruneResult, seen map[string]bool) {
+	sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+	if err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("list sessions for board %d: %v", b.ID, err))
+		return
+	}
+	for j := range sessions {
+		h.pruneSessionWorktree(ctx, b, base, doneColID, dryRun, &sessions[j], res, seen)
+	}
+}
+
+func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, sess *db.Session, res *worktreePruneResult, seen map[string]bool) {
+	t, err := h.store.GetTicket(ctx, sess.TicketID)
+	if err != nil {
+		return
+	}
+	path := sess.WorktreePath
+	size := pathSize(path)
+	kind := "session"
+	if doneColID == 0 || t.ColumnID != doneColID {
+		if path == "" {
+			return
+		}
+		if _, statErr := os.Stat(path); statErr != nil && (sess.BranchName == "" || !git.BranchExists(b.RepoPath, sess.BranchName)) {
+			return
+		}
+		key := cleanAbsPath(path)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: path, Size: size, Action: "keep", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
+			Branch: sess.BranchName,
+			Reason: fmt.Sprintf("ticket #%d (%s) is not in Done", t.ID, t.Slug),
+		})
+		return
+	}
+
+	pathExists := false
+	if path != "" {
+		if _, statErr := os.Stat(path); statErr == nil {
+			pathExists = true
+		}
+	}
+	branchExists := sess.BranchName != "" && git.BranchExists(b.RepoPath, sess.BranchName)
+	if !pathExists && !branchExists {
+		return
+	}
+	key := cleanAbsPath(path)
+	if key != "" && seen[key] {
+		return
+	}
+	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, path, sess.BranchName, base); blocked != "" {
+		if key != "" {
+			seen[key] = true
+		}
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: path, Size: size, Action: "keep", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
+			Branch: sess.BranchName,
+			Reason: "kept: " + blocked,
+		})
+		res.Warnings = append(res.Warnings, fmt.Sprintf("kept worktree %s: %s", path, blocked))
+		return
+	}
+	reason := fmt.Sprintf("ticket #%d (%s) is in Done and branch %s is merged into %s", t.ID, t.Slug, sess.BranchName, base)
+	if dryRun {
+		if key != "" {
+			seen[key] = true
+		}
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: path, Size: size, Action: "remove", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
+			Branch: sess.BranchName, Reason: reason,
+		})
+		return
+	}
+	out := h.cleanupSessionWorktree(ctx, sess, b, base)
+	if key != "" {
+		seen[key] = true
+	}
+	res.Warnings = append(res.Warnings, out.Warnings...)
+	if out.RemovedPath != "" {
+		if out.RemovedBranch != "" {
+			reason += "; removed branch " + out.RemovedBranch
+		}
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: path, Size: size, Action: "remove", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
+			Branch: sess.BranchName, Reason: reason, Removed: true,
+		})
+	} else if out.SkippedReason != "" {
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: path, Size: size, Action: "keep", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
+			Branch: sess.BranchName, Reason: "kept: " + out.SkippedReason,
+		})
+	}
+}
+
+func (h *handlers) pruneOrphanDirs(b *db.Board, base string, dryRun bool, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
+	root := strings.TrimSpace(b.WorktreeRoot)
+	if root == "" {
+		return
+	}
+	dirents, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, de := range dirents {
+		p := filepath.Join(root, de.Name())
+		fi, err := os.Stat(p)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		h.pruneOrphanPath(b, base, dryRun, p, referenced, protected, seen, res)
+	}
+}
+
+func (h *handlers) pruneOrphanPath(b *db.Board, base string, dryRun bool, p string, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
+	key := cleanAbsPath(p)
+	if referenced[key] || seen[key] {
+		return
+	}
+	if protected[key] {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("kept path %s: it is a board checkout, not a worktree", p))
+		return
+	}
+	size := pathSize(p)
+	isWorktree := false
+	if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+		isWorktree = true
+	}
+	if isWorktree {
+		h.pruneOrphanWorktree(b, base, dryRun, p, key, size, seen, res)
+		return
+	}
+	h.pruneOrphanPlainDir(p, dryRun, key, size, seen, res)
+}
+
+func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p, key string, size int64, seen map[string]bool, res *worktreePruneResult) {
+	branch, _ := git.WorktreeBranch(p)
+	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, p, branch, base); blocked != "" {
+		seen[key] = true
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: p, Size: size, Action: "keep", Kind: "orphan", BoardID: b.ID,
+			Branch: branch, Reason: "kept: " + blocked,
+		})
+		res.Warnings = append(res.Warnings, fmt.Sprintf("kept worktree %s: %s", p, blocked))
+		return
+	}
+	reason := "orphan worktree not referenced by any session"
+	if dryRun {
+		seen[key] = true
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: p, Size: size, Action: "remove", Kind: "orphan", BoardID: b.ID,
+			Branch: branch, Reason: reason,
+		})
+		return
+	}
+	if err := git.RemoveWorktree(b.RepoPath, p); err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("git worktree remove %s: %v", p, err))
+	}
+	if err := os.RemoveAll(p); err != nil {
+		seen[key] = true
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: p, Size: size, Action: "keep", Kind: "orphan", BoardID: b.ID,
+			Branch: branch, Reason: "kept: removal failed: " + err.Error(),
+		})
+		res.Warnings = append(res.Warnings, fmt.Sprintf("remove orphan worktree %s: %v", p, err))
+		return
+	}
+	seen[key] = true
+	res.Entries = append(res.Entries, worktreePruneEntry{
+		Path: p, Size: size, Action: "remove", Kind: "orphan", BoardID: b.ID,
+		Branch: branch, Reason: reason, Removed: true,
+	})
+}
+
+func (h *handlers) pruneOrphanPlainDir(p string, dryRun bool, key string, size int64, seen map[string]bool, res *worktreePruneResult) {
+	reason := "orphan directory not referenced by any session"
+	if dryRun {
+		seen[key] = true
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: p, Size: size, Action: "remove", Kind: "orphan", Reason: reason,
+		})
+		return
+	}
+	if err := os.RemoveAll(p); err != nil {
+		seen[key] = true
+		res.Entries = append(res.Entries, worktreePruneEntry{
+			Path: p, Size: size, Action: "keep", Kind: "orphan",
+			Reason: "kept: removal failed: " + err.Error(),
+		})
+		res.Warnings = append(res.Warnings, fmt.Sprintf("remove orphan directory %s: %v", p, err))
+		return
+	}
+	seen[key] = true
+	res.Entries = append(res.Entries, worktreePruneEntry{
+		Path: p, Size: size, Action: "remove", Kind: "orphan",
+		Reason: reason, Removed: true,
+	})
+}
+
+func (h *handlers) resolvePruneBoard(ctx context.Context, ident string) (*db.Board, error) {
+	if id, err := strconv.ParseInt(ident, 10, 64); err == nil {
+		return h.store.GetBoard(ctx, id)
+	}
+	if b, err := h.store.GetBoardBySlug(ctx, ident); err == nil {
+		return b, nil
+	}
+	boards, err := h.store.ListBoards(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range boards {
+		if boards[i].Name == ident {
+			return &boards[i], nil
+		}
+	}
+	return nil, db.ErrNotFound
+}
+
+func cleanAbsPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	return filepath.Clean(p)
+}
+
+func pathSize(path string) int64 {
+	if path == "" {
+		return 0
+	}
+	var total int64
+	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // best-effort size walk; skip unreadable entries
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}

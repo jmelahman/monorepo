@@ -145,8 +145,12 @@ func (info ticketInfo) sections() []infoSection {
 		return out
 	}
 
+	status := s.Status
+	if s.WorktreeCleanedAt != nil {
+		status = "cleaned up"
+	}
 	session := []infoField{
-		plain("Status", s.Status),
+		plain("Status", status),
 		{label: "Session ID", value: strconv.FormatInt(s.ID, 10), copy: strconv.FormatInt(s.ID, 10)},
 	}
 	if s.ClaudeSessionID != "" {

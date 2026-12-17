@@ -62,21 +62,22 @@ type Ticket struct {
 
 // Session mirrors the subset of fields callers need from session responses.
 type Session struct {
-	ID              int64   `json:"id"`
-	TicketID        int64   `json:"ticket_id"`
-	WorktreePath    string  `json:"worktree_path"`
-	BranchName      string  `json:"branch_name"`
-	ContainerID     *string `json:"container_id,omitempty"`
-	ContainerName   *string `json:"container_name,omitempty"`
-	Status          string  `json:"status"`
-	StartedAt       *int64  `json:"started_at,omitempty"`
-	StoppedAt       *int64  `json:"stopped_at,omitempty"`
-	PRState         string  `json:"pr_state,omitempty"`
-	PRNumber        *int64  `json:"pr_number,omitempty"`
-	PRURL           string  `json:"pr_url,omitempty"`
-	PRTitle         string  `json:"pr_title,omitempty"`
-	ClaudeSessionID string  `json:"claude_session_id,omitempty"`
-	Harness         string  `json:"harness,omitempty"`
+	ID                int64   `json:"id"`
+	TicketID          int64   `json:"ticket_id"`
+	WorktreePath      string  `json:"worktree_path"`
+	BranchName        string  `json:"branch_name"`
+	ContainerID       *string `json:"container_id,omitempty"`
+	ContainerName     *string `json:"container_name,omitempty"`
+	Status            string  `json:"status"`
+	StartedAt         *int64  `json:"started_at,omitempty"`
+	StoppedAt         *int64  `json:"stopped_at,omitempty"`
+	PRState           string  `json:"pr_state,omitempty"`
+	PRNumber          *int64  `json:"pr_number,omitempty"`
+	PRURL             string  `json:"pr_url,omitempty"`
+	PRTitle           string  `json:"pr_title,omitempty"`
+	ClaudeSessionID   string  `json:"claude_session_id,omitempty"`
+	Harness           string  `json:"harness,omitempty"`
+	WorktreeCleanedAt *int64  `json:"worktree_cleaned_at,omitempty"`
 }
 
 // Harness mirrors one entry of GET /api/harnesses. Default is set on the
@@ -605,13 +606,42 @@ type LandedCommit struct {
 
 // LandResult is the response from POST /api/boards/{id}/tickets/{slug}/land.
 type LandResult struct {
-	Branch      string         `json:"branch"`
-	BaseBranch  string         `json:"base_branch"`
-	PreviousSHA string         `json:"previous_sha"`
-	MasterSHA   string         `json:"master_sha"`
-	Commits     []LandedCommit `json:"commits"`
-	DryRun      bool           `json:"dry_run,omitempty"`
-	MovedToDone bool           `json:"moved_to_done,omitempty"`
+	Branch          string         `json:"branch"`
+	BaseBranch      string         `json:"base_branch"`
+	PreviousSHA     string         `json:"previous_sha"`
+	MasterSHA       string         `json:"master_sha"`
+	Commits         []LandedCommit `json:"commits"`
+	DryRun          bool           `json:"dry_run,omitempty"`
+	MovedToDone     bool           `json:"moved_to_done,omitempty"`
+	RemovedWorktree string         `json:"removed_worktree,omitempty"`
+	Warnings        []string       `json:"warnings,omitempty"`
+}
+
+// PruneWorktreesArgs is the request body for POST /api/worktrees/prune.
+type PruneWorktreesArgs struct {
+	Board  int64 `json:"board,omitempty"`
+	DryRun bool  `json:"dry_run,omitempty"`
+}
+
+// WorktreePruneEntry is one path considered by PruneWorktrees.
+type WorktreePruneEntry struct {
+	Path      string `json:"path"`
+	Size      int64  `json:"size"`
+	Action    string `json:"action"`
+	Reason    string `json:"reason"`
+	Kind      string `json:"kind,omitempty"`
+	BoardID   int64  `json:"board_id,omitempty"`
+	SessionID int64  `json:"session_id,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Removed   bool   `json:"removed,omitempty"`
+}
+
+// WorktreePruneResult is the response from POST /api/worktrees/prune.
+type WorktreePruneResult struct {
+	DryRun      bool                 `json:"dry_run,omitempty"`
+	Entries     []WorktreePruneEntry `json:"entries"`
+	PrunedRepos []string             `json:"pruned_repos,omitempty"`
+	Warnings    []string             `json:"warnings,omitempty"`
 }
 
 // LandTicket calls POST /api/boards/{id}/tickets/{slug}/land to linearly
@@ -623,6 +653,20 @@ func (c *Client) LandTicket(ctx context.Context, boardID int64, slug string, arg
 		return nil, err
 	}
 	var res LandResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// PruneWorktrees calls POST /api/worktrees/prune to remove merged worktrees
+// and branches for Done tickets plus orphan worktree directories.
+func (c *Client) PruneWorktrees(ctx context.Context, args PruneWorktreesArgs) (*WorktreePruneResult, error) {
+	raw, err := c.do(ctx, http.MethodPost, "/api/worktrees/prune", args, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var res WorktreePruneResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return nil, err
 	}

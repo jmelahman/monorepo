@@ -32,6 +32,42 @@ var migrations = []migration{
 	{name: "forget release splits", apply: forgetReleaseSplits},
 	{name: "add queued release runs", apply: addQueuedReleaseRuns},
 	{name: "drop releases", apply: dropReleases},
+	{name: "add session worktree cleaned", apply: addSessionWorktreeCleaned},
+}
+
+// addSessionWorktreeCleaned marks sessions whose worktree was removed after
+// landing, so the UI shows them as cleaned up instead of broken and Start can
+// explain why there is nothing to run in.
+func addSessionWorktreeCleaned(tx *sql.Tx) error {
+	rows, err := tx.Query(`PRAGMA table_info(sessions)`)
+	if err != nil {
+		return fmt.Errorf("inspect sessions: %w", err)
+	}
+	exists := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("inspect sessions: %w", err)
+		}
+		if name == "worktree_cleaned_at" {
+			exists = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("inspect sessions: %w", err)
+	}
+	rows.Close()
+	if exists {
+		return nil
+	}
+	if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN worktree_cleaned_at INTEGER`); err != nil {
+		return fmt.Errorf("add sessions.worktree_cleaned_at: %w", err)
+	}
+	return nil
 }
 
 // dropReleases removes the Releases tab's tables, which kanban no longer has.

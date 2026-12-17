@@ -67,7 +67,12 @@ export function InfoPanel({
     fileTicket?.needs_user && !fileTicket.needs_user.answer
       ? fileTicket.needs_user.question
       : undefined;
-  const statusDisplay = statusText(openQuestion, session?.status, columnName);
+  const statusDisplay = statusText(
+    openQuestion,
+    session?.status,
+    columnName,
+    session?.worktree_cleaned_at != null,
+  );
   const notes = latestNotes(fileTicket?.notes, 3);
   const body = (fileTicket?.body?.trim() ? fileTicket.body : (ticket?.body ?? "")).trim();
   const headingTone = studioMode ? "text-accent-500" : "text-fg-muted";
@@ -129,7 +134,15 @@ export function InfoPanel({
       {session && (
         <div className="mt-2 flex flex-col gap-4 border-t border-border pt-4">
           <Section title="Session" headingTone={headingTone}>
-            <Row label="Status" value={<StatusValue status={session.status} />} />
+            <Row
+              label="Status"
+              value={
+                <StatusValue
+                  status={session.status}
+                  cleanedUp={session.worktree_cleaned_at != null}
+                />
+              }
+            />
             <Row label="Session ID" value={<Mono>{session.id}</Mono>} />
             {session.claude_session_id && (
               <Row label="Claude session" value={<Copyable text={session.claude_session_id} />} />
@@ -452,7 +465,8 @@ function Muted({ children }: { children: ReactNode }) {
   return <span className="text-fg-muted">{children}</span>;
 }
 
-function StatusValue({ status }: { status: string }) {
+function StatusValue({ status, cleanedUp = false }: { status: string; cleanedUp?: boolean }) {
+  if (cleanedUp) return <span className="text-fg-muted">cleaned up</span>;
   const color =
     status === "running"
       ? "text-success"

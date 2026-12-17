@@ -79,6 +79,10 @@ type Session struct {
 	// created at, snapshotted at spawn time. Empty on sessions started before
 	// the column existed; read it through WorkspaceDir.
 	WorkspaceFolder string `json:"workspace_folder,omitempty"`
+	// WorktreeCleanedAt is set when the session's worktree and branch were
+	// removed after landing. The row and its history stay; Start/Restart refuse
+	// instead of reporting a missing worktree as a crash.
+	WorktreeCleanedAt *int64 `json:"worktree_cleaned_at,omitempty"`
 	// Activity is the live agent PTY activity ("working", "waiting-for-input",
 	// "prompt-blocked", "exited"), populated at read time by the API layer and
 	// never persisted to SQLite.

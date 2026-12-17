@@ -100,6 +100,23 @@ is internal and kept out of the published `docs/` site.
 - Remove with `--force --force`; one `--force` refuses a locked worktree.
 - Fix an orphan with `git worktree repair <path>`, never by pruning.
 
+### Cleaning worktrees after landing
+
+- `gofmt`/`git status` safety applies to every automatic removal: a worktree
+  with uncommitted tracked changes or a branch with commits not
+  patch-equivalent in base (`git cherry`, not ancestry — land rebases) must be
+  kept with a warning. Untracked files (`--untracked-files=no`) don't block.
+  Check safety before stopping the session so a skipped cleanup leaves a
+  working session alone.
+- Remove with `git.RemoveWorktree` (`--force --force` for locked worktrees) plus
+  `os.RemoveAll`, then delete the branch. Keep the session row and set
+  `worktree_cleaned_at`; `Manager.Start` refuses cleaned sessions with a clear
+  error instead of failing later on a missing worktree.
+- Prune only sessions whose ticket is in a column named `Done` (case-insensitive)
+  and only scan direct children of each board's `worktree_root`; never sweep a
+  board's `repo_path` or a path any session references. Remove orphan git
+  worktrees with `git worktree remove`, then run `git worktree prune`.
+
 ### A bind of a directory git can recreate goes read-only
 
 - A sandbox's `--bind` of a directory is detached when the host deletes that

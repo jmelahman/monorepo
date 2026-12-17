@@ -520,7 +520,8 @@ export function SessionView({
   const syncStrategies = enabledSyncStrategies(syncConfig);
   const status = session?.status;
   const isRunning = status && !["stopped", "error", "stopping"].includes(status);
-  const canStart = session && !isRunning && status !== "starting";
+  const cleanedUp = session?.worktree_cleaned_at != null;
+  const canStart = session && !isRunning && status !== "starting" && !cleanedUp;
 
   const renderHeaderContent = ({
     compact,
@@ -736,9 +737,11 @@ export function SessionView({
 
   const agentIdleReason = !session
     ? "This ticket has no session."
-    : session.activity === "exited"
-      ? "Its agent exited."
-      : `Its session is ${session.status}.`;
+    : cleanedUp
+      ? "Its worktree was cleaned up after the ticket landed."
+      : session.activity === "exited"
+        ? "Its agent exited."
+        : `Its session is ${session.status}.`;
 
   const tabClass = (active: boolean) =>
     `pb-[9px] pt-3 ${studioMode && active ? "text-accent-500" : ""}`;
@@ -867,7 +870,7 @@ export function SessionView({
                         ? startError
                         : `${agentIdleReason} Opening a ticket never starts an agent.`
                   }
-                  showStart={!isStarting}
+                  showStart={!isStarting && !cleanedUp}
                   onStart={handleStartSession}
                 />
               ) : (

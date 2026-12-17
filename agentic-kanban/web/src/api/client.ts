@@ -61,6 +61,7 @@ export type Session = {
   pr_title?: string;
   claude_session_id?: string;
   harness?: string;
+  worktree_cleaned_at?: number;
 };
 
 // SessionSummary is an instance-wide count of running containers, broken down

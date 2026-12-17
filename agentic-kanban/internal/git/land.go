@@ -361,6 +361,81 @@ func isDirtyCheckoutError(msg string) bool {
 		strings.Contains(lower, "untracked working tree files")
 }
 
+// BranchMergedIntoBase reports whether every commit on branch that isn't in
+// base has an equivalent patch already in base, checked with
+// `git cherry <base> <branch>` rather than ancestry (landing replays commits
+// by rebasing, so the branch tip is not an ancestor of base).
+func BranchMergedIntoBase(repoPath, base, branch string) (bool, error) {
+	if base == "" || strings.HasPrefix(base, "-") || branch == "" || strings.HasPrefix(branch, "-") {
+		return false, fmt.Errorf("branch merged check: invalid refs %q and %q", base, branch)
+	}
+	out, err := captureGit("-C", repoPath, "cherry", base, branch)
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "+") {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// WorktreeRemovalBlocked returns a non-empty reason when removing worktreePath
+// and branch would lose work: uncommitted tracked changes in the worktree, or
+// commits on branch whose patch isn't in base. Untracked files don't block.
+func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string {
+	if worktreePath != "" {
+		if _, err := os.Stat(worktreePath); err == nil {
+			clean, err := IsCleanTracked(worktreePath)
+			if err != nil {
+				return fmt.Sprintf("check tracked changes: %v", err)
+			}
+			if !clean {
+				return "uncommitted tracked changes"
+			}
+		}
+	}
+	if branch != "" && base != "" {
+		if _, err := revParse(repoPath, branch); err == nil {
+			merged, err := BranchMergedIntoBase(repoPath, base, branch)
+			if err != nil {
+				return fmt.Sprintf("check branch %s against %s: %v", branch, base, err)
+			}
+			if !merged {
+				return fmt.Sprintf("branch %s has commits not in %s", branch, base)
+			}
+		}
+	}
+	return ""
+}
+
+// WorktreeBranch returns the branch checked out at worktreePath, or its HEAD
+// commit SHA when the worktree is detached.
+func WorktreeBranch(worktreePath string) (string, error) {
+	out, err := exec.Command("git", "-C", worktreePath, "symbolic-ref", "--quiet", "--short", "HEAD").Output()
+	if err == nil {
+		if branch := strings.TrimSpace(string(out)); branch != "" {
+			return branch, nil
+		}
+	}
+	if err != nil {
+		if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 {
+			return "", err
+		}
+	}
+	sha, err := captureGit("-C", worktreePath, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(sha), nil
+}
+
+// PruneWorktrees drops stale worktree admin entries for repoPath.
+func PruneWorktrees(repoPath string) error {
+	return run("-C", repoPath, "worktree", "prune")
+}
+
 // CommitsAhead counts the commits on branch that base doesn't have, in
 // repoPath. It errs when either ref doesn't exist.
 func CommitsAhead(repoPath, branch, base string) (int, error) {

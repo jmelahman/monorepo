@@ -148,30 +148,35 @@ export function statusText(
   openQuestion?: string | null,
   sessionStatus?: string | null,
   columnName?: string | null,
+  cleanedUp = false,
 ): string {
   const q = (openQuestion ?? "").trim();
   if (q) return `Waiting on you: ${q}`;
 
   let agent: string;
-  switch ((sessionStatus ?? "").trim()) {
-    case "working":
-      agent = "Agent working";
-      break;
-    case "reviewing":
-      agent = "Auto-reviewing";
-      break;
-    case "awaiting_perm":
-      agent = "Agent waiting for permission";
-      break;
-    case "idle":
-      agent = "Agent idle";
-      break;
-    case "":
-      agent = "No session";
-      break;
-    default:
-      agent = "No agent running";
-      break;
+  if (cleanedUp) {
+    agent = "Cleaned up";
+  } else {
+    switch ((sessionStatus ?? "").trim()) {
+      case "working":
+        agent = "Agent working";
+        break;
+      case "reviewing":
+        agent = "Auto-reviewing";
+        break;
+      case "awaiting_perm":
+        agent = "Agent waiting for permission";
+        break;
+      case "idle":
+        agent = "Agent idle";
+        break;
+      case "":
+        agent = "No session";
+        break;
+      default:
+        agent = "No agent running";
+        break;
+    }
   }
 
   const col = (columnName ?? "").trim();

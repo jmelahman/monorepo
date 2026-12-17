@@ -327,6 +327,9 @@ func (m *Manager) Start(ctx context.Context, sessionID int64) (*db.Session, erro
 	if err != nil {
 		return nil, err
 	}
+	if sess.WorktreeCleanedAt != nil {
+		return nil, fmt.Errorf("session %d was cleaned up after its ticket landed: worktree %s was removed; create a new session to run it again", sess.ID, sess.WorktreePath)
+	}
 	// A session whose container died underneath it still reads as running;
 	// square the row with the daemon first so the switch below restarts it
 	// instead of returning the stale row as a no-op.

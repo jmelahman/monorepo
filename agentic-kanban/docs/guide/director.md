@@ -160,7 +160,9 @@ On the host, the server locates the ticket's branch (`kanban/<project>/<slug>`),
 - If rebasing conflicts, the server aborts, cleans up the temporary worktree, leaves `master` and the checkout untouched, and reports the conflicting files.
 - If the main checkout has `master` checked out, the server uses `git merge --ff-only`, which refuses rather than overwriting uncommitted changes in touched files; otherwise it updates the ref with `git update-ref` guarded by the previous SHA.
 - The server never pushes, force-updates, or rewrites `master`.
-- Only the board's director or the user may call it; worker sessions receive `403`.
+- With `--done`, a successful land also stops the ticket's session, removes its worktree, and deletes its branch, printing `removed worktree <path>`. The session row stays as history and is shown as cleaned up; you can't start or restart it, since its worktree is gone. Removal is skipped with a warning when the worktree has uncommitted tracked changes or its branch has commits not patch-equivalent in `master`; untracked files don't block it. A removal failure still leaves the land successful and reports a warning.
+- For worktrees left by earlier lands, `kanban worktree prune [--board <id>] [--dry-run]` removes merged worktrees/branches for `Done` tickets and orphan directories under the worktree root. It never touches tickets not in `Done`, and `--dry-run` lists each path with its size and why it would be kept or removed.
+- Only the board's director or the user may land or prune; worker sessions receive `403`.
 
 ## Deploying the live server
 

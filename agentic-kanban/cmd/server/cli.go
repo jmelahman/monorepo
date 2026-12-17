@@ -25,7 +25,7 @@ import (
 // over the kanban HTTP API, useful for scripting and remote control of a
 // running `kanban serve`.
 func addClientCommands(root *cobra.Command) {
-	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), queueCmd(), directorCmd(), configCmd(), envCmd(), serverCmd())
+	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), queueCmd(), directorCmd(), configCmd(), envCmd(), serverCmd(), worktreeCmd())
 }
 
 // resolveURL returns the effective server URL for a leaf command. When
@@ -1344,7 +1344,87 @@ func runTicketLand(ctx context.Context, c *client.Client, out io.Writer, boardID
 	if res.MovedToDone {
 		fmt.Fprintf(out, "moved %s to Done\n", slug)
 	}
+	if res.RemovedWorktree != "" {
+		fmt.Fprintf(out, "removed worktree %s\n", res.RemovedWorktree)
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(out, "warning: %s\n", w)
+	}
 	return nil
+}
+
+// ---------- worktree ----------
+
+func worktreeCmd() *cobra.Command {
+	var serverURL string
+	parent := &cobra.Command{
+		Use:   "worktree",
+		Short: "Manage session worktrees",
+	}
+	addServerFlag(parent, &serverURL)
+
+	var (
+		wpBoard  string
+		wpDryRun bool
+		wpJSON   bool
+	)
+	prune := &cobra.Command{
+		Use:   "prune",
+		Short: "Remove merged worktrees for Done tickets and orphan worktree directories",
+		Long: `Remove worktrees and branches for sessions whose ticket is in Done and
+whose branch is fully merged (patch-equivalent in the base branch), plus
+orphan directories under the boards' worktree roots. Worktrees with
+uncommitted tracked changes or unmerged commits are kept with a warning;
+untracked files don't block removal. Tickets not in Done are never touched.
+
+Only the board director or user may prune. Without --board, every board is
+pruned. With --dry-run nothing is removed: each path is listed with its size
+and why it would be kept or removed.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			url := resolveURL(cmd, serverURL)
+			c := client.New(url, nil)
+			argsReq := client.PruneWorktreesArgs{DryRun: wpDryRun}
+			if strings.TrimSpace(wpBoard) != "" {
+				id, err := c.ResolveBoardID(ctx, strings.TrimSpace(wpBoard))
+				if err != nil {
+					return err
+				}
+				argsReq.Board = id
+			}
+			res, err := c.PruneWorktrees(ctx, argsReq)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if wpJSON {
+				return writeJSONOut(out, res)
+			}
+			for _, e := range res.Entries {
+				action := "keep"
+				switch {
+				case e.Removed:
+					action = "removed"
+				case e.Action == "remove":
+					action = "would remove"
+				}
+				fmt.Fprintf(out, "%s %s (%d bytes): %s\n", action, e.Path, e.Size, e.Reason)
+			}
+			for _, w := range res.Warnings {
+				fmt.Fprintf(out, "warning: %s\n", w)
+			}
+			if len(res.Entries) == 0 {
+				fmt.Fprintln(out, "nothing to prune")
+			}
+			return nil
+		},
+	}
+	prune.Flags().StringVar(&wpBoard, "board", "", "Board id or slug to prune (default: all boards)")
+	prune.Flags().BoolVar(&wpDryRun, "dry-run", false, "List paths, sizes and reasons without removing anything")
+	prune.Flags().BoolVar(&wpJSON, "json", false, "Print the result as JSON")
+	parent.AddCommand(prune)
+	return parent
 }
 
 // simpleTicketCmd builds an unarchive/delete/done style subcommand
@@ -1559,11 +1639,12 @@ func printSessionSummary(out io.Writer, raw json.RawMessage, asJSON bool) error 
 		return err
 	}
 	var s struct {
-		ID       int64  `json:"id"`
-		TicketID int64  `json:"ticket_id"`
-		Status   string `json:"status"`
-		Branch   string `json:"branch_name"`
-		Harness  string `json:"harness"`
+		ID                int64  `json:"id"`
+		TicketID          int64  `json:"ticket_id"`
+		Status            string `json:"status"`
+		Branch            string `json:"branch_name"`
+		Harness           string `json:"harness"`
+		WorktreeCleanedAt *int64 `json:"worktree_cleaned_at,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
 		_, perr := fmt.Fprintln(out, string(raw))
@@ -1572,7 +1653,11 @@ func printSessionSummary(out io.Writer, raw json.RawMessage, asJSON bool) error 
 	if s.Harness == "" {
 		s.Harness = "default"
 	}
-	fmt.Fprintf(out, "session #%d ticket=%d status=%s branch=%s harness=%s\n", s.ID, s.TicketID, s.Status, s.Branch, s.Harness)
+	status := s.Status
+	if s.WorktreeCleanedAt != nil {
+		status = "cleaned up"
+	}
+	fmt.Fprintf(out, "session #%d ticket=%d status=%s branch=%s harness=%s\n", s.ID, s.TicketID, status, s.Branch, s.Harness)
 	return nil
 }
 

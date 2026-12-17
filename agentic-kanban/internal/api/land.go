@@ -28,7 +28,9 @@ type landTicketReq struct {
 
 type landTicketResp struct {
 	git.LandResult
-	MovedToDone bool `json:"moved_to_done,omitempty"`
+	MovedToDone     bool     `json:"moved_to_done,omitempty"`
+	RemovedWorktree string   `json:"removed_worktree,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
 }
 
 type landConflictResp struct {
@@ -145,6 +147,16 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 	resp := landTicketResp{LandResult: *res}
 	if req.MoveToDone && !req.DryRun {
 		resp.MovedToDone = h.markTicketLandedDone(ctx, b, t, slug, actor, res)
+		if t != nil {
+			if sess, err := h.store.GetSessionByTicket(ctx, t.ID); err == nil && sess != nil {
+				out := h.cleanupSessionWorktree(ctx, sess, b, base)
+				resp.RemovedWorktree = out.RemovedPath
+				resp.Warnings = append(resp.Warnings, out.Warnings...)
+				if out.SkippedReason != "" && out.RemovedPath == "" {
+					resp.Warnings = append(resp.Warnings, fmt.Sprintf("kept worktree %s: %s", sess.WorktreePath, out.SkippedReason))
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

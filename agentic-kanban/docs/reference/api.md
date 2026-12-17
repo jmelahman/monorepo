@@ -337,10 +337,16 @@ Linearly rebases a ticket's branch (`kanban/<project>/<slug>`, or the session's 
 
 Body (all optional): `{ "dry_run": false, "move_to_done": false, "branch": "" }`. `dry_run=true` and `move_to_done=true` are also accepted as query parameters.
 
-Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`.
+Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done", "removed_worktree", "warnings" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`; on success it also stops the ticket's session, removes the session's worktree and branch, and sets `worktree_cleaned_at` on the kept session row. `removed_worktree` names the path that was removed. Removal is skipped with a string in `warnings` when the worktree has uncommitted tracked changes or the branch has commits not patch-equivalent in the base branch (`git cherry`); untracked files don't block removal. A removal failure also only adds a warning: the land itself still returns `200`.
 
 - Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
 - Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, when the branch has no commits ahead of the base branch, or (not on a dry run) when the ticket's session ran a harness listed in `director.review_required_for` and the ticket has no note starting `Review:`. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
+
+### `POST /api/worktrees/prune`
+
+Removes worktrees and branches for sessions whose ticket is in `Done` and whose branch is fully merged into the base branch (patch-equivalent via `git cherry`), plus directories under each board's `worktree_root` that no session references; afterwards it runs `git worktree prune` for the repo. Worktrees with uncommitted tracked changes or unmerged commits are kept with a warning. Tickets not in `Done` are never touched.
+
+Body: `{ "board": <id or slug>, "dry_run": false }`; both are optional (`board` limits the run to one board, default all; `dry_run=true` and `board` are also accepted as query parameters). Returns `200` with `{ "dry_run", "entries": [{ "path", "size", "action", "reason", "kind", "board_id", "session_id", "branch", "removed" }], "pruned_repos", "warnings" }`. `size` is bytes; `action` is `"remove"` or `"keep"`; dry-run removes nothing. Only the board's director or the user may call it; worker sessions and other actors receive `403`.
 
 A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the web UI does when you click a still. `on` must match one of the ticket's attachment paths, and `x` and `y` are both required, each from 0 to 1. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
 

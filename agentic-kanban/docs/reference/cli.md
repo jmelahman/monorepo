@@ -406,17 +406,35 @@ The base branch must be checked out in the repo with no uncommitted changes to t
 Linearly replays a ticket branch's commits onto the board's base branch (`master`) in a temporary worktree on the host and fast-forwards the base branch without merge commits, pushing, or force-updating.
 
 - `--dry-run` rebases in the temporary worktree and prints the commits that would land without updating the base branch.
-- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list.
+- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list. On a successful non-dry-run land it also stops the ticket's session, removes the session worktree (`git worktree remove --force --force` plus directory removal), and deletes the ticket branch, reporting `removed worktree <path>`. The session row and its history stay, marked as cleaned up; `start`, `restart`, and `session start/restart` on it fail with a clear message instead of a missing-worktree error. If removal is blocked by uncommitted tracked changes or commits not patch-equivalent in the base branch (checked with `git cherry`), or if removal fails, the land still succeeds and prints a warning. Untracked files such as `.shots/` don't block removal.
 - `--branch` overrides the branch to land (defaults to the ticket's session branch or `kanban/<project>/<slug>`).
-- `--json` prints the result as JSON.
+- `--json` prints the result as JSON, including `removed_worktree` and `warnings` when present.
 
 If the main checkout has the base branch checked out, fast-forwarding uses `git merge --ff-only`, refusing if uncommitted changes in touched files would be overwritten. The rebase ignores the repo's `.gitattributes` filters (so git-lfs files never make the temporary worktree look dirty), hooks, `rebase.autoStash` and `rebase.updateRefs`. Landing refuses while `core.worktree` is set in the repository's shared `.git/config`, since git in the main checkout would then update another directory; remove it and set per-worktree values with `git config --worktree`. Only the board's director or the user may run this command; worker sessions are rejected with `403`.
 
 ### `ticket restart [id]`
 
-Restarts the ticket's session. It ends the session's sandbox, and every process in it, and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session.
+Restarts the ticket's session. It ends the session's sandbox, and every process in it, and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session. A session whose worktree was cleaned up after landing fails clearly instead of recreating it.
 
 This works like `session restart`, but it takes a ticket ID.
+
+## `worktree prune [--board <id>] [--dry-run] [--json]`
+
+Backfills cleanup for existing sessions and leftover directories:
+
+- Removes the worktree and deletes the branch for each session whose ticket is in `Done` and whose branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
+- Removes directories under the boards' worktree roots that no session references, then runs `git worktree prune` for the repo.
+- Never touches tickets not in `Done`. Skips any worktree with uncommitted tracked changes or unmerged commits, printing a warning; untracked files don't block removal.
+- `--dry-run` removes nothing and lists every considered path with its byte size and the reason it would be kept or removed.
+- `--board` limits the run to one board (id or slug); without it, every board is pruned.
+- `--json` prints the result as JSON.
+
+Only the board's director or the user may run it; worker sessions receive `403`.
+
+```sh
+kanban worktree prune --board 3 --dry-run
+kanban worktree prune --board 3
+```
 
 ## `column archive-all <id>`
 
