@@ -120,7 +120,9 @@ const (
 
 func isServerPrompt(text string) bool {
 	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt} {
-		if strings.HasPrefix(text, p) {
+		// Harnesses without a system-prompt flag get the skill body ahead of
+		// the start prompt, separated by a blank line.
+		if strings.HasPrefix(text, p) || strings.Contains(text, "\n\n"+p) {
 			return true
 		}
 	}

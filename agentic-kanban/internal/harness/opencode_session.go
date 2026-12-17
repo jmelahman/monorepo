@@ -3,6 +3,7 @@ package harness
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,84 +52,121 @@ func OpencodeTail(path, sessionID string, n int) ([]Turn, error) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 
-	limit := n * 20
-	if n <= 0 {
-		limit = 10000
-	} else if limit < 100 {
-		limit = 100
-	}
-	rows, err := db.Query(`
-		SELECT id, type, data
-		FROM session_message
-		WHERE session_id = ?
-		ORDER BY seq DESC
-		LIMIT ?`, sessionID, limit)
-	if err != nil {
-		return nil, err
-	}
 	type message struct {
 		id, typ, data string
+		seq           int64
 	}
-	var msgs []message
-	for rows.Next() {
-		var m message
-		if err := rows.Scan(&m.id, &m.typ, &m.data); err != nil {
+	const batchSize = 256
+	var (
+		turns       []Turn // newest first while collecting
+		haveLastSeq bool
+		lastSeq     int64
+	)
+	for {
+		query := `
+			SELECT id, type, data, seq
+			FROM session_message
+			WHERE session_id = ?`
+		args := []any{sessionID}
+		if haveLastSeq {
+			query += ` AND seq < ?`
+			args = append(args, lastSeq)
+		}
+		query += ` ORDER BY seq DESC LIMIT ?`
+		args = append(args, batchSize)
+
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		var msgs []message
+		for rows.Next() {
+			var m message
+			if err := rows.Scan(&m.id, &m.typ, &m.data, &m.seq); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			msgs = append(msgs, m)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
-	}
+		if len(msgs) == 0 {
+			break
+		}
+		lastSeq, haveLastSeq = msgs[len(msgs)-1].seq, true
 
-	// Assistant text lives in session_part rows, one or more per message.
-	parts := map[string][]string{}
-	rows, err = db.Query(`
-		SELECT p.message_id, p.data
-		FROM session_part p
-		JOIN session_message m ON m.id = p.message_id AND m.session_id = p.session_id
-		WHERE p.session_id = ? AND p.type = 'text'
-		ORDER BY m.seq, p.ordinal`, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id, data string
-		if err := rows.Scan(&id, &data); err != nil {
+		// Assistant text lives in session_part rows, one or more per message.
+		parts := map[string][]string{}
+		var ids []string
+		for _, m := range msgs {
+			if m.typ == "assistant" {
+				ids = append(ids, m.id)
+			}
+		}
+		if len(ids) > 0 {
+			placeholders := make([]string, len(ids))
+			partArgs := []any{sessionID}
+			for i, id := range ids {
+				placeholders[i] = "?"
+				partArgs = append(partArgs, id)
+			}
+			rows, err = db.Query(fmt.Sprintf(`
+				SELECT p.message_id, p.data
+				FROM session_part p
+				WHERE p.session_id = ? AND p.type = 'text'
+				  AND p.message_id IN (%s)
+				ORDER BY p.ordinal`, strings.Join(placeholders, ",")), partArgs...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var id, data string
+				if err := rows.Scan(&id, &data); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if text := messageText(data); text != "" {
+					parts[id] = append(parts[id], text)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
 			rows.Close()
-			return nil, err
 		}
-		if text := messageText(data); text != "" {
-			parts[id] = append(parts[id], text)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
 
-	var turns []Turn
-	for _, m := range msgs {
-		if m.typ != "user" && m.typ != "assistant" {
-			continue
+		for _, m := range msgs {
+			if m.typ != "user" && m.typ != "assistant" {
+				continue
+			}
+			text := messageText(m.data)
+			if m.typ == "assistant" && len(parts[m.id]) > 0 {
+				text = strings.Join(parts[m.id], "\n\n")
+			}
+			if text != "" {
+				turns = append(turns, Turn{Role: m.typ, Text: text})
+			}
+			if n > 0 && len(turns) >= n {
+				break
+			}
 		}
-		text := messageText(m.data)
-		if m.typ == "assistant" && len(parts[m.id]) > 0 {
-			text = strings.Join(parts[m.id], "\n\n")
+		if n > 0 && len(turns) >= n {
+			break
 		}
-		if text != "" {
-			turns = append(turns, Turn{Role: m.typ, Text: text})
+		if len(msgs) < batchSize {
+			break
 		}
 	}
+
 	if n > 0 && len(turns) > n {
-		turns = turns[len(turns)-n:]
+		turns = turns[:n]
+	}
+	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
+		turns[i], turns[j] = turns[j], turns[i]
 	}
 	return turns, nil
 }

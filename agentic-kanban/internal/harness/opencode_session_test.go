@@ -2,6 +2,7 @@ package harness
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,5 +72,35 @@ func TestOpencodeSessionAndTail(t *testing.T) {
 	turns, err = OpencodeTail(path, id, 1)
 	if err != nil || len(turns) != 1 || turns[0].Text != "again" {
 		t.Fatalf("OpencodeTail(n=1) = %+v, %v", turns, err)
+	}
+
+	// Tool-call-only messages can outnumber text turns many times over; the
+	// tail must keep paging past them rather than stopping after a fixed
+	// window.
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO session_message VALUES (?, ?, 'assistant', ?, '{}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 300 {
+		if _, err := stmt.Exec(fmt.Sprintf("tool-%d", i), id, 100+i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	turns, err = OpencodeTail(path, id, 1)
+	if err != nil || len(turns) != 1 || turns[0].Text != "again" {
+		t.Fatalf("OpencodeTail(n=1) after tool-only messages = %+v, %v", turns, err)
 	}
 }

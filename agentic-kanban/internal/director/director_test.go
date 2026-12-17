@@ -200,6 +200,13 @@ func TestCommandSelectsSkillAndPromptByMode(t *testing.T) {
 	if isServerPrompt("Please triage Ready") {
 		t.Error("isServerPrompt matched user text")
 	}
+	const skillBody = "# Direct the board\n\nYou are the director."
+	if !isServerPrompt(skillBody + "\n\n" + startPrompt) {
+		t.Error("isServerPrompt missed startup prompt with embedded skill")
+	}
+	if !isServerPrompt(skillBody + "\n\n" + operatorStartPrompt + " You also direct these projects' boards: x") {
+		t.Error("isServerPrompt missed startup prompt with embedded skill and projects note")
+	}
 }
 
 func TestCommandLeanContext(t *testing.T) {
