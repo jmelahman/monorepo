@@ -14,7 +14,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 /// Harnesses the director can run on, as `(id, label)`.
-pub const DRIVERS: [(&str, &str); 2] = [("claude", "Claude Code"), ("agy", "Antigravity")];
+pub const DRIVERS: [(&str, &str); 3] = [
+    ("claude", "Claude Code"),
+    ("agy", "Antigravity"),
+    ("opencode", "OpenCode"),
+];
 
 /// Choices for the workers' harness; `""` lets the director pick.
 pub const WORKER_CHOICES: [(&str, &str); 4] = [
@@ -283,7 +287,7 @@ impl StudioWindow {
         let driver_group = group("Director runs on", &driver_row);
         driver_group.append(
             &gtk4::Label::builder()
-                .label("Either picks up where the other left off: the board, roadmap and brief are files.")
+                .label("Any of them picks up where another left off: the board, roadmap and brief are files.")
                 .css_classes(["text-dim", "settings-row-note", "settings-sub"])
                 .halign(gtk4::Align::Start)
                 .wrap(true)
@@ -856,7 +860,7 @@ mod tests {
 
     #[test]
     fn choices_match_the_server_ids() {
-        assert_eq!(DRIVERS.map(|(id, _)| id), ["claude", "agy"]);
+        assert_eq!(DRIVERS.map(|(id, _)| id), ["claude", "agy", "opencode"]);
         assert_eq!(
             WORKER_CHOICES.map(|(id, _)| id),
             ["", "claude", "agy", "opencode"]

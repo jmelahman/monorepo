@@ -51,6 +51,7 @@ pub fn format_driver_chip(agent: &str) -> String {
     let label = match agent.trim().to_ascii_lowercase().as_str() {
         "claude" | "claude-code" => "Claude Code",
         "agy" | "antigravity" | "" => "Antigravity",
+        "opencode" | "open-code" => "OpenCode",
         other => return format!("{other} ▾"),
     };
     format!("{label} ▾")
@@ -62,6 +63,7 @@ pub fn selected_driver_index(agent: &str) -> Option<usize> {
     let id = match lower.as_str() {
         "claude" | "claude-code" => "claude",
         "agy" | "antigravity" | "" => "agy",
+        "opencode" | "open-code" => "opencode",
         other => other,
     };
     DRIVERS.iter().position(|(k, _)| *k == id)
@@ -973,16 +975,18 @@ mod tests {
         assert_eq!(format_driver_chip("agy"), "Antigravity ▾");
         assert_eq!(format_driver_chip("antigravity"), "Antigravity ▾");
         assert_eq!(format_driver_chip(""), "Antigravity ▾");
+        assert_eq!(format_driver_chip("opencode"), "OpenCode ▾");
         assert_eq!(format_driver_chip("codex"), "codex ▾");
     }
 
     #[test]
-    fn selected_driver_index_matches_claude_and_agy() {
+    fn selected_driver_index_matches_claude_agy_and_opencode() {
         assert_eq!(selected_driver_index("claude"), Some(0));
         assert_eq!(selected_driver_index("claude-code"), Some(0));
         assert_eq!(selected_driver_index("agy"), Some(1));
         assert_eq!(selected_driver_index("antigravity"), Some(1));
         assert_eq!(selected_driver_index(""), Some(1));
+        assert_eq!(selected_driver_index("opencode"), Some(2));
         assert_eq!(selected_driver_index("unknown"), None);
     }
 

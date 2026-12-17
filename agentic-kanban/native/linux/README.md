@@ -116,9 +116,9 @@ the director board. Every control writes through the
 server, so the change lands in that board's `.board/board.json` (or
 `.board/director.md`) and other clients see it:
 
-- **Director runs on** — Claude Code or Antigravity (`POST /director/agent`).
+- **Director runs on** — Claude Code, Antigravity or OpenCode (`POST /director/agent`).
   The director restarts on the new agent if it was running.
-- **Workers run on** — *Director picks*, Claude Code or Antigravity
+- **Workers run on** — *Director picks*, Claude Code, Antigravity or OpenCode
   (`director.worker_harness`); a fixed choice applies to every worker it starts.
 - **The director may** — start and stop workers, submit jobs, land finished
   tickets (each unchecked one goes in `director.forbid`, and the server refuses
