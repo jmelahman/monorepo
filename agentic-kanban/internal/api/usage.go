@@ -218,18 +218,17 @@ func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usa
 	var existing *usage.PlanUsage
 	if cachePath != "" {
 		h.usageMu.Lock()
+		defer h.usageMu.Unlock()
 		existing = usage.ReadClaudeScreenCache(cachePath)
-		h.usageMu.Unlock()
 	}
 	if len(limits) > 0 {
 		// Merge against the cached plan so a screen showing only one limit
 		// line doesn't discard the other limit, and an unchanged reading
-		// doesn't bump last_seen_at.
+		// doesn't bump last_seen_at. The whole read -> merge -> write runs
+		// under usageMu so concurrent /api/usage requests cannot clobber it.
 		merged, changed := usage.MergeClaudeScreenTracked(existing, limits, now)
 		if changed && cachePath != "" {
-			h.usageMu.Lock()
 			_ = usage.WriteClaudeScreenCache(cachePath, merged)
-			h.usageMu.Unlock()
 		}
 		return merged
 	}

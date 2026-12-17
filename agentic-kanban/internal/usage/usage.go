@@ -380,7 +380,7 @@ func MergeClaudeScreenTracked(base *PlanUsage, limits []ClaudeLimit, now time.Ti
 	}
 	if changed {
 		out.Source = "claude-screen"
-		t := now
+		t := now.UTC()
 		out.LastSeenAt = &t
 	}
 	return out, changed

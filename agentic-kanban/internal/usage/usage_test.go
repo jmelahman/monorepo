@@ -244,6 +244,9 @@ func TestMergeClaudeScreenPreservesCachedLimitsAndTimestamps(t *testing.T) {
 	if merged.LastSeenAt == nil || !merged.LastSeenAt.Equal(now) {
 		t.Fatalf("last seen = %v, want %v", merged.LastSeenAt, now)
 	}
+	if merged.LastSeenAt.Location() != time.UTC {
+		t.Fatalf("last seen location = %v, want UTC", merged.LastSeenAt.Location())
+	}
 
 	// Unchanged reading leaves last_seen_at and source alone.
 	same := MergeClaudeScreen(merged, []ClaudeLimit{{

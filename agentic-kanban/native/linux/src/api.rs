@@ -738,10 +738,23 @@ pub fn format_duration(seconds: i64) -> String {
 
 pub fn format_iso_time(s: &str) -> String {
     let trimmed = s.trim();
-    if trimmed.len() >= 16 {
-        let date = &trimmed[0..10];
-        let time = &trimmed[11..16];
-        if date.as_bytes()[4] == b'-' && time.as_bytes()[2] == b':' {
+    if let (Some(date), Some(time)) = (trimmed.get(0..10), trimmed.get(11..16)) {
+        let date_ok = date.as_bytes().get(4) == Some(&b'-');
+        let time_ok = time.as_bytes().get(2) == Some(&b':');
+        if date_ok && time_ok {
+            if trimmed.ends_with('Z') || trimmed.ends_with('z') {
+                return format!("{date} {time} UTC");
+            }
+            if let Some(tail) = trimmed.get(16..) {
+                if let Some(idx) = tail.rfind(['+', '-']) {
+                    let off = &tail[idx..];
+                    let ob = off.as_bytes();
+                    let offset_ok = (ob.len() == 6 && ob[3] == b':') || ob.len() == 5;
+                    if offset_ok && ob[0].is_ascii_punctuation() {
+                        return format!("{date} {time} {off}");
+                    }
+                }
+            }
             return format!("{date} {time} UTC");
         }
     }
@@ -961,6 +974,14 @@ impl UsageResponse {
 
     pub fn worker_groups(&self) -> Vec<UsageWorkerGroup> {
         worker_groups_from_workers(&self.workers, &self.harnesses)
+    }
+
+    /// Key for the native popover cache. `generated_at` changes on every poll
+    /// even when the rest of the payload is identical, so it is excluded.
+    pub fn popover_cache_key(&self) -> String {
+        let mut copy = self.clone();
+        copy.generated_at.clear();
+        format!("{copy:?}")
     }
 }
 
@@ -2237,6 +2258,25 @@ mod tests {
             "● RUNNING 2/2 · READY 0 · Claude 92.5% · OpenCode $0.42"
         );
         assert_eq!(q.chip_label_with_usage(None), "● RUNNING 2/2 · READY 0");
+
+        let mut repolled = usage.clone();
+        repolled.generated_at = "2026-12-16T18:04:00Z".to_string();
+        assert_eq!(usage.popover_cache_key(), repolled.popover_cache_key());
+        repolled.workers[0].activity = "waiting-for-input".to_string();
+        assert_ne!(usage.popover_cache_key(), repolled.popover_cache_key());
+
+        assert_eq!(
+            format_iso_time("2026-12-18T18:00:00Z"),
+            "2026-12-18 18:00 UTC"
+        );
+        assert_eq!(
+            format_iso_time("2026-12-18T12:00:00-06:00"),
+            "2026-12-18 12:00 -06:00"
+        );
+        assert_eq!(
+            format_iso_time("2026-12-18T12:00:00.250+05:30"),
+            "2026-12-18 12:00 +05:30"
+        );
 
         let fallback_q = QueueSummary {
             board_id: 7,

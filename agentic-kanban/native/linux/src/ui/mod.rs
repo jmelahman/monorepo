@@ -1359,7 +1359,8 @@ impl StudioWindow {
     }
 
     fn render_queue_popover(&self, q: Option<&QueueSummary>, usage: Option<&UsageResponse>) {
-        let key = format!("{q:?}|{usage:?}");
+        let usage_key = usage.map(UsageResponse::popover_cache_key);
+        let key = format!("{q:?}|{usage_key:?}");
         if self.last_queue_popover_key.borrow().as_deref() == Some(key.as_str()) {
             return;
         }
