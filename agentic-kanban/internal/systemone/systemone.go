@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -105,6 +106,13 @@ func FromConfig(backend, endpoint, accountID, model string) (Asker, error) {
 	case "clef":
 		if strings.TrimSpace(accountID) == "" {
 			return nil, errors.New("sre.decision_account_id is required for the clef backend")
+		}
+		model = strings.TrimSpace(model)
+		if model == "" {
+			model = "clef"
+		}
+		if !validClefModel(model) {
+			return nil, fmt.Errorf("sre.decision_model must be clef or clef-flash, got %q", model)
 		}
 		return NewClef(strings.TrimSpace(accountID), model), nil
 	default:
@@ -278,14 +286,14 @@ func readLimited(r io.Reader) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r, 1<<20))
 }
 
-func postJSON(ctx context.Context, client *http.Client, url string, headers map[string]string, payload any, expected map[string]wireQuestion) (Result, error) {
+func postJSON(ctx context.Context, client *http.Client, endpoint string, headers map[string]string, payload any, expected map[string]wireQuestion) (Result, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("encode decision request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(body)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
-		return nil, fmt.Errorf("build decision request: %w", err)
+		return nil, errors.New("invalid decision endpoint")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
@@ -293,7 +301,12 @@ func postJSON(ctx context.Context, client *http.Client, url string, headers map[
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("decision request: %w", err)
+		// *url.Error embeds the full request URL. For clef that URL contains
+		// the account id, which must never reach logs; report only the cause.
+		if uerr, ok := errors.AsType[*url.Error](err); ok {
+			err = uerr.Err
+		}
+		return nil, fmt.Errorf("decision request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	respBody, err := readLimited(resp.Body)
@@ -375,10 +388,17 @@ type clefRequest struct {
 	Questions map[string]wireQuestion `json:"questions"`
 }
 
+func validClefModel(model string) bool {
+	return model == "clef" || model == "clef-flash"
+}
+
 // Ask sends one request to Cloudflare's clef model.
 func (c *Clef) Ask(ctx context.Context, state string, questions []Question) (Result, error) {
 	if c == nil || c.accountID == "" {
 		return nil, errors.New("clef decision account id is not configured")
+	}
+	if !validClefModel(c.model) {
+		return nil, errors.New("clef decision model must be clef or clef-flash")
 	}
 	token := strings.TrimSpace(os.Getenv("KANBAN_CLEF_TOKEN"))
 	if token == "" {
@@ -388,7 +408,8 @@ func (c *Clef) Ask(ctx context.Context, state string, questions []Question) (Res
 	if err != nil {
 		return nil, err
 	}
-	url := c.baseURL + "/accounts/" + c.accountID + "/ai/run/@cf/cloudflare/clef"
+	endpoint := c.baseURL + "/accounts/" + url.PathEscape(c.accountID) +
+		"/ai/run/@cf/cloudflare/" + url.PathEscape(c.model)
 	payload := clefRequest{Model: c.model, State: TruncateState(state), Questions: qs}
-	return postJSON(ctx, c.client, url, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
+	return postJSON(ctx, c.client, endpoint, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
 }

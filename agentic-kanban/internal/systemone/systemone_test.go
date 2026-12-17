@@ -167,7 +167,7 @@ func TestClefAskRequestAndWrappedResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/accounts/acct-123/ai/run/@cf/cloudflare/clef" {
+	if gotPath != "/accounts/acct-123/ai/run/@cf/cloudflare/clef-flash" {
 		t.Errorf("path = %q", gotPath)
 	}
 	if gotAuth != "Bearer secret-token" {
@@ -196,6 +196,39 @@ func TestClefDefaultsAndRequiresToken(t *testing.T) {
 	t.Setenv("KANBAN_CLEF_TOKEN", "tok")
 	if _, err := client.Ask(context.Background(), "x", []Question{{ID: "q", Type: KindNoul, Instructions: "?"}}); err != nil {
 		t.Fatalf("Ask with token: %v", err)
+	}
+}
+
+func TestClefRejectsUnknownModel(t *testing.T) {
+	t.Setenv("KANBAN_CLEF_TOKEN", "tok")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request to %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	client := newClef(srv.URL, "acct", "../clef-other", &http.Client{Timeout: time.Second})
+	if _, err := client.Ask(context.Background(), "x", []Question{{ID: "q", Type: KindNoul, Instructions: "?"}}); err == nil || !strings.Contains(err.Error(), "clef or clef-flash") {
+		t.Fatalf("err = %v; want unknown model error", err)
+	}
+	if _, err := FromConfig("clef", "", "acct", "clef-other"); err == nil {
+		t.Fatal("FromConfig should reject unknown clef model")
+	}
+}
+
+func TestClefRequestErrorHidesAccountID(t *testing.T) {
+	t.Setenv("KANBAN_CLEF_TOKEN", "secret-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	baseURL := srv.URL
+	srv.Close()
+	const accountID = "secret-account-id"
+	client := newClef(baseURL, accountID, "clef", &http.Client{Timeout: time.Second})
+	_, err := client.Ask(context.Background(), "x", []Question{{ID: "q", Type: KindNoul, Instructions: "?"}})
+	if err == nil {
+		t.Fatal("expected request error for closed server")
+	}
+	for _, secret := range []string{accountID, "secret-token", baseURL + "/accounts"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error leaked %q: %v", secret, err)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package errreport
 
 import (
+	"math"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/kanbantoml"
@@ -13,6 +14,20 @@ const DefaultNotifyBatch = 5 * time.Minute
 // DefaultDecisionThreshold is the wake probability below which a new error is
 // batched instead of waking the staff agent.
 const DefaultDecisionThreshold = 0.7
+
+// effectiveDecisionThreshold keeps an explicit valid 0, while an unset zero
+// (the Go zero value) uses the default. Out-of-range, NaN, and infinite values
+// from a hand-edited config also fall back to the default so a bad file can
+// never turn pre-triage into an alert suppressor.
+func effectiveDecisionThreshold(v float64, set bool) float64 {
+	if !set && v == 0 {
+		return DefaultDecisionThreshold
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 1 {
+		return DefaultDecisionThreshold
+	}
+	return v
+}
 
 // ResolveConfig reads .kanban.toml from repoPath (and the user-level config)
 // and returns a Config. Defaults: Enabled=false, BoardName="Errors". The
@@ -56,7 +71,8 @@ func ResolveConfig(repoPath string) Config {
 			cfg.DecisionModel = *f.Sre.DecisionModel
 		}
 		if f.Sre.DecisionThreshold != nil {
-			cfg.DecisionThreshold = *f.Sre.DecisionThreshold
+			cfg.DecisionThreshold = effectiveDecisionThreshold(*f.Sre.DecisionThreshold, true)
+			cfg.DecisionThresholdSet = true
 		}
 	}
 	return cfg

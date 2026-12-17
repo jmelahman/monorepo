@@ -57,6 +57,9 @@ type Config struct {
 	DecisionAccountID string
 	DecisionModel     string
 	DecisionThreshold float64
+	// DecisionThresholdSet distinguishes an explicit 0 from an unset field.
+	// ResolveConfig sets it when [sre].decision_threshold is present.
+	DecisionThresholdSet bool
 }
 
 // StaffSender delivers one line of text to a named staff agent on a board.
@@ -110,9 +113,7 @@ func New(store *db.Store, cfg Config) *Reporter {
 	if cfg.DecisionModel == "" {
 		cfg.DecisionModel = "clef"
 	}
-	if cfg.DecisionThreshold <= 0 {
-		cfg.DecisionThreshold = DefaultDecisionThreshold
-	}
+	cfg.DecisionThreshold = effectiveDecisionThreshold(cfg.DecisionThreshold, cfg.DecisionThresholdSet)
 	r := &Reporter{store: store, cfg: cfg}
 	if cfg.DecisionBackend != "" {
 		decision, err := systemone.FromConfig(cfg.DecisionBackend, cfg.DecisionEndpoint, cfg.DecisionAccountID, cfg.DecisionModel)
