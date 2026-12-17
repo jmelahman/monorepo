@@ -20,6 +20,10 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 )
 
+// orphanPruneGrace keeps recently modified orphan paths: a session may be in
+// the middle of starting before its row with the worktree path is saved.
+const orphanPruneGrace = 10 * time.Minute
+
 // worktreeCleanupOutcome is the result of removing one session's worktree.
 type worktreeCleanupOutcome struct {
 	RemovedPath   string
@@ -233,7 +237,7 @@ func (h *handlers) pruneWorktrees(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.pruneBoardSessions(ctx, b, base, doneColID, req.DryRun, &res, seenEntries)
-		h.pruneOrphanDirs(b, base, req.DryRun, referenced, protected, seenEntries, &res)
+		h.pruneOrphanDirs(ctx, b, base, doneColID, req.DryRun, referenced, protected, seenEntries, &res)
 
 		if req.DryRun {
 			continue
@@ -347,7 +351,7 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 	}
 }
 
-func (h *handlers) pruneOrphanDirs(b *db.Board, base string, dryRun bool, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
+func (h *handlers) pruneOrphanDirs(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
 	root := strings.TrimSpace(b.WorktreeRoot)
 	if root == "" {
 		return
@@ -362,40 +366,67 @@ func (h *handlers) pruneOrphanDirs(b *db.Board, base string, dryRun bool, refere
 		if err != nil || !fi.IsDir() {
 			continue
 		}
-		h.pruneOrphanPath(b, base, dryRun, p, referenced, protected, seen, res)
+		h.pruneOrphanPath(ctx, b, base, doneColID, dryRun, p, fi.ModTime(), referenced, protected, seen, res)
 	}
 }
 
-func (h *handlers) pruneOrphanPath(b *db.Board, base string, dryRun bool, p string, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
+func (h *handlers) pruneOrphanPath(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, p string, modTime time.Time, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
 	key := cleanAbsPath(p)
 	if referenced[key] || seen[key] {
 		return
 	}
 	if protected[key] {
+		seen[key] = true
 		res.Warnings = append(res.Warnings, fmt.Sprintf("kept path %s: it is a board checkout, not a worktree", p))
 		return
 	}
 	size := pathSize(p)
-	isWorktree := false
-	if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
-		isWorktree = true
-	}
-	if isWorktree {
-		h.pruneOrphanWorktree(b, base, dryRun, p, key, size, seen, res)
-		return
-	}
-	h.pruneOrphanPlainDir(p, dryRun, key, size, seen, res)
-}
-
-func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p, key string, size int64, seen map[string]bool, res *worktreePruneResult) {
-	branch, _ := git.WorktreeBranch(p)
-	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, p, branch, base); blocked != "" {
+	keep := func(reason string, warn bool) {
 		seen[key] = true
 		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: p, Size: size, Action: "keep", Kind: "orphan", BoardID: b.ID,
-			Branch: branch, Reason: "kept: " + blocked,
+			Path: p, Size: size, Action: "keep", Kind: "orphan", BoardID: b.ID, Reason: reason,
 		})
-		res.Warnings = append(res.Warnings, fmt.Sprintf("kept worktree %s: %s", p, blocked))
+		if warn {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("kept %s: %s", p, reason))
+		}
+	}
+	recent := time.Since(modTime) < orphanPruneGrace
+	if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+		if !git.IsRegisteredWorktree(b.RepoPath, p) {
+			keep("not a worktree of "+b.RepoPath, false)
+			return
+		}
+		branch, _ := git.WorktreeBranch(p)
+		if reason := h.nonDoneTicketBranchReason(ctx, b, branch, doneColID); reason != "" {
+			keep(reason, false)
+			return
+		}
+		if recent {
+			keep("kept: modified less than 10 minutes ago", false)
+			return
+		}
+		h.pruneOrphanWorktree(b, base, dryRun, p, key, size, branch, keep, seen, res)
+		return
+	}
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		keep("kept: cannot inspect directory: "+err.Error(), false)
+		return
+	}
+	if len(entries) > 0 {
+		keep("not a worktree of "+b.RepoPath, false)
+		return
+	}
+	if recent {
+		keep("kept: modified less than 10 minutes ago", false)
+		return
+	}
+	h.pruneOrphanPlainDir(b, dryRun, p, key, size, keep, seen, res)
+}
+
+func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p, key string, size int64, branch string, keep func(reason string, warn bool), seen map[string]bool, res *worktreePruneResult) {
+	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, p, branch, base); blocked != "" {
+		keep("kept: "+blocked, true)
 		return
 	}
 	reason := "orphan worktree not referenced by any session"
@@ -411,12 +442,7 @@ func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p,
 		res.Warnings = append(res.Warnings, fmt.Sprintf("git worktree remove %s: %v", p, err))
 	}
 	if err := os.RemoveAll(p); err != nil {
-		seen[key] = true
-		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: p, Size: size, Action: "keep", Kind: "orphan", BoardID: b.ID,
-			Branch: branch, Reason: "kept: removal failed: " + err.Error(),
-		})
-		res.Warnings = append(res.Warnings, fmt.Sprintf("remove orphan worktree %s: %v", p, err))
+		keep("kept: removal failed: "+err.Error(), true)
 		return
 	}
 	seen[key] = true
@@ -426,27 +452,44 @@ func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p,
 	})
 }
 
-func (h *handlers) pruneOrphanPlainDir(p string, dryRun bool, key string, size int64, seen map[string]bool, res *worktreePruneResult) {
-	reason := "orphan directory not referenced by any session"
+// nonDoneTicketBranchReason reports why a branch belongs to an existing ticket
+// that isn't in Done, or "" when it doesn't.
+func (h *handlers) nonDoneTicketBranchReason(ctx context.Context, b *db.Board, branch string, doneColID int64) string {
+	if branch == "" || branch == "HEAD" {
+		return ""
+	}
+	prefix := boardBranchPrefix(b, b.RepoPath) + "/"
+	slug, ok := strings.CutPrefix(branch, prefix)
+	if !ok || slug == "" {
+		return ""
+	}
+	t, err := h.lookupTicket(ctx, b.ID, slug)
+	if err != nil {
+		return ""
+	}
+	if doneColID == 0 || t.ColumnID != doneColID {
+		return fmt.Sprintf("branch %s belongs to ticket #%d (%s) not in Done", branch, t.ID, t.Slug)
+	}
+	return ""
+}
+
+func (h *handlers) pruneOrphanPlainDir(b *db.Board, dryRun bool, p, key string, size int64, keep func(reason string, warn bool), seen map[string]bool, res *worktreePruneResult) {
+	reason := "empty orphan directory not referenced by any session"
 	if dryRun {
 		seen[key] = true
 		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: p, Size: size, Action: "remove", Kind: "orphan", Reason: reason,
+			Path: p, Size: size, Action: "remove", Kind: "orphan", BoardID: b.ID, Reason: reason,
 		})
 		return
 	}
-	if err := os.RemoveAll(p); err != nil {
-		seen[key] = true
-		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: p, Size: size, Action: "keep", Kind: "orphan",
-			Reason: "kept: removal failed: " + err.Error(),
-		})
+	if err := os.Remove(p); err != nil {
+		keep("kept: removal failed: "+err.Error(), true)
 		res.Warnings = append(res.Warnings, fmt.Sprintf("remove orphan directory %s: %v", p, err))
 		return
 	}
 	seen[key] = true
 	res.Entries = append(res.Entries, worktreePruneEntry{
-		Path: p, Size: size, Action: "remove", Kind: "orphan",
+		Path: p, Size: size, Action: "remove", Kind: "orphan", BoardID: b.ID,
 		Reason: reason, Removed: true,
 	})
 }

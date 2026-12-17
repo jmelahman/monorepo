@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/client"
@@ -335,6 +336,14 @@ func TestWorktreePruneSafetyBlocksDirtyTrackedAndUnmerged(t *testing.T) {
 	})
 }
 
+func agePath(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatalf("backdate %s: %v", path, err)
+	}
+}
+
 func TestWorktreePruneRemovesOrphanDirsAndWorktrees(t *testing.T) {
 	redirectUserConfig(t)
 	e := newEnv(t)
@@ -351,24 +360,86 @@ func TestWorktreePruneRemovesOrphanDirsAndWorktrees(t *testing.T) {
 	if err := os.MkdirAll(b.WorktreeRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plain := filepath.Join(b.WorktreeRoot, "stale-empty-dir")
-	if err := os.MkdirAll(plain, 0o755); err != nil {
+
+	// Old empty dir from a failed start: removed.
+	empty := filepath.Join(b.WorktreeRoot, "stale-empty-dir")
+	if err := os.MkdirAll(empty, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, plain, "leftover.txt", "some bytes\n")
+	agePath(t, empty)
+
+	// Old registered worktree of this repo with no session: removed.
 	orphanWT := filepath.Join(b.WorktreeRoot, "orphan-worktree")
 	mustGit(t, e.repoPath, "worktree", "add", "-q", "-b", "orphan-branch", orphanWT, "main")
+	agePath(t, orphanWT)
+
+	// Fresh empty dir (session may be starting): kept.
+	fresh := filepath.Join(b.WorktreeRoot, "fresh-dir")
+	if err := os.MkdirAll(fresh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-empty plain dir: kept as not a worktree.
+	nonempty := filepath.Join(b.WorktreeRoot, "shared-data")
+	if err := os.MkdirAll(nonempty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, nonempty, "keep.txt", "important\n")
+	agePath(t, nonempty)
+
+	// Unrelated git repo sitting under worktree_root: kept.
+	unrelated := filepath.Join(b.WorktreeRoot, "unrelated-repo")
+	mustGit(t, "", "init", "-q", "-b", "main", unrelated)
+	mustGit(t, unrelated, "config", "user.email", "test@example.com")
+	mustGit(t, unrelated, "config", "user.name", "Test")
+	writeFile(t, unrelated, "README.md", "unrelated\n")
+	mustGit(t, unrelated, "add", "-A")
+	mustGit(t, unrelated, "commit", "-q", "-m", "init")
+	agePath(t, unrelated)
+
+	// Worktree registered to a different repo: kept.
+	otherRepo := filepath.Join(e.dir, "other-repo")
+	mustGit(t, "", "init", "-q", "-b", "main", otherRepo)
+	mustGit(t, otherRepo, "config", "user.email", "test@example.com")
+	mustGit(t, otherRepo, "config", "user.name", "Test")
+	commitFile(t, otherRepo, "other.txt", "other\n", "init other")
+	otherWT := filepath.Join(b.WorktreeRoot, "other-repo-worktree")
+	mustGit(t, otherRepo, "worktree", "add", "-q", "-b", "other-branch", otherWT, "main")
+	agePath(t, otherWT)
+
+	// Worktree whose branch belongs to a ticket not in Done: kept.
+	ticket := e.seedTicket(b, "Keep Orphan")
+	nonDoneWT := filepath.Join(b.WorktreeRoot, "keep-orphan")
+	nonDoneBranch := "kanban/orphans/" + ticket.Slug
+	mustGit(t, e.repoPath, "worktree", "add", "-q", "-b", nonDoneBranch, nonDoneWT, "main")
+	agePath(t, nonDoneWT)
 
 	resp := e.sendAs(http.MethodPost, "/api/worktrees/prune", map[string]any{"board": b.ID}, map[string]string{api.ActorHeader: director.Actor})
 	assertStatus(t, resp, http.StatusOK)
 	res := decodeJSON[client.WorktreePruneResult](t, resp)
-	for _, path := range []string{plain, orphanWT} {
+
+	for _, path := range []string{empty, orphanWT} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("orphan path %s still exists after prune (err=%v, entries=%+v)", path, err, res.Entries)
 		}
 		entry := findPruneEntry(res, path)
 		if entry == nil || !entry.Removed || entry.Kind != "orphan" {
 			t.Fatalf("orphan entry for %s = %+v, want removed orphan", path, entry)
+		}
+	}
+	for path, wantReason := range map[string]string{
+		fresh:     "10 minutes",
+		nonempty:  "not a worktree of " + e.repoPath,
+		unrelated: "not a worktree of " + e.repoPath,
+		otherWT:   "not a worktree of " + e.repoPath,
+		nonDoneWT: "not in Done",
+	} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("path %s should be kept: %v", path, err)
+		}
+		entry := findPruneEntry(res, path)
+		if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, wantReason) {
+			t.Fatalf("entry for %s = %+v, want keep with reason containing %q", path, entry, wantReason)
 		}
 	}
 	// Plain orphan directory has no branch; the orphan worktree branch is left alone.

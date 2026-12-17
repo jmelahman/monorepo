@@ -114,8 +114,12 @@ is internal and kept out of the published `docs/` site.
   error instead of failing later on a missing worktree.
 - Prune only sessions whose ticket is in a column named `Done` (case-insensitive)
   and only scan direct children of each board's `worktree_root`; never sweep a
-  board's `repo_path` or a path any session references. Remove orphan git
-  worktrees with `git worktree remove`, then run `git worktree prune`.
+  board's `repo_path` or a path any session references. `worktree_root` is
+  user-settable, so orphan cleanup must be narrow: orphan worktrees only when
+  registered to this board's repo (`git worktree list` / `.git` gitdir) and not
+  on a non-`Done` ticket's branch, plain dirs only when empty, and skip paths
+  modified in the last 10 minutes so a starting session isn't raced. Remove
+  orphan git worktrees with `git worktree remove`, then run `git worktree prune`.
 
 ### A bind of a directory git can recreate goes read-only
 

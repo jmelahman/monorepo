@@ -431,6 +431,55 @@ func WorktreeBranch(worktreePath string) (string, error) {
 	return strings.TrimSpace(sha), nil
 }
 
+// IsRegisteredWorktree reports whether worktreePath is registered as a
+// worktree of repoPath, either in `git worktree list --porcelain` or through
+// its `.git` file pointing into repoPath's common git dir's worktrees/.
+func IsRegisteredWorktree(repoPath, worktreePath string) bool {
+	want := canonicalPath(worktreePath)
+	if out, err := captureGit("-C", repoPath, "worktree", "list", "--porcelain"); err == nil {
+		for line := range strings.SplitSeq(out, "\n") {
+			p, ok := strings.CutPrefix(line, "worktree ")
+			if ok && canonicalPath(strings.TrimSpace(p)) == want {
+				return true
+			}
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(worktreePath, ".git"))
+	if err != nil {
+		return false
+	}
+	line := strings.TrimSpace(string(data))
+	gitdir, ok := strings.CutPrefix(line, "gitdir:")
+	if !ok {
+		return false
+	}
+	gitdir = strings.TrimSpace(gitdir)
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(worktreePath, gitdir)
+	}
+	common := filepath.Join(repoPath, ".git")
+	if out, err := captureGit("-C", repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
+		if v := strings.TrimSpace(out); v != "" {
+			common = v
+		}
+	}
+	worktreesDir := filepath.Join(common, "worktrees")
+	if canonicalPath(gitdir) == canonicalPath(worktreesDir) {
+		return false
+	}
+	return pathWithin(gitdir, worktreesDir)
+}
+
+func canonicalPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return filepath.Clean(p)
+}
+
 // PruneWorktrees drops stale worktree admin entries for repoPath.
 func PruneWorktrees(repoPath string) error {
 	return run("-C", repoPath, "worktree", "prune")
