@@ -184,4 +184,4 @@ kanban server rollback           # swap .prev back and restart
 
 **Why exit non-zero instead of `exec`:** After flushing the deploy/rollback HTTP response, the server shuts down cleanly and exits with code `75` (`EX_TEMPFAIL`). Because `kanban.service` sets `Restart=on-failure` and `KillMode=control-group`, systemd tears down the old cgroup cleanly and starts the unit fresh through `ExecStart=%h/.local/bin/kanban serve ...`, which execs the newly swapped `$KANBAN_SERVER_BIN`.
 
-If a newly deployed binary ever fails to start, run `scripts/rollback-server.sh` on the host to restore `<kanban-server>.prev` and restart `kanban.service`.
+If a newly deployed binary ever fails to start, `kanban server rollback` restores `<kanban-server>.prev` and restarts `kanban.service`; if the server cannot start at all, restore `<kanban-server>.prev` over the binary by hand on the host and restart `kanban.service`.
