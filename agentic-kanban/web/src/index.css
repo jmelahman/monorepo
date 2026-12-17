@@ -186,9 +186,9 @@
 }
 
 [data-accent="red"] {
-  --color-accent-500: oklch(63.7% 0.237 25.331);
-  --color-accent-600: oklch(57.7% 0.245 27.325);
-  --color-accent-700: oklch(50.5% 0.213 27.518);
+  --color-accent-500: #ff0000;
+  --color-accent-600: #e60000;
+  --color-accent-700: #cc0000;
 }
 [data-accent="orange"] {
   --color-accent-500: oklch(70.5% 0.213 47.604);

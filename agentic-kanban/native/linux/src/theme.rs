@@ -58,7 +58,7 @@ impl Accent {
     pub fn hex(self) -> &'static str {
         match self {
             Accent::Sky => "#7dd3fc",
-            Accent::Red => "#f87171",
+            Accent::Red => "#ff0000",
             Accent::Orange => "#fb923c",
             Accent::Amber => "#fbbf24",
             Accent::Green => "#4ade80",
@@ -69,7 +69,7 @@ impl Accent {
     pub fn hover_hex(self) -> &'static str {
         match self {
             Accent::Sky => "#bae6fd",
-            Accent::Red => "#fca5a5",
+            Accent::Red => "#ff4d4d",
             Accent::Orange => "#fdba74",
             Accent::Amber => "#fde68a",
             Accent::Green => "#86efac",
@@ -256,8 +256,8 @@ mod tests {
         assert!(sky.contains("@define-color studio_accent_hover #bae6fd;"));
 
         let red = accent_css(Accent::Red);
-        assert!(red.contains("@define-color studio_accent #f87171;"));
-        assert!(red.contains("@define-color studio_accent_hover #fca5a5;"));
+        assert!(red.contains("@define-color studio_accent #ff0000;"));
+        assert!(red.contains("@define-color studio_accent_hover #ff4d4d;"));
         for preset in Accent::ALL {
             assert!(
                 red.contains(&format!(".{}", preset.swatch_css_class())),
