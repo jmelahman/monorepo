@@ -45,6 +45,7 @@ export default defineConfig({
             { text: 'Director', link: '/guide/director' },
             { text: 'Staff agents', link: '/guide/staff-agents' },
             { text: 'OpenCode workers', link: '/guide/opencode' },
+            { text: 'Prompt eval suite', link: '/guide/eval-suite' },
             { text: 'Header usage', link: '/guide/usage' },
             { text: 'Board files', link: '/guide/board-files' },
             { text: 'Monorepos', link: '/guide/monorepos' },
