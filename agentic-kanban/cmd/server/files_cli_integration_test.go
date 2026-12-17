@@ -58,6 +58,9 @@ func TestFilesCLIRoundTrip(t *testing.T) {
 	if got.NeedsUser == nil || got.NeedsUser.Answer != "wood" {
 		t.Fatalf("question = %+v, want answered wood", got.NeedsUser)
 	}
+	if got.ID != 0 {
+		t.Fatalf("offline files show --json id = %d, want omitted (id is response-only)", got.ID)
+	}
 	if n := got.Notes; len(n) != 1 || n[0].X == nil || *n[0].X != 0.25 || *n[0].Y != 0.75 || n[0].Author != "tester" {
 		t.Fatalf("notes = %+v, want one pinned at 0.25,0.75 by tester", n)
 	}

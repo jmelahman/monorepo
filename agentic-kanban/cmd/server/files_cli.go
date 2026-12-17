@@ -480,11 +480,13 @@ func parsePoint(s string) (float64, float64, error) {
 	return x, y, nil
 }
 
-// ticketJSON is a ticket as the CLI prints it: the file's fields (including
-// the server ticket id when known, as board.Ticket.ID) plus its slug and the
-// id of its active session, if any.
+// ticketJSON is a ticket as the CLI prints it: the file's fields plus its
+// slug, the server ticket id when known from the server, and the id of its
+// active session, if any. ID and ActiveSessionID are response-only fields,
+// never persisted in the ticket file.
 type ticketJSON struct {
 	Slug            string `json:"slug"`
+	ID              int64  `json:"id,omitempty"`
 	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
 	board.Ticket
 }

@@ -131,6 +131,7 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 
 type fileTicketResp struct {
 	Slug            string `json:"slug"`
+	ID              int64  `json:"id,omitempty"`
 	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
 	board.Ticket
 }
@@ -152,8 +153,8 @@ func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
-	active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug, &t)
-	writeJSON(w, http.StatusOK, fileTicketResp{Slug: t.Slug, ActiveSessionID: active, Ticket: t})
+	id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
+	writeJSON(w, http.StatusOK, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
 }
 
 func isAllowedImageExt(path string) bool {
@@ -383,6 +384,6 @@ func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, w
 	if h.kick != nil {
 		h.kick(pathID(r))
 	}
-	active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug, &t)
-	writeJSON(w, code, fileTicketResp{Slug: t.Slug, ActiveSessionID: active, Ticket: t})
+	id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
+	writeJSON(w, code, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
 }

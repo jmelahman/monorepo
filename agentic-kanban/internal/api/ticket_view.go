@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 
-	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/session"
 )
@@ -57,25 +56,28 @@ func (h *handlers) decorateTickets(ctx context.Context, tickets []db.Ticket) {
 }
 
 // fileTicketMeta looks up a file ticket's database row for its number and
-// active session id without forcing a sync.
-func (h *handlers) fileTicketMeta(ctx context.Context, boardID int64, slug string, ft *board.Ticket) *int64 {
+// active session id without forcing a sync. They are returned separately from
+// the file ticket so the id is only in the API response, never written back
+// to the git-tracked .board/tickets file.
+func (h *handlers) fileTicketMeta(ctx context.Context, boardID int64, slug string) (int64, *int64) {
 	tickets, err := h.store.ListTickets(ctx, boardID)
 	if err == nil {
 		for i := range tickets {
 			if tickets[i].Slug != slug {
 				continue
 			}
-			if ft != nil {
-				ft.ID = tickets[i].ID
-			}
 			h.decorateTicket(ctx, &tickets[i])
-			return tickets[i].ActiveSessionID
+			return tickets[i].ID, tickets[i].ActiveSessionID
 		}
 	}
-	if ft != nil && ft.ID != 0 {
-		t := db.Ticket{ID: ft.ID}
-		h.decorateTicket(ctx, &t)
-		return t.ActiveSessionID
+	if archived, err := h.store.ListArchivedTickets(ctx, boardID); err == nil {
+		for i := range archived {
+			if archived[i].Slug != slug {
+				continue
+			}
+			h.decorateTicket(ctx, &archived[i])
+			return archived[i].ID, archived[i].ActiveSessionID
+		}
 	}
-	return nil
+	return 0, nil
 }

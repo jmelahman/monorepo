@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 )
 
 func TestInboxAnswerAndNote(t *testing.T) {
@@ -50,6 +52,49 @@ func TestInboxAnswerAndNote(t *testing.T) {
 	}
 	if len(got.Notes) != 1 || got.Notes[0].Author != "worker" || got.Notes[0].Text != "scaffolded" {
 		t.Errorf("notes = %+v, want one from worker", got.Notes)
+	}
+}
+
+func TestFileTicketResponseIDIsNotPersisted(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("File IDs")
+	fs, err := board.Init(e.repoPath, board.Board{Name: "File IDs", Columns: []string{"Doing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft, err := fs.Create(board.Ticket{Title: "Match me", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := e.store.ListColumns(t.Context(), b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("columns = %+v, %v", cols, err)
+	}
+	dt := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: ft.Title, Slug: ft.Slug}
+	if err := e.store.CreateTicket(t.Context(), dt); err != nil {
+		t.Fatal(err)
+	}
+
+	base := fmt.Sprintf("/api/boards/%d/files/%s", b.ID, ft.Slug)
+	got := decodeJSON[map[string]any](t, e.get(base))
+	if got["id"] != float64(dt.ID) {
+		t.Fatalf("GET file ticket id = %v, want %d", got["id"], dt.ID)
+	}
+	noted := decodeJSON[map[string]any](t, e.post(base+"/note", map[string]string{"text": "read me", "as": "worker"}))
+	if noted["id"] != float64(dt.ID) {
+		t.Fatalf("POST note id = %v, want %d", noted["id"], dt.ID)
+	}
+
+	data, err := os.ReadFile(filepath.Join(e.repoPath, board.Dir, "tickets", ft.Slug+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onDisk map[string]any
+	if err := json.Unmarshal(data, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := onDisk["id"]; ok {
+		t.Fatalf("ticket file persisted id %v; id must be response-only", id)
 	}
 }
 

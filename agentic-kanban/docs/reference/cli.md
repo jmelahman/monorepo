@@ -564,7 +564,7 @@ Every `files` command takes these flags:
 | `--as`   | `$KANBAN_ACTOR`, else `$USER`               | Who's making the change, for the ticket's history and a note's author. |
 | `--json` | `false`                                     | Print JSON: the ticket for commands that change one, `{tickets, problems}` for `list`, the board for `init`. |
 
-Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes. Ticket JSON includes the ticket's `id` (the number session listings and `kanban ticket` commands use, when the server has assigned one), its `notes` array (`at`, `author`, `text`), and `active_session_id` when one of its sessions' agents hasn't exited.
+Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes. Ticket JSON includes the ticket's `id` (the number session listings and `kanban ticket` commands use, when known from the server), its `notes` array (`at`, `author`, `text`), and `active_session_id` when one of its sessions' agents hasn't exited. `id` and `active_session_id` are response-only; they aren't written into the `.board/` ticket files.
 
 ### Inside a session
 
