@@ -114,20 +114,27 @@ func newWebHandler(backend *url.URL) http.Handler {
 	})
 }
 
+// newWebServer builds the kanban web HTTP server. It intentionally has no
+// ReadTimeout: httputil.ReverseProxy does not clear the read deadline on a
+// hijacked WebSocket connection, so a proxied terminal would die after the
+// timeout. ReadHeaderTimeout bounds headers, IdleTimeout reclaims idle
+// keep-alive connections, and JSON bodies are bounded by the backend.
+func newWebServer(addr string, backend *url.URL, baseCtx context.Context) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           logRequests(newWebHandler(backend)),
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+	}
+}
+
 func runWeb(addr string, backend *url.URL) error {
 	// Every request inherits this context, so cancelling it on shutdown ends
 	// the long-lived event streams that Shutdown would otherwise wait out.
 	baseCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
-	// No WriteTimeout: streamed responses (SSE, WebSockets) stay open.
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           logRequests(newWebHandler(backend)),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return baseCtx },
-	}
+	srv := newWebServer(addr, backend, baseCtx)
 
 	warnNonLoopback(addr)
 	go func() {

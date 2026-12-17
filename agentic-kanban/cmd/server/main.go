@@ -96,6 +96,17 @@ const restartExitCode = 75
 // direct `kanban serve` must not expose a shell to the LAN by accident.
 const defaultAddr = "127.0.0.1:7474"
 
+// HTTP server timeouts, kept as vars so tests can shorten them. There is
+// deliberately no WriteTimeout: SSE (/api/events) and hijacked WebSocket
+// connections are long-lived. ReadTimeout bounds slow request bodies (gorilla
+// clears the hijacked connection deadline for WebSockets); IdleTimeout
+// reclaims quiet keep-alive connections.
+var (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 120 * time.Second
+)
+
 type restartError struct{}
 
 func (restartError) Error() string { return "restarting server after deploy" }
@@ -335,17 +346,11 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	// No WriteTimeout: SSE (/api/events) and hijacked WebSocket connections
-	// are long-lived. ReadTimeout bounds slow request bodies; IdleTimeout
-	// reclaims quiet keep-alive connections.
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           recoverPanics(reporter, logRequests(compressResponses(root))),
-		Protocols:         protocols,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
+	srv := newServeHTTPServer(
+		addr,
+		recoverPanics(reporter, logRequests(compressResponses(root))),
+		protocols,
+	)
 
 	warnNonLoopback(addr)
 	go func() {
@@ -375,6 +380,17 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		return restartError{}
 	}
 	return nil
+}
+
+func newServeHTTPServer(addr string, handler http.Handler, protocols *http.Protocols) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		Protocols:         protocols,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 }
 
 type statusRecorder struct {

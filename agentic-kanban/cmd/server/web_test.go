@@ -2,8 +2,10 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -198,5 +200,133 @@ func TestParseBackendURL(t *testing.T) {
 	}
 	if _, err := parseBackendURL("https://devbox.tailnet.ts.net"); err != nil {
 		t.Errorf("https URL rejected: %v", err)
+	}
+}
+
+// Proxied WebSockets must survive beyond any shortened read timeout. The web
+// server deliberately has no ReadTimeout because ReverseProxy doesn't clear
+// the hijacked connection's deadline; setting the package var to 200ms makes
+// a regression that re-adds it fail after the sleep.
+func TestWebProxiedWebSocketSurvivesReadTimeout(t *testing.T) {
+	old := readTimeout
+	readTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { readTimeout = old })
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			mt, msg, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if err := conn.WriteMessage(mt, append([]byte("echo:"), msg...)); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(backend.Close)
+	target, err := parseBackendURL(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	srv := newWebServer(addr, target, context.Background())
+	if srv.ReadTimeout != 0 {
+		t.Fatalf("kanban web server has ReadTimeout %v, want 0", srv.ReadTimeout)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	wsURL := fmt.Sprintf("ws://%s/ws/sessions/1/pty", addr)
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {"http://" + addr}})
+	if err != nil {
+		t.Fatalf("dial proxied websocket: %v (resp %v)", err, resp)
+	}
+	defer conn.Close()
+
+	time.Sleep(3 * readTimeout)
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("after-timeout")); err != nil {
+		t.Fatalf("write after timeout: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after timeout: %v", err)
+	}
+	if string(msg) != "echo:after-timeout" {
+		t.Fatalf("got %q, want echo:after-timeout", msg)
+	}
+}
+
+// A terminal-style WebSocket through the real serve handler stack (including
+// the status recorder and gzip writer hijack delegates) must also survive a
+// shortened ReadTimeout: gorilla clears the hijacked conn's deadline.
+func TestServeWebSocketSurvivesReadTimeout(t *testing.T) {
+	old := readTimeout
+	readTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { readTimeout = old })
+
+	upgrader := websocket.Upgrader{CheckOrigin: session.CheckSameOrigin}
+	echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			mt, msg, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if err := conn.WriteMessage(mt, append([]byte("echo:"), msg...)); err != nil {
+				return
+			}
+		}
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	srv := newServeHTTPServer(addr, logRequests(compressResponses(echo)), nil)
+	if srv.ReadTimeout != readTimeout {
+		t.Fatalf("serve server ReadTimeout = %v, want %v", srv.ReadTimeout, readTimeout)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	wsURL := fmt.Sprintf("ws://%s/ws/sessions/1/pty", addr)
+	hdr := http.Header{
+		"Origin":          {"http://" + addr},
+		"Accept-Encoding": {"gzip"},
+	}
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatalf("dial websocket: %v (resp %v)", err, resp)
+	}
+	defer conn.Close()
+
+	time.Sleep(3 * readTimeout)
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("after-timeout")); err != nil {
+		t.Fatalf("write after timeout: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after timeout: %v", err)
+	}
+	if string(msg) != "echo:after-timeout" {
+		t.Fatalf("got %q, want echo:after-timeout", msg)
 	}
 }

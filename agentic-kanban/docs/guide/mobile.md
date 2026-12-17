@@ -86,7 +86,14 @@ On the machine running `kanban web` (or `kanban serve`, if you don't split them)
 tailscale serve --bg 7474
 ```
 
-kanban is then at `https://<machine>.<tailnet>.ts.net` for devices on your tailnet, with a certificate that phones trust. That is enough to install the app and turn on notifications. Add that tailnet hostname to `[server].allowed_hosts` in your user config (or start `kanban serve` with `KANBAN_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net`) so the Host check accepts it; loopback names alone cover only direct local access.
+kanban is then at `https://<machine>.<tailnet>.ts.net` for devices on your tailnet, with a certificate that phones trust. That is enough to install the app and turn on notifications. Add that tailnet hostname to `[server].allowed_hosts` in your user config (or start `kanban serve` with `KANBAN_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net`) so the Host check accepts it; loopback names alone cover only direct local access:
+
+```toml
+[server]
+allowed_hosts = ["<machine>.<tailnet>.ts.net"]
+```
+
+A host entry without a port matches any port, so it works when `tailscale serve` is on a non-default port too. Use `host:port` only to restrict the match to one port.
 
 ### Behind nginx
 

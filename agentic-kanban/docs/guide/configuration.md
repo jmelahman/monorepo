@@ -86,7 +86,7 @@ Most keys merge one at a time: a key in the user file replaces the same key in t
 
 `kanban serve` and `kanban web` listen on `127.0.0.1:7474` by default. Because the API has no login, an explicit non-loopback `--addr` logs a warning. The HTTP surface also rejects DNS-rebinding and cross-site browser requests:
 
-- `/api/*` and `/ws/*` requests must name an allowed `Host`: loopback (`localhost`, `127.0.0.1`, `[::1]`) or a host in `[server].allowed_hosts`. This key is read from your user config only, never a repo's `.kanban.toml`, and `$KANBAN_ALLOWED_HOSTS` (comma-separated) overrides it. Configure the hostname you use to reach kanban when putting it behind tailscale serve, nginx, or `kanban web`.
+- `/api/*` and `/ws/*` requests must name an allowed `Host`: loopback (`localhost`, `127.0.0.1`, `[::1]`) or a host in `[server].allowed_hosts`. A host entry without a port matches any port; `host:port` restricts the match to that port. This key is read from your user config only, never a repo's `.kanban.toml`, and `$KANBAN_ALLOWED_HOSTS` (comma-separated) overrides it. Configure the hostname you use to reach kanban when putting it behind tailscale serve, nginx, or `kanban web`.
 - Mutating API requests with an `Origin` header must be same-origin, and requests with a body must use `Content-Type: application/json` (`403`/`415` otherwise). JSON bodies are limited to 1 MiB (`413` beyond that).
 
 See [REST API conventions](/reference/api#host-origin-and-body-checks).
