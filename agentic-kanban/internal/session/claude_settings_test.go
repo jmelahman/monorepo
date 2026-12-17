@@ -136,3 +136,17 @@ func TestWriteClaudeSettings_RejectsSymlinks(t *testing.T) {
 		}
 	})
 }
+
+func TestWriteClaudeSettings_RejectsSymlinkedProjectDir(t *testing.T) {
+	worktree := t.TempDir()
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(worktree, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeClaudeSettings(worktree, "sub"); err == nil {
+		t.Fatal("writeClaudeSettings accepted a symlinked project_dir")
+	}
+	if _, err := os.Stat(filepath.Join(target, ".claude", "settings.local.json")); !os.IsNotExist(err) {
+		t.Fatalf("target settings.local.json was touched (err = %v)", err)
+	}
+}

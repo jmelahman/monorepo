@@ -121,3 +121,17 @@ func TestWriteAgyHooks_RejectsSymlinks(t *testing.T) {
 		}
 	})
 }
+
+func TestWriteAgyHooks_RejectsSymlinkedProjectDir(t *testing.T) {
+	worktree := t.TempDir()
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(worktree, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAgyHooks(worktree, "sub"); err == nil {
+		t.Fatal("writeAgyHooks accepted a symlinked project_dir")
+	}
+	if _, err := os.Stat(filepath.Join(target, ".agents", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("target hooks.json was touched (err = %v)", err)
+	}
+}

@@ -23,38 +23,73 @@ type hookFile struct {
 	exists   bool
 }
 
-// prepareHookFile validates worktreePath/<dirName>/<fileName>, creating real
-// directories as needed. It rejects symlinks at every component and confirms
-// the resolved directory and existing target stay within the worktree.
-func prepareHookFile(worktreePath, dirName, fileName string) (*hookFile, error) {
+// hookDirParts validates and splits a relative directory path beneath the
+// worktree. Empty means the worktree root.
+func hookDirParts(dir string) ([]string, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	if filepath.IsAbs(dir) || strings.HasPrefix(dir, "/") {
+		return nil, fmt.Errorf("hook directory %q must be relative to the worktree", dir)
+	}
+	var parts []string
+	for part := range strings.SplitSeq(filepath.ToSlash(dir), "/") {
+		if part == "" || part == "." || part == ".." {
+			return nil, fmt.Errorf("invalid hook directory %q", dir)
+		}
+		parts = append(parts, part)
+	}
+	return parts, nil
+}
+
+// prepareHookFile validates worktreePath/<projectDir>/<dirName>/<fileName>.
+// projectDir must already exist and, like dirName, every component is Lstat'd
+// from the actual worktree root so a symlinked project directory can't become
+// the containment root. dirName is created when absent. The resolved
+// directory and existing target must stay within the worktree.
+func prepareHookFile(worktreePath, projectDir, dirName, fileName string) (*hookFile, error) {
 	realRoot, err := filepath.EvalSymlinks(worktreePath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve worktree %s: %w", worktreePath, err)
 	}
+	projectParts, err := hookDirParts(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	dirParts, err := hookDirParts(dirName)
+	if err != nil {
+		return nil, err
+	}
 	cur := worktreePath
 	relDir := ""
-	for part := range strings.SplitSeq(filepath.ToSlash(dirName), "/") {
-		if part == "" || part == "." || part == ".." {
-			return nil, fmt.Errorf("invalid hook directory %q", dirName)
-		}
-		cur = filepath.Join(cur, part)
-		relDir = filepath.Join(relDir, part)
-		info, err := os.Lstat(cur)
-		if errors.Is(err, fs.ErrNotExist) {
-			if mkErr := os.Mkdir(cur, 0o755); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
-				return nil, mkErr
+	walk := func(parts []string, create bool) error {
+		for _, part := range parts {
+			cur = filepath.Join(cur, part)
+			relDir = filepath.Join(relDir, part)
+			info, err := os.Lstat(cur)
+			if errors.Is(err, fs.ErrNotExist) && create {
+				if mkErr := os.Mkdir(cur, 0o755); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+					return mkErr
+				}
+				info, err = os.Lstat(cur)
 			}
-			info, err = os.Lstat(cur)
+			if err != nil {
+				return err
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("%s is a symlink; refusing to write %s", cur, fileName)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("%s is not a directory; refusing to write %s", cur, fileName)
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%s is a symlink; refusing to write %s", cur, fileName)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("%s is not a directory; refusing to write %s", cur, fileName)
-		}
+		return nil
+	}
+	if err := walk(projectParts, false); err != nil {
+		return nil, err
+	}
+	if err := walk(dirParts, true); err != nil {
+		return nil, err
 	}
 	realDir, err := filepath.EvalSymlinks(cur)
 	if err != nil {

@@ -159,8 +159,12 @@ const legacyClaudeSettingsTail = `    "Notification": [
 // kanban generated. Anything else is left untouched, so hand-authored
 // settings keep their file (and opt out of the features the hooks enable,
 // e.g. automatic resume).
-func writeClaudeSettings(worktreePath string) error {
-	hf, err := prepareHookFile(worktreePath, ".claude", "settings.local.json")
+func writeClaudeSettings(worktreePath string, projectDir ...string) error {
+	rel := ""
+	if len(projectDir) > 0 {
+		rel = projectDir[0]
+	}
+	hf, err := prepareHookFile(worktreePath, rel, ".claude", "settings.local.json")
 	if err != nil {
 		return err
 	}

@@ -54,8 +54,12 @@ const agyHooks = `{
 
 // writeAgyHooks writes .agents/hooks.json into the worktree when no file is
 // present. Anything already there is left untouched.
-func writeAgyHooks(worktreePath string) error {
-	hf, err := prepareHookFile(worktreePath, ".agents", "hooks.json")
+func writeAgyHooks(worktreePath string, projectDir ...string) error {
+	rel := ""
+	if len(projectDir) > 0 {
+		rel = projectDir[0]
+	}
+	hf, err := prepareHookFile(worktreePath, rel, ".agents", "hooks.json")
 	if err != nil {
 		return err
 	}
