@@ -40,6 +40,7 @@
               pango
               cairo
               gdk-pixbuf
+              librsvg
               graphene
               ibm-plex
               dejavu_fonts
@@ -86,6 +87,7 @@
               pango
               cairo
               gdk-pixbuf
+              librsvg
               graphene
               ibm-plex
               dejavu_fonts

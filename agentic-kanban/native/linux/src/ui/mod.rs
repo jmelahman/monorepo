@@ -7,6 +7,7 @@ mod overview;
 mod progress;
 mod terminal_prefs;
 mod ticket;
+mod usage_rings;
 
 use crate::api::{
     activity_label, api_version_banner, format_duration, run_sse_stream, worker_duration_seconds,
@@ -39,6 +40,7 @@ use std::time::{Duration, Instant};
 use ticket::{build_ticket_pane, TicketWidgets};
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
+use usage_rings::UsageRingsWidget;
 
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
 
@@ -359,6 +361,8 @@ pub struct StudioWindow {
     view_ticket_btn: gtk4::Button,
     project_filter_dropdown: gtk4::DropDown,
     queue_chip_btn: gtk4::MenuButton,
+    queue_chip_label: gtk4::Label,
+    usage_rings: UsageRingsWidget,
     queue_popover: gtk4::Popover,
     queue_popover_box: gtk4::Box,
     last_queue_popover_key: RefCell<Option<String>>,
@@ -528,8 +532,18 @@ impl StudioWindow {
             .child(&queue_scroll)
             .has_arrow(false)
             .build();
+        let usage_rings = UsageRingsWidget::new();
+        usage_rings.update(None);
+        let queue_chip_label = gtk4::Label::new(Some("○ IDLE · READY 0"));
+        let queue_chip_content = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .valign(gtk4::Align::Center)
+            .build();
+        queue_chip_content.append(&queue_chip_label);
+        queue_chip_content.append(usage_rings.root());
         let queue_chip_btn = gtk4::MenuButton::builder()
-            .label("○ IDLE · READY 0")
+            .child(&queue_chip_content)
             .popover(&queue_popover)
             .css_classes(["queue-chip", "queue-idle"])
             .tooltip_text("Agent status and usage")
@@ -727,6 +741,8 @@ impl StudioWindow {
             view_ticket_btn,
             project_filter_dropdown,
             queue_chip_btn,
+            queue_chip_label,
+            usage_rings,
             queue_popover,
             queue_popover_box,
             last_queue_popover_key: RefCell::new(None),
@@ -1324,22 +1340,16 @@ impl StudioWindow {
         ] {
             self.queue_chip_btn.remove_css_class(cls);
         }
+        self.usage_rings.update(usage.as_ref());
         let Some(q) = summary else {
-            let label = match usage.as_ref().map(UsageResponse::compact_summary) {
-                Some(parts) if !parts.is_empty() => {
-                    format!("○ IDLE · READY 0 · {}", parts.join(" · "))
-                }
-                _ => "○ IDLE · READY 0".to_string(),
-            };
-            self.queue_chip_btn.set_label(&label);
+            self.queue_chip_label.set_text("○ IDLE · READY 0");
             self.queue_chip_btn.add_css_class("queue-idle");
             self.queue_chip_btn
                 .set_tooltip_text(Some("Agent status and usage"));
             self.render_queue_popover_if_visible(None, usage.as_ref());
             return;
         };
-        self.queue_chip_btn
-            .set_label(&q.chip_label_with_usage(usage.as_ref()));
+        self.queue_chip_label.set_text(&q.chip_label());
         self.queue_chip_btn.add_css_class(q.chip_css_class());
         self.queue_chip_btn
             .set_tooltip_text(Some(&q.chip_tooltip()));

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/dev/jmelahman/AgenticKanban">
+    <file>icons/claude.svg</file>
+    <file>icons/agy.svg</file>
+    <file>icons/opencode.svg</file>
+  </gresource>
+</gresources>

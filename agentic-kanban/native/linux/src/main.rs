@@ -117,6 +117,9 @@ fn main() {
 
     app.connect_startup(|_| {
         theme::install_theme();
+        if let Err(err) = gio::resources_register_include!("usage-rings.gresource") {
+            eprintln!("failed to register usage icon resources: {err}");
+        }
     });
 
     app.connect_activate(move |app| {

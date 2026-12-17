@@ -174,6 +174,15 @@ window.background,
   background-color: transparent;
 }
 
+.usage-rings {
+  margin-left: 2px;
+}
+
+.usage-ring {
+  min-height: 0;
+  min-width: 0;
+}
+
 /* Header agent status / usage dropdown */
 .usage-section-label {
   font-size: 11px;

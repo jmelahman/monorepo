@@ -804,6 +804,39 @@ impl HarnessUsage {
         })
     }
 
+    /// The plan percentage to show in the header ring. When Claude reports both
+    /// a session and a weekly limit, the fuller one is the useful at-a-glance
+    /// signal. Plans that only carry cost/token totals (OpenCode) expose no
+    /// percentage here and fall back to worker slots.
+    pub fn plan_percent(&self) -> Option<f64> {
+        let plan = self.plan.as_ref()?;
+        match (plan.session_percent, plan.weekly_percent) {
+            (Some(session), Some(weekly)) => Some(session.max(weekly)),
+            (Some(session), None) => Some(session),
+            (None, Some(weekly)) => Some(weekly),
+            (None, None) => None,
+        }
+    }
+
+    /// Fraction in `0.0..=1.0` for the header usage ring: the plan percentage
+    /// when the server reports one, otherwise used workers over the harness
+    /// cap. A missing or zero cap yields an empty ring.
+    pub fn usage_fraction(&self) -> f64 {
+        if let Some(pct) = self.plan_percent() {
+            return (pct / 100.0).clamp(0.0, 1.0);
+        }
+        match self.limit {
+            Some(limit) if limit > 0 => (self.used.max(0) as f64 / limit as f64).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+
+    /// Whether the ring should be drawn empty and dimmed: the harness is capped
+    /// at zero (or has no usable cap) and exposes no plan percentage.
+    pub fn ring_dimmed(&self) -> bool {
+        self.plan_percent().is_none() && self.limit.unwrap_or(0) <= 0
+    }
+
     pub fn chip_text(&self) -> String {
         let label = harness_short_label(&self.id, &self.label);
         let count = match self.limit {
@@ -974,7 +1007,50 @@ pub fn worker_groups_from_workers(
     groups
 }
 
+/// The three harnesses always shown in the native header status widget, in
+/// display order.
+pub const HEADER_HARNESS_IDS: [&str; 3] = ["claude", "agy", "opencode"];
+
+/// One harness's header ring: which icon to draw, how full the ring is, whether
+/// it is dimmed (capped at zero/unavailable), and the exact tooltip numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessRing {
+    pub id: &'static str,
+    pub label: String,
+    pub fraction: f64,
+    pub dimmed: bool,
+    pub tooltip: String,
+}
+
+/// Builds the three header rings for `claude`, `agy` and `opencode`. Missing
+/// harnesses or a missing usage response still produce an empty, dimmed ring.
+pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
+    HEADER_HARNESS_IDS
+        .iter()
+        .map(|&id| {
+            if let Some(h) = usage.and_then(|u| u.harnesses.iter().find(|h| h.id == id)) {
+                return HarnessRing {
+                    id,
+                    label: harness_short_label(id, &h.label),
+                    fraction: h.usage_fraction(),
+                    dimmed: h.ring_dimmed(),
+                    tooltip: h.tooltip(),
+                };
+            }
+            let label = harness_short_label(id, id);
+            HarnessRing {
+                id,
+                fraction: 0.0,
+                dimmed: true,
+                tooltip: format!("{label}: usage unavailable"),
+                label,
+            }
+        })
+        .collect()
+}
+
 impl UsageResponse {
+    #[allow(dead_code)]
     pub fn compact_summary(&self) -> Vec<String> {
         let mut parts = Vec::new();
         for h in &self.harnesses {
@@ -1012,6 +1088,7 @@ impl UsageResponse {
 }
 
 impl QueueSummary {
+    #[allow(dead_code)]
     pub fn chip_label_with_usage(&self, usage: Option<&UsageResponse>) -> String {
         let base = self.chip_label();
         let Some(parts) = usage.map(UsageResponse::compact_summary) else {
@@ -2327,6 +2404,94 @@ mod tests {
         assert_eq!(fallback_groups[0].workers[0].ticket_id, 42);
         assert_eq!(fallback_groups[0].workers[0].title, "Fallback worker");
         assert_eq!(worker_duration_seconds(&fallback_groups[0].workers[0]), 125);
+    }
+
+    #[test]
+    fn header_ring_fraction_prefers_plan_then_worker_slots() {
+        let claude: HarnessUsage = serde_json::from_str(
+            r#"{"id":"claude","label":"Claude Code","used":1,"limit":2,
+                "plan":{"weekly_percent":92.5,"session_percent":99}}"#,
+        )
+        .expect("parse claude usage");
+        assert_eq!(claude.plan_percent(), Some(99.0));
+        assert!((claude.usage_fraction() - 0.99).abs() < 1e-9);
+        assert!(!claude.ring_dimmed());
+
+        let weekly_only: HarnessUsage = serde_json::from_str(
+            r#"{"id":"claude","used":0,"limit":0,
+                "plan":{"weekly_percent":42}}"#,
+        )
+        .expect("parse weekly usage");
+        assert!((weekly_only.usage_fraction() - 0.42).abs() < 1e-9);
+        assert!(!weekly_only.ring_dimmed());
+
+        let capped: HarnessUsage =
+            serde_json::from_str(r#"{"id":"agy","used":3,"limit":0}"#).expect("parse capped");
+        assert_eq!(capped.usage_fraction(), 0.0);
+        assert!(capped.ring_dimmed());
+
+        let slots: HarnessUsage =
+            serde_json::from_str(r#"{"id":"agy","used":2,"limit":4}"#).expect("parse slots");
+        assert!((slots.usage_fraction() - 0.5).abs() < 1e-9);
+        assert!(!slots.ring_dimmed());
+
+        let over: HarnessUsage =
+            serde_json::from_str(r#"{"id":"agy","used":5,"limit":4}"#).expect("parse over");
+        assert_eq!(over.usage_fraction(), 1.0);
+
+        let percent_over: HarnessUsage = serde_json::from_str(
+            r#"{"id":"claude","used":0,"limit":0,"plan":{"weekly_percent":125}}"#,
+        )
+        .expect("parse over plan");
+        assert_eq!(percent_over.usage_fraction(), 1.0);
+
+        let uncapped: HarnessUsage =
+            serde_json::from_str(r#"{"id":"agy","used":1}"#).expect("parse uncapped");
+        assert_eq!(uncapped.usage_fraction(), 0.0);
+        assert!(uncapped.ring_dimmed());
+
+        let usage = UsageResponse {
+            harnesses: vec![
+                claude,
+                HarnessUsage {
+                    id: "opencode".to_string(),
+                    label: "OpenCode".to_string(),
+                    used: 1,
+                    limit: Some(4),
+                    plan: Some(PlanUsage {
+                        cost_usd: Some(0.42),
+                        window_days: Some(7),
+                        ..Default::default()
+                    }),
+                },
+                HarnessUsage {
+                    id: "agy".to_string(),
+                    label: "Antigravity CLI".to_string(),
+                    used: 2,
+                    limit: Some(2),
+                    plan: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let rings = harness_rings(Some(&usage));
+        assert_eq!(
+            rings.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec!["claude", "agy", "opencode"]
+        );
+        assert!((rings[0].fraction - 0.99).abs() < 1e-9);
+        assert!((rings[1].fraction - 1.0).abs() < 1e-9);
+        assert!((rings[2].fraction - 0.25).abs() < 1e-9);
+        assert!(rings[0].tooltip.contains("Weekly limit: 92.5%"));
+        assert!(rings[0].tooltip.contains("Session limit: 99%"));
+        assert!(rings[1].tooltip.contains("2/2 workers"));
+        assert!(rings[2].tooltip.contains("Last 7 days: $0.42"));
+
+        let missing = harness_rings(None);
+        assert_eq!(missing.len(), 3);
+        assert!(missing
+            .iter()
+            .all(|r| r.fraction == 0.0 && r.dimmed && r.tooltip.contains("unavailable")));
     }
 
     #[test]
