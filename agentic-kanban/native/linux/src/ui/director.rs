@@ -86,12 +86,18 @@ pub fn director_state_text(running: bool, paused: bool, busy: bool, workers: usi
     }
 }
 
-/// Label and tooltip for the director fullscreen toggle button.
+/// Icon name and tooltip for the director fullscreen toggle button.
 pub fn director_fullscreen_button(fullscreen: bool) -> (&'static str, &'static str) {
     if fullscreen {
-        ("Restore", "Restore split view (Ctrl+Shift+F)")
+        (
+            "window-restore-symbolic",
+            "Restore split view (Ctrl+Shift+F)",
+        )
     } else {
-        ("Fullscreen", "Fullscreen the director (Ctrl+Shift+F)")
+        (
+            "window-maximize-symbolic",
+            "Fullscreen the director (Ctrl+Shift+F)",
+        )
     }
 }
 
@@ -278,17 +284,17 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .build();
     style_dropdown(&driver_chip_btn);
 
-    let (fs_label, fs_tooltip) = director_fullscreen_button(false);
+    let (fs_icon, fs_tooltip) = director_fullscreen_button(false);
     let fullscreen_btn = gtk4::Button::builder()
-        .label(fs_label)
-        .css_classes(["studio-btn-quiet"])
+        .child(&gtk4::Image::from_icon_name(fs_icon))
+        .css_classes(["studio-btn-quiet", "studio-btn-icon"])
         .valign(gtk4::Align::Center)
         .tooltip_text(fs_tooltip)
         .build();
 
     let hide_btn = gtk4::Button::builder()
-        .label("Hide")
-        .css_classes(["studio-btn-quiet"])
+        .child(&gtk4::Image::from_icon_name("window-minimize-symbolic"))
+        .css_classes(["studio-btn-quiet", "studio-btn-icon"])
         .valign(gtk4::Align::Center)
         .tooltip_text("Hide the director (Ctrl+Shift+D)")
         .build();
@@ -443,8 +449,10 @@ impl StudioWindow {
                 false
             }
         };
-        let (label, tooltip) = director_fullscreen_button(fullscreen);
-        self.director.fullscreen_btn.set_label(label);
+        let (icon, tooltip) = director_fullscreen_button(fullscreen);
+        self.director
+            .fullscreen_btn
+            .set_child(Some(&gtk4::Image::from_icon_name(icon)));
         self.director.fullscreen_btn.set_tooltip_text(Some(tooltip));
 
         if fullscreen {
@@ -486,8 +494,10 @@ impl StudioWindow {
             }
         };
         if exited_fullscreen {
-            let (label, tooltip) = director_fullscreen_button(false);
-            self.director.fullscreen_btn.set_label(label);
+            let (icon, tooltip) = director_fullscreen_button(false);
+            self.director
+                .fullscreen_btn
+                .set_child(Some(&gtk4::Image::from_icon_name(icon)));
             self.director.fullscreen_btn.set_tooltip_text(Some(tooltip));
             self.main_overlay.set_visible(true);
         }
@@ -1016,13 +1026,13 @@ mod tests {
     }
 
     #[test]
-    fn director_fullscreen_button_labels_and_tooltips() {
-        let (label, tip) = director_fullscreen_button(false);
-        assert_eq!(label, "Fullscreen");
+    fn director_fullscreen_button_icons_and_tooltips() {
+        let (icon, tip) = director_fullscreen_button(false);
+        assert_eq!(icon, "window-maximize-symbolic");
         assert!(tip.contains("Ctrl+Shift+F"));
 
-        let (label, tip) = director_fullscreen_button(true);
-        assert_eq!(label, "Restore");
+        let (icon, tip) = director_fullscreen_button(true);
+        assert_eq!(icon, "window-restore-symbolic");
         assert!(tip.contains("Ctrl+Shift+F"));
     }
 }

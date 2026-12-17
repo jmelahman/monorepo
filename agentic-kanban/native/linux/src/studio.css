@@ -274,6 +274,16 @@ window.background,
   background-color: transparent;
 }
 
+.studio-btn-icon {
+  padding: 2px;
+  min-width: 20px;
+  min-height: 20px;
+}
+
+.studio-btn-icon image {
+  -gtk-icon-size: 12px;
+}
+
 button:focus-visible {
   outline: 2px solid @studio_accent;
   outline-offset: 2px;

@@ -7,12 +7,13 @@ pub fn underline_tabs<const N: usize>(labels: [&str; N]) -> (gtk4::Box, [gtk4::B
     let strip = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(0)
-        .valign(gtk4::Align::Center)
+        .valign(gtk4::Align::Fill)
         .css_classes(["tab-strip"])
         .build();
     let buttons = std::array::from_fn(|i| {
         let button = gtk4::Button::builder()
             .label(labels[i])
+            .valign(gtk4::Align::Fill)
             .css_classes(["tab"])
             .build();
         strip.append(&button);
