@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +41,8 @@ func cleanServerEnv(extra ...string) []string {
 		"KANBAN_DATA_DIR":   true,
 		"KANBAN_PTY_ID":     true,
 		"KANBAN_CONFIG":     true,
+		"KANBAN_SERVER_BIN": true,
+		"KANBAN_SOURCE_DIR": true,
 	}
 	var env []string
 	for _, kv := range os.Environ() {
@@ -224,6 +227,81 @@ func TestServerShutdownWithOpenEventStreams(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		_ = srv.Process.Kill()
 		t.Fatal("server did not shut down promptly with open streams")
+	}
+	if resp := <-waitResp; resp != nil {
+		resp.Body.Close()
+	}
+}
+
+func TestServerRestartWithOpenEventStreamsExits75(t *testing.T) {
+	binDir := t.TempDir()
+	kanbanBin := filepath.Join(binDir, "kanban")
+	build := exec.Command("go", "build", "-o", kanbanBin, "../..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build kanban: %v\n%s", err, string(out))
+	}
+
+	// Rollback only needs regular files at <bin> and <bin>.prev; the running
+	// server was started from kanbanBin, so this temp path is untouched until
+	// the rollback swaps it.
+	serverBin := filepath.Join(t.TempDir(), "kanban-server")
+	for _, path := range []string{serverBin, serverBin + ".prev"} {
+		if err := os.WriteFile(path, []byte("dummy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dataDir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	addr := freeLoopbackAddr(t)
+	baseURL := "http://" + addr
+	env := cleanServerEnv(
+		"KANBAN_CONFIG="+cfgPath,
+		"KANBAN_BOARD_COMMIT=0",
+		"KANBAN_SERVER_BIN="+serverBin,
+	)
+	srv := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+
+	var board struct {
+		ID int64 `json:"id"`
+	}
+	apiJSON(t, baseURL+"/api/boards", map[string]any{"name": "Restart Test", "mount_path": t.TempDir()}, &board)
+
+	eventsResp, err := http.Get(fmt.Sprintf("%s/api/events?boards=%d", baseURL, board.ID))
+	if err != nil {
+		t.Fatalf("open events stream: %v", err)
+	}
+	defer eventsResp.Body.Close()
+	line, err := bufio.NewReader(eventsResp.Body).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "event: ready") {
+		t.Fatalf("read events stream ready: %q, %v", line, err)
+	}
+	waitResp := make(chan *http.Response, 1)
+	go func() {
+		resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/wait?consumer=test&timeout=5m", baseURL, board.ID))
+		if err != nil {
+			waitResp <- nil
+			return
+		}
+		waitResp <- resp
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	// A self-deploy/rollback schedules a restart; with open streams shutdown
+	// must still finish cleanly and return restartError (exit 75).
+	apiJSON(t, baseURL+"/api/server/rollback", nil, nil)
+
+	done := make(chan error, 1)
+	go func() { done <- srv.Wait() }()
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 75 {
+			t.Fatalf("server exit = %v, want exit code 75", err)
+		}
+	case <-time.After(3 * time.Second):
+		_ = srv.Process.Kill()
+		t.Fatal("server did not restart promptly with open streams")
 	}
 	if resp := <-waitResp; resp != nil {
 		resp.Body.Close()
