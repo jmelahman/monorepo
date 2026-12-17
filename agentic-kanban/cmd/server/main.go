@@ -32,6 +32,7 @@ import (
 	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/web"
 )
 
@@ -294,9 +295,22 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	defer jobQueue.Close()
 
+	// The director's notice queue uses the same optional decision-model
+	// config as error pre-triage ([sre]); an unusable config disables ranking
+	// and leaves notices in arrival order.
+	var noticeDecision systemone.Asker
+	if errCfg.DecisionBackend != "" {
+		a, err := systemone.FromConfig(errCfg.DecisionBackend, errCfg.DecisionEndpoint, errCfg.DecisionAccountID, errCfg.DecisionModel)
+		if err != nil {
+			log.Printf("director: notice attention ranking disabled: %v", err)
+		} else {
+			noticeDecision = a
+		}
+	}
 	directors := director.New(director.Config{
 		Store:    store,
 		Sessions: sessionMgr,
+		Decision: noticeDecision,
 		Bus:      bus,
 		StateDir: filepath.Join(cfg.DataDir, "director"),
 		APIBase:  apiBase,

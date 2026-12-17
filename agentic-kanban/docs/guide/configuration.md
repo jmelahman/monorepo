@@ -130,9 +130,10 @@ decision_threshold = 0.7                                    # default 0.7
   using `decision_account_id` and `decision_model` (`clef` or `clef-flash`).
   The API token is read from the **`KANBAN_CLEF_TOKEN`** environment variable,
   never from the config file and never logged. **Choosing `clef` sends error
-  text (messages, sources, counts) to Cloudflare.** Cloudflare describes clef
-  as zero data retention and priced at $0.24 per million input tokens. Leave
-  the backend unset if error content must not leave the machine.
+  text (messages, sources, counts) and pending notice summaries to
+  Cloudflare.** Cloudflare describes clef as zero data retention and priced at
+  $0.24 per million input tokens. Leave the backend unset if that content must
+  not leave the machine.
 - The hook renders a compact state (error message, source, occurrence count,
   first-seen context) and asks whether to "wake the SRE agent" or "batch as
   low-signal noise". If the probability of waking is **below**
@@ -141,6 +142,16 @@ decision_threshold = 0.7                                    # default 0.7
   fail **open**: any error or missing score alerts as before, so the model can
   never swallow an alert.
 - State text is capped at about 4 KB before sending, truncated safely.
+- The same configured backend also ranks pending director notices when more
+  than one worker notice is queued. Each notice is scored for how much the
+  director needs to see it now (waiting on user input or permissions, failed
+  or blocked work, urgent changes), and within a delivery batch the highest
+  score is typed first; ties keep arrival order. A scored line gets a compact
+  `[attention 0.82]` prefix unless it already carries a `[triage …]` tag, so
+  notices are never double-tagged. Scoring uses the same few-second timeout
+  and fails open: an error or timeout leaves the notice unscored and delivers
+  it in arrival order (unscored notices follow scored ones). `[sre]`'s
+  `decision_threshold` applies only to error pre-triage, not notice ranking.
 
 ## How the files merge
 

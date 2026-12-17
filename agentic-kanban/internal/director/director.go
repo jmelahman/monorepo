@@ -36,6 +36,7 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/skills"
+	"github.com/jmelahman/kanban/internal/systemone"
 )
 
 // Actor is the name the director's changes go under in a ticket's history.
@@ -147,7 +148,10 @@ type Config struct {
 	// AgentIO overrides Sessions for notice-queue PTY checks and sends;
 	// nil uses Sessions.
 	AgentIO AgentIO
-	Bus     eventbus.Publisher
+	// Decision optionally ranks pending worker notices by how much the
+	// director needs to see them now. Nil keeps arrival order.
+	Decision systemone.Asker
+	Bus      eventbus.Publisher
 	// StateDir keeps each board's director state across restarts.
 	StateDir string
 	// APIBase is the server URL the director's CLI calls.
@@ -235,9 +239,11 @@ func New(cfg Config) *Director {
 	if io == nil && cfg.Sessions != nil {
 		io = cfg.Sessions
 	}
+	notices := newNoticeQueue(io)
+	notices.decision = cfg.Decision
 	return &Director{
 		cfg:      cfg,
-		notices:  newNoticeQueue(io),
+		notices:  notices,
 		sbs:      map[int64]*sandbox.Sandbox{},
 		agy:      map[int64]agyStart{},
 		staffSBs: map[int64]*sandbox.Sandbox{},

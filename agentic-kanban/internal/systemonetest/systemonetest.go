@@ -18,9 +18,11 @@ type Call struct {
 
 // Decision is a scriptable systemone.Asker. WakeProbability is returned for
 // the "wake the SRE agent" choice option; Err, when set, fails every Ask.
+// Score, when set, overrides the probability per request state.
 type Decision struct {
 	WakeProbability float64
 	Err             error
+	Score           func(state string) float64
 
 	mu    sync.Mutex
 	calls []Call
@@ -30,10 +32,13 @@ type Decision struct {
 func (d *Decision) Ask(_ context.Context, state string, questions []systemone.Question) (systemone.Result, error) {
 	d.mu.Lock()
 	d.calls = append(d.calls, Call{State: state, Questions: append([]systemone.Question(nil), questions...)})
-	p, err := d.WakeProbability, d.Err
+	p, err, score := d.WakeProbability, d.Err, d.Score
 	d.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if score != nil {
+		p = score(state)
 	}
 	result := make(systemone.Result, len(questions))
 	for _, q := range questions {
