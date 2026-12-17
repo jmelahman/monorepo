@@ -468,12 +468,13 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		h.push.NotifySession(run.sessionID, push.EventFinished)
 	}
 	if h.director != nil {
-		h.director.NotifyWorker(ctx, run.boardID, director.WorkerNotice{
+		notice := h.triageWorkerNotice(ctx, run.boardID, director.WorkerNotice{
 			SessionID: run.sessionID,
 			Slug:      run.slug,
 			State:     out.noticeState,
 			Summary:   out.noticeSummary,
 		})
+		h.director.NotifyWorker(ctx, run.boardID, notice)
 	}
 }
 

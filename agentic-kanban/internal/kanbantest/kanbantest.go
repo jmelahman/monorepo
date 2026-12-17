@@ -24,6 +24,7 @@ import (
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/triage"
 )
 
 // IsolateEnv is what every TestMain that boots the server calls: git is cut
@@ -79,6 +80,8 @@ type Options struct {
 	// DirectorIO overrides the director's agent PTY edge, so tests can observe
 	// the one-line notices it would receive. Nil uses the session manager.
 	DirectorIO director.AgentIO
+	// Triage overrides the finished-work decision-model seam; nil disables it.
+	Triage triage.Asker
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
@@ -172,7 +175,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 
 	handler := api.NewMux(api.Deps{
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
-		Push: pushSvc, Jobs: jobQueue, Director: directors,
+		Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

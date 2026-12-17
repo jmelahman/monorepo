@@ -35,6 +35,7 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/slug"
 	"github.com/jmelahman/kanban/internal/tasks"
+	"github.com/jmelahman/kanban/internal/triage"
 )
 
 type handlers struct {
@@ -68,6 +69,7 @@ type handlers struct {
 	push        *push.Service
 	jobs        *jobs.Queue
 	director    *director.Director
+	triage      triage.Asker
 	deployCfg   *DeployConfig
 	feed        *activity.Feed
 	kick        func(boardID int64)
@@ -1233,20 +1235,22 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 		if h.director != nil {
 			switch {
 			case req.Status == db.SessionStatusAwaitingPerm && sess.Status == db.SessionStatusWorking:
-				h.director.NotifyWorker(r.Context(), boardID, director.WorkerNotice{
+				notice := h.triageWorkerNotice(r.Context(), boardID, director.WorkerNotice{
 					SessionID: sess.ID,
 					Slug:      t.Slug,
 					State:     "waiting",
 					Summary:   h.sessionSummaryLine(sess, ""),
 				})
+				h.director.NotifyWorker(r.Context(), boardID, notice)
 			case req.Status == db.SessionStatusIdle &&
 				(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
-				h.director.NotifyWorker(r.Context(), boardID, director.WorkerNotice{
+				notice := h.triageWorkerNotice(r.Context(), boardID, director.WorkerNotice{
 					SessionID: sess.ID,
 					Slug:      t.Slug,
 					State:     "finished",
 					Summary:   h.sessionSummaryLine(sess, ""),
 				})
+				h.director.NotifyWorker(r.Context(), boardID, notice)
 			}
 		}
 	}

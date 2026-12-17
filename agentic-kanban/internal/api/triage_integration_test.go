@@ -1,0 +1,221 @@
+package api_test
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/triage"
+	"github.com/jmelahman/kanban/internal/triagetest"
+)
+
+func commitFilesOn(t *testing.T, repoPath, branch string, files map[string]string) {
+	t.Helper()
+	wt := filepath.Join(t.TempDir(), "triage-commit-wt")
+	mustGit(t, repoPath, "worktree", "add", "-q", wt, branch)
+	paths := make([]string, 0, len(files))
+	for rel, body := range files {
+		full := filepath.Join(wt, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, rel)
+	}
+	args := append([]string{"add", "--"}, paths...)
+	mustGit(t, wt, args...)
+	mustGit(t, wt, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "feature work")
+	mustGit(t, repoPath, "worktree", "remove", "--force", wt)
+}
+
+func triageNotes(t *testing.T, a *autoBoard) []board.Note {
+	t.Helper()
+	ft, err := a.fs.Get(a.tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []board.Note
+	for _, n := range ft.Notes {
+		if n.Author == "triage" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	decision := &triagetest.Decision{
+		Choice:            "full read",
+		ChoiceProbability: 0.91,
+		Urgency:           0.35,
+	}
+	a := newAutoReviewBoardWithTriage(t, rec, decision)
+	writeReviewerScript(t, `printf 'LGTM\nlooks good\n'`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	commitFilesOn(t, a.e.repoPath, sess.BranchName, map[string]string{
+		"internal/foo.go":       "package internal\n\nfunc Foo() {}\n",
+		"docs/guide/feature.md": "# Feature\n",
+	})
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "triage-tagged director notice", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[triage depth=full 0.91 · urgency 0.35] [kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "looks good") {
+		t.Fatalf("director notice = %q, want prefix %q with detail", notice, prefix)
+	}
+
+	waitFor(t, 2*time.Second, "triage ticket note", func() bool { return len(triageNotes(t, a)) == 1 })
+	note := triageNotes(t, a)[0]
+	wantNote := "Triage: depth=full 0.91, urgency=0.35 (source: kev)"
+	if note.Text != wantNote {
+		t.Fatalf("triage note = %q, want %q", note.Text, wantNote)
+	}
+
+	calls := decision.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("decision calls = %d, want 1", len(calls))
+	}
+	state := calls[0].State
+	for _, want := range []string{
+		`Finished worker turn for ticket "Feature" (feature).`,
+		"harness: opencode",
+		"auto-review: finished (auto-review LGTM) — looks good",
+		"diffstat: go 1 files +3/-0",
+		"docs 1 files +1/-0",
+		"commits: 1",
+		"ticket age:",
+		"waiting-on-user=no",
+		"failed-checks=no",
+		"security-relevant-paths=none",
+	} {
+		if !strings.Contains(state, want) {
+			t.Errorf("decision state missing %q:\n%s", want, state)
+		}
+	}
+	if len(state) > maxTriageStateForTest {
+		t.Errorf("decision state is %d bytes, want <= %d", len(state), maxTriageStateForTest)
+	}
+
+	questions := calls[0].Questions
+	if len(questions) != 2 {
+		t.Fatalf("questions = %d, want 2", len(questions))
+	}
+	depth := questions[0]
+	if depth.ID != "review_depth" || depth.Type != triage.KindChoice {
+		t.Fatalf("review_depth question = %+v", depth)
+	}
+	wantOptions := []string{"skim the diff", "full read", "full read plus rerun checks"}
+	if len(depth.Options) != len(wantOptions) {
+		t.Fatalf("review_depth options = %+v", depth.Options)
+	}
+	for i, label := range wantOptions {
+		if depth.Options[i].Label != label {
+			t.Errorf("review_depth option %d = %q, want %q", i, depth.Options[i].Label, label)
+		}
+	}
+	urgency := questions[1]
+	if urgency.ID != "attention_urgency" || urgency.Type != triage.KindNoul {
+		t.Fatalf("attention_urgency question = %+v", urgency)
+	}
+}
+
+const maxTriageStateForTest = 4096
+
+func TestFinishedWorkTriageFailsOpen(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	decision := &triagetest.Decision{Err: errors.New("decision endpoint down")}
+	a := newAutoReviewBoardWithTriage(t, rec, decision)
+	writeReviewerScript(t, `printf 'LGTM\nlooks good\n'`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "untagged director notice", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) {
+		t.Fatalf("fail-open notice changed: %q, want prefix %q", notice, prefix)
+	}
+	if strings.Contains(notice, "[triage") {
+		t.Fatalf("fail-open notice has triage tag: %q", notice)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if notes := triageNotes(t, a); len(notes) != 0 {
+		t.Fatalf("fail-open wrote triage notes: %+v", notes)
+	}
+	if calls := decision.Calls(); len(calls) != 1 {
+		t.Fatalf("decision calls = %d, want 1", len(calls))
+	}
+}
+
+func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	decision := &triagetest.Decision{
+		Choice:            "full read plus rerun checks",
+		ChoiceProbability: 0.83,
+		Urgency:           0.72,
+	}
+	a := newPlainTriageBoard(t, rec, decision)
+
+	a.put(t, "Doing")
+	sess := a.session(t, db.SessionStatusWorking)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "plain triage notice", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[triage depth=full+checks 0.83 · urgency 0.72] [kanban] session %d (%s) finished", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) {
+		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
+	}
+	waitFor(t, 2*time.Second, "plain triage note", func() bool { return len(triageNotes(t, a)) == 1 })
+	if got := triageNotes(t, a)[0].Text; got != "Triage: depth=full+checks 0.83, urgency=0.72 (source: kev)" {
+		t.Fatalf("triage note = %q", got)
+	}
+	calls := decision.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("decision calls = %d, want 1", len(calls))
+	}
+	if !strings.Contains(calls[0].State, "auto-review: none") {
+		t.Errorf("plain finish state missing auto-review: none:\n%s", calls[0].State)
+	}
+}
+
+func newPlainTriageBoard(t *testing.T, rec *kanbantest.NoticeRecorder, asker triage.Asker) *autoBoard {
+	t.Helper()
+	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker})
+	b := e.seedBoard("PlainTriage")
+	dbCols, err := e.store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &autoBoard{e: e, board: b, cols: map[string]int64{}}
+	names := make([]string, 0, len(dbCols))
+	for _, c := range dbCols {
+		a.cols[c.Name] = c.ID
+		names = append(names, c.Name)
+	}
+	a.fs, err = board.Init(e.repoPath, board.Board{Name: "PlainTriage", Columns: names, Director: &board.Director{Mode: board.ModeOperator}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.tk = e.seedTicket(b, "Feature")
+	if _, err := a.fs.Create(board.Ticket{Title: "Feature", Column: names[0]}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}

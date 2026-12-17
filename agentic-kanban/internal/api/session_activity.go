@@ -206,12 +206,13 @@ func (h *handlers) fireSessionActivity(ctx context.Context, sess *db.Session, ti
 	if !notify {
 		return
 	}
-	h.director.NotifyWorker(ctx, boardID, director.WorkerNotice{
+	notice := h.triageWorkerNotice(ctx, boardID, director.WorkerNotice{
 		SessionID: sess.ID,
 		Slug:      ticket.Slug,
 		State:     req.State,
 		Summary:   summary,
 	})
+	h.director.NotifyWorker(ctx, boardID, notice)
 }
 
 // deferredFinishPoll and deferredFinishSettleChecks make the settle watcher
