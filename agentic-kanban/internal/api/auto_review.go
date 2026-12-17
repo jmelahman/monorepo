@@ -308,6 +308,7 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		h.finishAutoReview(run, autoReviewErrorOutcome(run, msg))
 		return
 	}
+	output = cleanReviewerOutput(output)
 	verdict, detail, ok := parseAutoReviewVerdict(output)
 	if !ok {
 		msg := "reviewer returned no verdict"
@@ -624,13 +625,42 @@ func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.S
 	}
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
-		trimmed := compactOneLine(out.String(), 300)
+		cleaned := cleanReviewerOutput(out.String())
+		trimmed := compactOneLine(cleaned, 300)
 		if trimmed != "" {
-			return out.String(), fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, trimmed)
+			return cleaned, fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, trimmed)
 		}
-		return out.String(), fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+		return cleaned, fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 	}
 	return out.String(), nil
+}
+
+// cleanReviewerOutput removes terminal escapes and opencode's leading
+// "> <agent> · <model>" header line so the verdict and details are clean text
+// before parsing, notes, feeds, notices, or worker feedback.
+func cleanReviewerOutput(output string) string {
+	s := ansiSeq.ReplaceAllString(output, "")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	lines := strings.Split(s, "\n")
+	start := 0
+	for start < len(lines) {
+		trimmed := strings.TrimSpace(lines[start])
+		if trimmed == "" || isOpencodeHeaderLine(trimmed) {
+			start++
+			continue
+		}
+		break
+	}
+	return strings.TrimSpace(strings.Join(lines[start:], "\n"))
+}
+
+func isOpencodeHeaderLine(line string) bool {
+	if !strings.HasPrefix(line, ">") {
+		return false
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(line, ">"))
+	return strings.Contains(rest, "·")
 }
 
 // parseAutoReviewVerdict extracts LGTM or CHANGES NEEDED from the first

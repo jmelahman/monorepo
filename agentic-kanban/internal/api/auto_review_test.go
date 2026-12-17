@@ -32,9 +32,16 @@ func TestParseAutoReviewVerdict(t *testing.T) {
 		},
 		{
 			name:        "lgtm with no changes needed is lgtm",
-			output:      "LGTM — no changes needed\n",
+			output:      "LGTM - no changes needed\n",
 			wantVerdict: "lgtm",
 			wantDetail:  "no changes needed",
+			wantOK:      true,
+		},
+		{
+			name:        "lgtm followed by prose saying no changes needed",
+			output:      "LGTM\nthere are no changes needed\n",
+			wantVerdict: "lgtm",
+			wantDetail:  "there are no changes needed",
 			wantOK:      true,
 		},
 		{
@@ -66,7 +73,7 @@ func TestParseAutoReviewVerdict(t *testing.T) {
 			wantOK:      true,
 		},
 		{
-			name:        "changes needed inline",
+			name:        "changes needed colon detail",
 			output:      "CHANGES NEEDED: fix foo.go",
 			wantVerdict: "changes",
 			wantDetail:  "CHANGES NEEDED: fix foo.go",
@@ -112,5 +119,26 @@ func TestAutoReviewerArgv(t *testing.T) {
 	}
 	if _, err := autoReviewerArgv("nope"); err == nil {
 		t.Fatal("unsupported reviewer should error")
+	}
+}
+
+func TestCleanReviewerOutputOpencodeSample(t *testing.T) {
+	sample := "\x1b[0m\n> build · deepseek-v4.1-flash\nLGTM"
+	got := cleanReviewerOutput(sample)
+	if got != "LGTM" {
+		t.Fatalf("cleanReviewerOutput = %q, want %q", got, "LGTM")
+	}
+	verdict, _, ok := parseAutoReviewVerdict(got)
+	if !ok || verdict != "lgtm" {
+		t.Fatalf("parse(clean sample) = %q, %v; want lgtm", verdict, ok)
+	}
+}
+
+func TestCleanReviewerOutputStripsANSIAndHeaderFromFindings(t *testing.T) {
+	sample := "\x1b[1;32m> build · deepseek-v4.1-flash\x1b[0m\n\x1b[0m\nCHANGES NEEDED\n\x1b[31m- fix foo.go\x1b[0m\n"
+	got := cleanReviewerOutput(sample)
+	want := "CHANGES NEEDED\n- fix foo.go"
+	if got != want {
+		t.Fatalf("cleanReviewerOutput = %q, want %q", got, want)
 	}
 }
