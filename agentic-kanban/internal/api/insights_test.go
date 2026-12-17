@@ -58,6 +58,37 @@ func TestMedianDuration(t *testing.T) {
 	}
 }
 
+func TestSessionWorkerSecondsClampsToWindow(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-24 * time.Hour)
+	ts := func(d time.Duration) int64 { return now.Add(d).Unix() }
+	ptr := func(v int64) *int64 { return &v }
+
+	cases := []struct {
+		name    string
+		started time.Time
+		stopped *int64
+		live    bool
+		want    int64
+	}{
+		{"stopped before window", now.Add(-48 * time.Hour), ptr(ts(-30 * time.Hour)), false, 0},
+		{"started before window stopped inside", now.Add(-30 * time.Hour), ptr(ts(-4 * time.Hour)), false, 20 * 3600},
+		{"span inside window", now.Add(-5 * time.Hour), ptr(ts(-2 * time.Hour)), false, 3 * 3600},
+		{"stopped after now", now.Add(-2 * time.Hour), ptr(ts(time.Hour)), false, 2 * 3600},
+		{"started after now", now.Add(time.Hour), ptr(ts(2 * time.Hour)), false, 0},
+		{"open live started before window", now.Add(-48 * time.Hour), nil, true, 24 * 3600},
+		{"open live span inside window", now.Add(-3 * time.Hour), nil, true, 3 * 3600},
+		{"open stale started before window", now.Add(-48 * time.Hour), nil, false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sessionWorkerSeconds(tc.started, tc.stopped, tc.live, since, now); got != tc.want {
+				t.Fatalf("sessionWorkerSeconds = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHasNoiseLine(t *testing.T) {
 	for _, tc := range []struct {
 		text string

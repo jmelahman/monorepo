@@ -360,11 +360,40 @@ func aggregateQuality(resp *InsightsResponse, files []insightsFileBoard, since, 
 	}
 }
 
+// sessionWorkerSeconds returns the seconds of a session's run that fall inside
+// [since, now]. A stopped session contributes the intersection of
+// [StartedAt, StoppedAt] with the window; a session without StoppedAt only
+// counts while its agent is actually running, so stale rows that never got a
+// stopped stamp contribute nothing.
+func sessionWorkerSeconds(started time.Time, stopped *int64, live bool, since, now time.Time) int64 {
+	start := started
+	if start.Before(since) {
+		start = since
+	}
+	end := now
+	switch {
+	case stopped != nil && *stopped > 0:
+		end = time.Unix(*stopped, 0).UTC()
+	case !live:
+		return 0
+	}
+	if end.After(now) {
+		end = now
+	}
+	if !end.After(start) {
+		return 0
+	}
+	return int64(end.Sub(start).Seconds())
+}
+
 func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
 	caps := map[string]int{}
 	hasCap := map[string]bool{}
 	used := map[string]int{}
 
+	// boards is already scoped to the requested board (or all boards when no
+	// board filter is set). WorkerSeconds is active time inside [since, now]:
+	// only the window intersection of each session on these boards counts.
 	for _, b := range boards {
 		limits := h.directorLimits(ctx, b.ID)
 		for id, lim := range limits.HarnessLimits {
@@ -377,29 +406,22 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 		}
 		for i := range sessions {
 			s := &sessions[i]
+			harnessID, agentRunning := "", false
+			if h.sessions != nil {
+				harnessID, agentRunning = h.sessions.AgentHarness(s.ID)
+			}
 			if s.StartedAt != nil && *s.StartedAt > 0 {
 				started := time.Unix(*s.StartedAt, 0).UTC()
 				if inWindow(started, since, now) {
 					resp.Workforce.SessionsStarted++
 				}
-				start := started
-				if start.Before(since) {
-					start = since
-				}
-				end := now
 				if s.StoppedAt != nil && *s.StoppedAt > 0 {
 					stopped := time.Unix(*s.StoppedAt, 0).UTC()
 					if inWindow(stopped, since, now) {
 						resp.Workforce.SessionsStopped++
 					}
-					end = stopped
 				}
-				if end.After(now) {
-					end = now
-				}
-				if end.After(start) {
-					resp.Workforce.WorkerSeconds += int64(end.Sub(start).Seconds())
-				}
+				resp.Workforce.WorkerSeconds += sessionWorkerSeconds(started, s.StoppedAt, agentRunning, since, now)
 			} else if s.StoppedAt != nil && *s.StoppedAt > 0 {
 				stopped := time.Unix(*s.StoppedAt, 0).UTC()
 				if inWindow(stopped, since, now) {
@@ -413,8 +435,7 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 			status := h.sessionViewStatus(s)
 			s.Status = status
 			info := h.sessionActivityInfo(s)
-			harnessID, running := h.sessions.AgentHarness(s.ID)
-			if !running || harnessID == "" {
+			if !agentRunning || harnessID == "" {
 				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
 			}
 			if !info.AgentRunning && status != db.SessionStatusReviewing {

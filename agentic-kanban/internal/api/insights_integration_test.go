@@ -115,7 +115,8 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		{At: at(-1 * time.Hour), Author: "director", Text: "Landed kanban/insights/feature-two onto master (22222222):\n- 22222222 feat: two"},
 	})
 
-	// Sessions: one 3h run inside the window, one still running for 1h.
+	// Sessions: one 3h run inside the window, plus a stale open row (no
+	// stopped stamp and no running agent) that contributes no worker time.
 	tk1 := e.seedTicket(b, "Session one")
 	tk2 := e.seedTicket(b, "Session two")
 	start1, stop1 := at(-5*time.Hour).Unix(), at(-2*time.Hour).Unix()
@@ -213,7 +214,7 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		t.Errorf("quality_loop = %+v", got.QualityLoop)
 	}
 
-	if got.Workforce.WorkerSeconds != 4*3600 || got.Workforce.WorkerHours != 4 ||
+	if got.Workforce.WorkerSeconds != 3*3600 || got.Workforce.WorkerHours != 3 ||
 		got.Workforce.SessionsStarted != 2 || got.Workforce.SessionsStopped != 1 {
 		t.Errorf("workforce = %+v", got.Workforce)
 	}
@@ -231,6 +232,54 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	if got.Reliability.ErrorBoardID != errBoard.ID || got.Reliability.ErrorTicketsFiled != 2 ||
 		got.Reliability.ErrorTicketsClosedAsNoise != 1 || got.Reliability.ErrorTicketsNoiseTotal != 2 {
 		t.Errorf("reliability = %+v", got.Reliability)
+	}
+}
+
+func TestInsightsWorkerHoursClampToWindowIntersection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b := e.seedBoard("Clamped")
+
+	seed := func(title string, started int64, stopped *int64, status string) {
+		t.Helper()
+		tk := e.seedTicket(b, title)
+		if err := e.store.UpsertSession(ctx, &db.Session{
+			TicketID: tk.ID, WorktreePath: filepath.Join(e.dir, title), BranchName: "kanban/" + title,
+			Status: status, StartedAt: &started, StoppedAt: stopped,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	at := func(d time.Duration) int64 { return now.Add(d).Unix() }
+	stoppedBefore := at(-30 * time.Hour)
+	stoppedInside := at(-2 * time.Hour)
+	// (a) Started and stopped before the window: no worker time.
+	seed("before-window", at(-48*time.Hour), &stoppedBefore, db.SessionStatusStopped)
+	// (b) Started before the window, never stopped, and no live agent: stale
+	// row contributes nothing.
+	seed("stale-open", at(-48*time.Hour), nil, db.SessionStatusWorking)
+	// (c) Started and stopped inside the window: exact 2h span.
+	seed("in-window", at(-4*time.Hour), &stoppedInside, db.SessionStatusStopped)
+
+	resp := e.get("/api/insights?hours=24")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if got.Workforce.WorkerSeconds != 2*3600 || got.Workforce.WorkerHours != 2 {
+		t.Errorf("worker time = %d sec / %v h, want 7200 / 2", got.Workforce.WorkerSeconds, got.Workforce.WorkerHours)
+	}
+	if got.Workforce.SessionsStarted != 1 || got.Workforce.SessionsStopped != 1 {
+		t.Errorf("started/stopped = %d/%d, want 1/1", got.Workforce.SessionsStarted, got.Workforce.SessionsStopped)
+	}
+	if got.Workforce.WorkerHours >= float64(got.Window.Hours) {
+		t.Errorf("worker_hours = %v, not plausible for a %dh window with no running agents", got.Workforce.WorkerHours, got.Window.Hours)
 	}
 }
 
