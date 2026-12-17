@@ -302,6 +302,26 @@ is internal and kept out of the published `docs/` site.
   `promptTailLines` must cover it. `testdata/agy-run-command-prompt.raw` is a
   real capture; re-capture it when agy's dialog changes.
 
+### agy's Stop hook fires while background tasks still run
+
+- agy's `Stop` hook fires when its turn ends even with a background task
+  still running; the screen footer shows `N task(s)` and a Braille spinner.
+  Reporting `finished` then wakes the director and can auto-move the ticket
+  to Review too early.
+- `applySessionActivity` keeps a finished report as `working` while the
+  running agy agent's screen shows a background task, and `ClassifyActivity`
+  never calls such a screen idle. `AgyBackgroundTasksRunning` uses
+  `screenText` so cursor moves splitting `1 task(s)` still match.
+
+### Fresh agy worktrees stop at the folder-trust prompt
+
+- agy keeps `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`
+  and stops at "Do you trust the contents of this project?" in a new kanban
+  worktree. `sandbox.TrustAgyDir` adds the session's workdir before every agy
+  start (`prepareAgy`), preserving the file's other settings. Tests that
+  start an agy harness must set `HOME` to a temp dir so they don't edit the
+  developer's settings.
+
 ### OpenCode workers must run --standalone
 
 - Without `--standalone`, `opencode` attaches to (or starts) a background

@@ -29,6 +29,7 @@ sleep 30
 // A message sent to an agent the moment it starts reaches it once it is
 // ready, rather than being typed into its splash and lost.
 func TestSendAgentWaitsForReadyMarker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	store, err := db.Open(filepath.Join(dir, "kanban.db"))
 	if err != nil {

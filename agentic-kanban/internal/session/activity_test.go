@@ -1,12 +1,24 @@
 package session
 
 import (
+	"os"
 	"testing"
 	"time"
 )
 
+func agyTestScreen(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func TestClassifyActivity(t *testing.T) {
 	now := time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC)
+	bgScreen := agyTestScreen(t, "agy-background-task.raw")
+	settledScreen := agyTestScreen(t, "agy-settled.raw")
 
 	tests := []struct {
 		name      string
@@ -92,6 +104,26 @@ func TestClassifyActivity(t *testing.T) {
 			wantState: ActivityWorking,
 		},
 		{
+			name:      "agy background task screen stays working past idle",
+			running:   true,
+			dbStatus:  "idle",
+			harness:   "agy",
+			startedAt: now.Add(-5 * time.Minute),
+			lastOut:   now.Add(-2 * time.Minute),
+			screen:    bgScreen,
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "agy settled screen is waiting-for-input",
+			running:   true,
+			dbStatus:  "idle",
+			harness:   "agy",
+			startedAt: now.Add(-5 * time.Minute),
+			lastOut:   now.Add(-2 * time.Minute),
+			screen:    settledScreen,
+			wantState: ActivityWaitingForInput,
+		},
+		{
 			name:      "working db status silent past 2m becomes waiting-for-input",
 			running:   true,
 			dbStatus:  "working",
@@ -111,6 +143,28 @@ func TestClassifyActivity(t *testing.T) {
 			}
 			if got.AgentRunning != tc.running {
 				t.Fatalf("got AgentRunning=%v, want %v", got.AgentRunning, tc.running)
+			}
+		})
+	}
+}
+
+func TestAgyBackgroundTasksRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"captured background task screen", agyTestScreen(t, "agy-background-task.raw"), true},
+		{"captured settled screen", agyTestScreen(t, "agy-settled.raw"), false},
+		{"task count split by cursor moves", "\x1b[2m1 \x1b[1Ctask(s)\x1b[0m", true},
+		{"multiple tasks", "12 task(s)\r\n", true},
+		{"zero tasks", "0 task(s)\r\n", false},
+		{"spinner alone", "> \x1b[33m⠹\x1b[0m\r\n", true},
+		{"empty", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AgyBackgroundTasksRunning([]byte(tc.screen)); got != tc.want {
+				t.Fatalf("AgyBackgroundTasksRunning = %v, want %v", got, tc.want)
 			}
 		})
 	}

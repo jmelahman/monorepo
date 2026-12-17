@@ -43,6 +43,9 @@ func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, comm
 	if harnessID == "claude" {
 		prepareClaude(sb, workDir)
 	}
+	if harnessID == "agy" {
+		prepareAgy(workDir)
+	}
 	if _, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir); err != nil {
 		return false, err
 	}
@@ -220,5 +223,22 @@ func prepareClaude(sb *sandbox.Sandbox, workDir string) {
 		if err := sandbox.AcceptCodeMode(dir); err != nil {
 			log.Printf("accept code mode for claude: %v", err)
 		}
+	}
+}
+
+// prepareAgy trusts workDir in Antigravity CLI's trustedWorkspaces setting, so
+// an agy started in a fresh kanban worktree doesn't stop at "Do you trust the
+// contents of this project?".
+// See REGRESSIONS.md: "Fresh agy worktrees stop at the folder-trust prompt"
+func prepareAgy(workDir string) {
+	if workDir == "" {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	if err := sandbox.TrustAgyDir(home, workDir); err != nil {
+		log.Printf("trust %s for agy: %v", workDir, err)
 	}
 }

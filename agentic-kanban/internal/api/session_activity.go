@@ -16,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 type sessionActivityReq struct {
@@ -60,6 +61,24 @@ var errSessionActivityState = errors.New("state must be working, finished, or wa
 // applySessionActivity does the work of reportSessionActivity. On failure it
 // returns the HTTP status code that fits the error.
 func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessionActivityReq) (int, error) {
+	switch req.State {
+	case "working", "finished", "waiting":
+	default:
+		return http.StatusBadRequest, errSessionActivityState
+	}
+
+	sess, err := h.store.GetSession(ctx, id)
+	if err != nil {
+		return http.StatusNotFound, err
+	}
+	// agy's Stop hook fires when the agent's turn ends even while a background
+	// task is still running. Keep the worker working (and the ticket in Doing)
+	// until the task settles and a later Stop hook reports finished.
+	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
+	if req.State == "finished" && h.agyBackgroundTasksRunning(sess) {
+		req.State = "working"
+	}
+
 	var (
 		dbStatus  string
 		eventKind string
@@ -77,14 +96,8 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 		dbStatus = db.SessionStatusAwaitingPerm
 		eventKind = activity.KindSessionWaiting
 		hookEvent = hooks.EventSessionWaiting
-	default:
-		return http.StatusBadRequest, errSessionActivityState
 	}
 
-	sess, err := h.store.GetSession(ctx, id)
-	if err != nil {
-		return http.StatusNotFound, err
-	}
 	if err := h.store.UpdateSessionStatus(ctx, id, dbStatus); err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -150,6 +163,23 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 		}
 	}
 	return http.StatusOK, nil
+}
+
+// agyBackgroundTasksRunning reports whether the session's running agy agent
+// still shows a background task on its screen.
+func (h *handlers) agyBackgroundTasksRunning(sess *db.Session) bool {
+	if h.sessions == nil {
+		return false
+	}
+	harnessID, running := h.sessions.AgentHarness(sess.ID)
+	if !running || harnessID != "agy" {
+		return false
+	}
+	raw, err := h.sessions.AgentScreen(sess.ID)
+	if err != nil {
+		return false
+	}
+	return session.AgyBackgroundTasksRunning(raw)
 }
 
 // sessionSummaryLine returns a single-line summary of the worker's latest

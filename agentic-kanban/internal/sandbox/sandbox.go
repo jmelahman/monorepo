@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -267,6 +268,75 @@ func TrustDir(configDir, dir string) error {
 		cfg["projects"] = raw
 		return true, err
 	})
+}
+
+var agySettingsMu sync.Mutex
+
+// AgySettingsPath is the Antigravity CLI's settings.json under home, where it
+// keeps its trusted workspace folders.
+func AgySettingsPath(home string) string {
+	return filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+}
+
+// TrustAgyDir adds dir to the Antigravity CLI's trustedWorkspaces setting in
+// home, so an agy started in a fresh worktree doesn't stop at its folder-trust
+// prompt. Other settings and trusted folders are kept.
+func TrustAgyDir(home, dir string) error {
+	if home == "" || dir == "" {
+		return nil
+	}
+	dir = filepath.Clean(dir)
+	agySettingsMu.Lock()
+	defer agySettingsMu.Unlock()
+
+	path := AgySettingsPath(home)
+	cfg := map[string]json.RawMessage{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	workspaces := make([]string, 0, 1)
+	if raw, ok := cfg["trustedWorkspaces"]; ok && len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &workspaces); err != nil {
+			return fmt.Errorf("%s: trustedWorkspaces: %w", path, err)
+		}
+	}
+	if slices.Contains(workspaces, dir) {
+		return nil
+	}
+	workspaces = append(workspaces, dir)
+	raw, err := json.Marshal(workspaces)
+	if err != nil {
+		return err
+	}
+	cfg["trustedWorkspaces"] = raw
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings.json.edit-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(out); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // AcceptCodeMode answers Claude Code's one-time Code Mode opt-in in the

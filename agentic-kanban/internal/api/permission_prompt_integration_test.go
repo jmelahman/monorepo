@@ -27,6 +27,7 @@ const agyPromptTUI = `cat "$1"; sleep 30`
 // show as awaiting_perm and put session.waiting in the board's activity
 // feed, which is what `kanban wait` wakes the director on.
 func TestAgyPermissionPromptWakesWaiters(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	store, err := db.Open(filepath.Join(dir, "kanban.db"))
 	if err != nil {

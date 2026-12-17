@@ -98,6 +98,15 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 		return info
 	}
 
+	// agy fires its Stop hook when a turn ends even while a background task is
+	// still running. Its footer keeps showing the task count or a spinner, so
+	// the worker is still working even if the hook reported idle.
+	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
+	if harnessID == "agy" && AgyBackgroundTasksRunning(rawScreen) {
+		info.State = ActivityWorking
+		return info
+	}
+
 	// If a harness hook explicitly reported idle and the screen shows a ready
 	// input prompt, report waiting-for-input immediately rather than waiting
 	// for WorkingWindow to expire.
@@ -203,6 +212,34 @@ var readyPromptMarkers = []string{
 	"enter a prompt",
 	"? for shortcuts",
 	"shift+tab to cycle",
+}
+
+var agyTaskCountRe = regexp.MustCompile(`[1-9][0-9]*task\(s\)`)
+
+// AgyBackgroundTasksRunning reports whether an agy screen still shows a
+// running background task: its "<N> task(s)" footer or the spinner glyph it
+// animates with. a turn's Stop hook can fire while one is still running.
+func AgyBackgroundTasksRunning(rawScreen []byte) bool {
+	if len(rawScreen) == 0 {
+		return false
+	}
+	const maxScan = 4096
+	if len(rawScreen) > maxScan {
+		rawScreen = rawScreen[len(rawScreen)-maxScan:]
+	}
+	// screenText strips escapes and whitespace, joining letters that the TUI
+	// drew with cursor moves (e.g. "1 task(s)" split across pieces).
+	text := string(screenText(rawScreen))
+	if agyTaskCountRe.MatchString(text) {
+		return true
+	}
+	for _, r := range text {
+		// Braille patterns are the spinner agy animates in its footer.
+		if r >= 0x2800 && r <= 0x28ff {
+			return true
+		}
+	}
+	return false
 }
 
 func looksWaitingForInput(_ string, tailLines []string) bool {

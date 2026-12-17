@@ -27,6 +27,7 @@ sleep 30
 // prompt has sat on screen, and as working again once it is gone: agy fires
 // no hook for it, so this is what wakes the director.
 func TestAgyPermissionPromptIsReported(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	store, err := db.Open(filepath.Join(dir, "kanban.db"))
 	if err != nil {
