@@ -251,6 +251,7 @@ container_port = 5173
 func TestLoad_SandboxAppendsAndMergesEnv(t *testing.T) {
 	withUserConfig(t, `[sandbox]
 binds = ["/user/cache"]
+inherit_env = ["USER_VAR"]
 nix_develop = ".#user"
 
 [sandbox.env]
@@ -259,6 +260,7 @@ LANG = "en_US.UTF-8"
 	repo := writeProject(t, `[sandbox]
 binds = ["/project/data"]
 ro_binds = ["/project/data/golden"]
+inherit_env = ["PROJECT_VAR"]
 nix_develop = "."
 enabled = false
 
@@ -276,6 +278,9 @@ TZ = "UTC"
 	}
 	if want := []string{"/project/data/golden"}; !slices.Equal(s.ROBinds, want) {
 		t.Errorf("ro_binds = %v; want %v", s.ROBinds, want)
+	}
+	if want := []string{"PROJECT_VAR", "USER_VAR"}; !slices.Equal(s.InheritEnv, want) {
+		t.Errorf("inherit_env = %v; want %v (project then user)", s.InheritEnv, want)
 	}
 	if s.Env["LANG"] != "en_US.UTF-8" || s.Env["TZ"] != "UTC" {
 		t.Errorf("env = %v; want the user's LANG over the project's, and the project's TZ", s.Env)

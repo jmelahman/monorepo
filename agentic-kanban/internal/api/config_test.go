@@ -300,6 +300,7 @@ func TestConfig_UserOnlyWrites(t *testing.T) {
 		{"sandbox.enabled": false},
 		{"sandbox.binds": []string{"/tmp"}},
 		{"sandbox.ro_binds": []string{"/tmp"}},
+		{"sandbox.inherit_env": []string{"SECRET_FOO"}},
 		{"sandbox.env.FOO": "bar"},
 		{"agents.bin_dir": "/tmp/bin"},
 		{"plans.dir": "/tmp/plans"},

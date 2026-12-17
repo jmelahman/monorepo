@@ -60,6 +60,7 @@ enabled     = true                     # false runs sessions straight on the hos
 nix_develop = ".#default"              # run every session process in this devShell (unset by default)
 binds       = ["~/.cache/myproject"]   # extra read-write paths (none by default)
 ro_binds    = ["/srv/datasets"]        # extra paths bound read-only (none by default)
+inherit_env = []                       # extra server env names to pass through (user config only)
 
 [sandbox.env]
 RUST_LOG = "info"
@@ -166,7 +167,7 @@ Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `
 
 - `binds` and `ro_binds` add paths, read-write or read-only. `~` and `$VARS` are expanded; a path that doesn't exist is skipped.
 - `env` sets environment variables. Board variables and kanban's own win on conflict.
-- Session processes and hooks inherit only an allowlisted slice of the server's environment: `PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR` and `SSH_AUTH_SOCK`. Server-only variables such as `GH_TOKEN` and `GITHUB_TOKEN` are not passed through; put anything sessions need in `[sandbox].env` or the board's environment variables.
+- Session processes and hooks inherit only an allowlisted slice of the server's environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TZDIR`, `TMPDIR`, `EDITOR`, `VISUAL`, `PAGER`, `LOCALE_ARCHIVE`, `TERMINFO`, `TERMINFO_DIRS`, `NIX_PATH`, `NIX_PROFILES`, `NIX_SSL_CERT_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `GIT_SSL_CAINFO`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS`, `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (both cases), and `SSH_AUTH_SOCK`. Server-only variables such as `GH_TOKEN`, `GITHUB_TOKEN`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY` and `WAYLAND_DISPLAY` are not passed through. Put anything sessions need in `[sandbox].env` or the board's environment variables, or add specific variable names to `[sandbox].inherit_env` in your user config to extend the allowlist.
 - `nix_develop` runs each session process as `nix develop <ref> -c <command>`, so the agent gets the project's devShell.
 - `enabled = false` runs sessions without a sandbox. Only do this on a machine where the agent may change anything you can.
 

@@ -121,9 +121,10 @@ type MergeSection struct {
 }
 
 // SandboxSection configures the bubblewrap sandbox a session's processes run
-// in. binds and ro_binds append (project entries first), env merges key by
-// key with user values winning, and enabled and nix_develop take the user's
-// value over the project's. Paths may start with ~ and use $VARS.
+// in. binds, ro_binds and inherit_env append (project entries first), env
+// merges key by key with user values winning, and enabled and nix_develop
+// take the user's value over the project's. Paths may start with ~ and use
+// $VARS.
 type SandboxSection struct {
 	// Enabled defaults to true; false runs sessions directly on the host.
 	Enabled *bool `toml:"enabled"`
@@ -133,8 +134,11 @@ type SandboxSection struct {
 	// Binds are extra host paths the session may write.
 	Binds []string `toml:"binds"`
 	// ROBinds are paths kept read-only inside a writable bind.
-	ROBinds []string          `toml:"ro_binds"`
-	Env     map[string]string `toml:"env"`
+	ROBinds []string `toml:"ro_binds"`
+	// InheritEnv names extra server environment variables to pass through to
+	// sandboxed processes and hooks, on top of the built-in allowlist.
+	InheritEnv []string          `toml:"inherit_env"`
+	Env        map[string]string `toml:"env"`
 }
 
 type TaskEntry struct {
@@ -523,6 +527,7 @@ func mergeSandbox(p, u *SandboxSection) *SandboxSection {
 		}
 		out.Binds = append(out.Binds, s.Binds...)
 		out.ROBinds = append(out.ROBinds, s.ROBinds...)
+		out.InheritEnv = append(out.InheritEnv, s.InheritEnv...)
 		for k, v := range s.Env {
 			if out.Env == nil {
 				out.Env = map[string]string{}

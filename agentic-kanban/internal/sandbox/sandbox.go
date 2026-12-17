@@ -26,6 +26,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
 
 // Spec describes one session's sandbox.
@@ -182,37 +184,83 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 }
 
 // baseEnvKeys are the server environment variables inherited by sandboxed
-// processes and hooks. Server-only secrets such as GH_TOKEN are intentionally
-// excluded; sessions get what they need through Spec.Env ([sandbox].env and
-// board env vars).
+// processes and hooks. Server-only secrets such as GH_TOKEN and tokens are
+// intentionally excluded; sessions get what they need through Spec.Env
+// ([sandbox].env and board env vars), and the user can add names with the
+// user-config-only [sandbox].inherit_env key.
 var baseEnvKeys = map[string]bool{
-	"PATH":          true,
-	"HOME":          true,
-	"USER":          true,
-	"LANG":          true,
-	"TERM":          true,
-	"COLORTERM":     true,
-	"TZ":            true,
-	"TMPDIR":        true,
-	"SSH_AUTH_SOCK": true,
+	"PATH":              true,
+	"HOME":              true,
+	"USER":              true,
+	"LOGNAME":           true,
+	"SHELL":             true,
+	"LANG":              true,
+	"TERM":              true,
+	"COLORTERM":         true,
+	"TZ":                true,
+	"TMPDIR":            true,
+	"EDITOR":            true,
+	"VISUAL":            true,
+	"PAGER":             true,
+	"LOCALE_ARCHIVE":    true,
+	"TERMINFO":          true,
+	"TERMINFO_DIRS":     true,
+	"TZDIR":             true,
+	"NIX_PATH":          true,
+	"NIX_PROFILES":      true,
+	"NIX_SSL_CERT_FILE": true,
+	"SSL_CERT_FILE":     true,
+	"SSL_CERT_DIR":      true,
+	"GIT_SSL_CAINFO":    true,
+	"XDG_RUNTIME_DIR":   true,
+	"XDG_CONFIG_HOME":   true,
+	"XDG_DATA_HOME":     true,
+	"XDG_CACHE_HOME":    true,
+	"XDG_STATE_HOME":    true,
+	"XDG_CONFIG_DIRS":   true,
+	"XDG_DATA_DIRS":     true,
+	"HTTP_PROXY":        true,
+	"HTTPS_PROXY":       true,
+	"NO_PROXY":          true,
+	"http_proxy":        true,
+	"https_proxy":       true,
+	"no_proxy":          true,
+	"SSH_AUTH_SOCK":     true,
 }
 
 func isBaseEnvKey(key string) bool {
 	return baseEnvKeys[key] || strings.HasPrefix(key, "LC_")
 }
 
-// BaseEnv returns the allowlisted subset of the server's environment.
+// InheritEnvNames returns the user config's [sandbox].inherit_env list.
+func InheritEnvNames() []string {
+	f := kanbantoml.Load("")
+	if f.Sandbox == nil {
+		return nil
+	}
+	return f.Sandbox.InheritEnv
+}
+
+// BaseEnv returns the allowlisted subset of the server's environment, plus
+// any names in the user config's [sandbox].inherit_env.
 func BaseEnv() []string {
-	return BaseEnvFrom(os.Environ())
+	return BaseEnvFrom(os.Environ(), InheritEnvNames()...)
 }
 
 // BaseEnvFrom returns the entries of environ whose keys are safe to pass into
-// sandboxed processes and hooks.
-func BaseEnvFrom(environ []string) []string {
+// sandboxed processes and hooks, plus any extra names from
+// [sandbox].inherit_env.
+func BaseEnvFrom(environ []string, extra ...string) []string {
+	extraKeys := make(map[string]bool, len(extra))
+	for _, key := range extra {
+		if key = strings.TrimSpace(key); key != "" {
+			extraKeys[key] = true
+		}
+	}
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		key, _, ok := strings.Cut(kv, "=")
-		if ok && isBaseEnvKey(key) {
+		if ok && (isBaseEnvKey(key) || extraKeys[key]) {
 			out = append(out, kv)
 		}
 	}

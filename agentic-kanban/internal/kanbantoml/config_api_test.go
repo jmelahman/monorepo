@@ -11,8 +11,9 @@ import (
 func TestEditFileRoundTripPreservesCollections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := EditFile(path, map[string]any{
-		"task":          []TaskEntry{{Label: "web", ContainerPort: 3000}},
-		"sandbox.binds": []string{"/data"},
+		"task":                []TaskEntry{{Label: "web", ContainerPort: 3000}},
+		"sandbox.binds":       []string{"/data"},
+		"sandbox.inherit_env": []string{"CUSTOM_ENV"},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +32,9 @@ func TestEditFileRoundTripPreservesCollections(t *testing.T) {
 	}
 	if f.Sandbox == nil || len(f.Sandbox.Binds) != 1 || f.Sandbox.Binds[0] != "/data" {
 		t.Fatalf("binds lost: %+v", f.Sandbox)
+	}
+	if len(f.Sandbox.InheritEnv) != 1 || f.Sandbox.InheritEnv[0] != "CUSTOM_ENV" {
+		t.Fatalf("inherit_env lost: %+v", f.Sandbox)
 	}
 }
 
@@ -138,6 +142,13 @@ func TestNormalizeValue(t *testing.T) {
 		v, err := NormalizeValue("task", json.RawMessage(`[{"label":"web","container_port":3000}]`))
 		ts, _ := v.([]TaskEntry)
 		if err != nil || len(ts) != 1 || ts[0].Label != "web" || ts[0].ContainerPort != 3000 {
+			t.Fatalf("got %#v, %v", v, err)
+		}
+	})
+	t.Run("inherit env", func(t *testing.T) {
+		v, err := NormalizeValue("sandbox.inherit_env", json.RawMessage(`["MY_VAR","OTHER_VAR"]`))
+		arr, _ := v.([]string)
+		if err != nil || len(arr) != 2 || arr[0] != "MY_VAR" || arr[1] != "OTHER_VAR" {
 			t.Fatalf("got %#v, %v", v, err)
 		}
 	})

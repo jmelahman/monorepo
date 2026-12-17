@@ -69,6 +69,7 @@ var schema = []KeySpec{
 	{Key: "sandbox.nix_develop", Kind: KindString},
 	{Key: "sandbox.binds", Kind: KindStringArray},
 	{Key: "sandbox.ro_binds", Kind: KindStringArray},
+	{Key: "sandbox.inherit_env", Kind: KindStringArray},
 	{Key: "sandbox.env", Kind: KindStringMap},
 
 	{Key: "errors.enabled", Kind: KindBool},
@@ -346,6 +347,10 @@ func getSandboxValue(f File, key string) (any, bool) {
 	case "sandbox.ro_binds":
 		if s.ROBinds != nil {
 			return s.ROBinds, true
+		}
+	case "sandbox.inherit_env":
+		if s.InheritEnv != nil {
+			return s.InheritEnv, true
 		}
 	case "sandbox.env":
 		if s.Env != nil {
