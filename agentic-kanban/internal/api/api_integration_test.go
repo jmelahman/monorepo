@@ -993,6 +993,11 @@ container_port = 3000
 		resp := e.delete("/api/task-runs/9999")
 		assertStatus(t, resp, 404)
 	})
+
+	t.Run("output_unknown_run_404", func(t *testing.T) {
+		resp := e.get("/api/task-runs/9999/output")
+		assertStatus(t, resp, 404)
+	})
 }
 
 // ---------- Ports ----------

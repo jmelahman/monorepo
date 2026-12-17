@@ -1,6 +1,12 @@
 package tasks
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
 
 func TestSubstituteVSCodeVars(t *testing.T) {
 	const ws = "/workspace/services/api"
@@ -22,6 +28,60 @@ func TestSubstituteVSCodeVars(t *testing.T) {
 				t.Errorf("substituteVSCodeVars(%q) = %q; want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+type staticSandboxes struct{ sb *sandbox.Sandbox }
+
+func (s staticSandboxes) Sandbox(int64) *sandbox.Sandbox { return s.sb }
+func (s staticSandboxes) SandboxRunning(string) bool     { return true }
+
+func TestSubscribeUnknownDoesNotRetainChannel(t *testing.T) {
+	r := NewRunner(nil, nil, nil)
+	ch, cancel := r.Subscribe(9999)
+	defer cancel()
+	if _, ok := <-ch; ok {
+		t.Fatal("unknown run subscription returned an open channel")
+	}
+	r.mu.Lock()
+	n := len(r.channels)
+	r.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("channels retained = %d, want 0", n)
+	}
+}
+
+func TestFinishedTaskRunEvictsChannel(t *testing.T) {
+	r, _, sess := newOrphanEnv(t, "c1")
+	dir := t.TempDir()
+	r.sandboxes = staticSandboxes{sb: &sandbox.Sandbox{ID: "c1", Spec: sandbox.Spec{Direct: true, Dir: dir}}}
+	tr, err := r.Start(t.Context(), sess, VSCodeTask{Label: "echo", Command: "sleep 0.2; echo hello", Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := r.Subscribe(tr.ID)
+	defer cancel()
+	select {
+	case line, ok := <-ch:
+		if !ok || !strings.Contains(line, "hello") {
+			t.Fatalf("output = %q (open=%v), want hello", line, ok)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for task output")
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.mu.Lock()
+		_, retained := r.channels[tr.ID]
+		r.mu.Unlock()
+		if !retained {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("closed task-run channel was not evicted")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

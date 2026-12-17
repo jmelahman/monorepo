@@ -1481,6 +1481,10 @@ func (h *handlers) stopTaskRun(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) taskRunOutput(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
+	if _, err := h.store.GetTaskRun(r.Context(), id); err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		h.httpError(w, errors.New("streaming unsupported"), 500)

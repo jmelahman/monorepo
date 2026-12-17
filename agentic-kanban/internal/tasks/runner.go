@@ -341,6 +341,7 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 		delete(r.live, tr.ID)
 		r.liveMu.Unlock()
 		bc.close()
+		r.removeChannel(tr.ID, bc)
 
 		boardID := boardIDForSession(context.Background(), r.store, sess.ID)
 		r.hooks.Fire(boardID, hooks.EventTaskExited, map[string]string{
@@ -491,9 +492,18 @@ func (r *Runner) Reconcile(ctx context.Context, sess *db.Session) error {
 	return nil
 }
 
-// Subscribe returns a channel of output lines and a cancel func.
+// Subscribe returns a channel of output lines and a cancel func. Unknown or
+// already-evicted runs get an already-closed channel so callers don't leak a
+// channel/history entry by subscribing to an arbitrary ID.
 func (r *Runner) Subscribe(taskRunID int64) (<-chan string, func()) {
-	bc := r.getOrCreateChannel(taskRunID)
+	r.mu.Lock()
+	bc := r.channels[taskRunID]
+	r.mu.Unlock()
+	if bc == nil {
+		ch := make(chan string)
+		close(ch)
+		return ch, func() {}
+	}
 	return bc.subscribe()
 }
 
@@ -518,6 +528,15 @@ func (r *Runner) getOrCreateChannel(id int64) *broadcastChan {
 	c := newBroadcastChan()
 	r.channels[id] = c
 	return c
+}
+
+// removeChannel drops a closed channel (and its history) from the map.
+func (r *Runner) removeChannel(id int64, c *broadcastChan) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.channels[id] == c {
+		delete(r.channels, id)
+	}
 }
 
 // broadcastChan: simple fan-out of strings to multiple subscribers.
