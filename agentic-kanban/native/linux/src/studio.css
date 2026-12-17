@@ -321,30 +321,33 @@ button:focus-visible {
 
 /* Main section switch (top bar) */
 .view-toggle {
-  border: 1px solid alpha(@studio_accent, 0.45);
+  border: 0;
 }
 
 .view-toggle-btn {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   letter-spacing: 0.8px;
-  color: #a1a1aa;
+  color: #8a8a93;
   background-color: transparent;
   background-image: none;
   border: 0;
-  padding: 4px 12px;
+  border-bottom: 2px solid transparent;
+  padding: 4px 10px;
   min-height: 0;
   min-width: 0;
 }
 
 .view-toggle-btn:hover {
   color: #ffffff;
-  background-color: #111111;
+  background-color: transparent;
+  border-bottom-color: alpha(@studio_accent, 0.35);
 }
 
 .view-toggle-btn.active {
-  color: #000000;
-  background-color: @studio_accent;
+  color: @studio_accent;
+  background-color: transparent;
+  border-bottom-color: @studio_accent;
 }
 
 /* Panes & borders */
@@ -556,17 +559,67 @@ button:focus-visible {
 
 .overview-filter-dropdown > button {
   font-size: 14px;
-  color: #ffffff;
-  background-color: #000000;
+  font-weight: 500;
+  letter-spacing: 0.8px;
+  color: #a1a1aa;
+  background-color: transparent;
   background-image: none;
-  border: 1px solid #4a4a4a;
-  padding: 3px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 4px 0;
   min-height: 0;
+  min-width: 0;
 }
 
 .overview-filter-dropdown > button:hover {
-  background-color: #161616;
-  border-color: @studio_accent;
+  color: @studio_accent;
+  background-color: transparent;
+  border-bottom-color: alpha(@studio_accent, 0.45);
+}
+
+.overview-filter-dropdown > button:checked {
+  color: @studio_accent;
+  background-color: transparent;
+  border-bottom-color: @studio_accent;
+}
+
+.overview-filter-dropdown > button image {
+  color: #8a8a93;
+  -gtk-icon-size: 12px;
+  margin-left: 6px;
+}
+
+.overview-filter-dropdown > button:hover image,
+.overview-filter-dropdown > button:checked image {
+  color: @studio_accent;
+}
+
+dropdown.overview-filter-dropdown popover > contents {
+  background-color: #0a0a0a;
+  color: #ffffff;
+  font-size: 14px;
+  border: 1px solid alpha(@studio_accent, 0.35);
+  padding: 4px 0;
+}
+
+dropdown.overview-filter-dropdown popover row {
+  font-size: 14px;
+  color: #a1a1aa;
+  background-color: transparent;
+  border-left: 2px solid transparent;
+  padding: 7px 12px;
+}
+
+dropdown.overview-filter-dropdown popover row:hover {
+  background-color: alpha(@studio_accent, 0.12);
+  color: @studio_accent;
+  border-left-color: @studio_accent;
+}
+
+dropdown.overview-filter-dropdown popover row:selected {
+  background-color: alpha(@studio_accent, 0.16);
+  color: @studio_accent;
+  border-left-color: @studio_accent;
 }
 
 .board-group-header {

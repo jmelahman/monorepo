@@ -544,8 +544,8 @@ impl StudioWindow {
         right_box.append(&settings_btn);
 
         top_bar.append(&nav_box);
-        top_bar.append(&view_toggle);
         top_bar.append(&project_filter_dropdown);
+        top_bar.append(&view_toggle);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
 
