@@ -9,6 +9,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
@@ -51,6 +52,10 @@ type Deps struct {
 	// Reboard re-roots a board whose repo/project directory changed; nil
 	// skips it.
 	Reboard func(ctx context.Context, board *db.Board) error
+	// Syncer, when set, receives the API's session-lifecycle teardown so
+	// filesync stops sessions through the same cancellation path as HTTP
+	// archive/delete (including pending deferred finishes and auto-reviews).
+	Syncer *filesync.Syncer
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
@@ -105,6 +110,9 @@ func NewMux(d Deps) http.Handler {
 	bus.OnEvent(h.feed.Observe)
 	if d.Sessions != nil {
 		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
+	}
+	if d.Syncer != nil {
+		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})
 	}
 
 	mux.HandleFunc("GET /health", h.health)

@@ -65,6 +65,11 @@ type Syncer struct {
 	// runCtx, the per-board watchers' parent context.
 	lifecycleMu sync.Mutex
 	runCtx      context.Context
+
+	// sessMu guards sessions, which API wiring may replace after New and
+	// before Run.
+	sessMu   sync.RWMutex
+	sessions SessionLifecycle
 }
 
 type fileBoard struct {
@@ -109,7 +114,16 @@ func New(store *db.Store, bus eventbus.Publisher, opts Options) *Syncer {
 	if opts.CommitAfter == 0 {
 		opts.CommitAfter = 30 * time.Second
 	}
-	return &Syncer{db: store, bus: bus, opts: opts, boards: map[int64]*fileBoard{}, kicks: make(chan int64, 256)}
+	return &Syncer{db: store, bus: bus, opts: opts, boards: map[int64]*fileBoard{}, kicks: make(chan int64, 256), sessions: opts.Sessions}
+}
+
+// SetSessionLifecycle installs the session teardown used for tickets deleted
+// or archived from the files. Call before Run, or while Sync is not running
+// against the board.
+func (s *Syncer) SetSessionLifecycle(l SessionLifecycle) {
+	s.sessMu.Lock()
+	s.sessions = l
+	s.sessMu.Unlock()
 }
 
 // Root is where a board's .board/ lives, or "" for a board kept only in the
@@ -258,7 +272,9 @@ func (s *Syncer) ForgetBoard(ctx context.Context, boardID int64) error {
 
 // Reboard forgets a board's old root/watcher and adopts its current root
 // from b, initializing .board/ there if needed. A board without a repo root
-// is only forgotten.
+// is only forgotten. If Run has not installed its context (--in-memory, or
+// the startup race before Run), only the old watcher is detached; Run's scan
+// adopts the current root once it starts.
 // See REGRESSIONS.md: "Filesync watches a board's current root, not its first one".
 func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
 	s.lifecycleMu.Lock()
@@ -266,6 +282,9 @@ func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
 	s.detachLocked(ctx, b.ID)
 	root := Root(b)
 	if root == "" {
+		return nil
+	}
+	if s.runCtx == nil || s.runCtx.Err() != nil {
 		return nil
 	}
 	if _, err := os.Stat(root); err != nil {
@@ -281,11 +300,7 @@ func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
 	s.mu.Lock()
 	s.boards[b.ID] = fb
 	s.mu.Unlock()
-	parent := s.runCtx
-	if parent == nil {
-		parent = context.Background()
-	}
-	s.startWatchLocked(parent, b.ID, b.Slug, fb)
+	s.startWatchLocked(s.runCtx, b.ID, b.Slug, fb)
 	s.Kick(b.ID)
 	return nil
 }
@@ -730,22 +745,26 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 // stopSessionForTicket best-effort stops the session attached to ticketID
 // before its ticket is archived from the files.
 func (s *Syncer) stopSessionForTicket(ctx context.Context, ticketID int64) {
-	if s.opts.Sessions == nil {
-		return
+	if l := s.sessionLifecycle(); l != nil {
+		if err := l.StopSessionForTicket(ctx, ticketID); err != nil {
+			log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
+		}
 	}
-	if err := s.opts.Sessions.StopSessionForTicket(ctx, ticketID); err != nil {
-		log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
-	}
+}
+
+func (s *Syncer) sessionLifecycle() SessionLifecycle {
+	s.sessMu.RLock()
+	defer s.sessMu.RUnlock()
+	return s.sessions
 }
 
 // destroySessionForTicket best-effort tears down the session attached to
 // ticketID before its ticket is deleted from the files.
 func (s *Syncer) destroySessionForTicket(ctx context.Context, ticketID int64) {
-	if s.opts.Sessions == nil {
-		return
-	}
-	if err := s.opts.Sessions.DestroySessionForTicket(ctx, ticketID); err != nil {
-		log.Printf("filesync: destroy session for ticket %d: %v", ticketID, err)
+	if l := s.sessionLifecycle(); l != nil {
+		if err := l.DestroySessionForTicket(ctx, ticketID); err != nil {
+			log.Printf("filesync: destroy session for ticket %d: %v", ticketID, err)
+		}
 	}
 }
 

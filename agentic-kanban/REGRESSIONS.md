@@ -80,8 +80,18 @@ is internal and kept out of the published `docs/` site.
   board delete must call `Syncer.ForgetBoard` (wired through `api.Deps`).
   Otherwise the old watcher runs forever, edits keep going to the old
   checkout, and a deleted board produces foreign-key errors.
+- `deleteBoard` forgets/detaches the board *before* deleting the DB row and
+  re-adopts it if the delete fails, so a queued sync never sees a deleted
+  board.
 - Watchers use a per-board context derived from `Run`'s context; detach
   cancels it and waits for any in-flight `Sync` before adopting a new root.
+  `Reboard` before `Run` (or in `--in-memory`, where `Run` never starts) only
+  detaches; it must not fall back to `context.Background()` or initialize
+  `.board/`.
+- Filesync teardown goes through the API's handler lifecycle wrapper, not
+  `Manager.Stop`/`Destroy` directly: it must cancel pending deferred finishes
+  and auto-reviews first, or the reviewer can still write notes/notify/send
+  into a stopped or deleted worker.
 
 ### Closing a PTY broker doesn't end its process
 

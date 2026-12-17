@@ -262,7 +262,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	// Repo boards are also kept as .board/ files in their repos; the syncer
 	// carries edits between those and the database both ways.
-	syncOpts := filesync.Options{Sessions: sessionMgr}
+	syncOpts := filesync.Options{}
 	if os.Getenv("KANBAN_BOARD_COMMIT") != "0" {
 		syncOpts.Commit = filesync.GitCommit
 	}
@@ -270,13 +270,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	bus.OnPublish(syncer.Kick)
 	syncCtx, syncCancel := context.WithCancel(context.Background())
 	defer syncCancel()
-	if !inMemory {
-		go func() {
-			if err := syncer.Run(syncCtx); err != nil {
-				log.Printf("filesync: %v", err)
-			}
-		}()
-	}
 
 	errCfg := errreport.ResolveConfig("")
 	reporter := errreport.New(store, errCfg)
@@ -340,7 +333,16 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Sync:        syncer.Sync,
 		ForgetBoard: syncer.ForgetBoard,
 		Reboard:     syncer.Reboard,
+		Syncer:      syncer,
 	})
+
+	if !inMemory {
+		go func() {
+			if err := syncer.Run(syncCtx); err != nil {
+				log.Printf("filesync: %v", err)
+			}
+		}()
+	}
 
 	root := mux
 

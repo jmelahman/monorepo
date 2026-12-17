@@ -705,3 +705,48 @@ func TestForgetBoardStopsItsWatcher(t *testing.T) {
 		t.Error("forgotten board is still in the syncer")
 	}
 }
+
+func TestReboardBeforeRunWaitsForScan(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Mover", "mover", "Backlog")
+	newRoot := t.TempDir()
+	updated := *f.board
+	updated.RepoPath = newRoot
+	if err := f.db.UpdateBoard(context.Background(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	s := New(f.db, f.rec, Options{Settle: 20 * time.Millisecond})
+	if err := s.Reboard(context.Background(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(newRoot, board.Dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Reboard before Run touched the new root: %v", err)
+	}
+	s.mu.Lock()
+	known := len(s.boards)
+	s.mu.Unlock()
+	if known != 0 {
+		t.Fatalf("Reboard before Run adopted %d boards, want none", known)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.Run(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	newFS, err := board.Open(newRoot)
+	if err != nil {
+		f.eventually("the new board files after Run", func() bool {
+			newFS, err = board.Open(newRoot)
+			return err == nil
+		})
+	}
+	f.eventually("the ticket in the new root", func() bool {
+		_, err := newFS.Get("mover")
+		return err == nil
+	})
+}

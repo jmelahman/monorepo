@@ -277,12 +277,29 @@ func (h *handlers) moveBoard(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	if _, err := h.store.GetBoard(r.Context(), id); err != nil {
+	board, err := h.store.GetBoard(r.Context(), id)
+	if err != nil {
 		h.httpError(w, err, 404)
 		return
 	}
+	// Stop the watcher and wait for any in-flight sync before the DB row
+	// disappears, so a queued sync can't hit FK errors against a deleted
+	// board. Re-adopt the root if a later step fails.
+	if h.forgetBoard != nil {
+		if err := h.forgetBoard(r.Context(), id); err != nil {
+			log.Printf("delete board %d: forget in filesync: %v", id, err)
+		}
+	}
+	readopt := func() {
+		if h.reboard != nil {
+			if err := h.reboard(r.Context(), board); err != nil {
+				log.Printf("delete board %d: re-adopt after failed delete: %v", id, err)
+			}
+		}
+	}
 	sessions, err := h.store.ListSessionsByBoard(r.Context(), id)
 	if err != nil {
+		readopt()
 		h.httpError(w, err, 500)
 		return
 	}
@@ -293,13 +310,9 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := h.store.DeleteBoard(r.Context(), id); err != nil {
+		readopt()
 		h.httpError(w, err, 500)
 		return
-	}
-	if h.forgetBoard != nil {
-		if err := h.forgetBoard(r.Context(), id); err != nil {
-			log.Printf("delete board %d: forget in filesync: %v", id, err)
-		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1032,20 +1045,60 @@ func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 // No-op when no session exists; lookup or stop errors are swallowed since
 // callers use it as fire-and-forget before archiving.
 func (h *handlers) stopSessionForTicket(ctx context.Context, ticketID int64) {
-	if sess, err := h.store.GetSessionByTicket(ctx, ticketID); err == nil && sess != nil {
-		h.cancelDeferredFinishForStop(sess.ID)
-		_ = h.sessions.Stop(ctx, sess.ID)
+	if err := h.stopSessionForTicketErr(ctx, ticketID); err != nil {
+		log.Printf("stop session for ticket %d: %v", ticketID, err)
 	}
+}
+
+func (h *handlers) stopSessionForTicketErr(ctx context.Context, ticketID int64) error {
+	sess, err := h.store.GetSessionByTicket(ctx, ticketID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	h.cancelDeferredFinishForStop(sess.ID)
+	if h.sessions == nil {
+		return nil
+	}
+	return h.sessions.Stop(ctx, sess.ID)
 }
 
 // destroySessionForTicket is the delete-time counterpart of
 // stopSessionForTicket: it tears down container + worktree rather than
 // just stopping the agent.
 func (h *handlers) destroySessionForTicket(ctx context.Context, ticketID int64) {
-	if sess, err := h.store.GetSessionByTicket(ctx, ticketID); err == nil && sess != nil {
-		h.cancelDeferredFinishForStop(sess.ID)
-		_ = h.sessions.Destroy(ctx, sess.ID)
+	if err := h.destroySessionForTicketErr(ctx, ticketID); err != nil {
+		log.Printf("destroy session for ticket %d: %v", ticketID, err)
 	}
+}
+
+func (h *handlers) destroySessionForTicketErr(ctx context.Context, ticketID int64) error {
+	sess, err := h.store.GetSessionByTicket(ctx, ticketID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	h.cancelDeferredFinishForStop(sess.ID)
+	if h.sessions == nil {
+		return nil
+	}
+	return h.sessions.Destroy(ctx, sess.ID)
+}
+
+// sessionLifecycle adapts the handlers' teardown (including deferred finish
+// and auto-review cancellation) to filesync's session hook.
+type sessionLifecycle struct{ h *handlers }
+
+func (l sessionLifecycle) StopSessionForTicket(ctx context.Context, ticketID int64) error {
+	return l.h.stopSessionForTicketErr(ctx, ticketID)
+}
+
+func (l sessionLifecycle) DestroySessionForTicket(ctx context.Context, ticketID int64) error {
+	return l.h.destroySessionForTicketErr(ctx, ticketID)
 }
 
 // publishTicketArchived emits the "ticket_archived" SSE and fires the

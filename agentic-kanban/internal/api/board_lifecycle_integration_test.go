@@ -26,9 +26,10 @@ func TestBoardUpdateAndDeleteNotifyFilesync(t *testing.T) {
 	hookRunner := hooks.NewRunner(store)
 
 	var (
-		mu      sync.Mutex
-		rebased []*db.Board
-		forgot  []int64
+		mu            sync.Mutex
+		rebased       []*db.Board
+		forgot        []int64
+		forgotMissing bool
 	)
 	mux := api.NewMux(api.Deps{
 		Store:  store,
@@ -41,10 +42,14 @@ func TestBoardUpdateAndDeleteNotifyFilesync(t *testing.T) {
 			rebased = append(rebased, &copied)
 			return nil
 		},
-		ForgetBoard: func(_ context.Context, id int64) error {
+		ForgetBoard: func(ctx context.Context, id int64) error {
+			_, err := store.GetBoard(ctx, id)
 			mu.Lock()
 			defer mu.Unlock()
 			forgot = append(forgot, id)
+			if err != nil {
+				forgotMissing = true
+			}
 			return nil
 		},
 	})
@@ -91,11 +96,33 @@ func TestBoardUpdateAndDeleteNotifyFilesync(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// A failing board delete must re-adopt the root and leave the board in
+	// place for a retry.
+	if _, err := store.DB().Exec(`CREATE TRIGGER block_board_delete BEFORE DELETE ON boards BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp = send(http.MethodDelete, path, nil)
+	assertStatus(t, resp, http.StatusInternalServerError)
+	mu.Lock()
+	if len(forgot) != 1 || len(rebased) != 2 || rebased[1].ID != b.ID {
+		t.Errorf("after failed delete: forgot = %v, rebased = %d; want 1 and 2", forgot, len(rebased))
+	}
+	mu.Unlock()
+	if _, err := store.GetBoard(t.Context(), b.ID); err != nil {
+		t.Fatalf("board gone after failed delete: %v", err)
+	}
+	if _, err := store.DB().Exec(`DROP TRIGGER block_board_delete`); err != nil {
+		t.Fatal(err)
+	}
+
 	resp = send(http.MethodDelete, path, nil)
 	assertStatus(t, resp, http.StatusNoContent)
 	mu.Lock()
-	if len(forgot) != 1 || forgot[0] != b.ID {
-		t.Errorf("forgot = %v, want [%d]", forgot, b.ID)
+	if len(forgot) != 2 || forgot[1] != b.ID {
+		t.Errorf("forgot = %v, want [%d, %d]", forgot, b.ID, b.ID)
+	}
+	if forgotMissing {
+		t.Error("ForgetBoard ran after the board DB row was deleted")
 	}
 	mu.Unlock()
 }
