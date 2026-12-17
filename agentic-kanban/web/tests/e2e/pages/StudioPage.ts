@@ -34,6 +34,7 @@ export class StudioPage {
   readonly overview: Locator;
   readonly boardView: Locator;
   readonly ticketSidebar: TicketSidebar;
+  readonly newTicketButton: Locator;
 
   constructor(readonly page: Page) {
     this.director = new DirectorPane(page);
@@ -41,6 +42,7 @@ export class StudioPage {
     this.overview = page.getByRole("navigation", { name: "Overview" });
     this.boardView = page.getByRole("region", { name: "Board" });
     this.ticketSidebar = new TicketSidebar(page);
+    this.newTicketButton = page.getByRole("button", { name: "New ticket", exact: true });
   }
 
   async goto(directorBoardId: number) {

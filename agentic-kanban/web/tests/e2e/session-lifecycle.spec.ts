@@ -2,10 +2,9 @@ import { test as base, expect } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { api, type Board, waitForSession, isAttachable } from "./fixtures/api";
+import { api, type Board } from "./fixtures/api";
 import { createDirectorRepo, standInDirector } from "./fixtures/director";
-import { mountRootFromConfig, test as seedTest } from "./fixtures/seed";
-import { BoardPage } from "./pages/BoardPage";
+import { mountRootFromConfig } from "./fixtures/seed";
 import { StudioPage } from "./pages/StudioPage";
 
 // Build a minimal valid 1x1 RGB PNG for stills tests.
@@ -391,55 +390,3 @@ studioTest.describe("Studio ticket pane", () => {
     },
   );
 });
-
-// Written for Docker session containers. Sessions run in a bubblewrap
-// sandbox now, and starting one launches the real agent CLI, so this stays
-// off until it is ported.
-seedTest.describe("Legacy board session lifecycle", () => {
-  seedTest.fixme(true, "sessions run under bwrap, not Docker: port this spec");
-
-  seedTest("ticket click ensures, starts, and stops a session via UI", async ({ page, seed }) => {
-    const board = new BoardPage(page);
-
-    const wsOpens: string[] = [];
-    page.on("websocket", (ws) => wsOpens.push(ws.url()));
-
-    await board.goto(seed.board.id);
-
-    const ticketCard = board.ticketCard(seed.ticket.title);
-    await ticketCard.expectVisible();
-    await ticketCard.click();
-
-    const sessionId = await firstSessionId(seed.board.id, seed.ticket.id);
-    const session = await waitForSession(seed.board.id, sessionId, isAttachable, {
-      timeoutMs: 60_000,
-    });
-    expect(["idle", "working"]).toContain(session.status);
-
-    await ticketCard.expectStatus(session.status);
-    await board.sessionPane.expectTerminalMounted();
-
-    await expect
-      .poll(() => wsOpens.some((u) => u.includes(`/ws/sessions/${session.id}/pty`)))
-      .toBe(true);
-
-    await board.sessionPane.stop();
-
-    await waitForSession(seed.board.id, session.id, (s) => s.status === "stopped", {
-      timeoutMs: 30_000,
-    });
-    await ticketCard.expectStatus("stopped");
-    await board.sessionPane.expectTerminalAbsent();
-  });
-});
-
-async function firstSessionId(boardId: number, ticketId: number): Promise<number> {
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    const state = await api.boardState(boardId);
-    const found = state.sessions.find((s) => s.ticket_id === ticketId);
-    if (found) return found.id;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`no session created for ticket ${ticketId} within 20s`);
-}

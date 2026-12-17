@@ -276,6 +276,7 @@ export default function App() {
           director={director}
           onOpenSettings={() => setShowAppSettings(true)}
         />
+        <TerminalsRoot />
         {modals}
       </div>
     );

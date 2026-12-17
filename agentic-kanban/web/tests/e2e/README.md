@@ -8,9 +8,9 @@ Every UI surface gets a class that owns its locators and exposes high-level
 actions. Specs call methods on that class — they don't construct selectors
 themselves.
 
-- One class per surface (`BoardPage`, `TicketCard`, `SessionPane`,
+- One class per surface (`StudioPage`, `PhonePage`, `AppSettingsPage`,
   `PtyTerminal`, …). Compose for nested surfaces:
-  `boardPage.ticketCard(title).openTerminal()`.
+  `studio.topBar.boardSwitch.click()` or `phone.openTicket(ticketId)`.
 - Writing the first spec for a surface that has no page object? Build the
   page object first, then the spec.
 - A spec should read like a description of what the user does, not a tour
@@ -18,19 +18,17 @@ themselves.
 
 ```typescript
 // ✅ Good
-await boardPage.goto(boardId);
-await boardPage.ticketCard(ticket.title).click();
-await boardPage.sessionPane.openTerminal();
-await boardPage.sessionPane.expectStatus("idle");
+const phone = new PhonePage(page);
+await phone.setViewport(375, 812);
+await phone.goto();
+await phone.openTickets();
+await phone.openTicket(ticketId);
+await expect(phone.ticketPane).toContainText(ticket.title);
 
 // ❌ Bad
 await page.goto("/");
-await page
-  .locator('[data-ticket-card="true"]')
-  .filter({ hasText: ticket.title })
-  .click();
-await page.getByRole("button", { name: "terminal" }).click();
-await expect(page.locator("[data-status-pill]")).toHaveText("idle");
+await page.locator('[data-studio-ticket="42"]').click();
+await expect(page.locator("[data-session-view]")).toContainText("title");
 ```
 
 The payoff: a selector change touches one file instead of every spec that

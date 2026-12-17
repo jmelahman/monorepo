@@ -14,12 +14,6 @@ export const ACTIONS: Action[] = [
     defaultBinding: { ctrl: true, alt: true, shift: false, meta: false, key: "PageUp" },
   },
   {
-    id: "session.fullscreen",
-    label: "Toggle fullscreen",
-    group: "Session",
-    defaultBinding: { ctrl: false, alt: false, shift: false, meta: false, key: "F" },
-  },
-  {
     id: "director.fullscreen",
     label: "Toggle director fullscreen",
     group: "Navigation",
@@ -56,42 +50,6 @@ export const ACTIONS: Action[] = [
     label: "New board",
     group: "Navigation",
     defaultBinding: { ctrl: false, alt: false, shift: false, meta: false, key: "B" },
-  },
-  {
-    id: "board.next",
-    label: "Next board",
-    group: "Navigation",
-    defaultBinding: { ctrl: true, alt: true, shift: true, meta: false, key: "PageDown" },
-  },
-  {
-    id: "board.prev",
-    label: "Previous board",
-    group: "Navigation",
-    defaultBinding: { ctrl: true, alt: true, shift: true, meta: false, key: "PageUp" },
-  },
-  {
-    id: "ticket.prev",
-    label: "Previous ticket",
-    group: "Navigation",
-    defaultBinding: { ctrl: true, alt: true, shift: false, meta: false, key: "ArrowUp" },
-  },
-  {
-    id: "ticket.next",
-    label: "Next ticket",
-    group: "Navigation",
-    defaultBinding: { ctrl: true, alt: true, shift: false, meta: false, key: "ArrowDown" },
-  },
-  {
-    id: "column.prev",
-    label: "Previous column",
-    group: "Navigation",
-    defaultBinding: { ctrl: true, alt: true, shift: false, meta: false, key: "ArrowLeft" },
-  },
-  {
-    id: "column.next",
-    label: "Next column",
-    group: "Navigation",
-    defaultBinding: { ctrl: true, alt: true, shift: false, meta: false, key: "ArrowRight" },
   },
   {
     id: "ticket.create",

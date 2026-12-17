@@ -11,12 +11,15 @@ test.describe("Phone / ticket list", () => {
     await phone.setViewport(375, 812);
     await phone.goto();
 
-    await expect(page.getByRole("textbox", { name: "Talk to the director" })).toBeVisible();
+    const composer = page.getByRole("textbox", { name: "Talk to the director" });
+    await expect(composer).toBeVisible();
+    await composer.fill("keep this draft");
     await phone.openTickets();
     await expect(phone.ticketRow(seed.ticket.id)).toBeVisible();
 
     await phone.backToDirector();
-    await expect(page.getByRole("textbox", { name: "Talk to the director" })).toBeVisible();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveValue("keep this draft");
   });
 
   test("new ticket button creates a ticket and opens its full-screen ticket pane", async ({
