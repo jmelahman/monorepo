@@ -93,6 +93,18 @@ was at hand).
 | Board (filtered to one project) | (no native screenshot yet) | ![](docs/studio-plan/web-board-filtered.png) |
 | Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-board-phone.png) |
 
+### After tickets 4+5 (ticket pane & Info without a session)
+
+Captured headless at 1440×900 and 390×844 from a throwaway server (`127.0.0.1:17645`, temp data dir, stub `agy`/`claude` on `PATH`). Opening a ticket creates no session and starts no agent; Info reads the file ticket directly for A/B stills, STATUS, WHAT CHANGED and DESCRIPTION; Tasks lists the ticket's jobs; Agent attaches with `?attach=existing` and shows the exited state + Start Session when no agent is running.
+
+| Screen | Native (reference) | Web after tickets 4+5 |
+|---|---|---|
+| Ticket: Info (B latest, no session) | ![](../native/linux/screenshots/ticket-info.png) | ![](docs/studio-plan/web-ticket-pane-info-b.png) |
+| Ticket: Info (A earlier, no session) | ![](../native/linux/screenshots/ticket-info-a.png) | ![](docs/studio-plan/web-ticket-pane-info-a.png) |
+| Ticket: Tasks (ticket jobs) | ![](../native/linux/screenshots/ticket-tasks.png) | ![](docs/studio-plan/web-ticket-pane-tasks.png) |
+| Ticket: Agent (exited) + sidebar flags | ![](../native/linux/screenshots/overview-sidebar.png) | ![](docs/studio-plan/web-ticket-pane-agent-exited.png) |
+| Phone (unchanged) | Phone mockup | ![](docs/studio-plan/web-ticket-pane-phone.png) |
+
 ### After ticket 6 (Settings parity)
 
 Captured headless at 1440x900 and 390x844 from a throwaway server (temp data
