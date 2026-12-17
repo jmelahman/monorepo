@@ -700,6 +700,23 @@ func (h *handlers) directorSend(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *handlers) staffSend(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[sendReq](r)
+	if err != nil || strings.TrimSpace(req.Text) == "" {
+		h.httpError(w, errors.New("text is required"), 400)
+		return
+	}
+	if err := h.director.SendStaff(r.Context(), pathID(r), r.PathValue("name"), req.Text); err != nil {
+		code := http.StatusConflict
+		if errors.Is(err, director.ErrStaffNotFound) {
+			code = http.StatusNotFound
+		}
+		h.httpError(w, err, code)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *handlers) directorLog(w http.ResponseWriter, r *http.Request) {
 	turns, err := h.director.Log(pathID(r), queryInt(r, "n", 10))
 	if err != nil {

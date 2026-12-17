@@ -187,6 +187,62 @@ func TestSessionListFiltersAndSendStdin(t *testing.T) {
 	})
 }
 
+func TestStaffSendPromptAndJSON(t *testing.T) {
+	var sentText string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/boards/7/staff/scout/send" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		sentText = body.Text
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	out, err := runCLICommand(t, staffCmd(), "send", "scout", "--board", "7", "--prompt", "scope fix-bug", "--json", "--server", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		BoardID int64  `json:"board_id"`
+		Name    string `json:"name"`
+		Sent    bool   `json:"sent"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("staff send --json = %q: %v", out, err)
+	}
+	if res.BoardID != 7 || res.Name != "scout" || !res.Sent {
+		t.Fatalf("staff send --json = %+v", res)
+	}
+	if sentText != "scope fix-bug" {
+		t.Fatalf("sent text = %q", sentText)
+	}
+
+	sentText = ""
+	cmd := staffCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetIn(strings.NewReader("scope one\nscope two\n"))
+	cmd.SetArgs([]string{"send", "scout", "--board", "7", "--prompt-stdin", "--server", srv.URL})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("%v: %s", err, buf.String())
+	}
+	if sentText != "scope one\nscope two\n" {
+		t.Fatalf("stdin prompt = %q", sentText)
+	}
+	if !strings.Contains(buf.String(), "sent to staff scout on board 7") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
 func TestFilesJSONCarriesIDActiveSessionAndNotes(t *testing.T) {
 	root := t.TempDir()
 	if out, err := runFiles(t, root, "init", "--name", "Demo"); err != nil {

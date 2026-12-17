@@ -265,6 +265,12 @@ func (c *Client) SendDirector(ctx context.Context, boardID int64, text string) e
 	return err
 }
 
+// SendStaff types a message into a named staff agent's running terminal.
+func (c *Client) SendStaff(ctx context.Context, boardID int64, name, text string) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/staff/%s/send", boardID, url.PathEscape(name)), map[string]string{"text": text}, http.StatusNoContent)
+	return err
+}
+
 // DirectorLog returns the last n messages of a board director's conversation.
 func (c *Client) DirectorLog(ctx context.Context, boardID int64, n int) ([]Turn, error) {
 	return c.turns(ctx, fmt.Sprintf("/api/boards/%d/director/log?n=%d", boardID, n))
