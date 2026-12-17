@@ -204,6 +204,39 @@ func TestCommandSelectsSkillAndPromptByMode(t *testing.T) {
 
 func TestCommandLeanContext(t *testing.T) {
 	d := New(Config{})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, ".claude", "settings.json"), `{
+		"model": "opus",
+		"enabledPlugins": {
+			"astral@astral-sh": true,
+			"gopls-lsp@claude-plugins-official": true,
+			"off@marketplace": false,
+			"weird@marketplace": "not-a-bool"
+		}
+	}`)
+	write(filepath.Join(root, ".claude", "settings.json"), `{
+		"enabledPlugins": {
+			"rust-analyzer-lsp@claude-plugins-official": true,
+			"astral@astral-sh": true
+		}
+	}`)
+	write(filepath.Join(root, ".claude", "settings.local.json"), `{
+		"enabledPlugins": {"local-only@marketplace": true},
+		"hooks": {}
+	}`)
+	wantSettings := `{"disableBundledSkills":true,"enabledPlugins":{"astral@astral-sh":false,"gopls-lsp@claude-plugins-official":false,"local-only@marketplace":false,"rust-analyzer-lsp@claude-plugins-official":false}}`
+
 	modes := []struct {
 		name string
 		mode string
@@ -226,20 +259,22 @@ func TestCommandLeanContext(t *testing.T) {
 					Director: &board.Director{Mode: m.mode, LeanContext: &leanOn},
 				}
 				st := State{Agent: "claude"}
-				argv, err := d.command(harness.Get("claude"), &st, fb, nil)
+				plan, err := d.commandPlan(harness.Get("claude"), &st, fb, nil, root)
 				if err != nil {
-					t.Fatalf("command: %v", err)
+					t.Fatalf("commandPlan: %v", err)
 				}
+				argv := plan.argv
 				// These flags are never safe for the director: --bare skips the
-				// resume hook, and --disable-slash-commands removes /compact
-				// and /context.
-				for _, flag := range []string{"--bare", "--disable-slash-commands"} {
+				// resume hook, --disable-slash-commands removes /compact and
+				// /context, and --setting-sources would discard the user's
+				// model, env and permission settings.
+				for _, flag := range []string{"--bare", "--disable-slash-commands", "--setting-sources"} {
 					if slices.Contains(argv, flag) {
 						t.Errorf("%s must not be in argv: %v", flag, argv)
 					}
 				}
 				if !lean {
-					for _, flag := range []string{"--strict-mcp-config", "--setting-sources", "--settings", "--tools"} {
+					for _, flag := range []string{"--strict-mcp-config", "--settings", "--tools"} {
 						if slices.Contains(argv, flag) {
 							t.Errorf("%s present when lean_context is false: %v", flag, argv)
 						}
@@ -249,11 +284,8 @@ func TestCommandLeanContext(t *testing.T) {
 				if !slices.Contains(argv, "--strict-mcp-config") {
 					t.Errorf("missing --strict-mcp-config: %v", argv)
 				}
-				if got, ok := flagValue(argv, "--setting-sources"); !ok || got != "local" {
-					t.Errorf("--setting-sources = (%q, %v), want (local, true); argv=%v", got, ok, argv)
-				}
-				if got, ok := flagValue(argv, "--settings"); !ok || got != leanSettings {
-					t.Errorf("--settings = (%q, %v), want (%q, true); argv=%v", got, ok, leanSettings, argv)
+				if got, ok := flagValue(argv, "--settings"); !ok || got != wantSettings {
+					t.Errorf("--settings = (%q, %v), want (%q, true); argv=%v", got, ok, wantSettings, argv)
 				}
 				if got, ok := flagValue(argv, "--tools"); !ok || got != "Bash,Read,Grep,Glob,REPL" {
 					t.Errorf("--tools = (%q, %v), want (Bash,Read,Grep,Glob,REPL, true); argv=%v", got, ok, argv)
@@ -268,6 +300,30 @@ func TestCommandLeanContext(t *testing.T) {
 		}
 	}
 
+	t.Run("missing and unparseable settings", func(t *testing.T) {
+		emptyHome := t.TempDir()
+		t.Setenv("HOME", emptyHome)
+		badRoot := t.TempDir()
+		write(filepath.Join(badRoot, ".claude", "settings.json"), `not json`)
+		write(filepath.Join(badRoot, ".claude", "settings.local.json"), `{"enabledPlugins":`)
+		leanOn := true
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{LeanContext: &leanOn},
+		}
+		st := State{Agent: "claude"}
+		plan, err := d.commandPlan(harness.Get("claude"), &st, fb, nil, badRoot)
+		if err != nil {
+			t.Fatalf("commandPlan: %v", err)
+		}
+		want := `{"disableBundledSkills":true,"enabledPlugins":{}}`
+		if got, ok := flagValue(plan.argv, "--settings"); !ok || got != want {
+			t.Errorf("--settings = (%q, %v), want (%q, true); argv=%v", got, ok, want, plan.argv)
+		}
+	})
+
 	t.Run("agy ignores lean_context", func(t *testing.T) {
 		leanOn := true
 		fb := &board.Board{
@@ -277,17 +333,20 @@ func TestCommandLeanContext(t *testing.T) {
 			Director: &board.Director{LeanContext: &leanOn},
 		}
 		st := State{Agent: "agy"}
-		argv, err := d.command(harness.Get("agy"), &st, fb, nil)
+		plan, err := d.commandPlan(harness.Get("agy"), &st, fb, nil, root)
 		if err != nil {
-			t.Fatalf("command: %v", err)
+			t.Fatalf("commandPlan: %v", err)
 		}
+		argv := plan.argv
 		for _, flag := range []string{"--strict-mcp-config", "--setting-sources", "--tools"} {
 			if slices.Contains(argv, flag) {
 				t.Errorf("%s should not be passed to agy: %v", flag, argv)
 			}
 		}
-		if slices.Contains(argv, leanSettings) {
-			t.Errorf("lean settings should not be passed to agy: %v", argv)
+		for _, arg := range argv {
+			if strings.Contains(arg, "disableBundledSkills") || strings.Contains(arg, "enabledPlugins") {
+				t.Errorf("lean settings should not be passed to agy: %v", argv)
+			}
 		}
 	})
 }
@@ -460,7 +519,7 @@ func TestCommandResumeCompactsLargeConversation(t *testing.T) {
 	t.Run("at threshold operator compacts then resumes", func(t *testing.T) {
 		writeTokens(board.DefaultResumeCompactTokens)
 		st := State{Agent: "claude", ClaudeSessionID: claudeID}
-		plan, err := d.commandPlan(harness.Get("claude"), &st, operator, nil)
+		plan, err := d.commandPlan(harness.Get("claude"), &st, operator, nil, "")
 		if err != nil {
 			t.Fatalf("commandPlan: %v", err)
 		}
@@ -482,7 +541,7 @@ func TestCommandResumeCompactsLargeConversation(t *testing.T) {
 		if hasCompact(argv) || len(positional(argv)) != 0 {
 			t.Errorf("interactive resume should have no positional prompt: %v", argv)
 		}
-		plan, err := d.commandPlan(harness.Get("claude"), &st, operator, nil)
+		plan, err := d.commandPlan(harness.Get("claude"), &st, operator, nil, "")
 		if err != nil {
 			t.Fatalf("commandPlan: %v", err)
 		}
@@ -514,7 +573,7 @@ func TestCommandResumeCompactsLargeConversation(t *testing.T) {
 			Version: board.Version, Name: "Test", Columns: []string{"Backlog"},
 			Director: &board.Director{Mode: board.ModeOperator, ResumeCompactTokens: intPtr(0)},
 		}
-		plan, err := d.commandPlan(harness.Get("claude"), &st, disabledOp, nil)
+		plan, err := d.commandPlan(harness.Get("claude"), &st, disabledOp, nil, "")
 		if err != nil {
 			t.Fatalf("commandPlan: %v", err)
 		}
@@ -541,7 +600,7 @@ func TestCommandResumeCompactsLargeConversation(t *testing.T) {
 	t.Run("agy resume unchanged", func(t *testing.T) {
 		writeTokens(500000)
 		st := State{Agent: "agy", AgyConversationID: agyID}
-		plan, err := d.commandPlan(harness.Get("agy"), &st, operator, nil)
+		plan, err := d.commandPlan(harness.Get("agy"), &st, operator, nil, "")
 		if err != nil {
 			t.Fatalf("commandPlan: %v", err)
 		}

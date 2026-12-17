@@ -66,9 +66,50 @@ var baseTools = []string{
 // for Code Mode. Delegation runs through kanban, not Claude subagents.
 var leanBuiltinTools = []string{"Bash", "Read", "Grep", "Glob", "REPL"}
 
-// leanSettings disables bundled skills while leaving built-in slash commands
-// (/compact, /context) and local hooks intact.
-const leanSettings = `{"disableBundledSkills":true}`
+// leanClaudeSettings builds the --settings JSON for lean mode: bundled skills
+// are disabled, and every plugin enabled in the user's or project's Claude
+// Code settings is turned off. Claude Code's setting sources stay enabled so
+// the user's model, effort, env (auto-memory, 1M context), permissions and
+// autoMode still apply. Missing or unparseable settings files are ignored.
+func leanClaudeSettings(root string) string {
+	plugins := map[string]bool{}
+	paths := []string{}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		paths = append(paths, filepath.Join(home, ".claude", "settings.json"))
+	}
+	if root != "" {
+		paths = append(paths,
+			filepath.Join(root, ".claude", "settings.json"),
+			filepath.Join(root, ".claude", "settings.local.json"),
+		)
+	}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			EnabledPlugins map[string]json.RawMessage `json:"enabledPlugins"`
+		}
+		if json.Unmarshal(data, &doc) != nil {
+			continue
+		}
+		for id, raw := range doc.EnabledPlugins {
+			var enabled bool
+			if json.Unmarshal(raw, &enabled) == nil && enabled {
+				plugins[id] = false
+			}
+		}
+	}
+	out, err := json.Marshal(struct {
+		DisableBundledSkills bool            `json:"disableBundledSkills"`
+		EnabledPlugins       map[string]bool `json:"enabledPlugins"`
+	}{DisableBundledSkills: true, EnabledPlugins: plugins})
+	if err != nil {
+		return `{"disableBundledSkills":true}`
+	}
+	return string(out)
+}
 
 const (
 	startPrompt = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
@@ -214,7 +255,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		h := harness.Get(st.agent())
 		d.findAgy(boardID, &st)
 		projects, dirs := d.projects(ctx, b)
-		plan, err := d.commandPlan(h, &st, fb, projects)
+		plan, err := d.commandPlan(h, &st, fb, projects, root)
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +317,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 // skill ahead of its first prompt. Antigravity approves its own tool calls;
 // the sandbox still lets it write only the board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
-	plan, err := d.commandPlan(h, st, fb, projects)
+	plan, err := d.commandPlan(h, st, fb, projects, "")
 	return plan.argv, err
 }
 
@@ -287,7 +328,7 @@ type commandPlan struct {
 	followUp string
 }
 
-func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board) (commandPlan, error) {
+func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root string) (commandPlan, error) {
 	limits := fb.Limits()
 	skillName := "director"
 	start, resume := startPrompt, ""
@@ -358,18 +399,17 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 	cmd = append(cmd, limits.AllowedTools...)
 	if limits.LeanContextEnabled() {
 		// --strict-mcp-config with no --mcp-config drops user/project MCP
-		// servers, plugin servers and claude.ai connectors. --setting-sources
-		// local keeps .claude/settings.local.json (the SessionStart resume
-		// hook) while dropping user/project settings, so user/project skills
-		// and user-enabled plugins aren't loaded. We do NOT use
-		// --disable-slash-commands: it removes every command, including
-		// /compact and /context, and is not replaced by --bare (skips hooks
-		// and OAuth/keychain auth). --settings disables bundled skills while
-		// keeping built-in commands typable.
+		// servers, plugin servers and claude.ai connectors. --settings turns
+		// off bundled skills and every plugin enabled in the user/project
+		// Claude settings, without dropping those setting sources: the user's
+		// model, effort, env (auto-memory, 1M context), permissions and
+		// autoMode still apply. We do NOT use --disable-slash-commands: it
+		// removes every command, including /compact and /context, nor --bare
+		// (skips hooks and OAuth/keychain auth), nor --setting-sources local
+		// (discards the user's model, env and permission settings).
 		cmd = append(cmd,
 			"--strict-mcp-config",
-			"--setting-sources", "local",
-			"--settings", leanSettings,
+			"--settings", leanClaudeSettings(root),
 			"--tools", strings.Join(leanBuiltinTools, ","),
 		)
 	}
