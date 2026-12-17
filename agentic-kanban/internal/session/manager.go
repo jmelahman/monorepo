@@ -39,6 +39,12 @@ type Manager struct {
 	sbMu      sync.Mutex
 	sandboxes map[int64]*sandbox.Sandbox
 
+	// repoLocks serializes repo-mutating git operations (Sync, Merge and
+	// Land) per repo path, so one operation's reset/abort can't clobber
+	// another's in-flight work.
+	repoMu    sync.Mutex
+	repoLocks map[string]*sync.Mutex
+
 	// containerRunning answers "is this session's sandbox still up?" for
 	// Reconcile. Defaults to the manager's own table; tests swap in a stub
 	// via SetContainerProbe.
@@ -74,6 +80,28 @@ func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 	}
 	m.endPTY = endPTYProcess
 	return m
+}
+
+// LockRepo serializes repo-mutating git operations for repoPath across Sync,
+// Merge and Land. Call the returned unlock function when the operation is
+// done, including its validation and failure cleanup.
+func (m *Manager) LockRepo(repoPath string) func() {
+	key := filepath.Clean(repoPath)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	m.repoMu.Lock()
+	if m.repoLocks == nil {
+		m.repoLocks = map[string]*sync.Mutex{}
+	}
+	mu := m.repoLocks[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		m.repoLocks[key] = mu
+	}
+	m.repoMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 // SetDirect makes sessions run on the host without bwrap, whatever
@@ -822,6 +850,8 @@ func (m *Manager) Sync(ctx context.Context, sessionID int64, strategy string) er
 	if sess.WorktreePath == "" {
 		return errors.New("session has no worktree")
 	}
+	unlock := m.LockRepo(paths.RepoPath)
+	defer unlock()
 	clean, err := git.IsClean(sess.WorktreePath)
 	if err != nil {
 		return fmt.Errorf("check worktree clean: %w", err)
@@ -871,25 +901,13 @@ func (m *Manager) Merge(ctx context.Context, sessionID int64, strategy string) e
 		return err
 	}
 
-	id := git.Identity{Name: board.GitAuthorName, Email: board.GitAuthorEmail}
-	if clean, err := git.IsClean(sess.WorktreePath); err != nil {
-		return fmt.Errorf("check worktree clean: %w", err)
-	} else if !clean {
-		if err := git.AddAll(sess.WorktreePath); err != nil {
-			return fmt.Errorf("stage pending changes: %w", err)
-		}
-		msg := ticket.Title
-		if mc := kanbantoml.Load(paths.RepoPath).Merge; mc != nil && mc.AICommitMessage != nil && *mc.AICommitMessage {
-			h := harness.ForSession(sess.Harness, paths.RepoPath)
-			if generated, err := m.generateCommitMessage(ctx, sess, h, ticket.Title); err == nil {
-				msg = generated
-			} else {
-				log.Printf("merge: ai commit message unavailable, using ticket title: %v", err)
-			}
-		}
-		if err := git.Commit(sess.WorktreePath, msg, id); err != nil {
-			return fmt.Errorf("commit pending changes: %w", err)
-		}
+	unlock := m.LockRepo(paths.RepoPath)
+	defer unlock()
+
+	switch strategy {
+	case "merge-commit", "squash", "rebase":
+	default:
+		return fmt.Errorf("unknown strategy %q (want merge-commit, squash, or rebase)", strategy)
 	}
 	// Tracked files only: this gate exists because MergeSquash/ResetHard can
 	// discard uncommitted work, and neither touches untracked files. An
@@ -910,6 +928,27 @@ func (m *Manager) Merge(ctx context.Context, sessionID int64, strategy string) e
 	baseHead, err := git.CurrentHead(paths.RepoPath, "HEAD")
 	if err != nil {
 		return fmt.Errorf("read base head: %w", err)
+	}
+
+	id := git.Identity{Name: board.GitAuthorName, Email: board.GitAuthorEmail}
+	if clean, err := git.IsClean(sess.WorktreePath); err != nil {
+		return fmt.Errorf("check worktree clean: %w", err)
+	} else if !clean {
+		if err := git.AddAll(sess.WorktreePath); err != nil {
+			return fmt.Errorf("stage pending changes: %w", err)
+		}
+		msg := ticket.Title
+		if mc := kanbantoml.Load(paths.RepoPath).Merge; mc != nil && mc.AICommitMessage != nil && *mc.AICommitMessage {
+			h := harness.ForSession(sess.Harness, paths.RepoPath)
+			if generated, err := m.generateCommitMessage(ctx, sess, h, ticket.Title); err == nil {
+				msg = generated
+			} else {
+				log.Printf("merge: ai commit message unavailable, using ticket title: %v", err)
+			}
+		}
+		if err := git.Commit(sess.WorktreePath, msg, id); err != nil {
+			return fmt.Errorf("commit pending changes: %w", err)
+		}
 	}
 
 	switch strategy {
@@ -933,8 +972,6 @@ func (m *Manager) Merge(ctx context.Context, sessionID int64, strategy string) e
 		if err := git.MergeFFOnly(paths.RepoPath, sess.BranchName); err != nil {
 			return fmt.Errorf("fast-forward aborted: %w", err)
 		}
-	default:
-		return fmt.Errorf("unknown strategy %q (want merge-commit, squash, or rebase)", strategy)
 	}
 	return nil
 }
