@@ -346,6 +346,13 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	root := mux
 
+	// Every request inherits this context, so cancelling it on shutdown ends
+	// the long-lived SSE streams and activity long-polls that Shutdown would
+	// otherwise wait out. Mirrors runWeb.
+	// See REGRESSIONS.md: "Server shutdown cancels request contexts first".
+	baseCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+
 	pollerCtx, pollerCancel := context.WithCancel(context.Background())
 	defer pollerCancel()
 	go github.NewPoller(store, bus, 30*time.Second).Start(pollerCtx)
@@ -362,6 +369,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		addr,
 		recoverPanics(reporter, logRequests(compressResponses(root))),
 		protocols,
+		baseCtx,
 	)
 
 	warnNonLoopback(addr)
@@ -383,6 +391,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		log.Println("restarting server to load newly deployed binary")
 	}
 
+	cancelRequests()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
@@ -394,7 +403,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	return nil
 }
 
-func newServeHTTPServer(addr string, handler http.Handler, protocols *http.Protocols) *http.Server {
+func newServeHTTPServer(addr string, handler http.Handler, protocols *http.Protocols, baseCtx context.Context) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
@@ -402,6 +411,7 @@ func newServeHTTPServer(addr string, handler http.Handler, protocols *http.Proto
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 	}
 }
 

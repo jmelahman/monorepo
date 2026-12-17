@@ -268,6 +268,55 @@ func TestWebProxiedWebSocketSurvivesReadTimeout(t *testing.T) {
 	}
 }
 
+// Open SSE streams and activity long-polls only end when their request
+// context is cancelled. Serve must cancel the BaseContext before Shutdown,
+// or Shutdown waits out its 10s timeout.
+func TestServeShutdownCancelsOpenStreams(t *testing.T) {
+	baseCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+
+	started := make(chan struct{})
+	stream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: ready\ndata: {}\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		close(started)
+		<-r.Context().Done()
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	srv := newServeHTTPServer(addr, stream, nil, baseCtx)
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	resp, err := http.Get("http://" + addr + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	<-started
+
+	cancelRequests()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Shutdown(ctx) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Shutdown with open stream: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Shutdown blocked on an open stream after BaseContext cancellation")
+	}
+}
+
 // A terminal-style WebSocket through the real serve handler stack (including
 // the status recorder and gzip writer hijack delegates) must also survive a
 // shortened ReadTimeout: gorilla clears the hijacked conn's deadline.
@@ -299,7 +348,7 @@ func TestServeWebSocketSurvivesReadTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := ln.Addr().String()
-	srv := newServeHTTPServer(addr, logRequests(compressResponses(echo)), nil)
+	srv := newServeHTTPServer(addr, logRequests(compressResponses(echo)), nil, context.Background())
 	if srv.ReadTimeout != readTimeout {
 		t.Fatalf("serve server ReadTimeout = %v, want %v", srv.ReadTimeout, readTimeout)
 	}

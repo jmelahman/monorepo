@@ -103,6 +103,15 @@ is internal and kept out of the published `docs/` site.
 - Reset a stopped agent's status with `ResetSessionActivity`, not
   `PATCH …/status` (which fires `session.idle` hooks).
 
+### Server shutdown cancels request contexts first
+
+- `serve` and `web` servers give every request a cancellable `BaseContext`.
+  Cancel it before `srv.Shutdown`: open `/api/events` SSE streams and 5-minute
+  `/wait` long-polls only end on request-context cancellation, so otherwise
+  Shutdown waits out its 10s timeout and a self-deploy returns an error
+  instead of exit 75 (`restartError`), so systemd won't restart with the new
+  binary.
+
 ### Per-origin SSE streams starve the WebSocket pool
 
 - Never open a per-board `EventSource`. Use `subscribeBoard` /

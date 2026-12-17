@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -164,6 +165,68 @@ func readWSUntil(t *testing.T, conn *websocket.Conn, substr string) string {
 		if strings.Contains(buf.String(), substr) {
 			return buf.String()
 		}
+	}
+}
+
+func TestServerShutdownWithOpenEventStreams(t *testing.T) {
+	binDir := t.TempDir()
+	kanbanBin := filepath.Join(binDir, "kanban")
+	build := exec.Command("go", "build", "-o", kanbanBin, "../..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build kanban: %v\n%s", err, string(out))
+	}
+
+	dataDir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	addr := freeLoopbackAddr(t)
+	baseURL := "http://" + addr
+	env := cleanServerEnv("KANBAN_CONFIG="+cfgPath, "KANBAN_BOARD_COMMIT=0")
+	srv := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+
+	var board struct {
+		ID int64 `json:"id"`
+	}
+	apiJSON(t, baseURL+"/api/boards", map[string]any{"name": "Shutdown Test", "mount_path": t.TempDir()}, &board)
+
+	// Keep one SSE stream and one 5-minute activity long-poll open while the
+	// server receives SIGTERM. Both observe r.Context cancellation.
+	eventsResp, err := http.Get(fmt.Sprintf("%s/api/events?boards=%d", baseURL, board.ID))
+	if err != nil {
+		t.Fatalf("open events stream: %v", err)
+	}
+	defer eventsResp.Body.Close()
+	line, err := bufio.NewReader(eventsResp.Body).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "event: ready") {
+		t.Fatalf("read events stream ready: %q, %v", line, err)
+	}
+
+	waitResp := make(chan *http.Response, 1)
+	go func() {
+		resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/wait?consumer=test&timeout=5m", baseURL, board.ID))
+		if err != nil {
+			waitResp <- nil
+			return
+		}
+		waitResp <- resp
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	if err := srv.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("signal server: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("server exited with %v, want clean exit", err)
+		}
+	case <-time.After(3 * time.Second):
+		_ = srv.Process.Kill()
+		t.Fatal("server did not shut down promptly with open streams")
+	}
+	if resp := <-waitResp; resp != nil {
+		resp.Body.Close()
 	}
 }
 
