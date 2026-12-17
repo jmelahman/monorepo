@@ -30,6 +30,11 @@ export function useBoardSubscription(
         ) {
           qc.invalidateQueries({ queryKey: queryKeys.archived(boardId) });
         }
+        if (type === "board_updated") {
+          qc.invalidateQueries({ queryKey: queryKeys.boards });
+          qc.invalidateQueries({ queryKey: queryKeys.progress(boardId) });
+          qc.invalidateQueries({ queryKey: ["fileTicket", boardId] });
+        }
         if (type === "ticket_updated" || type === "ticket_created") {
           const t = data as Ticket | null;
           if (t?.slug) {
@@ -47,7 +52,7 @@ export function useBoardSubscription(
 // straight to the entity stores (no cascade). Structural changes — anything
 // that adds, removes, or reorders ticket-ids in a column — invalidate the
 // boardStructure query so it refetches and rebuilds the index.
-function applyBoardEvent(
+export function applyBoardEvent(
   boardId: number,
   type: string,
   data: unknown,
@@ -69,6 +74,13 @@ function applyBoardEvent(
     }
     case "ticket_archived":
     case "ticket_deleted": {
+      invalidateStructure();
+      return;
+    }
+    case "board_updated": {
+      // External .board/ edits can rename/reorder/remove columns or change
+      // the board itself; refetch the structural query (and boards list /
+      // file-backed views handled by the subscriber).
       invalidateStructure();
       return;
     }

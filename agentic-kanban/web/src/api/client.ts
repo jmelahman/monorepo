@@ -843,7 +843,7 @@ export async function postError(p: {
 
 // Event types fanned out from the backend bus. Kept in sync with the
 // handlers in internal/api/handlers.go that call h.bus.Publish.
-const BOARD_EVENT_TYPES = [
+export const BOARD_EVENT_TYPES = [
   "ticket_created",
   "ticket_updated",
   "ticket_moved",
@@ -851,6 +851,7 @@ const BOARD_EVENT_TYPES = [
   "ticket_unarchived",
   "ticket_deleted",
   "session_updated",
+  "board_updated",
   "ready",
 ] as const;
 
