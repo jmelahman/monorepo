@@ -69,30 +69,6 @@ window.background,
   min-height: 46px;
 }
 
-.top-tab {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.8px;
-  padding: 14px 0 12px 0;
-  min-height: 0;
-  min-width: 0;
-  background-color: transparent;
-  background-image: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: #a1a1aa;
-}
-
-.top-tab:hover {
-  color: #ffffff;
-  background-color: transparent;
-}
-
-.top-tab.active {
-  color: @studio_accent;
-  border-bottom-color: @studio_accent;
-}
-
 .top-bar-btn {
   font-size: 14px;
   padding: 4px 0;
@@ -298,62 +274,37 @@ window.background,
   background-color: transparent;
 }
 
-.driver-chip {
-  background-color: transparent;
-  background-image: none;
-  border: 0;
-  padding: 0;
-  min-height: 0;
-  min-width: 0;
-}
-
-.driver-chip > button {
-  font-size: 14px;
-  color: #ffffff;
-  background-color: transparent;
-  background-image: none;
-  border: 1px solid #4a4a4a;
-  padding: 3px 8px;
-  min-height: 0;
-  min-width: 0;
-}
-
-.driver-chip > button:hover {
-  background-color: #161616;
-  border-color: @studio_accent;
-}
-
 button:focus-visible {
   outline: 2px solid @studio_accent;
   outline-offset: 2px;
 }
 
-/* Main section switch (top bar) */
-.view-toggle {
+/* Shared underline tab strips: top nav, Board/Ticket, pane tabs, Settings */
+.tab-strip {
   border: 0;
 }
 
-.view-toggle-btn {
+.tab {
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0.8px;
-  color: #8a8a93;
+  color: #a1a1aa;
   background-color: transparent;
   background-image: none;
   border: 0;
   border-bottom: 2px solid transparent;
-  padding: 4px 10px;
+  padding: 8px 10px 6px 10px;
   min-height: 0;
   min-width: 0;
 }
 
-.view-toggle-btn:hover {
+.tab:hover {
   color: #ffffff;
   background-color: transparent;
   border-bottom-color: alpha(@studio_accent, 0.35);
 }
 
-.view-toggle-btn.active {
+.tab.active {
   color: @studio_accent;
   background-color: transparent;
   border-bottom-color: @studio_accent;
@@ -434,30 +385,6 @@ button:focus-visible {
 .pane-header-director .section-label-white,
 .pane-director-strip .section-label-white {
   color: @studio_accent;
-}
-
-.director-tab {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.8px;
-  padding: 8px 0 5px 0;
-  min-height: 0;
-  min-width: 0;
-  background-color: transparent;
-  background-image: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: #a1a1aa;
-}
-
-.director-tab:hover {
-  color: #ffffff;
-  background-color: transparent;
-}
-
-.director-tab.active {
-  color: @studio_accent;
-  border-bottom-color: @studio_accent;
 }
 
 /* Board view */
@@ -566,7 +493,9 @@ button:focus-visible {
   border-bottom-color: @studio_accent;
 }
 
-.overview-filter-dropdown > button {
+/* Shared flat, underline dropdowns and pickers (project filter, camera,
+   terminal source, lab params, director harness chip) */
+.studio-dropdown > button {
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0.8px;
@@ -580,30 +509,32 @@ button:focus-visible {
   min-width: 0;
 }
 
-.overview-filter-dropdown > button:hover {
+.studio-dropdown > button:hover {
   color: @studio_accent;
   background-color: transparent;
   border-bottom-color: alpha(@studio_accent, 0.45);
 }
 
-.overview-filter-dropdown > button:checked {
+.studio-dropdown > button:checked,
+.studio-dropdown > button:active {
   color: @studio_accent;
   background-color: transparent;
   border-bottom-color: @studio_accent;
 }
 
-.overview-filter-dropdown > button image {
+.studio-dropdown > button image {
   color: #8a8a93;
   -gtk-icon-size: 12px;
   margin-left: 6px;
 }
 
-.overview-filter-dropdown > button:hover image,
-.overview-filter-dropdown > button:checked image {
+.studio-dropdown > button:hover image,
+.studio-dropdown > button:checked image,
+.studio-dropdown > button:active image {
   color: @studio_accent;
 }
 
-dropdown.overview-filter-dropdown popover > contents {
+.studio-dropdown popover > contents {
   background-color: #0a0a0a;
   color: #ffffff;
   font-size: 14px;
@@ -611,7 +542,7 @@ dropdown.overview-filter-dropdown popover > contents {
   padding: 4px 0;
 }
 
-dropdown.overview-filter-dropdown popover row {
+.studio-dropdown popover row {
   font-size: 14px;
   color: #a1a1aa;
   background-color: transparent;
@@ -619,13 +550,13 @@ dropdown.overview-filter-dropdown popover row {
   padding: 7px 12px;
 }
 
-dropdown.overview-filter-dropdown popover row:hover {
+.studio-dropdown popover row:hover {
   background-color: alpha(@studio_accent, 0.12);
   color: @studio_accent;
   border-left-color: @studio_accent;
 }
 
-dropdown.overview-filter-dropdown popover row:selected {
+.studio-dropdown popover row:selected {
   background-color: alpha(@studio_accent, 0.16);
   color: @studio_accent;
   border-left-color: @studio_accent;
@@ -728,30 +659,6 @@ dropdown.overview-filter-dropdown popover row:selected {
   background-color: #000000;
   border-bottom: 1px solid #262626;
   padding: 0 20px;
-}
-
-.ticket-tab {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.8px;
-  padding: 12px 0 9px 0;
-  min-height: 0;
-  min-width: 0;
-  background-color: transparent;
-  background-image: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: #a1a1aa;
-}
-
-.ticket-tab:hover {
-  color: #ffffff;
-  background-color: transparent;
-}
-
-.ticket-tab.active {
-  color: @studio_accent;
-  border-bottom-color: @studio_accent;
 }
 
 .ticket-agent-bar {
@@ -986,35 +893,6 @@ separator {
   font-size: 22px;
   font-weight: 500;
   color: #ffffff;
-}
-
-/* Settings overlay: flat tab strip (active tab in the accent colour) */
-.settings-tabs {
-  border-bottom: 1px solid #262626;
-}
-
-.settings-tab {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.8px;
-  padding: 8px 0 7px 0;
-  min-height: 0;
-  min-width: 0;
-  background-color: transparent;
-  background-image: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: #a1a1aa;
-}
-
-.settings-tab:hover {
-  color: #ffffff;
-  background-color: transparent;
-}
-
-.settings-tab.active {
-  color: @studio_accent;
-  border-bottom-color: @studio_accent;
 }
 
 .settings-choice-row > flowboxchild {

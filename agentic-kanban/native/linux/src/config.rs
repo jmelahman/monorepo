@@ -13,8 +13,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub server_url: Option<String>,
     #[serde(default)]
-    pub chosen_director_board_id: Option<i64>,
-    #[serde(default)]
     pub terminal: TerminalSettings,
     #[serde(default)]
     pub accent: Accent,
@@ -117,7 +115,6 @@ mod tests {
         let path = dir.join("native.toml");
         let cfg = AppConfig {
             server_url: Some(SUGGESTED_LOCAL_URL.to_string()),
-            chosen_director_board_id: Some(42),
             terminal: TerminalSettings {
                 foreground: Some("#ff0000".to_string()),
                 ..Default::default()

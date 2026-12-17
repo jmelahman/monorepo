@@ -1,5 +1,6 @@
 use crate::api::{attachment_path, job_output_path, Job, Lab, LabParam, ProgressStill};
 use crate::protocol::{project_boards_for, project_label};
+use crate::ui::widgets::studio_dropdown;
 use crate::ui::{clear_box, LabListItemKey, StudioWindow, TopView};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -797,8 +798,7 @@ impl StudioWindow {
                         .build(),
                 );
                 let opt_refs: Vec<&str> = param.options.iter().map(String::as_str).collect();
-                let dd = gtk4::DropDown::from_strings(&opt_refs);
-                dd.add_css_class("overview-filter-dropdown");
+                let dd = studio_dropdown(&opt_refs);
                 if let Some(cur_str) = current.and_then(Value::as_str) {
                     if let Some(idx) = param.options.iter().position(|o| o == cur_str) {
                         dd.set_selected(idx as u32);

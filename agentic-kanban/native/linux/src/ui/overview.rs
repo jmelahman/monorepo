@@ -1,5 +1,5 @@
 use crate::api::{Board, Column, Session, Ticket};
-use crate::protocol::{director_boards, project_boards_for, project_label};
+use crate::protocol::{project_boards_for, project_label};
 use crate::ui::{
     clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
     SelectedTicket, StudioWindow,
@@ -222,30 +222,7 @@ pub fn build_overview_pane() -> OverviewWidgets {
 impl StudioWindow {
     pub(super) fn sync_dropdowns(&self) {
         let st = self.state.borrow();
-        let dirs = director_boards(&st.boards);
         let projects = project_boards_for(&st.boards, st.director_board.as_ref());
-
-        // Director selector dropdown (inside driver chip popover)
-        *self.updating_director_dropdown.borrow_mut() = true;
-        let dir_names: Vec<String> = if dirs.is_empty() {
-            vec!["No board".to_string()]
-        } else {
-            dirs.iter().map(|b| b.name.clone()).collect()
-        };
-        let dir_ids: Vec<i64> = dirs.iter().map(|b| b.id).collect();
-        let selected_dir_idx = st
-            .director_board
-            .as_ref()
-            .and_then(|d| dir_ids.iter().position(|&id| id == d.id))
-            .unwrap_or(0);
-        *self.director_board_ids.borrow_mut() = dir_ids;
-        sync_dropdown_model(
-            &self.director.board_dropdown,
-            &self.director_board_labels,
-            dir_names,
-            selected_dir_idx as u32,
-        );
-        *self.updating_director_dropdown.borrow_mut() = false;
 
         // Project filter dropdown (top bar; shared by Board and Ticket views)
         *self.updating_filter.borrow_mut() = true;

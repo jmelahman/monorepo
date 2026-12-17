@@ -2,6 +2,7 @@
 //! their colors and font from, plus per-user overrides. Changes apply live
 //! and are saved under `[terminal]` in `native.toml`.
 
+use super::widgets::studio_dropdown_with_model;
 use super::StudioWindow;
 use crate::term_theme::{self, ConfigLocations, Rgb, TerminalSettings, TerminalSource};
 use crate::theme::Accent;
@@ -121,11 +122,7 @@ impl StudioWindow {
             })
             .collect();
         let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let source_dd = gtk4::DropDown::builder()
-            .model(&gtk4::StringList::new(&label_refs))
-            .css_classes(["overview-filter-dropdown"])
-            .valign(gtk4::Align::Center)
-            .build();
+        let source_dd = studio_dropdown_with_model(&gtk4::StringList::new(&label_refs));
         let selected = settings.source.unwrap_or(resolved.source);
         source_dd.set_selected(sources.iter().position(|s| *s == selected).unwrap_or(0) as u32);
         container.append(&row("Colors and font from", &source_dd));

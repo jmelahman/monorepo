@@ -1,4 +1,5 @@
 use crate::config::{SUGGESTED_LOCAL_URL, SUGGESTED_TAILNET_URL};
+use crate::ui::widgets::{set_active, underline_tabs};
 use gtk4::prelude::*;
 use std::cell::Cell;
 
@@ -292,13 +293,13 @@ impl SettingsOverlay {
     /// moves focus to the first field of that page.
     pub fn show_tab(&self, tab: SettingsTab, focus: bool) {
         self.active_tab.set(tab);
-        for (t, btn) in &self.tab_buttons {
-            if *t == tab {
-                btn.add_css_class("active");
-            } else {
-                btn.remove_css_class("active");
-            }
-        }
+        let active = self.tab_buttons.iter().position(|(t, _)| *t == tab);
+        let buttons: Vec<gtk4::Button> = self
+            .tab_buttons
+            .iter()
+            .map(|(_, btn)| btn.clone())
+            .collect();
+        set_active(&buttons, active);
         for (t, page) in &self.pages {
             page.set_visible(*t == tab);
         }
@@ -369,25 +370,17 @@ pub fn build_settings_overlay() -> SettingsOverlay {
     hdr.append(&title);
     hdr.append(&close_btn);
 
-    let tabs_bar = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(22)
-        .css_classes(["settings-tabs"])
-        .build();
+    let (tabs_bar, tab_btns) = underline_tabs(SettingsTab::ALL.map(SettingsTab::label));
     let mut tab_buttons = Vec::with_capacity(SettingsTab::ALL.len());
-    for tab in SettingsTab::ALL {
-        let mut classes = vec!["settings-tab"];
-        if tab == SettingsTab::Server {
-            classes.push("active");
-        }
-        let btn = gtk4::Button::builder()
-            .label(tab.label())
-            .tooltip_text(format!("Settings: {}", tab.label().to_lowercase()))
-            .css_classes(classes)
-            .build();
-        tabs_bar.append(&btn);
+    for (tab, btn) in SettingsTab::ALL.into_iter().zip(tab_btns) {
+        btn.set_tooltip_text(Some(&format!("Settings: {}", tab.label().to_lowercase())));
         tab_buttons.push((tab, btn));
     }
+    let active = tab_buttons
+        .iter()
+        .position(|(t, _)| *t == SettingsTab::Server);
+    let buttons: Vec<gtk4::Button> = tab_buttons.iter().map(|(_, b)| b.clone()).collect();
+    set_active(&buttons, active);
 
     let url_label = gtk4::Label::builder()
         .label("SERVER URL")

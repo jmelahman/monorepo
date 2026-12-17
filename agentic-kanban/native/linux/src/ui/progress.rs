@@ -1,5 +1,6 @@
 use crate::api::{attachment_path, ProgressStill};
 use crate::protocol::project_boards_for;
+use crate::ui::widgets::studio_dropdown;
 use crate::ui::{sync_dropdown_model, ProgressThumbKey, StudioWindow, TopView};
 use gtk4::prelude::*;
 use std::collections::HashMap;
@@ -185,9 +186,7 @@ pub fn build_progress_page() -> ProgressWidgets {
 
     let header_spacer = gtk4::Box::builder().hexpand(true).build();
 
-    let camera_dropdown = gtk4::DropDown::from_strings(&["All cameras"]);
-    camera_dropdown.add_css_class("overview-filter-dropdown");
-    camera_dropdown.set_valign(gtk4::Align::Center);
+    let camera_dropdown = studio_dropdown(&["All cameras"]);
     camera_dropdown.set_tooltip_text(Some("Choose camera"));
     camera_dropdown.set_visible(false);
 

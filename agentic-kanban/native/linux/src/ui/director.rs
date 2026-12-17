@@ -1,6 +1,7 @@
 use crate::api::DirectorStatus;
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::director_prefs::DRIVERS;
+use crate::ui::widgets::{set_active, style_dropdown, underline_tabs};
 use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -29,11 +30,9 @@ pub struct DirectorWidgets {
     pub driver_chip_label: gtk4::Label,
     pub fullscreen_btn: gtk4::Button,
     pub hide_btn: gtk4::Button,
-    pub board_dropdown: gtk4::DropDown,
     pub harness_current_label: gtk4::Label,
     pub harness_btns: Vec<gtk4::Button>,
     pub popover_error_label: gtk4::Label,
-    pub status_label: gtk4::Label,
     pub workers_label: gtk4::Label,
     pub start_btn: gtk4::Button,
     pub pause_btn: gtk4::Button,
@@ -164,32 +163,15 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .css_classes(["pane-header", "pane-header-director"])
         .build();
 
-    let tabs_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(16)
-        .valign(gtk4::Align::Center)
-        .build();
-    let director_tab = |label: &str, tip: &str, active: bool| {
-        let mut classes = vec!["director-tab"];
-        if active {
-            classes.push("active");
-        }
-        gtk4::Button::builder()
-            .label(label)
-            .tooltip_text(tip)
-            .css_classes(classes)
-            .build()
-    };
-    let tab_director_btn = director_tab(
-        "DIRECTOR",
-        "The director's terminal: type to talk to it",
-        true,
+    let (tabs_box, [tab_director_btn, tab_terminal_btn]) = underline_tabs(["DIRECTOR", "TERMINAL"]);
+    tab_director_btn.set_tooltip_text(Some("The director's terminal: type to talk to it"));
+    tab_terminal_btn.set_tooltip_text(Some("A shell at the board's checkout"));
+    set_active(
+        &[tab_director_btn.clone(), tab_terminal_btn.clone()],
+        Some(0),
     );
-    let tab_terminal_btn = director_tab("TERMINAL", "A shell at the board's checkout", false);
-    tabs_box.append(&tab_director_btn);
-    tabs_box.append(&tab_terminal_btn);
 
-    // Driver chip popover holds director controls (board selector, harness switch, status, start/pause)
+    // Driver chip popover holds director controls (harness switch, workers, start/pause)
     let popover_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
@@ -199,14 +181,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .margin_end(6)
         .width_request(260)
         .build();
-
-    let board_hdr = gtk4::Label::builder()
-        .label("BOARD")
-        .css_classes(["mono-tag"])
-        .halign(gtk4::Align::Start)
-        .build();
-    let board_dropdown = gtk4::DropDown::from_strings(&["No board"]);
-    board_dropdown.add_css_class("overview-filter-dropdown");
 
     let harness_hdr_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -245,23 +219,12 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         })
         .collect();
 
-    let status_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    let status_label = gtk4::Label::builder()
-        .label("Stopped")
-        .css_classes(["mono-tag"])
-        .halign(gtk4::Align::Start)
-        .hexpand(true)
-        .build();
     let workers_label = gtk4::Label::builder()
         .label("")
         .css_classes(["mono-tag"])
+        .halign(gtk4::Align::Start)
         .visible(false)
         .build();
-    status_row.append(&status_label);
-    status_row.append(&workers_label);
 
     let actions_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -289,11 +252,9 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .visible(false)
         .build();
 
-    popover_box.append(&board_hdr);
-    popover_box.append(&board_dropdown);
     popover_box.append(&harness_hdr_row);
     popover_box.append(&harness_row);
-    popover_box.append(&status_row);
+    popover_box.append(&workers_label);
     popover_box.append(&actions_row);
     popover_box.append(&popover_error_label);
 
@@ -304,7 +265,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
 
     let driver_chip_label = gtk4::Label::builder()
         .label("Antigravity ▾")
-        .css_classes(["mono", "text-primary"])
+        .css_classes(["mono"])
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .max_width_chars(18)
         .xalign(0.0)
@@ -313,10 +274,10 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     let driver_chip_btn = gtk4::MenuButton::builder()
         .child(&driver_chip_label)
         .popover(&driver_popover)
-        .css_classes(["driver-chip"])
         .valign(gtk4::Align::Center)
-        .tooltip_text("Director controls and board")
+        .tooltip_text("Director controls")
         .build();
+    style_dropdown(&driver_chip_btn);
 
     let header_state_label = gtk4::Label::builder()
         .label("Stopped")
@@ -463,11 +424,9 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         driver_chip_label,
         fullscreen_btn,
         hide_btn,
-        board_dropdown,
         harness_current_label,
         harness_btns,
         popover_error_label,
-        status_label,
         workers_label,
         start_btn,
         pause_btn,
@@ -591,16 +550,16 @@ impl StudioWindow {
     }
 
     fn set_director_tab_active(&self, tab: DirectorTab) {
-        for (btn, t) in [
-            (&self.director.tab_director_btn, DirectorTab::Director),
-            (&self.director.tab_terminal_btn, DirectorTab::Terminal),
-        ] {
-            if t == tab {
-                btn.add_css_class("active");
-            } else {
-                btn.remove_css_class("active");
-            }
-        }
+        set_active(
+            &[
+                self.director.tab_director_btn.clone(),
+                self.director.tab_terminal_btn.clone(),
+            ],
+            Some(match tab {
+                DirectorTab::Director => 0,
+                DirectorTab::Terminal => 1,
+            }),
+        );
     }
 
     pub(super) fn render_director(self: &Rc<Self>) {
@@ -644,26 +603,17 @@ impl StudioWindow {
             btn.set_sensitive(connected && !busy);
         }
 
-        // Status + controls inside popover
+        // Controls inside popover
         if running {
-            self.director
-                .status_label
-                .set_text(if busy { "Pausing…" } else { "Running" });
             self.director.start_btn.set_visible(false);
             self.director.pause_btn.set_visible(true);
             self.director.pause_btn.set_sensitive(!busy);
         } else if paused {
-            self.director
-                .status_label
-                .set_text(if busy { "Starting…" } else { "Paused" });
             self.director.start_btn.set_label("Resume");
             self.director.start_btn.set_visible(true);
             self.director.start_btn.set_sensitive(!busy);
             self.director.pause_btn.set_visible(false);
         } else {
-            self.director
-                .status_label
-                .set_text(if busy { "Starting…" } else { "Stopped" });
             self.director.start_btn.set_label("Start");
             self.director.start_btn.set_visible(true);
             self.director.start_btn.set_sensitive(!busy);

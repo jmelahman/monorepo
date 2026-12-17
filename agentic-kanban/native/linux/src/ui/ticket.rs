@@ -6,6 +6,7 @@ use crate::ticket_view::{
     pick_stills, session_is_live, short_time, status_text, DiffLine, DiffLineKind, Still,
     TaskStateTone,
 };
+use crate::ui::widgets::{set_active, underline_tabs};
 use crate::ui::{
     clear_box, close_ticket_state, select_ticket_state, MainView, SelectedTicket, StudioWindow,
     TicketDiffKey, TicketDiffState, TicketInfoKey, TicketTab, TicketTasksData, TicketTasksKey,
@@ -154,29 +155,14 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     header.append(&close_btn);
 
     // Ticket tabs bar
-    let tabs_bar = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(20)
-        .css_classes(["ticket-tabs-bar"])
-        .build();
-
-    let tab = |label: &str, tip: &str| {
-        gtk4::Button::builder()
-            .label(label)
-            .tooltip_text(tip)
-            .css_classes(["ticket-tab"])
-            .build()
-    };
-    let tab_agent_btn = tab("AGENT", "The worker's terminal: type to talk to it");
-    let tab_terminal_btn = tab("TERMINAL", "A shell in the ticket's worktree");
-    let tab_diff_btn = tab("DIFF", "Unified diff of the ticket branch against base");
-    let tab_tasks_btn = tab("TASKS", "Ticket jobs, task runs, and checks");
-    let tab_info_btn = tab("INFO", "Stills, status and what changed");
-    tabs_bar.append(&tab_agent_btn);
-    tabs_bar.append(&tab_terminal_btn);
-    tabs_bar.append(&tab_diff_btn);
-    tabs_bar.append(&tab_tasks_btn);
-    tabs_bar.append(&tab_info_btn);
+    let (tabs_bar, [tab_agent_btn, tab_terminal_btn, tab_diff_btn, tab_tasks_btn, tab_info_btn]) =
+        underline_tabs(["AGENT", "TERMINAL", "DIFF", "TASKS", "INFO"]);
+    tabs_bar.add_css_class("ticket-tabs-bar");
+    tab_agent_btn.set_tooltip_text(Some("The worker's terminal: type to talk to it"));
+    tab_terminal_btn.set_tooltip_text(Some("A shell in the ticket's worktree"));
+    tab_diff_btn.set_tooltip_text(Some("Unified diff of the ticket branch against base"));
+    tab_tasks_btn.set_tooltip_text(Some("Ticket jobs, task runs, and checks"));
+    tab_info_btn.set_tooltip_text(Some("Stills, status and what changed"));
 
     // Agent tab: "driver · worktree" over the worker's terminal.
     let agent_box = gtk4::Box::builder()
@@ -577,19 +563,23 @@ impl StudioWindow {
     }
 
     fn set_ticket_tab_active(&self, tab: TicketTab) {
-        for (btn, t) in [
-            (&self.ticket.tab_agent_btn, TicketTab::Agent),
-            (&self.ticket.tab_terminal_btn, TicketTab::Terminal),
-            (&self.ticket.tab_diff_btn, TicketTab::Diff),
-            (&self.ticket.tab_tasks_btn, TicketTab::Tasks),
-            (&self.ticket.tab_info_btn, TicketTab::Info),
-        ] {
-            if t == tab {
-                btn.add_css_class("active");
-            } else {
-                btn.remove_css_class("active");
-            }
-        }
+        let active = match tab {
+            TicketTab::Agent => 0,
+            TicketTab::Terminal => 1,
+            TicketTab::Diff => 2,
+            TicketTab::Tasks => 3,
+            TicketTab::Info => 4,
+        };
+        set_active(
+            &[
+                self.ticket.tab_agent_btn.clone(),
+                self.ticket.tab_terminal_btn.clone(),
+                self.ticket.tab_diff_btn.clone(),
+                self.ticket.tab_tasks_btn.clone(),
+                self.ticket.tab_info_btn.clone(),
+            ],
+            Some(active),
+        );
     }
 
     pub(super) fn sync_ticket_view(&self, focus_terminal: bool) {

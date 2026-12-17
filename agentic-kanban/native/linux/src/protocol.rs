@@ -115,7 +115,6 @@ impl SseParser {
 /// Minimal board metadata trait/struct helpers for director & project grouping,
 /// matching `web/src/components/studioHelpers.ts`.
 pub trait BoardGrouping {
-    fn id(&self) -> i64;
     fn name(&self) -> &str;
     fn repo_path(&self) -> &str;
     fn project_dir(&self) -> &str;
@@ -140,17 +139,8 @@ pub fn director_boards<T: BoardGrouping + Clone>(boards: &[T]) -> Vec<T> {
         .collect()
 }
 
-/// Picks whose director the studio talks to: the chosen board, else a repo-root board,
-/// else the first board.
-pub fn pick_director_board<T: BoardGrouping + Clone>(
-    directors: &[T],
-    chosen_id: Option<i64>,
-) -> Option<T> {
-    if let Some(id) = chosen_id {
-        if let Some(found) = directors.iter().find(|b| b.id() == id) {
-            return Some(found.clone());
-        }
-    }
+/// Picks the director board automatically: a repo-root board, else the first board.
+pub fn pick_director_board<T: BoardGrouping + Clone>(directors: &[T]) -> Option<T> {
     directors
         .iter()
         .find(|b| b.project_dir().is_empty())
@@ -265,9 +255,6 @@ mod tests {
     }
 
     impl BoardGrouping for TestBoard {
-        fn id(&self) -> i64 {
-            self.id
-        }
         fn name(&self) -> &str {
             &self.name
         }
@@ -305,7 +292,7 @@ mod tests {
         assert_eq!(dirs.len(), 1);
         assert_eq!(dirs[0].id, 1);
 
-        let picked = pick_director_board(&dirs, None).unwrap();
+        let picked = pick_director_board(&dirs).unwrap();
         assert_eq!(picked.id, 1);
 
         let projects = project_boards_for(&boards, Some(&picked));

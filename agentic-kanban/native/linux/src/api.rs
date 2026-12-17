@@ -76,9 +76,6 @@ pub struct Board {
 }
 
 impl BoardGrouping for Board {
-    fn id(&self) -> i64 {
-        self.id
-    }
     fn name(&self) -> &str {
         &self.name
     }
@@ -330,6 +327,28 @@ impl QueueSummary {
                 }
             }
             _ => format!("○ IDLE · READY {}", self.ready_count),
+        }
+    }
+
+    pub fn compact_chip_label(&self) -> String {
+        let slots = self.slots.max(1);
+        match self.state.as_str() {
+            "running" => {
+                let reviewing = self.reviewing_workers.max(0);
+                if self.running_workers == 0 && reviewing > 0 {
+                    format!(
+                        "● REVIEWING {}/{} · R{}",
+                        reviewing, slots, self.ready_count
+                    )
+                } else {
+                    format!(
+                        "● {}/{} · R{}",
+                        self.running_workers, slots, self.ready_count
+                    )
+                }
+            }
+            "stalled" => format!("● STALLED · R{}", self.ready_count),
+            _ => format!("○ IDLE · R{}", self.ready_count),
         }
     }
 
@@ -2021,6 +2040,7 @@ mod tests {
         )
         .expect("parse running queue");
         assert_eq!(running.chip_label(), "● RUNNING 2/2 · READY 7");
+        assert_eq!(running.compact_chip_label(), "● 2/2 · R7");
         assert_eq!(running.chip_css_class(), "queue-running");
 
         let running_waiting = QueueSummary {
@@ -2032,6 +2052,7 @@ mod tests {
             running_waiting.chip_label(),
             "● RUNNING 1/2 · 1 WAITING · READY 7"
         );
+        assert_eq!(running_waiting.compact_chip_label(), "● 1/2 · R7");
 
         let stalled: QueueSummary = serde_json::from_str(
             r#"{
@@ -2048,6 +2069,7 @@ mod tests {
             stalled.chip_label(),
             "● STALLED · director not running · READY 9"
         );
+        assert_eq!(stalled.compact_chip_label(), "● STALLED · R9");
         assert_eq!(stalled.chip_css_class(), "queue-stalled-critical");
 
         let stalled_worker = QueueSummary {
@@ -2083,6 +2105,7 @@ mod tests {
         )
         .expect("parse idle queue");
         assert_eq!(idle.chip_label(), "○ IDLE · READY 0");
+        assert_eq!(idle.compact_chip_label(), "○ IDLE · R0");
         assert_eq!(idle.chip_css_class(), "queue-idle");
     }
 
@@ -2458,6 +2481,7 @@ mod tests {
         )
         .expect("parse reviewing queue");
         assert_eq!(q.chip_label(), "● REVIEWING 1/2 · READY 0");
+        assert_eq!(q.compact_chip_label(), "● REVIEWING 1/2 · R0");
         assert!(q.chip_tooltip().contains("1 reviewing"));
 
         let mixed: QueueSummary = serde_json::from_str(

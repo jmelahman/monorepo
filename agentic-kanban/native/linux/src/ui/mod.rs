@@ -8,6 +8,7 @@ mod progress;
 mod terminal_prefs;
 mod ticket;
 mod usage_rings;
+mod widgets;
 
 use crate::api::{
     activity_label, api_version_banner, format_duration, run_sse_stream, worker_duration_seconds,
@@ -41,8 +42,11 @@ use ticket::{build_ticket_pane, TicketWidgets};
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
 use usage_rings::UsageRingsWidget;
+use widgets::{set_active, studio_dropdown, underline_tabs};
 
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
+/// Below this window width the header status chip uses its compact label.
+const QUEUE_CHIP_COMPACT_WIDTH: i32 = 1100;
 
 /// Default width of the ticket sidebar docked over the Board view.
 pub(super) const TICKET_SIDEBAR_DEFAULT_WIDTH: i32 = 560;
@@ -362,6 +366,7 @@ pub struct StudioWindow {
     project_filter_dropdown: gtk4::DropDown,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
+    queue_chip_compact: Cell<bool>,
     usage_rings: UsageRingsWidget,
     queue_popover: gtk4::Popover,
     queue_popover_box: gtk4::Box,
@@ -410,9 +415,6 @@ pub struct StudioWindow {
     project_filter_ids: RefCell<Vec<Option<i64>>>,
     project_filter_labels: RefCell<Vec<String>>,
     updating_filter: RefCell<bool>,
-    director_board_ids: RefCell<Vec<i64>>,
-    director_board_labels: RefCell<Vec<String>>,
-    updating_director_dropdown: RefCell<bool>,
     director_busy: Cell<bool>,
     last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>)>,
     last_rendered_board: RefCell<Option<Vec<BoardColumnKey>>>,
@@ -456,51 +458,24 @@ impl StudioWindow {
             .css_classes(["top-bar"])
             .build();
 
-        let nav_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(16)
-            .build();
-
-        let tab_board_btn = gtk4::Button::builder()
-            .label("STUDIO")
-            .css_classes(["top-tab", "active"])
-            .build();
-        let tab_progress_btn = gtk4::Button::builder()
-            .label("PROGRESS")
-            .css_classes(["top-tab"])
-            .build();
-        let tab_labs_btn = gtk4::Button::builder()
-            .label("LABS")
-            .css_classes(["top-tab"])
-            .build();
-
-        nav_box.append(&tab_board_btn);
-        nav_box.append(&tab_progress_btn);
-        nav_box.append(&tab_labs_btn);
+        let (nav_box, [tab_board_btn, tab_progress_btn, tab_labs_btn]) =
+            underline_tabs(["STUDIO", "PROGRESS", "LABS"]);
+        set_active(
+            &[
+                tab_board_btn.clone(),
+                tab_progress_btn.clone(),
+                tab_labs_btn.clone(),
+            ],
+            Some(0),
+        );
 
         // Main section switch: Board view | Sidebar + ticket view
-        let view_toggle = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(0)
-            .valign(gtk4::Align::Center)
-            .css_classes(["view-toggle"])
-            .build();
-        let view_board_btn = gtk4::Button::builder()
-            .label("BOARD")
-            .css_classes(["view-toggle-btn", "active"])
-            .tooltip_text("Board view (Ctrl+Shift+B toggles)")
-            .build();
-        let view_ticket_btn = gtk4::Button::builder()
-            .label("TICKET")
-            .css_classes(["view-toggle-btn"])
-            .tooltip_text("Sidebar + ticket view (Ctrl+Shift+B toggles)")
-            .build();
-        view_toggle.append(&view_board_btn);
-        view_toggle.append(&view_ticket_btn);
+        let (view_toggle, [view_board_btn, view_ticket_btn]) = underline_tabs(["BOARD", "TICKET"]);
+        view_board_btn.set_tooltip_text(Some("Board view (Ctrl+Shift+B toggles)"));
+        view_ticket_btn.set_tooltip_text(Some("Sidebar + ticket view (Ctrl+Shift+B toggles)"));
+        set_active(&[view_board_btn.clone(), view_ticket_btn.clone()], Some(0));
 
-        let project_filter_dropdown = gtk4::DropDown::from_strings(&["All projects"]);
-        project_filter_dropdown.add_css_class("overview-filter-dropdown");
-        project_filter_dropdown.set_valign(gtk4::Align::Center);
+        let project_filter_dropdown = studio_dropdown(&["All projects"]);
         project_filter_dropdown.set_tooltip_text(Some("Project shown in both views"));
         project_filter_dropdown.set_hexpand(true);
         project_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(24)));
@@ -756,6 +731,7 @@ impl StudioWindow {
             project_filter_dropdown,
             queue_chip_btn,
             queue_chip_label,
+            queue_chip_compact: Cell::new(false),
             usage_rings,
             queue_popover,
             queue_popover_box,
@@ -787,9 +763,6 @@ impl StudioWindow {
             project_filter_ids: RefCell::new(vec![None]),
             project_filter_labels: RefCell::new(vec!["All projects".to_string()]),
             updating_filter: RefCell::new(false),
-            director_board_ids: RefCell::new(Vec::new()),
-            director_board_labels: RefCell::new(Vec::new()),
-            updating_director_dropdown: RefCell::new(false),
             director_busy: Cell::new(false),
             last_rendered_inbox: RefCell::new((None, Vec::new())),
             last_rendered_board: RefCell::new(None),
@@ -887,17 +860,18 @@ impl StudioWindow {
 
     fn set_top_view(self: &Rc<Self>, view: TopView) {
         self.state.borrow_mut().top_view = view;
-        for (btn, active) in [
-            (&self.tab_board_btn, view == TopView::Board),
-            (&self.tab_progress_btn, view == TopView::Progress),
-            (&self.tab_labs_btn, view == TopView::Labs),
-        ] {
-            if active {
-                btn.add_css_class("active");
-            } else {
-                btn.remove_css_class("active");
-            }
-        }
+        set_active(
+            &[
+                self.tab_board_btn.clone(),
+                self.tab_progress_btn.clone(),
+                self.tab_labs_btn.clone(),
+            ],
+            match view {
+                TopView::Board => Some(0),
+                TopView::Progress => Some(1),
+                TopView::Labs => Some(2),
+            },
+        );
         let name = match view {
             TopView::Board => "board",
             TopView::Progress => "progress",
@@ -928,16 +902,13 @@ impl StudioWindow {
             st.main_view = view;
             st.director_fullscreen
         };
-        for (btn, active) in [
-            (&self.view_board_btn, view == MainView::Board),
-            (&self.view_ticket_btn, view == MainView::Ticket),
-        ] {
-            if active {
-                btn.add_css_class("active");
-            } else {
-                btn.remove_css_class("active");
-            }
-        }
+        set_active(
+            &[self.view_board_btn.clone(), self.view_ticket_btn.clone()],
+            Some(match view {
+                MainView::Board => 0,
+                MainView::Ticket => 1,
+            }),
+        );
         self.apply_main_view_layout();
         if was_fullscreen {
             self.set_director_fullscreen(false);
@@ -1049,19 +1020,18 @@ impl StudioWindow {
 
     /// Keeps the Settings panel fitted to the window while it is open.
     fn wire_settings_fit(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.settings
-            .backdrop
-            .add_tick_callback(move |backdrop, _| {
-                let Some(s) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                if backdrop.is_visible() {
-                    s.settings
-                        .fit_to_window(s.window.width(), s.window.height());
-                }
-                glib::ControlFlow::Continue
-            });
+        for prop in ["width", "height"] {
+            let weak = Rc::downgrade(self);
+            self.settings
+                .backdrop
+                .connect_notify_local(Some(prop), move |backdrop, _| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if backdrop.is_visible() {
+                        s.settings
+                            .fit_to_window(backdrop.width(), backdrop.height());
+                    }
+                });
+        }
     }
 
     /// Keeps the floating ticket sidebar at its remembered width as the
@@ -1378,19 +1348,34 @@ impl StudioWindow {
             self.queue_chip_btn.remove_css_class(cls);
         }
         self.usage_rings.update(usage.as_ref(), accent);
+        let compact = self.queue_chip_should_compact();
+        self.queue_chip_compact.set(compact);
         let Some(q) = summary else {
-            self.queue_chip_label.set_text("○ IDLE · READY 0");
+            self.queue_chip_label.set_text(if compact {
+                "○ IDLE · R0"
+            } else {
+                "○ IDLE · READY 0"
+            });
             self.queue_chip_btn.add_css_class("queue-idle");
             self.queue_chip_btn
                 .set_tooltip_text(Some("Agent status and usage"));
             self.render_queue_popover_if_visible(None, usage.as_ref());
             return;
         };
-        self.queue_chip_label.set_text(&q.chip_label());
+        self.queue_chip_label.set_text(&if compact {
+            q.compact_chip_label()
+        } else {
+            q.chip_label()
+        });
         self.queue_chip_btn.add_css_class(q.chip_css_class());
         self.queue_chip_btn
             .set_tooltip_text(Some(&q.chip_tooltip()));
         self.render_queue_popover_if_visible(Some(&q), usage.as_ref());
+    }
+
+    fn queue_chip_should_compact(&self) -> bool {
+        let width = self.window.width();
+        width > 0 && width < QUEUE_CHIP_COMPACT_WIDTH
     }
 
     fn render_queue_popover_if_visible(
@@ -1770,6 +1755,18 @@ impl StudioWindow {
         }
         self.window.add_controller(key_ctrl);
 
+        // Switch the header status chip to its compact label at narrow widths.
+        {
+            let weak = Rc::downgrade(self);
+            self.window
+                .connect_notify_local(Some("width"), move |_, _| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if s.queue_chip_should_compact() != s.queue_chip_compact.get() {
+                        s.render_queue_chip();
+                    }
+                });
+        }
+
         // Top bar tabs
         for (btn, view) in [
             (&self.tab_board_btn, TopView::Board),
@@ -1930,33 +1927,6 @@ impl StudioWindow {
                     let idx = dd.selected() as usize;
                     let chosen = s.project_filter_ids.borrow().get(idx).copied().flatten();
                     s.set_project_filter(chosen);
-                });
-        }
-
-        // Director board dropdown
-        {
-            let weak = Rc::downgrade(self);
-            self.director
-                .board_dropdown
-                .connect_selected_notify(move |dd| {
-                    let Some(s) = weak.upgrade() else { return };
-                    if *s.updating_director_dropdown.borrow() {
-                        return;
-                    }
-                    let idx = dd.selected() as usize;
-                    let Some(&board_id) = s.director_board_ids.borrow().get(idx) else {
-                        return;
-                    };
-                    {
-                        let mut st = s.state.borrow_mut();
-                        st.config.chosen_director_board_id = Some(board_id);
-                        if st.server_override.is_none() {
-                            let _ = st.config.save();
-                        }
-                    }
-                    s.director.terminal.disconnect();
-                    s.director.shell.disconnect();
-                    s.refresh_all();
                 });
         }
 
@@ -2246,9 +2216,8 @@ impl StudioWindow {
                     if let Some(info) = info {
                         s.api_banner.show(api_version_banner(Some(&info)));
                     }
-                    let chosen = s.state.borrow().config.chosen_director_board_id;
                     let dirs = director_boards(&boards);
-                    let picked = pick_director_board(&dirs, chosen);
+                    let picked = pick_director_board(&dirs);
                     let board_ids: Vec<i64> = boards.iter().map(|b| b.id).collect();
                     {
                         let mut st = s.state.borrow_mut();
