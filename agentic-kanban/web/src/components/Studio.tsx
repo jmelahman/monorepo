@@ -269,7 +269,7 @@ function DesktopStudio({
       {!isFullscreen && (
         <div className="flex min-h-0 min-w-0 flex-1">
           {mainView === "board" ? (
-            <div className="flex min-h-0 min-w-0 flex-1">
+            <div data-ticket-sidebar-host className="relative flex min-h-0 min-w-0 flex-1">
               <StudioBoard
                 boards={projectBoards}
                 director={director}
@@ -280,19 +280,17 @@ function DesktopStudio({
                 onNewTicket={() => setNewTicketOpen(true)}
               />
               {shown && (
-                <>
-                  <TicketSidebarDivider
-                    width={ticketSidebarWidth}
-                    onWidth={setTicketSidebarWidth}
-                  />
+                <div
+                  className="absolute inset-y-0 right-0 z-(--z-raised) min-h-0"
+                  style={{
+                    width: `${ticketSidebarWidth}px`,
+                    maxWidth: `calc(100% - ${TICKET_SIDEBAR_BOARD_MIN_WIDTH}px)`,
+                  }}
+                >
                   <aside
                     aria-label="Ticket sidebar"
                     data-ticket-sidebar="true"
-                    style={{
-                      width: `${ticketSidebarWidth}px`,
-                      maxWidth: `calc(100% - ${TICKET_SIDEBAR_BOARD_MIN_WIDTH}px)`,
-                    }}
-                    className="flex min-h-0 min-w-0 shrink-0 flex-col bg-bg"
+                    className="flex h-full min-h-0 min-w-0 flex-col border-l border-border bg-bg"
                   >
                     <TicketPane
                       key={`${shown.boardId}:${shown.ticketId}`}
@@ -310,7 +308,11 @@ function DesktopStudio({
                       onExpand={() => setMainView("ticket")}
                     />
                   </aside>
-                </>
+                  <TicketSidebarDivider
+                    width={ticketSidebarWidth}
+                    onWidth={setTicketSidebarWidth}
+                  />
+                </div>
               )}
             </div>
           ) : (
@@ -395,7 +397,8 @@ function TicketSidebarDivider({
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.parentElement?.getBoundingClientRect();
+    const host = e.currentTarget.closest("[data-ticket-sidebar-host]");
+    const rect = host?.getBoundingClientRect();
     drag.current = {
       right: rect?.right ?? window.innerWidth,
       available: rect?.width ?? window.innerWidth,
@@ -425,7 +428,7 @@ function TicketSidebarDivider({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      className="w-1 shrink-0 cursor-col-resize touch-none border-l border-border hover:bg-accent-500/40"
+      className="absolute inset-y-0 left-0 z-(--z-raised) w-2 cursor-col-resize touch-none hover:bg-accent-500/40"
     />
   );
 }

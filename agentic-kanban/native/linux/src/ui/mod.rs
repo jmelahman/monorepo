@@ -340,10 +340,14 @@ pub struct StudioWindow {
     director_prefs: OnceCell<DirectorPrefs>,
     brief_editor: BriefEditor,
 
-    // Studio shell: main section (board + ticket sidebar | overview + ticket)
-    // over the director.
-    main_paned: gtk4::Paned,
+    // Studio shell: main section (board with floating ticket sidebar, or
+    // overview + ticket) over the director.
+    main_overlay: gtk4::Overlay,
     main_left_stack: gtk4::Stack,
+    /// The floating ticket sidebar docked on the right edge of the Board
+    /// view, holding its drag handle beside the ticket pane.
+    sidebar_root: gtk4::Box,
+    sidebar_handle: gtk4::Box,
     studio_paned: gtk4::Paned,
     board_view: BoardViewWidgets,
     director: DirectorWidgets,
@@ -357,11 +361,6 @@ pub struct StudioWindow {
     /// Set while the app itself moves the divider, so that isn't saved.
     director_height_applying: Cell<bool>,
     director_height_save: RefCell<Option<glib::SourceId>>,
-    /// Main paned width the sidebar divider was last placed for; a position
-    /// change at the same width is a user drag.
-    main_paned_width: Cell<i32>,
-    /// Set while the app itself places the sidebar divider, so that isn't saved.
-    sidebar_width_applying: Cell<bool>,
     sidebar_width_save: RefCell<Option<glib::SourceId>>,
 
     // Sync guards & cached UI keys
@@ -509,8 +508,10 @@ impl StudioWindow {
         let ticket = build_ticket_pane(tokio.clone());
 
         // The left side of the main section switches between the Board and the
-        // overview list; the ticket pane is shared as the right child so the
-        // sidebar and the full-width Ticket view show the exact same pane.
+        // overview list; the ticket pane floats as an overlay on the right so
+        // opening the sidebar never squeezes the board columns. In Ticket view
+        // the same overlay sits beside the fixed-width overview list.
+        overview.root.set_halign(gtk4::Align::Start);
         let main_left_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
             .hexpand(true)
@@ -520,25 +521,41 @@ impl StudioWindow {
         main_left_stack.add_named(&overview.root, Some(MainView::Ticket.page_name()));
         main_left_stack.set_visible_child_name(MainView::Board.page_name());
 
-        let main_paned = gtk4::Paned::builder()
+        let sidebar_handle = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .width_request(7)
+            .hexpand(false)
+            .vexpand(true)
+            .tooltip_text("Drag to resize the ticket sidebar")
+            .css_classes(["ticket-sidebar-handle"])
+            .build();
+        sidebar_handle.set_cursor_from_name(Some("col-resize"));
+
+        let sidebar_root = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
-            .start_child(&main_left_stack)
-            .end_child(&ticket.root)
-            .resize_start_child(true)
-            .resize_end_child(false)
-            .shrink_start_child(false)
-            .shrink_end_child(false)
+            .hexpand(false)
+            .vexpand(true)
+            .halign(gtk4::Align::End)
+            .valign(gtk4::Align::Fill)
+            .css_classes(["ticket-sidebar"])
+            .build();
+        sidebar_root.append(&sidebar_handle);
+        sidebar_root.append(&ticket.root);
+
+        let main_overlay = gtk4::Overlay::builder()
             .hexpand(true)
             .vexpand(true)
-            .css_classes(["studio-main-paned"])
+            .css_classes(["studio-main-overlay"])
             .build();
+        main_overlay.set_child(Some(&main_left_stack));
+        main_overlay.add_overlay(&sidebar_root);
 
         // The director keeps its height when the window resizes; while it is
         // hidden the paned's end child is invisible, so the main section gets
         // all of the paned and the thin state bar sits below it.
         let studio_paned = gtk4::Paned::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .start_child(&main_paned)
+            .start_child(&main_overlay)
             .end_child(&director.expanded_pane)
             .resize_start_child(true)
             .resize_end_child(false)
@@ -654,8 +671,10 @@ impl StudioWindow {
             settings,
             director_prefs: OnceCell::new(),
             brief_editor,
-            main_paned,
+            main_overlay,
             main_left_stack,
+            sidebar_root,
+            sidebar_handle,
             studio_paned,
             board_view,
             director,
@@ -666,8 +685,6 @@ impl StudioWindow {
             director_paned_height: Cell::new(0),
             director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
-            main_paned_width: Cell::new(0),
-            sidebar_width_applying: Cell::new(false),
             sidebar_width_save: RefCell::new(None),
             project_filter_ids: RefCell::new(vec![None]),
             project_filter_labels: RefCell::new(vec!["All projects".to_string()]),
@@ -828,10 +845,11 @@ impl StudioWindow {
         self.render_tickets_list();
     }
 
-    /// Places the overview/board and ticket pane for the current main view.
-    /// Board view hides the ticket pane when the sidebar is closed and docks
-    /// it on the right with a draggable divider when open; Ticket view keeps
-    /// the overview list in the fixed left column and the ticket on the right.
+    /// Places the overview/board and floating ticket sidebar for the current
+    /// main view. Board view hides the sidebar when closed and docks it over
+    /// the board's right edge with a left-edge drag handle when open; Ticket
+    /// view keeps the overview list in the fixed left column and the ticket
+    /// fills the area beside it.
     pub(super) fn apply_main_view_layout(self: &Rc<Self>) {
         let (view, sidebar_open) = {
             let st = self.state.borrow();
@@ -841,9 +859,10 @@ impl StudioWindow {
             MainView::Board => {
                 self.main_left_stack
                     .set_visible_child_name(MainView::Board.page_name());
+                self.sidebar_root.set_visible(sidebar_open);
                 self.ticket.root.set_visible(sidebar_open);
                 self.ticket.expand_btn.set_visible(sidebar_open);
-                self.main_paned.set_resize_start_child(true);
+                self.sidebar_handle.set_visible(true);
                 if sidebar_open {
                     self.apply_sidebar_width();
                 }
@@ -851,10 +870,11 @@ impl StudioWindow {
             MainView::Ticket => {
                 self.main_left_stack
                     .set_visible_child_name(MainView::Ticket.page_name());
+                self.sidebar_root.set_visible(true);
                 self.ticket.root.set_visible(true);
                 self.ticket.expand_btn.set_visible(false);
-                self.main_paned.set_resize_start_child(false);
-                self.main_paned.set_position(OVERVIEW_WIDTH);
+                self.sidebar_handle.set_visible(false);
+                self.apply_ticket_view_width();
             }
         }
     }
@@ -868,84 +888,109 @@ impl StudioWindow {
             .unwrap_or(TICKET_SIDEBAR_DEFAULT_WIDTH)
     }
 
-    /// Moves the divider so the ticket sidebar is its remembered width.
+    /// Sizes the floating sidebar to its remembered width, clamped so the
+    /// board remains usable beside it.
     pub(super) fn apply_sidebar_width(&self) {
-        let total = self.main_paned.width();
+        let total = self.main_overlay.width();
         if total <= 0 {
             return;
         }
         let width = clamp_ticket_sidebar_width(self.wanted_ticket_sidebar_width(), total);
-        self.main_paned_width.set(total);
-        self.sidebar_width_applying.set(true);
-        self.main_paned.set_position(total - width);
-        self.sidebar_width_applying.set(false);
+        self.sidebar_root.set_size_request(width, -1);
     }
 
-    /// Keeps the ticket sidebar at its remembered width as the window
-    /// resizes, and remembers a new width only when the user drags it.
+    /// Sizes the ticket pane beside the fixed overview column in Ticket view.
+    fn apply_ticket_view_width(&self) {
+        let total = self.main_overlay.width();
+        if total <= 0 {
+            return;
+        }
+        let width = (total - OVERVIEW_WIDTH).max(0);
+        self.sidebar_root.set_size_request(width, -1);
+    }
+
+    /// Re-applies the current view's width when the main area resizes.
+    fn reapply_main_view_widths(&self) {
+        let (view, sidebar_open) = {
+            let st = self.state.borrow();
+            (st.main_view, st.ticket_sidebar_open)
+        };
+        match view {
+            MainView::Board if sidebar_open => self.apply_sidebar_width(),
+            MainView::Ticket => self.apply_ticket_view_width(),
+            _ => {}
+        }
+    }
+
+    /// Keeps the floating ticket sidebar at its remembered width as the
+    /// window resizes, and remembers a new width only when the user drags the
+    /// sidebar's left-edge handle.
     fn wire_sidebar_divider(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.main_paned
-            .connect_notify_local(Some("max-position"), move |paned, _| {
+        self.main_overlay
+            .connect_notify_local(Some("width"), move |overlay, _| {
                 let Some(s) = weak.upgrade() else { return };
-                {
-                    let st = s.state.borrow();
-                    if paned.width() <= 0
-                        || st.main_view != MainView::Board
-                        || !st.ticket_sidebar_open
-                    {
-                        return;
-                    }
+                if overlay.width() <= 0 {
+                    return;
                 }
                 let weak = Rc::downgrade(&s);
                 glib::idle_add_local_once(move || {
                     if let Some(s) = weak.upgrade() {
-                        let should_apply = {
-                            let st = s.state.borrow();
-                            st.main_view == MainView::Board && st.ticket_sidebar_open
-                        };
-                        if should_apply {
-                            s.apply_sidebar_width();
-                        }
+                        s.reapply_main_view_widths();
                     }
                 });
             });
 
-        let weak = Rc::downgrade(self);
-        self.main_paned.connect_position_notify(move |paned| {
-            let Some(s) = weak.upgrade() else { return };
-            let total = paned.width();
-            let (view, sidebar_open, top_view) = {
-                let st = s.state.borrow();
-                (st.main_view, st.ticket_sidebar_open, st.top_view)
-            };
-            if s.sidebar_width_applying.get()
-                || total <= 0
-                || total != s.main_paned_width.get()
-                || view != MainView::Board
-                || !sidebar_open
-                || top_view != TopView::Board
-                || !s.ticket.root.is_visible()
-                || !s.main_paned.is_mapped()
-            {
-                return;
-            }
-            let raw_width = total - paned.position();
-            let width = clamp_ticket_sidebar_width(raw_width, total);
-            if width != raw_width {
-                // Pull the live divider back into range instead of only
-                // clamping the saved width, guarding the recursive notify.
-                s.main_paned_width.set(total);
-                s.sidebar_width_applying.set(true);
-                paned.set_position(total - width);
-                s.sidebar_width_applying.set(false);
-            }
-            if s.state.borrow().config.ticket_sidebar_width == Some(width) {
-                return;
-            }
-            s.state.borrow_mut().config.ticket_sidebar_width = Some(width);
-            s.schedule_sidebar_width_save();
-        });
+        let drag = gtk4::GestureDrag::new();
+        let start_width = Rc::new(Cell::new(0));
+        {
+            let weak = Rc::downgrade(self);
+            let start_width = Rc::clone(&start_width);
+            drag.connect_drag_begin(move |_, _, _| {
+                let Some(s) = weak.upgrade() else { return };
+                let (view, sidebar_open) = {
+                    let st = s.state.borrow();
+                    (st.main_view, st.ticket_sidebar_open)
+                };
+                if view != MainView::Board || !sidebar_open {
+                    return;
+                }
+                let wanted = s.wanted_ticket_sidebar_width();
+                let total = s.main_overlay.width();
+                start_width.set(if total > 0 {
+                    clamp_ticket_sidebar_width(wanted, total)
+                } else {
+                    wanted
+                });
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let start_width = Rc::clone(&start_width);
+            drag.connect_drag_update(move |_, offset_x, _| {
+                let Some(s) = weak.upgrade() else { return };
+                let (view, sidebar_open, top_view) = {
+                    let st = s.state.borrow();
+                    (st.main_view, st.ticket_sidebar_open, st.top_view)
+                };
+                if view != MainView::Board || !sidebar_open || top_view != TopView::Board {
+                    return;
+                }
+                let total = s.main_overlay.width();
+                if total <= 0 {
+                    return;
+                }
+                let raw = start_width.get() - offset_x.round() as i32;
+                let width = clamp_ticket_sidebar_width(raw, total);
+                s.sidebar_root.set_size_request(width, -1);
+                if s.state.borrow().config.ticket_sidebar_width == Some(width) {
+                    return;
+                }
+                s.state.borrow_mut().config.ticket_sidebar_width = Some(width);
+                s.schedule_sidebar_width_save();
+            });
+        }
+        self.sidebar_handle.add_controller(drag);
     }
 
     fn schedule_sidebar_width_save(self: &Rc<Self>) {
@@ -1071,7 +1116,7 @@ impl StudioWindow {
                 || folded
                 || fullscreen
                 || !s.director.expanded_pane.is_visible()
-                || !s.main_paned.is_visible()
+                || !s.main_overlay.is_visible()
             {
                 return;
             }
@@ -1306,9 +1351,10 @@ impl StudioWindow {
                                 && !st.director_fullscreen
                         };
                         if sidebar_open
+                            && s.sidebar_root.is_visible()
                             && s.ticket.root.is_visible()
-                            && s.main_paned.is_visible()
-                            && s.main_paned.is_mapped()
+                            && s.main_overlay.is_visible()
+                            && s.main_overlay.is_mapped()
                         {
                             let focus_in_terminal = gtk4::prelude::GtkWindowExt::focus(&s.window)
                                 .is_some_and(|focus| {

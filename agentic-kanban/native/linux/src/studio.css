@@ -330,6 +330,21 @@ button:focus-visible {
   background-color: #000000;
 }
 
+/* Floating ticket sidebar over the Board view */
+.ticket-sidebar {
+  background-color: #000000;
+}
+
+.ticket-sidebar-handle {
+  background-color: #000000;
+  border-left: 1px solid #262626;
+  min-width: 7px;
+}
+
+.ticket-sidebar-handle:hover {
+  background-color: alpha(@studio_accent, 0.35);
+}
+
 .pane-header {
   background-color: #000000;
   border-bottom: 1px solid #262626;

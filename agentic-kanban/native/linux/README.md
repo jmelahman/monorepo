@@ -6,7 +6,7 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 
 - **Top bar** — `STUDIO` / `PROGRESS` / `LABS` tabs, the **Board | Ticket** switch for the main section, the project filter (one project or all), the waiting-on-you counter, and Settings.
 - **Main section** — switches between two views (`Ctrl+Shift+B` toggles):
-  - **Board view** — the boards' columns in workflow order (Backlog, Ready, Doing or In Progress, Review, any other column, then Done; only columns some board has) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card docks that ticket in the resizable ticket sidebar on the right over the board; clicking another card swaps the sidebar's ticket, and the board stays visible and interactive. The sidebar's divider width is remembered in `native.toml` (`ticket_sidebar_width`). Close it with **Close**, `Esc` (when focus is not inside a terminal) or `Ctrl+Shift+W`, or press **Expand** in its header to open the full-width Ticket view.
+  - **Board view** — the boards' columns in workflow order (Backlog, Ready, Doing or In Progress, Review, any other column, then Done; only columns some board has) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card opens that ticket in a floating overlay drawer docked on the right edge of the board, without squeezing or reflowing the board columns behind it; clicking another visible card swaps the drawer's ticket, and the board stays visible and interactive. Drag the drawer's left-edge handle to resize it (clamped live so the board stays usable); the width is remembered in `native.toml` (`ticket_sidebar_width`). Close it with **Close**, `Esc` (when focus is not inside a terminal) or `Ctrl+Shift+W`, or press **Expand** in its header to open the full-width Ticket view.
   - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right. Its header is a mono tag (project · lane · column) above the title, with five tabs:
     - **Agent** — the worker's own terminal under a `driver · worktree` line. You type into it directly; there is no separate composer. It attaches with `/ws/sessions/{id}/pty?attach=existing`, so opening a ticket never starts an agent: with no agent running the tab says so and offers **Start Session**, the only control in the pane that starts one. A ticket opens on Agent when its worker is running, otherwise on Info.
     - **Terminal** — a plain shell in the ticket's worktree (`/ws/sessions/{id}/shell`), while its session is running.
@@ -17,8 +17,8 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | Board view | Sidebar + ticket view |
 |---|---|
 | ![Board view](screenshots/studio-board.png) | ![Sidebar + ticket view](screenshots/studio-ticket.png) |
-| **Ticket sidebar over the Board view** | **Sidebar swapped to another ticket** |
-| ![Board view with a ticket docked in the right sidebar](screenshots/ticket-sidebar-board.png) | ![The sidebar now showing a different ticket](screenshots/ticket-sidebar-swapped.png) |
+| **Floating ticket sidebar over the Board view** | **Sidebar swapped to another ticket** |
+| ![Board view with a ticket in a floating overlay drawer on the right](screenshots/ticket-sidebar-overlay.png) | ![The sidebar now showing a different ticket](screenshots/ticket-sidebar-swapped.png) |
 | **Director hidden** | **Settings: Terminal section** |
 | ![Director hidden](screenshots/studio-director-hidden.png) | ![Settings with the Terminal section](screenshots/studio-settings-terminal.png) |
 | **Settings: Director section** | **Editing the brief** |
@@ -107,7 +107,7 @@ Example `native.toml`:
 server_url = "http://127.0.0.1:7474"
 chosen_director_board_id = 1
 director_height = 320  # bottom director pane height, saved when you drag its divider
-ticket_sidebar_width = 560  # ticket sidebar width over the Board view, saved when you drag its divider
+ticket_sidebar_width = 560  # floating ticket sidebar width over the Board view, saved when you drag its left-edge handle
 ```
 
 ### Director Settings
