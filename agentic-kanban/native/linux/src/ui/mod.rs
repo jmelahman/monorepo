@@ -54,6 +54,35 @@ pub(super) fn clamp_ticket_sidebar_width(width: i32, available: i32) -> i32 {
     width.clamp(TICKET_SIDEBAR_MIN_WIDTH, max)
 }
 
+/// Applies a ticket selection in the current main view: the Board view opens
+/// (or keeps) the ticket sidebar, while the Ticket view keeps its existing
+/// sidebar-open state. Returns whether the selected ticket changed.
+pub(super) fn select_ticket_state(
+    main_view: MainView,
+    selected: &mut Option<SelectedTicket>,
+    sidebar_open: &mut bool,
+    next: SelectedTicket,
+) -> bool {
+    let changed = selected.as_ref() != Some(&next);
+    *selected = Some(next);
+    if main_view == MainView::Board {
+        *sidebar_open = true;
+    }
+    changed
+}
+
+/// Clears the selected ticket and closes the ticket sidebar. Returns whether
+/// anything changed.
+pub(super) fn close_ticket_state(
+    selected: &mut Option<SelectedTicket>,
+    sidebar_open: &mut bool,
+) -> bool {
+    let changed = selected.is_some() || *sidebar_open;
+    *selected = None;
+    *sidebar_open = false;
+    changed
+}
+
 #[derive(Clone)]
 pub(super) enum ImageCacheEntry {
     Loaded(gdk::Texture),
@@ -789,19 +818,6 @@ impl StudioWindow {
         self.render_tickets_list();
     }
 
-    /// Opens or closes the ticket sidebar docked beside the Board view.
-    pub(super) fn set_ticket_sidebar_open(self: &Rc<Self>, open: bool) {
-        let changed = {
-            let mut st = self.state.borrow_mut();
-            let was = st.ticket_sidebar_open;
-            st.ticket_sidebar_open = open;
-            was != open
-        };
-        if changed {
-            self.apply_main_view_layout();
-        }
-    }
-
     /// Places the overview/board and ticket pane for the current main view.
     /// Board view hides the ticket pane when the sidebar is closed and docks
     /// it on the right with a draggable divider when open; Ticket view keeps
@@ -904,7 +920,16 @@ impl StudioWindow {
             {
                 return;
             }
-            let width = clamp_ticket_sidebar_width(total - paned.position(), total);
+            let raw_width = total - paned.position();
+            let width = clamp_ticket_sidebar_width(raw_width, total);
+            if width != raw_width {
+                // Pull the live divider back into range instead of only
+                // clamping the saved width, guarding the recursive notify.
+                s.main_paned_width.set(total);
+                s.sidebar_width_applying.set(true);
+                paned.set_position(total - width);
+                s.sidebar_width_applying.set(false);
+            }
             if s.state.borrow().config.ticket_sidebar_width == Some(width) {
                 return;
             }
@@ -1265,13 +1290,21 @@ impl StudioWindow {
                         }
                         let sidebar_open = {
                             let st = s.state.borrow();
-                            st.main_view == MainView::Board && st.ticket_sidebar_open
+                            st.main_view == MainView::Board
+                                && st.ticket_sidebar_open
+                                && st.top_view == TopView::Board
+                                && !st.director_fullscreen
                         };
-                        if sidebar_open {
+                        if sidebar_open
+                            && s.ticket.root.is_visible()
+                            && s.main_paned.is_visible()
+                            && s.main_paned.is_mapped()
+                        {
                             let focus_in_terminal = gtk4::prelude::GtkWindowExt::focus(&s.window)
                                 .is_some_and(|focus| {
                                     focus.is_ancestor(s.ticket.terminal.widget())
                                         || focus.is_ancestor(s.ticket.shell.widget())
+                                        || focus.is_ancestor(s.director.terminal.widget())
                                 });
                             if !focus_in_terminal {
                                 s.close_ticket();
@@ -2217,5 +2250,71 @@ mod tests {
             clamp_ticket_sidebar_width(5000, 400),
             TICKET_SIDEBAR_MIN_WIDTH
         );
+    }
+
+    #[test]
+    fn board_selection_opens_swaps_and_close_clears_sidebar() {
+        let a = SelectedTicket {
+            board_id: 1,
+            ticket_id: 10,
+        };
+        let b = SelectedTicket {
+            board_id: 1,
+            ticket_id: 11,
+        };
+        let mut selected = None;
+        let mut sidebar_open = false;
+
+        assert!(select_ticket_state(
+            MainView::Board,
+            &mut selected,
+            &mut sidebar_open,
+            a.clone()
+        ));
+        assert_eq!(selected, Some(a.clone()));
+        assert!(sidebar_open);
+
+        // Reselecting the same ticket leaves the open sidebar alone.
+        assert!(!select_ticket_state(
+            MainView::Board,
+            &mut selected,
+            &mut sidebar_open,
+            a.clone()
+        ));
+        assert_eq!(selected, Some(a));
+        assert!(sidebar_open);
+
+        // Selecting another ticket swaps it in place.
+        assert!(select_ticket_state(
+            MainView::Board,
+            &mut selected,
+            &mut sidebar_open,
+            b.clone()
+        ));
+        assert_eq!(selected, Some(b));
+        assert!(sidebar_open);
+
+        assert!(close_ticket_state(&mut selected, &mut sidebar_open));
+        assert_eq!(selected, None);
+        assert!(!sidebar_open);
+        assert!(!close_ticket_state(&mut selected, &mut sidebar_open));
+    }
+
+    #[test]
+    fn ticket_view_selection_keeps_full_view_without_opening_sidebar() {
+        let a = SelectedTicket {
+            board_id: 2,
+            ticket_id: 7,
+        };
+        let mut selected = None;
+        let mut sidebar_open = false;
+        assert!(select_ticket_state(
+            MainView::Ticket,
+            &mut selected,
+            &mut sidebar_open,
+            a.clone()
+        ));
+        assert_eq!(selected, Some(a));
+        assert!(!sidebar_open);
     }
 }

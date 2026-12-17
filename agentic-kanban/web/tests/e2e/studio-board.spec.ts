@@ -156,4 +156,46 @@ test.describe("Studio board view", () => {
     const ticketPane = page.getByRole("region", { name: "Ticket" });
     await expect(ticketPane).toContainText("Alpha active work");
   });
+
+  test("closes the ticket sidebar with Close and Escape, but not from a terminal or fullscreen Escape", async ({
+    page,
+    projects: { director },
+  }) => {
+    await standInDirector(page, director.id);
+    const studio = new StudioPage(page);
+    await studio.goto(director.id);
+    await studio.topBar.boardSwitch.click();
+    await studio.topBar.expectMainView("board");
+
+    const doing = studio.boardView.locator('[data-board-column="Doing"]');
+    const card = doing.locator('[data-ticket-card="true"]', { hasText: "Alpha active work" });
+
+    // Close button closes the sidebar.
+    await card.click();
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+    await studio.ticketSidebar.close();
+    await studio.ticketSidebar.expectClosed();
+
+    // Escape outside a terminal closes it too.
+    await card.click();
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+    await doing.getByText("Doing", { exact: true }).click();
+    await studio.ticketSidebar.pressEscape();
+    await studio.ticketSidebar.expectClosed();
+
+    // Escape inside a terminal belongs to the agent, so the sidebar stays open.
+    await card.click();
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+    await studio.director.focusTerminal();
+    await studio.ticketSidebar.pressEscape();
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+
+    // Escape that leaves director fullscreen must not also clear the sidebar.
+    await studio.director.toggleFullscreenByButton();
+    await studio.director.expectFullscreen(true);
+    await expect(studio.ticketSidebar.root).toBeHidden();
+    await studio.director.leaveFullscreenByEscape();
+    await studio.director.expectFullscreen(false);
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+  });
 });

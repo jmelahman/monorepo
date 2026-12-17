@@ -251,7 +251,7 @@ function DesktopStudio({
   // Escape closes the ticket sidebar over the board, except from inside a
   // terminal where it belongs to the agent.
   useEffect(() => {
-    if (mainView !== "board" || !shown) return;
+    if (mainView !== "board" || !shown || isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector('[role="dialog"]')) return;
@@ -262,7 +262,7 @@ function DesktopStudio({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mainView, shown]);
+  }, [mainView, shown, isFullscreen]);
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">

@@ -72,12 +72,20 @@ export class TicketSidebar {
     await expect(this.root).toContainText(ticketTitle);
   }
 
+  async expectClosed() {
+    await expect(this.root).toBeHidden();
+  }
+
   async expand() {
     await this.expandButton.click();
   }
 
   async close() {
     await this.closeButton.click();
+  }
+
+  async pressEscape() {
+    await this.page.keyboard.press("Escape");
   }
 }
 
