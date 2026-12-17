@@ -76,6 +76,8 @@ var schema = []KeySpec{
 
 	{Key: "errors.enabled", Kind: KindBool},
 	{Key: "errors.board_name", Kind: KindString},
+	{Key: "errors.notify_staff", Kind: KindString},
+	{Key: "errors.notify_board", Kind: KindString},
 
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
@@ -376,6 +378,14 @@ func getServiceValue(f File, key string) (any, bool) {
 	case "errors.board_name":
 		if f.Errors != nil && f.Errors.BoardName != nil {
 			return *f.Errors.BoardName, true
+		}
+	case "errors.notify_staff":
+		if f.Errors != nil && f.Errors.NotifyStaff != nil {
+			return *f.Errors.NotifyStaff, true
+		}
+	case "errors.notify_board":
+		if f.Errors != nil && f.Errors.NotifyBoard != nil {
+			return *f.Errors.NotifyBoard, true
 		}
 	case "dev_toolbar.enabled":
 		if f.DevToolbar != nil && f.DevToolbar.Enabled != nil {

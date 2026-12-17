@@ -39,6 +39,29 @@ import (
 type Config struct {
 	Enabled   bool
 	BoardName string
+	// NotifyStaff names a staff agent (configured via board.json's
+	// director.staff) to alert when a new error ticket is filed or when a
+	// recurring ticket's batched repeats are flushed. Empty disables alerts.
+	NotifyStaff string
+	// NotifyBoard names the board that runs NotifyStaff, by id, slug or
+	// name. Empty targets the errors board itself.
+	NotifyBoard string
+	// NotifyBatch is the minimum interval between repeat alerts for one
+	// error ticket. Zero uses DefaultNotifyBatch (5m).
+	NotifyBatch time.Duration
+}
+
+// StaffSender delivers one line of text to a named staff agent on a board.
+// The director package's SendStaff method implements it.
+type StaffSender interface {
+	SendStaff(ctx context.Context, boardID int64, name, text string) error
+}
+
+// repeatBatch tracks a single error ticket's pending repeat occurrences.
+type repeatBatch struct {
+	pending  int
+	lastSent time.Time
+	timer    *time.Timer
 }
 
 // Reporter funnels captured errors into the errors board. Safe for
@@ -53,7 +76,16 @@ type Reporter struct {
 	mu        sync.Mutex
 	boardID   int64 // 0 until ensureBoard succeeds; cached afterwards
 	newColID  int64 // first column ("New") on the errors board
+	investCol int64 // "Investigating" column on the errors board, 0 if absent
 	reporting bool  // re-entrancy guard: blocks recursion if Report's own writes log errors
+
+	sender StaffSender
+	// notifyMu guards batches and the sender read/write.
+	notifyMu sync.Mutex
+	batches  map[int64]*repeatBatch
+	// muted remembers tickets triaged into Investigating so a recurrence that
+	// intake bumps back to New does not start alerting again.
+	muted map[int64]bool
 }
 
 // New constructs a Reporter. cfg.BoardName falls back to "Errors" when empty.
@@ -72,6 +104,17 @@ func (r *Reporter) SetSourceMaps(fsys fs.FS) {
 		return
 	}
 	r.symbols = newSymbolicator(fsys)
+}
+
+// SetStaffSender wires the delivery edge for SRE staff alerts. A nil sender
+// disables delivery; the reporter keeps filing tickets either way.
+func (r *Reporter) SetStaffSender(s StaffSender) {
+	if r == nil {
+		return
+	}
+	r.notifyMu.Lock()
+	r.sender = s
+	r.notifyMu.Unlock()
 }
 
 // Report files (or updates) a ticket for the given error.
@@ -110,7 +153,7 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 		}
 	}()
 
-	boardID, newColID, err := r.ensureBoard(ctx)
+	boardID, newColID, investColID, err := r.ensureBoard(ctx)
 	if err != nil {
 		log.Printf("errreport: ensure errors board: %v", err)
 		return
@@ -118,6 +161,7 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 
 	fp := computeFingerprint(source, title, stack)
 	if existing, err := r.store.FindOpenTicketByFingerprint(ctx, boardID, fp); err == nil && existing != nil {
+		investigating := investColID != 0 && existing.ColumnID == investColID
 		occurrences := strings.Count(existing.Body, "Seen again at") + 2
 		existing.Title = titleWithCount(stripOccurrenceCount(existing.Title), occurrences)
 		existing.Body = appendOccurrence(existing.Body, time.Now().UTC())
@@ -130,6 +174,7 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 		if err := r.store.MoveTicket(ctx, existing.ID, newColID, 0); err != nil {
 			log.Printf("errreport: bump existing ticket %d: %v", existing.ID, err)
 		}
+		r.notifyRepeat(boardID, existing.ID, investigating)
 		return
 	}
 
@@ -143,7 +188,9 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 	}
 	if err := r.store.CreateTicket(ctx, t); err != nil {
 		log.Printf("errreport: create ticket: %v", err)
+		return
 	}
+	r.notifyNew(boardID, t)
 }
 
 // Capture grabs the current goroutine's stack and reports err. Convenience
@@ -158,11 +205,11 @@ func (r *Reporter) Capture(ctx context.Context, source string, err error) {
 // ensureBoard returns the cached errors-board id and "New" column id,
 // creating both lazily on first call. Holds r.mu so concurrent first calls
 // don't race to create duplicate boards.
-func (r *Reporter) ensureBoard(ctx context.Context) (int64, int64, error) {
+func (r *Reporter) ensureBoard(ctx context.Context) (int64, int64, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.boardID != 0 && r.newColID != 0 {
-		return r.boardID, r.newColID, nil
+		return r.boardID, r.newColID, r.investCol, nil
 	}
 
 	boardSlug := slug.Make(r.cfg.BoardName, "errors")
@@ -175,7 +222,7 @@ func (r *Reporter) ensureBoard(ctx context.Context) (int64, int64, error) {
 			BaseBranch: "main",
 		}
 		if err := r.store.CreateBoardRaw(ctx, board); err != nil {
-			return 0, 0, fmt.Errorf("create board: %w", err)
+			return 0, 0, 0, fmt.Errorf("create board: %w", err)
 		}
 		columns := []db.Column{
 			{BoardID: board.ID, Name: "New", Position: 0},
@@ -184,15 +231,16 @@ func (r *Reporter) ensureBoard(ctx context.Context) (int64, int64, error) {
 		}
 		for i := range columns {
 			if err := r.store.CreateColumn(ctx, &columns[i]); err != nil {
-				return 0, 0, fmt.Errorf("create column %s: %w", columns[i].Name, err)
+				return 0, 0, 0, fmt.Errorf("create column %s: %w", columns[i].Name, err)
 			}
 		}
 		r.boardID = board.ID
 		r.newColID = columns[0].ID
-		return r.boardID, r.newColID, nil
+		r.investCol = columns[1].ID
+		return r.boardID, r.newColID, r.investCol, nil
 	}
 	if err != nil {
-		return 0, 0, fmt.Errorf("lookup board: %w", err)
+		return 0, 0, 0, fmt.Errorf("lookup board: %w", err)
 	}
 	// The kind only steers board inference; failing to stamp it must not
 	// cost the report.
@@ -202,14 +250,20 @@ func (r *Reporter) ensureBoard(ctx context.Context) (int64, int64, error) {
 
 	cols, err := r.store.ListColumns(ctx, board.ID)
 	if err != nil {
-		return 0, 0, fmt.Errorf("list columns: %w", err)
+		return 0, 0, 0, fmt.Errorf("list columns: %w", err)
 	}
 	if len(cols) == 0 {
-		return 0, 0, fmt.Errorf("errors board %q has no columns", r.cfg.BoardName)
+		return 0, 0, 0, fmt.Errorf("errors board %q has no columns", r.cfg.BoardName)
 	}
 	r.boardID = board.ID
 	r.newColID = cols[0].ID
-	return r.boardID, r.newColID, nil
+	for _, c := range cols {
+		if c.Name == "Investigating" {
+			r.investCol = c.ID
+			break
+		}
+	}
+	return r.boardID, r.newColID, r.investCol, nil
 }
 
 // AdoptBoard stamps the errors kind on an existing errors board that predates

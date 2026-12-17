@@ -7,6 +7,7 @@ A board whose repo is set keeps its tickets in the repo as well as in the server
 ├── board.json            the board: name, columns, lanes, director budgets, staff
 ├── director.md           the director's brief (optional, see Director)
 ├── scout.md              a staff agent's brief (optional, see Staff agents)
+├── sre.md                the SRE staff agent's brief (optional, see Staff agents)
 ├── tickets/<slug>.json   one file per ticket, named by its slug
 └── labs/<name>.json      lab definitions (optional)
 ```

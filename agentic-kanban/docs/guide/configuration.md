@@ -75,6 +75,32 @@ container_port = 3000
 
 Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board, and `[dev_toolbar]` adds a frontend performance widget to the app settings. Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
 
+### Error alerts to a staff agent
+
+`[errors]` can hand new error reports to a long-running staff agent such as an
+SRE (see [SRE staff agent and error alerts](/guide/director#sre-staff-agent-and-error-alerts)):
+
+```toml
+[errors]
+enabled = true
+board_name = "Errors"
+notify_staff = "sre"
+notify_board = "agentic-kanban"
+```
+
+- `notify_staff` names the staff agent to alert (empty, the default, turns
+  alerts off). Configure the agent's `director.staff` entry and `brief_file`
+  in the `notify_board` board's `board.json`.
+- `notify_board` names the board that runs that staff agent, as a board id,
+  slug or name. Leave it empty to send to the errors board itself; because
+  the errors board is database-only (no `.board/` files), an ordinary repo
+  board such as `agentic-kanban` is the usual target.
+- A brand-new error ticket alerts immediately. Repeat occurrences of the same
+  ticket are batched **per ticket over 5 minutes** with occurrence counts, and
+  repeats for a ticket already in `Investigating` are never re-alerted.
+  Delivery is best-effort to the agent's running session; the error ticket on
+  the Errors board remains the system of record.
+
 ## How the files merge
 
 Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Two keys work differently:

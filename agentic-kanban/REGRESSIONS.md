@@ -247,6 +247,18 @@ is internal and kept out of the published `docs/` site.
   frontend error and check the ticket shows `src/` paths.
 - The dedup fingerprint hashes frame locations only, never function names.
 
+### Error alerts to staff need a running agent
+
+- The error reporter delivers SRE alerts through `errreport.StaffSender`
+  (`SendStaff(ctx, boardID, name, text)`), wired in `cmd/server` with an
+  interface assertion so the pipeline builds independently of staff sessions.
+- Keep alert delivery best-effort and bounded: one line per new ticket,
+  repeats batched per ticket over 5 minutes with counts, and repeats for a
+  ticket already in `Investigating` dropped. The error ticket stays the system
+  of record; never make alert delivery block or fail error intake.
+- `[errors].notify_board` names the board that hosts the staff agent because
+  the errors board is database-only and has no `.board/` root.
+
 ### Schema changes go in the numbered migration list
 
 - Append to `migrations` in `internal/db/migrations.go`. Never edit

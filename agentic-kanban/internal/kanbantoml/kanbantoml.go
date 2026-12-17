@@ -100,6 +100,12 @@ type BranchesSection struct {
 type ErrorsSection struct {
 	Enabled   *bool   `toml:"enabled"`
 	BoardName *string `toml:"board_name"`
+	// NotifyStaff names a staff agent to alert when an error ticket is filed
+	// or a recurring one crosses its batch window. Empty disables alerts.
+	NotifyStaff *string `toml:"notify_staff"`
+	// NotifyBoard names the board that runs NotifyStaff (id, slug or name).
+	// Empty delivers to the errors board itself.
+	NotifyBoard *string `toml:"notify_board"`
 }
 
 // DevToolbarSection toggles the in-app developer metrics widget — a small
@@ -460,6 +466,8 @@ func mergeErrors(p, u *ErrorsSection) *ErrorsSection {
 	if p != nil {
 		out.Enabled = p.Enabled
 		out.BoardName = p.BoardName
+		out.NotifyStaff = p.NotifyStaff
+		out.NotifyBoard = p.NotifyBoard
 	}
 	if u != nil {
 		if u.Enabled != nil {
@@ -467,6 +475,12 @@ func mergeErrors(p, u *ErrorsSection) *ErrorsSection {
 		}
 		if u.BoardName != nil {
 			out.BoardName = u.BoardName
+		}
+		if u.NotifyStaff != nil {
+			out.NotifyStaff = u.NotifyStaff
+		}
+		if u.NotifyBoard != nil {
+			out.NotifyBoard = u.NotifyBoard
 		}
 	}
 	return &out

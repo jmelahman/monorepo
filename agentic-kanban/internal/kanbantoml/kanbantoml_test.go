@@ -51,6 +51,8 @@ func TestLoad_ErrorsSectionEnabled(t *testing.T) {
 	repo := writeProject(t, `[errors]
 enabled = true
 board_name = "Bug Tracker"
+notify_staff = "sre"
+notify_board = "agentic-kanban"
 `)
 	f := Load(repo)
 	if f.Errors == nil {
@@ -61,6 +63,12 @@ board_name = "Bug Tracker"
 	}
 	if f.Errors.BoardName == nil || *f.Errors.BoardName != "Bug Tracker" {
 		t.Errorf("board_name = %v; want \"Bug Tracker\"", f.Errors.BoardName)
+	}
+	if f.Errors.NotifyStaff == nil || *f.Errors.NotifyStaff != "sre" {
+		t.Errorf("notify_staff = %v; want \"sre\"", f.Errors.NotifyStaff)
+	}
+	if f.Errors.NotifyBoard == nil || *f.Errors.NotifyBoard != "agentic-kanban" {
+		t.Errorf("notify_board = %v; want \"agentic-kanban\"", f.Errors.NotifyBoard)
 	}
 }
 
