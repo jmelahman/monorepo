@@ -23,7 +23,6 @@ pub struct DirectorWidgets {
     pub strip_btn: gtk4::Button,
     pub strip_state_label: gtk4::Label,
     pub strip_count_label: gtk4::Label,
-    pub header_state_label: gtk4::Label,
     pub tab_director_btn: gtk4::Button,
     pub tab_terminal_btn: gtk4::Button,
     pub driver_chip_btn: gtk4::MenuButton,
@@ -266,8 +265,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     let driver_chip_label = gtk4::Label::builder()
         .label("Antigravity ▾")
         .css_classes(["mono"])
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(18)
         .xalign(0.0)
         .build();
 
@@ -278,17 +275,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .tooltip_text("Director controls")
         .build();
     style_dropdown(&driver_chip_btn);
-
-    let header_state_label = gtk4::Label::builder()
-        .label("Stopped")
-        .css_classes(["mono-tag"])
-        .valign(gtk4::Align::Center)
-        .hexpand(true)
-        .halign(gtk4::Align::Fill)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(24)
-        .xalign(0.0)
-        .build();
 
     let (fs_label, fs_tooltip) = director_fullscreen_button(false);
     let fullscreen_btn = gtk4::Button::builder()
@@ -307,7 +293,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
 
     header.append(&tabs_box);
     header.append(&driver_chip_btn);
-    header.append(&header_state_label);
     header.append(&fullscreen_btn);
     header.append(&hide_btn);
 
@@ -417,7 +402,6 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         strip_btn,
         strip_state_label,
         strip_count_label,
-        header_state_label,
         tab_director_btn,
         tab_terminal_btn,
         driver_chip_btn,
@@ -631,7 +615,6 @@ impl StudioWindow {
 
         let workers = status.as_ref().map(|s| s.workers.as_slice()).unwrap_or(&[]);
         let state_text = director_state_text(running, paused, busy, workers.len());
-        self.director.header_state_label.set_text(&state_text);
         self.director.strip_state_label.set_text(&state_text);
         if workers.is_empty() {
             self.director.workers_label.set_visible(false);
