@@ -216,6 +216,7 @@ mod tests {
         assert!(STUDIO_CSS.contains("@studio_accent"));
         assert!(STUDIO_CSS.contains("@studio_accent_hover"));
         assert!(STUDIO_CSS.contains("@studio_warning"));
+        assert!(STUDIO_CSS.contains(".queue-chip > button"));
         assert!(accent_css(Accent::default()).contains(WARNING_HEX));
         assert!(
             !STUDIO_CSS.contains("#7dd3fc"),

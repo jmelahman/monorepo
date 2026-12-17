@@ -14,10 +14,69 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+// cacheTTL keeps repeated header polls from re-reading the same local files
+// and SQLite database every few seconds.
+const cacheTTL = 5 * time.Second
+
+type cachedPlan struct {
+	plan    *PlanUsage
+	expires time.Time
+}
+
+var (
+	usageCacheMu    sync.Mutex
+	claudeCacheMemo = map[string]cachedPlan{}
+	opencodeCache   = map[string]cachedPlan{}
+)
+
+// ClearCache drops the short-lived cache of local usage reads. Tests that
+// rewrite a fixture at the same path use it to observe the change immediately.
+func ClearCache() {
+	usageCacheMu.Lock()
+	defer usageCacheMu.Unlock()
+	clear(claudeCacheMemo)
+	clear(opencodeCache)
+}
+
+func copyTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
+}
+
+func copyFloatPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	f := *v
+	return &f
+}
+
+func clonePlan(p *PlanUsage) *PlanUsage {
+	if p == nil {
+		return nil
+	}
+	out := *p
+	out.LastSeenAt = copyTimePtr(p.LastSeenAt)
+	out.WeeklyPercent = copyFloatPtr(p.WeeklyPercent)
+	out.WeeklyResetsAt = copyTimePtr(p.WeeklyResetsAt)
+	out.SessionPercent = copyFloatPtr(p.SessionPercent)
+	out.SessionResetsAt = copyTimePtr(p.SessionResetsAt)
+	out.CostUSD = copyFloatPtr(p.CostUSD)
+	if p.Tokens != nil {
+		t := *p.Tokens
+		out.Tokens = &t
+	}
+	return &out
+}
 
 // Tokens breaks down OpenCode's token usage over a rolling window.
 type Tokens struct {
@@ -123,14 +182,27 @@ func ReadClaudeCache(home string) *PlanUsage {
 			filepath.Join(home, ".claude", ".claude.json"),
 		)
 	}
-	var best *PlanUsage
-	var bestMs int64
+	var unique []string
 	seen := map[string]bool{}
 	for _, path := range candidates {
-		if seen[path] {
-			continue
+		if !seen[path] {
+			seen[path] = true
+			unique = append(unique, path)
 		}
-		seen[path] = true
+	}
+	cacheKey := strings.Join(unique, "\x00")
+	now := time.Now()
+	usageCacheMu.Lock()
+	if entry, ok := claudeCacheMemo[cacheKey]; ok && now.Before(entry.expires) {
+		plan := clonePlan(entry.plan)
+		usageCacheMu.Unlock()
+		return plan
+	}
+	usageCacheMu.Unlock()
+
+	var best *PlanUsage
+	var bestMs int64
+	for _, path := range unique {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -144,6 +216,11 @@ func ReadClaudeCache(home string) *PlanUsage {
 			bestMs = fetched
 		}
 	}
+	usageCacheMu.Lock()
+	if best != nil {
+		claudeCacheMemo[cacheKey] = cachedPlan{plan: clonePlan(best), expires: now.Add(cacheTTL)}
+	}
+	usageCacheMu.Unlock()
 	return best
 }
 
@@ -237,56 +314,178 @@ func ParseClaudeScreen(text string, now time.Time) []ClaudeLimit {
 }
 
 // MergeClaudeScreen overlays screen-parsed limit lines onto a plan usage,
-// keeping the latest weekly/session line and stamping last-seen to now.
+// keeping the latest weekly/session line and stamping last-seen to now when
+// anything actually changed. Missing reset fields in a parsed line leave the
+// existing values alone, and a line for an older reset window never replaces a
+// newer one.
 func MergeClaudeScreen(base *PlanUsage, limits []ClaudeLimit, now time.Time) *PlanUsage {
+	merged, _ := MergeClaudeScreenTracked(base, limits, now)
+	return merged
+}
+
+// MergeClaudeScreenTracked is MergeClaudeScreen with whether the plan changed.
+func MergeClaudeScreenTracked(base *PlanUsage, limits []ClaudeLimit, now time.Time) (*PlanUsage, bool) {
 	if len(limits) == 0 {
-		return base
+		return clonePlan(base), false
 	}
-	if base == nil {
-		base = &PlanUsage{}
+	out := clonePlan(base)
+	if out == nil {
+		out = &PlanUsage{}
 	}
+	observerIsNewer := base != nil && base.LastSeenAt != nil && now.Before(*base.LastSeenAt)
+	changed := false
 	for _, lim := range limits {
 		switch lim.Kind {
 		case "weekly":
+			if observerIsNewer && out.WeeklyPercent != nil {
+				continue
+			}
+			if out.WeeklyResetsAt != nil && lim.ResetsAt != nil && lim.ResetsAt.Before(*out.WeeklyResetsAt) {
+				continue
+			}
 			p := lim.Percent
-			base.WeeklyPercent = &p
-			base.WeeklyResetsAt = lim.ResetsAt
-			base.WeeklyResetText = lim.ResetText
+			if out.WeeklyPercent == nil || *out.WeeklyPercent != p {
+				out.WeeklyPercent = &p
+				changed = true
+			}
+			if lim.ResetText != "" && out.WeeklyResetText != lim.ResetText {
+				out.WeeklyResetText = lim.ResetText
+				changed = true
+			}
+			if lim.ResetsAt != nil && (out.WeeklyResetsAt == nil || !lim.ResetsAt.Equal(*out.WeeklyResetsAt)) {
+				out.WeeklyResetsAt = copyTimePtr(lim.ResetsAt)
+				changed = true
+			}
 		case "session":
+			if observerIsNewer && out.SessionPercent != nil {
+				continue
+			}
+			if out.SessionResetsAt != nil && lim.ResetsAt != nil && lim.ResetsAt.Before(*out.SessionResetsAt) {
+				continue
+			}
 			p := lim.Percent
-			base.SessionPercent = &p
-			base.SessionResetsAt = lim.ResetsAt
-			base.SessionResetText = lim.ResetText
+			if out.SessionPercent == nil || *out.SessionPercent != p {
+				out.SessionPercent = &p
+				changed = true
+			}
+			if lim.ResetText != "" && out.SessionResetText != lim.ResetText {
+				out.SessionResetText = lim.ResetText
+				changed = true
+			}
+			if lim.ResetsAt != nil && (out.SessionResetsAt == nil || !lim.ResetsAt.Equal(*out.SessionResetsAt)) {
+				out.SessionResetsAt = copyTimePtr(lim.ResetsAt)
+				changed = true
+			}
 		}
 	}
-	base.Source = "claude-screen"
-	t := now.UTC()
-	base.LastSeenAt = &t
-	return base
+	if changed {
+		out.Source = "claude-screen"
+		t := now
+		out.LastSeenAt = &t
+	}
+	return out, changed
 }
 
 var (
-	inDurationRe    = regexp.MustCompile(`(?i)\bin\s+((?:\d+\s*[dhms]\s*)+)`)
-	durationPart    = regexp.MustCompile(`(?i)(\d+)\s*([dhms])`)
-	dateTimeLayouts = []string{
-		"Jan 2, 3pm",
-		"Jan 2, 3:04pm",
-		"Jan 2 3pm",
-		"Jan 2 3:04pm",
-		"Jan 2 at 3pm",
-		"Jan 2 at 3:04pm",
-		"Jan 2, 3pm MST",
-		"Jan 2, 3:04pm MST",
-		"Jan 2 3pm MST",
-		"Jan 2 3:04pm MST",
-		"Jan 2 at 3pm MST",
-		"Jan 2 at 3:04pm MST",
-	}
+	inDurationRe = regexp.MustCompile(`(?i)\bin\s+((?:\d+\s*[dhms]\s*)+)`)
+	durationPart = regexp.MustCompile(`(?i)(\d+)\s*([dhms])`)
+	offsetZoneRe = regexp.MustCompile(`^(?:(?:UTC|GMT))?([+-])(\d{1,2})(?::?(\d{2}))?$`)
 )
 
+var usZoneLocations = map[string]string{
+	"CT":   "America/Chicago",
+	"CST":  "America/Chicago",
+	"CDT":  "America/Chicago",
+	"ET":   "America/New_York",
+	"EST":  "America/New_York",
+	"EDT":  "America/New_York",
+	"MT":   "America/Denver",
+	"MST":  "America/Denver",
+	"MDT":  "America/Denver",
+	"PT":   "America/Los_Angeles",
+	"PST":  "America/Los_Angeles",
+	"PDT":  "America/Los_Angeles",
+	"AKT":  "America/Anchorage",
+	"AKST": "America/Anchorage",
+	"AKDT": "America/Anchorage",
+	"HST":  "Pacific/Honolulu",
+}
+
+var usZoneFallbackOffsets = map[string]int{
+	"CT": -6 * 3600, "CST": -6 * 3600, "CDT": -5 * 3600,
+	"ET": -5 * 3600, "EST": -5 * 3600, "EDT": -4 * 3600,
+	"MT": -7 * 3600, "MST": -7 * 3600, "MDT": -6 * 3600,
+	"PT": -8 * 3600, "PST": -8 * 3600, "PDT": -7 * 3600,
+	"AKT": -9 * 3600, "AKST": -9 * 3600, "AKDT": -8 * 3600,
+	"HST": -10 * 3600,
+}
+
+var dateTimeLayouts = []string{
+	"Jan 2, 3pm",
+	"Jan 2, 3:04pm",
+	"Jan 2 3pm",
+	"Jan 2 3:04pm",
+	"Jan 2 at 3pm",
+	"Jan 2 at 3:04pm",
+}
+
+func resolveZoneToken(token string) (*time.Location, bool) {
+	up := strings.ToUpper(strings.TrimSpace(token))
+	if up == "" || up == "AM" || up == "PM" || up == "A.M." || up == "P.M." {
+		return nil, false
+	}
+	if up == "Z" || up == "UTC" || up == "GMT" {
+		return time.UTC, true
+	}
+	if loc, ok := resolveOffsetToken(up); ok {
+		return loc, true
+	}
+	if name, ok := usZoneLocations[up]; ok {
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc, true
+		}
+		if off, ok := usZoneFallbackOffsets[up]; ok {
+			return time.FixedZone(up, off), true
+		}
+	}
+	// Other IANA abbreviations Go knows (CET, JST, ...).
+	for _, r := range up {
+		if r < 'A' || r > 'Z' {
+			return nil, false
+		}
+	}
+	if len(up) >= 2 && len(up) <= 4 {
+		if loc, err := time.LoadLocation(up); err == nil {
+			return loc, true
+		}
+	}
+	return nil, false
+}
+
+func resolveOffsetToken(token string) (*time.Location, bool) {
+	m := offsetZoneRe.FindStringSubmatch(token)
+	if m == nil {
+		return nil, false
+	}
+	hours, _ := strconv.Atoi(m[2])
+	mins := 0
+	if m[3] != "" {
+		mins, _ = strconv.Atoi(m[3])
+	}
+	if hours > 14 || mins > 59 {
+		return nil, false
+	}
+	secs := hours*3600 + mins*60
+	if m[1] == "-" {
+		secs = -secs
+	}
+	return time.FixedZone(token, secs), true
+}
+
 // parseResetText handles the reset fragments Claude prints, such as
-// "Dec 18, 12pm", "Dec 18 at 12pm CT", or "in 2h 5m". Unrecognized fragments
-// return nil; the raw text is still kept for display.
+// "Dec 18, 12pm", "Dec 18 at 12pm CT", or "in 2h 5m", preserving the parsed
+// timezone offset. Unrecognized fragments return nil; the raw text is still
+// kept for display.
 func parseResetText(text string, now time.Time) *time.Time {
 	s := strings.TrimSpace(text)
 	if s == "" {
@@ -312,30 +511,25 @@ func parseResetText(text string, now time.Time) *time.Time {
 			return &t
 		}
 	}
-	// Drop trailing timezone words like "CT" or "UTC" only after trying the
-	// layouts that accept an explicit zone; Claude often prints local time
-	// with an abbreviation Go can't map reliably.
 	cleaned := strings.TrimSpace(s)
 	cleaned = strings.TrimRight(cleaned, ".·•|")
-	cleaned = strings.ReplaceAll(cleaned, " at ", " ")
 	// Normalize "12 p.m."/"12pm" punctuation.
 	cleaned = strings.ReplaceAll(cleaned, "p.m.", "pm")
 	cleaned = strings.ReplaceAll(cleaned, "a.m.", "am")
 	cleaned = strings.ReplaceAll(cleaned, "P.M.", "pm")
 	cleaned = strings.ReplaceAll(cleaned, "A.M.", "am")
-	fields := strings.Fields(cleaned)
-	if len(fields) > 0 {
-		last := fields[len(fields)-1]
-		if len(last) == 2 || len(last) == 3 || len(last) == 4 {
-			if _, err := time.Parse("MST", last); err == nil && !strings.ContainsAny(last, "0123456789") {
-				cleaned = strings.Join(fields[:len(fields)-1], " ")
-			}
-		}
-	}
 	loc := now.Location()
 	if loc == nil {
 		loc = time.Local
 	}
+	fields := strings.Fields(cleaned)
+	if len(fields) > 1 {
+		if zoneLoc, ok := resolveZoneToken(fields[len(fields)-1]); ok {
+			loc = zoneLoc
+			cleaned = strings.Join(fields[:len(fields)-1], " ")
+		}
+	}
+	cleaned = strings.ReplaceAll(cleaned, " at ", " ")
 	for _, layout := range dateTimeLayouts {
 		if t, err := time.ParseInLocation(layout, cleaned, loc); err == nil {
 			// Claude prints month/day without a year. If that date is far in
@@ -344,8 +538,7 @@ func parseResetText(text string, now time.Time) *time.Time {
 			if cand.Before(now.Add(-24 * time.Hour)) {
 				cand = cand.AddDate(1, 0, 0)
 			}
-			u := cand.UTC()
-			return &u
+			return &cand
 		}
 	}
 	return nil
@@ -448,11 +641,22 @@ func ParseOpencodeStats(raw []byte, now time.Time) (*PlanUsage, error) {
 }
 
 // ReadOpencodeDB reads OpenCode's local SQLite database for sessions updated
-// in the last days days, summing their cost and tokens.
+// in the last days days, summing their cost and tokens. OpenCode stores totals
+// per session, not per message, so this is a session-level approximation: an
+// older session touched inside the window contributes its full lifetime totals.
 func ReadOpencodeDB(path string, now time.Time, days int) (*PlanUsage, error) {
 	if days <= 0 {
 		days = 7
 	}
+	cacheKey := fmt.Sprintf("%s|%d", path, days)
+	usageCacheMu.Lock()
+	if entry, ok := opencodeCache[cacheKey]; ok && now.Before(entry.expires) {
+		plan := clonePlan(entry.plan)
+		usageCacheMu.Unlock()
+		return plan, nil
+	}
+	usageCacheMu.Unlock()
+
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
@@ -485,13 +689,17 @@ func ReadOpencodeDB(path string, now time.Time, days int) (*PlanUsage, error) {
 	if updated > 0 {
 		seen = time.UnixMilli(updated).UTC()
 	}
-	return &PlanUsage{
+	plan := &PlanUsage{
 		Source:     "opencode-db",
 		LastSeenAt: &seen,
 		WindowDays: days,
 		CostUSD:    &cost,
 		Tokens:     &tok,
-	}, nil
+	}
+	usageCacheMu.Lock()
+	opencodeCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(cacheTTL)}
+	usageCacheMu.Unlock()
+	return plan, nil
 }
 
 // OpencodeDBPath returns OpenCode's local SQLite database path for home,

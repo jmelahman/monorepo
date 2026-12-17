@@ -856,6 +856,85 @@ impl HarnessUsage {
     }
 }
 
+pub fn fallback_usage_workers(q: &QueueSummary) -> Vec<UsageWorker> {
+    q.workers
+        .iter()
+        .map(|w| {
+            let board_id = if w.board_id > 0 {
+                w.board_id
+            } else {
+                q.board_id
+            };
+            UsageWorker {
+                session_id: w.session_id,
+                board_id,
+                project: String::new(),
+                ticket_id: w.ticket_id,
+                slug: w.slug.clone(),
+                title: w.title.clone(),
+                harness: if w.harness.is_empty() {
+                    "agent".to_string()
+                } else {
+                    w.harness.clone()
+                },
+                activity: w.activity.clone(),
+                idle_seconds: w.idle_seconds,
+                running_seconds: 0,
+                last_output_at: None,
+            }
+        })
+        .collect()
+}
+
+pub fn worker_groups_from_workers(
+    workers: &[UsageWorker],
+    harnesses: &[HarnessUsage],
+) -> Vec<UsageWorkerGroup> {
+    let harness_id = |w: &UsageWorker| -> String {
+        if w.harness.is_empty() {
+            "agent".to_string()
+        } else {
+            w.harness.clone()
+        }
+    };
+    let mut groups: Vec<UsageWorkerGroup> = Vec::new();
+    for h in harnesses {
+        let matched: Vec<UsageWorker> = workers
+            .iter()
+            .filter(|w| harness_id(w) == h.id)
+            .cloned()
+            .collect();
+        if !matched.is_empty() {
+            groups.push(UsageWorkerGroup {
+                harness: h.id.clone(),
+                label: if h.label.is_empty() {
+                    harness_short_label(&h.id, &h.id)
+                } else {
+                    h.label.clone()
+                },
+                workers: matched,
+            });
+        }
+    }
+    for w in workers {
+        let id = harness_id(w);
+        if groups.iter().any(|g| g.harness == id) {
+            continue;
+        }
+        let matched: Vec<UsageWorker> = workers
+            .iter()
+            .filter(|x| harness_id(x) == id)
+            .cloned()
+            .collect();
+        groups.push(UsageWorkerGroup {
+            label: harness_short_label(&id, &id),
+            harness: id,
+            workers: matched,
+        });
+    }
+    groups
+}
+
 impl UsageResponse {
     pub fn compact_summary(&self) -> Vec<String> {
         let mut parts = Vec::new();
@@ -881,55 +960,7 @@ impl UsageResponse {
     }
 
     pub fn worker_groups(&self) -> Vec<UsageWorkerGroup> {
-        let mut groups: Vec<UsageWorkerGroup> = Vec::new();
-        for h in &self.harnesses {
-            let workers: Vec<UsageWorker> = self
-                .workers
-                .iter()
-                .filter(|w| w.harness == h.id)
-                .cloned()
-                .collect();
-            if !workers.is_empty() {
-                groups.push(UsageWorkerGroup {
-                    harness: h.id.clone(),
-                    label: if h.label.is_empty() {
-                        harness_short_label(&h.id, &h.id)
-                    } else {
-                        h.label.clone()
-                    },
-                    workers,
-                });
-            }
-        }
-        for w in &self.workers {
-            let id = if w.harness.is_empty() {
-                "agent".to_string()
-            } else {
-                w.harness.clone()
-            };
-            if groups.iter().any(|g| g.harness == id) {
-                continue;
-            }
-            let workers: Vec<UsageWorker> = self
-                .workers
-                .iter()
-                .filter(|x| {
-                    let xid = if x.harness.is_empty() {
-                        "agent"
-                    } else {
-                        x.harness.as_str()
-                    };
-                    xid == id
-                })
-                .cloned()
-                .collect();
-            groups.push(UsageWorkerGroup {
-                label: harness_short_label(&id, &id),
-                harness: id,
-                workers,
-            });
-        }
-        groups
+        worker_groups_from_workers(&self.workers, &self.harnesses)
     }
 }
 
@@ -944,6 +975,9 @@ impl QueueSummary {
         } else {
             format!("{base} · {}", parts.join(" · "))
         }
+    }
+    pub fn fallback_worker_groups(&self) -> Vec<UsageWorkerGroup> {
+        worker_groups_from_workers(&fallback_usage_workers(self), &[])
     }
 }
 
@@ -2203,5 +2237,29 @@ mod tests {
             "● RUNNING 2/2 · READY 0 · Claude 92.5% · OpenCode $0.42"
         );
         assert_eq!(q.chip_label_with_usage(None), "● RUNNING 2/2 · READY 0");
+
+        let fallback_q = QueueSummary {
+            board_id: 7,
+            state: "stalled".to_string(),
+            workers: vec![QueueWorker {
+                board_id: 0,
+                session_id: 3,
+                ticket_id: 42,
+                slug: "fallback".to_string(),
+                title: "Fallback worker".to_string(),
+                harness: "agy".to_string(),
+                activity: "waiting-for-input".to_string(),
+                idle_seconds: 125,
+            }],
+            ..Default::default()
+        };
+        let fallback_groups = fallback_q.fallback_worker_groups();
+        assert_eq!(fallback_groups.len(), 1);
+        assert_eq!(fallback_groups[0].label, "agy");
+        assert_eq!(fallback_groups[0].workers.len(), 1);
+        assert_eq!(fallback_groups[0].workers[0].board_id, 7);
+        assert_eq!(fallback_groups[0].workers[0].ticket_id, 42);
+        assert_eq!(fallback_groups[0].workers[0].title, "Fallback worker");
+        assert_eq!(worker_duration_seconds(&fallback_groups[0].workers[0]), 125);
     }
 }

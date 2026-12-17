@@ -53,9 +53,17 @@ Kanban reads OpenCode's local SQLite database at
 `$XDG_DATA_HOME/opencode/opencode.db` (default
 `~/.local/share/opencode/opencode.db`) and sums `cost`, input/output/reasoning
 tokens and cache read/write tokens for sessions updated in the last 7 days.
-`opencode stats --days 7 --json` produces the same shape and its parser is
-covered by the same tests; kanban doesn't spawn the CLI on every poll. The
-database is opened read-only.
+This is a **session-level approximation**: OpenCode's schema stores totals per
+session rather than per message, so kanban filters `session_v2` rows by
+`time_updated` and sums each matching session's whole lifetime columns. A
+session created earlier and touched again inside the window therefore
+contributes its entire history. `opencode stats --days 7 --json` produces the
+same shape and its parser is covered by the same tests; kanban doesn't spawn
+the CLI on every poll. The database is opened read-only.
+
+Both the Claude `.claude.json` read and the OpenCode database query are cached
+in memory for a few seconds, so multiple header polls and clients share one
+local read instead of hitting disk on every refresh.
 
 ### Antigravity (`agy`)
 

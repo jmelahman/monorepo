@@ -215,23 +215,25 @@ func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usa
 	if h.config != nil && h.config.DataDir != "" {
 		cachePath = filepath.Join(h.config.DataDir, "usage-claude-screen.json")
 	}
-	if len(limits) > 0 {
-		// Prefer the newest parsed value; screens can be from older workers
-		// still displaying a prior limit line.
-		merged := usage.MergeClaudeScreen(nil, limits, now)
-		h.usageMu.Lock()
-		if cachePath != "" {
-			_ = usage.WriteClaudeScreenCache(cachePath, merged)
-		}
-		h.usageMu.Unlock()
-		return merged
-	}
+	var existing *usage.PlanUsage
 	if cachePath != "" {
 		h.usageMu.Lock()
-		defer h.usageMu.Unlock()
-		return usage.ReadClaudeScreenCache(cachePath)
+		existing = usage.ReadClaudeScreenCache(cachePath)
+		h.usageMu.Unlock()
 	}
-	return nil
+	if len(limits) > 0 {
+		// Merge against the cached plan so a screen showing only one limit
+		// line doesn't discard the other limit, and an unchanged reading
+		// doesn't bump last_seen_at.
+		merged, changed := usage.MergeClaudeScreenTracked(existing, limits, now)
+		if changed && cachePath != "" {
+			h.usageMu.Lock()
+			_ = usage.WriteClaudeScreenCache(cachePath, merged)
+			h.usageMu.Unlock()
+		}
+		return merged
+	}
+	return existing
 }
 
 func (h *handlers) opencodePlan(home string, now time.Time) *usage.PlanUsage {

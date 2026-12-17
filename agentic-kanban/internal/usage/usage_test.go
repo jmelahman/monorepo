@@ -180,3 +180,183 @@ func TestReadOpencodeDB(t *testing.T) {
 		t.Fatalf("tokens = %+v", plan.Tokens)
 	}
 }
+
+func TestParseResetTextUSZonesAndOffsets(t *testing.T) {
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	got := parseResetText("Dec 18, 12pm CT", now)
+	if got == nil {
+		t.Fatal("parseResetText(\"Dec 18, 12pm CT\") returned nil")
+	}
+	wantUTC := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	if !got.Equal(wantUTC) {
+		t.Fatalf("CT reset = %v, want instant %v", got, wantUTC)
+	}
+	if off := got.Format("-07:00"); off != "-06:00" {
+		t.Fatalf("CT offset = %s, want -06:00 (location %v)", off, got.Location())
+	}
+
+	et := parseResetText("Dec 18, 12pm ET", now)
+	if et == nil || !et.Equal(time.Date(2026, 12, 18, 17, 0, 0, 0, time.UTC)) {
+		t.Fatalf("ET reset = %v", et)
+	}
+	if off := et.Format("-07:00"); off != "-05:00" {
+		t.Fatalf("ET offset = %s, want -05:00", off)
+	}
+	fixed := parseResetText("Dec 18, 12pm UTC+02:00", now)
+	if fixed == nil || !fixed.Equal(time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("UTC+02:00 reset = %v", fixed)
+	}
+	if off := fixed.Format("-07:00"); off != "+02:00" {
+		t.Fatalf("UTC+02:00 offset = %s", off)
+	}
+	// A plain local/UTC time still parses without a zone suffix.
+	plain := parseResetText("Dec 18, 12pm", now)
+	if plain == nil || !plain.Equal(time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("plain reset = %v", plain)
+	}
+}
+
+func TestMergeClaudeScreenPreservesCachedLimitsAndTimestamps(t *testing.T) {
+	base := &PlanUsage{
+		Source:           "claude-screen",
+		WeeklyPercent:    new(float64(90)),
+		WeeklyResetsAt:   new(time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)),
+		WeeklyResetText:  "Dec 18, 12pm CT",
+		SessionPercent:   new(float64(50)),
+		SessionResetsAt:  new(time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)),
+		SessionResetText: "Dec 17, 1am",
+		LastSeenAt:       new(time.Date(2026, 12, 16, 17, 0, 0, 0, time.UTC)),
+	}
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	// Only a weekly line: the cached session limit must survive.
+	merged := MergeClaudeScreen(base, []ClaudeLimit{{
+		Kind:      "weekly",
+		Percent:   92,
+		ResetsAt:  new(time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)),
+		ResetText: "Dec 18, 12pm CT",
+	}}, now)
+	if merged.SessionPercent == nil || *merged.SessionPercent != 50 || merged.SessionResetsAt == nil {
+		t.Fatalf("session limit lost: %+v", merged)
+	}
+	if merged.WeeklyPercent == nil || *merged.WeeklyPercent != 92 {
+		t.Fatalf("weekly not updated: %+v", merged)
+	}
+	if merged.LastSeenAt == nil || !merged.LastSeenAt.Equal(now) {
+		t.Fatalf("last seen = %v, want %v", merged.LastSeenAt, now)
+	}
+
+	// Unchanged reading leaves last_seen_at and source alone.
+	same := MergeClaudeScreen(merged, []ClaudeLimit{{
+		Kind:      "weekly",
+		Percent:   92,
+		ResetsAt:  new(time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)),
+		ResetText: "Dec 18, 12pm CT",
+	}}, now.Add(time.Minute))
+	if same.LastSeenAt == nil || !same.LastSeenAt.Equal(now) {
+		t.Fatalf("unchanged merge bumped last seen to %v", same.LastSeenAt)
+	}
+
+	// Missing reset fields must not clear the cached reset.
+	partial := MergeClaudeScreen(merged, []ClaudeLimit{{Kind: "weekly", Percent: 93}}, now.Add(2*time.Minute))
+	if partial.WeeklyPercent == nil || *partial.WeeklyPercent != 93 {
+		t.Fatalf("weekly percent = %v", partial.WeeklyPercent)
+	}
+	if partial.WeeklyResetText != "Dec 18, 12pm CT" || partial.WeeklyResetsAt == nil || !partial.WeeklyResetsAt.Equal(*merged.WeeklyResetsAt) {
+		t.Fatalf("reset fields cleared: %+v", partial)
+	}
+
+	// An older reset window must not overwrite a newer cached value.
+	newer := &PlanUsage{
+		Source:         "claude-screen",
+		WeeklyPercent:  new(float64(95)),
+		WeeklyResetsAt: new(time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)),
+		LastSeenAt:     new(time.Date(2026, 12, 16, 19, 0, 0, 0, time.UTC)),
+	}
+	older := MergeClaudeScreen(newer, []ClaudeLimit{{
+		Kind:     "weekly",
+		Percent:  80,
+		ResetsAt: new(time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)),
+	}}, now)
+	if older.WeeklyPercent == nil || *older.WeeklyPercent != 95 || !older.LastSeenAt.Equal(*newer.LastSeenAt) {
+		t.Fatalf("older limit overwrote newer: %+v", older)
+	}
+	// An observation timestamp older than the cached last_seen_at is ignored too.
+	past := MergeClaudeScreen(newer, []ClaudeLimit{{
+		Kind:     "weekly",
+		Percent:  70,
+		ResetsAt: new(time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)),
+	}}, now)
+	if past.WeeklyPercent == nil || *past.WeeklyPercent != 95 {
+		t.Fatalf("older observation overwrote newer: %+v", past)
+	}
+}
+
+func TestReadOpencodeDBCountsOldSessionUpdatedRecently(t *testing.T) {
+	ClearCache()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE session_v2 (
+		id text PRIMARY KEY, cost real DEFAULT 0 NOT NULL,
+		tokens_input integer DEFAULT 0 NOT NULL, tokens_output integer DEFAULT 0 NOT NULL,
+		tokens_reasoning integer DEFAULT 0 NOT NULL, tokens_cache_read integer DEFAULT 0 NOT NULL,
+		tokens_cache_write integer DEFAULT 0 NOT NULL,
+		time_created integer NOT NULL, time_updated integer NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	createdOld := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	updatedRecent := now.Add(-2 * time.Hour).UnixMilli()
+	// Session-level approximation: this old session was updated recently, so
+	// the whole row's lifetime totals count toward the last 7 days.
+	if _, err := db.Exec(`INSERT INTO session_v2 VALUES ('old-touched', 1.25, 1000, 200, 50, 5000, 0, ?, ?)`,
+		createdOld, updatedRecent); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := ReadOpencodeDB(path, now, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.CostUSD == nil || *plan.CostUSD != 1.25 {
+		t.Fatalf("cost = %v, want 1.25", plan.CostUSD)
+	}
+	if plan.Tokens == nil || plan.Tokens.Input != 1000 || plan.Tokens.Output != 200 || plan.Tokens.Total != 6250 {
+		t.Fatalf("tokens = %+v", plan.Tokens)
+	}
+	if plan.LastSeenAt == nil || plan.LastSeenAt.UnixMilli() != updatedRecent {
+		t.Fatalf("last seen = %v", plan.LastSeenAt)
+	}
+}
+
+func TestReadClaudeCacheCachesWithinTTL(t *testing.T) {
+	ClearCache()
+	t.Cleanup(ClearCache)
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	path := filepath.Join(home, ".claude.json")
+	write := func(percent float64) {
+		t.Helper()
+		raw := []byte(fmt.Sprintf(`{"cachedUsageUtilization":{"fetchedAtMs":100,"utilization":{"limits":[{"kind":"weekly_all","percent":%g}]}}}`, percent))
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(91)
+	if got := ReadClaudeCache(home); got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 91 {
+		t.Fatalf("first read = %+v", got)
+	}
+	write(42)
+	if got := ReadClaudeCache(home); got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 91 {
+		t.Fatalf("cached read = %+v, want 91", got)
+	}
+	ClearCache()
+	if got := ReadClaudeCache(home); got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 42 {
+		t.Fatalf("after clearing cache = %+v, want 42", got)
+	}
+}

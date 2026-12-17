@@ -4,6 +4,7 @@ import type { UsageWorker } from "@/api/client";
 import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useClickOutside } from "@/hooks/useClickOutside";
+import { ignoreNotFound } from "../studioHelpers";
 import {
   activityLabel,
   fallbackUsageWorkers,
@@ -55,7 +56,7 @@ export function QueueChip({
   const q = useQueue(boardId).data ?? null;
   const usageQ = useQuery({
     queryKey: queryKeys.usage,
-    queryFn: api.usage,
+    queryFn: () => ignoreNotFound(() => api.usage(), null),
     refetchInterval: POLL_MS,
     retry: false,
   });
@@ -102,7 +103,7 @@ export function QueueChip({
         <dialog
           open
           aria-label="Agent status and usage"
-          className="absolute right-0 top-full z-(--z-popover) m-0 mt-1 max-h-[75vh] w-[360px] max-w-[calc(100vw-2rem)] overflow-y-auto border border-border-strong bg-bg p-3 font-mono text-[12px] text-fg shadow-lg"
+          className="absolute left-auto right-0 top-full z-(--z-popover) m-0 mt-1 max-h-[75vh] w-[360px] max-w-[calc(100vw-2rem)] overflow-y-auto border border-border-strong bg-bg p-3 font-mono text-[12px] text-fg shadow-lg"
         >
           <section aria-label="Queue">
             <div className="flex items-center justify-between gap-2">

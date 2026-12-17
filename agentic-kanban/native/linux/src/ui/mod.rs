@@ -359,7 +359,9 @@ pub struct StudioWindow {
     view_ticket_btn: gtk4::Button,
     project_filter_dropdown: gtk4::DropDown,
     queue_chip_btn: gtk4::MenuButton,
+    queue_popover: gtk4::Popover,
     queue_popover_box: gtk4::Box,
+    last_queue_popover_key: RefCell<Option<String>>,
     settings_btn: gtk4::Button,
 
     /// Shown while the server speaks another API version than this app.
@@ -514,8 +516,16 @@ impl StudioWindow {
             .margin_end(8)
             .width_request(360)
             .build();
-        let queue_popover = gtk4::Popover::builder()
+        let queue_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .propagate_natural_height(true)
+            .max_content_height(520)
+            .min_content_width(360)
             .child(&queue_popover_box)
+            .build();
+        let queue_popover = gtk4::Popover::builder()
+            .child(&queue_scroll)
             .has_arrow(false)
             .build();
         let queue_chip_btn = gtk4::MenuButton::builder()
@@ -717,7 +727,9 @@ impl StudioWindow {
             view_ticket_btn,
             project_filter_dropdown,
             queue_chip_btn,
+            queue_popover,
             queue_popover_box,
+            last_queue_popover_key: RefCell::new(None),
             settings_btn,
             api_banner,
             root_stack,
@@ -1323,7 +1335,7 @@ impl StudioWindow {
             self.queue_chip_btn.add_css_class("queue-idle");
             self.queue_chip_btn
                 .set_tooltip_text(Some("Agent status and usage"));
-            self.render_queue_popover(None, usage.as_ref());
+            self.render_queue_popover_if_visible(None, usage.as_ref());
             return;
         };
         self.queue_chip_btn
@@ -1331,10 +1343,27 @@ impl StudioWindow {
         self.queue_chip_btn.add_css_class(q.chip_css_class());
         self.queue_chip_btn
             .set_tooltip_text(Some(&q.chip_tooltip()));
-        self.render_queue_popover(Some(&q), usage.as_ref());
+        self.render_queue_popover_if_visible(Some(&q), usage.as_ref());
+    }
+
+    fn render_queue_popover_if_visible(
+        &self,
+        q: Option<&QueueSummary>,
+        usage: Option<&UsageResponse>,
+    ) {
+        if self.queue_popover.is_visible() {
+            self.render_queue_popover(q, usage);
+        } else {
+            *self.last_queue_popover_key.borrow_mut() = None;
+        }
     }
 
     fn render_queue_popover(&self, q: Option<&QueueSummary>, usage: Option<&UsageResponse>) {
+        let key = format!("{q:?}|{usage:?}");
+        if self.last_queue_popover_key.borrow().as_deref() == Some(key.as_str()) {
+            return;
+        }
+        *self.last_queue_popover_key.borrow_mut() = Some(key);
         let bx = &self.queue_popover_box;
         while let Some(child) = bx.first_child() {
             bx.remove(&child);
@@ -1440,17 +1469,20 @@ impl StudioWindow {
 
         bx.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
 
+        let mut groups = usage.map(UsageResponse::worker_groups).unwrap_or_default();
+        if groups.is_empty() {
+            if let Some(q) = q {
+                groups = q.fallback_worker_groups();
+            }
+        }
+        let worker_count: usize = groups.iter().map(|g| g.workers.len()).sum();
         let workers_heading = gtk4::Label::builder()
-            .label(format!(
-                "RUNNING WORKERS · {}",
-                usage.map(|u| u.workers.len()).unwrap_or(0)
-            ))
+            .label(format!("RUNNING WORKERS · {worker_count}"))
             .css_classes(["usage-section-label"])
             .halign(gtk4::Align::Start)
             .build();
         bx.append(&workers_heading);
 
-        let groups = usage.map(UsageResponse::worker_groups).unwrap_or_default();
         if groups.is_empty() {
             let none = gtk4::Label::builder()
                 .label("No running workers")
@@ -1532,13 +1564,7 @@ impl StudioWindow {
         btn.connect_clicked(move |_| {
             let Some(s) = weak.upgrade() else { return };
             if ticket_id > 0 && board_id > 0 {
-                if let Some(p) = s
-                    .queue_popover_box
-                    .ancestor(gtk4::Popover::static_type())
-                    .and_then(|w| w.downcast::<gtk4::Popover>().ok())
-                {
-                    p.popdown();
-                }
+                s.queue_popover.popdown();
                 s.open_ticket(board_id, ticket_id, None);
             }
         });
@@ -1714,6 +1740,20 @@ impl StudioWindow {
                 if let Some(s) = weak.upgrade() {
                     s.set_main_view(view);
                 }
+            });
+        }
+
+        // Queue popover refreshes on open (background polls skip it while closed).
+        {
+            let weak = Rc::downgrade(self);
+            self.queue_popover.connect_show(move |_| {
+                let Some(s) = weak.upgrade() else { return };
+                *s.last_queue_popover_key.borrow_mut() = None;
+                let (summary, usage) = {
+                    let st = s.state.borrow();
+                    (Self::effective_queue_summary(&st), st.usage.clone())
+                };
+                s.render_queue_popover(summary.as_ref(), usage.as_ref());
             });
         }
 

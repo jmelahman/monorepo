@@ -118,6 +118,15 @@ window.background,
 }
 
 .queue-chip {
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.queue-chip > button {
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0.4px;
@@ -125,40 +134,41 @@ window.background,
   min-height: 0;
   min-width: 0;
   border-radius: 0;
+  background-color: transparent;
   background-image: none;
 }
 
-.queue-running {
+.queue-chip.queue-running > button {
   color: #86efac;
   background-color: transparent;
   border: 1px solid #262626;
 }
 
-.queue-running:hover {
+.queue-chip.queue-running > button:hover {
   border-color: #86efac;
   background-color: transparent;
 }
 
-.queue-stalled,
-.queue-stalled-critical {
+.queue-chip.queue-stalled > button,
+.queue-chip.queue-stalled-critical > button {
   color: #fca5a5;
   background-color: rgba(239, 68, 68, 0.12);
   border: 1px solid #ef4444;
 }
 
-.queue-stalled:hover,
-.queue-stalled-critical:hover {
+.queue-chip.queue-stalled > button:hover,
+.queue-chip.queue-stalled-critical > button:hover {
   color: #ffffff;
   background-color: rgba(239, 68, 68, 0.22);
 }
 
-.queue-idle {
+.queue-chip.queue-idle > button {
   color: #8a8a93;
   background-color: transparent;
   border: 1px solid #262626;
 }
 
-.queue-idle:hover {
+.queue-chip.queue-idle > button:hover {
   color: #ffffff;
   border-color: #4a4a4a;
   background-color: transparent;
