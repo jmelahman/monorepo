@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -217,6 +218,44 @@ func TestReopenFailsUnfinishedJobs(t *testing.T) {
 		t.Fatalf("next id = %d, want 3", next.ID)
 	}
 	wait(t, q2, next.ID)
+}
+
+func TestFinishPrunesFinishedJobsAtRuntime(t *testing.T) {
+	q, _, _ := open(t)
+	q.mu.Lock()
+	q.nextID = keep + 2
+	for id := int64(1); id <= keep+1; id++ {
+		e := &entry{
+			job: Job{
+				ID: id, State: Queued, Command: "true", Dir: t.TempDir(),
+				LogPath: filepath.Join(q.dir, strconv.FormatInt(id, 10)+".log"),
+			},
+			done: make(chan struct{}),
+		}
+		q.jobs[id] = e
+		q.finish(e, Succeeded, nil, "")
+	}
+	nextID := q.nextID
+	q.mu.Unlock()
+
+	if nextID != keep+2 {
+		t.Fatalf("nextID = %d, want %d", nextID, keep+2)
+	}
+	if j, ok := q.Get(1); ok {
+		t.Fatalf("oldest finished job still in memory: %+v", j)
+	}
+	if _, err := os.Stat(filepath.Join(q.dir, "1.json")); !os.IsNotExist(err) {
+		t.Fatalf("oldest finished job file still exists (err=%v)", err)
+	}
+	if j, ok := q.Get(keep + 1); !ok || j.State != Succeeded {
+		t.Fatalf("newest finished job = %+v, %v; want succeeded", j, ok)
+	}
+	q.mu.Lock()
+	count := len(q.jobs)
+	q.mu.Unlock()
+	if count != keep {
+		t.Fatalf("retained jobs = %d, want %d", count, keep)
+	}
 }
 
 func TestSubmitValidates(t *testing.T) {

@@ -524,6 +524,7 @@ func (q *Queue) finish(e *entry, state State, code *int, msg string) {
 	}
 	q.publish(e)
 	close(e.done)
+	q.prune()
 }
 
 func matchArtifacts(dir string, patterns []string) []string {
