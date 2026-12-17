@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -122,12 +120,10 @@ func (h *handlers) serverDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req serverDeployReq
-	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			h.httpError(w, err, http.StatusBadRequest)
-			return
-		}
+	req, err := decodeOptionalBody[serverDeployReq](r)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
 	}
 	if r.URL.Query().Get("dry_run") == "true" {
 		req.DryRun = true

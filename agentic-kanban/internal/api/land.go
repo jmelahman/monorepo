@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -52,12 +50,10 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req landTicketReq
-	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			h.httpError(w, err, http.StatusBadRequest)
-			return
-		}
+	req, err := decodeOptionalBody[landTicketReq](r)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
 	}
 	if r.URL.Query().Get("dry_run") == "true" {
 		req.DryRun = true

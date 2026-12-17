@@ -51,7 +51,7 @@ func newWebCmd() *cobra.Command {
 			return runWeb(addr, target)
 		},
 	}
-	cmd.Flags().StringVar(&addr, "addr", ":7474", "HTTP listen address")
+	cmd.Flags().StringVar(&addr, "addr", defaultAddr, "HTTP listen address")
 	cmd.Flags().StringVar(&backend, "backend", "", "Base URL of the kanban server to proxy to, e.g. http://devbox:7474. Env: $"+backendURLEnv)
 	return cmd
 }
@@ -83,6 +83,12 @@ func newWebHandler(backend *url.URL) http.Handler {
 			// Rewrite has already dropped the caller's own X-Forwarded-*
 			// headers; this records only the address we actually saw.
 			pr.SetXForwarded()
+			// Preserve an upstream proxy's scheme (nginx/tailscale serve in
+			// front of kanban web) so the backend's same-origin check sees the
+			// browser's https instead of this plain-HTTP hop.
+			if proto := strings.TrimSpace(strings.Split(pr.In.Header.Get("X-Forwarded-Proto"), ",")[0]); proto != "" {
+				pr.Out.Header.Set("X-Forwarded-Proto", proto)
+			}
 		},
 		// Flush every write so live updates and streamed logs aren't held
 		// back. ReverseProxy already does this for the streaming responses it
@@ -113,13 +119,17 @@ func runWeb(addr string, backend *url.URL) error {
 	// the long-lived event streams that Shutdown would otherwise wait out.
 	baseCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
+	// No WriteTimeout: streamed responses (SSE, WebSockets) stay open.
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           logRequests(newWebHandler(backend)),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 	}
 
+	warnNonLoopback(addr)
 	go func() {
 		log.Printf("kanban web listening on %s, backend %s", addr, backend)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

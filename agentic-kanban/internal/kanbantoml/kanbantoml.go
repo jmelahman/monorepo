@@ -20,6 +20,7 @@ import (
 
 type File struct {
 	Board      *BoardSection      `toml:"board"`
+	Server     *ServerSection     `toml:"server"`
 	Harness    *HarnessSection    `toml:"harness"`
 	Agents     *AgentsSection     `toml:"agents"`
 	Sync       *SyncSection       `toml:"sync"`
@@ -51,6 +52,14 @@ type HarnessSection struct {
 
 type WorktreesSection struct {
 	Root *string `toml:"root"`
+}
+
+// ServerSection configures the HTTP surface. AllowedHosts are extra Host
+// header names (optionally host:port) accepted besides loopback, for
+// deployments behind a reverse proxy such as tailscale serve, nginx, or
+// kanban web. Read from the user config only.
+type ServerSection struct {
+	AllowedHosts []string `toml:"allowed_hosts"`
 }
 
 // AgentsSection configures where the server looks for pinned agent CLI
@@ -354,6 +363,7 @@ func merge(project, user File) File {
 	out := File{}
 
 	out.Board = mergeBoard(project.Board, user.Board)
+	out.Server = mergeServer(project.Server, user.Server)
 	out.Harness = mergeHarness(project.Harness, user.Harness)
 	out.Agents = mergeAgents(project.Agents, user.Agents)
 	out.Sync = mergeSync(project.Sync, user.Sync)
@@ -394,6 +404,16 @@ func mergeBoard(p, u *BoardSection) *BoardSection {
 	return mergeSinglePtrField(p, u, (*string)(nil),
 		func(s *BoardSection) *string { return s.Default },
 		func(s *BoardSection, v *string) { s.Default = v })
+}
+
+func mergeServer(p, u *ServerSection) *ServerSection {
+	if p == nil && u == nil {
+		return nil
+	}
+	if u != nil {
+		return &ServerSection{AllowedHosts: append([]string(nil), u.AllowedHosts...)}
+	}
+	return &ServerSection{AllowedHosts: append([]string(nil), p.AllowedHosts...)}
 }
 
 func mergeWorktrees(p, u *WorktreesSection) *WorktreesSection {

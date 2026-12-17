@@ -325,3 +325,26 @@ func TestConfig_UserOnlyWrites(t *testing.T) {
 		"set":   map[string]any{"branches.prefix": "feat"},
 	}, session), http.StatusOK)
 }
+
+func TestConfig_ServerAllowedHostsGlobalOnly(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Host Board")
+
+	assertStatus(t, e.patch("/api/config", map[string]any{
+		"scope": "global",
+		"set":   map[string]any{"server.allowed_hosts": []string{"kanban.example.com"}},
+	}), 200)
+	view := decodeJSON[cfgView](t, e.get("/api/config?scope=global"))
+	if entry, ok := view.find("server.allowed_hosts"); !ok {
+		t.Fatalf("server.allowed_hosts missing: %+v", view)
+	} else if arr, _ := entry.Value.([]any); len(arr) != 1 || arr[0] != "kanban.example.com" {
+		t.Fatalf("server.allowed_hosts value = %#v", entry.Value)
+	}
+
+	assertStatus(t, e.patch("/api/config", map[string]any{
+		"scope": "local",
+		"board": b.Slug,
+		"set":   map[string]any{"server.allowed_hosts": []string{"evil.example"}},
+	}), 422)
+}

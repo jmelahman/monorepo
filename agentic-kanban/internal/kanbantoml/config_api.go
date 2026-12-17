@@ -43,6 +43,8 @@ type KeySpec struct {
 var schema = []KeySpec{
 	{Key: "board.default", Kind: KindString},
 
+	{Key: "server.allowed_hosts", Kind: KindStringArray},
+
 	{Key: "harness.id", Kind: KindString},
 	{Key: "harness.opencode_model", Kind: KindString},
 
@@ -363,6 +365,10 @@ func getSandboxValue(f File, key string) (any, bool) {
 // getServiceValue resolves the errors/dev_toolbar/task keys for GetValue.
 func getServiceValue(f File, key string) (any, bool) {
 	switch key {
+	case "server.allowed_hosts":
+		if f.Server != nil && f.Server.AllowedHosts != nil {
+			return f.Server.AllowedHosts, true
+		}
 	case "errors.enabled":
 		if f.Errors != nil && f.Errors.Enabled != nil {
 			return *f.Errors.Enabled, true

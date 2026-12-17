@@ -116,7 +116,7 @@ kanban serve [flags]
 
 | Flag                 | Default                              | Description |
 | -------------------- | ------------------------------------ | ----------- |
-| `--addr`             | `:7474`                              | Address to listen on. |
+| `--addr`             | `127.0.0.1:7474`                     | Address to listen on. Loopback by default; a non-loopback address logs a warning because the API has no authentication. |
 | `--data-dir`         | XDG data dir                         | Where the database and worktrees are stored. Env: `KANBAN_DATA_DIR`. |
 | `--worktrees-dir`    | `<data-dir>/worktrees`               | Where worktrees are created. Env: `KANBAN_WORKTREES_DIR`. |
 | `--config`           | `~/.config/kanban/config.toml`       | Your user config file. Env: `KANBAN_CONFIG`. |
@@ -135,7 +135,7 @@ Serves the web UI from this machine and forwards its API calls and terminal conn
 | Flag        | Default | Description |
 | ----------- | ------- | ----------- |
 | `--backend` | none    | Base URL of the kanban server to forward to, for example `http://devbox:7474`. Required. Env: `KANBAN_BACKEND_URL`. |
-| `--addr`    | `:7474` | Address to listen on. |
+| `--addr`    | `127.0.0.1:7474` | Address to listen on. Loopback by default; a non-loopback address logs a warning. |
 
 ## `man`
 
@@ -763,6 +763,7 @@ These have no flag:
 | --------------------- | ----------- |
 | `KANBAN_BOARD_COMMIT` | Set to `0` before `kanban serve` to stop it committing [`.board/` changes](/guide/board-files#editing-the-files) to git. |
 | `KANBAN_API_BASE`     | The URL sessions call the server's API at, set before `kanban serve`. Defaults to loopback on the `--addr` port. |
+| `KANBAN_ALLOWED_HOSTS` | Comma-separated extra `Host` names accepted besides loopback, for `kanban serve` behind a reverse proxy (tailscale serve, nginx, `kanban web`). Overrides `[server].allowed_hosts`. |
 | `KANBAN_ACTOR`        | Who's acting: the default for `files --as` and `wait --skip-actor`, and part of the default `wait --consumer`. The director's sandbox sets it to `director`. |
 | `KANBAN_PROJECT_BOARDS` | The project boards a repo-root director runs. `wait` waits on them too, and `files` may write to them through the server. |
 

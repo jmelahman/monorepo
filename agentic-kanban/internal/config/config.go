@@ -79,6 +79,27 @@ func (c *Config) WorktreesDir() string {
 // this to disable editing when a startup override is in effect.
 func (c *Config) HasWorktreesDirOverride() bool { return c.worktreesDir != "" }
 
+// AllowedHosts returns the extra Host names the HTTP server accepts besides
+// loopback. KANBAN_ALLOWED_HOSTS (comma-separated) overrides the user config's
+// [server].allowed_hosts list. The project layer is deliberately ignored so a
+// repository can't authorize its own Host header.
+func (c *Config) AllowedHosts() []string {
+	if raw := strings.TrimSpace(os.Getenv("KANBAN_ALLOWED_HOSTS")); raw != "" {
+		var out []string
+		for part := range strings.SplitSeq(raw, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	f := kanbantoml.Load("")
+	if f.Server == nil {
+		return nil
+	}
+	return append([]string(nil), f.Server.AllowedHosts...)
+}
+
 func userConfigWorktreesRoot() string {
 	f := kanbantoml.Load("")
 	if f.Worktrees == nil || f.Worktrees.Root == nil {

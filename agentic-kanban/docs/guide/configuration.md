@@ -25,6 +25,9 @@ Every key is shown below with its default unless noted.
 [board]
 default = "kanban"            # board for CLI commands that aren't given one (unset by default)
 
+[server]
+allowed_hosts = ["kanban.example.com"]  # extra Host names accepted besides loopback (none by default)
+
 [harness]
 id = "claude"                 # default agent: "claude", "agy" or "opencode"
 opencode_model = "opencode-go/deepseek-v4.1-flash"  # model OpenCode workers run (this is the default)
@@ -78,6 +81,15 @@ Most keys merge one at a time: a key in the user file replaces the same key in t
 
 - `[sandbox].binds` and `ro_binds` are **appended**, project entries first. `[sandbox.env]` merges per variable.
 - `[[task]]` entries merge by `label`. A user entry replaces a project entry with the same label.
+
+## Server network and HTTP hardening
+
+`kanban serve` and `kanban web` listen on `127.0.0.1:7474` by default. Because the API has no login, an explicit non-loopback `--addr` logs a warning. The HTTP surface also rejects DNS-rebinding and cross-site browser requests:
+
+- `/api/*` and `/ws/*` requests must name an allowed `Host`: loopback (`localhost`, `127.0.0.1`, `[::1]`) or a host in `[server].allowed_hosts`. This key is read from your user config only, never a repo's `.kanban.toml`, and `$KANBAN_ALLOWED_HOSTS` (comma-separated) overrides it. Configure the hostname you use to reach kanban when putting it behind tailscale serve, nginx, or `kanban web`.
+- Mutating API requests with an `Origin` header must be same-origin, and requests with a body must use `Content-Type: application/json` (`403`/`415` otherwise). JSON bodies are limited to 1 MiB (`413` beyond that).
+
+See [REST API conventions](/reference/api#host-origin-and-body-checks).
 
 ## Editing config from the CLI
 

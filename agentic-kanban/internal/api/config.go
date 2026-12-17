@@ -89,6 +89,10 @@ func (h *handlers) patchConfig(w http.ResponseWriter, r *http.Request) {
 			h.httpError(w, err, 400)
 			return
 		}
+		if err := guardConfigScope(req.Scope, key); err != nil {
+			h.httpError(w, err, http.StatusUnprocessableEntity)
+			return
+		}
 		if status, err := h.guardKey(key, v); err != nil {
 			h.httpError(w, err, status)
 			return
@@ -107,6 +111,10 @@ func (h *handlers) patchConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, _, ok := kanbantoml.Lookup(key); !ok {
 			h.httpError(w, fmt.Errorf("unknown config key %q", key), 400)
+			return
+		}
+		if err := guardConfigScope(req.Scope, key); err != nil {
+			h.httpError(w, err, http.StatusUnprocessableEntity)
 			return
 		}
 		if status, err := h.guardKey(key, nil); err != nil {
@@ -147,6 +155,16 @@ func userOnlyConfigKey(key string) bool {
 		return true
 	}
 	return key == "sandbox" || strings.HasPrefix(key, "sandbox.")
+}
+
+// guardConfigScope keeps server-wide keys out of repo-controlled project
+// config: a checked-out .kanban.toml must not be able to authorize a Host for
+// DNS-rebinding attacks.
+func guardConfigScope(scope, key string) error {
+	if scope == "local" && key == "server.allowed_hosts" {
+		return errors.New("server.allowed_hosts can only be set in the user config")
+	}
+	return nil
 }
 
 // guardKey applies the runtime-only validations that can't live in the

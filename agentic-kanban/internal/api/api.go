@@ -233,5 +233,5 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/fs/check", h.fsCheck)
 
 	mux.Handle("/", web.Handler())
-	return withAPIVersion(mux)
+	return withAPIVersion(withSecurity(mux))
 }

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -91,6 +92,10 @@ func Build() BuildInfo {
 // restarts the service with the new executable.
 const restartExitCode = 75
 
+// defaultAddr binds loopback by default: the API has no authentication, so a
+// direct `kanban serve` must not expose a shell to the LAN by accident.
+const defaultAddr = "127.0.0.1:7474"
+
 type restartError struct{}
 
 func (restartError) Error() string { return "restarting server after deploy" }
@@ -123,7 +128,8 @@ Environment variables, which an explicitly passed flag overrides:
 - KANBAN_WORKTREES_DIR: serve --worktrees-dir
 - KANBAN_AGENTS_BIN: directory of pinned agent CLIs (claude, agy, opencode)
 - KANBAN_BOARD_COMMIT: 0 stops serve committing .board/ changes to git
-- KANBAN_API_BASE: the URL sessions call the API at (default: loopback)`,
+- KANBAN_API_BASE: the URL sessions call the API at (default: loopback)
+- KANBAN_ALLOWED_HOSTS: comma-separated extra Host names (besides loopback) for a reverse proxy`,
 		Version: Build().Version,
 	}
 
@@ -140,7 +146,7 @@ the UI. The database and worktrees live under --data-dir.`,
 			return run(addr, dataDir, worktreesDir, inMemory)
 		},
 	}
-	serve.Flags().StringVar(&addr, "addr", ":7474", "HTTP listen address")
+	serve.Flags().StringVar(&addr, "addr", defaultAddr, "HTTP listen address")
 	serve.Flags().StringVar(&dataDir, "data-dir", "", "Override data directory (default: $KANBAN_DATA_DIR or XDG)")
 	serve.Flags().StringVar(&worktreesDir, "worktrees-dir", "", "Override default parent directory for new board worktrees (default: $KANBAN_WORKTREES_DIR or <data-dir>/worktrees)")
 	serve.Flags().StringVar(&configPath, "config", "", "Override user-level kanban config path (default: $KANBAN_CONFIG or $XDG_CONFIG_HOME/kanban/config.toml)")
@@ -189,6 +195,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	session.SetAllowedHosts(cfg.AllowedHosts())
 
 	// Apply the persisted commit-signing preference before any merge/commit ops.
 	if g := kanbantoml.Load("").Git; g != nil && g.SignCommits != nil {
@@ -328,13 +335,19 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
+	// No WriteTimeout: SSE (/api/events) and hijacked WebSocket connections
+	// are long-lived. ReadTimeout bounds slow request bodies; IdleTimeout
+	// reclaims quiet keep-alive connections.
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           recoverPanics(reporter, logRequests(compressResponses(root))),
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
+	warnNonLoopback(addr)
 	go func() {
 		log.Printf("kanban listening on %s", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -386,6 +399,29 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, errors.New("hijack not supported")
 	}
 	return hj.Hijack()
+}
+
+// isLoopbackListenAddr reports whether addr binds only loopback. An empty
+// host (":7474", "0.0.0.0:7474", "[::]:7474") binds all interfaces and is not
+// loopback.
+func isLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// warnNonLoopback logs a prominent warning when the unauthenticated server or
+// web proxy listens beyond loopback.
+func warnNonLoopback(addr string) {
+	if !isLoopbackListenAddr(addr) {
+		log.Printf("WARNING: listening on %s (non-loopback); the API has no authentication and anyone who can reach it gets shell access", addr)
+	}
 }
 
 // buildAPIBase returns the base URL sessions call the kanban API at.

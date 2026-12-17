@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1901,12 +1902,33 @@ func pathID(r *http.Request) int64 {
 	return id
 }
 
-// decodeBody is the single funnel for JSON request bodies. Centralizing it
-// keeps any future hardening (size limits, content-type checks, strict
-// field validation) in one place rather than 12 handlers.
+// decodeBody is the single funnel for JSON request bodies. Centralizing the
+// size cap here keeps every handler bounded; h.httpError turns the resulting
+// *http.MaxBytesError into 413.
 func decodeBody[T any](r *http.Request) (T, error) {
 	var v T
-	err := json.NewDecoder(r.Body).Decode(&v)
+	if r.Body == nil {
+		return v, io.EOF
+	}
+	r.Body = http.MaxBytesReader(nil, r.Body, maxJSONBodyBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return v, err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return v, io.EOF
+	}
+	err = json.Unmarshal(body, &v)
+	return v, err
+}
+
+// decodeOptionalBody decodes a body when present, treating an empty body as
+// the zero value.
+func decodeOptionalBody[T any](r *http.Request) (T, error) {
+	v, err := decodeBody[T](r)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
 	return v, err
 }
 
@@ -1946,6 +1968,10 @@ func (h *handlers) httpError(w http.ResponseWriter, err error, code int) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
+	if maxBytes, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		code = http.StatusRequestEntityTooLarge
+		err = fmt.Errorf("request body too large (limit %d bytes)", maxBytes.Limit)
+	}
 	log.Printf("http %d: %v", code, err)
 	writeJSON(w, code, map[string]string{"error": err.Error()})
 	if code >= 500 && code != http.StatusBadGateway && h.reporter != nil {
@@ -1973,6 +1999,10 @@ type reportFrontendErrorReq struct {
 func (h *handlers) reportFrontendError(w http.ResponseWriter, r *http.Request) {
 	req, err := decodeBody[reportFrontendErrorReq](r)
 	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			h.httpError(w, err, http.StatusRequestEntityTooLarge)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

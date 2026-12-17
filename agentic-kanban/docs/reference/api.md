@@ -3,7 +3,7 @@
 The server exposes a JSON API on port 7474. This page covers the endpoints that are useful for scripting. The complete route list is in [`internal/api/api.go`](https://github.com/jmelahman/agentic-kanban/blob/master/internal/api/api.go).
 
 ::: warning No authentication
-The API has no authentication. Only expose it on `127.0.0.1`.
+The API has no authentication. `kanban serve` binds `127.0.0.1:7474` by default. A non-loopback `--addr` logs a warning: anyone who can reach it can run commands in session sandboxes.
 :::
 
 ## Conventions
@@ -13,6 +13,16 @@ The API has no authentication. Only expose it on `127.0.0.1`.
 - Errors return `{ "error": "<message>" }` with a 4xx or 5xx status.
 - Responses of 1 KB or more are gzipped when the client sends `Accept-Encoding: gzip`.
 - Every response carries `X-Kanban-Api-Version: <n>`, the [API version](/guide/api-versions) the server speaks.
+
+### Host, origin, and body checks
+
+The unauthenticated HTTP surface rejects browser cross-site requests and DNS rebinding:
+
+- Every `/api/*` and `/ws/*` request must send an allowed `Host`: loopback names (`localhost`, `127.0.0.1`, `[::1]`) or a host configured in `[server].allowed_hosts` / `$KANBAN_ALLOWED_HOSTS`. Other hosts get `403`. Add the public hostname when putting kanban behind tailscale serve, nginx, or `kanban web`.
+- Mutations (`POST`, `PATCH`, `PUT`, `DELETE`) with an `Origin` header must be same-origin (matching scheme and host); mismatched origins get `403`. Requests without `Origin` are allowed for CLI, hooks, and native clients.
+- Mutating requests with a body must use `Content-Type: application/json` (parameters such as `charset=utf-8` are fine); other content types get `415`. Bodyless mutations don't need the header.
+- JSON request bodies are capped at 1 MiB; larger bodies get `413`.
+- WebSocket upgrades (`/ws/...`) require an `Origin` matching the request scheme and an allowed `Host`; cross-origin or missing origins get `403`.
 
 ## Tickets
 

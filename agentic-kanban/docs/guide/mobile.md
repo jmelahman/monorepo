@@ -66,14 +66,15 @@ If notifications stop arriving, uncheck and re-check **Send notifications to thi
 The machine that runs your sessions doesn't have to be the one your phone connects to. `kanban web` serves the UI and forwards API calls and terminal connections to a `kanban serve` running elsewhere:
 
 ```sh
-# On the dev box, as usual
-kanban serve
+# On the dev box: listen beyond loopback so the other machine can reach it,
+# and allow the hostname phones use to reach `kanban web`.
+KANBAN_ALLOWED_HOSTS=phone-host kanban serve --addr 0.0.0.0:7474
 
 # On the machine your phone reaches
 kanban web --backend http://devbox:7474
 ```
 
-`kanban web` stores nothing and doesn't run sessions. Boards, sessions and notification subscriptions all stay on the backend. The backend can stay on plain HTTP on your LAN while the machine running `kanban web` provides HTTPS.
+`kanban web` stores nothing and doesn't run sessions. Boards, sessions and notification subscriptions all stay on the backend. The backend can stay on plain HTTP on your LAN while the machine running `kanban web` provides HTTPS. Replace `phone-host` with the hostname or IP (with port, if not 80/443) in the URL your phone opens; the backend checks it because `kanban web` forwards the browser's `Host`.
 
 Task ports are opened on the backend machine. Their links use the hostname you opened kanban with, so they work when that name is the backend machine itself: its LAN address, or its Tailscale name or `100.x` address from any device on your tailnet. They don't follow you through `kanban web` on a different machine, because that machine doesn't have the ports. The links are plain HTTP even when kanban itself is on HTTPS.
 
@@ -85,7 +86,7 @@ On the machine running `kanban web` (or `kanban serve`, if you don't split them)
 tailscale serve --bg 7474
 ```
 
-kanban is then at `https://<machine>.<tailnet>.ts.net` for devices on your tailnet, with a certificate that phones trust. That is enough to install the app and turn on notifications.
+kanban is then at `https://<machine>.<tailnet>.ts.net` for devices on your tailnet, with a certificate that phones trust. That is enough to install the app and turn on notifications. Add that tailnet hostname to `[server].allowed_hosts` in your user config (or start `kanban serve` with `KANBAN_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net`) so the Host check accepts it; loopback names alone cover only direct local access.
 
 ### Behind nginx
 
@@ -117,7 +118,7 @@ location / {
 
 Use `$http_host`, not `$host`. `$host` drops the port, so on anything other than port 80 or 443 it no longer matches what the browser sent.
 
-If the terminal shows `[disconnected]` right away while the rest of the UI works, the `Host` header isn't reaching kanban unchanged.
+If the terminal shows `[disconnected]` right away while the rest of the UI works, the `Host` header isn't reaching kanban unchanged. Also add the hostname nginx serves to `[server].allowed_hosts` (or `KANBAN_ALLOWED_HOSTS`), since kanban rejects Host headers that aren't loopback or configured.
 
 ::: warning
 `kanban web` has no login either. Anyone who can reach it gets the same shell access as on the backend. Keep both on your tailnet or LAN.
