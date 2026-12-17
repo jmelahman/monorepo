@@ -80,11 +80,11 @@ var schema = []KeySpec{
 	{Key: "errors.notify_staff", Kind: KindString},
 	{Key: "errors.notify_board", Kind: KindString},
 
-	{Key: "sre.decision_backend", Kind: KindString, Validate: validateSreBackend},
-	{Key: "sre.decision_endpoint", Kind: KindString},
-	{Key: "sre.decision_account_id", Kind: KindString},
-	{Key: "sre.decision_model", Kind: KindString},
-	{Key: "sre.decision_threshold", Kind: KindFloat, Validate: validateDecisionThreshold},
+	{Key: "decision.backend", Kind: KindString, Validate: validateDecisionBackend},
+	{Key: "decision.endpoint", Kind: KindString},
+	{Key: "decision.account_id", Kind: KindString},
+	{Key: "decision.model", Kind: KindString},
+	{Key: "decision.sre_threshold", Kind: KindFloat, Validate: validateSreThreshold},
 
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
@@ -132,19 +132,19 @@ func validateMergeStrategy(v any) error {
 	return fmt.Errorf("merge.default_strategy must be one of %s", strings.Join(MergeStrategies, ", "))
 }
 
-func validateSreBackend(v any) error {
+func validateDecisionBackend(v any) error {
 	s, _ := v.(string)
 	switch s {
 	case "", "kev", "clef":
 		return nil
 	}
-	return errors.New("sre.decision_backend must be empty, kev, or clef")
+	return errors.New("decision.backend must be empty, kev, or clef")
 }
 
-func validateDecisionThreshold(v any) error {
+func validateSreThreshold(v any) error {
 	f, _ := v.(float64)
 	if f < 0 || f > 1 {
-		return errors.New("sre.decision_threshold must be between 0 and 1")
+		return errors.New("decision.sre_threshold must be between 0 and 1")
 	}
 	return nil
 }
@@ -282,7 +282,7 @@ func CoerceCLIValue(key, raw string) (any, error) {
 // index the returned map themselves.
 func GetValue(f File, key string) (any, bool) {
 	for _, get := range []func(File, string) (any, bool){
-		getCoreValue, getRepoValue, getSandboxValue, getServiceValue, getSreValue,
+		getCoreValue, getRepoValue, getSandboxValue, getServiceValue, getDecisionValue,
 	} {
 		if v, ok := get(f, key); ok {
 			return v, true
@@ -435,32 +435,32 @@ func getServiceValue(f File, key string) (any, bool) {
 	return nil, false
 }
 
-// getSreValue resolves the optional SRE decision-model keys.
-func getSreValue(f File, key string) (any, bool) {
-	s := f.Sre
-	if s == nil {
+// getDecisionValue resolves the shared decision-model keys.
+func getDecisionValue(f File, key string) (any, bool) {
+	d := f.Decision
+	if d == nil {
 		return nil, false
 	}
 	switch key {
-	case "sre.decision_backend":
-		if s.DecisionBackend != nil {
-			return *s.DecisionBackend, true
+	case "decision.backend":
+		if d.Backend != nil {
+			return *d.Backend, true
 		}
-	case "sre.decision_endpoint":
-		if s.DecisionEndpoint != nil {
-			return *s.DecisionEndpoint, true
+	case "decision.endpoint":
+		if d.Endpoint != nil {
+			return *d.Endpoint, true
 		}
-	case "sre.decision_account_id":
-		if s.DecisionAccountID != nil {
-			return *s.DecisionAccountID, true
+	case "decision.account_id":
+		if d.AccountID != nil {
+			return *d.AccountID, true
 		}
-	case "sre.decision_model":
-		if s.DecisionModel != nil {
-			return *s.DecisionModel, true
+	case "decision.model":
+		if d.Model != nil {
+			return *d.Model, true
 		}
-	case "sre.decision_threshold":
-		if s.DecisionThreshold != nil {
-			return *s.DecisionThreshold, true
+	case "decision.sre_threshold":
+		if d.SreThreshold != nil {
+			return *d.SreThreshold, true
 		}
 	}
 	return nil, false

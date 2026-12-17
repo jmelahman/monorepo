@@ -12,8 +12,8 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
-	"github.com/jmelahman/kanban/internal/triage"
-	"github.com/jmelahman/kanban/internal/triagetest"
+	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/systemonetest"
 )
 
 func commitFilesOn(t *testing.T, repoPath, branch string, files map[string]string) {
@@ -54,7 +54,7 @@ func triageNotes(t *testing.T, a *autoBoard) []board.Note {
 
 func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
-	decision := &triagetest.Decision{
+	decision := &systemonetest.TriageDecision{
 		Choice:            "full read",
 		ChoiceProbability: 0.91,
 		Urgency:           0.35,
@@ -114,7 +114,7 @@ func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 		t.Fatalf("questions = %d, want 2", len(questions))
 	}
 	depth := questions[0]
-	if depth.ID != "review_depth" || depth.Type != triage.KindChoice {
+	if depth.ID != "review_depth" || depth.Type != systemone.KindChoice {
 		t.Fatalf("review_depth question = %+v", depth)
 	}
 	wantOptions := []string{"skim the diff", "full read", "full read plus rerun checks"}
@@ -127,7 +127,7 @@ func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 		}
 	}
 	urgency := questions[1]
-	if urgency.ID != "attention_urgency" || urgency.Type != triage.KindNoul {
+	if urgency.ID != "attention_urgency" || urgency.Type != systemone.KindNoul {
 		t.Fatalf("attention_urgency question = %+v", urgency)
 	}
 }
@@ -136,7 +136,7 @@ const maxTriageStateForTest = 4096
 
 func TestFinishedWorkTriageFailsOpen(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
-	decision := &triagetest.Decision{Err: errors.New("decision endpoint down")}
+	decision := &systemonetest.TriageDecision{Err: errors.New("decision endpoint down")}
 	a := newAutoReviewBoardWithTriage(t, rec, decision)
 	writeReviewerScript(t, `printf 'LGTM\nlooks good\n'`)
 
@@ -165,7 +165,7 @@ func TestFinishedWorkTriageFailsOpen(t *testing.T) {
 
 func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
-	decision := &triagetest.Decision{
+	decision := &systemonetest.TriageDecision{
 		Choice:            "full read plus rerun checks",
 		ChoiceProbability: 0.83,
 		Urgency:           0.72,
@@ -195,7 +195,42 @@ func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 	}
 }
 
-func newPlainTriageBoard(t *testing.T, rec *kanbantest.NoticeRecorder, asker triage.Asker) *autoBoard {
+func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	decision := &systemonetest.TriageDecision{Block: true}
+	a := newPlainTriageBoard(t, rec, decision)
+
+	a.put(t, "Doing")
+	sess := a.session(t, db.SessionStatusWorking)
+	start := time.Now()
+	a.activity(t, sess, "finished")
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("activity finish blocked on triage for %s, want request path unblocked", elapsed)
+	}
+
+	// The scoring goroutine times out after triageTimeout (3s) and delivers
+	// the notice unchanged.
+	waitFor(t, 5*time.Second, "fail-open notice after triage timeout", func() bool { return len(rec.Notices()) == 1 })
+	if elapsed := time.Since(start); elapsed < 2*time.Second {
+		t.Fatalf("notice arrived after %s, want decision timeout before failing open", elapsed)
+	}
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) {
+		t.Fatalf("timeout notice = %q, want prefix %q", notice, prefix)
+	}
+	if strings.Contains(notice, "[triage") {
+		t.Fatalf("timeout notice has triage tag: %q", notice)
+	}
+	if notes := triageNotes(t, a); len(notes) != 0 {
+		t.Fatalf("timeout wrote triage notes: %+v", notes)
+	}
+	if calls := decision.Calls(); len(calls) != 1 {
+		t.Fatalf("decision calls = %d, want 1", len(calls))
+	}
+}
+
+func newPlainTriageBoard(t *testing.T, rec *kanbantest.NoticeRecorder, asker systemone.Asker) *autoBoard {
 	t.Helper()
 	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker})
 	b := e.seedBoard("PlainTriage")

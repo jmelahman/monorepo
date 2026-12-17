@@ -17,17 +17,17 @@ func TestResolveConfigDecisionThreshold(t *testing.T) {
 		return ResolveConfig("")
 	}
 
-	if got := write(t, "[sre]\ndecision_backend = \"kev\"\n").DecisionThreshold; got != DefaultDecisionThreshold {
+	if got := write(t, "[decision]\nbackend = \"kev\"\n").DecisionThreshold; got != DefaultDecisionThreshold {
 		t.Errorf("default threshold = %v; want %v", got, DefaultDecisionThreshold)
 	}
-	zero := write(t, "[sre]\ndecision_threshold = 0.0\n")
+	zero := write(t, "[decision]\nsre_threshold = 0.0\n")
 	if zero.DecisionThreshold != 0 || !zero.DecisionThresholdSet {
 		t.Errorf("explicit zero = %v (set=%v); want 0, true", zero.DecisionThreshold, zero.DecisionThresholdSet)
 	}
 	if got := effectiveDecisionThreshold(zero.DecisionThreshold, zero.DecisionThresholdSet); got != 0 {
 		t.Errorf("New effective threshold for explicit zero = %v; want 0", got)
 	}
-	if got := write(t, "[sre]\ndecision_threshold = 1.5\n").DecisionThreshold; got != DefaultDecisionThreshold {
+	if got := write(t, "[decision]\nsre_threshold = 1.5\n").DecisionThreshold; got != DefaultDecisionThreshold {
 		t.Errorf("out-of-range threshold = %v; want default %v", got, DefaultDecisionThreshold)
 	}
 }
@@ -52,5 +52,26 @@ func TestNewDecisionThresholdValidation(t *testing.T) {
 				t.Errorf("threshold = %v; want %v", r.cfg.DecisionThreshold, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveConfigDecisionSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[decision]
+backend = "kev"
+endpoint = "http://127.0.0.1:8085/v1/systemone"
+account_id = "acct"
+model = "clef-flash"
+sre_threshold = 0.6
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_CONFIG", path)
+	cfg := ResolveConfig("")
+	if cfg.DecisionBackend != "kev" || cfg.DecisionEndpoint != "http://127.0.0.1:8085/v1/systemone" ||
+		cfg.DecisionAccountID != "acct" || cfg.DecisionModel != "clef-flash" ||
+		cfg.DecisionThreshold != 0.6 || !cfg.DecisionThresholdSet {
+		t.Fatalf("ResolveConfig decision = %+v", cfg)
 	}
 }

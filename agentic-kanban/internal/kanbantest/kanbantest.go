@@ -24,7 +24,7 @@ import (
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
-	"github.com/jmelahman/kanban/internal/triage"
+	"github.com/jmelahman/kanban/internal/systemone"
 )
 
 // IsolateEnv is what every TestMain that boots the server calls: git is cut
@@ -81,7 +81,7 @@ type Options struct {
 	// the one-line notices it would receive. Nil uses the session manager.
 	DirectorIO director.AgentIO
 	// Triage overrides the finished-work decision-model seam; nil disables it.
-	Triage triage.Asker
+	Triage systemone.Asker
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for

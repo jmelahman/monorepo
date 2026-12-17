@@ -14,8 +14,8 @@ import (
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/tasks"
-	"github.com/jmelahman/kanban/internal/triage"
 	"github.com/jmelahman/kanban/web"
 )
 
@@ -42,7 +42,7 @@ type Deps struct {
 	Director *director.Director
 	// Triage is the optional decision-model seam that scores finished worker
 	// notices; nil leaves notices unchanged.
-	Triage triage.Asker
+	Triage systemone.Asker
 	// Deploy customizes /api/server/* self-deploy routes; nil uses defaults.
 	Deploy *DeployConfig
 	// Kick asks for a board's files to be synced soon, after a route edits

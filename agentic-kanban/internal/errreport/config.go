@@ -57,21 +57,21 @@ func ResolveConfig(repoPath string) Config {
 			cfg.NotifyBoard = *f.Errors.NotifyBoard
 		}
 	}
-	if f.Sre != nil {
-		if f.Sre.DecisionBackend != nil {
-			cfg.DecisionBackend = *f.Sre.DecisionBackend
+	if f.Decision != nil {
+		if f.Decision.Backend != nil {
+			cfg.DecisionBackend = *f.Decision.Backend
 		}
-		if f.Sre.DecisionEndpoint != nil {
-			cfg.DecisionEndpoint = *f.Sre.DecisionEndpoint
+		if f.Decision.Endpoint != nil {
+			cfg.DecisionEndpoint = *f.Decision.Endpoint
 		}
-		if f.Sre.DecisionAccountID != nil {
-			cfg.DecisionAccountID = *f.Sre.DecisionAccountID
+		if f.Decision.AccountID != nil {
+			cfg.DecisionAccountID = *f.Decision.AccountID
 		}
-		if f.Sre.DecisionModel != nil && *f.Sre.DecisionModel != "" {
-			cfg.DecisionModel = *f.Sre.DecisionModel
+		if f.Decision.Model != nil && *f.Decision.Model != "" {
+			cfg.DecisionModel = *f.Decision.Model
 		}
-		if f.Sre.DecisionThreshold != nil {
-			cfg.DecisionThreshold = effectiveDecisionThreshold(*f.Sre.DecisionThreshold, true)
+		if f.Decision.SreThreshold != nil {
+			cfg.DecisionThreshold = effectiveDecisionThreshold(*f.Decision.SreThreshold, true)
 			cfg.DecisionThresholdSet = true
 		}
 	}

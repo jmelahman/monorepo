@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -18,16 +19,16 @@ import (
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/session"
-	"github.com/jmelahman/kanban/internal/triage"
+	"github.com/jmelahman/kanban/internal/systemone"
 )
 
 const (
 	triageTimeout         = 3 * time.Second
-	maxTriageStateBytes   = 4096
+	maxTriageStateBytes   = systemone.MaxStateBytes
 	maxTriageSecurityList = 8
 )
 
-var triageDepthOptions = []triage.Option{
+var triageDepthOptions = []systemone.Option{
 	{Label: "skim the diff", Description: "low risk, small, routine change"},
 	{Label: "full read", Description: "normal change; read the diff carefully"},
 	{Label: "full read plus rerun checks", Description: "risky or broad change; inspect the diff and rerun tests/checks"},
@@ -36,20 +37,20 @@ var triageDepthOptions = []triage.Option{
 // triageQuestions are the two typed questions asked about finished worker
 // work. review_depth is a choice over the three review depths and
 // attention_urgency is a noul (probability the director must act urgently).
-func triageQuestions() []triage.Question {
-	return []triage.Question{
+func triageQuestions() []systemone.Question {
+	return []systemone.Question{
 		{
 			ID:   "review_depth",
-			Type: triage.KindChoice,
+			Type: systemone.KindChoice,
 			Instructions: "A coding worker just finished a ticket branch. Decide how deeply the " +
 				"director should review the work before accepting or landing it. Routine, small, " +
 				"well-reviewed changes can be skimmed; risky, broad, or subtle changes need a full " +
 				"read or rerun checks.",
-			Options: append([]triage.Option(nil), triageDepthOptions...),
+			Options: append([]systemone.Option(nil), triageDepthOptions...),
 		},
 		{
 			ID:   "attention_urgency",
-			Type: triage.KindNoul,
+			Type: systemone.KindNoul,
 			Instructions: "How urgently must the director act on this finished work? Answer true " +
 				"when someone is waiting on the user, the auto-review failed or needs attention, " +
 				"checks failed, or the diff touches security-relevant files; false when it is " +
@@ -73,11 +74,29 @@ func (s triageScore) tag() string {
 }
 
 func (s triageScore) note() string {
-	source := strings.TrimSpace(s.Source)
-	if source == "" {
-		source = "decision"
+	return fmt.Sprintf("Triage: depth=%s %.2f, urgency=%.2f (source: %s)", s.Depth, s.DepthProb, s.Urgency, s.Source)
+}
+
+// notifyWorker queues a director notice. When finished-work triage is
+// configured, scoring runs in a goroutine with its own bounded context so a
+// slow decision endpoint or git diff never holds activityMu or the request
+// path; the notice is delivered once scoring settles (or fails open). With no
+// triage backend the notice is delivered immediately as before.
+func (h *handlers) notifyWorker(ctx context.Context, boardID int64, n director.WorkerNotice) {
+	if h == nil || h.director == nil {
+		return
 	}
-	return fmt.Sprintf("Triage: depth=%s %.2f, urgency=%.2f (source: %s)", s.Depth, s.DepthProb, s.Urgency, source)
+	if h.triage == nil || !strings.HasPrefix(n.State, "finished") {
+		h.director.NotifyWorker(ctx, boardID, n)
+		return
+	}
+	// Capture state needed after the caller's request/lock scope ends.
+	go func() {
+		scoreCtx, cancel := context.WithTimeout(context.Background(), triageTimeout)
+		defer cancel()
+		scored := h.triageWorkerNotice(scoreCtx, boardID, n)
+		h.director.NotifyWorker(context.Background(), boardID, scored)
+	}()
 }
 
 // triageWorkerNotice scores a finished worker notice through the optional
@@ -93,7 +112,9 @@ func (h *handlers) triageWorkerNotice(ctx context.Context, boardID int64, n dire
 		return n
 	}
 	n.Tag = score.tag()
-	h.addTriageNote(ctx, boardID, n.Slug, score.note())
+	noteCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	h.addTriageNote(noteCtx, boardID, n.Slug, score.note())
 	return n
 }
 
@@ -116,29 +137,29 @@ func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotic
 		log.Printf("triage: board for ticket %s: %v", ticket.Slug, err)
 		return triageScore{}, false
 	}
-	state := h.renderTriageState(b, sess, ticket, n)
-	askCtx, cancel := context.WithTimeout(ctx, triageTimeout)
-	defer cancel()
-	res, err := h.triage.Ask(askCtx, state, triageQuestions())
+	source := ""
+	if s, ok := h.triage.(interface{ Source() string }); ok {
+		source = strings.TrimSpace(s.Source())
+	}
+	if source != "kev" && source != "clef" {
+		log.Printf("triage: decision backend source %q is not kev or clef, leaving notice unchanged", source)
+		return triageScore{}, false
+	}
+	state := h.renderTriageState(ctx, b, sess, ticket, n)
+	res, err := h.triage.Ask(ctx, state, triageQuestions())
 	if err != nil {
 		log.Printf("triage: decision model failed for %s, leaving notice unchanged: %v", ticket.Slug, err)
 		return triageScore{}, false
 	}
 	depth, depthProb, ok := extractReviewDepth(res)
 	if !ok {
-		log.Printf("triage: response for %s missing review_depth, leaving notice unchanged", ticket.Slug)
+		log.Printf("triage: response for %s missing a valid review_depth answer, leaving notice unchanged", ticket.Slug)
 		return triageScore{}, false
 	}
 	urgency, ok := extractAttentionUrgency(res)
 	if !ok {
-		log.Printf("triage: response for %s missing attention_urgency, leaving notice unchanged", ticket.Slug)
+		log.Printf("triage: response for %s missing a valid attention_urgency answer, leaving notice unchanged", ticket.Slug)
 		return triageScore{}, false
-	}
-	source := "decision"
-	if s, ok := h.triage.(interface{ Source() string }); ok {
-		if named := strings.TrimSpace(s.Source()); named != "" {
-			source = named
-		}
 	}
 	return triageScore{Depth: depth, DepthProb: depthProb, Urgency: urgency, Source: source}, true
 }
@@ -146,7 +167,7 @@ func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotic
 // renderTriageState builds a compact, bounded state for the decision model:
 // ticket identity, harness, auto-review verdict, diffstat by file category,
 // commit count, ticket age, and urgency signals.
-func (h *handlers) renderTriageState(b *db.Board, sess *db.Session, ticket *db.Ticket, n director.WorkerNotice) string {
+func (h *handlers) renderTriageState(ctx context.Context, b *db.Board, sess *db.Session, ticket *db.Ticket, n director.WorkerNotice) string {
 	title := ticket.Title
 	needsUser := false
 	if root := filesync.Root(b); root != "" {
@@ -177,7 +198,7 @@ func (h *handlers) renderTriageState(b *db.Board, sess *db.Session, ticket *db.T
 		}
 	}
 
-	stats, security, commits := h.triageDiff(b, sess)
+	stats, security, commits := h.triageDiff(ctx, b, sess)
 	lowerAuto := strings.ToLower(autoReview)
 	failedChecks := strings.Contains(lowerAuto, "needs attention") ||
 		strings.Contains(lowerAuto, "error") || strings.Contains(lowerAuto, "failed")
@@ -217,9 +238,16 @@ func (s triageCategoryStat) String() string {
 	return fmt.Sprintf("%d files +%d/-%d", s.files, s.insertions, s.deletions)
 }
 
+type triageDiffEntry struct {
+	oldPath    string
+	newPath    string
+	insertions int
+	deletions  int
+}
+
 // triageDiff renders the branch diffstat by file category, lists
 // security-relevant paths, and counts commits ahead of the base branch.
-func (h *handlers) triageDiff(b *db.Board, sess *db.Session) (string, []string, int) {
+func (h *handlers) triageDiff(ctx context.Context, b *db.Board, sess *db.Session) (string, []string, int) {
 	paths := session.ResolvePaths(b, nil)
 	branch := strings.TrimSpace(sess.BranchName)
 	categories := []string{"go", "web", "native", "docs", "other"}
@@ -237,48 +265,92 @@ func (h *handlers) triageDiff(b *db.Board, sess *db.Session) (string, []string, 
 	if base == "" || strings.HasPrefix(base, "-") {
 		return formatTriageStats(categories, byCat), nil, 0
 	}
-	commits := 0
-	if n, err := git.CommitsAhead(paths.RepoPath, branch, base); err == nil {
-		commits = n
-	}
+	commits := triageCommitsAhead(ctx, paths.RepoPath, branch, base)
 	// #nosec G204 -- refs were validated above (no leading dash), repo path comes from the board.
-	cmd := exec.CommandContext(context.Background(), "git", "-C", paths.RepoPath, "diff", "--numstat", base+"..."+branch, "--")
+	cmd := exec.CommandContext(ctx, "git", "-C", paths.RepoPath, "diff", "--numstat", "-z", "-M", base+"..."+branch, "--")
 	out, err := cmd.Output()
 	if err != nil {
 		return formatTriageStats(categories, byCat), nil, commits
 	}
 	var security []string
 	seenSecurity := map[string]bool{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	addSecurity := func(path string) {
+		path = strings.TrimSpace(path)
+		if path == "" || !isSecurityRelevantPath(path) || seenSecurity[path] {
+			return
 		}
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 {
-			continue
+		seenSecurity[path] = true
+		security = append(security, path)
+	}
+	for _, entry := range parseNumstatZ(string(out)) {
+		path := entry.newPath
+		if path == "" {
+			path = entry.oldPath
 		}
-		ins, dels := parseNumstatCount(parts[0]), parseNumstatCount(parts[1])
-		path := strings.TrimSpace(parts[2])
 		if path == "" {
 			continue
 		}
-		// Rename lines carry "old => new" or braces; classify the new path.
-		if i := strings.Index(path, " => "); i >= 0 {
-			path = strings.TrimSpace(path[i+4:])
-		}
-		path = strings.Trim(path, "{}")
 		stat := byCat[fileCategory(path)]
 		stat.files++
-		stat.insertions += ins
-		stat.deletions += dels
-		if isSecurityRelevantPath(path) && !seenSecurity[path] {
-			seenSecurity[path] = true
-			security = append(security, path)
-		}
+		stat.insertions += entry.insertions
+		stat.deletions += entry.deletions
+		addSecurity(entry.oldPath)
+		addSecurity(entry.newPath)
 	}
 	slices.Sort(security)
 	return formatTriageStats(categories, byCat), security, commits
+}
+
+func triageCommitsAhead(ctx context.Context, repoPath, branch, base string) int {
+	// #nosec G204 -- refs were validated by the caller (no leading dash).
+	cmd := exec.CommandContext(ctx, "git", "-C", repoPath, "rev-list", "--count", base+".."+branch, "--")
+	out, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// parseNumstatZ decodes `git diff --numstat -z -M` output. Normal entries are
+// "ins\tdel\tpath\0"; rename/copy entries are "ins\tdel\t\0old\0new\0".
+func parseNumstatZ(out string) []triageDiffEntry {
+	fields := strings.Split(out, "\x00")
+	var entries []triageDiffEntry
+	for i := 0; i < len(fields); {
+		rec := fields[i]
+		if rec == "" {
+			i++
+			continue
+		}
+		parts := strings.SplitN(rec, "\t", 3)
+		if len(parts) != 3 {
+			i++
+			continue
+		}
+		entry := triageDiffEntry{
+			insertions: parseNumstatCount(parts[0]),
+			deletions:  parseNumstatCount(parts[1]),
+		}
+		if parts[2] == "" {
+			if i+2 >= len(fields) {
+				break
+			}
+			entry.oldPath = strings.TrimSpace(fields[i+1])
+			entry.newPath = strings.TrimSpace(fields[i+2])
+			i += 3
+		} else {
+			entry.newPath = strings.TrimSpace(parts[2])
+			i++
+		}
+		if entry.oldPath != "" || entry.newPath != "" {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
 }
 
 func parseNumstatCount(s string) int {
@@ -378,39 +450,48 @@ func truncateTriageState(s string) string {
 	return strings.TrimRight(s[:cut], " \t\r\n") + marker
 }
 
-func extractReviewDepth(res triage.Result) (string, float64, bool) {
+func validProbability(p float64) bool {
+	return !math.IsNaN(p) && !math.IsInf(p, 0) && p >= 0 && p <= 1
+}
+
+func extractReviewDepth(res systemone.Result) (string, float64, bool) {
 	ans, ok := res["review_depth"]
-	if !ok {
+	if !ok || ans.Type != systemone.KindChoice {
 		return "", 0, false
 	}
 	labels := make([]string, 0, len(triageDepthOptions))
 	for _, opt := range triageDepthOptions {
 		labels = append(labels, opt.Label)
 	}
-	label := strings.TrimSpace(ans.Choice)
-	if !slices.Contains(labels, label) {
-		best := ""
-		bestP := -1.0
-		for _, candidate := range labels {
-			p := ans.Probabilities[candidate]
-			if p > bestP {
-				best, bestP = candidate, p
+	choice := strings.TrimSpace(ans.Choice)
+	label := ""
+	p := 0.0
+	if len(ans.Probabilities) > 0 {
+		if slices.Contains(labels, choice) {
+			if v, ok := ans.Probabilities[choice]; ok && validProbability(v) && v > 0 {
+				label, p = choice, v
 			}
 		}
-		label = best
-	}
-	if label == "" {
-		return "", 0, false
-	}
-	p, ok := ans.Probabilities[label]
-	if !ok {
-		if ans.Choice == label && ans.Confidence > 0 {
-			p = ans.Confidence
-		} else {
+		if label == "" {
+			best := -1.0
+			for _, candidate := range labels {
+				v, ok := ans.Probabilities[candidate]
+				if !ok || !validProbability(v) || v <= 0 || v <= best {
+					continue
+				}
+				label, best = candidate, v
+			}
+			if label == "" {
+				return "", 0, false
+			}
+			p = best
+		}
+	} else {
+		if !slices.Contains(labels, choice) || !validProbability(ans.Confidence) || ans.Confidence <= 0 {
 			return "", 0, false
 		}
+		label, p = choice, ans.Confidence
 	}
-	p = clampProbability(p)
 	short := map[string]string{
 		"skim the diff":               "skim",
 		"full read":                   "full",
@@ -422,29 +503,21 @@ func extractReviewDepth(res triage.Result) (string, float64, bool) {
 	return short, p, true
 }
 
-func extractAttentionUrgency(res triage.Result) (float64, bool) {
+func extractAttentionUrgency(res systemone.Result) (float64, bool) {
 	ans, ok := res["attention_urgency"]
-	if !ok {
+	if !ok || ans.Type != systemone.KindNoul {
 		return 0, false
 	}
-	p, ok := ans.Probabilities["true"]
-	if !ok {
-		p = ans.Noul
-	} else if p == 0 && ans.Noul != 0 {
-		p = ans.Noul
+	if p, ok := ans.Probabilities["true"]; ok {
+		if !validProbability(p) {
+			return 0, false
+		}
+		return p, true
 	}
-	return clampProbability(p), true
-}
-
-func clampProbability(p float64) float64 {
-	switch {
-	case p < 0:
-		return 0
-	case p > 1:
-		return 1
-	default:
-		return p
+	if ans.Noul <= 0 || !validProbability(ans.Noul) {
+		return 0, false
 	}
+	return ans.Noul, true
 }
 
 // addTriageNote records the advisory score on the ticket's board file. It is

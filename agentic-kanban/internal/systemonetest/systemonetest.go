@@ -5,6 +5,7 @@ package systemonetest
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/jmelahman/kanban/internal/systemone"
@@ -78,4 +79,119 @@ func (d *Decision) Calls() []Call {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]Call(nil), d.calls...)
+}
+
+// TriageDecision is a scriptable systemone.Asker for finished-work triage
+// tests. Choice/ChoiceProbability answer a choice question, Urgency answers a
+// noul question, Block waits for the request context to end (timeout tests),
+// and Err, when set, fails every Ask.
+type TriageDecision struct {
+	Choice            string
+	ChoiceProbability float64
+	Urgency           float64
+	Block             bool
+	Err               error
+	SourceName        string
+
+	mu    sync.Mutex
+	calls []Call
+}
+
+// Source names the configured backend for the ticket note.
+func (d *TriageDecision) Source() string {
+	if d.SourceName != "" {
+		return d.SourceName
+	}
+	return "kev"
+}
+
+// Ask records the request and returns the configured probabilities.
+func (d *TriageDecision) Ask(ctx context.Context, state string, questions []systemone.Question) (systemone.Result, error) {
+	d.mu.Lock()
+	d.calls = append(d.calls, Call{State: state, Questions: cloneQuestions(questions)})
+	err := d.Err
+	block := d.Block
+	choice := d.Choice
+	choiceP := d.ChoiceProbability
+	urgency := d.Urgency
+	d.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	result := make(systemone.Result, len(questions))
+	for _, q := range questions {
+		ans := systemone.Answer{Type: q.Type, Probabilities: map[string]float64{}}
+		switch q.Type {
+		case systemone.KindChoice:
+			labels := make([]string, 0, len(q.Options))
+			for _, opt := range q.Options {
+				labels = append(labels, opt.Label)
+			}
+			picked := choice
+			if picked == "" || !containsLabel(labels, picked) {
+				if len(labels) > 0 {
+					picked = labels[0]
+				}
+			}
+			ans.Choice = picked
+			rest := 0
+			for _, label := range labels {
+				if label != picked {
+					rest++
+				}
+			}
+			for _, label := range labels {
+				p := 0.0
+				switch {
+				case label == picked:
+					p = choiceP
+				case rest > 0:
+					p = (1 - choiceP) / float64(rest)
+				}
+				ans.Probabilities[label] = p
+			}
+			ans.Confidence = choiceP
+		case systemone.KindNoul:
+			ans.Noul = urgency
+			ans.Probabilities["true"] = urgency
+			ans.Probabilities["false"] = 1 - urgency
+		case systemone.KindScore:
+			ans.Score = urgency
+			for _, opt := range q.Options {
+				ans.Probabilities[opt.Label] = urgency
+			}
+		default:
+			ans.Type = q.Type
+		}
+		result[q.ID] = ans
+	}
+	return result, nil
+}
+
+func containsLabel(labels []string, want string) bool {
+	return slices.Contains(labels, want)
+}
+
+func cloneQuestions(in []systemone.Question) []systemone.Question {
+	out := make([]systemone.Question, len(in))
+	for i, q := range in {
+		out[i] = q
+		out[i].Options = append([]systemone.Option(nil), q.Options...)
+	}
+	return out
+}
+
+// Calls returns the recorded requests in order.
+func (d *TriageDecision) Calls() []Call {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]Call, len(d.calls))
+	for i, c := range d.calls {
+		out[i] = Call{State: c.State, Questions: cloneQuestions(c.Questions)}
+	}
+	return out
 }

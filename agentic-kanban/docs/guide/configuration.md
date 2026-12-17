@@ -105,42 +105,55 @@ notify_board = "agentic-kanban"
   recurrence. Delivery is best-effort to the agent's running session; the
   error ticket on the Errors board remains the system of record.
 
-### Optional decision-model pre-triage
+### Decision models (advisory scoring)
 
-Before an immediate new-error alert wakes the staff agent, an optional
-decision model can score whether the error is noise. Configure it in `[sre]`:
+An optional external decision model can score two advisory call sites: SRE
+error pre-triage and finished-work triage. Neither model is loaded into the
+kanban process — both backends are HTTP services. Configure the shared
+backend in `[decision]`:
 
 ```toml
-[sre]
-decision_backend = "kev"                                    # "kev", "clef", or empty (off)
-decision_endpoint = "http://127.0.0.1:8085/v1/systemone"   # kev only
-# decision_account_id = "your-cloudflare-account-id"        # clef only
-decision_model = "clef"                                     # clef or clef-flash (default "clef")
-decision_threshold = 0.7                                    # default 0.7
+[decision]
+backend = "kev"                                             # "kev", "clef", or empty (off)
+endpoint = "http://127.0.0.1:8085/v1/systemone"            # kev only
+# account_id = "your-cloudflare-account-id"                 # clef only
+model = "clef"                                              # clef or clef-flash (default "clef")
+sre_threshold = 0.7                                         # SRE call site only (default 0.7)
 ```
 
-- `decision_backend` chooses a backend; unset or empty keeps the current
-  behavior (every new error alerts immediately). The model is never loaded
-  into the kanban process — both backends are HTTP services.
+- `backend` chooses a backend; unset or empty turns decision models off, and
+  every call site keeps its existing behavior. The model is never loaded into
+  the kanban process — both backends are HTTP services.
 - `kev` posts to a local service exposing kev-go's `POST /v1/systemone`
-  handler. `decision_endpoint` must point at it (for example
+  handler. `endpoint` must point at it (for example
   `http://127.0.0.1:8085/v1/systemone`). Run the service separately; kanban
   does not start it.
 - `clef` posts to Cloudflare Workers AI's hosted `@cf/cloudflare/clef` model
-  using `decision_account_id` and `decision_model` (`clef` or `clef-flash`).
-  The API token is read from the **`KANBAN_CLEF_TOKEN`** environment variable,
-  never from the config file and never logged. **Choosing `clef` sends error
-  text (messages, sources, counts) and pending notice summaries to
+  using `account_id` and `model` (`clef` or `clef-flash`). The API token is
+  read from the **`KANBAN_CLEF_TOKEN`** environment variable, never from the
+  config file and never logged. **Choosing `clef` sends error text and
+  finished-work summaries, ticket titles/slugs, and diffstat file paths to
   Cloudflare.** Cloudflare describes clef as zero data retention and priced at
   $0.24 per million input tokens. Leave the backend unset if that content must
   not leave the machine.
-- The hook renders a compact state (error message, source, occurrence count,
-  first-seen context) and asks whether to "wake the SRE agent" or "batch as
-  low-signal noise". If the probability of waking is **below**
-  `decision_threshold`, the error goes into the existing batch/digest path
-  instead of an immediate alert. Requests time out after a few seconds and
-  fail **open**: any error or missing score alerts as before, so the model can
-  never swallow an alert.
+- **SRE error pre-triage:** before an immediate new-error alert wakes the
+  staff agent, the hook renders a compact state (error message, source,
+  occurrence count, first-seen context) and asks whether to "wake the SRE
+  agent" or "batch as low-signal noise". If the probability of waking is
+  **below** `sre_threshold`, the error goes into the existing batch/digest
+  path instead of an immediate alert.
+- **Finished-work triage:** when a worker finishes, the hook renders a compact
+  state (ticket title/slug, harness, auto-review verdict/detail, diffstat by
+  go/web/native/docs/other, commit count, ticket age, and waiting-on-user /
+  failed-checks / security-relevant-path signals) and asks two typed questions:
+  `review_depth` (skim the diff, full read, or full read plus rerun checks)
+  and `attention_urgency`. A score prefixes the director notice with
+  `[triage depth=... 0.91 · urgency=0.35]` and adds one `Triage:` ticket note.
+  It is advisory only: it never gates `review_required_for` or the auto-review
+  loop, and scoring runs off the activity lock and HTTP request path.
+- All requests time out after a few seconds and fail **open**: any error,
+  missing/malformed score, or timeout leaves the SRE alert or director notice
+  unchanged, so the model can never swallow an alert or hide a finished worker.
 - State text is capped at about 4 KB before sending, truncated safely.
 - The same configured backend also ranks pending director notices when more
   than one worker notice is queued. Each notice is scored for how much the
@@ -150,8 +163,8 @@ decision_threshold = 0.7                                    # default 0.7
   `[attention 0.82]` prefix unless it already carries a `[triage …]` tag, so
   notices are never double-tagged. Scoring uses the same few-second timeout
   and fails open: an error or timeout leaves the notice unscored and delivers
-  it in arrival order (unscored notices follow scored ones). `[sre]`'s
-  `decision_threshold` applies only to error pre-triage, not notice ranking.
+  it in arrival order (unscored notices follow scored ones). `decision.sre_threshold`
+  applies only to error pre-triage, not notice ranking.
 
 ## How the files merge
 

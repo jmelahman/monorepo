@@ -274,6 +274,12 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	errCfg := errreport.ResolveConfig("")
 	reporter := errreport.New(store, errCfg)
+	var triageAsker systemone.Asker
+	if asker, err := systemone.FromConfig(errCfg.DecisionBackend, errCfg.DecisionEndpoint, errCfg.DecisionAccountID, errCfg.DecisionModel); err != nil {
+		log.Printf("triage: decision model disabled: %v", err)
+	} else {
+		triageAsker = asker
+	}
 	reporter.SetSourceMaps(web.DistFS())
 	if err := reporter.AdoptBoard(context.Background()); err != nil {
 		log.Printf("errreport: %v", err)
@@ -335,6 +341,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Reporter: reporter,
 		Jobs:     jobQueue,
 		Director: directors,
+		Triage:   triageAsker,
 		Deploy: &api.DeployConfig{
 			RequestRestart: func() {
 				select {

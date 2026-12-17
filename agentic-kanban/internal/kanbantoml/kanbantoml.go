@@ -31,7 +31,7 @@ type File struct {
 	Branches   *BranchesSection   `toml:"branches"`
 	Sandbox    *SandboxSection    `toml:"sandbox"`
 	Errors     *ErrorsSection     `toml:"errors"`
-	Sre        *SreSection        `toml:"sre"`
+	Decision   *DecisionSection   `toml:"decision"`
 	DevToolbar *DevToolbarSection `toml:"dev_toolbar"`
 	Tasks      []TaskEntry        `toml:"task"`
 }
@@ -109,21 +109,21 @@ type ErrorsSection struct {
 	NotifyBoard *string `toml:"notify_board"`
 }
 
-// SreSection configures optional decision-model pre-triage of SRE error
-// alerts. An empty DecisionBackend keeps the current behavior (alert on every
-// new error).
-type SreSection struct {
-	// DecisionBackend is "kev" (local kev-go HTTP service) or "clef"
-	// (Cloudflare Workers AI); empty turns pre-triage off.
-	DecisionBackend *string `toml:"decision_backend"`
-	// DecisionEndpoint is the kev-go /v1/systemone URL.
-	DecisionEndpoint *string `toml:"decision_endpoint"`
-	// DecisionAccountID and DecisionModel select Cloudflare's clef model.
-	DecisionAccountID *string `toml:"decision_account_id"`
-	DecisionModel     *string `toml:"decision_model"`
-	// DecisionThreshold is the wake probability below which a new error is
-	// batched instead of alerting immediately (default 0.7).
-	DecisionThreshold *float64 `toml:"decision_threshold"`
+// DecisionSection configures the shared external decision-model backend used
+// by advisory call sites (SRE error pre-triage and finished-work triage). An
+// empty Backend turns decision models off.
+type DecisionSection struct {
+	// Backend is "kev" (local kev-go HTTP service) or "clef" (Cloudflare
+	// Workers AI); empty turns decision models off.
+	Backend *string `toml:"backend"`
+	// Endpoint is the kev-go /v1/systemone URL.
+	Endpoint *string `toml:"endpoint"`
+	// AccountID and Model select Cloudflare's clef model.
+	AccountID *string `toml:"account_id"`
+	Model     *string `toml:"model"`
+	// SreThreshold is the SRE call site's wake probability below which a new
+	// error is batched instead of alerting immediately (default 0.7).
+	SreThreshold *float64 `toml:"sre_threshold"`
 }
 
 // DevToolbarSection toggles the in-app developer metrics widget — a small
@@ -398,7 +398,7 @@ func merge(project, user File) File {
 	out.Branches = mergeBranches(project.Branches, user.Branches)
 	out.Sandbox = mergeSandbox(project.Sandbox, user.Sandbox)
 	out.Errors = mergeErrors(project.Errors, user.Errors)
-	out.Sre = mergeSre(project.Sre, user.Sre)
+	out.Decision = mergeDecision(project.Decision, user.Decision)
 	out.DevToolbar = mergeDevToolbar(project.DevToolbar, user.DevToolbar)
 	out.Tasks = mergeTasks(project.Tasks, user.Tasks)
 
@@ -505,12 +505,12 @@ func mergeErrors(p, u *ErrorsSection) *ErrorsSection {
 	return &out
 }
 
-func mergeSre(p, u *SreSection) *SreSection {
+func mergeDecision(p, u *DecisionSection) *DecisionSection {
 	if p == nil && u == nil {
 		return nil
 	}
-	out := SreSection{}
-	merge := func(dst **string, get func(*SreSection) *string) {
+	out := DecisionSection{}
+	merge := func(dst **string, get func(*DecisionSection) *string) {
 		if p != nil && get(p) != nil {
 			*dst = get(p)
 		}
@@ -518,15 +518,15 @@ func mergeSre(p, u *SreSection) *SreSection {
 			*dst = get(u)
 		}
 	}
-	merge(&out.DecisionBackend, func(s *SreSection) *string { return s.DecisionBackend })
-	merge(&out.DecisionEndpoint, func(s *SreSection) *string { return s.DecisionEndpoint })
-	merge(&out.DecisionAccountID, func(s *SreSection) *string { return s.DecisionAccountID })
-	merge(&out.DecisionModel, func(s *SreSection) *string { return s.DecisionModel })
-	if p != nil && p.DecisionThreshold != nil {
-		out.DecisionThreshold = p.DecisionThreshold
+	merge(&out.Backend, func(s *DecisionSection) *string { return s.Backend })
+	merge(&out.Endpoint, func(s *DecisionSection) *string { return s.Endpoint })
+	merge(&out.AccountID, func(s *DecisionSection) *string { return s.AccountID })
+	merge(&out.Model, func(s *DecisionSection) *string { return s.Model })
+	if p != nil && p.SreThreshold != nil {
+		out.SreThreshold = p.SreThreshold
 	}
-	if u != nil && u.DecisionThreshold != nil {
-		out.DecisionThreshold = u.DecisionThreshold
+	if u != nil && u.SreThreshold != nil {
+		out.SreThreshold = u.SreThreshold
 	}
 	return &out
 }

@@ -100,23 +100,23 @@ func FromConfig(backend, endpoint, accountID, model string) (Asker, error) {
 		return nil, nil //nolint:nilnil // no backend configured is intentional and valid
 	case "kev":
 		if strings.TrimSpace(endpoint) == "" {
-			return nil, errors.New("sre.decision_endpoint is required for the kev backend")
+			return nil, errors.New("decision.endpoint is required for the kev backend")
 		}
 		return NewKev(strings.TrimSpace(endpoint)), nil
 	case "clef":
 		if strings.TrimSpace(accountID) == "" {
-			return nil, errors.New("sre.decision_account_id is required for the clef backend")
+			return nil, errors.New("decision.account_id is required for the clef backend")
 		}
 		model = strings.TrimSpace(model)
 		if model == "" {
 			model = "clef"
 		}
 		if !validClefModel(model) {
-			return nil, fmt.Errorf("sre.decision_model must be clef or clef-flash, got %q", model)
+			return nil, fmt.Errorf("decision.model must be clef or clef-flash, got %q", model)
 		}
 		return NewClef(strings.TrimSpace(accountID), model), nil
 	default:
-		return nil, fmt.Errorf("unknown sre.decision_backend %q (want kev or clef)", backend)
+		return nil, fmt.Errorf("unknown decision.backend %q (want kev or clef)", backend)
 	}
 }
 
@@ -326,6 +326,9 @@ type Kev struct {
 	client   *http.Client
 }
 
+// Source names the configured backend for call-site notes.
+func (k *Kev) Source() string { return "kev" }
+
 // NewKev returns a kev driver posting to endpoint (for example
 // http://127.0.0.1:8085/v1/systemone).
 func NewKev(endpoint string) *Kev {
@@ -362,6 +365,9 @@ type Clef struct {
 	baseURL   string
 	client    *http.Client
 }
+
+// Source names the configured backend for call-site notes.
+func (c *Clef) Source() string { return "clef" }
 
 // NewClef returns a clef driver for accountID. An empty model defaults to
 // "clef".

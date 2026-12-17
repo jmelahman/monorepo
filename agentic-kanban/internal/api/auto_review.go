@@ -467,15 +467,12 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 	if h.push != nil {
 		h.push.NotifySession(run.sessionID, push.EventFinished)
 	}
-	if h.director != nil {
-		notice := h.triageWorkerNotice(ctx, run.boardID, director.WorkerNotice{
-			SessionID: run.sessionID,
-			Slug:      run.slug,
-			State:     out.noticeState,
-			Summary:   out.noticeSummary,
-		})
-		h.director.NotifyWorker(ctx, run.boardID, notice)
-	}
+	h.notifyWorker(ctx, run.boardID, director.WorkerNotice{
+		SessionID: run.sessionID,
+		Slug:      run.slug,
+		State:     out.noticeState,
+		Summary:   out.noticeSummary,
+	})
 }
 
 // addAutoReviewNote records the outcome on the ticket's board file, where

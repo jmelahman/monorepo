@@ -16,7 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/sandbox"
-	"github.com/jmelahman/kanban/internal/triage"
+	"github.com/jmelahman/kanban/internal/systemone"
 )
 
 func newAutoReviewBoard(t *testing.T, rec *kanbantest.NoticeRecorder) *autoBoard {
@@ -24,7 +24,7 @@ func newAutoReviewBoard(t *testing.T, rec *kanbantest.NoticeRecorder) *autoBoard
 	return newAutoReviewBoardWithTriage(t, rec, nil)
 }
 
-func newAutoReviewBoardWithTriage(t *testing.T, rec *kanbantest.NoticeRecorder, asker triage.Asker) *autoBoard {
+func newAutoReviewBoardWithTriage(t *testing.T, rec *kanbantest.NoticeRecorder, asker systemone.Asker) *autoBoard {
 	t.Helper()
 	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker})
 	b := e.seedBoard("AutoReview")

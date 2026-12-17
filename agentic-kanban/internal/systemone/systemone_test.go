@@ -257,4 +257,18 @@ func TestFromConfigEmptyAndValidation(t *testing.T) {
 	if _, err := FromConfig("wat", "", "", ""); err == nil {
 		t.Error("unknown backend should error")
 	}
+	kev, err := FromConfig("kev", "http://127.0.0.1:8085/v1/systemone", "", "")
+	if err != nil {
+		t.Fatalf("kev FromConfig: %v", err)
+	}
+	if src, ok := kev.(interface{ Source() string }); !ok || src.Source() != "kev" {
+		t.Errorf("kev source = %v, %v; want kev", src, ok)
+	}
+	clef, err := FromConfig("clef", "", "acct", "clef-flash")
+	if err != nil {
+		t.Fatalf("clef FromConfig: %v", err)
+	}
+	if src, ok := clef.(interface{ Source() string }); !ok || src.Source() != "clef" {
+		t.Errorf("clef source = %v, %v; want clef", src, ok)
+	}
 }

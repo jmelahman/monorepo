@@ -58,7 +58,7 @@ type Config struct {
 	DecisionModel     string
 	DecisionThreshold float64
 	// DecisionThresholdSet distinguishes an explicit 0 from an unset field.
-	// ResolveConfig sets it when [sre].decision_threshold is present.
+	// ResolveConfig sets it when [decision].sre_threshold is present.
 	DecisionThresholdSet bool
 }
 
