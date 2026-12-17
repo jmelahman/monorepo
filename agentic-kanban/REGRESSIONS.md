@@ -384,3 +384,15 @@ is internal and kept out of the published `docs/` site.
   `State.OpencodeSessionID` can resume it across restarts and `director log`
   can read its messages from OpenCode's SQLite database. See REGRESSIONS.md:
   "OpenCode workers must run --standalone".
+
+### Antigravity's conversation stats are undocumented protobuf
+
+`internal/usage/agy.go` reads token counts from the protobuf blobs in
+`~/.gemini/antigravity-cli/conversations/<id>.db`'s `gen_metadata` rows. The
+layout is reverse-engineered (the file's comments hold the field map), not
+documented by Google: a CLI update can renumber fields or push the stats
+message past the 8 KB blob head kanban reads, and the read silently degrades
+to zeros or a missing plan instead of erroring. If `agy`'s usage numbers look
+wrong after a CLI upgrade, re-check the map against a real database before
+touching anything else, and don't add new queries against these blobs without
+doing the same.

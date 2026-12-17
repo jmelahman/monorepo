@@ -57,15 +57,50 @@ This is a **session-level approximation**: OpenCode's schema stores totals per
 session rather than per message, so kanban filters `session_v2` rows by
 `time_updated` and sums each matching session's whole lifetime columns. A
 session created earlier and touched again inside the window therefore
-contributes its entire history. `opencode stats --days 7 --json` produces the
-same shape and its parser is covered by the same tests; kanban doesn't spawn
-the CLI on every poll. The database is opened read-only.
+contributes its entire history. The database is opened read-only.
 
-Both the Claude `.claude.json` read and the OpenCode database query are cached
-in memory for a few seconds, so multiple header polls and clients share one
-local read instead of hitting disk on every refresh.
+When that database can't be read — missing, locked, or a schema kanban doesn't
+know — kanban falls back to running `opencode stats --days 7 --json` (resolved
+like any harness binary, so `KANBAN_AGENTS_BIN` / `[agents].bin_dir` pinning
+applies) and parsing that output with the same parser. The CLI run's result is
+cached for a minute, so an unreadable database can't turn every header poll
+into a subprocess. Only when both the database read and the CLI run fail is
+no plan shown.
+
+The Claude `.claude.json` read, the OpenCode database query and the
+Antigravity conversation scan are cached in memory for a few seconds, so
+multiple header polls and clients share one local read instead of hitting
+disk on every refresh.
 
 ### Antigravity (`agy`)
 
-Antigravity CLI exposes no local quota information kanban can read, so `agy`
-shows running workers vs its cap only.
+Antigravity keeps no quota figures locally — its 5-hour and weekly limits are
+fetched from Google's servers, which kanban never contacts — but every
+conversation's SQLite database under
+`~/.gemini/antigravity-cli/conversations/<id>.db` records what the CLI itself
+knows about each model generation. Kanban reads the databases modified in the
+last 7 days (read-only) and sums, over all of their generations:
+
+- **Input tokens** — the generation's prompt that wasn't served from cache,
+  plus the fixed per-request instruction and tool-call overhead — and
+  **cache-read tokens**, the prompt content Google served from Antigravity's
+  implicit cache. The cache figure dominates long conversations, since each
+  request re-sends the whole cached context.
+- **Output and reasoning tokens.**
+
+No dollar cost is reported for Antigravity: nothing local prices it.
+
+The generation records also carry how many context tokens the conversation has
+consumed against Antigravity's compaction ceiling (512,000 tokens for the
+Gemini 4 models). Kanban shows the fullest recent conversation's fraction as
+the session percentage — the same gauge as the CLI's own context ring — so a
+worker heading for Antigravity's automatic compaction is visible before it
+stalls there. There is no reset time; compaction drops the conversation's
+context, not a quota.
+
+Two approximations apply, in the same spirit as OpenCode's: a conversation
+touched inside the window contributes all of its generations (the records
+carry no timestamps), and the token counts come from a protobuf layout Google
+does not document — a CLI update can silently change them, in which case the
+plan degrades to zeros or disappears rather than failing. When no conversation
+was modified in the window, `agy` shows running workers vs its cap only.
