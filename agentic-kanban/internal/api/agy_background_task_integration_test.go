@@ -25,6 +25,22 @@ cat "$2"
 sleep 30
 `
 
+const agyCanvasTUI = `cat "$1"; sleep 30`
+
+func agyFinishedEvents(t *testing.T, a *autoBoard) []map[string]any {
+	t.Helper()
+	resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/activity?kinds=session.finished", a.e.srv.URL, a.board.ID))
+	if err != nil {
+		t.Fatalf("GET activity: %v", err)
+	}
+	defer resp.Body.Close()
+	var entries []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+		t.Fatalf("decode activity: %v", err)
+	}
+	return entries
+}
+
 // An agy Stop hook firing while the screen still shows a running background
 // task must keep the worker working and emit no session.finished. Once the
 // same session's screen settles, the server applies the deferred finish:
@@ -69,20 +85,6 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	finishedEvents := func() []map[string]any {
-		t.Helper()
-		resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/activity?kinds=session.finished", a.e.srv.URL, a.board.ID))
-		if err != nil {
-			t.Fatalf("GET activity: %v", err)
-		}
-		defer resp.Body.Close()
-		var entries []map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
-			t.Fatalf("decode activity: %v", err)
-		}
-		return entries
-	}
-
 	waitScreen("task(s)")
 	assertStatus(t, a.e.post(fmt.Sprintf("/api/sessions/%d/activity", sess.ID), map[string]string{
 		"state":   "finished",
@@ -100,7 +102,7 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 		t.Fatalf("status after finished with a background task = %q, want %q", got.Status, db.SessionStatusWorking)
 	}
 	a.want(t, "Doing")
-	if events := finishedEvents(); len(events) != 0 {
+	if events := agyFinishedEvents(t, a); len(events) != 0 {
 		t.Fatalf("finished events while background task runs = %v, want none", events)
 	}
 
@@ -115,7 +117,7 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		events := finishedEvents()
+		events := agyFinishedEvents(t, a)
 		if got.Status == db.SessionStatusIdle && len(events) == 1 {
 			if events[0]["text"] != "wrote screenshots" {
 				t.Fatalf("finished event = %v, want summary kept", events[0])
@@ -129,4 +131,93 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	a.want(t, "Review")
+}
+
+// If the agy agent exits or is stopped while its finish is deferred, the
+// watcher must cancel instead of treating the missing screen as settled: no
+// session.finished and no auto-move to Review, even if a new agent later
+// starts in the same session.
+func TestAgyDeferredFinishCancelledWhenAgentStops(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := newAutoBoard(t, nil)
+	a.put(t, "Doing")
+	sess := a.session(t, db.SessionStatusWorking)
+	a.commitOn(t, sess.BranchName)
+
+	bgScreen, err := filepath.Abs("../session/testdata/agy-background-task.raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settledScreen, err := filepath.Abs("../session/testdata/agy-settled.raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := a.e.dir
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("agy-stop-%d", sess.ID), Spec: sandbox.Spec{Dir: dir, Direct: true}}
+	started, err := a.e.sessions.StartStandalone(sess.ID, sb, "agy", []string{"bash", "-c", agyCanvasTUI, "canvas", bgScreen}, dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v; want started", started, err)
+	}
+	t.Cleanup(func() { a.e.sessions.StopAgent(context.Background(), sess.ID) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := a.e.sessions.AgentScreen(sess.ID)
+		if strings.Contains(string(raw), "task(s)") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("screen never showed background task: %q", raw)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	assertStatus(t, a.e.post(fmt.Sprintf("/api/sessions/%d/activity", sess.ID), map[string]string{
+		"state":   "finished",
+		"summary": "crashed worker",
+	}), http.StatusNoContent)
+
+	a.e.sessions.StopAgent(context.Background(), sess.ID)
+	time.Sleep(1200 * time.Millisecond)
+
+	got, err := a.e.store.GetSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != db.SessionStatusWorking {
+		t.Fatalf("status after agent stopped = %q, want %q", got.Status, db.SessionStatusWorking)
+	}
+	a.want(t, "Doing")
+	if events := agyFinishedEvents(t, a); len(events) != 0 {
+		t.Fatalf("finished events after agent stopped = %v, want none", events)
+	}
+
+	// Starting a fresh settled agent must not revive the cancelled watcher.
+	sb2 := &sandbox.Sandbox{ID: fmt.Sprintf("agy-stop2-%d", sess.ID), Spec: sandbox.Spec{Dir: dir, Direct: true}}
+	started, err = a.e.sessions.StartStandalone(sess.ID, sb2, "agy", []string{"bash", "-c", agyCanvasTUI, "canvas", settledScreen}, dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v; want started", started, err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := a.e.sessions.AgentScreen(sess.ID)
+		if strings.Contains(string(raw), "shortcuts") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("settled screen never appeared: %q", raw)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(900 * time.Millisecond)
+	got, err = a.e.store.GetSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != db.SessionStatusWorking {
+		t.Fatalf("status after replacement agent settled = %q, want %q", got.Status, db.SessionStatusWorking)
+	}
+	a.want(t, "Doing")
+	if events := agyFinishedEvents(t, a); len(events) != 0 {
+		t.Fatalf("finished events from cancelled watcher = %v, want none", events)
+	}
 }

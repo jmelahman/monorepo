@@ -271,6 +271,7 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, sess := range sessions {
+		h.cancelDeferredFinishForStop(sess.ID)
 		if err := h.sessions.Destroy(r.Context(), sess.ID); err != nil {
 			log.Printf("delete board %d: destroy session %d: %v", id, sess.ID, err)
 		}
@@ -948,21 +949,25 @@ func (h *handlers) ensureAndReply(w http.ResponseWriter, r *http.Request, board 
 }
 
 func (h *handlers) startSession(w http.ResponseWriter, r *http.Request) {
-	h.sessionStartOrRestart(w, r, h.sessions.Start)
+	h.sessionStartOrRestart(w, r, h.sessions.Start, false)
 }
 
 func (h *handlers) restartSession(w http.ResponseWriter, r *http.Request) {
-	h.sessionStartOrRestart(w, r, h.sessions.Restart)
+	h.sessionStartOrRestart(w, r, h.sessions.Restart, true)
 }
 
 func (h *handlers) sessionStartOrRestart(
 	w http.ResponseWriter, r *http.Request,
 	action func(context.Context, int64) (*db.Session, error),
+	cancelDeferred bool,
 ) {
 	id := pathID(r)
 	if err := h.directorMaySession(r, board.ActWorkers); err != nil {
 		h.httpError(w, err, http.StatusForbidden)
 		return
+	}
+	if cancelDeferred {
+		h.cancelDeferredFinishForStop(id)
 	}
 	sess, err := action(r.Context(), id)
 	if err != nil {
@@ -1861,10 +1866,11 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 	// Compare against the harness the running agent was launched with, not
 	// the session's previous setting: with no explicit pick, the default it
 	// launched under may have changed since.
-	stopped := h.sessions.StopAgentUnless(ctx, sess.ID, harness.ForSession(next, repoPath).ID)
-	if stopped {
+	wantHarness := harness.ForSession(next, repoPath).ID
+	if runningHarness, running := h.sessions.AgentHarness(sess.ID); running && runningHarness != wantHarness {
 		h.cancelDeferredFinishForStop(sess.ID)
 	}
+	stopped := h.sessions.StopAgentUnless(ctx, sess.ID, wantHarness)
 	if changed || stopped {
 		h.publishSessionUpdated(ctx, sess.ID)
 	}

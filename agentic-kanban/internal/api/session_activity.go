@@ -275,10 +275,18 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 			h.activityMu.Unlock()
 			return
 		}
-		if h.agyBackgroundTasksRunning(sessionID) {
+		switch h.agyScreenState(sessionID) {
+		case agyAgentUnavailable:
+			// The agent exited, crashed, or was replaced: don't treat a
+			// missing screen as settled and emit a false finished.
+			h.clearDeferredFinish(sessionID, d)
+			h.activityMu.Unlock()
+			return
+		case agyScreenBackgroundTasks:
 			settled = 0
 			h.activityMu.Unlock()
 			continue
+		case agyScreenSettled:
 		}
 		settled++
 		if settled < deferredFinishSettleChecks {
@@ -301,21 +309,40 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 	}
 }
 
-// agyBackgroundTasksRunning reports whether the session's running agy agent
-// still shows a background task on its screen.
-func (h *handlers) agyBackgroundTasksRunning(sessionID int64) bool {
+type agyScreenState int
+
+const (
+	// agyAgentUnavailable means no running agy agent or its screen can't be
+	// read (exited, crashed, harness switched, or PTY error).
+	agyAgentUnavailable agyScreenState = iota
+	agyScreenSettled
+	agyScreenBackgroundTasks
+)
+
+// agyScreenState classifies the running agy agent's screen. A missing agent
+// is distinct from a settled screen so a watcher can't finish a dead worker.
+func (h *handlers) agyScreenState(sessionID int64) agyScreenState {
 	if h.sessions == nil {
-		return false
+		return agyAgentUnavailable
 	}
 	harnessID, running := h.sessions.AgentHarness(sessionID)
 	if !running || harnessID != "agy" {
-		return false
+		return agyAgentUnavailable
 	}
 	raw, err := h.sessions.AgentScreen(sessionID)
 	if err != nil {
-		return false
+		return agyAgentUnavailable
 	}
-	return session.AgyBackgroundTasksRunning(raw)
+	if session.AgyBackgroundTasksRunning(raw) {
+		return agyScreenBackgroundTasks
+	}
+	return agyScreenSettled
+}
+
+// agyBackgroundTasksRunning reports whether the session's running agy agent
+// still shows a background task on its screen.
+func (h *handlers) agyBackgroundTasksRunning(sessionID int64) bool {
+	return h.agyScreenState(sessionID) == agyScreenBackgroundTasks
 }
 
 // sessionSummaryLine returns a single-line summary of the worker's latest

@@ -312,7 +312,9 @@ is internal and kept out of the published `docs/` site.
   running agy agent's screen shows a background task, and starts a settle
   watcher that re-applies the deferred `finished` once the footer clears (no
   second Stop hook is needed). The watcher is cancelled by a new activity
-  report or a session stop/agent replacement.
+  report or a session stop/agent replacement, and exits without finishing if
+  the agy agent is no longer running or its screen can't be read (crash, exit,
+  harness switch) — a missing screen is not a settled screen.
 - `AgyBackgroundTasksRunning` only inspects the live footer/prompt area below
   the newest prompt/footer marker in `screenTailLines`, using `screenText` so
   cursor moves splitting `1 task(s)` still match; scanning raw history would
