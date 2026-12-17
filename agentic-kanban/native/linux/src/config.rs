@@ -22,6 +22,10 @@ pub struct AppConfig {
     /// across launches after the user drags its divider.
     #[serde(default)]
     pub director_height: Option<i32>,
+    /// Width in pixels of the ticket sidebar over the Board view, remembered
+    /// across launches after the user drags its divider.
+    #[serde(default)]
+    pub ticket_sidebar_width: Option<i32>,
 }
 
 impl AppConfig {
@@ -120,6 +124,7 @@ mod tests {
             },
             accent: Accent::Red,
             director_height: Some(280),
+            ticket_sidebar_width: Some(520),
         };
         cfg.save_to(&path).expect("save config");
         let loaded = AppConfig::load_from(&path);

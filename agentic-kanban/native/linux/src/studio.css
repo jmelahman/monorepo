@@ -292,6 +292,12 @@ button:focus-visible {
   min-height: 1px;
 }
 
+.studio-main-paned > separator {
+  background-color: #262626;
+  min-height: 1px;
+  min-width: 1px;
+}
+
 .pane-director {
   background-color: #000000;
 }

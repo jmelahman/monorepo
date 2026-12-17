@@ -29,7 +29,7 @@ use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use labs::{build_labs_page, LabsWidgets};
-use overview::{build_overview_pane, OverviewWidgets};
+use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -40,6 +40,19 @@ use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
 
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
+
+/// Default width of the ticket sidebar docked over the Board view.
+pub(super) const TICKET_SIDEBAR_DEFAULT_WIDTH: i32 = 560;
+/// Smallest width the ticket sidebar can be dragged to.
+pub(super) const TICKET_SIDEBAR_MIN_WIDTH: i32 = 360;
+/// Board width kept visible beside the ticket sidebar.
+pub(super) const BOARD_MIN_WIDTH_WITH_SIDEBAR: i32 = 280;
+
+/// Keeps the ticket sidebar readable while leaving the board usable.
+pub(super) fn clamp_ticket_sidebar_width(width: i32, available: i32) -> i32 {
+    let max = (available - BOARD_MIN_WIDTH_WITH_SIDEBAR).max(TICKET_SIDEBAR_MIN_WIDTH);
+    width.clamp(TICKET_SIDEBAR_MIN_WIDTH, max)
+}
 
 #[derive(Clone)]
 pub(super) enum ImageCacheEntry {
@@ -250,6 +263,8 @@ pub(super) struct AppState {
     pub ticket_tab: TicketTab,
     pub top_view: TopView,
     pub main_view: MainView,
+    /// Whether the ticket sidebar is docked beside the Board view.
+    pub ticket_sidebar_open: bool,
     pub director_folded: bool,
     pub director_fullscreen: bool,
     pub sse_abort: Option<tokio::task::AbortHandle>,
@@ -287,8 +302,10 @@ pub struct StudioWindow {
     director_prefs: OnceCell<DirectorPrefs>,
     brief_editor: BriefEditor,
 
-    // Studio shell: main section (board | overview + ticket) over the director
-    main_stack: gtk4::Stack,
+    // Studio shell: main section (board + ticket sidebar | overview + ticket)
+    // over the director.
+    main_paned: gtk4::Paned,
+    main_left_stack: gtk4::Stack,
     studio_paned: gtk4::Paned,
     board_view: BoardViewWidgets,
     director: DirectorWidgets,
@@ -302,6 +319,12 @@ pub struct StudioWindow {
     /// Set while the app itself moves the divider, so that isn't saved.
     director_height_applying: Cell<bool>,
     director_height_save: RefCell<Option<glib::SourceId>>,
+    /// Main paned width the sidebar divider was last placed for; a position
+    /// change at the same width is a user drag.
+    main_paned_width: Cell<i32>,
+    /// Set while the app itself places the sidebar divider, so that isn't saved.
+    sidebar_width_applying: Cell<bool>,
+    sidebar_width_save: RefCell<Option<glib::SourceId>>,
 
     // Sync guards & cached UI keys
     project_filter_ids: RefCell<Vec<Option<i64>>>,
@@ -447,29 +470,37 @@ impl StudioWindow {
         let overview = build_overview_pane();
         let ticket = build_ticket_pane(tokio.clone());
 
-        let sidebar_ticket = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
-        sidebar_ticket.append(&overview.root);
-        sidebar_ticket.append(&ticket.root);
-
-        let main_stack = gtk4::Stack::builder()
+        // The left side of the main section switches between the Board and the
+        // overview list; the ticket pane is shared as the right child so the
+        // sidebar and the full-width Ticket view show the exact same pane.
+        let main_left_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
             .hexpand(true)
             .vexpand(true)
             .build();
-        main_stack.add_named(&board_view.root, Some(MainView::Board.page_name()));
-        main_stack.add_named(&sidebar_ticket, Some(MainView::Ticket.page_name()));
-        main_stack.set_visible_child_name(MainView::Board.page_name());
+        main_left_stack.add_named(&board_view.root, Some(MainView::Board.page_name()));
+        main_left_stack.add_named(&overview.root, Some(MainView::Ticket.page_name()));
+        main_left_stack.set_visible_child_name(MainView::Board.page_name());
+
+        let main_paned = gtk4::Paned::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .start_child(&main_left_stack)
+            .end_child(&ticket.root)
+            .resize_start_child(true)
+            .resize_end_child(false)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["studio-main-paned"])
+            .build();
 
         // The director keeps its height when the window resizes; while it is
         // hidden the paned's end child is invisible, so the main section gets
         // all of the paned and the thin state bar sits below it.
         let studio_paned = gtk4::Paned::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .start_child(&main_stack)
+            .start_child(&main_paned)
             .end_child(&director.expanded_pane)
             .resize_start_child(true)
             .resize_end_child(false)
@@ -562,6 +593,7 @@ impl StudioWindow {
                 ticket_tab: TicketTab::Agent,
                 top_view: TopView::Board,
                 main_view: MainView::Board,
+                ticket_sidebar_open: false,
                 director_folded: false,
                 director_fullscreen: false,
                 sse_abort: None,
@@ -583,7 +615,8 @@ impl StudioWindow {
             settings,
             director_prefs: OnceCell::new(),
             brief_editor,
-            main_stack,
+            main_paned,
+            main_left_stack,
             studio_paned,
             board_view,
             director,
@@ -594,6 +627,9 @@ impl StudioWindow {
             director_paned_height: Cell::new(0),
             director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
+            main_paned_width: Cell::new(0),
+            sidebar_width_applying: Cell::new(false),
+            sidebar_width_save: RefCell::new(None),
             project_filter_ids: RefCell::new(vec![None]),
             project_filter_labels: RefCell::new(vec!["All projects".to_string()]),
             updating_filter: RefCell::new(false),
@@ -619,12 +655,14 @@ impl StudioWindow {
             image_in_flight: RefCell::new(HashMap::new()),
         });
 
+        studio.apply_main_view_layout();
         studio.wire_actions(app);
         studio.wire_signals(setup);
         studio.build_director_settings();
         studio.build_terminal_section();
         studio.apply_terminal_settings();
         studio.wire_director_divider();
+        studio.wire_sidebar_divider();
         studio.set_top_view(initial_view);
 
         // Periodic light poll for director status, inbox, and active lab jobs.
@@ -744,11 +782,148 @@ impl StudioWindow {
                 btn.remove_css_class("active");
             }
         }
-        self.main_stack.set_visible_child_name(view.page_name());
+        self.apply_main_view_layout();
         if was_fullscreen {
             self.set_director_fullscreen(false);
         }
         self.render_tickets_list();
+    }
+
+    /// Opens or closes the ticket sidebar docked beside the Board view.
+    pub(super) fn set_ticket_sidebar_open(self: &Rc<Self>, open: bool) {
+        let changed = {
+            let mut st = self.state.borrow_mut();
+            let was = st.ticket_sidebar_open;
+            st.ticket_sidebar_open = open;
+            was != open
+        };
+        if changed {
+            self.apply_main_view_layout();
+        }
+    }
+
+    /// Places the overview/board and ticket pane for the current main view.
+    /// Board view hides the ticket pane when the sidebar is closed and docks
+    /// it on the right with a draggable divider when open; Ticket view keeps
+    /// the overview list in the fixed left column and the ticket on the right.
+    pub(super) fn apply_main_view_layout(self: &Rc<Self>) {
+        let (view, sidebar_open) = {
+            let st = self.state.borrow();
+            (st.main_view, st.ticket_sidebar_open)
+        };
+        match view {
+            MainView::Board => {
+                self.main_left_stack
+                    .set_visible_child_name(MainView::Board.page_name());
+                self.ticket.root.set_visible(sidebar_open);
+                self.ticket.expand_btn.set_visible(sidebar_open);
+                self.main_paned.set_resize_start_child(true);
+                if sidebar_open {
+                    self.apply_sidebar_width();
+                }
+            }
+            MainView::Ticket => {
+                self.main_left_stack
+                    .set_visible_child_name(MainView::Ticket.page_name());
+                self.ticket.root.set_visible(true);
+                self.ticket.expand_btn.set_visible(false);
+                self.main_paned.set_resize_start_child(false);
+                self.main_paned.set_position(OVERVIEW_WIDTH);
+            }
+        }
+    }
+
+    /// Width the ticket sidebar should have: remembered, or the default.
+    fn wanted_ticket_sidebar_width(&self) -> i32 {
+        self.state
+            .borrow()
+            .config
+            .ticket_sidebar_width
+            .unwrap_or(TICKET_SIDEBAR_DEFAULT_WIDTH)
+    }
+
+    /// Moves the divider so the ticket sidebar is its remembered width.
+    pub(super) fn apply_sidebar_width(&self) {
+        let total = self.main_paned.width();
+        if total <= 0 {
+            return;
+        }
+        let width = clamp_ticket_sidebar_width(self.wanted_ticket_sidebar_width(), total);
+        self.main_paned_width.set(total);
+        self.sidebar_width_applying.set(true);
+        self.main_paned.set_position(total - width);
+        self.sidebar_width_applying.set(false);
+    }
+
+    /// Keeps the ticket sidebar at its remembered width as the window
+    /// resizes, and remembers a new width only when the user drags it.
+    fn wire_sidebar_divider(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.main_paned
+            .connect_notify_local(Some("max-position"), move |paned, _| {
+                let Some(s) = weak.upgrade() else { return };
+                {
+                    let st = s.state.borrow();
+                    if paned.width() <= 0
+                        || st.main_view != MainView::Board
+                        || !st.ticket_sidebar_open
+                    {
+                        return;
+                    }
+                }
+                let weak = Rc::downgrade(&s);
+                glib::idle_add_local_once(move || {
+                    if let Some(s) = weak.upgrade() {
+                        let should_apply = {
+                            let st = s.state.borrow();
+                            st.main_view == MainView::Board && st.ticket_sidebar_open
+                        };
+                        if should_apply {
+                            s.apply_sidebar_width();
+                        }
+                    }
+                });
+            });
+
+        let weak = Rc::downgrade(self);
+        self.main_paned.connect_position_notify(move |paned| {
+            let Some(s) = weak.upgrade() else { return };
+            let total = paned.width();
+            let (view, sidebar_open, top_view) = {
+                let st = s.state.borrow();
+                (st.main_view, st.ticket_sidebar_open, st.top_view)
+            };
+            if s.sidebar_width_applying.get()
+                || total <= 0
+                || total != s.main_paned_width.get()
+                || view != MainView::Board
+                || !sidebar_open
+                || top_view != TopView::Board
+                || !s.ticket.root.is_visible()
+                || !s.main_paned.is_mapped()
+            {
+                return;
+            }
+            let width = clamp_ticket_sidebar_width(total - paned.position(), total);
+            if s.state.borrow().config.ticket_sidebar_width == Some(width) {
+                return;
+            }
+            s.state.borrow_mut().config.ticket_sidebar_width = Some(width);
+            s.schedule_sidebar_width_save();
+        });
+    }
+
+    fn schedule_sidebar_width_save(self: &Rc<Self>) {
+        if let Some(id) = self.sidebar_width_save.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            let Some(s) = weak.upgrade() else { return };
+            s.sidebar_width_save.borrow_mut().take();
+            let _ = s.state.borrow().config.save();
+        });
+        *self.sidebar_width_save.borrow_mut() = Some(id);
     }
 
     /// Updates the active project filter and keeps both the top-bar dropdown
@@ -861,7 +1036,7 @@ impl StudioWindow {
                 || folded
                 || fullscreen
                 || !s.director.expanded_pane.is_visible()
-                || !s.main_stack.is_visible()
+                || !s.main_paned.is_visible()
             {
                 return;
             }
@@ -1087,6 +1262,21 @@ impl StudioWindow {
                         if s.settings.backdrop.is_visible() {
                             s.hide_settings();
                             return glib::Propagation::Stop;
+                        }
+                        let sidebar_open = {
+                            let st = s.state.borrow();
+                            st.main_view == MainView::Board && st.ticket_sidebar_open
+                        };
+                        if sidebar_open {
+                            let focus_in_terminal = gtk4::prelude::GtkWindowExt::focus(&s.window)
+                                .is_some_and(|focus| {
+                                    focus.is_ancestor(s.ticket.terminal.widget())
+                                        || focus.is_ancestor(s.ticket.shell.widget())
+                                });
+                            if !focus_in_terminal {
+                                s.close_ticket();
+                                return glib::Propagation::Stop;
+                            }
                         }
                     }
                 }
@@ -1347,6 +1537,16 @@ impl StudioWindow {
             self.director.pause_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
                     s.pause_director();
+                }
+            });
+        }
+
+        // Expand the ticket sidebar to the full-width Ticket view.
+        {
+            let weak = Rc::downgrade(self);
+            self.ticket.expand_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.set_main_view(MainView::Ticket);
                 }
             });
         }
@@ -1995,5 +2195,27 @@ pub(super) fn sync_dropdown_model(
 pub(super) fn clear_box(container: &gtk4::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticket_sidebar_width_keeps_board_usable() {
+        assert_eq!(clamp_ticket_sidebar_width(560, 1600), 560);
+        assert_eq!(
+            clamp_ticket_sidebar_width(100, 1600),
+            TICKET_SIDEBAR_MIN_WIDTH
+        );
+        assert_eq!(
+            clamp_ticket_sidebar_width(5000, 1600),
+            1600 - BOARD_MIN_WIDTH_WITH_SIDEBAR
+        );
+        assert_eq!(
+            clamp_ticket_sidebar_width(5000, 400),
+            TICKET_SIDEBAR_MIN_WIDTH
+        );
     }
 }

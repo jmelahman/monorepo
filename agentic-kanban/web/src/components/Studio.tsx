@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -15,7 +15,13 @@ import { useInbox } from "./DirectorDrawer";
 import { Overview } from "./Overview/Overview";
 import { SessionView } from "./SessionView";
 import { DirectorDock } from "./studio/DirectorDock";
-import type { MainView } from "./studio/shell";
+import {
+  clampTicketSidebarWidth,
+  TICKET_SIDEBAR_BOARD_MIN_WIDTH,
+  TICKET_SIDEBAR_DEFAULT_WIDTH,
+  TICKET_SIDEBAR_MIN_WIDTH,
+  type MainView,
+} from "./studio/shell";
 import { StudioBoard } from "./studio/StudioBoard";
 import {
   directorBoard,
@@ -32,6 +38,7 @@ const DIRECTOR_BOARD_KEY = "studio.director.board";
 const DIRECTOR_FULLSCREEN_KEY = "studio.director.fullscreen";
 const DIRECTOR_HIDDEN_KEY = "studio.director.hidden";
 const ACTIVE_KEY = "studio.active";
+const TICKET_SIDEBAR_WIDTH_KEY = "studio.ticketSidebar.width";
 
 type Active = { boardId: number; ticketId: number };
 
@@ -88,6 +95,10 @@ function DesktopStudio({
     onChooseDirector?.(id);
   };
   const [active, setActive] = useState<Active | null>(() => readJSON(ACTIVE_KEY, null));
+  const [ticketSidebarWidth, setTicketSidebarWidth] = useState<number>(() => {
+    const raw = readJSON<number>(TICKET_SIDEBAR_WIDTH_KEY, TICKET_SIDEBAR_DEFAULT_WIDTH);
+    return Number.isFinite(raw) ? clampTicketSidebarWidth(raw, 2000) : TICKET_SIDEBAR_DEFAULT_WIDTH;
+  });
   const [requestedTab, setRequestedTab] = useState<{
     ticketId: number;
     tab: "info" | "agent";
@@ -99,6 +110,7 @@ function DesktopStudio({
   useEffect(() => writeJSON(DIRECTOR_FULLSCREEN_KEY, fullscreen), [fullscreen]);
   useEffect(() => writeJSON(DIRECTOR_HIDDEN_KEY, hidden), [hidden]);
   useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
+  useEffect(() => writeJSON(TICKET_SIDEBAR_WIDTH_KEY, ticketSidebarWidth), [ticketSidebarWidth]);
 
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
   const withDirector = useMemo(() => directors(boards), [boards]);
@@ -145,13 +157,13 @@ function DesktopStudio({
     [projectBoards, structures],
   );
 
-  // Opening a ticket shows it: the Ticket view, with the director out of
+  // Opening a ticket shows it in the current main view: the sidebar docked
+  // over the Board, or the full-width Ticket view. The director leaves
   // fullscreen so the pane is visible.
   const selectTicket = useCallback(
     (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => {
       setActive({ boardId, ticketId });
       setFullscreen(false);
-      setMainView("ticket");
       if (opts?.tab) {
         setRequestedTab((prev) => ({
           ticketId,
@@ -161,7 +173,7 @@ function DesktopStudio({
         }));
       }
     },
-    [setMainView],
+    [],
   );
 
   const focusTicketBySlug = useCallback(
@@ -216,6 +228,10 @@ function DesktopStudio({
   useShortcut("studio.mainView", () => setMainView(mainView === "board" ? "ticket" : "board"));
   useShortcut("studio.closeTicket", () => setActive(null));
 
+  // A ticket on a board that's gone stays closed.
+  const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
+  const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
+
   const isFullscreen = hasDirector && fullscreen && !hidden;
 
   // Escape leaves fullscreen, except from inside a terminal: there it belongs
@@ -232,23 +248,70 @@ function DesktopStudio({
     return () => window.removeEventListener("keydown", onKey);
   }, [isFullscreen]);
 
-  // A ticket on a board that's gone stays closed.
-  const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
-  const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
+  // Escape closes the ticket sidebar over the board, except from inside a
+  // terminal where it belongs to the agent.
+  useEffect(() => {
+    if (mainView !== "board" || !shown) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as Element | null;
+      const focused = document.activeElement;
+      if (target?.closest?.("[data-terminal]") || focused?.closest?.("[data-terminal]")) return;
+      setActive(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mainView, shown]);
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">
       {!isFullscreen && (
         <div className="flex min-h-0 min-w-0 flex-1">
           {mainView === "board" ? (
-            <StudioBoard
-              boards={projectBoards}
-              director={director}
-              selectedProject={selectedProject}
-              waitingSlugs={waitingSlugs}
-              selectedTicketId={shown?.ticketId ?? null}
-              onSelectTicket={selectTicket}
-            />
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <StudioBoard
+                boards={projectBoards}
+                director={director}
+                selectedProject={selectedProject}
+                waitingSlugs={waitingSlugs}
+                selectedTicketId={shown?.ticketId ?? null}
+                onSelectTicket={selectTicket}
+              />
+              {shown && (
+                <>
+                  <TicketSidebarDivider
+                    width={ticketSidebarWidth}
+                    onWidth={setTicketSidebarWidth}
+                  />
+                  <aside
+                    aria-label="Ticket sidebar"
+                    data-ticket-sidebar="true"
+                    style={{
+                      width: `${ticketSidebarWidth}px`,
+                      maxWidth: `calc(100% - ${TICKET_SIDEBAR_BOARD_MIN_WIDTH}px)`,
+                    }}
+                    className="flex min-h-0 min-w-0 shrink-0 flex-col bg-bg"
+                  >
+                    <TicketPane
+                      key={`${shown.boardId}:${shown.ticketId}`}
+                      boardId={shown.boardId}
+                      ticketId={shown.ticketId}
+                      projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
+                      waitingSlugs={waitingSlugs}
+                      directorBoardId={director?.id}
+                      requestedTab={
+                        requestedTab && requestedTab.ticketId === shown.ticketId
+                          ? requestedTab
+                          : null
+                      }
+                      onClose={() => setActive(null)}
+                      onExpand={() => setMainView("ticket")}
+                    />
+                  </aside>
+                </>
+              )}
+            </div>
           ) : (
             <>
               <nav
@@ -310,6 +373,54 @@ function DesktopStudio({
   );
 }
 
+function TicketSidebarDivider({
+  width,
+  onWidth,
+}: {
+  width: number;
+  onWidth: (width: number) => void;
+}) {
+  const drag = useRef<{ right: number; available: number } | null>(null);
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.parentElement?.getBoundingClientRect();
+    drag.current = {
+      right: rect?.right ?? window.innerWidth,
+      available: rect?.width ?? window.innerWidth,
+    };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    onWidth(clampTicketSidebarWidth(d.right - e.clientX, d.available));
+  };
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize ticket sidebar"
+      aria-valuenow={width}
+      aria-valuemin={TICKET_SIDEBAR_MIN_WIDTH}
+      title="Drag to resize the ticket sidebar"
+      data-ticket-sidebar-divider
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      className="w-1 shrink-0 cursor-col-resize touch-none border-l border-border hover:bg-accent-500/40"
+    />
+  );
+}
+
 function TicketPane({
   boardId,
   ticketId,
@@ -318,6 +429,7 @@ function TicketPane({
   directorBoardId,
   requestedTab,
   onClose,
+  onExpand,
 }: {
   boardId: number;
   ticketId: number;
@@ -326,6 +438,7 @@ function TicketPane({
   directorBoardId?: number;
   requestedTab: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
   onClose: () => void;
+  onExpand?: () => void;
 }) {
   const boardQ = useQuery({
     queryKey: queryKeys.board(boardId),
@@ -352,6 +465,18 @@ function TicketPane({
       syncConfig={s.sync_config}
       sessionIdByTicket={s.sessionIdByTicket}
       onClose={onClose}
+      headerExtras={
+        onExpand ? (
+          <button
+            type="button"
+            onClick={onExpand}
+            title="Open the full-width ticket view"
+            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+          >
+            Expand
+          </button>
+        ) : undefined
+      }
       studioMode
       projectName={projectName}
       columnName={columnName}

@@ -26,6 +26,7 @@ pub struct TicketWidgets {
     pub content_stack: gtk4::Stack,
     pub meta_label: gtk4::Label,
     pub title_label: gtk4::Label,
+    pub expand_btn: gtk4::Button,
     pub tab_agent_btn: gtk4::Button,
     pub tab_terminal_btn: gtk4::Button,
     pub tab_diff_btn: gtk4::Button,
@@ -133,6 +134,13 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     titles.append(&meta_label);
     titles.append(&title_label);
 
+    let expand_btn = gtk4::Button::builder()
+        .label("Expand")
+        .css_classes(["studio-btn-quiet"])
+        .valign(gtk4::Align::Start)
+        .tooltip_text("Open the full-width ticket view")
+        .build();
+
     let close_btn = gtk4::Button::builder()
         .label("Close")
         .css_classes(["studio-btn-quiet"])
@@ -142,6 +150,7 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .build();
 
     header.append(&titles);
+    header.append(&expand_btn);
     header.append(&close_btn);
 
     // Ticket tabs bar
@@ -279,6 +288,7 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         content_stack,
         meta_label,
         title_label,
+        expand_btn,
         tab_agent_btn,
         tab_terminal_btn,
         tab_diff_btn,
@@ -381,10 +391,17 @@ impl StudioWindow {
             self.ticket.show_still_a.set(false);
             self.ticket.spawn_agent_for.set(None);
         }
-        // Opening a ticket (from a Board card, the sidebar or the inbox)
-        // always shows it in Sidebar + ticket view without auto-starting a
-        // stray worker session.
-        self.set_main_view(MainView::Ticket);
+        // Opening a ticket from the Board view docks it in the sidebar over
+        // the board; from the overview it stays in the full-width Ticket view.
+        // Neither path starts a stray worker session.
+        let open_in_board = self.state.borrow().main_view == MainView::Board;
+        if open_in_board {
+            if !self.state.borrow().ticket_sidebar_open {
+                self.set_ticket_sidebar_open(true);
+            }
+        } else {
+            self.apply_main_view_layout();
+        }
         self.ticket.content_stack.set_visible_child_name("open");
 
         self.render_tickets_list();
@@ -480,9 +497,11 @@ impl StudioWindow {
             st.selected_file_ticket = None;
             st.selected_diff = None;
             st.selected_tasks = None;
+            st.ticket_sidebar_open = false;
         }
         self.ticket.disconnect_terminals();
         self.ticket.content_stack.set_visible_child_name("empty");
+        self.apply_main_view_layout();
         self.render_tickets_list();
         if !self.state.borrow().director_folded
             && self.director.body_stack.visible_child_name().as_deref() == Some("terminal")

@@ -59,6 +59,17 @@ export const DIRECTOR_DEFAULT_HEIGHT = 320;
 export const DIRECTOR_MIN_HEIGHT = 120;
 export const NEEDS_YOU_WIDTH = 380;
 
+export const TICKET_SIDEBAR_DEFAULT_WIDTH = 560;
+export const TICKET_SIDEBAR_MIN_WIDTH = 360;
+export const TICKET_SIDEBAR_BOARD_MIN_WIDTH = 280;
+
+// clampTicketSidebarWidth keeps the ticket sidebar readable and the board
+// usable beside it, matching native/linux (`clamp_ticket_sidebar_width`).
+export function clampTicketSidebarWidth(width: number, available: number): number {
+  const max = Math.max(available - TICKET_SIDEBAR_BOARD_MIN_WIDTH, TICKET_SIDEBAR_MIN_WIDTH);
+  return Math.min(Math.max(Math.round(width), TICKET_SIDEBAR_MIN_WIDTH), max);
+}
+
 export const DIRECTOR_DRIVERS = [
   { id: "claude", label: "Claude Code" },
   { id: "agy", label: "Antigravity" },

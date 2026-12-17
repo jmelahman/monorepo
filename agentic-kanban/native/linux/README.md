@@ -6,8 +6,8 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 
 - **Top bar** — `STUDIO` / `PROGRESS` / `LABS` tabs, the **Board | Ticket** switch for the main section, the project filter (one project or all), the waiting-on-you counter, and Settings.
 - **Main section** — switches between two views (`Ctrl+Shift+B` toggles):
-  - **Board view** — the boards' columns in workflow order (Backlog, Ready, Doing or In Progress, Review, any other column, then Done; only columns some board has) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card opens it in Sidebar + ticket view.
-  - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right. Its header is a mono tag (project · lane · column) above the title, with three tabs:
+  - **Board view** — the boards' columns in workflow order (Backlog, Ready, Doing or In Progress, Review, any other column, then Done; only columns some board has) with a card per ticket, merged across the selected project or all projects, with the same *waiting on you* and session tags as the sidebar. Clicking a card docks that ticket in the resizable ticket sidebar on the right over the board; clicking another card swaps the sidebar's ticket, and the board stays visible and interactive. The sidebar's divider width is remembered in `native.toml` (`ticket_sidebar_width`). Close it with **Close**, `Esc` (when focus is not inside a terminal) or `Ctrl+Shift+W`, or press **Expand** in its header to open the full-width Ticket view.
+  - **Sidebar + ticket view** — the ticket list on the left, live via Server-Sent Events (`/api/events`), and the selected ticket on the right. Its header is a mono tag (project · lane · column) above the title, with five tabs:
     - **Agent** — the worker's own terminal under a `driver · worktree` line. You type into it directly; there is no separate composer. It attaches with `/ws/sessions/{id}/pty?attach=existing`, so opening a ticket never starts an agent: with no agent running the tab says so and offers **Start Session**, the only control in the pane that starts one. A ticket opens on Agent when its worker is running, otherwise on Info.
     - **Terminal** — a plain shell in the ticket's worktree (`/ws/sessions/{id}/shell`), while its session is running.
     - **Info** — the ticket's stills with an **A/B** toggle (B is the latest still, A the one before), or *No stills yet*; then **Status** and **What changed** (the latest notes), then the description.
@@ -17,6 +17,8 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | Board view | Sidebar + ticket view |
 |---|---|
 | ![Board view](screenshots/studio-board.png) | ![Sidebar + ticket view](screenshots/studio-ticket.png) |
+| **Ticket sidebar over the Board view** | **Sidebar swapped to another ticket** |
+| ![Board view with a ticket docked in the right sidebar](screenshots/ticket-sidebar-board.png) | ![The sidebar now showing a different ticket](screenshots/ticket-sidebar-swapped.png) |
 | **Director hidden** | **Settings: Terminal section** |
 | ![Director hidden](screenshots/studio-director-hidden.png) | ![Settings with the Terminal section](screenshots/studio-settings-terminal.png) |
 | **Settings: Director section** | **Editing the brief** |
@@ -103,6 +105,7 @@ Example `native.toml`:
 server_url = "http://127.0.0.1:7474"
 chosen_director_board_id = 1
 director_height = 320  # bottom director pane height, saved when you drag its divider
+ticket_sidebar_width = 560  # ticket sidebar width over the Board view, saved when you drag its divider
 ```
 
 ### Director Settings
@@ -178,6 +181,7 @@ hand off to an already running one.
 | `Ctrl+Shift+D` | Hide / show the director |
 | `Ctrl+Shift+F` | Fullscreen / restore the director |
 | `Ctrl+Shift+W` | Close selected ticket pane |
+| `Esc` | Close the ticket sidebar (when focus is not inside a terminal) |
 | `Ctrl+Shift+C` | Copy terminal selection to clipboard |
 | `Ctrl+C` | Copy terminal selection to clipboard (or send `SIGINT` when nothing is selected) |
 | `Ctrl+Shift+V` | Paste from clipboard into terminal |

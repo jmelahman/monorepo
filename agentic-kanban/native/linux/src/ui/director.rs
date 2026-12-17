@@ -468,12 +468,12 @@ impl StudioWindow {
                 self.director.folded_strip.set_visible(false);
                 self.director.expanded_pane.set_visible(true);
             }
-            self.main_stack.set_visible(false);
+            self.main_paned.set_visible(false);
             if self.director.body_stack.visible_child_name().as_deref() == Some("terminal") {
                 self.director.terminal.focus_deferred();
             }
         } else {
-            self.main_stack.set_visible(true);
+            self.main_paned.set_visible(true);
             if !self.state.borrow().director_folded {
                 self.apply_director_height();
                 let weak = Rc::downgrade(self);
@@ -507,7 +507,7 @@ impl StudioWindow {
             let (label, tooltip) = director_fullscreen_button(false);
             self.director.fullscreen_btn.set_label(label);
             self.director.fullscreen_btn.set_tooltip_text(Some(tooltip));
-            self.main_stack.set_visible(true);
+            self.main_paned.set_visible(true);
         }
         let folded_height = self.studio_paned.height();
         self.director.expanded_pane.set_visible(!folded);

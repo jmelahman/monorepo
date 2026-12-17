@@ -10,6 +10,7 @@ const STUDIO_KEYS = [
   "studio.director.height",
   "studio.active",
   "studio.main",
+  "studio.ticketSidebar.width",
 ];
 
 // Opens the studio on the given board's director, once per page session so a
@@ -32,12 +33,14 @@ export class StudioPage {
   readonly topBar: TopBar;
   readonly overview: Locator;
   readonly boardView: Locator;
+  readonly ticketSidebar: TicketSidebar;
 
   constructor(readonly page: Page) {
     this.director = new DirectorPane(page);
     this.topBar = new TopBar(page);
     this.overview = page.getByRole("navigation", { name: "Overview" });
     this.boardView = page.getByRole("region", { name: "Board" });
+    this.ticketSidebar = new TicketSidebar(page);
   }
 
   async goto(directorBoardId: number) {
@@ -50,6 +53,31 @@ export class StudioPage {
   async reload() {
     await this.page.reload();
     await expect(this.director.root.or(this.director.folded)).toBeVisible();
+  }
+}
+
+export class TicketSidebar {
+  readonly root: Locator;
+  readonly expandButton: Locator;
+  readonly closeButton: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.getByRole("complementary", { name: "Ticket sidebar" });
+    this.expandButton = this.root.getByRole("button", { name: "Expand" });
+    this.closeButton = this.root.getByRole("button", { name: "Close ticket" });
+  }
+
+  async expectOpen(ticketTitle: string) {
+    await expect(this.root).toBeVisible();
+    await expect(this.root).toContainText(ticketTitle);
+  }
+
+  async expand() {
+    await this.expandButton.click();
+  }
+
+  async close() {
+    await this.closeButton.click();
   }
 }
 

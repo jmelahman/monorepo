@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { QueueSummary } from "@/api/client";
 import {
   clampDirectorHeight,
+  clampTicketSidebarWidth,
   DIRECTOR_MIN_HEIGHT,
+  TICKET_SIDEBAR_MIN_WIDTH,
   directorAgentLabel,
   directorStateText,
   formatDriverChip,
@@ -68,6 +70,15 @@ describe("queue chip", () => {
     expect(
       queueTarget(summary({ stalled_session: { ...worker, ticket_id: 5 }, workers: [worker] })),
     ).toEqual({ boardId: 7, ticketId: 5 });
+  });
+});
+
+describe("ticket sidebar", () => {
+  test("clamps its width so the board stays usable", () => {
+    expect(clampTicketSidebarWidth(560, 1600)).toBe(560);
+    expect(clampTicketSidebarWidth(100, 1600)).toBe(TICKET_SIDEBAR_MIN_WIDTH);
+    expect(clampTicketSidebarWidth(5000, 1600)).toBe(1600 - 280);
+    expect(clampTicketSidebarWidth(5000, 400)).toBe(TICKET_SIDEBAR_MIN_WIDTH);
   });
 });
 

@@ -7,9 +7,9 @@ import { git } from "./fixtures/repo";
 import { mountRootFromConfig } from "./fixtures/seed";
 import { StudioPage } from "./pages/StudioPage";
 
-// Board view (ticket 3): merges columns by name across visible project boards
-// in native's order, obeys the top-bar project filter, and opens a clicked
-// card in the TICKET view.
+// Board view: merges columns by name across visible project boards in
+// native's order, obeys the top-bar project filter, and docks a clicked card
+// in the ticket sidebar over the board (with Expand for the full Ticket view).
 
 type MultiProjectFixture = {
   repo: string;
@@ -94,7 +94,7 @@ const test = base.extend<{ projects: MultiProjectFixture }>({
 });
 
 test.describe("Studio board view", () => {
-  test("merges columns across projects, filters by project, and opens a clicked card in TICKET", async ({
+  test("merges columns across projects, filters by project, and docks clicked cards in the ticket sidebar", async ({
     page,
     projects: { director, alpha },
   }) => {
@@ -139,11 +139,21 @@ test.describe("Studio board view", () => {
     await studio.topBar.projectFilter.selectOption("all");
     await expect(betaCard).toBeVisible();
 
-    // Clicking a card switches to TICKET with that ticket open.
+    // Clicking a card docks its ticket in the sidebar without leaving BOARD.
     await betaCard.click();
+    await studio.topBar.expectMainView("board");
+    await studio.ticketSidebar.expectOpen("Beta active work");
+    await expect(studio.boardView).toBeVisible();
+
+    // Clicking another card swaps the sidebar's ticket.
+    await alphaCard.click();
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+
+    // Expand opens the full-width TICKET view with the same ticket.
+    await studio.ticketSidebar.expand();
     await studio.topBar.expectMainView("ticket");
     await expect(studio.overview).toBeVisible();
     const ticketPane = page.getByRole("region", { name: "Ticket" });
-    await expect(ticketPane).toContainText("Beta active work");
+    await expect(ticketPane).toContainText("Alpha active work");
   });
 });
