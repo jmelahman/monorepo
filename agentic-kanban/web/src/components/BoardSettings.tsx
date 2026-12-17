@@ -5,7 +5,7 @@ import { queryKeys } from "@/api/keys";
 import { useBoardForm } from "@/hooks/useBoardForm";
 import { useToast } from "@/toast";
 import { Button } from "./Button";
-import { DirectorAgentSwitch } from "./DirectorDrawer";
+import { DirectorAgentSwitch } from "./studio/DirectorAgentSwitch";
 import { FormField, FormInput } from "./FormField";
 import { ConfirmModal, Modal } from "./Modal";
 import { Tab } from "./Tab";

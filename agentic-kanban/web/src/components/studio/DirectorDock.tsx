@@ -5,7 +5,7 @@ import { queryKeys } from "@/api/keys";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
 import { useToast } from "@/toast";
-import { useInbox } from "../DirectorDrawer";
+import { useInbox } from "./useInbox";
 import { readJSON, writeJSON } from "../studioHelpers";
 import { DirectorBody } from "./DirectorBody";
 import { DriverChip } from "./DriverChip";

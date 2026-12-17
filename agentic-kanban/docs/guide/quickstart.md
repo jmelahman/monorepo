@@ -11,7 +11,7 @@ Start the server with `kanban serve` and open <http://localhost:7474/>. You'll s
 
 ## 2. Create a board
 
-Click **New board**. Give it a name and the path to a git repository on your machine.
+Open **Settings → Boards** and click **New board**. Give it a name and the path to a git repository on your machine.
 
 <img class="light-only" src="/quickstart-02-create-board-light.png" alt="Create board dialog" />
 <img class="dark-only" src="/quickstart-02-create-board-dark.png" alt="Create board dialog" />

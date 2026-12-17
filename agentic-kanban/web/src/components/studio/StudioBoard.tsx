@@ -19,6 +19,7 @@ type StudioBoardProps = {
     ticketId: number,
     opts?: { tab?: "info" | "agent"; openLab?: boolean },
   ) => void;
+  onNewTicket?: () => void;
 };
 
 // StudioBoard merges columns by name across visible project boards in native's
@@ -31,6 +32,7 @@ export function StudioBoard({
   waitingSlugs,
   selectedTicketId,
   onSelectTicket,
+  onNewTicket,
 }: StudioBoardProps) {
   const structures = useQueries({
     queries: boards.map((b) => ({
@@ -106,57 +108,73 @@ export function StudioBoard({
     }, [visibleProjects]);
 
   return (
-    <section
-      aria-label="Board"
-      className="flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-bg"
-    >
-      {visibleProjects.map((p) => (
-        <BoardSubscription key={p.board.id} boardId={p.board.id} />
-      ))}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border px-4">
+        <span className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
+          Board
+        </span>
+        {onNewTicket && (
+          <button
+            type="button"
+            onClick={onNewTicket}
+            className="ml-auto border border-border-strong px-2.5 py-1 font-mono text-[12px] text-fg hover:border-accent-500 hover:bg-surface-2"
+          >
+            New ticket
+          </button>
+        )}
+      </div>
+      <section
+        aria-label="Board"
+        className="flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-bg"
+      >
+        {visibleProjects.map((p) => (
+          <BoardSubscription key={p.board.id} boardId={p.board.id} />
+        ))}
 
-      {boards.length === 0 ? (
-        <p className="m-auto font-mono text-[13px] text-fg-dim">No projects yet.</p>
-      ) : mergedColumns.length === 0 ? (
-        <p className="m-auto font-mono text-[13px] text-fg-dim">
-          {anyPending ? "Loading board…" : "No columns yet."}
-        </p>
-      ) : (
-        <div className="flex min-h-0 min-w-full flex-1">
-          {mergedColumns.map((col) => (
-            <div
-              key={col.name}
-              data-board-column={col.name}
-              style={{ minWidth: BOARD_COLUMN_MIN_WIDTH }}
-              className="flex min-h-0 flex-1 flex-col border-r border-border last:border-r-0"
-            >
-              <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
-                <span className="font-mono text-[13px] font-medium uppercase tracking-[0.06em] text-fg">
-                  {col.name}
-                </span>
-                <span className="font-mono text-[12px] font-medium text-fg-dim">
-                  {col.tickets.length}
-                </span>
+        {boards.length === 0 ? (
+          <p className="m-auto font-mono text-[13px] text-fg-dim">No projects yet.</p>
+        ) : mergedColumns.length === 0 ? (
+          <p className="m-auto font-mono text-[13px] text-fg-dim">
+            {anyPending ? "Loading board…" : "No columns yet."}
+          </p>
+        ) : (
+          <div className="flex min-h-0 min-w-full flex-1">
+            {mergedColumns.map((col) => (
+              <div
+                key={col.name}
+                data-board-column={col.name}
+                style={{ minWidth: BOARD_COLUMN_MIN_WIDTH }}
+                className="flex min-h-0 flex-1 flex-col border-r border-border last:border-r-0"
+              >
+                <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+                  <span className="font-mono text-[13px] font-medium uppercase tracking-[0.06em] text-fg">
+                    {col.name}
+                  </span>
+                  <span className="font-mono text-[12px] font-medium text-fg-dim">
+                    {col.tickets.length}
+                  </span>
+                </div>
+                <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
+                  {col.tickets.map(({ boardId, ticket }) => (
+                    <StudioBoardCard
+                      key={`${boardId}:${ticket.id}`}
+                      boardId={boardId}
+                      ticketId={ticket.id}
+                      sessionId={sessionIdByTicket.get(`${boardId}:${ticket.id}`) ?? null}
+                      defaultHarness={defaultHarnessByBoardId.get(boardId)}
+                      projectLabel={showProject ? (projectByBoardId.get(boardId) ?? null) : null}
+                      waitingSlugs={waitingSlugs}
+                      selected={selectedTicketId === ticket.id}
+                      onSelect={onSelectTicket}
+                    />
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-                {col.tickets.map(({ boardId, ticket }) => (
-                  <StudioBoardCard
-                    key={`${boardId}:${ticket.id}`}
-                    boardId={boardId}
-                    ticketId={ticket.id}
-                    sessionId={sessionIdByTicket.get(`${boardId}:${ticket.id}`) ?? null}
-                    defaultHarness={defaultHarnessByBoardId.get(boardId)}
-                    projectLabel={showProject ? (projectByBoardId.get(boardId) ?? null) : null}
-                    waitingSlugs={waitingSlugs}
-                    selected={selectedTicketId === ticket.id}
-                    onSelect={onSelectTicket}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 

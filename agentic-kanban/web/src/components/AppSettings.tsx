@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/api/client";
+import { api, type Board } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { setDevToolbarPrefs, useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
@@ -18,6 +18,7 @@ import { FormField, FormInput } from "./FormField";
 import { KeybindingsSettings } from "./KeybindingsSettings";
 import { Modal } from "./Modal";
 import { NotificationSettings } from "./NotificationSettings";
+import { BoardsSettings } from "./settings/BoardsSettings";
 import { DirectorSettings } from "./settings/DirectorSettings";
 import { TerminalSettings } from "./settings/TerminalSettings";
 import { Tab } from "./Tab";
@@ -35,16 +36,31 @@ const ACCENT_LABELS: Record<Accent, string> = {
 };
 
 type SettingsTab =
-  "studio" | "general" | "terminal" | "appearance" | "notifications" | "shortcuts" | "developer";
+  | "studio"
+  | "general"
+  | "boards"
+  | "terminal"
+  | "appearance"
+  | "notifications"
+  | "shortcuts"
+  | "developer";
 
 export function AppSettings({
   open,
   onClose,
   directorBoardId,
+  boards = [],
+  onNewBoard,
+  onOpenBoardSettings,
+  onOpenArchived,
 }: {
   open: boolean;
   onClose: () => void;
   directorBoardId?: number | null;
+  boards?: Board[];
+  onNewBoard?: () => void;
+  onOpenBoardSettings?: (board: Board) => void;
+  onOpenArchived?: (board: Board) => void;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -158,6 +174,12 @@ export function AppSettings({
           className="text-[10.5px] tracking-[0.04em]"
         />
         <Tab
+          active={tab === "boards"}
+          onClick={() => setTab("boards")}
+          label="boards"
+          className="text-[10.5px] tracking-[0.04em]"
+        />
+        <Tab
           active={tab === "terminal"}
           onClick={() => setTab("terminal")}
           label="terminal"
@@ -202,6 +224,14 @@ export function AppSettings({
           <DirectorSettings boardId={directorBoardId} onBriefOpenChange={setBriefOpen} />
         )}
         {tab === "terminal" && <TerminalSettings />}
+        {tab === "boards" && (
+          <BoardsSettings
+            boards={boards}
+            onNewBoard={() => onNewBoard?.()}
+            onOpenBoardSettings={(board) => onOpenBoardSettings?.(board)}
+            onOpenArchived={(board) => onOpenArchived?.(board)}
+          />
+        )}
         {tab === "general" && (
           <>
             <FormField label="Agent harness">

@@ -1,62 +1,58 @@
 import { test, expect } from "./fixtures/seed";
-import { OverviewPage } from "./pages/OverviewPage";
+import { PhonePage } from "./pages/PhonePage";
 
-// MobileOverview replaces the desktop split-pane with a single-pane
-// drilldown: tree → tap ticket → SessionView. Triggered by
-// `(max-width: 639px)` in Overview.tsx.
+// Phone ticket list: PhoneStudio stays the phone's home screen with its
+// composer; Tickets opens a clean list that drills into the same full-screen
+// ticket pane as desktop.
 
-test.describe("Overview / Mobile", () => {
-  test("at narrow viewport, only the tree is rendered (no resizer, no canvas)", async ({
+test.describe("Phone / ticket list", () => {
+  test("home keeps the director composer and opens the ticket list", async ({ page, seed }) => {
+    const phone = new PhonePage(page);
+    await phone.setViewport(375, 812);
+    await phone.goto();
+
+    await expect(page.getByRole("textbox", { name: "Talk to the director" })).toBeVisible();
+    await phone.openTickets();
+    await expect(phone.ticketRow(seed.ticket.id)).toBeVisible();
+
+    await phone.backToDirector();
+    await expect(page.getByRole("textbox", { name: "Talk to the director" })).toBeVisible();
+  });
+
+  test("new ticket button creates a ticket and opens its full-screen ticket pane", async ({
     page,
     seed,
   }) => {
-    const overview = new OverviewPage(page);
-    await overview.setViewport(375, 812);
-    await overview.goto();
+    const phone = new PhonePage(page);
+    await phone.setViewport(375, 812);
+    await phone.goto();
+    await phone.openTickets();
 
-    // The tree still mounts (we can see the seeded board's node).
-    await overview.boardNode(seed.board.id).expectVisible();
-    await overview.treeTicket(seed.ticket.id).expectVisible();
+    await phone.newTicketButton.click();
+    await phone.newTicketModal.expectOpen();
+    await phone.newTicketModal.create(seed.board.id, "from mobile list");
 
-    // The resizer/canvas only exist in DesktopOverview.
-    await expect(overview.sidebar.resizer).toHaveCount(0);
-    await expect(overview.canvas).toHaveCount(0);
+    await expect(phone.ticketPane).toBeVisible();
+    await expect(phone.ticketPane).toContainText("from mobile list");
+    await phone.closeTicket();
+    await expect(phone.newTicketButton).toBeVisible();
+    await expect(page.getByRole("button", { name: "from mobile list" })).toBeVisible();
   });
 
-  test("new ticket button creates a ticket and drills into its session", async ({ page, seed }) => {
-    const overview = new OverviewPage(page);
-    await overview.setViewport(375, 812);
-    await overview.goto();
-
-    await overview.sidebar.newTicketButton.click();
-    await overview.newTicketModal.expectOpen();
-    await overview.newTicketModal.create(seed.board.id, "from mobile header");
-
-    await expect(overview.mobileSession.backButton).toBeVisible();
-    await overview.mobileSession.backButton.click();
-    await expect(
-      page.locator("[data-tree-ticket]").filter({ hasText: "from mobile header" }),
-    ).toBeVisible();
-  });
-
-  test("tapping a ticket drills into the SessionView; back returns to the tree", async ({
+  test("tapping a ticket opens its full-screen ticket pane and close returns to the list", async ({
     page,
     seed,
   }) => {
-    const overview = new OverviewPage(page);
-    await overview.setViewport(375, 812);
-    await overview.goto();
+    const phone = new PhonePage(page);
+    await phone.setViewport(375, 812);
+    await phone.goto();
+    await phone.openTickets();
 
-    await overview.treeTicket(seed.ticket.id).click();
+    await phone.openTicket(seed.ticket.id);
+    await expect(phone.ticketPane).toContainText(seed.ticket.title);
+    await expect(phone.ticketRow(seed.ticket.id)).toHaveCount(0);
 
-    // SessionView mounts. The terminal slot may not yet render (session
-    // isn't started by default for mobile drill-in), but the SessionView
-    // header with the close-session button is visible.
-    await expect(overview.mobileSession.backButton).toBeVisible();
-    // The tree node should be unmounted while the session is open.
-    await expect(overview.boardNode(seed.board.id).root).toHaveCount(0);
-
-    await overview.mobileSession.backButton.click();
-    await overview.boardNode(seed.board.id).expectVisible();
+    await phone.closeTicket();
+    await expect(phone.ticketRow(seed.ticket.id)).toBeVisible();
   });
 });

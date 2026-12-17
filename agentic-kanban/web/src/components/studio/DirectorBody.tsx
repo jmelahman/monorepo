@@ -4,7 +4,7 @@ import { api, type DirectorStatus } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useToast } from "@/toast";
 import { Button } from "../Button";
-import { useInbox } from "../DirectorDrawer";
+import { useInbox } from "./useInbox";
 import { PtyTerminal } from "../PtyTerminal";
 import { directorAgentLabel } from "./shell";
 import { type FocusTicket, WaitingOnYou } from "./WaitingOnYou";

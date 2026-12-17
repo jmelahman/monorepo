@@ -1,29 +1,16 @@
-# Overview
+# Studio
 
-The **overview** tab shows every board at once. A sidebar lists each board's columns and tickets, and clicking a ticket opens its session in a panel beside the list. Several panels can be open together, so you can watch sessions from different boards side by side.
+The **Studio** tab is the main web view. It shows every project board at once above the director dock, with a **BOARD | TICKET** switch in the top bar (also **Ctrl+Shift+B**) and a project filter shared by all views.
 
-Each ticket in the sidebar has a dot showing its session's status, updated live.
+- **Board** merges columns by name across the visible project boards, in the native order: Backlog, Ready, Doing/In Progress, Review, other, Done. Cards show the project, a waiting-on-you tag, and the worker's session state. Clicking a card opens that ticket.
+- **Ticket** shows the project sidebar and the open ticket pane. The pane has **Agent**, **Terminal**, **Diff**, **Tasks** and **Info** tabs. Opening a ticket creates nothing: **Agent** waits for **Start Session** when no worker is running, and **Info** works from the ticket's file before any session exists.
 
-## Creating a ticket
+The top bar's queue chip opens the stalled worker's ticket (or the first waiting question), and **Settings** includes the terminal font and colours, theme and accent, keyboard shortcuts, notifications, and per-board director settings.
 
-The **+** button in the sidebar's **Boards** header opens the new ticket dialog, where you pick the board and column. It starts on the board of the focused panel, and the new ticket opens as soon as it's created. The **+** next to a column adds a ticket straight to that column.
+## Boards, tickets, and archives
 
-## Filtering the sidebar
+**Settings → Boards** lists every board with **Settings** (repository, git, env, director and delete controls), **Archived** (restore, delete, or bulk-clear archived tickets), and **New board**. The Board view also has **New ticket** (or press **N** while on the Board view), and the phone ticket list has the same action.
 
-Two buttons in the sidebar's **Boards** header narrow the list. Both are remembered per browser.
+## On a phone
 
-The first button cycles through three states:
-
-| State   | Icon              | What the sidebar shows                                   |
-| ------- | ----------------- | -------------------------------------------------------- |
-| All     | List, muted       | Every board, column, and ticket.                         |
-| Tickets | Fold, highlighted | Every ticket. Empty columns and empty boards are hidden. |
-| Running | Pulse, highlighted | Only tickets with a running session.                    |
-
-A session counts as running when it is starting, idle, working, or awaiting permission. Stopped and errored sessions don't count.
-
-The second button, a window icon, shows only tickets that are open in a panel. It combines with the first: with **Running** selected too, a ticket must be both running and open. On a phone, where a ticket replaces the list instead of opening beside it, this button isn't shown.
-
-While any filter is on, columns and boards with no matching tickets are hidden, so their **+** buttons are too. To add a ticket to an empty column, use the **+** in the header or switch back to **All**.
-
-With a filter on, the sidebar lists a board only once its tickets have loaded, so boards the filter would hide never appear on load.
+Phones (`< 640px` wide) open on **PhoneStudio**: the director's latest message, any waiting question with options and stills, and the composer. **Tickets** opens the ticket list; tapping a ticket opens the same full-screen ticket pane as desktop. **Settings** carries the same board and app settings. A notification link opens its ticket directly.

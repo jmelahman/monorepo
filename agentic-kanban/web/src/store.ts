@@ -92,22 +92,16 @@ export function useScalarSelector<T, S>(store: ScalarStore<T>, select: (v: T) =>
 // (column moves, archives, creates) refetch independently of content edits.
 export const ticketStore = new EntityStore<Ticket>();
 export const sessionStore = new EntityStore<Session>();
-export const activeTicketStore = new ScalarStore<number | null>(null);
-// Bumped by the "new ticket" shortcut to ask a Column to open its add form.
-// Holds the target column id; Columns reset it to null after reacting.
-export const addTicketRequestStore = new ScalarStore<number | null>(null);
-
 // Set when something outside the tree (a tapped notification, a deep link)
-// asks for a ticket's session to be shown. App switches to the overview and
-// the mounted Overview opens the ticket, then resets this to null.
+// asks for a ticket to be shown. Studio (or PhoneApp on the phone) opens the
+// ticket, then resets this to null.
 export type OpenTicketRequest = { boardId: number; ticketId: number };
 export const openTicketRequestStore = new ScalarStore<OpenTicketRequest | null>(null);
 
 // Per-ticket DOM slots that the global TerminalsRoot portals PtyTerminals
 // into. Keyed by ticket id so the single PtyTerminal that exists per session
 // lands in whichever SessionView currently owns the visible slot for that
-// ticket. Board view and Overview view are mutually exclusive at the
-// top level, so a ticket has at most one live slot at any moment.
+// ticket. A ticket has at most one live slot at any moment.
 export type TerminalSlot = {
   agent: HTMLDivElement | null;
   shell: HTMLDivElement | null;
@@ -162,14 +156,6 @@ export function useTicket(id: number): Ticket | undefined {
 
 export function useSession(id: number | null | undefined): Session | undefined {
   return useEntity(sessionStore, id ?? -1);
-}
-
-export function useActiveTicketId(): number | null {
-  return useScalarStore(activeTicketStore);
-}
-
-export function useIsActiveTicket(id: number): boolean {
-  return useScalarSelector(activeTicketStore, (v) => v === id);
 }
 
 // BoardStructure is the *shape* of a board: which columns exist and which

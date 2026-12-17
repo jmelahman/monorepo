@@ -32,8 +32,8 @@ Each ticket is bound to an agent session (Claude Code, Antigravity CLI) running 
 - Kanban boards tied to a git repo, with configurable columns and drag-and-drop tickets with markdown bodies.
 - Sync (rebase/merge from base) and merge (merge-commit / squash / rebase) straight from the ticket panel.
 - Optional AI-generated merge commit messages and per-board commit identity.
-- Archive, unarchive, and delete tickets; archived drawer with bulk actions.
-- Multi-board overview with tiling, resizable session panels for working several tickets at once.
+- Archive, unarchive, and delete tickets; Settings → Boards has each board's archive with bulk actions.
+- Studio Board view across project boards, plus a project sidebar and ticket pane; phones get the director home screen and a full-screen ticket list.
 
 **Diff, tasks & ports**
 

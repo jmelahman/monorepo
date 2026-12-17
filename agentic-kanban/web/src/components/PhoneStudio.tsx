@@ -4,7 +4,7 @@ import { api, attachmentUrl, type Board, type FileAttachment } from "@/api/clien
 import { queryKeys } from "@/api/keys";
 import { useAutoGrow } from "@/hooks/useAutoGrow";
 import { useToast } from "@/toast";
-import { useInbox } from "./DirectorDrawer";
+import { useInbox } from "./studio/useInbox";
 import { ignoreNotFound } from "./studioHelpers";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
@@ -60,9 +60,11 @@ function latestPair(
 export function PhoneStudio({
   director,
   onOpenSettings,
+  onOpenTickets,
 }: {
   director: Board | null;
   onOpenSettings: () => void;
+  onOpenTickets: () => void;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -164,6 +166,13 @@ export function PhoneStudio({
         <span className="font-mono text-[12px] uppercase tracking-[0.08em]">Director</span>
         <span className="ml-auto flex items-center gap-4">
           <span className="font-mono text-[12px] text-fg">{waitingLabel}</span>
+          <button
+            type="button"
+            onClick={onOpenTickets}
+            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+          >
+            Tickets
+          </button>
           <button
             type="button"
             onClick={onOpenSettings}

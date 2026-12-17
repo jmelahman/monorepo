@@ -12,6 +12,7 @@ export class AppSettingsPage {
 
   readonly director: DirectorSection;
   readonly terminal: TerminalSection;
+  readonly boards: BoardsSection;
 
   constructor(readonly page: Page) {
     const dialog = page.getByRole("dialog");
@@ -23,6 +24,7 @@ export class AppSettingsPage {
     };
     this.director = new DirectorSection(page);
     this.terminal = new TerminalSection(page);
+    this.boards = new BoardsSection(page);
   }
 
   // openFromStudio opens Settings from the Studio header that's already up.
@@ -39,7 +41,8 @@ export class AppSettingsPage {
   }
 
   async openTab(
-    name: "director" | "general" | "terminal" | "appearance" | "notifications" | "shortcuts",
+    name:
+      "director" | "general" | "boards" | "terminal" | "appearance" | "notifications" | "shortcuts",
   ) {
     await this.page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
   }
@@ -121,6 +124,27 @@ export class BriefEditor {
   async save() {
     await this.dialog.getByRole("button", { name: "Save" }).click();
     await expect(this.dialog).toBeHidden();
+  }
+}
+
+// Settings → Boards.
+export class BoardsSection {
+  readonly root: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="boards"]');
+  }
+
+  newBoardButton(): Locator {
+    return this.root.getByRole("button", { name: "New board" });
+  }
+
+  archivedButton(boardName: string): Locator {
+    return this.root.getByRole("button", { name: `Archived tickets for ${boardName}` });
+  }
+
+  settingsButton(boardName: string): Locator {
+    return this.root.getByRole("button", { name: `Board settings for ${boardName}` });
   }
 }
 

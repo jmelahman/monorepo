@@ -53,16 +53,16 @@ Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID
 
 ## In the web UI
 
-The studio shows the director in the centre, between the overview and the ticket. Its header picks which board's director you're looking at, gives the command to attach to it from a terminal (with **Copy**), and has a button to maximize the pane.
+The Studio dock sits along the bottom of the view. Its header has the driver chip (which switches the board's director harness and starts or pauses it), the director's state, **Fullscreen**, and **Hide**. To copy the terminal attach command, open **Settings → director**.
 
-- **Needs you** lists the director's open questions, pinned at the top. Its recommended answer comes first and is highlighted. Click an answer or type your own. Answering wakes the director.
-- **The terminal** below is the director's own agent session, live. Click it and type to direct it. New output and arriving questions never take focus away from what you're typing.
+- **Waiting on you** sits to the right of the terminal and lists the director's open questions. A recommended answer comes first and is highlighted. Click an answer or type your own. Answering wakes the director.
+- **The terminal** is the director's own agent session, live. Click it and type to direct it. New output and arriving questions never take focus away from what you're typing.
 
 **Terminal font and colours.** **Settings → terminal** sets the font family, size, text colour and (with **Use the terminal's background**) background of every terminal in this browser. The font family is the UI font too, as on native. Each browser keeps its own.
 
 **Fullscreen.** Maximize, or press **Ctrl+Shift+F** (rebindable under Settings → shortcuts), to give the director the whole studio; press it again, click **Restore**, or press **Esc** to go back. Esc typed inside the terminal goes to the director (its agent uses it to interrupt), so click outside the terminal first. Each browser remembers whether the pane was fullscreen.
 
-**On a phone** the studio shows the director's latest message with a box to reply. The box grows with what you type, up to about half the screen, then scrolls. Enter sends; Shift+Enter starts a new line.
+**On a phone** the studio shows the director's latest message with a box to reply. The box grows with what you type, up to about half the screen, then scrolls. Enter sends; Shift+Enter starts a new line. **Tickets** opens the ticket list and the full-screen ticket pane; **Settings** has the board actions.
 
 `kanban director screen` prints its terminal, and `/ws/boards/{id}/director` serves it, for when you need to see exactly what it shows.
 

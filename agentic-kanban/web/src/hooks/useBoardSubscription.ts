@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type Session, subscribeBoard, type Ticket } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import { activeTicketStore, sessionStore, ticketStore } from "@/store";
+import { sessionStore, ticketStore } from "@/store";
 
 export type StreamStatus = "open" | "error" | "closed";
 
@@ -11,7 +11,7 @@ export type StreamStatus = "open" | "error" | "closed";
 // all subscribers share a single underlying EventSource via the multiplexed
 // /api/events?boards=… endpoint, so the browser's HTTP/1.1 per-origin
 // connection pool (6 connections on Chrome/Firefox) never saturates — even
-// when Overview is showing dozens of boards at once.
+// when the Studio sidebar is showing dozens of boards at once.
 export function useBoardSubscription(
   boardId: number | null,
   onStatus?: (s: StreamStatus) => void,
@@ -69,10 +69,6 @@ function applyBoardEvent(
     }
     case "ticket_archived":
     case "ticket_deleted": {
-      const t = data as Ticket | null;
-      if (t && activeTicketStore.get() === t.id && t.board_id === boardId) {
-        activeTicketStore.set(null);
-      }
       invalidateStructure();
       return;
     }

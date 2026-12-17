@@ -13,8 +13,8 @@ import { Modal } from "@/components/Modal";
 // `qc.getQueryData` rather than `useQuery` so we don't add cache observers
 // during render — those subscriptions can fire notifications that cascade
 // into TerminalsRoot's `useSyncExternalStore` subscriber while this
-// component is still rendering. BoardTree keeps the relevant queries warm
-// in the cache, so a passive read is enough.
+// component is still rendering. The Board view and phone ticket list keep
+// the relevant queries warm in the cache, so a passive read is enough.
 export function NewTicketModal({
   defaultBoardId,
   onClose,
@@ -42,8 +42,8 @@ export function NewTicketModal({
   }, []);
 
   // When the user changes the selected board, re-read the structure from
-  // the cache (kept warm by BoardTree). If the cache is empty for that
-  // board, fall back to a one-off fetch.
+  // the cache (kept warm by the Board view and phone list). If the cache is
+  // empty for that board, fall back to a one-off fetch.
   useEffect(() => {
     if (boardId == null) {
       setStructure(null);
@@ -75,9 +75,8 @@ export function NewTicketModal({
   const createMut = useMutation({
     mutationFn: (input: { boardId: number; columnId: number; title: string }) =>
       api.createTicket(input.boardId, { column_id: input.columnId, title: input.title }),
-    // Wait for the refetch so the new ticket is in the cache before we tell
-    // PanelCanvas to open it — otherwise its isLiveTicket guard filters the
-    // freshly-added panel out on the next cache notification.
+    // Wait for the refetch so the new ticket is in the cache before the
+    // caller opens its ticket pane.
     onSuccess: async (ticket, vars) => {
       await qc.refetchQueries({ queryKey: queryKeys.board(vars.boardId) });
       onCreated(ticket.id, vars.boardId);

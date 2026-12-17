@@ -1,11 +1,10 @@
-import type { ReactNode } from "react";
 import type { QueueSummary } from "@/api/client";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
 import { QueueChip } from "./QueueChip";
 import type { MainView } from "./shell";
 
-export type TopView = "studio" | "progress" | "labs" | "board" | "overview";
+export type TopView = "studio" | "progress" | "labs";
 
 export type ProjectOption = { id: string; label: string };
 
@@ -28,7 +27,6 @@ export function TopBar({
   queueBoardId,
   onQueueOpen,
   onOpenSettings,
-  children,
 }: {
   view: TopView;
   onView: (view: TopView) => void;
@@ -40,8 +38,6 @@ export function TopBar({
   queueBoardId: number | null;
   onQueueOpen: (summary: QueueSummary | null) => void;
   onOpenSettings: () => void;
-  // children sit after the project filter (the legacy board picker).
-  children?: ReactNode;
 }) {
   const inStudio = view === "studio";
   return (
@@ -59,7 +55,7 @@ export function TopBar({
 
       {inStudio && <MainViewSwitch value={mainView} onChange={onMainView} />}
 
-      {view !== "board" && view !== "overview" && projects.length > 0 && (
+      {projects.length > 0 && (
         <select
           aria-label="Project"
           title="Project shown in every view"
@@ -75,8 +71,6 @@ export function TopBar({
           ))}
         </select>
       )}
-
-      {children}
 
       <span className="ml-auto flex min-w-0 items-center gap-5">
         <QueueChip boardId={queueBoardId} onOpen={onQueueOpen} />

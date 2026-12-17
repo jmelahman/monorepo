@@ -2,18 +2,10 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useShortcut } from "@/keys/useShortcut";
-import {
-  fetchBoardStructure,
-  openTicketRequestStore,
-  ticketStore,
-  useScalarStore,
-  useTicket,
-} from "@/store";
-import { useInbox } from "./DirectorDrawer";
-import { Overview } from "./Overview/Overview";
-import { SessionView } from "./SessionView";
+import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
+import { NewTicketModal } from "./NewTicketModal";
+import { useInbox } from "./studio/useInbox";
 import { DirectorDock } from "./studio/DirectorDock";
 import {
   clampTicketSidebarWidth,
@@ -23,6 +15,7 @@ import {
   type MainView,
 } from "./studio/shell";
 import { StudioBoard } from "./studio/StudioBoard";
+import { TicketPane } from "./studio/TicketView";
 import {
   directorBoard,
   directors,
@@ -60,8 +53,6 @@ type StudioProps = {
 // Studio is the main desktop view: the main area (the Board view, or the
 // overview sidebar and the open ticket) above the full-width director dock.
 export function Studio(props: StudioProps = {}) {
-  const isMobile = useMediaQuery("(max-width: 639px)");
-  if (isMobile) return <Overview />;
   return <DesktopStudio {...props} />;
 }
 
@@ -99,6 +90,7 @@ function DesktopStudio({
     const raw = readJSON<number>(TICKET_SIDEBAR_WIDTH_KEY, TICKET_SIDEBAR_DEFAULT_WIDTH);
     return Number.isFinite(raw) ? clampTicketSidebarWidth(raw, 2000) : TICKET_SIDEBAR_DEFAULT_WIDTH;
   });
+  const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [requestedTab, setRequestedTab] = useState<{
     ticketId: number;
     tab: "info" | "agent";
@@ -227,6 +219,7 @@ function DesktopStudio({
   );
   useShortcut("studio.mainView", () => setMainView(mainView === "board" ? "ticket" : "board"));
   useShortcut("studio.closeTicket", () => setActive(null));
+  useShortcut("ticket.create", () => setNewTicketOpen(true), { enabled: mainView === "board" });
 
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
@@ -264,6 +257,13 @@ function DesktopStudio({
     return () => window.removeEventListener("keydown", onKey);
   }, [mainView, shown, isFullscreen]);
 
+  const newTicketBoardId =
+    selectedProject &&
+    selectedProject !== "all" &&
+    projectBoards.some((b) => String(b.id) === selectedProject)
+      ? Number(selectedProject)
+      : (projectBoards[0]?.id ?? director?.id ?? null);
+
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">
       {!isFullscreen && (
@@ -277,6 +277,7 @@ function DesktopStudio({
                 waitingSlugs={waitingSlugs}
                 selectedTicketId={shown?.ticketId ?? null}
                 onSelectTicket={selectTicket}
+                onNewTicket={() => setNewTicketOpen(true)}
               />
               {shown && (
                 <>
@@ -326,6 +327,7 @@ function DesktopStudio({
                   waitingSlugs={waitingSlugs}
                   selectedTicketId={shown?.ticketId ?? null}
                   onSelectTicket={selectTicket}
+                  onNewTicket={() => setNewTicketOpen(true)}
                 />
               </nav>
               <section aria-label="Ticket" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -367,6 +369,13 @@ function DesktopStudio({
           onFullscreenChange={setFullscreen}
           onFocusTicket={focusTicketBySlug}
           hasLabs={hasAnyLabs}
+        />
+      )}
+      {newTicketOpen && (
+        <NewTicketModal
+          defaultBoardId={newTicketBoardId}
+          onClose={() => setNewTicketOpen(false)}
+          onCreated={(ticketId, boardId) => selectTicket(boardId, ticketId)}
         />
       )}
     </div>
@@ -417,72 +426,6 @@ function TicketSidebarDivider({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       className="w-1 shrink-0 cursor-col-resize touch-none border-l border-border hover:bg-accent-500/40"
-    />
-  );
-}
-
-function TicketPane({
-  boardId,
-  ticketId,
-  projectName,
-  waitingSlugs,
-  directorBoardId,
-  requestedTab,
-  onClose,
-  onExpand,
-}: {
-  boardId: number;
-  ticketId: number;
-  projectName: string;
-  waitingSlugs: ReadonlySet<string>;
-  directorBoardId?: number;
-  requestedTab: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
-  onClose: () => void;
-  onExpand?: () => void;
-}) {
-  const boardQ = useQuery({
-    queryKey: queryKeys.board(boardId),
-    queryFn: () => fetchBoardStructure(boardId),
-  });
-  const ticket = useTicket(ticketId);
-  const s = boardQ.data;
-  if (!s) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-fg-muted">
-        Loading the ticket…
-      </div>
-    );
-  }
-  const columnName = s.columns.find((c) => c.id === ticket?.column_id)?.name ?? "";
-  const asking = Boolean(ticket?.slug && waitingSlugs.has(ticket.slug));
-
-  return (
-    <SessionView
-      ticketId={ticketId}
-      boardId={boardId}
-      baseBranch={s.board.base_branch}
-      mergeConfig={s.merge_config}
-      syncConfig={s.sync_config}
-      sessionIdByTicket={s.sessionIdByTicket}
-      onClose={onClose}
-      headerExtras={
-        onExpand ? (
-          <button
-            type="button"
-            onClick={onExpand}
-            title="Open the full-width ticket view"
-            className="font-mono text-[12px] text-fg-muted hover:text-fg"
-          >
-            Expand
-          </button>
-        ) : undefined
-      }
-      studioMode
-      projectName={projectName}
-      columnName={columnName}
-      asking={asking}
-      directorBoardId={directorBoardId}
-      requestedTab={requestedTab}
     />
   );
 }

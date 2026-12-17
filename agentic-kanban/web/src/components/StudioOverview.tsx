@@ -250,6 +250,7 @@ function StudioTicketRow({
       type="button"
       onClick={() => onSelect(boardId, ticketId)}
       aria-current={selected ? "true" : undefined}
+      data-studio-ticket={ticketId}
       title={ticket.title}
       className={`flex w-full items-baseline gap-2.5 py-1.5 pr-4 text-left text-sm ${
         selected
