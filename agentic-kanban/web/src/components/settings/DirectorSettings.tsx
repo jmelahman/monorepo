@@ -422,8 +422,9 @@ function AutocompactField({
         className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
       />
       <div className="text-[12px] text-fg-muted">
-        Claude Code only. Antigravity and OpenCode have no auto-compact limit. Takes effect on the
-        next director start.
+        Claude Code uses native --autocompact. Antigravity and OpenCode start a fresh conversation
+        with a transcript handover at the next start/resume once the estimated size reaches this
+        limit; mid-session growth is not polled.
       </div>
     </div>
   );

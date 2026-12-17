@@ -238,9 +238,10 @@ function BoardDirectorEditor({ boardId, active }: { boardId: number; active: boo
               onChange={(e) => setAutocompactTokens(Math.max(100000, Number(e.target.value)))}
             />
             <span className="text-xs text-fg-muted">
-              Claude Code only. Antigravity and OpenCode have no auto-compact limit. Saved to{" "}
-              <span className="font-mono">.board/board.json</span>; takes effect on next director
-              start.
+              Claude Code uses native --autocompact; Antigravity and OpenCode start a fresh
+              conversation with a transcript handover at the next start/resume once the estimated
+              size reaches this limit. Mid-session growth is not polled. Saved to{" "}
+              <span className="font-mono">.board/board.json</span>.
             </span>
           </FormField>
 
