@@ -54,6 +54,38 @@ pub(super) fn clamp_ticket_sidebar_width(width: i32, available: i32) -> i32 {
     width.clamp(TICKET_SIDEBAR_MIN_WIDTH, max)
 }
 
+/// Width the ticket overlay child should occupy in the main section for the
+/// current view. Board view clamps the remembered width so the board stays
+/// usable; Ticket view fills the space beside the fixed overview column.
+pub(super) fn ticket_sidebar_view_width(
+    main_view: MainView,
+    sidebar_open: bool,
+    total: i32,
+    wanted: i32,
+) -> i32 {
+    if total <= 0 {
+        return 0;
+    }
+    match main_view {
+        MainView::Board if sidebar_open => clamp_ticket_sidebar_width(wanted, total),
+        MainView::Board => 0,
+        MainView::Ticket => (total - OVERVIEW_WIDTH).max(0),
+    }
+}
+
+/// Exact right-docked rectangle for the ticket overlay child. `GtkOverlay`
+/// honours this allocation over the child's natural width, so long ticket
+/// content can't push the drawer wider or over the overview column.
+pub(super) fn ticket_sidebar_rect(
+    total_width: i32,
+    total_height: i32,
+    width: i32,
+) -> gdk::Rectangle {
+    let overlay_width = total_width.max(0);
+    let width = width.clamp(0, overlay_width);
+    gdk::Rectangle::new(overlay_width - width, 0, width, total_height.max(0))
+}
+
 /// Applies a ticket selection in the current main view: the Board view opens
 /// (or keeps) the ticket sidebar, while the Ticket view keeps its existing
 /// sidebar-open state. Returns whether the selected ticket changed.
@@ -348,6 +380,8 @@ pub struct StudioWindow {
     /// view, holding its drag handle beside the ticket pane.
     sidebar_root: gtk4::Box,
     sidebar_handle: gtk4::Box,
+    /// Current right-docked allocation width of the ticket sidebar.
+    sidebar_alloc_width: Cell<i32>,
     studio_paned: gtk4::Paned,
     board_view: BoardViewWidgets,
     director: DirectorWidgets,
@@ -549,6 +583,8 @@ impl StudioWindow {
             .build();
         main_overlay.set_child(Some(&main_left_stack));
         main_overlay.add_overlay(&sidebar_root);
+        main_overlay.set_measure_overlay(&sidebar_root, false);
+        main_overlay.set_clip_overlay(&sidebar_root, true);
 
         // The director keeps its height when the window resizes; while it is
         // hidden the paned's end child is invisible, so the main section gets
@@ -675,6 +711,7 @@ impl StudioWindow {
             main_left_stack,
             sidebar_root,
             sidebar_handle,
+            sidebar_alloc_width: Cell::new(0),
             studio_paned,
             board_view,
             director,
@@ -865,6 +902,8 @@ impl StudioWindow {
                 self.sidebar_handle.set_visible(true);
                 if sidebar_open {
                     self.apply_sidebar_width();
+                } else {
+                    self.set_sidebar_alloc_width(0);
                 }
             }
             MainView::Ticket => {
@@ -877,6 +916,7 @@ impl StudioWindow {
                 self.apply_ticket_view_width();
             }
         }
+        self.main_overlay.queue_allocate();
     }
 
     /// Width the ticket sidebar should have: remembered, or the default.
@@ -888,6 +928,18 @@ impl StudioWindow {
             .unwrap_or(TICKET_SIDEBAR_DEFAULT_WIDTH)
     }
 
+    /// Stores the exact right-docked width for the overlay child and queues a
+    /// new allocation; the child's natural width never overrides this.
+    fn set_sidebar_alloc_width(&self, width: i32) {
+        let width = width.max(0);
+        let changed = self.sidebar_alloc_width.replace(width) != width;
+        self.sidebar_root.set_size_request(-1, -1);
+        if changed {
+            self.sidebar_root.queue_resize();
+            self.main_overlay.queue_allocate();
+        }
+    }
+
     /// Sizes the floating sidebar to its remembered width, clamped so the
     /// board remains usable beside it.
     pub(super) fn apply_sidebar_width(&self) {
@@ -895,8 +947,13 @@ impl StudioWindow {
         if total <= 0 {
             return;
         }
-        let width = clamp_ticket_sidebar_width(self.wanted_ticket_sidebar_width(), total);
-        self.sidebar_root.set_size_request(width, -1);
+        let width = ticket_sidebar_view_width(
+            MainView::Board,
+            true,
+            total,
+            self.wanted_ticket_sidebar_width(),
+        );
+        self.set_sidebar_alloc_width(width);
     }
 
     /// Sizes the ticket pane beside the fixed overview column in Ticket view.
@@ -905,8 +962,13 @@ impl StudioWindow {
         if total <= 0 {
             return;
         }
-        let width = (total - OVERVIEW_WIDTH).max(0);
-        self.sidebar_root.set_size_request(width, -1);
+        let width = ticket_sidebar_view_width(
+            MainView::Ticket,
+            true,
+            total,
+            self.wanted_ticket_sidebar_width(),
+        );
+        self.set_sidebar_alloc_width(width);
     }
 
     /// Re-applies the current view's width when the main area resizes.
@@ -926,6 +988,17 @@ impl StudioWindow {
     /// window resizes, and remembers a new width only when the user drags the
     /// sidebar's left-edge handle.
     fn wire_sidebar_divider(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.main_overlay
+            .connect_get_child_position(move |overlay, _widget| {
+                let s = weak.upgrade()?;
+                Some(ticket_sidebar_rect(
+                    overlay.width(),
+                    overlay.height(),
+                    s.sidebar_alloc_width.get(),
+                ))
+            });
+
         let weak = Rc::downgrade(self);
         self.main_overlay
             .connect_notify_local(Some("width"), move |overlay, _| {
@@ -957,7 +1030,10 @@ impl StudioWindow {
                 }
                 let wanted = s.wanted_ticket_sidebar_width();
                 let total = s.main_overlay.width();
-                start_width.set(if total > 0 {
+                let current = s.sidebar_alloc_width.get();
+                start_width.set(if current > 0 {
+                    current
+                } else if total > 0 {
                     clamp_ticket_sidebar_width(wanted, total)
                 } else {
                     wanted
@@ -982,7 +1058,7 @@ impl StudioWindow {
                 }
                 let raw = start_width.get() - offset_x.round() as i32;
                 let width = clamp_ticket_sidebar_width(raw, total);
-                s.sidebar_root.set_size_request(width, -1);
+                s.set_sidebar_alloc_width(width);
                 if s.state.borrow().config.ticket_sidebar_width == Some(width) {
                     return;
                 }
@@ -2370,6 +2446,51 @@ mod tests {
         assert_eq!(selected, None);
         assert!(!sidebar_open);
         assert!(!close_ticket_state(&mut selected, &mut sidebar_open));
+    }
+
+    #[test]
+    fn ticket_sidebar_geometry_caps_width_and_keeps_overview_visible() {
+        // Long ticket titles/content are not part of the geometry: the
+        // overlay child gets exactly the dragged/saved width.
+        let long_ticket_content = "Very long ticket title and diff line ".repeat(80);
+        assert!(long_ticket_content.len() > 2000);
+
+        let board_width = ticket_sidebar_view_width(MainView::Board, true, 1440, 742);
+        assert_eq!(board_width, 742);
+        let board_rect = ticket_sidebar_rect(1440, 700, board_width);
+        assert_eq!(board_rect.x(), 1440 - 742);
+        assert_eq!(board_rect.width(), 742);
+        assert_eq!(board_rect.y(), 0);
+        assert_eq!(board_rect.height(), 700);
+
+        // Dragging/reloading a huge saved width is capped to leave the board
+        // minimum visible, even with long content.
+        let capped = ticket_sidebar_view_width(MainView::Board, true, 1440, 5000);
+        assert_eq!(capped, 1440 - BOARD_MIN_WIDTH_WITH_SIDEBAR);
+        assert_eq!(
+            ticket_sidebar_view_width(MainView::Board, true, 400, 5000),
+            TICKET_SIDEBAR_MIN_WIDTH
+        );
+        assert_eq!(
+            ticket_sidebar_view_width(MainView::Board, false, 1440, 742),
+            0
+        );
+
+        // Ticket view fills only the area after the fixed overview column and
+        // never overlaps it.
+        let ticket_width = ticket_sidebar_view_width(MainView::Ticket, true, 1440, 742);
+        assert_eq!(ticket_width, 1440 - OVERVIEW_WIDTH);
+        let ticket_rect = ticket_sidebar_rect(1440, 700, ticket_width);
+        assert_eq!(ticket_rect.x(), OVERVIEW_WIDTH);
+        assert_eq!(ticket_rect.width(), 1440 - OVERVIEW_WIDTH);
+        assert!(ticket_rect.x() >= OVERVIEW_WIDTH);
+        assert_eq!(ticket_rect.x() + ticket_rect.width(), 1440);
+
+        let tight_width = ticket_sidebar_view_width(MainView::Ticket, true, 300, 742);
+        assert_eq!(tight_width, 0);
+        let tight_rect = ticket_sidebar_rect(300, 700, tight_width);
+        assert_eq!(tight_rect.x(), 300);
+        assert_eq!(tight_rect.width(), 0);
     }
 
     #[test]
