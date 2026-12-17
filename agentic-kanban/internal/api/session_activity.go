@@ -90,6 +90,9 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	// Any explicit activity report supersedes a pending deferred finish; a
 	// deferred report installs a fresh one below.
 	h.cancelDeferredFinish(id)
+	if req.State == "working" {
+		h.cancelAutoReviewForWorking(id)
+	}
 
 	var (
 		dbStatus  string
@@ -117,6 +120,15 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		h.deferSessionFinishLocked(id, deferredSummary)
 	}
 
+	// An eligible finished turn starts automatic peer review before the
+	// director is notified: the intermediate finished event and notice are
+	// suppressed until the reviewer (or max_rounds) settles the outcome.
+	var autoRun *autoReviewRun
+	suppressFinished := false
+	if req.State == "finished" {
+		autoRun, suppressFinished = h.beginAutoReviewLocked(ctx, sess)
+	}
+
 	// Push notifications key off the transition from the row read before the
 	// update so repeated hooks and Claude's idle Notification reminder stay
 	// quiet.
@@ -124,7 +136,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	switch {
 	case req.State == "waiting" && sess.Status == db.SessionStatusWorking:
 		h.push.NotifySession(sess.ID, push.EventAwaitingPerm)
-	case req.State == "finished" &&
+	case req.State == "finished" && !suppressFinished &&
 		(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
 		h.push.NotifySession(sess.ID, push.EventFinished)
 	}
@@ -133,13 +145,15 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	switch {
 	case req.State == "working" && sess.Status != db.SessionStatusWorking:
 		h.autoMoveToDoing(ctx, sess.TicketID, doingFromEarlier)
-	case req.State == "finished" && wasWorking(sess.Status):
+	case req.State == "finished" && autoRun != nil:
+		h.autoReviewMoveToReview(ctx, autoRun.boardID, autoRun.ticketID)
+	case req.State == "finished" && !suppressFinished && wasWorking(sess.Status):
 		h.autoMoveToReview(ctx, sess)
 	}
 
 	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
 	var summary string
-	if eventKind != "" && ticket != nil {
+	if eventKind != "" && ticket != nil && !suppressFinished {
 		summary = h.sessionSummaryLine(sess, req.Summary)
 		// Publish session.finished / session.waiting before session_updated so
 		// activity.Feed records awaiting_perm first and does not emit a
@@ -154,30 +168,43 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
 
-	if ticket != nil {
-		boardID := ticket.BoardID
-		h.hooks.Fire(&boardID, hookEvent, map[string]string{
-			"session_id": strconv.FormatInt(sess.ID, 10),
-			"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
-		})
-		if h.director != nil && eventKind != "" {
-			// For "finished", notify even if DB status was already idle
-			// (e.g. an agy worker whose Stop hook fired without a prior
-			// working hook). For "waiting", ignore repeated notifications
-			// and Claude's idle reminder (idle -> waiting).
-			notify := req.State == "finished" ||
-				(sess.Status != db.SessionStatusAwaitingPerm && sess.Status != db.SessionStatusIdle)
-			if notify {
-				h.director.NotifyWorker(ctx, boardID, director.WorkerNotice{
-					SessionID: sess.ID,
-					Slug:      ticket.Slug,
-					State:     req.State,
-					Summary:   summary,
-				})
-			}
-		}
+	h.fireSessionActivity(ctx, sess, ticket, req, eventKind, hookEvent, summary, suppressFinished)
+	if autoRun != nil {
+		go h.runAutoReview(autoRun)
 	}
 	return http.StatusOK, nil
+}
+
+// fireSessionActivity fires the board hook and queues the director notice for
+// a worker activity report, unless an automatic review suppressed the
+// intermediate finish.
+func (h *handlers) fireSessionActivity(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, eventKind, hookEvent, summary string, suppress bool) {
+	if ticket == nil || suppress {
+		return
+	}
+	boardID := ticket.BoardID
+	h.hooks.Fire(&boardID, hookEvent, map[string]string{
+		"session_id": strconv.FormatInt(sess.ID, 10),
+		"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
+	})
+	if h.director == nil || eventKind == "" {
+		return
+	}
+	// For "finished", notify even if DB status was already idle (e.g. an agy
+	// worker whose Stop hook fired without a prior working hook). For
+	// "waiting", ignore repeated notifications and Claude's idle reminder
+	// (idle -> waiting).
+	notify := req.State == "finished" ||
+		(sess.Status != db.SessionStatusAwaitingPerm && sess.Status != db.SessionStatusIdle)
+	if !notify {
+		return
+	}
+	h.director.NotifyWorker(ctx, boardID, director.WorkerNotice{
+		SessionID: sess.ID,
+		Slug:      ticket.Slug,
+		State:     req.State,
+		Summary:   summary,
+	})
 }
 
 // deferredFinishPoll and deferredFinishSettleChecks make the settle watcher
@@ -223,12 +250,14 @@ func (h *handlers) cancelDeferredFinish(sessionID int64) {
 	}
 }
 
-// cancelDeferredFinishForStop cancels a pending finish under activityMu, so
-// it can't land alongside the session being stopped.
+// cancelDeferredFinishForStop cancels a pending finish and any auto-review
+// under activityMu, so neither can land alongside the session being stopped,
+// restarted or deleted.
 func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
 	h.cancelDeferredFinish(sessionID)
+	h.cancelAutoReview(sessionID, true)
 }
 
 func (h *handlers) isDeferredFinish(sessionID int64, d *deferredFinish) bool {

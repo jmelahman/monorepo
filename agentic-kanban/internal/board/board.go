@@ -88,9 +88,54 @@ type Director struct {
 	// worker ran one of them is refused until the ticket has a review note
 	// (see IsReviewNote).
 	ReviewRequiredFor []string `json:"review_required_for,omitempty"`
+	// AutoReview runs a fresh-context reviewer before notifying the director
+	// that a worker finished. Unset means no automatic review.
+	AutoReview *AutoReview `json:"auto_review,omitempty"`
 	// Forbid lists what the director may not do on its own: ActWorkers,
 	// ActJobs or ActLand. The user still may.
 	Forbid []string `json:"forbid,omitempty"`
+}
+
+// AutoReview configures the first-pass peer review run when a worker finishes.
+type AutoReview struct {
+	// Enabled turns the automatic review loop on.
+	Enabled bool `json:"enabled,omitempty"`
+	// For lists worker harnesses whose work is auto-reviewed, such as
+	// ["opencode"].
+	For []string `json:"for,omitempty"`
+	// Reviewer is the harness run as the fresh-context reviewer. Empty uses
+	// DefaultAutoReviewReviewer ("opencode").
+	Reviewer string `json:"reviewer,omitempty"`
+	// MaxRounds caps review rounds, counting the first review. Empty or
+	// non-positive uses DefaultAutoReviewMaxRounds (2).
+	MaxRounds int `json:"max_rounds,omitempty"`
+}
+
+// Auto-review defaults.
+const (
+	DefaultAutoReviewReviewer  = "opencode"
+	DefaultAutoReviewMaxRounds = 2
+)
+
+// AutoReviewSettings returns the board's auto-review settings with defaults
+// filled in.
+func (d Director) AutoReviewSettings() AutoReview {
+	var a AutoReview
+	if d.AutoReview != nil {
+		a = *d.AutoReview
+	}
+	if strings.TrimSpace(a.Reviewer) == "" {
+		a.Reviewer = DefaultAutoReviewReviewer
+	}
+	if a.MaxRounds <= 0 {
+		a.MaxRounds = DefaultAutoReviewMaxRounds
+	}
+	return a
+}
+
+// ShouldAutoReview reports whether auto-review is enabled for harness id.
+func (a AutoReview) ShouldAutoReview(harnessID string) bool {
+	return a.Enabled && slices.Contains(a.For, harnessID)
 }
 
 // What a director may be forbidden to do, in Director.Forbid.
@@ -283,6 +328,16 @@ func (b *Board) validate() error {
 			}
 			if limit < 0 {
 				return fmt.Errorf("director harness_limits[%q] must be >= 0, got %d", id, limit)
+			}
+		}
+		if a := b.Director.AutoReview; a != nil {
+			if a.MaxRounds < 0 {
+				return fmt.Errorf("director auto_review.max_rounds must be >= 0, got %d", a.MaxRounds)
+			}
+			for _, id := range a.For {
+				if strings.TrimSpace(id) == "" {
+					return errors.New("director auto_review.for has empty harness name")
+				}
 			}
 		}
 	}

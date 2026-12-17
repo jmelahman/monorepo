@@ -32,6 +32,7 @@ type WorkerNotice struct {
 const (
 	defaultNoticeQuietWindow = 1500 * time.Millisecond
 	defaultNoticePoll        = 200 * time.Millisecond
+	maxNoticeStateRunes      = 96
 	maxNoticeSummaryRunes    = 160
 )
 
@@ -45,7 +46,7 @@ func FormatNotice(n WorkerNotice) string {
 	if slug := sanitizeInline(n.Slug, 80); slug != "" {
 		fmt.Fprintf(&b, " (%s)", slug)
 	}
-	state := sanitizeInline(n.State, 32)
+	state := sanitizeInline(n.State, maxNoticeStateRunes)
 	if state == "" {
 		state = "finished"
 	}

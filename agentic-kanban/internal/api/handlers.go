@@ -53,6 +53,10 @@ type handlers struct {
 	deferredFinishes map[int64]*deferredFinish
 	// usageMu guards the cached Claude screen-derived usage file.
 	usageMu sync.Mutex
+	// reviewMu guards autoReviews, per-session auto-review rounds and the
+	// reviewer run in flight. Lock order: activityMu before reviewMu.
+	reviewMu    sync.Mutex
+	autoReviews map[int64]*autoReviewState
 
 	store     *db.Store
 	sessions  *session.Manager
@@ -421,7 +425,8 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.sessions != nil {
 		for i := range sessions {
-			sessions[i].Activity = h.sessions.SessionActivity(sessions[i].ID, sessions[i].Status).State
+			sessions[i].Status = h.sessionViewStatus(&sessions[i])
+			sessions[i].Activity = h.sessionActivityInfo(&sessions[i]).State
 		}
 	}
 	writeJSON(w, 200, boardStateResp{
@@ -1049,6 +1054,10 @@ func (h *handlers) publishSessionUpdated(ctx context.Context, sessionID int64) {
 	t, err := h.store.GetTicket(ctx, sess.TicketID)
 	if err != nil || t == nil {
 		return
+	}
+	if h.isSessionReviewing(sess.ID) {
+		sess.Status = db.SessionStatusReviewing
+		sess.Activity = session.ActivityReviewing
 	}
 	h.bus.Publish(t.BoardID, "session_updated", sess)
 }

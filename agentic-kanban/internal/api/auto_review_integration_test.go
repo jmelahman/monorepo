@@ -1,0 +1,436 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+func newAutoReviewBoard(t *testing.T, rec *kanbantest.NoticeRecorder) *autoBoard {
+	t.Helper()
+	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec})
+	b := e.seedBoard("AutoReview")
+	dbCols, err := e.store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &autoBoard{e: e, board: b, cols: map[string]int64{}}
+	names := make([]string, 0, len(dbCols))
+	for _, c := range dbCols {
+		a.cols[c.Name] = c.ID
+		names = append(names, c.Name)
+	}
+	a.fs, err = board.Init(e.repoPath, board.Board{
+		Name:     "AutoReview",
+		Columns:  names,
+		Director: &board.Director{Mode: board.ModeOperator, AutoReview: &board.AutoReview{Enabled: true, For: []string{"opencode"}, Reviewer: "opencode", MaxRounds: 2}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.tk = e.seedTicket(b, "Feature")
+	if _, err := a.fs.Create(board.Ticket{Title: "Feature", Column: names[0], Body: "TICKET-BODY-MARKER"}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.fs.AddNote(a.tk.Slug, board.Note{Author: "user", Text: "TICKET-NOTE-MARKER"}); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func writeReviewerScript(t *testing.T, body string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_AGENTS_BIN", dir)
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func autoReviewFinishedEvents(t *testing.T, a *autoBoard) []map[string]any {
+	t.Helper()
+	resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/activity?kinds=session.finished", a.e.srv.URL, a.board.ID))
+	if err != nil {
+		t.Fatalf("GET activity: %v", err)
+	}
+	defer resp.Body.Close()
+	var entries []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+		t.Fatalf("decode activity: %v", err)
+	}
+	return entries
+}
+
+func autoReviewQueue(t *testing.T, a *autoBoard) api.QueueSummary {
+	t.Helper()
+	resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/queue", a.e.srv.URL, a.board.ID))
+	if err != nil {
+		t.Fatalf("GET queue: %v", err)
+	}
+	defer resp.Body.Close()
+	var q api.QueueSummary
+	if err := json.NewDecoder(resp.Body).Decode(&q); err != nil {
+		t.Fatalf("decode queue: %v", err)
+	}
+	return q
+}
+
+func autoReviewStateSessions(t *testing.T, a *autoBoard) []db.Session {
+	t.Helper()
+	resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/state", a.e.srv.URL, a.board.ID))
+	if err != nil {
+		t.Fatalf("GET state: %v", err)
+	}
+	defer resp.Body.Close()
+	var st struct {
+		Sessions []db.Session `json:"sessions"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	return st.Sessions
+}
+
+func autoReviewNotes(t *testing.T, a *autoBoard) []board.Note {
+	t.Helper()
+	ft, err := a.fs.Get(a.tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ft.Notes
+}
+
+func findAutoReviewNote(notes []board.Note, prefix string) string {
+	for _, n := range notes {
+		if n.Author == "auto-review" && strings.HasPrefix(n.Text, prefix) {
+			return n.Text
+		}
+	}
+	return ""
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func useHarness(t *testing.T, a *autoBoard, sess *db.Session) *db.Session {
+	t.Helper()
+	if err := a.e.store.UpdateSessionHarness(t.Context(), sess.ID, "opencode"); err != nil {
+		t.Fatal(err)
+	}
+	sess.Harness = "opencode"
+	return sess
+}
+
+func startWorkerAgent(t *testing.T, a *autoBoard, sess *db.Session, inputFile string) {
+	t.Helper()
+	script := fmt.Sprintf(`#!/bin/sh
+printf 'ctrl+p commands\n'
+stty -echo 2>/dev/null || true
+while IFS= read -r line; do
+  printf '%%s\n' "$line" >> %s
+done
+`, shellQuote(inputFile))
+	path := filepath.Join(a.e.dir, fmt.Sprintf("worker-%d.sh", sess.ID))
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("worker-agent-%d", sess.ID), Spec: sandbox.Spec{Dir: a.e.dir, Direct: true}}
+	started, err := a.e.sessions.StartStandalone(sess.ID, sb, "opencode", []string{path}, a.e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v", started, err)
+	}
+	t.Cleanup(func() { a.e.sessions.StopAgent(context.Background(), sess.ID) })
+}
+
+func TestAutoReviewLGTMRoundOne(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	input := filepath.Join(a.e.dir, "review-input.txt")
+	started := filepath.Join(a.e.dir, "review-started")
+	release := filepath.Join(a.e.dir, "review-release")
+	t.Setenv("REVIEW_INPUT", input)
+	t.Setenv("REVIEW_STARTED", started)
+	t.Setenv("REVIEW_RELEASE", release)
+	writeReviewerScript(t, `
+cat > "$REVIEW_INPUT"
+: > "$REVIEW_STARTED"
+while [ ! -f "$REVIEW_RELEASE" ]; do sleep 0.05; done
+printf 'LGTM\nlooks good\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "reviewer to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("director was notified while review ran: %v", notices)
+	}
+	if events := autoReviewFinishedEvents(t, a); len(events) != 0 {
+		t.Fatalf("session.finished emitted while review ran: %v", events)
+	}
+	q := autoReviewQueue(t, a)
+	if q.ReviewingWorkers != 1 {
+		t.Fatalf("reviewing_workers = %d, want 1 (queue=%+v)", q.ReviewingWorkers, q)
+	}
+	foundWorker := false
+	for _, w := range q.Workers {
+		if w.SessionID == sess.ID && w.Activity == "reviewing" {
+			foundWorker = true
+		}
+	}
+	if !foundWorker {
+		t.Fatalf("queue workers = %+v, want session %d reviewing", q.Workers, sess.ID)
+	}
+	foundState := false
+	for _, s := range autoReviewStateSessions(t, a) {
+		if s.ID == sess.ID && s.Status == "reviewing" && s.Activity == "reviewing" {
+			foundState = true
+		}
+	}
+	if !foundState {
+		t.Fatalf("board state did not expose session %d as reviewing", sess.ID)
+	}
+
+	rawInput, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatalf("reviewer stdin: %v", err)
+	}
+	prompt := string(rawInput)
+	for _, want := range []string{"TICKET-BODY-MARKER", "TICKET-NOTE-MARKER", "work.txt", "+done"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("reviewer prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if err := os.WriteFile(release, []byte("go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, 5*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "looks good") {
+		t.Fatalf("director notice = %q, want prefix %q with detail", notice, prefix)
+	}
+	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): LGTM")
+	if note == "" || !strings.Contains(note, "looks good") {
+		t.Fatalf("auto-review note = %q", note)
+	}
+	a.want(t, "Review")
+	waitFor(t, 2*time.Second, "one session.finished event", func() bool {
+		return len(autoReviewFinishedEvents(t, a)) == 1
+	})
+	time.Sleep(150 * time.Millisecond)
+	if got := rec.Notices(); len(got) != 1 {
+		t.Fatalf("director notices = %v, want exactly one", got)
+	}
+}
+
+func TestAutoReviewChangesThenLGTM(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	reviewInput := filepath.Join(a.e.dir, "review-input.txt")
+	reviewCount := filepath.Join(a.e.dir, "review-count")
+	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
+	t.Setenv("REVIEW_INPUT", reviewInput)
+	t.Setenv("REVIEW_COUNT", reviewCount)
+	writeReviewerScript(t, `
+n=0
+if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+n=$((n+1))
+echo "$n" > "$REVIEW_COUNT"
+cat >> "$REVIEW_INPUT"
+printf '\n---\n' >> "$REVIEW_INPUT"
+if [ "$n" -eq 1 ]; then
+  printf 'CHANGES NEEDED\n- fix the bug in foo.go\n'
+else
+  printf 'LGTM\nfixed and verified\n'
+fi
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	startWorkerAgent(t, a, sess, workerInput)
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "findings fed back to worker", func() bool {
+		b, err := os.ReadFile(workerInput)
+		return err == nil && strings.Contains(string(b), "fix the bug in foo.go")
+	})
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("director notified during CHANGES NEEDED: %v", notices)
+	}
+	if events := autoReviewFinishedEvents(t, a); len(events) != 0 {
+		t.Fatalf("session.finished emitted during CHANGES NEEDED: %v", events)
+	}
+
+	a.activity(t, sess, "working")
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "fixed and verified") {
+		t.Fatalf("director notice = %q, want %q", notice, prefix)
+	}
+	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 2): LGTM")
+	if note == "" || !strings.Contains(note, "fixed and verified") {
+		t.Fatalf("round 2 note = %q", note)
+	}
+	a.want(t, "Review")
+	waitFor(t, 2*time.Second, "one session.finished event", func() bool {
+		return len(autoReviewFinishedEvents(t, a)) == 1
+	})
+	rawCount, err := os.ReadFile(reviewCount)
+	if err != nil || strings.TrimSpace(string(rawCount)) != "2" {
+		t.Fatalf("reviewer ran %q times (%v), want 2", rawCount, err)
+	}
+}
+
+func TestAutoReviewMaxRoundsEscalation(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	reviewCount := filepath.Join(a.e.dir, "review-count")
+	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
+	t.Setenv("REVIEW_COUNT", reviewCount)
+	writeReviewerScript(t, `
+n=0
+if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+n=$((n+1))
+echo "$n" > "$REVIEW_COUNT"
+printf 'CHANGES NEEDED\n- still broken\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	startWorkerAgent(t, a, sess, workerInput)
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "round one findings fed back", func() bool {
+		b, err := os.ReadFile(workerInput)
+		return err == nil && strings.Contains(string(b), "still broken")
+	})
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("director notified before max_rounds: %v", notices)
+	}
+
+	a.activity(t, sess, "working")
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "escalation notice", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review needs attention after 2 rounds)", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "still broken") {
+		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
+	}
+	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 2): CHANGES NEEDED")
+	if note == "" || !strings.Contains(note, "still broken") {
+		t.Fatalf("max-rounds note = %q", note)
+	}
+	a.want(t, "Review")
+	waitFor(t, 2*time.Second, "one session.finished event", func() bool {
+		return len(autoReviewFinishedEvents(t, a)) == 1
+	})
+	time.Sleep(150 * time.Millisecond)
+	if got := rec.Notices(); len(got) != 1 {
+		t.Fatalf("director notices = %v, want one", got)
+	}
+}
+
+func TestAutoReviewCancelledWhenWorkerStoppedOrRestarted(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		action     string
+		want       string
+		wantStatus int
+	}{
+		{name: "stopped", action: "stop", want: db.SessionStatusStopped, wantStatus: http.StatusNoContent},
+		{name: "restarted", action: "restart", want: db.SessionStatusIdle, wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &kanbantest.NoticeRecorder{}
+			a := newAutoReviewBoard(t, rec)
+			input := filepath.Join(a.e.dir, "review-input.txt")
+			started := filepath.Join(a.e.dir, "review-started")
+			t.Setenv("REVIEW_INPUT", input)
+			t.Setenv("REVIEW_STARTED", started)
+			writeReviewerScript(t, `
+cat > "$REVIEW_INPUT"
+: > "$REVIEW_STARTED"
+sleep 30
+printf 'LGTM\nlate verdict\n'
+`)
+
+			a.put(t, "Doing")
+			sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+			if err := os.MkdirAll(sess.WorktreePath, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = a.e.sessions.Stop(context.Background(), sess.ID) })
+			a.commitOn(t, sess.BranchName)
+			a.activity(t, sess, "finished")
+
+			waitFor(t, 5*time.Second, "reviewer to start", func() bool {
+				_, err := os.Stat(started)
+				return err == nil
+			})
+			resp := a.e.post(fmt.Sprintf("/api/sessions/%d/%s", sess.ID, tc.action), nil)
+			assertStatus(t, resp, tc.wantStatus)
+			resp.Body.Close()
+
+			waitFor(t, 5*time.Second, "session status "+tc.want, func() bool {
+				got, err := a.e.store.GetSession(t.Context(), sess.ID)
+				return err == nil && got.Status == tc.want
+			})
+			waitFor(t, 5*time.Second, "reviewing overlay cleared", func() bool {
+				for _, s := range autoReviewStateSessions(t, a) {
+					if s.ID == sess.ID && (s.Status == "reviewing" || s.Activity == "reviewing") {
+						return false
+					}
+				}
+				return true
+			})
+			time.Sleep(250 * time.Millisecond)
+			if notices := rec.Notices(); len(notices) != 0 {
+				t.Fatalf("stale director notice after %s: %v", tc.action, notices)
+			}
+			if events := autoReviewFinishedEvents(t, a); len(events) != 0 {
+				t.Fatalf("stale session.finished after %s: %v", tc.action, events)
+			}
+		})
+	}
+}

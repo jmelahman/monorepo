@@ -1,0 +1,665 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/push"
+	"github.com/jmelahman/kanban/internal/session"
+)
+
+// autoReviewTimeout bounds one fresh-context reviewer run.
+const autoReviewTimeout = 5 * time.Minute
+
+// autoReviewState is the per-session auto-review bookkeeping: how many review
+// rounds the current work cycle has used, the review running now (if any), and
+// whether a final outcome was already delivered for this work cycle.
+type autoReviewState struct {
+	round   int
+	active  *autoReviewRun
+	settled bool
+}
+
+// autoReviewRun is one round of automatic peer review.
+type autoReviewRun struct {
+	sessionID int64
+	ticketID  int64
+	boardID   int64
+	slug      string
+	round     int
+	maxRounds int
+	reviewer  string
+	branch    string
+	ctx       context.Context
+	cancel    context.CancelFunc
+}
+
+type autoReviewOutcome struct {
+	noteText      string
+	feedSummary   string
+	noticeState   string
+	noticeSummary string
+}
+
+// isSessionReviewing reports whether an automatic review is running for the
+// session right now.
+func (h *handlers) isSessionReviewing(sessionID int64) bool {
+	h.reviewMu.Lock()
+	defer h.reviewMu.Unlock()
+	st := h.autoReviews[sessionID]
+	return st != nil && st.active != nil
+}
+
+// sessionViewStatus returns the status API clients should see. The database
+// keeps the worker's status idle while auto-review runs; reviewing is an API
+// overlay that ends with the review.
+func (h *handlers) sessionViewStatus(sess *db.Session) string {
+	if sess != nil && h.isSessionReviewing(sess.ID) {
+		return db.SessionStatusReviewing
+	}
+	if sess == nil {
+		return ""
+	}
+	return sess.Status
+}
+
+// sessionActivityInfo returns live activity with the reviewing overlay.
+func (h *handlers) sessionActivityInfo(sess *db.Session) session.ActivityInfo {
+	status := h.sessionViewStatus(sess)
+	if h.sessions == nil {
+		return session.ClassifyActivity(time.Now().UTC(), false, status, "", time.Time{}, time.Time{}, nil)
+	}
+	return h.sessions.SessionActivity(sess.ID, status)
+}
+
+// beginAutoReviewLocked decides whether a finished worker report starts an
+// auto-review, starts its bookkeeping, and returns the run to launch. The
+// second result is true when the finished report must be suppressed from the
+// director/feed (either because a review just started or one is already
+// running). Caller holds activityMu.
+func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) (*autoReviewRun, bool) {
+	ticket, err := h.store.GetTicket(ctx, sess.TicketID)
+	if err != nil || ticket == nil || ticket.ArchivedAt != nil {
+		return nil, false
+	}
+	b, err := h.store.GetBoard(ctx, ticket.BoardID)
+	if err != nil || b == nil {
+		return nil, false
+	}
+	settings := h.directorLimits(ctx, b.ID).AutoReviewSettings()
+	if !settings.Enabled {
+		return nil, false
+	}
+	repoPath := session.ResolvePaths(b, nil).RepoPath
+	harnessID := sess.Harness
+	if id, running := h.sessions.AgentHarness(sess.ID); running && id != "" {
+		harnessID = id
+	} else if harnessID == "" || !harness.IsKnown(harnessID) {
+		harnessID = harness.ForSession(sess.Harness, repoPath).ID
+	}
+	if !settings.ShouldAutoReview(harnessID) {
+		return nil, false
+	}
+	if !h.branchHasWork(b, sess) {
+		return nil, false
+	}
+
+	h.reviewMu.Lock()
+	defer h.reviewMu.Unlock()
+	if h.autoReviews == nil {
+		h.autoReviews = map[int64]*autoReviewState{}
+	}
+	st := h.autoReviews[sess.ID]
+	if st != nil && st.active != nil {
+		// A repeated finished hook while review runs: don't wake the director
+		// or start a second reviewer.
+		return nil, true
+	}
+	if st != nil && st.settled {
+		// Repeated finished after the final outcome; leave it to normal
+		// handling rather than reviewing the same work again.
+		return nil, false
+	}
+	if st == nil {
+		st = &autoReviewState{}
+		h.autoReviews[sess.ID] = st
+	}
+	round := st.round + 1
+	if round > settings.MaxRounds {
+		return nil, false
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	run := &autoReviewRun{
+		sessionID: sess.ID,
+		ticketID:  ticket.ID,
+		boardID:   b.ID,
+		slug:      ticket.Slug,
+		round:     round,
+		maxRounds: settings.MaxRounds,
+		reviewer:  settings.Reviewer,
+		branch:    sess.BranchName,
+		ctx:       runCtx,
+		cancel:    cancel,
+	}
+	st.round = round
+	st.active = run
+	return run, true
+}
+
+// cancelAutoReview cancels any active run for sessionID. reset also clears the
+// round counter and settled state (stop, restart, delete, or a new working
+// cycle), while a plain cancellation keeps the round for a feedback loop.
+func (h *handlers) cancelAutoReview(sessionID int64, reset bool) {
+	h.reviewMu.Lock()
+	st := h.autoReviews[sessionID]
+	var cancel context.CancelFunc
+	if st != nil {
+		if st.active != nil {
+			cancel = st.active.cancel
+			st.active = nil
+		}
+		if reset {
+			delete(h.autoReviews, sessionID)
+		}
+	}
+	h.reviewMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// cancelAutoReviewForWorking cancels an in-flight review when a new working
+// report arrives, resetting the loop. A working report after CHANGES NEEDED
+// feedback (no active review) keeps the round counter so round 2 follows.
+func (h *handlers) cancelAutoReviewForWorking(sessionID int64) {
+	h.reviewMu.Lock()
+	st := h.autoReviews[sessionID]
+	var cancel context.CancelFunc
+	if st != nil {
+		if st.active != nil {
+			cancel = st.active.cancel
+			st.active = nil
+			delete(h.autoReviews, sessionID)
+		} else if st.settled {
+			delete(h.autoReviews, sessionID)
+		}
+	}
+	h.reviewMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (h *handlers) autoReviewActive(run *autoReviewRun) bool {
+	h.reviewMu.Lock()
+	defer h.reviewMu.Unlock()
+	st := h.autoReviews[run.sessionID]
+	return st != nil && st.active == run
+}
+
+// runAutoReview runs the fresh-context reviewer and applies its verdict.
+func (h *handlers) runAutoReview(run *autoReviewRun) {
+	ctx, cancel := context.WithTimeout(run.ctx, autoReviewTimeout)
+	defer cancel()
+
+	ticket, err := h.store.GetTicket(ctx, run.ticketID)
+	if err != nil {
+		if run.ctx.Err() == nil {
+			h.finishAutoReview(run, autoReviewErrorOutcome(run, fmt.Sprintf("ticket unavailable: %v", err)))
+		}
+		return
+	}
+	b, err := h.store.GetBoard(ctx, run.boardID)
+	if err != nil {
+		if run.ctx.Err() == nil {
+			h.finishAutoReview(run, autoReviewErrorOutcome(run, fmt.Sprintf("board unavailable: %v", err)))
+		}
+		return
+	}
+	sess, err := h.store.GetSession(ctx, run.sessionID)
+	if err != nil {
+		if run.ctx.Err() == nil {
+			h.finishAutoReview(run, autoReviewErrorOutcome(run, fmt.Sprintf("session unavailable: %v", err)))
+		}
+		return
+	}
+	prompt, err := h.buildAutoReviewPrompt(ctx, b, ticket, run)
+	if err != nil {
+		if run.ctx.Err() != nil {
+			return
+		}
+		h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))
+		return
+	}
+	workDir := sess.WorktreePath
+	if workDir == "" {
+		workDir = b.RepoPath
+	}
+	if info, statErr := os.Stat(workDir); statErr != nil || !info.IsDir() {
+		workDir = b.RepoPath
+	}
+	output, err := runAutoReviewer(ctx, run.reviewer, prompt, workDir)
+	if run.ctx.Err() != nil {
+		return // cancelled by stop/restart/delete/new working event
+	}
+	if err != nil {
+		msg := err.Error()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			msg = fmt.Sprintf("reviewer timed out after %s", autoReviewTimeout)
+		}
+		h.finishAutoReview(run, autoReviewErrorOutcome(run, msg))
+		return
+	}
+	verdict, detail, ok := parseAutoReviewVerdict(output)
+	if !ok {
+		msg := "reviewer returned no verdict"
+		if compact := compactOneLine(output, 160); compact != "" {
+			msg += ": " + compact
+		}
+		h.finishAutoReview(run, autoReviewErrorOutcome(run, msg))
+		return
+	}
+	if verdict == "lgtm" {
+		h.finishAutoReview(run, autoReviewLGTMOutcome(run, detail))
+		return
+	}
+	if run.round < run.maxRounds {
+		h.autoReviewSendBack(run, output)
+		return
+	}
+	h.finishAutoReview(run, autoReviewChangesOutcome(run, detail))
+}
+
+// autoReviewSendBack feeds CHANGES NEEDED findings back into the worker
+// session without waking the director and keeps the round counter for the next
+// finish.
+func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
+	h.activityMu.Lock()
+	defer h.activityMu.Unlock()
+	if !h.autoReviewActive(run) {
+		return
+	}
+	text := fmt.Sprintf("Auto-review (round %d) found changes needed. Address these findings and commit your fix:\n\n%s", run.round, strings.TrimSpace(output))
+	if err := h.sessions.SendAgent(run.sessionID, text); err != nil {
+		h.finishAutoReviewLocked(run, autoReviewErrorOutcome(run, fmt.Sprintf("could not send findings back to worker: %v", err)))
+		return
+	}
+	h.reviewMu.Lock()
+	if st := h.autoReviews[run.sessionID]; st != nil && st.active == run {
+		st.active = nil
+	}
+	h.reviewMu.Unlock()
+	ctx := context.Background()
+	h.autoReviewMoveToDoing(ctx, run.boardID, run.ticketID)
+	h.publishSessionUpdated(ctx, run.sessionID)
+}
+
+func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome {
+	detail = compactOneLine(detail, 0)
+	note := fmt.Sprintf("Auto-review (round %d): LGTM", run.round)
+	feed := note
+	summary := "LGTM"
+	if detail != "" {
+		note += " — " + truncateRunes(detail, 400)
+		feed += " — " + truncateRunes(detail, 160)
+		summary = truncateRunes(detail, 160)
+	}
+	return autoReviewOutcome{
+		noteText:      note,
+		feedSummary:   feed,
+		noticeState:   "finished (auto-review LGTM)",
+		noticeSummary: summary,
+	}
+}
+
+func autoReviewChangesOutcome(run *autoReviewRun, detail string) autoReviewOutcome {
+	detail = compactOneLine(detail, 0)
+	note := fmt.Sprintf("Auto-review (round %d): CHANGES NEEDED", run.round)
+	if detail != "" {
+		note += " — " + truncateRunes(detail, 1000)
+	}
+	plain := truncateRunes(detail, 160)
+	if plain == "" {
+		plain = "changes needed"
+	}
+	state := fmt.Sprintf("finished (auto-review needs attention after %d rounds)", run.round)
+	return autoReviewOutcome{
+		noteText:      note,
+		feedSummary:   fmt.Sprintf("Auto-review needs attention after %d rounds: %s", run.round, plain),
+		noticeState:   state,
+		noticeSummary: plain,
+	}
+}
+
+func autoReviewErrorOutcome(run *autoReviewRun, msg string) autoReviewOutcome {
+	msg = compactOneLine(msg, 0)
+	note := fmt.Sprintf("Auto-review (round %d): error", run.round)
+	if msg != "" {
+		note += " — " + truncateRunes(msg, 1000)
+	}
+	plain := truncateRunes(msg, 160)
+	if plain == "" {
+		plain = "reviewer error"
+	}
+	state := fmt.Sprintf("finished (auto-review needs attention after %d rounds)", run.round)
+	return autoReviewOutcome{
+		noteText:      note,
+		feedSummary:   fmt.Sprintf("Auto-review needs attention after %d rounds: %s", run.round, plain),
+		noticeState:   state,
+		noticeSummary: plain,
+	}
+}
+
+// finishAutoReview records the final outcome, emits session.finished and wakes
+// the director once. It is a no-op if the run was cancelled meanwhile.
+func (h *handlers) finishAutoReview(run *autoReviewRun, out autoReviewOutcome) {
+	h.activityMu.Lock()
+	defer h.activityMu.Unlock()
+	h.finishAutoReviewLocked(run, out)
+}
+
+func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutcome) {
+	h.reviewMu.Lock()
+	st := h.autoReviews[run.sessionID]
+	if st == nil || st.active != run {
+		h.reviewMu.Unlock()
+		return
+	}
+	st.active = nil
+	st.settled = true
+	h.reviewMu.Unlock()
+	if run.cancel != nil {
+		run.cancel()
+	}
+
+	ctx := context.Background()
+	if out.noteText != "" {
+		h.addAutoReviewNote(ctx, run.boardID, run.slug, out.noteText)
+	}
+	h.autoReviewMoveToReview(ctx, run.boardID, run.ticketID)
+	h.bus.Publish(run.boardID, activity.KindSessionFinished, sessionActivityEvent{
+		SessionID: run.sessionID,
+		TicketID:  run.ticketID,
+		Slug:      run.slug,
+		State:     "finished",
+		Summary:   out.feedSummary,
+	})
+	h.publishSessionUpdated(ctx, run.sessionID)
+	boardID := run.boardID
+	h.hooks.Fire(&boardID, hooks.EventSessionFinished, map[string]string{
+		"session_id": strconv.FormatInt(run.sessionID, 10),
+		"ticket_id":  strconv.FormatInt(run.ticketID, 10),
+	})
+	if h.push != nil {
+		h.push.NotifySession(run.sessionID, push.EventFinished)
+	}
+	if h.director != nil {
+		h.director.NotifyWorker(ctx, run.boardID, director.WorkerNotice{
+			SessionID: run.sessionID,
+			Slug:      run.slug,
+			State:     out.noticeState,
+			Summary:   out.noticeSummary,
+		})
+	}
+}
+
+// addAutoReviewNote records the outcome on the ticket's board file, where
+// people and the final director sign-off can see it.
+func (h *handlers) addAutoReviewNote(ctx context.Context, boardID int64, slug, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	b, err := h.store.GetBoard(ctx, boardID)
+	if err != nil {
+		log.Printf("auto-review: note %s: get board %d: %v", slug, boardID, err)
+		return
+	}
+	root := filesync.Root(b)
+	if root == "" {
+		return
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		log.Printf("auto-review: note %s: open board files: %v", slug, err)
+		return
+	}
+	if _, err := fs.AddNote(slug, board.Note{Author: "auto-review", Text: text}); err != nil {
+		log.Printf("auto-review: note %s: %v", slug, err)
+		return
+	}
+	if h.kick != nil {
+		h.kick(boardID)
+	}
+}
+
+func (h *handlers) autoReviewTarget(ctx context.Context, boardID, ticketID int64) (t *db.Ticket, b *db.Board, cols []db.Column, fs *board.Store, ok bool) {
+	t, err := h.store.GetTicket(ctx, ticketID)
+	if err != nil || t == nil || t.ArchivedAt != nil {
+		return nil, nil, nil, nil, false
+	}
+	b, err = h.store.GetBoard(ctx, boardID)
+	if err != nil || b == nil {
+		return nil, nil, nil, nil, false
+	}
+	if root := filesync.Root(b); root != "" {
+		if s, err := board.Open(root); err == nil {
+			fs = s
+		}
+	}
+	cols, err = h.store.ListColumns(ctx, boardID)
+	if err != nil || len(cols) == 0 {
+		return nil, nil, nil, nil, false
+	}
+	return t, b, cols, fs, true
+}
+
+func (h *handlers) autoReviewMoveToReview(ctx context.Context, boardID, ticketID int64) {
+	t, b, cols, fs, ok := h.autoReviewTarget(ctx, boardID, ticketID)
+	if !ok {
+		return
+	}
+	names, cur := columnNames(cols, t.ColumnID)
+	_, review, done := columnRoles(names)
+	if review < 0 || cur < 0 || cur == review || cur == done {
+		return
+	}
+	h.autoMove(ctx, b, t, cols[review], fs)
+}
+
+func (h *handlers) autoReviewMoveToDoing(ctx context.Context, boardID, ticketID int64) {
+	t, b, cols, fs, ok := h.autoReviewTarget(ctx, boardID, ticketID)
+	if !ok {
+		return
+	}
+	names, cur := columnNames(cols, t.ColumnID)
+	doing, _, done := columnRoles(names)
+	if doing < 0 || cur < 0 || cur == doing || cur == done {
+		return
+	}
+	h.autoMove(ctx, b, t, cols[doing], fs)
+}
+
+// buildAutoReviewPrompt gathers the ticket context and branch diff for the
+// fresh-context reviewer.
+func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db.Ticket, run *autoReviewRun) (string, error) {
+	paths := session.ResolvePaths(b, nil)
+	if !paths.HasRepo {
+		return "", errors.New("board has no repository for auto-review diff")
+	}
+	base := strings.TrimSpace(b.BaseBranch)
+	if base == "" {
+		base, _ = git.DefaultBranch(paths.RepoPath)
+	}
+	if base == "" {
+		return "", errors.New("board has no base branch for auto-review diff")
+	}
+	branch := strings.TrimSpace(run.branch)
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(base, "-") {
+		return "", fmt.Errorf("invalid review refs %q...%q", base, branch)
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", paths.RepoPath, "diff", base+"..."+branch, "--")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return "", fmt.Errorf("git diff %s...%s: %w: %s", base, branch, err, msg)
+		}
+		return "", fmt.Errorf("git diff %s...%s: %w", base, branch, err)
+	}
+	diff := stdout.String()
+	if strings.TrimSpace(diff) == "" {
+		return "", fmt.Errorf("empty diff between %s and %s", base, branch)
+	}
+	if len(diff) > 500_000 {
+		diff = diff[:500_000] + "\n... (diff truncated)\n"
+	}
+
+	title, body := t.Title, t.Body
+	var notes []string
+	if root := filesync.Root(b); root != "" {
+		if fs, err := board.Open(root); err == nil {
+			if ft, err := fs.Get(t.Slug); err == nil {
+				if ft.Title != "" {
+					title = ft.Title
+				}
+				if ft.Body != "" {
+					body = ft.Body
+				}
+				for _, n := range ft.Notes {
+					notes = append(notes, fmt.Sprintf("- %s: %s", n.Author, n.Text))
+				}
+			}
+		}
+	}
+	body = strings.TrimSpace(body)
+	if body == "" {
+		body = "(no ticket body)"
+	}
+	notesText := strings.Join(notes, "\n")
+	if notesText == "" {
+		notesText = "(no notes)"
+	}
+	var p strings.Builder
+	fmt.Fprintf(&p, "You are a fresh-context peer reviewer. Review the worker's branch for ticket %q (%s).\n", title, t.Slug)
+	fmt.Fprintf(&p, "Read the ticket body, notes, and git diff below. Do not modify any files.\n\n")
+	fmt.Fprintf(&p, "Ticket body:\n%s\n\nTicket notes:\n%s\n\n", body, notesText)
+	fmt.Fprintf(&p, "Respond with a structured verdict on the first line: either `LGTM` if the changes are correct and ready, or `CHANGES NEEDED` followed by concrete, actionable findings.\n\n")
+	fmt.Fprintf(&p, "Diff (git diff %s...%s):\n%s\n", base, branch, diff)
+	return p.String(), nil
+}
+
+// autoReviewerArgv returns the command for a fresh-context headless reviewer.
+func autoReviewerArgv(reviewer string) ([]string, error) {
+	switch strings.TrimSpace(reviewer) {
+	case "opencode":
+		return []string{"opencode", "run", "--archived"}, nil
+	case "claude":
+		return []string{"claude", "-p"}, nil
+	default:
+		return nil, fmt.Errorf("auto-review reviewer harness %q is not supported (use opencode or claude)", reviewer)
+	}
+}
+
+// runAutoReviewer executes the reviewer with prompt on stdin and returns its
+// combined output. The child gets its own process group so cancellation and
+// timeout end any helper processes it started too.
+func runAutoReviewer(ctx context.Context, reviewer, prompt, workDir string) (string, error) {
+	argv, err := autoReviewerArgv(reviewer)
+	if err != nil {
+		return "", err
+	}
+	bin, err := harness.ResolveBinary(argv[0])
+	if err != nil {
+		return "", err
+	}
+	argv = append([]string{bin}, argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = workDir
+	cmd.Stdin = strings.NewReader(prompt)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil {
+		trimmed := compactOneLine(out.String(), 300)
+		if trimmed != "" {
+			return out.String(), fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, trimmed)
+		}
+		return out.String(), fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	}
+	return out.String(), nil
+}
+
+// parseAutoReviewVerdict extracts LGTM or CHANGES NEEDED from the reviewer's
+// output, plus a compact detail text. It returns ok=false when neither verdict
+// appears.
+func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		lower := strings.ToLower(line)
+		if found := strings.Contains(lower, "changes needed"); found {
+			return "changes", strings.TrimSpace(output), true
+		}
+		if idx := strings.Index(lower, "lgtm"); idx >= 0 {
+			rest := strings.TrimSpace(line[idx+len("lgtm"):])
+			rest = strings.TrimLeft(rest, " :-\t")
+			parts := []string{}
+			if rest != "" {
+				parts = append(parts, rest)
+			}
+			for _, after := range lines[i+1:] {
+				if s := strings.TrimSpace(after); s != "" {
+					parts = append(parts, s)
+					break
+				}
+			}
+			return "lgtm", strings.Join(parts, " "), true
+		}
+	}
+	return "", "", false
+}
+
+func compactOneLine(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return truncateRunes(s, maxRunes)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return strings.TrimSpace(string(r[:maxRunes-1])) + "…"
+}

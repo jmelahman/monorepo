@@ -273,6 +273,7 @@ export type QueueSummary = {
   reason?: string;
   running_workers: number;
   waiting_workers: number;
+  reviewing_workers?: number;
   active_workers: number;
   slots: number;
   ready_count: number;

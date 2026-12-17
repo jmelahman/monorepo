@@ -49,6 +49,7 @@ Boards with no repo, such as the error reports board, have no files.
 | `director.harness_limits` | Optional per-harness worker caps, keyed by harness ID (e.g. `{"claude": 0, "agy": 2, "opencode": 4}`). Values must be `>= 0`; `0` allows none; unlisted harnesses are bounded only by `max_sessions`. |
 | `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own) and lab runs. Default `6`. Past it the job is refused with 429. |
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
+| `director.auto_review` | Optional first-pass peer review before notifying the director: `{ "enabled", "for": ["opencode"], "reviewer": "opencode", "max_rounds": 2 }`. `enabled` defaults to `false`, `reviewer` to `"opencode"`, and `max_rounds` to `2`. See [Budgets](/guide/director#budgets). |
 
 A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
 

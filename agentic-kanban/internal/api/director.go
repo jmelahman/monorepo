@@ -336,7 +336,8 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		if !running {
 			id = harness.ForSession(s.Harness, repoPath).ID
 		}
-		info := h.sessions.SessionActivity(s.ID, s.Status)
+		s.Status = h.sessionViewStatus(&s)
+		info := h.sessionActivityInfo(&s)
 		s.Activity = info.State
 		out = append(out, row{
 			Session:      s,
@@ -493,14 +494,16 @@ func (h *handlers) directorView(ctx context.Context, st *director.Status) direct
 	}
 	if sessions, err := h.store.ListSessionsByBoard(ctx, st.BoardID); err == nil {
 		for _, s := range sessions {
-			info := h.sessions.SessionActivity(s.ID, s.Status)
-			if !info.AgentRunning {
+			status := h.sessionViewStatus(&s)
+			s.Status = status
+			info := h.sessionActivityInfo(&s)
+			if !info.AgentRunning && status != db.SessionStatusReviewing {
 				continue
 			}
 			wv := workerView{
 				SessionID:   s.ID,
 				TicketID:    s.TicketID,
-				Status:      s.Status,
+				Status:      status,
 				Activity:    info.State,
 				IdleSeconds: info.IdleSeconds,
 			}

@@ -69,7 +69,7 @@ Returns one board.
 
 ### `GET /api/boards/{id}/state`
 
-Returns the board with all its columns, tickets, and sessions in one response.
+Returns the board with all its columns, tickets, and sessions in one response. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`.
 
 ### `POST /api/boards`
 
@@ -180,7 +180,7 @@ Lists the session's forwarded ports.
 
 ### `GET /api/boards/{id}/sessions`
 
-Lists the board's sessions, each with `agent_running` and `agent_harness`: the harness its running agent was started with, or else the one its agent would start with.
+Lists the board's sessions, each with `agent_running` and `agent_harness`: the harness its running agent was started with, or else the one its agent would start with. A session whose automatic peer review is running reports `status` and `activity` as `"reviewing"`.
 
 ### `POST /api/boards/{id}/run`
 
@@ -200,7 +200,7 @@ Returns the bottom `lines` (default 40) of the agent's terminal as plain text.
 
 ### Used by agent hooks
 
-- `POST /api/sessions/{id}/activity` reports worker turn activity. Body: `{ "state": "working" | "finished" | "waiting", "summary"?: "<last line>" }`. Updates the session's status, emits `session.finished` or `session.waiting` on the board's event stream and activity feed, and queues a one-line notice for the running director when `director.notify` is enabled. Unless the board sets `auto_columns: false`, `working` moves a ticket left of Doing to Doing, and `finished` after a turn moves it from Doing to Review when its branch has commits ahead of the base branch.
+- `POST /api/sessions/{id}/activity` reports worker turn activity. Body: `{ "state": "working" | "finished" | "waiting", "summary"?: "<last line>" }`. Updates the session's status, emits `session.finished` or `session.waiting` on the board's event stream and activity feed, and queues a one-line notice for the running director when `director.notify` is enabled. Unless the board sets `auto_columns: false`, `working` moves a ticket left of Doing to Doing, and `finished` after a turn moves it from Doing to Review when its branch has commits ahead of the base branch. When `director.auto_review` matches the worker's harness and its branch has commits ahead of base, `finished` starts a review round instead: the session reports `reviewing`, the intermediate notice is suppressed, and `session.finished` plus the director notice are emitted only after the reviewer returns `LGTM`, hits `max_rounds`, or errors. A new `working` report cancels an in-flight review.
 - `PATCH /api/sessions/{id}/status` reports the agent's status (`working`, `idle`, `awaiting_perm`).
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
@@ -284,7 +284,7 @@ Changes the director settings in `.board/board.json`. Body, every field optional
 
 ### `GET /api/boards/{id}/queue`
 
-Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle"`: `{ "board_id", "state", "reason", "running_workers", "waiting_workers", "active_workers", "slots", "harness_slots", "ready_count", "doing_count", "director_running", "director_paused", "director_waiting", "stalled_session", "workers" }`. Each worker includes its `"harness"`, and `harness_slots` (when `director.harness_limits` is configured or workers are running) maps each harness ID to `{ "used", "limit" }` (with `limit` omitted when uncapped beyond `max_sessions`).
+Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle"`: `{ "board_id", "state", "reason", "running_workers", "waiting_workers", "reviewing_workers", "active_workers", "slots", "harness_slots", "ready_count", "doing_count", "director_running", "director_paused", "director_waiting", "stalled_session", "workers" }`. Each worker includes its `"harness"`, and `harness_slots` (when `director.harness_limits` is configured or workers are running) maps each harness ID to `{ "used", "limit" }` (with `limit` omitted when uncapped beyond `max_sessions`). A worker whose automatic peer review is running has `"activity": "reviewing"` and counts in `reviewing_workers`.
 
 ### `GET /api/usage`
 

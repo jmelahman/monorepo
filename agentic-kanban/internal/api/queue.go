@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/session"
@@ -47,21 +48,22 @@ type HarnessSlot struct {
 // idle, combining live session PTY activity, slot budget, Ready/Doing counts,
 // and director liveness.
 type QueueSummary struct {
-	BoardID         int64                  `json:"board_id"`
-	State           string                 `json:"state"`
-	Reason          string                 `json:"reason,omitempty"`
-	RunningWorkers  int                    `json:"running_workers"`
-	WaitingWorkers  int                    `json:"waiting_workers"`
-	ActiveWorkers   int                    `json:"active_workers"`
-	Slots           int                    `json:"slots"`
-	HarnessSlots    map[string]HarnessSlot `json:"harness_slots,omitempty"`
-	ReadyCount      int                    `json:"ready_count"`
-	DoingCount      int                    `json:"doing_count"`
-	DirectorRunning bool                   `json:"director_running"`
-	DirectorPaused  bool                   `json:"director_paused"`
-	DirectorWaiting bool                   `json:"director_waiting"`
-	StalledSession  *QueueWorker           `json:"stalled_session,omitempty"`
-	Workers         []QueueWorker          `json:"workers"`
+	BoardID          int64                  `json:"board_id"`
+	State            string                 `json:"state"`
+	Reason           string                 `json:"reason,omitempty"`
+	RunningWorkers   int                    `json:"running_workers"`
+	WaitingWorkers   int                    `json:"waiting_workers"`
+	ReviewingWorkers int                    `json:"reviewing_workers"`
+	ActiveWorkers    int                    `json:"active_workers"`
+	Slots            int                    `json:"slots"`
+	HarnessSlots     map[string]HarnessSlot `json:"harness_slots,omitempty"`
+	ReadyCount       int                    `json:"ready_count"`
+	DoingCount       int                    `json:"doing_count"`
+	DirectorRunning  bool                   `json:"director_running"`
+	DirectorPaused   bool                   `json:"director_paused"`
+	DirectorWaiting  bool                   `json:"director_waiting"`
+	StalledSession   *QueueWorker           `json:"stalled_session,omitempty"`
+	Workers          []QueueWorker          `json:"workers"`
 }
 
 // queueInput holds the collected inputs for EvaluateQueue so the state machine
@@ -103,6 +105,8 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		switch w.Activity {
 		case session.ActivityWorking:
 			summary.RunningWorkers++
+		case session.ActivityReviewing:
+			summary.ReviewingWorkers++
 		case session.ActivityWaitingForInput, session.ActivityPromptBlocked:
 			summary.WaitingWorkers++
 			if w.IdleSeconds >= stallSecs {
@@ -264,7 +268,9 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 	var workers []QueueWorker
 	var exitedDoing []QueueWorker
 	for _, s := range sessions {
-		info := h.sessions.SessionActivity(s.ID, s.Status)
+		status := h.sessionViewStatus(&s)
+		s.Status = status
+		info := h.sessionActivityInfo(&s)
 		harnessID, running := h.sessions.AgentHarness(s.ID)
 		if !running {
 			harnessID = harness.ForSession(s.Harness, repoPath).ID
@@ -280,7 +286,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 			IdleSeconds:  info.IdleSeconds,
 			LastOutputAt: info.LastOutputAt,
 		}
-		if info.AgentRunning {
+		if info.AgentRunning || status == db.SessionStatusReviewing {
 			workers = append(workers, qw)
 		} else if !tmeta.Archived && doingColID != 0 && tmeta.ColumnID == doingColID &&
 			(s.Status == "working" || s.Status == "idle" || s.Status == "awaiting_perm") {

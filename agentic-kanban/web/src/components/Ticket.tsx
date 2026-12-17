@@ -6,6 +6,7 @@ export const STATUS_BG: Record<string, string> = {
   stopping: "bg-warning",
   idle: "bg-success",
   working: "bg-info",
+  reviewing: "bg-info",
   awaiting_perm: "bg-attention",
   error: "bg-danger",
 };
@@ -13,11 +14,13 @@ export const STATUS_BG: Record<string, string> = {
 // Display text for session statuses whose enum value doesn't read well.
 export const STATUS_LABEL: Record<string, string> = {
   awaiting_perm: "awaiting",
+  reviewing: "reviewing",
 };
 
 // Session statuses considered live on a board card, matching native's board.rs.
 export const ACTIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
   "working",
+  "reviewing",
   "idle",
   "awaiting_perm",
   "starting",

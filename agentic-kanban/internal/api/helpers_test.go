@@ -36,7 +36,12 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	env := kanbantest.New(t)
+	return newEnvWith(t, kanbantest.Options{})
+}
+
+func newEnvWith(t *testing.T, opts kanbantest.Options) *testEnv {
+	t.Helper()
+	env := kanbantest.NewWithOptions(t, opts)
 	return &testEnv{
 		t: t, dir: env.Dir, repoPath: env.RepoPath, store: env.Store,
 		cfg: env.Config, srv: env.Server, sessions: env.Sessions,

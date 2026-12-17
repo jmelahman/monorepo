@@ -83,6 +83,12 @@ The director's mode and limits live in `board.json`:
     "allowed_tools": ["Bash(scripts/gemini_review.sh:*)"],
     "worker_harness": "claude",
     "review_required_for": ["opencode"],
+    "auto_review": {
+      "enabled": true,
+      "for": ["opencode"],
+      "reviewer": "opencode",
+      "max_rounds": 2
+    },
     "forbid": ["land"]
   }
 }
@@ -96,6 +102,13 @@ The director's mode and limits live in `board.json`:
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 - `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.
 - `review_required_for` (default unset) lists harness IDs whose work must be reviewed before it lands. Landing a ticket whose worker ran one of them fails with 409 until the ticket has a note starting `Review:` (any case), such as `kanban files note <slug> "Review: diff correct, tests pass"`. `--dry-run` still works. See [OpenCode workers](/guide/opencode).
+- `auto_review` runs a first-pass peer review before the director is woken about a finished worker:
+  - `enabled` (default `false`) turns the automatic review loop on.
+  - `for` lists the worker harnesses to auto-review, such as `["opencode"]`.
+  - `reviewer` (default `"opencode"`) is the harness run as a fresh-context headless reviewer. For `opencode` the server runs `opencode run --archived` with the ticket body, notes, and `git diff <base>...<branch>` on stdin.
+  - `max_rounds` (default `2`) caps review rounds, counting the first review.
+
+  When a matching worker reports `finished` and its branch has commits ahead of the base branch, the ticket moves to Review and the session shows as `reviewing` in the queue and session activity. The intermediate `session.finished` event and director notice are suppressed while the reviewer runs. `LGTM` records an `Auto-review (round N): LGTM ...` note on the ticket and then emits `session.finished` and the director notice `[kanban] session N (slug) finished (auto-review LGTM): ...`. `CHANGES NEEDED` feeds the findings back into the worker session for another round without waking the director. Once `max_rounds` is reached, or if the reviewer errors or times out, the findings or error are recorded and the director is notified with `finished (auto-review needs attention after N rounds): ...`. Stopping, restarting, deleting, or a new `working` report cancels an in-flight review. `auto_review` does not replace `review_required_for`: final director sign-off still needs a `Review:` note before landing.
 - `forbid` lists what the director may not do on its own: `"workers"` (start, stop or restart worker sessions), `"jobs"` (submit jobs or run labs), `"land"` (land tickets). Its calls get 403 naming the setting; yours aren't affected.
 
 In the web UI, **Settings → director** edits them as you change each control, like the native client's Settings sheet: who the director and its workers run on (`worker_harness`), the **The director may** checkboxes (`forbid`), **Run the board on its own** (`mode: "operator"`, applied when it next starts), the brief, the limits, and the `kanban director attach --board N` command to copy. Both edit these through [`PATCH /api/boards/{id}/director/limits`](/reference/api#patch-api-boards-id-director-limits), and the brief, `.board/director.md`, through [`/director/brief`](/reference/api#get-api-boards-id-director-brief-put-api-boards-id-director-brief).

@@ -1,6 +1,11 @@
 import type { FileAttachment, FileNote, Job, Session, TaskRun } from "@/api/client";
 
-const LIVE_SESSION_STATUSES: ReadonlySet<string> = new Set(["working", "idle", "awaiting_perm"]);
+const LIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
+  "working",
+  "reviewing",
+  "idle",
+  "awaiting_perm",
+]);
 
 // sessionIsLive reports whether a session's sandbox is up, so its agent and
 // shell sockets can be attached to.
@@ -80,6 +85,13 @@ export function ticketStatusTag(
     const harness = (session.harness ?? defaultHarness ?? "").trim() || undefined;
     const harnessTip = harness ? `Harness: ${harness}` : undefined;
     const activity = (session.activity ?? "").trim();
+    if (activity === "reviewing" || session.status === "reviewing") {
+      return {
+        label: "● reviewing",
+        tone: "working",
+        tooltip: harness ? `Auto-review in progress (${harness})` : "Auto-review in progress",
+      };
+    }
     if (activity === "working") {
       return { label: "● working", tone: "working", tooltip: harnessTip };
     }
@@ -144,6 +156,9 @@ export function statusText(
   switch ((sessionStatus ?? "").trim()) {
     case "working":
       agent = "Agent working";
+      break;
+    case "reviewing":
+      agent = "Auto-reviewing";
       break;
     case "awaiting_perm":
       agent = "Agent waiting for permission";

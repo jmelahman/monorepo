@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/config"
@@ -72,8 +74,53 @@ type Env struct {
 	Sessions *session.Manager
 }
 
+// Options customizes a test server.
+type Options struct {
+	// DirectorIO overrides the director's agent PTY edge, so tests can observe
+	// the one-line notices it would receive. Nil uses the session manager.
+	DirectorIO director.AgentIO
+}
+
+// NoticeRecorder is a director AgentIO that records notices sent to it, for
+// tests of director notifications.
+type NoticeRecorder struct {
+	mu   sync.Mutex
+	sent []string
+}
+
+// AgentActivity reports a settled running director prompt.
+func (r *NoticeRecorder) AgentActivity(int64) session.AgentActivity {
+	return session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Hour),
+	}
+}
+
+// SendAgent records a notice typed into the director.
+func (r *NoticeRecorder) SendAgent(_ int64, text string) error {
+	r.mu.Lock()
+	r.sent = append(r.sent, text)
+	r.mu.Unlock()
+	return nil
+}
+
+// Notices returns the notices recorded so far.
+func (r *NoticeRecorder) Notices() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.sent...)
+}
+
 // New boots the server. Everything is torn down by t.Cleanup.
 func New(t testing.TB) *Env {
+	t.Helper()
+	return NewWithOptions(t, Options{})
+}
+
+// NewWithOptions boots the server with options. Everything is torn down by
+// t.Cleanup.
+func NewWithOptions(t testing.TB, opts Options) *Env {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -120,7 +167,7 @@ func New(t testing.TB) *Env {
 	t.Cleanup(jobQueue.Close)
 
 	directors := director.New(director.Config{
-		Store: store, Sessions: sessionMgr, StateDir: filepath.Join(dir, "director"),
+		Store: store, Sessions: sessionMgr, AgentIO: opts.DirectorIO, StateDir: filepath.Join(dir, "director"),
 	})
 
 	handler := api.NewMux(api.Deps{

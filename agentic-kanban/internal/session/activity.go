@@ -11,6 +11,7 @@ const (
 	ActivityWorking         = "working"
 	ActivityWaitingForInput = "waiting-for-input"
 	ActivityPromptBlocked   = "prompt-blocked"
+	ActivityReviewing       = "reviewing"
 	ActivityExited          = "exited"
 )
 
@@ -62,8 +63,12 @@ func (m *Manager) SessionActivity(id int64, dbStatus string) ActivityInfo {
 // Exposed for deterministic unit tests.
 func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, startedAt, lastOutputAt time.Time, rawScreen []byte) ActivityInfo {
 	if !running {
+		state := ActivityExited
+		if dbStatus == ActivityReviewing {
+			state = ActivityReviewing
+		}
 		return ActivityInfo{
-			State:        ActivityExited,
+			State:        state,
 			AgentRunning: false,
 			Harness:      harnessID,
 		}
@@ -85,6 +90,11 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 		LastOutputAt: lastOut,
 		IdleSeconds:  int64(idle.Seconds()),
 		Harness:      harnessID,
+	}
+
+	if dbStatus == ActivityReviewing {
+		info.State = ActivityReviewing
+		return info
 	}
 
 	if dbStatus == "awaiting_perm" {

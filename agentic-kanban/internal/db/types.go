@@ -138,6 +138,7 @@ const (
 	SessionStatusIdle         = "idle"
 	SessionStatusWorking      = "working"
 	SessionStatusAwaitingPerm = "awaiting_perm"
+	SessionStatusReviewing    = "reviewing" // exposed by the API while an auto-review runs; not stored
 	SessionStatusError        = "error"
 
 	TaskRunStatusRunning = "running"

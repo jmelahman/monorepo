@@ -25,10 +25,16 @@ export function queueChipLabel(
   } else {
     const slots = Math.max(q.slots, 1);
     if (q.state === "running") {
-      base =
-        q.waiting_workers > 0
-          ? `● RUNNING ${q.running_workers}/${slots} · ${q.waiting_workers} WAITING · READY ${q.ready_count}`
-          : `● RUNNING ${q.running_workers}/${slots} · READY ${q.ready_count}`;
+      const reviewing = q.reviewing_workers ?? 0;
+      if (q.running_workers === 0 && reviewing > 0) {
+        base = `● REVIEWING ${reviewing}/${slots} · READY ${q.ready_count}`;
+      } else {
+        const reviewPart = reviewing > 0 ? ` · ${reviewing} REVIEWING` : "";
+        base =
+          q.waiting_workers > 0
+            ? `● RUNNING ${q.running_workers}/${slots}${reviewPart} · ${q.waiting_workers} WAITING · READY ${q.ready_count}`
+            : `● RUNNING ${q.running_workers}/${slots}${reviewPart} · READY ${q.ready_count}`;
+      }
     } else if (q.state === "stalled") {
       base = q.reason
         ? `● STALLED · ${q.reason} · READY ${q.ready_count}`
@@ -50,8 +56,9 @@ export function queueTone(q: QueueSummary | null | undefined): QueueTone {
 // queueChipTitle is the chip's tooltip: the counts behind the label.
 export function queueChipTitle(q: QueueSummary | null | undefined): string {
   if (!q) return "Work queue status";
+  const reviewing = q.reviewing_workers ?? 0;
   const lines = [
-    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${q.waiting_workers} waiting, ${q.ready_count} ready)`,
+    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${q.ready_count} ready)`,
   ];
   if (q.reason) lines.push(`Reason: ${q.reason}`);
   if (q.stalled_session) {
