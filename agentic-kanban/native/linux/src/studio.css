@@ -846,8 +846,11 @@ button:focus-visible {
   min-height: 0;
 }
 
-.studio-entry:focus {
+.studio-entry:focus,
+.studio-entry:focus-within {
   border-color: @studio_accent;
+  outline: 2px solid @studio_accent;
+  outline-offset: 2px;
 }
 
 /* Modal overlay (Settings) */

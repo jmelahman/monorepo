@@ -76,21 +76,6 @@ func (s *Store) CreateColumn(ctx context.Context, c *Column) error {
 	return nil
 }
 
-// UpdateColumnPosition moves a column to position among its board's columns.
-func (s *Store) UpdateColumnPosition(ctx context.Context, id int64, position int) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE columns SET position=? WHERE id=?`,
-		position, id,
-	)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // ReorderColumns puts the board's columns in the order of names, whose entries
 // must match the board's columns. It swaps in temporary positions first so the
 // unique (board_id, position) constraint holds throughout.
