@@ -1,5 +1,34 @@
 use crate::config::{SUGGESTED_LOCAL_URL, SUGGESTED_TAILNET_URL};
 use gtk4::prelude::*;
+use std::cell::Cell;
+
+/// The tab shown in the Settings overlay. Kept on the overlay so the app
+/// reopens on the last tab it was showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsTab {
+    Server,
+    Director,
+    Terminal,
+    Appearance,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 4] = [
+        SettingsTab::Server,
+        SettingsTab::Director,
+        SettingsTab::Terminal,
+        SettingsTab::Appearance,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Server => "SERVER",
+            SettingsTab::Director => "DIRECTOR",
+            SettingsTab::Terminal => "TERMINAL",
+            SettingsTab::Appearance => "APPEARANCE",
+        }
+    }
+}
 
 pub struct SetupWidgets {
     pub root: gtk4::Box,
@@ -200,8 +229,56 @@ pub struct SettingsOverlay {
     pub close_btn: gtk4::Button,
     /// Filled by `StudioWindow::build_terminal_section`.
     pub terminal_box: gtk4::Box,
+    /// Filled by `StudioWindow::build_appearance_section`.
+    pub appearance_box: gtk4::Box,
     /// Filled by `StudioWindow::build_director_settings`.
     pub director_box: gtk4::Box,
+    pub tab_buttons: Vec<(SettingsTab, gtk4::Button)>,
+    pages: Vec<(SettingsTab, gtk4::Box)>,
+    active_tab: Cell<SettingsTab>,
+}
+
+/// Focuses the first focusable control in `widget`'s subtree.
+fn focus_first_focusable(widget: &gtk4::Widget) -> bool {
+    if widget.is_visible() && widget.is_sensitive() && widget.is_focusable() {
+        widget.grab_focus();
+        return true;
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if focus_first_focusable(&c) {
+            return true;
+        }
+        child = c.next_sibling();
+    }
+    false
+}
+
+impl SettingsOverlay {
+    pub fn active_tab(&self) -> SettingsTab {
+        self.active_tab.get()
+    }
+
+    /// Shows `tab`'s page, marks its tab active, and (for user navigation)
+    /// moves focus to the first field of that page.
+    pub fn show_tab(&self, tab: SettingsTab, focus: bool) {
+        self.active_tab.set(tab);
+        for (t, btn) in &self.tab_buttons {
+            if *t == tab {
+                btn.add_css_class("active");
+            } else {
+                btn.remove_css_class("active");
+            }
+        }
+        for (t, page) in &self.pages {
+            page.set_visible(*t == tab);
+        }
+        if focus {
+            if let Some((_, page)) = self.pages.iter().find(|(t, _)| *t == tab) {
+                focus_first_focusable(page.upcast_ref());
+            }
+        }
+    }
 }
 
 pub fn build_settings_overlay() -> SettingsOverlay {
@@ -225,8 +302,8 @@ pub fn build_settings_overlay() -> SettingsOverlay {
 
     let panel = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .width_request(520)
-        .spacing(16)
+        .width_request(540)
+        .spacing(12)
         .css_classes(["modal-panel"])
         .build();
 
@@ -246,6 +323,26 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .build();
     hdr.append(&title);
     hdr.append(&close_btn);
+
+    let tabs_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(22)
+        .css_classes(["settings-tabs"])
+        .build();
+    let mut tab_buttons = Vec::with_capacity(SettingsTab::ALL.len());
+    for tab in SettingsTab::ALL {
+        let mut classes = vec!["settings-tab"];
+        if tab == SettingsTab::Server {
+            classes.push("active");
+        }
+        let btn = gtk4::Button::builder()
+            .label(tab.label())
+            .tooltip_text(format!("Settings: {}", tab.label().to_lowercase()))
+            .css_classes(classes)
+            .build();
+        tabs_bar.append(&btn);
+        tab_buttons.push((tab, btn));
+    }
 
     let url_label = gtk4::Label::builder()
         .label("SERVER URL")
@@ -307,36 +404,59 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .build();
     footer.append(&save_btn);
 
-    // Director first, as in the mockup; then the connection and terminal.
-    let body = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_end(16)
-        .build();
-    let director_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .build();
-    body.append(&director_box);
-
     let server_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
-        .css_classes(["settings-section"])
         .build();
     server_box.append(&url_label);
     server_box.append(&server_entry);
     server_box.append(&quick_box);
     server_box.append(&error_label);
     server_box.append(&footer);
-    body.append(&server_box);
+
+    let director_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
+        .build();
 
     let terminal_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
-        .css_classes(["settings-section"])
         .build();
-    body.append(&terminal_box);
+
+    let appearance_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(10)
+        .build();
+
+    let make_page = |child: &gtk4::Box, visible: bool| {
+        let page = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(16)
+            .css_classes(["settings-page"])
+            .visible(visible)
+            .build();
+        page.append(child);
+        page
+    };
+    let server_page = make_page(&server_box, true);
+    let director_page = make_page(&director_box, false);
+    let terminal_page = make_page(&terminal_box, false);
+    let appearance_page = make_page(&appearance_box, false);
+    let pages = vec![
+        (SettingsTab::Server, server_page),
+        (SettingsTab::Director, director_page),
+        (SettingsTab::Terminal, terminal_page),
+        (SettingsTab::Appearance, appearance_page),
+    ];
+
+    let body = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .margin_end(16)
+        .build();
+    for (_, page) in &pages {
+        body.append(page);
+    }
 
     let scroller = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -346,6 +466,7 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .build();
 
     panel.append(&hdr);
+    panel.append(&tabs_bar);
     panel.append(&scroller);
 
     center.append(&panel);
@@ -358,6 +479,10 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         save_btn,
         close_btn,
         terminal_box,
+        appearance_box,
         director_box,
+        tab_buttons,
+        pages,
+        active_tab: Cell::new(SettingsTab::Server),
     }
 }

@@ -800,6 +800,7 @@ impl StudioWindow {
         studio.wire_signals(setup);
         studio.build_director_settings();
         studio.build_terminal_section();
+        studio.build_appearance_section();
         studio.apply_terminal_settings();
         studio.wire_director_divider();
         studio.wire_sidebar_divider();
@@ -1787,6 +1788,16 @@ impl StudioWindow {
                 }
             });
         }
+        for (tab, btn) in &self.settings.tab_buttons {
+            let btn = btn.clone();
+            let tab = *tab;
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.settings.show_tab(tab, true);
+                }
+            });
+        }
         {
             let weak = Rc::downgrade(self);
             self.settings.close_btn.connect_clicked(move |_| {
@@ -2094,7 +2105,8 @@ impl StudioWindow {
         self.settings.error_label.set_visible(false);
         self.render_director_settings();
         self.settings.backdrop.set_visible(true);
-        self.settings.server_entry.grab_focus();
+        let tab = self.settings.active_tab();
+        self.settings.show_tab(tab, true);
     }
 
     fn hide_settings(&self) {

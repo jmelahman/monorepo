@@ -112,7 +112,7 @@ ticket_sidebar_width = 560  # floating ticket sidebar width over the Board view,
 
 ### Director Settings
 
-The **Director** section at the top of **Settings** (`Ctrl+Shift+P`) controls
+The **Director** tab of **Settings** (`Ctrl+Shift+P`) controls
 the director board picked in the driver chip. Every control writes through the
 server, so the change lands in that board's `.board/board.json` (or
 `.board/director.md`) and other clients see it:
@@ -153,10 +153,12 @@ Unsupported keys are ignored and a broken config never stops the client. The
 Studio black background is kept unless you turn on **Use the terminal's
 background**.
 
-The **Terminal** section of **Settings** (`Ctrl+Shift+P`) picks the source (defaulting to
+The **Terminal** tab of **Settings** (`Ctrl+Shift+P`) picks the source (defaulting to
 whichever config is found), overrides the text color, font family and size,
 and applies changes live (including updating the UI chrome's font family live so
-chrome and terminals match). They are saved under `[terminal]` in `native.toml`:
+chrome and terminals match). The **Appearance** tab holds the accent color
+presets. Settings remembers the last tab while the app is running and focuses
+the first field of the shown tab. They are saved under `[terminal]` in `native.toml`:
 
 ```toml
 [terminal]
@@ -177,7 +179,7 @@ hand off to an already running one.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Shift+P` | Open Settings (director, server URL, terminal colors and font) |
+| `Ctrl+Shift+P` | Open Settings on its last tab (server URL, director, terminal colors and font, appearance) |
 | `Ctrl+Shift+R` | Refresh / reconnect |
 | `Ctrl+Shift+B` | Toggle Board view / Sidebar + ticket view |
 | `Ctrl+Shift+D` | Hide / show the director |

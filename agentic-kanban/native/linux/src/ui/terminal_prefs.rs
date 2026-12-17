@@ -182,61 +182,6 @@ impl StudioWindow {
             .build();
         container.append(&row("Font family", &font_entry));
 
-        // Accent color presets: sky default, plus red, orange, amber, green, violet.
-        let initial_accent = self.state.borrow().config.accent;
-        let accent_note = gtk4::Label::builder()
-            .label(initial_accent.label())
-            .css_classes(["text-dim", "mono", "settings-row-note"])
-            .valign(gtk4::Align::Center)
-            .build();
-        let accent_swatches = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .valign(gtk4::Align::Center)
-            .build();
-        let mut swatch_buttons: Vec<(Accent, gtk4::Button)> = Vec::with_capacity(Accent::ALL.len());
-        for preset in Accent::ALL {
-            let btn = gtk4::Button::builder()
-                .tooltip_text(preset.label())
-                .valign(gtk4::Align::Center)
-                .build();
-            btn.add_css_class("accent-swatch");
-            btn.add_css_class(&preset.swatch_css_class());
-            if preset == initial_accent {
-                btn.add_css_class("accent-swatch-active");
-            }
-            accent_swatches.append(&btn);
-            swatch_buttons.push((preset, btn));
-        }
-        let accent_controls = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(10)
-            .valign(gtk4::Align::Center)
-            .build();
-        accent_controls.append(&accent_note);
-        accent_controls.append(&accent_swatches);
-        container.append(&row("Accent", &accent_controls));
-
-        let swatch_buttons = Rc::new(swatch_buttons);
-        for (preset, btn) in swatch_buttons.iter() {
-            let preset = *preset;
-            let weak = Rc::downgrade(self);
-            let all_btns = swatch_buttons.clone();
-            let accent_note = accent_note.clone();
-            btn.connect_clicked(move |_| {
-                let Some(s) = weak.upgrade() else { return };
-                s.set_accent(preset);
-                accent_note.set_label(preset.label());
-                for (p, b) in all_btns.iter() {
-                    if *p == preset {
-                        b.add_css_class("accent-swatch-active");
-                    } else {
-                        b.remove_css_class("accent-swatch-active");
-                    }
-                }
-            });
-        }
-
         let size_spin = gtk4::SpinButton::with_range(6.0, 48.0, 0.5);
         size_spin.set_digits(1);
         size_spin.set_value(resolved.font_size);
@@ -347,6 +292,72 @@ impl StudioWindow {
                 let Some(s) = weak.upgrade() else { return };
                 let on = sw.is_active();
                 s.update_terminal_settings(|t| t.use_terminal_background = on);
+            });
+        }
+    }
+
+    /// Fills the Settings overlay's Appearance section and wires it up.
+    pub(super) fn build_appearance_section(self: &Rc<Self>) {
+        let container = &self.settings.appearance_box;
+        let heading = gtk4::Label::builder()
+            .label("APPEARANCE")
+            .css_classes(["section-label"])
+            .halign(gtk4::Align::Start)
+            .build();
+        container.append(&heading);
+
+        // Accent color presets: sky default, plus red, orange, amber, green, violet.
+        let initial_accent = self.state.borrow().config.accent;
+        let accent_note = gtk4::Label::builder()
+            .label(initial_accent.label())
+            .css_classes(["text-dim", "mono", "settings-row-note"])
+            .valign(gtk4::Align::Center)
+            .build();
+        let accent_swatches = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .valign(gtk4::Align::Center)
+            .build();
+        let mut swatch_buttons: Vec<(Accent, gtk4::Button)> = Vec::with_capacity(Accent::ALL.len());
+        for preset in Accent::ALL {
+            let btn = gtk4::Button::builder()
+                .tooltip_text(preset.label())
+                .valign(gtk4::Align::Center)
+                .build();
+            btn.add_css_class("accent-swatch");
+            btn.add_css_class(&preset.swatch_css_class());
+            if preset == initial_accent {
+                btn.add_css_class("accent-swatch-active");
+            }
+            accent_swatches.append(&btn);
+            swatch_buttons.push((preset, btn));
+        }
+        let accent_controls = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(10)
+            .valign(gtk4::Align::Center)
+            .build();
+        accent_controls.append(&accent_note);
+        accent_controls.append(&accent_swatches);
+        container.append(&row("Accent", &accent_controls));
+
+        let swatch_buttons = Rc::new(swatch_buttons);
+        for (preset, btn) in swatch_buttons.iter() {
+            let preset = *preset;
+            let weak = Rc::downgrade(self);
+            let all_btns = swatch_buttons.clone();
+            let accent_note = accent_note.clone();
+            btn.connect_clicked(move |_| {
+                let Some(s) = weak.upgrade() else { return };
+                s.set_accent(preset);
+                accent_note.set_label(preset.label());
+                for (p, b) in all_btns.iter() {
+                    if *p == preset {
+                        b.add_css_class("accent-swatch-active");
+                    } else {
+                        b.remove_css_class("accent-swatch-active");
+                    }
+                }
             });
         }
     }

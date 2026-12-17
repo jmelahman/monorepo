@@ -988,6 +988,35 @@ separator {
   color: #ffffff;
 }
 
+/* Settings overlay: flat tab strip (active tab in the accent colour) */
+.settings-tabs {
+  border-bottom: 1px solid #262626;
+}
+
+.settings-tab {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.8px;
+  padding: 8px 0 7px 0;
+  min-height: 0;
+  min-width: 0;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: #a1a1aa;
+}
+
+.settings-tab:hover {
+  color: #ffffff;
+  background-color: transparent;
+}
+
+.settings-tab.active {
+  color: @studio_accent;
+  border-bottom-color: @studio_accent;
+}
+
 /* Settings overlay: Terminal section */
 .settings-section {
   border-top: 1px solid #262626;
