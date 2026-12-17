@@ -133,7 +133,7 @@ Each stream opens with `event: ready` and `data: {}`. Board events are:
 | `ticket_created`, `ticket_updated`, `ticket_moved`, `ticket_archived`, `ticket_unarchived`, `ticket_deleted` | The ticket. |
 | `session_updated` | The session. |
 | `session.finished`, `session.waiting` | `{ "session_id", "ticket_id", "slug", "state", "summary" }` from a worker activity report. |
-| `board_updated` | `{ "id": <board id> }` when the board's `.board/board.json` changes its name, columns, or order. |
+| `board_updated` | `{ "id": <board id> }` when `.board/board.json` changes the board's columns or their order. |
 | `job_updated` | The job. |
 | `director_updated` | The director's status. |
 | `activity` | An activity feed entry `{ "seq", "at", "kind", "slug", "ticket_id", "session_id", "job_id", "actor", "text", "state" }`. |
