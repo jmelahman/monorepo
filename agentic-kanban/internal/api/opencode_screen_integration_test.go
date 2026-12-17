@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,5 +71,61 @@ func TestSessionScreenRendersOpenCodeTUIScreen(t *testing.T) {
 			t.Fatalf("screen never rendered OpenCode UI; last body:\n%s\nraw:\n%q", body, rawBytes)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// The finished notice's fallback summary (when the harness sends no summary)
+// must come from the rendered terminal screen too, not stripped cursor moves.
+func TestSessionFinishedNoticeUsesRenderedOpenCodeLine(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("OpenCode Notice")
+	sess := e.seedSession(e.seedTicket(b, "Readable notice"))
+
+	raw, err := filepath.Abs("../vtscreen/testdata/opencode-home.raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("opencode-notice-%d", sess.ID), Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	started, err := e.sessions.StartStandalone(sess.ID, sb, "opencode", []string{
+		"bash", "-c", `cat "$1"; sleep 30`, "opencode-notice", raw,
+	}, e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v; want started", started, err)
+	}
+	t.Cleanup(func() { e.sessions.StopAgent(context.Background(), sess.ID) })
+
+	screenURL := fmt.Sprintf("%s/api/sessions/%d/screen?lines=40", e.srv.URL, sess.ID)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp, err := http.Get(screenURL)
+		if err != nil {
+			t.Fatalf("GET screen: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && strings.Contains(string(body), "2.5.0") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("screen never rendered OpenCode UI; last body:\n%s", body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	assertStatus(t, e.post(fmt.Sprintf("/api/sessions/%d/activity", sess.ID), map[string]string{
+		"state": "finished",
+	}), http.StatusNoContent)
+
+	resp := e.get(fmt.Sprintf("/api/boards/%d/activity?kinds=session.finished", b.ID))
+	defer resp.Body.Close()
+	var entries []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+		t.Fatalf("decode activity: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("finished entries = %d (%v), want 1", len(entries), entries)
+	}
+	if got := entries[0]["text"]; got != "2.5.0" {
+		t.Fatalf("finished notice line = %v, want the last visible screen line %q", got, "2.5.0")
 	}
 }

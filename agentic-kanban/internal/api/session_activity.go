@@ -17,6 +17,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
 type sessionActivityReq struct {
@@ -394,8 +395,8 @@ func (h *handlers) sessionSummaryLine(sess *db.Session, explicit string) string 
 		}
 	}
 	if h.sessions != nil {
-		if raw, err := h.sessions.AgentScreen(sess.ID); err == nil {
-			if line := lastNonEmptyLine(plainText(raw)); line != "" {
+		if raw, cols, rows, err := h.sessions.AgentScreenSize(sess.ID); err == nil {
+			if line := lastNonEmptyLine(vtscreen.Render(raw, int(cols), int(rows))); line != "" {
 				return line
 			}
 		}
