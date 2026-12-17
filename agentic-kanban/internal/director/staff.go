@@ -1,0 +1,285 @@
+package director
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/session"
+)
+
+// ErrStaffNotFound is returned when a board has no staff agent by that name.
+var ErrStaffNotFound = errors.New("no such staff agent")
+
+// staffPTYID keys a staff agent's PTY in its own negative namespace, apart
+// from sessions' positive ids and the director's -boardID.
+func staffPTYID(boardID int64, index int) int64 {
+	return -((boardID << 32) + int64(index) + 1)
+}
+
+func staffStartPrompt(name, briefFile string) string {
+	return fmt.Sprintf("You are this board's %s staff agent. Read %s (if present) and wait for messages. Do not start worker sessions or submit jobs unless the user explicitly asks you to.", name, briefFile)
+}
+
+func hasStaffConversation(ss StaffState) bool {
+	return ss.ClaudeSessionID != "" || ss.AgyConversationID != "" || ss.OpencodeSessionID != ""
+}
+
+// startStaff starts every staff agent configured on the board that isn't
+// already running, updating their conversation ids in st.
+func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, root string, fb *board.Board, st *State) error {
+	if fb.Director == nil || len(fb.Director.Staff) == 0 {
+		return nil
+	}
+	projects, dirs := d.projects(ctx, b)
+	binds := append([]string{filepath.Join(root, board.Dir)}, dirs...)
+	for i, staff := range fb.Director.Staff {
+		pty := staffPTYID(boardID, i)
+		ss := st.Staff[staff.Name]
+		if d.cfg.Sessions.AgentRunning(pty) {
+			continue
+		}
+		h := harness.Get(staff.Harness)
+		if h.ID != staff.Harness {
+			return fmt.Errorf("staff %q runs on Claude Code, Antigravity or OpenCode, not %q", staff.Name, staff.Harness)
+		}
+		d.findStaffAgy(pty, &ss)
+		cmd, err := d.staffCommand(h, staff, &ss, fb, root)
+		if err != nil {
+			return err
+		}
+		env := map[string]string{
+			"KANBAN_BOARD_ID": strconv.FormatInt(boardID, 10),
+			"KANBAN_API_URL":  d.cfg.APIBase,
+			"KANBAN_ACTOR":    staff.Name,
+		}
+		if len(projects) > 0 {
+			ids := make([]string, len(projects))
+			for j, p := range projects {
+				ids[j] = strconv.FormatInt(p.ID, 10)
+			}
+			env["KANBAN_PROJECT_BOARDS"] = strings.Join(ids, ",")
+		}
+		// The board's .board/ is writable, as it is for the director, so a
+		// staff agent can use kanban files; the rest of the checkout is
+		// read-only unless the board's [sandbox] config says otherwise.
+		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, env)
+		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
+			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
+		}
+		if !spec.Direct {
+			if err := sandbox.Available(); err != nil {
+				return fmt.Errorf("start staff %q: %w", staff.Name, err)
+			}
+		}
+		sb := &sandbox.Sandbox{ID: fmt.Sprintf("staff-%d-%s", boardID, staff.Name), Spec: spec}
+		if h.ID == "agy" && ss.AgyConversationID == "" {
+			d.mu.Lock()
+			d.staffAgy[pty] = agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
+			d.mu.Unlock()
+		}
+		cmd, err = harness.ResolveCommand(cmd)
+		if err != nil {
+			return fmt.Errorf("start staff %q: %w", staff.Name, err)
+		}
+		if _, err := d.cfg.Sessions.StartStandalone(pty, sb, h.ID, cmd, root); err != nil {
+			return fmt.Errorf("start staff %q: %w", staff.Name, err)
+		}
+		d.mu.Lock()
+		d.staffSBs[pty] = sb
+		d.mu.Unlock()
+		if st.Staff == nil {
+			st.Staff = map[string]StaffState{}
+		}
+		st.Staff[staff.Name] = ss
+	}
+	return nil
+}
+
+// stopStaff stops every staff agent configured on the board, keeping its
+// conversation ids in st so a later start resumes it.
+func (d *Director) stopStaff(ctx context.Context, boardID int64, st *State) {
+	_, _, fb, err := d.open(ctx, boardID)
+	if err != nil || fb.Director == nil {
+		return
+	}
+	for i, staff := range fb.Director.Staff {
+		pty := staffPTYID(boardID, i)
+		ss := st.Staff[staff.Name]
+		d.findStaffAgy(pty, &ss)
+		if hasStaffConversation(ss) || st.Staff[staff.Name].ClaudeSessionID != "" ||
+			st.Staff[staff.Name].AgyConversationID != "" || st.Staff[staff.Name].OpencodeSessionID != "" {
+			if st.Staff == nil {
+				st.Staff = map[string]StaffState{}
+			}
+			st.Staff[staff.Name] = ss
+		}
+		d.cfg.Sessions.StopAgent(ctx, pty)
+		d.mu.Lock()
+		delete(d.staffSBs, pty)
+		d.mu.Unlock()
+	}
+}
+
+func (d *Director) findStaffAgy(pty int64, ss *StaffState) {
+	if ss.AgyConversationID != "" {
+		return
+	}
+	d.mu.Lock()
+	start, ok := d.staffAgy[pty]
+	d.mu.Unlock()
+	if !ok {
+		return
+	}
+	id := harness.AgyNew(start.before, start.since)
+	if id == "" {
+		return
+	}
+	ss.AgyConversationID = id
+	d.mu.Lock()
+	delete(d.staffAgy, pty)
+	d.mu.Unlock()
+}
+
+// SendStaff types a message into a named staff agent's running PTY, as the
+// user would at its terminal.
+func (d *Director) SendStaff(ctx context.Context, boardID int64, name, text string) error {
+	_, _, fb, err := d.open(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	idx := staffIndex(fb, name)
+	if idx < 0 {
+		return fmt.Errorf("%w: %q", ErrStaffNotFound, name)
+	}
+	if err := d.cfg.Sessions.SendAgent(staffPTYID(boardID, idx), text); err != nil {
+		if errors.Is(err, session.ErrAgentNotRunning) {
+			return fmt.Errorf("staff agent %q isn't running", name)
+		}
+		return err
+	}
+	return nil
+}
+
+func staffIndex(fb *board.Board, name string) int {
+	if fb == nil || fb.Director == nil {
+		return -1
+	}
+	return slices.IndexFunc(fb.Director.Staff, func(s board.StaffAgent) bool { return s.Name == name })
+}
+
+func (d *Director) staffPTY(ctx context.Context, boardID int64, name string) (int64, bool) {
+	_, _, fb, err := d.open(ctx, boardID)
+	if err != nil {
+		return 0, false
+	}
+	idx := staffIndex(fb, name)
+	if idx < 0 {
+		return 0, false
+	}
+	return staffPTYID(boardID, idx), true
+}
+
+// staffCommand returns a staff agent's argv, resuming its conversation when
+// there is one.
+func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root string) ([]string, error) {
+	return d.staffCommandPlan(h, staff, ss, fb, root)
+}
+
+func (d *Director) staffCommandPlan(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root string) ([]string, error) {
+	brief, err := readStaffBrief(root, staff.BriefFile)
+	if err != nil {
+		return nil, err
+	}
+	limits := fb.Limits()
+	start := staffStartPrompt(staff.Name, staff.BriefFile)
+	cmd := append([]string(nil), h.PTYCommand...)
+	switch h.ID {
+	case "agy":
+		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks
+		// inside kanban bwrap".
+		cmd = append(cmd, "--dangerously-skip-permissions")
+		if ss.AgyConversationID != "" {
+			if path := harness.AgyConversation(ss.AgyConversationID); path != "" {
+				if tokens, err := harness.AgyContextTokens(path); err == nil && tokens >= limits.AutocompactTokens {
+					summary := ""
+					if turns, err := harness.AgyTail(path, handoverMaxTurns); err == nil {
+						summary = transcriptHandover(turns)
+					}
+					ss.AgyConversationID = ""
+					return append(cmd, "-i", freshHandoverPrompt(brief, start, "", summary)), nil
+				}
+				cmd = append(cmd, "--conversation", ss.AgyConversationID)
+				return cmd, nil
+			}
+		}
+		ss.AgyConversationID = ""
+		return append(cmd, "-i", brief+"\n\n"+start), nil
+	case "opencode":
+		// See REGRESSIONS.md: "OpenCode director session tracking".
+		if ss.OpencodeSessionID != "" {
+			if path := harness.OpencodeSession(ss.OpencodeSessionID); path != "" {
+				if tokens, err := harness.OpencodeContextTokens(path, ss.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
+					summary := ""
+					if turns, err := harness.OpencodeTail(path, ss.OpencodeSessionID, handoverMaxTurns); err == nil {
+						summary = transcriptHandover(turns)
+					}
+					ss.OpencodeSessionID = newOpencodeSessionID()
+					cmd = append(cmd, "--session", ss.OpencodeSessionID)
+					return append(cmd, "--prompt", freshHandoverPrompt(brief, start, "", summary)), nil
+				}
+				cmd = append(cmd, "--session", ss.OpencodeSessionID)
+				return cmd, nil
+			}
+		}
+		ss.OpencodeSessionID = newOpencodeSessionID()
+		cmd = append(cmd, "--session", ss.OpencodeSessionID)
+		return append(cmd, "--prompt", brief+"\n\n"+start), nil
+	case "claude":
+		if ss.ClaudeSessionID != "" && harness.ClaudeTranscript(ss.ClaudeSessionID) != "" {
+			cmd = append(cmd, "--resume", ss.ClaudeSessionID)
+		} else {
+			ss.ClaudeSessionID = newUUID()
+			cmd = append(cmd, start, "--session-id", ss.ClaudeSessionID)
+		}
+		if limits.AutocompactTokens > 0 {
+			cmd = append(cmd, "--autocompact", strconv.Itoa(limits.AutocompactTokens))
+		}
+		// See REGRESSIONS.md: "A resumed Claude conversation keeps its first
+		// system prompt".
+		cmd = append(cmd, "--system-prompt-snapshot", "off", "--append-system-prompt", brief, "--allowedTools")
+		cmd = append(cmd, baseTools...)
+		cmd = append(cmd, limits.AllowedTools...)
+		if limits.LeanContextEnabled() {
+			cmd = append(cmd,
+				"--strict-mcp-config",
+				"--settings", leanClaudeSettings(root),
+				"--tools", strings.Join(leanBuiltinTools, ","),
+			)
+		}
+		return cmd, nil
+	}
+	return nil, fmt.Errorf("staff %q runs on Claude Code, Antigravity or OpenCode, not %q", staff.Name, h.ID)
+}
+
+func readStaffBrief(root, rel string) (string, error) {
+	path := rel
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("staff brief %q: %w", rel, err)
+	}
+	return strings.TrimSpace(string(data)), nil
+}

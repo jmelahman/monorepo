@@ -27,6 +27,9 @@ type WorkerNotice struct {
 	Slug      string
 	State     string // "finished" or "waiting"
 	Summary   string // optional last line of output
+	// Staff, when set, names a staff agent to deliver the notice to instead
+	// of the board's director.
+	Staff string
 }
 
 const (
@@ -88,14 +91,15 @@ func sanitizeInline(s string, maxRunes int) string {
 }
 
 type queuedNotice struct {
-	key  string
-	line string
+	key   string
+	line  string
+	ptyID int64
 }
 
 type boardNoticeQueue struct {
 	items    []queuedNotice
 	running  bool
-	lastSent time.Time
+	lastSent map[int64]time.Time
 	wake     chan struct{}
 	cancel   chan struct{}
 }
@@ -126,16 +130,20 @@ func newNoticeQueue(io AgentIO) *noticeQueue {
 }
 
 func (q *noticeQueue) Enqueue(boardID int64, n WorkerNotice) {
+	q.enqueue(boardID, ptyID(boardID), n)
+}
+
+func (q *noticeQueue) enqueue(boardID, pty int64, n WorkerNotice) {
 	if q == nil || q.io == nil {
 		return
 	}
-	key := fmt.Sprintf("%d:%s", n.SessionID, n.State)
+	key := fmt.Sprintf("%d:%d:%s", pty, n.SessionID, n.State)
 	line := FormatNotice(n)
 
 	q.mu.Lock()
 	bq := q.boards[boardID]
 	if bq == nil {
-		bq = &boardNoticeQueue{wake: make(chan struct{}, 1)}
+		bq = &boardNoticeQueue{wake: make(chan struct{}, 1), lastSent: map[int64]time.Time{}}
 		q.boards[boardID] = bq
 	}
 	updated := false
@@ -147,7 +155,7 @@ func (q *noticeQueue) Enqueue(boardID int64, n WorkerNotice) {
 		}
 	}
 	if !updated {
-		bq.items = append(bq.items, queuedNotice{key: key, line: line})
+		bq.items = append(bq.items, queuedNotice{key: key, line: line, ptyID: pty})
 	}
 	if !bq.running {
 		bq.running = true
@@ -212,41 +220,50 @@ func (q *noticeQueue) flushLoop(boardID int64, bq *boardNoticeQueue) {
 		q.mu.Lock()
 		if q.boards[boardID] != bq || len(bq.items) == 0 {
 			bq.running = false
+			delete(q.boards, boardID)
 			q.mu.Unlock()
 			return
 		}
-		lastSent := bq.lastSent
+		item := bq.items[0]
+		lastSent := bq.lastSent[item.ptyID]
 		cancel := bq.cancel
 		wake := bq.wake
 		q.mu.Unlock()
 
-		act := q.io.AgentActivity(ptyID(boardID))
+		act := q.io.AgentActivity(item.ptyID)
 		if !act.Running {
+			// Drop only the notice for the agent that isn't running; another
+			// target (the director or another staff agent) may still be up.
 			q.mu.Lock()
-			if q.boards[boardID] == bq {
-				bq.items = nil
-				bq.running = false
-				delete(q.boards, boardID)
+			if q.boards[boardID] == bq && len(bq.items) > 0 &&
+				bq.items[0].key == item.key && bq.items[0].ptyID == item.ptyID {
+				bq.items = bq.items[1:]
 			}
+			cancel = bq.cancel
 			q.mu.Unlock()
-			return
+			select {
+			case <-cancel:
+				return
+			default:
+			}
+			continue
 		}
 
 		if q.ready(act, lastSent) {
 			q.mu.Lock()
 			if q.boards[boardID] != bq || len(bq.items) == 0 {
 				bq.running = false
+				delete(q.boards, boardID)
 				q.mu.Unlock()
 				return
 			}
 			item := bq.items[0]
 			bq.items = bq.items[1:]
-			bq.lastSent = q.now()
+			bq.lastSent[item.ptyID] = q.now()
 			q.mu.Unlock()
 
-			if err := q.io.SendAgent(ptyID(boardID), item.line); errors.Is(err, session.ErrAgentNotRunning) {
-				q.Clear(boardID)
-				return
+			if err := q.io.SendAgent(item.ptyID, item.line); errors.Is(err, session.ErrAgentNotRunning) {
+				continue
 			}
 			continue
 		}
@@ -270,6 +287,14 @@ func (q *noticeQueue) flushLoop(boardID int64, bq *boardNoticeQueue) {
 func (d *Director) NotifyWorker(ctx context.Context, boardID int64, n WorkerNotice) bool {
 	if d == nil || d.notices == nil {
 		return false
+	}
+	if n.Staff != "" {
+		pty, ok := d.staffPTY(ctx, boardID, n.Staff)
+		if !ok || d.notices.io == nil || !d.notices.io.AgentActivity(pty).Running {
+			return false
+		}
+		d.notices.enqueue(boardID, pty, n)
+		return true
 	}
 	target := d.notifyTarget(ctx, boardID)
 	if target == 0 {

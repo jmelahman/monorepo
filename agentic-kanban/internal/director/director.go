@@ -134,6 +134,9 @@ func isServerPrompt(text string) bool {
 			return true
 		}
 	}
+	if strings.Contains(text, " staff agent. Read ") && strings.Contains(text, "wait for messages") {
+		return true
+	}
 	return false
 }
 
@@ -166,6 +169,15 @@ type State struct {
 	// AgyConversationID is its Antigravity conversation, once found.
 	AgyConversationID string `json:"agy_conversation_id,omitempty"`
 	// OpencodeSessionID is its OpenCode session, resumed on restart.
+	OpencodeSessionID string `json:"opencode_session_id,omitempty"`
+	// Staff holds each staff agent's conversation ids, keyed by its name.
+	Staff map[string]StaffState `json:"staff,omitempty"`
+}
+
+// StaffState is what the server remembers about one staff agent.
+type StaffState struct {
+	ClaudeSessionID   string `json:"claude_session_id,omitempty"`
+	AgyConversationID string `json:"agy_conversation_id,omitempty"`
 	OpencodeSessionID string `json:"opencode_session_id,omitempty"`
 }
 
@@ -206,9 +218,11 @@ type Director struct {
 	cfg     Config
 	notices *noticeQueue
 
-	mu  sync.Mutex
-	sbs map[int64]*sandbox.Sandbox
-	agy map[int64]agyStart
+	mu       sync.Mutex
+	sbs      map[int64]*sandbox.Sandbox
+	agy      map[int64]agyStart
+	staffSBs map[int64]*sandbox.Sandbox
+	staffAgy map[int64]agyStart
 
 	// life holds a start or stop from its check to its saved state, so two
 	// at once can't both start the director.
@@ -222,10 +236,12 @@ func New(cfg Config) *Director {
 		io = cfg.Sessions
 	}
 	return &Director{
-		cfg:     cfg,
-		notices: newNoticeQueue(io),
-		sbs:     map[int64]*sandbox.Sandbox{},
-		agy:     map[int64]agyStart{},
+		cfg:      cfg,
+		notices:  newNoticeQueue(io),
+		sbs:      map[int64]*sandbox.Sandbox{},
+		agy:      map[int64]agyStart{},
+		staffSBs: map[int64]*sandbox.Sandbox{},
+		staffAgy: map[int64]agyStart{},
 	}
 }
 
@@ -312,6 +328,9 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		d.mu.Lock()
 		d.sbs[boardID] = sb
 		d.mu.Unlock()
+	}
+	if err := d.startStaff(ctx, boardID, b, root, fb, &st); err != nil {
+		return nil, err
 	}
 	st.Enabled, st.Paused = true, false
 	if err := d.save(boardID, st); err != nil {
@@ -467,6 +486,7 @@ func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status
 	d.mu.Lock()
 	delete(d.sbs, boardID)
 	d.mu.Unlock()
+	d.stopStaff(ctx, boardID, &st)
 	if pause {
 		st.Paused = st.Enabled
 	} else {
