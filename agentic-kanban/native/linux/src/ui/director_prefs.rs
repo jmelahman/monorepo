@@ -265,13 +265,6 @@ impl StudioWindow {
             .orientation(gtk4::Orientation::Horizontal)
             .spacing(10)
             .build();
-        head.append(
-            &gtk4::Label::builder()
-                .label("DIRECTOR")
-                .css_classes(["section-label"])
-                .halign(gtk4::Align::Start)
-                .build(),
-        );
         let board_label = gtk4::Label::builder()
             .css_classes(["text-dim", "mono", "settings-board-name"])
             .halign(gtk4::Align::Start)

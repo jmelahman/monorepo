@@ -108,13 +108,6 @@ impl StudioWindow {
         let settings = self.state.borrow().config.terminal.clone();
         let resolved = term_theme::resolve(&settings, &locations);
 
-        let heading = gtk4::Label::builder()
-            .label("TERMINAL")
-            .css_classes(["section-label"])
-            .halign(gtk4::Align::Start)
-            .build();
-        container.append(&heading);
-
         // Source: Ghostty / kitty / Built-in, defaulting to whichever is found.
         let sources: Vec<TerminalSource> = TerminalSource::ALL.to_vec();
         let labels: Vec<String> = sources
@@ -299,13 +292,6 @@ impl StudioWindow {
     /// Fills the Settings overlay's Appearance section and wires it up.
     pub(super) fn build_appearance_section(self: &Rc<Self>) {
         let container = &self.settings.appearance_box;
-        let heading = gtk4::Label::builder()
-            .label("APPEARANCE")
-            .css_classes(["section-label"])
-            .halign(gtk4::Align::Start)
-            .build();
-        container.append(&heading);
-
         // Accent color presets: sky default, plus red, orange, amber, green, violet.
         let initial_accent = self.state.borrow().config.accent;
         let accent_note = gtk4::Label::builder()

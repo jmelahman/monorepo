@@ -458,10 +458,13 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         body.append(page);
     }
 
+    // A fixed-height content area keeps the panel the same size (and its top
+    // edge in place) across tabs; taller content scrolls inside it.
     let scroller = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
         .propagate_natural_height(true)
-        .max_content_height(720)
+        .min_content_height(600)
+        .max_content_height(600)
         .child(&body)
         .build();
 
