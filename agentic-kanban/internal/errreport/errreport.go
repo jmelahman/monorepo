@@ -31,6 +31,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/slug"
+	"github.com/jmelahman/kanban/internal/systemone"
 )
 
 // Config controls reporter behavior. Enabled gates all ticket creation;
@@ -49,6 +50,13 @@ type Config struct {
 	// NotifyBatch is the minimum interval between repeat alerts for one
 	// error ticket. Zero uses DefaultNotifyBatch (5m).
 	NotifyBatch time.Duration
+	// DecisionBackend optionally pre-triages new error alerts through an
+	// external decision model: "kev" or "clef". Empty keeps alerts immediate.
+	DecisionBackend   string
+	DecisionEndpoint  string
+	DecisionAccountID string
+	DecisionModel     string
+	DecisionThreshold float64
 }
 
 // StaffSender delivers one line of text to a named staff agent on a board.
@@ -73,7 +81,9 @@ type Reporter struct {
 	reporting bool  // re-entrancy guard: blocks recursion if Report's own writes log errors
 
 	sender StaffSender
-	// notifyMu guards the pending alert batch, worker state and sender.
+	// decision pre-triages new alerts; nil keeps the current immediate path.
+	decision systemone.Asker
+	// notifyMu guards the pending alert batch, worker state, sender and decision.
 	notifyMu    sync.Mutex
 	pending     map[int64]*pendingAlert
 	order       []int64
@@ -88,6 +98,7 @@ type Reporter struct {
 type reportResult struct {
 	boardID int64
 	created *db.Ticket
+	source  string
 	repeat  *repeatAlert
 }
 
@@ -96,7 +107,22 @@ func New(store *db.Store, cfg Config) *Reporter {
 	if cfg.BoardName == "" {
 		cfg.BoardName = "Errors"
 	}
-	return &Reporter{store: store, cfg: cfg}
+	if cfg.DecisionModel == "" {
+		cfg.DecisionModel = "clef"
+	}
+	if cfg.DecisionThreshold <= 0 {
+		cfg.DecisionThreshold = DefaultDecisionThreshold
+	}
+	r := &Reporter{store: store, cfg: cfg}
+	if cfg.DecisionBackend != "" {
+		decision, err := systemone.FromConfig(cfg.DecisionBackend, cfg.DecisionEndpoint, cfg.DecisionAccountID, cfg.DecisionModel)
+		if err != nil {
+			log.Printf("errreport: decision pre-triage disabled: %v", err)
+		} else {
+			r.decision = decision
+		}
+	}
+	return r
 }
 
 // SetSourceMaps points the reporter at the built frontend so minified browser
@@ -117,6 +143,17 @@ func (r *Reporter) SetStaffSender(s StaffSender) {
 	}
 	r.notifyMu.Lock()
 	r.sender = s
+	r.notifyMu.Unlock()
+}
+
+// SetDecisionModel wires the optional pre-triage decision model. A nil model
+// disables pre-triage and restores immediate alerting.
+func (r *Reporter) SetDecisionModel(m systemone.Asker) {
+	if r == nil {
+		return
+	}
+	r.notifyMu.Lock()
+	r.decision = m
 	r.notifyMu.Unlock()
 }
 
@@ -167,7 +204,7 @@ func (r *Reporter) Report(ctx context.Context, source, title, stack string, meta
 
 	switch {
 	case res.created != nil:
-		r.enqueueNew(res.boardID, res.created)
+		r.enqueueNew(res.boardID, res.created, res.source)
 	case res.repeat != nil:
 		r.enqueueRepeat(res.boardID, *res.repeat)
 	}
@@ -225,7 +262,7 @@ func (r *Reporter) record(ctx context.Context, source, title, stack string, meta
 		log.Printf("errreport: create ticket: %v", err)
 		return reportResult{boardID: boardID}
 	}
-	return reportResult{boardID: boardID, created: t}
+	return reportResult{boardID: boardID, created: t, source: source}
 }
 
 // Capture grabs the current goroutine's stack and reports err. Convenience

@@ -838,6 +838,7 @@ These have no flag:
 | `KANBAN_ALLOWED_HOSTS` | Comma-separated extra `Host` names accepted besides loopback, for `kanban serve` behind a reverse proxy (tailscale serve, nginx, `kanban web`). Overrides `[server].allowed_hosts`. |
 | `KANBAN_ACTOR`        | Who's acting: the default for `files --as` and `wait --skip-actor`, and part of the default `wait --consumer`. The director's sandbox sets it to `director`. |
 | `KANBAN_PROJECT_BOARDS` | The project boards a repo-root director runs. `wait` waits on them too, and `files` may write to them through the server. |
+| `KANBAN_CLEF_TOKEN`   | Cloudflare Workers AI API token for the optional `[sre] decision_backend = "clef"` pre-triage backend. Never logged and never written to config. |
 
 Sessions also get `KANBAN_API_URL`, `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`, which the commands above use as defaults. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`. See [Inside a session](#inside-a-session).
 

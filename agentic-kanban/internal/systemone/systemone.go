@@ -1,0 +1,394 @@
+// Package systemone talks to external decision models (a local kev-go server
+// or Cloudflare's hosted clef) over HTTP. Neither model is loaded in-process.
+//
+// Callers treat every error as "no score" and keep their existing behavior:
+// decision models are advisory and fail open.
+package systemone
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// DefaultTimeout bounds a decision request. A slow or unreachable model must
+// not hold up the caller beyond a few seconds.
+const DefaultTimeout = 3 * time.Second
+
+// MaxStateBytes caps the state text sent to a model. kev-go returns an
+// OverflowError for states over its token limit, and error stacks can be long,
+// so callers truncate before they get there.
+const MaxStateBytes = 4096
+
+// Kind is a System One question type.
+type Kind string
+
+const (
+	KindNoul   Kind = "noul"
+	KindChoice Kind = "choice"
+	KindScore  Kind = "score"
+)
+
+// Option is one choice option or one score rubric level. For a choice, Label
+// is the option key and Description optionally explains it. For a score, the
+// level text is Description when set, otherwise Label.
+type Option struct {
+	Label       string
+	Description string
+}
+
+// Question is one typed decision question. ID keys the answer in the result.
+type Question struct {
+	ID           string
+	Type         Kind
+	Instructions string
+	// Options holds the choice criteria in order (2..255 for choice) or the
+	// ordered score levels (2..10 for score).
+	Options []Option
+	// True and False optionally describe noul's two outcomes.
+	True, False string
+}
+
+// Answer is the decoded answer to one question. Probabilities holds the
+// probability per option label (choice), per level index ("0", "1", ...) for
+// score, or "false"/"true" for noul.
+type Answer struct {
+	Type          Kind
+	Choice        string
+	Confidence    float64
+	Score         float64
+	Noul          float64
+	Probabilities map[string]float64
+}
+
+// Result maps question IDs to their answers.
+type Result map[string]Answer
+
+// Asker is the common decision-model interface.
+type Asker interface {
+	Ask(ctx context.Context, state string, questions []Question) (Result, error)
+}
+
+// TruncateState cuts s to at most MaxStateBytes without splitting a UTF-8
+// rune. A marker is appended when text was dropped.
+func TruncateState(s string) string {
+	if len(s) <= MaxStateBytes {
+		return s
+	}
+	const marker = "\n[truncated]"
+	cut := MaxStateBytes - len(marker)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(s[:cut], " \t\r\n") + marker
+}
+
+// FromConfig constructs the configured backend. An empty backend returns
+// (nil, nil), meaning decision pre-triage is off.
+func FromConfig(backend, endpoint, accountID, model string) (Asker, error) {
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "":
+		return nil, nil //nolint:nilnil // no backend configured is intentional and valid
+	case "kev":
+		if strings.TrimSpace(endpoint) == "" {
+			return nil, errors.New("sre.decision_endpoint is required for the kev backend")
+		}
+		return NewKev(strings.TrimSpace(endpoint)), nil
+	case "clef":
+		if strings.TrimSpace(accountID) == "" {
+			return nil, errors.New("sre.decision_account_id is required for the clef backend")
+		}
+		return NewClef(strings.TrimSpace(accountID), model), nil
+	default:
+		return nil, fmt.Errorf("unknown sre.decision_backend %q (want kev or clef)", backend)
+	}
+}
+
+// orderedChoice preserves choice criteria key order in JSON, because the
+// model reads options in the order the request gives them.
+type orderedChoice []Option
+
+func (c orderedChoice) MarshalJSON() ([]byte, error) {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, opt := range c {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		key, err := json.Marshal(opt.Label)
+		if err != nil {
+			return nil, err
+		}
+		b.Write(key)
+		b.WriteByte(':')
+		if opt.Description == "" {
+			b.WriteString("null")
+		} else {
+			val, err := json.Marshal(opt.Description)
+			if err != nil {
+				return nil, err
+			}
+			b.Write(val)
+		}
+	}
+	b.WriteByte('}')
+	return []byte(b.String()), nil
+}
+
+type noulCriteria struct {
+	True  string `json:"true,omitempty"`
+	False string `json:"false,omitempty"`
+}
+
+type wireQuestion struct {
+	Type         Kind   `json:"type"`
+	Instructions string `json:"instructions"`
+	Criteria     any    `json:"criteria,omitempty"`
+}
+
+func buildQuestions(questions []Question) (map[string]wireQuestion, error) {
+	if len(questions) == 0 {
+		return nil, errors.New("at least one question is required")
+	}
+	out := make(map[string]wireQuestion, len(questions))
+	for i, q := range questions {
+		id := strings.TrimSpace(q.ID)
+		if id == "" {
+			return nil, fmt.Errorf("question %d has no id", i)
+		}
+		if _, dup := out[id]; dup {
+			return nil, fmt.Errorf("duplicate question id %q", id)
+		}
+		if strings.TrimSpace(q.Instructions) == "" {
+			return nil, fmt.Errorf("question %q has no instructions", id)
+		}
+		wq := wireQuestion{Type: q.Type, Instructions: q.Instructions}
+		switch q.Type {
+		case KindNoul:
+			if q.True != "" || q.False != "" {
+				wq.Criteria = noulCriteria{True: q.True, False: q.False}
+			}
+		case KindChoice:
+			if len(q.Options) == 0 {
+				return nil, fmt.Errorf("choice question %q has no options", id)
+			}
+			opts := make(orderedChoice, 0, len(q.Options))
+			for _, opt := range q.Options {
+				if strings.TrimSpace(opt.Label) == "" {
+					return nil, fmt.Errorf("choice question %q has an empty option label", id)
+				}
+				opts = append(opts, opt)
+			}
+			wq.Criteria = opts
+		case KindScore:
+			if len(q.Options) == 0 {
+				return nil, fmt.Errorf("score question %q has no levels", id)
+			}
+			levels := make([]string, 0, len(q.Options))
+			for _, opt := range q.Options {
+				level := opt.Description
+				if level == "" {
+					level = opt.Label
+				}
+				if strings.TrimSpace(level) == "" {
+					return nil, fmt.Errorf("score question %q has an empty level", id)
+				}
+				levels = append(levels, level)
+			}
+			wq.Criteria = levels
+		default:
+			return nil, fmt.Errorf("question %q has unknown type %q", id, q.Type)
+		}
+		out[id] = wq
+	}
+	return out, nil
+}
+
+type wireAnswer struct {
+	Type          Kind               `json:"type"`
+	Noul          float64            `json:"noul"`
+	Choice        string             `json:"choice"`
+	Confidence    float64            `json:"confidence"`
+	Score         float64            `json:"score"`
+	Probabilities map[string]float64 `json:"probabilities"`
+}
+
+type wireResponse struct {
+	Model   string                `json:"model"`
+	Answers map[string]wireAnswer `json:"answers"`
+}
+
+func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error) {
+	raw := body
+	// Cloudflare's REST endpoint may wrap the model output in its standard
+	// {success, result} envelope; accept either that or the direct schema.
+	var envelope struct {
+		Success *bool           `json:"success"`
+		Result  json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Success != nil {
+		if !*envelope.Success {
+			return nil, errors.New("decision endpoint reported success=false")
+		}
+		if len(envelope.Result) > 0 {
+			raw = envelope.Result
+		}
+	}
+	var resp wireResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("decode decision response: %w", err)
+	}
+	out := make(Result, len(expected))
+	for id := range expected {
+		wa, ok := resp.Answers[id]
+		if !ok {
+			return nil, fmt.Errorf("decision response is missing answer %q", id)
+		}
+		ans := Answer{
+			Type:          wa.Type,
+			Choice:        wa.Choice,
+			Confidence:    wa.Confidence,
+			Score:         wa.Score,
+			Noul:          wa.Noul,
+			Probabilities: map[string]float64{},
+		}
+		if wa.Type == KindNoul {
+			ans.Probabilities["true"] = wa.Noul
+			ans.Probabilities["false"] = 1 - wa.Noul
+		} else {
+			if len(wa.Probabilities) == 0 {
+				return nil, fmt.Errorf("decision response answer %q has no probabilities", id)
+			}
+			maps.Copy(ans.Probabilities, wa.Probabilities)
+		}
+		out[id] = ans
+	}
+	return out, nil
+}
+
+func readLimited(r io.Reader) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, 1<<20))
+}
+
+func postJSON(ctx context.Context, client *http.Client, url string, headers map[string]string, payload any, expected map[string]wireQuestion) (Result, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode decision request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, fmt.Errorf("build decision request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("decision request: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, err := readLimited(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read decision response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("decision endpoint returned HTTP %d", resp.StatusCode)
+	}
+	return decodeAnswers(respBody, expected)
+}
+
+// Kev is a client for a server exposing kev-go's Model.Handler (POST
+// /v1/systemone).
+type Kev struct {
+	endpoint string
+	client   *http.Client
+}
+
+// NewKev returns a kev driver posting to endpoint (for example
+// http://127.0.0.1:8085/v1/systemone).
+func NewKev(endpoint string) *Kev {
+	return newKev(endpoint, &http.Client{Timeout: DefaultTimeout})
+}
+
+func newKev(endpoint string, client *http.Client) *Kev {
+	return &Kev{endpoint: strings.TrimSpace(endpoint), client: client}
+}
+
+type kevRequest struct {
+	State     string                  `json:"state"`
+	Questions map[string]wireQuestion `json:"questions"`
+}
+
+// Ask sends one System One request to the kev-go endpoint.
+func (k *Kev) Ask(ctx context.Context, state string, questions []Question) (Result, error) {
+	if k == nil || k.endpoint == "" {
+		return nil, errors.New("kev decision endpoint is not configured")
+	}
+	qs, err := buildQuestions(questions)
+	if err != nil {
+		return nil, err
+	}
+	payload := kevRequest{State: TruncateState(state), Questions: qs}
+	return postJSON(ctx, k.client, k.endpoint, nil, payload, qs)
+}
+
+// Clef is a client for Cloudflare Workers AI's hosted clef model. The auth
+// token is read from KANBAN_CLEF_TOKEN at request time and never logged.
+type Clef struct {
+	accountID string
+	model     string
+	baseURL   string
+	client    *http.Client
+}
+
+// NewClef returns a clef driver for accountID. An empty model defaults to
+// "clef".
+func NewClef(accountID, model string) *Clef {
+	return newClef("https://api.cloudflare.com/client/v4", accountID, model, &http.Client{Timeout: DefaultTimeout})
+}
+
+func newClef(baseURL, accountID, model string, client *http.Client) *Clef {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = "clef"
+	}
+	return &Clef{
+		accountID: strings.TrimSpace(accountID),
+		model:     model,
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		client:    client,
+	}
+}
+
+type clefRequest struct {
+	Model     string                  `json:"model"`
+	State     string                  `json:"state"`
+	Questions map[string]wireQuestion `json:"questions"`
+}
+
+// Ask sends one request to Cloudflare's clef model.
+func (c *Clef) Ask(ctx context.Context, state string, questions []Question) (Result, error) {
+	if c == nil || c.accountID == "" {
+		return nil, errors.New("clef decision account id is not configured")
+	}
+	token := strings.TrimSpace(os.Getenv("KANBAN_CLEF_TOKEN"))
+	if token == "" {
+		return nil, errors.New("KANBAN_CLEF_TOKEN is not set")
+	}
+	qs, err := buildQuestions(questions)
+	if err != nil {
+		return nil, err
+	}
+	url := c.baseURL + "/accounts/" + c.accountID + "/ai/run/@cf/cloudflare/clef"
+	payload := clefRequest{Model: c.model, State: TruncateState(state), Questions: qs}
+	return postJSON(ctx, c.client, url, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
+}

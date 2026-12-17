@@ -25,6 +25,7 @@ const (
 	KindString      Kind = "string"
 	KindStringArray Kind = "string_array"
 	KindStringMap   Kind = "string_map"
+	KindFloat       Kind = "float"
 	KindTableArray  Kind = "table_array"
 )
 
@@ -79,6 +80,12 @@ var schema = []KeySpec{
 	{Key: "errors.notify_staff", Kind: KindString},
 	{Key: "errors.notify_board", Kind: KindString},
 
+	{Key: "sre.decision_backend", Kind: KindString, Validate: validateSreBackend},
+	{Key: "sre.decision_endpoint", Kind: KindString},
+	{Key: "sre.decision_account_id", Kind: KindString},
+	{Key: "sre.decision_model", Kind: KindString},
+	{Key: "sre.decision_threshold", Kind: KindFloat, Validate: validateDecisionThreshold},
+
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
 	{Key: "task", Kind: KindTableArray, Validate: validateTasks},
@@ -123,6 +130,23 @@ func validateMergeStrategy(v any) error {
 		return nil
 	}
 	return fmt.Errorf("merge.default_strategy must be one of %s", strings.Join(MergeStrategies, ", "))
+}
+
+func validateSreBackend(v any) error {
+	s, _ := v.(string)
+	switch s {
+	case "", "kev", "clef":
+		return nil
+	}
+	return errors.New("sre.decision_backend must be empty, kev, or clef")
+}
+
+func validateDecisionThreshold(v any) error {
+	f, _ := v.(float64)
+	if f < 0 || f > 1 {
+		return errors.New("sre.decision_threshold must be between 0 and 1")
+	}
+	return nil
 }
 
 func validateTasks(v any) error {
@@ -185,6 +209,12 @@ func NormalizeValue(key string, raw json.RawMessage) (any, error) {
 			return nil, typeErr(key, "object of strings")
 		}
 		val = m
+	case KindFloat:
+		var f float64
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return nil, typeErr(key, "number")
+		}
+		val = f
 	case KindTableArray:
 		switch key {
 		case "task":
@@ -229,6 +259,12 @@ func CoerceCLIValue(key, raw string) (any, error) {
 		return b, nil
 	case KindString:
 		return raw, nil
+	case KindFloat:
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s expects a number, got %q", key, raw)
+		}
+		return f, nil
 	case KindStringArray, KindStringMap, KindTableArray:
 		var v any
 		if err := json.Unmarshal([]byte(raw), &v); err != nil {
@@ -246,7 +282,7 @@ func CoerceCLIValue(key, raw string) (any, error) {
 // index the returned map themselves.
 func GetValue(f File, key string) (any, bool) {
 	for _, get := range []func(File, string) (any, bool){
-		getCoreValue, getRepoValue, getSandboxValue, getServiceValue,
+		getCoreValue, getRepoValue, getSandboxValue, getServiceValue, getSreValue,
 	} {
 		if v, ok := get(f, key); ok {
 			return v, true
@@ -394,6 +430,37 @@ func getServiceValue(f File, key string) (any, bool) {
 	case "task":
 		if f.Tasks != nil {
 			return f.Tasks, true
+		}
+	}
+	return nil, false
+}
+
+// getSreValue resolves the optional SRE decision-model keys.
+func getSreValue(f File, key string) (any, bool) {
+	s := f.Sre
+	if s == nil {
+		return nil, false
+	}
+	switch key {
+	case "sre.decision_backend":
+		if s.DecisionBackend != nil {
+			return *s.DecisionBackend, true
+		}
+	case "sre.decision_endpoint":
+		if s.DecisionEndpoint != nil {
+			return *s.DecisionEndpoint, true
+		}
+	case "sre.decision_account_id":
+		if s.DecisionAccountID != nil {
+			return *s.DecisionAccountID, true
+		}
+	case "sre.decision_model":
+		if s.DecisionModel != nil {
+			return *s.DecisionModel, true
+		}
+	case "sre.decision_threshold":
+		if s.DecisionThreshold != nil {
+			return *s.DecisionThreshold, true
 		}
 	}
 	return nil, false

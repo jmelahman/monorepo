@@ -31,6 +31,7 @@ type File struct {
 	Branches   *BranchesSection   `toml:"branches"`
 	Sandbox    *SandboxSection    `toml:"sandbox"`
 	Errors     *ErrorsSection     `toml:"errors"`
+	Sre        *SreSection        `toml:"sre"`
 	DevToolbar *DevToolbarSection `toml:"dev_toolbar"`
 	Tasks      []TaskEntry        `toml:"task"`
 }
@@ -106,6 +107,23 @@ type ErrorsSection struct {
 	// NotifyBoard names the board that runs NotifyStaff (id, slug or name).
 	// Empty delivers to the errors board itself.
 	NotifyBoard *string `toml:"notify_board"`
+}
+
+// SreSection configures optional decision-model pre-triage of SRE error
+// alerts. An empty DecisionBackend keeps the current behavior (alert on every
+// new error).
+type SreSection struct {
+	// DecisionBackend is "kev" (local kev-go HTTP service) or "clef"
+	// (Cloudflare Workers AI); empty turns pre-triage off.
+	DecisionBackend *string `toml:"decision_backend"`
+	// DecisionEndpoint is the kev-go /v1/systemone URL.
+	DecisionEndpoint *string `toml:"decision_endpoint"`
+	// DecisionAccountID and DecisionModel select Cloudflare's clef model.
+	DecisionAccountID *string `toml:"decision_account_id"`
+	DecisionModel     *string `toml:"decision_model"`
+	// DecisionThreshold is the wake probability below which a new error is
+	// batched instead of alerting immediately (default 0.7).
+	DecisionThreshold *float64 `toml:"decision_threshold"`
 }
 
 // DevToolbarSection toggles the in-app developer metrics widget — a small
@@ -380,6 +398,7 @@ func merge(project, user File) File {
 	out.Branches = mergeBranches(project.Branches, user.Branches)
 	out.Sandbox = mergeSandbox(project.Sandbox, user.Sandbox)
 	out.Errors = mergeErrors(project.Errors, user.Errors)
+	out.Sre = mergeSre(project.Sre, user.Sre)
 	out.DevToolbar = mergeDevToolbar(project.DevToolbar, user.DevToolbar)
 	out.Tasks = mergeTasks(project.Tasks, user.Tasks)
 
@@ -482,6 +501,32 @@ func mergeErrors(p, u *ErrorsSection) *ErrorsSection {
 		if u.NotifyBoard != nil {
 			out.NotifyBoard = u.NotifyBoard
 		}
+	}
+	return &out
+}
+
+func mergeSre(p, u *SreSection) *SreSection {
+	if p == nil && u == nil {
+		return nil
+	}
+	out := SreSection{}
+	merge := func(dst **string, get func(*SreSection) *string) {
+		if p != nil && get(p) != nil {
+			*dst = get(p)
+		}
+		if u != nil && get(u) != nil {
+			*dst = get(u)
+		}
+	}
+	merge(&out.DecisionBackend, func(s *SreSection) *string { return s.DecisionBackend })
+	merge(&out.DecisionEndpoint, func(s *SreSection) *string { return s.DecisionEndpoint })
+	merge(&out.DecisionAccountID, func(s *SreSection) *string { return s.DecisionAccountID })
+	merge(&out.DecisionModel, func(s *SreSection) *string { return s.DecisionModel })
+	if p != nil && p.DecisionThreshold != nil {
+		out.DecisionThreshold = p.DecisionThreshold
+	}
+	if u != nil && u.DecisionThreshold != nil {
+		out.DecisionThreshold = u.DecisionThreshold
 	}
 	return &out
 }

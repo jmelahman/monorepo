@@ -105,6 +105,43 @@ notify_board = "agentic-kanban"
   recurrence. Delivery is best-effort to the agent's running session; the
   error ticket on the Errors board remains the system of record.
 
+### Optional decision-model pre-triage
+
+Before an immediate new-error alert wakes the staff agent, an optional
+decision model can score whether the error is noise. Configure it in `[sre]`:
+
+```toml
+[sre]
+decision_backend = "kev"                                    # "kev", "clef", or empty (off)
+decision_endpoint = "http://127.0.0.1:8085/v1/systemone"   # kev only
+# decision_account_id = "your-cloudflare-account-id"        # clef only
+decision_model = "clef"                                     # clef or clef-flash (default "clef")
+decision_threshold = 0.7                                    # default 0.7
+```
+
+- `decision_backend` chooses a backend; unset or empty keeps the current
+  behavior (every new error alerts immediately). The model is never loaded
+  into the kanban process — both backends are HTTP services.
+- `kev` posts to a local service exposing kev-go's `POST /v1/systemone`
+  handler. `decision_endpoint` must point at it (for example
+  `http://127.0.0.1:8085/v1/systemone`). Run the service separately; kanban
+  does not start it.
+- `clef` posts to Cloudflare Workers AI's hosted `@cf/cloudflare/clef` model
+  using `decision_account_id` and `decision_model` (`clef` or `clef-flash`).
+  The API token is read from the **`KANBAN_CLEF_TOKEN`** environment variable,
+  never from the config file and never logged. **Choosing `clef` sends error
+  text (messages, sources, counts) to Cloudflare.** Cloudflare describes clef
+  as zero data retention and priced at $0.24 per million input tokens. Leave
+  the backend unset if error content must not leave the machine.
+- The hook renders a compact state (error message, source, occurrence count,
+  first-seen context) and asks whether to "wake the SRE agent" or "batch as
+  low-signal noise". If the probability of waking is **below**
+  `decision_threshold`, the error goes into the existing batch/digest path
+  instead of an immediate alert. Requests time out after a few seconds and
+  fail **open**: any error or missing score alerts as before, so the model can
+  never swallow an alert.
+- State text is capped at about 4 KB before sending, truncated safely.
+
 ## How the files merge
 
 Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Two keys work differently:

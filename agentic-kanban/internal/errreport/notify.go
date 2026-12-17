@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/systemone"
 )
 
 const (
@@ -30,6 +31,10 @@ type pendingAlert struct {
 	repeats int
 	// total is the ticket's occurrence count at the latest event.
 	total int
+	// source is the capture site ("panic", "http", "boundary", ...).
+	source string
+	// deferred marks a low-signal new alert held for the next batch digest.
+	deferred bool
 }
 
 // repeatAlert describes a recurrent error ticket to enqueue.
@@ -43,7 +48,7 @@ type repeatAlert struct {
 
 // enqueueNew records a freshly filed ticket in the pending batch. It never
 // waits for delivery: the flush worker runs asynchronously.
-func (r *Reporter) enqueueNew(errorsBoardID int64, t *db.Ticket) {
+func (r *Reporter) enqueueNew(errorsBoardID int64, t *db.Ticket, source string) {
 	if !r.alertsEnabled() {
 		return
 	}
@@ -57,6 +62,7 @@ func (r *Reporter) enqueueNew(errorsBoardID int64, t *db.Ticket) {
 		title:    t.Title,
 		isNew:    true,
 		total:    1,
+		source:   source,
 	})
 	r.scheduleLocked(errorsBoardID)
 	r.notifyMu.Unlock()
@@ -136,7 +142,7 @@ func (r *Reporter) scheduleLocked(errorsBoardID int64) {
 	}
 	wait := r.batchInterval() - time.Since(r.lastAttempt)
 	if r.lastAttempt.IsZero() || wait <= 0 {
-		r.launchFlushLocked(errorsBoardID)
+		r.launchFlushLocked(errorsBoardID, true)
 		return
 	}
 	if r.timer != nil {
@@ -145,7 +151,7 @@ func (r *Reporter) scheduleLocked(errorsBoardID int64) {
 	r.timer = time.AfterFunc(wait, func() { r.timerFlush(errorsBoardID) })
 }
 
-func (r *Reporter) launchFlushLocked(errorsBoardID int64) {
+func (r *Reporter) launchFlushLocked(errorsBoardID int64, immediate bool) {
 	if r.sending {
 		return
 	}
@@ -154,7 +160,7 @@ func (r *Reporter) launchFlushLocked(errorsBoardID int64) {
 		r.timer.Stop()
 		r.timer = nil
 	}
-	go r.runFlush(errorsBoardID)
+	go r.runFlush(errorsBoardID, immediate)
 }
 
 func (r *Reporter) timerFlush(errorsBoardID int64) {
@@ -162,14 +168,17 @@ func (r *Reporter) timerFlush(errorsBoardID int64) {
 	r.timer = nil
 	if !r.sending && len(r.order) > 0 {
 		r.sending = true
-		go r.runFlush(errorsBoardID)
+		go r.runFlush(errorsBoardID, false)
 	}
 	r.notifyMu.Unlock()
 }
 
 // runFlush snapshots the pending updates, delivers one alert asynchronously,
-// and schedules the next window if more updates arrived meanwhile.
-func (r *Reporter) runFlush(errorsBoardID int64) {
+// and schedules the next window if more updates arrived meanwhile. When this
+// is the immediate first-alert path, new errors are scored by the optional
+// decision model; low-signal ones go back into the pending batch for the next
+// digest instead of waking the staff agent now.
+func (r *Reporter) runFlush(errorsBoardID int64, immediate bool) {
 	r.notifyMu.Lock()
 	items := make([]pendingAlert, 0, len(r.order))
 	for _, id := range r.order {
@@ -184,8 +193,21 @@ func (r *Reporter) runFlush(errorsBoardID int64) {
 	r.notifyMu.Unlock()
 
 	items = r.dropInvestigating(items)
-	attempted := len(items) > 0 || overflow > 0
-	if attempted {
+	var deferred []pendingAlert
+	if immediate {
+		kept := make([]pendingAlert, 0, len(items))
+		for _, it := range items {
+			if it.isNew && !r.shouldWake(it) {
+				it.deferred = true
+				deferred = append(deferred, it)
+				continue
+			}
+			kept = append(kept, it)
+		}
+		items = kept
+	}
+	attempted := len(items) > 0 || overflow > 0 || len(deferred) > 0
+	if len(items) > 0 || overflow > 0 {
 		text := formatAlertBatch(errorsBoardID, items, overflow)
 		if err := r.sendAlert(errorsBoardID, text); err != nil {
 			log.Printf("errreport: alert staff: %v", err)
@@ -193,12 +215,103 @@ func (r *Reporter) runFlush(errorsBoardID int64) {
 	}
 
 	r.notifyMu.Lock()
+	if len(deferred) > 0 {
+		r.requeueDeferredLocked(deferred)
+	}
 	if attempted {
 		r.lastAttempt = time.Now()
 	}
 	r.sending = false
 	r.scheduleLocked(errorsBoardID)
 	r.notifyMu.Unlock()
+}
+
+// requeueDeferredLocked puts low-signal alerts back into the pending map so
+// the next batch window digests them with any updates that arrived meanwhile.
+func (r *Reporter) requeueDeferredLocked(deferred []pendingAlert) {
+	for _, it := range deferred {
+		if existing := r.pending[it.ticketID]; existing != nil {
+			it.repeats += existing.repeats
+			if existing.total > it.total {
+				it.total = existing.total
+			}
+			if existing.title != "" {
+				it.title = existing.title
+			}
+			if it.source == "" {
+				it.source = existing.source
+			}
+			r.pending[it.ticketID] = &it
+			continue
+		}
+		if len(r.pending) >= maxPendingAlerts {
+			r.overflow++
+			continue
+		}
+		cp := it
+		r.pending[cp.ticketID] = &cp
+		r.order = append(r.order, cp.ticketID)
+	}
+}
+
+// shouldWake asks the configured decision model whether a new error deserves
+// an immediate alert. Any failure or missing probability fails open (true):
+// the staff agent outranks the model.
+func (r *Reporter) shouldWake(it pendingAlert) bool {
+	r.notifyMu.Lock()
+	decision := r.decision
+	threshold := r.cfg.DecisionThreshold
+	r.notifyMu.Unlock()
+	if decision == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	res, err := decision.Ask(ctx, formatDecisionState(it), []systemone.Question{{
+		ID:           "triage",
+		Type:         systemone.KindChoice,
+		Instructions: "An automated error triager decides whether an SRE agent should be woken now.",
+		Options: []systemone.Option{
+			{Label: "wake the SRE agent", Description: "The error needs prompt SRE attention."},
+			{Label: "batch as low-signal noise", Description: "Routine, duplicate, or low-impact noise that can wait for the next digest."},
+		},
+	}})
+	if err != nil {
+		log.Printf("errreport: pre-triage decision failed, alerting anyway: %v", err)
+		return true
+	}
+	ans, ok := res["triage"]
+	if !ok {
+		log.Printf("errreport: pre-triage response missing triage answer, alerting anyway")
+		return true
+	}
+	p, ok := ans.Probabilities["wake the SRE agent"]
+	if !ok {
+		switch ans.Choice {
+		case "wake the SRE agent":
+			p, ok = 1, true
+		case "batch as low-signal noise":
+			p, ok = 0, true
+		}
+	}
+	if !ok {
+		log.Printf("errreport: pre-triage response missing wake probability, alerting anyway")
+		return true
+	}
+	return p >= threshold
+}
+
+func formatDecisionState(it pendingAlert) string {
+	source := it.source
+	if source == "" {
+		source = "unknown"
+	}
+	total := it.total
+	if total <= 0 {
+		total = 1
+	}
+	return fmt.Sprintf("Error alert pre-triage\nmessage: %s\nsource: %s\noccurrences: %d\nnew_ticket: %t\nfirst_seen: %s",
+		cleanAlertText(it.title), source, total, it.isNew, time.Now().UTC().Format(time.RFC3339))
 }
 
 // dropInvestigating removes pending alerts for tickets already triaged into
