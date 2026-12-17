@@ -73,8 +73,8 @@ let
       export HOME=$TMPDIR
       cp -R ${webDeps}/node_modules .
       chmod -R u+w node_modules
-      # `bun run build` also typechecks; that is a check, run in CI, not a
-      # build step.
+      # `bun run build` also typechecks; that is a check, run by the
+      # web-typecheck pre-commit hook in CI, not a build step.
       bun --bun node_modules/vite/bin/vite.js build
       runHook postBuild
     '';

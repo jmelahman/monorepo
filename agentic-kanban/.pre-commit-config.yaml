@@ -119,6 +119,24 @@ repos:
         language: bun
         files: ^web/.*\.(ts|tsx|js|jsx|json|jsonc)$
         pass_filenames: false
+      - id: web-typecheck
+        name: web typecheck
+        entry: bun run --cwd=web typecheck
+        language: bun
+        files: ^web/.*\.(ts|tsx|js|jsx|json|jsonc)$
+        pass_filenames: false
+      - id: web-test-unit
+        name: web unit tests
+        entry: bun run --cwd=web test:unit
+        language: bun
+        files: ^web/.*\.(ts|tsx|js|jsx|json|jsonc)$
+        pass_filenames: false
+      - id: web-build
+        name: web build
+        entry: bun run --cwd=web build
+        language: bun
+        files: ^web/.*\.(ts|tsx|js|jsx|json|jsonc|css)$
+        pass_filenames: false
       - id: bun-audit
         name: bun audit
         entry: bun audit --cwd=web --audit-level=high
