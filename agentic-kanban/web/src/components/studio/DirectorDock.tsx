@@ -7,7 +7,7 @@ import { getBinding } from "@/keys/storage";
 import { useToast } from "@/toast";
 import { useInbox } from "./useInbox";
 import { readJSON, writeJSON } from "../studioHelpers";
-import { DirectorBody } from "./DirectorBody";
+import { DirectorBody, type DirectorTab } from "./DirectorBody";
 import { DriverChip } from "./DriverChip";
 import {
   clampDirectorHeight,
@@ -60,6 +60,7 @@ export function DirectorDock({
   });
 
   const [popoverError, setPopoverError] = useState<string | null>(null);
+  const [tab, setTab] = useState<DirectorTab>("director");
 
   const powerMut = useMutation({
     mutationFn: (action: "start" | "pause") =>
@@ -139,7 +140,37 @@ export function DirectorDock({
     >
       {!fullscreen && <DockDivider height={height} onHeight={setHeight} />}
       <div className="flex h-10 shrink-0 items-center gap-3 border-t border-accent-500/35 border-b border-b-border px-5 font-mono text-[13px]">
-        <span className="shrink-0 uppercase tracking-[0.08em] text-accent-500">Director</span>
+        <div
+          role="tablist"
+          aria-label="Director view"
+          className="flex h-full shrink-0 items-center gap-4"
+        >
+          {(
+            [
+              ["director", "Director", "The director's terminal: type to talk to it"],
+              ["terminal", "Terminal", "A shell at the board's checkout"],
+            ] as const
+          ).map(([id, label, title]) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={title}
+                onClick={() => setTab(id)}
+                className={`flex h-full items-center border-b-2 text-[13px] uppercase tracking-[0.08em] ${
+                  active
+                    ? "border-accent-500 text-accent-500"
+                    : "border-transparent text-fg-muted hover:text-fg"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
         <DriverChip
           director={director}
           withDirector={withDirector}
@@ -186,6 +217,7 @@ export function DirectorDock({
         onStart={() => powerMut.mutate("start")}
         onFocusTicket={onFocusTicket}
         hasLabs={hasLabs}
+        tab={tab}
       />
     </aside>
   );

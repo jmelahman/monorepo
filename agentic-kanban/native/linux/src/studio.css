@@ -348,6 +348,30 @@ button:focus-visible {
   color: @studio_accent;
 }
 
+.director-tab {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.8px;
+  padding: 8px 0 5px 0;
+  min-height: 0;
+  min-width: 0;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: #a1a1aa;
+}
+
+.director-tab:hover {
+  color: #ffffff;
+  background-color: transparent;
+}
+
+.director-tab.active {
+  color: @studio_accent;
+  border-bottom-color: @studio_accent;
+}
+
 /* Board view */
 .pane-board {
   background-color: #000000;

@@ -30,8 +30,9 @@ fn connect_error_text(e: &tokio_tungstenite::tungstenite::Error) -> String {
     }
 }
 
-/// Connects a PTY WebSocket (`GET /ws/boards/{id}/director` or `/ws/sessions/{id}/pty`),
-/// sending the `Origin` header required by `CheckSameOrigin` and bridging input/resize/output.
+/// Connects a PTY WebSocket (`GET /ws/boards/{id}/director`, `/ws/boards/{id}/shell`,
+/// `/ws/sessions/{id}/pty` or `/ws/sessions/{id}/shell`), sending the `Origin`
+/// header required by `CheckSameOrigin` and bridging input/resize/output.
 pub async fn run_pty_websocket(
     server_base: String,
     ws_path: String,

@@ -706,6 +706,10 @@ func (h *handlers) wsDirector(w http.ResponseWriter, r *http.Request) {
 	_ = h.director.Attach(pathID(r), w, r)
 }
 
+func (h *handlers) wsBoardShell(w http.ResponseWriter, r *http.Request) {
+	_ = h.director.AttachShell(r.Context(), pathID(r), w, r)
+}
+
 // checkJobBudget enforces director.max_jobs_per_hour across director jobs and
 // lab runs on a board. Hold h.budget from this check until the job is
 // submitted. Workers' non-lab jobs don't count: max_sessions bounds them, and

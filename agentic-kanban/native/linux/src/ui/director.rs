@@ -1,7 +1,7 @@
 use crate::api::DirectorStatus;
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::director_prefs::DRIVERS;
-use crate::ui::{clear_box, StudioWindow, TicketTab};
+use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::rc::Rc;
@@ -23,6 +23,8 @@ pub struct DirectorWidgets {
     pub strip_state_label: gtk4::Label,
     pub strip_count_label: gtk4::Label,
     pub header_state_label: gtk4::Label,
+    pub tab_director_btn: gtk4::Button,
+    pub tab_terminal_btn: gtk4::Button,
     pub driver_chip_btn: gtk4::MenuButton,
     pub driver_chip_label: gtk4::Label,
     pub fullscreen_btn: gtk4::Button,
@@ -43,6 +45,7 @@ pub struct DirectorWidgets {
     pub stopped_desc: gtk4::Label,
     pub stopped_btn: gtk4::Button,
     pub terminal: Rc<PtyTerminalWidget>,
+    pub shell: Rc<PtyTerminalWidget>,
 }
 
 /// Formats the raw director agent identifier into the Studio driver chip label.
@@ -161,10 +164,30 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .css_classes(["pane-header", "pane-header-director"])
         .build();
 
-    let title_lbl = gtk4::Label::builder()
-        .label("DIRECTOR")
-        .css_classes(["section-label-white"])
+    let tabs_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(16)
+        .valign(gtk4::Align::Center)
         .build();
+    let director_tab = |label: &str, tip: &str, active: bool| {
+        let mut classes = vec!["director-tab"];
+        if active {
+            classes.push("active");
+        }
+        gtk4::Button::builder()
+            .label(label)
+            .tooltip_text(tip)
+            .css_classes(classes)
+            .build()
+    };
+    let tab_director_btn = director_tab(
+        "DIRECTOR",
+        "The director's terminal: type to talk to it",
+        true,
+    );
+    let tab_terminal_btn = director_tab("TERMINAL", "A shell at the board's checkout", false);
+    tabs_box.append(&tab_director_btn);
+    tabs_box.append(&tab_terminal_btn);
 
     // Driver chip popover holds director controls (board selector, harness switch, status, start/pause)
     let popover_box = gtk4::Box::builder()
@@ -315,7 +338,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .tooltip_text("Hide the director (Ctrl+Shift+D)")
         .build();
 
-    header.append(&title_lbl);
+    header.append(&tabs_box);
     header.append(&driver_chip_btn);
     header.append(&header_state_label);
     header.append(&spacer);
@@ -360,9 +383,13 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
     needs_you_frame.append(&needs_you_hdr);
     needs_you_frame.append(&needs_you_scroll);
 
-    // Body: VTE terminal (the director's TUI is the only input) or stopped state
-    let terminal = PtyTerminalWidget::new(tokio);
+    // Body: VTE terminal (the director's TUI is the only input), the plain
+    // shell at the board checkout, or stopped state
+    let terminal = PtyTerminalWidget::new(tokio.clone());
     terminal.widget().add_css_class("pty-terminal-director");
+    let shell = PtyTerminalWidget::new(tokio);
+    shell.widget().add_css_class("pty-terminal-director");
+    shell.widget().add_css_class("pty-terminal-shell");
 
     let stopped_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -403,6 +430,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .vhomogeneous(false)
         .build();
     body_stack.add_named(terminal.widget(), Some("terminal"));
+    body_stack.add_named(shell.widget(), Some("shell"));
     body_stack.add_named(&stopped_box, Some("stopped"));
     body_stack.set_visible_child_name("stopped");
 
@@ -424,6 +452,8 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         strip_state_label,
         strip_count_label,
         header_state_label,
+        tab_director_btn,
+        tab_terminal_btn,
         driver_chip_btn,
         driver_chip_label,
         fullscreen_btn,
@@ -444,6 +474,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         stopped_desc,
         stopped_btn,
         terminal,
+        shell,
     }
 }
 
@@ -469,9 +500,7 @@ impl StudioWindow {
                 self.director.expanded_pane.set_visible(true);
             }
             self.main_paned.set_visible(false);
-            if self.director.body_stack.visible_child_name().as_deref() == Some("terminal") {
-                self.director.terminal.focus_deferred();
-            }
+            self.focus_director_visible_terminal();
         } else {
             self.main_paned.set_visible(true);
             if !self.state.borrow().director_folded {
@@ -536,14 +565,41 @@ impl StudioWindow {
                 }
                 glib::ControlFlow::Break
             });
-            if self.director.body_stack.visible_child_name().as_deref() == Some("terminal") {
-                self.director.terminal.focus_deferred();
+            self.focus_director_visible_terminal();
+        }
+    }
+
+    pub(super) fn focus_director_visible_terminal(&self) {
+        match self.director.body_stack.visible_child_name().as_deref() {
+            Some("terminal") => self.director.terminal.focus_deferred(),
+            Some("shell") => self.director.shell.focus_deferred(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn set_director_tab(self: &Rc<Self>, tab: DirectorTab) {
+        self.state.borrow_mut().director_tab = tab;
+        self.render_director();
+        if !self.state.borrow().director_folded {
+            self.focus_director_visible_terminal();
+        }
+    }
+
+    fn set_director_tab_active(&self, tab: DirectorTab) {
+        for (btn, t) in [
+            (&self.director.tab_director_btn, DirectorTab::Director),
+            (&self.director.tab_terminal_btn, DirectorTab::Terminal),
+        ] {
+            if t == tab {
+                btn.add_css_class("active");
+            } else {
+                btn.remove_css_class("active");
             }
         }
     }
 
     pub(super) fn render_director(self: &Rc<Self>) {
-        let (dir_board, status, inbox, base_url, has_selected_ticket) = {
+        let (dir_board, status, inbox, base_url, has_selected_ticket, tab, folded) = {
             let st = self.state.borrow();
             (
                 st.director_board.clone(),
@@ -551,6 +607,8 @@ impl StudioWindow {
                 st.inbox.clone(),
                 st.api.as_ref().map(|a| a.base_url().to_string()),
                 st.selected_ticket.is_some(),
+                st.director_tab,
+                st.director_folded,
             )
         };
 
@@ -770,15 +828,17 @@ impl StudioWindow {
             }
         }
 
-        // Director terminal vs stopped page
+        self.set_director_tab_active(tab);
+
+        // Director agent terminal or stopped page
         if running {
-            if let (Some(board), Some(base)) = (dir_board, base_url) {
+            if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref()) {
                 let ws_path = format!("/ws/boards/{}/director", board.id);
                 let was_connected =
                     self.director.terminal.current_path().as_deref() == Some(&ws_path);
-                self.director.body_stack.set_visible_child_name("terminal");
-                self.director.terminal.connect(&base, &ws_path);
-                if !was_connected && !has_selected_ticket && !self.state.borrow().director_folded {
+                self.director.terminal.connect(base, &ws_path);
+                if !was_connected && !has_selected_ticket && !folded && tab == DirectorTab::Director
+                {
                     self.director.terminal.focus_deferred();
                 }
             }
@@ -794,7 +854,33 @@ impl StudioWindow {
             } else {
                 format!("Start the director ({agent}) to attach to its terminal here.")
             });
-            self.director.body_stack.set_visible_child_name("stopped");
+        }
+
+        // Switch the visible body: Director shows the agent (or stopped
+        // page), Terminal shows the plain shell at the board's checkout.
+        match tab {
+            DirectorTab::Director => {
+                if running && dir_board.is_some() && base_url.is_some() {
+                    self.director.body_stack.set_visible_child_name("terminal");
+                } else if !running {
+                    self.director.body_stack.set_visible_child_name("stopped");
+                }
+            }
+            DirectorTab::Terminal => {
+                if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref()) {
+                    let ws_path = format!("/ws/boards/{}/shell", board.id);
+                    let was_connected =
+                        self.director.shell.current_path().as_deref() == Some(&ws_path);
+                    self.director.shell.connect(base, &ws_path);
+                    self.director.body_stack.set_visible_child_name("shell");
+                    if !was_connected && !has_selected_ticket && !folded {
+                        self.director.shell.focus_deferred();
+                    }
+                } else {
+                    self.director.shell.disconnect();
+                    self.director.body_stack.set_visible_child_name("stopped");
+                }
+            }
         }
     }
 
@@ -824,7 +910,7 @@ impl StudioWindow {
                 s.state.borrow_mut().director_status = Some(status);
                 s.render_director();
                 if !s.state.borrow().director_folded {
-                    s.director.terminal.focus_deferred();
+                    s.focus_director_visible_terminal();
                 }
             } else {
                 s.render_director();

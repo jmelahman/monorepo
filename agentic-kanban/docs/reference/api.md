@@ -294,9 +294,9 @@ Reads or replaces the director's brief, `.board/director.md`. `GET` returns `{ "
 
 Like the session routes of the same names, for the director.
 
-### `GET /ws/boards/{id}/director`
+### `GET /ws/boards/{id}/director`, `GET /ws/boards/{id}/shell`
 
-The director's terminal, like a session's PTY socket.
+`/director` is the director agent's terminal, like a session's PTY socket, and needs the director running. `/shell` is a plain shell at the board's checkout (its repo root, or `project_dir` for a project board), with its own sandbox built from the board's `[sandbox]` config like a ticket session's shell: the checkout and the repo's `.git` are writable, the usual home binds and `[sandbox]` binds/env/`nix_develop` apply, and `[sandbox] enabled = false` runs it on the host. It sets `KANBAN_BOARD_ID` and `KANBAN_API_URL` but not `KANBAN_SESSION_ID`. The shell is brokered per board independently of the director agent (starting, pausing or stopping the director doesn't close it), and stays alive across WebSocket reconnects with recent output replayed until it exits or the server stops.
 
 ### `GET /api/boards/{id}/inbox`
 

@@ -233,6 +233,14 @@ pub(super) enum TicketTab {
     Info,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DirectorTab {
+    /// The director agent's terminal.
+    Director,
+    /// A plain shell at the director board's checkout.
+    Terminal,
+}
+
 /// What the main section above the director shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MainView {
@@ -290,6 +298,7 @@ pub(super) struct AppState {
     pub selected_diff: Option<TicketDiffState>,
     pub selected_tasks: Option<TicketTasksData>,
     pub ticket_tab: TicketTab,
+    pub director_tab: DirectorTab,
     pub top_view: TopView,
     pub main_view: MainView,
     /// Whether the ticket sidebar is docked beside the Board view.
@@ -620,6 +629,7 @@ impl StudioWindow {
                 selected_diff: None,
                 selected_tasks: None,
                 ticket_tab: TicketTab::Agent,
+                director_tab: DirectorTab::Director,
                 top_view: TopView::Board,
                 main_view: MainView::Board,
                 ticket_sidebar_open: false,
@@ -1529,6 +1539,7 @@ impl StudioWindow {
                         }
                     }
                     s.director.terminal.disconnect();
+                    s.director.shell.disconnect();
                     s.refresh_all();
                 });
         }
@@ -1570,6 +1581,19 @@ impl StudioWindow {
             self.director.pause_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
                     s.pause_director();
+                }
+            });
+        }
+
+        // Director | Terminal switch in the dock header
+        for (btn, tab) in [
+            (&self.director.tab_director_btn, DirectorTab::Director),
+            (&self.director.tab_terminal_btn, DirectorTab::Terminal),
+        ] {
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.set_director_tab(tab);
                 }
             });
         }
@@ -1750,6 +1774,7 @@ impl StudioWindow {
         *self.last_rendered_lab_params.borrow_mut() = None;
         self.api_banner.show(None);
         self.director.terminal.disconnect();
+        self.director.shell.disconnect();
         self.disconnect_ticket_terminals();
         self.refresh_all();
     }

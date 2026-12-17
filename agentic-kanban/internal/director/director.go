@@ -644,6 +644,40 @@ func (d *Director) Attach(boardID int64, w http.ResponseWriter, r *http.Request)
 	return d.cfg.Sessions.AttachStandalone(ptyID(boardID), sb, w, r)
 }
 
+// AttachShell connects a browser terminal to a plain shell at the board's
+// checkout: its repo root, or its project_dir under that. The shell runs in
+// its own standalone sandbox built like a ticket session's (the checkout and
+// the repo's .git writable, the user's agent-state home binds, and the
+// board's [sandbox] config; [sandbox] enabled = false runs it on the host).
+// It is keyed under the director's negative id with kind "shell", so it is
+// independent of the director agent and survives director pauses and tab
+// switches, just as a ticket's shell outlives its pane.
+func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.ResponseWriter, r *http.Request) error {
+	b, err := d.cfg.Store.GetBoard(ctx, boardID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return err
+	}
+	root := filesync.Root(b)
+	if root == "" {
+		err := fmt.Errorf("board %q has no repo checkout for a shell", b.Slug)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return err
+	}
+	spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, []string{root, filepath.Join(b.RepoPath, ".git")}, map[string]string{
+		"KANBAN_BOARD_ID": strconv.FormatInt(b.ID, 10),
+		"KANBAN_API_URL":  d.cfg.APIBase,
+	})
+	if !spec.Direct {
+		if err := sandbox.Available(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return err
+		}
+	}
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-shell-%d", boardID), Spec: spec}
+	return d.cfg.Sessions.AttachStandaloneShell(ptyID(boardID), sb, w, r, root)
+}
+
 func (d *Director) open(ctx context.Context, boardID int64) (*db.Board, string, *board.Board, error) {
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil {

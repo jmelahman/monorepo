@@ -516,10 +516,8 @@ impl StudioWindow {
             self.apply_main_view_layout();
         }
         self.render_tickets_list();
-        if !self.state.borrow().director_folded
-            && self.director.body_stack.visible_child_name().as_deref() == Some("terminal")
-        {
-            self.director.terminal.focus_deferred();
+        if !self.state.borrow().director_folded {
+            self.focus_director_visible_terminal();
         }
     }
 

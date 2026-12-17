@@ -167,6 +167,14 @@ func (m *Manager) AttachStandalone(id int64, sb *sandbox.Sandbox, w http.Respons
 	return m.attachSandbox(sb, id, w, r, "agent", "", []string{"true"}, "")
 }
 
+// AttachStandaloneShell connects a WebSocket to a plain shell in sb under
+// id, brokered as kind "shell" independently of any agent under the same id.
+// It starts the shell on first attach and reattaches to the running shell on
+// later attaches, even when the previous WebSocket closed.
+func (m *Manager) AttachStandaloneShell(id int64, sb *sandbox.Sandbox, w http.ResponseWriter, r *http.Request, workDir string) error {
+	return m.attachSandbox(sb, id, w, r, "shell", "", shellCommand(), workDir)
+}
+
 // StandaloneSpec is the sandbox for a standalone agent that works in a
 // board's checkout rather than a session's worktree, such as the director.
 // It may write only binds; it gets the board's [sandbox] devShell, binds and

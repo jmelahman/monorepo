@@ -9,8 +9,12 @@ import { PtyTerminal } from "../PtyTerminal";
 import { directorAgentLabel } from "./shell";
 import { type FocusTicket, WaitingOnYou } from "./WaitingOnYou";
 
-// DirectorBody splits the director dock into the live terminal (or centered
-// stopped/paused state) on the left and the WAITING ON YOU column on the right.
+export type DirectorTab = "director" | "terminal";
+
+// DirectorBody splits the director dock into the active tab's terminal (the
+// director agent, or a plain shell at the board checkout) on the left and the
+// WAITING ON YOU column on the right. Switching tabs only detaches the shell's
+// WebSocket; the server keeps the per-board shell alive for reattach.
 export function DirectorBody({
   boardId,
   status,
@@ -18,6 +22,7 @@ export function DirectorBody({
   onStart,
   onFocusTicket,
   hasLabs = false,
+  tab = "director",
 }: {
   boardId: number;
   status: DirectorStatus | undefined;
@@ -25,6 +30,7 @@ export function DirectorBody({
   onStart: () => void;
   onFocusTicket?: FocusTicket;
   hasLabs?: boolean;
+  tab?: DirectorTab;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -55,27 +61,40 @@ export function DirectorBody({
   return (
     <div className="flex min-h-0 flex-1 flex-row bg-bg">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {status?.running ? (
-          <DirectorTerminal key={`${boardId}:${agent}`} boardId={boardId} />
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center font-mono">
-            <p className="text-[14px] font-medium uppercase tracking-[0.08em] text-fg">
-              {status?.paused ? "Director is paused" : "Director is stopped"}
-            </p>
-            <p className="max-w-[60ch] text-[13px] text-fg-muted">
-              {status?.paused
-                ? `Resume the director (${agent}) to reconnect to its terminal here.`
-                : `Start the director (${agent}) to attach to its terminal here.`}
-            </p>
-            <Button
-              size="sm"
-              variant="primary"
-              className="mt-1.5"
-              disabled={!status || busy}
-              onClick={onStart}
-            >
-              {status?.paused ? "Resume Director" : "Start Director"}
-            </Button>
+        <div
+          className={
+            tab === "director"
+              ? "flex min-h-0 min-w-0 flex-1 flex-col"
+              : "hidden min-h-0 min-w-0 flex-1 flex-col"
+          }
+        >
+          {status?.running ? (
+            <DirectorTerminal key={`${boardId}:${agent}`} boardId={boardId} />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center font-mono">
+              <p className="text-[14px] font-medium uppercase tracking-[0.08em] text-fg">
+                {status?.paused ? "Director is paused" : "Director is stopped"}
+              </p>
+              <p className="max-w-[60ch] text-[13px] text-fg-muted">
+                {status?.paused
+                  ? `Resume the director (${agent}) to reconnect to its terminal here.`
+                  : `Start the director (${agent}) to attach to its terminal here.`}
+              </p>
+              <Button
+                size="sm"
+                variant="primary"
+                className="mt-1.5"
+                disabled={!status || busy}
+                onClick={onStart}
+              >
+                {status?.paused ? "Resume Director" : "Start Director"}
+              </Button>
+            </div>
+          )}
+        </div>
+        {tab === "terminal" && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <DirectorShellTerminal boardId={boardId} />
           </div>
         )}
       </div>
@@ -105,6 +124,22 @@ function DirectorTerminal({ boardId }: { boardId: number }) {
           kind="agent"
           mountTarget={host}
           wsPath={`/ws/boards/${boardId}/director`}
+        />
+      </div>
+    </div>
+  );
+}
+
+function DirectorShellTerminal({ boardId }: { boardId: number }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 bg-bg py-2 pr-2 pl-5">
+      <div ref={setHost} className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <PtyTerminal
+          sessionId={-boardId}
+          kind="shell"
+          mountTarget={host}
+          wsPath={`/ws/boards/${boardId}/shell`}
         />
       </div>
     </div>

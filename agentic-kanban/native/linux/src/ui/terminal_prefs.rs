@@ -72,6 +72,7 @@ impl StudioWindow {
         crate::theme::apply_accent(accent);
         crate::theme::apply_ui_font(&style.font_family);
         self.director.terminal.apply_style(&style);
+        self.director.shell.apply_style(&style);
         self.style_ticket_terminals(&style);
     }
 

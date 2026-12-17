@@ -53,12 +53,18 @@ func (m *Manager) AttachAgent(ctx context.Context, sess *db.Session, w http.Resp
 	return m.attachKind(sess, w, r, "agent", harnessID, command, workDir)
 }
 
+// shellCommand is the login shell (as recorded in /etc/passwd, falling back
+// to /bin/sh) used by session and board shells.
+func shellCommand() []string {
+	return []string{"sh", "-c", `s=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7); exec "${s:-/bin/sh}"`}
+}
+
 // AttachShell upgrades the request to a WebSocket and runs an interactive
 // shell in the session's sandbox, brokered alongside (and independent of)
 // the agent PTY. The user's login shell (as recorded in /etc/passwd, falling
 // back to /bin/sh) is used.
 func (m *Manager) AttachShell(ctx context.Context, sess *db.Session, w http.ResponseWriter, r *http.Request, workDir string) error {
-	return m.attachKind(sess, w, r, "shell", "", []string{"sh", "-c", `s=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7); exec "${s:-/bin/sh}"`}, workDir)
+	return m.attachKind(sess, w, r, "shell", "", shellCommand(), workDir)
 }
 
 func (m *Manager) attachKind(sess *db.Session, w http.ResponseWriter, r *http.Request, kind, harnessID string, command []string, workDir string) error {
