@@ -118,6 +118,14 @@ const (
 	operatorResumePrompt = "The kanban server restarted; carry on."
 )
 
+// Handover limits keep the fresh conversation's seed short when a resumed
+// Antigravity or OpenCode conversation reaches autocompact_tokens.
+const (
+	handoverMaxTurns  = 12
+	handoverTurnRunes = 1500
+	handoverMaxRunes  = 6000
+)
+
 func isServerPrompt(text string) bool {
 	for _, p := range []string{startPrompt, operatorStartPrompt, operatorResumePrompt} {
 		// Harnesses without a system-prompt flag get the skill body ahead of
@@ -350,12 +358,25 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		// PTYCommand's --settings. Kanban's bwrap still limits writes to .board/.
 		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
 		cmd = append(cmd, "--dangerously-skip-permissions")
-		if st.AgyConversationID != "" && harness.AgyConversation(st.AgyConversationID) != "" {
-			cmd = append(cmd, "--conversation", st.AgyConversationID)
-			if resume != "" {
-				cmd = append(cmd, "-i", resume)
+		if st.AgyConversationID != "" {
+			if path := harness.AgyConversation(st.AgyConversationID); path != "" {
+				if tokens, err := harness.AgyContextTokens(path); err == nil && tokens >= limits.AutocompactTokens {
+					summary := ""
+					if turns, err := harness.AgyTail(path, handoverMaxTurns); err == nil {
+						summary = transcriptHandover(turns)
+					}
+					// Antigravity has no resume-time context flag, so start a
+					// fresh conversation (found on disk again by findAgy) seeded
+					// with a handover from the old transcript.
+					st.AgyConversationID = ""
+					return commandPlan{argv: append(cmd, "-i", freshHandoverPrompt(brief, start, resume, summary))}, nil
+				}
+				cmd = append(cmd, "--conversation", st.AgyConversationID)
+				if resume != "" {
+					cmd = append(cmd, "-i", resume)
+				}
+				return commandPlan{argv: cmd}, nil
 			}
-			return commandPlan{argv: cmd}, nil
 		}
 		st.AgyConversationID = ""
 		return commandPlan{argv: append(cmd, "-i", brief+"\n\n"+start)}, nil
@@ -366,14 +387,27 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		// the fresh start and resumed after a restart. The id must start with
 		// "ses": OpenCode rejects anything else.
 		// See REGRESSIONS.md: "OpenCode director session tracking".
-		if st.OpencodeSessionID != "" && harness.OpencodeSession(st.OpencodeSessionID) != "" {
-			cmd = append(cmd, "--session", st.OpencodeSessionID)
-			if resume != "" {
-				cmd = append(cmd, "--prompt", resume)
+		if st.OpencodeSessionID != "" {
+			if path := harness.OpencodeSession(st.OpencodeSessionID); path != "" {
+				if tokens, err := harness.OpencodeContextTokens(path, st.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
+					summary := ""
+					if turns, err := harness.OpencodeTail(path, st.OpencodeSessionID, handoverMaxTurns); err == nil {
+						summary = transcriptHandover(turns)
+					}
+					// OpenCode has no resume-time context flag, so start a fresh
+					// session id seeded with a handover from the old transcript.
+					st.OpencodeSessionID = newOpencodeSessionID()
+					cmd = append(cmd, "--session", st.OpencodeSessionID)
+					return commandPlan{argv: append(cmd, "--prompt", freshHandoverPrompt(brief, start, resume, summary))}, nil
+				}
+				cmd = append(cmd, "--session", st.OpencodeSessionID)
+				if resume != "" {
+					cmd = append(cmd, "--prompt", resume)
+				}
+				return commandPlan{argv: cmd}, nil
 			}
-			return commandPlan{argv: cmd}, nil
 		}
-		st.OpencodeSessionID = "ses_" + strings.ReplaceAll(newUUID(), "-", "")
+		st.OpencodeSessionID = newOpencodeSessionID()
 		cmd = append(cmd, "--session", st.OpencodeSessionID)
 		return commandPlan{argv: append(cmd, "--prompt", brief+"\n\n"+start)}, nil
 	}
@@ -870,6 +904,77 @@ func (d *Director) save(boardID int64, st State) error {
 }
 
 func trimExt(name string) string { return name[:len(name)-len(filepath.Ext(name))] }
+
+// newOpencodeSessionID returns a fresh OpenCode session id, which must start
+// with "ses".
+func newOpencodeSessionID() string {
+	return "ses_" + strings.ReplaceAll(newUUID(), "-", "")
+}
+
+// freshHandoverPrompt seeds a fresh Antigravity or OpenCode conversation after
+// its predecessor reached autocompact_tokens. It carries the skill, start
+// prompt (and operator resume prompt, if any) plus a distilled handover from
+// the recent transcript.
+func freshHandoverPrompt(brief, start, resume, summary string) string {
+	var b strings.Builder
+	b.WriteString(brief)
+	b.WriteString("\n\n")
+	b.WriteString(start)
+	if resume != "" {
+		b.WriteString("\n\n")
+		b.WriteString(resume)
+	}
+	b.WriteString("\n\nThis is a fresh conversation seeded with a handover because the previous conversation reached its context limit. Continue the work from this handover; do not ask the user to repeat what is here.")
+	if summary != "" {
+		b.WriteString("\n\n")
+		b.WriteString(summary)
+	}
+	return b.String()
+}
+
+// transcriptHandover distills the most recent turns into a short text summary
+// for a fresh conversation, skipping the server's own startup prompts.
+func transcriptHandover(turns []harness.Turn) string {
+	var lines []string
+	for _, t := range turns {
+		text := strings.TrimSpace(t.Text)
+		if text == "" || isServerPrompt(text) {
+			continue
+		}
+		label := "User"
+		if t.Role == "assistant" {
+			label = "Assistant"
+		}
+		lines = append(lines, label+": "+clipRunes(text, handoverTurnRunes))
+	}
+	// Keep the newest lines that fit in the budget, then restore their order.
+	var kept []string
+	used := 0
+	for _, line := range slices.Backward(lines) {
+		cost := len([]rune(line))
+		if len(kept) > 0 {
+			cost += 2 // blank line between entries
+		}
+		if used+cost > handoverMaxRunes && len(kept) > 0 {
+			break
+		}
+		kept = append(kept, line)
+		used += cost
+	}
+	slices.Reverse(kept)
+	return strings.Join(kept, "\n\n")
+}
+
+func clipRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+}
 
 // newUUID returns a random version 4 UUID, the form Claude Code's
 // --session-id takes.

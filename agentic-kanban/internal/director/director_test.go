@@ -2,6 +2,7 @@ package director
 
 import (
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -87,8 +88,13 @@ func TestCommandAutocompactAgyOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("command: %v", err)
 	}
+	// agy has no --autocompact flag; the cap is enforced by a fresh-id
+	// handover at resume instead.
 	if slices.Contains(argv, "--autocompact") {
 		t.Errorf("unexpected --autocompact in agy argv: %v", argv)
+	}
+	if _, ok := flagValue(argv, "-i"); !ok {
+		t.Errorf("expected fresh agy start prompt via -i: %v", argv)
 	}
 }
 
@@ -550,6 +556,200 @@ func TestCommandResume(t *testing.T) {
 		gotPrompt, ok := flagValue(argv, "-i")
 		if !ok || gotPrompt != operatorResumePrompt {
 			t.Errorf("expected -i %q, got (%q, %v) in %v", operatorResumePrompt, gotPrompt, ok, argv)
+		}
+	})
+}
+
+func agyProtoField(num int, payload []byte) []byte {
+	out := binary.AppendUvarint(nil, uint64(num<<3|2))
+	out = binary.AppendUvarint(out, uint64(len(payload)))
+	return append(out, payload...)
+}
+
+func TestCommandResumeHandover(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	// OpenCode fixture.
+	openPath := harness.OpencodeDBPath()
+	if err := os.MkdirAll(filepath.Dir(openPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	openDB, err := sql.Open("sqlite", "file:"+openPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer openDB.Close()
+	for _, stmt := range []string{
+		`CREATE TABLE session_v2 (id text PRIMARY KEY)`,
+		`CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL, data text NOT NULL)`,
+		`CREATE TABLE session_part (message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL, type text NOT NULL, data text NOT NULL)`,
+	} {
+		if _, err := openDB.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeOpen := func(id, text string) {
+		t.Helper()
+		data, err := json.Marshal(map[string]string{"text": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openDB.Exec(`INSERT INTO session_v2 (id) VALUES (?)`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openDB.Exec(`INSERT INTO session_message VALUES (?, ?, 'user', 1, ?)`, id+"-m", id, string(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Antigravity fixture.
+	agyDir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
+	if err := os.MkdirAll(agyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeAgy := func(id, text string) {
+		t.Helper()
+		path := filepath.Join(agyDir, id+".db")
+		db, err := sql.Open("sqlite", "file:"+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL, step_payload blob NOT NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		user := agyProtoField(19, agyProtoField(2, []byte(text)))
+		if _, err := db.Exec(`INSERT INTO steps VALUES (0, 14, ?)`, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const marker = "recent handover marker"
+	large := marker + " " + strings.Repeat("x", 400000)
+	small := "small conversation"
+
+	capped := func(mode string) *board.Board {
+		return &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{Mode: mode, AutocompactTokens: board.MinAutocompactTokens},
+		}
+	}
+
+	d := New(Config{})
+
+	t.Run("under threshold opencode resumes old id", func(t *testing.T) {
+		const id = "ses_under"
+		writeOpen(id, small)
+		st := State{Agent: "opencode", OpencodeSessionID: id}
+		argv, err := d.command(harness.Get("opencode"), &st, capped(board.ModeInteractive), nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if st.OpencodeSessionID != id {
+			t.Errorf("saved id = %q, want %q", st.OpencodeSessionID, id)
+		}
+		if got, ok := flagValue(argv, "--session"); !ok || got != id {
+			t.Errorf("--session = (%q, %v), want %q in %v", got, ok, id, argv)
+		}
+		if slices.Contains(argv, "--prompt") {
+			t.Errorf("interactive resume should not pass --prompt: %v", argv)
+		}
+	})
+
+	t.Run("over threshold opencode starts fresh with handover", func(t *testing.T) {
+		const id = "ses_over"
+		writeOpen(id, large)
+		st := State{Agent: "opencode", OpencodeSessionID: id}
+		argv, err := d.command(harness.Get("opencode"), &st, capped(board.ModeInteractive), nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if st.OpencodeSessionID == id || !strings.HasPrefix(st.OpencodeSessionID, "ses_") {
+			t.Errorf("saved id = %q, want a fresh ses_ id", st.OpencodeSessionID)
+		}
+		if got, ok := flagValue(argv, "--session"); !ok || got != st.OpencodeSessionID {
+			t.Errorf("--session = (%q, %v), want fresh %q in %v", got, ok, st.OpencodeSessionID, argv)
+		}
+		if slices.Contains(argv, id) {
+			t.Errorf("old session id %q should not appear in argv: %v", id, argv)
+		}
+		got, ok := flagValue(argv, "--prompt")
+		if !ok || !strings.Contains(got, startPrompt) || !strings.Contains(got, marker) || !strings.Contains(got, "handover") {
+			t.Errorf("--prompt missing start prompt or handover marker: %q", got)
+		}
+	})
+
+	t.Run("over threshold operator opencode keeps resume prompt", func(t *testing.T) {
+		const id = "ses_over_op"
+		writeOpen(id, large)
+		st := State{Agent: "opencode", OpencodeSessionID: id}
+		argv, err := d.command(harness.Get("opencode"), &st, capped(board.ModeOperator), nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		got, ok := flagValue(argv, "--prompt")
+		if !ok || !strings.Contains(got, operatorStartPrompt) || !strings.Contains(got, operatorResumePrompt) || !strings.Contains(got, marker) {
+			t.Errorf("--prompt missing operator prompts or handover marker: %q", got)
+		}
+	})
+
+	t.Run("under threshold agy resumes old id", func(t *testing.T) {
+		const id = "agy-under"
+		writeAgy(id, small)
+		st := State{Agent: "agy", AgyConversationID: id}
+		argv, err := d.command(harness.Get("agy"), &st, capped(board.ModeInteractive), nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if st.AgyConversationID != id {
+			t.Errorf("saved id = %q, want %q", st.AgyConversationID, id)
+		}
+		if got, ok := flagValue(argv, "--conversation"); !ok || got != id {
+			t.Errorf("--conversation = (%q, %v), want %q in %v", got, ok, id, argv)
+		}
+		if slices.Contains(argv, "-i") {
+			t.Errorf("interactive agy resume should not pass -i: %v", argv)
+		}
+	})
+
+	t.Run("over threshold agy starts fresh with handover", func(t *testing.T) {
+		const id = "agy-over"
+		writeAgy(id, large)
+		st := State{Agent: "agy", AgyConversationID: id}
+		argv, err := d.command(harness.Get("agy"), &st, capped(board.ModeInteractive), nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if st.AgyConversationID != "" {
+			t.Errorf("saved id = %q, want cleared for findAgy to refill", st.AgyConversationID)
+		}
+		if slices.Contains(argv, "--conversation") || slices.Contains(argv, id) {
+			t.Errorf("over-threshold agy should not resume old id: %v", argv)
+		}
+		got, ok := flagValue(argv, "-i")
+		if !ok || !strings.Contains(got, startPrompt) || !strings.Contains(got, marker) || !strings.Contains(got, "handover") {
+			t.Errorf("-i missing start prompt or handover marker: %q", got)
+		}
+	})
+
+	t.Run("over threshold operator agy keeps resume prompt", func(t *testing.T) {
+		const id = "agy-over-op"
+		writeAgy(id, large)
+		st := State{Agent: "agy", AgyConversationID: id}
+		argv, err := d.command(harness.Get("agy"), &st, capped(board.ModeOperator), nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		if slices.Contains(argv, "--conversation") {
+			t.Errorf("over-threshold agy should not resume old id: %v", argv)
+		}
+		got, ok := flagValue(argv, "-i")
+		if !ok || !strings.Contains(got, operatorStartPrompt) || !strings.Contains(got, operatorResumePrompt) || !strings.Contains(got, marker) {
+			t.Errorf("-i missing operator prompts or handover marker: %q", got)
 		}
 	})
 }

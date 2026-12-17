@@ -41,6 +41,91 @@ func OpencodeSession(id string) string {
 	return path
 }
 
+// OpencodeContextTokens estimates the context size in tokens of an OpenCode
+// session: the total text length of its user and assistant messages divided by
+// four, as a floor. Tool calls and reasoning parts are left out, matching
+// OpencodeTail.
+func OpencodeContextTokens(path, sessionID string) (int, error) {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	rows, err := db.Query(`
+		SELECT id, type, data
+		FROM session_message
+		WHERE session_id = ? AND type IN ('user', 'assistant')`, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	assistantFallback := map[string]int{}
+	var assistantIDs []string
+	chars := 0
+	for rows.Next() {
+		var id, typ, data string
+		if err := rows.Scan(&id, &typ, &data); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		switch typ {
+		case "user":
+			chars += len(messageText(data))
+		case "assistant":
+			assistantFallback[id] = len(messageText(data))
+			assistantIDs = append(assistantIDs, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	partChars := map[string]int{}
+	partCount := map[string]int{}
+	rows, err = db.Query(`
+		SELECT p.message_id, p.data
+		FROM session_part p
+		JOIN session_message m ON m.id = p.message_id AND m.session_id = p.session_id
+		WHERE p.session_id = ? AND m.type = 'assistant' AND p.type = 'text'
+		ORDER BY p.message_id, p.ordinal`, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	for rows.Next() {
+		var id, data string
+		if err := rows.Scan(&id, &data); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		text := messageText(data)
+		if text == "" {
+			continue
+		}
+		if partCount[id] > 0 {
+			partChars[id] += 2 // OpencodeTail joins parts with a blank line.
+		}
+		partChars[id] += len(text)
+		partCount[id]++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	for _, id := range assistantIDs {
+		if partCount[id] > 0 {
+			chars += partChars[id]
+		} else {
+			chars += assistantFallback[id]
+		}
+	}
+	return chars / 4, nil
+}
+
 // OpencodeTail returns the last n user and assistant text messages of an
 // OpenCode session stored in path. Tool calls and reasoning parts are left
 // out.

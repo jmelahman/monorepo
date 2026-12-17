@@ -61,6 +61,10 @@ func TestOpencodeSessionAndTail(t *testing.T) {
 		t.Errorf("OpencodeSession(missing) = %q, want empty", got)
 	}
 
+	if tokens, err := OpencodeContextTokens(path, id); err != nil || tokens != 4 {
+		t.Errorf("OpencodeContextTokens = (%d, %v), want (4, nil)", tokens, err)
+	}
+
 	turns, err := OpencodeTail(path, id, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -102,5 +106,8 @@ func TestOpencodeSessionAndTail(t *testing.T) {
 	turns, err = OpencodeTail(path, id, 1)
 	if err != nil || len(turns) != 1 || turns[0].Text != "again" {
 		t.Fatalf("OpencodeTail(n=1) after tool-only messages = %+v, %v", turns, err)
+	}
+	if tokens, err := OpencodeContextTokens(path, id); err != nil || tokens != 4 {
+		t.Errorf("OpencodeContextTokens after tool-only messages = (%d, %v), want (4, nil)", tokens, err)
 	}
 }

@@ -68,9 +68,11 @@ type Director struct {
 	HarnessLimits map[string]int `json:"harness_limits,omitempty"`
 	// MaxJobsPerHour caps the jobs it submits in any hour.
 	MaxJobsPerHour int `json:"max_jobs_per_hour,omitempty"`
-	// AutocompactTokens sets Claude Code's --autocompact window size in tokens.
-	// Claude Code requires at least MinAutocompactTokens (100000); 0 uses
-	// DefaultAutocompactTokens (200000). Ignored by Antigravity.
+	// AutocompactTokens sets the director's context cap in tokens. Claude Code
+	// gets --autocompact; Antigravity and OpenCode start a fresh conversation
+	// with a handover from the recent transcript at resume once the estimate
+	// reaches it. Claude Code requires at least MinAutocompactTokens (100000);
+	// 0 uses DefaultAutocompactTokens (200000).
 	AutocompactTokens int `json:"autocompact_tokens,omitempty"`
 	// AllowedTools are Claude Code permission rules it may use without
 	// asking, on top of the kanban CLI and reading the project, such as

@@ -51,7 +51,7 @@ Boards with no repo, such as the error reports board, have no files.
 | `director.lean_context` | Trim the Claude director's fixed context: no MCP servers or claude.ai connectors, no bundled skills, no plugins enabled in the user/project Claude settings, and only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools. User/project settings stay loaded, so the model, env and permissions still apply. Default `true`; set `false` to restore Claude Code's normal configuration. Ignored by Antigravity and OpenCode. See [Budgets](/guide/director#budgets). |
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 | `director.auto_review` | Optional first-pass peer review before notifying the director: `{ "enabled", "for": ["opencode"], "reviewer": "opencode", "max_rounds": 2 }`. `enabled` defaults to `false`, `reviewer` to `"opencode"`, and `max_rounds` to `2`. See [Budgets](/guide/director#budgets). |
-| `director.autocompact_tokens` | Claude Code's `--autocompact` window in tokens. Default `200000`, minimum `100000`. Ignored by Antigravity and OpenCode. |
+| `director.autocompact_tokens` | Director context cap in tokens. Default `200000`, minimum `100000`. Claude Code gets native `--autocompact`; when a resumed Antigravity or OpenCode conversation's estimated size reaches the cap, the director starts a fresh conversation seeded with a short handover from the recent transcript and saves its new id. Checked on start/resume. See [Budgets](/guide/director#budgets). |
 
 A missing or zero budget takes its default. `kanban director status` prints the budgets in force.
 
