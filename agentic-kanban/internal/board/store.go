@@ -33,7 +33,7 @@ type Problem struct {
 // Init creates a board under root. It fails if one exists.
 func Init(root string, b Board) (*Store, error) {
 	b.Version = Version
-	if err := b.validate(); err != nil {
+	if err := b.validate(root); err != nil {
 		return nil, fmt.Errorf("board: %w", err)
 	}
 	s := &Store{root: root, now: time.Now}
@@ -85,7 +85,7 @@ func (s *Store) Board() (Board, error) {
 		}
 		return b, fmt.Errorf("board.json: %w", err)
 	}
-	if err := b.validate(); err != nil {
+	if err := b.validate(s.root); err != nil {
 		return b, fmt.Errorf("board.json: %w", err)
 	}
 	return b, nil
@@ -103,7 +103,7 @@ func (s *Store) UpdateDirector(fn func(*Director)) (Board, error) {
 			b.Director = &Director{}
 		}
 		fn(b.Director)
-		if err := b.validate(); err != nil {
+		if err := b.validate(s.root); err != nil {
 			return fmt.Errorf("board.json: %w", err)
 		}
 		if err := writeJSON(s.boardPath(), &b); err != nil {
@@ -284,7 +284,7 @@ func (s *Store) UpdateBoard(edit func(*Board) error) (Board, error) {
 		if err := edit(&b); err != nil {
 			return err
 		}
-		if err := b.validate(); err != nil {
+		if err := b.validate(s.root); err != nil {
 			return err
 		}
 		return writeJSON(s.boardPath(), &b)

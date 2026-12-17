@@ -19,9 +19,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/harness"
 )
 
 // Dir is the board's folder under a project root.
@@ -104,7 +109,26 @@ type Director struct {
 	// Forbid lists what the director may not do on its own: ActWorkers,
 	// ActJobs or ActLand. The user still may.
 	Forbid []string `json:"forbid,omitempty"`
+	// Staff are long-running specialist agents the board starts beside the
+	// director, such as a scout that scopes Ready tickets.
+	Staff []StaffAgent `json:"staff,omitempty"`
 }
+
+// StaffAgent configures one long-running staff agent beside the board's
+// director.
+type StaffAgent struct {
+	// Name identifies the staff agent in config and on the API and CLI. It
+	// uses lowercase letters, digits and dashes, starting with a letter or
+	// digit, such as "scout".
+	Name string `json:"name"`
+	// Harness is the agent CLI it runs, such as "claude", "agy" or "opencode".
+	Harness string `json:"harness"`
+	// BriefFile is the markdown brief that tells it how to do its job,
+	// relative to the board root, such as ".board/scout.md".
+	BriefFile string `json:"brief_file"`
+}
+
+var staffNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // AutoReview configures the first-pass peer review run when a worker finishes.
 type AutoReview struct {
@@ -380,7 +404,7 @@ var ErrNotFound = errors.New("ticket not found")
 // ErrNoBoard is returned when a project has no .board/board.json.
 var ErrNoBoard = errors.New("no board: run init first")
 
-func (b *Board) validate() error {
+func (b *Board) validate(root string) error {
 	if b.Version != Version {
 		return fmt.Errorf("version %d, want %d", b.Version, Version)
 	}
@@ -427,6 +451,43 @@ func (b *Board) validate() error {
 					return errors.New("director auto_review.for has empty harness name")
 				}
 			}
+		}
+		if err := validateStaff(root, b.Director.Staff); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateStaff(root string, staff []StaffAgent) error {
+	seen := map[string]bool{}
+	for i, s := range staff {
+		if !staffNameRE.MatchString(s.Name) {
+			return fmt.Errorf("director staff[%d] name %q must match %s", i, s.Name, staffNameRE)
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("director staff name %q twice", s.Name)
+		}
+		seen[s.Name] = true
+		if s.Harness == "" || !harness.IsKnown(s.Harness) {
+			return fmt.Errorf("director staff %q has unknown harness %q", s.Name, s.Harness)
+		}
+		if strings.TrimSpace(s.BriefFile) == "" {
+			return fmt.Errorf("director staff %q has empty brief_file", s.Name)
+		}
+		if filepath.IsAbs(s.BriefFile) {
+			return fmt.Errorf("director staff %q brief_file %q must be relative to the board root", s.Name, s.BriefFile)
+		}
+		clean := filepath.Clean(s.BriefFile)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("director staff %q brief_file %q must stay under the board root", s.Name, s.BriefFile)
+		}
+		fi, err := os.Stat(filepath.Join(root, clean))
+		if err != nil {
+			return fmt.Errorf("director staff %q brief_file %q: %w", s.Name, s.BriefFile, err)
+		}
+		if fi.IsDir() {
+			return fmt.Errorf("director staff %q brief_file %q is a directory", s.Name, s.BriefFile)
 		}
 	}
 	return nil

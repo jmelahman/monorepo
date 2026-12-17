@@ -2,6 +2,8 @@ package board
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -54,6 +56,89 @@ func TestLeanContextDefaultAndOverride(t *testing.T) {
 	b = &Board{Director: &Director{LeanContext: &on}}
 	if got := b.Limits().LeanContextEnabled(); !got {
 		t.Fatal("explicit lean_context true should be enabled")
+	}
+}
+
+func TestDirectorStaffValidation(t *testing.T) {
+	rootWithBrief := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		root := t.TempDir()
+		for rel, body := range files {
+			path := filepath.Join(root, rel)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+
+	validRoot := rootWithBrief(t, map[string]string{".board/scout.md": "# Scout\n"})
+	s, err := Init(validRoot, Board{
+		Name:    "Valid",
+		Columns: []string{"Backlog"},
+		Director: &Director{Staff: []StaffAgent{{
+			Name: "scout-1", Harness: "opencode", BriefFile: ".board/scout.md",
+		}}},
+	})
+	if err != nil {
+		t.Fatalf("Init valid staff: %v", err)
+	}
+	got, err := s.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Director.Staff) != 1 || got.Director.Staff[0].Name != "scout-1" ||
+		got.Director.Staff[0].Harness != "opencode" || got.Director.Staff[0].BriefFile != ".board/scout.md" {
+		t.Fatalf("staff = %+v", got.Director.Staff)
+	}
+
+	type staffCase struct {
+		name  string
+		staff []StaffAgent
+		root  string
+	}
+	cases := make([]staffCase, 0, 13)
+	cases = append(cases,
+		staffCase{"duplicate names", []StaffAgent{
+			{Name: "scout", Harness: "claude", BriefFile: ".board/scout.md"},
+			{Name: "scout", Harness: "opencode", BriefFile: ".board/scout.md"},
+		}, validRoot},
+		staffCase{"missing brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ".board/nope.md"}}, validRoot},
+		staffCase{"brief file is a directory", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ".board"}}, validRoot},
+		staffCase{"unknown harness", []StaffAgent{{Name: "scout", Harness: "codex", BriefFile: ".board/scout.md"}}, validRoot},
+		staffCase{"empty brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ""}}, validRoot},
+		staffCase{"absolute brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: filepath.Join(validRoot, ".board/scout.md")}}, validRoot},
+		staffCase{"escaping brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: "../outside.md"}}, validRoot},
+	)
+	for _, badName := range []string{"Scout", "-scout", "scout_1", "scout 1", "", "scout/1"} {
+		cases = append(cases, staffCase{"bad name " + badName, []StaffAgent{{Name: badName, Harness: "claude", BriefFile: ".board/scout.md"}}, validRoot})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Init(tc.root, Board{
+				Name:     "Bad",
+				Columns:  []string{"Backlog"},
+				Director: &Director{Staff: tc.staff},
+			}); err == nil {
+				t.Fatal("Init accepted invalid staff config")
+			}
+		})
+	}
+
+	// A hand-edited board.json with missing staff brief is rejected on Open.
+	badRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(badRoot, Dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"version":1,"name":"Bad","columns":["Backlog"],"director":{"staff":[{"name":"scout","harness":"claude","brief_file":".board/missing.md"}]}}`
+	if err := os.WriteFile(filepath.Join(badRoot, Dir, "board.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(badRoot); err == nil {
+		t.Fatal("Open accepted a missing staff brief_file")
 	}
 }
 
