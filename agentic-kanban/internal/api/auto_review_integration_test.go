@@ -599,3 +599,38 @@ printf 'LGTM\nlate verdict\n'
 		t.Fatalf("stale session.finished after harness switch: %v", events)
 	}
 }
+
+func TestAutoReviewConfiguredTimeout(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	const timeout = 750 * time.Millisecond
+	if _, err := a.fs.UpdateDirector(func(d *board.Director) {
+		d.AutoReview.Timeout = timeout
+	}); err != nil {
+		t.Fatalf("set auto_review.timeout: %v", err)
+	}
+	started := filepath.Join(a.e.dir, "review-started")
+	writeReviewerScript(t, `
+: > `+shellQuote(started)+`
+sleep 30
+printf 'LGTM\nlate verdict\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+	waitFor(t, 5*time.Second, "reviewer to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+	waitFor(t, 10*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	want := "reviewer timed out after " + timeout.String()
+	if notice := rec.Notices()[0]; !strings.Contains(notice, want) {
+		t.Fatalf("director notice = %q, want %q", notice, want)
+	}
+	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): error")
+	if !strings.Contains(note, want) {
+		t.Fatalf("auto-review note = %q, want %q", note, want)
+	}
+}

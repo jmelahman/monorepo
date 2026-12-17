@@ -267,13 +267,14 @@ A repo board also keeps its tickets as JSON in the repo's `.board/`, and the ser
       "enabled": true,
       "for": ["opencode"],
       "reviewer": "opencode",
-      "max_rounds": 2
+      "max_rounds": 2,
+      "timeout": "10m"
     }
   }
 }
 ```
 
-`enabled` defaults to `false`. `for` selects worker harnesses to review, `reviewer` picks the reviewer harness (default `"opencode"`, which runs `opencode run --archived`), and `max_rounds` defaults to `2`. See [Automatic peer review](/guide/director#budgets) for the full loop.
+`enabled` defaults to `false`. `for` selects worker harnesses to review, `reviewer` picks the reviewer harness (default `"opencode"`, which runs `opencode run --archived`), `max_rounds` defaults to `2`, and `timeout` (a Go duration string such as `"10m"`, maximum `"60m"`) defaults to `"10m"`. See [Automatic peer review](/guide/director#budgets) for the full loop.
 
 ### Automatic column moves
 

@@ -15,6 +15,8 @@
 package board
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -117,13 +119,76 @@ type AutoReview struct {
 	// MaxRounds caps review rounds, counting the first review. Empty or
 	// non-positive uses DefaultAutoReviewMaxRounds (2).
 	MaxRounds int `json:"max_rounds,omitempty"`
+	// Timeout bounds one reviewer run as a Go duration string such as "10m".
+	// Zero or negative uses DefaultAutoReviewTimeout (10m).
+	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
-// Auto-review defaults.
+// Auto-review defaults and limits.
 const (
 	DefaultAutoReviewReviewer  = "opencode"
 	DefaultAutoReviewMaxRounds = 2
+	DefaultAutoReviewTimeout   = 10 * time.Minute
+	MaxAutoReviewTimeout       = 60 * time.Minute
 )
+
+// UnmarshalJSON accepts timeout as a Go duration string such as "10m".
+func (a *AutoReview) UnmarshalJSON(data []byte) error {
+	type wire struct {
+		Enabled   bool            `json:"enabled,omitempty"`
+		For       []string        `json:"for,omitempty"`
+		Reviewer  string          `json:"reviewer,omitempty"`
+		MaxRounds int             `json:"max_rounds,omitempty"`
+		Timeout   json.RawMessage `json:"timeout,omitempty"`
+	}
+	var w wire
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return err
+	}
+	var timeout time.Duration
+	if len(w.Timeout) > 0 && string(w.Timeout) != "null" {
+		var s string
+		if err := json.Unmarshal(w.Timeout, &s); err != nil {
+			return fmt.Errorf("timeout must be a Go duration string such as \"10m\": %w", err)
+		}
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return fmt.Errorf("timeout: %w", err)
+		}
+		timeout = d
+	}
+	*a = AutoReview{
+		Enabled:   w.Enabled,
+		For:       w.For,
+		Reviewer:  w.Reviewer,
+		MaxRounds: w.MaxRounds,
+		Timeout:   timeout,
+	}
+	return nil
+}
+
+// MarshalJSON writes timeout as a Go duration string.
+func (a AutoReview) MarshalJSON() ([]byte, error) {
+	type wire struct {
+		Enabled   bool     `json:"enabled,omitempty"`
+		For       []string `json:"for,omitempty"`
+		Reviewer  string   `json:"reviewer,omitempty"`
+		MaxRounds int      `json:"max_rounds,omitempty"`
+		Timeout   string   `json:"timeout,omitempty"`
+	}
+	w := wire{
+		Enabled:   a.Enabled,
+		For:       a.For,
+		Reviewer:  a.Reviewer,
+		MaxRounds: a.MaxRounds,
+	}
+	if a.Timeout != 0 {
+		w.Timeout = a.Timeout.String()
+	}
+	return json.Marshal(w)
+}
 
 // AutoReviewSettings returns the board's auto-review settings with defaults
 // filled in.
@@ -137,6 +202,9 @@ func (d Director) AutoReviewSettings() AutoReview {
 	}
 	if a.MaxRounds <= 0 {
 		a.MaxRounds = DefaultAutoReviewMaxRounds
+	}
+	if a.Timeout <= 0 {
+		a.Timeout = DefaultAutoReviewTimeout
 	}
 	return a
 }
@@ -347,6 +415,12 @@ func (b *Board) validate() error {
 		if a := b.Director.AutoReview; a != nil {
 			if a.MaxRounds < 0 {
 				return fmt.Errorf("director auto_review.max_rounds must be >= 0, got %d", a.MaxRounds)
+			}
+			if a.Timeout < 0 {
+				return fmt.Errorf("director auto_review.timeout must be >= 0, got %s", a.Timeout)
+			}
+			if a.Timeout > MaxAutoReviewTimeout {
+				return fmt.Errorf("director auto_review.timeout must be at most %s, got %s", MaxAutoReviewTimeout, a.Timeout)
 			}
 			for _, id := range a.For {
 				if strings.TrimSpace(id) == "" {

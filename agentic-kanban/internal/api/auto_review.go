@@ -26,9 +26,6 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 )
 
-// autoReviewTimeout bounds one fresh-context reviewer run.
-const autoReviewTimeout = 5 * time.Minute
-
 // autoReviewState is the per-session auto-review bookkeeping: how many review
 // rounds the current work cycle has used, the review running now (if any), and
 // whether a final outcome was already delivered for this work cycle.
@@ -50,6 +47,7 @@ type autoReviewRun struct {
 	round     int
 	maxRounds int
 	reviewer  string
+	timeout   time.Duration
 	branch    string
 	head      string
 	ctx       context.Context
@@ -177,6 +175,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 		round:     round,
 		maxRounds: settings.MaxRounds,
 		reviewer:  settings.Reviewer,
+		timeout:   settings.Timeout,
 		branch:    sess.BranchName,
 		head:      head,
 		ctx:       runCtx,
@@ -246,7 +245,11 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 	if run.cancel != nil {
 		defer run.cancel()
 	}
-	ctx, cancel := context.WithTimeout(run.ctx, autoReviewTimeout)
+	timeout := run.timeout
+	if timeout <= 0 {
+		timeout = board.DefaultAutoReviewTimeout
+	}
+	ctx, cancel := context.WithTimeout(run.ctx, timeout)
 	defer cancel()
 
 	ticket, err := h.store.GetTicket(ctx, run.ticketID)
@@ -303,7 +306,7 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			msg = fmt.Sprintf("reviewer timed out after %s", autoReviewTimeout)
+			msg = fmt.Sprintf("reviewer timed out after %s", timeout)
 		}
 		h.finishAutoReview(run, autoReviewErrorOutcome(run, msg))
 		return

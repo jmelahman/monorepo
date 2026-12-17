@@ -89,7 +89,8 @@ The director's mode and limits live in `board.json`:
       "enabled": true,
       "for": ["opencode"],
       "reviewer": "opencode",
-      "max_rounds": 2
+      "max_rounds": 2,
+      "timeout": "10m"
     },
     "forbid": ["land"]
   }
@@ -111,6 +112,7 @@ The director's mode and limits live in `board.json`:
   - `for` lists the worker harnesses to auto-review, such as `["opencode"]`.
   - `reviewer` (default `"opencode"`) is the harness run as a fresh-context headless reviewer. For `opencode` the server runs `opencode run --archived` with the ticket body, notes, and `git diff <base>...<branch>` on stdin.
   - `max_rounds` (default `2`) caps review rounds, counting the first review.
+  - `timeout` (default `"10m"`, maximum `"60m"`) bounds one reviewer run as a Go duration string such as `"10m"` or `"2m30s"`.
 
   When a matching worker reports `finished` and its branch has commits ahead of the base branch, the ticket stays in Doing and the session shows as `reviewing` in the queue, usage dropdown, and session activity while a fresh-context reviewer runs in a read-only sandbox. The intermediate `session.finished` event and director notice are suppressed while the reviewer runs. `LGTM` records an `Auto-review (round N): LGTM ...` note on the ticket, moves it to Review (respecting `auto_columns`), and then emits `session.finished` and the director notice `[kanban] session N (slug) finished (auto-review LGTM): ...`. `CHANGES NEEDED` feeds the findings back into the worker session for another round without waking the director, keeping the ticket in Doing. Once `max_rounds` is reached, or if the reviewer errors or times out, the findings or error are recorded and the director is notified with `finished (auto-review needs attention after N rounds): ...`. Stopping, restarting, deleting, switching the session's harness, or a new `working` report cancels an in-flight review. Duplicate `finished` hooks while awaiting a fix or after a settled outcome for the same commit are ignored. Review state is kept in memory: a server restart during a review drops it, so the director gets no notice for that finish (the ticket stays in Review, or in Doing if the review had not settled yet). Reviewer output has terminal escapes and opencode's leading `> <agent> · <model>` header stripped before parsing, notes, notices, and worker feedback. `auto_review` does not replace `review_required_for`: final director sign-off still needs a `Review:` note before landing.
 - `forbid` lists what the director may not do on its own: `"workers"` (start, stop or restart worker sessions), `"jobs"` (submit jobs or run labs), `"land"` (land tickets). Its calls get 403 naming the setting; yours aren't affected.

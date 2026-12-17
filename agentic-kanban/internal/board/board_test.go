@@ -1,26 +1,34 @@
 package board
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
 
 func TestAutoReviewSettingsDefaults(t *testing.T) {
 	var none Director
 	got := none.AutoReviewSettings()
-	if got.Enabled || got.Reviewer != DefaultAutoReviewReviewer || got.MaxRounds != DefaultAutoReviewMaxRounds {
+	if got.Enabled || got.Reviewer != DefaultAutoReviewReviewer || got.MaxRounds != DefaultAutoReviewMaxRounds || got.Timeout != DefaultAutoReviewTimeout {
 		t.Fatalf("zero settings = %+v", got)
 	}
 
 	d := Director{AutoReview: &AutoReview{Enabled: true, For: []string{"opencode"}}}
 	got = d.AutoReviewSettings()
-	if !got.Enabled || got.Reviewer != DefaultAutoReviewReviewer || got.MaxRounds != DefaultAutoReviewMaxRounds {
+	if !got.Enabled || got.Reviewer != DefaultAutoReviewReviewer || got.MaxRounds != DefaultAutoReviewMaxRounds || got.Timeout != DefaultAutoReviewTimeout {
 		t.Fatalf("defaults = %+v", got)
+	}
+	negative := Director{AutoReview: &AutoReview{Timeout: -time.Minute}}
+	if got := negative.AutoReviewSettings(); got.Timeout != DefaultAutoReviewTimeout {
+		t.Fatalf("negative timeout should default, got %s", got.Timeout)
 	}
 	if !got.ShouldAutoReview("opencode") || got.ShouldAutoReview("claude") {
 		t.Fatalf("ShouldAutoReview mismatch for %+v", got)
 	}
 
-	custom := Director{AutoReview: &AutoReview{Enabled: true, For: []string{"claude"}, Reviewer: "claude", MaxRounds: 3}}
+	custom := Director{AutoReview: &AutoReview{Enabled: true, For: []string{"claude"}, Reviewer: "claude", MaxRounds: 3, Timeout: 2 * time.Minute}}
 	got = custom.AutoReviewSettings()
-	if got.Reviewer != "claude" || got.MaxRounds != 3 || !got.ShouldAutoReview("claude") {
+	if got.Reviewer != "claude" || got.MaxRounds != 3 || got.Timeout != 2*time.Minute || !got.ShouldAutoReview("claude") {
 		t.Fatalf("custom settings = %+v", got)
 	}
 
@@ -63,5 +71,46 @@ func TestAutoReviewValidation(t *testing.T) {
 		Director: &Director{AutoReview: &AutoReview{Enabled: true, For: []string{""}}},
 	}); err == nil {
 		t.Fatal("empty auto_review.for entry should fail validation")
+	}
+	if _, err := Init(t.TempDir(), Board{
+		Name:     "Bad",
+		Columns:  []string{"Backlog"},
+		Director: &Director{AutoReview: &AutoReview{Enabled: true, Timeout: -time.Minute}},
+	}); err == nil {
+		t.Fatal("negative auto_review.timeout should fail validation")
+	}
+	if _, err := Init(t.TempDir(), Board{
+		Name:     "Bad",
+		Columns:  []string{"Backlog"},
+		Director: &Director{AutoReview: &AutoReview{Enabled: true, Timeout: MaxAutoReviewTimeout + time.Second}},
+	}); err == nil {
+		t.Fatal("auto_review.timeout over cap should fail validation")
+	}
+	if _, err := Init(t.TempDir(), Board{
+		Name:     "OK",
+		Columns:  []string{"Backlog"},
+		Director: &Director{AutoReview: &AutoReview{Enabled: true, Timeout: MaxAutoReviewTimeout}},
+	}); err != nil {
+		t.Fatalf("auto_review.timeout at cap should validate: %v", err)
+	}
+}
+
+func TestAutoReviewTimeoutJSON(t *testing.T) {
+	var a AutoReview
+	if err := json.Unmarshal([]byte(`{"enabled":true,"timeout":"2m30s"}`), &a); err != nil {
+		t.Fatalf("unmarshal timeout string: %v", err)
+	}
+	if a.Timeout != 2*time.Minute+30*time.Second {
+		t.Fatalf("timeout = %s, want 2m30s", a.Timeout)
+	}
+	out, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != `{"enabled":true,"timeout":"2m30s"}` {
+		t.Fatalf("marshal = %s", out)
+	}
+	if err := json.Unmarshal([]byte(`{"timeout":"nope"}`), &a); err == nil {
+		t.Fatal("invalid duration string should fail")
 	}
 }
