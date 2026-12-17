@@ -24,6 +24,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	gh "github.com/jmelahman/kanban/internal/github"
 	"github.com/jmelahman/kanban/internal/harness"
@@ -59,21 +60,23 @@ type handlers struct {
 	reviewMu    sync.Mutex
 	autoReviews map[int64]*autoReviewState
 
-	store     *db.Store
-	sessions  *session.Manager
-	hooks     *hooks.Runner
-	config    *config.Config
-	tasks     *tasks.Runner
-	bus       *EventBus
-	build     BuildInfo
-	reporter  *errreport.Reporter
-	push      *push.Service
-	jobs      *jobs.Queue
-	director  *director.Director
-	deployCfg *DeployConfig
-	feed      *activity.Feed
-	kick      func(boardID int64)
-	sync      func(ctx context.Context, boardID int64) error
+	store       *db.Store
+	sessions    *session.Manager
+	hooks       *hooks.Runner
+	config      *config.Config
+	tasks       *tasks.Runner
+	bus         *EventBus
+	build       BuildInfo
+	reporter    *errreport.Reporter
+	push        *push.Service
+	jobs        *jobs.Queue
+	director    *director.Director
+	deployCfg   *DeployConfig
+	feed        *activity.Feed
+	kick        func(boardID int64)
+	sync        func(ctx context.Context, boardID int64) error
+	forgetBoard func(ctx context.Context, boardID int64) error
+	reboard     func(ctx context.Context, board *db.Board) error
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +185,7 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	oldRoot := filesync.Root(board)
 	req, err := decodeBody[updateBoardReq](r)
 	if err != nil {
 		h.httpError(w, err, 400)
@@ -241,6 +245,11 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	if filesync.Root(board) != oldRoot && h.reboard != nil {
+		if err := h.reboard(r.Context(), board); err != nil {
+			log.Printf("update board %d: reboard: %v", id, err)
+		}
+	}
 	writeJSON(w, 200, board)
 }
 
@@ -286,6 +295,11 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DeleteBoard(r.Context(), id); err != nil {
 		h.httpError(w, err, 500)
 		return
+	}
+	if h.forgetBoard != nil {
+		if err := h.forgetBoard(r.Context(), id); err != nil {
+			log.Printf("delete board %d: forget in filesync: %v", id, err)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1130,7 +1144,16 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	if sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError {
+		// A late hook must not resurrect a session whose sandbox is gone.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := h.store.UpdateSessionStatus(r.Context(), id, req.Status); err != nil {
+		if errors.Is(err, db.ErrSessionInactive) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		h.httpError(w, err, 500)
 		return
 	}

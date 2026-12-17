@@ -200,10 +200,36 @@ func (m *Manager) SetFailureNotifier(fn func(sessionID int64)) { m.onFailure = f
 
 // failed records a start failure on the row and tells the notifier.
 func (m *Manager) failed(ctx context.Context, sessionID int64) {
-	_ = m.store.UpdateSessionStatus(ctx, sessionID, db.SessionStatusError)
+	_ = m.store.MarkSessionError(ctx, sessionID)
 	if m.onFailure != nil {
 		m.onFailure(sessionID)
 	}
+}
+
+// StopSessionForTicket stops the session attached to ticketID, if any.
+func (m *Manager) StopSessionForTicket(ctx context.Context, ticketID int64) error {
+	sess, err := m.store.GetSessionByTicket(ctx, ticketID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return m.Stop(ctx, sess.ID)
+}
+
+// DestroySessionForTicket tears down the session attached to ticketID, if
+// any: stops its processes, removes its worktree and branch, and deletes the
+// row.
+func (m *Manager) DestroySessionForTicket(ctx context.Context, ticketID int64) error {
+	sess, err := m.store.GetSessionByTicket(ctx, ticketID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return m.Destroy(ctx, sess.ID)
 }
 
 // SetAPIBase configures the URL sessions use to call back into the kanban

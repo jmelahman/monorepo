@@ -64,6 +64,25 @@ is internal and kept out of the published `docs/` site.
   holder never matches a live sandbox, so Reconcile marks it stopped.
 - Keep reconciliation off hot polled reads (`/state`, summaries).
 
+### Late hook status must not resurrect a stopped session
+
+- Hook/activity status writes (`UpdateSessionStatus`) apply only while the
+  row is not `stopped`/`error`; a late Stop/Notification hook after `Stop`
+  must be a 204 no-op with no events, push, hooks or auto-moves. Manager-owned
+  failures use `MarkSessionError` instead.
+- Tests that seed a session via `seedSession` start with a `stopped` row;
+  set the status through `UpsertSession`/`UpdateSessionLifecycle` when the
+  test needs an active session, not `PATCH /status`.
+
+### Filesync watches a board's current root, not its first one
+
+- Board update of `repo_path`/`project_dir` must call `Syncer.Reboard` and
+  board delete must call `Syncer.ForgetBoard` (wired through `api.Deps`).
+  Otherwise the old watcher runs forever, edits keep going to the old
+  checkout, and a deleted board produces foreign-key errors.
+- Watchers use a per-board context derived from `Run`'s context; detach
+  cancels it and waits for any in-flight `Sync` before adopting a new root.
+
 ### Closing a PTY broker doesn't end its process
 
 - Closing the PTY only sends SIGHUP, which an agent can ignore. Replacing a

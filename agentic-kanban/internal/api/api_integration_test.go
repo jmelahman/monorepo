@@ -416,8 +416,9 @@ func TestSessionSummary(t *testing.T) {
 		for i, st := range statuses {
 			tk := e.seedTicket(board, fmt.Sprintf("summary-%d", i))
 			sess := e.seedSession(tk)
-			if err := e.store.UpdateSessionStatus(context.Background(), sess.ID, st); err != nil {
-				t.Fatalf("UpdateSessionStatus[%d]: %v", i, err)
+			sess.Status = st
+			if err := e.store.UpsertSession(context.Background(), sess); err != nil {
+				t.Fatalf("UpsertSession[%d]: %v", i, err)
 			}
 		}
 		resp := e.get("/api/sessions/summary")
@@ -775,7 +776,8 @@ func TestSessions(t *testing.T) {
 		// no agent attached a switch is just a DB write.
 		other := e.seedTicket(board, "HarnessNoAgent")
 		sess := e.seedSession(other)
-		if err := e.store.UpdateSessionStatus(context.Background(), sess.ID, db.SessionStatusWorking); err != nil {
+		sess.Status = db.SessionStatusWorking
+		if err := e.store.UpsertSession(context.Background(), sess); err != nil {
 			t.Fatal(err)
 		}
 		resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sess.ID), map[string]any{"harness": "agy"})

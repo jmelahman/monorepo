@@ -2,6 +2,7 @@ package filesync
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 // recorder is a real Publisher that keeps the event types it saw.
@@ -66,7 +69,11 @@ func newFixture(t *testing.T) *fixture {
 
 // start runs a Syncer until the test ends.
 func (f *fixture) start() *Syncer {
-	opts := Options{}
+	f.t.Helper()
+	return f.startWithOptions(Options{})
+}
+
+func (f *fixture) startWithOptions(opts Options) *Syncer {
 	f.t.Helper()
 	opts.Settle = 20 * time.Millisecond
 	s := New(f.db, f.rec, opts)
@@ -562,4 +569,139 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 		b, err := fs.Board()
 		return err == nil && slices.Contains(b.Columns, "Parked")
 	})
+}
+
+func TestFileDeleteAndArchiveTearDownSessions(t *testing.T) {
+	f := newFixture(t)
+	archived := f.newTicket("Archive me", "archive-me", "Backlog")
+	removed := f.newTicket("Delete me", "delete-me", "Backlog")
+	mgr := session.NewManager(f.db, hooks.NewRunner(f.db))
+	container := "sbx-test"
+	for _, tk := range []db.Ticket{archived, removed} {
+		wt := t.TempDir()
+		sess := &db.Session{
+			TicketID: tk.ID, WorktreePath: wt, BranchName: "kanban/demo/" + tk.Slug,
+			Status: db.SessionStatusWorking, ContainerID: &container,
+		}
+		if err := f.db.UpsertSession(context.Background(), sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.startWithOptions(Options{Sessions: mgr})
+	fs := f.files()
+	f.eventually("both ticket files", func() bool {
+		_, errA := fs.Get("archive-me")
+		_, errB := fs.Get("delete-me")
+		return errA == nil && errB == nil
+	})
+
+	if _, err := fs.Update("archive-me", "agent", func(t *board.Ticket) error {
+		t.Archived = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the archive stops its session", func() bool {
+		sess, err := f.db.GetSessionByTicket(context.Background(), archived.ID)
+		return err == nil && sess.Status == db.SessionStatusStopped && (sess.ContainerID == nil || *sess.ContainerID == "")
+	})
+
+	if err := fs.Remove("delete-me"); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the delete destroys its session", func() bool {
+		_, err := f.db.GetSessionByTicket(context.Background(), removed.ID)
+		return errors.Is(err, db.ErrNotFound)
+	})
+}
+
+func TestReboardMovesWatcherToTheNewRoot(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Mover", "mover", "Backlog")
+	s := f.start()
+	oldFS := f.files()
+	f.eventually("the old ticket file", func() bool {
+		_, err := oldFS.Get("mover")
+		return err == nil
+	})
+	s.mu.Lock()
+	oldBoard := s.boards[f.board.ID]
+	s.mu.Unlock()
+
+	newRoot := t.TempDir()
+	updated := *f.board
+	updated.RepoPath = newRoot
+	if err := f.db.UpdateBoard(context.Background(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reboard(context.Background(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-oldBoard.watchDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old watcher did not stop after Reboard")
+	}
+	newFS, err := board.Open(newRoot)
+	if err != nil {
+		t.Fatalf("new root has no board: %v", err)
+	}
+	f.eventually("the ticket in the new files", func() bool {
+		_, err := newFS.Get("mover")
+		return err == nil
+	})
+
+	if _, err := oldFS.Update("mover", "agent", func(t *board.Ticket) error {
+		t.Title = "Old root edit"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if tk, ok := f.dbTicket("mover"); !ok || tk.Title == "Old root edit" {
+		t.Errorf("old root edit reached the database: %+v, %v", tk, ok)
+	}
+
+	if _, err := newFS.Update("mover", "agent", func(t *board.Ticket) error {
+		t.Title = "New root edit"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the new root edit in the database", func() bool {
+		tk, ok := f.dbTicket("mover")
+		return ok && tk.Title == "New root edit"
+	})
+}
+
+func TestForgetBoardStopsItsWatcher(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Gone", "gone", "Backlog")
+	s := f.start()
+	fs := f.files()
+	f.eventually("the ticket file", func() bool {
+		_, err := fs.Get("gone")
+		return err == nil
+	})
+	s.mu.Lock()
+	fb := s.boards[f.board.ID]
+	s.mu.Unlock()
+
+	if err := f.db.DeleteBoard(context.Background(), f.board.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetBoard(context.Background(), f.board.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-fb.watchDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher did not stop after ForgetBoard")
+	}
+	s.mu.Lock()
+	_, still := s.boards[f.board.ID]
+	s.mu.Unlock()
+	if still {
+		t.Error("forgotten board is still in the syncer")
+	}
 }

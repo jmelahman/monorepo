@@ -128,6 +128,10 @@ func TestSessionStatusPush(t *testing.T) {
 		}
 	}
 	sess := e.seedSession(e.seedTicket(e.seedBoard("Push"), "Fix login"))
+	sess.Status = db.SessionStatusIdle
+	if err := e.store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
 	path := fmt.Sprintf("/api/sessions/%d/status", sess.ID)
 	report := func(status string) {
 		t.Helper()

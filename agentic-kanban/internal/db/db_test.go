@@ -493,3 +493,65 @@ func TestDeleteColumnMovesTickets(t *testing.T) {
 		t.Errorf("columns left = %d, want 4", len(left))
 	}
 }
+
+func TestUpdateSessionStatusRejectsStoppedAndError(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+
+	b := &db.Board{Name: "Status", Slug: "status", BaseBranch: "main", RepoPath: "/tmp/x"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := func(status string) *db.Session {
+		t.Helper()
+		tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: status, Slug: status}
+		if err := store.CreateTicket(ctx, tk); err != nil {
+			t.Fatal(err)
+		}
+		sess := &db.Session{TicketID: tk.ID, WorktreePath: "/tmp/wt-" + status, Status: status}
+		if err := store.UpsertSession(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+
+	for _, status := range []string{db.SessionStatusStopped, db.SessionStatusError} {
+		sess := session(status)
+		if err := store.UpdateSessionStatus(ctx, sess.ID, db.SessionStatusWorking); !errors.Is(err, db.ErrSessionInactive) {
+			t.Errorf("%s -> working error = %v; want ErrSessionInactive", status, err)
+		}
+		got, err := store.GetSession(ctx, sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != status {
+			t.Errorf("%s became %q; want unchanged", status, got.Status)
+		}
+	}
+	active := session(db.SessionStatusIdle)
+	if err := store.UpdateSessionStatus(ctx, active.ID, db.SessionStatusWorking); err != nil {
+		t.Fatalf("idle -> working: %v", err)
+	}
+	if got, _ := store.GetSession(ctx, active.ID); got.Status != db.SessionStatusWorking {
+		t.Errorf("active status = %q, want working", got.Status)
+	}
+	if err := store.UpdateSessionStatus(ctx, 9999, db.SessionStatusWorking); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("unknown session error = %v; want ErrNotFound", err)
+	}
+
+	failed := session(db.SessionStatusStopped)
+	if err := store.MarkSessionError(ctx, failed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.GetSession(ctx, failed.ID); got.Status != db.SessionStatusError {
+		t.Errorf("failed start status = %q, want error", got.Status)
+	}
+}

@@ -76,7 +76,7 @@ func TestWaitDirectorsKeepTheirOwnCursors(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &db.Session{TicketID: tk.ID, WorktreePath: filepath.Join(env.Dir, "wt", name, "work"),
-			BranchName: "kanban/test/" + b.Slug, Status: db.SessionStatusStopped}
+			BranchName: "kanban/test/" + b.Slug, Status: db.SessionStatusIdle}
 		if err := env.Store.UpsertSession(ctx, s); err != nil {
 			t.Fatal(err)
 		}

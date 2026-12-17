@@ -83,10 +83,10 @@ func (a *autoBoard) session(t *testing.T, status string) *db.Session {
 	t.Helper()
 	sess := a.e.seedSession(a.tk)
 	mustGit(t, a.e.repoPath, "branch", sess.BranchName, "main")
-	if err := a.e.store.UpdateSessionStatus(t.Context(), sess.ID, status); err != nil {
+	sess.Status = status
+	if err := a.e.store.UpsertSession(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}
-	sess.Status = status
 	return sess
 }
 

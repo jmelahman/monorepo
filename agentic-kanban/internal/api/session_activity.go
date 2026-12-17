@@ -78,6 +78,11 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	if err != nil {
 		return http.StatusNotFound, err
 	}
+	if sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError {
+		// A late hook must not resurrect a session whose sandbox is gone,
+		// nor emit finished/waiting events or notifications for it.
+		return http.StatusOK, nil
+	}
 	// agy's Stop hook fires when the agent's turn ends even while a background
 	// task is still running. Keep the worker working (and the ticket in Doing)
 	// until the task settles and a later Stop hook reports finished, or the
@@ -87,12 +92,6 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	deferred := req.State == "finished" && h.agyBackgroundTasksRunning(sess.ID)
 	if deferred {
 		req.State = "working"
-	}
-	// Any explicit activity report supersedes a pending deferred finish; a
-	// deferred report installs a fresh one below.
-	h.cancelDeferredFinish(id)
-	if req.State == "working" {
-		h.cancelAutoReviewForWorking(id)
 	}
 
 	var (
@@ -115,7 +114,16 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	}
 
 	if err := h.store.UpdateSessionStatus(ctx, id, dbStatus); err != nil {
+		if errors.Is(err, db.ErrSessionInactive) {
+			return http.StatusOK, nil
+		}
 		return http.StatusInternalServerError, err
+	}
+	// Any explicit activity report supersedes a pending deferred finish; a
+	// deferred report installs a fresh one below.
+	h.cancelDeferredFinish(id)
+	if req.State == "working" {
+		h.cancelAutoReviewForWorking(id)
 	}
 	if deferred {
 		h.deferSessionFinishLocked(id, deferredSummary)

@@ -591,8 +591,45 @@ func (s *Store) UpsertSession(ctx context.Context, sess *Session) error {
 	return err
 }
 
+// ErrSessionInactive is returned by UpdateSessionStatus when the row exists
+// but is already stopped or errored, so a late hook can't resurrect it.
+var ErrSessionInactive = errors.New("session is stopped or errored")
+
+// UpdateSessionStatus reports hook-driven activity (working, idle,
+// awaiting_perm) for a session. It refuses to change a stopped or errored
+// row: a late hook or activity report landing after Stop must not make a
+// session with no sandbox look active again.
+// See REGRESSIONS.md: "Late hook status must not resurrect a stopped session".
 func (s *Store) UpdateSessionStatus(ctx context.Context, id int64, status string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET status=? WHERE id=?`, status, id)
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET status=? WHERE id=? AND status NOT IN (?, ?)`,
+		status, id, SessionStatusStopped, SessionStatusError,
+	)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	var one int
+	err = s.db.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id=?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return ErrSessionInactive
+}
+
+// MarkSessionError records a manager-owned start failure, including from a
+// stopped row (sessions are created stopped before Start brings them up).
+func (s *Store) MarkSessionError(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET status=? WHERE id=?`, SessionStatusError, id)
 	return err
 }
 

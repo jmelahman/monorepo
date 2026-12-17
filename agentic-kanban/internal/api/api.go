@@ -46,6 +46,11 @@ type Deps struct {
 	// Sync carries a board's files to the database now, for a lookup that
 	// can't wait for the syncer's next pass; nil skips it.
 	Sync func(ctx context.Context, boardID int64) error
+	// ForgetBoard stops watching a deleted board; nil skips it.
+	ForgetBoard func(ctx context.Context, boardID int64) error
+	// Reboard re-roots a board whose repo/project directory changed; nil
+	// skips it.
+	Reboard func(ctx context.Context, board *db.Board) error
 }
 
 // NewMux assembles the HTTP routes and embedded frontend.
@@ -73,21 +78,23 @@ func NewMux(d Deps) http.Handler {
 	}
 
 	h := &handlers{
-		push:      pushSvc,
-		store:     d.Store,
-		sessions:  d.Sessions,
-		hooks:     d.Hooks,
-		config:    d.Config,
-		tasks:     taskRunner,
-		bus:       bus,
-		build:     d.Build,
-		reporter:  d.Reporter,
-		jobs:      d.Jobs,
-		director:  d.Director,
-		deployCfg: d.Deploy,
-		feed:      activity.New(),
-		kick:      d.Kick,
-		sync:      d.Sync,
+		push:        pushSvc,
+		store:       d.Store,
+		sessions:    d.Sessions,
+		hooks:       d.Hooks,
+		config:      d.Config,
+		tasks:       taskRunner,
+		bus:         bus,
+		build:       d.Build,
+		reporter:    d.Reporter,
+		jobs:        d.Jobs,
+		director:    d.Director,
+		deployCfg:   d.Deploy,
+		feed:        activity.New(),
+		kick:        d.Kick,
+		sync:        d.Sync,
+		forgetBoard: d.ForgetBoard,
+		reboard:     d.Reboard,
 	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {

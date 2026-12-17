@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -80,6 +81,10 @@ func TestSessionFinishedNoticeUsesRenderedOpenCodeLine(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("OpenCode Notice")
 	sess := e.seedSession(e.seedTicket(b, "Readable notice"))
+	sess.Status = db.SessionStatusIdle
+	if err := e.store.UpsertSession(context.Background(), sess); err != nil {
+		t.Fatal(err)
+	}
 
 	raw, err := filepath.Abs("../vtscreen/testdata/opencode-home.raw")
 	if err != nil {

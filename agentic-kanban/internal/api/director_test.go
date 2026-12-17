@@ -1,17 +1,24 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/db"
 )
 
 func TestWaitWakesWhenAWorkerGoesIdle(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Waits")
 	sess := e.seedSession(e.seedTicket(b, "Do it"))
+	sess.Status = db.SessionStatusIdle
+	if err := e.store.UpsertSession(context.Background(), sess); err != nil {
+		t.Fatal(err)
+	}
 
 	// A wait with nothing to report times out empty.
 	resp := e.get(fmt.Sprintf("/api/boards/%d/wait?consumer=d&timeout=50ms", b.ID))

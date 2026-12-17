@@ -28,6 +28,14 @@ import (
 // from the web UI.
 const Actor = "kanban"
 
+// SessionLifecycle is the session teardown the syncer runs when a ticket
+// disappears or is archived in the files, so workers don't keep running
+// against a deleted or archived ticket.
+type SessionLifecycle interface {
+	StopSessionForTicket(ctx context.Context, ticketID int64) error
+	DestroySessionForTicket(ctx context.Context, ticketID int64) error
+}
+
 // Options tune a Syncer. The zero value is usable.
 type Options struct {
 	// Settle is how long a board must be quiet before it is synced.
@@ -38,6 +46,9 @@ type Options struct {
 	// been quiet for CommitAfter, to record them in git.
 	Commit      func(ctx context.Context, root string) error
 	CommitAfter time.Duration
+	// Sessions tears down the session attached to a ticket when the files
+	// delete or archive it. Nil skips session teardown.
+	Sessions SessionLifecycle
 }
 
 // Syncer mirrors repo boards between the database and their files.
@@ -49,6 +60,11 @@ type Syncer struct {
 	mu     sync.Mutex
 	boards map[int64]*fileBoard
 	kicks  chan int64
+
+	// lifecycleMu serializes scan/adopt with ForgetBoard/Reboard and guards
+	// runCtx, the per-board watchers' parent context.
+	lifecycleMu sync.Mutex
+	runCtx      context.Context
 }
 
 type fileBoard struct {
@@ -69,6 +85,10 @@ type fileBoard struct {
 	// seen counts each ticket's history and notes already reported as
 	// activity. nil until the first report, which reports nothing.
 	seen map[string][2]int
+
+	watchCancel context.CancelFunc
+	watchDone   chan struct{}
+	detached    bool // guarded by mu; set when forgotten so a queued Sync no-ops
 }
 
 // state is what the database and the files share about a ticket.
@@ -112,6 +132,9 @@ func (s *Syncer) Kick(boardID int64) {
 // Run adopts the repo boards, writing .board/ for any that lack it, then
 // keeps them in sync until ctx ends.
 func (s *Syncer) Run(ctx context.Context) error {
+	s.lifecycleMu.Lock()
+	s.runCtx = ctx
+	s.lifecycleMu.Unlock()
 	if err := s.scan(ctx); err != nil {
 		return err
 	}
@@ -150,6 +173,8 @@ func (s *Syncer) Run(ctx context.Context) error {
 
 // scan adopts repo boards not yet watched.
 func (s *Syncer) scan(ctx context.Context) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	boards, err := s.db.ListBoards(ctx)
 	if err != nil {
 		return err
@@ -174,14 +199,94 @@ func (s *Syncer) scan(ctx context.Context) error {
 		s.mu.Lock()
 		s.boards[b.ID] = fb
 		s.mu.Unlock()
-		go func(id int64) {
-			if err := fb.store.Watch(ctx, func(board.Change) { s.Kick(id) }); err != nil && ctx.Err() == nil {
-				log.Printf("filesync: watch board %s: %v", b.Slug, err)
-			}
-		}(b.ID)
+		s.startWatchLocked(ctx, b.ID, b.Slug, fb)
 		// Edits made to the files while the server was down come in now.
 		s.Kick(b.ID)
 	}
+	return nil
+}
+
+// startWatchLocked starts a board's file watcher on parent. The caller holds
+// lifecycleMu.
+func (s *Syncer) startWatchLocked(parent context.Context, id int64, slug string, fb *fileBoard) {
+	watchCtx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	fb.watchCancel = cancel
+	fb.watchDone = done
+	go func() {
+		defer close(done)
+		if err := fb.store.Watch(watchCtx, func(board.Change) { s.Kick(id) }); err != nil && watchCtx.Err() == nil {
+			log.Printf("filesync: watch board %s: %v", slug, err)
+		}
+	}()
+}
+
+// detachLocked removes a board's entry, stops its watcher and waits for an
+// in-flight sync of it to finish. The caller holds lifecycleMu.
+func (s *Syncer) detachLocked(ctx context.Context, id int64) {
+	s.mu.Lock()
+	fb := s.boards[id]
+	if fb != nil {
+		delete(s.boards, id)
+	}
+	s.mu.Unlock()
+	if fb == nil {
+		return
+	}
+	if fb.watchCancel != nil {
+		fb.watchCancel()
+	}
+	fb.mu.Lock()
+	fb.detached = true
+	fb.mu.Unlock()
+	if fb.watchDone != nil {
+		select {
+		case <-fb.watchDone:
+		case <-ctx.Done():
+		}
+	}
+}
+
+// ForgetBoard stops watching and syncing a board, e.g. after it is deleted
+// from the database. The board's files are left alone.
+func (s *Syncer) ForgetBoard(ctx context.Context, boardID int64) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.detachLocked(ctx, boardID)
+	return nil
+}
+
+// Reboard forgets a board's old root/watcher and adopts its current root
+// from b, initializing .board/ there if needed. A board without a repo root
+// is only forgotten.
+// See REGRESSIONS.md: "Filesync watches a board's current root, not its first one".
+func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.detachLocked(ctx, b.ID)
+	root := Root(b)
+	if root == "" {
+		return nil
+	}
+	if _, err := os.Stat(root); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // the repo isn't on this machine
+		}
+		return err
+	}
+	fb, err := s.adopt(ctx, b, root)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.boards[b.ID] = fb
+	s.mu.Unlock()
+	parent := s.runCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	s.startWatchLocked(parent, b.ID, b.Slug, fb)
+	s.Kick(b.ID)
 	return nil
 }
 
@@ -302,6 +407,9 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 	}
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
+	if fb.detached {
+		return nil
+	}
 
 	if err := s.syncColumns(ctx, fb); err != nil {
 		return err
@@ -548,6 +656,7 @@ func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
 // toDB applies a ticket's file to the database.
 func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fok bool, t db.Ticket, dok bool) error {
 	if !fok {
+		s.destroySessionForTicket(ctx, t.ID)
 		if err := s.db.DeleteTicket(ctx, t.ID); err != nil {
 			return err
 		}
@@ -603,6 +712,7 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 	typ := "ticket_archived"
 	var err error
 	if archived {
+		s.stopSessionForTicket(ctx, id)
 		err = s.db.ArchiveTicket(ctx, id)
 	} else {
 		typ = "ticket_unarchived"
@@ -615,6 +725,28 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 		s.bus.Publish(boardID, typ, t)
 	}
 	return nil
+}
+
+// stopSessionForTicket best-effort stops the session attached to ticketID
+// before its ticket is archived from the files.
+func (s *Syncer) stopSessionForTicket(ctx context.Context, ticketID int64) {
+	if s.opts.Sessions == nil {
+		return
+	}
+	if err := s.opts.Sessions.StopSessionForTicket(ctx, ticketID); err != nil {
+		log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
+	}
+}
+
+// destroySessionForTicket best-effort tears down the session attached to
+// ticketID before its ticket is deleted from the files.
+func (s *Syncer) destroySessionForTicket(ctx context.Context, ticketID int64) {
+	if s.opts.Sessions == nil {
+		return
+	}
+	if err := s.opts.Sessions.DestroySessionForTicket(ctx, ticketID); err != nil {
+		log.Printf("filesync: destroy session for ticket %d: %v", ticketID, err)
+	}
 }
 
 // errStale means a file changed after this sync read it.
@@ -686,7 +818,7 @@ func (s *Syncer) commitQuiet(ctx context.Context) {
 	var due []*fileBoard
 	for _, fb := range s.boards {
 		fb.mu.Lock()
-		if fb.dirty && time.Since(fb.lastWr) >= s.opts.CommitAfter {
+		if !fb.detached && fb.dirty && time.Since(fb.lastWr) >= s.opts.CommitAfter {
 			due = append(due, fb)
 			fb.dirty = false
 		}
