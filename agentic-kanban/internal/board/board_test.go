@@ -30,6 +30,25 @@ func TestAutoReviewSettingsDefaults(t *testing.T) {
 	}
 }
 
+func TestLeanContextDefaultAndOverride(t *testing.T) {
+	if got := (*Board)(nil).Limits().LeanContextEnabled(); !got {
+		t.Fatal("nil board should default lean_context to true")
+	}
+	if got := (&Board{}).Limits().LeanContextEnabled(); !got {
+		t.Fatal("unset lean_context should default to true")
+	}
+	off := false
+	b := &Board{Director: &Director{LeanContext: &off}}
+	if got := b.Limits().LeanContextEnabled(); got {
+		t.Fatal("explicit lean_context false should be disabled")
+	}
+	on := true
+	b = &Board{Director: &Director{LeanContext: &on}}
+	if got := b.Limits().LeanContextEnabled(); !got {
+		t.Fatal("explicit lean_context true should be enabled")
+	}
+}
+
 func TestResumeCompactTokensDefaultAndDisable(t *testing.T) {
 	if got := (*Board)(nil).Limits().ResumeCompactThreshold(); got != DefaultResumeCompactTokens {
 		t.Fatalf("nil board ResumeCompactThreshold = %d, want %d", got, DefaultResumeCompactTokens)

@@ -202,6 +202,96 @@ func TestCommandSelectsSkillAndPromptByMode(t *testing.T) {
 	}
 }
 
+func TestCommandLeanContext(t *testing.T) {
+	d := New(Config{})
+	modes := []struct {
+		name string
+		mode string
+	}{
+		{"interactive", board.ModeInteractive},
+		{"operator", board.ModeOperator},
+	}
+	for _, m := range modes {
+		for _, lean := range []bool{true, false} {
+			name := m.name + "/lean"
+			if !lean {
+				name = m.name + "/full"
+			}
+			t.Run(name, func(t *testing.T) {
+				leanOn := lean
+				fb := &board.Board{
+					Version:  board.Version,
+					Name:     "Test",
+					Columns:  []string{"Backlog"},
+					Director: &board.Director{Mode: m.mode, LeanContext: &leanOn},
+				}
+				st := State{Agent: "claude"}
+				argv, err := d.command(harness.Get("claude"), &st, fb, nil)
+				if err != nil {
+					t.Fatalf("command: %v", err)
+				}
+				// These flags are never safe for the director: --bare skips the
+				// resume hook, and --disable-slash-commands removes /compact
+				// and /context.
+				for _, flag := range []string{"--bare", "--disable-slash-commands"} {
+					if slices.Contains(argv, flag) {
+						t.Errorf("%s must not be in argv: %v", flag, argv)
+					}
+				}
+				if !lean {
+					for _, flag := range []string{"--strict-mcp-config", "--setting-sources", "--settings", "--tools"} {
+						if slices.Contains(argv, flag) {
+							t.Errorf("%s present when lean_context is false: %v", flag, argv)
+						}
+					}
+					return
+				}
+				if !slices.Contains(argv, "--strict-mcp-config") {
+					t.Errorf("missing --strict-mcp-config: %v", argv)
+				}
+				if got, ok := flagValue(argv, "--setting-sources"); !ok || got != "local" {
+					t.Errorf("--setting-sources = (%q, %v), want (local, true); argv=%v", got, ok, argv)
+				}
+				if got, ok := flagValue(argv, "--settings"); !ok || got != leanSettings {
+					t.Errorf("--settings = (%q, %v), want (%q, true); argv=%v", got, ok, leanSettings, argv)
+				}
+				if got, ok := flagValue(argv, "--tools"); !ok || got != "Bash,Read,Grep,Glob,REPL" {
+					t.Errorf("--tools = (%q, %v), want (Bash,Read,Grep,Glob,REPL, true); argv=%v", got, ok, argv)
+				}
+				// The skill's allowed tools must still be passed.
+				for _, tool := range []string{"Bash(kanban:*)", "Read"} {
+					if !slices.Contains(argv, tool) {
+						t.Errorf("missing allowed tool %q: %v", tool, argv)
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("agy ignores lean_context", func(t *testing.T) {
+		leanOn := true
+		fb := &board.Board{
+			Version:  board.Version,
+			Name:     "Test",
+			Columns:  []string{"Backlog"},
+			Director: &board.Director{LeanContext: &leanOn},
+		}
+		st := State{Agent: "agy"}
+		argv, err := d.command(harness.Get("agy"), &st, fb, nil)
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		for _, flag := range []string{"--strict-mcp-config", "--setting-sources", "--tools"} {
+			if slices.Contains(argv, flag) {
+				t.Errorf("%s should not be passed to agy: %v", flag, argv)
+			}
+		}
+		if slices.Contains(argv, leanSettings) {
+			t.Errorf("lean settings should not be passed to agy: %v", argv)
+		}
+	})
+}
+
 func TestCommandResume(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

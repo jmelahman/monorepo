@@ -81,6 +81,12 @@ type Director struct {
 	// asking, on top of the kanban CLI and reading the project, such as
 	// "Bash(scripts/gemini_review.sh:*)".
 	AllowedTools []string `json:"allowed_tools,omitempty"`
+	// LeanContext trims the fixed context Claude Code loads for the director:
+	// no user MCP servers or claude.ai connectors, no user/project skills or
+	// plugins, only the built-in tools the director uses, and no bundled
+	// skills. Unset (nil) defaults to true; false restores Claude Code's
+	// normal configuration. Ignored by Antigravity.
+	LeanContext *bool `json:"lean_context,omitempty"`
 	// Notify pushes one-line notices into the running director's terminal
 	// when a worker finishes a turn or waits for input. Unset (nil)
 	// defaults to true in operator mode and false in interactive mode.
@@ -217,6 +223,12 @@ func (d Director) ResumeCompactThreshold() int {
 func (d Director) HarnessLimit(id string) (int, bool) {
 	n, ok := d.HarnessLimits[id]
 	return max(n, 0), ok
+}
+
+// LeanContextEnabled reports whether the director trims Claude Code's fixed
+// context. Unset (nil) defaults to true.
+func (d Director) LeanContextEnabled() bool {
+	return d.LeanContext == nil || *d.LeanContext
 }
 
 // NotifyEnabled reports whether worker finish/waiting notices are pushed to

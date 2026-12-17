@@ -61,6 +61,15 @@ var baseTools = []string{
 	"Read", "Glob", "Grep",
 }
 
+// leanBuiltinTools are the only built-in Claude Code tools the director uses
+// when lean_context is on: Bash for kanban and git, reading files, and REPL
+// for Code Mode. Delegation runs through kanban, not Claude subagents.
+var leanBuiltinTools = []string{"Bash", "Read", "Grep", "Glob", "REPL"}
+
+// leanSettings disables bundled skills while leaving built-in slash commands
+// (/compact, /context) and local hooks intact.
+const leanSettings = `{"disableBundledSkills":true}`
+
 const (
 	startPrompt = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
 
@@ -346,7 +355,25 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 	cmd = append(cmd, "--system-prompt-snapshot", "off")
 	cmd = append(cmd, "--append-system-prompt", brief, "--allowedTools")
 	cmd = append(cmd, baseTools...)
-	return commandPlan{argv: append(cmd, limits.AllowedTools...), followUp: followUp}, nil
+	cmd = append(cmd, limits.AllowedTools...)
+	if limits.LeanContextEnabled() {
+		// --strict-mcp-config with no --mcp-config drops user/project MCP
+		// servers, plugin servers and claude.ai connectors. --setting-sources
+		// local keeps .claude/settings.local.json (the SessionStart resume
+		// hook) while dropping user/project settings, so user/project skills
+		// and user-enabled plugins aren't loaded. We do NOT use
+		// --disable-slash-commands: it removes every command, including
+		// /compact and /context, and is not replaced by --bare (skips hooks
+		// and OAuth/keychain auth). --settings disables bundled skills while
+		// keeping built-in commands typable.
+		cmd = append(cmd,
+			"--strict-mcp-config",
+			"--setting-sources", "local",
+			"--settings", leanSettings,
+			"--tools", strings.Join(leanBuiltinTools, ","),
+		)
+	}
+	return commandPlan{argv: cmd, followUp: followUp}, nil
 }
 
 // Stop stops the board's director. Pausing keeps it on, to be resumed;
