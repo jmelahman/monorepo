@@ -206,7 +206,7 @@ Returns the last `n` (default 10) messages of the session's Claude Code conversa
 
 ### `GET /api/sessions/{id}/screen?lines=<count>`
 
-Returns the bottom `lines` (default 40) of the agent's terminal as plain text.
+Returns the bottom `lines` (default 40) of the agent's terminal as plain text, rendered through terminal state at the PTY's size as a terminal would show it (full-screen TUIs included).
 
 ### Used by agent hooks
 

@@ -609,7 +609,13 @@ func (d *Director) Send(boardID int64, text string) error {
 
 // Screen returns what the director's terminal has shown lately.
 func (d *Director) Screen(boardID int64) ([]byte, error) {
-	return d.cfg.Sessions.AgentScreen(ptyID(boardID))
+	raw, _, _, err := d.cfg.Sessions.AgentScreenSize(ptyID(boardID))
+	return raw, err
+}
+
+// ScreenSize returns the director's raw terminal output and PTY size.
+func (d *Director) ScreenSize(boardID int64) ([]byte, uint, uint, error) {
+	return d.cfg.Sessions.AgentScreenSize(ptyID(boardID))
 }
 
 // Log returns the last n messages of the director's conversation.

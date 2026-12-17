@@ -20,6 +20,7 @@ import (
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
 // maxActivityWait bounds one GET /api/boards/{id}/wait; clients loop for
@@ -390,24 +391,27 @@ func (h *handlers) sessionLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, turns)
 }
 
-// sessionScreen returns a session agent's recent terminal output as plain
-// text, with the terminal's control sequences taken out.
+// sessionScreen returns a session agent's recent terminal output as readable
+// plain text, rendered through a terminal emulator at the PTY's size so
+// full-screen TUIs (cursor positioning, alternate screen, redraws) come out as
+// the screen a person would see.
+// See REGRESSIONS.md: "Session screen text comes from terminal state, not escape stripping"
 func (h *handlers) sessionScreen(w http.ResponseWriter, r *http.Request) {
-	raw, err := h.sessions.AgentScreen(pathID(r))
-	h.writeScreen(w, r, raw, err)
+	raw, cols, rows, err := h.sessions.AgentScreenSize(pathID(r))
+	h.writeScreen(w, r, raw, cols, rows, err)
 }
 
 func (h *handlers) directorScreen(w http.ResponseWriter, r *http.Request) {
-	raw, err := h.director.Screen(pathID(r))
-	h.writeScreen(w, r, raw, err)
+	raw, cols, rows, err := h.director.ScreenSize(pathID(r))
+	h.writeScreen(w, r, raw, cols, rows, err)
 }
 
-func (h *handlers) writeScreen(w http.ResponseWriter, r *http.Request, raw []byte, err error) {
+func (h *handlers) writeScreen(w http.ResponseWriter, r *http.Request, raw []byte, cols, rows uint, err error) {
 	if err != nil {
 		h.httpError(w, err, 409)
 		return
 	}
-	text := plainText(raw)
+	text := vtscreen.Render(raw, int(cols), int(rows))
 	if n := queryInt(r, "lines", 60); n > 0 {
 		lines := strings.Split(text, "\n")
 		if len(lines) > n {

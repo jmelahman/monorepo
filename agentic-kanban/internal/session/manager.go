@@ -141,12 +141,15 @@ func (m *Manager) Recover(ctx context.Context) int {
 		}
 		m.sbMu.Unlock()
 
+		cols, rows := client.Size()
 		m.brokers.attachExisting(
 			brokerKey{sessionID: meta.SessionID, kind: meta.Kind},
 			client,
 			meta.Harness,
 			meta.Marker,
 			replay,
+			cols,
+			rows,
 		)
 		log.Printf("session %d: recovered %s pty (pid %d)", meta.SessionID, meta.Kind, client.Pid())
 		recovered++

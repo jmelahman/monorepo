@@ -51,6 +51,8 @@ type Client struct {
 	meta      Meta
 	holderPID int
 	childPID  int
+	cols      uint16
+	rows      uint16
 
 	writeMu   sync.Mutex
 	closeOnce sync.Once
@@ -257,6 +259,8 @@ func Dial(ctx context.Context, sockPath, metaPath string, meta Meta) (*Client, [
 		meta:      meta,
 		holderPID: hello.HolderPID,
 		childPID:  hello.ChildPID,
+		cols:      hello.Cols,
+		rows:      hello.Rows,
 	}, replay, nil
 }
 
@@ -357,6 +361,10 @@ func (c *Client) Pid() int { return c.childPID }
 
 // HolderPid returns the holder process's PID.
 func (c *Client) HolderPid() int { return c.holderPID }
+
+// Size returns the held PTY's current terminal size, as reported in the
+// holder's hello frame.
+func (c *Client) Size() (cols, rows uint) { return uint(c.cols), uint(c.rows) }
 
 // Meta returns the holder's metadata.
 func (c *Client) Meta() Meta { return c.meta }

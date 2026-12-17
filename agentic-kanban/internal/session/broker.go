@@ -232,7 +232,11 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		readyMarker: readyMarkerFor(kind, harnessID),
 		started:     time.Now(),
 		buf:         buf,
-		clients:     map[*websocket.Conn]*clientView{},
+		// New PTYs start at the holder/sandbox default size (120x40), before
+		// any attached client has sent a resize.
+		cols:    120,
+		rows:    40,
+		clients: map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
 	onPermission := s.onPermission
@@ -247,12 +251,18 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 // attachExisting registers an already-running PTY (recovered from a detached
 // holder after a server restart) into the broker set and starts pumping its
 // output.
-func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte) *sessionPTY {
+func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint) *sessionPTY {
 	s.mu.Lock()
 	if b, ok := s.perSess[key]; ok {
 		s.mu.Unlock()
 		proc.Close()
 		return b
+	}
+	if cols == 0 {
+		cols = 120
+	}
+	if rows == 0 {
+		rows = 40
 	}
 	buf := newRingBuffer(replayBufferSize)
 	if len(replay) > 0 {
@@ -267,6 +277,8 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		started: time.Now(),
 		ready:   true, // it was running before the server restarted
 		buf:     buf,
+		cols:    cols,
+		rows:    rows,
 		clients: map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b

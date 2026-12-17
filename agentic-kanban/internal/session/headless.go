@@ -135,6 +135,23 @@ func (m *Manager) AgentScreen(id int64) ([]byte, error) {
 	return b.buf.Snapshot(), nil
 }
 
+// AgentScreenSize returns the session agent's recent terminal output and the
+// PTY's current size, so callers can replay the stream through a terminal
+// emulator of the right dimensions. Raw output comes first.
+func (m *Manager) AgentScreenSize(id int64) ([]byte, uint, uint, error) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return nil, 0, 0, ErrAgentNotRunning
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cols, rows := b.cols, b.rows
+	if cols == 0 || rows == 0 {
+		cols, rows = 120, 40
+	}
+	return b.buf.Snapshot(), cols, rows, nil
+}
+
 // StopAgent ends the session's agent, if one is running.
 func (m *Manager) StopAgent(ctx context.Context, id int64) {
 	b := m.brokers.get(id, "agent")

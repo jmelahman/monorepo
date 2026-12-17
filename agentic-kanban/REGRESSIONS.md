@@ -330,6 +330,15 @@ is internal and kept out of the published `docs/` site.
   agy harness must set `HOME` to a temp dir so they don't edit the
   developer's settings.
 
+### Session screen text comes from terminal state, not escape stripping
+
+- Full-screen TUIs (OpenCode's opentui especially) position nearly every run
+  with absolute cursor moves on the alternate screen. Stripping escape
+  sequences turns those moves into one fragment per line.
+- Keep `AgentScreen` raw for hooks/activity/usage; render `/screen` responses
+  through `internal/vtscreen` at the PTY's tracked size (`AgentScreenSize`).
+  Initialize and recover that size (120x40 default) rather than assuming zero.
+
 ### OpenCode workers must run --standalone
 
 - Without `--standalone`, `opencode` attaches to (or starts) a background
