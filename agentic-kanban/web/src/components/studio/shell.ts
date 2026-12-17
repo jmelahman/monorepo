@@ -317,11 +317,14 @@ export function activityLabel(activity: string): string {
   if (activity === "waiting-for-input") return "waiting";
   if (activity === "prompt-blocked") return "prompt-blocked";
   if (activity === "working") return "working";
+  if (activity === "reviewing") return "reviewing";
   if (activity === "exited") return "exited";
   return activity || "unknown";
 }
 
 export function workerDurationSeconds(w: UsageWorker): number {
-  if (w.activity === "working") return w.running_seconds ?? w.idle_seconds ?? 0;
+  if (w.activity === "working" || w.activity === "reviewing") {
+    return w.running_seconds ?? w.idle_seconds ?? 0;
+  }
   return w.idle_seconds ?? w.running_seconds ?? 0;
 }

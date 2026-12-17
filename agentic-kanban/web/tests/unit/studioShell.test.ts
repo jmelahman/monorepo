@@ -47,6 +47,14 @@ describe("queue chip", () => {
       queueChipLabel(summary({ state: "stalled", reason: "director not running", ready_count: 3 })),
     ).toBe("● STALLED · director not running · READY 3");
     expect(queueChipLabel(summary({ state: "stalled", slots: 0 }))).toBe("● STALLED 0/1 · READY 0");
+    expect(
+      queueChipLabel(summary({ state: "running", running_workers: 0, reviewing_workers: 1 })),
+    ).toBe("● REVIEWING 1/2 · READY 0");
+    expect(
+      queueChipLabel(
+        summary({ state: "running", running_workers: 1, reviewing_workers: 1, ready_count: 3 }),
+      ),
+    ).toBe("● RUNNING 1/2 · 1 REVIEWING · READY 3");
   });
 
   test("tone follows the state", () => {
@@ -242,6 +250,8 @@ describe("header usage helpers", () => {
     expect(groups[0].label).toBe("Claude Code");
     expect(activityLabel("waiting-for-input")).toBe("waiting");
     expect(activityLabel("prompt-blocked")).toBe("prompt-blocked");
+    expect(activityLabel("reviewing")).toBe("reviewing");
+    expect(workerDurationSeconds({ ...usage().workers[0], activity: "reviewing" })).toBe(125);
     expect(workerDurationSeconds(usage().workers[0])).toBe(125);
     expect(workerDurationSeconds(usage().workers[1])).toBe(185);
     expect(formatDuration(185)).toBe("3m");

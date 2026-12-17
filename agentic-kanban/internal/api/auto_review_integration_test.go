@@ -223,6 +223,35 @@ printf 'LGTM\nlooks good\n'
 	if !foundState {
 		t.Fatalf("board state did not expose session %d as reviewing", sess.ID)
 	}
+	a.want(t, "Doing")
+
+	usageResp, err := http.Get(a.e.srv.URL + "/api/usage")
+	if err != nil {
+		t.Fatalf("GET usage: %v", err)
+	}
+	defer usageResp.Body.Close()
+	var usage api.UsageResponse
+	if err := json.NewDecoder(usageResp.Body).Decode(&usage); err != nil {
+		t.Fatalf("decode usage: %v", err)
+	}
+	foundUsageWorker := false
+	for _, w := range usage.Workers {
+		if w.SessionID == sess.ID && w.Activity == "reviewing" && w.Harness == "opencode" {
+			foundUsageWorker = true
+		}
+	}
+	if !foundUsageWorker {
+		t.Fatalf("usage workers = %+v, want session %d reviewing on opencode", usage.Workers, sess.ID)
+	}
+	foundUsageHarness := false
+	for _, h := range usage.Harnesses {
+		if h.ID == "opencode" && h.Used >= 1 {
+			foundUsageHarness = true
+		}
+	}
+	if !foundUsageHarness {
+		t.Fatalf("usage harnesses = %+v, want opencode used >= 1", usage.Harnesses)
+	}
 
 	rawInput, err := os.ReadFile(input)
 	if err != nil {
@@ -296,6 +325,7 @@ fi
 	if events := autoReviewFinishedEvents(t, a); len(events) != 0 {
 		t.Fatalf("session.finished emitted during CHANGES NEEDED: %v", events)
 	}
+	a.want(t, "Doing")
 
 	a.activity(t, sess, "working")
 	a.activity(t, sess, "finished")
@@ -432,5 +462,152 @@ printf 'LGTM\nlate verdict\n'
 				t.Fatalf("stale session.finished after %s: %v", tc.action, events)
 			}
 		})
+	}
+}
+
+func TestAutoReviewDuplicateFinishedDuringAwaitingFix(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	reviewCount := filepath.Join(a.e.dir, "review-count")
+	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
+	t.Setenv("REVIEW_COUNT", reviewCount)
+	writeReviewerScript(t, `
+n=0
+if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+n=$((n+1))
+echo "$n" > "$REVIEW_COUNT"
+if [ "$n" -eq 1 ]; then
+  printf 'CHANGES NEEDED\n- fix the duplicate hook bug\n'
+else
+  printf 'LGTM\nnow fixed\n'
+fi
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	startWorkerAgent(t, a, sess, workerInput)
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "findings fed back", func() bool {
+		b, err := os.ReadFile(workerInput)
+		return err == nil && strings.Contains(string(b), "fix the duplicate hook bug")
+	})
+	before, err := os.ReadFile(reviewCount)
+	if err != nil || strings.TrimSpace(string(before)) != "1" {
+		t.Fatalf("reviewer count after round 1 = %q (%v), want 1", before, err)
+	}
+
+	// A duplicate finished hook before the worker starts or commits must not
+	// start round 2 against the unchanged branch.
+	a.activity(t, sess, "finished")
+	time.Sleep(200 * time.Millisecond)
+	after, err := os.ReadFile(reviewCount)
+	if err != nil || strings.TrimSpace(string(after)) != "1" {
+		t.Fatalf("reviewer count after duplicate finished = %q (%v), want 1", after, err)
+	}
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("director notified on duplicate finished: %v", notices)
+	}
+	if events := autoReviewFinishedEvents(t, a); len(events) != 0 {
+		t.Fatalf("session.finished emitted on duplicate finished: %v", events)
+	}
+	a.want(t, "Doing")
+
+	a.activity(t, sess, "working")
+	a.activity(t, sess, "finished")
+	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(rec.Notices()) == 1 })
+	notice := rec.Notices()[0]
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
+	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "now fixed") {
+		t.Fatalf("director notice = %q, want %q", notice, prefix)
+	}
+	a.want(t, "Review")
+}
+
+func TestAutoReviewDuplicateFinishedAfterSettled(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	reviewCount := filepath.Join(a.e.dir, "review-count")
+	t.Setenv("REVIEW_COUNT", reviewCount)
+	writeReviewerScript(t, `
+n=0
+if [ -f "$REVIEW_COUNT" ]; then n=$(cat "$REVIEW_COUNT"); fi
+n=$((n+1))
+echo "$n" > "$REVIEW_COUNT"
+printf 'LGTM\nlooks good\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	waitFor(t, 2*time.Second, "one finished event", func() bool {
+		return len(autoReviewFinishedEvents(t, a)) == 1
+	})
+	notesBefore := len(autoReviewNotes(t, a))
+
+	// A repeated finished hook at the same HEAD after settling must not
+	// re-review, add another note, emit another event, or re-notify.
+	a.activity(t, sess, "finished")
+	time.Sleep(200 * time.Millisecond)
+	rawCount, err := os.ReadFile(reviewCount)
+	if err != nil || strings.TrimSpace(string(rawCount)) != "1" {
+		t.Fatalf("reviewer count after duplicate settled finished = %q (%v), want 1", rawCount, err)
+	}
+	if got := rec.Notices(); len(got) != 1 {
+		t.Fatalf("director notices = %v, want one", got)
+	}
+	if events := autoReviewFinishedEvents(t, a); len(events) != 1 {
+		t.Fatalf("finished events = %v, want one", events)
+	}
+	if got := len(autoReviewNotes(t, a)); got != notesBefore {
+		t.Fatalf("notes grew from %d to %d on duplicate finished", notesBefore, got)
+	}
+	a.want(t, "Review")
+}
+
+func TestAutoReviewCancelledOnHarnessSwitch(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	input := filepath.Join(a.e.dir, "review-input.txt")
+	started := filepath.Join(a.e.dir, "review-started")
+	t.Setenv("REVIEW_INPUT", input)
+	t.Setenv("REVIEW_STARTED", started)
+	writeReviewerScript(t, `
+cat > "$REVIEW_INPUT"
+: > "$REVIEW_STARTED"
+sleep 30
+printf 'LGTM\nlate verdict\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+	waitFor(t, 5*time.Second, "reviewer to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+
+	resp := a.e.put(fmt.Sprintf("/api/sessions/%d/harness", sess.ID), map[string]string{"harness": "claude"})
+	assertStatus(t, resp, http.StatusOK)
+	resp.Body.Close()
+	waitFor(t, 5*time.Second, "reviewing overlay cleared", func() bool {
+		for _, s := range autoReviewStateSessions(t, a) {
+			if s.ID == sess.ID && (s.Status == "reviewing" || s.Activity == "reviewing") {
+				return false
+			}
+		}
+		return true
+	})
+	time.Sleep(250 * time.Millisecond)
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("stale director notice after harness switch: %v", notices)
+	}
+	if events := autoReviewFinishedEvents(t, a); len(events) != 0 {
+		t.Fatalf("stale session.finished after harness switch: %v", events)
 	}
 }

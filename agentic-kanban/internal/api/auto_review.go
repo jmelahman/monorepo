@@ -22,6 +22,7 @@ import (
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
+	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -32,9 +33,12 @@ const autoReviewTimeout = 5 * time.Minute
 // rounds the current work cycle has used, the review running now (if any), and
 // whether a final outcome was already delivered for this work cycle.
 type autoReviewState struct {
-	round   int
-	active  *autoReviewRun
-	settled bool
+	round        int
+	active       *autoReviewRun
+	awaitingFix  bool
+	awaitingHead string
+	settled      bool
+	settledHead  string
 }
 
 // autoReviewRun is one round of automatic peer review.
@@ -47,6 +51,7 @@ type autoReviewRun struct {
 	maxRounds int
 	reviewer  string
 	branch    string
+	head      string
 	ctx       context.Context
 	cancel    context.CancelFunc
 }
@@ -120,6 +125,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 	if !h.branchHasWork(b, sess) {
 		return nil, false
 	}
+	head := sessionBranchHead(ctx, b, sess)
 
 	h.reviewMu.Lock()
 	defer h.reviewMu.Unlock()
@@ -132,10 +138,27 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 		// or start a second reviewer.
 		return nil, true
 	}
+	if st != nil && st.awaitingFix {
+		if head != "" && head != st.awaitingHead {
+			// The worker committed a new HEAD; the fix round can proceed.
+			st.awaitingFix = false
+			st.awaitingHead = ""
+		} else {
+			// Duplicate finished before the worker changed HEAD: suppress it
+			// rather than burning the next review round on the same branch.
+			return nil, true
+		}
+	}
 	if st != nil && st.settled {
-		// Repeated finished after the final outcome; leave it to normal
-		// handling rather than reviewing the same work again.
-		return nil, false
+		if head == st.settledHead {
+			// Duplicate finished after the settled outcome for this HEAD:
+			// suppress it instead of re-notifying the director.
+			return nil, true
+		}
+		// New work at a new HEAD starts a fresh auto-review cycle.
+		st.round = 0
+		st.settled = false
+		st.settledHead = ""
 	}
 	if st == nil {
 		st = &autoReviewState{}
@@ -155,6 +178,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 		maxRounds: settings.MaxRounds,
 		reviewer:  settings.Reviewer,
 		branch:    sess.BranchName,
+		head:      head,
 		ctx:       runCtx,
 		cancel:    cancel,
 	}
@@ -199,6 +223,9 @@ func (h *handlers) cancelAutoReviewForWorking(sessionID int64) {
 			delete(h.autoReviews, sessionID)
 		} else if st.settled {
 			delete(h.autoReviews, sessionID)
+		} else if st.awaitingFix {
+			st.awaitingFix = false
+			st.awaitingHead = ""
 		}
 	}
 	h.reviewMu.Unlock()
@@ -216,6 +243,9 @@ func (h *handlers) autoReviewActive(run *autoReviewRun) bool {
 
 // runAutoReview runs the fresh-context reviewer and applies its verdict.
 func (h *handlers) runAutoReview(run *autoReviewRun) {
+	if run.cancel != nil {
+		defer run.cancel()
+	}
 	ctx, cancel := context.WithTimeout(run.ctx, autoReviewTimeout)
 	defer cancel()
 
@@ -248,14 +278,25 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))
 		return
 	}
-	workDir := sess.WorktreePath
+	workDir := h.sessionProjectRoot(ctx, sess)
+	if workDir == "" {
+		workDir = sess.WorktreePath
+	}
 	if workDir == "" {
 		workDir = b.RepoPath
 	}
 	if info, statErr := os.Stat(workDir); statErr != nil || !info.IsDir() {
 		workDir = b.RepoPath
 	}
-	output, err := runAutoReviewer(ctx, run.reviewer, prompt, workDir)
+	spec := h.sessions.ReviewerSpec(b, workDir)
+	if !spec.Direct {
+		if err := sandbox.Available(); err != nil {
+			h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))
+			return
+		}
+	}
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("auto-review-%d", run.sessionID), Spec: spec}
+	output, err := runAutoReviewer(ctx, run.reviewer, prompt, sb, workDir)
 	if run.ctx.Err() != nil {
 		return // cancelled by stop/restart/delete/new working event
 	}
@@ -294,6 +335,9 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
 	if !h.autoReviewActive(run) {
+		if run.cancel != nil {
+			run.cancel()
+		}
 		return
 	}
 	text := fmt.Sprintf("Auto-review (round %d) found changes needed. Address these findings and commit your fix:\n\n%s", run.round, strings.TrimSpace(output))
@@ -304,10 +348,14 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	h.reviewMu.Lock()
 	if st := h.autoReviews[run.sessionID]; st != nil && st.active == run {
 		st.active = nil
+		st.awaitingFix = true
+		st.awaitingHead = run.head
 	}
 	h.reviewMu.Unlock()
+	if run.cancel != nil {
+		run.cancel()
+	}
 	ctx := context.Background()
-	h.autoReviewMoveToDoing(ctx, run.boardID, run.ticketID)
 	h.publishSessionUpdated(ctx, run.sessionID)
 }
 
@@ -383,7 +431,10 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		return
 	}
 	st.active = nil
+	st.awaitingFix = false
+	st.awaitingHead = ""
 	st.settled = true
+	st.settledHead = run.head
 	h.reviewMu.Unlock()
 	if run.cancel != nil {
 		run.cancel()
@@ -393,7 +444,9 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 	if out.noteText != "" {
 		h.addAutoReviewNote(ctx, run.boardID, run.slug, out.noteText)
 	}
-	h.autoReviewMoveToReview(ctx, run.boardID, run.ticketID)
+	if sess, err := h.store.GetSession(ctx, run.sessionID); err == nil {
+		h.autoMoveToReview(ctx, sess)
+	}
 	h.bus.Publish(run.boardID, activity.KindSessionFinished, sessionActivityEvent{
 		SessionID: run.sessionID,
 		TicketID:  run.ticketID,
@@ -449,51 +502,17 @@ func (h *handlers) addAutoReviewNote(ctx context.Context, boardID int64, slug, t
 	}
 }
 
-func (h *handlers) autoReviewTarget(ctx context.Context, boardID, ticketID int64) (t *db.Ticket, b *db.Board, cols []db.Column, fs *board.Store, ok bool) {
-	t, err := h.store.GetTicket(ctx, ticketID)
-	if err != nil || t == nil || t.ArchivedAt != nil {
-		return nil, nil, nil, nil, false
+func sessionBranchHead(ctx context.Context, b *db.Board, sess *db.Session) string {
+	paths := session.ResolvePaths(b, nil)
+	branch := strings.TrimSpace(sess.BranchName)
+	if !paths.HasRepo || branch == "" || strings.HasPrefix(branch, "-") {
+		return ""
 	}
-	b, err = h.store.GetBoard(ctx, boardID)
-	if err != nil || b == nil {
-		return nil, nil, nil, nil, false
+	out, err := exec.CommandContext(ctx, "git", "-C", paths.RepoPath, "rev-parse", "--verify", branch+"^{commit}").Output()
+	if err != nil {
+		return ""
 	}
-	if root := filesync.Root(b); root != "" {
-		if s, err := board.Open(root); err == nil {
-			fs = s
-		}
-	}
-	cols, err = h.store.ListColumns(ctx, boardID)
-	if err != nil || len(cols) == 0 {
-		return nil, nil, nil, nil, false
-	}
-	return t, b, cols, fs, true
-}
-
-func (h *handlers) autoReviewMoveToReview(ctx context.Context, boardID, ticketID int64) {
-	t, b, cols, fs, ok := h.autoReviewTarget(ctx, boardID, ticketID)
-	if !ok {
-		return
-	}
-	names, cur := columnNames(cols, t.ColumnID)
-	_, review, done := columnRoles(names)
-	if review < 0 || cur < 0 || cur == review || cur == done {
-		return
-	}
-	h.autoMove(ctx, b, t, cols[review], fs)
-}
-
-func (h *handlers) autoReviewMoveToDoing(ctx context.Context, boardID, ticketID int64) {
-	t, b, cols, fs, ok := h.autoReviewTarget(ctx, boardID, ticketID)
-	if !ok {
-		return
-	}
-	names, cur := columnNames(cols, t.ColumnID)
-	doing, _, done := columnRoles(names)
-	if doing < 0 || cur < 0 || cur == doing || cur == done {
-		return
-	}
-	h.autoMove(ctx, b, t, cols[doing], fs)
+	return strings.TrimSpace(string(out))
 }
 
 // buildAutoReviewPrompt gathers the ticket context and branch diff for the
@@ -571,7 +590,7 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 func autoReviewerArgv(reviewer string) ([]string, error) {
 	switch strings.TrimSpace(reviewer) {
 	case "opencode":
-		return []string{"opencode", "run", "--archived"}, nil
+		return []string{"opencode", "run", "--archived", "--standalone"}, nil
 	case "claude":
 		return []string{"claude", "-p"}, nil
 	default:
@@ -582,7 +601,7 @@ func autoReviewerArgv(reviewer string) ([]string, error) {
 // runAutoReviewer executes the reviewer with prompt on stdin and returns its
 // combined output. The child gets its own process group so cancellation and
 // timeout end any helper processes it started too.
-func runAutoReviewer(ctx context.Context, reviewer, prompt, workDir string) (string, error) {
+func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.Sandbox, workDir string) (string, error) {
 	argv, err := autoReviewerArgv(reviewer)
 	if err != nil {
 		return "", err
@@ -592,18 +611,16 @@ func runAutoReviewer(ctx context.Context, reviewer, prompt, workDir string) (str
 		return "", err
 	}
 	argv = append([]string{bin}, argv[1:]...)
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = workDir
+	cmd := sb.Command(ctx, argv, workDir, nil)
 	cmd.Stdin = strings.NewReader(prompt)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return sandbox.SignalGroup(cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
@@ -616,19 +633,22 @@ func runAutoReviewer(ctx context.Context, reviewer, prompt, workDir string) (str
 	return out.String(), nil
 }
 
-// parseAutoReviewVerdict extracts LGTM or CHANGES NEEDED from the reviewer's
-// output, plus a compact detail text. It returns ok=false when neither verdict
-// appears.
+// parseAutoReviewVerdict extracts LGTM or CHANGES NEEDED from the first
+// non-empty verdict line, plus a compact detail text. Leading markdown and
+// labels such as "Verdict:" are ignored; only exact verdict prefixes match, so
+// "LGTM — no changes needed" is LGTM and "not LGTM" is not a verdict.
 func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
 	lines := strings.Split(output, "\n")
-	for i, line := range lines {
-		lower := strings.ToLower(line)
-		if found := strings.Contains(lower, "changes needed"); found {
+	for i, raw := range lines {
+		line := cleanVerdictLine(raw)
+		if line == "" {
+			continue
+		}
+		if _, matched := matchVerdictPrefix(line, "changes needed"); matched {
 			return "changes", strings.TrimSpace(output), true
 		}
-		if idx := strings.Index(lower, "lgtm"); idx >= 0 {
-			rest := strings.TrimSpace(line[idx+len("lgtm"):])
-			rest = strings.TrimLeft(rest, " :-\t")
+		if rest, matched := matchVerdictPrefix(line, "lgtm"); matched {
+			rest = strings.TrimSpace(rest)
 			parts := []string{}
 			if rest != "" {
 				parts = append(parts, rest)
@@ -643,6 +663,33 @@ func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+const verdictTrim = " \t\r\n*#`_>\"'“”‘’[]():;,.!-–—"
+
+func cleanVerdictLine(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, verdictTrim)
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "verdict") {
+		rest := s[len("verdict"):]
+		rest = strings.TrimLeft(rest, verdictTrim)
+		s = strings.Trim(rest, verdictTrim)
+	}
+	return strings.TrimSpace(s)
+}
+
+func matchVerdictPrefix(line, phrase string) (rest string, ok bool) {
+	if len(line) < len(phrase) || !strings.EqualFold(line[:len(phrase)], phrase) {
+		return "", false
+	}
+	if len(line) > len(phrase) {
+		next := line[len(phrase)]
+		if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') || next == '_' {
+			return "", false
+		}
+	}
+	return strings.TrimLeft(line[len(phrase):], verdictTrim), true
 }
 
 func compactOneLine(s string, maxRunes int) string {

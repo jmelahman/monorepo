@@ -1383,13 +1383,19 @@ impl StudioWindow {
             } else {
                 q.state.as_str()
             };
+            let reviewing = if q.reviewing_workers > 0 {
+                format!(" · {} REVIEWING", q.reviewing_workers)
+            } else {
+                String::new()
+            };
             let state_line = gtk4::Label::builder()
                 .label(format!(
-                    "{} · READY {} · {}/{} slots",
+                    "{} · READY {} · {}/{} slots{}",
                     state.to_ascii_uppercase(),
                     q.ready_count,
                     q.active_workers,
-                    q.slots.max(1)
+                    q.slots.max(1),
+                    reviewing
                 ))
                 .css_classes(["usage-row"])
                 .halign(gtk4::Align::Start)

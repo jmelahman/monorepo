@@ -71,6 +71,15 @@ pub fn ticket_status_tag(
                 css_class: "ticket-flag-working",
                 tooltip: harness_tip,
             }),
+            "reviewing" => Some(StatusTag {
+                label: "● reviewing".to_string(),
+                css_class: "ticket-flag-working",
+                tooltip: Some(
+                    harness
+                        .map(|h| format!("Auto-review in progress ({h})"))
+                        .unwrap_or_else(|| "Auto-review in progress".to_string()),
+                ),
+            }),
             "prompt-blocked" => Some(StatusTag {
                 label: "● blocked".to_string(),
                 css_class: "ticket-flag-stalled",
@@ -99,6 +108,15 @@ pub fn ticket_status_tag(
                     label: "● working".to_string(),
                     css_class: "ticket-flag-working",
                     tooltip: harness_tip,
+                }),
+                "reviewing" => Some(StatusTag {
+                    label: "● reviewing".to_string(),
+                    css_class: "ticket-flag-working",
+                    tooltip: Some(
+                        harness
+                            .map(|h| format!("Auto-review in progress ({h})"))
+                            .unwrap_or_else(|| "Auto-review in progress".to_string()),
+                    ),
                 }),
                 "starting" => Some(StatusTag {
                     label: "● starting".to_string(),
@@ -535,6 +553,11 @@ mod tests {
 
         let tag = ticket_status_tag("Doing", false, Some(&working), Some("claude")).unwrap();
         assert_eq!(tag.label, "● working");
+        assert_eq!(tag.css_class, "ticket-flag-working");
+
+        let reviewing = sess("reviewing", "reviewing", Some("opencode"));
+        let tag = ticket_status_tag("Doing", false, Some(&reviewing), Some("opencode")).unwrap();
+        assert_eq!(tag.label, "● reviewing");
         assert_eq!(tag.css_class, "ticket-flag-working");
 
         let blocked = sess("working", "prompt-blocked", Some("agy"));

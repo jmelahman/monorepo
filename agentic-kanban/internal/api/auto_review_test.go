@@ -31,11 +31,51 @@ func TestParseAutoReviewVerdict(t *testing.T) {
 			wantOK:      true,
 		},
 		{
+			name:        "lgtm with no changes needed is lgtm",
+			output:      "LGTM — no changes needed\n",
+			wantVerdict: "lgtm",
+			wantDetail:  "no changes needed",
+			wantOK:      true,
+		},
+		{
+			name:        "bold verdict line with markdown",
+			output:      "**LGTM** — no changes needed\n",
+			wantVerdict: "lgtm",
+			wantDetail:  "no changes needed",
+			wantOK:      true,
+		},
+		{
+			name:        "verdict label with bold verdict",
+			output:      "**Verdict:** LGTM\nclean diff\n",
+			wantVerdict: "lgtm",
+			wantDetail:  "clean diff",
+			wantOK:      true,
+		},
+		{
+			name:        "verdict label changes needed",
+			output:      "Verdict: **CHANGES NEEDED**\n- fix foo.go\n",
+			wantVerdict: "changes",
+			wantDetail:  "Verdict: **CHANGES NEEDED**\n- fix foo.go",
+			wantOK:      true,
+		},
+		{
 			name:        "changes needed",
 			output:      "CHANGES NEEDED\n- fix foo.go\n- add a test\n",
 			wantVerdict: "changes",
 			wantDetail:  "CHANGES NEEDED\n- fix foo.go\n- add a test",
 			wantOK:      true,
+		},
+		{
+			name:        "changes needed inline",
+			output:      "CHANGES NEEDED: fix foo.go",
+			wantVerdict: "changes",
+			wantDetail:  "CHANGES NEEDED: fix foo.go",
+			wantOK:      true,
+		},
+		{
+			name:   "not lgtm is not lgtm",
+			output: "not LGTM",
+			wantOK: false,
 		},
 		{
 			name:   "no verdict",
@@ -61,7 +101,7 @@ func TestAutoReviewerArgv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"opencode", "run", "--archived"}
+	want := []string{"opencode", "run", "--archived", "--standalone"}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %v, want %v", argv, want)
 	}

@@ -44,6 +44,9 @@ type Spec struct {
 	// base, Env and extra env are layered, so a value can't leak in from the
 	// server or any overlay.
 	Unset []string
+	// UnsetPrefixes removes every environment key with one of these prefixes
+	// from the final environment.
+	UnsetPrefixes []string
 	// NixDevelop, when set, runs every command through `nix develop <ref> -c`,
 	// so the session gets the project's devShell.
 	NixDevelop string
@@ -195,7 +198,7 @@ func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraE
 			cmd.Dir = s.Spec.Dir
 		}
 	}
-	cmd.Env = mergeEnv(os.Environ(), s.Spec.Env, extraEnv, s.Spec.Unset)
+	cmd.Env = mergeEnv(os.Environ(), s.Spec.Env, extraEnv, s.Spec.Unset, s.Spec.UnsetPrefixes)
 	newGroup(cmd)
 	return cmd
 }
@@ -215,10 +218,10 @@ func (s *Sandbox) Run(ctx context.Context, argv []string, dir string) (string, e
 // MergeEnv layers env maps and K=V lists over base, later layers winning,
 // and returns a sorted K=V list with each key once.
 func MergeEnv(base []string, layer map[string]string, extra []string) []string {
-	return mergeEnv(base, layer, extra, nil)
+	return mergeEnv(base, layer, extra, nil, nil)
 }
 
-func mergeEnv(base []string, layer map[string]string, extra []string, unset []string) []string {
+func mergeEnv(base []string, layer map[string]string, extra []string, unset, unsetPrefixes []string) []string {
 	m := map[string]string{}
 	add := func(kvs []string) {
 		for _, kv := range kvs {
@@ -232,6 +235,14 @@ func mergeEnv(base []string, layer map[string]string, extra []string, unset []st
 	add(extra)
 	for _, k := range unset {
 		delete(m, k)
+	}
+	for k := range m {
+		for _, prefix := range unsetPrefixes {
+			if prefix != "" && strings.HasPrefix(k, prefix) {
+				delete(m, k)
+				break
+			}
+		}
 	}
 	keys := slices.Collect(maps.Keys(m))
 	sort.Strings(keys)

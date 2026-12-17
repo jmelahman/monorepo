@@ -1874,11 +1874,16 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 			return nil, err
 		}
 	}
-	// Compare against the harness the running agent was launched with, not
-	// the session's previous setting: with no explicit pick, the default it
-	// launched under may have changed since.
+	// Compare against the harness the session effectively runs now: the
+	// running agent's launch harness if there is one, else the session's
+	// configured/default harness. A changed pick cancels any auto-review even
+	// when the worker agent isn't running.
+	oldHarness := harness.ForSession(sess.Harness, repoPath).ID
+	if runningHarness, running := h.sessions.AgentHarness(sess.ID); running && runningHarness != "" {
+		oldHarness = runningHarness
+	}
 	wantHarness := harness.ForSession(next, repoPath).ID
-	if runningHarness, running := h.sessions.AgentHarness(sess.ID); running && runningHarness != wantHarness {
+	if oldHarness != wantHarness {
 		h.cancelDeferredFinishForStop(sess.ID)
 	}
 	stopped := h.sessions.StopAgentUnless(ctx, sess.ID, wantHarness)

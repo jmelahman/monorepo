@@ -265,6 +265,8 @@ pub struct QueueSummary {
     #[serde(default)]
     pub waiting_workers: i64,
     #[serde(default)]
+    pub reviewing_workers: i64,
+    #[serde(default)]
     pub active_workers: i64,
     #[serde(default)]
     pub slots: i64,
@@ -289,15 +291,31 @@ impl QueueSummary {
         let slots = self.slots.max(1);
         match self.state.as_str() {
             "running" => {
+                let reviewing = self.reviewing_workers.max(0);
+                if self.running_workers == 0 && reviewing > 0 {
+                    return format!(
+                        "● REVIEWING {}/{} · READY {}",
+                        reviewing, slots, self.ready_count
+                    );
+                }
+                let review_part = if reviewing > 0 {
+                    format!(" · {reviewing} REVIEWING")
+                } else {
+                    String::new()
+                };
                 if self.waiting_workers > 0 {
                     format!(
-                        "● RUNNING {}/{} · {} WAITING · READY {}",
-                        self.running_workers, slots, self.waiting_workers, self.ready_count
+                        "● RUNNING {}/{}{} · {} WAITING · READY {}",
+                        self.running_workers,
+                        slots,
+                        review_part,
+                        self.waiting_workers,
+                        self.ready_count
                     )
                 } else {
                     format!(
-                        "● RUNNING {}/{} · READY {}",
-                        self.running_workers, slots, self.ready_count
+                        "● RUNNING {}/{}{} · READY {}",
+                        self.running_workers, slots, review_part, self.ready_count
                     )
                 }
             }
@@ -337,10 +355,11 @@ impl QueueSummary {
             self.state.as_str()
         };
         lines.push(format!(
-            "Queue: {} ({}/{} running, {} waiting, {} ready)",
+            "Queue: {} ({}/{} running, {} reviewing, {} waiting, {} ready)",
             state,
             self.running_workers,
             self.slots.max(1),
+            self.reviewing_workers,
             self.waiting_workers,
             self.ready_count
         ));
@@ -383,6 +402,7 @@ impl QueueSummary {
     ) -> QueueSummary {
         let mut running_workers = 0i64;
         let mut waiting_workers = 0i64;
+        let mut reviewing_workers = 0i64;
         let mut active_workers = 0i64;
         let mut ready_count = 0i64;
         let mut doing_count = 0i64;
@@ -393,6 +413,7 @@ impl QueueSummary {
         for s in summaries {
             running_workers += s.running_workers;
             waiting_workers += s.waiting_workers;
+            reviewing_workers += s.reviewing_workers;
             active_workers += s.active_workers;
             ready_count += s.ready_count;
             doing_count += s.doing_count;
@@ -461,6 +482,7 @@ impl QueueSummary {
             reason,
             running_workers,
             waiting_workers,
+            reviewing_workers,
             active_workers,
             slots,
             ready_count,
@@ -482,6 +504,7 @@ impl QueueSummary {
     ) -> QueueSummary {
         let mut running_workers = 0i64;
         let mut waiting_workers = 0i64;
+        let mut reviewing_workers = 0i64;
         let mut ready_count = 0i64;
         let mut doing_count = 0i64;
         let mut workers = Vec::new();
@@ -516,22 +539,24 @@ impl QueueSummary {
                 if ticket.is_some_and(|t| t.archived_at.is_some()) {
                     continue;
                 }
-                let classified = match sess.activity.as_str() {
-                    "working" => Some((true, "working")),
-                    "prompt-blocked" => Some((false, "prompt-blocked")),
-                    "waiting-for-input" => Some((false, "waiting-for-input")),
+                let activity = match sess.activity.as_str() {
+                    "working" => Some("working"),
+                    "reviewing" => Some("reviewing"),
+                    "prompt-blocked" => Some("prompt-blocked"),
+                    "waiting-for-input" => Some("waiting-for-input"),
                     "" => match sess.status.as_str() {
-                        "working" | "starting" => Some((true, "working")),
-                        "awaiting_perm" => Some((false, "prompt-blocked")),
+                        "working" | "starting" => Some("working"),
+                        "reviewing" => Some("reviewing"),
+                        "awaiting_perm" => Some("prompt-blocked"),
                         _ => None,
                     },
                     _ => None,
                 };
-                if let Some((is_running, activity)) = classified {
-                    if is_running {
-                        running_workers += 1;
-                    } else {
-                        waiting_workers += 1;
+                if let Some(activity) = activity {
+                    match activity {
+                        "reviewing" => reviewing_workers += 1,
+                        "working" => running_workers += 1,
+                        _ => waiting_workers += 1,
                     }
                     workers.push(QueueWorker {
                         board_id: bs.board.id,
@@ -547,7 +572,7 @@ impl QueueSummary {
             }
         }
 
-        let active_workers = running_workers + waiting_workers;
+        let active_workers = running_workers + waiting_workers + reviewing_workers;
         let slots = director_status
             .map(|d| d.limits.max_sessions)
             .filter(|&n| n > 0)
@@ -575,6 +600,7 @@ impl QueueSummary {
             reason,
             running_workers,
             waiting_workers,
+            reviewing_workers,
             active_workers,
             slots,
             ready_count,
@@ -1003,7 +1029,7 @@ impl QueueSummary {
 }
 
 pub fn worker_duration_seconds(w: &UsageWorker) -> i64 {
-    if w.activity == "working" {
+    if w.activity == "working" || w.activity == "reviewing" {
         if w.running_seconds > 0 {
             w.running_seconds
         } else {
@@ -1017,7 +1043,7 @@ pub fn worker_duration_seconds(w: &UsageWorker) -> i64 {
 pub fn activity_label(activity: &str) -> String {
     match activity {
         "waiting-for-input" => "waiting".to_string(),
-        "working" | "prompt-blocked" | "exited" => activity.to_string(),
+        "working" | "reviewing" | "prompt-blocked" | "exited" => activity.to_string(),
         "" => "unknown".to_string(),
         other => other.to_string(),
     }
@@ -2301,5 +2327,64 @@ mod tests {
         assert_eq!(fallback_groups[0].workers[0].ticket_id, 42);
         assert_eq!(fallback_groups[0].workers[0].title, "Fallback worker");
         assert_eq!(worker_duration_seconds(&fallback_groups[0].workers[0]), 125);
+    }
+
+    #[test]
+    fn reviewing_workers_render_in_queue_and_usage() {
+        let q: QueueSummary = serde_json::from_str(
+            r#"{
+                "board_id": 1,
+                "state": "running",
+                "running_workers": 0,
+                "waiting_workers": 0,
+                "reviewing_workers": 1,
+                "active_workers": 1,
+                "slots": 2,
+                "ready_count": 0
+            }"#,
+        )
+        .expect("parse reviewing queue");
+        assert_eq!(q.chip_label(), "● REVIEWING 1/2 · READY 0");
+        assert!(q.chip_tooltip().contains("1 reviewing"));
+
+        let mixed: QueueSummary = serde_json::from_str(
+            r#"{
+                "board_id": 1,
+                "state": "running",
+                "running_workers": 1,
+                "reviewing_workers": 1,
+                "waiting_workers": 0,
+                "active_workers": 2,
+                "slots": 2,
+                "ready_count": 3
+            }"#,
+        )
+        .expect("parse mixed queue");
+        assert_eq!(mixed.chip_label(), "● RUNNING 1/2 · 1 REVIEWING · READY 3");
+
+        assert_eq!(activity_label("reviewing"), "reviewing");
+        let reviewing_worker = UsageWorker {
+            activity: "reviewing".to_string(),
+            running_seconds: 125,
+            idle_seconds: 30,
+            ..Default::default()
+        };
+        assert_eq!(worker_duration_seconds(&reviewing_worker), 125);
+
+        let bs: BoardState = serde_json::from_str(
+            r#"{
+                "board": {"id": 10, "name": "agentic-kanban", "repo_path": "/repo"},
+                "columns": [{"id": 2, "name": "Doing", "position": 1}],
+                "tickets": [{"id": 101, "column_id": 2, "title": "Review me", "slug": "review-me"}],
+                "sessions": [{"id": 201, "ticket_id": 101, "status": "reviewing", "activity": "reviewing", "harness": "opencode"}]
+            }"#,
+        )
+        .expect("parse reviewing board state");
+        let fallback = QueueSummary::from_board_states(10, &[&bs], None);
+        assert_eq!(fallback.state, "running");
+        assert_eq!(fallback.reviewing_workers, 1);
+        assert_eq!(fallback.running_workers, 0);
+        assert_eq!(fallback.active_workers, 1);
+        assert_eq!(fallback.chip_label(), "● REVIEWING 1/2 · READY 0");
     }
 }

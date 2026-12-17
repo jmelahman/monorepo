@@ -84,7 +84,15 @@ export function QueueChip({
       ? usageWorkerGroups(usage)
       : usageWorkerGroupsFromWorkers(displayWorkers, usage?.harnesses ?? []);
   const compact = usageCompactSummary(usage);
-  const stateText = tone === "running" ? "● RUNNING" : tone === "stalled" ? "● STALLED" : "○ IDLE";
+  const reviewing = q?.reviewing_workers ?? 0;
+  const stateText =
+    tone === "running"
+      ? q && q.running_workers === 0 && reviewing > 0
+        ? "● REVIEWING"
+        : "● RUNNING"
+      : tone === "stalled"
+        ? "● STALLED"
+        : "○ IDLE";
 
   return (
     <div ref={ref} className="relative min-w-0">
@@ -123,8 +131,8 @@ export function QueueChip({
             {q?.reason && <div className="mt-1 text-[11px] text-danger">{q.reason}</div>}
             {q && (
               <div className="mt-0.5 text-[11px] text-fg-dim">
-                {q.running_workers} working · {q.waiting_workers} waiting · {q.active_workers}/
-                {Math.max(q.slots, 1)} slots
+                {q.running_workers} working · {reviewing} reviewing · {q.waiting_workers} waiting ·{" "}
+                {q.active_workers}/{Math.max(q.slots, 1)} slots
               </div>
             )}
           </section>

@@ -145,8 +145,6 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	switch {
 	case req.State == "working" && sess.Status != db.SessionStatusWorking:
 		h.autoMoveToDoing(ctx, sess.TicketID, doingFromEarlier)
-	case req.State == "finished" && autoRun != nil:
-		h.autoReviewMoveToReview(ctx, autoRun.boardID, autoRun.ticketID)
 	case req.State == "finished" && !suppressFinished && wasWorking(sess.Status):
 		h.autoMoveToReview(ctx, sess)
 	}

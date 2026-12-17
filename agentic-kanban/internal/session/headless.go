@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
@@ -216,6 +217,52 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	}
 	spec.Env = mergeEnv(env, protect)
 	applyAgentsBinPath(spec.Env)
+	return spec
+}
+
+// ReviewerSpec is the read-only sandbox for the headless first-pass peer
+// reviewer. It can read the board's repo and the session's worktree (mounted
+// read-only), gets the agent state home binds it needs to start, and has no
+// board env vars or KANBAN_* control variables from the server. It never
+// mounts the worktree, repo git dir, or project [sandbox].binds read-write.
+func (m *Manager) ReviewerSpec(b *db.Board, dir string) sandbox.Spec {
+	paths := ResolvePaths(b, &db.Session{})
+	root := dir
+	if paths.HasRepo {
+		root = paths.RepoPath
+	}
+	file := kanbantoml.LoadFrom(root, dir)
+	cfg := file.Sandbox
+	if cfg == nil {
+		cfg = &kanbantoml.SandboxSection{}
+	}
+	spec := sandbox.Spec{Dir: dir, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
+	if cfg.NixDevelop != nil {
+		spec.NixDevelop = expandPath(*cfg.NixDevelop)
+	}
+	home, _ := os.UserHomeDir()
+	spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+	if paths.RepoPath != "" {
+		spec.ROBinds = append(spec.ROBinds, paths.RepoPath)
+	}
+	if dir != "" {
+		spec.ROBinds = append(spec.ROBinds, dir)
+	}
+	for _, p := range cfg.ROBinds {
+		spec.ROBinds = append(spec.ROBinds, expandPath(p))
+	}
+	env := map[string]string{}
+	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
+		if d, err := sandbox.ClaudeConfigDir(home); err == nil {
+			env["CLAUDE_CONFIG_DIR"] = d
+		}
+	}
+	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
+		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
+	}
+	applyAgentsBinPath(env)
+	spec.Env = env
+	spec.UnsetPrefixes = []string{"KANBAN_"}
 	return spec
 }
 

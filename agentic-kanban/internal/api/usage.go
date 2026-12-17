@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/usage"
 )
@@ -86,16 +87,15 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 			ticketByID[t.ID] = struct{ Slug, Title string }{t.Slug, t.Title}
 		}
 		for _, s := range sessions {
+			status := h.sessionViewStatus(&s)
+			s.Status = status
+			info := h.sessionActivityInfo(&s)
 			harnessID, running := h.sessions.AgentHarness(s.ID)
-			if !running {
-				continue
-			}
-			info := h.sessions.SessionActivity(s.ID, s.Status)
-			if !info.AgentRunning {
-				continue
-			}
-			if harnessID == "" {
+			if !running || harnessID == "" {
 				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
+			}
+			if !info.AgentRunning && status != db.SessionStatusReviewing {
+				continue
 			}
 			meta := ticketByID[s.TicketID]
 			var runningSecs int64
@@ -118,7 +118,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 				LastOutputAt:   info.LastOutputAt,
 			})
 			used[harnessID]++
-			if harnessID == "claude" {
+			if harnessID == "claude" && info.AgentRunning {
 				if raw, err := h.sessions.AgentScreen(s.ID); err == nil && len(raw) > 0 {
 					claudeScreens = append(claudeScreens, raw)
 				}
