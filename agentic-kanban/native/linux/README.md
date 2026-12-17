@@ -23,6 +23,8 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
 | ![Director hidden](screenshots/studio-director-hidden.png) | ![Settings with the Terminal section](screenshots/studio-settings-terminal.png) |
 | **Settings: Director section** | **Editing the brief** |
 | ![Settings with the Director section](screenshots/studio-settings-director.png) | ![The brief editor over Settings](screenshots/studio-settings-brief.png) |
+| **Director: Terminal tab** | |
+| ![Terminal tab with a shell at the board checkout](screenshots/director-terminal.png) | |
 
 | Ticket: Agent | Ticket: Terminal |
 |---|---|

@@ -119,6 +119,18 @@ board as it changes; the terminal font is also the UI font.
 | Settings: terminal | ![](../native/linux/screenshots/terminal-preferences.png) | ![](docs/studio-plan/web-settings-terminal.png) |
 | Phone | (none) | ![](docs/studio-plan/web-settings-phone.png) |
 
+### Director shell Terminal tab
+
+Captured headless at 1440×900 and 1440×900 (native) from a throwaway server
+(`127.0.0.1:35849`, temp data dir, stub `agy`/`claude` on `PATH`), with the
+director running. The dock header switches between the director agent and a
+plain shell at the board's checkout; the shell runs in the board sandbox and
+persists per board across tab switches.
+
+| Screen | Native | Web |
+|---|---|---|
+| Director dock: Terminal tab | ![](../native/linux/screenshots/director-terminal.png) | ![](docs/studio-plan/web-director-terminal.png) |
+
 ## Native inventory mapped to web
 
 Verdicts: **keep** (works as native does), **restyle** (right behaviour, wrong
