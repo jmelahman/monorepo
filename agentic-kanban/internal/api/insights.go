@@ -1,0 +1,640 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/usage"
+)
+
+// InsightsWindow describes the rolling window a report covers.
+type InsightsWindow struct {
+	Hours   int       `json:"hours"`
+	Since   time.Time `json:"since"`
+	Until   time.Time `json:"until"`
+	BoardID int64     `json:"board_id,omitempty"`
+}
+
+// InsightsThroughput is the throughput section of GET /api/insights.
+type InsightsThroughput struct {
+	DoneTickets              int            `json:"done_tickets"`
+	DonePerHour              float64        `json:"done_per_hour"`
+	LandedCommits            int            `json:"landed_commits"`
+	LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
+	MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
+}
+
+// InsightsHarnessSpend is one harness's local spend/usage signal over the
+// report window. Claude Code exposes percentages only, so Tokens and CostUSD
+// stay nil and PercentOnly marks why.
+type InsightsHarnessSpend struct {
+	ID             string        `json:"id"`
+	Label          string        `json:"label"`
+	Source         string        `json:"source,omitempty"`
+	WindowDays     int           `json:"window_days,omitempty"`
+	Tokens         *usage.Tokens `json:"tokens,omitempty"`
+	CostUSD        *float64      `json:"cost_usd,omitempty"`
+	PercentOnly    bool          `json:"percent_only,omitempty"`
+	WeeklyPercent  *float64      `json:"weekly_percent,omitempty"`
+	WeeklyResetsAt *time.Time    `json:"weekly_resets_at,omitempty"`
+	SessionPercent *float64      `json:"session_percent,omitempty"`
+	SessionResets  *time.Time    `json:"session_resets_at,omitempty"`
+	LastSeenAt     *time.Time    `json:"last_seen_at,omitempty"`
+}
+
+// InsightsSpend is the spend section of GET /api/insights.
+type InsightsSpend struct {
+	WindowDays int                    `json:"window_days"`
+	Harnesses  []InsightsHarnessSpend `json:"harnesses"`
+}
+
+// InsightsQuality is the quality-loop section of GET /api/insights.
+type InsightsQuality struct {
+	AutoReviewRounds        int `json:"auto_review_rounds"`
+	AutoReviewLGTM          int `json:"auto_review_lgtm"`
+	AutoReviewChangesNeeded int `json:"auto_review_changes_needed"`
+	AutoReviewErrors        int `json:"auto_review_errors"`
+	AutoReviewMaxRound      int `json:"auto_review_max_round"`
+	ReviewNotes             int `json:"review_notes"`
+}
+
+// InsightsHarnessWorkforce is one harness's current running workers vs cap.
+type InsightsHarnessWorkforce struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Used  int    `json:"used"`
+	Limit *int   `json:"limit,omitempty"`
+}
+
+// InsightsWorkforce is the workforce section of GET /api/insights.
+type InsightsWorkforce struct {
+	WorkerSeconds   int64                      `json:"worker_seconds"`
+	WorkerHours     float64                    `json:"worker_hours"`
+	SessionsStarted int                        `json:"sessions_started"`
+	SessionsStopped int                        `json:"sessions_stopped"`
+	Harnesses       []InsightsHarnessWorkforce `json:"harnesses"`
+}
+
+// InsightsReliability is the reliability section of GET /api/insights.
+type InsightsReliability struct {
+	ErrorBoardID              int64 `json:"error_board_id,omitempty"`
+	ErrorTicketsFiled         int   `json:"error_tickets_filed"`
+	ErrorTicketsClosedAsNoise int   `json:"error_tickets_closed_as_noise"`
+	ErrorTicketsNoiseTotal    int   `json:"error_tickets_noise_total"`
+}
+
+// InsightsResponse is GET /api/insights.
+type InsightsResponse struct {
+	GeneratedAt time.Time           `json:"generated_at"`
+	Window      InsightsWindow      `json:"window"`
+	Throughput  InsightsThroughput  `json:"throughput"`
+	Spend       InsightsSpend       `json:"spend"`
+	QualityLoop InsightsQuality     `json:"quality_loop"`
+	Workforce   InsightsWorkforce   `json:"workforce"`
+	Reliability InsightsReliability `json:"reliability"`
+}
+
+type insightsFileBoard struct {
+	board   db.Board
+	tickets []board.Ticket
+}
+
+func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
+	hours := 24
+	if v := strings.TrimSpace(r.URL.Query().Get("hours")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			h.httpError(w, errors.New("hours must be a positive integer"), http.StatusBadRequest)
+			return
+		}
+		hours = n
+	}
+	var boardID int64
+	if v := strings.TrimSpace(r.URL.Query().Get("board_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			h.httpError(w, errors.New("board_id must be a positive integer"), http.StatusBadRequest)
+			return
+		}
+		boardID = id
+	}
+	resp, err := h.collectInsights(r.Context(), time.Now().UTC(), hours, boardID)
+	if err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, db.ErrNotFound) {
+			code = http.StatusNotFound
+		}
+		h.httpError(w, err, code)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int, boardID int64) (InsightsResponse, error) {
+	allBoards, err := h.store.ListBoards(ctx)
+	if err != nil {
+		return InsightsResponse{}, err
+	}
+	var boards []db.Board
+	if boardID != 0 {
+		for _, b := range allBoards {
+			if b.ID == boardID {
+				boards = append(boards, b)
+				break
+			}
+		}
+		if len(boards) == 0 {
+			return InsightsResponse{}, db.ErrNotFound
+		}
+	} else {
+		boards = allBoards
+	}
+
+	since := now.Add(-time.Duration(hours) * time.Hour)
+	resp := InsightsResponse{
+		GeneratedAt: now,
+		Window: InsightsWindow{
+			Hours:   hours,
+			Since:   since,
+			Until:   now,
+			BoardID: boardID,
+		},
+		Throughput: InsightsThroughput{
+			LandedCommitsPerDay: map[string]int{},
+		},
+		Spend: InsightsSpend{
+			WindowDays: (hours + 23) / 24,
+			Harnesses:  []InsightsHarnessSpend{},
+		},
+		Workforce: InsightsWorkforce{
+			Harnesses: []InsightsHarnessWorkforce{},
+		},
+	}
+
+	files := make([]insightsFileBoard, 0, len(boards))
+	for _, b := range boards {
+		root := filesync.Root(&b)
+		if root == "" {
+			continue
+		}
+		fs, err := board.Open(root)
+		if err != nil {
+			continue
+		}
+		tickets, _, err := fs.List(true)
+		if err != nil {
+			continue
+		}
+		files = append(files, insightsFileBoard{board: b, tickets: tickets})
+	}
+
+	aggregateThroughput(&resp, files, hours, since, now)
+	aggregateQuality(&resp, files, since, now)
+
+	if err := h.aggregateWorkforce(ctx, &resp, boards, since, now); err != nil {
+		return InsightsResponse{}, err
+	}
+	h.aggregateSpend(ctx, &resp, now)
+	if err := h.aggregateReliability(ctx, &resp, allBoards, since, now); err != nil {
+		return InsightsResponse{}, err
+	}
+	return resp, nil
+}
+
+var (
+	landedBulletRE = regexp.MustCompile(`(?m)^\s*-\s*([0-9a-fA-F]{7,40})\b`)
+	landedParenRE  = regexp.MustCompile(`\(([0-9a-fA-F]{7,40})\)`)
+	landedAnySHARe = regexp.MustCompile(`\b([0-9a-fA-F]{7,40})\b`)
+	autoReviewRE   = regexp.MustCompile(`(?i)^Auto-review \(round (\d+)\):\s*(LGTM|CHANGES NEEDED|error)\b`)
+	noiseLineRE    = regexp.MustCompile(`(?im)^\s*Noise:`)
+)
+
+func inWindow(t, since, now time.Time) bool {
+	return !t.Before(since) && !t.After(now)
+}
+
+func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hours int, since, now time.Time) {
+	var ages []time.Duration
+	landed := map[string]int{}
+	totalLanded := 0
+
+	for _, fb := range files {
+		for _, t := range fb.tickets {
+			var readyAt time.Time
+			for _, ev := range t.History {
+				switch {
+				case (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Ready"):
+					readyAt = ev.At
+				case ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done"):
+					if !inWindow(ev.At, since, now) {
+						continue
+					}
+					resp.Throughput.DoneTickets++
+					if !readyAt.IsZero() && !ev.At.Before(readyAt) {
+						ages = append(ages, ev.At.Sub(readyAt))
+					}
+				}
+			}
+			for _, n := range t.Notes {
+				if !inWindow(n.At, since, now) || !isLandedNote(n.Text) {
+					continue
+				}
+				commits := parseLandedCommits(n.Text)
+				if len(commits) == 0 {
+					continue
+				}
+				day := n.At.UTC().Format("2006-01-02")
+				landed[day] += len(commits)
+				totalLanded += len(commits)
+			}
+		}
+	}
+
+	if hours > 0 {
+		resp.Throughput.DonePerHour = float64(resp.Throughput.DoneTickets) / float64(hours)
+	}
+	resp.Throughput.LandedCommits = totalLanded
+	start := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, time.UTC)
+	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		resp.Throughput.LandedCommitsPerDay[d.Format("2006-01-02")] = 0
+	}
+	maps.Copy(resp.Throughput.LandedCommitsPerDay, landed)
+	if len(ages) > 0 {
+		median := medianDuration(ages).Seconds()
+		resp.Throughput.MedianReadyToDoneSeconds = &median
+	}
+}
+
+func isLandedNote(text string) bool {
+	t := strings.ToLower(strings.TrimSpace(text))
+	return strings.HasPrefix(t, "landed ") && strings.Contains(t, " onto ")
+}
+
+// parseLandedCommits extracts the commit SHAs a landing note records: the
+// bulleted commits when present, otherwise the parenthesized base-tip SHA.
+func parseLandedCommits(text string) []string {
+	var raw []string
+	for _, m := range landedBulletRE.FindAllStringSubmatch(text, -1) {
+		raw = append(raw, m[1])
+	}
+	if len(raw) == 0 {
+		for _, m := range landedParenRE.FindAllStringSubmatch(text, -1) {
+			raw = append(raw, m[1])
+		}
+	}
+	if len(raw) == 0 {
+		for _, m := range landedAnySHARe.FindAllStringSubmatch(text, -1) {
+			raw = append(raw, m[1])
+		}
+		if len(raw) > 1 {
+			// A branch name or repository path can look hex-ish; keep only
+			// the first SHA when the note has no structured commit list.
+			raw = raw[:1]
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		s = strings.ToLower(s)
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+func medianDuration(ds []time.Duration) time.Duration {
+	cp := append([]time.Duration(nil), ds...)
+	slices.Sort(cp)
+	n := len(cp)
+	if n%2 == 1 {
+		return cp[n/2]
+	}
+	return (cp[n/2-1] + cp[n/2]) / 2
+}
+
+func aggregateQuality(resp *InsightsResponse, files []insightsFileBoard, since, now time.Time) {
+	for _, fb := range files {
+		for _, t := range fb.tickets {
+			for _, n := range t.Notes {
+				if !inWindow(n.At, since, now) {
+					continue
+				}
+				text := strings.TrimSpace(n.Text)
+				if m := autoReviewRE.FindStringSubmatch(text); m != nil {
+					resp.QualityLoop.AutoReviewRounds++
+					if round, err := strconv.Atoi(m[1]); err == nil && round > resp.QualityLoop.AutoReviewMaxRound {
+						resp.QualityLoop.AutoReviewMaxRound = round
+					}
+					switch strings.ToUpper(strings.Join(strings.Fields(m[2]), " ")) {
+					case "LGTM":
+						resp.QualityLoop.AutoReviewLGTM++
+					case "CHANGES NEEDED":
+						resp.QualityLoop.AutoReviewChangesNeeded++
+					case "ERROR":
+						resp.QualityLoop.AutoReviewErrors++
+					}
+					continue
+				}
+				if board.IsReviewNote(n) {
+					resp.QualityLoop.ReviewNotes++
+				}
+			}
+		}
+	}
+}
+
+func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
+	caps := map[string]int{}
+	hasCap := map[string]bool{}
+	used := map[string]int{}
+
+	for _, b := range boards {
+		limits := h.directorLimits(ctx, b.ID)
+		for id, lim := range limits.HarnessLimits {
+			caps[id] += max(lim, 0)
+			hasCap[id] = true
+		}
+		sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+		if err != nil {
+			return err
+		}
+		for i := range sessions {
+			s := &sessions[i]
+			if s.StartedAt != nil && *s.StartedAt > 0 {
+				started := time.Unix(*s.StartedAt, 0).UTC()
+				if inWindow(started, since, now) {
+					resp.Workforce.SessionsStarted++
+				}
+				start := started
+				if start.Before(since) {
+					start = since
+				}
+				end := now
+				if s.StoppedAt != nil && *s.StoppedAt > 0 {
+					stopped := time.Unix(*s.StoppedAt, 0).UTC()
+					if inWindow(stopped, since, now) {
+						resp.Workforce.SessionsStopped++
+					}
+					end = stopped
+				}
+				if end.After(now) {
+					end = now
+				}
+				if end.After(start) {
+					resp.Workforce.WorkerSeconds += int64(end.Sub(start).Seconds())
+				}
+			} else if s.StoppedAt != nil && *s.StoppedAt > 0 {
+				stopped := time.Unix(*s.StoppedAt, 0).UTC()
+				if inWindow(stopped, since, now) {
+					resp.Workforce.SessionsStopped++
+				}
+			}
+
+			if h.sessions == nil {
+				continue
+			}
+			status := h.sessionViewStatus(s)
+			s.Status = status
+			info := h.sessionActivityInfo(s)
+			harnessID, running := h.sessions.AgentHarness(s.ID)
+			if !running || harnessID == "" {
+				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
+			}
+			if !info.AgentRunning && status != db.SessionStatusReviewing {
+				continue
+			}
+			used[harnessID]++
+		}
+	}
+	if hours := resp.Window.Hours; hours > 0 {
+		resp.Workforce.WorkerHours = float64(resp.Workforce.WorkerSeconds) / 3600
+	}
+
+	seen := map[string]bool{}
+	addHarness := func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		label := id
+		for _, reg := range harness.Registry {
+			if reg.ID == id {
+				label = reg.Label
+				break
+			}
+		}
+		hw := InsightsHarnessWorkforce{ID: id, Label: label, Used: used[id]}
+		if hasCap[id] {
+			v := caps[id]
+			hw.Limit = &v
+		}
+		resp.Workforce.Harnesses = append(resp.Workforce.Harnesses, hw)
+	}
+	for _, reg := range harness.Registry {
+		addHarness(reg.ID)
+	}
+	for id := range hasCap {
+		addHarness(id)
+	}
+	for id := range used {
+		addHarness(id)
+	}
+	sort.SliceStable(resp.Workforce.Harnesses, func(i, j int) bool {
+		return harnessOrder(resp.Workforce.Harnesses[i].ID) < harnessOrder(resp.Workforce.Harnesses[j].ID)
+	})
+	return nil
+}
+
+func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, now time.Time) {
+	days := resp.Spend.WindowDays
+	if days <= 0 {
+		days = 1
+	}
+	home, _ := os.UserHomeDir()
+	var opencodePlan *usage.PlanUsage
+	if plan, err := usage.ReadOpencodeDB(usage.OpencodeDBPath(home), now, days); err == nil {
+		opencodePlan = plan
+	} else if bin, err := harness.ResolveBinary("opencode"); err == nil {
+		opencodePlan = usage.RunOpencodeStats(ctx, bin, now, days)
+	}
+	agyPlan, _ := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, days)
+	claudePlan := h.claudePlan(home, nil, now)
+
+	seen := map[string]bool{}
+	add := func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		label := id
+		for _, reg := range harness.Registry {
+			if reg.ID == id {
+				label = reg.Label
+				break
+			}
+		}
+		entry := InsightsHarnessSpend{ID: id, Label: label, PercentOnly: id == "claude"}
+		var plan *usage.PlanUsage
+		switch id {
+		case "claude":
+			plan = claudePlan
+		case "opencode":
+			plan = opencodePlan
+		case "agy":
+			plan = agyPlan
+		}
+		copySpendPlan(&entry, plan)
+		resp.Spend.Harnesses = append(resp.Spend.Harnesses, entry)
+	}
+	for _, reg := range harness.Registry {
+		add(reg.ID)
+	}
+	for id := range map[string]bool{"claude": true, "opencode": true, "agy": true} {
+		add(id)
+	}
+	sort.SliceStable(resp.Spend.Harnesses, func(i, j int) bool {
+		return harnessOrder(resp.Spend.Harnesses[i].ID) < harnessOrder(resp.Spend.Harnesses[j].ID)
+	})
+}
+
+func copySpendPlan(dst *InsightsHarnessSpend, p *usage.PlanUsage) {
+	if p == nil {
+		return
+	}
+	dst.Source = p.Source
+	dst.WindowDays = p.WindowDays
+	if p.Tokens != nil {
+		t := *p.Tokens
+		dst.Tokens = &t
+	}
+	if p.CostUSD != nil {
+		v := *p.CostUSD
+		dst.CostUSD = &v
+	}
+	if p.WeeklyPercent != nil {
+		v := *p.WeeklyPercent
+		dst.WeeklyPercent = &v
+	}
+	if p.WeeklyResetsAt != nil {
+		v := *p.WeeklyResetsAt
+		dst.WeeklyResetsAt = &v
+	}
+	if p.SessionPercent != nil {
+		v := *p.SessionPercent
+		dst.SessionPercent = &v
+	}
+	if p.SessionResetsAt != nil {
+		v := *p.SessionResetsAt
+		dst.SessionResets = &v
+	}
+	if p.LastSeenAt != nil {
+		v := *p.LastSeenAt
+		dst.LastSeenAt = &v
+	}
+}
+
+func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
+	var errBoard *db.Board
+	for i := range boards {
+		if boards[i].Kind == db.BoardKindErrors {
+			b := boards[i]
+			errBoard = &b
+			break
+		}
+	}
+	if errBoard == nil {
+		for i := range boards {
+			if boards[i].ID == 29 {
+				b := boards[i]
+				errBoard = &b
+				break
+			}
+		}
+	}
+	if errBoard == nil {
+		for i := range boards {
+			if boards[i].Slug == "errors" || strings.EqualFold(boards[i].Name, "Errors") {
+				b := boards[i]
+				errBoard = &b
+				break
+			}
+		}
+	}
+	if errBoard == nil {
+		return nil
+	}
+	resp.Reliability.ErrorBoardID = errBoard.ID
+	tickets, err := h.store.ListTickets(ctx, errBoard.ID)
+	if err != nil {
+		return err
+	}
+	archived, err := h.store.ListArchivedTickets(ctx, errBoard.ID)
+	if err != nil {
+		return err
+	}
+	tickets = append(tickets, archived...)
+
+	var fs *board.Store
+	if root := filesync.Root(errBoard); root != "" {
+		fs, _ = board.Open(root)
+	}
+	for _, t := range tickets {
+		created := time.Unix(t.CreatedAt, 0).UTC()
+		if inWindow(created, since, now) {
+			resp.Reliability.ErrorTicketsFiled++
+		}
+		noise := hasNoiseLine(t.Body)
+		var noiseAt *time.Time
+		if !noise && fs != nil {
+			if ft, err := fs.Get(t.Slug); err == nil {
+				for _, n := range ft.Notes {
+					if hasNoiseLine(n.Text) {
+						noise = true
+						at := n.At
+						noiseAt = &at
+						break
+					}
+				}
+			}
+		}
+		if noise {
+			resp.Reliability.ErrorTicketsNoiseTotal++
+		}
+		closedInWindow := false
+		if noise {
+			if noiseAt != nil {
+				closedInWindow = inWindow(*noiseAt, since, now)
+			} else {
+				// Error tickets are DB-only and have no updated_at timestamp;
+				// the Noise: line in the body records no closure time, so use
+				// the ticket's filing time to place it in a window.
+				closedInWindow = inWindow(created, since, now)
+			}
+		}
+		if closedInWindow {
+			resp.Reliability.ErrorTicketsClosedAsNoise++
+		}
+	}
+	return nil
+}
+
+func hasNoiseLine(text string) bool {
+	return noiseLineRE.MatchString(text)
+}

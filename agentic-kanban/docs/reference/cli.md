@@ -570,6 +570,26 @@ EOF
 
 Without `--json`, a successful send prints `sent to staff <name> on board <id>`.
 
+## `insights`
+
+```sh
+kanban insights [--hours N] [--board <id>] [--json]
+```
+
+Prints a compact, aligned business-insights report over the last `N` hours (default `24`): tickets moved to Done per hour, landed commits and landed commits per day, median Ready→Done age, per-harness spend/usage (Claude Code is percent-only; OpenCode and Antigravity report tokens, and OpenCode cost), auto-review verdict/round counts, `Review:` notes, worker-hours and session starts/stops, current harness workers vs caps, and Errors-board tickets filed vs closed as noise. Everything is computed on request from local kanban data; nothing is collected in the background.
+
+```sh
+kanban insights
+kanban insights --hours 168 --board 7
+kanban insights --json | jq .throughput
+```
+
+| Flag       | Default   | Description |
+| ---------- | --------- | ----------- |
+| `--hours`  | `24`      | Window in hours. |
+| `--board`  | all       | Limit board-derived metrics to this board ID. Spend is machine-wide and reliability reads the Errors board. |
+| `--json`   | `false`   | Print the full report as JSON. |
+
 ## `files`
 
 ```sh

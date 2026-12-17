@@ -35,6 +35,12 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 			fmt.Fprint(w, `{"board_id":7,"state":"running","running_workers":1,"slots":2,"ready_count":3,"workers":[]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/server/version":
 			fmt.Fprint(w, `{"version":"1.2.3","commit":"abc123"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/insights":
+			if r.URL.Query().Get("hours") != "24" || r.URL.Query().Get("board_id") != "7" {
+				http.Error(w, "bad query: "+r.URL.RawQuery, http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, `{"generated_at":"2026-12-17T12:00:00Z","window":{"hours":24,"since":"2026-12-16T12:00:00Z","until":"2026-12-17T12:00:00Z","board_id":7},"throughput":{"done_tickets":2,"done_per_hour":0.083,"landed_commits":3,"landed_commits_per_day":{"2026-12-17":3}},"spend":{"window_days":1,"harnesses":[{"id":"claude","label":"Claude Code","percent_only":true,"weekly_percent":80}]},"quality_loop":{"auto_review_lgtm":1,"auto_review_changes_needed":1,"auto_review_rounds":3,"review_notes":2},"workforce":{"worker_seconds":3600,"worker_hours":1,"sessions_started":1,"sessions_stopped":0,"harnesses":[]},"reliability":{"error_tickets_filed":2,"error_tickets_closed_as_noise":1}}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs":
 			fmt.Fprint(w, `[{"id":42,"board_id":7,"command":"go test ./...","state":"running","log_path":"/tmp/j.log"}]`)
 		default:
@@ -68,6 +74,37 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 		}
 		if q["state"] != "running" || q["board_id"] != float64(7) {
 			t.Fatalf("queue = %v", q)
+		}
+	})
+
+	t.Run("insights --json", func(t *testing.T) {
+		out, err := runCLICommand(t, insightsCmd(), "--hours", "24", "--board", "7", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r map[string]any
+		if err := json.Unmarshal([]byte(out), &r); err != nil {
+			t.Fatalf("insights --json = %q: %v", out, err)
+		}
+		throughput, _ := r["throughput"].(map[string]any)
+		if throughput["done_tickets"] != float64(2) {
+			t.Fatalf("insights = %v", r)
+		}
+		window, _ := r["window"].(map[string]any)
+		if window["board_id"] != float64(7) || window["hours"] != float64(24) {
+			t.Fatalf("window = %v", window)
+		}
+	})
+
+	t.Run("insights human report", func(t *testing.T) {
+		out, err := runCLICommand(t, insightsCmd(), "--hours", "24", "--board", "7", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"Tickets done", "2 (0.08/hour)", "Landed commits", "Auto-review", "Worker-hours", "Reliability", "percent-only"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("human report missing %q:\n%s", want, out)
+			}
 		}
 	})
 

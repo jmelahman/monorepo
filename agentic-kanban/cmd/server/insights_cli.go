@@ -1,0 +1,221 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jmelahman/kanban/internal/client"
+)
+
+type insightsReport struct {
+	GeneratedAt time.Time `json:"generated_at"`
+	Window      struct {
+		Hours   int       `json:"hours"`
+		Since   time.Time `json:"since"`
+		Until   time.Time `json:"until"`
+		BoardID int64     `json:"board_id,omitempty"`
+	} `json:"window"`
+	Throughput struct {
+		DoneTickets              int            `json:"done_tickets"`
+		DonePerHour              float64        `json:"done_per_hour"`
+		LandedCommits            int            `json:"landed_commits"`
+		LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
+		MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
+	} `json:"throughput"`
+	Spend struct {
+		WindowDays int `json:"window_days"`
+		Harnesses  []struct {
+			ID          string `json:"id"`
+			Source      string `json:"source,omitempty"`
+			PercentOnly bool   `json:"percent_only,omitempty"`
+			Tokens      *struct {
+				Total int64 `json:"total"`
+			} `json:"tokens,omitempty"`
+			CostUSD        *float64   `json:"cost_usd,omitempty"`
+			WeeklyPercent  *float64   `json:"weekly_percent,omitempty"`
+			SessionPercent *float64   `json:"session_percent,omitempty"`
+			WeeklyResetsAt *time.Time `json:"weekly_resets_at,omitempty"`
+			SessionResets  *time.Time `json:"session_resets_at,omitempty"`
+			LastSeenAt     *time.Time `json:"last_seen_at,omitempty"`
+		} `json:"harnesses"`
+	} `json:"spend"`
+	QualityLoop struct {
+		AutoReviewRounds        int `json:"auto_review_rounds"`
+		AutoReviewLGTM          int `json:"auto_review_lgtm"`
+		AutoReviewChangesNeeded int `json:"auto_review_changes_needed"`
+		AutoReviewErrors        int `json:"auto_review_errors"`
+		AutoReviewMaxRound      int `json:"auto_review_max_round"`
+		ReviewNotes             int `json:"review_notes"`
+	} `json:"quality_loop"`
+	Workforce struct {
+		WorkerSeconds   int64   `json:"worker_seconds"`
+		WorkerHours     float64 `json:"worker_hours"`
+		SessionsStarted int     `json:"sessions_started"`
+		SessionsStopped int     `json:"sessions_stopped"`
+		Harnesses       []struct {
+			ID    string `json:"id"`
+			Used  int    `json:"used"`
+			Limit *int   `json:"limit,omitempty"`
+		} `json:"harnesses"`
+	} `json:"workforce"`
+	Reliability struct {
+		ErrorBoardID              int64 `json:"error_board_id,omitempty"`
+		ErrorTicketsFiled         int   `json:"error_tickets_filed"`
+		ErrorTicketsClosedAsNoise int   `json:"error_tickets_closed_as_noise"`
+	} `json:"reliability"`
+}
+
+func insightsCmd() *cobra.Command {
+	var (
+		serverURL string
+		hours     int
+		boardID   int64
+		asJSON    bool
+	)
+	cmd := &cobra.Command{
+		Use:   "insights",
+		Short: "Show throughput, spend, quality, workforce, and reliability metrics",
+		Long: `Show a business-insights report computed from local kanban data.
+
+Aggregates ticket moves, landed commits, auto-review and review notes, session
+time, local harness usage, and Errors-board tickets. Read-only: nothing is
+recorded or collected in the background. --board limits board-derived metrics
+to one board; local spend is always machine-wide.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			raw, err := client.New(resolveURL(cmd, serverURL), nil).Insights(cmd.Context(), hours, boardID)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				var v any
+				if err := json.Unmarshal(raw, &v); err != nil {
+					return err
+				}
+				return writeJSONOut(out, v)
+			}
+			var report insightsReport
+			if err := json.Unmarshal(raw, &report); err != nil {
+				return err
+			}
+			formatInsights(out, report)
+			return nil
+		},
+	}
+	addServerFlag(cmd, &serverURL)
+	cmd.Flags().IntVar(&hours, "hours", 24, "Window in hours")
+	cmd.Flags().Int64Var(&boardID, "board", 0, "Limit board-derived metrics to this board id (default: all boards)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
+	return cmd
+}
+
+func formatInsights(w io.Writer, r insightsReport) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	win := fmt.Sprintf("%dh (%s → %s)", r.Window.Hours, r.Window.Since.Format(time.RFC3339), r.Window.Until.Format(time.RFC3339))
+	if r.Window.BoardID != 0 {
+		win += fmt.Sprintf(" board %d", r.Window.BoardID)
+	}
+	fmt.Fprintf(tw, "Window\t%s\n", win)
+	fmt.Fprintf(tw, "Tickets done\t%d (%.2f/hour)\n", r.Throughput.DoneTickets, r.Throughput.DonePerHour)
+
+	days := make([]string, 0, len(r.Throughput.LandedCommitsPerDay))
+	for day := range r.Throughput.LandedCommitsPerDay {
+		days = append(days, day)
+	}
+	sort.Strings(days)
+	dayParts := make([]string, 0, len(days))
+	for _, day := range days {
+		dayParts = append(dayParts, fmt.Sprintf("%s: %d", day, r.Throughput.LandedCommitsPerDay[day]))
+	}
+	perDay := "none"
+	if len(dayParts) > 0 {
+		perDay = strings.Join(dayParts, ", ")
+	}
+	fmt.Fprintf(tw, "Landed commits\t%d\n", r.Throughput.LandedCommits)
+	fmt.Fprintf(tw, "Landed per day\t%s\n", perDay)
+	median := "n/a"
+	if r.Throughput.MedianReadyToDoneSeconds != nil {
+		median = formatSeconds(*r.Throughput.MedianReadyToDoneSeconds)
+	}
+	fmt.Fprintf(tw, "Median Ready→Done\t%s\n", median)
+
+	for _, h := range r.Spend.Harnesses {
+		label := "Spend " + h.ID
+		if h.PercentOnly {
+			pct := make([]string, 0, 2)
+			if h.WeeklyPercent != nil {
+				pct = append(pct, fmt.Sprintf("weekly %.1f%%", *h.WeeklyPercent))
+			}
+			if h.SessionPercent != nil {
+				pct = append(pct, fmt.Sprintf("session %.1f%%", *h.SessionPercent))
+			}
+			if len(pct) == 0 {
+				fmt.Fprintf(tw, "%s\tunavailable (percent-only, no tokens)\n", label)
+			} else {
+				fmt.Fprintf(tw, "%s\t%s (percent-only, no tokens)\n", label, strings.Join(pct, ", "))
+			}
+			continue
+		}
+		parts := make([]string, 0, 3)
+		if h.Tokens != nil {
+			parts = append(parts, formatTokens(h.Tokens.Total)+" tokens")
+		}
+		if h.CostUSD != nil {
+			parts = append(parts, fmt.Sprintf("$%.2f", *h.CostUSD))
+		}
+		if h.Source != "" {
+			parts = append(parts, "source "+h.Source)
+		}
+		if len(parts) == 0 {
+			parts = append(parts, "unavailable")
+		}
+		fmt.Fprintf(tw, "%s\t%s\n", label, strings.Join(parts, ", "))
+	}
+
+	fmt.Fprintf(tw, "Auto-review\t%d LGTM, %d CHANGES NEEDED, %d errors (%d rounds, max round %d)\n",
+		r.QualityLoop.AutoReviewLGTM, r.QualityLoop.AutoReviewChangesNeeded,
+		r.QualityLoop.AutoReviewErrors, r.QualityLoop.AutoReviewRounds, r.QualityLoop.AutoReviewMaxRound)
+	fmt.Fprintf(tw, "Review notes\t%d\n", r.QualityLoop.ReviewNotes)
+	fmt.Fprintf(tw, "Worker-hours\t%.2fh (%d started, %d stopped)\n",
+		r.Workforce.WorkerHours, r.Workforce.SessionsStarted, r.Workforce.SessionsStopped)
+	for _, h := range r.Workforce.Harnesses {
+		if h.Limit != nil {
+			fmt.Fprintf(tw, "Harness %s\t%d/%d used/cap\n", h.ID, h.Used, *h.Limit)
+		} else {
+			fmt.Fprintf(tw, "Harness %s\t%d used (uncapped)\n", h.ID, h.Used)
+		}
+	}
+	rel := fmt.Sprintf("%d filed, %d closed as noise", r.Reliability.ErrorTicketsFiled, r.Reliability.ErrorTicketsClosedAsNoise)
+	if r.Reliability.ErrorBoardID != 0 {
+		rel += fmt.Sprintf(" (board %d)", r.Reliability.ErrorBoardID)
+	}
+	fmt.Fprintf(tw, "Reliability\t%s\n", rel)
+	_ = tw.Flush()
+}
+
+func formatSeconds(sec float64) string {
+	d := time.Duration(sec * float64(time.Second)).Round(time.Second)
+	if d <= 0 {
+		return "0s"
+	}
+	return d.String()
+}
+
+func formatTokens(n int64) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.2fM", float64(n)/1_000_000)
+	}
+	if n >= 1_000 {
+		return fmt.Sprintf("%.1fK", float64(n)/1_000)
+	}
+	return strconv.FormatInt(n, 10)
+}
