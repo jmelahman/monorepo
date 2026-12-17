@@ -244,19 +244,21 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
         `Session limit: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}`,
       );
     }
-    if (p.cost_usd != null) {
+    if (p.cost_usd != null || p.tokens != null) {
       const days = p.window_days ?? 7;
-      const tok = p.tokens
-        ? ` · ${formatTokens(p.tokens.total)} tokens (${p.tokens.input} in, ${p.tokens.output} out)`
-        : "";
-      lines.push(`Last ${days} days: ${formatCost(p.cost_usd)}${tok}`);
+      const parts: string[] = [];
+      if (p.cost_usd != null) parts.push(formatCost(p.cost_usd));
+      if (p.tokens) {
+        parts.push(
+          `${formatTokens(p.tokens.total)} tokens (${p.tokens.input} in, ${p.tokens.output} out)`,
+        );
+      }
+      lines.push(`Last ${days} days: ${parts.join(" · ")}`);
     }
     if (p.last_seen_at) {
       const source = p.source ? ` (${p.source})` : "";
       lines.push(`Last seen at ${p.last_seen_at}${source}`);
     }
-  } else if (h.id === "agy") {
-    lines.push("No local quota exposed; showing workers vs cap.");
   }
   return lines.join("\n");
 }

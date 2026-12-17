@@ -164,7 +164,26 @@ function usage(over: Partial<UsageResponse> = {}): UsageResponse {
           last_seen_at: "2026-12-16T18:00:00Z",
         },
       },
-      { id: "agy", label: "Antigravity CLI", used: 2, limit: 2 },
+      {
+        id: "agy",
+        label: "Antigravity CLI",
+        used: 2,
+        limit: 2,
+        plan: {
+          source: "agy-db",
+          session_percent: 79.1,
+          window_days: 7,
+          tokens: {
+            input: 50000,
+            output: 9000,
+            reasoning: 3000,
+            cache_read: 120000,
+            cache_write: 0,
+            total: 182000,
+          },
+          last_seen_at: "2026-12-16T16:30:00Z",
+        },
+      },
       {
         id: "opencode",
         label: "OpenCode",
@@ -219,7 +238,7 @@ describe("header usage helpers", () => {
   test("formats per-harness chips and warnings", () => {
     const u = usage();
     expect(harnessUsageChip(u.harnesses[0])).toBe("Claude 0/0 · 92.5% wk");
-    expect(harnessUsageChip(u.harnesses[1])).toBe("agy 2/2");
+    expect(harnessUsageChip(u.harnesses[1])).toBe("agy 2/2 · 79.1% ses");
     expect(harnessUsageChip(u.harnesses[2])).toBe("OpenCode 1/4 · $0.42 7d");
     expect(harnessUsageWarning(u.harnesses[0])).toBe(true);
     expect(harnessUsageWarning(u.harnesses[1])).toBe(false);
@@ -238,9 +257,11 @@ describe("header usage helpers", () => {
     expect(claude).toContain("2026-12-18T18:00:00Z");
     expect(claude).toContain("Last seen at 2026-12-16T18:00:00Z (claude-cache)");
     const opencode = usageHarnessTooltip(u.harnesses[2]);
-    expect(opencode).toContain("Last 7 days: $0.42");
-    expect(opencode).toContain("1.1k tokens");
-    expect(usageHarnessTooltip(u.harnesses[1])).toContain("No local quota exposed");
+    expect(opencode).toContain("Last 7 days: $0.42 · 1.1k tokens");
+    const agy = usageHarnessTooltip(u.harnesses[1]);
+    expect(agy).toContain("Session limit: 79.1%");
+    expect(agy).toContain("Last 7 days: 182.0k tokens (50000 in, 9000 out)");
+    expect(agy).toContain("Last seen at 2026-12-16T16:30:00Z (agy-db)");
   });
 
   test("groups workers by harness in harness order", () => {

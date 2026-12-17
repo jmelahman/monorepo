@@ -912,24 +912,23 @@ impl HarnessUsage {
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
                 lines.push(format!("Session limit: {}{}", format_percent(pct), reset));
             }
+            let mut parts: Vec<String> = Vec::new();
             if let Some(cost) = p.cost_usd {
-                let tok = p
-                    .tokens
-                    .as_ref()
-                    .map(|t| {
-                        format!(
-                            " · {} tokens ({} in, {} out)",
-                            format_tokens(t.total),
-                            t.input,
-                            t.output
-                        )
-                    })
-                    .unwrap_or_default();
+                parts.push(format_cost(cost));
+            }
+            if let Some(t) = p.tokens.as_ref() {
+                parts.push(format!(
+                    "{} tokens ({} in, {} out)",
+                    format_tokens(t.total),
+                    t.input,
+                    t.output
+                ));
+            }
+            if !parts.is_empty() {
                 lines.push(format!(
-                    "Last {} days: {}{}",
+                    "Last {} days: {}",
                     p.window_days.unwrap_or(7),
-                    format_cost(cost),
-                    tok
+                    parts.join(" · ")
                 ));
             }
             if let Some(seen) = p.last_seen_at.as_deref() {
@@ -940,8 +939,6 @@ impl HarnessUsage {
                 };
                 lines.push(format!("Last seen at {}{}", format_iso_time(seen), source));
             }
-        } else if self.id == "agy" {
-            lines.push("No local quota exposed; showing workers vs cap.".to_string());
         }
         lines.join("\n")
     }
@@ -2343,7 +2340,11 @@ mod tests {
                      "plan": {"source": "claude-cache", "weekly_percent": 92.5,
                               "weekly_resets_at": "2026-12-18T18:00:00Z",
                               "session_percent": 99, "last_seen_at": "2026-12-16T18:00:00Z"}},
-                    {"id": "agy", "label": "Antigravity CLI", "used": 2, "limit": 2},
+                    {"id": "agy", "label": "Antigravity CLI", "used": 2, "limit": 2,
+                     "plan": {"source": "agy-db", "session_percent": 79.1, "window_days": 7,
+                              "tokens": {"input": 50000, "output": 9000, "reasoning": 3000,
+                                          "cache_read": 120000, "cache_write": 0, "total": 182000},
+                              "last_seen_at": "2026-12-16T16:30:00Z"}},
                     {"id": "opencode", "label": "OpenCode", "used": 1, "limit": 4,
                      "plan": {"source": "opencode-db", "window_days": 7, "cost_usd": 0.42,
                               "tokens": {"input": 100, "output": 20, "reasoning": 5,
@@ -2364,7 +2365,7 @@ mod tests {
         )
         .expect("parse usage response");
         assert_eq!(usage.harnesses[0].chip_text(), "Claude 0/0 · 92.5% wk");
-        assert_eq!(usage.harnesses[1].chip_text(), "agy 2/2");
+        assert_eq!(usage.harnesses[1].chip_text(), "agy 2/2 · 79.1% ses");
         assert_eq!(usage.harnesses[2].chip_text(), "OpenCode 1/4 · $0.42 7d");
         assert!(usage.harnesses[0].warning());
         assert!(!usage.harnesses[1].warning());
@@ -2375,9 +2376,10 @@ mod tests {
         assert!(usage.harnesses[2]
             .tooltip()
             .contains("Last 7 days: $0.42 · 1.1k tokens"));
-        assert!(usage.harnesses[1]
-            .tooltip()
-            .contains("No local quota exposed"));
+        let agy = usage.harnesses[1].tooltip();
+        assert!(agy.contains("Session limit: 79.1%"));
+        assert!(agy.contains("Last 7 days: 182.0k tokens (50000 in, 9000 out)"));
+        assert!(agy.contains("Last seen at 2026-12-16 16:30 UTC (agy-db)"));
         let groups = usage.worker_groups();
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].harness, "claude");
