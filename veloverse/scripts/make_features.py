@@ -52,6 +52,7 @@ PAINTS = {
     "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
     "steel": [0.36, 0.37, 0.38, 0.5, 0.8],
+    "railsteel": [0.18, 0.20, 0.22, 0.68, 0.55],  # weathered galvanized guardrail fittings
     "cable": [0.06, 0.06, 0.06, 0.6, 0.3],
     "wood": [0.2, 0.14, 0.09, 0.9, 0.0],
     "red": [0.45, 0.04, 0.03, 0.55, 0.0],
@@ -610,6 +611,7 @@ class Road:
         self.tree = cKDTree(every[:, :2])
         self.z = every[:, 2]  # the deck's height at each point, above the ground where raised
         self.all_xy = every[:, :2]
+        self.rail_tree = None  # coastal guardrail centreline, built once pch_coast plans runs
 
     def in_roundabout(self, x, y, pad=18.0):
         return any(math.hypot(x - rx, y - ry) < isl + pad for rx, ry, isl in self.roundabouts)
@@ -621,6 +623,13 @@ class Road:
     def dist_route(self, x, y):
         """Distance to the built/ridden route lines only (no raw graph/extra edges)."""
         d, _ = self.route_tree.query(np.column_stack([np.ravel(x), np.ravel(y)]))
+        return d.reshape(np.shape(x))
+
+    def rail_dist(self, x, y):
+        """Distance to the coastal guardrail centreline, or inf before the rails are planned."""
+        if self.rail_tree is None:
+            return np.full(np.shape(x), np.inf)
+        d, _ = self.rail_tree.query(np.column_stack([np.ravel(x), np.ravel(y)]))
         return d.reshape(np.shape(x))
 
 
@@ -771,7 +780,11 @@ def rocks(out, g, bio, road, rng):
                 z = float(g.z(x, y))
                 if z < (0.0 if mesh.endswith("beach_rocks") or "beach_rock" in mesh else 1.5):
                     continue
-                if road.dist(x, y) < r + 8 or (bio.best(x, y) != biome and biome != "coast"):
+                if (
+                    road.dist(x, y) < r + 8
+                    or float(road.rail_dist(x, y)) < r + RAIL_CLEAR_PAD
+                    or (bio.best(x, y) != biome and biome != "coast")
+                ):
                     continue
                 if biome == "coast" and g.at(g.inland, x, y) > 60:
                     continue
@@ -944,6 +957,8 @@ def cliffs(out, g, bio, road, rng, taken):
         scale = rng.uniform(s0, s1) * (1 + 0.4 * min(slope[k] - need, 1))
         r = size * scale * 0.5
         if near[k] < r + 7 or not free(x[k], y[k], r):
+            continue
+        if float(road.rail_dist(x[k], y[k])) < r + RAIL_CLEAR_PAD:
             continue
         claim(x[k], y[k], r)
         counts[biome] = counts.get(biome, 0) + 1
@@ -1957,7 +1972,7 @@ def revetment(out, road):
 
 
 # Big Sur's cliff faces (make_world_level's cliff_cut): rock slabs every CLIFF_EVERY m along a
-# cliff run, set CLIFF_SET m out from the road's centre (past the brink at 9.5-12 m), faces to
+# cliff run, set CLIFF_SET m out from the road's centre (past the brink at 11.5-14 m), faces to
 # the sea, hiding the 7 m heightfield's smeared drop behind real scanned rock. Each slab stands
 # on the ground under it, sunk CLIFF_SINK m, and is sized to the drop so its top sits
 # CLIFF_TOP m under the shoulder: v199 set them from the road's height with a random size, and
@@ -1967,7 +1982,7 @@ def revetment(out, road):
 CLIFF_EVERY = (5, 13)  # m between crags, varied widely to break up any regular row
 CLIFF_YAW = 45.0  # degrees either way off square to the sea
 CLIFF_DROP_VARY = 3.5  # m: a slab's top falls up to this much further under the shoulder
-CLIFF_SET = 17.0
+CLIFF_SET = 19.0
 CLIFF_SINK = 1.5
 CLIFF_TOP = 0.6
 CLIFF_MIN_DROP = 2.5
@@ -2064,6 +2079,9 @@ def sea_cliffs(out, g, road, rng, taken):
                     if spot is None:
                         continue
                     px, py = spot
+                slab_r = _mesh_size(mesh) * sc * 0.5
+                if float(road.rail_dist(px, py)) < slab_r + RAIL_CLEAR_PAD:
+                    continue
                 out.add(
                     "Cliffs",
                     mesh,
@@ -2085,6 +2103,8 @@ RAIL_OUT = 3.65  # m from road centre: past M_MS_Prop's 3.25 m road-clear fold, 
 RAIL_POST_X = 3.445  # m: local +X of the baked post in xb1icckdw guardrail panels
 RAIL_POST_EMBED = 0.25  # m a post extension reaches below the shoulder ground
 RAIL_POST_MIN_DROP = 0.03  # m: ignore terrain gaps smaller than this
+RAIL_END_POST_X = 0.10  # m: final/terminal post centre from the exposed beam tip (local x=0)
+RAIL_CLEAR_PAD = 1.8  # m: keep boulders, cliff slabs and props this far clear of the rail line
 
 
 def _sidewalk_seg_mesh():
@@ -4250,7 +4270,12 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             else 1.8
         )
         min_clear = max(4.8, 2.8 + rock_r * sc)
-        if z < 1.5 or road.dist(x, y) < min_clear or road.in_roundabout(x, y, 18.0):
+        if (
+            z < 1.5
+            or road.dist(x, y) < min_clear
+            or road.in_roundabout(x, y, 18.0)
+            or float(road.rail_dist(x, y)) < rock_r * sc + RAIL_CLEAR_PAD
+        ):
             continue
         if b == "snow" and "snow" in mesh:
             # Align plowed snowbanks along the road tangent and pitch/roll to the local terrain
@@ -5632,6 +5657,40 @@ def _rail_post_ext_mesh():
     return mesh
 
 
+def _rail_end_post_ext_mesh():
+    """Skirt under the terminal/final post at the exposed tip of a rail run (local x=10 cm)."""
+    mesh = gltf_writer.Mesh()
+    steel = mesh.part("railsteel")
+    box(steel, (RAIL_END_POST_X * 100.0, 0.0, -50.0), (11.0, 11.0, 100.0))
+    return mesh
+
+
+def _rail_terminal_mesh():
+    """A final post with a turned-down W-beam end terminal at a run's exposed tip.
+
+    Local +X points along the panel run, so the terminal nose sweeps outward along -X and
+    buries itself below the shoulder, closing the open beam tip in a rounded/tapered end."""
+    mesh = gltf_writer.Mesh()
+    steel = mesh.part("railsteel")
+    # Final post, matching the scan's 11 cm square section and 72 cm height above beam origin.
+    box(steel, (RAIL_END_POST_X * 100.0, 0.0, 36.0), (11.0, 11.0, 72.0))
+    # Turned-down end shoe, starting at the W-beam tip (x ~7 cm, z ~34..66 cm) and sweeping
+    # outward/downward into the shoulder. `sweep` profiles are across/up cm.
+    sweep(
+        steel,
+        [
+            (7.0, 0.0, 50.0),
+            (-8.0, 0.0, 50.0),
+            (-30.0, 0.0, 36.0),
+            (-48.0, 0.0, 8.0),
+            (-60.0, 0.0, -38.0),
+        ],
+        [(-3.5, -16.0), (3.5, -16.0), (3.5, 16.0), (-3.5, 16.0)],
+        closed=True,
+    )
+    return mesh
+
+
 def pch_coast(out, g, bio, road, rng, taken):
     """Dresses Harbour Isle's outer coastal road (outside the Chicago Lakefront section) like
     California State Route 1 / Big Sur: seamless photoscanned 4K Megascans W-beam guardrails
@@ -5648,6 +5707,8 @@ def pch_coast(out, g, bio, road, rng, taken):
     has_turnout = _copy_harbour_kit(out, "pch_turnout_wall", None)
     has_sign = _copy_harbour_kit(out, "pch_route_sign", None)
     out.gltf("pch_rail_post_ext", _rail_post_ext_mesh())
+    out.gltf("pch_rail_end_post_ext", _rail_end_post_ext_mesh())
+    out.gltf("pch_rail_terminal", _rail_terminal_mesh())
     # Walk the Grand Tour (covers both SW Big Sur peninsula and SE coastal bluffs) rather than
     # only the short harbour loop, keeping guardrails strictly on coastal/temperate cliff stretches.
     line = road.line
@@ -5740,17 +5801,67 @@ def pch_coast(out, g, bio, road, rng, taken):
             st["hard"] = "turnout"
 
     # 3. Plan continuous runs: bridge short soft-only holes, never hard failures, drop <4 panels.
-    planned = [st for run in rail_plan.plan_rail_runs(stations) for st in run]
+    runs = rail_plan.plan_rail_runs(stations)
+
+    def rail_panel_yaw(st):
+        return rail_plan.rail_yaw(st["yaw"], st["sea_side"])
 
     # 4. Emit guardrail panels in run order (deterministic; alternates the two kit meshes).
-    for st in planned:
-        pz, gx, gy = st["pz"], st["gx"], st["gy"]
-        rail_yaw = st["yaw"] + (0.0 if st["sea_side"] > 0 else 180.0)
-        rail_pitch = st["road_pitch"] if st["sea_side"] > 0 else -st["road_pitch"]
+    # The scan puts the W-beam on local +Y and local +Y points seaward, so mirror local Y:
+    # the beam then faces the road and its posts sit behind it on the seaward side. Each run
+    # gets a final post + turned-down end terminal at the free beam tip of its exposed end.
+    rail_pts, terminals = [], 0
+    for run in runs:
+        for st in run:
+            pz, gx, gy = st["pz"], st["gx"], st["gy"]
+            rail_yaw = rail_panel_yaw(st)
+            rail_pitch = rail_plan.rail_pitch(st["road_pitch"], st["sea_side"])
+            beam_z = rail_plan.rail_beam_z(pz)
+            out.add(
+                "PCHCoast",
+                ms_rails[rails % len(ms_rails)],
+                gx,
+                gy,
+                beam_z,
+                rail_yaw,
+                (1.0, rail_plan.PANEL_Y_SCALE, 1.0),
+                rail_pitch,
+                0.0,
+                mark=(200, 210, 220),
+            )
+            rails += 1
+            ux, uy = math.cos(math.radians(rail_yaw)), math.sin(math.radians(rail_yaw))
+            for s in np.linspace(0.0, rail_plan.RAIL_PANEL_LEN, 8):
+                rail_pts.append((gx + ux * s, gy + uy * s))
+            # The beam stays on the road profile; extend its baked post down to the shoulder
+            # ground wherever the terrain falls away (bury naturally where the bank rises above).
+            post_gz = float(g.z(gx + ux * RAIL_POST_X, gy + uy * RAIL_POST_X))
+            top_z = beam_z + math.sin(math.radians(rail_pitch)) * RAIL_POST_X
+            drop = top_z - post_gz
+            if drop > RAIL_POST_MIN_DROP:
+                cos_p = max(math.cos(math.radians(rail_pitch)), 0.2)
+                ext = (drop + RAIL_POST_EMBED) / cos_p
+                out.add(
+                    "PCHCoast",
+                    "pch_rail_post_ext",
+                    gx,
+                    gy,
+                    beam_z,
+                    rail_yaw,
+                    (1.0, 1.0, ext),
+                    rail_pitch,
+                    0.0,
+                )
+        # Final post + flared turned-down terminal on the exposed tip (local x=0). Local +X
+        # points into the run at that station, so the nose sweeps outward along -X.
+        tip = rail_plan.exposed_tip(run, rail_panel_yaw)
+        pz, gx, gy = tip["pz"], tip["gx"], tip["gy"]
+        rail_yaw = rail_panel_yaw(tip)
+        rail_pitch = rail_plan.rail_pitch(tip["road_pitch"], tip["sea_side"])
         beam_z = rail_plan.rail_beam_z(pz)
         out.add(
             "PCHCoast",
-            ms_rails[rails % len(ms_rails)],
+            "pch_rail_terminal",
             gx,
             gy,
             beam_z,
@@ -5758,21 +5869,18 @@ def pch_coast(out, g, bio, road, rng, taken):
             1.0,
             rail_pitch,
             0.0,
-            mark=(200, 210, 220),
         )
-        rails += 1
-        # The beam stays on the road profile; extend its baked post down to the shoulder ground
-        # wherever the terrain falls away (bury naturally where the bank rises above the beam).
+        terminals += 1
         ux, uy = math.cos(math.radians(rail_yaw)), math.sin(math.radians(rail_yaw))
-        post_gz = float(g.z(gx + ux * RAIL_POST_X, gy + uy * RAIL_POST_X))
-        top_z = beam_z + math.sin(math.radians(rail_pitch)) * RAIL_POST_X
+        post_gz = float(g.z(gx + ux * RAIL_END_POST_X, gy + uy * RAIL_END_POST_X))
+        top_z = beam_z + math.sin(math.radians(rail_pitch)) * RAIL_END_POST_X
         drop = top_z - post_gz
         if drop > RAIL_POST_MIN_DROP:
             cos_p = max(math.cos(math.radians(rail_pitch)), 0.2)
             ext = (drop + RAIL_POST_EMBED) / cos_p
             out.add(
                 "PCHCoast",
-                "pch_rail_post_ext",
+                "pch_rail_end_post_ext",
                 gx,
                 gy,
                 beam_z,
@@ -5781,6 +5889,9 @@ def pch_coast(out, g, bio, road, rng, taken):
                 rail_pitch,
                 0.0,
             )
+
+    # Keep later boulders, cliff slabs and roadside props clear of the rail corridor.
+    road.rail_tree = cKDTree(np.asarray(rail_pts, dtype=float)) if rail_pts else None
 
     # 5. Scenery loop: turnouts, rock cuts, boulders and signs keep the original rng call order.
     sign_spots = []
@@ -5919,19 +6030,25 @@ def pch_coast(out, g, bio, road, rng, taken):
             )
             bz = float(g.z(bx, by))
             if bz > 4.0 and float(road.dist(bx, by)) > 5.0:
-                out.add(
-                    "PCHCoast",
-                    ms_boulder,
-                    bx,
-                    by,
-                    bz - 0.35,
-                    rng.uniform(0, 360),
-                    float(rng.uniform(0.55, 1.25)),
-                    rng.uniform(-6, 6),
-                    rng.uniform(-6, 6),
-                    mark=(110, 110, 115),
-                )
-                boulders += 1
+                # Draw the pose first so rejected boulders keep later scenery's rng sequence.
+                b_yaw = rng.uniform(0, 360)
+                b_sc = float(rng.uniform(0.55, 1.25))
+                b_pitch, b_roll = rng.uniform(-6, 6), rng.uniform(-6, 6)
+                b_rad = 5.15 * b_sc * 0.5  # nordic_beach_boulder's 5.15 m longest side
+                if float(road.rail_dist(bx, by)) > b_rad + RAIL_CLEAR_PAD:
+                    out.add(
+                        "PCHCoast",
+                        ms_boulder,
+                        bx,
+                        by,
+                        bz - 0.35,
+                        b_yaw,
+                        b_sc,
+                        b_pitch,
+                        b_roll,
+                        mark=(110, 110, 115),
+                    )
+                    boulders += 1
         # California State Route 1 scenic highway shield sign on the inland shoulder
         if (
             has_sign
@@ -5945,8 +6062,8 @@ def pch_coast(out, g, bio, road, rng, taken):
                 sign_spots.append((px, py))
                 signs += 1
     print(
-        f"pch_coast: {rails} guardrails, {turnouts} turnouts, {signs} route signs, "
-        f"{cuts} rock-cut cliffs, {boulders} coastal boulders",
+        f"pch_coast: {rails} guardrails, {terminals} end terminals, {turnouts} turnouts, "
+        f"{signs} route signs, {cuts} rock-cut cliffs, {boulders} coastal boulders",
         flush=True,
     )
 

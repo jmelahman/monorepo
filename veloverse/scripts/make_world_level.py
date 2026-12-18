@@ -1620,7 +1620,7 @@ def graph_edges():
 # cliff to under the sea, over CLIFF_STEEP of the road's height (~70 degrees), its brink
 # wandering CLIFF_WANDER m along the road so it isn't one ruled line. Only where the sea side
 # already falls away: a point whose ground CLIFF_OUT m out is under the road by CLIFF_FALL.
-CLIFF_IN = 9.5
+CLIFF_IN = 11.5
 CLIFF_OUT = 70.0
 CLIFF_MAX_OUT = 260.0
 CLIFF_FALL = 8.0
@@ -1773,17 +1773,20 @@ def cliff_cut(h, xyz, gravel, road_dist=None):
     target = (z - 0.15) + (toe_z - (z - 0.15)) * drop_face + (CLIFF_SEA - toe_z) * drop_toe
     sub = h[r0:r1, c0:c1]
     # Level the shoulder (cut or fill) to the brink; past it only ever cut, and never undercut
-    # another nearby road on an adjacent peninsula.
+    # another nearby road on an adjacent peninsula. The road-distance guard protects the shoulder
+    # pass too: without it a neighbouring switchback's cliff band overwrote this road's shoulder
+    # with its own lower target, tearing 5-7 m holes right beside the rail (feat_coast_rails_drop).
     shoulder = dist < brink[k]
     sub_in = sub[inside]
     cut_ok = np.ones_like(shoulder)
     if road_dist is not None:
         rd_in = road_dist[r0:r1, c0:c1][inside]
         cut_ok = (rd_in >= 14.0) | (dist <= rd_in + 2.0)
-    sub_in = np.where(shoulder, target, np.where(cut_ok, np.minimum(sub_in, target), sub_in))
+    shoulder_ok = shoulder & cut_ok
+    sub_in = np.where(shoulder_ok, target, np.where(cut_ok, np.minimum(sub_in, target), sub_in))
     sub[inside] = sub_in
     g = gravel[r0:r1, c0:c1]
-    g[inside] = np.maximum(g[inside], shoulder & (dist > mi.ROAD_HALF + 0.3))
+    g[inside] = np.maximum(g[inside], shoulder_ok & (dist > mi.ROAD_HALF + 0.3))
     print(
         f"cliff cut: {int(inside.sum())} samples, {int(falls.sum())} m of cliff "
         f"(max reach {reach[falls].max():.0f} m)",

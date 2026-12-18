@@ -60,3 +60,31 @@ def test_beam_follows_road_height():
     assert rail_plan.RAIL_DZ == -0.12
     for pz in (5.5, 10.83, 33.31, -2.0):
         assert rail_plan.rail_beam_z(pz) == pz + rail_plan.RAIL_DZ
+
+
+def test_rail_yaw_and_pitch_follow_sea_side():
+    assert rail_plan.rail_yaw(30.0, 1) == 30.0
+    assert rail_plan.rail_yaw(30.0, -1) == 210.0
+    assert rail_plan.rail_pitch(2.5, 1) == 2.5
+    assert rail_plan.rail_pitch(2.5, -1) == -2.5
+
+
+def test_exposed_tip_picks_the_unposted_run_end():
+    run = [
+        {"px": 0.0, "py": 0.0, "yaw": 0.0},
+        {"px": 3.2, "py": 0.0, "yaw": 0.0},
+        {"px": 6.4, "py": 0.0, "yaw": 0.0},
+    ]
+    forward = lambda s: rail_plan.rail_yaw(s["yaw"], 1)  # noqa: E731
+    backward = lambda s: rail_plan.rail_yaw(s["yaw"], -1)  # noqa: E731
+    # sea_side +1: local +X points along the run, so the start station's tip is exposed.
+    assert rail_plan.exposed_tip(run, forward) is run[0]
+    # sea_side -1: local +X points back along the run, so the end station's tip is exposed.
+    assert rail_plan.exposed_tip(run, backward) is run[-1]
+
+
+def test_panel_mirror_keeps_beam_roadward_and_posts_seaward():
+    # The scan's beam sits on local +Y; placements put local +Y seaward, so mirroring local Y
+    # puts the beam road-side and the posts seaward behind it.
+    assert rail_plan.PANEL_Y_SCALE < 0
+    assert rail_plan.RAIL_PANEL_LEN > 3.4

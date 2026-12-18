@@ -74,11 +74,21 @@ def analyze(features_path, routes_path):
     line = routes["island"]
     _build_grid(line)
 
-    panels = []
+    panels, terminals = [], []
+    mirrored = 0
     for item in features["items"]:
-        if item[0] != RAIL_GROUP or RAIL_MESH not in str(item[1]):
+        if item[0] != RAIL_GROUP:
             continue
+        key = str(item[1])
         x, y, z = item[2] / 100.0, item[3] / 100.0, item[4] / 100.0
+        if "pch_rail_terminal" in key:
+            terminals.append(_nearest_station(line, x, y))
+            continue
+        if RAIL_MESH not in key:
+            continue
+        scale = item[6]
+        if isinstance(scale, list) and len(scale) > 1 and scale[1] < 0:
+            mirrored += 1
         station = _nearest_station(line, x, y)
         panels.append((station, z))
     panels.sort()
@@ -110,6 +120,11 @@ def analyze(features_path, routes_path):
                 hist[b] += 1
                 break
     labels = ("0-3", "3-10", "10-30", "30-100", "100-300", "300+")
+    terminal_runs = sum(
+        1
+        for run in runs
+        if any(abs(ts - run[0][0]) <= 1 or abs(ts - run[-1][0]) <= 1 for ts in terminals)
+    )
 
     return {
         "panels": len(panels),
@@ -123,6 +138,9 @@ def analyze(features_path, routes_path):
         "gap_bins": {label: hist[i] for i, label in enumerate(labels)},
         "max_adjacent_z_jump": max(jumps) if jumps else 0.0,
         "max_beam_vs_road_error": max(beam_err) if beam_err else 0.0,
+        "mirrored_panels": mirrored,
+        "terminals": len(terminals),
+        "terminal_runs": terminal_runs,
     }
 
 
@@ -142,7 +160,9 @@ def main(argv=None):
         f"orphans {stats['orphan_runs']} runs / {stats['orphan_panels']} panels, "
         f"gaps {stats['gaps']} {stats['gap_bins']}, "
         f"max adjacent dz {stats['max_adjacent_z_jump']:.2f} m, "
-        f"max beam-road error {stats['max_beam_vs_road_error']:.2f} m"
+        f"max beam-road error {stats['max_beam_vs_road_error']:.2f} m, "
+        f"mirrored {stats['mirrored_panels']}, end terminals {stats['terminals']} "
+        f"covering {stats['terminal_runs']} runs"
     )
 
 

@@ -1894,6 +1894,52 @@ def _feature_shop_glass(folder):
     return g.finish(two_sided=True)
 
 
+GUARDRAIL_TEX = "/Game/Megascans/coast/modular_metal_guardrail_kit/T_modular_metal_guardrail_kit"
+
+
+def _feature_guardrail(folder):
+    """Dark, rough galvanized steel for the coastal W-beam guardrails.
+
+    The imported Megascans MI sits on M_MS_Prop, which has no Metallic output and a bright scan,
+    so it read as clean white paint (44, Gemini P4). Keep the scan's normal and roughness detail
+    from its own textures, but darken the albedo, add world-space weathering and wire metallic,
+    with two sides for the mirrored instances. Parameters can be tuned from a look if needed.
+    """
+    g = lib.Graph("M_FeatureGuardrail", folder)
+    d_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_D")
+    n_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_N")
+    m_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_M")
+    if d_tex is not None and n_tex is not None and m_tex is not None:
+        raw = g.mask(g.sample(d_tex, kind="colour"), "rgb")
+        colour = g.mul(raw, g.mask(g.param("Tint", (0.30, 0.32, 0.34)), "rgb"))
+        colour = g.mul(colour, g.world_noise(0.0035, 0.84, 1.12, 3))
+        normal = g.mask(g.sample(n_tex, kind="normal"), "rgb")
+        masks = g.sample(m_tex, kind="masks")
+        rough = g.saturate(
+            g.add(
+                g.mul(g.mask(masks, "g"), g.param("Roughness", 1.05)), g.param("Rough bias", 0.18)
+            )
+        )
+        ao = g.mask(masks, "r")
+    else:
+        colour = g.mask(g.param("Tint", (0.18, 0.20, 0.22)), "rgb")
+        normal = None
+        rough = g.param("Roughness", 0.72)
+        ao = None
+    g.output(
+        colour,
+        normal,
+        rough,
+        metallic=g.param("Metallic", 0.55),
+        ao=ao,
+        specular=0.35,
+    )
+    material = g.material
+    material.set_editor_property("used_with_instanced_static_meshes", True)
+    material.set_editor_property("used_with_nanite", True)
+    return g.finish(two_sided=True)
+
+
 def feature_materials():
     """features.json's paints as instances of one plain, two-sided master (thin blades, cables
     and open girders show either face), built before the level loads like the other dressing.
@@ -1919,6 +1965,8 @@ def feature_material_steps(out):
     master = g.finish(two_sided=True)
     yield
     warm_glass = _feature_shop_glass(folder)
+    yield
+    out["guardrail"] = _feature_guardrail(folder)
     yield
     for slot, (r, gr, b, rough, metal) in spec["paints"].items():
         if slot == "concrete":
@@ -2209,6 +2257,12 @@ def features(paints):
                 materials[mesh.get_path_name()] = {0: paints["concrete"]}
             if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
                 materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
+            # Coastal W-beam guardrails: dark galvanized steel instead of the bright scan MI.
+            if "/modular_metal_guardrail_kit/" in source and paints.get("guardrail") is not None:
+                slots = mesh.get_editor_property("static_materials")
+                materials[mesh.get_path_name()] = {
+                    i: paints["guardrail"] for i in range(len(slots))
+                }
             # The bus shelter's panes are translucent, which Nanite can't draw ("Invalid material
             # [glass] used on Nanite static mesh [bus_stop_LOD0]", the user's log, 1 Dec): draw
             # the shelter without Nanite so its glass stays see-through. It's a few hundred tris.
