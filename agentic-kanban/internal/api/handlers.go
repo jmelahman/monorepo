@@ -489,7 +489,7 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 			sessions[i].Activity = h.sessionActivityInfo(&sessions[i]).State
 		}
 	}
-	h.decorateTickets(r.Context(), tickets)
+	h.decorateTicketsWithSessions(tickets, sessions)
 	h.decorateBoard(board)
 	writeJSON(w, 200, boardStateResp{
 		Board:          board,
@@ -722,7 +722,7 @@ func (h *handlers) listArchivedTickets(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	h.decorateTickets(r.Context(), tickets)
+	h.decorateTickets(r.Context(), boardID, tickets)
 	writeJSON(w, 200, tickets)
 }
 

@@ -3,37 +3,37 @@
   "allocs_headroom": 0.05,
   "benchmarks": {
     "L/inbox": {
-      "allocs": 12529,
+      "allocs": 12527,
       "queries": 1,
       "opens": 402
     },
     "L/insights-168h-all": {
-      "allocs": 284507,
+      "allocs": 284360,
       "queries": 18,
       "opens": 2418
     },
     "L/insights-168h-board": {
-      "allocs": 48457,
+      "allocs": 48443,
       "queries": 6,
       "opens": 403
     },
     "L/insights-24h-all": {
-      "allocs": 276687,
+      "allocs": 276652,
       "queries": 18,
       "opens": 2418
     },
     "L/insights-24h-board": {
-      "allocs": 47156,
+      "allocs": 47148,
       "queries": 6,
       "opens": 403
     },
     "L/queue": {
-      "allocs": 37128,
+      "allocs": 37127,
       "queries": 10,
       "opens": 1
     },
     "L/research": {
-      "allocs": 503,
+      "allocs": 513,
       "queries": 1,
       "opens": 27
     },
@@ -43,87 +43,87 @@
       "opens": 0
     },
     "L/tickets": {
-      "allocs": 54709,
-      "queries": 371,
+      "allocs": 8671,
+      "queries": 7,
       "opens": 1
     },
     "L/usage": {
-      "allocs": 224283,
+      "allocs": 224276,
       "queries": 24,
       "opens": 6
     },
     "M/inbox": {
-      "allocs": 3897,
+      "allocs": 3903,
       "queries": 1,
       "opens": 122
     },
     "M/insights-168h-all": {
-      "allocs": 44307,
+      "allocs": 44321,
       "queries": 12,
       "opens": 369
     },
     "M/insights-168h-board": {
-      "allocs": 15254,
+      "allocs": 15271,
       "queries": 6,
       "opens": 123
     },
     "M/insights-24h-all": {
-      "allocs": 43027,
+      "allocs": 42993,
       "queries": 12,
       "opens": 369
     },
     "M/insights-24h-board": {
-      "allocs": 14801,
+      "allocs": 14804,
       "queries": 6,
       "opens": 123
     },
     "M/queue": {
-      "allocs": 11767,
+      "allocs": 11768,
       "queries": 10,
       "opens": 1
     },
     "M/research": {
-      "allocs": 312,
+      "allocs": 321,
       "queries": 1,
       "opens": 12
     },
     "M/sessions": {
-      "allocs": 10105,
+      "allocs": 10106,
       "queries": 3,
       "opens": 0
     },
     "M/tickets": {
-      "allocs": 17182,
-      "queries": 117,
+      "allocs": 3314,
+      "queries": 7,
       "opens": 1
     },
     "M/usage": {
-      "allocs": 34732,
+      "allocs": 34743,
       "queries": 15,
       "opens": 3
     },
     "S/inbox": {
-      "allocs": 985,
+      "allocs": 994,
       "queries": 1,
       "opens": 27
     },
     "S/insights-168h-all": {
-      "allocs": 3654,
+      "allocs": 3657,
       "queries": 8,
       "opens": 28
     },
     "S/insights-168h-board": {
-      "allocs": 3429,
+      "allocs": 3437,
       "queries": 6,
       "opens": 28
     },
     "S/insights-24h-all": {
-      "allocs": 3624,
+      "allocs": 3626,
       "queries": 8,
       "opens": 28
     },
     "S/insights-24h-board": {
-      "allocs": 3397,
+      "allocs": 3404,
       "queries": 6,
       "opens": 28
     },
@@ -133,18 +133,18 @@
       "opens": 1
     },
     "S/research": {
-      "allocs": 220,
+      "allocs": 228,
       "queries": 1,
       "opens": 5
     },
     "S/sessions": {
-      "allocs": 1957,
+      "allocs": 1958,
       "queries": 3,
       "opens": 0
     },
     "S/tickets": {
-      "allocs": 4367,
-      "queries": 30,
+      "allocs": 1487,
+      "queries": 7,
       "opens": 1
     },
     "S/usage": {

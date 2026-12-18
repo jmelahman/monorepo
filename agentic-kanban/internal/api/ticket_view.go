@@ -49,9 +49,35 @@ func (h *handlers) decorateTicket(ctx context.Context, t *db.Ticket) {
 	t.ActiveSessionID = &id
 }
 
-func (h *handlers) decorateTickets(ctx context.Context, tickets []db.Ticket) {
+func (h *handlers) decorateTickets(ctx context.Context, boardID int64, tickets []db.Ticket) {
+	if h.store == nil || len(tickets) == 0 {
+		return
+	}
+	sessions, err := h.store.ListSessionsByBoard(ctx, boardID)
+	if err != nil {
+		for i := range tickets {
+			tickets[i].ActiveSessionID = nil
+		}
+		return
+	}
+	h.decorateTicketsWithSessions(tickets, sessions)
+}
+
+// decorateTicketsWithSessions fills ActiveSessionID for a batch of tickets
+// from sessions already loaded for their board, avoiding a per-ticket query.
+func (h *handlers) decorateTicketsWithSessions(tickets []db.Ticket, sessions []db.Session) {
+	byTicket := make(map[int64]*db.Session, len(sessions))
+	for i := range sessions {
+		byTicket[sessions[i].TicketID] = &sessions[i]
+	}
 	for i := range tickets {
-		h.decorateTicket(ctx, &tickets[i])
+		sess := byTicket[tickets[i].ID]
+		if sess == nil || !h.sessionNotExited(sess) {
+			tickets[i].ActiveSessionID = nil
+			continue
+		}
+		id := sess.ID
+		tickets[i].ActiveSessionID = &id
 	}
 }
 

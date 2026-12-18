@@ -81,3 +81,23 @@ func TestHotHandlersFixture(t *testing.T) {
 		}
 	}
 }
+
+// TestBoardStateQueryCountConstant guards the board state endpoint against
+// per-ticket SQL queries: its statement count must not grow with fixture size.
+func TestBoardStateQueryCountConstant(t *testing.T) {
+	count := func(size perffixture.Size) float64 {
+		t.Helper()
+		f := perffixture.New(t, size)
+		path := fmt.Sprintf("/api/boards/%d/state", f.Boards[0].ID)
+		counts, err := perftest.Measure(f.Files, 1, func() { f.Get(t, path) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return counts.Queries
+	}
+	small := count(perffixture.S)
+	large := count(perffixture.L)
+	if small != large {
+		t.Errorf("board state queries/op grew from %v at size S to %v at size L; want a constant number", small, large)
+	}
+}
