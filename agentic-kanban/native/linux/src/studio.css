@@ -1006,6 +1006,10 @@ separator {
   padding: 24px 28px;
 }
 
+.research-content {
+  padding: 0;
+}
+
 .studio-empty-state {
   padding: 28px;
 }
@@ -1287,19 +1291,23 @@ scale.studio-scale value {
 }
 
 
+.research-sidebar-header {
+  padding: 0 16px;
+}
+
 .research-list {
-  border: 1px solid #262626;
-  background-color: #262626;
+  background-color: transparent;
+  border: 0;
 }
 
 .research-item {
   font-size: 16px;
   color: #d4d4d8;
-  background-color: #000000;
+  background-color: transparent;
   background-image: none;
   border: 0;
   border-bottom: 1px solid #262626;
-  padding: 12px 14px;
+  padding: 8px 16px;
   min-height: 0;
 }
 
@@ -1317,12 +1325,45 @@ scale.studio-scale value {
   background-color: alpha(@studio_accent, 0.12);
   color: @studio_accent;
   border-left: 3px solid @studio_accent;
-  padding-left: 11px;
+  padding-left: 13px;
+}
+
+.research-item-title {
+  font-size: 16px;
+  color: #d4d4d8;
+}
+
+.research-item:hover .research-item-title {
+  color: #ffffff;
+}
+
+.research-item-selected .research-item-title,
+.research-item-selected:hover .research-item-title {
+  color: @studio_accent;
+}
+
+.research-item-board {
+  font-size: 13px;
+}
+
+.research-document {
+  background-color: #000000;
+}
+
+.research-doc-header {
+  background-color: #000000;
+  border-bottom: 1px solid #262626;
+  padding: 12px 20px 12px 20px;
+}
+
+.research-doc-body {
+  padding: 16px 20px;
 }
 
 .research-title {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 500;
+  color: #ffffff;
 }
 
 .research-meta {

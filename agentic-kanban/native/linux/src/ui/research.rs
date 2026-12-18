@@ -581,7 +581,7 @@ pub fn build_research_page() -> ResearchWidgets {
 
     let content = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(28)
+        .spacing(0)
         .hexpand(true)
         .vexpand(true)
         .css_classes(["research-content"])
@@ -589,70 +589,91 @@ pub fn build_research_page() -> ResearchWidgets {
 
     let sidebar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
-        .width_request(240)
+        .spacing(0)
+        .width_request(320)
+        .hexpand(false)
         .vexpand(true)
+        .css_classes(["pane-overview", "research-sidebar"])
+        .build();
+
+    let sidebar_header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .height_request(44)
+        .css_classes(["pane-header", "research-sidebar-header"])
         .build();
 
     let sidebar_heading = gtk4::Label::builder()
         .label("RESEARCH")
         .css_classes(["section-label"])
         .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Center)
         .build();
+    sidebar_header.append(&sidebar_heading);
 
     let report_list_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(0)
+        .margin_top(8)
+        .margin_bottom(16)
         .css_classes(["research-list"])
         .build();
 
-    sidebar.append(&sidebar_heading);
+    sidebar.append(&sidebar_header);
     sidebar.append(&report_list_box);
 
     let document = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(14)
+        .spacing(0)
         .hexpand(true)
-        .valign(gtk4::Align::Start)
+        .vexpand(true)
         .css_classes(["research-document"])
+        .build();
+
+    let doc_header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .css_classes(["research-doc-header"])
+        .build();
+
+    let meta_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono-tag", "research-meta"])
+        .halign(gtk4::Align::Fill)
+        .xalign(0.0)
+        .wrap(true)
         .build();
 
     let title_label = gtk4::Label::builder()
         .label("")
-        .css_classes(["screen-title", "research-title"])
+        .css_classes(["research-title"])
         .halign(gtk4::Align::Start)
         .xalign(0.0)
         .wrap(true)
         .selectable(true)
         .build();
 
-    let meta_label = gtk4::Label::builder()
-        .label("")
-        .css_classes(["mono", "text-dim", "research-meta"])
-        .halign(gtk4::Align::Start)
-        .xalign(0.0)
-        .wrap(true)
-        .build();
+    doc_header.append(&meta_label);
+    doc_header.append(&title_label);
+    document.append(&doc_header);
 
     let body_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(10)
+        .spacing(12)
         .hexpand(true)
+        .css_classes(["research-doc-body"])
         .build();
-
-    document.append(&title_label);
-    document.append(&meta_label);
-    document.append(&body_box);
 
     let scroll = gtk4::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(&document)
+        .child(&body_box)
         .build();
 
+    document.append(&scroll);
+
     content.append(&sidebar);
-    content.append(&scroll);
+    content.append(&document);
 
     root.add_named(&empty_outer, Some("empty"));
     root.add_named(&content, Some("content"));
@@ -897,6 +918,7 @@ impl StudioWindow {
                 item_box.append(
                     &gtk4::Label::builder()
                         .label(&item.title)
+                        .css_classes(["research-item-title"])
                         .halign(gtk4::Align::Start)
                         .xalign(0.0)
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -906,7 +928,7 @@ impl StudioWindow {
                     item_box.append(
                         &gtk4::Label::builder()
                             .label(&item.board_label)
-                            .css_classes(["mono-tag"])
+                            .css_classes(["mono-tag", "research-item-board"])
                             .halign(gtk4::Align::Start)
                             .xalign(0.0)
                             .ellipsize(gtk4::pango::EllipsizeMode::End)
