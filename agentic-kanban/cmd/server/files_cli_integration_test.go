@@ -228,6 +228,99 @@ func TestFilesCLIRecoversMissingMirrorFromServerDatabase(t *testing.T) {
 	}
 }
 
+// A worker's worktree has no .board/ mirror. With the session's environment it
+// still reads and notes its ticket through the server instead of failing with
+// "no board: run init first".
+func TestFilesCLISessionWithoutBoard(t *testing.T) {
+	env := kanbantest.New(t)
+	ctx := context.Background()
+	b := &db.Board{Name: "Demo", Slug: "demo", RepoPath: env.RepoPath, BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := env.Store.ListColumns(ctx, b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("columns = %v, %v", cols, err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "Durable ticket", Slug: "durable-ticket"}
+	if err := env.Store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_API_URL", env.Server.URL)
+	t.Setenv("KANBAN_BOARD_ID", strconv.FormatInt(b.ID, 10))
+	t.Setenv("KANBAN_SESSION_ID", "42")
+	t.Setenv("KANBAN_PROJECT_BOARDS", "")
+	worktree := t.TempDir()
+	t.Chdir(worktree)
+
+	run := func(args ...string) (string, error) {
+		cmd := filesCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--json"}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	showOut, err := run("show", "durable-ticket")
+	if err != nil {
+		t.Fatalf("files show: %v\n%s", err, showOut)
+	}
+	var shown ticketJSON
+	if err := json.Unmarshal([]byte(showOut), &shown); err != nil {
+		t.Fatalf("show printed %q: %v", showOut, err)
+	}
+	if shown.Slug != "durable-ticket" || shown.Title != "Durable ticket" {
+		t.Fatalf("show = %+v, want durable-ticket", shown)
+	}
+
+	// note works with the mirror gone too, restoring it on the server.
+	if err := os.RemoveAll(filepath.Join(env.RepoPath, board.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	noteOut, err := run("note", "durable-ticket", "working on it")
+	if err != nil {
+		t.Fatalf("files note: %v\n%s", err, noteOut)
+	}
+	var noted ticketJSON
+	if err := json.Unmarshal([]byte(noteOut), &noted); err != nil {
+		t.Fatalf("note printed %q: %v", noteOut, err)
+	}
+	if len(noted.Notes) != 1 || noted.Notes[0].Author != "worker" || noted.Notes[0].Text != "working on it" {
+		t.Fatalf("notes = %+v, want one from worker", noted.Notes)
+	}
+	s, err := board.Open(env.RepoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Get("durable-ticket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Notes) != 1 || saved.Notes[0].Text != "working on it" {
+		t.Fatalf("saved notes = %+v, want working on it", saved.Notes)
+	}
+
+	// A missing mirror at an explicit --root that is the session's board also
+	// falls back through the server.
+	if err := os.RemoveAll(filepath.Join(env.RepoPath, board.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	rootOut, err := run("--root", env.RepoPath, "note", "durable-ticket", "from the board root")
+	if err != nil {
+		t.Fatalf("files note --root: %v\n%s", err, rootOut)
+	}
+	var rooted ticketJSON
+	if err := json.Unmarshal([]byte(rootOut), &rooted); err != nil {
+		t.Fatalf("note --root printed %q: %v", rootOut, err)
+	}
+	if len(rooted.Notes) != 1 || rooted.Notes[0].Text != "from the board root" {
+		t.Fatalf("notes = %+v, want the --root note", rooted.Notes)
+	}
+}
+
 // With a server configured but unreachable, files init fails closed instead of
 // creating an empty mirror over a database board.
 func TestFilesCLIInitFailsClosedWhenServerUnreachable(t *testing.T) {

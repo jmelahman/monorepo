@@ -122,6 +122,11 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 			}
 			s, err := o.open()
 			if err != nil {
+				if remote != nil && errors.Is(err, board.ErrNoBoard) {
+					if done, rerr := viaServer(); done || rerr != nil {
+						return rerr
+					}
+				}
 				return err
 			}
 			if remote != nil {
