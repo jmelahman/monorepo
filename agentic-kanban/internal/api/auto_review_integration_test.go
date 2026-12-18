@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -666,4 +667,99 @@ printf 'LGTM\nlate verdict\n'
 	if !strings.Contains(note, gitOut(t, a.e.repoPath, "rev-parse", sess.BranchName)) || !strings.Contains(note, want) {
 		t.Fatalf("auto-review note = %q, want %q", note, want)
 	}
+}
+
+// See REGRESSIONS.md: "Auto-review parses the reviewer's final verdict".
+func TestAutoReviewSendBackDropsTranscriptAndCapsFindings(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
+	writeReviewerScript(t, `
+cat > /dev/null
+printf 'CHANGES NEEDED\n'
+i=0
+while [ "$i" -lt 200 ]; do printf '$ cmd %d\n' "$i"; i=$((i+1)); done
+i=0
+while [ "$i" -lt 120 ]; do printf -- '- finding %d: tighten the error handling in foo.go\n' "$i"; i=$((i+1)); done
+printf -- '- LAST FINDING: add a regression test\n'
+echo 'reviewer progress on stderr' >&2
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	startWorkerAgent(t, a, sess, workerInput)
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	var sent string
+	waitFor(t, 5*time.Second, "findings fed back to worker", func() bool {
+		b, err := os.ReadFile(workerInput)
+		sent = string(b)
+		return err == nil && strings.Contains(sent, "LAST FINDING")
+	})
+	sent = strings.NewReplacer("\x1b[200~", "", "\x1b[201~", "").Replace(sent)
+	sent = strings.TrimSpace(sent)
+	if strings.Contains(sent, "$ ") || strings.Contains(sent, "stderr") {
+		t.Fatalf("send-back carries transcript or stderr lines:\n%s", sent)
+	}
+	if len(sent) > 4096 {
+		t.Fatalf("send-back is %d bytes, want at most 4096", len(sent))
+	}
+	if !strings.Contains(sent, "Auto-review (round 1) found changes needed") || !strings.Contains(sent, "finding 119") {
+		t.Fatalf("send-back lost its header or findings:\n%s", sent)
+	}
+
+	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): CHANGES NEEDED")
+	if note == "" || strings.Contains(note, "$ ") || !strings.Contains(note, "finding 0: tighten") {
+		t.Fatalf("round 1 note = %q", note)
+	}
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("director notified during CHANGES NEEDED: %v", notices)
+	}
+}
+
+func TestAutoReviewRetriesTimeoutWithoutUsingARound(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	const timeout = 750 * time.Millisecond
+	if _, err := a.fs.UpdateDirector(func(d *board.Director) {
+		d.AutoReview.Timeout = timeout
+		d.AutoReview.MaxRounds = 1
+	}); err != nil {
+		t.Fatalf("set auto_review: %v", err)
+	}
+	reviewCount := filepath.Join(a.e.dir, "review-count")
+	writeReviewerScript(t, `
+cat > /dev/null
+n=0
+if [ -f `+shellQuote(reviewCount)+` ]; then n=$(cat `+shellQuote(reviewCount)+`); fi
+n=$((n+1))
+echo "$n" > `+shellQuote(reviewCount)+`
+if [ "$n" -eq 1 ]; then sleep 30; fi
+printf 'LGTM\nanswered on retry\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 10*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
+	if notice := rec.Notices()[0]; !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "answered on retry") {
+		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
+	}
+	rawCount, err := os.ReadFile(reviewCount)
+	if err != nil || strings.TrimSpace(string(rawCount)) != "2" {
+		t.Fatalf("reviewer ran %q times (%v), want 2", rawCount, err)
+	}
+	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): LGTM")
+	if note == "" {
+		t.Fatalf("no round 1 LGTM note in %+v", autoReviewNotes(t, a))
+	}
+	if !regexp.MustCompile(`\[reviewer [0-9.]+m?s, 2 attempts, prompt [1-9][0-9]* bytes, diff [0-9]+ lines\]`).MatchString(note) {
+		t.Fatalf("note lacks duration and prompt bytes: %q", note)
+	}
+	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 1, AutoReviewLGTM: 1, AutoReviewMaxRound: 1})
+	a.want(t, "Review")
 }

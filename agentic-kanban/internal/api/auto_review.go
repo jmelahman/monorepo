@@ -3,15 +3,18 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/board"
@@ -51,7 +54,29 @@ type autoReviewRun struct {
 	head      string
 	ctx       context.Context
 	cancel    context.CancelFunc
+
+	// Per-run measurements, written and read only by the runAutoReview
+	// goroutine, and recorded in the ticket note.
+	promptBytes int
+	diffLines   int
+	attempts    int
+	duration    time.Duration
 }
+
+const (
+	// autoReviewSendBackCap bounds the findings typed back into the worker
+	// session, so a reviewer transcript cannot flood the worker's context.
+	autoReviewSendBackCap = 4096
+	// autoReviewTimeoutAttempts is how many times one round runs the reviewer
+	// when it times out. A retry stays in the same round, so a hung reviewer
+	// does not use up max_rounds.
+	autoReviewTimeoutAttempts = 2
+	// autoReviewTimeoutDiffLines is the diff size the configured timeout
+	// covers; larger diffs scale it proportionally, up to
+	// autoReviewMaxTimeoutScale times (and never past MaxAutoReviewTimeout).
+	autoReviewTimeoutDiffLines = 1000
+	autoReviewMaxTimeoutScale  = 3
+)
 
 type autoReviewOutcome struct {
 	noteText      string
@@ -243,12 +268,7 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 	if run.cancel != nil {
 		defer run.cancel()
 	}
-	timeout := run.timeout
-	if timeout <= 0 {
-		timeout = board.DefaultAutoReviewTimeout
-	}
-	ctx, cancel := context.WithTimeout(run.ctx, timeout)
-	defer cancel()
+	ctx := run.ctx
 
 	ticket, err := h.store.GetTicket(ctx, run.ticketID)
 	if err != nil {
@@ -271,7 +291,9 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		}
 		return
 	}
-	prompt, err := h.buildAutoReviewPrompt(ctx, b, ticket, run)
+	promptCtx, cancelPrompt := context.WithTimeout(ctx, autoReviewTimeout(run.timeout, 0))
+	prompt, diffLines, err := h.buildAutoReviewPrompt(promptCtx, b, ticket, run)
+	cancelPrompt()
 	if err != nil {
 		if run.ctx.Err() != nil {
 			return
@@ -279,6 +301,9 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))
 		return
 	}
+	run.promptBytes = len(prompt)
+	run.diffLines = diffLines
+	timeout := autoReviewTimeout(run.timeout, diffLines)
 	workDir := h.sessionProjectRoot(ctx, sess)
 	if workDir == "" {
 		workDir = sess.WorktreePath
@@ -297,14 +322,31 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		}
 	}
 	sb := &sandbox.Sandbox{ID: fmt.Sprintf("auto-review-%d", run.sessionID), Spec: spec}
-	output, err := runAutoReviewer(ctx, run.reviewer, prompt, sb, workDir)
+	var output string
+	timedOut := false
+	start := time.Now()
+	for attempt := 1; attempt <= autoReviewTimeoutAttempts; attempt++ {
+		run.attempts = attempt
+		attemptCtx, cancelAttempt := context.WithTimeout(run.ctx, timeout)
+		output, err = runAutoReviewer(attemptCtx, run.reviewer, prompt, sb, workDir)
+		timedOut = err != nil && errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
+		cancelAttempt()
+		if run.ctx.Err() != nil || !timedOut {
+			break
+		}
+		log.Printf("auto-review: session %d round %d: reviewer timed out after %s (attempt %d/%d, prompt %d bytes, diff %d lines)",
+			run.sessionID, run.round, timeout, attempt, autoReviewTimeoutAttempts, run.promptBytes, run.diffLines)
+	}
+	run.duration = time.Since(start)
 	if run.ctx.Err() != nil {
 		return // cancelled by stop/restart/delete/new working event
 	}
+	log.Printf("auto-review: session %d round %d: reviewer %s finished in %s after %d attempt(s), timeout %s, prompt %d bytes, diff %d lines, err=%v",
+		run.sessionID, run.round, run.reviewer, run.duration.Round(time.Millisecond), run.attempts, timeout, run.promptBytes, run.diffLines, err)
 	if err != nil {
 		msg := err.Error()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			msg = fmt.Sprintf("reviewer timed out after %s", timeout)
+		if timedOut {
+			msg = fmt.Sprintf("reviewer timed out after %s (%d attempts)", timeout, run.attempts)
 		}
 		h.finishAutoReview(run, autoReviewErrorOutcome(run, msg))
 		return
@@ -342,7 +384,7 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 		}
 		return
 	}
-	text := fmt.Sprintf("Auto-review (round %d) found changes needed. Address these findings and commit your fix:\n\n%s", run.round, strings.TrimSpace(output))
+	text := autoReviewSendBackText(run.round, output)
 	if err := h.sessions.SendAgent(run.sessionID, text); err != nil {
 		h.finishAutoReviewLocked(run, autoReviewErrorOutcome(run, fmt.Sprintf("could not send findings back to worker: %v", err)))
 		return
@@ -361,6 +403,79 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
 	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output).noteText)
 	h.publishSessionUpdated(ctx, run.sessionID)
+}
+
+// autoReviewSendBackText is the message typed into the worker session for
+// CHANGES NEEDED findings, at most autoReviewSendBackCap bytes. When findings
+// are too long it keeps their tail, where the reviewer's verdict block ends.
+func autoReviewSendBackText(round int, findings string) string {
+	header := fmt.Sprintf("Auto-review (round %d) found changes needed. Address these findings and commit your fix:\n\n", round)
+	body := strings.TrimSpace(findings)
+	if len(header)+len(body) <= autoReviewSendBackCap {
+		return header + body
+	}
+	const marker = "… (earlier findings truncated)\n"
+	keep := autoReviewSendBackCap - len(header) - len(marker)
+	if keep <= 0 {
+		return truncateBytes(header, autoReviewSendBackCap)
+	}
+	tail := body[len(body)-keep:]
+	for tail != "" && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	return header + marker + tail
+}
+
+func truncateBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for s != "" && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// autoReviewTimeout is the per-attempt reviewer timeout: the configured value
+// for ordinary diffs, scaled with diff size beyond autoReviewTimeoutDiffLines
+// and bounded by autoReviewMaxTimeoutScale and MaxAutoReviewTimeout.
+func autoReviewTimeout(base time.Duration, diffLines int) time.Duration {
+	if base <= 0 {
+		base = board.DefaultAutoReviewTimeout
+	}
+	if diffLines <= autoReviewTimeoutDiffLines {
+		return base
+	}
+	limit := min(base*autoReviewMaxTimeoutScale, board.MaxAutoReviewTimeout)
+	if limit < base {
+		return base
+	}
+	scaled := time.Duration(int64(base) * int64(diffLines) / autoReviewTimeoutDiffLines)
+	scaled = min(scaled, limit)
+	if scaled >= time.Second {
+		scaled = scaled.Truncate(time.Second)
+	}
+	return max(scaled, base)
+}
+
+// autoReviewStats describes the reviewer run for the ticket note, so slow or
+// timed-out reviews can be traced to prompt size, or "" before a prompt.
+func autoReviewStats(run *autoReviewRun) string {
+	if run.promptBytes == 0 {
+		return ""
+	}
+	d := run.duration
+	if d >= time.Second {
+		d = d.Round(time.Second)
+	} else {
+		d = d.Round(time.Millisecond)
+	}
+	attempts := ""
+	if run.attempts > 1 {
+		attempts = fmt.Sprintf(", %d attempts", run.attempts)
+	}
+	return fmt.Sprintf("[reviewer %s%s, prompt %d bytes, diff %d lines]", d, attempts, run.promptBytes, run.diffLines)
 }
 
 func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome {
@@ -484,6 +599,9 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 // people and the final director sign-off can see it.
 func (h *handlers) addAutoReviewNote(ctx context.Context, run *autoReviewRun, text string) {
 	boardID, slug := run.boardID, run.slug
+	if stats := autoReviewStats(run); stats != "" && text != "" {
+		text += " " + stats
+	}
 	if run.head != "" {
 		text += " (reviewed " + run.head + ")"
 	}
@@ -527,22 +645,22 @@ func sessionBranchHead(ctx context.Context, b *db.Board, sess *db.Session) strin
 }
 
 // buildAutoReviewPrompt gathers the ticket context and branch diff for the
-// fresh-context reviewer.
-func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db.Ticket, run *autoReviewRun) (string, error) {
+// fresh-context reviewer, and returns the prompt and the diff's line count.
+func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db.Ticket, run *autoReviewRun) (string, int, error) {
 	paths := session.ResolvePaths(b, nil)
 	if !paths.HasRepo {
-		return "", errors.New("board has no repository for auto-review diff")
+		return "", 0, errors.New("board has no repository for auto-review diff")
 	}
 	base := strings.TrimSpace(b.BaseBranch)
 	if base == "" {
 		base, _ = git.DefaultBranch(paths.RepoPath)
 	}
 	if base == "" {
-		return "", errors.New("board has no base branch for auto-review diff")
+		return "", 0, errors.New("board has no base branch for auto-review diff")
 	}
 	head := run.head
 	if head == "" || strings.HasPrefix(head, "-") || strings.HasPrefix(base, "-") {
-		return "", fmt.Errorf("invalid review refs %q...%q", base, head)
+		return "", 0, fmt.Errorf("invalid review refs %q...%q", base, head)
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", paths.RepoPath, "diff", base+"..."+head, "--")
 	var stdout, stderr bytes.Buffer
@@ -551,17 +669,18 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
-			return "", fmt.Errorf("git diff %s...%s: %w: %s", base, head, err, msg)
+			return "", 0, fmt.Errorf("git diff %s...%s: %w: %s", base, head, err, msg)
 		}
-		return "", fmt.Errorf("git diff %s...%s: %w", base, head, err)
+		return "", 0, fmt.Errorf("git diff %s...%s: %w", base, head, err)
 	}
 	diff := stdout.String()
 	if strings.TrimSpace(diff) == "" {
-		return "", fmt.Errorf("empty diff between %s and %s", base, head)
+		return "", 0, fmt.Errorf("empty diff between %s and %s", base, head)
 	}
 	if len(diff) > 500_000 {
 		diff = diff[:500_000] + "\n... (diff truncated)\n"
 	}
+	diffLines := strings.Count(diff, "\n")
 
 	title, body := t.Title, t.Body
 	var notes []string
@@ -592,26 +711,28 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 	fmt.Fprintf(&p, "You are a fresh-context peer reviewer. Review the worker's branch for ticket %q (%s).\n", title, t.Slug)
 	fmt.Fprintf(&p, "Read the ticket body, notes, and git diff below. Do not modify any files.\n\n")
 	fmt.Fprintf(&p, "Ticket body:\n%s\n\nTicket notes:\n%s\n\n", body, notesText)
-	fmt.Fprintf(&p, "Respond with a structured verdict on the first line: either `LGTM` if the changes are correct and ready, or `CHANGES NEEDED` followed by concrete, actionable findings.\n\n")
+	fmt.Fprintf(&p, "End your response with the verdict block and put nothing after it: a line with exactly `LGTM` if the changes are correct and ready, or a line with exactly `CHANGES NEEDED` followed by concrete, actionable findings. Do not repeat commands you ran or their output in the verdict block.\n\n")
 	fmt.Fprintf(&p, "Diff (git diff %s...%s):\n%s\n", base, head, diff)
-	return p.String(), nil
+	return p.String(), diffLines, nil
 }
 
 // autoReviewerArgv returns the command for a fresh-context headless reviewer.
 func autoReviewerArgv(reviewer string) ([]string, error) {
 	switch strings.TrimSpace(reviewer) {
 	case "opencode":
-		return []string{"opencode", "run", "--archived", "--standalone"}, nil
+		return []string{"opencode", "run", "--archived", "--standalone", "--format", "json"}, nil
 	case "claude":
-		return []string{"claude", "-p"}, nil
+		return []string{"claude", "-p", "--output-format", "json"}, nil
 	default:
 		return nil, fmt.Errorf("auto-review reviewer harness %q is not supported (use opencode or claude)", reviewer)
 	}
 }
 
-// runAutoReviewer executes the reviewer with prompt on stdin and returns its
-// combined output. The child gets its own process group so cancellation and
-// timeout end any helper processes it started too.
+// runAutoReviewer executes the reviewer with prompt on stdin and returns the
+// reviewer's answer: the text of its structured JSON output, or its plain
+// stdout. Stderr (logs, progress) only goes into the error. The child gets its
+// own process group so cancellation and timeout end any helper processes it
+// started too.
 func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.Sandbox, workDir string) (string, error) {
 	argv, err := autoReviewerArgv(reviewer)
 	if err != nil {
@@ -624,9 +745,9 @@ func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.S
 	argv = append([]string{bin}, argv[1:]...)
 	cmd := sb.Command(ctx, argv, workDir, nil)
 	cmd.Stdin = strings.NewReader(prompt)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
@@ -635,14 +756,55 @@ func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.S
 	}
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
-		cleaned := cleanReviewerOutput(out.String())
+		cleaned := cleanReviewerOutput(stderr.String() + "\n" + reviewerAnswer(stdout.String()))
 		trimmed := compactOneLine(cleaned, 300)
 		if trimmed != "" {
 			return cleaned, fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, trimmed)
 		}
 		return cleaned, fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 	}
-	return out.String(), nil
+	return reviewerAnswer(stdout.String()), nil
+}
+
+// reviewerAnswer extracts the reviewer's final text from its stdout: the
+// "result" of claude's --output-format json object, or the text parts of
+// opencode's --format json event lines (tool calls and their output dropped).
+// Anything else is returned unchanged, as plain text output.
+func reviewerAnswer(stdout string) string {
+	trimmed := strings.TrimSpace(stdout)
+	if !strings.HasPrefix(trimmed, "{") {
+		return stdout
+	}
+	var result struct {
+		Result *string `json:"result"`
+	}
+	if json.Unmarshal([]byte(trimmed), &result) == nil && result.Result != nil {
+		return *result.Result
+	}
+	var texts []string
+	for line := range strings.SplitSeq(trimmed, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			Type string `json:"type"`
+			Part struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"part"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if ev.Type == "text" && ev.Part.Text != "" {
+			texts = append(texts, ev.Part.Text)
+		}
+	}
+	if len(texts) == 0 {
+		return stdout
+	}
+	return strings.Join(texts, "\n")
 }
 
 // cleanReviewerOutput removes terminal escapes and opencode's leading
@@ -673,14 +835,17 @@ func isOpencodeHeaderLine(line string) bool {
 	return strings.Contains(rest, "·")
 }
 
-// parseAutoReviewVerdict extracts LGTM or CHANGES NEEDED from the first
-// non-empty verdict line, plus a compact detail text. Leading markdown and
-// labels such as "Verdict:" are ignored; only exact verdict prefixes match, so
-// "LGTM — no changes needed" is LGTM and "not LGTM" is not a verdict.
+// parseAutoReviewVerdict extracts LGTM or CHANGES NEEDED from the last
+// verdict line, plus a compact detail text. The reviewer is asked to end with
+// its verdict block, so a verdict mentioned earlier in its progress loses to
+// the final one. Leading markdown and labels such as "Verdict:" are ignored;
+// only exact verdict prefixes match, so "LGTM — no changes needed" is LGTM and
+// "not LGTM" is not a verdict. Command transcript lines ("$ cmd") are dropped
+// from the detail.
 func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
-	lines := strings.Split(output, "\n")
-	for i, raw := range lines {
-		line := cleanVerdictLine(raw)
+	lines := dropTranscriptLines(strings.Split(output, "\n"))
+	for i, line := range slices.Backward(lines) {
+		line := cleanVerdictLine(line)
 		if line == "" {
 			continue
 		}
@@ -703,6 +868,20 @@ func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// dropTranscriptLines removes the "$ cmd" lines a plain-text reviewer prints
+// for the shell commands it ran. See REGRESSIONS.md: "Auto-review parses the
+// reviewer's final verdict".
+func dropTranscriptLines(lines []string) []string {
+	kept := lines[:0:0]
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t == "$" || strings.HasPrefix(t, "$ ") {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return kept
 }
 
 const verdictTrim = " \t\r\n*#`_>\"'“”‘’[]():;,.!-–—"

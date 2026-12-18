@@ -613,6 +613,16 @@ send-back needs its own note even though only the final round emits
 from the verdict onward before truncating, since reviewer progress can fill
 the whole note. Use the same commit for the diff and the recorded SHA.
 
+### Auto-review parses the reviewer's final verdict
+
+Reviewers are agents: their plain output mixes progress, the `$ cmd` lines of
+the shell commands they ran, and stderr logs around the verdict. Taking the
+first verdict line and everything after it fed hundreds of transcript lines
+back into the worker. Parse only the answer (structured JSON text or stdout),
+take the last verdict line, drop `$ ` lines, and cap the send-back while
+keeping its tail. A reviewer timeout retries within the same round; never let
+it consume `max_rounds`.
+
 ### Required reviews follow the ticket commit
 
 A historical `Review:` note used to authorize later worker commits. Only a

@@ -1,6 +1,13 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jmelahman/kanban/internal/board"
+)
 
 func TestParseAutoReviewVerdict(t *testing.T) {
 	tests := []struct {
@@ -80,6 +87,27 @@ func TestParseAutoReviewVerdict(t *testing.T) {
 			wantOK:      true,
 		},
 		{
+			name:        "last verdict wins over one mentioned in progress",
+			output:      "Checking whether this is LGTM or CHANGES NEEDED.\nLGTM\nwas my first guess\nCHANGES NEEDED\n- fix foo.go\n",
+			wantVerdict: "changes",
+			wantDetail:  "CHANGES NEEDED\n- fix foo.go",
+			wantOK:      true,
+		},
+		{
+			name:        "final lgtm after earlier changes needed",
+			output:      "CHANGES NEEDED\n- maybe foo.go\n$ go test ./...\nok\nLGTM\nfoo.go was fine\n",
+			wantVerdict: "lgtm",
+			wantDetail:  "foo.go was fine",
+			wantOK:      true,
+		},
+		{
+			name:        "transcript lines dropped from findings",
+			output:      "CHANGES NEEDED\n$ git diff\n  $ go vet ./...\n- fix foo.go\n",
+			wantVerdict: "changes",
+			wantDetail:  "CHANGES NEEDED\n- fix foo.go",
+			wantOK:      true,
+		},
+		{
 			name:   "not lgtm is not lgtm",
 			output: "not LGTM",
 			wantOK: false,
@@ -108,7 +136,7 @@ func TestAutoReviewerArgv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"opencode", "run", "--archived", "--standalone"}
+	want := []string{"opencode", "run", "--archived", "--standalone", "--format", "json"}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %v, want %v", argv, want)
 	}
@@ -140,5 +168,71 @@ func TestCleanReviewerOutputStripsANSIAndHeaderFromFindings(t *testing.T) {
 	want := "CHANGES NEEDED\n- fix foo.go"
 	if got != want {
 		t.Fatalf("cleanReviewerOutput = %q, want %q", got, want)
+	}
+}
+
+func TestReviewerAnswer(t *testing.T) {
+	tests := []struct{ name, stdout, want string }{
+		{"plain text", "LGTM\nok\n", "LGTM\nok\n"},
+		{"claude json", `{"type":"result","subtype":"success","is_error":false,"result":"CHANGES NEEDED\n- fix foo.go"}`, "CHANGES NEEDED\n- fix foo.go"},
+		{
+			"opencode json events",
+			`{"type":"step_start","part":{"type":"step-start"}}
+{"type":"tool_use","part":{"type":"tool","tool":"bash","state":{"input":{"command":"go test"},"output":"LGTM"}}}
+{"type":"text","part":{"type":"text","text":"Looked at the diff."}}
+{"type":"text","part":{"type":"text","text":"LGTM\nclean"}}
+{"type":"step_finish","part":{"type":"step-finish"}}`,
+			"Looked at the diff.\nLGTM\nclean",
+		},
+		{"json without text falls back", `{"type":"error","error":{"message":"boom"}}`, `{"type":"error","error":{"message":"boom"}}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reviewerAnswer(tc.stdout); got != tc.want {
+				t.Fatalf("reviewerAnswer = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutoReviewSendBackText(t *testing.T) {
+	short := autoReviewSendBackText(1, "CHANGES NEEDED\n- fix foo.go\n")
+	if !strings.HasSuffix(short, "\n\nCHANGES NEEDED\n- fix foo.go") {
+		t.Fatalf("short send-back = %q", short)
+	}
+	long := "CHANGES NEEDED\n" + strings.Repeat("- finding é\n", 1000) + "- LAST FINDING"
+	got := autoReviewSendBackText(2, long)
+	if len(got) > autoReviewSendBackCap {
+		t.Fatalf("send-back is %d bytes, cap %d", len(got), autoReviewSendBackCap)
+	}
+	if !strings.HasPrefix(got, "Auto-review (round 2) found changes needed.") || !strings.HasSuffix(got, "- LAST FINDING") || !strings.Contains(got, "earlier findings truncated") {
+		t.Fatalf("long send-back lost its header or tail: %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("send-back split a rune")
+	}
+}
+
+func TestAutoReviewTimeoutScalesWithDiff(t *testing.T) {
+	base := 10 * time.Minute
+	tests := []struct {
+		lines int
+		want  time.Duration
+	}{
+		{0, base},
+		{autoReviewTimeoutDiffLines, base},
+		{2 * autoReviewTimeoutDiffLines, 2 * base},
+		{100 * autoReviewTimeoutDiffLines, 3 * base},
+	}
+	for _, tc := range tests {
+		if got := autoReviewTimeout(base, tc.lines); got != tc.want {
+			t.Errorf("autoReviewTimeout(%s, %d) = %s, want %s", base, tc.lines, got, tc.want)
+		}
+	}
+	if got := autoReviewTimeout(40*time.Minute, 100*autoReviewTimeoutDiffLines); got != board.MaxAutoReviewTimeout {
+		t.Errorf("large base scaled to %s, want cap %s", got, board.MaxAutoReviewTimeout)
+	}
+	if got := autoReviewTimeout(0, 0); got != board.DefaultAutoReviewTimeout {
+		t.Errorf("zero base = %s, want default", got)
 	}
 }
