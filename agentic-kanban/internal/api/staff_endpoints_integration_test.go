@@ -160,7 +160,7 @@ func TestStaffEndpointsRunning(t *testing.T) {
 	if _, err := e.directors.Start(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = e.directors.Stop(context.Background(), b.ID, false) })
+	t.Cleanup(func() { _, _ = e.directors.Stop(context.Background(), b.ID) })
 
 	files, err := board.Open(e.repoPath)
 	if err != nil {

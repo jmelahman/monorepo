@@ -77,12 +77,10 @@ export function DirectorBody({
         ) : (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center font-mono">
             <p className="text-[14px] font-medium uppercase tracking-[0.08em] text-fg">
-              {status?.paused ? "Director is paused" : "Director is stopped"}
+              Director is stopped
             </p>
             <p className="max-w-[60ch] text-[13px] text-fg-muted">
-              {status?.paused
-                ? `Resume the director (${agent}) to reconnect to its terminal here.`
-                : `Start the director (${agent}) to attach to its terminal here.`}
+              {`Start the director (${agent}) to attach to its terminal here.`}
             </p>
             <Button
               size="sm"
@@ -91,7 +89,7 @@ export function DirectorBody({
               disabled={!status || busy}
               onClick={onStart}
             >
-              {status?.paused ? "Resume Director" : "Start Director"}
+              Start Director
             </Button>
           </div>
         )}

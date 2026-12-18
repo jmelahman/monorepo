@@ -48,15 +48,16 @@ kanban
 │   ├── log            Print a session's last messages
 │   └── screen         Print the bottom of a session's terminal
 ├── wait               Block until something happens on a board
+├── pause              Stop all directors and block new workers and auto-review
+├── resume             Resume everything after a global pause
 ├── director
-│   ├── start          Start the director
-│   ├── pause          Stop it until resumed
-│   ├── resume         Resume a paused director
-│   ├── stop           Stop it and turn it off
-│   ├── status         Show whether it runs, and its budgets
-│   ├── send           Tell it something
-│   ├── log            Print its last messages
-│   └── screen         Print the bottom of its terminal
+│   ├── status         Show whether the director runs, and its budgets
+│   ├── start          Start the director, resuming its conversation
+│   ├── stop           Stop the director and turn it off
+│   ├── attach         Attach your terminal to the director's agent
+│   ├── send           Tell the director something
+│   ├── log            Print the director's last messages
+│   └── screen         Print the bottom of the director's terminal
 ├── files
 │   ├── init           Create .board/
 │   ├── list           List tickets
@@ -76,16 +77,6 @@ kanban
 │   ├── log            Print a job's log
 │   ├── wait           Wait for a job and exit with its code
 │   └── cancel         Stop a job
-├── director
-│   ├── status         Show whether the director runs, and its budgets
-│   ├── start          Start the director, resuming its conversation
-│   ├── pause          Pause the director until resumed
-│   ├── resume         Resume a paused director
-│   ├── stop           Stop the director and turn it off
-│   ├── attach         Attach your terminal to the director's agent
-│   ├── send           Tell the director something
-│   ├── log            Print the director's last messages
-│   └── screen         Print the bottom of the director's terminal
 ├── staff
 │   └── send           Type a message into a named staff agent
 ├── config
@@ -478,7 +469,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `--stdin`        | `send`                                      | `false`             | Read the message from stdin (multi-line, sent as one paste plus Enter). |
 | `--json`         | `ensure`, `start`, `restart`, `list`, `run` | `false`             | Print JSON. |
 
-`session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. `start` and `restart` aren't capped.
+`session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. While everything is paused, `session run`, `session start` and `session restart` fail with 409. `start` and `restart` aren't capped otherwise.
 
 ```sh
 kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
@@ -519,6 +510,15 @@ The kinds are `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job
 
 A director whose repo has project boards (`$KANBAN_PROJECT_BOARDS`) waits on them too, unless `--board` picks one. Such a wait returns as soon as any of the boards has something, and every event it prints counts as seen on its own board. A later wait never prints that event again, even when another wait by the same consumer was already running.
 
+## `pause`, `resume`
+
+```sh
+kanban pause [--json]
+kanban resume [--json]
+```
+
+`kanban pause` turns on the server-wide **pause everything** switch: it stops every board's director (keeping the enabled ones ready to restart), refuses new worker starts, and blocks automatic peer review across all boards. `kanban resume` turns it off and starts the enabled directors again. The state persists across server restarts. Both commands print `paused` or `running`, or `{ "paused": true|false }` with `--json`.
+
 ## `director`
 
 Runs a board's [director](/guide/director). Every command takes `--board`, which defaults to `$KANBAN_BOARD_ID`.
@@ -526,16 +526,14 @@ Runs a board's [director](/guide/director). Every command takes `--board`, which
 | Command                         | Description |
 | ------------------------------- | ----------- |
 | `director start`                | Starts the director, resuming its last conversation. |
-| `director pause`                | Stops it until `resume`, even across server restarts. |
-| `director resume`               | Starts a paused director. |
 | `director stop`                 | Stops it and turns it off. |
-| `director status`               | Shows whether it's running, paused, off, or on but not running (it exited on its own), its checkout, whether `.board/director.md` exists, and its budgets. |
+| `director status`               | Shows whether it's running, off, or on but not running (it exited on its own), its checkout, whether `.board/director.md` exists, and its budgets. |
 | `director send <text>...`       | Types a message to it. The words are joined with spaces. |
 | `director log [-n 10]`          | Prints its last messages. `-n`, `--n` sets how many. |
 | `director screen [--lines 40]`  | Prints the bottom of its terminal as plain text. |
 | `director attach`               | Connects your terminal to its PTY. See below. |
 
-`start`, `pause`, `resume`, `stop` and `status` print the status, or the full status as JSON with `--json`. The budgets come from [`board.json`](/guide/board-files#board-json).
+`start`, `stop` and `status` print the status, or the full status as JSON with `--json`. The budgets come from [`board.json`](/guide/board-files#board-json).
 
 ### `director attach`
 

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { DirectorStatus } from "@/api/client";
+import type { PauseState } from "@/api/client";
 import {
   attachCommand,
   mayAct,
-  pauseButton,
-  pauseText,
+  pauseEverythingButton,
+  pauseEverythingText,
   withPermission,
 } from "@/components/settings/directorPrefs";
 import { ACCENTS, DEFAULT_ACCENT, parseAccent } from "@/hooks/useAccent";
@@ -16,8 +16,8 @@ import {
   terminalFontSize,
 } from "@/terminalStyle";
 
-function status(over: Partial<DirectorStatus>): DirectorStatus {
-  return { enabled: false, running: false, paused: false, ...over } as DirectorStatus;
+function pauseState(paused: boolean): PauseState {
+  return { paused };
 }
 
 describe("director permissions", () => {
@@ -35,16 +35,13 @@ describe("director permissions", () => {
   });
 });
 
-describe("pause row", () => {
-  test("follows the director's state like native", () => {
-    expect(pauseButton(undefined)).toBeNull();
-    expect(pauseButton(status({ running: true }))).toBe("Pause");
-    expect(pauseText(status({ running: true }))).toStartWith("Running.");
-    expect(pauseButton(status({ paused: true }))).toBe("Resume");
-    expect(pauseText(status({ paused: true }))).toStartWith("Paused.");
-    expect(pauseButton(status({ enabled: true }))).toBe("Start");
-    expect(pauseText(status({ enabled: true }))).toStartWith("Exited on its own.");
-    expect(pauseText(status({}))).toStartWith("Off.");
+describe("pause everything row", () => {
+  test("follows the global pause state like native", () => {
+    expect(pauseEverythingButton(undefined)).toBeNull();
+    expect(pauseEverythingButton(pauseState(false))).toBe("Pause everything");
+    expect(pauseEverythingText(pauseState(false))).toStartWith("Running.");
+    expect(pauseEverythingButton(pauseState(true))).toBe("Resume everything");
+    expect(pauseEverythingText(pauseState(true))).toStartWith("Paused.");
   });
 
   test("attach command names the board", () => {

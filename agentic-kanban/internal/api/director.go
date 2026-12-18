@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -141,6 +142,10 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	req.Model = strings.TrimSpace(req.Model)
 	if req.Harness != "" && !harness.IsKnown(req.Harness) {
 		h.httpError(w, fmt.Errorf("unknown harness %q", req.Harness), 400)
+		return
+	}
+	if h.paused() {
+		h.httpError(w, director.ErrPaused, http.StatusConflict)
 		return
 	}
 	b, err := h.store.GetBoard(ctx, pathID(r))
@@ -571,12 +576,66 @@ func (h *handlers) directorStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) directorStop(w http.ResponseWriter, r *http.Request) {
-	st, err := h.director.Stop(r.Context(), pathID(r), r.URL.Query().Get("pause") == "true")
+	st, err := h.director.Stop(r.Context(), pathID(r))
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
 	writeJSON(w, 200, h.directorView(r.Context(), st))
+}
+
+type pauseReq struct {
+	Paused bool `json:"paused"`
+}
+
+// pauseStatus returns the server-wide pause switch: GET /api/pause.
+func (h *handlers) pauseStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, h.director.PauseState())
+}
+
+// setPause turns the pause-everything switch on or off:
+// PUT/PATCH/POST /api/pause with {"paused": true|false}.
+func (h *handlers) setPause(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[pauseReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	h.applyPause(w, r, req.Paused)
+}
+
+// postPause accepts an optional {"paused": ...} body; no body turns the pause
+// on.
+func (h *handlers) postPause(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[pauseReq](r)
+	if errors.Is(err, io.EOF) {
+		h.applyPause(w, r, true)
+		return
+	}
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	h.applyPause(w, r, req.Paused)
+}
+
+// deletePause resumes everything: DELETE /api/pause.
+func (h *handlers) deletePause(w http.ResponseWriter, r *http.Request) {
+	h.applyPause(w, r, false)
+}
+
+// resumeEverything is POST /api/resume, a shorthand for clearing the pause.
+func (h *handlers) resumeEverything(w http.ResponseWriter, r *http.Request) {
+	h.applyPause(w, r, false)
+}
+
+func (h *handlers) applyPause(w http.ResponseWriter, r *http.Request, paused bool) {
+	st, err := h.director.SetPaused(r.Context(), paused)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, st)
 }
 
 type directorAgentReq struct {
@@ -678,6 +737,9 @@ var actWords = map[string]string{
 // directorMay refuses act when the request is the board's director's own
 // (X-Kanban-Actor: director, no worker session) and the board's
 // director.forbid lists it. The user, and worker sessions, aren't affected.
+// paused reports whether the server-wide pause switch is on.
+func (h *handlers) paused() bool { return h.director != nil && h.director.Paused() }
+
 func (h *handlers) directorMay(r *http.Request, boardID int64, act string) error {
 	if strings.TrimSpace(r.Header.Get(ActorHeader)) != director.Actor || strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
 		return nil

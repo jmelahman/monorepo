@@ -160,7 +160,7 @@ exec sleep 60
 	stateDir := filepath.Join(e.Dir, "director")
 	cfg := director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: stateDir, APIBase: e.Server.URL}
 	d := director.New(cfg)
-	t.Cleanup(func() { _, _ = d.Stop(context.Background(), b.ID, false) })
+	t.Cleanup(func() { _, _ = d.Stop(context.Background(), b.ID) })
 	if _, err := d.SetAgent(ctx, b.ID, "claude"); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ exec sleep 60
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Stop(ctx, b.ID, true); err != nil {
+	if _, err := d.Stop(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(stateFile, runningState, 0o600); err != nil {
@@ -227,7 +227,7 @@ exec sleep 60
 	// A fresh Director over the same state dir restores the board, resuming
 	// the scout's conversation by id.
 	d2 := director.New(cfg)
-	t.Cleanup(func() { _, _ = d2.Stop(context.Background(), b.ID, false) })
+	t.Cleanup(func() { _, _ = d2.Stop(context.Background(), b.ID) })
 	d2.Restore(ctx)
 	launches = waitLaunches(t, argvDir, 3)
 	resumed, ok := launchByArg(launches, "--resume", scoutID)
@@ -290,7 +290,7 @@ exec sleep 60
 	}
 	waitReceived(t, filepath.Join(recvDir, "recv-"+ops.pid), "new role")
 	edit(func(cfg *board.Director) { cfg.Staff = nil })
-	if _, err := d2.Stop(ctx, b.ID, false); err != nil {
+	if _, err := d2.Stop(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	waitStopped(t, resumed)

@@ -63,8 +63,8 @@ export function DirectorDock({
   const [tab, setTab] = useState<DirectorTab>("director");
 
   const powerMut = useMutation({
-    mutationFn: (action: "start" | "pause") =>
-      action === "start" ? api.startDirector(director.id) : api.stopDirector(director.id, true),
+    mutationFn: (action: "start" | "stop") =>
+      action === "start" ? api.startDirector(director.id) : api.stopDirector(director.id),
     onSuccess: (s) => {
       setPopoverError(null);
       qc.setQueryData(queryKeys.director(director.id), s);
@@ -181,7 +181,7 @@ export function DirectorDock({
           status={statusQ.data}
           busy={busy}
           onStart={() => powerMut.mutate("start")}
-          onPause={() => powerMut.mutate("pause")}
+          onStop={() => powerMut.mutate("stop")}
           onSwitchAgent={(agent) => agentMut.mutate(agent)}
           error={popoverError}
           onClearError={() => setPopoverError(null)}

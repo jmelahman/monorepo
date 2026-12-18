@@ -231,7 +231,7 @@ test.describe("Director pane", () => {
     await expect(studio.director.waitingOnYou).toBeHidden();
   });
 
-  test("stopped director shows Start Director, and the driver chip switches agent and pauses", async ({
+  test("stopped director shows Start Director, and the driver chip switches agent and stops", async ({
     page,
     directorBoard: { board },
   }) => {
@@ -248,7 +248,7 @@ test.describe("Director pane", () => {
     await expect.poll(() => director.connected()).toBe(true);
     await expect(studio.director.terminal).toBeVisible();
 
-    // Open the driver chip menu: switch harness to Claude Code, then pause.
+    // Open the driver chip menu: switch harness to Claude Code, then stop.
     await studio.director.driverChip.click();
     await expect(studio.director.driverMenu).toBeVisible();
     await studio.director.driverMenu.getByRole("button", { name: "Claude Code" }).click();
@@ -258,10 +258,10 @@ test.describe("Director pane", () => {
     await studio.director.driverMenu.getByRole("button", { name: "Claude Code" }).click();
     await expect(studio.director.driverChip).toHaveText("Claude Code ▾");
 
-    await studio.director.driverMenu.getByRole("button", { name: "Pause" }).click();
-    await expect(studio.director.root).toContainText("Director is paused");
-    await expect(studio.director.root).toContainText("Resume the director (claude)");
-    await expect(studio.director.startButton).toHaveText("Resume Director");
+    await studio.director.driverMenu.getByRole("button", { name: "Stop" }).click();
+    await expect(studio.director.root).toContainText("Director is stopped");
+    await expect(studio.director.root).toContainText("Start the director (claude)");
+    await expect(studio.director.startButton).toHaveText("Start Director");
   });
 
   test("switching director boards via the driver chip reattaches the terminal", async ({

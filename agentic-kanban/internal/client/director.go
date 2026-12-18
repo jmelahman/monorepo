@@ -158,7 +158,7 @@ type QueueSummary struct {
 	ReadyCount      int                    `json:"ready_count"`
 	DoingCount      int                    `json:"doing_count"`
 	DirectorRunning bool                   `json:"director_running"`
-	DirectorPaused  bool                   `json:"director_paused"`
+	Paused          bool                   `json:"paused"`
 	DirectorWaiting bool                   `json:"director_waiting"`
 	StalledSession  *QueueWorker           `json:"stalled_session,omitempty"`
 	Workers         []QueueWorker          `json:"workers"`
@@ -234,7 +234,6 @@ func (c *Client) text(ctx context.Context, path string, w io.Writer) error {
 type DirectorStatus struct {
 	BoardID         int64  `json:"board_id"`
 	Enabled         bool   `json:"enabled"`
-	Paused          bool   `json:"paused"`
 	Running         bool   `json:"running"`
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
 	Root            string `json:"root,omitempty"`
@@ -257,13 +256,34 @@ func (c *Client) StartDirector(ctx context.Context, boardID int64) (DirectorStat
 	return c.director(ctx, http.MethodPost, boardID, "/start")
 }
 
-// StopDirector stops a board's director; pause keeps it on, to resume later.
-func (c *Client) StopDirector(ctx context.Context, boardID int64, pause bool) (DirectorStatus, error) {
-	path := "/stop"
-	if pause {
-		path += "?pause=true"
+// StopDirector stops a board's director and turns it off.
+func (c *Client) StopDirector(ctx context.Context, boardID int64) (DirectorStatus, error) {
+	return c.director(ctx, http.MethodPost, boardID, "/stop")
+}
+
+// PauseState is the server-wide pause switch.
+type PauseState struct {
+	Paused bool `json:"paused"`
+}
+
+// PauseState reports whether everything is paused: GET /api/pause.
+func (c *Client) PauseState(ctx context.Context) (PauseState, error) {
+	var out PauseState
+	raw, err := c.do(ctx, http.MethodGet, "/api/pause", nil, http.StatusOK)
+	if err != nil {
+		return out, err
 	}
-	return c.director(ctx, http.MethodPost, boardID, path)
+	return out, json.Unmarshal(raw, &out)
+}
+
+// SetPaused turns the pause-everything switch on or off: PUT /api/pause.
+func (c *Client) SetPaused(ctx context.Context, paused bool) (PauseState, error) {
+	var out PauseState
+	raw, err := c.do(ctx, http.MethodPut, "/api/pause", map[string]bool{"paused": paused}, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
 }
 
 // SendDirector types a message to a board's director.

@@ -278,7 +278,7 @@ pub struct QueueSummary {
     #[serde(default)]
     pub director_running: bool,
     #[serde(default)]
-    pub director_paused: bool,
+    pub paused: bool,
     #[serde(default)]
     pub director_waiting: bool,
     #[serde(default)]
@@ -395,8 +395,8 @@ impl QueueSummary {
             } else {
                 "running (not waiting on events)"
             }
-        } else if self.director_paused {
-            "paused"
+        } else if self.paused {
+            "paused (everything paused)"
         } else {
             "stopped"
         };
@@ -470,16 +470,14 @@ impl QueueSummary {
         let director_running = director_status
             .map(|d| d.running)
             .unwrap_or_else(|| summaries.iter().any(|s| s.director_running));
-        let director_paused = director_status
-            .map(|d| d.paused)
-            .unwrap_or_else(|| summaries.iter().any(|s| s.director_paused));
+        let paused = summaries.iter().any(|s| s.paused);
         let director_waiting = summaries.iter().any(|s| s.director_waiting);
 
         let (state, reason) = if stalled_session.is_some() {
             ("stalled".to_string(), stalled_reason)
         } else if ready_count > 0 && active_workers < slots {
-            let reason = if director_paused {
-                "director paused".to_string()
+            let reason = if paused {
+                "paused".to_string()
             } else if !director_running {
                 "director not running".to_string()
             } else if !director_waiting && running_workers == 0 {
@@ -511,7 +509,7 @@ impl QueueSummary {
             ready_count,
             doing_count,
             director_running,
-            director_paused,
+            paused,
             director_waiting,
             stalled_session,
             workers,
@@ -602,17 +600,11 @@ impl QueueSummary {
             .unwrap_or_else(|| active_workers.max(2))
             .max(1);
         let director_running = director_status.is_some_and(|d| d.running);
-        let director_paused = director_status.is_some_and(|d| d.paused);
 
         let (state, reason) = if active_workers > 0 {
             ("running".to_string(), String::new())
         } else if ready_count > 0 && director_status.is_some() && !director_running {
-            let reason = if director_paused {
-                "director paused".to_string()
-            } else {
-                "director not running".to_string()
-            };
-            ("stalled".to_string(), reason)
+            ("stalled".to_string(), "director not running".to_string())
         } else {
             ("idle".to_string(), String::new())
         };
@@ -629,7 +621,7 @@ impl QueueSummary {
             ready_count,
             doing_count,
             director_running,
-            director_paused,
+            paused: false,
             director_waiting: false,
             stalled_session: None,
             workers,
@@ -1485,8 +1477,6 @@ pub struct DirectorStatus {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
-    pub paused: bool,
-    #[serde(default)]
     pub running: bool,
     #[serde(default)]
     pub agent: Option<String>,
@@ -1508,6 +1498,13 @@ impl DirectorStatus {
             .filter(|s| !s.is_empty())
             .unwrap_or("agy")
     }
+}
+
+/// The server-wide pause switch.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct PauseState {
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -1884,14 +1881,24 @@ impl ApiClient {
             .await
     }
 
-    pub async fn stop_director(
-        &self,
-        board_id: i64,
-        pause: bool,
-    ) -> Result<DirectorStatus, String> {
-        let suffix = if pause { "?pause=true" } else { "" };
-        self.post_empty_json(&format!("/api/boards/{board_id}/director/stop{suffix}"))
+    pub async fn stop_director(&self, board_id: i64) -> Result<DirectorStatus, String> {
+        self.post_empty_json(&format!("/api/boards/{board_id}/director/stop"))
             .await
+    }
+
+    /// Fetches `GET /api/pause`: the server-wide pause switch.
+    pub async fn pause_state(&self) -> Result<PauseState, String> {
+        self.get_json("/api/pause").await
+    }
+
+    /// Sets `PUT /api/pause`: pauses or resumes everything.
+    pub async fn set_paused(&self, paused: bool) -> Result<PauseState, String> {
+        self.send_json(
+            reqwest::Method::PUT,
+            "/api/pause",
+            &serde_json::json!({ "paused": paused }),
+        )
+        .await
     }
 
     pub async fn set_director_agent(
@@ -2494,16 +2501,14 @@ mod tests {
 
     #[test]
     fn director_status_defaults_agent_to_agy() {
-        let minimal: DirectorStatus = serde_json::from_str(r#"{"running":true,"paused":false}"#)
-            .expect("parse minimal director status");
+        let minimal: DirectorStatus =
+            serde_json::from_str(r#"{"running":true}"#).expect("parse minimal director status");
         assert!(minimal.running);
-        assert!(!minimal.paused);
         assert_eq!(minimal.agent_label(), "agy");
         assert!(minimal.workers.is_empty());
 
         let blank_agent: DirectorStatus =
-            serde_json::from_str(r#"{"running":false,"paused":true,"agent":"  "}"#)
-                .expect("parse blank agent");
+            serde_json::from_str(r#"{"running":false,"agent":"  "}"#).expect("parse blank agent");
         assert_eq!(blank_agent.agent_label(), "agy");
     }
 
@@ -2541,7 +2546,6 @@ mod tests {
         let full: DirectorStatus = serde_json::from_str(
             r#"{
                 "running": true,
-                "paused": false,
                 "agent": "claude",
                 "workers": [
                     {"session_id": 7, "slug": "fix-bug", "title": "Fix bug", "status": "working"}

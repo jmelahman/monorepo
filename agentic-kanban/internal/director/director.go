@@ -161,9 +161,8 @@ type Config struct {
 // State is what the server remembers about a board's director.
 type State struct {
 	// Enabled means it should be running: it's started again after a
-	// server restart unless Paused.
+	// server restart, unless everything is paused.
 	Enabled bool `json:"enabled"`
-	Paused  bool `json:"paused"`
 	// Agent is the harness the director runs on: "agy" (the default),
 	// "claude", "codex" or "opencode". Its state is all files, so any of them can
 	// pick up from another.
@@ -231,9 +230,12 @@ type Director struct {
 	nextStaff int // protected by life
 
 	// life holds a start or stop from its check to its saved state, so two
-	// at once can't both start the director.
+	// at once can't both start the director, and serializes global pauses.
 	life  sync.Mutex
 	codex map[int64]*codexStart // protected by life
+
+	pauseMu sync.RWMutex
+	paused  bool
 }
 
 // New returns a Director. Call Restore to start the directors that were on.
@@ -244,7 +246,7 @@ func New(cfg Config) *Director {
 	}
 	notices := newNoticeQueue(io)
 	notices.decision = cfg.Decision
-	return &Director{
+	d := &Director{
 		cfg:     cfg,
 		codex:   make(map[int64]*codexStart),
 		notices: notices,
@@ -252,15 +254,20 @@ func New(cfg Config) *Director {
 		agy:     map[int64]agyStart{},
 		staff:   map[staffKey]staffRun{},
 	}
+	d.paused = readPaused(cfg.StateDir)
+	return d
 }
 
 // ptyID keys a director's agent among the session manager's PTYs, which
 // sessions key by their positive ids.
 func ptyID(boardID int64) int64 { return -boardID }
 
-// Restore starts every director that was on and not paused when the server
-// last stopped.
+// Restore starts every director that was on when the server last stopped,
+// unless everything is paused.
 func (d *Director) Restore(ctx context.Context) {
+	if d.Paused() {
+		return
+	}
 	entries, err := os.ReadDir(d.cfg.StateDir)
 	if err != nil {
 		return
@@ -270,7 +277,7 @@ func (d *Director) Restore(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if st := d.load(id); st.Enabled && !st.Paused {
+		if st := d.load(id); st.Enabled {
 			if _, err := d.Start(ctx, id); err != nil {
 				log.Printf("director: board %d: %v", id, err)
 			}
@@ -278,11 +285,18 @@ func (d *Director) Restore(ctx context.Context) {
 	}
 }
 
-// Start starts the board's director, or resumes it if paused. Starting one
-// that's running only marks it on.
+// Start starts the board's director. Starting one that's running only marks it
+// on. While everything is paused, starts are refused.
 func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 	d.life.Lock()
 	defer d.life.Unlock()
+	return d.startLocked(ctx, boardID)
+}
+
+func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, error) {
+	if d.Paused() {
+		return nil, ErrPaused
+	}
 	b, root, fb, err := d.open(ctx, boardID)
 	if err != nil {
 		return nil, err
@@ -357,7 +371,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 	if err := d.startStaff(ctx, boardID, b, root, fb, &st); err != nil {
 		return nil, err
 	}
-	st.Enabled, st.Paused = true, false
+	st.Enabled = true
 	if err := d.save(boardID, st); err != nil {
 		return nil, err
 	}
@@ -516,11 +530,18 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 	return commandPlan{argv: cmd}, nil
 }
 
-// Stop stops the board's director. Pausing keeps it on, to be resumed;
-// otherwise it stays off until started, even across restarts.
-func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status, error) {
+// Stop stops the board's director and turns it off, so it stays off until
+// started, even across restarts.
+func (d *Director) Stop(ctx context.Context, boardID int64) (*Status, error) {
 	d.life.Lock()
 	defer d.life.Unlock()
+	return d.stopLocked(ctx, boardID, false)
+}
+
+// stopLocked stops the board's director and its staff. keepEnabled leaves the
+// board's Enabled flag as it was, for operations that only restart it or
+// pause everything.
+func (d *Director) stopLocked(ctx context.Context, boardID int64, keepEnabled bool) (*Status, error) {
 	st := d.load(boardID)
 	d.findAgy(boardID, &st)
 	d.notices.Clear(boardID)
@@ -530,10 +551,8 @@ func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status
 	delete(d.sbs, boardID)
 	d.mu.Unlock()
 	d.reconcileStaff(ctx, boardID, nil, &st)
-	if pause {
-		st.Paused = st.Enabled
-	} else {
-		st.Enabled, st.Paused = false, false
+	if !keepEnabled {
+		st.Enabled = false
 	}
 	if err := d.save(boardID, st); err != nil {
 		return nil, err
@@ -600,29 +619,25 @@ func (d *Director) SandboxFor(ctx context.Context, boardID int64) *sandbox.Sandb
 }
 
 // RunningFor reports whether the board's own director or its repo-root
-// director is currently running (and whether that director is paused).
-func (d *Director) RunningFor(ctx context.Context, boardID int64) (running, paused bool) {
+// director is currently running.
+func (d *Director) RunningFor(ctx context.Context, boardID int64) bool {
 	if d.cfg.Sessions.AgentRunning(ptyID(boardID)) {
-		return true, false
+		return true
 	}
-	st := d.load(boardID)
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil || b.ProjectDir == "" {
-		return false, st.Paused
+		return false
 	}
 	all, err := d.cfg.Store.ListBoards(ctx)
 	if err != nil {
-		return false, st.Paused
+		return false
 	}
 	for _, o := range all {
 		if o.RepoPath == b.RepoPath && o.ProjectDir == "" && o.Kind == "" {
-			if d.cfg.Sessions.AgentRunning(ptyID(o.ID)) {
-				return true, false
-			}
-			return false, d.load(o.ID).Paused
+			return d.cfg.Sessions.AgentRunning(ptyID(o.ID))
 		}
 	}
-	return false, st.Paused
+	return false
 }
 
 // Limits returns the board's director limits from its board.json.
@@ -1113,7 +1128,7 @@ func (d *Director) SetAgent(ctx context.Context, boardID int64, agent string) (*
 	}
 	running := d.cfg.Sessions.AgentRunning(ptyID(boardID))
 	if running {
-		if _, err := d.Stop(ctx, boardID, true); err != nil {
+		if _, err := d.Stop(ctx, boardID); err != nil {
 			return nil, err
 		}
 		st = d.load(boardID)

@@ -808,7 +808,7 @@ func TestNoticeQueueDelayedWaitingAcrossBoardsAndDirectorStop(t *testing.T) {
 	if got := receiveNotices(t, pty, 1)[0]; !strings.Contains(got, "session 8") {
 		t.Fatal(got)
 	}
-	if _, err := d.Stop(t.Context(), b.ID, false); err != nil {
+	if _, err := d.Stop(t.Context(), b.ID); err != nil {
 		t.Fatal(err)
 	}
 	awaitNoticeSignal(t, canceled)

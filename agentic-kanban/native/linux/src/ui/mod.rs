@@ -407,6 +407,7 @@ pub(super) struct AppState {
     pub lab_run_error: Option<String>,
     pub director_board: Option<Board>,
     pub director_status: Option<DirectorStatus>,
+    pub global_paused: Option<bool>,
     pub queue_summary: Option<QueueSummary>,
     pub usage: Option<UsageResponse>,
     pub inbox: Vec<InboxItem>,
@@ -819,6 +820,7 @@ impl StudioWindow {
                 lab_run_error: None,
                 director_board: None,
                 director_status: None,
+                global_paused: None,
                 queue_summary: None,
                 usage: None,
                 inbox: Vec::new(),
@@ -2195,7 +2197,7 @@ impl StudioWindow {
             });
         }
 
-        // Director start / resume / pause buttons
+        // Director start / stop buttons
         {
             let weak = Rc::downgrade(self);
             self.director.start_btn.connect_clicked(move |_| {
@@ -2214,9 +2216,9 @@ impl StudioWindow {
         }
         {
             let weak = Rc::downgrade(self);
-            self.director.pause_btn.connect_clicked(move |_| {
+            self.director.stop_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.pause_director();
+                    s.stop_director();
                 }
             });
         }
@@ -2902,6 +2904,7 @@ impl StudioWindow {
             let res = tokio
                 .spawn(async move {
                     let status = api.director_status(dir_id).await;
+                    let pause_res = api.pause_state().await;
                     let mut inbox = Vec::new();
                     for bid in inbox_board_ids {
                         if let Ok(mut items) = api.inbox(bid).await {
@@ -2918,15 +2921,18 @@ impl StudioWindow {
                         }
                     }
                     let usage_res = api.usage().await;
-                    (status, inbox, queues, usage_res)
+                    (status, pause_res, inbox, queues, usage_res)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((status_res, inbox, queues, usage_res)) = res {
+            if let Ok((status_res, pause_res, inbox, queues, usage_res)) = res {
                 {
                     let mut st = s.state.borrow_mut();
                     if let Ok(status) = status_res {
                         st.director_status = Some(status);
+                    }
+                    if let Ok(pause) = pause_res {
+                        st.global_paused = Some(pause.paused);
                     }
                     if let Ok(usage) = usage_res {
                         st.usage = Some(usage);

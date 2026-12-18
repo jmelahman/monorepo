@@ -148,7 +148,7 @@ export function PhoneStudio({
     }
     return statusQ.data?.running
       ? "Watching the board. Nothing needs you right now."
-      : "The director is paused.";
+      : "The director is stopped.";
   }, [lastLocal, logQ.data, totalCount, statusQ.data?.running]);
 
   const shownStill = pair ? (flip === "a" ? pair.a : pair.b) : null;

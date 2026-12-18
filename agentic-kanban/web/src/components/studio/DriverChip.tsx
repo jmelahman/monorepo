@@ -5,7 +5,7 @@ import { DIRECTOR_DRIVERS, directorAgentLabel, formatDriverChip } from "./shell"
 
 // DriverChip is the `[Antigravity ▾]` button in the director dock header and
 // its popover menu: board selector, harness switcher, live status and
-// Start/Resume/Pause action.
+// Start/Stop action.
 export function DriverChip({
   director,
   withDirector,
@@ -13,7 +13,7 @@ export function DriverChip({
   status,
   busy,
   onStart,
-  onPause,
+  onStop,
   onSwitchAgent,
   error,
   onClearError,
@@ -24,7 +24,7 @@ export function DriverChip({
   status: DirectorStatus | undefined;
   busy: boolean;
   onStart: () => void;
-  onPause: () => void;
+  onStop: () => void;
   onSwitchAgent: (agent: DirectorAgent) => void;
   error: string | null;
   onClearError: () => void;
@@ -68,19 +68,16 @@ export function DriverChip({
 
   const agent = directorAgentLabel(status?.agent);
   const running = status?.running ?? false;
-  const paused = status?.paused ?? false;
   const workers = status?.workers?.length ?? 0;
   const statusWord = !status
     ? "…"
     : running
       ? busy
-        ? "Pausing…"
+        ? "Stopping…"
         : "Running"
       : busy
         ? "Starting…"
-        : paused
-          ? "Paused"
-          : "Stopped";
+        : "Stopped";
 
   return (
     <div ref={containerRef} className="relative shrink-0">
@@ -171,9 +168,9 @@ export function DriverChip({
               variant="neutral"
               className="w-full justify-center"
               disabled={busy}
-              onClick={onPause}
+              onClick={onStop}
             >
-              Pause
+              Stop
             </Button>
           ) : (
             <Button
@@ -183,7 +180,7 @@ export function DriverChip({
               disabled={!status || busy}
               onClick={onStart}
             >
-              {paused ? "Resume" : "Start"}
+              Start
             </Button>
           )}
 

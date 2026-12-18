@@ -122,6 +122,9 @@ func (h *handlers) sessionActivityInfo(sess *db.Session) session.ActivityInfo {
 // director/feed (either because a review just started or one is already
 // running). Caller holds activityMu.
 func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) (*autoReviewRun, bool) {
+	if h.paused() {
+		return nil, false
+	}
 	ticket, err := h.store.GetTicket(ctx, sess.TicketID)
 	if err != nil || ticket == nil || ticket.ArchivedAt != nil {
 		return nil, false

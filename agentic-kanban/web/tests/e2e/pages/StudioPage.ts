@@ -149,7 +149,7 @@ export class DirectorPane {
     this.driverChip = this.root.getByRole("button", { name: /▾$/ });
     this.driverMenu = this.root.getByRole("dialog", { name: "Director controls" });
     this.waitingOnYou = this.root.getByRole("region", { name: "Waiting on you" });
-    this.startButton = this.root.getByRole("button", { name: /^(Start|Resume) Director$/ });
+    this.startButton = this.root.getByRole("button", { name: /^Start Director$/ });
     this.fullscreenButton = this.root.getByRole("button", { name: /^(Fullscreen|Restore)$/ });
     this.hideButton = this.root.getByRole("button", { name: "Hide" });
     this.divider = this.root.locator("[data-dock-divider]");

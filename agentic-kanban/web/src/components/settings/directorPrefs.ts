@@ -1,6 +1,7 @@
 // The Director section of Settings, as native's director_prefs.rs: what the
-// director may do on its own, the limits' ranges, and the pause row.
-import type { DirectorAct, DirectorStatus } from "@/api/client";
+// director may do on its own, the limits' ranges, and the pause-everything
+// switch.
+import type { DirectorAct, PauseState } from "@/api/client";
 
 // DIRECTOR_PERMISSIONS are the "The director may" checkboxes, in the order
 // the server keeps director.forbid. Operator mode is the fourth checkbox,
@@ -31,21 +32,22 @@ export function withPermission(
   );
 }
 
-// pauseText is the pause row's sentence for the director's state.
-export function pauseText(st: DirectorStatus | undefined): string {
-  if (!st) return "Not connected to a board.";
-  if (st.running) return "Running. Pausing stops new work; workers finish theirs.";
-  if (st.paused) return "Paused. Workers that were running finish their work.";
-  if (st.enabled) return "Exited on its own. Start it again to carry on.";
-  return "Off. Start it to run the board from its terminal.";
+// pauseEverythingText is the pause-everything row's sentence for its state.
+export function pauseEverythingText(st: PauseState | undefined): string {
+  if (!st) return "Not connected to the server.";
+  if (st.paused) {
+    return "Paused. All directors are stopped; new workers and auto-review wait.";
+  }
+  return "Running. Pausing stops all directors and blocks new workers and auto-review.";
 }
 
-// pauseButton is the pause row's button, or null when there's no director.
-export function pauseButton(st: DirectorStatus | undefined): "Pause" | "Resume" | "Start" | null {
+// pauseEverythingButton is the pause-everything row's button, or null when
+// there's no connection.
+export function pauseEverythingButton(
+  st: PauseState | undefined,
+): "Pause everything" | "Resume everything" | null {
   if (!st) return null;
-  if (st.running) return "Pause";
-  if (st.paused) return "Resume";
-  return "Start";
+  return st.paused ? "Resume everything" : "Pause everything";
 }
 
 // attachCommand attaches a shell to the board's director terminal.

@@ -26,7 +26,6 @@ export type DirectorStandIn = {
 
 export type StandInOptions = {
   running?: boolean;
-  paused?: boolean;
   agent?: "agy" | "claude" | "opencode";
 };
 
@@ -42,13 +41,11 @@ export async function standInDirector(
   let lastReply = "Watching the board.";
   const sent: string[] = [];
   let running = opts.running ?? true;
-  let paused = opts.paused ?? false;
   let agent: "agy" | "claude" | "opencode" = opts.agent ?? "agy";
 
   const statusPayload = () => ({
     board_id: boardId,
     enabled: true,
-    paused,
     running,
     agent,
     brief: true,
@@ -64,14 +61,10 @@ export async function standInDirector(
   );
   await page.route(`**/api/boards/${boardId}/director/start`, (route) => {
     running = true;
-    paused = false;
     return route.fulfill({ json: statusPayload() });
   });
   await page.route(`**/api/boards/${boardId}/director/stop**`, (route) => {
-    const url = new URL(route.request().url());
-    const p = url.searchParams.get("pause");
     running = false;
-    paused = p === "true" || p === "1";
     return route.fulfill({ json: statusPayload() });
   });
   await page.route(`**/api/boards/${boardId}/director/agent`, (route) => {
@@ -192,7 +185,7 @@ export async function stalledQueue(page: Page, boardId: number, readyCount: numb
         ready_count: readyCount,
         doing_count: 0,
         director_running: false,
-        director_paused: false,
+        paused: false,
         director_waiting: false,
         workers: [],
       },

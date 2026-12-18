@@ -1,8 +1,9 @@
 //! The Director section of the Settings overlay: who drives the director,
 //! what the workers run on, what the director may do on its own, its brief,
-//! the worker and job limits, and pausing it. Every control writes through
-//! the server, to the board's `.board/board.json` or `.board/director.md`,
-//! and is redrawn from the director status the server returns.
+//! the worker and job limits, and pausing everything. Every control writes
+//! through the server, to the board's `.board/board.json` or
+//! `.board/director.md`, and is redrawn from the director status the server
+//! returns.
 
 use super::StudioWindow;
 use crate::api::{ApiClient, DirectorLimits, DirectorSettingsPatch, DirectorStatus};
@@ -51,23 +52,22 @@ pub fn forbid_from_allowed(allowed: &[bool]) -> Vec<String> {
         .collect()
 }
 
-/// The pause row's sentence for the director's state.
-pub fn pause_text(st: Option<&DirectorStatus>) -> &'static str {
-    match st {
-        Some(s) if s.running => "Running. Pausing stops new work; workers finish theirs.",
-        Some(s) if s.paused => "Paused. Workers that were running finish their work.",
-        Some(s) if s.enabled => "Exited on its own. Start it again to carry on.",
-        Some(_) => "Off. Start it to run the board from its terminal.",
-        None => "Not connected to a board.",
+/// The pause-everything row's sentence for the global switch.
+pub fn pause_everything_text(paused: Option<bool>) -> &'static str {
+    match paused {
+        Some(true) => "Paused. All directors are stopped; new workers and auto-review wait.",
+        Some(false) => {
+            "Running. Pausing stops all directors and blocks new workers and auto-review."
+        }
+        None => "Not connected to the server.",
     }
 }
 
-/// The pause row's button label, or `None` when it has nothing to do.
-pub fn pause_button(st: Option<&DirectorStatus>) -> Option<&'static str> {
-    match st {
-        Some(s) if s.running => Some("Pause"),
-        Some(s) if s.paused => Some("Resume"),
-        Some(_) => Some("Start"),
+/// The pause-everything row's button label, or `None` when not connected.
+pub fn pause_everything_button(paused: Option<bool>) -> Option<&'static str> {
+    match paused {
+        Some(true) => Some("Resume everything"),
+        Some(false) => Some("Pause everything"),
         None => None,
     }
 }
@@ -82,8 +82,8 @@ pub struct DirectorPrefs {
     brief_btn: gtk4::Button,
     workers_scale: gtk4::Scale,
     jobs_scale: gtk4::Scale,
-    pause_note: gtk4::Label,
-    pause_btn: gtk4::Button,
+    pause_everything_note: gtk4::Label,
+    pause_everything_btn: gtk4::Button,
     error_label: gtk4::Label,
     /// Set while the controls are being redrawn, so that isn't a user edit.
     syncing: Cell<bool>,
@@ -363,7 +363,7 @@ impl StudioWindow {
         let jobs_scale = slider(JOBS_MAX);
         container.append(&group("Jobs per hour", &jobs_scale));
 
-        // Pause
+        // Pause everything
         let pause_row = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
             .spacing(12)
@@ -372,21 +372,21 @@ impl StudioWindow {
             .orientation(gtk4::Orientation::Vertical)
             .hexpand(true)
             .build();
-        pause_text_box.append(&title("Director"));
-        let pause_note = gtk4::Label::builder()
+        pause_text_box.append(&title("Pause everything"));
+        let pause_everything_note = gtk4::Label::builder()
             .css_classes(["text-dim", "settings-sub"])
             .halign(gtk4::Align::Start)
             .wrap(true)
             .xalign(0.0)
             .build();
-        pause_text_box.append(&pause_note);
-        let pause_btn = gtk4::Button::builder()
-            .label("Pause")
+        pause_text_box.append(&pause_everything_note);
+        let pause_everything_btn = gtk4::Button::builder()
+            .label("Pause everything")
             .css_classes(["studio-btn"])
             .valign(gtk4::Align::Center)
             .build();
         pause_row.append(&pause_text_box);
-        pause_row.append(&pause_btn);
+        pause_row.append(&pause_everything_btn);
         container.append(&pause_row);
 
         let error_label = gtk4::Label::builder()
@@ -408,8 +408,8 @@ impl StudioWindow {
             brief_btn,
             workers_scale,
             jobs_scale,
-            pause_note,
-            pause_btn,
+            pause_everything_note,
+            pause_everything_btn,
             error_label,
             syncing: Cell::new(false),
             workers_pending: RefCell::new(None),
@@ -540,19 +540,10 @@ impl StudioWindow {
         }
         {
             let weak = Rc::downgrade(self);
-            p.pause_btn.connect_clicked(move |_| {
+            p.pause_everything_btn.connect_clicked(move |_| {
                 let Some(s) = weak.upgrade() else { return };
-                let running = s
-                    .state
-                    .borrow()
-                    .director_status
-                    .as_ref()
-                    .is_some_and(|st| st.running);
-                if running {
-                    s.pause_director();
-                } else {
-                    s.start_director();
-                }
+                let paused = s.state.borrow().global_paused.unwrap_or(false);
+                s.set_global_pause(!paused);
             });
         }
         {
@@ -669,6 +660,37 @@ impl StudioWindow {
         Some((st.api.clone()?, st.director_board.as_ref()?.id))
     }
 
+    /// Flips the server-wide pause-everything switch, then refreshes the
+    /// director statuses it changed.
+    fn set_global_pause(self: &Rc<Self>, paused: bool) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.set_paused(paused).await })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            let Some(s) = weak.upgrade() else { return };
+            let err = match res {
+                Ok(state) => {
+                    s.state.borrow_mut().global_paused = Some(state.paused);
+                    None
+                }
+                Err(e) => Some(e),
+            };
+            if let Some(p) = s.director_prefs.get() {
+                p.error_label.set_text(err.as_deref().unwrap_or(""));
+                p.error_label.set_visible(err.is_some());
+            }
+            s.render_director_settings();
+            s.refresh_director_and_inbox();
+        });
+    }
+
     fn patch_director_settings(self: &Rc<Self>, patch: DirectorSettingsPatch) {
         self.director_settings_call(move |api, board| async move {
             api.patch_director_settings(board, &patch).await
@@ -778,14 +800,16 @@ impl StudioWindow {
             "Write"
         });
 
-        p.pause_note.set_text(pause_text(status.as_ref()));
-        match pause_button(status.as_ref()) {
+        let global_paused = self.state.borrow().global_paused;
+        p.pause_everything_note
+            .set_text(pause_everything_text(global_paused));
+        match pause_everything_button(global_paused) {
             Some(label) => {
-                p.pause_btn.set_label(label);
-                p.pause_btn.set_visible(true);
-                p.pause_btn.set_sensitive(!self.director_busy.get());
+                p.pause_everything_btn.set_label(label);
+                p.pause_everything_btn.set_visible(true);
+                p.pause_everything_btn.set_sensitive(connected);
             }
-            None => p.pause_btn.set_visible(false),
+            None => p.pause_everything_btn.set_visible(false),
         }
         for w in p
             .driver_btns
@@ -840,24 +864,19 @@ mod tests {
     }
 
     #[test]
-    fn pause_row_follows_the_director_state() {
-        let running = DirectorStatus {
-            enabled: true,
-            running: true,
-            ..Default::default()
-        };
-        let paused = DirectorStatus {
-            enabled: true,
-            paused: true,
-            ..Default::default()
-        };
-        let off = DirectorStatus::default();
-        assert_eq!(pause_button(Some(&running)), Some("Pause"));
-        assert!(pause_text(Some(&running)).starts_with("Running."));
-        assert_eq!(pause_button(Some(&paused)), Some("Resume"));
-        assert_eq!(pause_button(Some(&off)), Some("Start"));
-        assert!(pause_text(Some(&off)).starts_with("Off."));
-        assert_eq!(pause_button(None), None);
+    fn pause_everything_row_follows_the_global_state() {
+        assert_eq!(
+            pause_everything_button(Some(false)),
+            Some("Pause everything")
+        );
+        assert!(pause_everything_text(Some(false)).starts_with("Running."));
+        assert_eq!(
+            pause_everything_button(Some(true)),
+            Some("Resume everything")
+        );
+        assert!(pause_everything_text(Some(true)).starts_with("Paused."));
+        assert_eq!(pause_everything_button(None), None);
+        assert!(pause_everything_text(None).starts_with("Not connected"));
     }
 
     #[test]

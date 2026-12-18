@@ -1042,6 +1042,10 @@ func (h *handlers) sessionStartOrRestart(
 	cancelDeferred bool,
 ) {
 	id := pathID(r)
+	if h.paused() {
+		h.httpError(w, director.ErrPaused, http.StatusConflict)
+		return
+	}
 	if err := h.directorMaySession(r, board.ActWorkers); err != nil {
 		h.httpError(w, err, http.StatusForbidden)
 		return
@@ -1723,6 +1727,10 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 	// starts its agent".
 	if r.URL.Query().Get("attach") == "existing" && !h.sessions.AgentRunning(sess.ID) {
 		h.httpError(w, errors.New("no agent is running for this session"), http.StatusConflict)
+		return
+	}
+	if h.paused() && !h.sessions.AgentRunning(sess.ID) {
+		h.httpError(w, director.ErrPaused, http.StatusConflict)
 		return
 	}
 	harnessID, cmd, err := h.agentCommand(r.Context(), sess)

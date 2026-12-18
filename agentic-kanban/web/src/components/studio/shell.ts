@@ -130,19 +130,11 @@ export function clampDirectorHeight(height: number, available: number): number {
 
 // directorStateText is the dock header's state: "Running · 2 workers".
 export function directorStateText(
-  status: { running: boolean; paused: boolean; workers?: unknown[] } | undefined,
+  status: { running: boolean; workers?: unknown[] } | undefined,
   busy = false,
 ): string {
   if (!status) return "…";
-  const state = status.running
-    ? busy
-      ? "Pausing…"
-      : "Running"
-    : busy
-      ? "Starting…"
-      : status.paused
-        ? "Paused"
-        : "Stopped";
+  const state = status.running ? (busy ? "Stopping…" : "Running") : busy ? "Starting…" : "Stopped";
   const n = status.workers?.length ?? 0;
   if (n === 0) return state;
   return n === 1 ? `${state} · 1 worker` : `${state} · ${n} workers`;

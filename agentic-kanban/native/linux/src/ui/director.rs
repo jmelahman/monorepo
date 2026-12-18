@@ -65,7 +65,7 @@ pub struct DirectorWidgets {
     pub popover_error_label: gtk4::Label,
     pub workers_label: gtk4::Label,
     pub start_btn: gtk4::Button,
-    pub pause_btn: gtk4::Button,
+    pub stop_btn: gtk4::Button,
     pub needs_you_frame: gtk4::Box,
     pub needs_you_count: gtk4::Label,
     pub needs_you_list: gtk4::Box,
@@ -102,13 +102,12 @@ pub fn selected_driver_index(agent: &str) -> Option<usize> {
 
 /// One-line director state for the pane header and the hidden bar,
 /// e.g. `Running · 2 workers`.
-pub fn director_state_text(running: bool, paused: bool, busy: bool, workers: usize) -> String {
-    let state = match (running, paused, busy) {
-        (true, _, true) => "Pausing…",
-        (true, _, false) => "Running",
-        (false, _, true) => "Starting…",
-        (false, true, false) => "Paused",
-        (false, false, false) => "Stopped",
+pub fn director_state_text(running: bool, busy: bool, workers: usize) -> String {
+    let state = match (running, busy) {
+        (true, true) => "Stopping…",
+        (true, false) => "Running",
+        (false, true) => "Starting…",
+        (false, false) => "Stopped",
     };
     match workers {
         0 => state.to_string(),
@@ -296,7 +295,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         Some(0),
     );
 
-    // Driver chip popover holds director controls (harness switch, workers, start/pause)
+    // Driver chip popover holds director controls (harness switch, workers, start/stop)
     let popover_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
@@ -360,14 +359,14 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         .css_classes(["studio-btn-primary"])
         .hexpand(true)
         .build();
-    let pause_btn = gtk4::Button::builder()
-        .label("Pause")
+    let stop_btn = gtk4::Button::builder()
+        .label("Stop")
         .css_classes(["studio-btn"])
         .hexpand(true)
         .visible(false)
         .build();
     actions_row.append(&start_btn);
-    actions_row.append(&pause_btn);
+    actions_row.append(&stop_btn);
 
     let popover_error_label = gtk4::Label::builder()
         .css_classes(["text-error", "mono"])
@@ -544,7 +543,7 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         popover_error_label,
         workers_label,
         start_btn,
-        pause_btn,
+        stop_btn,
         needs_you_frame,
         needs_you_count,
         needs_you_list,
@@ -803,7 +802,6 @@ impl StudioWindow {
         };
 
         let running = status.as_ref().map(|s| s.running).unwrap_or(false);
-        let paused = status.as_ref().map(|s| s.paused).unwrap_or(false);
         let agent = status
             .as_ref()
             .map(DirectorStatus::agent_label)
@@ -832,31 +830,22 @@ impl StudioWindow {
         // Controls inside popover
         if running {
             self.director.start_btn.set_visible(false);
-            self.director.pause_btn.set_visible(true);
-            self.director.pause_btn.set_sensitive(!busy);
-        } else if paused {
-            self.director.start_btn.set_label("Resume");
-            self.director.start_btn.set_visible(true);
-            self.director.start_btn.set_sensitive(!busy);
-            self.director.pause_btn.set_visible(false);
+            self.director.stop_btn.set_visible(true);
+            self.director.stop_btn.set_sensitive(!busy);
         } else {
             self.director.start_btn.set_label("Start");
             self.director.start_btn.set_visible(true);
             self.director.start_btn.set_sensitive(!busy);
-            self.director.pause_btn.set_visible(false);
+            self.director.stop_btn.set_visible(false);
         }
 
         self.director.stopped_btn.set_sensitive(!busy);
-        self.director.stopped_btn.set_label(if paused {
-            "Resume Director"
-        } else {
-            "Start Director"
-        });
+        self.director.stopped_btn.set_label("Start Director");
 
         self.render_director_settings();
 
         let workers = status.as_ref().map(|s| s.workers.as_slice()).unwrap_or(&[]);
-        let state_text = director_state_text(running, paused, busy, workers.len());
+        let state_text = director_state_text(running, busy, workers.len());
         self.director.strip_state_label.set_text(&state_text);
         if workers.is_empty() {
             self.director.workers_label.set_visible(false);
@@ -1033,16 +1022,10 @@ impl StudioWindow {
         }
 
         if !running {
-            self.director.stopped_title.set_text(if paused {
-                "DIRECTOR IS PAUSED"
-            } else {
-                "DIRECTOR IS STOPPED"
-            });
-            self.director.stopped_desc.set_text(&if paused {
-                format!("Resume the director ({agent}) to reconnect to its terminal here.")
-            } else {
-                format!("Start the director ({agent}) to attach to its terminal here.")
-            });
+            self.director.stopped_title.set_text("DIRECTOR IS STOPPED");
+            self.director.stopped_desc.set_text(&format!(
+                "Start the director ({agent}) to attach to its terminal here."
+            ));
         }
 
         // Only the visible tab's WebSocket stays attached. Switching tabs
@@ -1182,7 +1165,7 @@ impl StudioWindow {
         });
     }
 
-    pub(super) fn pause_director(self: &Rc<Self>) {
+    pub(super) fn stop_director(self: &Rc<Self>) {
         if self.director_busy.get() {
             return;
         }
@@ -1200,7 +1183,7 @@ impl StudioWindow {
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
-                .spawn(async move { api.stop_director(dir_id, true).await })
+                .spawn(async move { api.stop_director(dir_id).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
             s.director_busy.set(false);
@@ -1439,18 +1422,11 @@ mod tests {
 
     #[test]
     fn director_state_text_covers_each_state() {
-        assert_eq!(director_state_text(false, false, false, 0), "Stopped");
-        assert_eq!(director_state_text(false, true, false, 0), "Paused");
-        assert_eq!(director_state_text(false, false, true, 0), "Starting…");
-        assert_eq!(director_state_text(true, false, true, 0), "Pausing…");
-        assert_eq!(
-            director_state_text(true, false, false, 1),
-            "Running · 1 worker"
-        );
-        assert_eq!(
-            director_state_text(true, false, false, 3),
-            "Running · 3 workers"
-        );
+        assert_eq!(director_state_text(false, false, 0), "Stopped");
+        assert_eq!(director_state_text(false, true, 0), "Starting…");
+        assert_eq!(director_state_text(true, true, 0), "Stopping…");
+        assert_eq!(director_state_text(true, false, 1), "Running · 1 worker");
+        assert_eq!(director_state_text(true, false, 3), "Running · 3 workers");
     }
 
     #[test]

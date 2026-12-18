@@ -278,20 +278,24 @@ Returns the board's activity since this consumer's last wait, as soon as there i
 
 Returns the board's recent activity after `seq`, without waiting. The server keeps the last 1000 entries per board, in memory.
 
+### `GET /api/pause`, `PUT /api/pause`
+
+Reads or flips the server-wide **pause everything** switch. `GET` and `PUT` return `{ "paused": true|false }`; `PUT` takes `{ "paused": true|false }` (`PATCH` and `POST` accept the same body; `POST` with no body pauses, `DELETE /api/pause` and `POST /api/resume` resume). Pausing stops every board's director while keeping the enabled ones ready to restart, refuses new worker starts (`POST /api/boards/{id}/run`, `POST /api/sessions/{id}/start`, `POST /api/sessions/{id}/restart`, and opening a worker terminal when no agent is running) with 409, and blocks new automatic peer review across all boards. Resuming restarts the enabled directors and lifts the blocks. The switch is persisted in the server's data directory across restarts.
+
 ### `GET /api/boards/{id}/director`
 
-Returns the director's status: `{ "board_id", "enabled", "paused", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
+Returns the director's status: `{ "board_id", "enabled", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
 
 - `codex_session_id` appears once the director finds its Codex rollout.
 - `brief` is whether `.board/director.md` exists.
 - `last_active` is when its conversation last changed.
 - `workers` are the board's running worker sessions, each `{ "session_id", "slug", "title", "status" }`.
 - `jobs` are the board's queued and running jobs.
-- `enabled` without `running` or `paused` means it exited on its own.
+- `enabled` without `running` means it exited on its own.
 
-### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop?pause=true`
+### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop`
 
-Starts the director, or stops it. Stopping with `pause=true` keeps it on, to resume later. Both return the status.
+Starts the director, or stops it and turns it off. Both return the status. Starting fails with 400 while everything is paused.
 
 ### `POST /api/boards/{id}/director/agent`
 
@@ -303,7 +307,7 @@ Changes the director settings in `.board/board.json`. Body, every field optional
 
 ### `GET /api/boards/{id}/queue`
 
-Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle"`: `{ "board_id", "state", "reason", "running_workers", "waiting_workers", "reviewing_workers", "active_workers", "slots", "harness_slots", "ready_count", "doing_count", "director_running", "director_paused", "director_waiting", "stalled_session", "workers" }`. Each worker includes its `"harness"`, and `harness_slots` (when `director.harness_limits` is configured or workers are running) maps each harness ID to `{ "used", "limit" }` (with `limit` omitted when uncapped beyond `max_sessions`). A worker whose automatic peer review is running has `"activity": "reviewing"` and counts in `reviewing_workers`.
+Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle"`: `{ "board_id", "state", "reason", "running_workers", "waiting_workers", "reviewing_workers", "active_workers", "slots", "harness_slots", "ready_count", "doing_count", "director_running", "paused", "director_waiting", "stalled_session", "workers" }`. Each worker includes its `"harness"`, and `harness_slots` (when `director.harness_limits` is configured or workers are running) maps each harness ID to `{ "used", "limit" }` (with `limit` omitted when uncapped beyond `max_sessions`). A worker whose automatic peer review is running has `"activity": "reviewing"` and counts in `reviewing_workers`.
 
 ### `GET /api/usage`
 

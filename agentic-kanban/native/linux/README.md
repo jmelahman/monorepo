@@ -13,7 +13,7 @@ It connects to a running `kanban serve` instance (local or remote) and provides 
     - **Terminal** — a plain shell in the ticket's worktree (`/ws/sessions/{id}/shell`), while its session is running.
     - **Info** — the ticket's stills with an **A/B** toggle (B is the latest still, A the one before), or *No stills yet*; then **Status** and **What changed** (the latest notes), then the description.
 - **API version banner** — on connect the app asks the server's `/api/version`. If the server speaks an older or newer API than the app was built for, a banner under the top bar says so (*Server is older than this app … deploy master*) instead of letting missing endpoints fail silently. See [API versions](../../docs/guide/api-versions.md).
-- **Director (bottom, full width)** — the dock header switches between **DIRECTOR** (the director agent's terminal, `/ws/boards/{id}/director`) and **TERMINAL** (a plain shell at the board's checkout, `/ws/boards/{id}/shell`). The shell inherits the ticket terminal's PTY plumbing, styling and sandbox policy (`[sandbox]` config, or host when disabled), and stays alive per board across tab switches until it exits or the server stops. The driver chip holds the director harness switch and start/pause controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Fullscreen** (`Ctrl+Shift+F`) expands the director to fill the Studio area (toggling back with **Restore** restores the split height), and **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
+- **Director (bottom, full width)** — the dock header switches between **DIRECTOR** (the director agent's terminal, `/ws/boards/{id}/director`) and **TERMINAL** (a plain shell at the board's checkout, `/ws/boards/{id}/shell`). The shell inherits the ticket terminal's PTY plumbing, styling and sandbox policy (`[sandbox]` config, or host when disabled), and stays alive per board across tab switches until it exits or the server stops. The driver chip holds the director harness switch and start/stop controls, and open questions appear in a **Waiting on you** column beside the terminal. Drag the divider to resize it; the height is remembered. **Fullscreen** (`Ctrl+Shift+F`) expands the director to fill the Studio area (toggling back with **Restore** restores the split height), and **Hide** (`Ctrl+Shift+D`) collapses it to a thin bar that still shows the director's state and waiting count.
 
 | Board view | Sidebar + ticket view |
 |---|---|
@@ -129,8 +129,8 @@ server, so the change lands in that board's `.board/board.json` (or
   **Save** writes it (`PUT /director/brief`). `Esc` closes the editor first.
 - **Workers at once** and **Jobs per hour** — `director.max_sessions` and
   `director.max_jobs_per_hour`, sent once the slider rests.
-- **Director** — **Pause** stops new work while running workers finish;
-  **Resume** or **Start** brings it back.
+- **Pause everything** — stops all directors, blocks new worker starts and
+  auto-review across every board, and resumes everything when turned off.
 
 ![Paused, with landing allowed and five workers at once](screenshots/studio-settings-paused.png)
 

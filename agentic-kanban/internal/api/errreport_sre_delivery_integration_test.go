@@ -132,7 +132,7 @@ func TestErrorIntakeDeliversToRealStaffSession(t *testing.T) {
 	if _, err := directors.Start(ctx, host.ID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = directors.Stop(context.Background(), host.ID, false) })
+	t.Cleanup(func() { _, _ = directors.Stop(context.Background(), host.ID) })
 	waitFor(t, 10*time.Second, "staff agent ready", func() bool {
 		_, err := os.Stat(filepath.Join(recvDir, "ready"))
 		return err == nil

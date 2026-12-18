@@ -39,7 +39,7 @@ How the director works comes from kanban's bundled `director` or `director-opera
 
 ## Staff agents
 
-A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, pause, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes Ready tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).
+A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes Ready tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).
 
 ## Start and stop
 
@@ -48,21 +48,28 @@ kanban director start --board 3     # start it, or resume its conversation
 kanban director status
 kanban director send "Make the coast moodier this week."
 kanban director log -n 5            # its last messages
-kanban director pause               # stop it until you resume, even across restarts
-kanban director resume
 kanban director stop                # stop it and turn it off
 ```
+
+To stop all work at once, flip the server-wide **pause everything** switch:
+
+```sh
+kanban pause    # stop all directors; block new workers and auto-review
+kanban resume   # restart the directors and lift the blocks
+```
+
+While paused, every board's director is stopped (those that were on stay enabled and restart on resume), new worker starts are refused, and automatic peer review doesn't start. The switch is stored in the server's data directory, so it survives server restarts. Workers already running keep working. In the web and native clients, the same switch is in **Settings → director** as **Pause everything** / **Resume everything**.
 
 Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID`. In the director pane's driver chip, or **Settings → director**, pick the agent it runs on: Claude Code, Antigravity, [Codex](/guide/codex#codex-director) or OpenCode. Switching keeps the conversation of the outgoing agent saved, and the new one picks up from the board's files.
 
 ## In the web UI
 
-The Studio dock sits along the bottom of the view. Its header has the driver chip (which switches the board's director harness and starts or pauses it), the director's state, **Fullscreen**, and **Hide**. To copy the terminal attach command, open **Settings → director**.
+The Studio dock sits along the bottom of the view. Its header has the driver chip (which switches the board's director harness and starts or stops it), the director's state, **Fullscreen**, and **Hide**. To copy the terminal attach command, open **Settings → director**.
 
 - **Waiting on you** sits to the right of the terminal and lists the director's open questions. A recommended answer comes first and is highlighted. Click an answer or type your own. Answering wakes the director.
 - **The terminal** is the director's own agent session, live. Click it and type to direct it. New output and arriving questions never take focus away from what you're typing. OpenCode directors run with `--standalone --auto`, resume their session on restart, and use the same `[harness].opencode_model` and config as OpenCode workers.
 
-**Director | Terminal.** The dock header switches between the **Director** agent terminal and a plain **Terminal** shell at the board's checkout: the repo root, or `project_dir` for a project board. It uses the ticket terminal's PTY plumbing, fonts, colours and accent, and matches the ticket shell's permissions. It runs in the board's `[sandbox]` (bwrap with the checkout and the repo's `.git` writable, the usual home binds, and `[sandbox]` binds, env and `nix_develop`; with `enabled = false` it runs on the host). The shell has its own PTY broker per board, separate from the director agent: it gets `KANBAN_BOARD_ID` and `KANBAN_API_URL` but no `KANBAN_SESSION_ID`, and starting, pausing or stopping the director never closes it. Switching tabs or clients only detaches the WebSocket; the shell stays alive per board and replays recent output when reattached, until you type `exit` or the server stops, just as a ticket's shell stays alive while its session runs.
+**Director | Terminal.** The dock header switches between the **Director** agent terminal and a plain **Terminal** shell at the board's checkout: the repo root, or `project_dir` for a project board. It uses the ticket terminal's PTY plumbing, fonts, colours and accent, and matches the ticket shell's permissions. It runs in the board's `[sandbox]` (bwrap with the checkout and the repo's `.git` writable, the usual home binds, and `[sandbox]` binds, env and `nix_develop`; with `enabled = false` it runs on the host). The shell has its own PTY broker per board, separate from the director agent: it gets `KANBAN_BOARD_ID` and `KANBAN_API_URL` but no `KANBAN_SESSION_ID`, and starting or stopping the director never closes it. Switching tabs or clients only detaches the WebSocket; the shell stays alive per board and replays recent output when reattached, until you type `exit` or the server stops, just as a ticket's shell stays alive while its session runs.
 
 **Terminal font and colours.** **Settings → terminal** sets the font family, size, text colour and (with **Use the terminal's background**) background of every terminal in this browser. The font family is the UI font too, as on native. Each browser keeps its own.
 
@@ -107,7 +114,7 @@ The director's mode and limits live in `board.json`:
 - `harness_limits` caps how many of those run each harness, keyed by harness ID (values must be `>= 0`). Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none (for example `{"claude": 0, "agy": 2, "opencode": 4}`). Sessions whose agent has exited don't count toward either cap. `GET /api/boards/{id}/queue` and `kanban queue` report per-harness usage (`harness_slots`), and `PATCH /api/boards/{id}/director/limits` updates `harness_limits` (an empty object clears all per-harness caps).
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
 - `autocompact_tokens` (default `200000`, minimum `100000`) caps the director's context in tokens. Claude Code gets its native `--autocompact`. Antigravity and OpenCode have no native flag, so on start/resume a conversation whose estimated size (`text length / 4`, a floor) reaches the cap is not resumed: the director starts a fresh conversation seeded with a short handover distilled from the recent transcript, and saves the new conversation id. Codex checks the latest reported context size on restart and uses recent assistant messages for its handover. Mid-session growth is not polled; the cap applies when the director next starts or resumes.
-- `lean_context` (default `true`) trims the fixed context Claude Code loads before any messages for the director: it passes `--strict-mcp-config` (dropping user/project MCP servers, plugin MCP servers and claude.ai connectors), lists only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools via `--tools`, and passes an inline `--settings` JSON that disables bundled skills and turns off every plugin enabled in `~/.claude/settings.json`, `.claude/settings.json` and `.claude/settings.local.json` (those files are read best-effort). The user's setting sources stay enabled, so their model, effort, env, permissions and autoMode still apply. It deliberately does not use `--disable-slash-commands` (that drops `/compact` and `/context`, including restart compaction) or `--bare` (that skips hooks and OAuth/keychain auth). Set `false` to restore Claude Code's normal configuration. Claude Code only; Antigravity, Codex and OpenCode ignore it.
+- `lean_context` (default `true`) trims the fixed context Claude Code loads before any messages for the director: it passes `--strict-mcp-config` (dropping user/project MCP servers, plugin MCP servers and claude.ai connectors), lists only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools via `--tools`, and passes an inline `--settings` JSON that disables bundled skills and turns off every plugin enabled in `~/.claude/settings.json`, `.claude/settings.json` and `.claude/settings.local.json` (those files are read best-effort). The user's setting sources stay enabled, so their model, effort, env, permissions and autoMode still apply. It deliberately does not use `--disable-slash-commands` (that drops `/compact` and `/context`) or `--bare` (that skips hooks and OAuth/keychain auth). Set `false` to restore Claude Code's normal configuration. Claude Code only; Antigravity, Codex and OpenCode ignore it.
 - `allowed_tools` adds tools the director may use without asking, on top of `kanban`, read-only `git`, and reading files.
 - `worker_harness` (default unset: the director picks per ticket) makes every worker run that harness. A run naming another fails with 400; one naming none takes it.
 - `review_required_for` (default unset) lists harness IDs whose work must be reviewed before it lands. Landing a ticket whose worker ran one of them fails with 409 until the director signs off on the current ticket commit with `kanban files note <slug> "Review: diff correct, tests pass" --as director`. The prefix is case-insensitive. Legacy notes without a commit stay visible but cannot authorize landing. Review again after a new commit or rebase. `--dry-run` still works. See [OpenCode workers](/guide/opencode).

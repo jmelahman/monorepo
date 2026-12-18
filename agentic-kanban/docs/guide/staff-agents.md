@@ -2,9 +2,9 @@
 
 A board can run long-lived specialist **staff** agents beside its [director](/guide/director), each with its own terminal conversation and a markdown brief. Staff are for roles the director delegates to repeatedly, such as a **scout** that pre-scopes Ready tickets into precise worker briefs.
 
-Staff are configured in `.board/board.json` and started, paused, stopped and restored with the director. Their conversations are remembered across server restarts in the board's director state file, separately for each staff name. Like the director, staff get the board's `director.autocompact_tokens` context cap for their harness.
+Staff are configured in `.board/board.json` and started, stopped and restored with the director. Their conversations are remembered across server restarts in the board's director state file, separately for each staff name. Like the director, staff get the board's `director.autocompact_tokens` context cap for their harness.
 
-Reordering the list keeps each running terminal and its messages with the same name. Removing a name makes it unavailable immediately. Start the director again to stop removed agents and launch replacements. Stopping or pausing the director ends all its staff processes, including any removed from the file.
+Reordering the list keeps each running terminal and its messages with the same name. Removing a name makes it unavailable immediately. Start the director again to stop removed agents and launch replacements. Stopping the director, or pausing everything, ends all its staff processes, including any removed from the file.
 
 ## Configuration
 

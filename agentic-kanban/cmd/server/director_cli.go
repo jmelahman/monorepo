@@ -509,6 +509,45 @@ func printTurns(w io.Writer, turns []client.Turn) {
 	}
 }
 
+// ---------- pause everything ----------
+
+func pauseCmd() *cobra.Command {
+	return setPauseCmd("pause", "Pause everything: stop all directors and block new workers and auto-review", true)
+}
+
+func resumeCmd() *cobra.Command {
+	return setPauseCmd("resume", "Resume everything: restart directors and allow new workers and auto-review", false)
+}
+
+func setPauseCmd(use, short string, paused bool) *cobra.Command {
+	var serverURL string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st, err := client.New(resolveURL(cmd, serverURL), nil).SetPaused(cmd.Context(), paused)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return writeJSONOut(out, st)
+			}
+			if st.Paused {
+				fmt.Fprintln(out, "paused")
+			} else {
+				fmt.Fprintln(out, "running")
+			}
+			return nil
+		},
+	}
+	addServerFlag(cmd, &serverURL)
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
+	return cmd
+}
+
 // ---------- director ----------
 
 func directorCmd() *cobra.Command {
@@ -563,17 +602,9 @@ only you can decide. Its budgets are board.json's "director" settings.`,
 		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
 			return c.StartDirector(ctx, id)
 		})
-	resume := statusCmd("resume", "Resume a paused director",
-		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
-			return c.StartDirector(ctx, id)
-		})
-	pause := statusCmd("pause", "Stop the director until resumed, even across restarts",
-		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
-			return c.StopDirector(ctx, id, true)
-		})
 	stop := statusCmd("stop", "Stop the director and turn it off",
 		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
-			return c.StopDirector(ctx, id, false)
+			return c.StopDirector(ctx, id)
 		})
 
 	send := &cobra.Command{
@@ -645,7 +676,7 @@ If the director is not running, it is started first. Press the detach keys
 	}
 	attach.Flags().StringVar(&detachKeys, "detach-keys", defaultDetachKeys, "Key sequence to detach without stopping the director (e.g. ctrl-p,ctrl-q or ctrl-])")
 
-	parent.AddCommand(status, start, pause, resume, stop, attach, send, logCmd, screen)
+	parent.AddCommand(status, start, stop, attach, send, logCmd, screen)
 	return parent
 }
 
@@ -667,8 +698,6 @@ func printDirector(w io.Writer, st client.DirectorStatus) {
 	switch {
 	case st.Running:
 		state = "running"
-	case st.Paused:
-		state = "paused"
 	case st.Enabled:
 		state = "on, not running"
 	}

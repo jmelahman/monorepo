@@ -16,8 +16,8 @@ import {
   DIRECTOR_PERMISSIONS,
   JOBS_MAX,
   mayAct,
-  pauseButton,
-  pauseText,
+  pauseEverythingButton,
+  pauseEverythingText,
   withPermission,
   WORKERS_MAX,
 } from "./directorPrefs";
@@ -75,10 +75,16 @@ export function DirectorSettings({
     setPending(patch);
     limitsMut.mutate(patch);
   };
-  const powerMut = useMutation({
-    mutationFn: (action: "start" | "pause") =>
-      action === "start" ? api.startDirector(boardId) : api.stopDirector(boardId, true),
-    onSuccess: onStatus,
+  const pauseQ = useQuery({
+    queryKey: queryKeys.pause,
+    queryFn: api.pauseState,
+  });
+  const pauseMut = useMutation({
+    mutationFn: (paused: boolean) => api.setPaused(paused),
+    onSuccess: (s) => {
+      qc.setQueryData(queryKeys.pause, s);
+      void qc.invalidateQueries({ queryKey: queryKeys.director(boardId) });
+    },
     onError,
   });
 
@@ -99,7 +105,8 @@ export function DirectorSettings({
     { id: "", label: "Director picks" },
     ...(harnessesQ.data ?? []).map((h) => ({ id: h.id, label: h.label })),
   ];
-  const button = pauseButton(director);
+  const pauseButton = pauseEverythingButton(pauseQ.data);
+  const paused = pauseQ.data?.paused ?? false;
 
   return (
     <div className="flex flex-col gap-5" data-settings-section="director">
@@ -199,15 +206,15 @@ export function DirectorSettings({
         onCommit={(v) => setLimits({ autocompact_tokens: v })}
       />
 
-      <Row title="Director" sub={pauseText(director)}>
-        {button && (
+      <Row title="Pause everything" sub={pauseEverythingText(pauseQ.data)}>
+        {pauseButton && (
           <Button
             type="button"
-            variant={button === "Pause" ? "neutral" : "primary"}
-            disabled={powerMut.isPending}
-            onClick={() => powerMut.mutate(button === "Pause" ? "pause" : "start")}
+            variant={paused ? "primary" : "neutral"}
+            disabled={pauseMut.isPending}
+            onClick={() => pauseMut.mutate(!paused)}
           >
-            {button}
+            {pauseButton}
           </Button>
         )}
       </Row>

@@ -60,7 +60,7 @@ type QueueSummary struct {
 	ReadyCount       int                    `json:"ready_count"`
 	DoingCount       int                    `json:"doing_count"`
 	DirectorRunning  bool                   `json:"director_running"`
-	DirectorPaused   bool                   `json:"director_paused"`
+	Paused           bool                   `json:"paused"`
 	DirectorWaiting  bool                   `json:"director_waiting"`
 	StalledSession   *QueueWorker           `json:"stalled_session,omitempty"`
 	Workers          []QueueWorker          `json:"workers"`
@@ -75,7 +75,7 @@ type queueInput struct {
 	ReadyCount      int
 	DoingCount      int
 	DirectorRunning bool
-	DirectorPaused  bool
+	Paused          bool
 	DirectorWaiting bool
 	Workers         []QueueWorker
 	ExitedDoing     []QueueWorker
@@ -90,7 +90,7 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		ReadyCount:      in.ReadyCount,
 		DoingCount:      in.DoingCount,
 		DirectorRunning: in.DirectorRunning,
-		DirectorPaused:  in.DirectorPaused,
+		Paused:          in.Paused,
 		DirectorWaiting: in.DirectorWaiting,
 		Workers:         in.Workers,
 	}
@@ -165,8 +165,8 @@ func EvaluateQueue(in queueInput) QueueSummary {
 	if summary.ReadyCount > 0 && summary.ActiveWorkers < summary.Slots {
 		summary.State = QueueStateStalled
 		switch {
-		case summary.DirectorPaused:
-			summary.Reason = "director paused"
+		case summary.Paused:
+			summary.Reason = "paused"
 		case !summary.DirectorRunning:
 			summary.Reason = "director not running"
 		case !summary.DirectorWaiting && summary.RunningWorkers == 0:
@@ -294,9 +294,9 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		}
 	}
 
-	var dirRunning, dirPaused bool
+	var dirRunning bool
 	if h.director != nil {
-		dirRunning, dirPaused = h.director.RunningFor(ctx, boardID)
+		dirRunning = h.director.RunningFor(ctx, boardID)
 	}
 	dirWaiting := h.feed != nil && h.feed.HasWaiter(boardID, director.Actor)
 	limits := h.directorLimits(ctx, boardID)
@@ -308,7 +308,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		ReadyCount:      readyCount,
 		DoingCount:      doingCount,
 		DirectorRunning: dirRunning,
-		DirectorPaused:  dirPaused,
+		Paused:          h.paused(),
 		DirectorWaiting: dirWaiting,
 		Workers:         workers,
 		ExitedDoing:     exitedDoing,

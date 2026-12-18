@@ -25,7 +25,7 @@ function summary(over: Partial<QueueSummary>): QueueSummary {
     ready_count: 0,
     doing_count: 0,
     director_running: false,
-    director_paused: false,
+    paused: false,
     director_waiting: false,
     workers: [],
     ...over,
@@ -101,16 +101,11 @@ describe("director dock", () => {
 
   test("states the director and its workers", () => {
     expect(directorStateText(undefined)).toBe("…");
-    expect(directorStateText({ running: false, paused: false })).toBe("Stopped");
-    expect(directorStateText({ running: false, paused: true })).toBe("Paused");
-    expect(directorStateText({ running: false, paused: false }, true)).toBe("Starting…");
-    expect(directorStateText({ running: true, paused: false }, true)).toBe("Pausing…");
-    expect(directorStateText({ running: true, paused: false, workers: [1] })).toBe(
-      "Running · 1 worker",
-    );
-    expect(directorStateText({ running: true, paused: false, workers: [1, 2, 3] })).toBe(
-      "Running · 3 workers",
-    );
+    expect(directorStateText({ running: false })).toBe("Stopped");
+    expect(directorStateText({ running: false }, true)).toBe("Starting…");
+    expect(directorStateText({ running: true }, true)).toBe("Stopping…");
+    expect(directorStateText({ running: true, workers: [1] })).toBe("Running · 1 worker");
+    expect(directorStateText({ running: true, workers: [1, 2, 3] })).toBe("Running · 3 workers");
   });
 
   test("formats the driver chip and agent labels the way native does", () => {

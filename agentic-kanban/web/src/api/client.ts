@@ -221,11 +221,13 @@ export type DirectorSettingsPatch = Omit<DirectorLimits, "forbid" | "mode"> & {
 // DirectorBrief is GET/PUT /api/boards/{id}/director/brief.
 export type DirectorBrief = { path: string; text: string; exists: boolean };
 
+// PauseState is the server-wide pause switch.
+export type PauseState = { paused: boolean };
+
 // DirectorStatus is a board's director: the agent that runs the board.
 export type DirectorStatus = {
   board_id: number;
   enabled: boolean;
-  paused: boolean;
   running: boolean;
   // agent is the harness it runs on: "agy" (the default), "claude", "opencode" or "codex".
   agent?: DirectorAgent;
@@ -281,7 +283,7 @@ export type QueueSummary = {
   ready_count: number;
   doing_count: number;
   director_running: boolean;
-  director_paused: boolean;
+  paused: boolean;
   director_waiting: boolean;
   stalled_session?: QueueWorker;
   workers: QueueWorker[];
@@ -582,9 +584,15 @@ export const api = {
     }),
   startDirector: (boardId: number) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/start`, { method: "POST" }),
-  stopDirector: (boardId: number, pause: boolean) =>
-    request<DirectorStatus>(`/api/boards/${boardId}/director/stop${pause ? "?pause=true" : ""}`, {
+  stopDirector: (boardId: number) =>
+    request<DirectorStatus>(`/api/boards/${boardId}/director/stop`, {
       method: "POST",
+    }),
+  pauseState: () => request<PauseState>("/api/pause"),
+  setPaused: (paused: boolean) =>
+    request<PauseState>("/api/pause", {
+      method: "PUT",
+      body: JSON.stringify({ paused }),
     }),
   sendDirector: (boardId: number, text: string) =>
     request<void>(`/api/boards/${boardId}/director/send`, {

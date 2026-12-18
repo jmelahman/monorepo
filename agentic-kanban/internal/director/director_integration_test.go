@@ -2,6 +2,7 @@ package director_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,7 +64,7 @@ func TestResumedDirectorGetsCurrentSkill(t *testing.T) {
 	d := director.New(director.Config{
 		Store: e.Store, Sessions: e.Sessions, StateDir: stateDir, APIBase: e.Server.URL,
 	})
-	t.Cleanup(func() { _, _ = d.Stop(context.Background(), root.ID, false) })
+	t.Cleanup(func() { _, _ = d.Stop(context.Background(), root.ID) })
 	// Directors default to Antigravity; this is about Claude Code's resume.
 	if _, err := d.SetAgent(ctx, root.ID, "claude"); err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestResumedDirectorGetsCurrentSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := d.Stop(ctx, root.ID, true); err != nil {
+	if _, err := d.Stop(ctx, root.ID); err != nil {
 		t.Fatal(err)
 	}
 	clearArgv(t, argvDir)
@@ -196,7 +197,7 @@ func TestCodexDirector(t *testing.T) {
 	}
 	cfg := director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: filepath.Join(e.Dir, "director"), APIBase: e.Server.URL}
 	d := director.New(cfg)
-	t.Cleanup(func() { _, _ = d.Stop(ctx, b.ID, false) })
+	t.Cleanup(func() { _, _ = d.Stop(ctx, b.ID) })
 	if _, err := d.SetAgent(ctx, b.ID, "codex"); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +215,7 @@ func TestCodexDirector(t *testing.T) {
 	}
 	stop := func() string {
 		t.Helper()
-		st, err := d.Stop(ctx, b.ID, true)
+		st, err := d.Stop(ctx, b.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,7 +304,7 @@ func TestCodexDirectorModelLegacyAndDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := director.New(director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: filepath.Join(e.Dir, "director"), APIBase: e.Server.URL})
-	t.Cleanup(func() { _, _ = d.Stop(ctx, b.ID, false) })
+	t.Cleanup(func() { _, _ = d.Stop(ctx, b.ID) })
 	if _, err := d.SetAgent(ctx, b.ID, "codex"); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func TestCodexDirectorModelLegacyAndDefault(t *testing.T) {
 		}
 	}
 	checkModel(launch(), "legacy-director")
-	if _, err := d.Stop(ctx, b.ID, true); err != nil {
+	if _, err := d.Stop(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Role-specific key beats the legacy fallback.
@@ -337,7 +338,7 @@ func TestCodexDirectorModelLegacyAndDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkModel(launch(), "role-director")
-	if _, err := d.Stop(ctx, b.ID, true); err != nil {
+	if _, err := d.Stop(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	// No configured model passes no flag, leaving the Codex CLI default.
@@ -345,4 +346,91 @@ func TestCodexDirectorModelLegacyAndDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkModel(launch(), "")
+}
+
+// The global pause stops every board's director, refuses starts, persists
+// across a fresh Director over the same state dir, and resumes the directors
+// that were enabled.
+func TestGlobalPauseStopsAndResumesDirectors(t *testing.T) {
+	e := kanbantest.New(t)
+	ctx := context.Background()
+	home, bin := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\nexec sleep 60\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cols := []string{"Ready", "Doing", "Done"}
+	ids := make([]int64, 0, 2)
+	for _, dir := range []string{"one", "two"} {
+		root := filepath.Join(e.RepoPath, dir)
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := board.Init(root, board.Board{Name: dir, Columns: cols}); err != nil {
+			t.Fatal(err)
+		}
+		b := &db.Board{Name: dir, Slug: dir, RepoPath: e.RepoPath, ProjectDir: dir, BaseBranch: "main"}
+		if err := e.Store.CreateBoard(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, b.ID)
+	}
+	stateDir := filepath.Join(e.Dir, "director")
+	cfg := director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: stateDir}
+	d := director.New(cfg)
+	for _, id := range ids {
+		if _, err := d.SetAgent(ctx, id, "claude"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range ids {
+		if st, err := d.Status(ctx, id); err != nil || !st.Running {
+			t.Fatalf("board %d not running before pause: %+v, %v", id, st, err)
+		}
+	}
+
+	if st, err := d.SetPaused(ctx, true); err != nil || !st.Paused {
+		t.Fatalf("SetPaused(true) = %+v, %v", st, err)
+	}
+	for _, id := range ids {
+		st, err := d.Status(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Running || !st.Enabled {
+			t.Fatalf("board %d after pause = %+v, want stopped but enabled", id, st)
+		}
+	}
+	if _, err := d.Start(ctx, ids[0]); !errors.Is(err, director.ErrPaused) {
+		t.Fatalf("Start while paused = %v, want ErrPaused", err)
+	}
+
+	d2 := director.New(cfg)
+	t.Cleanup(func() { _, _ = d2.Stop(context.Background(), ids[0]); _, _ = d2.Stop(context.Background(), ids[1]) })
+	if !d2.Paused() {
+		t.Fatal("a fresh Director did not remember the global pause")
+	}
+	d2.Restore(ctx)
+	for _, id := range ids {
+		if st, _ := d2.Status(ctx, id); st.Running {
+			t.Fatalf("board %d started while paused after Restore", id)
+		}
+	}
+	if st, err := d2.SetPaused(ctx, false); err != nil || st.Paused {
+		t.Fatalf("SetPaused(false) = %+v, %v", st, err)
+	}
+	for _, id := range ids {
+		st, err := d2.Status(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.Running {
+			t.Fatalf("board %d did not resume: %+v", id, st)
+		}
+	}
 }

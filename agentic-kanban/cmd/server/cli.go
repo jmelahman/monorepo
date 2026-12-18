@@ -25,7 +25,7 @@ import (
 // over the kanban HTTP API, useful for scripting and remote control of a
 // running `kanban serve`.
 func addClientCommands(root *cobra.Command) {
-	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), queueCmd(), insightsCmd(), directorCmd(), staffCmd(), configCmd(), envCmd(), serverCmd(), worktreeCmd())
+	root.AddCommand(filesCmd(), boardCmd(), ticketCmd(), columnCmd(), sessionCmd(), jobCmd(), waitCmd(), queueCmd(), pauseCmd(), resumeCmd(), insightsCmd(), directorCmd(), staffCmd(), configCmd(), envCmd(), serverCmd(), worktreeCmd())
 }
 
 // resolveURL returns the effective server URL for a leaf command. When
