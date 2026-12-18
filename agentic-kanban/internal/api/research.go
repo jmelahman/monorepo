@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,6 +38,10 @@ func (h *handlers) researchDir(r *http.Request) (string, int, error) {
 	}
 	return filepath.Join(fs.Root(), board.Dir, "research"), 0, nil
 }
+
+// researchTitleHeadLimit bounds how much of a report the listing reads to
+// extract its first-line title. The summary's byte size comes from FileInfo.
+const researchTitleHeadLimit = 8 << 10
 
 // researchTitle reads the title from a report's first line, which is either
 // plain text or a markdown heading. An empty first line falls back to slug.
@@ -82,15 +87,20 @@ func (h *handlers) listResearch(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		head, err := io.ReadAll(io.LimitReader(f, researchTitleHeadLimit))
+		f.Close()
 		if err != nil {
 			continue
 		}
 		out = append(out, ResearchReportSummary{
 			Slug:      slug,
-			Title:     researchTitle(data, slug),
+			Title:     researchTitle(head, slug),
 			UpdatedAt: info.ModTime().UTC(),
-			Bytes:     int64(len(data)),
+			Bytes:     info.Size(),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

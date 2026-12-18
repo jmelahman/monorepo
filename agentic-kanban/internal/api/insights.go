@@ -239,14 +239,19 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 	for _, fb := range files {
 		for _, t := range fb.tickets {
 			var readyAt time.Time
+			doneRecorded := false
 			for _, ev := range t.History {
 				switch {
 				case (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Ready"):
 					readyAt = ev.At
 				case ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done"):
-					if !inWindow(ev.At, since, now) {
+					if doneRecorded || !inWindow(ev.At, since, now) {
 						continue
 					}
+					// Count each ticket once per window. A ticket moved to Done
+					// again after reopening is the same completed ticket; use
+					// its first in-window completion for throughput and age.
+					doneRecorded = true
 					resp.Throughput.DoneTickets++
 					done[ev.At.UTC().Format("2006-01-02")]++
 					if !readyAt.IsZero() && !ev.At.Before(readyAt) {
@@ -538,6 +543,9 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 	return nil
 }
 
+// aggregateSpend reports local harness usage. It is deliberately global
+// (machine-wide), not scoped by the requested board_id; the API and CLI docs
+// document that exception to board-scoped insights.
 func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, now time.Time) {
 	days := resp.Spend.WindowDays
 	if days <= 0 {
@@ -651,15 +659,6 @@ func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsRespo
 			b := boards[i]
 			errBoard = &b
 			break
-		}
-	}
-	if errBoard == nil {
-		for i := range boards {
-			if boards[i].ID == 29 {
-				b := boards[i]
-				errBoard = &b
-				break
-			}
 		}
 	}
 	if errBoard == nil {

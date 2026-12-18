@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,38 @@ func TestResearchListAndFetch(t *testing.T) {
 	}
 
 	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/research/missing", b.ID)), http.StatusNotFound)
+}
+
+func TestResearchListLargeReportUsesFileSize(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Research Large")
+	e.initBoardFiles("Research Large", nil)
+	researchDir := filepath.Join(e.repoPath, board.Dir, "research")
+	if err := os.MkdirAll(researchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "# Large report\n" + strings.Repeat("body text\n", 4096)
+	if err := os.WriteFile(filepath.Join(researchDir, "large-report.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type summary struct {
+		Slug  string `json:"slug"`
+		Title string `json:"title"`
+		Bytes int64  `json:"bytes"`
+	}
+	resp := e.get(fmt.Sprintf("/api/boards/%d/research", b.ID))
+	assertStatus(t, resp, http.StatusOK)
+	list := decodeJSON[[]summary](t, resp)
+	if len(list) != 1 {
+		t.Fatalf("list = %+v; want 1 report", list)
+	}
+	if list[0].Title != "Large report" {
+		t.Errorf("title = %q; want Large report", list[0].Title)
+	}
+	if list[0].Bytes != int64(len(content)) {
+		t.Errorf("bytes = %d; want %d", list[0].Bytes, len(content))
+	}
 }
 
 func TestResearchEmptyAndNonFileBoard(t *testing.T) {

@@ -344,6 +344,68 @@ func TestInsightsWorkerHoursClampToWindowIntersection(t *testing.T) {
 	}
 }
 
+func TestInsightsCountsTicketDoneTwiceOnce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	e.seedBoard("DoneTwice")
+	fs, err := board.Init(e.repoPath, board.Board{
+		Name:    "DoneTwice",
+		Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	firstDone := at(-3 * time.Hour)
+	tk, err := fs.Create(board.Ticket{Title: "Reopened and done again", Column: "Done"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+		t.History = []board.Event{
+			{At: at(-6 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Ready"},
+			{At: firstDone, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
+			{At: at(-2 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Done", To: "Ready"},
+			{At: at(-1 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.get("/api/insights?hours=24")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if got.Throughput.DoneTickets != 1 {
+		t.Errorf("done_tickets = %d, want 1", got.Throughput.DoneTickets)
+	}
+	dayTotal := 0
+	for _, n := range got.Throughput.DoneTicketsPerDay {
+		dayTotal += n
+	}
+	if dayTotal != 1 {
+		t.Errorf("done_tickets_per_day = %v, want total 1", got.Throughput.DoneTicketsPerDay)
+	}
+	if got := got.Throughput.DoneTicketsPerDay[firstDone.Format("2006-01-02")]; got != 1 {
+		t.Errorf("done_tickets_per_day[%s] = %d, want 1 (first in-window Done)", firstDone.Format("2006-01-02"), got)
+	}
+	if got.Throughput.MedianReadyToDoneSeconds == nil || *got.Throughput.MedianReadyToDoneSeconds != 3*3600 {
+		t.Errorf("median_ready_to_done_seconds = %v, want 10800", got.Throughput.MedianReadyToDoneSeconds)
+	}
+}
+
 func TestInsightsEndpointValidationAndBoardScope(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Scoped")

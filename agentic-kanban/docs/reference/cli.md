@@ -589,7 +589,7 @@ kanban insights --json | jq .throughput
 | Flag       | Default   | Description |
 | ---------- | --------- | ----------- |
 | `--hours`  | `24`      | Window in hours. |
-| `--board`  | all       | Limit board-derived metrics to this board ID. Spend is machine-wide and reliability reads the Errors board. |
+| `--board`  | all       | Limit board-derived metrics to this board ID. Spend is global (machine-wide) and reliability reads the Errors board. |
 | `--json`   | `false`   | Print the full report as JSON. |
 
 ## `files`
