@@ -163,6 +163,20 @@ is internal and kept out of the published `docs/` site.
   when the size changes, and Node only emits `resize` when the size it reads
   differs, so a same-size resize or two back-to-back frames repaint nothing.
 
+### VTE drops OSC 52, the only way a session can copy
+
+- Agents run in bwrap with no Wayland or X socket, so `wl-copy`/`xclip`
+  can't reach the desktop and programs fall back to OSC 52
+  (`cmd/server/clipboard.go` does the same). Claude Code's fullscreen
+  renderer also turns on mouse tracking, so a plain drag selects inside
+  Claude Code, which copies with OSC 52, and VTE never gets a selection
+  for `Ctrl+Shift+C` or the context menu to copy.
+- VTE ignores OSC 52 entirely, so copying from the native terminal "did
+  nothing" even with the context menu and shortcuts working. `osc52.rs`
+  scans live PTY output (not the replay, which would re-copy old text) and
+  sets the GDK clipboard. Never answer `Pc;?` queries: that would let a
+  session read the user's clipboard.
+
 ### Closing a PTY broker doesn't end its process
 
 - Closing the PTY only sends SIGHUP, which an agent can ignore. Replacing a

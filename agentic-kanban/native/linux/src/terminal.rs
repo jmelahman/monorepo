@@ -1,3 +1,4 @@
+use crate::osc52::{ClipboardWrite, Osc52Scanner};
 use crate::pty_ws::{run_pty_websocket, PtyCommand, PtyOutput};
 use crate::term_theme::{resolve_theme, ResolvedTerminal, Rgb, TerminalSettings, TerminalSource};
 use gtk4::gdk;
@@ -394,6 +395,9 @@ impl PtyTerminalWidget {
         let generation_cell = self.generation.clone();
         let awaiting_replay = self.awaiting_replay.clone();
         glib::MainContext::default().spawn_local(async move {
+            // Only live output is scanned: a replay must not re-copy whatever
+            // the session copied before this connection.
+            let mut osc52 = Osc52Scanner::new();
             while let Some(msg) = out_rx.recv().await {
                 if generation_cell.get() != generation {
                     break;
@@ -427,6 +431,9 @@ impl PtyTerminalWidget {
                         });
                     }
                     PtyOutput::Data(bytes) => {
+                        for write in osc52.feed(&bytes) {
+                            apply_clipboard_write(&term_clone, &write);
+                        }
                         term_clone.feed(&bytes);
                     }
                     PtyOutput::Closed(reason) => {
@@ -463,6 +470,18 @@ impl Drop for PtyTerminalWidget {
         if self.context_menu.parent().is_some() {
             self.context_menu.unparent();
         }
+    }
+}
+
+/// Puts text a program copied with OSC 52 on the desktop clipboard, which VTE
+/// won't do. See REGRESSIONS.md: "VTE drops OSC 52, the only way a session
+/// can copy".
+fn apply_clipboard_write(term: &vte4::Terminal, write: &ClipboardWrite) {
+    if write.clipboard {
+        term.clipboard().set_text(&write.text);
+    }
+    if write.primary {
+        term.primary_clipboard().set_text(&write.text);
     }
 }
 

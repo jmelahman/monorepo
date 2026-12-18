@@ -204,6 +204,7 @@ not inside a terminal, text entry or text view.
 - **Mouse drag** selects text in the director and ticket terminals and copies it to `PRIMARY` for middle-click paste.
 - **`Shift+drag`** (and `Shift` + double/triple-click) forces local text selection even when an agent or director TUI enables terminal mouse reporting.
 - **Right-click** opens the **Copy / Paste** context menu without altering the current selection (even when mouse reporting is active).
+- **Copies made inside a session** reach the desktop clipboard: the client honors OSC 52 clipboard writes, which is how Claude Code copies its own drag selection (when it enables mouse reporting) and how sandboxed tools such as `kanban` copy. Clipboard reads (OSC 52 queries) are never answered.
 
 ## Development
 

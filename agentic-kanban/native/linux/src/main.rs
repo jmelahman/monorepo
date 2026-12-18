@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod osc52;
 mod protocol;
 mod pty_ws;
 mod shortcuts;
