@@ -400,6 +400,14 @@ Lists the captioned image attachments across the board's tickets, archived ones 
 
 Lists the board's valid [labs](/guide/board-files#labs), sorted by name. Returns `[]` when there's no `.board/labs/`.
 
+### `GET /api/boards/{id}/research`
+
+Lists the board's markdown research reports in `.board/research/*.md`, newest first: `[{ "slug", "title", "updated_at", "bytes" }]`. A report's first line is its title (a leading `#` is stripped; an empty title falls back to the slug). Files whose names are not valid slugs (`^[a-z0-9][a-z0-9-]*$`) are ignored. Returns `[]` when `.board/research/` doesn't exist.
+
+### `GET /api/boards/{id}/research/{slug}`
+
+Returns one research report: `{ "slug", "title", "updated_at", "markdown" }`. The slug must match `^[a-z0-9][a-z0-9-]*$`; an invalid slug returns `400` and a missing report returns `404`. Reports are read-only through the API.
+
 ### `POST /api/boards/{id}/labs/{name}/run`
 
 Runs a lab: `{ "values": { "<param>": <value> }, "session_id": 7 }`. Missing values take the param's `default`. The server checks each value against its param and quotes it into the command, then queues a job named `lab:<name>` with the lab's `resource` and `shots` as its artifacts. With `session_id`, it runs in that session's sandbox (409 if it isn't running); otherwise at the board's checkout. Returns 201 with the job, 400 for a bad value, 404 for an unknown lab, or 429 past the board's `max_jobs_per_hour`.
@@ -408,7 +416,7 @@ Runs a lab: `{ "values": { "<param>": <value> }, "session_id": 7 }`. Missing val
 
 Serves the job's output at index `n` of its `outputs`, with the same image-only rule as attachments.
 
-The routes in this section answer 404 for a board that keeps no `.board/` files. Ticket slugs in `/files/{slug}` routes must match `^[a-z0-9][a-z0-9-]*$`; an invalid slug returns 400.
+The routes in this section answer 404 for a board that keeps no `.board/` files. Ticket and research slugs in `/{slug}` routes must match `^[a-z0-9][a-z0-9-]*$`; an invalid slug returns 400.
 
 ## Push notifications
 
