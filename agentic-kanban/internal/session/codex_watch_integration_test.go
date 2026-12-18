@@ -51,7 +51,7 @@ func TestCodexRolloutWatcherReportsTurnLifecycle(t *testing.T) {
 	}
 
 	script := `
-d="$HOME/.codex/sessions/2026/12/18"
+d="$HOME/.codex/sessions/$(date -u +%Y/%m/%d)"
 mkdir -p "$d"
 f="$d/rollout-2026-12-18T00-00-00-0190a1b2.jsonl"
 printf '{"type":"session_meta","payload":{"id":"0190a1b2","cwd":"%s"}}\n' "$PWD" > "$f"

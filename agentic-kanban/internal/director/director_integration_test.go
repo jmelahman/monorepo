@@ -224,7 +224,8 @@ func TestCodexDirector(t *testing.T) {
 		}
 		return st.CodexSessionID
 	}
-	day := filepath.Join(home, "sessions", "2026", "12", "18")
+	now := time.Now().UTC()
+	day := filepath.Join(home, "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
 	if err := os.MkdirAll(day, 0755); err != nil {
 		t.Fatal(err)
 	}
