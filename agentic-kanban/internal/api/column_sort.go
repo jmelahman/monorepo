@@ -60,13 +60,16 @@ func (h *handlers) sortTicketsForBoard(b *db.Board, cols []db.Column, tickets []
 	}
 	for colID, vals := range values {
 		name := colName[colID]
+		positions := make([]int, len(vals))
 		lastMove := make(map[string]time.Time, len(vals))
 		hasMove := make(map[string]bool, len(vals))
-		for _, t := range vals {
+		for i, t := range vals {
+			positions[i] = t.Position
 			if ft, ok := bySlug[t.Slug]; ok {
 				lastMove[t.Slug], hasMove[t.Slug] = lastMoveTo(ft, name)
 			}
 		}
+		slices.Sort(positions)
 		slices.SortStableFunc(vals, func(a, b db.Ticket) int {
 			ah, bh := hasMove[a.Slug], hasMove[b.Slug]
 			if ah != bh {
@@ -87,8 +90,13 @@ func (h *handlers) sortTicketsForBoard(b *db.Board, cols []db.Column, tickets []
 			}
 			return 0
 		})
+		// Clients sort tickets by position, so give the response-only tickets
+		// the column's positions in the sorted order. The database rows and
+		// ticket files keep their real ranks.
 		for i, idx := range indices[colID] {
-			tickets[idx] = vals[i]
+			t := vals[i]
+			t.Position = positions[i]
+			tickets[idx] = t
 		}
 	}
 }
