@@ -255,11 +255,11 @@ func TestAutoColumnsRunSendsReviewBackToDoing(t *testing.T) {
 	t.Cleanup(stop)
 
 	a.put(t, "Review")
-	assertStatus(t, a.e.post(run, map[string]string{"ticket": a.tk.Slug}), http.StatusOK)
+	assertStatus(t, a.e.post(run, map[string]string{"ticket": a.tk.Slug, "prompt": "go"}), http.StatusOK)
 	a.want(t, "Doing")
 
 	stop()
 	a.put(t, "Done")
-	assertStatus(t, a.e.post(run, map[string]string{"ticket": a.tk.Slug}), http.StatusOK)
+	assertStatus(t, a.e.post(run, map[string]string{"ticket": a.tk.Slug, "prompt": "go"}), http.StatusOK)
 	a.want(t, "Done")
 }

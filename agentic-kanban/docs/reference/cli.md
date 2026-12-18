@@ -460,7 +460,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `--board`        | `ensure`, `list`, `run`                     | `$KANBAN_BOARD_ID`  | Board ID. |
 | `--harness`      | `ensure`, `run`                             | the session's       | The agent to run, such as `claude`, `agy`, `opencode` or `codex`. It's saved on the session; a running agent on another harness is stopped and the new one starts. `ensure` sets it before the agent starts. |
 | `--model`        | `run`                                       | the session's       | Model override for a Codex worker, saved on the session. Only Codex accepts it; switching to another harness clears it, and changing a running agent's model restarts it on the new model. |
-| `--prompt`       | `run`                                       | none                | What to tell the agent. |
+| `--prompt`       | `run`                                       | none                | Supply a nonblank prompt here or via `--prompt-stdin`. |
 | `--prompt-stdin` | `run`                                       | `false`             | Read the prompt from stdin instead. |
 | `-n`, `--n`      | `log`                                       | `10`                | How many messages. |
 | `--lines`        | `screen`                                    | `40`                | How many lines. |

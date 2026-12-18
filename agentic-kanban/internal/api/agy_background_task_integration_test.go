@@ -46,12 +46,6 @@ func agyFinishedEvents(t *testing.T, a *autoBoard) []map[string]any {
 // same session's screen settles, the server applies the deferred finish:
 // emits session.finished, notifies, and auto-moves the ticket to Review.
 func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	a := newAutoBoard(t, nil)
-	a.put(t, "Doing")
-	sess := a.session(t, db.SessionStatusWorking)
-	a.commitOn(t, sess.BranchName)
-
 	bgScreen, err := filepath.Abs("../session/testdata/agy-background-task.raw")
 	if err != nil {
 		t.Fatal(err)
@@ -60,10 +54,33 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testDeferredFinish(t, "agy", bgScreen, settledScreen, "task(s)", "wrote screenshots")
+}
+
+func TestOpenCodeSpinnerDoesNotFinishWorker(t *testing.T) {
+	dir := t.TempDir()
+	busy, settled := filepath.Join(dir, "busy"), filepath.Join(dir, "settled")
+	if err := os.WriteFile(busy, []byte("Ask anything\n\x1b[33m⠸\x1b[0m"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settled, []byte("\r\x1b[2Ktests passed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testDeferredFinish(t, "opencode", busy, settled, "⠸", "")
+}
+
+func testDeferredFinish(t *testing.T, harnessID, bgScreen, settledScreen, busyMarker, summary string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	a := newAutoBoard(t, nil)
+	a.put(t, "Doing")
+	sess := a.session(t, db.SessionStatusWorking)
+	a.commitOn(t, sess.BranchName)
+
 	marker := filepath.Join(a.e.dir, "settled")
 	dir := a.e.dir
 	sb := &sandbox.Sandbox{ID: fmt.Sprintf("agy-bg-%d", sess.ID), Spec: sandbox.Spec{Dir: dir, Direct: true}}
-	started, err := a.e.sessions.StartStandalone(sess.ID, sb, "agy", []string{
+	started, err := a.e.sessions.StartStandalone(sess.ID, sb, harnessID, []string{
 		"bash", "-c", agyTransitionCanvasTUI, "canvas", bgScreen, settledScreen, marker,
 	}, dir)
 	if err != nil || !started {
@@ -85,10 +102,10 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	waitScreen("task(s)")
+	waitScreen(busyMarker)
 	assertStatus(t, a.e.post(fmt.Sprintf("/api/sessions/%d/activity", sess.ID), map[string]string{
 		"state":   "finished",
-		"summary": "wrote screenshots",
+		"summary": summary,
 	}), http.StatusNoContent)
 
 	// Let the settle watcher poll several times while the background task is
@@ -119,7 +136,10 @@ func TestAgyBackgroundTaskDoesNotFinishWorker(t *testing.T) {
 		}
 		events := agyFinishedEvents(t, a)
 		if got.Status == db.SessionStatusIdle && len(events) == 1 {
-			if events[0]["text"] != "wrote screenshots" {
+			if summary == "" {
+				summary = "tests passed"
+			}
+			if events[0]["text"] != summary {
 				t.Fatalf("finished event = %v, want summary kept", events[0])
 			}
 			break

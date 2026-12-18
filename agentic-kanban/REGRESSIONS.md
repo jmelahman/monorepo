@@ -664,3 +664,10 @@ A historical `Review:` note used to authorize later worker commits. Only a
 director note with the full source commit ID counts. Validate the same SHA
 used for the detached replay and check for branch movement before updating
 the base. Never infer a legacy note’s commit from the current branch.
+
+### OpenCode can report finished during a spinner redraw
+
+- A worker can still show a spinner below an older ready prompt when the
+  plugin reports completion. Check the last visible line before publishing
+  the finish, so the director never gets a spinner as the turn summary.
+  Let the deferred finish watcher deliver the turn once the screen settles.

@@ -47,8 +47,8 @@ type handlers struct {
 	// activityMu serializes activity reports with deferred finish checks, so a
 	// new working hook and a settle watcher can't interleave.
 	activityMu sync.Mutex
-	// deferredMu guards deferredFinishes, pending finishes for agy sessions
-	// whose Stop hook fired while a background task was still running.
+	// deferredMu guards deferredFinishes, pending finishes for workers
+	// whose screens still show activity.
 	deferredMu       sync.Mutex
 	deferredFinishes map[int64]*deferredFinish
 	// usageMu guards the cached Claude and OpenCode screen-derived usage files.

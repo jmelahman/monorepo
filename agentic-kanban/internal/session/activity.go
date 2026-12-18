@@ -117,6 +117,11 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 		return info
 	}
 
+	if harnessID == "opencode" && len(tailLines) > 0 && OpenCodeBusyLine(tailLines[0]) {
+		info.State = ActivityWorking
+		return info
+	}
+
 	// If a harness hook explicitly reported idle and the screen shows a ready
 	// input prompt, report waiting-for-input immediately rather than waiting
 	// for WorkingWindow to expire.
@@ -236,6 +241,14 @@ var readyPromptMarkers = []string{
 	"enter a prompt",
 	"? for shortcuts",
 	"shift+tab to cycle",
+}
+
+// OpenCodeBusyLine checks the newest line only. Old spinner frames remain
+// in PTY history even after OpenCode returns to its input prompt.
+// See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
+func OpenCodeBusyLine(line string) bool {
+	return strings.ContainsAny(line, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") ||
+		strings.Contains(strings.ToLower(line), "esc to interrupt")
 }
 
 var agyTaskCountRe = regexp.MustCompile(`[1-9][0-9]*task\(s\)`)

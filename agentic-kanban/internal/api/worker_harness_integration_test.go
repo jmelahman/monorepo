@@ -37,7 +37,7 @@ func TestRunTicketHarnessCap(t *testing.T) {
 		t.Error("a refused run made a session")
 	}
 
-	assertStatus(t, e.post(run, map[string]string{"ticket": tk.Slug, "harness": "nope"}), http.StatusBadRequest)
+	assertStatus(t, e.post(run, map[string]string{"ticket": tk.Slug, "prompt": "go", "harness": "nope"}), http.StatusBadRequest)
 
 	// The session's own harness counts when the run names none.
 	sess := e.seedSession(tk)

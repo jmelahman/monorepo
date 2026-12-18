@@ -83,15 +83,14 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		// nor emit finished/waiting events or notifications for it.
 		return http.StatusOK, nil
 	}
-	// agy's Stop hook fires when the agent's turn ends even while a background
-	// task is still running. Keep the worker working (and the ticket in Doing)
-	// until the task settles and a later Stop hook reports finished, or the
-	// watcher below applies the deferred finish once the screen clears.
 	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
-	deferredSummary := req.Summary
-	deferred := req.State == "finished" && h.agyBackgroundTasksRunning(sess.ID)
-	if deferred {
-		req.State = "working"
+	// See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
+	var deferredHarness string
+	if req.State == "finished" {
+		if harnessID, busy := h.workerScreenBusy(id); busy {
+			deferredHarness = harnessID
+			req.State = "working"
+		}
 	}
 
 	var (
@@ -125,8 +124,8 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	if req.State == "working" {
 		h.cancelAutoReviewForWorking(id)
 	}
-	if deferred {
-		h.deferSessionFinishLocked(id, deferredSummary)
+	if deferredHarness != "" {
+		h.deferSessionFinishLocked(id, deferredHarness, req.Summary)
 	}
 
 	// An eligible finished turn starts automatic peer review before the
@@ -223,6 +222,7 @@ const (
 )
 
 type deferredFinish struct {
+	harness string
 	cancel  context.CancelFunc
 	summary string
 }
@@ -230,9 +230,9 @@ type deferredFinish struct {
 // deferSessionFinishLocked records a deferred finished report and starts the
 // watcher that applies it once the session's screen settles. Caller holds
 // activityMu.
-func (h *handlers) deferSessionFinishLocked(sessionID int64, summary string) {
+func (h *handlers) deferSessionFinishLocked(sessionID int64, harnessID, summary string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &deferredFinish{cancel: cancel, summary: summary}
+	d := &deferredFinish{cancel: cancel, harness: harnessID, summary: summary}
 	h.deferredMu.Lock()
 	if h.deferredFinishes == nil {
 		h.deferredFinishes = map[int64]*deferredFinish{}
@@ -283,9 +283,9 @@ func (h *handlers) clearDeferredFinish(sessionID int64, d *deferredFinish) bool 
 	return true
 }
 
-// watchDeferredFinish polls until the agy worker's screen no longer shows a
-// background task, then re-applies the finished report. It exits without
-// finishing when superseded or when the session is no longer working.
+// watchDeferredFinish polls until the worker's screen is no longer busy, then
+// re-applies the finished report. It exits without finishing when superseded
+// or when the session is no longer working.
 func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *deferredFinish) {
 	ticker := time.NewTicker(deferredFinishPoll)
 	defer ticker.Stop()
@@ -311,18 +311,18 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 			h.activityMu.Unlock()
 			return
 		}
-		switch h.agyScreenState(sessionID) {
-		case agyAgentUnavailable:
+		harnessID, busy := h.workerScreenBusy(sessionID)
+		if harnessID != d.harness {
 			// The agent exited, crashed, or was replaced: don't treat a
 			// missing screen as settled and emit a false finished.
 			h.clearDeferredFinish(sessionID, d)
 			h.activityMu.Unlock()
 			return
-		case agyScreenBackgroundTasks:
+		}
+		if busy {
 			settled = 0
 			h.activityMu.Unlock()
 			continue
-		case agyScreenSettled:
 		}
 		settled++
 		if settled < deferredFinishSettleChecks {
@@ -345,40 +345,25 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 	}
 }
 
-type agyScreenState int
-
-const (
-	// agyAgentUnavailable means no running agy agent or its screen can't be
-	// read (exited, crashed, harness switched, or PTY error).
-	agyAgentUnavailable agyScreenState = iota
-	agyScreenSettled
-	agyScreenBackgroundTasks
-)
-
-// agyScreenState classifies the running agy agent's screen. A missing agent
-// is distinct from a settled screen so a watcher can't finish a dead worker.
-func (h *handlers) agyScreenState(sessionID int64) agyScreenState {
+// workerScreenBusy returns the harness alongside its busy signal so a
+// deferred finish can't land after the agent exits or switches harnesses.
+func (h *handlers) workerScreenBusy(sessionID int64) (string, bool) {
 	if h.sessions == nil {
-		return agyAgentUnavailable
+		return "", false
 	}
 	harnessID, running := h.sessions.AgentHarness(sessionID)
-	if !running || harnessID != "agy" {
-		return agyAgentUnavailable
+	if !running || (harnessID != "agy" && harnessID != "opencode") {
+		return "", false
 	}
-	raw, err := h.sessions.AgentScreen(sessionID)
+	raw, cols, rows, err := h.sessions.AgentScreenSize(sessionID)
 	if err != nil {
-		return agyAgentUnavailable
+		return "", false
 	}
-	if session.AgyBackgroundTasksRunning(raw) {
-		return agyScreenBackgroundTasks
+	if harnessID == "agy" {
+		return harnessID, session.AgyBackgroundTasksRunning(raw)
 	}
-	return agyScreenSettled
-}
-
-// agyBackgroundTasksRunning reports whether the session's running agy agent
-// still shows a background task on its screen.
-func (h *handlers) agyBackgroundTasksRunning(sessionID int64) bool {
-	return h.agyScreenState(sessionID) == agyScreenBackgroundTasks
+	line := lastNonEmptyLine(vtscreen.Render(raw, int(cols), int(rows)))
+	return harnessID, session.OpenCodeBusyLine(line)
 }
 
 // sessionSummaryLine returns a single-line summary of the worker's latest

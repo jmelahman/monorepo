@@ -178,7 +178,7 @@ func TestDirectorForbid(t *testing.T) {
 	sess := e.seedSession(tk)
 	asDirector := map[string]string{api.ActorHeader: director.Actor}
 
-	resp := e.sendAs("POST", fmt.Sprintf("/api/boards/%d/run", b.ID), map[string]string{"ticket": tk.Slug}, asDirector)
+	resp := e.sendAs("POST", fmt.Sprintf("/api/boards/%d/run", b.ID), map[string]string{"ticket": tk.Slug, "prompt": "go"}, asDirector)
 	assertStatus(t, resp, http.StatusForbidden)
 	if body := string(readBody(t, resp)); !strings.Contains(body, "director.forbid") {
 		t.Errorf("403 body = %q, want it to name director.forbid", body)
@@ -200,15 +200,28 @@ func TestRunTicketWorkerHarness(t *testing.T) {
 	tk := e.seedTicket(b, "Do it")
 	run := fmt.Sprintf("/api/boards/%d/run", b.ID)
 
-	resp := e.post(run, map[string]string{"ticket": tk.Slug, "harness": "agy"})
+	resp := e.post(run, map[string]string{"ticket": tk.Slug, "prompt": "go", "harness": "agy"})
 	assertStatus(t, resp, http.StatusBadRequest)
 	if body := string(readBody(t, resp)); !strings.Contains(body, "worker_harness") {
 		t.Errorf("400 body = %q, want it to name worker_harness", body)
 	}
 	// With none named, the run takes the board's: claude, whose cap is 0.
-	resp = e.post(run, map[string]string{"ticket": tk.Slug})
+	resp = e.post(run, map[string]string{"ticket": tk.Slug, "prompt": "go"})
 	assertStatus(t, resp, http.StatusTooManyRequests)
 	if body := string(readBody(t, resp)); !strings.Contains(body, "claude") {
 		t.Errorf("429 body = %q, want it to name claude", body)
+	}
+}
+
+func TestRunTicketRejectsBlankPrompt(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Runs")
+	tk := e.seedTicket(b, "Do it")
+	for _, prompt := range []string{"", " \t\n"} {
+		resp := e.post(fmt.Sprintf("/api/boards/%d/run", b.ID), map[string]string{"ticket": tk.Slug, "prompt": prompt})
+		assertStatus(t, resp, http.StatusBadRequest)
+		if body := string(readBody(t, resp)); !strings.Contains(body, "non-empty prompt") {
+			t.Errorf("400 body = %q, want prompt error", body)
+		}
 	}
 }

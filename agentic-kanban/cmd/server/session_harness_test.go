@@ -95,3 +95,15 @@ func TestSessionRunAndListHarness(t *testing.T) {
 		t.Errorf("list --json = %q, want agent_harness", got)
 	}
 }
+
+func TestSessionRunRejectsBlankPrompt(t *testing.T) {
+	for _, input := range []string{"", " \t\n"} {
+		cmd := sessionCmd()
+		cmd.SetIn(strings.NewReader(input))
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"run", "--board", "7", "--ticket", "fix-it", "--prompt-stdin", "--server", "http://invalid.invalid"})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "non-empty prompt") {
+			t.Errorf("stdin %q: got %v, want prompt error", input, err)
+		}
+	}
+}

@@ -341,6 +341,9 @@ director.harness_limits how many run each harness; a full cap is refused
 				}
 				runPrompt = string(b)
 			}
+			if strings.TrimSpace(runPrompt) == "" {
+				return errors.New("non-empty prompt is required (--prompt or --prompt-stdin)")
+			}
 			res, err := cl(cmd).RunTicket(cmd.Context(), id, runTicket, runPrompt, runHarness, runModel)
 			if err != nil {
 				return err

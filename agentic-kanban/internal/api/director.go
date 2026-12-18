@@ -138,6 +138,10 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 400)
 		return
 	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		h.httpError(w, errors.New("non-empty prompt is required"), http.StatusBadRequest)
+		return
+	}
 	req.Harness = strings.TrimSpace(req.Harness)
 	req.Model = strings.TrimSpace(req.Model)
 	if req.Harness != "" && !harness.IsKnown(req.Harness) {
@@ -226,9 +230,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	h.autoMoveToDoing(ctx, t.ID, doingFromAnyOpen)
 	resp := runTicketResp{Session: sess}
 	if h.sessions.AgentRunning(sess.ID) {
-		if req.Prompt != "" {
-			err = h.sessions.SendAgent(sess.ID, req.Prompt)
-		}
+		err = h.sessions.SendAgent(sess.ID, req.Prompt)
 	} else {
 		var harnessID string
 		var cmd []string
@@ -240,7 +242,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 			cmd, inArgv = harness.Get(harnessID).CommandWithPrompt(cmd, req.Prompt)
 			resp.Started, err = h.sessions.StartAgent(sess, harnessID, cmd, sess.WorkspaceDir())
 			// Started false: another request started the agent first, without it.
-			if err == nil && req.Prompt != "" && (!inArgv || !resp.Started) {
+			if err == nil && (!inArgv || !resp.Started) {
 				err = h.sessions.SendAgent(sess.ID, req.Prompt)
 			}
 		}

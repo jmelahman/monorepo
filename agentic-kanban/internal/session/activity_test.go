@@ -190,3 +190,14 @@ func TestAgyBackgroundTasksRunning(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeSpinnerOverridesIdle(t *testing.T) {
+	now := time.Now()
+	for _, frame := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" {
+		screen := []byte("Ask anything\r\n\x1b[33m" + string(frame) + "\x1b[0m\r\n")
+		got := ClassifyActivity(now, true, "idle", "opencode", now.Add(-time.Hour), now.Add(-time.Minute), screen)
+		if got.State != ActivityWorking {
+			t.Errorf("frame %c: got %s, want working", frame, got.State)
+		}
+	}
+}
