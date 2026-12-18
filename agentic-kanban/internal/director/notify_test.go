@@ -878,3 +878,126 @@ func TestNoticeQueueSaturationPreservesFallbackOrder(t *testing.T) {
 		t.Fatalf("delivery order = %v", got)
 	}
 }
+
+func TestNoticeQueueUnreadyStaffDoesNotDelayDirector(t *testing.T) {
+	pty := newFakePTY()
+	q := newNoticeQueue(pty)
+	q.quietWindow = 20 * time.Millisecond
+	q.inputQuietWindow = 20 * time.Millisecond
+	q.pollInterval = 5 * time.Millisecond
+
+	const boardID int64 = 1
+	staffPTY := staffPTYID(boardID, 0)
+	settled := session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Second),
+	}
+	pty.mu.Lock()
+	pty.acts[ptyID(boardID)] = settled
+	unready := settled
+	unready.UserTyping = true
+	pty.acts[staffPTY] = unready
+	pty.mu.Unlock()
+
+	// The unready staff notice arrives first; it must not hold up the director.
+	q.enqueue(staffPTY, WorkerNotice{SessionID: 2, Slug: "staff-task", State: "finished"}, nil)
+	q.Enqueue(boardID, WorkerNotice{SessionID: 1, Slug: "director-task", State: "finished"})
+
+	if got := receiveNotices(t, pty, 1)[0]; got != "[kanban] session 1 (director-task) finished" {
+		t.Fatalf("delivered = %q, want director notice", got)
+	}
+	if got := q.pendingTarget(staffPTY); got != 1 {
+		t.Fatalf("staff pending = %d, want 1", got)
+	}
+
+	pty.mu.Lock()
+	pty.acts[staffPTY] = settled
+	pty.mu.Unlock()
+	if got := receiveNotices(t, pty, 1)[0]; got != "[kanban] session 2 (staff-task) finished" {
+		t.Fatalf("delivered = %q, want staff notice", got)
+	}
+	if got := q.pendingTarget(staffPTY); got != 0 {
+		t.Fatalf("staff pending = %d, want 0", got)
+	}
+}
+
+func TestStopDirectorKeepsStaffNotices(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".board"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".board", "scout.md"), []byte("# Scout\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Init(root, board.Board{
+		Version:  board.Version,
+		Name:     "StaffStop",
+		Columns:  []string{"Ready", "Done"},
+		Director: &board.Director{Mode: board.ModeOperator, Staff: []board.StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ".board/scout.md"}}},
+	}); err != nil {
+		t.Fatalf("board.Init: %v", err)
+	}
+	b := &db.Board{Name: "StaffStop", Slug: "staff-stop", RepoPath: root, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), b); err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+
+	pty := newFakePTY()
+	staffPTY := staffPTYID(b.ID, 7)
+	unready := session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Second),
+		UserTyping: true,
+	}
+	pty.mu.Lock()
+	pty.acts[ptyID(b.ID)] = unready
+	pty.acts[staffPTY] = unready
+	pty.mu.Unlock()
+	d := New(Config{Store: store, Sessions: session.NewManager(store, nil), AgentIO: pty, StateDir: t.TempDir()})
+	d.staff[staffKey{b.ID, "scout"}] = staffRun{pty: staffPTY}
+	d.notices.quietWindow = 10 * time.Millisecond
+	d.notices.inputQuietWindow = 10 * time.Millisecond
+	d.notices.pollInterval = 5 * time.Millisecond
+
+	ctx := context.Background()
+	if !d.NotifyWorker(ctx, b.ID, WorkerNotice{SessionID: 1, Slug: "director-task", State: "finished"}) {
+		t.Fatal("director notice was not queued")
+	}
+	if !d.NotifyWorker(ctx, b.ID, WorkerNotice{SessionID: 2, Slug: "staff-task", State: "finished", Staff: "scout"}) {
+		t.Fatal("staff notice was not queued")
+	}
+	if got := d.notices.Pending(b.ID); got != 1 {
+		t.Fatalf("director pending = %d, want 1", got)
+	}
+	if got := d.notices.pendingTarget(staffPTY); got != 1 {
+		t.Fatalf("staff pending = %d, want 1", got)
+	}
+
+	if _, err := d.Stop(ctx, b.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if got := d.notices.Pending(b.ID); got != 0 {
+		t.Fatalf("director pending after stop = %d, want 0", got)
+	}
+	if got := d.notices.pendingTarget(staffPTY); got != 1 {
+		t.Fatalf("staff pending after stop = %d, want 1", got)
+	}
+
+	pty.mu.Lock()
+	pty.acts[staffPTY] = session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Second),
+	}
+	pty.mu.Unlock()
+	if got := receiveNotices(t, pty, 1)[0]; got != "[kanban] session 2 (staff-task) finished" {
+		t.Fatalf("delivered = %q, want staff notice", got)
+	}
+}

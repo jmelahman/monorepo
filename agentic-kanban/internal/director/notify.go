@@ -115,7 +115,7 @@ type queuedNotice struct {
 	cancel context.CancelFunc // non-nil while scoring
 }
 
-type boardNoticeQueue struct {
+type targetNoticeQueue struct {
 	items    []*queuedNotice
 	deadline time.Time
 	lastSent map[int64]time.Time
@@ -126,7 +126,7 @@ type boardNoticeQueue struct {
 // NoticeTriage annotates a pending finish before attention scoring.
 type NoticeTriage func(context.Context, WorkerNotice) WorkerNotice
 
-func (b *boardNoticeQueue) signal() {
+func (b *targetNoticeQueue) signal() {
 	select {
 	case b.wake <- struct{}{}:
 	default:
@@ -155,8 +155,11 @@ type noticeQueue struct {
 	decision     systemone.Asker
 	scoreTimeout time.Duration
 
-	mu     sync.Mutex
-	boards map[int64]*boardNoticeQueue
+	mu sync.Mutex
+	// targets keys one queue per destination PTY: the board's director
+	// (ptyID) or one of its staff agents. An unready target never delays
+	// another target's notices.
+	targets map[int64]*targetNoticeQueue
 
 	slots chan struct{}
 }
@@ -169,16 +172,16 @@ func newNoticeQueue(io AgentIO) *noticeQueue {
 		pollInterval:     defaultNoticePoll,
 		now:              time.Now,
 		scoreTimeout:     systemone.DefaultTimeout,
-		boards:           map[int64]*boardNoticeQueue{},
+		targets:          map[int64]*targetNoticeQueue{},
 		slots:            make(chan struct{}, 8),
 	}
 }
 
 func (q *noticeQueue) Enqueue(boardID int64, n WorkerNotice) {
-	q.enqueue(boardID, ptyID(boardID), n, nil)
+	q.enqueue(ptyID(boardID), n, nil)
 }
 
-func (q *noticeQueue) enqueue(boardID, pty int64, n WorkerNotice, triage NoticeTriage) {
+func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 	if q == nil || q.io == nil {
 		return
 	}
@@ -186,57 +189,63 @@ func (q *noticeQueue) enqueue(boardID, pty int64, n WorkerNotice, triage NoticeT
 	item := &queuedNotice{key: key, line: FormatNotice(n), ptyID: pty, score: -1}
 
 	q.mu.Lock()
-	bq := q.boards[boardID]
-	if bq == nil {
-		bq = &boardNoticeQueue{wake: make(chan struct{}, 1), lastSent: map[int64]time.Time{}}
-		q.boards[boardID] = bq
+	tq := q.targets[pty]
+	if tq == nil {
+		tq = &targetNoticeQueue{wake: make(chan struct{}, 1), lastSent: map[int64]time.Time{}}
+		q.targets[pty] = tq
 	}
 	// Replace in place so fallback and tied scores retain original FIFO order.
-	i := slices.IndexFunc(bq.items, func(old *queuedNotice) bool { return old.key == key })
+	i := slices.IndexFunc(tq.items, func(old *queuedNotice) bool { return old.key == key })
 	if i < 0 {
-		bq.items = append(bq.items, item)
+		tq.items = append(tq.items, item)
 	} else {
-		bq.items[i].stopScoring()
-		bq.items[i] = item
+		tq.items[i].stopScoring()
+		tq.items[i] = item
 	}
 	// See REGRESSIONS.md: "Worker notice scores belong to a pending turn"
 	if q.decision != nil || triage != nil {
 		select {
 		case q.slots <- struct{}{}:
-			if bq.deadline.IsZero() {
+			if tq.deadline.IsZero() {
 				timeout := q.scoreTimeout
 				if timeout <= 0 {
 					timeout = systemone.DefaultTimeout
 				}
-				bq.deadline = time.Now().Add(timeout)
+				tq.deadline = time.Now().Add(timeout)
 			}
-			ctx, cancel := context.WithDeadline(context.Background(), bq.deadline)
+			ctx, cancel := context.WithDeadline(context.Background(), tq.deadline)
 			item.cancel = cancel
-			go q.scoreNotice(ctx, bq, item, n, triage)
+			go q.scoreNotice(ctx, tq, item, n, triage)
 		default: // Saturated: leave the notice in the queue unscored.
 		}
 	}
-	if bq.cancel == nil {
-		bq.cancel = make(chan struct{})
-		go q.flushLoop(boardID, bq)
+	if tq.cancel == nil {
+		tq.cancel = make(chan struct{})
+		go q.flushLoop(pty, tq)
 	} else {
-		bq.signal()
+		tq.signal()
 	}
 	q.mu.Unlock()
 }
 
+// Clear drops the board director's pending notices, leaving each staff
+// target's own queue untouched.
 func (q *noticeQueue) Clear(boardID int64) {
+	q.clearTarget(ptyID(boardID))
+}
+
+func (q *noticeQueue) clearTarget(target int64) {
 	if q == nil {
 		return
 	}
 	q.mu.Lock()
-	if bq := q.boards[boardID]; bq != nil {
-		close(bq.cancel)
-		for _, item := range bq.items {
+	if tq := q.targets[target]; tq != nil {
+		close(tq.cancel)
+		for _, item := range tq.items {
 			item.stopScoring()
 		}
-		bq.items = nil
-		delete(q.boards, boardID)
+		tq.items = nil
+		delete(q.targets, target)
 	}
 	q.mu.Unlock()
 }
@@ -256,7 +265,7 @@ func attentionQuestions() []systemone.Question {
 	}}
 }
 
-func (q *noticeQueue) scoreNotice(ctx context.Context, bq *boardNoticeQueue, item *queuedNotice, n WorkerNotice, triage NoticeTriage) {
+func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, item *queuedNotice, n WorkerNotice, triage NoticeTriage) {
 	defer func() { <-q.slots }()
 	if ctx.Err() != nil {
 		return
@@ -289,7 +298,7 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, bq *boardNoticeQueue, ite
 	}
 	item.line, item.score = line, score
 	item.stopScoring()
-	bq.signal()
+	tq.signal()
 }
 
 // renderNoticeState builds the compact state sent to the decision model for
@@ -348,13 +357,17 @@ func existingPriorityTag(line string) string {
 }
 
 func (q *noticeQueue) Pending(boardID int64) int {
+	return q.pendingTarget(ptyID(boardID))
+}
+
+func (q *noticeQueue) pendingTarget(target int64) int {
 	if q == nil {
 		return 0
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if bq := q.boards[boardID]; bq != nil {
-		return len(bq.items)
+	if tq := q.targets[target]; tq != nil {
+		return len(tq.items)
 	}
 	return 0
 }
@@ -378,7 +391,7 @@ func (q *noticeQueue) ready(act session.AgentActivity, lastSent time.Time) bool 
 
 // next waits for the batch to settle, but new arrivals cannot extend its
 // deadline. Keep the slice in arrival order even as scores change.
-func (b *boardNoticeQueue) next() *queuedNotice {
+func (b *targetNoticeQueue) next() *queuedNotice {
 	best := b.items[0]
 	for _, item := range b.items {
 		if item.cancel != nil {
@@ -395,37 +408,37 @@ func (b *boardNoticeQueue) next() *queuedNotice {
 	return best
 }
 
-func (q *noticeQueue) flushLoop(boardID int64, bq *boardNoticeQueue) {
+func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 	for {
 		q.mu.Lock()
-		if q.boards[boardID] != bq {
+		if q.targets[target] != tq {
 			q.mu.Unlock()
 			return
 		}
-		if len(bq.items) == 0 {
-			delete(q.boards, boardID)
+		if len(tq.items) == 0 {
+			delete(q.targets, target)
 			q.mu.Unlock()
 			return
 		}
-		item := bq.next()
+		item := tq.next()
 		delay := q.pollInterval
 		if item == nil {
-			delay = time.Until(bq.deadline)
+			delay = time.Until(tq.deadline)
 			q.mu.Unlock()
 		} else {
-			lastSent := bq.lastSent[item.ptyID]
+			lastSent := tq.lastSent[item.ptyID]
 			q.mu.Unlock()
 			act := q.io.AgentActivity(item.ptyID)
 			if !act.Running || q.ready(act, lastSent) {
 				q.mu.Lock()
-				if q.boards[boardID] != bq || bq.next() != item {
+				if q.targets[target] != tq || tq.next() != item {
 					q.mu.Unlock()
 					continue
 				}
-				i := slices.Index(bq.items, item)
-				bq.items = slices.Delete(bq.items, i, i+1)
+				i := slices.Index(tq.items, item)
+				tq.items = slices.Delete(tq.items, i, i+1)
 				if act.Running {
-					bq.lastSent[item.ptyID] = q.now()
+					tq.lastSent[item.ptyID] = q.now()
 				}
 				q.mu.Unlock()
 				if act.Running {
@@ -436,10 +449,10 @@ func (q *noticeQueue) flushLoop(boardID int64, bq *boardNoticeQueue) {
 		}
 		timer := time.NewTimer(delay)
 		select {
-		case <-bq.cancel:
+		case <-tq.cancel:
 			timer.Stop()
 			return
-		case <-bq.wake:
+		case <-tq.wake:
 			timer.Stop()
 		case <-timer.C:
 		}
@@ -466,14 +479,14 @@ func (d *Director) NotifyWorkerWithTriage(ctx context.Context, boardID int64, n 
 		if !ok || d.notices.io == nil || !d.notices.io.AgentActivity(pty).Running {
 			return false
 		}
-		d.notices.enqueue(boardID, pty, n, triage)
+		d.notices.enqueue(pty, n, triage)
 		return true
 	}
 	target := d.notifyTarget(ctx, boardID)
 	if target == 0 {
 		return false
 	}
-	d.notices.enqueue(target, ptyID(target), n, triage)
+	d.notices.enqueue(ptyID(target), n, triage)
 	return true
 }
 

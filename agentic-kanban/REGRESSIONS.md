@@ -437,6 +437,9 @@ is internal and kept out of the published `docs/` site.
 - A session can finish repeatedly. Replace the pending item in place and
   cancel its old request. Never reuse a delivered score or a failed lookup.
   A stopped director's flush loop must leave a replacement queue alone.
+- Keep one queue per destination PTY (director vs each staff agent). An unready
+  target must not delay another target's notices, and stopping the director
+  clears only its own items, never a staff target's.
 - Keep arrival order intact while scores settle. Display the attention score
   used for ordering even when advisory triage urgency differs.
 
