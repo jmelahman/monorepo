@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -390,6 +391,7 @@ func (o *filesOpts) initCmd() *cobra.Command {
 func (o *filesOpts) listCmd() *cobra.Command {
 	var all, inbox bool
 	var column, lane string
+	var labels []string
 	c := &cobra.Command{
 		Use:   "list",
 		Short: "List tickets by column and rank, and any broken ticket files",
@@ -400,7 +402,7 @@ func (o *filesOpts) listCmd() *cobra.Command {
 			emit := func(tsj []ticketJSON, problems []board.Problem) error {
 				kept := tsj[:0]
 				for _, t := range tsj {
-					if (column == "" || t.Column == column) && (lane == "" || t.Lane == lane) && (!inbox || t.Waiting()) {
+					if listTicketMatches(&t.Ticket, column, lane, labels, inbox) {
 						kept = append(kept, t)
 					}
 				}
@@ -442,7 +444,32 @@ func (o *filesOpts) listCmd() *cobra.Command {
 	c.Flags().BoolVar(&inbox, "inbox", false, "only tickets waiting on the user's answer")
 	c.Flags().StringVar(&column, "column", "", "only this column")
 	c.Flags().StringVar(&lane, "lane", "", "only this lane")
+	c.Flags().StringSliceVar(&labels, "label", nil, "only tickets carrying all these labels")
 	return c
+}
+
+// listTicketMatches applies files list's column, lane, label and inbox
+// filters.
+func listTicketMatches(t *board.Ticket, column, lane string, labels []string, inbox bool) bool {
+	if column != "" && !strings.EqualFold(strings.TrimSpace(t.Column), strings.TrimSpace(column)) {
+		return false
+	}
+	if lane != "" && t.Lane != lane {
+		return false
+	}
+	if inbox && !t.Waiting() {
+		return false
+	}
+	for _, want := range labels {
+		want = strings.TrimSpace(want)
+		if want == "" {
+			continue
+		}
+		if !slices.ContainsFunc(t.Labels, func(have string) bool { return strings.EqualFold(have, want) }) {
+			return false
+		}
+	}
+	return true
 }
 
 func printList(out io.Writer, ts []board.Ticket, problems []board.Problem) {

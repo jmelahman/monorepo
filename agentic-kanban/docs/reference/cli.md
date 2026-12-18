@@ -636,8 +636,9 @@ Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an
 | Flag       | Default | Description |
 | ---------- | ------- | ----------- |
 | `--all`    | `false` | Include archived tickets. |
-| `--column` | all     | Only this column. |
+| `--column` | all     | Only this column (case-insensitive). |
 | `--lane`   | all     | Only this lane. |
+| `--label`  | all     | Only tickets carrying all these labels (comma-separated or repeated, case-insensitive). |
 | `--inbox`  | `false` | Only tickets waiting on your answer. |
 
 ### `files show <slug>`

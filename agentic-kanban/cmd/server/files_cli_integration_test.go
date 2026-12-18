@@ -86,6 +86,50 @@ func TestFilesCLIRoundTrip(t *testing.T) {
 	}
 }
 
+// TestFilesCLIListFilters checks the column and label filters on files list.
+func TestFilesCLIListFilters(t *testing.T) {
+	root := t.TempDir()
+	mustFiles(t, root, "init", "--name", "Demo")
+	mustFiles(t, root, "new", "Ready bug", "--column", "Ready", "--label", "bug,performance")
+	mustFiles(t, root, "new", "Ready feature", "--column", "Ready", "--label", "feature")
+	mustFiles(t, root, "new", "Backlog bug", "--label", "bug")
+
+	list := func(args ...string) []ticketJSON {
+		t.Helper()
+		var got struct {
+			Tickets  []ticketJSON    `json:"tickets"`
+			Problems []board.Problem `json:"problems"`
+		}
+		out := mustFiles(t, root, append([]string{"list", "--json"}, args...)...)
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("list %v: %v\n%s", args, err, out)
+		}
+		return got.Tickets
+	}
+	slugs := func(ts []ticketJSON) []string {
+		out := make([]string, len(ts))
+		for i := range ts {
+			out[i] = ts[i].Slug
+		}
+		return out
+	}
+	if got := slugs(list("--column", "ready")); len(got) != 2 {
+		t.Fatalf("--column ready = %v, want 2 Ready tickets", got)
+	}
+	if got := slugs(list("--column", "Ready", "--label", "bug")); len(got) != 1 || got[0] != "ready-bug" {
+		t.Fatalf("--column Ready --label bug = %v, want ready-bug", got)
+	}
+	if got := slugs(list("--label", "bug,performance")); len(got) != 1 || got[0] != "ready-bug" {
+		t.Fatalf("--label bug,performance = %v, want ready-bug", got)
+	}
+	if got := slugs(list("--label", "BUG")); len(got) != 2 {
+		t.Fatalf("--label BUG = %v, want both bug tickets", got)
+	}
+	if got := list("--column", "Doing"); len(got) != 0 {
+		t.Fatalf("--column Doing = %v, want none", got)
+	}
+}
+
 // TestFilesCLIRefusesBadInput checks that bad input fails without a usage dump.
 func TestFilesCLIRefusesBadInput(t *testing.T) {
 	root := t.TempDir()
