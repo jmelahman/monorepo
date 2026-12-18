@@ -542,12 +542,12 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.decorateTicket(r.Context(), t)
 	h.bus.Publish(board.ID, "ticket_created", t)
 	h.hooks.Fire(&board.ID, hooks.EventTicketCreated, map[string]string{
 		"ticket_id": strconv.FormatInt(t.ID, 10),
 		"board":     board.Name,
 	})
-	h.decorateTicket(r.Context(), t)
 	writeJSON(w, 201, t)
 }
 
@@ -596,8 +596,8 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	h.bus.Publish(t.BoardID, "ticket_updated", t)
 	h.decorateTicket(r.Context(), t)
+	h.bus.Publish(t.BoardID, "ticket_updated", t)
 	writeJSON(w, 200, t)
 }
 
@@ -670,6 +670,7 @@ func (h *handlers) moveTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	t, _ := h.store.GetTicket(r.Context(), id)
 	if t != nil {
+		h.decorateTicket(r.Context(), t)
 		h.bus.Publish(t.BoardID, "ticket_moved", t)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -687,7 +688,7 @@ func (h *handlers) archiveTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	h.publishTicketArchived(t)
+	h.publishTicketArchived(r.Context(), t)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -708,6 +709,7 @@ func (h *handlers) unarchiveTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, _ := h.store.GetTicket(r.Context(), id)
 	if updated != nil {
+		h.decorateTicket(r.Context(), updated)
 		h.bus.Publish(updated.BoardID, "ticket_unarchived", updated)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -740,6 +742,7 @@ func (h *handlers) deleteTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.decorateTicket(r.Context(), t)
 	h.bus.Publish(t.BoardID, "ticket_deleted", t)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -762,7 +765,7 @@ func (h *handlers) archiveColumnTickets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	for i := range tickets {
-		h.publishTicketArchived(&tickets[i])
+		h.publishTicketArchived(r.Context(), &tickets[i])
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -785,8 +788,8 @@ func (h *handlers) deleteAllArchived(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range tickets {
-		t := tickets[i]
-		h.bus.Publish(boardID, "ticket_deleted", &t)
+		h.decorateTicket(r.Context(), &tickets[i])
+		h.bus.Publish(boardID, "ticket_deleted", &tickets[i])
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -942,6 +945,7 @@ func (h *handlers) doneTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if updated, _ := h.store.GetTicket(r.Context(), id); updated != nil {
+		h.decorateTicket(r.Context(), updated)
 		h.bus.Publish(updated.BoardID, "ticket_moved", updated)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1137,7 +1141,8 @@ func (l sessionLifecycle) DestroySessionForTicket(ctx context.Context, ticketID 
 // publishTicketArchived emits the "ticket_archived" SSE and fires the
 // EventTicketArchived hook in one go — the standard pair after any
 // archive-ticket store mutation.
-func (h *handlers) publishTicketArchived(t *db.Ticket) {
+func (h *handlers) publishTicketArchived(ctx context.Context, t *db.Ticket) {
+	h.decorateTicket(ctx, t)
 	h.bus.Publish(t.BoardID, "ticket_archived", t)
 	h.hooks.Fire(&t.BoardID, hooks.EventTicketArchived, map[string]string{
 		"ticket_id": strconv.FormatInt(t.ID, 10),
