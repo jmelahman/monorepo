@@ -98,9 +98,10 @@ export const DIRECTOR_DRIVERS = [
   { id: "claude", label: "Claude Code" },
   { id: "agy", label: "Antigravity" },
   { id: "opencode", label: "OpenCode" },
+  { id: "codex", label: "Codex" },
 ] as const;
 
-// directorAgentLabel normalizes the raw director agent identifier ("claude", "agy" or "opencode").
+// directorAgentLabel normalizes the raw director agent identifier.
 export function directorAgentLabel(agent: string | null | undefined): string {
   const lower = (agent ?? "").trim().toLowerCase();
   if (lower === "claude" || lower === "claude-code") return "claude";
@@ -116,6 +117,7 @@ export function formatDriverChip(agent: string | null | undefined): string {
   if (lower === "claude" || lower === "claude-code") return "Claude Code ▾";
   if (lower === "agy" || lower === "antigravity" || lower === "") return "Antigravity ▾";
   if (lower === "opencode" || lower === "open-code") return "OpenCode ▾";
+  if (lower === "codex") return "Codex ▾";
   return `${trimmed} ▾`;
 }
 

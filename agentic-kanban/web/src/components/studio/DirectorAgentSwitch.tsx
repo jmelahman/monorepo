@@ -7,8 +7,7 @@ import { DIRECTOR_DRIVERS } from "./shell";
 
 const POLL_MS = 4000;
 
-// DirectorAgentSwitch swaps the agent driving the director between Claude
-// Code, Antigravity and OpenCode. Used by the per-board settings editor.
+// DirectorAgentSwitch swaps the agent driving the director in the board settings.
 export function DirectorAgentSwitch({
   boardId,
   onSwapped,

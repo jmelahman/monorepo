@@ -160,7 +160,7 @@ func waitArgv(t *testing.T, dir string) []string {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("claude was never launched")
+	t.Fatal("agent was never launched")
 	return nil
 }
 
@@ -171,5 +171,110 @@ func clearArgv(t *testing.T, dir string) {
 		if err := os.Remove(m); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestCodexDirector(t *testing.T) {
+	e := kanbantest.New(t)
+	ctx := context.Background()
+	home, bin, args := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\nf=" + args + "/argv-$$\nprintf '%s\\0' \"$@\" > $f.tmp && mv $f.tmp $f\nexec sleep 60\n"
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.RepoPath, ".kanban.toml"), []byte("[harness]\ncodex_model='director-model'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Init(e.RepoPath, board.Board{Name: "Root", Columns: []string{"Ready", "Doing", "Done"}}); err != nil {
+		t.Fatal(err)
+	}
+	b := &db.Board{Name: "Root", Slug: "root", RepoPath: e.RepoPath, BaseBranch: "main"}
+	if err := e.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cfg := director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: filepath.Join(e.Dir, "director"), APIBase: e.Server.URL}
+	d := director.New(cfg)
+	t.Cleanup(func() { _, _ = d.Stop(ctx, b.ID, false) })
+	if _, err := d.SetAgent(ctx, b.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	launch := func() []string {
+		t.Helper()
+		clearArgv(t, args)
+		if _, err := d.Start(ctx, b.ID); err != nil {
+			t.Fatal(err)
+		}
+		argv := waitArgv(t, args)
+		if i := slices.Index(argv, "--model"); i < 0 || i+1 >= len(argv) || argv[i+1] != "director-model" {
+			t.Fatalf("missing model: %q", argv)
+		}
+		return argv
+	}
+	stop := func() string {
+		t.Helper()
+		st, err := d.Stop(ctx, b.ID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.CodexSessionID
+	}
+	day := filepath.Join(home, "sessions", "2026", "12", "18")
+	if err := os.MkdirAll(day, 0755); err != nil {
+		t.Fatal(err)
+	}
+	rollout := func(id, cwd, events string) string {
+		t.Helper()
+		path := filepath.Join(day, "rollout-"+id+".jsonl")
+		if err := os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"`+id+`","cwd":"`+cwd+`"}}`+"\n"+events), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	rollout("old", e.RepoPath, "")
+	if argv := launch(); slices.Contains(argv, "resume") || !strings.Contains(argv[len(argv)-1], "## Projects") {
+		t.Fatal("expected fresh director skill")
+	}
+	rollout("live", e.RepoPath, "")
+	rollout("other", bin, "")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := d.Status(ctx, b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.CodexSessionID == "live" && st.LastActive != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("rollout not captured: %+v", st)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	stop()
+	d = director.New(cfg)
+	argv := launch()
+	if !slices.Equal(argv[len(argv)-2:], []string{"resume", "live"}) {
+		t.Fatalf("expected live resume: %q", argv)
+	}
+	stop()
+	rollout("live", e.RepoPath, `{"type":"event_msg","payload":{"type":"agent_message","message":"pending review"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":200000}}}}
+`)
+	argv = launch()
+	if slices.Contains(argv, "resume") || !strings.Contains(argv[len(argv)-1], "Assistant: pending review") {
+		t.Fatal("expected handover at threshold")
+	}
+	path := rollout("replacement", e.RepoPath, "")
+	if id := stop(); id != "replacement" {
+		t.Fatalf("replacement id %q", id)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	argv = launch()
+	if slices.Contains(argv, "resume") || stop() != "" {
+		t.Fatal("dead rollout retained")
 	}
 }

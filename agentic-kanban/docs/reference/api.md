@@ -170,7 +170,7 @@ The session's agent terminal and a plain shell in its worktree, as WebSockets: b
 
 ### `GET /api/harnesses?board=<id>`
 
-Lists available agents as `[{ "id", "label", "binary", "version", "error" }]`. Built-in harness IDs are `claude`, `agy`, `opencode` and `codex` (`codex` is a worker harness, not a director choice). `binary`, `version` and `error` report the resolved CLI executable and its `--version` output (or why it couldn't be probed). With `board`, the board's default is marked `"default": true`.
+Lists available agents as `[{ "id", "label", "binary", "version", "error" }]`. Built-in harness IDs are `claude`, `agy`, `opencode` and `codex`. `binary`, `version` and `error` report the resolved CLI executable and its `--version` output (or why it couldn't be probed). With `board`, the board's default is marked `"default": true`.
 
 ### `PATCH /api/sessions/{id}/branch`
 
@@ -280,8 +280,9 @@ Returns the board's recent activity after `seq`, without waiting. The server kee
 
 ### `GET /api/boards/{id}/director`
 
-Returns the director's status: `{ "board_id", "enabled", "paused", "running", "claude_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
+Returns the director's status: `{ "board_id", "enabled", "paused", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
 
+- `codex_session_id` appears once the director finds its Codex rollout.
 - `brief` is whether `.board/director.md` exists.
 - `last_active` is when its conversation last changed.
 - `workers` are the board's running worker sessions, each `{ "session_id", "slug", "title", "status" }`.
@@ -294,7 +295,7 @@ Starts the director, or stops it. Stopping with `pause=true` keeps it on, to res
 
 ### `POST /api/boards/{id}/director/agent`
 
-Switches the harness the director runs on. Body: `{ "agent": "claude" | "agy" | "opencode" }`. A running director restarts on the new one. Returns the status.
+Switches the harness the director runs on. Body: `{ "agent": "claude" | "agy" | "opencode" | "codex" }`. A running director restarts on the new one. Returns the status.
 
 ### `PATCH /api/boards/{id}/director/limits`
 
@@ -329,7 +330,7 @@ Reads or replaces the director's brief, `.board/director.md`. `GET` returns `{ "
 
 ### `POST /api/boards/{id}/director/send`, `GET /api/boards/{id}/director/log?n=<count>`, `GET /api/boards/{id}/director/screen?lines=<count>`
 
-Like the session routes of the same names, for the director.
+Like the session routes of the same names, for the director. For Codex, `/log` returns recent assistant messages from the rollout.
 
 ### `POST /api/boards/{id}/staff/{name}/send`
 

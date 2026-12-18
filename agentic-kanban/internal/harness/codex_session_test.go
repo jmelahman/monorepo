@@ -140,3 +140,23 @@ func TestCodexHomePrefersSandboxCODEXHOME(t *testing.T) {
 		t.Errorf("CodexHome(nil) = %q, want %q", got, want)
 	}
 }
+
+func TestCodexDirectorHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	data := `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":250000}}}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"older"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":4200},"total_token_usage":{"total_tokens":500000}}}}
+{"type":"event_msg","payload":{"type":"token_count","info":null}}
+{"type":"event_msg","payload":{"type":"agent_message","message":" latest "}}
+{"type":"response_item","payload":{"type":"agent_message","message":"ignored"}}
+{"type":"event_msg","payload":`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CodexContextTokens(path); err != nil || got != 4200 {
+		t.Fatalf("tokens %d, %v", got, err)
+	}
+	if got, err := CodexTail(path, 1); err != nil || len(got) != 1 || got[0] != (Turn{Role: "assistant", Text: "latest"}) {
+		t.Fatalf("tail %v, %v", got, err)
+	}
+}

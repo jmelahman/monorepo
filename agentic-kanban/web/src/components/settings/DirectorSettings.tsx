@@ -26,6 +26,7 @@ const DRIVERS: { id: DirectorAgent; label: string }[] = [
   { id: "claude", label: "Claude Code" },
   { id: "agy", label: "Antigravity" },
   { id: "opencode", label: "OpenCode" },
+  { id: "codex", label: "Codex" },
 ];
 
 // DirectorSettings is Settings → Director, native's director_prefs.rs. Every
@@ -422,9 +423,9 @@ function AutocompactField({
         className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
       />
       <div className="text-[12px] text-fg-muted">
-        Claude Code uses native --autocompact. Antigravity and OpenCode start a fresh conversation
-        with a transcript handover at the next start/resume once the estimated size reaches this
-        limit; mid-session growth is not polled.
+        Claude Code uses native --autocompact. Antigravity, Codex and OpenCode start a fresh
+        conversation with a transcript handover at the next start/resume once the estimated size
+        reaches this limit; mid-session growth is not polled.
       </div>
     </div>
   );

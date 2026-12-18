@@ -132,7 +132,11 @@ func codexRolloutMatchesCwd(path, cwd string) bool {
 	if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Type != "session_meta" || rec.Payload.Cwd == "" {
 		return true
 	}
-	got, want := filepath.Clean(rec.Payload.Cwd), filepath.Clean(cwd)
+	return sameCodexDir(rec.Payload.Cwd, cwd)
+}
+
+func sameCodexDir(dir, cwd string) bool {
+	got, want := filepath.Clean(dir), filepath.Clean(cwd)
 	if resolved, err := filepath.EvalSymlinks(got); err == nil {
 		got = resolved
 	}
@@ -220,4 +224,111 @@ func parseCodexEvent(line []byte) (CodexEvent, bool) {
 		return CodexEvent{State: "finished", Summary: strings.TrimSpace(p.LastAgentMessage)}, true
 	}
 	return CodexEvent{}, false
+}
+
+// CodexSessionID reads the rollout header. A director needs a positive cwd
+// match before persisting an ID, even if worker activity can tolerate less.
+func CodexSessionID(path, cwd string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var meta struct {
+		Type    string
+		Payload struct{ ID, Cwd string }
+	}
+	if json.NewDecoder(f).Decode(&meta) != nil || meta.Type != "session_meta" || meta.Payload.Cwd == "" || strings.HasPrefix(meta.Payload.ID, "-") {
+		return ""
+	}
+	if cwd != "" && !sameCodexDir(meta.Payload.Cwd, cwd) {
+		return ""
+	}
+	return meta.Payload.ID
+}
+
+// CodexContextTokens reports the latest context size, not cumulative usage.
+func CodexContextTokens(path string) (int, error) {
+	tokens, _, err := codexHistory(path, 0)
+	return tokens, err
+}
+
+// CodexTail returns recent assistant messages in chronological order.
+func CodexTail(path string, n int) ([]Turn, error) {
+	if n <= 0 {
+		n = -1
+	}
+	_, turns, err := codexHistory(path, n)
+	return turns, err
+}
+
+// Keep these best-effort fields separate from worker activity. See
+// REGRESSIONS.md: "Codex's rollout JSONL schema varies across releases".
+func codexHistory(path string, n int) (int, []Turn, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, nil, err
+	}
+	for window := int64(tailWindow); ; window *= 4 {
+		start := max(info.Size()-window, 0)
+		if n < 0 {
+			start = 0
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return 0, nil, err
+		}
+		r := bufio.NewReader(f)
+		if start > 0 {
+			_, _ = r.ReadBytes('\n')
+		}
+		var tokens *int
+		var turns []Turn
+		for {
+			line, err := r.ReadBytes('\n')
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return 0, nil, err
+			}
+			if !bytes.Contains(line, []byte(`"event_msg"`)) {
+				continue
+			}
+			var rec struct {
+				Type    string
+				Payload struct {
+					Type, Message string
+					Info          struct {
+						Last struct {
+							Total *int `json:"total_tokens"`
+						} `json:"last_token_usage"`
+					}
+				}
+			}
+			if json.Unmarshal(line, &rec) != nil || rec.Type != "event_msg" {
+				continue
+			}
+			p := rec.Payload
+			if p.Type == "token_count" && p.Info.Last.Total != nil {
+				tokens = p.Info.Last.Total
+			}
+			if n != 0 && p.Type == "agent_message" && strings.TrimSpace(p.Message) != "" {
+				turns = append(turns, Turn{Role: "assistant", Text: strings.TrimSpace(p.Message)})
+			}
+		}
+		if n == 0 && tokens != nil {
+			return *tokens, nil, nil
+		}
+		if n > 0 && len(turns) >= n {
+			return 0, turns[len(turns)-n:], nil
+		}
+		if start == 0 {
+			return 0, turns, nil
+		}
+	}
 }

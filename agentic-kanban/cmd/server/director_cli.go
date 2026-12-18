@@ -513,7 +513,7 @@ func directorCmd() *cobra.Command {
 	parent := &cobra.Command{
 		Use:   "director",
 		Short: "Run a board's director agent",
-		Long: `Run a board's director: an AI agent (Claude Code, Antigravity or OpenCode) at
+		Long: `Run a board's director: an AI agent (Claude Code, Antigravity, Codex or OpenCode) at
 the board's checkout that keeps the board moving. It turns .board/director.md into tickets, gives ready
 tickets to worker agents, queues jobs, reviews the results and asks you what
 only you can decide. Its budgets are board.json's "director" settings.`,

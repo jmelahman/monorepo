@@ -121,7 +121,7 @@ describe("director dock", () => {
     expect(formatDriverChip("")).toBe("Antigravity ▾");
     expect(formatDriverChip(undefined)).toBe("Antigravity ▾");
     expect(formatDriverChip("opencode")).toBe("OpenCode ▾");
-    expect(formatDriverChip("codex")).toBe("codex ▾");
+    expect(formatDriverChip("codex")).toBe("Codex ▾");
     expect(harnessShortLabel("codex", "Codex")).toBe("Codex");
 
     expect(directorAgentLabel("claude")).toBe("claude");

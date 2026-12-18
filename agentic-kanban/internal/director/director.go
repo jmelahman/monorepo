@@ -120,7 +120,7 @@ const (
 )
 
 // Handover limits keep the fresh conversation's seed short when a resumed
-// Antigravity or OpenCode conversation reaches autocompact_tokens.
+// Antigravity, Codex or OpenCode conversation reaches autocompact_tokens.
 const (
 	handoverMaxTurns  = 12
 	handoverTurnRunes = 1500
@@ -165,7 +165,7 @@ type State struct {
 	Enabled bool `json:"enabled"`
 	Paused  bool `json:"paused"`
 	// Agent is the harness the director runs on: "agy" (the default),
-	// "claude" or "opencode". Its state is all files, so any of them can
+	// "claude", "codex" or "opencode". Its state is all files, so any of them can
 	// pick up from another.
 	Agent string `json:"agent,omitempty"`
 	// ClaudeSessionID is the director's conversation, resumed on restart.
@@ -174,6 +174,8 @@ type State struct {
 	AgyConversationID string `json:"agy_conversation_id,omitempty"`
 	// OpencodeSessionID is its OpenCode session, resumed on restart.
 	OpencodeSessionID string `json:"opencode_session_id,omitempty"`
+	CodexSessionID    string `json:"codex_session_id,omitempty"`
+	codexPath         string
 	// Staff holds each staff agent's conversation ids, keyed by its name.
 	Staff map[string]StaffState `json:"staff,omitempty"`
 }
@@ -186,7 +188,7 @@ type StaffState struct {
 }
 
 // Agents are the harnesses a director can run on.
-var Agents = []string{"agy", "claude", "opencode"}
+var Agents = []string{"agy", "claude", "opencode", "codex"}
 
 // agent is the harness the director runs on.
 func (s State) agent() string {
@@ -230,7 +232,8 @@ type Director struct {
 
 	// life holds a start or stop from its check to its saved state, so two
 	// at once can't both start the director.
-	life sync.Mutex
+	life  sync.Mutex
+	codex map[int64]*codexStart // protected by life
 }
 
 // New returns a Director. Call Restore to start the directors that were on.
@@ -243,6 +246,7 @@ func New(cfg Config) *Director {
 	notices.decision = cfg.Decision
 	return &Director{
 		cfg:      cfg,
+		codex:    make(map[int64]*codexStart),
 		notices:  notices,
 		sbs:      map[int64]*sandbox.Sandbox{},
 		agy:      map[int64]agyStart{},
@@ -289,11 +293,6 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		h := harness.Get(st.agent())
 		d.findAgy(boardID, &st)
 		projects, dirs := d.projects(ctx, b)
-		plan, err := d.commandPlan(h, &st, fb, projects, root)
-		if err != nil {
-			return nil, err
-		}
-		cmd := plan.argv
 		env := map[string]string{
 			"KANBAN_BOARD_ID": strconv.FormatInt(boardID, 10),
 			"KANBAN_API_URL":  d.cfg.APIBase,
@@ -310,6 +309,19 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		// `kanban files` then writes through the server. See REGRESSIONS.md:
 		// "A bind of a directory git can recreate goes read-only".
 		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env)
+		d.finishCodex(boardID, &st)
+		home := harness.CodexHome(spec.Env)
+		if h.ID == "codex" {
+			h.PTYCommand = h.CommandWithModel(h.PTYCommand, harness.ModelForFrom(b.RepoPath, root, h.ID))
+			if !strings.HasPrefix(st.codexPath, filepath.Join(home, "sessions")+string(filepath.Separator)) {
+				st.codexPath = ""
+			}
+		}
+		plan, err := d.commandPlan(h, &st, fb, projects, root)
+		if err != nil {
+			return nil, err
+		}
+		cmd := plan.argv
 		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
 			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
 		}
@@ -328,12 +340,20 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		if err != nil {
 			return nil, fmt.Errorf("start the director: %w", err)
 		}
+		var pending *codexStart
+		if h.ID == "codex" && st.CodexSessionID == "" {
+			pending = &codexStart{home: home, cwd: root, before: harness.CodexRollouts(home), since: time.Now().Add(-time.Second)}
+		}
 		if _, err := d.cfg.Sessions.StartStandalone(ptyID(boardID), sb, h.ID, cmd, root); err != nil {
 			return nil, fmt.Errorf("start the director: %w", err)
 		}
 		d.mu.Lock()
 		d.sbs[boardID] = sb
 		d.mu.Unlock()
+		if pending != nil {
+			d.codex[boardID] = pending
+			go d.watchCodex(boardID, pending)
+		}
 	}
 	if err := d.startStaff(ctx, boardID, b, root, fb, &st); err != nil {
 		return nil, err
@@ -347,7 +367,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 
 // command is the director's argv, resuming its conversation when there is
 // one: Claude Code with the director skill as its system prompt and its
-// allowed tools, or Antigravity/OpenCode, which have no system prompt flag,
+// allowed tools, or Antigravity/Codex/OpenCode, which have no system prompt flag,
 // with the skill ahead of their first prompt. Their permissions are approved
 // with their permissive flags; the sandbox still lets them write only the
 // board.
@@ -406,6 +426,23 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		st.AgyConversationID = ""
 		return commandPlan{argv: append(cmd, "-i", brief+"\n\n"+start)}, nil
 	}
+	if h.ID == "codex" {
+		prompt := brief + "\n\n" + start
+		if id := st.CodexSessionID; id != "" && harness.CodexSessionID(st.codexPath, root) == id {
+			tokens, err := harness.CodexContextTokens(st.codexPath)
+			if err != nil || tokens < limits.AutocompactTokens {
+				cmd = append(cmd, "resume", id)
+				if resume != "" {
+					cmd = append(cmd, resume)
+				}
+				return commandPlan{argv: cmd}, nil
+			}
+			turns, _ := harness.CodexTail(st.codexPath, handoverMaxTurns)
+			prompt = freshHandoverPrompt(brief, start, resume, transcriptHandover(turns))
+		}
+		st.CodexSessionID, st.codexPath = "", ""
+		return commandPlan{argv: append(cmd, prompt)}, nil
+	}
 	if h.ID == "opencode" {
 		// OpenCode takes a session id on every launch, and --session creates
 		// the session when it doesn't exist yet, so the id can be chosen at
@@ -437,7 +474,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		return commandPlan{argv: append(cmd, "--prompt", brief+"\n\n"+start)}, nil
 	}
 	if h.ID != "claude" {
-		return commandPlan{}, fmt.Errorf("the director runs on Claude Code, Antigravity or OpenCode, not %q", h.ID)
+		return commandPlan{}, fmt.Errorf("the director runs on Claude Code, Antigravity, Codex or OpenCode, not %q", h.ID)
 	}
 	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
 		if resume != "" {
@@ -489,6 +526,7 @@ func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status
 	d.findAgy(boardID, &st)
 	d.notices.Clear(boardID)
 	d.cfg.Sessions.StopAgent(ctx, ptyID(boardID))
+	d.finishCodex(boardID, &st)
 	d.mu.Lock()
 	delete(d.sbs, boardID)
 	d.mu.Unlock()
@@ -793,6 +831,11 @@ func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 			return []harness.Turn{}, nil
 		}
 		turns, err = harness.ClaudeTail(path, n)
+	case "codex":
+		if st.codexPath == "" || harness.CodexSessionID(st.codexPath, "") != st.CodexSessionID {
+			return []harness.Turn{}, nil
+		}
+		turns, err = harness.CodexTail(st.codexPath, n)
 	case "opencode":
 		path := harness.OpencodeSession(st.OpencodeSessionID)
 		if path == "" {
@@ -906,19 +949,26 @@ func (d *Director) statePath(boardID int64) string {
 	return filepath.Join(d.cfg.StateDir, strconv.FormatInt(boardID, 10)+".json")
 }
 
+// Keep the local rollout path out of API status responses.
+type savedState struct {
+	State
+	CodexPath string `json:"codex_path,omitempty"`
+}
+
 func (d *Director) load(boardID int64) State {
-	var st State
+	var st savedState
 	if data, err := os.ReadFile(d.statePath(boardID)); err == nil {
 		_ = json.Unmarshal(data, &st)
 	}
-	return st
+	st.codexPath = st.CodexPath
+	return st.State
 }
 
 func (d *Director) save(boardID int64, st State) error {
 	if err := os.MkdirAll(d.cfg.StateDir, 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := json.MarshalIndent(savedState{State: st, CodexPath: st.codexPath}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -937,7 +987,7 @@ func newOpencodeSessionID() string {
 	return "ses_" + strings.ReplaceAll(newUUID(), "-", "")
 }
 
-// freshHandoverPrompt seeds a fresh Antigravity or OpenCode conversation after
+// freshHandoverPrompt seeds a fresh Antigravity, Codex or OpenCode conversation after
 // its predecessor reached autocompact_tokens. It carries the skill, start
 // prompt (and operator resume prompt, if any) plus a distilled handover from
 // the recent transcript.
@@ -1043,6 +1093,8 @@ func (d *Director) transcript(boardID int64, st State) string {
 	case "agy":
 		d.findAgy(boardID, &st)
 		return harness.AgyConversation(st.AgyConversationID)
+	case "codex":
+		return st.codexPath
 	case "opencode":
 		return harness.OpencodeSession(st.OpencodeSessionID)
 	}
