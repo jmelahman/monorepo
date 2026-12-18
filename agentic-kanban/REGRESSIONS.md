@@ -576,6 +576,11 @@ is internal and kept out of the published `docs/` site.
   terminal-output recency plus the screen permission-prompt watcher remain the
   fallback. The watcher must also be restarted for recovered detached Codex
   PTYs after a server restart, starting at the existing rollout's end.
+- `token_count` events also carry `rate_limits`, which the header usage reads.
+  Codex interleaves snapshots for other limit ids (`"limit_id":"premium"`)
+  whose `primary`/`secondary` are null; skip those rather than taking the last
+  line, or the Codex ring blanks after every call. Keep the discovery bounded
+  to the newest day directories and file tails: it runs on every usage poll.
 
 ### Codex's own Linux sandbox nests inside kanban bwrap
 

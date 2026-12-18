@@ -116,3 +116,20 @@ carry no timestamps), and the token counts come from a protobuf layout Google
 does not document — a CLI update can silently change them, in which case the
 plan degrades to zeros or disappears rather than failing. When no conversation
 was modified in the window, `agy` shows running workers vs its cap only.
+
+### Codex
+
+Codex writes a `token_count` event after each model call into its rollout
+files under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (default
+`~/.codex`), and each event carries the plan's `rate_limits`. Kanban takes
+the newest snapshot that has a window: `primary` (the 5-hour window) becomes
+the session percentage and `secondary` (the weekly window) the weekly
+percentage, each with its reset time, and `last_seen_at` is the event's
+timestamp. Snapshots with neither window, which Codex also writes for other
+limit ids, are skipped.
+
+To keep polling cheap, kanban lists only the two newest day directories and
+reads the last 1 MiB of the six most recently modified rollouts. A window
+whose reset time has passed since the snapshot reads as 0%, since Codex has
+started a fresh window that no rollout has reported yet. With no snapshot
+found, `codex` shows running workers vs its cap only.
