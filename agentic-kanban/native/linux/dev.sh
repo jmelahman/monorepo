@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hot-dev runner for the native Linux client.
-# Rebuilds and restarts `agentic-kanban-native` whenever Rust/Cargo files change.
+# Builds then execs `agentic-kanban-native` directly under watchexec so restarts
+# terminate the running app instead of orphaning it.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -53,10 +54,12 @@ fi
 
 cd "$script_dir"
 echo "Watching $script_dir (server: $server_url)..."
+# shellcheck disable=SC2016 # expansions run inside the child bash, not here
 exec watchexec \
+	--shell=none \
 	--restart \
 	--watch src \
 	--watch Cargo.toml \
 	--watch Cargo.lock \
 	--exts rs,toml,lock \
-	-- cargo run -- --server "$server_url"
+	-- bash -c 'cargo build --quiet && { pkill -f "[t]arget/debug/agentic-kanban-native" 2>/dev/null || true; exec "${CARGO_TARGET_DIR:-target}/debug/agentic-kanban-native" -- --server "$1"; }' _ "$server_url"
