@@ -2,7 +2,8 @@
 // It never makes network calls: Claude Code's cached utilization slide or a
 // worker screen's limit line, OpenCode's local SQLite history (or the JSON
 // from `opencode stats --json` when that database can't be read), and the
-// token counts Antigravity records per conversation are all it looks at.
+// token counts Antigravity records per conversation, and the rate_limits
+// snapshots Codex writes into its rollout files are all it looks at.
 package usage
 
 import (
@@ -39,6 +40,7 @@ var (
 	opencodeCache      = map[string]cachedPlan{}
 	agyCache           = map[string]cachedPlan{}
 	opencodeStatsCache = map[string]cachedPlan{}
+	codexCache         = map[string]cachedPlan{}
 )
 
 // ClearCache drops the short-lived cache of local usage reads. Tests that
@@ -50,6 +52,7 @@ func ClearCache() {
 	clear(opencodeCache)
 	clear(agyCache)
 	clear(opencodeStatsCache)
+	clear(codexCache)
 }
 
 // cacheNil remembers that cacheKey currently has no plan, so a poll-heavy

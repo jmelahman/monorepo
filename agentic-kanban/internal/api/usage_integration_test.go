@@ -86,6 +86,7 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", dataHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{
 	  "cachedUsageUtilization": {
 	    "fetchedAtMs": 1797466714485,
@@ -130,6 +131,27 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 		agyGenRecord([]uint64{1, 1533, 2, 800, 5, 9000, 6, 24, 9, 30, 10, 120},
 			append(pbPutInt(nil, 1, 10000), pbPutInt(nil, 4, 512000)...)),
 	)
+
+	// A Codex rollout whose newest token_count carries rate_limits; the
+	// later empty "premium" snapshot must not hide it.
+	codexSessionReset := now.Add(2 * time.Hour).Truncate(time.Second).UTC()
+	codexWeeklyReset := now.Add(72 * time.Hour).Truncate(time.Second).UTC()
+	codexDay := filepath.Join(home, ".codex", "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
+	if err := os.MkdirAll(codexDay, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339Nano) }
+	rollout := fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":"x"}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":40.0,"window_minutes":300,"resets_at":%d},"secondary":{"used_percent":16.0,"window_minutes":10080,"resets_at":%d}}}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":42.0,"window_minutes":300,"resets_at":%d},"secondary":{"used_percent":17.0,"window_minutes":10080,"resets_at":%d}}}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}
+`, ts(-10*time.Minute),
+		ts(-9*time.Minute), codexSessionReset.Unix(), codexWeeklyReset.Unix(),
+		ts(-8*time.Minute), codexSessionReset.Unix(), codexWeeklyReset.Unix(),
+		ts(-7*time.Minute))
+	if err := os.WriteFile(filepath.Join(codexDay, "rollout-2026-12-18T10-00-00-abc.jsonl"), []byte(rollout), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	e := newEnv(t)
 	ctx := context.Background()
@@ -208,8 +230,17 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 			t.Errorf("harness %s limit = %v, want %d", id, h.Limit, wantCap)
 		}
 	}
-	if h, ok := byID["codex"]; !ok || h.Label != "Codex" || h.Used != 0 || h.Limit != nil || h.Plan != nil {
-		t.Errorf("codex usage = %+v (ok=%v); want zeroed with no plan", h, ok)
+	if h, ok := byID["codex"]; !ok || h.Label != "Codex" || h.Used != 0 || h.Limit != nil {
+		t.Errorf("codex usage = %+v (ok=%v); want zeroed", h, ok)
+	}
+	xp := byID["codex"].Plan
+	if xp == nil || xp.Source != "codex-rollout" || xp.SessionPercent == nil || *xp.SessionPercent != 42 ||
+		xp.WeeklyPercent == nil || *xp.WeeklyPercent != 17 {
+		t.Fatalf("codex plan = %+v", xp)
+	}
+	if xp.SessionResetsAt == nil || !xp.SessionResetsAt.Equal(codexSessionReset) ||
+		xp.WeeklyResetsAt == nil || !xp.WeeklyResetsAt.Equal(codexWeeklyReset) {
+		t.Fatalf("codex resets = %v / %v", xp.SessionResetsAt, xp.WeeklyResetsAt)
 	}
 	if byID["claude"].Used != 1 || byID["opencode"].Used != 1 || byID["agy"].Used != 0 {
 		t.Errorf("used counts = claude %d opencode %d agy %d",

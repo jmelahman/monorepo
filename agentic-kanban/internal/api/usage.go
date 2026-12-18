@@ -142,6 +142,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 	claudePlan := h.claudePlan(home, claudeScreens, now)
 	opencodePlan := h.opencodePlan(ctx, home, opencodeScreens, now)
 	agyPlan := h.agyPlan(home, now)
+	codexPlan := usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now)
 
 	seen := map[string]bool{}
 	out := UsageResponse{GeneratedAt: now.UTC(), Workers: workers}
@@ -169,6 +170,8 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 			hu.Plan = opencodePlan
 		case "agy":
 			hu.Plan = agyPlan
+		case "codex":
+			hu.Plan = codexPlan
 		}
 		out.Harnesses = append(out.Harnesses, hu)
 	}
