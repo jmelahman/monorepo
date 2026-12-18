@@ -534,6 +534,7 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
 
 pub struct ResearchWidgets {
     pub root: gtk4::Stack,
+    pub retry: gtk4::Button,
     pub report_list_box: gtk4::Box,
     pub title_label: gtk4::Label,
     pub meta_label: gtk4::Label,
@@ -680,6 +681,7 @@ pub fn build_research_page() -> ResearchWidgets {
     root.set_visible_child_name("empty");
 
     ResearchWidgets {
+        retry: gtk4::Button::new(),
         root,
         report_list_box,
         title_label,
@@ -828,6 +830,26 @@ fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
     }
 }
 
+fn document_header<'a>(
+    active: &'a BoardResearch,
+    report: Option<&'a crate::api::ResearchReport>,
+) -> (&'a str, String) {
+    let summary = &active.summary;
+    // The list can advance while an older body is still visible.
+    let (title, updated, bytes) = match report {
+        Some(r) => (r.title.trim(), &r.updated_at, r.markdown.len() as i64),
+        None => (summary.title.trim(), &summary.updated_at, summary.bytes),
+    };
+    (
+        if title.is_empty() {
+            &summary.slug
+        } else {
+            title
+        },
+        format_research_meta(&active.board_label, updated, bytes),
+    )
+}
+
 impl StudioWindow {
     /// Returns all research reports visible under the current project filter.
     pub(super) fn visible_research(&self) -> Vec<BoardResearch> {
@@ -841,7 +863,11 @@ impl StudioWindow {
                 }
             }
             let board_label = project_label(&b, st.director_board.as_ref());
-            if let Some(reports) = st.research_by_board.get(&b.id) {
+            if let Some(reports) = st
+                .research_by_board
+                .get(&b.id)
+                .and_then(|l| l.value.as_ref())
+            {
                 for summary in reports {
                     out.push(BoardResearch {
                         board_id: b.id,
@@ -859,7 +885,22 @@ impl StudioWindow {
             return;
         }
         let reports = self.visible_research();
+        let mut warnings: Vec<_> = {
+            let st = self.state.borrow();
+            project_boards_for(&st.boards, st.director_board.as_ref())
+                .iter()
+                .filter(|b| st.selected_project_filter.is_none_or(|id| id == b.id))
+                .filter_map(|b| {
+                    st.research_by_board.get(&b.id)?.warning(&format!(
+                        "{} report list",
+                        project_label(b, st.director_board.as_ref())
+                    ))
+                })
+                .collect()
+        };
         if reports.is_empty() {
+            self.state.borrow_mut().research_selected = None;
+            super::show_report_warning(&self.research.retry, warnings);
             self.research.root.set_visible_child_name("empty");
             *self.last_rendered_research_list.borrow_mut() = None;
             *self.last_rendered_research_doc.borrow_mut() = None;
@@ -960,26 +1001,17 @@ impl StudioWindow {
             .unwrap_or(&reports[0]);
         let (report, report_error) = {
             let st = self.state.borrow();
+            let load = st.research_reports.get(&active_key);
+            warnings.extend(load.and_then(|l| l.warning("Report")));
             (
-                st.research_reports.get(&active_key).cloned(),
-                st.research_report_errors.get(&active_key).cloned(),
+                load.and_then(|l| l.value.clone()),
+                load.and_then(|l| l.error.clone()),
             )
         };
-        let title = report
-            .as_ref()
-            .map(|r| r.title.trim())
-            .filter(|t| !t.is_empty())
-            .or_else(|| {
-                let t = active.summary.title.trim();
-                (!t.is_empty()).then_some(t)
-            })
-            .unwrap_or(active.summary.slug.as_str());
+        super::show_report_warning(&self.research.retry, warnings);
+        let (title, meta) = document_header(active, report.as_ref());
         self.research.title_label.set_text(title);
-        self.research.meta_label.set_text(&format_research_meta(
-            &active.board_label,
-            &active.summary.updated_at,
-            active.summary.bytes,
-        ));
+        self.research.meta_label.set_text(&meta);
 
         let doc_key = (
             active_key.0,
@@ -1020,6 +1052,29 @@ impl StudioWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_load_new_list_does_not_relabel_cached_text() {
+        let active = BoardResearch {
+            board_id: 42,
+            board_label: "B".into(),
+            summary: ResearchReportSummary {
+                slug: "topic".into(),
+                title: "New".into(),
+                updated_at: "2026-12-18".into(),
+                bytes: 999,
+            },
+        };
+        let old = crate::api::ResearchReport {
+            markdown: "old".into(),
+            updated_at: "2026-12-01".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            document_header(&active, Some(&old)),
+            ("topic", format_research_meta("B", "2026-12-01", 3))
+        );
+    }
 
     fn plain(text: &str) -> Vec<InlineSpan> {
         if text.is_empty() {

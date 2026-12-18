@@ -152,6 +152,14 @@ is internal and kept out of the published `docs/` site.
 - Never open a per-board `EventSource`. Use `subscribeBoard` /
   `useBoardSubscription` (one multiplexed `GET /api/events` stream).
 
+### Native report requests can outlive a connection
+
+- Two servers can reuse board IDs and report slugs. Clear the request identities
+  on reconnect and check the latest request before applying successes or errors.
+  A late list must never start a body fetch on the new connection.
+- List and body refreshes fail independently. Keep each successful snapshot
+  with its load time and derive document metadata from the displayed body.
+
 ### A deleted board can refetch its `/state` on a loop
 
 - No board-level SSE exists, so other clients' deletions aren't seen. The

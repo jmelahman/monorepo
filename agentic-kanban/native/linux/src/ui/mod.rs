@@ -8,6 +8,7 @@ mod insights;
 mod labs;
 mod overview;
 mod progress;
+mod report_load;
 mod research;
 mod terminal_prefs;
 mod ticket;
@@ -41,6 +42,7 @@ use insights::{build_insights_page, InsightsWidgets, DEFAULT_INSIGHTS_HOURS};
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressWidgets};
+use report_load::{Generation, Load};
 use research::{build_research_page, ResearchWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -361,6 +363,26 @@ pub enum TopView {
     Research,
 }
 
+fn report_time() -> String {
+    glib::DateTime::now_local()
+        .and_then(|t| t.format("%Y-%m-%d %H:%M:%S"))
+        .map(|t| t.to_string())
+        .unwrap_or_default()
+}
+
+fn report_page(stack: &gtk4::Stack, retry: &gtk4::Button) -> gtk4::Box {
+    let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    retry.set_visible(false);
+    page.append(retry);
+    page.append(stack);
+    page
+}
+
+fn show_report_warning(retry: &gtk4::Button, warnings: Vec<String>) {
+    retry.set_visible(!warnings.is_empty());
+    retry.set_label(&format!("{} · Retry", warnings.join("\n")));
+}
+
 pub(super) struct AppState {
     pub config: AppConfig,
     pub server_override: Option<String>,
@@ -368,12 +390,13 @@ pub(super) struct AppState {
     pub boards: Vec<Board>,
     pub board_states: HashMap<i64, BoardState>,
     pub progress_by_board: HashMap<i64, Vec<ProgressStill>>,
-    pub insights_by_board: HashMap<(i64, i64), InsightsResponse>,
+    connection: Generation,
+    research_batch: Generation,
+    insights_by_board: HashMap<(i64, i64), Load<InsightsResponse>>,
     pub insights_hours: i64,
-    pub research_by_board: HashMap<i64, Vec<ResearchReportSummary>>,
+    research_by_board: HashMap<i64, Load<Vec<ResearchReportSummary>>>,
     pub research_selected: Option<(i64, String)>,
-    pub research_reports: HashMap<(i64, String), ResearchReport>,
-    pub research_report_errors: HashMap<(i64, String), String>,
+    research_reports: HashMap<(i64, String), Load<ResearchReport>>,
     pub labs_by_board: HashMap<i64, Vec<Lab>>,
     pub jobs_by_board: HashMap<i64, Vec<Job>>,
     pub progress_selected_camera: Option<String>,
@@ -726,8 +749,14 @@ impl StudioWindow {
         view_stack.add_named(&board_shell, Some("board"));
         view_stack.add_named(&progress.root, Some("progress"));
         view_stack.add_named(&labs.root, Some("labs"));
-        view_stack.add_named(&insights.root, Some("insights"));
-        view_stack.add_named(&research.root, Some("research"));
+        view_stack.add_named(
+            &report_page(&insights.root, &insights.retry),
+            Some("insights"),
+        );
+        view_stack.add_named(
+            &report_page(&research.root, &research.retry),
+            Some("research"),
+        );
         view_stack.set_visible_child_name("board");
 
         root_stack.add_named(&view_stack, Some("studio"));
@@ -778,7 +807,8 @@ impl StudioWindow {
                 research_by_board: HashMap::new(),
                 research_selected: None,
                 research_reports: HashMap::new(),
-                research_report_errors: HashMap::new(),
+                connection: Generation::default(),
+                research_batch: Generation::default(),
                 labs_by_board: HashMap::new(),
                 jobs_by_board: HashMap::new(),
                 progress_selected_camera: None,
@@ -2247,6 +2277,21 @@ impl StudioWindow {
             });
         }
 
+        for (button, view) in [
+            (&self.insights.retry, TopView::Insights),
+            (&self.research.retry, TopView::Research),
+        ] {
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    if view == TopView::Insights {
+                        s.refresh_insights();
+                    } else {
+                        s.refresh_research();
+                    }
+                }
+            });
+        }
         // Insights window selector: 24h / 7d
         {
             let weak = Rc::downgrade(self);
@@ -2660,7 +2705,8 @@ impl StudioWindow {
             st.research_by_board.clear();
             st.research_selected = None;
             st.research_reports.clear();
-            st.research_report_errors.clear();
+            st.connection.advance();
+            st.research_batch.advance();
             st.labs_by_board.clear();
             st.jobs_by_board.clear();
             st.lab_run_error = None;
@@ -2679,6 +2725,8 @@ impl StudioWindow {
         *self.last_rendered_research_doc.borrow_mut() = None;
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
+        self.render_insights_page();
+        self.render_research_page();
         self.api_banner.show(None);
         self.director.terminal.disconnect();
         self.director.shell.disconnect();
@@ -2707,6 +2755,7 @@ impl StudioWindow {
             self.root_stack.set_visible_child_name("setup");
             return;
         };
+        let connection = self.state.borrow().connection.clone();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
 
@@ -2729,6 +2778,9 @@ impl StudioWindow {
                 .await;
 
             let Some(s) = weak.upgrade() else { return };
+            if !s.state.borrow().connection.matches(&connection) {
+                return;
+            }
             match res {
                 Ok(Ok((info, boards, states))) => {
                     if let Some(info) = info {
@@ -2963,12 +3015,19 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_insights(self: &Rc<Self>) {
-        let (api, scope, key, hours) = {
-            let st = self.state.borrow();
+        let (api, scope, key, hours, request) = {
+            let mut st = self.state.borrow_mut();
             let Some(api) = st.api.clone() else { return };
             let scope = st.selected_project_filter;
             let hours = st.insights_hours;
-            (api, scope, (scope.unwrap_or(0), hours), hours)
+            let key = (scope.unwrap_or(0), hours);
+            let request = st
+                .insights_by_board
+                .entry(key)
+                .or_default()
+                .request
+                .advance();
+            (api, scope, key, hours, request)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -2977,26 +3036,32 @@ impl StudioWindow {
                 .spawn(async move { api.insights(scope, hours).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok(Ok(resp)) = res {
-                let still_current = {
-                    let st = s.state.borrow();
-                    st.selected_project_filter.unwrap_or(0) == key.0 && st.insights_hours == hours
-                };
-                if still_current {
-                    s.state.borrow_mut().insights_by_board.insert(key, resp);
-                    s.render_insights_page();
-                }
+            let result = res.unwrap_or_else(|e| Err(e.to_string()));
+            let accepted = s
+                .state
+                .borrow_mut()
+                .insights_by_board
+                .get_mut(&key)
+                .is_some_and(|load| load.finish(&request, result, report_time));
+            if accepted {
+                s.render_insights_page();
             }
         });
     }
 
     pub(super) fn refresh_research(self: &Rc<Self>) {
-        let (api, board_ids) = {
-            let st = self.state.borrow();
+        let (api, board_ids, batch) = {
+            let mut st = self.state.borrow_mut();
             let Some(api) = st.api.clone() else { return };
-            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
-            let ids: Vec<i64> = projects.iter().map(|b| b.id).collect();
-            (api, ids)
+            let ids: Vec<_> = project_boards_for(&st.boards, st.director_board.as_ref())
+                .iter()
+                .map(|b| b.id)
+                .collect();
+            let batch = st.research_batch.advance();
+            for &id in &ids {
+                st.research_by_board.entry(id).or_default().request = batch.clone();
+            }
+            (api, ids, batch)
         };
         if board_ids.is_empty() {
             self.render_research_page();
@@ -3005,40 +3070,38 @@ impl StudioWindow {
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
-            let res = tokio
-                .spawn(async move {
-                    let mut lists = Vec::new();
-                    for bid in board_ids {
-                        if let Ok(reports) = api.list_research(bid).await {
-                            lists.push((bid, reports));
-                        }
-                    }
-                    lists
-                })
-                .await;
+            let mut lists = Vec::new();
+            for bid in board_ids {
+                let api = api.clone();
+                let result = tokio
+                    .spawn(async move { api.list_research(bid).await })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                let Some(s) = weak.upgrade() else { return };
+                if !s.state.borrow().research_batch.matches(&batch) {
+                    return;
+                }
+                lists.push((bid, result, report_time()));
+            }
             let Some(s) = weak.upgrade() else { return };
-            if let Ok(lists) = res {
-                {
-                    let mut st = s.state.borrow_mut();
-                    for (bid, reports) in lists {
-                        st.research_by_board.insert(bid, reports);
+            {
+                let mut st = s.state.borrow_mut();
+                for (bid, result, time) in lists {
+                    if let Some(load) = st.research_by_board.get_mut(&bid) {
+                        load.finish(&batch, result, || time);
                     }
                 }
-                s.render_research_page();
-                let active = s.state.borrow().research_selected.clone();
-                if let Some((bid, slug)) = active {
-                    s.refresh_research_report(bid, slug);
-                }
+            }
+            s.render_research_page();
+            let active = s.state.borrow().research_selected.clone();
+            if let Some((bid, slug)) = active {
+                s.refresh_research_report(bid, slug);
             }
         });
     }
 
     pub(super) fn select_research_report(self: &Rc<Self>, key: (i64, String)) {
-        {
-            let mut st = self.state.borrow_mut();
-            st.research_selected = Some(key.clone());
-            st.research_report_errors.remove(&key);
-        }
+        self.state.borrow_mut().research_selected = Some(key.clone());
         self.render_research_page();
         self.refresh_research_report(key.0, key.1);
     }
@@ -3048,6 +3111,14 @@ impl StudioWindow {
             return;
         };
         let key = (board_id, slug.clone());
+        let request = self
+            .state
+            .borrow_mut()
+            .research_reports
+            .entry(key.clone())
+            .or_default()
+            .request
+            .advance();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
@@ -3055,24 +3126,13 @@ impl StudioWindow {
                 .spawn(async move { api.research_report(board_id, &slug).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            let active = match res {
-                Ok(Ok(report)) => {
-                    let mut st = s.state.borrow_mut();
-                    st.research_report_errors.remove(&key);
-                    st.research_reports.insert(key.clone(), report);
-                    st.research_selected.as_ref() == Some(&key)
-                }
-                Ok(Err(err)) => {
-                    let mut st = s.state.borrow_mut();
-                    st.research_report_errors.insert(key.clone(), err);
-                    st.research_selected.as_ref() == Some(&key)
-                }
-                Err(err) => {
-                    let mut st = s.state.borrow_mut();
-                    st.research_report_errors
-                        .insert(key.clone(), err.to_string());
-                    st.research_selected.as_ref() == Some(&key)
-                }
+            let result = res.unwrap_or_else(|e| Err(e.to_string()));
+            let active = {
+                let mut st = s.state.borrow_mut();
+                st.research_reports
+                    .get_mut(&key)
+                    .is_some_and(|load| load.finish(&request, result, report_time))
+                    && st.research_selected.as_ref() == Some(&key)
             };
             if active {
                 s.render_research_page();

@@ -17,6 +17,7 @@ pub const DEFAULT_INSIGHTS_HOURS: i64 = 7 * 24;
 
 pub struct InsightsWidgets {
     pub root: gtk4::Stack,
+    pub retry: gtk4::Button,
     pub window_dropdown: gtk4::DropDown,
     pub sections_box: gtk4::Box,
 }
@@ -210,6 +211,7 @@ pub fn build_insights_page() -> InsightsWidgets {
     root.set_visible_child_name("empty");
 
     InsightsWidgets {
+        retry: gtk4::Button::new(),
         root,
         window_dropdown,
         sections_box,
@@ -221,7 +223,7 @@ impl StudioWindow {
         if self.state.borrow().top_view != TopView::Insights {
             return;
         }
-        let (key, hours, accent, response) = {
+        let (key, hours, accent, response, warning) = {
             let st = self.state.borrow();
             let hours = st.insights_hours;
             let key = (st.selected_project_filter.unwrap_or(0), hours);
@@ -229,9 +231,13 @@ impl StudioWindow {
                 key,
                 hours,
                 st.config.accent,
-                st.insights_by_board.get(&key).cloned(),
+                st.insights_by_board.get(&key).and_then(|l| l.value.clone()),
+                st.insights_by_board
+                    .get(&key)
+                    .and_then(|l| l.warning("Insights")),
             )
         };
+        super::show_report_warning(&self.insights.retry, warning.into_iter().collect());
         let Some(resp) = response.filter(|r| r.window.hours == hours) else {
             self.insights.root.set_visible_child_name("empty");
             *self.last_rendered_insights.borrow_mut() = None;
