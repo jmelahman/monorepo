@@ -1,9 +1,9 @@
-"""Builds /Game/Climb/L_Hero from make_climb.py's output: the climb's hero stretch, a kilometre of
-mountain road on a wooded flank. 2 km of landscape at a metre a sample, painted and grassed with
-the island's ground material, the road, guard rail on the drop side, beech and spruce, and
-the ride up and back down as the level's ride track.
+"""Builds /Game/Climb/L_Hero from the archived alpine climb's output: the climb's hero stretch, a
+kilometre of mountain road on a wooded flank. 2 km of landscape at a metre a sample, painted and
+grassed with the island's ground material, the road, guard rail on the drop side, beech and
+spruce, and the ride up and back down as the level's ride track.
 
-Run after make_climb.py and megascans.py:
+Run after the archived climb generator and megascans.py:
     OC_EDITOR=1 bash scripts/ue_run.sh climb_world.py climb_world.log
 
 OC_STAGE picks what to build, so a change rebuilds only its part:
@@ -11,7 +11,7 @@ OC_STAGE picks what to build, so a change rebuilds only its part:
   ground then dress, as two runs, is the safer way to a whole build);
 - ground: the ground and road materials and the landscape in a fresh level, nothing on it;
 - dress: the saved level's road, rails, trees and ride track, cleared and placed again from
-  make_climb.py's output. The ground and its materials are kept, so it runs in minutes:
+  the climb plan's output. The ground and its materials are kept, so it runs in minutes:
     OC_STAGE=dress OC_EDITOR=1 bash scripts/ue_run.sh climb_world.py climb_dress.log
 - stills: only the stills, from the saved level;
 - feet: no level, only each tree mesh's trunk foot logged (tree_foot), to check the packs.
@@ -580,7 +580,7 @@ def road_points():
 
 
 def sea_level():
-    """info.json's sea_cm: set for a biome with a sea (make_climb.py's SHAPES), else None."""
+    """info.json's sea_cm: set for a biome with a sea (the climb preset's SHAPES), else None."""
     with open(f"{SRC}/info.json") as f:
         return json.load(f).get("sea_cm")
 
@@ -723,7 +723,7 @@ def far_material():
 
 
 def far(material):
-    """The world plan around the window (make_climb.far_horizon), as Nanite meshes."""
+    """The world plan around the window (the climb plan's far_horizon), as Nanite meshes."""
     count = 0
     for name in far_files():
         task = unreal.AssetImportTask()
@@ -971,7 +971,7 @@ ROAD_WARM = (1.03, 1.0, 0.86)
 LINE_WHITE = (0.62, 0.61, 0.57)
 # A kept road's paint, fresh: whiter, not the scan's pure white (0.8 linear is still bright).
 LINE_FRESH = (0.72, 0.72, 0.7)
-# The road material's default half width, m: the climb's bike path (make_climb.py's ROAD_HALF).
+# The road material's default half width, m: the climb's bike path (the climb plan's ROAD_HALF).
 ROAD_HALF = 1.5
 
 

@@ -1,9 +1,10 @@
 """Builds /Game/Coast/L_Coast: a bike path through a small Japanese town, across the rice paddies,
 into the jungle, and out along a cliff road above the sea under the mountains.
 
-The geography is coast_layout's; the meshes come from coast_assets.py (Poly Haven models, terrain
-tiles, sea) and from make_paths.py and make_houses.py (path, poles, houses, furniture), which this
-imports first if they aren't in the project yet. Everything is placed from fixed seeds.
+The geography is coast_layout's; the meshes come from the archived coast asset builder (Poly Haven
+models, terrain tiles, sea) and from the archived path builder and make_houses.py (path, poles,
+houses, furniture), which this imports first if they aren't in the project yet. Everything is
+placed from fixed seeds.
 
 Settings:
     OC_SUN       "elevation,azimuth" degrees (default 34,-62: mid-afternoon, from the south-west)
@@ -485,9 +486,9 @@ def build_materials():
     m["SugiBark"] = tinted("M_SugiBark", "dark_wooden_planks", 120, 3.0)
     # The gorge village.
     m["Gravel"] = textured("M_Gravel", "gravel_ground_01", 120, (0.33, 0.32, 0.30), wet_rough=0.5)
-    # On the bank's own UVs (one per 2 m from make_paths, so 80 here is a 160 cm repeat): a top-down
-    # world projection smears a battered wall into vertical streaks, and wet it reads as black
-    # glass.
+    # On the bank's own UVs (one per 2 m from the old path builder, so 80 here is a 160 cm repeat):
+    # a top-down world projection smears a battered wall into vertical streaks, and wet it reads as
+    # black glass.
     m["Ishigaki"] = textured(
         "M_Ishigaki",
         "japanese_stone_wall",
@@ -1019,7 +1020,7 @@ def sky():
         except Exception as exc:
             log(f"clouds: {prop}: {exc}")
     # Denser, more eroded than the engine's thin default, so cumulus shade themselves
-    # (cloud_swap.py).
+    # (the archived cloud swap).
     density, e1, e2, coverage = (
         float(x) for x in (os.environ.get("OC_CLOUD") or "0.03,0.25,0.12,-0.2").split(",")
     )

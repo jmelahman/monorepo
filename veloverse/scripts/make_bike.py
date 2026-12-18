@@ -10,7 +10,7 @@ Writes to OUT (OC_BIKE_OUT, default /workspace/ue/world_gen/rider):
 
 The numbers are a 56 cm endurance road bike: 73.5 degree seat and 73 degree head angles, 99 cm
 of wheelbase, 700x28 tyres, a 42 cm drop bar on a 10 cm stem. Parts are glTF materials, which
-import as named slots; import_bike.py paints them.
+import as named slots; the archived bike importer paints them.
 
 Run: uv run -q --no-project --with numpy --with matplotlib python -I scripts/make_bike.py
 """

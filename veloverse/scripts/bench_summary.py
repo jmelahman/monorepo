@@ -1,6 +1,6 @@
-"""Summarises bench.sh's and pkg_bench.sh's CSVs: frame, game, render and GPU times after a
-warm-up, as mean and percentiles. --table prints one Markdown row per CSV instead, with the
-hitches (frames over twice the median, and over 100 ms).
+"""Summarises pkg_bench.sh's and the archived bench script's CSVs: frame, game, render and GPU
+times after a warm-up, as mean and percentiles. --table prints one Markdown row per CSV instead,
+with the hitches (frames over twice the median, and over 100 ms).
 Usage: python3 bench_summary.py out/bench/*.csv [--skip=300] [--table]"""
 
 import csv

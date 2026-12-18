@@ -1,7 +1,7 @@
 """Unreal-side helpers for the coast ride's builders: textures, materials, actors, instancing.
 
-Load it with importlib from a sibling script (see coast_assets.py); the scripts folder can't go
-on sys.path because its inspect.py shadows the stdlib's.
+Load it with importlib from a sibling script (see the archived coast builder); the scripts folder
+can't go on sys.path because its inspect.py shadows the stdlib's.
 """
 
 import os

@@ -553,8 +553,9 @@ def stale_maps(src, assets=MAP_ASSETS):
 
 
 def cmd_build_level(ns):
-    """The whole level from world_gen/climb (run make_climb.py first): each stage on a freshly
-    restarted editor, since the ground stage deletes L_Hero and the dress stage loads it."""
+    """The whole level from world_gen/climb (run the archived climb generator first): each stage on
+    a freshly restarted editor, since the ground stage deletes L_Hero and the dress stage loads
+    it."""
     if ns.only and ns.stage != "dress":
         # The ground stage starts a fresh level: everything --only leaves out would be lost.
         print("--only needs --stage dress", file=sys.stderr)

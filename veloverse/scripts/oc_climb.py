@@ -1302,7 +1302,7 @@ BLADE_INSTANCES = {"blade": ("MI_Blade", {}), "heath": ("MI_Heath", HEATH_LOOK)}
 
 
 def _biome():
-    """The biome the generator last wrote (make_climb.py's OC_BIOME), and its preset laid over
+    """The biome the generator last wrote (the climb plan's OC_BIOME), and its preset laid over
     the tables above: see biomes.py."""
     here = os.path.dirname(os.path.abspath(__file__))
     spec = importlib.util.spec_from_file_location("biomes", os.path.join(here, "biomes.py"))

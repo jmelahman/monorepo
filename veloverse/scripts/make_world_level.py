@@ -1,14 +1,14 @@
 """The golden ride: the whole world plan as one level, with its roads carved in.
 
 The plan (OC_PLAN) is make_chain.py's hub and islands: its world.json gives the size, and its
-weights.npz the biome weights. (make_world.py's single island, the plan before 12 Nov, is in
-scripts/archive and no longer builds here.) This lays the plan out for Unreal at 4065 samples a
+weights.npz the biome weights. (The old single-island plan before 12 Nov is archived and no
+longer builds here.) This lays the plan out for Unreal at 4065 samples a
 side (32 x 32 landscape components): 7 m a sample for the 28 km chain. The plan's
 roads are carved in as a bike path, except where they cross the sea on a bridge. They come from
 road_network (since 27 Nov): each road of make_chain's graph is meshed once, from junction to
 junction, and each junction is one planar pad with curbs that its rides cross on smooth
 connectors, so no two rides' roads overlap at a junction.
-The output has make_climb.py's layout, so climb_world.py and oc_climb.py build it as
+The output has the climb plan's layout, so climb_world.py and oc_climb.py build it as
 /Game/World/L_World:
 
     uv run -q --no-project --with numpy --with scipy --with pillow --with shapely python -I \

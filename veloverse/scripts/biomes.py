@@ -3,7 +3,7 @@ it, per biome. No Unreal here, so the generator and the tests can read it too.
 
 One level slot (L_Hero) holds one biome at a time. To switch:
 
-    OC_BIOME=desert <generator> scripts/make_climb.py     (writes "biome" into info.json)
+    OC_BIOME=desert <generator>                            (writes "biome" into info.json)
     oc.py restart && oc.py rebuild-ground && oc.py restart && oc.py build-level && oc.py look ...
 
 `oc_climb.py` reads the biome from info.json when it loads and lays the preset over its own
@@ -41,7 +41,7 @@ MUD = (0.42, 0.31, 0.19)
 
 PRESETS = {
     "alpine": {},
-    # Farmland and lanes: the alpine tables on a generator shape with open fields (make_climb).
+    # Farmland and lanes: the alpine tables on a generator shape with open fields.
     "meadow": {},
     "desert": {
         # Sand is several times brighter than the alpine greens the standard look is exposed
@@ -176,7 +176,7 @@ PRESETS = {
         },
     },
 }
-# "POST" is not laid over a table: `scripts/oc_biome.sh` adds it to the look's `--post` keys.
+# "POST" is not laid over a table: the look setup adds it to the look's `--post` keys.
 # The whole world as one level (make_world_level.py, L_World): the alpine climb's layers for the
 # green ground, with the desert's sand on the Desert layer and the beaches on Sand. The look is
 # the alpine daylight (ev -2.6), so the sand is tinted darker than in the desert's own preset
