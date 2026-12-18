@@ -79,7 +79,7 @@ Returns one board, including its `staff` names.
 
 ### `GET /api/boards/{id}/state`
 
-Returns the board with all its columns, tickets, and sessions in one response. `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`.
+Returns the board with all its columns, tickets, and sessions in one response. `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`. If the board's `.board/board.json` sets `column_sort` for a column to `"newest-first"`, that column's tickets are ordered by their last move into the column, newest first, with tickets that have no move event after them, preserving their rank order; other columns keep rank order, and ticket files' `rank` values are unchanged.
 
 ### `POST /api/boards`
 

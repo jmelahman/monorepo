@@ -476,6 +476,7 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.sortTicketsForBoard(board, cols, tickets)
 	sessions, err := h.store.ListSessionsByBoard(r.Context(), id)
 	if err != nil {
 		h.httpError(w, err, 500)

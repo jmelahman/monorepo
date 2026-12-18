@@ -53,6 +53,21 @@ type Board struct {
 	// commits ahead of the base branch. Unset (nil) is on; false turns it
 	// off.
 	AutoColumns *bool `json:"auto_columns,omitempty"`
+	// ColumnSort sets presentation order per column, keyed by column name.
+	// ColumnSortNewestFirst lists a column's tickets by when each last moved
+	// into it, newest first, with tickets that have no move event after them
+	// in rank order. Absent keeps the board's rank order.
+	ColumnSort map[string]string `json:"column_sort,omitempty"`
+}
+
+// ColumnSortNewestFirst is the supported ColumnSort mode: a column shown
+// newest-moved-first, derived from ticket history.
+const ColumnSortNewestFirst = "newest-first"
+
+// NewestFirst reports whether column is configured newest-first in
+// ColumnSort.
+func (b *Board) NewestFirst(column string) bool {
+	return b != nil && b.ColumnSort[column] == ColumnSortNewestFirst
 }
 
 // AutoColumnsEnabled reports whether tickets move between columns on their
@@ -428,6 +443,14 @@ func (b *Board) validate(root string) error {
 	}
 	if err := uniqueNames("lane", b.Lanes); err != nil {
 		return err
+	}
+	for column, mode := range b.ColumnSort {
+		if !slices.Contains(b.Columns, column) {
+			return fmt.Errorf("column_sort %q is not a column", column)
+		}
+		if mode != ColumnSortNewestFirst {
+			return fmt.Errorf("column_sort %q mode %q is not %q", column, mode, ColumnSortNewestFirst)
+		}
 	}
 	if b.Director != nil {
 		if b.Director.Mode != "" {

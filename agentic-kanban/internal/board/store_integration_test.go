@@ -440,3 +440,44 @@ func TestInvalidSlugsRejectedBeforeFilesystemAccess(t *testing.T) {
 		t.Fatalf("outside.json exists after invalid slug operations: %v", err)
 	}
 }
+
+func TestColumnSortValidation(t *testing.T) {
+	s := newBoard(t)
+	if _, err := s.UpdateBoard(func(b *Board) error {
+		b.ColumnSort = map[string]string{"Done": ColumnSortNewestFirst}
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateBoard valid column_sort: %v", err)
+	}
+	reopened, err := Open(s.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb, err := reopened.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rb.NewestFirst("Done") || rb.NewestFirst("Backlog") {
+		t.Fatalf("NewestFirst modes = %v", rb.ColumnSort)
+	}
+
+	for _, bad := range []map[string]string{
+		{"Someday": ColumnSortNewestFirst},
+		{"Done": "oldest-first"},
+		{"Done": ""},
+	} {
+		if _, err := Init(t.TempDir(), Board{
+			Name:       "Bad",
+			Columns:    []string{"Backlog", "Done"},
+			ColumnSort: bad,
+		}); err == nil {
+			t.Fatalf("Init accepted invalid column_sort %v", bad)
+		}
+		if _, err := s.UpdateBoard(func(b *Board) error {
+			b.ColumnSort = bad
+			return nil
+		}); err == nil {
+			t.Fatalf("UpdateBoard accepted invalid column_sort %v", bad)
+		}
+	}
+}
