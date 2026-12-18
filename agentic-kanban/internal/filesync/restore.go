@@ -39,6 +39,13 @@ func Ensure(ctx context.Context, d *db.Store, b *db.Board) error {
 // database ticket needs writing back. Existing board.json, tickets and ticket
 // files are never removed or overwritten here.
 func ensureMirror(ctx context.Context, d *db.Store, b *db.Board, root string, known *board.Board) (*board.Store, bool, error) {
+	fi, err := os.Stat(root)
+	if err != nil {
+		return nil, false, err
+	}
+	if !fi.IsDir() {
+		return nil, false, fmt.Errorf("%s is not a directory", root)
+	}
 	boardMissing, ticketsMissing, err := missingParts(root)
 	if err != nil {
 		return nil, false, err
@@ -69,17 +76,25 @@ func ensureMirror(ctx context.Context, d *db.Store, b *db.Board, root string, kn
 		} else {
 			bb.Lanes = lanesFromTickets(root)
 		}
-		if _, err := board.Init(root, bb); err != nil {
+		_, err = board.Init(root, bb)
+		if err != nil && bb.Director != nil {
 			// A known director may name brief files that went with the deleted
-			// directory; retry with the metadata the board can always rebuild.
+			// directory; keep its budgets and conventions, dropping only staff.
+			d := *bb.Director
+			d.Staff = nil
+			bb.Director = &d
+			_, err = board.Init(root, bb)
+		}
+		if err != nil {
 			bb.Director = nil
+			_, err = board.Init(root, bb)
+		}
+		if err != nil {
+			// Even recovered lanes may be stale; columns and name come from
+			// the database and are enough to restore the mirror.
+			bb.Lanes = nil
 			if _, err := board.Init(root, bb); err != nil {
-				// Even recovered lanes may be stale; columns and name come from
-				// the database and are enough to restore the mirror.
-				bb.Lanes = nil
-				if _, err := board.Init(root, bb); err != nil {
-					return nil, false, fmt.Errorf("restore %s: %w", filepath.Join(root, board.Dir), err)
-				}
+				return nil, false, fmt.Errorf("restore %s: %w", filepath.Join(root, board.Dir), err)
 			}
 		}
 	} else if ticketsMissing {

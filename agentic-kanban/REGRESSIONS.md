@@ -100,10 +100,15 @@ is internal and kept out of the published `docs/` site.
   missing parts from the database; never let an empty directory delete
   database tickets or let a rebuilt `board.json` drop columns. Preserve known
   lanes when restoring `board.json`.
-- The server restores a missing mirror in `filesync.ensureFiles` and in the
-  API's `boardFiles`, so `kanban files list`/`show` can recover through the
-  server. `kanban files init` must check the server board for its root first
-  and refuse instead of writing an empty board over a database board.
+- The server restores a missing mirror in `filesync.ensureFiles` and, for API
+  file routes, through `Syncer.Ensure` while holding `fb.mu` so a concurrent
+  sync can't read a half-restored directory as deleted tickets; it reuses the
+  last valid `board.json` metadata and resets the ticket snapshot. File routes
+  never create a missing repo/project root.
+- `kanban files list`/`show` recover through the server. `kanban files init`
+  must check the server board for its root first (including with only a server
+  URL configured) and fail closed if that lookup fails, rather than writing an
+  empty board over a database board.
 - Recreated `.board/` directories have new inodes: `board.Store.Watch` re-adds
   the directories when they come back, or later edits stop syncing.
 

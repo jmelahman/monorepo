@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -158,23 +160,46 @@ func TestFilesCLIRecoversMissingMirrorFromServerDatabase(t *testing.T) {
 		t.Fatalf("show = %+v", shown)
 	}
 
-	// init must not create an empty board over the database one.
-	if err := os.RemoveAll(filepath.Join(env.RepoPath, board.Dir)); err != nil {
-		t.Fatal(err)
+	// init must not create an empty board over the database one, with session
+	// env or with only the server URL configured for a standalone invocation.
+	for _, boardID := range []string{strconv.FormatInt(b.ID, 10), ""} {
+		t.Setenv("KANBAN_BOARD_ID", boardID)
+		if err := os.RemoveAll(filepath.Join(env.RepoPath, board.Dir)); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runFiles(t, env.RepoPath, "init", "--name", "Empty"); err == nil {
+			t.Fatalf("init over a database board succeeded (KANBAN_BOARD_ID=%q):\n%s", boardID, out)
+		}
+		active, err := env.Store.ListTickets(ctx, b.ID)
+		if err != nil || len(active) != 1 || active[0].Slug != "durable-ticket" {
+			t.Fatalf("database tickets after init = %+v, %v; want durable-ticket", active, err)
+		}
+		restored, err := board.Open(env.RepoPath)
+		if err != nil {
+			t.Fatalf("mirror not restored after refused init: %v", err)
+		}
+		if got, err := restored.Get("durable-ticket"); err != nil || got.Title != "Durable ticket" {
+			t.Fatalf("restored ticket = %+v, %v", got, err)
+		}
 	}
-	if out, err := runFiles(t, env.RepoPath, "init", "--name", "Empty"); err == nil {
-		t.Fatalf("init over a database board succeeded:\n%s", out)
+}
+
+// With a server configured but unreachable, files init fails closed instead of
+// creating an empty mirror over a database board.
+func TestFilesCLIInitFailsClosedWhenServerUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // connection refused from now on
+	root := t.TempDir()
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_API_URL", srv.URL)
+	t.Setenv("KANBAN_BOARD_ID", "7")
+	t.Setenv("KANBAN_SESSION_ID", "")
+	t.Setenv("KANBAN_PROJECT_BOARDS", "")
+	if out, err := runFiles(t, root, "init", "--name", "Empty"); err == nil {
+		t.Fatalf("init succeeded with unreachable server:\n%s", out)
 	}
-	active, err := env.Store.ListTickets(ctx, b.ID)
-	if err != nil || len(active) != 1 || active[0].Slug != "durable-ticket" {
-		t.Fatalf("database tickets after init = %+v, %v; want durable-ticket", active, err)
-	}
-	restored, err := board.Open(env.RepoPath)
-	if err != nil {
-		t.Fatalf("mirror not restored after refused init: %v", err)
-	}
-	if got, err := restored.Get("durable-ticket"); err != nil || got.Title != "Durable ticket" {
-		t.Fatalf("restored ticket = %+v, %v", got, err)
+	if _, err := os.Stat(filepath.Join(root, board.Dir)); err == nil {
+		t.Fatal("init created .board despite an unreachable configured server")
 	}
 }
 

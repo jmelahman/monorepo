@@ -605,6 +605,7 @@ Every `files` command takes these flags:
 | Flag     | Default                                     | Description |
 | -------- | ------------------------------------------- | ----------- |
 | `--root` | the nearest directory up from here with `.board/board.json` | Project root that holds `.board/`. |
+| `--server` | `$KANBAN_URL`, else `$KANBAN_API_URL`     | Server to check for an existing board during `files init`, or to restore/read a missing `.board/` mirror through. |
 | `--as`   | `$KANBAN_ACTOR`, else `$USER`               | Who's making the change, for the ticket's history and a note's author. |
 | `--json` | `false`                                     | Print JSON: the ticket for commands that change one, `{tickets, problems}` for `list`, the board for `init`. |
 
@@ -622,7 +623,7 @@ Outside a session, and for `files new`, `move`, `ask` and pinned notes too, they
 kanban files init --name <name> [--columns a,b,c] [--lanes a,b]
 ```
 
-Creates `.board/board.json` in the current directory, or in `--root`. If the directory belongs to a board already stored on the server, `files init` refuses and restores the missing mirror from the database instead of creating an empty board.
+Creates `.board/board.json` in the current directory, or in `--root`. If the directory belongs to a board already stored on the server (found via `--server`, `$KANBAN_URL` or `$KANBAN_API_URL`, even without `$KANBAN_BOARD_ID`), `files init` refuses and restores the missing mirror from the database instead of creating an empty board; if a configured server is unreachable it fails instead of falling back to an empty local board.
 
 | Flag        | Default                                  | Description |
 | ----------- | ---------------------------------------- | ----------- |

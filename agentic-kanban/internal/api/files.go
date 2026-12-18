@@ -32,6 +32,14 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 	if root == "" {
 		return nil, http.StatusNotFound, fmt.Errorf("board %d keeps no files", b.ID)
 	}
+	if fi, err := os.Stat(root); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, http.StatusNotFound, fmt.Errorf("board %d files root %s does not exist", b.ID, root)
+		}
+		return nil, http.StatusInternalServerError, err
+	} else if !fi.IsDir() {
+		return nil, http.StatusNotFound, fmt.Errorf("board %d files root %s is not a directory", b.ID, root)
+	}
 	fs, err := board.Open(root)
 	if err == nil {
 		missing, merr := board.Missing(root)
@@ -44,7 +52,12 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 	} else if !errors.Is(err, board.ErrNoBoard) {
 		return nil, http.StatusNotFound, err
 	}
-	if err := filesync.Ensure(r.Context(), h.store, b); err != nil {
+	if h.syncer != nil {
+		err = h.syncer.Ensure(r.Context(), b.ID)
+	} else {
+		err = filesync.Ensure(r.Context(), h.store, b)
+	}
+	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
 	if fs, err = board.Open(root); err != nil {

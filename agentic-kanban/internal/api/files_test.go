@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -107,6 +108,22 @@ func TestInboxBoardWithoutFiles(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	if got := decodeJSON[[]map[string]any](t, resp); len(got) != 0 {
 		t.Fatalf("inbox = %v, want []", got)
+	}
+}
+
+// A board whose repo/project directory is not on this machine still answers
+// file routes with 404; restoring a missing mirror must not create the tree.
+func TestFileRoutesDoNotCreateMissingRoot(t *testing.T) {
+	e := newEnv(t)
+	root := filepath.Join(t.TempDir(), "absent", "project")
+	b := &db.Board{Name: "Absent", Slug: "absent", RepoPath: root, BaseBranch: "main"}
+	if err := e.store.CreateBoard(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/files", b.ID)), http.StatusNotFound)
+	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/research", b.ID)), http.StatusNotFound)
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file route created missing root %s: %v", root, err)
 	}
 }
 

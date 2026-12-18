@@ -22,6 +22,7 @@ import (
 // filesOpts are the flags every files subcommand shares.
 type filesOpts struct {
 	root, actor string
+	serverURL   string
 	asJSON      bool
 }
 
@@ -185,42 +186,100 @@ func (o *filesOpts) serverBoard(ctx context.Context) (*client.Client, int64, boo
 	return nil, 0, false
 }
 
-// serverBoardForRoot is the server board whose root is root, among this
-// session's own board and project boards.
-func (o *filesOpts) serverBoardForRoot(ctx context.Context, root string) (*client.Client, int64, bool) {
-	c, own, ok := sessionServer()
-	if !ok {
-		return nil, 0, false
+// configuredServerURL is the server to check for an existing board: --server
+// when passed, else $KANBAN_URL or $KANBAN_API_URL. It is empty for a purely
+// offline run. Unlike the other files commands, init's lookup does not require
+// $KANBAN_BOARD_ID, so a standalone invocation still finds a database board by
+// its project root.
+func (o *filesOpts) configuredServerURL() string {
+	if o.serverURL != "" {
+		return o.serverURL
 	}
-	want, err := filepath.Abs(root)
-	if err != nil {
-		return nil, 0, false
+	if v := os.Getenv("KANBAN_URL"); v != "" {
+		return v
 	}
-	ids := map[int64]bool{own: true}
+	return os.Getenv("KANBAN_API_URL")
+}
+
+func (o *filesOpts) restrictedBoardIDs() map[int64]bool {
+	ids := map[int64]bool{}
+	if own, err := strconv.ParseInt(os.Getenv("KANBAN_BOARD_ID"), 10, 64); err == nil && own != 0 {
+		ids[own] = true
+	}
 	for p := range strings.SplitSeq(os.Getenv("KANBAN_PROJECT_BOARDS"), ",") {
 		if id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil {
 			ids[id] = true
 		}
 	}
+	return ids
+}
+
+// serverBoardForRoot is the server board whose root is root, among the
+// session's own board and project boards when those are configured, or any
+// ordinary board for a standalone lookup. It returns an error when a server
+// URL is configured but the lookup fails, so callers that must not create an
+// empty mirror can fail closed.
+func (o *filesOpts) serverBoardForRoot(ctx context.Context, root string) (c *client.Client, id int64, ok bool, err error) {
+	base := o.configuredServerURL()
+	if base == "" {
+		return nil, 0, false, nil
+	}
+	want, err := filepath.Abs(root)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	c = client.New(base, nil)
+	ids := o.restrictedBoardIDs()
+	var restrict map[int64]bool
+	if len(ids) > 0 {
+		restrict = ids
+	}
 	boards, err := c.ListBoards(ctx)
 	if err != nil {
-		return nil, 0, false
+		return nil, 0, false, err
 	}
 	for _, b := range boards {
-		if ids[b.ID] && b.Kind == "" && b.RepoPath != "" &&
-			samePath(filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir)), want) {
-			return c, b.ID, true
+		if b.Kind != "" || b.RepoPath == "" || (restrict != nil && !restrict[b.ID]) {
+			continue
+		}
+		if samePath(filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir)), want) {
+			return c, b.ID, true, nil
 		}
 	}
-	return nil, 0, false
+	return nil, 0, false, nil
+}
+
+// readServerBoard is the server and board for a read fallback when the local
+// mirror is missing. It accepts the session's own board, or finds the board by
+// the local root when only a server URL is configured.
+func (o *filesOpts) readServerBoard(ctx context.Context) (*client.Client, int64, bool, error) {
+	if c, id, ok := o.serverBoard(ctx); ok {
+		return c, id, true, nil
+	}
+	root := o.root
+	if root == "" {
+		if r, err := findBoardRoot(""); err == nil {
+			root = r
+		} else if dir, err := os.Getwd(); err == nil {
+			root = dir
+		}
+	}
+	if root == "" {
+		return nil, 0, false, nil
+	}
+	c, id, ok, err := o.serverBoardForRoot(ctx, root)
+	if err != nil {
+		return nil, 0, true, err
+	}
+	return c, id, ok, nil
 }
 
 // serverList reads the board's ticket list from the server, which restores a
 // missing mirror from the database first. ok is false without a server board.
 func (o *filesOpts) serverList(ctx context.Context, all bool) (tickets []ticketJSON, problems []board.Problem, ok bool, err error) {
-	c, id, ok := o.serverBoard(ctx)
-	if !ok {
-		return nil, nil, false, nil
+	c, id, ok, err := o.readServerBoard(ctx)
+	if !ok || err != nil {
+		return nil, nil, ok, err
 	}
 	raw, err := c.ListFileTickets(ctx, id, all)
 	if err != nil {
@@ -267,6 +326,7 @@ The files may also be edited directly; these commands only make the edits safe
 and record them in the ticket's history.`,
 	}
 	parent.PersistentFlags().StringVar(&o.root, "root", "", "project root holding .board/ (default: search upward from the current directory)")
+	parent.PersistentFlags().StringVar(&o.serverURL, "server", "", "server to check for an existing board or restore a missing mirror from (default: $KANBAN_URL or $KANBAN_API_URL)")
 	parent.PersistentFlags().StringVar(&o.actor, "as", defaultActor(), "who is making the change, for the history; $KANBAN_ACTOR or $USER when unset")
 	parent.PersistentFlags().BoolVar(&o.asJSON, "json", false, "print JSON")
 
@@ -295,9 +355,16 @@ func (o *filesOpts) initCmd() *cobra.Command {
 			}
 			// A board already in the server's database is the durable copy:
 			// never create an empty mirror here that the next sync would read
-			// as deleting every ticket.
-			if c, id, ok := o.serverBoardForRoot(cmd.Context(), r); ok {
-				_, _ = c.ListFileTickets(cmd.Context(), id, false)
+			// as deleting every ticket. With a server configured, a failed
+			// lookup fails closed instead of guessing there is no board.
+			c, id, ok, err := o.serverBoardForRoot(cmd.Context(), r)
+			if err != nil {
+				return fmt.Errorf("files init: cannot check the server for an existing board: %w", err)
+			}
+			if ok {
+				if _, restoreErr := c.ListFileTickets(cmd.Context(), id, false); restoreErr != nil {
+					return fmt.Errorf("files init: restore %s from the existing board: %w", filepath.Join(r, board.Dir), restoreErr)
+				}
 				return fmt.Errorf("board: %s already exists in the database; its .board/ mirror is restored from it", filepath.Join(r, board.Dir))
 			}
 			s, err := board.Init(r, board.Board{Name: name, Columns: columns, Lanes: lanes})
@@ -413,9 +480,15 @@ func (o *filesOpts) showCmd() *cobra.Command {
 			if !missing {
 				return err
 			}
-			c, id, ok := o.serverBoard(ctx)
+			c, id, ok, lookupErr := o.readServerBoard(ctx)
 			if !ok {
+				if lookupErr != nil {
+					return lookupErr
+				}
 				return err
+			}
+			if lookupErr != nil {
+				return lookupErr
 			}
 			raw, err := c.GetFileTicket(ctx, id, args[0])
 			if err != nil {

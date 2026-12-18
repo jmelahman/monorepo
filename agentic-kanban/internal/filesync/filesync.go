@@ -407,6 +407,37 @@ func fileState(fs *board.Store) (*side, map[string]bool, error) {
 	return f, broken, nil
 }
 
+// Ensure rewrites any missing part of a board's .board/ mirror from the
+// database while holding the board's sync lock, using the metadata last read
+// from a valid board.json. It is what the API calls before reading a file for
+// a board whose mirror may have been deleted, so a concurrent or queued Sync
+// can never mistake the restored directory for deleted tickets.
+func (s *Syncer) Ensure(ctx context.Context, boardID int64) error {
+	s.mu.Lock()
+	fb := s.boards[boardID]
+	s.mu.Unlock()
+	if fb == nil {
+		b, err := s.db.GetBoard(ctx, boardID)
+		if err != nil {
+			return err
+		}
+		return Ensure(ctx, s.db, b)
+	}
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	if fb.detached {
+		return nil
+	}
+	rebuilt, err := s.ensureFiles(ctx, fb)
+	if err != nil {
+		return err
+	}
+	if rebuilt {
+		return writeAllTickets(ctx, s.db, fb.store, fb.id)
+	}
+	return nil
+}
+
 // Sync carries each change since the last sync to the other side.
 func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 	s.mu.Lock()
@@ -421,7 +452,7 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 		return nil
 	}
 
-	if err := s.ensureFiles(ctx, fb); err != nil {
+	if _, err := s.ensureFiles(ctx, fb); err != nil {
 		return err
 	}
 	if err := s.syncColumns(ctx, fb); err != nil {
@@ -574,24 +605,24 @@ func (s *Syncer) report(fb *fileBoard) {
 // deletion: restoring tickets/ clears the snapshot so every database ticket is
 // written back out. The caller holds fb.mu.
 // See REGRESSIONS.md: "A missing `.board/` mirror is not a deletion"
-func (s *Syncer) ensureFiles(ctx context.Context, fb *fileBoard) error {
+func (s *Syncer) ensureFiles(ctx context.Context, fb *fileBoard) (rebuiltTickets bool, err error) {
 	missing, err := board.Missing(fb.store.Root())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !missing {
 		if b, err := fb.store.Board(); err == nil {
 			fb.known = &b
 		}
-		return nil
+		return false, nil
 	}
 	b, err := s.db.GetBoard(ctx, fb.id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	fs, rebuiltTickets, err := ensureMirror(ctx, s.db, b, fb.store.Root(), fb.known)
 	if err != nil {
-		return err
+		return false, err
 	}
 	fb.store = fs
 	if rebuiltTickets {
@@ -602,7 +633,7 @@ func (s *Syncer) ensureFiles(ctx context.Context, fb *fileBoard) error {
 		fb.known = &fbBoard
 	}
 	fb.dirty = true
-	return nil
+	return rebuiltTickets, nil
 }
 
 // syncColumns makes both sides have the same columns. A column only

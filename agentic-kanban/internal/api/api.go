@@ -105,6 +105,7 @@ func NewMux(d Deps) http.Handler {
 		sync:        d.Sync,
 		forgetBoard: d.ForgetBoard,
 		reboard:     d.Reboard,
+		syncer:      d.Syncer,
 	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {

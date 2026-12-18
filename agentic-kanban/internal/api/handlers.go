@@ -76,6 +76,7 @@ type handlers struct {
 	sync        func(ctx context.Context, boardID int64) error
 	forgetBoard func(ctx context.Context, boardID int64) error
 	reboard     func(ctx context.Context, board *db.Board) error
+	syncer      *filesync.Syncer
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
