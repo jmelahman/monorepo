@@ -1264,6 +1264,8 @@ pub struct InsightsWorkforce {
     #[serde(default)]
     pub worker_seconds: i64,
     #[serde(default)]
+    pub worker_seconds_per_day: BTreeMap<String, i64>,
+    #[serde(default)]
     pub worker_hours: f64,
     #[serde(default)]
     pub sessions_started: i64,
@@ -3010,6 +3012,7 @@ mod tests {
                                  "auto_review_changes_needed": 2, "auto_review_errors": 1,
                                  "auto_review_max_round": 3, "review_notes": 5},
                 "workforce": {"worker_seconds": 8100, "worker_hours": 2.25,
+                              "worker_seconds_per_day": {"2026-12-16": 3600, "2026-12-17": 4500},
                               "sessions_started": 8, "sessions_stopped": 6,
                               "harnesses": [
                                   {"id": "claude", "label": "Claude Code",
@@ -3050,6 +3053,10 @@ mod tests {
         assert_eq!(insights.quality_loop.auto_review_max_round, 3);
         assert_eq!(insights.quality_loop.review_notes, 5);
         assert_eq!(insights.workforce.worker_seconds, 8100);
+        assert_eq!(
+            insights.workforce.worker_seconds_per_day["2026-12-17"],
+            4500
+        );
         assert_eq!(insights.workforce.worker_hours, 2.25);
         assert_eq!(insights.workforce.harnesses[0].usage_text(), "1 / 2");
         assert_eq!(insights.workforce.harnesses[0].display_label(), "Claude");
@@ -3078,6 +3085,7 @@ mod tests {
         assert_eq!(sparse.spend.harnesses.len(), 0);
         assert_eq!(sparse.quality_loop.auto_review_rounds, 0);
         assert_eq!(sparse.workforce.worker_seconds, 0);
+        assert!(sparse.workforce.worker_seconds_per_day.is_empty());
         assert_eq!(sparse.reliability.error_tickets_filed, 0);
         assert_eq!(sparse.window.board_id, None);
     }

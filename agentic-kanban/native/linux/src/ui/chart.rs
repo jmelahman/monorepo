@@ -11,21 +11,32 @@ use gtk4::subclass::prelude::*;
 use gtk4::Snapshot;
 use std::cell::RefCell;
 
-/// Default height of an inline insights chart.
-pub const CHART_HEIGHT: i32 = 140;
+/// Default height of a vertical insights chart.
+pub const CHART_HEIGHT: i32 = 190;
 
 const BACKGROUND_RGB: (f64, f64, f64) = (0.0, 0.0, 0.0);
 const GRID_RGB: (f64, f64, f64) = (0.149, 0.149, 0.149);
+const TRACK_RGB: (f64, f64, f64) = (0.086, 0.086, 0.086);
 const DIM_TEXT_RGB: (f64, f64, f64) = (0.541, 0.541, 0.576);
 const TITLE_TEXT_RGB: (f64, f64, f64) = (0.631, 0.631, 0.667);
 const VALUE_TEXT_RGB: (f64, f64, f64) = (1.0, 1.0, 1.0);
+const WARNING_RGB: (f64, f64, f64) = (0.984, 0.749, 0.141);
+const ERROR_RGB: (f64, f64, f64) = (0.973, 0.443, 0.443);
 
-const LEFT_GUTTER: f64 = 36.0;
+const LEFT_GUTTER: f64 = 40.0;
 const RIGHT_PADDING: f64 = 8.0;
-const TOP_PADDING: f64 = 36.0;
-const BOTTOM_PADDING: f64 = 20.0;
+const TOP_PADDING: f64 = 28.0;
+const BOTTOM_PADDING: f64 = 12.0;
 const DATE_LABEL_SLOT_WIDTH: f64 = 68.0;
 const DATE_LABEL_GAP: f64 = 8.0;
+
+const HORIZONTAL_TOP_PADDING: f64 = 26.0;
+const HORIZONTAL_BOTTOM_PADDING: f64 = 0.0;
+const HORIZONTAL_ROW_HEIGHT: f64 = 24.0;
+const HORIZONTAL_MIN_HEIGHT: i32 = 54;
+const HORIZONTAL_VALUE_WIDTH: f64 = 64.0;
+
+const STACKED_HEIGHT: i32 = 76;
 
 /// Text alignment for snapshot text nodes.
 enum TextAlign {
@@ -34,11 +45,33 @@ enum TextAlign {
     Right,
 }
 
+/// How a [`BarChart`] lays out its data: day columns, labelled rows, or a
+/// single stacked proportion bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ChartMode {
+    #[default]
+    Vertical,
+    Horizontal,
+    Stacked,
+}
+
+/// How numeric chart values are rendered beside bars and axes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ChartValueFormat {
+    #[default]
+    Count,
+    SecondsAsHours,
+}
+
 #[derive(Clone, PartialEq)]
 struct ChartState {
     title: String,
     data: Vec<(String, i64)>,
     accent_rgb: (f64, f64, f64),
+    mode: ChartMode,
+    scale_max: Option<i64>,
+    value_labels: Vec<String>,
+    value_format: ChartValueFormat,
 }
 
 impl Default for ChartState {
@@ -47,6 +80,10 @@ impl Default for ChartState {
             title: String::new(),
             data: Vec::new(),
             accent_rgb: Accent::default().rgb(),
+            mode: ChartMode::Vertical,
+            scale_max: None,
+            value_labels: Vec::new(),
+            value_format: ChartValueFormat::Count,
         }
     }
 }
@@ -78,9 +115,16 @@ mod imp {
 
     impl WidgetImpl for BarChartInner {
         fn measure(&self, orientation: gtk4::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            let state = self.state.borrow();
+            let chart_height = match state.mode {
+                ChartMode::Vertical => CHART_HEIGHT,
+                ChartMode::Horizontal => horizontal_height(state.data.len()),
+                ChartMode::Stacked => STACKED_HEIGHT,
+            };
+            drop(state);
             match orientation {
                 gtk4::Orientation::Horizontal => (0, 360, -1, -1),
-                gtk4::Orientation::Vertical => (CHART_HEIGHT, CHART_HEIGHT, -1, -1),
+                gtk4::Orientation::Vertical => (chart_height, chart_height, -1, -1),
                 _ => (0, 0, -1, -1),
             }
         }
@@ -96,7 +140,9 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// Reusable bar chart widget: a flat-black canvas with accent bars.
+    /// Reusable bar chart widget: a flat-black canvas with accent bars,
+    /// supporting vertical day columns, horizontal labelled rows, and a
+    /// stacked outcome bar.
     pub struct BarChart(ObjectSubclass<imp::BarChartInner>)
         @extends gtk4::Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
@@ -127,8 +173,77 @@ impl BarChart {
         let mut state = self.imp().state.borrow_mut();
         state.title = title.to_string();
         state.data = data.to_vec();
+        state.mode = ChartMode::Vertical;
+        state.scale_max = None;
+        state.value_labels.clear();
+        state.value_format = ChartValueFormat::Count;
         drop(state);
         self.queue_draw();
+    }
+
+    /// Sets a horizontal chart of labelled rows → values.
+    pub fn set_horizontal_chart(&self, title: &str, data: &[(String, i64)]) {
+        let mut state = self.imp().state.borrow_mut();
+        state.title = title.to_string();
+        state.data = data.to_vec();
+        state.mode = ChartMode::Horizontal;
+        state.scale_max = None;
+        state.value_labels.clear();
+        state.value_format = ChartValueFormat::Count;
+        drop(state);
+        self.queue_draw();
+    }
+
+    /// Sets a single proportion bar with one coloured segment per data entry.
+    pub fn set_stacked_chart(&self, title: &str, data: &[(String, i64)]) {
+        let mut state = self.imp().state.borrow_mut();
+        state.title = title.to_string();
+        state.data = data.to_vec();
+        state.mode = ChartMode::Stacked;
+        state.scale_max = None;
+        state.value_labels.clear();
+        state.value_format = ChartValueFormat::Count;
+        drop(state);
+        self.queue_draw();
+    }
+
+    /// Overrides the horizontal chart's full-bar maximum (e.g. 100 for %).
+    pub fn set_scale_max(&self, max: Option<i64>) {
+        let mut state = self.imp().state.borrow_mut();
+        state.scale_max = max;
+        drop(state);
+        self.queue_draw();
+    }
+
+    /// Replaces the default numeric row labels in a horizontal chart.
+    pub fn set_value_labels(&self, labels: &[String]) {
+        let mut state = self.imp().state.borrow_mut();
+        state.value_labels = labels.to_vec();
+        drop(state);
+        self.queue_draw();
+    }
+
+    /// Selects how vertical-chart values are formatted (counts or hours).
+    pub fn set_value_format(&self, format: ChartValueFormat) {
+        let mut state = self.imp().state.borrow_mut();
+        state.value_format = format;
+        drop(state);
+        self.queue_draw();
+    }
+}
+
+/// Formats a chart value according to the selected display format.
+pub fn format_chart_value(value: i64, format: ChartValueFormat) -> String {
+    match format {
+        ChartValueFormat::Count => value.to_string(),
+        ChartValueFormat::SecondsAsHours => {
+            let hours = value as f64 / 3600.0;
+            if (hours - hours.round()).abs() < 0.05 {
+                format!("{hours:.0}h")
+            } else {
+                format!("{hours:.1}h")
+            }
+        }
     }
 }
 
@@ -153,12 +268,26 @@ pub fn tallest_index(data: &[(String, i64)]) -> Option<usize> {
     data.iter().position(|(_, value)| (*value).max(0) == max)
 }
 
-/// Scales `value` against `max` into a bar height, clamped to `plot_height`.
+/// Scales `value` against `max` into a bar height or length, clamped to the
+/// available plot extent.
 pub fn bar_height(value: i64, max: i64, plot_height: f64) -> f64 {
     if value <= 0 || max <= 0 || plot_height <= 0.0 {
         return 0.0;
     }
     (value as f64 / max as f64 * plot_height).clamp(0.0, plot_height)
+}
+
+/// Height in pixels for a horizontal chart with `rows` labelled rows.
+pub fn horizontal_height(rows: usize) -> i32 {
+    let needed = HORIZONTAL_TOP_PADDING
+        + rows.max(1) as f64 * HORIZONTAL_ROW_HEIGHT
+        + HORIZONTAL_BOTTOM_PADDING;
+    (needed.ceil() as i32).max(HORIZONTAL_MIN_HEIGHT)
+}
+
+/// Total of the positive entries in `data`.
+pub fn positive_total(data: &[(String, i64)]) -> i64 {
+    data.iter().map(|(_, value)| (*value).max(0)).sum()
 }
 
 /// Minimum index step between drawn date labels so adjacent labels keep at
@@ -224,6 +353,14 @@ fn draw_chart(widget: &BarChart, snapshot: &Snapshot, width: f64, height: f64, s
         );
     }
 
+    match state.mode {
+        ChartMode::Vertical => draw_vertical_chart(widget, snapshot, w, h, state),
+        ChartMode::Horizontal => draw_horizontal_chart(widget, snapshot, w, h, state),
+        ChartMode::Stacked => draw_stacked_chart(widget, snapshot, w, h, state),
+    }
+}
+
+fn draw_vertical_chart(widget: &BarChart, snapshot: &Snapshot, w: f64, h: f64, state: &ChartState) {
     let Some(max) = max_value(&state.data) else {
         draw_text(
             widget,
@@ -254,7 +391,7 @@ fn draw_chart(widget: &BarChart, snapshot: &Snapshot, width: f64, height: f64, s
         widget,
         snapshot,
         ((plot_left - 6.0).max(2.0), plot_top),
-        &max.to_string(),
+        &format_chart_value(max, state.value_format),
         11.0,
         DIM_TEXT_RGB,
         TextAlign::Right,
@@ -262,7 +399,7 @@ fn draw_chart(widget: &BarChart, snapshot: &Snapshot, width: f64, height: f64, s
 
     let count = state.data.len();
     let slot = plot_width / count as f64;
-    let bar_width = (slot * 0.68).clamp(2.0, 28.0).min(slot.max(1.0));
+    let bar_width = (slot * 0.68).clamp(2.0, 96.0).min(slot.max(1.0));
     let bar_color = rgba(state.accent_rgb);
 
     for (index, (_, value)) in state.data.iter().enumerate() {
@@ -282,7 +419,7 @@ fn draw_chart(widget: &BarChart, snapshot: &Snapshot, width: f64, height: f64, s
             widget,
             snapshot,
             (center, (plot_top - 16.0).max(18.0)),
-            &max.to_string(),
+            &format_chart_value(max, state.value_format),
             11.0,
             VALUE_TEXT_RGB,
             TextAlign::Center,
@@ -303,12 +440,144 @@ fn draw_chart(widget: &BarChart, snapshot: &Snapshot, width: f64, height: f64, s
         draw_text(
             widget,
             snapshot,
-            (center, (h - 17.0).max(plot_bottom + 1.0)),
+            (center, (h - 16.0).max(plot_bottom + 1.0)),
             label,
             10.0,
             DIM_TEXT_RGB,
             TextAlign::Center,
         );
+    }
+}
+
+fn draw_horizontal_chart(
+    widget: &BarChart,
+    snapshot: &Snapshot,
+    w: f64,
+    h: f64,
+    state: &ChartState,
+) {
+    let Some(data_max) = max_value(&state.data) else {
+        draw_text(
+            widget,
+            snapshot,
+            (8.0, 24.0),
+            "no usage recorded",
+            12.0,
+            DIM_TEXT_RGB,
+            TextAlign::Left,
+        );
+        return;
+    };
+    let max = state
+        .scale_max
+        .filter(|m| *m > 0)
+        .unwrap_or(data_max)
+        .max(data_max);
+
+    let plot_left = (w * 0.30).clamp(96.0, 200.0).min((w * 0.55).max(60.0));
+    let plot_right = (w - HORIZONTAL_VALUE_WIDTH).max(plot_left + 20.0);
+    let plot_width = (plot_right - plot_left).max(1.0);
+    let plot_top = HORIZONTAL_TOP_PADDING.min((h * 0.4).max(0.0));
+    let plot_bottom = (h - HORIZONTAL_BOTTOM_PADDING).max(plot_top + 1.0);
+    let row_height = (plot_bottom - plot_top) / state.data.len().max(1) as f64;
+    let bar_thickness = (row_height * 0.58).clamp(4.0, 18.0);
+    let bar_color = rgba(state.accent_rgb);
+    let track_color = rgba(TRACK_RGB);
+
+    for (index, (label, value)) in state.data.iter().enumerate() {
+        let row_top = plot_top + index as f64 * row_height;
+        let center = row_top + row_height / 2.0;
+        let text_y = center - 6.5;
+
+        draw_text(
+            widget,
+            snapshot,
+            (8.0, text_y),
+            label,
+            11.0,
+            TITLE_TEXT_RGB,
+            TextAlign::Left,
+        );
+
+        let bar_y = center - bar_thickness / 2.0;
+        append_rect(
+            snapshot,
+            plot_left,
+            bar_y,
+            plot_width,
+            bar_thickness,
+            track_color,
+        );
+        let length = bar_height(*value, max, plot_width);
+        append_rect(snapshot, plot_left, bar_y, length, bar_thickness, bar_color);
+
+        let value_text = state
+            .value_labels
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| value.to_string());
+        draw_text(
+            widget,
+            snapshot,
+            (w - 8.0, text_y),
+            &value_text,
+            11.0,
+            VALUE_TEXT_RGB,
+            TextAlign::Right,
+        );
+    }
+}
+
+fn draw_stacked_chart(widget: &BarChart, snapshot: &Snapshot, w: f64, _h: f64, state: &ChartState) {
+    let total = positive_total(&state.data);
+    if total <= 0 {
+        draw_text(
+            widget,
+            snapshot,
+            (8.0, 26.0),
+            "no outcomes in window",
+            12.0,
+            DIM_TEXT_RGB,
+            TextAlign::Left,
+        );
+        return;
+    }
+
+    let plot_left = 8.0;
+    let plot_right = (w - RIGHT_PADDING).max(plot_left + 1.0);
+    let plot_width = (plot_right - plot_left).max(1.0);
+    let bar_top = 26.0;
+    let bar_height_px = 18.0;
+    let colors = [state.accent_rgb, WARNING_RGB, ERROR_RGB];
+
+    let mut x = plot_left;
+    for (index, (_, value)) in state.data.iter().enumerate() {
+        let segment = bar_height(*value, total, plot_width);
+        if segment <= 0.0 {
+            continue;
+        }
+        let color = colors.get(index).copied().unwrap_or(state.accent_rgb);
+        append_rect(snapshot, x, bar_top, segment, bar_height_px, rgba(color));
+        x += segment;
+    }
+
+    // Legend row: coloured swatch, label, and count for each outcome.
+    let legend_y = bar_top + bar_height_px + 12.0;
+    let mut legend_x = plot_left;
+    for (index, (label, value)) in state.data.iter().enumerate() {
+        let color = colors.get(index).copied().unwrap_or(state.accent_rgb);
+        append_rect(snapshot, legend_x, legend_y + 3.0, 8.0, 8.0, rgba(color));
+        let text = format!("{} {}", label, (*value).max(0));
+        draw_text(
+            widget,
+            snapshot,
+            (legend_x + 12.0, legend_y),
+            &text,
+            11.0,
+            DIM_TEXT_RGB,
+            TextAlign::Left,
+        );
+        legend_x += 12.0 + text.chars().count() as f64 * 7.0 + 18.0;
     }
 }
 
@@ -395,6 +664,28 @@ mod tests {
         let zeros = vec![("2026-12-16".to_string(), 0), ("2026-12-17".to_string(), 0)];
         assert_eq!(max_value(&zeros), None);
         assert_eq!(tallest_index(&zeros), None);
+        assert_eq!(positive_total(&zeros), 0);
         assert_eq!(bar_height(0, 0, 80.0), 0.0);
+    }
+
+    #[test]
+    fn horizontal_height_and_stacked_total() {
+        assert_eq!(horizontal_height(1), HORIZONTAL_MIN_HEIGHT);
+        assert!(horizontal_height(4) > HORIZONTAL_MIN_HEIGHT);
+        let data = vec![
+            ("LGTM".to_string(), 5),
+            ("Changes".to_string(), 2),
+            ("Errors".to_string(), -1),
+        ];
+        assert_eq!(positive_total(&data), 7);
+        assert_eq!(
+            format_chart_value(7200, ChartValueFormat::SecondsAsHours),
+            "2h"
+        );
+        assert_eq!(
+            format_chart_value(9000, ChartValueFormat::SecondsAsHours),
+            "2.5h"
+        );
+        assert_eq!(format_chart_value(3, ChartValueFormat::Count), "3");
     }
 }

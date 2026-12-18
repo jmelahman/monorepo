@@ -37,7 +37,7 @@ use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
-use insights::{build_insights_page, InsightsWidgets};
+use insights::{build_insights_page, InsightsWidgets, DEFAULT_INSIGHTS_HOURS};
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressWidgets};
@@ -774,7 +774,7 @@ impl StudioWindow {
                 board_states: HashMap::new(),
                 progress_by_board: HashMap::new(),
                 insights_by_board: HashMap::new(),
-                insights_hours: 24,
+                insights_hours: DEFAULT_INSIGHTS_HOURS,
                 research_by_board: HashMap::new(),
                 research_selected: None,
                 research_reports: HashMap::new(),
