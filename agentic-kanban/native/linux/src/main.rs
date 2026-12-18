@@ -84,6 +84,7 @@ fn parse_initial_view() -> ui::TopView {
         Some("progress") => ui::TopView::Progress,
         Some("labs") => ui::TopView::Labs,
         Some("insights") => ui::TopView::Insights,
+        Some("research") => ui::TopView::Research,
         _ => ui::TopView::Board,
     }
 }

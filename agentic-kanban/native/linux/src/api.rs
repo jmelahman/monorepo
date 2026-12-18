@@ -1550,6 +1550,32 @@ pub struct LabParam {
     pub default: Option<serde_json::Value>,
 }
 
+/// One report in `GET /api/boards/{id}/research`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ResearchReportSummary {
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub bytes: i64,
+}
+
+/// One report from `GET /api/boards/{id}/research/{slug}`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ResearchReport {
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub markdown: String,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Lab {
     pub name: String,
@@ -2040,6 +2066,29 @@ impl ApiClient {
             return Ok(Vec::new());
         }
         Self::parse_json(resp).await
+    }
+
+    pub async fn list_research(&self, board_id: i64) -> Result<Vec<ResearchReportSummary>, String> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/api/boards/{board_id}/research")))
+            .send()
+            .await
+            .map_err(|e| format!("list research: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Self::parse_json(resp).await
+    }
+
+    pub async fn research_report(
+        &self,
+        board_id: i64,
+        slug: &str,
+    ) -> Result<ResearchReport, String> {
+        let encoded: String = url::form_urlencoded::byte_serialize(slug.as_bytes()).collect();
+        self.get_json(&format!("/api/boards/{board_id}/research/{encoded}"))
+            .await
     }
 
     pub async fn list_board_jobs(&self, board_id: i64) -> Result<Vec<Job>, String> {
@@ -3025,6 +3074,41 @@ mod tests {
         assert_eq!(sparse.workforce.worker_seconds, 0);
         assert_eq!(sparse.reliability.error_tickets_filed, 0);
         assert_eq!(sparse.window.board_id, None);
+    }
+
+    #[test]
+    fn research_types_parse() {
+        let list: Vec<ResearchReportSummary> = serde_json::from_str(
+            r#"[
+                {"slug": "rendering-approach", "title": "Rendering approach",
+                 "updated_at": "2026-12-17T10:00:00Z", "bytes": 2048},
+                {"slug": "physics-engine"}
+            ]"#,
+        )
+        .expect("parse research list");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].slug, "rendering-approach");
+        assert_eq!(list[0].title, "Rendering approach");
+        assert_eq!(list[0].updated_at, "2026-12-17T10:00:00Z");
+        assert_eq!(list[0].bytes, 2048);
+        assert_eq!(list[1].slug, "physics-engine");
+        assert_eq!(list[1].title, "");
+        assert_eq!(list[1].bytes, 0);
+
+        let report: ResearchReport = serde_json::from_str(
+            r##"{"slug": "rendering-approach", "title": "Rendering approach",
+                "updated_at": "2026-12-17T10:00:00Z",
+                "markdown": "# Rendering approach\n\n## Question\nWhich one?"}"##,
+        )
+        .expect("parse research report");
+        assert_eq!(report.slug, "rendering-approach");
+        assert_eq!(report.title, "Rendering approach");
+        assert_eq!(report.updated_at, "2026-12-17T10:00:00Z");
+        assert!(report.markdown.contains("## Question"));
+
+        let sparse: ResearchReport = serde_json::from_str("{}").expect("parse empty report");
+        assert_eq!(sparse.slug, "");
+        assert_eq!(sparse.markdown, "");
     }
 
     #[test]

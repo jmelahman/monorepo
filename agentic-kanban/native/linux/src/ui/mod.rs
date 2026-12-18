@@ -7,6 +7,7 @@ mod insights;
 mod labs;
 mod overview;
 mod progress;
+mod research;
 mod terminal_prefs;
 mod ticket;
 mod usage_rings;
@@ -15,8 +16,8 @@ mod widgets;
 use crate::api::{
     activity_label, api_version_banner, format_duration, run_sse_stream, worker_duration_seconds,
     ApiClient, Board, BoardState, DirectorStatus, FileTicket, HarnessUsage, InboxItem,
-    InsightsResponse, Job, Lab, PRDetail, ProgressStill, QueueSummary, SessionDiff,
-    SseNotification, TaskRun, UsageResponse, UsageWorker,
+    InsightsResponse, Job, Lab, PRDetail, ProgressStill, QueueSummary, ResearchReport,
+    ResearchReportSummary, SessionDiff, SseNotification, TaskRun, UsageResponse, UsageWorker,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
 use crate::protocol::{director_boards, pick_director_board, project_boards_for};
@@ -39,6 +40,7 @@ use insights::{build_insights_page, InsightsWidgets};
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressWidgets};
+use research::{build_research_page, ResearchWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -353,6 +355,7 @@ pub enum TopView {
     Progress,
     Labs,
     Insights,
+    Research,
 }
 
 pub(super) struct AppState {
@@ -364,6 +367,9 @@ pub(super) struct AppState {
     pub progress_by_board: HashMap<i64, Vec<ProgressStill>>,
     pub insights_by_board: HashMap<(i64, i64), InsightsResponse>,
     pub insights_hours: i64,
+    pub research_by_board: HashMap<i64, Vec<ResearchReportSummary>>,
+    pub research_selected: Option<(i64, String)>,
+    pub research_reports: HashMap<(i64, String), ResearchReport>,
     pub labs_by_board: HashMap<i64, Vec<Lab>>,
     pub jobs_by_board: HashMap<i64, Vec<Job>>,
     pub progress_selected_camera: Option<String>,
@@ -406,6 +412,7 @@ pub struct StudioWindow {
     tab_progress_btn: gtk4::Button,
     tab_labs_btn: gtk4::Button,
     tab_insights_btn: gtk4::Button,
+    tab_research_btn: gtk4::Button,
     view_toggle: gtk4::Box,
     view_board_btn: gtk4::Button,
     view_ticket_btn: gtk4::Button,
@@ -452,6 +459,7 @@ pub struct StudioWindow {
     progress: ProgressWidgets,
     labs: LabsWidgets,
     insights: InsightsWidgets,
+    research: ResearchWidgets,
     /// Paned height the divider was last placed for; a position change at
     /// the same height is a user drag, one at a new height is a resize.
     director_paned_height: Cell<i32>,
@@ -482,6 +490,8 @@ pub struct StudioWindow {
     updating_progress_scrubber: RefCell<bool>,
     last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
     last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
+    last_rendered_research_list: RefCell<Option<(bool, Vec<research::ResearchListItemKey>)>>,
+    last_rendered_research_doc: RefCell<Option<(i64, String, Option<ResearchReport>)>>,
     last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
     last_rendered_lab_params: RefCell<Option<(i64, String)>>,
     image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
@@ -512,14 +522,17 @@ impl StudioWindow {
             .css_classes(["top-bar"])
             .build();
 
-        let (nav_box, [tab_board_btn, tab_progress_btn, tab_labs_btn, tab_insights_btn]) =
-            underline_tabs(["STUDIO", "PROGRESS", "LABS", "INSIGHTS"]);
+        let (
+            nav_box,
+            [tab_board_btn, tab_progress_btn, tab_labs_btn, tab_insights_btn, tab_research_btn],
+        ) = underline_tabs(["STUDIO", "PROGRESS", "LABS", "INSIGHTS", "RESEARCH"]);
         set_active(
             &[
                 tab_board_btn.clone(),
                 tab_progress_btn.clone(),
                 tab_labs_btn.clone(),
                 tab_insights_btn.clone(),
+                tab_research_btn.clone(),
             ],
             Some(0),
         );
@@ -697,6 +710,7 @@ impl StudioWindow {
         let progress = build_progress_page();
         let labs = build_labs_page();
         let insights = build_insights_page();
+        let research = build_research_page();
 
         let view_stack = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::None)
@@ -709,6 +723,7 @@ impl StudioWindow {
         view_stack.add_named(&progress.root, Some("progress"));
         view_stack.add_named(&labs.root, Some("labs"));
         view_stack.add_named(&insights.root, Some("insights"));
+        view_stack.add_named(&research.root, Some("research"));
         view_stack.set_visible_child_name("board");
 
         root_stack.add_named(&view_stack, Some("studio"));
@@ -756,6 +771,9 @@ impl StudioWindow {
                 progress_by_board: HashMap::new(),
                 insights_by_board: HashMap::new(),
                 insights_hours: 24,
+                research_by_board: HashMap::new(),
+                research_selected: None,
+                research_reports: HashMap::new(),
                 labs_by_board: HashMap::new(),
                 jobs_by_board: HashMap::new(),
                 progress_selected_camera: None,
@@ -788,6 +806,7 @@ impl StudioWindow {
             tab_progress_btn,
             tab_labs_btn,
             tab_insights_btn,
+            tab_research_btn,
             view_toggle,
             view_board_btn,
             view_ticket_btn,
@@ -822,6 +841,7 @@ impl StudioWindow {
             progress,
             labs,
             insights,
+            research,
             director_paned_height: Cell::new(0),
             director_height_applying: Cell::new(false),
             director_height_save: RefCell::new(None),
@@ -845,6 +865,8 @@ impl StudioWindow {
             updating_progress_scrubber: RefCell::new(false),
             last_rendered_progress_thumbs: RefCell::new(None),
             last_rendered_insights: RefCell::new(None),
+            last_rendered_research_list: RefCell::new(None),
+            last_rendered_research_doc: RefCell::new(None),
             last_rendered_labs_list: RefCell::new(None),
             last_rendered_lab_params: RefCell::new(None),
             image_cache: RefCell::new(HashMap::new()),
@@ -938,12 +960,14 @@ impl StudioWindow {
                 self.tab_progress_btn.clone(),
                 self.tab_labs_btn.clone(),
                 self.tab_insights_btn.clone(),
+                self.tab_research_btn.clone(),
             ],
             match view {
                 TopView::Board => Some(0),
                 TopView::Progress => Some(1),
                 TopView::Labs => Some(2),
                 TopView::Insights => Some(3),
+                TopView::Research => Some(4),
             },
         );
         let name = match view {
@@ -951,6 +975,7 @@ impl StudioWindow {
             TopView::Progress => "progress",
             TopView::Labs => "labs",
             TopView::Insights => "insights",
+            TopView::Research => "research",
         };
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
@@ -967,6 +992,10 @@ impl StudioWindow {
             TopView::Insights => {
                 self.render_insights_page();
                 self.refresh_insights();
+            }
+            TopView::Research => {
+                self.render_research_page();
+                self.refresh_research();
             }
             TopView::Board => {
                 self.render_tickets_list();
@@ -1237,8 +1266,12 @@ impl StudioWindow {
         self.render_progress_page();
         self.render_labs_page();
         self.render_insights_page();
+        self.render_research_page();
         if self.state.borrow().top_view == TopView::Insights {
             self.refresh_insights();
+        }
+        if self.state.borrow().top_view == TopView::Research {
+            self.refresh_research();
         }
         self.refresh_director_and_inbox();
     }
@@ -1945,6 +1978,7 @@ impl StudioWindow {
             (&self.tab_progress_btn, TopView::Progress),
             (&self.tab_labs_btn, TopView::Labs),
             (&self.tab_insights_btn, TopView::Insights),
+            (&self.tab_research_btn, TopView::Research),
         ] {
             let weak = Rc::downgrade(self);
             btn.connect_clicked(move |_| {
@@ -2618,6 +2652,9 @@ impl StudioWindow {
             st.sse_board_ids.clear();
             st.progress_by_board.clear();
             st.insights_by_board.clear();
+            st.research_by_board.clear();
+            st.research_selected = None;
+            st.research_reports.clear();
             st.labs_by_board.clear();
             st.jobs_by_board.clear();
             st.lab_run_error = None;
@@ -2632,6 +2669,8 @@ impl StudioWindow {
         *self.last_rendered_ticket_info.borrow_mut() = None;
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
         *self.last_rendered_insights.borrow_mut() = None;
+        *self.last_rendered_research_list.borrow_mut() = None;
+        *self.last_rendered_research_doc.borrow_mut() = None;
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
         self.api_banner.show(None);
@@ -2706,6 +2745,7 @@ impl StudioWindow {
                     s.refresh_director_and_inbox();
                     s.refresh_progress_and_labs();
                     s.refresh_insights();
+                    s.refresh_research();
                     s.sync_ticket_view(false);
                 }
                 Ok(Err(err)) => {
@@ -2939,6 +2979,81 @@ impl StudioWindow {
                 if still_current {
                     s.state.borrow_mut().insights_by_board.insert(key, resp);
                     s.render_insights_page();
+                }
+            }
+        });
+    }
+
+    pub(super) fn refresh_research(self: &Rc<Self>) {
+        let (api, board_ids) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let ids: Vec<i64> = projects.iter().map(|b| b.id).collect();
+            (api, ids)
+        };
+        if board_ids.is_empty() {
+            self.render_research_page();
+            return;
+        }
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move {
+                    let mut lists = Vec::new();
+                    for bid in board_ids {
+                        if let Ok(reports) = api.list_research(bid).await {
+                            lists.push((bid, reports));
+                        }
+                    }
+                    lists
+                })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok(lists) = res {
+                {
+                    let mut st = s.state.borrow_mut();
+                    st.research_by_board.clear();
+                    for (bid, reports) in lists {
+                        st.research_by_board.insert(bid, reports);
+                    }
+                }
+                s.render_research_page();
+                let active = s.state.borrow().research_selected.clone();
+                if let Some((bid, slug)) = active {
+                    s.refresh_research_report(bid, slug);
+                }
+            }
+        });
+    }
+
+    pub(super) fn select_research_report(self: &Rc<Self>, key: (i64, String)) {
+        self.state.borrow_mut().research_selected = Some(key.clone());
+        self.render_research_page();
+        self.refresh_research_report(key.0, key.1);
+    }
+
+    pub(super) fn refresh_research_report(self: &Rc<Self>, board_id: i64, slug: String) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        let key = (board_id, slug.clone());
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.research_report(board_id, &slug).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok(Ok(report)) = res {
+                let active = {
+                    let mut st = s.state.borrow_mut();
+                    st.research_reports.insert(key.clone(), report);
+                    st.research_selected.as_ref() == Some(&key)
+                };
+                if active {
+                    s.render_research_page();
                 }
             }
         });
