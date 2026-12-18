@@ -114,6 +114,106 @@ func TestClaudeScreenCacheRoundTrip(t *testing.T) {
 	}
 }
 
+func TestParseOpencodeScreenFooter(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want []OpencodeLimit
+	}{
+		{
+			name: "clean",
+			text: "1h 21% · 7d 20% · 30d 10%\n",
+			want: []OpencodeLimit{
+				{Kind: "session", Percent: 21},
+				{Kind: "weekly", Percent: 20},
+				{Kind: "monthly", Percent: 10},
+			},
+		},
+		{
+			name: "spaced and label variants",
+			text: "1 hr   21 %  ·\n7 days 20% · 30 DAYS 10.5%",
+			want: []OpencodeLimit{
+				{Kind: "session", Percent: 21},
+				{Kind: "weekly", Percent: 20},
+				{Kind: "monthly", Percent: 10.5},
+			},
+		},
+		{
+			name: "dirty terminal",
+			text: "\x1b[?2026h\x1b[24;46H\x1b[38;2;80;80;80m1h 21%\x1b[0m" +
+				"\x1b[24;54H·\x1b[24;58H\x1b[38;2;80;80;80m7d 20%\x1b[0m" +
+				"\x1b[24;66H·\x1b[24;70H\x1b[38;2;200;0;0m30d 10%\x1b[0m",
+			want: []OpencodeLimit{
+				{Kind: "session", Percent: 21},
+				{Kind: "weekly", Percent: 20},
+				{Kind: "monthly", Percent: 10},
+			},
+		},
+		{
+			name: "absent",
+			text: "Ask anything\n> \n",
+		},
+		{
+			name: "garbage",
+			text: "10h 5% · 1h % · 7d 20 · 30d no% · 1d 50%",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseOpencodeScreen(tc.text)
+			if len(got) != len(tc.want) {
+				t.Fatalf("ParseOpencodeScreen(%q) = %+v, want %+v", tc.text, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("ParseOpencodeScreen(%q) = %+v, want %+v", tc.text, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestMergeOpencodeScreenAndCacheRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage-opencode-screen.json")
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	limits := ParseOpencodeScreen("1h 21% · 7d 20% · 30d 10%")
+	merged := MergeOpencodeScreen(nil, limits, now)
+	if merged.Source != "opencode-screen" ||
+		merged.SessionPercent == nil || *merged.SessionPercent != 21 ||
+		merged.WeeklyPercent == nil || *merged.WeeklyPercent != 20 {
+		t.Fatalf("merged = %+v", merged)
+	}
+	if merged.LastSeenAt == nil || !merged.LastSeenAt.Equal(now) || merged.LastSeenAt.Location() != time.UTC {
+		t.Fatalf("last seen = %v, want %v UTC", merged.LastSeenAt, now)
+	}
+	if err := WriteOpencodeScreenCache(path, merged); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadOpencodeScreenCache(path)
+	if got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 20 ||
+		got.SessionPercent == nil || *got.SessionPercent != 21 || got.Source != "opencode-screen" {
+		t.Fatalf("cache = %+v", got)
+	}
+	if got.LastSeenAt == nil || !got.LastSeenAt.Equal(now) {
+		t.Fatalf("cached last seen = %v, want %v", got.LastSeenAt, now)
+	}
+
+	// A partial reading keeps the other cached window.
+	partial := MergeOpencodeScreen(got, []OpencodeLimit{{Kind: "weekly", Percent: 22}}, now.Add(time.Minute))
+	if partial.SessionPercent == nil || *partial.SessionPercent != 21 ||
+		partial.WeeklyPercent == nil || *partial.WeeklyPercent != 22 {
+		t.Fatalf("partial merge = %+v", partial)
+	}
+	// Unchanged reading leaves last_seen_at alone.
+	same := MergeOpencodeScreen(partial, []OpencodeLimit{
+		{Kind: "session", Percent: 21},
+		{Kind: "weekly", Percent: 22},
+	}, now.Add(2*time.Minute))
+	if same.LastSeenAt == nil || !same.LastSeenAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("unchanged merge bumped last seen to %v", same.LastSeenAt)
+	}
+}
+
 func TestParseOpencodeStats(t *testing.T) {
 	raw := []byte(`{
 	  "range": {"from": 1796882400000, "to": 1797467336875},

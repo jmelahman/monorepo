@@ -66,7 +66,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 	hasCap := map[string]bool{}
 	used := map[string]int{}
 	workers := []UsageWorker{}
-	var claudeScreens [][]byte
+	var claudeScreens, opencodeScreens [][]byte
 
 	for _, b := range boards {
 		limits := h.directorLimits(ctx, b.ID)
@@ -118,10 +118,8 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 				LastOutputAt:   info.LastOutputAt,
 			})
 			used[harnessID]++
-			if harnessID == "claude" && info.AgentRunning {
-				if raw, err := h.sessions.AgentScreen(s.ID); err == nil && len(raw) > 0 {
-					claudeScreens = append(claudeScreens, raw)
-				}
+			if info.AgentRunning {
+				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens)
 			}
 		}
 	}
@@ -142,7 +140,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 
 	home, _ := os.UserHomeDir()
 	claudePlan := h.claudePlan(home, claudeScreens, now)
-	opencodePlan := h.opencodePlan(ctx, home, now)
+	opencodePlan := h.opencodePlan(ctx, home, opencodeScreens, now)
 	agyPlan := h.agyPlan(home, now)
 
 	seen := map[string]bool{}
@@ -190,6 +188,21 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 		out.Workers = []UsageWorker{}
 	}
 	return out, nil
+}
+
+func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens *[][]byte) {
+	if harnessID != "claude" && harnessID != "opencode" {
+		return
+	}
+	raw, err := h.sessions.AgentScreen(sessionID)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	if harnessID == "claude" {
+		*claudeScreens = append(*claudeScreens, raw)
+		return
+	}
+	*opencodeScreens = append(*opencodeScreens, raw)
 }
 
 func harnessOrder(id string) int {
@@ -241,17 +254,64 @@ func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usa
 // opencodePlan prefers OpenCode's local SQLite history. When the database
 // can't be read — missing, locked, or a schema kanban doesn't know — it falls
 // back to running `opencode stats --days 7 --json` (resolved like any harness
-// binary) and parsing that; only both failing returns nil.
-func (h *handlers) opencodePlan(ctx context.Context, home string, now time.Time) *usage.PlanUsage {
+// binary) and parsing that. Subscription percentages are scraped from the
+// "1h N% · 7d M% · 30d K%" footer on running OpenCode worker screens and cached
+// under the data dir, so they survive the footer scrolling away or the worker
+// stopping; cost/tokens stay from the database (or stats fallback).
+func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+	var base *usage.PlanUsage
 	path := usage.OpencodeDBPath(home)
 	if plan, err := usage.ReadOpencodeDB(path, now, 7); err == nil {
-		return plan
+		base = plan
+	} else if bin, err := harness.ResolveBinary("opencode"); err == nil {
+		base = usage.RunOpencodeStats(ctx, bin, now, 7)
 	}
-	bin, err := harness.ResolveBinary("opencode")
-	if err != nil {
-		return nil
+
+	screenPlan := h.opencodeScreenPlan(screens, now)
+	if base == nil {
+		return screenPlan
 	}
-	return usage.RunOpencodeStats(ctx, bin, now, 7)
+	if screenPlan != nil {
+		if screenPlan.SessionPercent != nil {
+			v := *screenPlan.SessionPercent
+			base.SessionPercent = &v
+		}
+		if screenPlan.WeeklyPercent != nil {
+			v := *screenPlan.WeeklyPercent
+			base.WeeklyPercent = &v
+		}
+		if screenPlan.LastSeenAt != nil && (base.LastSeenAt == nil || screenPlan.LastSeenAt.After(*base.LastSeenAt)) {
+			t := *screenPlan.LastSeenAt
+			base.LastSeenAt = &t
+		}
+	}
+	return base
+}
+
+func (h *handlers) opencodeScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+	limits := make([]usage.OpencodeLimit, 0, len(screens)*3)
+	nowText := plainText
+	for _, raw := range screens {
+		limits = append(limits, usage.ParseOpencodeScreen(nowText(raw))...)
+	}
+	cachePath := ""
+	if h.config != nil && h.config.DataDir != "" {
+		cachePath = filepath.Join(h.config.DataDir, "usage-opencode-screen.json")
+	}
+	var existing *usage.PlanUsage
+	if cachePath != "" {
+		h.usageMu.Lock()
+		defer h.usageMu.Unlock()
+		existing = usage.ReadOpencodeScreenCache(cachePath)
+	}
+	if len(limits) > 0 {
+		merged, changed := usage.MergeOpencodeScreenTracked(existing, limits, now)
+		if changed && cachePath != "" {
+			_ = usage.WriteOpencodeScreenCache(cachePath, merged)
+		}
+		return merged
+	}
+	return existing
 }
 
 // agyPlan reads the token counts Antigravity records per conversation under

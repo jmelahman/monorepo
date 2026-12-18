@@ -341,6 +341,178 @@ func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
 	}
 }
 
+func TestUsageOpencodeScreenFallbackCachesLastSeen(t *testing.T) {
+	home := t.TempDir()
+	dataHome := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	// No opencode.db and no resolved opencode binary: the screen footer is
+	// the only local usage signal.
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	ctx := context.Background()
+	b := e.seedBoard("OpenCode Screen Usage")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name: "OpenCode Screen Usage", Columns: []string{"Doing"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tk := e.seedTicket(b, "OpenCode screen usage task")
+	sess := e.seedSession(tk)
+	m := e.sessions
+	m.SetDirect(true)
+	sb := &sandbox.Sandbox{ID: "usage-opencode-screen", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	script := `printf "1h 21%% · 7d 20%% · 30d 10%%\n"; sleep 30`
+	started, err := m.StartStandalone(sess.ID, sb, "opencode", []string{"bash", "-c", script}, e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v", started, err)
+	}
+	t.Cleanup(func() { m.StopAgent(context.Background(), sess.ID) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := m.AgentScreen(sess.ID)
+		if len(raw) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	resp := e.get("/api/usage")
+	var got api.UsageResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var op api.HarnessUsage
+	for _, h := range got.Harnesses {
+		if h.ID == "opencode" {
+			op = h
+		}
+	}
+	if op.Plan == nil || op.Plan.Source != "opencode-screen" ||
+		op.Plan.SessionPercent == nil || *op.Plan.SessionPercent != 21 ||
+		op.Plan.WeeklyPercent == nil || *op.Plan.WeeklyPercent != 20 {
+		t.Fatalf("opencode plan = %+v", op.Plan)
+	}
+	if op.Plan.LastSeenAt == nil {
+		t.Fatal("screen plan has no last_seen_at")
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "usage-opencode-screen.json")); err != nil {
+		t.Fatalf("screen cache not written: %v", err)
+	}
+
+	// Stop the worker: the cached last-seen percentages remain available.
+	m.StopAgent(ctx, sess.ID)
+	deadline = time.Now().Add(5 * time.Second)
+	for m.AgentRunning(sess.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("agent did not stop")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	resp = e.get("/api/usage")
+	got = api.UsageResponse{}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	for _, h := range got.Harnesses {
+		if h.ID == "opencode" && (h.Plan == nil || h.Plan.Source != "opencode-screen" ||
+			h.Plan.SessionPercent == nil || *h.Plan.SessionPercent != 21 ||
+			h.Plan.WeeklyPercent == nil || *h.Plan.WeeklyPercent != 20) {
+			t.Fatalf("opencode plan after stop = %+v", h.Plan)
+		}
+	}
+}
+
+func TestUsageOpencodeScreenOverlaysDBPlan(t *testing.T) {
+	home := t.TempDir()
+	dataHome := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	opencodeDir := filepath.Join(dataHome, "opencode")
+	if err := os.MkdirAll(opencodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	odb, err := sql.Open("sqlite", "file:"+filepath.Join(opencodeDir, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := odb.Exec(`CREATE TABLE session_v2 (
+		id text PRIMARY KEY, cost real DEFAULT 0 NOT NULL,
+		tokens_input integer DEFAULT 0 NOT NULL, tokens_output integer DEFAULT 0 NOT NULL,
+		tokens_reasoning integer DEFAULT 0 NOT NULL, tokens_cache_read integer DEFAULT 0 NOT NULL,
+		tokens_cache_write integer DEFAULT 0 NOT NULL,
+		time_created integer NOT NULL, time_updated integer NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := odb.Exec(`INSERT INTO session_v2 VALUES ('s1', 0, 123, 45, 6, 700, 0, ?, ?)`,
+		now.Add(-time.Hour).UnixMilli(), now.Add(-time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := odb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newEnv(t)
+	b := e.seedBoard("OpenCode DB Screen")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name: "OpenCode DB Screen", Columns: []string{"Doing"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tk := e.seedTicket(b, "OpenCode DB screen task")
+	sess := e.seedSession(tk)
+	m := e.sessions
+	m.SetDirect(true)
+	sb := &sandbox.Sandbox{ID: "usage-opencode-db-screen", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	script := `printf "~/repo:main  1h 21%% · 7d 20%% · 30d 10%%\n"; sleep 30`
+	started, err := m.StartStandalone(sess.ID, sb, "opencode", []string{"bash", "-c", script}, e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v", started, err)
+	}
+	t.Cleanup(func() { m.StopAgent(context.Background(), sess.ID) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := m.AgentScreen(sess.ID)
+		if len(raw) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	resp := e.get("/api/usage")
+	var got api.UsageResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var op api.HarnessUsage
+	for _, h := range got.Harnesses {
+		if h.ID == "opencode" {
+			op = h
+		}
+	}
+	if op.Plan == nil || op.Plan.Source != "opencode-db" ||
+		op.Plan.CostUSD == nil || *op.Plan.CostUSD != 0 ||
+		op.Plan.Tokens == nil || op.Plan.Tokens.Input != 123 ||
+		op.Plan.SessionPercent == nil || *op.Plan.SessionPercent != 21 ||
+		op.Plan.WeeklyPercent == nil || *op.Plan.WeeklyPercent != 20 {
+		t.Fatalf("opencode plan = %+v", op.Plan)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "usage-opencode-screen.json")); err != nil {
+		t.Fatalf("screen cache not written: %v", err)
+	}
+}
+
 // With no readable OpenCode database, the plan falls back to running the
 // resolved `opencode stats --days 7 --json` and parsing its output.
 func TestUsageOpencodeStatsFallbackRunsCLI(t *testing.T) {

@@ -67,6 +67,18 @@ cached for a minute, so an unreadable database can't turn every header poll
 into a subprocess. Only when both the database read and the CLI run fail is
 no plan shown.
 
+OpenCode's rolling subscription percentages come from the
+`1h N% · 7d M% · 30d K%` footer shown on running OpenCode worker screens (kanban
+does not read them from `opencode stats`). Kanban maps `1h` to
+`session_percent` and `7d` to `weekly_percent`; these labels mean OpenCode's
+1h and 7d subscription windows (the native header's `ses` / `wk` labels are
+approximations of those rolling windows), and `30d` is not shown in the header.
+The parsed percentages and the time they were seen are cached in
+`<data-dir>/usage-opencode-screen.json`, so the last seen value survives the
+footer scrolling away or the worker stopping. Cost and tokens still come from
+the database or `opencode stats` fallback as above; when percentages are
+present they take priority over cost in the native header headline.
+
 The Claude `.claude.json` read, the OpenCode database query and the
 Antigravity conversation scan are cached in memory for a few seconds, so
 multiple header polls and clients share one local read instead of hitting

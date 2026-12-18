@@ -828,8 +828,8 @@ impl HarnessUsage {
     }
 
     /// The most-constrained plan window: its percentage and short window label
-    /// (`ses` or `wk`). Plans that only carry cost/token totals (OpenCode)
-    /// expose no percentage here and fall back to worker slots or cost.
+    /// (`ses` or `wk`). Plans that only carry cost/token totals expose no
+    /// percentage here and fall back to worker slots or cost.
     pub fn plan_headline(&self) -> Option<(f64, &'static str)> {
         let plan = self.plan.as_ref()?;
         match (plan.session_percent, plan.weekly_percent) {

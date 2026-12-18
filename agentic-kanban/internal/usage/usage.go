@@ -562,6 +562,24 @@ func parseResetText(text string, now time.Time) *time.Time {
 
 // claudeScreenCache is the on-disk last-seen value for the screen fallback.
 func WriteClaudeScreenCache(path string, plan *PlanUsage) error {
+	return writeScreenCache(path, plan)
+}
+
+func ReadClaudeScreenCache(path string) *PlanUsage {
+	return readScreenCache(path, "claude-screen")
+}
+
+// WriteOpencodeScreenCache writes the last-seen OpenCode screen percentages.
+func WriteOpencodeScreenCache(path string, plan *PlanUsage) error {
+	return writeScreenCache(path, plan)
+}
+
+// ReadOpencodeScreenCache reads the persisted OpenCode screen percentages.
+func ReadOpencodeScreenCache(path string) *PlanUsage {
+	return readScreenCache(path, "opencode-screen")
+}
+
+func writeScreenCache(path string, plan *PlanUsage) error {
 	if plan == nil {
 		return nil
 	}
@@ -579,7 +597,7 @@ func WriteClaudeScreenCache(path string, plan *PlanUsage) error {
 	return os.Rename(tmp, path)
 }
 
-func ReadClaudeScreenCache(path string) *PlanUsage {
+func readScreenCache(path, defaultSource string) *PlanUsage {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -592,9 +610,100 @@ func ReadClaudeScreenCache(path string) *PlanUsage {
 		return nil
 	}
 	if p.Source == "" {
-		p.Source = "claude-screen"
+		p.Source = defaultSource
 	}
 	return &p
+}
+
+// OpencodeLimit is one subscription-window percentage parsed from an OpenCode
+// TUI footer: "1h N% · 7d M% · 30d K%".
+type OpencodeLimit struct {
+	Kind    string // "session" (1h), "weekly" (7d), or "monthly" (30d)
+	Percent float64
+}
+
+var (
+	opencodeAnsiSeq = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+	opencodeLimitRe = regexp.MustCompile(`(?i)\b(1|7|30)\s*(h|d)(?:rs?|ours?|ays?)?\s*:?\s*([0-9]+(?:\.[0-9]+)?)\s*%`)
+)
+
+// ParseOpencodeScreen finds OpenCode's rolling subscription percentages in a
+// worker's screen text. It tolerates terminal escape sequences, spacing
+// around labels/numbers and label forms like "1 hr" or "7 days"; a screen
+// without a labeled percentage returns nothing.
+func ParseOpencodeScreen(text string) []OpencodeLimit {
+	cleaned := opencodeAnsiSeq.ReplaceAllString(text, "")
+	all := opencodeLimitRe.FindAllStringSubmatch(cleaned, -1)
+	out := make([]OpencodeLimit, 0, len(all))
+	for _, m := range all {
+		p, err := strconv.ParseFloat(m[3], 64)
+		if err != nil {
+			continue
+		}
+		var kind string
+		switch m[1] + strings.ToLower(m[2]) {
+		case "1h":
+			kind = "session"
+		case "7d":
+			kind = "weekly"
+		case "30d":
+			kind = "monthly"
+		default:
+			continue
+		}
+		out = append(out, OpencodeLimit{Kind: kind, Percent: p})
+	}
+	return out
+}
+
+// MergeOpencodeScreen overlays screen-parsed OpenCode percentages onto a plan
+// usage, keeping the latest session/weekly reading and stamping last-seen to
+// now when anything actually changed.
+func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time) *PlanUsage {
+	merged, _ := MergeOpencodeScreenTracked(base, limits, now)
+	return merged
+}
+
+// MergeOpencodeScreenTracked is MergeOpencodeScreen with whether the plan
+// changed.
+func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now time.Time) (*PlanUsage, bool) {
+	if len(limits) == 0 {
+		return clonePlan(base), false
+	}
+	out := clonePlan(base)
+	if out == nil {
+		out = &PlanUsage{}
+	}
+	observerIsNewer := base != nil && base.LastSeenAt != nil && now.Before(*base.LastSeenAt)
+	changed := false
+	for _, lim := range limits {
+		switch lim.Kind {
+		case "weekly":
+			if observerIsNewer && out.WeeklyPercent != nil {
+				continue
+			}
+			p := lim.Percent
+			if out.WeeklyPercent == nil || *out.WeeklyPercent != p {
+				out.WeeklyPercent = &p
+				changed = true
+			}
+		case "session":
+			if observerIsNewer && out.SessionPercent != nil {
+				continue
+			}
+			p := lim.Percent
+			if out.SessionPercent == nil || *out.SessionPercent != p {
+				out.SessionPercent = &p
+				changed = true
+			}
+		}
+	}
+	if changed {
+		out.Source = "opencode-screen"
+		t := now.UTC()
+		out.LastSeenAt = &t
+	}
+	return out, changed
 }
 
 // OpencodeStats is the subset of `opencode stats --json` we read.

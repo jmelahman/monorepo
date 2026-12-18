@@ -51,7 +51,7 @@ type handlers struct {
 	// whose Stop hook fired while a background task was still running.
 	deferredMu       sync.Mutex
 	deferredFinishes map[int64]*deferredFinish
-	// usageMu guards the cached Claude screen-derived usage file.
+	// usageMu guards the cached Claude and OpenCode screen-derived usage files.
 	usageMu sync.Mutex
 	// reviewMu guards autoReviews, per-session auto-review rounds and the
 	// reviewer run in flight. Lock order: activityMu before reviewMu.
