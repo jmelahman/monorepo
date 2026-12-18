@@ -67,12 +67,13 @@ func MustGit(t testing.TB, dir string, args ...string) {
 // up the full HTTP stack against ephemeral, real dependencies. Sessions run
 // unsandboxed (SetDirect), so starting one needs no bubblewrap.
 type Env struct {
-	Dir      string // temp data dir
-	RepoPath string // git repo with one empty commit on main
-	Store    *db.Store
-	Config   *config.Config
-	Server   *httptest.Server
-	Sessions *session.Manager
+	Dir       string // temp data dir
+	RepoPath  string // git repo with one empty commit on main
+	Store     *db.Store
+	Config    *config.Config
+	Server    *httptest.Server
+	Sessions  *session.Manager
+	Directors *director.Director
 }
 
 // Options customizes a test server.
@@ -180,5 +181,5 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr}
+	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr, Directors: directors}
 }

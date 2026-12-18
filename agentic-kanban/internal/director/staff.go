@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -151,24 +152,109 @@ func (d *Director) findStaffAgy(pty int64, ss *StaffState) {
 	d.mu.Unlock()
 }
 
-// SendStaff types a message into a named staff agent's running PTY, as the
-// user would at its terminal.
-func (d *Director) SendStaff(ctx context.Context, boardID int64, name, text string) error {
+// staffAgent returns a board's named staff configuration and its PTY id.
+func (d *Director) staffAgent(ctx context.Context, boardID int64, name string) (board.StaffAgent, int64, error) {
 	_, _, fb, err := d.open(ctx, boardID)
 	if err != nil {
-		return err
+		return board.StaffAgent{}, 0, err
 	}
 	idx := staffIndex(fb, name)
 	if idx < 0 {
-		return fmt.Errorf("%w: %q", ErrStaffNotFound, name)
+		return board.StaffAgent{}, 0, fmt.Errorf("%w: %q", ErrStaffNotFound, name)
 	}
-	if err := d.cfg.Sessions.SendAgent(staffPTYID(boardID, idx), text); err != nil {
+	return fb.Director.Staff[idx], staffPTYID(boardID, idx), nil
+}
+
+// SendStaff types a message into a named staff agent's running PTY, as the
+// user would at its terminal.
+func (d *Director) SendStaff(ctx context.Context, boardID int64, name, text string) error {
+	_, pty, err := d.staffAgent(ctx, boardID, name)
+	if err != nil {
+		return err
+	}
+	if err := d.cfg.Sessions.SendAgent(pty, text); err != nil {
 		if errors.Is(err, session.ErrAgentNotRunning) {
 			return fmt.Errorf("staff agent %q isn't running", name)
 		}
 		return err
 	}
 	return nil
+}
+
+// ScreenStaff returns a named staff agent's raw terminal output and PTY size.
+func (d *Director) ScreenStaff(ctx context.Context, boardID int64, name string) ([]byte, uint, uint, error) {
+	_, pty, err := d.staffAgent(ctx, boardID, name)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return d.cfg.Sessions.AgentScreenSize(pty)
+}
+
+// LogStaff returns the last n messages of a named staff agent's conversation,
+// read from its harness transcript.
+func (d *Director) LogStaff(ctx context.Context, boardID int64, name string, n int) ([]harness.Turn, error) {
+	staff, _, err := d.staffAgent(ctx, boardID, name)
+	if err != nil {
+		return nil, err
+	}
+	ss := d.load(boardID).Staff[name]
+	var turns []harness.Turn
+	switch staff.Harness {
+	case "claude":
+		path := harness.ClaudeTranscript(ss.ClaudeSessionID)
+		if path == "" {
+			return []harness.Turn{}, nil
+		}
+		turns, err = harness.ClaudeTail(path, n)
+	case "opencode":
+		path := harness.OpencodeSession(ss.OpencodeSessionID)
+		if path == "" {
+			return []harness.Turn{}, nil
+		}
+		turns, err = harness.OpencodeTail(path, ss.OpencodeSessionID, n)
+	default:
+		// Antigravity's conversations aren't a format we read; clients show
+		// its terminal instead.
+		return []harness.Turn{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The prompts the server starts the staff agent with aren't the user's.
+	return slices.DeleteFunc(turns, func(t harness.Turn) bool {
+		return t.Role == "user" && isServerPrompt(t.Text)
+	}), nil
+}
+
+// staffSandbox returns the sandbox a running staff agent was started in.
+func (d *Director) staffSandbox(pty int64) *sandbox.Sandbox {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.staffSBs[pty]
+}
+
+// AttachStaff connects a WebSocket to a named staff agent's running terminal.
+func (d *Director) AttachStaff(ctx context.Context, boardID int64, name string, w http.ResponseWriter, r *http.Request) error {
+	_, pty, err := d.staffAgent(ctx, boardID, name)
+	if err != nil {
+		code := http.StatusConflict
+		if errors.Is(err, ErrStaffNotFound) {
+			code = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), code)
+		return err
+	}
+	if !d.cfg.Sessions.AgentRunning(pty) {
+		http.Error(w, session.ErrAgentNotRunning.Error(), http.StatusConflict)
+		return session.ErrAgentNotRunning
+	}
+	// The broker already owns the running PTY; the sandbox is only needed if
+	// it has to start one, which the AgentRunning check above rules out.
+	sb := d.staffSandbox(pty)
+	if sb == nil {
+		sb = &sandbox.Sandbox{}
+	}
+	return d.cfg.Sessions.AttachStandalone(pty, sb, w, r)
 }
 
 func staffIndex(fb *board.Board, name string) int {

@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 /// The HTTP API version this app was built for. Bump it with `APIVersion` in
 /// `internal/api/apiversion.go`; a Go test fails until they agree. See
 /// `docs/guide/api-versions.md`.
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 
 /// `GET /api/version`: the server's build and the API version it speaks.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -74,6 +74,9 @@ pub struct Board {
     pub repo_path: String,
     #[serde(default)]
     pub project_dir: String,
+    /// Names of the board's configured director.staff agents.
+    #[serde(default)]
+    pub staff: Vec<String>,
 }
 
 impl BoardGrouping for Board {
@@ -1395,6 +1398,16 @@ pub struct DirectorBrief {
     pub exists: bool,
 }
 
+/// One message of a director or staff conversation.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct Turn {
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct DirectorStatus {
     #[serde(default)]
@@ -1593,6 +1606,36 @@ pub fn attachment_path(board_id: i64, slug: &str, index: usize) -> String {
 
 pub fn job_output_path(job_id: i64, index: usize) -> String {
     format!("/api/jobs/{job_id}/outputs/{index}")
+}
+
+fn encode_staff_name(name: &str) -> String {
+    url::form_urlencoded::byte_serialize(name.as_bytes()).collect()
+}
+
+pub fn staff_screen_path(board_id: i64, name: &str) -> String {
+    format!(
+        "/api/boards/{board_id}/staff/{}/screen",
+        encode_staff_name(name)
+    )
+}
+
+#[allow(dead_code)]
+pub fn staff_log_path(board_id: i64, name: &str) -> String {
+    format!(
+        "/api/boards/{board_id}/staff/{}/log",
+        encode_staff_name(name)
+    )
+}
+
+pub fn staff_send_path(board_id: i64, name: &str) -> String {
+    format!(
+        "/api/boards/{board_id}/staff/{}/send",
+        encode_staff_name(name)
+    )
+}
+
+pub fn staff_ws_path(board_id: i64, name: &str) -> String {
+    format!("/ws/boards/{board_id}/staff/{}", encode_staff_name(name))
 }
 
 #[derive(Debug, Clone)]
@@ -1795,6 +1838,72 @@ impl ApiClient {
             &serde_json::json!({ "text": text }),
         )
         .await
+    }
+
+    /// Types a message into a running staff agent:
+    /// `POST /api/boards/{id}/staff/{name}/send`.
+    pub async fn send_staff(&self, board_id: i64, name: &str, text: &str) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            text: &'a str,
+        }
+        let path = staff_send_path(board_id, name);
+        let resp = self
+            .http
+            .post(self.url(&path))
+            .json(&Body { text })
+            .send()
+            .await
+            .map_err(|e| format!("POST {path}: {e}"))?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            Err(format!("HTTP {status}: {body}"))
+        }
+    }
+
+    /// Reads a staff agent's rendered screen, returning `None` when the
+    /// server answers `409` because the agent isn't running.
+    pub async fn staff_screen(
+        &self,
+        board_id: i64,
+        name: &str,
+        lines: usize,
+    ) -> Result<Option<String>, String> {
+        let path = format!("{}?lines={lines}", staff_screen_path(board_id, name));
+        let resp = self
+            .http
+            .get(self.url(&path))
+            .send()
+            .await
+            .map_err(|e| format!("GET {path}: {e}"))?;
+        if resp.status() == reqwest::StatusCode::CONFLICT {
+            return Ok(None);
+        }
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("read screen {path}: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("HTTP {status}: {text}"));
+        }
+        Ok(Some(text))
+    }
+
+    /// Reads a staff agent's recent conversation turns:
+    /// `GET /api/boards/{id}/staff/{name}/log?n=<count>`.
+    #[allow(dead_code)]
+    pub async fn staff_log(
+        &self,
+        board_id: i64,
+        name: &str,
+        n: usize,
+    ) -> Result<Vec<Turn>, String> {
+        self.get_json(&format!("{}?n={n}", staff_log_path(board_id, name)))
+            .await
     }
 
     pub async fn inbox(&self, board_id: i64) -> Result<Vec<InboxItem>, String> {
@@ -2518,6 +2627,38 @@ mod tests {
         assert_eq!(agg.workers.len(), 2);
         assert_eq!(agg.workers[0].board_id, 30);
         assert_eq!(agg.chip_label(), "● RUNNING 2/2 · READY 3");
+    }
+
+    #[test]
+    fn board_response_parses_staff_names() {
+        let board: Board =
+            serde_json::from_str(r#"{"id":4,"name":"Repo","staff":["scout","sre"]}"#)
+                .expect("parse board with staff");
+        assert_eq!(board.id, 4);
+        assert_eq!(board.staff, vec!["scout", "sre"]);
+
+        let no_staff: Board =
+            serde_json::from_str(r#"{"id":5,"name":"Plain"}"#).expect("parse board without staff");
+        assert!(no_staff.staff.is_empty());
+
+        let state: BoardState =
+            serde_json::from_str(r#"{"board":{"id":4,"name":"Repo","staff":["scout"]}}"#)
+                .expect("parse board state with staff");
+        assert_eq!(state.board.staff, vec!["scout"]);
+    }
+
+    #[test]
+    fn staff_endpoint_paths_match_server_routes() {
+        assert_eq!(
+            staff_screen_path(4, "scout"),
+            "/api/boards/4/staff/scout/screen"
+        );
+        assert_eq!(staff_log_path(4, "sre"), "/api/boards/4/staff/sre/log");
+        assert_eq!(
+            staff_send_path(4, "scout"),
+            "/api/boards/4/staff/scout/send"
+        );
+        assert_eq!(staff_ws_path(4, "sre"), "/ws/boards/4/staff/sre");
     }
 
     #[test]

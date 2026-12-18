@@ -22,6 +22,9 @@ type Board struct {
 	GitAuthorEmail string `json:"git_author_email"`
 	CreatedAt      int64  `json:"created_at"`
 	Position       int    `json:"position"`
+	// Staff lists the names of the board's configured director.staff agents,
+	// populated at read time from .board/board.json and never persisted.
+	Staff []string `json:"staff"`
 }
 
 // Board kinds. An owner (errreport) stamps its kind on the board it creates,

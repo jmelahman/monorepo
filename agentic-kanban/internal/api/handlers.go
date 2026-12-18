@@ -106,7 +106,38 @@ func (h *handlers) listBoards(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	for i := range boards {
+		h.decorateBoard(&boards[i])
+	}
 	writeJSON(w, 200, boards)
+}
+
+// boardStaffNames returns the names of the board's configured director.staff
+// agents from its .board/board.json, or an empty list when it has none (or
+// keeps no board files).
+func boardStaffNames(b *db.Board) []string {
+	names := []string{}
+	root := filesync.Root(b)
+	if root == "" {
+		return names
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return names
+	}
+	fb, err := fs.Board()
+	if err != nil || fb.Director == nil {
+		return names
+	}
+	for _, staff := range fb.Director.Staff {
+		names = append(names, staff.Name)
+	}
+	return names
+}
+
+func (h *handlers) decorateBoard(b *db.Board) *db.Board {
+	b.Staff = boardStaffNames(b)
+	return b
 }
 
 func (h *handlers) createBoard(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +193,7 @@ func (h *handlers) createBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	writeJSON(w, 201, board)
+	writeJSON(w, 201, h.decorateBoard(board))
 }
 
 type updateBoardReq struct {
@@ -249,7 +280,7 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 			log.Printf("update board %d: reboard: %v", id, err)
 		}
 	}
-	writeJSON(w, 200, board)
+	writeJSON(w, 200, h.decorateBoard(board))
 }
 
 type moveBoardReq struct {
@@ -323,7 +354,7 @@ func (h *handlers) getBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
-	writeJSON(w, 200, board)
+	writeJSON(w, 200, h.decorateBoard(board))
 }
 
 // Board env vars — write-only secrets injected into session containers at
@@ -457,6 +488,7 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.decorateTickets(r.Context(), tickets)
+	h.decorateBoard(board)
 	writeJSON(w, 200, boardStateResp{
 		Board:          board,
 		Columns:        cols,

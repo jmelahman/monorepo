@@ -16,6 +16,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/session"
 )
@@ -25,13 +26,14 @@ import (
 // Docker SDK client (which constructs without contacting the daemon — calls
 // that try to reach Docker fail fast and are asserted as such).
 type testEnv struct {
-	t        *testing.T
-	dir      string
-	repoPath string // initialized git repo, used as Board.RepoPath
-	store    *db.Store
-	cfg      *config.Config
-	srv      *httptest.Server
-	sessions *session.Manager
+	t         *testing.T
+	dir       string
+	repoPath  string // initialized git repo, used as Board.RepoPath
+	store     *db.Store
+	cfg       *config.Config
+	srv       *httptest.Server
+	sessions  *session.Manager
+	directors *director.Director
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -45,6 +47,7 @@ func newEnvWith(t *testing.T, opts kanbantest.Options) *testEnv {
 	return &testEnv{
 		t: t, dir: env.Dir, repoPath: env.RepoPath, store: env.Store,
 		cfg: env.Config, srv: env.Server, sessions: env.Sessions,
+		directors: env.Directors,
 	}
 }
 

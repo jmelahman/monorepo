@@ -71,15 +71,15 @@ Lists a board's archived tickets.
 
 ### `GET /api/boards`
 
-Lists boards in display order. Each board has a `kind`: `""` for an ordinary board, `"errors"` for the board error reports are filed on, and `"buildcop"` for a board the removed Build Cop made. The server sets it; it can't be changed through the API.
+Lists boards in display order. Each board has a `kind`: `""` for an ordinary board, `"errors"` for the board error reports are filed on, and `"buildcop"` for a board the removed Build Cop made. The server sets it; it can't be changed through the API. Each board also carries `staff`, the list of names from its `.board/board.json` `director.staff` configuration (empty when none are configured).
 
 ### `GET /api/boards/{id}`
 
-Returns one board.
+Returns one board, including its `staff` names.
 
 ### `GET /api/boards/{id}/state`
 
-Returns the board with all its columns, tickets, and sessions in one response. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`.
+Returns the board with all its columns, tickets, and sessions in one response. `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`.
 
 ### `POST /api/boards`
 
@@ -334,6 +334,14 @@ Like the session routes of the same names, for the director.
 ### `POST /api/boards/{id}/staff/{name}/send`
 
 Types `{ "text": "..." }` into the named [staff agent](/guide/staff-agents)'s running terminal, as one bracketed paste plus Enter, and returns `204`. Returns `404` when the board has no staff agent with that name, `409` when it isn't running, and `400` for empty text.
+
+### `GET /api/boards/{id}/staff/{name}/screen?lines=<count>`, `GET /api/boards/{id}/staff/{name}/log?n=<count>`
+
+Like the session and director routes of the same names, for the named staff agent: `/screen` returns the bottom `lines` (default 60) of its terminal as plain text, rendered through terminal state at the PTY's size, and `/log` returns the last `n` (default 10) conversation turns from its transcript. Both return `404` for an unknown staff name; `/screen` returns `409` when the agent isn't running, while `/log` returns `[]` when there is no transcript yet.
+
+### `GET /ws/boards/{id}/staff/{name}`
+
+Streams the named staff agent's terminal, like `/ws/boards/{id}/director`: text frames carry PTY input and `{"type":"resize","cols":N,"rows":M}` controls resize, binary frames carry output, and recent output is replayed on attach. Returns `404` for an unknown staff name and `409` when the agent isn't running.
 
 ### `GET /ws/boards/{id}/director`, `GET /ws/boards/{id}/shell`
 
