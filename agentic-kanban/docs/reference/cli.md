@@ -457,7 +457,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | Flag             | Commands                                    | Default             | Description |
 | ---------------- | ------------------------------------------- | ------------------- | ----------- |
 | `--ticket`       | `ensure`, `run`                             | none                | Required. A ticket slug or ID. A slug is looked up on `--board`. `ensure` treats a numeric value as a ticket ID unless `--board` is given. |
-| `--board`        | `ensure`, `list`, `run`                     | `$KANBAN_BOARD_ID`  | Board ID. |
+| `--board`        | `ensure`, `list`, `run`, `send`, `screen`   | `$KANBAN_BOARD_ID`  | Board ID. Session ids are global, so `send` and `screen` accept `--board` for consistency and ignore it; their `<id>` identifies the session on its own. |
 | `--harness`      | `ensure`, `run`                             | the session's       | The agent to run, such as `claude`, `agy`, `opencode` or `codex`. It's saved on the session; a running agent on another harness is stopped and the new one starts. `ensure` sets it before the agent starts. |
 | `--model`        | `run`                                       | the session's       | Model override for a Codex worker, saved on the session. Only Codex accepts it; switching to another harness clears it, and changing a running agent's model restarts it on the new model. |
 | `--prompt`       | `run`                                       | none                | Supply a nonblank prompt here or via `--prompt-stdin`. |

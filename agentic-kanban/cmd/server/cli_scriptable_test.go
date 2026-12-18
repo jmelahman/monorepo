@@ -159,6 +159,12 @@ func TestSessionListFiltersAndSendStdin(t *testing.T) {
 			}
 			sentText = body.Text
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/sessions/7/screen":
+			if r.URL.Query().Get("lines") != "40" {
+				http.Error(w, "bad lines: "+r.URL.RawQuery, http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, "screen bottom\n")
 		default:
 			http.NotFound(w, r)
 		}
@@ -220,6 +226,26 @@ func TestSessionListFiltersAndSendStdin(t *testing.T) {
 		cmd.SetArgs([]string{"send", "7", "hello", "--stdin", "--server", srv.URL})
 		if err := cmd.Execute(); err == nil {
 			t.Fatal("expected an error combining text with --stdin")
+		}
+	})
+
+	t.Run("send accepts --board", func(t *testing.T) {
+		sentText = ""
+		if _, err := runCLICommand(t, sessionCmd(), "send", "7", "--board", "3", "hello", "there", "--server", srv.URL); err != nil {
+			t.Fatal(err)
+		}
+		if sentText != "hello there" {
+			t.Fatalf("sent text = %q", sentText)
+		}
+	})
+
+	t.Run("screen accepts --board", func(t *testing.T) {
+		out, err := runCLICommand(t, sessionCmd(), "screen", "7", "--board", "3", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != "screen bottom\n" {
+			t.Fatalf("screen output = %q", out)
 		}
 	})
 }

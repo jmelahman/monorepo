@@ -369,13 +369,19 @@ director.harness_limits how many run each harness; a full cap is refused
 	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
 	_ = run.MarkFlagRequired("ticket")
 
-	var sendStdin bool
+	var (
+		sendStdin bool
+		sendBoard int64
+	)
 	send := &cobra.Command{
 		Use:   "send <id> [text...]",
 		Short: "Type a message into a session's running agent",
 		Long: `Type a message into a session's running agent and press Enter. With
 --stdin the message is read from stdin instead of the arguments, so it can
-span multiple lines; it is sent as one bracketed paste followed by Enter.`,
+span multiple lines; it is sent as one bracketed paste followed by Enter.
+
+--board is accepted for consistency with other session commands and ignored:
+session ids are global, so the id identifies the session on its own.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return errors.New("requires a session id")
@@ -413,6 +419,7 @@ span multiple lines; it is sent as one bracketed paste followed by Enter.`,
 		},
 	}
 	send.Flags().BoolVar(&sendStdin, "stdin", false, "Read the message from stdin (multi-line, sent as one paste plus Enter)")
+	send.Flags().Int64Var(&sendBoard, "board", 0, "Board id (accepted for consistency; session ids are global and --board is ignored)")
 
 	var logN int
 	logCmd := &cobra.Command{
@@ -434,11 +441,17 @@ span multiple lines; it is sent as one bracketed paste followed by Enter.`,
 	}
 	logCmd.Flags().IntVarP(&logN, "n", "n", 10, "How many messages")
 
-	var screenLines int
+	var (
+		screenLines int
+		screenBoard int64
+	)
 	screen := &cobra.Command{
 		Use:   "screen <id>",
 		Short: "Print the bottom of a session agent's terminal",
-		Args:  cobra.ExactArgs(1),
+		Long: `Print the bottom of the agent's terminal as plain text. --board is accepted
+for consistency with other session commands and ignored: session ids are
+global, so the id identifies the session on its own.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseInt64(args[0], "session id")
 			if err != nil {
@@ -448,6 +461,7 @@ span multiple lines; it is sent as one bracketed paste followed by Enter.`,
 		},
 	}
 	screen.Flags().IntVar(&screenLines, "lines", 40, "How many lines")
+	screen.Flags().Int64Var(&screenBoard, "board", 0, "Board id (accepted for consistency; session ids are global and --board is ignored)")
 
 	return []*cobra.Command{list, run, send, logCmd, screen}
 }
