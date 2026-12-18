@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 )
 
@@ -71,6 +72,13 @@ func TestRunTicketCodexModel(t *testing.T) {
 	}
 
 	b := e.seedBoard("Models")
+	lean := false
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name: "Models", Columns: []string{"Ready", "Doing", "Done"},
+		Director: &board.Director{AutocompactTokens: 150000, LeanContext: &lean},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	tk := e.seedTicket(b, "Use model")
 	runPath := fmt.Sprintf("/api/boards/%d/run", b.ID)
 	t.Cleanup(func() {
@@ -97,6 +105,9 @@ func TestRunTicketCodexModel(t *testing.T) {
 		t.Fatalf("fresh session = %+v, started %v; want no override and started", res.Session, res.Started)
 	}
 	argv := apiWaitArgv(t, args)
+	if !slices.Contains(argv, "model_auto_compact_token_limit=150000") || slices.Contains(argv, "--disable") {
+		t.Fatalf("worker should get the board cap with lean mode off: %q", argv)
+	}
 	if got, ok := apiModelFlag(argv); !ok || got != "config-worker" {
 		t.Fatalf("fresh argv --model = (%q, %v), want config-worker; argv=%q", got, ok, argv)
 	}

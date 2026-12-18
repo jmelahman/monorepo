@@ -602,12 +602,19 @@ func opencodeConfig(home string, h *kanbantoml.HarnessSection) string {
 	if h != nil && h.OpencodeModel != nil {
 		model = *h.OpencodeModel
 	}
+	return harness.OpencodeConfig(model, opencodePluginDir(home))
+}
+
+func opencodePluginDir(home string) string {
+	if home == "" {
+		return ""
+	}
 	dir := filepath.Join(home, ".cache", "kanban", "opencode-plugin")
 	if err := harness.WriteOpencodePlugin(dir); err != nil {
 		log.Printf("write opencode plugin: %v", err)
-		dir = ""
+		return ""
 	}
-	return harness.OpencodeConfig(model, dir)
+	return dir
 }
 
 // expandPath expands a leading ~ and $VARS in a path from .kanban.toml.

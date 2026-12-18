@@ -53,6 +53,74 @@ func TestOpencodeConfig(t *testing.T) {
 	}
 }
 
+func TestOpencodeSessionConfig(t *testing.T) {
+	const plugin = "/kanban/activity"
+	const base = `{"model":"opencode-go/picked","compaction":{"auto":false,"keep":{"tokens":9000}},"plugins":["user-plugin","/kanban/activity"]}`
+	for _, tt := range []struct {
+		name string
+		cap  int
+		lean bool
+	}{
+		{"unset", 0, false},
+		{"cap only", 150000, false},
+		{"lean only", 0, true},
+		{"cap and lean", 150000, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := OpencodeSessionConfig(base, plugin, tt.cap, tt.lean)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Model      string
+				Plugins    []json.RawMessage
+				Policies   []map[string]string
+				Compaction struct {
+					Auto   bool
+					Buffer int
+					Keep   struct{ Tokens int }
+				}
+			}
+			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Model != "opencode-go/picked" || cfg.Compaction.Keep.Tokens != 9000 {
+				t.Fatalf("custom model or retention lost in %s", raw)
+			}
+			if cfg.Compaction.Auto != (tt.cap > 0) || (cfg.Compaction.Buffer > 0) != (tt.cap > 0) {
+				t.Errorf("wrong compaction settings in %s", raw)
+			}
+			if tt.lean {
+				if len(cfg.Plugins) != 1 || len(cfg.Policies) != 3 ||
+					cfg.Policies[0]["action"] != "mcp.use" || cfg.Policies[0]["effect"] != "deny" ||
+					cfg.Policies[1]["action"] != "plugin.use" || cfg.Policies[1]["effect"] != "deny" ||
+					cfg.Policies[2]["resource"] != plugin || cfg.Policies[2]["effect"] != "allow" {
+					t.Fatalf("wrong lean policy in %s", raw)
+				}
+			} else if len(cfg.Plugins) != 2 || string(cfg.Plugins[0]) != `"user-plugin"` || len(cfg.Policies) != 0 {
+				t.Fatalf("user plugin config altered in %s", raw)
+			}
+			activity := cfg.Plugins[len(cfg.Plugins)-1]
+			if tt.cap == 0 {
+				if string(activity) != `"/kanban/activity"` {
+					t.Errorf("activity plugin = %s", activity)
+				}
+				return
+			}
+			var entry struct {
+				Package string
+				Options struct{ InputWindow int }
+			}
+			if err := json.Unmarshal(activity, &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry.Package != plugin || entry.Options.InputWindow-cfg.Compaction.Buffer != tt.cap {
+				t.Errorf("wrong activity plugin window in %s", raw)
+			}
+		})
+	}
+}
+
 func TestWriteOpencodePlugin(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugin")
 	if err := WriteOpencodePlugin(dir); err != nil {

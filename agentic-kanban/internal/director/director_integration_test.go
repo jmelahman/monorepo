@@ -208,6 +208,9 @@ func TestCodexDirector(t *testing.T) {
 			t.Fatal(err)
 		}
 		argv := waitArgv(t, args)
+		if !slices.Contains(argv, "model_auto_compact_token_limit=200000") {
+			t.Fatalf("missing default live context threshold: %q", argv)
+		}
 		if i := slices.Index(argv, "--model"); i < 0 || i+1 >= len(argv) || argv[i+1] != "director-model" {
 			t.Fatalf("missing model: %q", argv)
 		}

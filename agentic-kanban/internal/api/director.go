@@ -240,7 +240,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 			// in once the agent is ready (SendAgent waits for its ReadyMarker).
 			var inArgv bool
 			cmd, inArgv = harness.Get(harnessID).CommandWithPrompt(cmd, req.Prompt)
-			resp.Started, err = h.sessions.StartAgent(sess, harnessID, cmd, sess.WorkspaceDir())
+			resp.Started, err = h.sessions.StartAgent(ctx, sess, harnessID, cmd, sess.WorkspaceDir())
 			// Started false: another request started the agent first, without it.
 			if err == nil && (!inArgv || !resp.Started) {
 				err = h.sessions.SendAgent(sess.ID, req.Prompt)

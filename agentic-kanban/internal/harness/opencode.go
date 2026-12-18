@@ -7,6 +7,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"github.com/jmelahman/kanban/internal/jsonc"
 )
 
 // OpencodeDefaultModel is the model OpenCode workers run when the config
@@ -82,4 +85,67 @@ func OpencodeConfig(model, pluginDir string) string {
 	}
 	b, _ := json.Marshal(cfg)
 	return string(b)
+}
+
+// OpencodeSessionConfig layers board settings on top of the session's inline
+// config. The plugin clamps each model's input window to the requested
+// threshold plus the buffer OpenCode subtracts from that window.
+// See REGRESSIONS.md: "Harness config overlays merge inherited extensions".
+func OpencodeSessionConfig(base, pluginDir string, tokens int, lean bool) (string, error) {
+	cfg := map[string]any{}
+	if base != "" {
+		if err := json.Unmarshal(jsonc.Strip([]byte(base)), &cfg); err != nil {
+			return "", err
+		}
+		if cfg == nil {
+			cfg = map[string]any{}
+		}
+	}
+	const buffer = 16000
+	if tokens > 0 {
+		compaction, _ := cfg["compaction"].(map[string]any)
+		if compaction == nil {
+			compaction = map[string]any{}
+		}
+		compaction["auto"] = true
+		compaction["buffer"] = buffer
+		cfg["compaction"] = compaction
+	}
+
+	plugins, _ := cfg["plugins"].([]any)
+	if lean {
+		plugins = []any{}
+		policies, _ := cfg["policies"].([]any)
+		policies = append(policies,
+			map[string]string{"action": "mcp.use", "resource": "*", "effect": "deny"},
+			map[string]string{"action": "plugin.use", "resource": "*", "effect": "deny"},
+		)
+		if pluginDir != "" {
+			policies = append(policies, map[string]string{"action": "plugin.use", "resource": pluginDir, "effect": "allow"})
+		}
+		cfg["policies"] = policies
+	}
+	if pluginDir != "" {
+		for i, entry := range slices.Backward(plugins) {
+			if pkg, ok := entry.(map[string]any); ok {
+				entry = pkg["package"]
+			}
+			if name, ok := entry.(string); ok && name == pluginDir {
+				plugins = append(plugins[:i], plugins[i+1:]...)
+			}
+		}
+		if tokens > 0 {
+			plugins = append(plugins, map[string]any{
+				"package": pluginDir,
+				"options": map[string]any{"inputWindow": float64(tokens) + buffer},
+			})
+		} else {
+			plugins = append(plugins, pluginDir)
+		}
+	}
+	if lean || pluginDir != "" {
+		cfg["plugins"] = plugins
+	}
+	raw, err := json.Marshal(cfg)
+	return string(raw), err
 }

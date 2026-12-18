@@ -621,6 +621,18 @@ is internal and kept out of the published `docs/` site.
   can read its messages from OpenCode's SQLite database. See REGRESSIONS.md:
   "OpenCode workers must run --standalone".
 
+### Harness config overlays merge inherited extensions
+
+- Codex merges empty MCP tables into existing config. Apply `enabled=false`
+  to each named server and disable plugins and apps separately.
+- OpenCode accumulates plugins and MCP servers from its config sources. Use
+  inline policy to deny them with an exception for kanban's activity plugin.
+  The plugin clamps model input limits after OpenCode's plugin inventory
+  settles, since configured model limits can override the initial transform.
+  `compaction.buffer` is subtracted from the input window.
+- Antigravity CLI 1.5.6's `--settings` accepts session overrides, but its
+  settings schema has no documented live token threshold.
+
 ### Antigravity's conversation stats are undocumented protobuf
 
 `internal/usage/agy.go` reads token counts from the protobuf blobs in

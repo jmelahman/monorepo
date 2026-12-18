@@ -353,6 +353,10 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 		if err != nil {
 			return nil, fmt.Errorf("start the director: %w", err)
 		}
+		sb, cmd, err = session.ConfigureAgent(sb, h.ID, cmd, root, fb.Limits())
+		if err != nil {
+			return nil, fmt.Errorf("start the director: %w", err)
+		}
 		var pending *codexStart
 		if h.ID == "codex" && st.CodexSessionID == "" {
 			pending = &codexStart{home: home, cwd: root, before: harness.CodexRollouts(home), since: time.Now().Add(-time.Second)}
@@ -380,8 +384,8 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 
 // command is the director's argv, resuming its conversation when there is
 // one: Claude Code with the director skill as its system prompt and its
-// allowed tools, or Antigravity/Codex/OpenCode, which have no system prompt flag,
-// with the skill ahead of their first prompt. Their permissions are approved
+// allowed tools, or Antigravity/Codex/OpenCode with the skill ahead of their
+// first prompt. Their permissions are approved
 // with their permissive flags; the sandbox still lets them write only the
 // board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
@@ -469,8 +473,8 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 					if turns, err := harness.OpencodeTail(path, st.OpencodeSessionID, handoverMaxTurns); err == nil {
 						summary = transcriptHandover(turns)
 					}
-					// OpenCode has no resume-time context flag, so start a fresh
-					// session id seeded with a handover from the old transcript.
+					// Keep the handover for older sessions that were already over
+					// the limit before they received live compaction settings.
 					st.OpencodeSessionID = newOpencodeSessionID()
 					cmd = append(cmd, "--session", st.OpencodeSessionID)
 					return commandPlan{argv: append(cmd, "--prompt", freshHandoverPrompt(brief, start, resume, summary))}, nil

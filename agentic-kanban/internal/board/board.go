@@ -95,21 +95,16 @@ type Director struct {
 	HarnessLimits map[string]int `json:"harness_limits,omitempty"`
 	// MaxJobsPerHour caps the jobs it submits in any hour.
 	MaxJobsPerHour int `json:"max_jobs_per_hour,omitempty"`
-	// AutocompactTokens sets the director's context cap in tokens. Claude Code
-	// gets --autocompact; Antigravity and OpenCode start a fresh conversation
-	// with a handover from the recent transcript at resume once the estimate
-	// reaches it. Claude Code requires at least MinAutocompactTokens (100000);
-	// 0 uses DefaultAutocompactTokens (200000).
+	// AutocompactTokens sets the live compaction threshold for Claude Code,
+	// Codex and OpenCode agents, and the resume handover threshold for
+	// Antigravity directors and staff. The minimum is 100000; 0 uses 200000.
 	AutocompactTokens int `json:"autocompact_tokens,omitempty"`
 	// AllowedTools are Claude Code permission rules it may use without
 	// asking, on top of the kanban CLI and reading the project, such as
 	// "Bash(scripts/gemini_review.sh:*)".
 	AllowedTools []string `json:"allowed_tools,omitempty"`
-	// LeanContext trims the fixed context Claude Code loads for the director:
-	// no user MCP servers or claude.ai connectors, no user/project skills or
-	// plugins, only the built-in tools the director uses, and no bundled
-	// skills. Unset (nil) defaults to true; false restores Claude Code's
-	// normal configuration. Ignored by Antigravity.
+	// LeanContext trims fixed context for Claude Code directors and staff
+	// and for Codex and OpenCode agents. Unset (nil) defaults to true.
 	LeanContext *bool `json:"lean_context,omitempty"`
 	// Notify pushes one-line notices into the running director's terminal
 	// when a worker finishes a turn or waits for input. Unset (nil)
@@ -325,8 +320,7 @@ func (d Director) HarnessLimit(id string) (int, bool) {
 	return max(n, 0), ok
 }
 
-// LeanContextEnabled reports whether the director trims Claude Code's fixed
-// context. Unset (nil) defaults to true.
+// LeanContextEnabled reports whether supported agents trim fixed context.
 func (d Director) LeanContextEnabled() bool {
 	return d.LeanContext == nil || *d.LeanContext
 }

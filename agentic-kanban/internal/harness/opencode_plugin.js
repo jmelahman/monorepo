@@ -1,17 +1,34 @@
 // kanban-activity: an OpenCode plugin that tells the kanban server when a
 // worker starts a turn, finishes one, or stops at a permission prompt, the
 // way Claude Code's and Antigravity's hooks do. kanban writes it next to the
-// session and loads it through OPENCODE_CONFIG_CONTENT; outside a kanban
-// session (no KANBAN_API_URL / KANBAN_SESSION_ID) it does nothing.
+// session and loads it through OPENCODE_CONFIG_CONTENT. It also clamps model
+// input windows when the board sets a compaction threshold.
 //
 // A turn can run subagents, each its own session with its own execution
 // events, so "finished" waits until no execution is running.
 export default {
   id: "kanban-activity",
   async setup(ctx) {
+    const ceiling = ctx.options.inputWindow;
+    const clampInputWindow = (models) => {
+      for (const model of models.list()) {
+        const { input, context } = model.limit;
+        const window = Math.min(input || Infinity, context || Infinity);
+        if (window > ceiling) {
+          models.update(model.providerID, model.id, (entry) => {
+            entry.limit.input = ceiling;
+          });
+        }
+      }
+    };
+    let modelClamp;
+    if (Number.isFinite(ceiling) && ceiling > 0) {
+      modelClamp = await ctx.model.transform(clampInputWindow);
+    }
     const api = process.env.KANBAN_API_URL;
     const id = process.env.KANBAN_SESSION_ID;
-    if (!api || !id) return;
+    const reportsActivity = api && id;
+    if (!reportsActivity && !modelClamp) return;
     const post = (state) =>
       fetch(`${api}/api/sessions/${id}/activity`, {
         method: "POST",
@@ -24,6 +41,14 @@ export default {
     const settle = () => post(asking ? "waiting" : running.size ? "working" : "finished");
     (async () => {
       for await (const ev of ctx.event.subscribe()) {
+        if (ev.type === "plugin.updated" && modelClamp) {
+          // External plugins start before OpenCode applies its configured
+          // model overrides. Reapply the clamp after the plugin set settles.
+          const previous = modelClamp;
+          modelClamp = await ctx.model.transform(clampInputWindow);
+          await previous.dispose();
+        }
+        if (!reportsActivity) continue;
         const sid = ev?.data?.sessionID ?? "";
         switch (ev.type) {
           case "session.execution.started":

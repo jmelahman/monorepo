@@ -27,8 +27,12 @@ const pasteSettle = 150 * time.Millisecond
 // agent such as the director can hand a worker its task. It reports whether
 // it started one: false means the agent was already running, and command was
 // not used.
-func (m *Manager) StartAgent(sess *db.Session, harnessID string, command []string, workDir string) (bool, error) {
-	return m.startPTY(m.sandboxFor(sess), sess.ID, harnessID, command, workDir)
+func (m *Manager) StartAgent(ctx context.Context, sess *db.Session, harnessID string, command []string, workDir string) (bool, error) {
+	sb, command, err := m.workerAgentContext(ctx, sess, harnessID, command, workDir)
+	if err != nil {
+		return false, err
+	}
+	return m.startPTY(sb, sess.ID, harnessID, command, workDir)
 }
 
 func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, command []string, workDir string) (bool, error) {

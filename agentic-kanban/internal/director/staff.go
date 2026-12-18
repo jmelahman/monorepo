@@ -107,6 +107,11 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 		if err != nil {
 			return fmt.Errorf("start staff %q: %w", staff.Name, err)
 		}
+		sb, cmd, err = session.ConfigureAgent(sb, h.ID, cmd, root, fb.Limits())
+		if err != nil {
+			return fmt.Errorf("start staff %q: %w", staff.Name, err)
+		}
+		run.sb = sb
 		if started, err := d.cfg.Sessions.StartStandalone(pty, sb, h.ID, cmd, root); err != nil {
 			return fmt.Errorf("start staff %q: %w", staff.Name, err)
 		} else if !started {

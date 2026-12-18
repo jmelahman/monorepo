@@ -31,7 +31,12 @@ type ptyControl struct {
 // later harness switch can tell whether the running agent needs replacing.
 // Both are ignored when the agent is already running.
 func (m *Manager) AttachAgent(ctx context.Context, sess *db.Session, w http.ResponseWriter, r *http.Request, harnessID string, command []string, workDir string) error {
-	return m.attachKind(sess, w, r, "agent", harnessID, command, workDir)
+	sb, command, err := m.workerAgentContext(ctx, sess, harnessID, command, workDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return err
+	}
+	return m.attachSandbox(sb, sess.ID, w, r, "agent", harnessID, command, workDir)
 }
 
 // shellCommand is the login shell (as recorded in /etc/passwd, falling back
@@ -45,11 +50,7 @@ func shellCommand() []string {
 // the agent PTY. The user's login shell (as recorded in /etc/passwd, falling
 // back to /bin/sh) is used.
 func (m *Manager) AttachShell(ctx context.Context, sess *db.Session, w http.ResponseWriter, r *http.Request, workDir string) error {
-	return m.attachKind(sess, w, r, "shell", "", shellCommand(), workDir)
-}
-
-func (m *Manager) attachKind(sess *db.Session, w http.ResponseWriter, r *http.Request, kind, harnessID string, command []string, workDir string) error {
-	return m.attachSandbox(m.sandboxFor(sess), sess.ID, w, r, kind, harnessID, command, workDir)
+	return m.attachSandbox(m.sandboxFor(sess), sess.ID, w, r, "shell", "", shellCommand(), workDir)
 }
 
 func (m *Manager) attachSandbox(sb *sandbox.Sandbox, id int64, w http.ResponseWriter, r *http.Request, kind, harnessID string, command []string, workDir string) error {
