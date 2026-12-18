@@ -361,6 +361,17 @@ is internal and kept out of the published `docs/` site.
 - `[errors].notify_board` names the board that hosts the staff agent because
   the errors board is database-only and has no `.board/` root.
 
+### Worker notice scores belong to a pending turn
+
+- Activity hooks share a lock across boards. Reserve the notice's position
+  before running triage or attention asynchronously. Bound both concurrency
+  and batch wait time so an unavailable scorer cannot stall delivery.
+- A session can finish repeatedly. Replace the pending item in place and
+  cancel its old request. Never reuse a delivered score or a failed lookup.
+  A stopped director's flush loop must leave a replacement queue alone.
+- Keep arrival order intact while scores settle. Display the attention score
+  used for ordering even when advisory triage urgency differs.
+
 ### Schema changes go in the numbered migration list
 
 - Append to `migrations` in `internal/db/migrations.go`. Never edit

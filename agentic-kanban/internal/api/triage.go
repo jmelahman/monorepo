@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	triageTimeout         = 3 * time.Second
 	maxTriageStateBytes   = systemone.MaxStateBytes
 	maxTriageSecurityList = 8
 )
@@ -77,11 +76,7 @@ func (s triageScore) note() string {
 	return fmt.Sprintf("Triage: depth=%s %.2f, urgency=%.2f (source: %s)", s.Depth, s.DepthProb, s.Urgency, s.Source)
 }
 
-// notifyWorker queues a director notice. When finished-work triage is
-// configured, scoring runs in a goroutine with its own bounded context so a
-// slow decision endpoint or git diff never holds activityMu or the request
-// path; the notice is delivered once scoring settles (or fails open). With no
-// triage backend the notice is delivered immediately as before.
+// notifyWorker leaves scoring and cancellation to the director queue.
 func (h *handlers) notifyWorker(ctx context.Context, boardID int64, n director.WorkerNotice) {
 	if h == nil || h.director == nil {
 		return
@@ -90,13 +85,9 @@ func (h *handlers) notifyWorker(ctx context.Context, boardID int64, n director.W
 		h.director.NotifyWorker(ctx, boardID, n)
 		return
 	}
-	// Capture state needed after the caller's request/lock scope ends.
-	go func() {
-		scoreCtx, cancel := context.WithTimeout(context.Background(), triageTimeout)
-		defer cancel()
-		scored := h.triageWorkerNotice(scoreCtx, boardID, n)
-		h.director.NotifyWorker(context.Background(), boardID, scored)
-	}()
+	h.director.NotifyWorkerWithTriage(ctx, boardID, n, func(ctx context.Context, n director.WorkerNotice) director.WorkerNotice {
+		return h.triageWorkerNotice(ctx, boardID, n)
+	})
 }
 
 // triageWorkerNotice scores a finished worker notice through the optional
@@ -108,11 +99,11 @@ func (h *handlers) triageWorkerNotice(ctx context.Context, boardID int64, n dire
 		return n
 	}
 	score, ok := h.scoreFinishedWork(ctx, n)
-	if !ok {
+	if !ok || ctx.Err() != nil {
 		return n
 	}
 	n.Tag = score.tag()
-	noteCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	noteCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	h.addTriageNote(noteCtx, boardID, n.Slug, score.note())
 	return n

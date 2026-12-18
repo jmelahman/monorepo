@@ -140,9 +140,6 @@ func TestNoticeQueueOrdersByAttentionScoreWithStableTies(t *testing.T) {
 	if got := q.Pending(1); got != 4 {
 		t.Fatalf("pending = %d, want 4", got)
 	}
-	if got := len(decision.Calls()); got != 4 {
-		t.Fatalf("decision calls = %d, want 4", got)
-	}
 
 	pty.set(1, session.AgentActivity{
 		Running:    true,
@@ -150,6 +147,9 @@ func TestNoticeQueueOrdersByAttentionScoreWithStableTies(t *testing.T) {
 		LastOutput: time.Now().Add(-time.Second),
 	})
 	got := receiveNotices(t, pty, 4)
+	if got := len(decision.Calls()); got != 4 {
+		t.Fatalf("decision calls = %d, want 4", got)
+	}
 	want := []string{
 		"[attention 0.90] [kanban] session 3 (urgent) waiting: allow bash?",
 		"[attention 0.50] [kanban] session 2 (tie-a) finished",
@@ -246,7 +246,7 @@ func TestNoticeQueueScoreTimeoutDeliversUnscoredArrivalOrder(t *testing.T) {
 	}
 }
 
-func TestNoticeQueueDoesNotDoubleTagTriageAndIncludesTagInState(t *testing.T) {
+func TestNoticeQueueShowsAttentionAlongsideAdvisoryTriage(t *testing.T) {
 	pty := newFakePTY()
 	q := newNoticeQueue(pty)
 	q.quietWindow = 20 * time.Millisecond
@@ -274,6 +274,12 @@ func TestNoticeQueueDoesNotDoubleTagTriageAndIncludesTagInState(t *testing.T) {
 	})
 	q.Enqueue(1, WorkerNotice{SessionID: 2, Slug: "urgent", State: "finished"})
 
+	pty.set(1, session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Second),
+	})
+	got := receiveNotices(t, pty, 2)
 	calls := decision.Calls()
 	if len(calls) != 2 {
 		t.Fatalf("decision calls = %d, want 2", len(calls))
@@ -292,33 +298,34 @@ func TestNoticeQueueDoesNotDoubleTagTriageAndIncludesTagInState(t *testing.T) {
 		t.Errorf("triaged notice state did not include the existing triage tag: %+v", calls)
 	}
 
-	pty.set(1, session.AgentActivity{
-		Running:    true,
-		HasOutput:  true,
-		LastOutput: time.Now().Add(-time.Second),
-	})
-	got := receiveNotices(t, pty, 2)
 	want := []string{
 		"[attention 0.90] [kanban] session 2 (urgent) finished",
-		"[triage depth=full read 0.80 · urgency 0.90] [kanban] session 1 (triaged) finished",
+		"[attention 0.40] [triage depth=full read 0.80 · urgency 0.90] [kanban] session 1 (triaged) finished",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("delivered =\n%v\nwant\n%v", got, want)
 	}
 }
 
-func TestNoticeQueueCachesScorePerKeyAndStateIncludesDetails(t *testing.T) {
+func TestNoticeQueueRescoresChangedPendingState(t *testing.T) {
 	pty := newFakePTY()
 	q := newNoticeQueue(pty)
 	q.quietWindow = 20 * time.Millisecond
 	q.inputQuietWindow = 20 * time.Millisecond
 	q.pollInterval = 5 * time.Millisecond
-	var states []string
-	q.decision = askFunc(func(_ context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
-		states = append(states, state)
-		return systemone.Result{"attention": {Type: systemone.KindNoul, Noul: 0.75}}, nil
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	states := make(chan string, 1)
+	q.decision = askFunc(func(ctx context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
+		if strings.Contains(state, ": v1") {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return attentionResult(0.1), nil
+		}
+		states <- state
+		return attentionResult(0.75), nil
 	})
-
 	pty.set(1, session.AgentActivity{
 		Running:    true,
 		HasOutput:  true,
@@ -334,6 +341,7 @@ func TestNoticeQueueCachesScorePerKeyAndStateIncludesDetails(t *testing.T) {
 		Harness:       "opencode",
 		WaitingOnUser: true,
 	})
+	awaitNoticeSignal(t, started)
 	q.Enqueue(1, WorkerNotice{
 		SessionID: 5,
 		Slug:      "choose-schema",
@@ -342,8 +350,12 @@ func TestNoticeQueueCachesScorePerKeyAndStateIncludesDetails(t *testing.T) {
 		Summary:   "v2",
 		Harness:   "opencode",
 	})
-	if len(states) != 1 {
-		t.Fatalf("decision calls = %d, want 1 (cached per key)", len(states))
+	awaitNoticeSignal(t, canceled)
+	var state string
+	select {
+	case state = <-states:
+	case <-time.After(time.Second):
+		t.Fatal("replacement not scored")
 	}
 	for _, want := range []string{
 		"notice-kind: waiting",
@@ -353,8 +365,8 @@ func TestNoticeQueueCachesScorePerKeyAndStateIncludesDetails(t *testing.T) {
 		"waiting-on-user: yes",
 		"existing-tag: none",
 	} {
-		if !strings.Contains(states[0], want) {
-			t.Errorf("decision state missing %q:\n%s", want, states[0])
+		if !strings.Contains(state, want) {
+			t.Errorf("decision state missing %q:\n%s", want, state)
 		}
 	}
 	if got := q.Pending(1); got != 1 {
@@ -736,5 +748,133 @@ func TestNotifyWorkerRoutesSubprojectToRepoRootDirector(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for routed notice")
+	}
+}
+
+func attentionResult(p float64) systemone.Result {
+	return systemone.Result{"attention": {Type: systemone.KindNoul, Noul: p}}
+}
+
+func awaitNoticeSignal(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for notice scorer")
+	}
+}
+
+func TestNoticeQueueDelayedWaitingAcrossBoardsAndDirectorStop(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	if _, err := board.Init(root, board.Board{Version: board.Version, Name: "Stop", Columns: []string{"Ready"}, Director: &board.Director{Mode: board.ModeOperator}}); err != nil {
+		t.Fatal(err)
+	}
+	b := &db.Board{Name: "Stop", Slug: "stop", RepoPath: root, BaseBranch: "main"}
+	if err := store.CreateBoard(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	pty := newFakePTY()
+	ready := session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Minute)}
+	pty.set(b.ID, ready)
+	pty.set(b.ID+1, ready)
+	started, canceled, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	scorer := askFunc(func(ctx context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
+		if strings.Contains(state, "old turn") {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return attentionResult(1), nil
+		}
+		return attentionResult(0.2), nil
+	})
+	d := New(Config{Store: store, Sessions: session.NewManager(store, nil), AgentIO: pty, Decision: scorer, StateDir: t.TempDir()})
+	q := d.notices
+	defer q.Clear(b.ID)
+	go func() {
+		d.NotifyWorker(t.Context(), b.ID, WorkerNotice{SessionID: 7, State: "waiting", Summary: "old turn"})
+		close(returned)
+	}()
+	awaitNoticeSignal(t, started)
+	awaitNoticeSignal(t, returned)
+	if q.Pending(b.ID) != 1 {
+		t.Fatal("waiting notice missing during scoring")
+	}
+	q.Enqueue(b.ID+1, WorkerNotice{SessionID: 8, State: "waiting"})
+	if got := receiveNotices(t, pty, 1)[0]; !strings.Contains(got, "session 8") {
+		t.Fatal(got)
+	}
+	if _, err := d.Stop(t.Context(), b.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	awaitNoticeSignal(t, canceled)
+	if q.Pending(b.ID) != 0 {
+		t.Fatal("stop left pending notices")
+	}
+	q.Enqueue(b.ID, WorkerNotice{SessionID: 7, State: "waiting", Summary: "new turn"})
+	if got := receiveNotices(t, pty, 1)[0]; got != "[attention 0.20] [kanban] session 7 waiting: new turn" {
+		t.Fatal(got)
+	}
+}
+
+func TestNoticeQueueRepeatFinishRecoversAfterTimeout(t *testing.T) {
+	pty := newFakePTY()
+	pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Minute)})
+	q := newNoticeQueue(pty)
+	q.quietWindow = 0
+	q.scoreTimeout = 80 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	q.decision = askFunc(func(_ context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
+		switch {
+		case strings.Contains(state, "slow"):
+			<-release // Ignore cancellation to exercise the queue's own deadline.
+		case strings.Contains(state, "routine"):
+			return attentionResult(0.1), nil
+		}
+		return attentionResult(0.95), nil
+	})
+	for _, tc := range []struct{ summary, prefix string }{{"routine", "[attention 0.10] "}, {"slow", ""}, {"blocked", "[attention 0.95] "}} {
+		n := WorkerNotice{SessionID: 7, State: "finished", Summary: tc.summary}
+		q.Enqueue(1, n)
+		if got := receiveNotices(t, pty, 1)[0]; got != tc.prefix+FormatNotice(n) {
+			t.Fatalf("%s: %s", tc.summary, got)
+		}
+	}
+}
+
+func TestNoticeQueueSaturationPreservesFallbackOrder(t *testing.T) {
+	pty := newFakePTY()
+	pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Minute)})
+	q := newNoticeQueue(pty)
+	q.quietWindow = 0
+	q.slots = make(chan struct{}, 1)
+	started, release := make(chan struct{}), make(chan struct{})
+	q.decision = askFunc(func(ctx context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
+		if !strings.Contains(state, "session 1 ") {
+			t.Errorf("unexpected scoring under saturation: %s", state)
+			return attentionResult(1), nil
+		}
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil, errors.New("unavailable")
+	})
+	defer q.Clear(1)
+	q.Enqueue(1, WorkerNotice{SessionID: 1, State: "finished"})
+	awaitNoticeSignal(t, started)
+	q.Enqueue(1, WorkerNotice{SessionID: 2, State: "waiting"})
+	q.Enqueue(1, WorkerNotice{SessionID: 3, State: "finished"})
+	close(release)
+	got := receiveNotices(t, pty, 3)
+	want := []string{"[kanban] session 1 finished", "[kanban] session 2 waiting", "[kanban] session 3 finished"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("delivery order = %v", got)
 	}
 }

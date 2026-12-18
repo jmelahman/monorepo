@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/systemonetest"
 )
 
 type fakeDirectorPTY struct {
@@ -217,5 +218,85 @@ func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
 	evMu.Unlock()
 	if len(gotEvents) != 2 || gotEvents[0] != "session.finished" || gotEvents[1] != "session.waiting" {
 		t.Fatalf("bus events = %v, want [session.finished session.waiting]", gotEvents)
+	}
+}
+
+func TestSessionActivityAcrossBoardsWhileWaitingScoreBlocked(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	seed := func(name string) int64 {
+		root := t.TempDir()
+		if _, err := board.Init(root, board.Board{Version: board.Version, Name: name, Columns: []string{"Doing"}, Director: &board.Director{Mode: board.ModeOperator}}); err != nil {
+			t.Fatal(err)
+		}
+		b := &db.Board{Name: name, Slug: name, RepoPath: root, BaseBranch: "main"}
+		if err := store.CreateBoard(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		cols, err := store.ListColumns(t.Context(), b.ID)
+		if err != nil || len(cols) == 0 {
+			t.Fatalf("columns: %v", err)
+		}
+		tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Slug: name, Title: name, Position: 1}
+		if err := store.CreateTicket(t.Context(), tk); err != nil {
+			t.Fatal(err)
+		}
+		s := &db.Session{TicketID: tk.ID, Status: db.SessionStatusWorking}
+		if err := store.UpsertSession(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	slow, fast := seed("slow"), seed("fast")
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	decision := &systemonetest.Decision{Score: func(state string) float64 {
+		if strings.Contains(state, "slug: slow") {
+			close(started)
+			<-release
+		}
+		return 0.8
+	}}
+	pty := &fakeDirectorPTY{running: true, sent: make(chan string, 2)}
+	dir := director.New(director.Config{Store: store, AgentIO: pty, Decision: decision, StateDir: t.TempDir()})
+	mux := api.NewMux(api.Deps{Store: store, Hooks: hooks.NewRunner(store), Config: &config.Config{DataDir: t.TempDir()}, Bus: api.NewEventBus(), Director: dir})
+	post := func(id int64) <-chan int {
+		done := make(chan int, 1)
+		go func() {
+			req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/sessions/%d/activity", id), strings.NewReader(`{"state":"waiting","summary":"approve?"}`))
+			req.Host = "localhost"
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			done <- w.Code
+		}()
+		return done
+	}
+	first := post(slow)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("waiting scorer did not start")
+	}
+	for _, done := range []<-chan int{post(fast), first} {
+		select {
+		case code := <-done:
+			if code != http.StatusNoContent {
+				t.Fatalf("activity returned %d", code)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("activity blocked behind waiting scorer")
+		}
+	}
+	select {
+	case line := <-pty.sent:
+		if !strings.Contains(line, "(fast) waiting") {
+			t.Fatal(line)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("other board's delivery blocked")
 	}
 }

@@ -156,15 +156,18 @@ sre_threshold = 0.7                                         # SRE call site only
   missing/malformed score, or timeout leaves the SRE alert or director notice
   unchanged, so the model can never swallow an alert or hide a finished worker.
 - State text is capped at about 4 KB before sending, truncated safely.
-- The same configured backend also ranks pending director notices when more
-  than one worker notice is queued. Each notice is scored for how much the
+- The same configured backend also ranks pending director notices as they arrive.
+  Each notice is scored for how much the
   director needs to see it now (waiting on user input or permissions, failed
   or blocked work, urgent changes), and within a delivery batch the highest
-  score is typed first; ties keep arrival order. A scored line gets a compact
-  `[attention 0.82]` prefix unless it already carries a `[triage …]` tag, so
-  notices are never double-tagged. Scoring uses the same few-second timeout
-  and fails open: an error or timeout leaves the notice unscored and delivers
-  it in arrival order (unscored notices follow scored ones). `decision.sre_threshold`
+  score is typed first. Ties keep arrival order. A scored line gets a compact
+  `[attention 0.82]` prefix showing the priority used for delivery, even when
+  a separate `[triage …]` tag reports a different urgency. Each new turn gets
+  a fresh score. A replacement keeps its pending position and cancels the old
+  request. Triage and attention share a three-second deadline per board batch.
+  Up to eight notices can be scored concurrently across boards. On saturation,
+  error or timeout, unscored notices follow scored ones in arrival order.
+  `decision.sre_threshold`
   applies only to error pre-triage, not notice ranking.
 
 ## How the files merge
