@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/board"
@@ -2131,13 +2132,35 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 	return h.store.GetSession(ctx, sess.ID)
 }
 
+// sessionModelDefault is the reserved model value that clears a session's
+// model override, returning it to the configured Codex worker model.
+const sessionModelDefault = "default"
+
+// validateSessionModel rejects a model override that would smuggle extra
+// words into the agent's argv as the value of --model: one starting with "-"
+// would parse as a flag, and one containing whitespace would split into
+// several arguments. The caller has already trimmed surrounding whitespace.
+func validateSessionModel(model string) error {
+	if strings.HasPrefix(model, "-") {
+		return fmt.Errorf("model %q must not start with '-'", model)
+	}
+	if strings.ContainsFunc(model, unicode.IsSpace) {
+		return fmt.Errorf("model %q must not contain whitespace", model)
+	}
+	return nil
+}
+
 // setSessionModel stores a non-empty per-session model override for a Codex
-// session. If the session's agent is already running, it is stopped rather
-// than left running the old model while the row advertises the new one; the
-// caller starts the agent again with the requested model.
+// session, or clears it when next is the reserved word sessionModelDefault.
+// If the session's agent is already running, it is stopped rather than left
+// running the old model while the row advertises the new one; the caller
+// starts the agent again with the requested model.
 func (h *handlers) setSessionModel(ctx context.Context, sess *db.Session, next string) (*db.Session, error) {
 	next = strings.TrimSpace(next)
-	if next == "" || next == sess.Model {
+	if next == sessionModelDefault {
+		next = ""
+	}
+	if next == sess.Model {
 		return sess, nil
 	}
 	if err := h.store.UpdateSessionModel(ctx, sess.ID, next); err != nil {

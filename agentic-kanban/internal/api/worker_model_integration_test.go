@@ -169,6 +169,20 @@ func TestRunTicketCodexModel(t *testing.T) {
 		t.Fatalf("refused model request changed session = %+v", stored)
 	}
 
+	// A model that starts with "-" or contains whitespace is refused before
+	// changing the session.
+	for _, bad := range []string{"-relay", "gpt 5.2", "gpt\t5.2"} {
+		resp := e.post(runPath, map[string]any{"ticket": tk.Slug, "prompt": "no", "model": bad})
+		assertStatus(t, resp, http.StatusBadRequest)
+		if text := string(readBody(t, resp)); !strings.Contains(text, "model") {
+			t.Errorf("400 body for %q = %q, want model validation error", bad, text)
+		}
+	}
+	stored, _ = e.store.GetSession(t.Context(), sessID)
+	if stored.Model != "override-b" {
+		t.Fatalf("invalid model request changed session = %+v", stored)
+	}
+
 	// A brand-new ticket on the default (Claude) harness refuses --model
 	// without creating a session.
 	tk2 := e.seedTicket(b, "Default harness")
@@ -201,5 +215,27 @@ func TestRunTicketCodexModel(t *testing.T) {
 	raw, _ := json.Marshal(res.Session)
 	if strings.Contains(string(raw), "override-") {
 		t.Errorf("session JSON still advertises override: %s", raw)
+	}
+
+	// model "default" clears the override; the next launch uses the
+	// configured worker default.
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "sixth", "model": "override-d"})
+	if res.Session.Model != "override-d" {
+		t.Fatalf("re-overridden session = %+v, want override-d", res.Session)
+	}
+	argv = apiWaitArgv(t, args)
+	if got, ok := apiModelFlag(argv); !ok || got != "override-d" {
+		t.Fatalf("re-override argv --model = (%q, %v), want override-d; argv=%q", got, ok, argv)
+	}
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "seventh", "model": "default"})
+	if res.Session.Model != "" {
+		t.Fatalf("cleared session = %+v, want empty model", res.Session)
+	}
+	argv = apiWaitArgv(t, args)
+	if got, ok := apiModelFlag(argv); !ok || got != "config-worker" {
+		t.Fatalf("argv after clear --model = (%q, %v), want config-worker; argv=%q", got, ok, argv)
+	}
+	if slices.Contains(argv, "override-d") {
+		t.Fatalf("cleared override leaked into argv: %q", argv)
 	}
 }

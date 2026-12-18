@@ -144,6 +144,12 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Harness = strings.TrimSpace(req.Harness)
 	req.Model = strings.TrimSpace(req.Model)
+	if req.Model != "" {
+		if err := validateSessionModel(req.Model); err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
+	}
 	if req.Harness != "" && !harness.IsKnown(req.Harness) {
 		h.httpError(w, fmt.Errorf("unknown harness %q", req.Harness), 400)
 		return
