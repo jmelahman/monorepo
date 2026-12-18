@@ -48,6 +48,8 @@ var schema = []KeySpec{
 
 	{Key: "harness.id", Kind: KindString},
 	{Key: "harness.opencode_model", Kind: KindString},
+	{Key: "harness.codex_worker_model", Kind: KindString},
+	{Key: "harness.codex_director_model", Kind: KindString},
 	{Key: "harness.codex_model", Kind: KindString},
 
 	{Key: "sync.allow_rebase", Kind: KindBool},
@@ -283,7 +285,7 @@ func CoerceCLIValue(key, raw string) (any, error) {
 // index the returned map themselves.
 func GetValue(f File, key string) (any, bool) {
 	for _, get := range []func(File, string) (any, bool){
-		getCoreValue, getRepoValue, getSandboxValue, getServiceValue, getDecisionValue,
+		getCoreValue, getHarnessValue, getRepoValue, getSandboxValue, getServiceValue, getDecisionValue,
 	} {
 		if v, ok := get(f, key); ok {
 			return v, true
@@ -298,18 +300,6 @@ func getCoreValue(f File, key string) (any, bool) {
 	case "board.default":
 		if f.Board != nil && f.Board.Default != nil {
 			return *f.Board.Default, true
-		}
-	case "harness.id":
-		if f.Harness != nil && f.Harness.ID != nil {
-			return *f.Harness.ID, true
-		}
-	case "harness.opencode_model":
-		if f.Harness != nil && f.Harness.OpencodeModel != nil {
-			return *f.Harness.OpencodeModel, true
-		}
-	case "harness.codex_model":
-		if f.Harness != nil && f.Harness.CodexModel != nil {
-			return *f.Harness.CodexModel, true
 		}
 	case "sync.allow_rebase":
 		if f.Sync != nil && f.Sync.AllowRebase != nil {
@@ -338,6 +328,37 @@ func getCoreValue(f File, key string) (any, bool) {
 	case "merge.default_strategy":
 		if f.Merge != nil && f.Merge.DefaultStrategy != nil {
 			return *f.Merge.DefaultStrategy, true
+		}
+	}
+	return nil, false
+}
+
+// getHarnessValue resolves the harness keys for GetValue.
+func getHarnessValue(f File, key string) (any, bool) {
+	h := f.Harness
+	if h == nil {
+		return nil, false
+	}
+	switch key {
+	case "harness.id":
+		if h.ID != nil {
+			return *h.ID, true
+		}
+	case "harness.opencode_model":
+		if h.OpencodeModel != nil {
+			return *h.OpencodeModel, true
+		}
+	case "harness.codex_worker_model":
+		if h.CodexWorkerModel != nil {
+			return *h.CodexWorkerModel, true
+		}
+	case "harness.codex_director_model":
+		if h.CodexDirectorModel != nil {
+			return *h.CodexDirectorModel, true
+		}
+	case "harness.codex_model":
+		if h.CodexModel != nil {
+			return *h.CodexModel, true
 		}
 	}
 	return nil, false

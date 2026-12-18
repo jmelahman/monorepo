@@ -73,6 +73,9 @@ func TestCodexCommandWithModel(t *testing.T) {
 	}
 
 	// Harnesses without a model flag ignore model config.
+	if !h.SupportsModel() || Get("claude").SupportsModel() {
+		t.Errorf("SupportsModel: codex=%v claude=%v, want true, false", h.SupportsModel(), Get("claude").SupportsModel())
+	}
 	claudeBase := append([]string(nil), Get("claude").PTYCommand...)
 	if got := Get("claude").CommandWithModel(claudeBase, "some-model"); !slices.Equal(got, claudeBase) {
 		t.Errorf("claude model = %q, want unchanged %q", got, claudeBase)
@@ -129,6 +132,92 @@ func TestCodexModelForConfig(t *testing.T) {
 	}
 	if got := ModelForFrom(repo, sub, "codex"); got != "user-model" {
 		t.Errorf("user beats subproject codex model = %q, want user-model", got)
+	}
+}
+
+func TestCodexRoleModelResolution(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	t.Setenv("KANBAN_CONFIG", cfg)
+	repo := filepath.Join(dir, "repo")
+	sub := filepath.Join(repo, "services", "api")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if content == "" {
+			_ = os.Remove(path)
+			return
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := filepath.Join(repo, ".kanban.toml")
+	subproject := filepath.Join(sub, ".kanban.toml")
+
+	// Legacy codex_model is the fallback for both roles.
+	write(project, "[harness]\ncodex_model = \"legacy-project\"\n")
+	if got := ModelFor(repo, "codex"); got != "legacy-project" {
+		t.Errorf("worker legacy fallback = %q, want legacy-project", got)
+	}
+	if got := DirectorModelFor(repo, "codex"); got != "legacy-project" {
+		t.Errorf("director legacy fallback = %q, want legacy-project", got)
+	}
+
+	// Role-specific keys win independently over the legacy key.
+	write(project, "[harness]\ncodex_model = \"legacy-project\"\ncodex_worker_model = \"worker-project\"\ncodex_director_model = \"director-project\"\n")
+	if got := ModelFor(repo, "codex"); got != "worker-project" {
+		t.Errorf("worker = %q, want worker-project", got)
+	}
+	if got := DirectorModelFor(repo, "codex"); got != "director-project" {
+		t.Errorf("director = %q, want director-project", got)
+	}
+
+	// Blank role keys fall through to the legacy fallback.
+	write(project, "[harness]\ncodex_model = \"legacy-project\"\ncodex_worker_model = \"   \"\ncodex_director_model = \"\"\n")
+	if got := ModelFor(repo, "codex"); got != "legacy-project" {
+		t.Errorf("blank worker fallback = %q, want legacy-project", got)
+	}
+	if got := DirectorModelFor(repo, "codex"); got != "legacy-project" {
+		t.Errorf("blank director fallback = %q, want legacy-project", got)
+	}
+
+	// Subproject layer overrides repo root, and user wins over both.
+	write(project, "[harness]\ncodex_worker_model = \"worker-root\"\ncodex_director_model = \"director-root\"\n")
+	write(subproject, "[harness]\ncodex_worker_model = \"worker-sub\"\n")
+	if got := ModelForFrom(repo, sub, "codex"); got != "worker-sub" {
+		t.Errorf("subproject worker = %q, want worker-sub", got)
+	}
+	if got := DirectorModelForFrom(repo, sub, "codex"); got != "director-root" {
+		t.Errorf("director inherits root = %q, want director-root", got)
+	}
+	write(cfg, "[harness]\ncodex_worker_model = \"worker-user\"\ncodex_director_model = \"director-user\"\n")
+	if got := ModelForFrom(repo, sub, "codex"); got != "worker-user" {
+		t.Errorf("user worker = %q, want worker-user", got)
+	}
+	if got := DirectorModelForFrom(repo, sub, "codex"); got != "director-user" {
+		t.Errorf("user director = %q, want director-user", got)
+	}
+
+	// No configured model means no --model flag (Codex CLI default).
+	write(project, "[harness]\nid = \"codex\"\n")
+	write(subproject, "")
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := ModelForFrom(repo, sub, "codex"); got != "" {
+		t.Errorf("unset worker = %q, want empty", got)
+	}
+	if got := DirectorModelForFrom(repo, sub, "codex"); got != "" {
+		t.Errorf("unset director = %q, want empty", got)
+	}
+	if got := DirectorModelFor(repo, "claude"); got != "" {
+		t.Errorf("non-codex worker = %q, want empty", got)
+	}
+	if got := DirectorModelFor(repo, "opencode"); got != "" {
+		t.Errorf("non-codex director = %q, want empty", got)
 	}
 }
 

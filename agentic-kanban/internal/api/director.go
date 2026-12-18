@@ -112,6 +112,9 @@ type runTicketReq struct {
 	// Harness, when set, is the harness the ticket's session runs from now
 	// on (see PUT /api/sessions/{id}/harness); "" keeps its current one.
 	Harness string `json:"harness,omitempty"`
+	// Model, when set, is a persisted per-session model override. Only
+	// harnesses with a model flag (currently Codex) accept it.
+	Model string `json:"model,omitempty"`
 }
 
 type runTicketResp struct {
@@ -122,7 +125,7 @@ type runTicketResp struct {
 }
 
 // runTicket gives a ticket to a worker: POST /api/boards/{id}/run. It makes
-// and starts the ticket's session if needed, sets its harness when one is
+// and starts the ticket's session if needed, sets its harness and model when
 // asked for, then starts its agent on the prompt, or types the prompt into
 // the agent if it's already running. The board's director.max_sessions caps
 // the agents running at once and director.harness_limits those running each
@@ -135,6 +138,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Harness = strings.TrimSpace(req.Harness)
+	req.Model = strings.TrimSpace(req.Model)
 	if req.Harness != "" && !harness.IsKnown(req.Harness) {
 		h.httpError(w, fmt.Errorf("unknown harness %q", req.Harness), 400)
 		return
@@ -184,6 +188,10 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	if want == "" {
 		want = harness.Resolve(b.RepoPath).ID
 	}
+	if req.Model != "" && !harness.Get(want).SupportsModel() {
+		h.httpError(w, fmt.Errorf("harness %s does not support --model; model overrides are only available on harnesses with a model flag, such as codex", want), 400)
+		return
+	}
 	if err := checkWorkerBudget(limits, running, want); err != nil {
 		h.httpError(w, err, http.StatusTooManyRequests)
 		return
@@ -195,6 +203,12 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Harness != "" {
 		if sess, err = h.setSessionHarness(ctx, sess, req.Harness); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
+	}
+	if req.Model != "" {
+		if sess, err = h.setSessionModel(ctx, sess, req.Model); err != nil {
 			h.httpError(w, err, 500)
 			return
 		}
@@ -317,16 +331,20 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	repoPath := ""
+	repoPath, projectPath := "", ""
 	if b, err := h.store.GetBoard(r.Context(), pathID(r)); err == nil {
 		repoPath = b.RepoPath
+		projectPath = boardProjectPath(b)
 	}
 	type row struct {
 		db.Session
 		AgentRunning bool `json:"agent_running"`
 		// AgentHarness is the harness its running agent was started with,
 		// else the one its agent would start with.
-		AgentHarness string     `json:"agent_harness"`
+		AgentHarness string `json:"agent_harness"`
+		// AgentModel is the requested model override or, for a harness with
+		// a model default, the configured model its agent would run.
+		AgentModel   string     `json:"agent_model,omitempty"`
 		Activity     string     `json:"activity"`
 		LastOutputAt *time.Time `json:"last_output_at,omitempty"`
 		IdleSeconds  int64      `json:"idle_seconds,omitempty"`
@@ -337,6 +355,13 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		if !running {
 			id = harness.ForSession(s.Harness, repoPath).ID
 		}
+		model := ""
+		if harness.Get(id).SupportsModel() {
+			model = strings.TrimSpace(s.Model)
+			if model == "" {
+				model = harness.ModelForFrom(repoPath, projectPath, id)
+			}
+		}
 		s.Status = h.sessionViewStatus(&s)
 		info := h.sessionActivityInfo(&s)
 		s.Activity = info.State
@@ -344,6 +369,7 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 			Session:      s,
 			AgentRunning: info.AgentRunning,
 			AgentHarness: id,
+			AgentModel:   model,
 			Activity:     info.State,
 			LastOutputAt: info.LastOutputAt,
 			IdleSeconds:  info.IdleSeconds,

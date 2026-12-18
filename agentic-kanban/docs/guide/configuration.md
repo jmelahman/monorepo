@@ -33,7 +33,9 @@ allowed_hosts = ["kanban.example.com"]  # extra Host names accepted besides loop
 [harness]
 id = "claude"                 # default agent: "claude", "agy", "opencode" or "codex"
 opencode_model = "opencode-go/deepseek-v4.1-flash"  # model OpenCode workers run (this is the default)
-# codex_model = "gpt-5.2-codex" # model Codex workers run (unset: Codex's ~/.codex/config.toml default)
+# codex_worker_model = ""      # model Codex workers run (unset: falls back to codex_model, then Codex's ~/.codex/config.toml default)
+# codex_director_model = ""    # model a Codex director runs (unset: falls back to codex_model, then Codex's ~/.codex/config.toml default)
+# codex_model = ""             # legacy shared fallback for both Codex roles
 
 [agents]
 bin_dir = "~/.local/share/kanban/agents/bin"  # pinned agent CLIs dir (user config only; unset falls back to PATH)
@@ -223,7 +225,7 @@ A value that matches no board, or more than one, is an error, and commands don't
 
 `[harness].opencode_model` picks the model OpenCode sessions run, as `provider/model`. It defaults to `opencode-go/deepseek-v4.1-flash`, DeepSeek through the OpenCode Go subscription. Kanban passes it, together with its activity plugin, in `OPENCODE_CONFIG_CONTENT`, layered over your own OpenCode config. To replace that value completely, set `OPENCODE_CONFIG_CONTENT` in `[sandbox].env` or the board's env vars. See [OpenCode workers](/guide/opencode).
 
-`[harness].codex_model` picks the model Codex workers run. When it is unset or empty, kanban passes no `--model` flag and Codex uses the default from your `~/.codex/config.toml`. See [Codex workers](/guide/codex).
+`[harness].codex_worker_model` picks the model Codex workers run, and `[harness].codex_director_model` picks the model a board's Codex director runs, so the expensive director and cheaper workers can use different models. Each role is independent across config layers: if its key is unset or empty, it falls back to the legacy shared `[harness].codex_model`, and if that is also unset or empty, kanban passes no `--model` flag and Codex uses the default from your `~/.codex/config.toml`. These keys are opt-in; kanban ships no model IDs and does not rewrite your config. You can also override the model for one Codex worker session at launch with `kanban session run --harness codex --model <id>` (saved on the session). See [Codex workers](/guide/codex).
 
 `[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. The flake's `.#agents` package does not pin Codex yet: to run Codex workers with `bin_dir` set, put a `codex` binary in that directory alongside the pinned three. When `bin_dir` is unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
 

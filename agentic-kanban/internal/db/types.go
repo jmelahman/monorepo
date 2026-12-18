@@ -81,6 +81,10 @@ type Session struct {
 	// the user/project default (harness.Resolve). Written only by
 	// UpdateSessionHarness; UpsertSession leaves it alone.
 	Harness string `json:"harness,omitempty"`
+	// Model is the requested per-session model override (Codex only), or ""
+	// to use the configured worker model. Written only by UpdateSessionModel;
+	// UpsertSession leaves it alone.
+	Model string `json:"model,omitempty"`
 	// WorkspaceFolder is the container path the agent's working directory was
 	// created at, snapshotted at spawn time. Empty on sessions started before
 	// the column existed; read it through WorkspaceDir.

@@ -682,6 +682,21 @@ func (s *Store) UpdateSessionHarness(ctx context.Context, id int64, harnessID st
 	return affectedOrNotFound(res)
 }
 
+// UpdateSessionModel records the requested per-session model override. An
+// empty model clears it (SQL NULL) so the session falls back to the
+// configured worker model. Column-scoped, and left out of UpsertSession, so
+// no other writer's snapshot can clobber it.
+func (s *Store) UpdateSessionModel(ctx context.Context, id int64, model string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET model=? WHERE id=?`,
+		nullIfEmpty(model), id,
+	)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
 // ResetSessionActivity drops a hook-reported working/awaiting_perm status
 // back to idle, for when the agent that reported it has been stopped and so
 // will never report the matching idle. Lifecycle statuses (stopped, starting,
@@ -738,7 +753,7 @@ func (s *Store) RepointSessionBranch(ctx context.Context, id int64, branch strin
 
 func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 	sess, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -747,7 +762,7 @@ func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 
 func (s *Store) GetSessionByTicket(ctx context.Context, ticketID int64) (*Session, error) {
 	sess, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -756,7 +771,7 @@ func (s *Store) GetSessionByTicket(ctx context.Context, ticketID int64) (*Sessio
 
 func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Session, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.workspace_folder, s.worktree_cleaned_at
+		`SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at
          FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`, boardID)
 	if err != nil {
 		return nil, err
@@ -1101,8 +1116,8 @@ func scanBoard(sc scanner) (*Board, error) {
 
 func scanSession(sc scanner) (*Session, error) {
 	var sess Session
-	var prState, prURL, prTitle, claudeSessionID, harness, workspaceFolder sql.NullString
-	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
+	var prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
+	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
 		return nil, err
 	}
 	sess.PRState = prState.String
@@ -1110,6 +1125,7 @@ func scanSession(sc scanner) (*Session, error) {
 	sess.PRTitle = prTitle.String
 	sess.ClaudeSessionID = claudeSessionID.String
 	sess.Harness = harness.String
+	sess.Model = model.String
 	sess.WorkspaceFolder = workspaceFolder.String
 	return &sess, nil
 }

@@ -455,7 +455,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session start <id>`              | Starts a stopped session. |
 | `session stop <id>`               | Stops a running session. |
 | `session restart <id>`            | Restarts a session. |
-| `session list`                    | Lists the board's sessions as an `ID TICKET STATUS HARNESS AGENT` table. `AGENT` is `running` while the session's agent runs. `--active` keeps only sessions whose agent hasn't exited (working, waiting, idle-running, reviewing), and `--ticket <slug|id>` keeps one ticket's sessions. `--json` prints the rows as JSON. |
+| `session list`                    | Lists the board's sessions as an `ID TICKET ACTIVITY HARNESS MODEL AGENT` table. `MODEL` is the requested per-session model override or the harness's configured model default; `AGENT` is `running` while the session's agent runs. `--active` keeps only sessions whose agent hasn't exited (working, waiting, idle-running, reviewing), and `--ticket <slug|id>` keeps one ticket's sessions. `--json` prints the rows as JSON. |
 | `session run --ticket <slug>`     | Gives a ticket to a worker agent: starts the ticket's session and its agent with the prompt (on the agent's command line), or types the prompt into the agent that's already running. Prints `started session N` or `sent to session N`. |
 | `session send <id> <text>...`     | Types a message into the session's running agent and presses Enter. The words are joined with spaces. With `--stdin` the message is read from stdin instead, so it can span multiple lines; either form is sent as one bracketed paste plus Enter. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
 | `session log <id>`                | Prints the last messages of the session's conversation, as `## role` and text. Claude Code only. |
@@ -468,6 +468,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `--ticket`       | `ensure`, `run`                             | none                | Required. A ticket slug or ID. A slug is looked up on `--board`. `ensure` treats a numeric value as a ticket ID unless `--board` is given. |
 | `--board`        | `ensure`, `list`, `run`                     | `$KANBAN_BOARD_ID`  | Board ID. |
 | `--harness`      | `ensure`, `run`                             | the session's       | The agent to run, such as `claude`, `agy`, `opencode` or `codex`. It's saved on the session; a running agent on another harness is stopped and the new one starts. `ensure` sets it before the agent starts. |
+| `--model`        | `run`                                       | the session's       | Model override for a Codex worker, saved on the session. Only Codex accepts it; switching to another harness clears it, and changing a running agent's model restarts it on the new model. |
 | `--prompt`       | `run`                                       | none                | What to tell the agent. |
 | `--prompt-stdin` | `run`                                       | `false`             | Read the prompt from stdin instead. |
 | `-n`, `--n`      | `log`                                       | `10`                | How many messages. |
@@ -482,6 +483,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 ```sh
 kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
 kanban session run --ticket fix-guardrail --harness agy --prompt "Read the ticket and do it."
+kanban session run --ticket fix-guardrail --harness codex --model gpt-5.2-codex --prompt "Read the ticket and do it."
 kanban ticket info fix-guardrail --json | jq -r .session.id
 kanban session log 7 -n 3
 kanban session send 7 "Also update the docs."

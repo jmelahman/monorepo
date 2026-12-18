@@ -77,6 +77,7 @@ type Session struct {
 	PRTitle           string  `json:"pr_title,omitempty"`
 	ClaudeSessionID   string  `json:"claude_session_id,omitempty"`
 	Harness           string  `json:"harness,omitempty"`
+	Model             string  `json:"model,omitempty"`
 	WorktreeCleanedAt *int64  `json:"worktree_cleaned_at,omitempty"`
 }
 

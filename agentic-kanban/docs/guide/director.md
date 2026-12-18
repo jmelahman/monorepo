@@ -137,7 +137,9 @@ kanban session ensure --ticket fix-guardrail --harness agy   # set it without st
 kanban session run --ticket fix-typo --harness opencode --prompt "Read the ticket and do it."
 ```
 
-The pick is saved on the session and holds for later runs. If the session's agent is already running a different harness, it's stopped and the new one starts. `kanban session list` shows each session's harness.
+The pick is saved on the session and holds for later runs. If the session's agent is already running a different harness, it's stopped and the new one starts. `kanban session list` shows each session's harness and model.
+
+For Codex workers, `--model <id>` on `kanban session run` sets a persisted per-session override; `[harness].codex_worker_model` and `[harness].codex_director_model` (with legacy `codex_model` fallback) set opt-in defaults instead. Model choice never bypasses the board's worker limits or review gates. See [Codex](/guide/codex).
 
 ## Worker notifications and waiting
 

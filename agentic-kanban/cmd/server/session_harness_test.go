@@ -58,7 +58,7 @@ func TestSessionRunAndListHarness(t *testing.T) {
 			fmt.Fprint(w, `{"session":{"id":3,"ticket_id":9,"harness":"claude"},"started":true}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/sessions":
 			fmt.Fprint(w, `[{"id":3,"ticket_id":9,"status":"working","harness":"claude","agent_running":true,"agent_harness":"claude"},
-				{"id":4,"ticket_id":10,"status":"stopped","agent_running":false,"agent_harness":"agy"}]`)
+				{"id":4,"ticket_id":10,"status":"stopped","agent_running":false,"agent_harness":"agy","agent_model":"worker-model"}]`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -78,15 +78,15 @@ func TestSessionRunAndListHarness(t *testing.T) {
 		return out.String()
 	}
 
-	if got := run("run", "--board", "7", "--ticket", "fix-it", "--prompt", "go", "--harness", "claude"); !strings.Contains(got, "started session 3") {
+	if got := run("run", "--board", "7", "--ticket", "fix-it", "--prompt", "go", "--harness", "claude", "--model", "model-a"); !strings.Contains(got, "started session 3") {
 		t.Errorf("run printed %q", got)
 	}
-	if runBody["harness"] != "claude" || runBody["ticket"] != "fix-it" {
-		t.Errorf("run sent %v, want ticket fix-it on claude", runBody)
+	if runBody["harness"] != "claude" || runBody["ticket"] != "fix-it" || runBody["model"] != "model-a" {
+		t.Errorf("run sent %v, want ticket fix-it on claude with model-a", runBody)
 	}
 
 	got := run("list", "--board", "7")
-	for _, want := range []string{"HARNESS", "claude", "agy"} {
+	for _, want := range []string{"HARNESS", "MODEL", "claude", "agy", "worker-model"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("list = %q, want it to contain %q", got, want)
 		}

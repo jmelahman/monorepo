@@ -632,6 +632,51 @@ opencode_model = "opencode-go/user-pick"
 	}
 }
 
+func TestLoad_HarnessCodexRoleModelsMergePerField(t *testing.T) {
+	withUserConfig(t, `[harness]
+codex_director_model = "user-director"
+`)
+	repo := writeProject(t, `[harness]
+id = "codex"
+codex_worker_model = "project-worker"
+codex_director_model = "project-director"
+codex_model = "project-legacy"
+`)
+
+	f := Load(repo)
+	if f.Harness == nil {
+		t.Fatal("Harness section missing")
+	}
+	if f.Harness.CodexWorkerModel == nil || *f.Harness.CodexWorkerModel != "project-worker" {
+		t.Errorf("codex_worker_model = %v; want project-worker", f.Harness.CodexWorkerModel)
+	}
+	if f.Harness.CodexDirectorModel == nil || *f.Harness.CodexDirectorModel != "user-director" {
+		t.Errorf("codex_director_model = %v; want user-director", f.Harness.CodexDirectorModel)
+	}
+	if f.Harness.CodexModel == nil || *f.Harness.CodexModel != "project-legacy" {
+		t.Errorf("codex_model = %v; want project-legacy preserved", f.Harness.CodexModel)
+	}
+
+	// Setting one role in the user file must not drop the other role's
+	// project value or the legacy fallback.
+	withUserConfig(t, `[harness]
+codex_worker_model = "user-worker"
+`)
+	f = Load(repo)
+	if f.Harness == nil {
+		t.Fatal("Harness section missing")
+	}
+	if f.Harness.CodexWorkerModel == nil || *f.Harness.CodexWorkerModel != "user-worker" {
+		t.Errorf("codex_worker_model = %v; want user-worker", f.Harness.CodexWorkerModel)
+	}
+	if f.Harness.CodexDirectorModel == nil || *f.Harness.CodexDirectorModel != "project-director" {
+		t.Errorf("codex_director_model = %v; want project-director preserved", f.Harness.CodexDirectorModel)
+	}
+	if f.Harness.CodexModel == nil || *f.Harness.CodexModel != "project-legacy" {
+		t.Errorf("codex_model = %v; want project-legacy preserved", f.Harness.CodexModel)
+	}
+}
+
 func TestLoad_HarnessOpencodeModelMergesPerField(t *testing.T) {
 	withUserConfig(t, `[harness]
 opencode_model = "opencode-go/user-pick"

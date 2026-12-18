@@ -162,7 +162,7 @@ Counts active sessions across all boards: `{ "running", "working", "awaiting_per
 
 ### `PUT /api/sessions/{id}/harness`
 
-Sets the session's agent. Body: `{ "harness": "<id>" }`, using an ID from `/api/harnesses`. An empty string goes back to the default. If a different agent is running, it's stopped, and the new one starts the next time someone attaches. The container and shell keep running. Because this never starts an agent, it cannot push a harness past `director.harness_limits`; caps are enforced when `POST /api/boards/{id}/run` starts a worker.
+Sets the session's agent. Body: `{ "harness": "<id>" }`, using an ID from `/api/harnesses`. An empty string goes back to the default. If a different agent is running, it's stopped, and the new one starts the next time someone attaches. Switching to a harness without model support clears the session's `model` override. The container and shell keep running. Because this never starts an agent, it cannot push a harness past `director.harness_limits`; caps are enforced when `POST /api/boards/{id}/run` starts a worker.
 
 ### `GET /ws/sessions/{id}/pty?attach=existing`, `GET /ws/sessions/{id}/shell`
 
@@ -198,11 +198,11 @@ Lists the session's forwarded ports.
 
 ### `GET /api/boards/{id}/sessions`
 
-Lists the board's sessions, each with `agent_running` and `agent_harness`: the harness its running agent was started with, or else the one its agent would start with. A session whose automatic peer review is running reports `status` and `activity` as `"reviewing"`.
+Lists the board's sessions, each with `agent_running` and `agent_harness`: the harness its running agent was started with, or else the one its agent would start with. Each session row also carries `model` (the persisted per-session override, when set) and `agent_model` (the requested override or configured model default its agent would run). A session whose automatic peer review is running reports `status` and `activity` as `"reviewing"`.
 
 ### `POST /api/boards/{id}/run`
 
-Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness or one other than the board's `director.worker_harness` (a run that names none takes that one), 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done. See [Automatic column moves](/guide/board-files#automatic-column-moves).
+Gives a ticket to a worker agent. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>", "model": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one) and its persisted `model` override when `model` is given (Codex only; changing a running agent's model stops it so the replacement starts on the requested model), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, one other than the board's `director.worker_harness` (a run that names none takes that one), or a `model` on a harness without model support, 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 ### `POST /api/sessions/{id}/send`
 

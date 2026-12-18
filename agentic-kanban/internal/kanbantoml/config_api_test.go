@@ -206,10 +206,16 @@ func TestGetValue(t *testing.T) {
 	prefix := "feat"
 	devToolbar := true
 	codexModel := "gpt-5.2-codex"
+	codexWorkerModel := "worker-model"
+	codexDirectorModel := "director-model"
 	f := File{
-		Sync:       &SyncSection{AllowRebase: &rebase},
-		Branches:   &BranchesSection{Prefix: &prefix},
-		Harness:    &HarnessSection{CodexModel: &codexModel},
+		Sync:     &SyncSection{AllowRebase: &rebase},
+		Branches: &BranchesSection{Prefix: &prefix},
+		Harness: &HarnessSection{
+			CodexModel:         &codexModel,
+			CodexWorkerModel:   &codexWorkerModel,
+			CodexDirectorModel: &codexDirectorModel,
+		},
 		DevToolbar: &DevToolbarSection{Enabled: &devToolbar},
 		Tasks:      []TaskEntry{{Label: "web", ContainerPort: 3000}},
 	}
@@ -225,8 +231,20 @@ func TestGetValue(t *testing.T) {
 	if v, ok := GetValue(f, "harness.codex_model"); !ok || v != "gpt-5.2-codex" {
 		t.Errorf("harness.codex_model: %v, %v", v, ok)
 	}
-	if v, err := NormalizeValue("harness.codex_model", json.RawMessage(`"gpt-5.2-codex"`)); err != nil || v != "gpt-5.2-codex" {
-		t.Errorf("NormalizeValue(harness.codex_model) = %v, %v", v, err)
+	if v, ok := GetValue(f, "harness.codex_worker_model"); !ok || v != "worker-model" {
+		t.Errorf("harness.codex_worker_model: %v, %v", v, ok)
+	}
+	if v, ok := GetValue(f, "harness.codex_director_model"); !ok || v != "director-model" {
+		t.Errorf("harness.codex_director_model: %v, %v", v, ok)
+	}
+	for key, want := range map[string]string{
+		"harness.codex_model":          "gpt-5.2-codex",
+		"harness.codex_worker_model":   "worker-model",
+		"harness.codex_director_model": "director-model",
+	} {
+		if v, err := NormalizeValue(key, json.RawMessage(`"`+want+`"`)); err != nil || v != want {
+			t.Errorf("NormalizeValue(%s) = %v, %v; want %q", key, v, err, want)
+		}
 	}
 	if v, ok := GetValue(f, "task"); !ok {
 		t.Errorf("task: %v, %v", v, ok)

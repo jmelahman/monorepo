@@ -93,11 +93,15 @@ type RunResult struct {
 
 // RunTicket gives a ticket (slug or id) to a worker session with a prompt.
 // A non-empty harnessID sets the session's harness before its agent starts.
-func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt, harnessID string) (RunResult, error) {
+// An optional model sets a persisted per-session model override (Codex only).
+func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt, harnessID string, model ...string) (RunResult, error) {
 	var out RunResult
 	body := map[string]string{"ticket": ticket, "prompt": prompt}
 	if harnessID != "" {
 		body["harness"] = harnessID
+	}
+	if len(model) > 0 && strings.TrimSpace(model[0]) != "" {
+		body["model"] = strings.TrimSpace(model[0])
 	}
 	raw, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/run", boardID), body, http.StatusOK)
 	if err != nil {
@@ -112,7 +116,10 @@ type BoardSession struct {
 	AgentRunning bool `json:"agent_running"`
 	// AgentHarness is the harness its running agent was started with, else
 	// the one its agent would start with.
-	AgentHarness string     `json:"agent_harness"`
+	AgentHarness string `json:"agent_harness"`
+	// AgentModel is the requested model override or the harness's configured
+	// model default.
+	AgentModel   string     `json:"agent_model,omitempty"`
 	Activity     string     `json:"activity,omitempty"`
 	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
 	IdleSeconds  int64      `json:"idle_seconds,omitempty"`

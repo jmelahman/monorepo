@@ -184,7 +184,7 @@ func TestCodexDirector(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(e.RepoPath, ".kanban.toml"), []byte("[harness]\ncodex_model='director-model'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(e.RepoPath, ".kanban.toml"), []byte("[harness]\ncodex_worker_model='worker-model'\ncodex_director_model='director-model'\ncodex_model='legacy-model'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := board.Init(e.RepoPath, board.Board{Name: "Root", Columns: []string{"Ready", "Doing", "Done"}}); err != nil {
@@ -277,4 +277,72 @@ func TestCodexDirector(t *testing.T) {
 	if slices.Contains(argv, "resume") || stop() != "" {
 		t.Fatal("dead rollout retained")
 	}
+}
+
+// A Codex director falls back from its role key to the legacy codex_model,
+// and passes no --model flag when neither is configured (Codex CLI default).
+func TestCodexDirectorModelLegacyAndDefault(t *testing.T) {
+	e := kanbantest.New(t)
+	ctx := context.Background()
+	home, bin, args := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\nf=" + args + "/argv-$$\nprintf '%s\\0' \"$@\" > $f.tmp && mv $f.tmp $f\nexec sleep 60\n"
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(e.RepoPath, ".kanban.toml")
+	if err := os.WriteFile(cfgPath, []byte("[harness]\ncodex_model = 'legacy-director'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Init(e.RepoPath, board.Board{Name: "Root", Columns: []string{"Ready", "Doing", "Done"}}); err != nil {
+		t.Fatal(err)
+	}
+	b := &db.Board{Name: "Root", Slug: "root", RepoPath: e.RepoPath, BaseBranch: "main"}
+	if err := e.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	d := director.New(director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: filepath.Join(e.Dir, "director"), APIBase: e.Server.URL})
+	t.Cleanup(func() { _, _ = d.Stop(ctx, b.ID, false) })
+	if _, err := d.SetAgent(ctx, b.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	launch := func() []string {
+		t.Helper()
+		clearArgv(t, args)
+		if _, err := d.Start(ctx, b.ID); err != nil {
+			t.Fatal(err)
+		}
+		return waitArgv(t, args)
+	}
+	checkModel := func(argv []string, want string) {
+		t.Helper()
+		i := slices.Index(argv, "--model")
+		if want == "" {
+			if i >= 0 {
+				t.Fatalf("unexpected --model in argv: %q", argv)
+			}
+			return
+		}
+		if i < 0 || i+1 >= len(argv) || argv[i+1] != want {
+			t.Fatalf("--model = %q, want %q; argv=%q", argv, want, argv)
+		}
+	}
+	checkModel(launch(), "legacy-director")
+	if _, err := d.Stop(ctx, b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// Role-specific key beats the legacy fallback.
+	if err := os.WriteFile(cfgPath, []byte("[harness]\ncodex_model = 'legacy-director'\ncodex_director_model = 'role-director'\ncodex_worker_model = 'worker-model'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkModel(launch(), "role-director")
+	if _, err := d.Stop(ctx, b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// No configured model passes no flag, leaving the Codex CLI default.
+	if err := os.WriteFile(cfgPath, []byte("[harness]\nid = 'codex'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkModel(launch(), "")
 }

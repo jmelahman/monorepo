@@ -33,6 +33,7 @@ var migrations = []migration{
 	{name: "add queued release runs", apply: addQueuedReleaseRuns},
 	{name: "drop releases", apply: dropReleases},
 	{name: "add session worktree cleaned", apply: addSessionWorktreeCleaned},
+	{name: "add session model", apply: addSessionModel},
 }
 
 // addSessionWorktreeCleaned marks sessions whose worktree was removed after
@@ -66,6 +67,40 @@ func addSessionWorktreeCleaned(tx *sql.Tx) error {
 	}
 	if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN worktree_cleaned_at INTEGER`); err != nil {
 		return fmt.Errorf("add sessions.worktree_cleaned_at: %w", err)
+	}
+	return nil
+}
+
+// addSessionModel stores an explicit per-session model override (Codex only).
+// NULL means the session uses the configured harness default.
+func addSessionModel(tx *sql.Tx) error {
+	rows, err := tx.Query(`PRAGMA table_info(sessions)`)
+	if err != nil {
+		return fmt.Errorf("inspect sessions: %w", err)
+	}
+	exists := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("inspect sessions: %w", err)
+		}
+		if name == "model" {
+			exists = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("inspect sessions: %w", err)
+	}
+	rows.Close()
+	if exists {
+		return nil
+	}
+	if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN model TEXT`); err != nil {
+		return fmt.Errorf("add sessions.model: %w", err)
 	}
 	return nil
 }

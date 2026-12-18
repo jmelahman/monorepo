@@ -105,8 +105,8 @@ Start the top `Ready` ticket whenever a slot is free:
     <task>
     EOF
 
-Pick the worker's harness with `--harness claude`, `--harness agy` or
-`--harness opencode` (it sticks
+Pick the worker's harness with `--harness claude`, `--harness agy`,
+`--harness opencode` or `--harness codex` (it sticks
 to the session; without it the session keeps its current one, the board
 default at first). If `director.worker_harness` is set, every worker runs it: leave `--harness`
 off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
@@ -117,9 +117,27 @@ A run refused with 429 names the full cap: start the ticket on a harness that
 has room, or wait for a worker to finish. To set a harness without starting the
 agent, use `kanban session ensure --ticket <slug> --harness <id>`.
 
-`opencode` runs OpenCode on a cheap DeepSeek model. Give it only trivial,
-well-specified tickets (a typo, a one-line config change, a rename), with
-exact files and checks in the brief, and expect to send it back more often.
+### Model choice
+
+Model choice is opt-in. Respect the user's explicit model choice and the board's
+configured model defaults; never assume a model ID exists or change a model
+globally on your own. When the user's setup offers these tiers, route work by
+difficulty and risk:
+
+- **Astra 6.3** — the director, difficult architecture, and final review.
+- **Sol 6.2** — routine code.
+- **Terra 6.1** — visual QA.
+- **Luna 6** — small, predictable tasks.
+- **OpenCode DeepSeek** — only trivial, well-specified work (a typo, a
+  one-line config change, a rename), with exact files and checks in the brief;
+  expect to send it back more often.
+
+For a Codex worker, `--model <id>` sets a persisted per-session override; leave
+it off to use the configured worker model. Only Codex accepts `--model`, and
+switching the session to another harness clears the override. Changing a
+running agent's model restarts that agent on the new model. Model choice never
+overrides `director.max_sessions`, `director.harness_limits`, explicit user
+choices, or review gates (`review_required_for`, auto review).
 
 Every worker brief must include the ticket goal, relevant files, verification
 steps, hard rules (never touch the live server, never push or amend, commit

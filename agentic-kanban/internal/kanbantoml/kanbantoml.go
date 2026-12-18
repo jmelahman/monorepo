@@ -49,8 +49,16 @@ type HarnessSection struct {
 	// "opencode-go/deepseek-v4.1-flash" (harness.OpencodeDefaultModel when
 	// unset).
 	OpencodeModel *string `toml:"opencode_model"`
-	// CodexModel is the model Codex workers run. When unset or empty, kanban
-	// passes no --model flag and Codex uses the user's own ~/.codex/config.toml.
+	// CodexWorkerModel is the model Codex workers run. When unset or empty,
+	// kanban falls back to CodexModel, then to the user's own
+	// ~/.codex/config.toml (no --model flag).
+	CodexWorkerModel *string `toml:"codex_worker_model"`
+	// CodexDirectorModel is the model the board's Codex director runs. When
+	// unset or empty, kanban falls back to CodexModel, then to the user's own
+	// ~/.codex/config.toml (no --model flag).
+	CodexDirectorModel *string `toml:"codex_director_model"`
+	// CodexModel is the legacy shared Codex model key, kept as the fallback
+	// for CodexWorkerModel and CodexDirectorModel.
 	CodexModel *string `toml:"codex_model"`
 }
 
@@ -542,6 +550,16 @@ func mergeHarness(p, u *HarnessSection) *HarnessSection {
 		func(s *HarnessSection) *string { return s.OpencodeModel },
 		func(s *HarnessSection, v *string) { s.OpencodeModel = v }); model != nil {
 		out.OpencodeModel = model.OpencodeModel
+	}
+	if model := mergeSinglePtrField(p, u, (*string)(nil),
+		func(s *HarnessSection) *string { return s.CodexWorkerModel },
+		func(s *HarnessSection, v *string) { s.CodexWorkerModel = v }); model != nil {
+		out.CodexWorkerModel = model.CodexWorkerModel
+	}
+	if model := mergeSinglePtrField(p, u, (*string)(nil),
+		func(s *HarnessSection) *string { return s.CodexDirectorModel },
+		func(s *HarnessSection, v *string) { s.CodexDirectorModel = v }); model != nil {
+		out.CodexDirectorModel = model.CodexDirectorModel
 	}
 	if model := mergeSinglePtrField(p, u, (*string)(nil),
 		func(s *HarnessSection) *string { return s.CodexModel },

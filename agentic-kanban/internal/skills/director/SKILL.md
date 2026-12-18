@@ -65,7 +65,7 @@ When the user asks you to run a worker on a ticket:
     <task>
     EOF
 
-Add `--harness claude` or `--harness agy` to pick the worker's agent (it sticks
+Add `--harness claude`, `--harness agy`, `--harness opencode` or `--harness codex` to pick the worker's agent (it sticks
 to the session). If `director.worker_harness` is set, every worker runs it: leave `--harness`
 off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
 `land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers on
@@ -74,6 +74,26 @@ each harness; a run refused with 429 names the full cap.
 Include the ticket goal, relevant files, verification steps, and instruct the
 worker to commit its changes, add a note (`kanban files note <slug> "..." --as worker`),
 and stop when done.
+
+## Model choice
+
+Model choice is opt-in. Respect the user's explicit model choice and the board's
+configured model defaults; never assume a model ID exists or change a model
+globally on your own. When the user's setup offers these tiers, route work by
+difficulty and risk:
+
+- **Astra 6.3** — the director, difficult architecture, and final review.
+- **Sol 6.2** — routine code.
+- **Terra 6.1** — visual QA.
+- **Luna 6** — small, predictable tasks.
+- **OpenCode DeepSeek** — only trivial, well-specified work.
+
+For a Codex worker, `--model <id>` sets a persisted per-session override; leave
+it off to use the configured worker model. Only Codex accepts `--model`, and
+switching the session to another harness clears the override. Changing a
+running agent's model restarts that agent on the new model. Model choice never
+overrides `director.max_sessions`, `director.harness_limits`, explicit user
+choices, or review gates (`review_required_for`, auto review).
 
 When the user asks you to review a finished worker or job, start with
 `kanban ticket review <slug> --board $KANBAN_BOARD_ID` for the branch, commits,

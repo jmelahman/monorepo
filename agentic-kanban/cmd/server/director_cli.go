@@ -286,13 +286,13 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 				return writeJSONOut(out, ss)
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tTICKET\tACTIVITY\tHARNESS\tAGENT")
+			fmt.Fprintln(tw, "ID\tTICKET\tACTIVITY\tHARNESS\tMODEL\tAGENT")
 			for _, s := range ss {
 				agent := "-"
 				if s.AgentRunning {
 					agent = "running"
 				}
-				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\n", s.ID, s.TicketID, cmp.Or(s.Activity, s.Status), cmp.Or(s.AgentHarness, "-"), agent)
+				fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\t%s\n", s.ID, s.TicketID, cmp.Or(s.Activity, s.Status), cmp.Or(s.AgentHarness, "-"), cmp.Or(s.AgentModel, s.Model, "-"), agent)
 			}
 			return tw.Flush()
 		},
@@ -307,6 +307,7 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 		runTicket      string
 		runPrompt      string
 		runHarness     string
+		runModel       string
 		runJSON        bool
 		runPromptStdin bool
 	)
@@ -317,12 +318,16 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 running and its agent with the prompt, or type the prompt into the agent that
 already is. --harness picks the harness the session's agent runs (stopping one
 running another harness); without it the session keeps its current one.
+--model sets a persisted per-session model override; it is only accepted for
+Codex (the only harness with a model flag), and a running agent is restarted
+when the requested model changes.
 
 The board's director.max_sessions caps how many agents run at once, and
 director.harness_limits how many run each harness; a full cap is refused
 (HTTP 429) naming the limit. Agents that have exited don't count.`,
 		Example: `  kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
-  kanban session run --ticket fix-guardrail --harness claude --prompt "Read the ticket and do it."`,
+  kanban session run --ticket fix-guardrail --harness claude --prompt "Read the ticket and do it."
+  kanban session run --ticket fix-guardrail --harness codex --model gpt-5.2-codex --prompt "Read the ticket and do it."`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			id, err := envBoard(runBoard)
@@ -336,7 +341,7 @@ director.harness_limits how many run each harness; a full cap is refused
 				}
 				runPrompt = string(b)
 			}
-			res, err := cl(cmd).RunTicket(cmd.Context(), id, runTicket, runPrompt, runHarness)
+			res, err := cl(cmd).RunTicket(cmd.Context(), id, runTicket, runPrompt, runHarness, runModel)
 			if err != nil {
 				return err
 			}
@@ -357,6 +362,7 @@ director.harness_limits how many run each harness; a full cap is refused
 	run.Flags().StringVar(&runPrompt, "prompt", "", "What to tell the agent")
 	run.Flags().BoolVar(&runPromptStdin, "prompt-stdin", false, "Read the prompt from stdin")
 	run.Flags().StringVar(&runHarness, "harness", "", "Harness the worker runs, such as claude, agy, opencode or codex (default: the session's current one)")
+	run.Flags().StringVar(&runModel, "model", "", "Model override for a Codex worker; saved on the session (codex only)")
 	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
 	_ = run.MarkFlagRequired("ticket")
 

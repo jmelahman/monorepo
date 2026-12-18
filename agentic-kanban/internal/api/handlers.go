@@ -1726,6 +1726,18 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// boardProjectPath returns the monorepo subproject directory for b, or "".
+func boardProjectPath(b *db.Board) string {
+	if b == nil || b.RepoPath == "" {
+		return ""
+	}
+	dir, err := session.NormalizeProjectDir(b.ProjectDir)
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(b.RepoPath, filepath.FromSlash(dir))
+}
+
 // agentCommand returns the session's harness and the argv that starts its
 // agent, resuming its last conversation where it can. cmd[0] is resolved
 // against KANBAN_AGENTS_BIN (or [agents].bin_dir) when set, else PATH.
@@ -1733,16 +1745,18 @@ func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, 
 	repoPath, projectPath := "", ""
 	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
 		repoPath = board.RepoPath
-		if dir, err := session.NormalizeProjectDir(board.ProjectDir); err == nil && dir != "" && repoPath != "" {
-			projectPath = filepath.Join(repoPath, filepath.FromSlash(dir))
-		}
+		projectPath = boardProjectPath(board)
 	}
 	resolved := harness.ForSession(sess.Harness, repoPath)
 	cmd, err := harness.ResolveCommand(resolved.PTYCommand)
 	if err != nil {
 		return "", nil, err
 	}
-	cmd = resolved.CommandWithModel(cmd, harness.ModelForFrom(repoPath, projectPath, resolved.ID))
+	model := strings.TrimSpace(sess.Model)
+	if model == "" {
+		model = harness.ModelForFrom(repoPath, projectPath, resolved.ID)
+	}
+	cmd = resolved.CommandWithModel(cmd, model)
 	// Resume the prior Claude Code conversation when we have its UUID. The
 	// SessionStart hook in .claude/settings.local.json captures the UUID on
 	// every launch, so this preserves the conversation across container
@@ -1984,7 +1998,9 @@ func (h *handlers) updateSessionHarness(w http.ResponseWriter, r *http.Request) 
 
 // setSessionHarness stores a session's harness pick (a known id, or "" for
 // the default) and stops its agent if that runs a different harness than
-// the session now resolves to. It returns the session as stored.
+// the session now resolves to. It also clears a Codex model override when
+// the new harness does not support model selection. It returns the session
+// as stored.
 func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next string) (*db.Session, error) {
 	repoPath := ""
 	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
@@ -1996,6 +2012,14 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 			return nil, err
 		}
 	}
+	wantHarness := harness.ForSession(next, repoPath).ID
+	modelCleared := false
+	if !harness.Get(wantHarness).SupportsModel() && sess.Model != "" {
+		if err := h.store.UpdateSessionModel(ctx, sess.ID, ""); err != nil {
+			return nil, err
+		}
+		modelCleared = true
+	}
 	// Compare against the harness the session effectively runs now: the
 	// running agent's launch harness if there is one, else the session's
 	// configured/default harness. A changed pick cancels any auto-review even
@@ -2004,12 +2028,34 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 	if runningHarness, running := h.sessions.AgentHarness(sess.ID); running && runningHarness != "" {
 		oldHarness = runningHarness
 	}
-	wantHarness := harness.ForSession(next, repoPath).ID
 	if oldHarness != wantHarness {
 		h.cancelDeferredFinishForStop(sess.ID)
 	}
 	stopped := h.sessions.StopAgentUnless(ctx, sess.ID, wantHarness)
-	if changed || stopped {
+	if changed || modelCleared || stopped {
+		h.publishSessionUpdated(ctx, sess.ID)
+	}
+	return h.store.GetSession(ctx, sess.ID)
+}
+
+// setSessionModel stores a non-empty per-session model override for a Codex
+// session. If the session's agent is already running, it is stopped rather
+// than left running the old model while the row advertises the new one; the
+// caller starts the agent again with the requested model.
+func (h *handlers) setSessionModel(ctx context.Context, sess *db.Session, next string) (*db.Session, error) {
+	next = strings.TrimSpace(next)
+	if next == "" || next == sess.Model {
+		return sess, nil
+	}
+	if err := h.store.UpdateSessionModel(ctx, sess.ID, next); err != nil {
+		return nil, err
+	}
+	stopped := false
+	if h.sessions.AgentRunning(sess.ID) {
+		h.cancelDeferredFinishForStop(sess.ID)
+		stopped = h.sessions.StopAgentUnless(ctx, sess.ID, "")
+	}
+	if stopped {
 		h.publishSessionUpdated(ctx, sess.ID)
 	}
 	return h.store.GetSession(ctx, sess.ID)

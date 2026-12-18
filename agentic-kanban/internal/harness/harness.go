@@ -128,6 +128,9 @@ var Registry = []Harness{
 	},
 }
 
+// SupportsModel reports whether the harness accepts an explicit model flag.
+func (h Harness) SupportsModel() bool { return h.ModelFlag != "" }
+
 // CommandWithModel returns cmd with model added via the harness's ModelFlag
 // when both are non-empty. Harnesses without a ModelFlag, or with an empty
 // model, come back unchanged (a copy is made only when appending).

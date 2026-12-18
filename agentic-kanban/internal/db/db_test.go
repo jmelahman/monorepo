@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -353,6 +354,94 @@ func TestUpdateSessionHarness(t *testing.T) {
 
 	if err := store.UpdateSessionHarness(ctx, 9999, "agy"); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("UpdateSessionHarness(unknown) error = %v; want ErrNotFound", err)
+	}
+}
+
+func TestUpdateSessionModel(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("db.Open(:memory:): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+
+	b := &db.Board{Name: "Model", Slug: "model", BaseBranch: "main", RepoPath: "/tmp/x"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatalf("ListColumns: %v", err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "t", Slug: "t"}
+	if err := store.CreateTicket(ctx, tk); err != nil {
+		t.Fatalf("CreateTicket: %v", err)
+	}
+	sess := &db.Session{TicketID: tk.ID, WorktreePath: "/tmp/wt", BranchName: "kanban/t", Status: db.SessionStatusStopped}
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatalf("UpsertSession: %v", err)
+	}
+
+	if err := store.UpdateSessionModel(ctx, sess.ID, "model-x"); err != nil {
+		t.Fatalf("UpdateSessionModel: %v", err)
+	}
+	// A stale whole-row write must not clobber the model override.
+	sess.Status = db.SessionStatusIdle
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatalf("UpsertSession: %v", err)
+	}
+	got, err := store.GetSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if got.Model != "model-x" {
+		t.Errorf("model = %q; want model-x", got.Model)
+	}
+	byBoard, err := store.ListSessionsByBoard(ctx, b.ID)
+	if err != nil || len(byBoard) != 1 || byBoard[0].Model != "model-x" {
+		t.Errorf("ListSessionsByBoard = %+v, %v; want one session with model-x", byBoard, err)
+	}
+
+	if err := store.UpdateSessionModel(ctx, sess.ID, ""); err != nil {
+		t.Fatalf("UpdateSessionModel(clear): %v", err)
+	}
+	if got, _ := store.GetSessionByTicket(ctx, tk.ID); got == nil || got.Model != "" {
+		t.Errorf("model after clear = %+v; want empty", got)
+	}
+	if err := store.UpdateSessionModel(ctx, 9999, "model-x"); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("UpdateSessionModel(unknown) error = %v; want ErrNotFound", err)
+	}
+}
+
+// TestMigrateAddsSessionModel opens a database whose sessions table predates
+// the model column and checks the numbered migration adds it.
+func TestMigrateAddsSessionModel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kanban.db")
+	store, err := db.Open(path)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	if _, err := store.DB().Exec(`ALTER TABLE sessions DROP COLUMN model`); err != nil {
+		t.Fatalf("drop model: %v", err)
+	}
+	// Pretend the database was created just before the add-session-model
+	// migration, so reopening runs only that last entry.
+	var last int
+	if err := store.DB().QueryRow(`PRAGMA user_version`).Scan(&last); err != nil {
+		t.Fatalf("read user_version: %v", err)
+	}
+	if _, err := store.DB().Exec(`PRAGMA user_version = ` + strconv.Itoa(last-1)); err != nil {
+		t.Fatalf("reset user_version: %v", err)
+	}
+	_ = store.Close()
+
+	store, err = db.Open(path)
+	if err != nil {
+		t.Fatalf("db.Open (migrate): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.DB().Exec(`SELECT model FROM sessions`); err != nil {
+		t.Errorf("sessions.model missing after migrate: %v", err)
 	}
 }
 

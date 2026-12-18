@@ -311,7 +311,7 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 		d.finishCodex(boardID, &st)
 		home := harness.CodexHome(spec.Env)
 		if h.ID == "codex" {
-			h.PTYCommand = h.CommandWithModel(h.PTYCommand, harness.ModelForFrom(b.RepoPath, root, h.ID))
+			h.PTYCommand = h.CommandWithModel(h.PTYCommand, harness.DirectorModelForFrom(b.RepoPath, root, h.ID))
 			if !strings.HasPrefix(st.codexPath, filepath.Join(home, "sessions")+string(filepath.Separator)) {
 				st.codexPath = ""
 			}
