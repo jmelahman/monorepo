@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the flake-pinned agent CLIs (.#agents: claude, agy, opencode) with a
-# Nix GC root under $KANBAN_DATA_DIR/agents and writes a systemd user drop-in
-# setting Environment=KANBAN_AGENTS_BIN=$KANBAN_DATA_DIR/agents/bin.
+# Builds the flake-pinned agent CLIs (.#agents: claude, agy, opencode, codex)
+# with a Nix GC root under $KANBAN_DATA_DIR/agents and writes a systemd user
+# drop-in setting Environment=KANBAN_AGENTS_BIN=$KANBAN_DATA_DIR/agents/bin.
 #
 # Run after `nix flake update` (or whenever flake.lock changes) so a server
 # deployed via `kanban server deploy` picks up the updated agent pins.
@@ -88,7 +88,7 @@ else
 	mkdir -p "$data_dir"
 	nix build "$repo_root#agents" --out-link "$gc_root"
 	echo "Updated agent CLIs GC root: $gc_root -> $(readlink -f "$gc_root")"
-	for bin in claude agy opencode; do
+	for bin in claude agy opencode codex; do
 		if [ -x "$agents_bin/$bin" ]; then
 			ver="$("$agents_bin/$bin" --version 2>&1 | head -n 1 || true)"
 			echo "  $bin: $ver"
@@ -101,7 +101,8 @@ fi
 # 2. Write the systemd drop-in pointing kanban.service at $agents_bin.
 if [ "$write_dropin" -eq 1 ]; then
 	dropin_content="# Managed by scripts/update-agents.sh
-# Points kanban.service at the flake-pinned agent CLIs (claude, agy, opencode).
+# Points kanban.service at the flake-pinned agent CLIs (claude, agy, opencode,
+# codex).
 [Service]
 Environment=KANBAN_AGENTS_BIN=$agents_bin"
 

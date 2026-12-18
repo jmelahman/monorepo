@@ -52,6 +52,8 @@
               agentPkgs.claude-code
               agentPkgs.antigravity-cli
               agentPkgs.opencode
+              # codex is free-licensed, so it needs no unfreeAgents entry.
+              agentPkgs.codex
             ];
           };
           default = kanban;

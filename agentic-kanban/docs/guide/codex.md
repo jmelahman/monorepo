@@ -6,7 +6,7 @@ Kanban can run [OpenAI Codex CLI](https://learn.chatgpt.com/docs/codex/cli) as a
 
 1. Install the Codex CLI on the machine running `kanban serve` (follow the [official install instructions](https://learn.chatgpt.com/docs/codex/cli#getting-started)), and make sure `codex` is on the server's `PATH`.
    - If you use `[agents].bin_dir` or `$KANBAN_AGENTS_BIN`, put a `codex` binary there too. A configured bin directory never falls back to `PATH` for a missing harness binary.
-   - The flake's `.#agents` package currently pins `claude`, `agy` and `opencode`; Codex isn't part of it yet.
+   - The flake's `.#agents` package pins `claude`, `agy`, `opencode` and `codex`.
 2. Sign in once outside kanban with `codex login`. That writes `~/.codex/auth.json` (and your settings in `~/.codex/config.toml`). Kanban binds `~/.codex` read-write in the sandbox, so the login survives and Codex can write its session rollouts under `~/.codex/sessions/`.
 3. Restart `kanban serve` if needed and run `kanban server version` to confirm the resolved `codex` binary and version. **Codex** then appears in the worker harness pickers and `kanban ticket create` / `kanban ticket attach` (`--harness codex`).
 
