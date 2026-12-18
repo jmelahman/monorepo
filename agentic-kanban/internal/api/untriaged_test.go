@@ -172,7 +172,7 @@ func TestCreateTicketUsesStaffActorForDefaultColumn(t *testing.T) {
 	// Configured staff cannot start a worker on an Untriaged ticket, including
 	// by attaching a session's PTY without ?attach=existing.
 	assertStatus(t, e.sendAs("POST", fmt.Sprintf("/api/boards/%d/run", b.ID),
-		map[string]string{"ticket": scout.Slug}, map[string]string{"X-Kanban-Actor": "scout"}), http.StatusForbidden)
+		map[string]string{"ticket": scout.Slug, "prompt": "go"}, map[string]string{"X-Kanban-Actor": "scout"}), http.StatusForbidden)
 	sess := e.seedSession(scout)
 	assertStatus(t, e.sendAs("GET", fmt.Sprintf("/ws/sessions/%d/pty", sess.ID), nil,
 		map[string]string{api.SessionIDHeader: "7"}), http.StatusForbidden)
