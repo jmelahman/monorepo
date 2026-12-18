@@ -1374,6 +1374,10 @@ scale.studio-scale value {
   font-size: 13px;
 }
 
+.research-link {
+  color: @studio_accent;
+}
+
 .research-h1 {
   font-size: 20px;
   font-weight: 600;

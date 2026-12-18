@@ -326,38 +326,23 @@ fn parse_emphasis(
     run: usize,
     allow_links: bool,
 ) -> Option<(InlineSpan, usize)> {
-    if run >= 3 {
-        if let Some(close) = find_emphasis_close(&rest[3..], delim, 3) {
-            let inner = parse_inline_with(&rest[3..3 + close], allow_links);
-            return Some((
-                InlineSpan::Bold(vec![InlineSpan::Italic(inner)]),
-                3 + close + 3,
-            ));
-        }
-    }
-    if run >= 2 {
-        if let Some(close) = find_emphasis_close(&rest[2..], delim, 2) {
-            let inner = parse_inline_with(&rest[2..2 + close], allow_links);
-            return Some((InlineSpan::Bold(inner), 2 + close + 2));
-        }
-        return None;
-    }
-    if let Some(close) = find_emphasis_close(&rest[1..], delim, 1) {
-        let inner = parse_inline_with(&rest[1..1 + close], allow_links);
-        return Some((InlineSpan::Italic(inner), 1 + close + 1));
-    }
-    None
-}
-
-fn find_emphasis_close(text: &str, delim: char, count: usize) -> Option<usize> {
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        let Some(ch) = rest.chars().next() else {
-            break;
-        };
+    let open_len = if run >= 3 {
+        3
+    } else if run == 2 {
+        2
+    } else {
+        1
+    };
+    // Runs of the same delimiter inside the span nest: a closing run consumes
+    // complete open runs from the stack, so `*italic **bold** text*` closes
+    // bold before italic. The outer delimiter is the last frame popped.
+    let mut stack = vec![open_len];
+    let mut i = open_len;
+    while i < rest.len() {
+        let here = &rest[i..];
+        let ch = here.chars().next()?;
         if ch == '\\' {
-            let after = &rest[1..];
+            let after = &here[1..];
             i += match after.chars().next() {
                 Some(next) => 1 + next.len_utf8(),
                 None => 1,
@@ -365,25 +350,62 @@ fn find_emphasis_close(text: &str, delim: char, count: usize) -> Option<usize> {
             continue;
         }
         if ch == '`' {
-            let run = rest.chars().take_while(|c| *c == '`').count();
-            i += match find_closing_backticks(&rest[run..], run) {
-                Some(close) => run + close + run,
-                None => run,
+            let ticks = here.chars().take_while(|c| *c == '`').count();
+            i += match find_closing_backticks(&here[ticks..], ticks) {
+                Some(close) => ticks + close + ticks,
+                None => ticks,
             };
             continue;
         }
+        if allow_links && ch == '[' {
+            if let Some((_, _, consumed)) = parse_markdown_link(here) {
+                i += consumed;
+                continue;
+            }
+        }
+        if allow_links && ch == '<' {
+            if let Some((_, consumed)) = parse_autolink(here) {
+                i += consumed;
+                continue;
+            }
+        }
         if ch == delim {
-            let run = rest.chars().take_while(|c| *c == delim).count();
-            if run >= count && i > 0 {
-                let close_start = i + (run - count);
-                let before = previous_char(text, i);
-                let after = next_char(&text[close_start + count..]);
-                let after_ok = delim != '_' || after.is_none_or(|c| !c.is_alphanumeric());
-                if before.is_some_and(|c| !c.is_whitespace()) && after_ok {
-                    return Some(close_start);
+            let run_len = here.chars().take_while(|c| *c == delim).count();
+            let prev = previous_char(rest, i);
+            let next = next_char(&rest[i + run_len..]);
+            let can_open = next.is_some_and(|c| !c.is_whitespace())
+                && (delim != '_' || prev.is_none_or(|c| !c.is_alphanumeric()));
+            let can_close = prev.is_some_and(|c| !c.is_whitespace())
+                && (delim != '_' || next.is_none_or(|c| !c.is_alphanumeric()));
+            let mut remaining = run_len;
+            if can_close {
+                while remaining > 0 {
+                    let Some(&top) = stack.last() else {
+                        break;
+                    };
+                    if remaining < top {
+                        break;
+                    }
+                    remaining -= top;
+                    stack.pop();
+                    if stack.is_empty() {
+                        let close_len = top;
+                        let close_start = i + (run_len - remaining - close_len);
+                        let inner = &rest[open_len..close_start];
+                        let inner_spans = parse_inline_with(inner, allow_links);
+                        let span = match open_len {
+                            3 => InlineSpan::Bold(vec![InlineSpan::Italic(inner_spans)]),
+                            2 => InlineSpan::Bold(inner_spans),
+                            _ => InlineSpan::Italic(inner_spans),
+                        };
+                        return Some((span, close_start + close_len));
+                    }
                 }
             }
-            i += run;
+            if remaining > 0 && can_open {
+                stack.push(remaining);
+            }
+            i += run_len;
             continue;
         }
         i += ch.len_utf8();
@@ -565,9 +587,9 @@ pub fn inline_spans_markup(spans: &[InlineSpan]) -> String {
             InlineSpan::Link { text, url } => {
                 out.push_str("<a href=\"");
                 out.push_str(&escape_pango_markup(url));
-                out.push_str("\"><span foreground=\"#7dd3fc\" underline=\"single\">");
+                out.push_str("\" class=\"research-link\">");
                 out.push_str(&inline_spans_markup(text));
-                out.push_str("</span></a>");
+                out.push_str("</a>");
             }
         }
     }
@@ -1791,7 +1813,43 @@ mod tests {
         );
         assert_eq!(
             inline_spans_markup(&spans),
-            "<b>bold <span font_family=\"monospace\" foreground=\"#e4e4e7\" background=\"#161616\">code</span> and <i>italic</i></b> and <a href=\"https://e.test/?a=1&amp;b=2\"><span foreground=\"#7dd3fc\" underline=\"single\">x &amp; y</span></a>"
+            "<b>bold <span font_family=\"monospace\" foreground=\"#e4e4e7\" background=\"#161616\">code</span> and <i>italic</i></b> and <a href=\"https://e.test/?a=1&amp;b=2\" class=\"research-link\">x &amp; y</a>"
+        );
+    }
+
+    #[test]
+    fn nested_emphasis_balances_bold_and_italic_runs() {
+        assert_eq!(
+            parse_inline_spans("*italic with **bold** text*"),
+            vec![InlineSpan::Italic(vec![
+                InlineSpan::Text("italic with ".to_string()),
+                bold("bold"),
+                InlineSpan::Text(" text".to_string()),
+            ])]
+        );
+        assert_eq!(
+            parse_inline_spans("_italic __bold__ text_"),
+            vec![InlineSpan::Italic(vec![
+                InlineSpan::Text("italic ".to_string()),
+                bold("bold"),
+                InlineSpan::Text(" text".to_string()),
+            ])]
+        );
+        assert_eq!(
+            parse_inline_spans("**bold *italic* text**"),
+            vec![InlineSpan::Bold(vec![
+                InlineSpan::Text("bold ".to_string()),
+                italic("italic"),
+                InlineSpan::Text(" text".to_string()),
+            ])]
+        );
+        assert_eq!(
+            parse_inline_spans("**bold***italic*"),
+            vec![bold("bold"), italic("italic")]
+        );
+        assert_eq!(
+            parse_inline_spans("***both***"),
+            vec![InlineSpan::Bold(vec![italic("both")])]
         );
     }
 
