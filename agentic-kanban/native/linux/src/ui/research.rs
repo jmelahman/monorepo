@@ -430,44 +430,6 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
             i += 1;
             continue;
         }
-        if i + 1 < lines.len() && line.contains('|') {
-            if let Some(alignments) = parse_delimiter_row(lines[i + 1]) {
-                let header_cells = split_table_cells(line);
-                if header_cells.len() == alignments.len() {
-                    if !paragraph.is_empty() {
-                        blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
-                            &paragraph.join(" "),
-                        )));
-                        paragraph.clear();
-                    }
-                    let headers = header_cells
-                        .iter()
-                        .map(|cell| parse_inline_spans(cell))
-                        .collect();
-                    i += 2;
-                    let mut rows = Vec::new();
-                    while i < lines.len() {
-                        let row_line = lines[i];
-                        if row_line.trim().is_empty() || starts_block(row_line) {
-                            break;
-                        }
-                        let mut cells = split_table_cells(row_line);
-                        cells.truncate(alignments.len());
-                        while cells.len() < alignments.len() {
-                            cells.push(String::new());
-                        }
-                        rows.push(cells.iter().map(|cell| parse_inline_spans(cell)).collect());
-                        i += 1;
-                    }
-                    blocks.push(MarkdownBlock::Table {
-                        alignments,
-                        headers,
-                        rows,
-                    });
-                    continue;
-                }
-            }
-        }
         if let Some((level, text)) = heading_line(line) {
             if !paragraph.is_empty() {
                 blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
@@ -520,6 +482,44 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
             )));
             i += 1;
             continue;
+        }
+        if i + 1 < lines.len() && line.contains('|') {
+            if let Some(alignments) = parse_delimiter_row(lines[i + 1]) {
+                let header_cells = split_table_cells(line);
+                if header_cells.len() == alignments.len() {
+                    if !paragraph.is_empty() {
+                        blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                            &paragraph.join(" "),
+                        )));
+                        paragraph.clear();
+                    }
+                    let headers = header_cells
+                        .iter()
+                        .map(|cell| parse_inline_spans(cell))
+                        .collect();
+                    i += 2;
+                    let mut rows = Vec::new();
+                    while i < lines.len() {
+                        let row_line = lines[i];
+                        if row_line.trim().is_empty() || starts_block(row_line) {
+                            break;
+                        }
+                        let mut cells = split_table_cells(row_line);
+                        cells.truncate(alignments.len());
+                        while cells.len() < alignments.len() {
+                            cells.push(String::new());
+                        }
+                        rows.push(cells.iter().map(|cell| parse_inline_spans(cell)).collect());
+                        i += 1;
+                    }
+                    blocks.push(MarkdownBlock::Table {
+                        alignments,
+                        headers,
+                        rows,
+                    });
+                    continue;
+                }
+            }
         }
         paragraph.push(trimmed.to_string());
         i += 1;
@@ -700,9 +700,11 @@ fn table_cell_label(spans: &[InlineSpan], class: &str, align: Align) -> gtk4::La
     };
     let label = gtk4::Label::builder()
         .halign(gtk4::Align::Fill)
-        .valign(gtk4::Align::Start)
+        .valign(gtk4::Align::Fill)
         .hexpand(true)
+        .vexpand(true)
         .xalign(xalign)
+        .yalign(0.0)
         .justify(justify)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -1198,6 +1200,27 @@ mod tests {
             vec![MarkdownBlock::Paragraph(parse_inline_spans(
                 "| a | b | | --- | nope | | 1 | 2 |"
             ))]
+        );
+    }
+
+    #[test]
+    fn table_detection_does_not_preempt_other_block_starters() {
+        let blocks = parse_markdown("## A | B\n| --- | --- |\n\n- C | D\n| --- | --- |\n");
+        assert_eq!(
+            blocks,
+            vec![
+                MarkdownBlock::Heading {
+                    level: 2,
+                    text: plain("A | B"),
+                },
+                MarkdownBlock::Paragraph(plain("| --- | --- |")),
+                MarkdownBlock::ListItem {
+                    indent: 0,
+                    marker: "-".to_string(),
+                    text: plain("C | D"),
+                },
+                MarkdownBlock::Paragraph(plain("| --- | --- |")),
+            ]
         );
     }
 
