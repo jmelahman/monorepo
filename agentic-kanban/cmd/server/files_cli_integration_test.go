@@ -99,3 +99,21 @@ func TestFilesCLIRefusesBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesDirectorReviewTip(t *testing.T) {
+	root := t.TempDir()
+	mustGit(t, root, "init", "-q")
+	mustGit(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "initial")
+	mustGit(t, root, "branch", "kanban/demo/example")
+	mustFiles(t, root, "init", "--name", "Demo")
+	mustFiles(t, root, "new", "Example")
+	mustFiles(t, root, "note", "example", "Review: works", "--as", "director")
+	var got ticketJSON
+	if err := json.Unmarshal([]byte(mustFiles(t, root, "show", "example", "--json")), &got); err != nil {
+		t.Fatal(err)
+	}
+	tip, err := gitReviewOutput(root, "rev-parse", "HEAD")
+	if err != nil || !got.HasReview(strings.TrimSpace(tip)) {
+		t.Fatalf("notes = %+v, err = %v", got.Notes, err)
+	}
+}

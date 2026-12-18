@@ -14,6 +14,8 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 // These routes reach a repo board's .board/ files through the server, for
@@ -357,13 +359,27 @@ func (h *handlers) addFileNote(w http.ResponseWriter, r *http.Request) {
 				return board.Ticket{}, errors.New("on must match one of the ticket's attachment paths")
 			}
 		}
-		return fs.AddNote(slug, board.Note{
+		n := board.Note{
 			Author: req.As,
 			Text:   req.Text,
 			On:     on,
 			X:      req.X,
 			Y:      req.Y,
-		})
+		}
+		actor := strings.TrimSpace(r.Header.Get(ActorHeader))
+		if board.IsDirectorReview(n) && r.Header.Get(SessionIDHeader) == "" && (actor == "" || actor == n.Author) {
+			ctx := r.Context()
+			b, err := h.store.GetBoard(ctx, pathID(r))
+			if err != nil {
+				return board.Ticket{}, err
+			}
+			repo := session.ResolvePaths(b, nil).RepoPath
+			t, _ := h.findTicket(ctx, b.ID, slug)
+			if branch, err := h.resolveLandBranch(ctx, b, repo, t, slug, ""); err == nil {
+				n.ReviewedSHA, _ = git.BranchTip(repo, branch)
+			}
+		}
+		return fs.AddNote(slug, n)
 	})
 }
 

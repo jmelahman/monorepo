@@ -673,6 +673,8 @@ kanban files note coast-descent "Build is green, stills attached."
 kanban files note coast-descent "Horizon is clipped" --on /work/out/stills/coast.png --at 0.5,0.2
 ```
 
+Use `kanban files note <slug> "Review: tests pass" --as director` after reviewing the current ticket commit. Local writes look for a single local branch ending in `/<slug>`. If no branch matches or several match, the note is saved without a commit and cannot satisfy required review. Server-backed writes use the ticket’s landing branch.
+
 ### `files ask <slug> <question>`
 
 Puts a decision to the user. Until it's answered, the ticket is in the **Needs you** inbox, and `files list --inbox` lists it. Asking again replaces the question. `--option` offers an answer and can be repeated. The first option is shown as the recommended one.

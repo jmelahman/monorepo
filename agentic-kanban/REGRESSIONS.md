@@ -554,3 +554,10 @@ send-back needs its own note even though only the final round emits
 `session.finished`. A failed send uses the final error path once. Take findings
 from the verdict onward before truncating, since reviewer progress can fill
 the whole note. Use the same commit for the diff and the recorded SHA.
+
+### Required reviews follow the ticket commit
+
+A historical `Review:` note used to authorize later worker commits. Only a
+director note with the full source commit ID counts. Validate the same SHA
+used for the detached replay and check for branch movement before updating
+the base. Never infer a legacy note’s commit from the current branch.

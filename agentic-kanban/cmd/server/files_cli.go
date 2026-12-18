@@ -327,6 +327,19 @@ func (o *filesOpts) moveCmd() *cobra.Command {
 	return c
 }
 
+// Offline boards lack session metadata. Only infer a branch when the ticket
+// slug identifies one local tip unambiguously.
+func localReviewTip(root, slug string) string {
+	if !board.ValidSlug(slug) {
+		return ""
+	}
+	out, err := gitReviewOutput(root, "for-each-ref", "--format=%(objectname)", "refs/heads/**/"+slug)
+	if tips := strings.Fields(out); err == nil && len(tips) == 1 {
+		return tips[0]
+	}
+	return ""
+}
+
 func (o *filesOpts) noteCmd() *cobra.Command {
 	var on, at string
 	c := o.editCmdVia("note SLUG TEXT", "Add a note, optionally pinned to a point on an attachment (--on FILE --at X,Y)", 2, func(s *board.Store, args []string) (board.Ticket, error) {
@@ -337,6 +350,10 @@ func (o *filesOpts) noteCmd() *cobra.Command {
 				return board.Ticket{}, err
 			}
 			n.X, n.Y = &x, &y
+		}
+		actor := os.Getenv("KANBAN_ACTOR")
+		if board.IsDirectorReview(n) && os.Getenv("KANBAN_SESSION_ID") == "" && (actor == "" || actor == n.Author) {
+			n.ReviewedSHA = localReviewTip(s.Root(), args[0])
 		}
 		return s.AddNote(args[0], n)
 	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {

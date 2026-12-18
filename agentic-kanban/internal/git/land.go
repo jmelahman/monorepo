@@ -24,6 +24,8 @@ type LandedCommit struct {
 
 // LandOptions configures Land.
 type LandOptions struct {
+	// CheckTip validates the immutable source commit before replay.
+	CheckTip func(string) error
 	// TempDir is the parent directory for the temporary worktree. When empty,
 	// os.TempDir() is used. Never placed inside the user's checkout.
 	TempDir string
@@ -77,6 +79,11 @@ func (e *LandDirtyCheckoutError) Error() string {
 	return fmt.Sprintf("cannot fast-forward %s: checkout has conflicting uncommitted changes", e.Base)
 }
 
+// BranchTip returns the full object ID of a local branch.
+func BranchTip(repoPath, branch string) (string, error) {
+	return revParse(repoPath, "refs/heads/"+branch)
+}
+
 // BranchExists reports whether refs/heads/<branch> exists in repoPath.
 func BranchExists(repoPath, branch string) bool {
 	if branch == "" || strings.HasPrefix(branch, "-") {
@@ -110,11 +117,16 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 	if err != nil {
 		return nil, fmt.Errorf("base branch %q not found: %w", base, err)
 	}
-	branchSHA, err := revParse(repoPath, "refs/heads/"+branch)
+	branchSHA, err := BranchTip(repoPath, branch)
 	if err != nil {
 		return nil, fmt.Errorf("ticket branch %q not found: %w", branch, err)
 	}
 
+	if opts.CheckTip != nil && !opts.DryRun {
+		if err := opts.CheckTip(branchSHA); err != nil {
+			return nil, err
+		}
+	}
 	ahead, err := captureGit("-C", repoPath, "rev-list", baseSHA+".."+branchSHA)
 	if err != nil {
 		return nil, fmt.Errorf("list commits on %s: %w", branch, err)
@@ -188,6 +200,12 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		return res, nil
 	}
 
+	// See REGRESSIONS.md: "Required reviews follow the ticket commit".
+	if opts.CheckTip != nil {
+		if tip, err := BranchTip(repoPath, branch); err != nil || tip != branchSHA {
+			return nil, fmt.Errorf("ticket branch %q changed during landing, review the new tip", branch)
+		}
+	}
 	cur, err := CurrentBranch(repoPath)
 	if err != nil {
 		return nil, fmt.Errorf("read main checkout branch: %w", err)

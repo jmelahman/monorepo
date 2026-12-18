@@ -356,6 +356,8 @@ Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "colu
 
 Answers a ticket's open question, adds a note, or asks the user a question, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). A note may add `"on"` (one of the ticket's attachment paths) with `"x"` and `"y"` between 0 and 1 to pin it. A question may add `"options": ["..."]`. Each returns the ticket with its `slug`.
 
+For a `Review:` note from `director` without a worker session header, the server records the ticket branch’s full commit ID as `reviewed_sha` when it can resolve the branch. Legacy notes without this field remain visible but cannot authorize landing.
+
 ### `POST /api/boards/{id}/files/{slug}/move`
 
 Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket.
@@ -375,7 +377,7 @@ Body (all optional): `{ "dry_run": false, "move_to_done": false, "branch": "" }`
 Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done", "removed_worktree", "warnings" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`; on success it also stops the ticket's session, removes the session's worktree and branch, and sets `worktree_cleaned_at` on the kept session row. `removed_worktree` names the path that was removed. Removal is skipped with a string in `warnings` when the worktree has uncommitted tracked changes or the branch has commits not patch-equivalent in the base branch (`git cherry`); untracked files don't block removal. A removal failure also only adds a warning: the land itself still returns `200`.
 
 - Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
-- Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, when the branch has no commits ahead of the base branch, or (not on a dry run) when the ticket's session ran a harness listed in `director.review_required_for` and the ticket has no note starting `Review:`. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
+- Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, when the branch has no commits ahead of the base branch, or (not on a dry run) when the ticket's session ran a harness listed in `director.review_required_for` and the ticket lacks a director `Review:` note matching the selected branch tip or that tip changes during replay. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
 
 ### `POST /api/worktrees/prune`
 

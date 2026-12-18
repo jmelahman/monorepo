@@ -103,13 +103,6 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !req.DryRun {
-		if err := h.checkReviewed(ctx, b, t, slug); err != nil {
-			h.httpError(w, err, http.StatusConflict)
-			return
-		}
-	}
-
 	base := strings.TrimSpace(b.BaseBranch)
 	if base == "" {
 		base, _ = git.DefaultBranch(paths.RepoPath)
@@ -126,8 +119,13 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var checkTip func(string) error
+	if !req.DryRun {
+		checkTip = h.checkReviewed(ctx, b, t, slug)
+	}
 	res, err := git.Land(paths.RepoPath, branch, base, git.LandOptions{
 		TempDir:  tempDir,
+		CheckTip: checkTip,
 		DryRun:   req.DryRun,
 		Identity: git.Identity{Name: b.GitAuthorName, Email: b.GitAuthorEmail},
 	})
@@ -169,10 +167,8 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// checkReviewed refuses to land a ticket whose worker ran a harness the
-// board lists in director.review_required_for until the ticket has a review
-// note.
-func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket, slug string) error {
+// checkReviewed returns a commit validator only for guarded harnesses.
+func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket, slug string) func(string) error {
 	need := h.directorLimits(ctx, b.ID).ReviewRequiredFor
 	if len(need) == 0 || t == nil {
 		return nil
@@ -194,16 +190,18 @@ func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket,
 	if !slices.Contains(need, harnessID) {
 		return nil
 	}
-	if root := filesync.Root(b); root != "" {
-		if fs, err := board.Open(root); err == nil {
-			if ft, err := fs.Get(slug); err == nil && ft.HasReview() {
-				return nil
+	return func(tip string) error {
+		if root := filesync.Root(b); root != "" {
+			if fs, err := board.Open(root); err == nil {
+				if ft, err := fs.Get(slug); err == nil && ft.HasReview(tip) {
+					return nil
+				}
 			}
 		}
+		return fmt.Errorf("ticket %q was worked by %s, which this board's director.review_required_for lists: "+
+			"have a Claude or agy session review it, then record a director note starting %q for commit %s before landing",
+			slug, harnessID, "Review:", tip)
 	}
-	return fmt.Errorf("ticket %q was worked by %s, which this board's director.review_required_for lists: "+
-		"have a Claude or agy session review it, then record that with a note starting %q before landing",
-		slug, harnessID, "Review:")
 }
 
 func authorizeLand(r *http.Request) (string, error) {

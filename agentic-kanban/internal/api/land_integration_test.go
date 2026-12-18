@@ -16,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/git"
 )
 
 type landFixture struct {
@@ -489,9 +490,45 @@ func TestLandRequiresReviewForListedHarness(t *testing.T) {
 	}
 	assertStatus(t, f.postLand(t, nil, asDirector), http.StatusConflict)
 
-	if _, err := fs.AddNote(f.tk.Slug, board.Note{Author: director.Actor, Text: "Review: diff is correct, tests pass"}); err != nil {
-		t.Fatal(err)
+	tip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+	for _, note := range []board.Note{
+		{Author: director.Actor, Text: "Review: legacy"},
+		{Author: "worker", Text: "Review: wrong actor", ReviewedSHA: tip},
+	} {
+		if _, err := fs.AddNote(f.tk.Slug, note); err != nil {
+			t.Fatal(err)
+		}
+		assertStatus(t, f.postLand(t, nil, asDirector), http.StatusConflict)
 	}
+	path := fmt.Sprintf("/api/boards/%d/files/%s/note", f.board.ID, f.tk.Slug)
+	for _, header := range []string{api.ActorHeader, api.SessionIDHeader} {
+		req, err := http.NewRequest(http.MethodPost, f.e.srv.URL+path, strings.NewReader(`{"as":"director","text":"Review: worker"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(header, "123")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		assertStatus(t, resp, http.StatusOK)
+		assertStatus(t, f.postLand(t, nil, asDirector), http.StatusConflict)
+	}
+	approve := func() {
+		assertStatus(t, f.e.post(path, map[string]string{"as": "director", "text": "Review: tests pass"}), http.StatusOK)
+		ft, err := fs.Get(f.tk.Slug)
+		if err != nil || !ft.HasReview(gitOut(t, f.wt(), "rev-parse", "HEAD")) {
+			t.Fatalf("review not recorded: %+v, %v", ft, err)
+		}
+	}
+	approve()
+	commitFile(t, f.wt(), "second.txt", "second\n", "second change")
+	assertStatus(t, f.postLand(t, nil, asDirector), http.StatusConflict)
+	assertGitOut(t, f.repo(), prevMaster, "rev-parse", "refs/heads/master")
+	assertStatus(t, f.postLand(t, map[string]any{"dry_run": true}, asDirector), http.StatusOK)
+	approve()
 	// .board/ changes would leave the main checkout dirty; commit them.
 	mustGit(t, f.repo(), "add", ".board")
 	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: review note")
@@ -555,11 +592,28 @@ func TestLandRequiresReviewForEmptyHarnessDefault(t *testing.T) {
 	}
 	assertGitOut(t, f.repo(), prevMaster, "rev-parse", "refs/heads/master")
 
-	if _, err := fs.AddNote(f.tk.Slug, board.Note{Author: director.Actor, Text: "Review: looks good"}); err != nil {
+	if _, err := fs.AddNote(f.tk.Slug, board.Note{Author: director.Actor, Text: "Review: looks good", ReviewedSHA: gitOut(t, f.wt(), "rev-parse", "HEAD")}); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, f.repo(), "add", ".board")
 	mustGit(t, f.repo(), "commit", "-q", "-m", "chore: review note")
 	assertStatus(t, f.postLand(t, nil, asDirector), http.StatusOK)
 	assertFileExists(t, f.repo(), "default-worker.txt")
+}
+
+func TestLandTipChangesDuringReviewCheck(t *testing.T) {
+	f := newLandFixture(t, "Changing Tip")
+	before := gitOut(t, f.repo(), "rev-parse", "master")
+	reviewed := gitOut(t, f.wt(), "rev-parse", "HEAD")
+	_, err := git.Land(f.repo(), f.sess.BranchName, "master", git.LandOptions{CheckTip: func(tip string) error {
+		if tip != reviewed {
+			t.Fatalf("checking %s, want %s", tip, reviewed)
+		}
+		commitFile(t, f.wt(), "later.txt", "later", "later change")
+		return nil
+	}})
+	if err == nil || !strings.Contains(err.Error(), "changed during landing") {
+		t.Fatalf("land error = %v", err)
+	}
+	assertGitOut(t, f.repo(), before, "rev-parse", "master")
 }

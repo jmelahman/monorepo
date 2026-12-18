@@ -352,8 +352,15 @@ func IsReviewNote(n Note) bool {
 	return len(t) >= len(ReviewNotePrefix) && strings.EqualFold(t[:len(ReviewNotePrefix)], ReviewNotePrefix)
 }
 
-// HasReview reports whether the ticket has a review note.
-func (t *Ticket) HasReview() bool { return slices.ContainsFunc(t.Notes, IsReviewNote) }
+// IsDirectorReview distinguishes sign-offs from general review comments.
+func IsDirectorReview(n Note) bool { return n.Author == "director" && IsReviewNote(n) }
+
+// HasReview ignores legacy notes without an explicit commit.
+func (t *Ticket) HasReview(tip string) bool {
+	return tip != "" && slices.ContainsFunc(t.Notes, func(n Note) bool {
+		return IsDirectorReview(n) && n.ReviewedSHA == tip
+	})
+}
 
 // Ticket is .board/tickets/<slug>.json. The slug is the file's name and is
 // not stored in the file.
@@ -391,12 +398,13 @@ type Question struct {
 // Note is a comment on a ticket. A note pinned to a picture names the
 // attachment and the point on it, in 0..1 of its width and height.
 type Note struct {
-	At     time.Time `json:"at"`
-	Author string    `json:"author"`
-	Text   string    `json:"text"`
-	On     string    `json:"on,omitempty"`
-	X      *float64  `json:"x,omitempty"`
-	Y      *float64  `json:"y,omitempty"`
+	ReviewedSHA string    `json:"reviewed_sha,omitempty"`
+	At          time.Time `json:"at"`
+	Author      string    `json:"author"`
+	Text        string    `json:"text"`
+	On          string    `json:"on,omitempty"`
+	X           *float64  `json:"x,omitempty"`
+	Y           *float64  `json:"y,omitempty"`
 }
 
 // Attachment points at a file outside git, such as a still from a build. Group

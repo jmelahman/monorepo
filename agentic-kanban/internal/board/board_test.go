@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -198,5 +199,17 @@ func TestAutoReviewTimeoutJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"timeout":"nope"}`), &a); err == nil {
 		t.Fatal("invalid duration string should fail")
+	}
+}
+
+func TestHasReviewRequiresDirectorAndCommit(t *testing.T) {
+	tip := strings.Repeat("a", 40)
+	ticket := Ticket{Notes: []Note{{Author: "director", Text: "Review: legacy"}, {Author: "worker", Text: "Review: mine", ReviewedSHA: tip}, {Author: "director", Text: "mentions Review:", ReviewedSHA: tip}}}
+	if ticket.HasReview("") || ticket.HasReview(tip) {
+		t.Fatal("accepted unsigned review")
+	}
+	ticket.Notes = append(ticket.Notes, Note{Author: "director", Text: "  REVIEW: approved", ReviewedSHA: tip})
+	if !ticket.HasReview(tip) || ticket.HasReview(tip[:8]) {
+		t.Fatal("expected only exact commit to match")
 	}
 }

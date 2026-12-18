@@ -24,7 +24,7 @@ OpenCode workers don't write commit messages for the **Commit** button, and they
 
 ## Review before landing
 
-Cheap models make more mistakes, so the director-operator skill requires that a Claude or Antigravity session review an OpenCode worker's diff before `kanban ticket land`. The reviewer records the review as a note starting `Review:`.
+Cheap models make more mistakes, so the director-operator skill requires that a Claude or Antigravity session review an OpenCode worker's diff before `kanban ticket land`. The director signs off on the current ticket commit with a note starting `Review:`.
 
 To have the server enforce this, list the harness in `board.json`:
 
