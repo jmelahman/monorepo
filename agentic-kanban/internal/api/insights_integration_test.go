@@ -238,6 +238,33 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		got.Workforce.SessionsStarted != 2 || got.Workforce.SessionsStopped != 1 {
 		t.Errorf("workforce = %+v", got.Workforce)
 	}
+	wantSecondsPerDay := map[string]int64{}
+	sessionStart := time.Unix(start1, 0).UTC()
+	sessionStop := time.Unix(stop1, 0).UTC()
+	for cursor := sessionStart; cursor.Before(sessionStop); {
+		dayEnd := time.Date(cursor.Year(), cursor.Month(), cursor.Day()+1, 0, 0, 0, 0, time.UTC)
+		segmentEnd := sessionStop
+		if dayEnd.Before(segmentEnd) {
+			segmentEnd = dayEnd
+		}
+		wantSecondsPerDay[cursor.Format("2006-01-02")] += int64(segmentEnd.Sub(cursor).Seconds())
+		cursor = segmentEnd
+	}
+	var perDayTotal int64
+	for day, secs := range got.Workforce.WorkerSecondsPerDay {
+		perDayTotal += secs
+		if want := wantSecondsPerDay[day]; secs != want {
+			t.Errorf("worker_seconds_per_day[%s] = %d, want %d (%v)", day, secs, want, got.Workforce.WorkerSecondsPerDay)
+		}
+	}
+	if perDayTotal != got.Workforce.WorkerSeconds {
+		t.Errorf("worker_seconds_per_day sums to %d, want worker_seconds %d", perDayTotal, got.Workforce.WorkerSeconds)
+	}
+	for _, day := range []string{got.Window.Since.UTC().Format("2006-01-02"), got.Window.Until.UTC().Format("2006-01-02")} {
+		if _, ok := got.Workforce.WorkerSecondsPerDay[day]; !ok {
+			t.Errorf("worker_seconds_per_day = %v, missing zero-filled day %s", got.Workforce.WorkerSecondsPerDay, day)
+		}
+	}
 	wfHarness := map[string]api.InsightsHarnessWorkforce{}
 	for _, h := range got.Workforce.Harnesses {
 		wfHarness[h.ID] = h
@@ -300,6 +327,13 @@ func TestInsightsWorkerHoursClampToWindowIntersection(t *testing.T) {
 	}
 	if got.Workforce.WorkerHours >= float64(got.Window.Hours) {
 		t.Errorf("worker_hours = %v, not plausible for a %dh window with no running agents", got.Workforce.WorkerHours, got.Window.Hours)
+	}
+	var perDayTotal int64
+	for _, secs := range got.Workforce.WorkerSecondsPerDay {
+		perDayTotal += secs
+	}
+	if perDayTotal != got.Workforce.WorkerSeconds || perDayTotal != 2*3600 {
+		t.Errorf("worker_seconds_per_day = %v (total %d), want total 7200", got.Workforce.WorkerSecondsPerDay, perDayTotal)
 	}
 }
 

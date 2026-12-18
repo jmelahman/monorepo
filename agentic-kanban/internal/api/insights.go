@@ -82,11 +82,12 @@ type InsightsHarnessWorkforce struct {
 
 // InsightsWorkforce is the workforce section of GET /api/insights.
 type InsightsWorkforce struct {
-	WorkerSeconds   int64                      `json:"worker_seconds"`
-	WorkerHours     float64                    `json:"worker_hours"`
-	SessionsStarted int                        `json:"sessions_started"`
-	SessionsStopped int                        `json:"sessions_stopped"`
-	Harnesses       []InsightsHarnessWorkforce `json:"harnesses"`
+	WorkerSeconds       int64                      `json:"worker_seconds"`
+	WorkerSecondsPerDay map[string]int64           `json:"worker_seconds_per_day"`
+	WorkerHours         float64                    `json:"worker_hours"`
+	SessionsStarted     int                        `json:"sessions_started"`
+	SessionsStopped     int                        `json:"sessions_stopped"`
+	Harnesses           []InsightsHarnessWorkforce `json:"harnesses"`
 }
 
 // InsightsReliability is the reliability section of GET /api/insights.
@@ -182,7 +183,8 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 			Harnesses:  []InsightsHarnessSpend{},
 		},
 		Workforce: InsightsWorkforce{
-			Harnesses: []InsightsHarnessWorkforce{},
+			WorkerSecondsPerDay: map[string]int64{},
+			Harnesses:           []InsightsHarnessWorkforce{},
 		},
 	}
 
@@ -393,10 +395,56 @@ func sessionWorkerSeconds(started time.Time, stopped *int64, live bool, since, n
 	return int64(end.Sub(start).Seconds())
 }
 
+// bucketSessionWorkerSeconds splits a session's assistant run inside
+// [since, now] across UTC days, adding each day's overlap to perDay and
+// returning the total. A stopped session contributes the intersection of
+// [StartedAt, StoppedAt] with the window; a session without StoppedAt only
+// counts while its agent is actually running, so stale rows that never got a
+// stopped stamp contribute nothing.
+func bucketSessionWorkerSeconds(perDay map[string]int64, started time.Time, stopped *int64, live bool, since, now time.Time) int64 {
+	start := started
+	if start.Before(since) {
+		start = since
+	}
+	end := now
+	switch {
+	case stopped != nil && *stopped > 0:
+		end = time.Unix(*stopped, 0).UTC()
+	case !live:
+		return 0
+	}
+	if end.After(now) {
+		end = now
+	}
+	if !end.After(start) {
+		return 0
+	}
+	var total int64
+	for cursor := start; cursor.Before(end); {
+		dayEnd := time.Date(cursor.Year(), cursor.Month(), cursor.Day()+1, 0, 0, 0, 0, time.UTC)
+		segmentEnd := end
+		if dayEnd.Before(segmentEnd) {
+			segmentEnd = dayEnd
+		}
+		seconds := int64(segmentEnd.Sub(cursor).Seconds())
+		if seconds > 0 {
+			perDay[cursor.UTC().Format("2006-01-02")] += seconds
+			total += seconds
+		}
+		cursor = segmentEnd
+	}
+	return total
+}
+
 func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
 	caps := map[string]int{}
 	hasCap := map[string]bool{}
 	used := map[string]int{}
+	dayStart := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, time.UTC)
+	dayEnd := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	for d := dayStart; !d.After(dayEnd); d = d.AddDate(0, 0, 1) {
+		resp.Workforce.WorkerSecondsPerDay[d.Format("2006-01-02")] = 0
+	}
 
 	// boards is already scoped to the requested board (or all boards when no
 	// board filter is set). WorkerSeconds is active time inside [since, now]:
@@ -428,7 +476,7 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 						resp.Workforce.SessionsStopped++
 					}
 				}
-				resp.Workforce.WorkerSeconds += sessionWorkerSeconds(started, s.StoppedAt, agentRunning, since, now)
+				resp.Workforce.WorkerSeconds += bucketSessionWorkerSeconds(resp.Workforce.WorkerSecondsPerDay, started, s.StoppedAt, agentRunning, since, now)
 			} else if s.StoppedAt != nil && *s.StoppedAt > 0 {
 				stopped := time.Unix(*s.StoppedAt, 0).UTC()
 				if inWindow(stopped, since, now) {

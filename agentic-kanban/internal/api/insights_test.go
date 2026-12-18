@@ -89,6 +89,21 @@ func TestSessionWorkerSecondsClampsToWindow(t *testing.T) {
 	}
 }
 
+func TestBucketSessionWorkerSecondsSplitsAtUtcMidnight(t *testing.T) {
+	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	since := now.Add(-24 * time.Hour)
+	started := time.Date(2026, 12, 16, 22, 0, 0, 0, time.UTC)
+	stopped := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC).Unix()
+	perDay := map[string]int64{"2026-12-16": 0, "2026-12-17": 0}
+	got := bucketSessionWorkerSeconds(perDay, started, &stopped, false, since, now)
+	if got != 4*3600 {
+		t.Fatalf("total = %d, want %d", got, 4*3600)
+	}
+	if perDay["2026-12-16"] != 2*3600 || perDay["2026-12-17"] != 2*3600 {
+		t.Fatalf("perDay = %v, want 2h on each side of midnight", perDay)
+	}
+}
+
 func TestHasNoiseLine(t *testing.T) {
 	for _, tc := range []struct {
 		text string
