@@ -14,10 +14,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 /// Harnesses the director can run on, as `(id, label)`.
-pub const DRIVERS: [(&str, &str); 3] = [
+pub const DRIVERS: [(&str, &str); 4] = [
     ("claude", "Claude Code"),
     ("agy", "Antigravity"),
     ("opencode", "OpenCode"),
+    ("codex", "Codex"),
 ];
 
 /// Choices for the workers' harness; `""` lets the director pick.
@@ -861,7 +862,10 @@ mod tests {
 
     #[test]
     fn choices_match_the_server_ids() {
-        assert_eq!(DRIVERS.map(|(id, _)| id), ["claude", "agy", "opencode"]);
+        assert_eq!(
+            DRIVERS.map(|(id, _)| id),
+            ["claude", "agy", "opencode", "codex"]
+        );
         assert_eq!(
             WORKER_CHOICES.map(|(id, _)| id),
             ["", "claude", "agy", "opencode", "codex"]
