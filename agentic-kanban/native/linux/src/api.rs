@@ -668,6 +668,8 @@ pub struct PlanUsage {
     #[serde(default)]
     pub session_reset_text: Option<String>,
     #[serde(default)]
+    pub monthly_percent: Option<f64>,
+    #[serde(default)]
     pub window_days: Option<i64>,
     #[serde(default)]
     pub cost_usd: Option<f64>,
@@ -816,32 +818,61 @@ impl PlanUsage {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    Session,
+    Weekly,
+    Monthly,
+}
+
+impl Window {
+    pub fn label(self) -> &'static str {
+        match self {
+            Window::Session => "ses",
+            Window::Weekly => "wk",
+            Window::Monthly => "mo",
+        }
+    }
+}
+
 impl HarnessUsage {
     pub fn warning(&self) -> bool {
         self.plan.as_ref().is_some_and(|p| {
             p.weekly_percent.is_some_and(|v| v > 80.0)
                 || p.session_percent.is_some_and(|v| v > 80.0)
+                || p.monthly_percent.is_some_and(|v| v > 80.0)
         })
     }
 
-    /// The most-constrained plan window: its percentage and short window label
-    /// (`ses` or `wk`). Plans that only carry cost/token totals expose no
-    /// percentage here and fall back to worker slots or cost.
-    pub fn plan_headline(&self) -> Option<(f64, &'static str)> {
+    /// The fullest plan window: its percentage and window. Plans that only
+    /// carry cost/token totals expose no percentage here and fall back to
+    /// worker slots or cost.
+    pub fn plan_headline(&self) -> Option<(f64, Window)> {
         let plan = self.plan.as_ref()?;
-        match (plan.session_percent, plan.weekly_percent) {
-            (Some(session), Some(weekly)) if session > weekly => Some((session, "ses")),
-            (Some(_), Some(weekly)) => Some((weekly, "wk")),
-            (Some(session), None) => Some((session, "ses")),
-            (None, Some(weekly)) => Some((weekly, "wk")),
-            (None, None) => None,
+        let mut best: Option<(f64, Window)> = None;
+        for (percent, window) in [
+            (plan.session_percent, Window::Session),
+            (plan.weekly_percent, Window::Weekly),
+            (plan.monthly_percent, Window::Monthly),
+        ] {
+            let Some(percent) = percent else { continue };
+            if best.is_none_or(|(current, _)| percent > current) {
+                best = Some((percent, window));
+            }
         }
+        best
     }
 
-    /// The plan percentage to show in the header ring: the fuller of the
-    /// session and weekly limits.
+    /// The plan percentage to show in the header ring: the fullest of the
+    /// session, weekly and monthly limits.
     pub fn plan_percent(&self) -> Option<f64> {
         self.plan_headline().map(|(pct, _)| pct)
+    }
+
+    /// The plan window behind the header ring, or None when the ring's
+    /// fraction comes from worker slots instead of a plan percentage.
+    pub fn plan_window(&self) -> Option<Window> {
+        self.plan_headline().map(|(_, window)| window)
     }
 
     /// Fraction in `0.0..=1.0` for the header usage ring: the plan percentage
@@ -870,8 +901,8 @@ impl HarnessUsage {
             None => self.used.to_string(),
         };
         let mut out = format!("{label} {count}");
-        if let Some((pct, unit)) = self.plan_headline() {
-            out.push_str(&format!(" · {} {unit}", format_percent(pct)));
+        if let Some((pct, window)) = self.plan_headline() {
+            out.push_str(&format!(" · {} {}", format_percent(pct), window.label()));
         }
         if let Some(plan) = &self.plan {
             if self.id == "opencode" {
@@ -916,6 +947,9 @@ impl HarnessUsage {
                     .or_else(|| p.session_reset_text.clone());
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
                 lines.push(format!("Session limit: {}{}", format_percent(pct), reset));
+            }
+            if let Some(pct) = p.monthly_percent {
+                lines.push(format!("Monthly limit: {}", format_percent(pct)));
             }
             let mut parts: Vec<String> = Vec::new();
             if let Some(cost) = p.cost_usd {
@@ -1040,6 +1074,7 @@ pub struct HarnessRing {
     pub label: String,
     pub fraction: f64,
     pub dimmed: bool,
+    pub window: Option<Window>,
     pub tooltip: String,
 }
 
@@ -1055,6 +1090,7 @@ pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
                     label: harness_short_label(id, &h.label),
                     fraction: h.usage_fraction(),
                     dimmed: h.ring_dimmed(),
+                    window: h.plan_window(),
                     tooltip: h.tooltip(),
                 };
             }
@@ -1063,6 +1099,7 @@ pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
                 id,
                 fraction: 0.0,
                 dimmed: true,
+                window: None,
                 tooltip: format!("{label}: usage unavailable"),
                 label,
             }
@@ -3076,9 +3113,62 @@ mod tests {
 
         let missing = harness_rings(None);
         assert_eq!(missing.len(), 4);
-        assert!(missing
-            .iter()
-            .all(|r| r.fraction == 0.0 && r.dimmed && r.tooltip.contains("unavailable")));
+        assert!(missing.iter().all(|r| r.fraction == 0.0
+            && r.dimmed
+            && r.window.is_none()
+            && r.tooltip.contains("unavailable")));
+    }
+
+    #[test]
+    fn plan_headline_and_ring_window_cover_monthly() {
+        let monthly_fullest: HarnessUsage = serde_json::from_str(
+            r#"{"id":"claude","used":0,"limit":0,
+                "plan":{"session_percent":20,"weekly_percent":40,"monthly_percent":93}}"#,
+        )
+        .expect("parse monthly usage");
+        assert_eq!(
+            monthly_fullest.plan_headline(),
+            Some((93.0, Window::Monthly))
+        );
+        assert_eq!(monthly_fullest.plan_window(), Some(Window::Monthly));
+        assert!(monthly_fullest.warning());
+        assert_eq!(monthly_fullest.chip_text(), "Claude 0/0 · 93% mo");
+        assert!(monthly_fullest.tooltip().contains("Monthly limit: 93%"));
+        assert!(monthly_fullest.tooltip().contains("Session limit: 20%"));
+        assert!(monthly_fullest.tooltip().contains("Weekly limit: 40%"));
+
+        let weekly_fullest: HarnessUsage = serde_json::from_str(
+            r#"{"id":"codex","used":0,"limit":0,
+                "plan":{"session_percent":20,"weekly_percent":80,"monthly_percent":30}}"#,
+        )
+        .expect("parse weekly usage");
+        assert_eq!(weekly_fullest.plan_headline(), Some((80.0, Window::Weekly)));
+        assert!(!weekly_fullest.warning());
+
+        let monthly_only: HarnessUsage = serde_json::from_str(
+            r#"{"id":"opencode","used":0,"limit":0,
+                "plan":{"monthly_percent":81}}"#,
+        )
+        .expect("parse monthly-only usage");
+        assert_eq!(monthly_only.plan_headline(), Some((81.0, Window::Monthly)));
+        assert!(monthly_only.warning());
+
+        let slots: HarnessUsage =
+            serde_json::from_str(r#"{"id":"agy","used":1,"limit":4,"plan":{"cost_usd":0.5}}"#)
+                .expect("parse slots usage");
+        assert_eq!(slots.plan_window(), None);
+
+        let usage = UsageResponse {
+            harnesses: vec![monthly_fullest, weekly_fullest, monthly_only, slots],
+            ..Default::default()
+        };
+        let rings = harness_rings(Some(&usage));
+        assert_eq!(rings[0].window, Some(Window::Monthly));
+        assert_eq!(rings[1].window, None);
+        assert_eq!(rings[2].window, Some(Window::Monthly));
+        assert_eq!(rings[3].window, Some(Window::Weekly));
+        assert_eq!(rings[0].window.unwrap().label(), "mo");
+        assert_eq!(rings[3].window.unwrap().label(), "wk");
     }
 
     #[test]

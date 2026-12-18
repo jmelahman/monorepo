@@ -1,4 +1,4 @@
-use crate::api::{harness_rings, HarnessRing, UsageResponse, HEADER_HARNESS_IDS};
+use crate::api::{harness_rings, HarnessRing, UsageResponse, Window, HEADER_HARNESS_IDS};
 use crate::theme::Accent;
 use gtk4::cairo;
 use gtk4::gdk;
@@ -17,8 +17,14 @@ const CODEX_SVG: &[u8] = include_bytes!("../../resources/icons/codex.svg");
 
 const TRACK_RGB: (f64, f64, f64) = (0.25, 0.25, 0.29);
 const DIM_TRACK_RGB: (f64, f64, f64) = (0.16, 0.16, 0.18);
-/// Matches `theme::WARNING_HEX` (#fbbf24), used above 80% usage.
-const WARNING_RGB: (f64, f64, f64) = (0.98, 0.75, 0.14);
+/// Session/hourly window fill (#facc15): Claude/Codex 5h and OpenCode 1h.
+const SESSION_RGB: (f64, f64, f64) = (250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0);
+/// Weekly window fill (#f97316).
+const WEEKLY_RGB: (f64, f64, f64) = (249.0 / 255.0, 115.0 / 255.0, 22.0 / 255.0);
+/// Monthly window fill (#ef4444).
+const MONTHLY_RGB: (f64, f64, f64) = (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0);
+/// Near-full (>80%) track tint (#5a1d1d), a dim red behind the fill.
+const WARNING_TRACK_RGB: (f64, f64, f64) = (90.0 / 255.0, 29.0 / 255.0, 29.0 / 255.0);
 
 #[derive(Clone, Copy, Default)]
 struct RingVisual {
@@ -26,6 +32,7 @@ struct RingVisual {
     dimmed: bool,
     warning: bool,
     accent_rgb: (f64, f64, f64),
+    window: Option<Window>,
 }
 
 struct RingItem {
@@ -133,6 +140,7 @@ fn update_ring_item(item: &RingItem, ring: &HarnessRing, accent_rgb: (f64, f64, 
         dimmed: ring.dimmed,
         warning,
         accent_rgb,
+        window: ring.window,
     });
     item.container.set_tooltip_text(Some(&ring.tooltip));
     item.drawing.queue_draw();
@@ -150,6 +158,8 @@ fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) 
 
     let track = if visual.dimmed {
         DIM_TRACK_RGB
+    } else if visual.warning {
+        WARNING_TRACK_RGB
     } else {
         TRACK_RGB
     };
@@ -159,10 +169,11 @@ fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) 
 
     let fraction = visual.fraction.clamp(0.0, 1.0);
     if !visual.dimmed && fraction > 0.0 {
-        let color = if visual.warning {
-            WARNING_RGB
-        } else {
-            visual.accent_rgb
+        let color = match visual.window {
+            Some(Window::Session) => SESSION_RGB,
+            Some(Window::Weekly) => WEEKLY_RGB,
+            Some(Window::Monthly) => MONTHLY_RGB,
+            None => visual.accent_rgb,
         };
         ctx.set_source_rgb(color.0, color.1, color.2);
         let start = -PI / 2.0;

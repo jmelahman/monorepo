@@ -283,6 +283,10 @@ func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]by
 			v := *screenPlan.WeeklyPercent
 			base.WeeklyPercent = &v
 		}
+		if screenPlan.MonthlyPercent != nil {
+			v := *screenPlan.MonthlyPercent
+			base.MonthlyPercent = &v
+		}
 		if screenPlan.LastSeenAt != nil && (base.LastSeenAt == nil || screenPlan.LastSeenAt.After(*base.LastSeenAt)) {
 			t := *screenPlan.LastSeenAt
 			base.LastSeenAt = &t

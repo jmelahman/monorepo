@@ -89,6 +89,7 @@ func clonePlan(p *PlanUsage) *PlanUsage {
 	out.WeeklyResetsAt = copyTimePtr(p.WeeklyResetsAt)
 	out.SessionPercent = copyFloatPtr(p.SessionPercent)
 	out.SessionResetsAt = copyTimePtr(p.SessionResetsAt)
+	out.MonthlyPercent = copyFloatPtr(p.MonthlyPercent)
 	out.CostUSD = copyFloatPtr(p.CostUSD)
 	if p.Tokens != nil {
 		t := *p.Tokens
@@ -119,6 +120,7 @@ type PlanUsage struct {
 	SessionPercent   *float64   `json:"session_percent,omitempty"`
 	SessionResetsAt  *time.Time `json:"session_resets_at,omitempty"`
 	SessionResetText string     `json:"session_reset_text,omitempty"`
+	MonthlyPercent   *float64   `json:"monthly_percent,omitempty"`
 	// OpenCode's rolling window.
 	WindowDays int      `json:"window_days,omitempty"`
 	CostUSD    *float64 `json:"cost_usd,omitempty"`
@@ -609,7 +611,7 @@ func readScreenCache(path, defaultSource string) *PlanUsage {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil
 	}
-	if p.WeeklyPercent == nil && p.SessionPercent == nil {
+	if p.WeeklyPercent == nil && p.SessionPercent == nil && p.MonthlyPercent == nil {
 		return nil
 	}
 	if p.Source == "" {
@@ -660,8 +662,8 @@ func ParseOpencodeScreen(text string) []OpencodeLimit {
 }
 
 // MergeOpencodeScreen overlays screen-parsed OpenCode percentages onto a plan
-// usage, keeping the latest session/weekly reading and stamping last-seen to
-// now when anything actually changed.
+// usage, keeping the latest session/weekly/monthly reading and stamping
+// last-seen to now when anything actually changed.
 func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time) *PlanUsage {
 	merged, _ := MergeOpencodeScreenTracked(base, limits, now)
 	return merged
@@ -672,7 +674,7 @@ func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time)
 func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now time.Time) (*PlanUsage, bool) {
 	usable := false
 	for _, lim := range limits {
-		if lim.Kind == "weekly" || lim.Kind == "session" {
+		if lim.Kind == "weekly" || lim.Kind == "session" || lim.Kind == "monthly" {
 			usable = true
 			break
 		}
@@ -704,6 +706,15 @@ func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now tim
 			p := lim.Percent
 			if out.SessionPercent == nil || *out.SessionPercent != p {
 				out.SessionPercent = &p
+				changed = true
+			}
+		case "monthly":
+			if observerIsNewer && out.MonthlyPercent != nil {
+				continue
+			}
+			p := lim.Percent
+			if out.MonthlyPercent == nil || *out.MonthlyPercent != p {
+				out.MonthlyPercent = &p
 				changed = true
 			}
 		}

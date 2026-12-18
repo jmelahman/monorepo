@@ -314,6 +314,7 @@ export type PlanUsage = {
   session_percent?: number;
   session_resets_at?: string;
   session_reset_text?: string;
+  monthly_percent?: number;
   window_days?: number;
   cost_usd?: number;
   tokens?: UsageTokens;

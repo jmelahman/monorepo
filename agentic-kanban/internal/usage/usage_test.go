@@ -180,7 +180,8 @@ func TestMergeOpencodeScreenAndCacheRoundTrip(t *testing.T) {
 	merged := MergeOpencodeScreen(nil, limits, now)
 	if merged.Source != "opencode-screen" ||
 		merged.SessionPercent == nil || *merged.SessionPercent != 21 ||
-		merged.WeeklyPercent == nil || *merged.WeeklyPercent != 20 {
+		merged.WeeklyPercent == nil || *merged.WeeklyPercent != 20 ||
+		merged.MonthlyPercent == nil || *merged.MonthlyPercent != 10 {
 		t.Fatalf("merged = %+v", merged)
 	}
 	if merged.LastSeenAt == nil || !merged.LastSeenAt.Equal(now) || merged.LastSeenAt.Location() != time.UTC {
@@ -191,7 +192,9 @@ func TestMergeOpencodeScreenAndCacheRoundTrip(t *testing.T) {
 	}
 	got := ReadOpencodeScreenCache(path)
 	if got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 20 ||
-		got.SessionPercent == nil || *got.SessionPercent != 21 || got.Source != "opencode-screen" {
+		got.SessionPercent == nil || *got.SessionPercent != 21 ||
+		got.MonthlyPercent == nil || *got.MonthlyPercent != 10 ||
+		got.Source != "opencode-screen" {
 		t.Fatalf("cache = %+v", got)
 	}
 	if got.LastSeenAt == nil || !got.LastSeenAt.Equal(now) {
@@ -201,31 +204,48 @@ func TestMergeOpencodeScreenAndCacheRoundTrip(t *testing.T) {
 	// A partial reading keeps the other cached window.
 	partial := MergeOpencodeScreen(got, []OpencodeLimit{{Kind: "weekly", Percent: 22}}, now.Add(time.Minute))
 	if partial.SessionPercent == nil || *partial.SessionPercent != 21 ||
-		partial.WeeklyPercent == nil || *partial.WeeklyPercent != 22 {
+		partial.WeeklyPercent == nil || *partial.WeeklyPercent != 22 ||
+		partial.MonthlyPercent == nil || *partial.MonthlyPercent != 10 {
 		t.Fatalf("partial merge = %+v", partial)
 	}
 	// Unchanged reading leaves last_seen_at alone.
 	same := MergeOpencodeScreen(partial, []OpencodeLimit{
 		{Kind: "session", Percent: 21},
 		{Kind: "weekly", Percent: 22},
+		{Kind: "monthly", Percent: 10},
 	}, now.Add(2*time.Minute))
 	if same.LastSeenAt == nil || !same.LastSeenAt.Equal(now.Add(time.Minute)) {
 		t.Fatalf("unchanged merge bumped last seen to %v", same.LastSeenAt)
 	}
+	// The clone helper deep-copies the monthly pointer too.
+	monthly := MergeOpencodeScreen(partial, []OpencodeLimit{{Kind: "monthly", Percent: 11}}, now.Add(3*time.Minute))
+	if monthly.MonthlyPercent == nil || *monthly.MonthlyPercent != 11 {
+		t.Fatalf("monthly merge = %+v", monthly)
+	}
+	if partial.MonthlyPercent == nil || *partial.MonthlyPercent != 10 {
+		t.Fatalf("monthly merge mutated its base: %+v", partial)
+	}
 }
 
-func TestMergeOpencodeScreenMonthlyOnlyReturnsNil(t *testing.T) {
+func TestMergeOpencodeScreenMonthlyOnly(t *testing.T) {
 	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	limits := ParseOpencodeScreen("30d 10%")
 	if len(limits) != 1 || limits[0].Kind != "monthly" {
 		t.Fatalf("ParseOpencodeScreen = %+v, want one monthly limit", limits)
 	}
 	merged, changed := MergeOpencodeScreenTracked(nil, limits, now)
-	if merged != nil || changed {
-		t.Fatalf("MergeOpencodeScreenTracked(nil, monthly) = %+v, %v; want nil, false", merged, changed)
+	if merged == nil || !changed || merged.Source != "opencode-screen" ||
+		merged.MonthlyPercent == nil || *merged.MonthlyPercent != 10 ||
+		merged.LastSeenAt == nil || !merged.LastSeenAt.Equal(now) {
+		t.Fatalf("MergeOpencodeScreenTracked(nil, monthly) = %+v, %v", merged, changed)
 	}
-	if MergeOpencodeScreen(nil, limits, now) != nil {
-		t.Fatal("monthly-only merge produced a non-nil empty plan")
+	path := filepath.Join(t.TempDir(), "usage-opencode-monthly.json")
+	if err := WriteOpencodeScreenCache(path, merged); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadOpencodeScreenCache(path)
+	if got == nil || got.MonthlyPercent == nil || *got.MonthlyPercent != 10 {
+		t.Fatalf("monthly-only cache = %+v", got)
 	}
 }
 

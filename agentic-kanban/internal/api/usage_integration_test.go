@@ -428,7 +428,8 @@ func TestUsageOpencodeScreenFallbackCachesLastSeen(t *testing.T) {
 	}
 	if op.Plan == nil || op.Plan.Source != "opencode-screen" ||
 		op.Plan.SessionPercent == nil || *op.Plan.SessionPercent != 21 ||
-		op.Plan.WeeklyPercent == nil || *op.Plan.WeeklyPercent != 20 {
+		op.Plan.WeeklyPercent == nil || *op.Plan.WeeklyPercent != 20 ||
+		op.Plan.MonthlyPercent == nil || *op.Plan.MonthlyPercent != 10 {
 		t.Fatalf("opencode plan = %+v", op.Plan)
 	}
 	if op.Plan.LastSeenAt == nil {
@@ -539,7 +540,8 @@ func TestUsageOpencodeScreenOverlaysDBPlan(t *testing.T) {
 		op.Plan.CostUSD == nil || *op.Plan.CostUSD != 0 ||
 		op.Plan.Tokens == nil || op.Plan.Tokens.Input != 123 ||
 		op.Plan.SessionPercent == nil || *op.Plan.SessionPercent != 21 ||
-		op.Plan.WeeklyPercent == nil || *op.Plan.WeeklyPercent != 20 {
+		op.Plan.WeeklyPercent == nil || *op.Plan.WeeklyPercent != 20 ||
+		op.Plan.MonthlyPercent == nil || *op.Plan.MonthlyPercent != 10 {
 		t.Fatalf("opencode plan = %+v", op.Plan)
 	}
 	if _, err := os.Stat(filepath.Join(e.dir, "usage-opencode-screen.json")); err != nil {

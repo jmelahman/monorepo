@@ -54,6 +54,7 @@ type InsightsHarnessSpend struct {
 	WeeklyResetsAt *time.Time    `json:"weekly_resets_at,omitempty"`
 	SessionPercent *float64      `json:"session_percent,omitempty"`
 	SessionResets  *time.Time    `json:"session_resets_at,omitempty"`
+	MonthlyPercent *float64      `json:"monthly_percent,omitempty"`
 	LastSeenAt     *time.Time    `json:"last_seen_at,omitempty"`
 }
 
@@ -946,6 +947,10 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 				v := *screen.WeeklyPercent
 				opencodePlan.WeeklyPercent = &v
 			}
+			if screen.MonthlyPercent != nil {
+				v := *screen.MonthlyPercent
+				opencodePlan.MonthlyPercent = &v
+			}
 			if screen.LastSeenAt != nil && (opencodePlan.LastSeenAt == nil || screen.LastSeenAt.After(*opencodePlan.LastSeenAt)) {
 				t := *screen.LastSeenAt
 				opencodePlan.LastSeenAt = &t
@@ -1021,6 +1026,10 @@ func copySpendPlan(dst *InsightsHarnessSpend, p *usage.PlanUsage) {
 	if p.SessionResetsAt != nil {
 		v := *p.SessionResetsAt
 		dst.SessionResets = &v
+	}
+	if p.MonthlyPercent != nil {
+		v := *p.MonthlyPercent
+		dst.MonthlyPercent = &v
 	}
 	if p.LastSeenAt != nil {
 		v := *p.LastSeenAt
