@@ -468,10 +468,21 @@ func latestLandingTime(notes []board.Note, until time.Time) (time.Time, bool) {
 func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landedAt time.Time) {
 	events := append([]board.Event(nil), history...)
 	slices.SortFunc(events, func(a, b board.Event) int { return a.At.Compare(b.At) })
+	// Landing records its note before moving the ticket to Done (internal/api/land.go),
+	// and board timestamps are whole seconds, so the matching Done event can land
+	// just after the landing note. Include the first Done event at or after the
+	// landing note as the transition associated with this landing.
+	cutoff := landedAt
+	for _, ev := range events {
+		if ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done") && !ev.At.Before(landedAt) {
+			cutoff = ev.At
+			break
+		}
+	}
 	var lastReady, lastDoing, lastReview time.Time
 	hasReady, hasDoing, hasReview := false, false, false
 	for _, ev := range events {
-		if ev.At.After(landedAt) {
+		if ev.At.After(cutoff) {
 			break
 		}
 		if ev.Kind != board.EventMoved && ev.Kind != board.EventCreated {
@@ -663,7 +674,7 @@ func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEffici
 	}
 	addRate("timeout_rate", func(t efficiencyTicket) bool { return t.timeout }, func(t efficiencyTicket) bool { return t.timeout })
 	addRate("changes_needed_rate", func(t efficiencyTicket) bool { return t.changesNeeded }, func(t efficiencyTicket) bool { return t.changesNeeded })
-	addRate("first_pass_lgtm_rate", func(t efficiencyTicket) bool { return t.firstPassLGTM }, func(t efficiencyTicket) bool { return t.reviewed && !t.firstPassLGTM })
+	addRate("first_pass_lgtm_rate", func(t efficiencyTicket) bool { return t.firstPassLGTM }, func(t efficiencyTicket) bool { return !t.firstPassLGTM })
 
 	{
 		curN, baseN := len(current), len(baseline)

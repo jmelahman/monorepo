@@ -459,19 +459,23 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		readyAt := doneAt.Add(-(readyWait + workDur + reviewDur))
+		eventDoneAt := doneAt.Add(time.Second)
+		readyAt := eventDoneAt.Add(-(readyWait + workDur + reviewDur))
 		doingAt := readyAt.Add(readyWait)
 		reviewAt := doingAt.Add(workDur)
 		notes := make([]board.Note, 0, len(noteTexts)+1)
 		for i, text := range noteTexts {
 			notes = append(notes, board.Note{
-				At:     doneAt.Add(-time.Duration(len(noteTexts)-i) * time.Minute),
+				At:     eventDoneAt.Add(-time.Duration(len(noteTexts)-i) * time.Minute),
 				Author: "kanban",
 				Text:   text,
 			})
 		}
+		// Mirror the real land flow: markTicketLandedDone appends this note
+		// before moving the ticket to Done, so the Done event can follow the
+		// landing note timestamp (and board stamps are whole seconds).
 		notes = append(notes, board.Note{
-			At:     doneAt.Add(time.Second),
+			At:     doneAt,
 			Author: "director",
 			Text:   "Landed branch onto master (abcdef123456)",
 		})
@@ -480,7 +484,7 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 				{At: readyAt, Actor: "director", Kind: board.EventCreated, To: "Ready"},
 				{At: doingAt, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Doing"},
 				{At: reviewAt, Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Review"},
-				{At: doneAt, Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+				{At: eventDoneAt, Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
 			}
 			t.Notes = notes
 			return nil
@@ -587,6 +591,6 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	}
 	checkException("timeout_rate", 0.1, 0, []string{slug["cur-timeout"]})
 	checkException("changes_needed_rate", 0.1, 0, []string{slug["cur-changes"]})
-	checkException("first_pass_lgtm_rate", 0.8, 1.0, []string{slug["cur-changes"]})
+	checkException("first_pass_lgtm_rate", 0.8, 1.0, []string{slug["cur-changes"], slug["cur-noreview"]})
 	checkException("review_to_done_seconds", 10800, 3600, allCurrentSlugs)
 }
