@@ -98,11 +98,20 @@ func TestFileTicketsUntriagedReporterLabels(t *testing.T) {
 	resp = e.post(fmt.Sprintf("/api/boards/%d/files/%s/move", b.ID, scoutSlug), map[string]any{"column": "Backlog", "as": "scout"})
 	assertStatus(t, resp, http.StatusForbidden)
 
-	// A non-user answer does not unlock the director's move; a user answer does.
+	// A non-user answer does not unlock the director's move, even when the
+	// actor comes from a header rather than the body; a user answer does.
 	assertStatus(t, e.post(base+"/ask", map[string]any{"text": "Proceed?", "as": "director"}), http.StatusOK)
 	assertStatus(t, e.post(base+"/answer", map[string]any{"text": "yes", "as": "director"}), http.StatusOK)
 	assertStatus(t, e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"}), http.StatusForbidden)
 	assertStatus(t, e.post(base+"/ask", map[string]any{"text": "Really proceed?", "as": "director"}), http.StatusOK)
+	assertStatus(t, e.sendAs("POST", base+"/answer", map[string]any{"text": "yes"},
+		map[string]string{api.ActorHeader: director.Actor}), http.StatusOK)
+	assertStatus(t, e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"}), http.StatusForbidden)
+	assertStatus(t, e.post(base+"/ask", map[string]any{"text": "Still proceed?", "as": "director"}), http.StatusOK)
+	assertStatus(t, e.sendAs("POST", base+"/answer", map[string]any{"text": "yes"},
+		map[string]string{api.SessionIDHeader: "7"}), http.StatusOK)
+	assertStatus(t, e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"}), http.StatusForbidden)
+	assertStatus(t, e.post(base+"/ask", map[string]any{"text": "Answer me", "as": "director"}), http.StatusOK)
 	assertStatus(t, e.post(base+"/answer", map[string]any{"text": "yes", "as": "user"}), http.StatusOK)
 	assertStatus(t, e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"}), http.StatusOK)
 }
@@ -160,9 +169,13 @@ func TestCreateTicketUsesStaffActorForDefaultColumn(t *testing.T) {
 		t.Fatalf("user ticket column=%d reporter=%q, want Backlog (%d) reporter user", user.ColumnID, user.Reporter, colID["Backlog"])
 	}
 
-	// Configured staff cannot start a worker on an Untriaged ticket.
+	// Configured staff cannot start a worker on an Untriaged ticket, including
+	// by attaching a session's PTY without ?attach=existing.
 	assertStatus(t, e.sendAs("POST", fmt.Sprintf("/api/boards/%d/run", b.ID),
 		map[string]string{"ticket": scout.Slug}, map[string]string{"X-Kanban-Actor": "scout"}), http.StatusForbidden)
+	sess := e.seedSession(scout)
+	assertStatus(t, e.sendAs("GET", fmt.Sprintf("/ws/sessions/%d/pty", sess.ID), nil,
+		map[string]string{api.SessionIDHeader: "7"}), http.StatusForbidden)
 	// Nor can an agent move an Untriaged ticket straight to Done.
 	assertStatus(t, e.sendAs("POST", fmt.Sprintf("/api/tickets/%d/done", scout.ID), nil,
 		map[string]string{"X-Kanban-Actor": "scout"}), http.StatusForbidden)

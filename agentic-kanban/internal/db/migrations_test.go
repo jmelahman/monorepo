@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -366,5 +367,52 @@ func TestMigrate_DropsSessionPathOverrides(t *testing.T) {
 	}
 	if got.BranchName != "kanban/new" {
 		t.Errorf("GetSessionByTicket branch_name = %q; want %q", got.BranchName, "kanban/new")
+	}
+}
+
+// migrationBefore returns the schema version a database has just before the
+// named migration runs, derived from the migration list itself.
+func migrationBefore(t *testing.T, name string) int {
+	t.Helper()
+	for i, m := range migrations {
+		if m.name == name {
+			return baselineVersion + i
+		}
+	}
+	t.Fatalf("migration %q not found", name)
+	return 0
+}
+
+// TestMigrateAddsSessionModel opens a database whose sessions table predates
+// the model column and checks the numbered migration adds it.
+func TestMigrateAddsSessionModel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kanban.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := store.DB().Exec(`ALTER TABLE sessions DROP COLUMN model`); err != nil {
+		t.Fatalf("drop model: %v", err)
+	}
+	// Pretend the database was created just before the add-session-model
+	// migration, so reopening runs it and the migrations after it.
+	before := migrationBefore(t, "add session model")
+	if _, err := store.DB().Exec(fmt.Sprintf(`PRAGMA user_version = %d`, before)); err != nil {
+		t.Fatalf("reset user_version: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatalf("Open (migrate): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.DB().Exec(`SELECT model FROM sessions`); err != nil {
+		t.Errorf("sessions.model missing after migrate: %v", err)
+	}
+	if got := userVersion(t, store.DB()); got != schemaVersion() {
+		t.Errorf("user_version = %d, want %d", got, schemaVersion())
 	}
 }

@@ -1794,6 +1794,9 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	if h.refuseAgentRunOnUntriaged(w, r, sess.TicketID) {
+		return
+	}
 	// ?attach=existing joins the agent only if one is already running:
 	// attaching otherwise launches it, and a client that only opened the
 	// ticket must not start an agent. See REGRESSIONS.md: "Opening a ticket

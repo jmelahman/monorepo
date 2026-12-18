@@ -500,14 +500,6 @@ func (h *handlers) addFileNote(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// actorOr is who an edit's history names: as, or the user when it's empty.
-func actorOr(as string) string {
-	if as = strings.TrimSpace(as); as == "" {
-		return "user"
-	}
-	return as
-}
-
 // editFile makes an edit that takes a text, such as a note or an answer.
 func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*board.Store, string, fileEditReq) (board.Ticket, error)) {
 	slug, ok := h.fileSlug(w, r)
@@ -524,7 +516,7 @@ func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*b
 		h.httpError(w, errors.New("text is required"), 400)
 		return
 	}
-	req.As = actorOr(req.As)
+	req.As = requestActor(r, req.As)
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return edit(fs, slug, req)
 	})

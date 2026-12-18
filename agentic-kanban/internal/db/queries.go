@@ -410,23 +410,23 @@ func (s *Store) FindOpenTicketByFingerprint(ctx context.Context, boardID int64, 
 	if fingerprint == "" {
 		return nil, ErrNotFound
 	}
-	var t Ticket
-	var fp sql.NullString
+	var id int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, board_id, column_id, title, slug, body, position, created_at, archived_at, fingerprint
-		 FROM tickets
-		 WHERE board_id=? AND fingerprint=? AND archived_at IS NULL
-		 LIMIT 1`,
+		`SELECT id FROM tickets WHERE board_id=? AND fingerprint=? AND archived_at IS NULL LIMIT 1`,
 		boardID, fingerprint,
-	).Scan(&t.ID, &t.BoardID, &t.ColumnID, &t.Title, &t.Slug, &t.Body, &t.Position, &t.CreatedAt, &t.ArchivedAt, &fp)
+	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	t.Fingerprint = fp.String
-	return &t, nil
+	t, err := s.GetTicket(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	t.Fingerprint = fingerprint
+	return t, nil
 }
 
 func (s *Store) UpdateTicket(ctx context.Context, t *Ticket) error {

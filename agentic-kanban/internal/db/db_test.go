@@ -4,7 +4,6 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -410,38 +409,6 @@ func TestUpdateSessionModel(t *testing.T) {
 	}
 	if err := store.UpdateSessionModel(ctx, 9999, "model-x"); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("UpdateSessionModel(unknown) error = %v; want ErrNotFound", err)
-	}
-}
-
-// TestMigrateAddsSessionModel opens a database whose sessions table predates
-// the model column and checks the numbered migration adds it.
-func TestMigrateAddsSessionModel(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "kanban.db")
-	store, err := db.Open(path)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	if _, err := store.DB().Exec(`ALTER TABLE sessions DROP COLUMN model`); err != nil {
-		t.Fatalf("drop model: %v", err)
-	}
-	// Pretend the database was created just before the add-session-model
-	// migration, so reopening runs it and the migrations after it.
-	var last int
-	if err := store.DB().QueryRow(`PRAGMA user_version`).Scan(&last); err != nil {
-		t.Fatalf("read user_version: %v", err)
-	}
-	if _, err := store.DB().Exec(`PRAGMA user_version = ` + strconv.Itoa(last-2)); err != nil {
-		t.Fatalf("reset user_version: %v", err)
-	}
-	_ = store.Close()
-
-	store, err = db.Open(path)
-	if err != nil {
-		t.Fatalf("db.Open (migrate): %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if _, err := store.DB().Exec(`SELECT model FROM sessions`); err != nil {
-		t.Errorf("sessions.model missing after migrate: %v", err)
 	}
 }
 

@@ -30,12 +30,16 @@ The unauthenticated HTTP surface rejects browser cross-site requests and DNS reb
 
 Creates a ticket. Returns `201` with the ticket.
 
-| Field       | Type    | Required | Notes                                                                    |
-| ----------- | ------- | -------- | ------------------------------------------------------------------------ |
-| `title`     | string  | yes      |                                                                          |
-| `body`      | string  | no       | Markdown description.                                                    |
-| `column_id` | integer | no       | Takes priority over `column`.                                            |
-| `column`    | string  | no       | Column name (case-insensitive) or ID. Defaults to the leftmost column.   |
+| Field       | Type     | Required | Notes                                                                                                      |
+| ----------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `title`     | string   | yes      |                                                                                                            |
+| `body`      | string   | no       | Markdown description.                                                                                      |
+| `column_id` | integer  | no       | Takes priority over `column`.                                                                              |
+| `column`    | string   | no       | Column name (case-insensitive) or ID. Defaults by actor: agent tickets use `Untriaged` when present; user tickets use the first non-`Untriaged` column (or the leftmost column). |
+| `labels`    | string[] | no       | Labels, trimmed and de-duplicated.                                                                         |
+| `as`        | string   | no       | Actor recorded as reporter/history actor. Defaults to the `X-Kanban-Actor` header, else a worker session actor, else `user`. |
+
+The response includes `labels` and `reporter`.
 
 ```sh
 curl -fsS -X POST http://localhost:7474/api/boards/playground/tickets \
@@ -45,7 +49,7 @@ curl -fsS -X POST http://localhost:7474/api/boards/playground/tickets \
 
 ### `GET /api/tickets/{id}`
 
-Returns one ticket, including its `board_id`, `column_id`, and `active_session_id` when one of its sessions' agents hasn't exited. The ticket `id` is the number session listings show as `ticket_id` and `kanban ticket` commands accept.
+Returns one ticket, including its `board_id`, `column_id`, `labels`, `reporter`, and `active_session_id` when one of its sessions' agents hasn't exited. The ticket `id` is the number session listings show as `ticket_id` and `kanban ticket` commands accept.
 
 ### `PATCH /api/tickets/{id}`
 
@@ -53,11 +57,15 @@ Updates `title` and/or `body`.
 
 ### `PATCH /api/tickets/{id}/move`
 
-Moves a ticket. Body: `{"column_id": <id>, "position": <int>}`.
+Moves a ticket. Body: `{"column_id": <id>, "position": <int>}`. Moving a ticket out of `Untriaged` as an agent actor returns `403`; the user may move it, and the director may after the user has answered the ticket's question.
 
 ### `POST /api/tickets/{id}/archive`, `POST /api/tickets/{id}/unarchive`
 
 Archives or restores a ticket.
+
+### `POST /api/tickets/{id}/done`
+
+Closes a ticket into the board's last column. An agent actor moving a ticket out of `Untriaged` this way returns `403`; the user may, and the director may after the user has answered the ticket's question.
 
 ### `DELETE /api/tickets/{id}`
 
@@ -154,7 +162,7 @@ The same for a ticket on the board `{id}`. Body: `{ "ticket": "<slug or id>", "h
 
 ### `POST /api/sessions/{id}/start`, `stop`, `restart`
 
-Starts, stops, or restarts a session. Starting a running session does nothing. Unless the board sets `auto_columns: false`, start and restart move a ticket left of Doing to Doing, and stopping a working session whose branch has commits moves it from Doing to Review. See [Automatic column moves](/guide/board-files#automatic-column-moves).
+Starts, stops, or restarts a session. Starting a running session does nothing. An agent starting or restarting a session on a ticket in `Untriaged` returns `403`; the user may, and the ticket stays in `Untriaged` until moved. Unless the board sets `auto_columns: false`, start and restart move a ticket left of Doing to Doing, and stopping a working session whose branch has commits moves it from Doing to Review. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 ### `GET /api/sessions/summary`
 
@@ -166,7 +174,7 @@ Sets the session's agent. Body: `{ "harness": "<id>" }`, using an ID from `/api/
 
 ### `GET /ws/sessions/{id}/pty?attach=existing`, `GET /ws/sessions/{id}/shell`
 
-The session's agent terminal and a plain shell in its worktree, as WebSockets: binary frames carry terminal bytes, and a text frame `{ "type": "resize", "cols", "rows" }` resizes. Both need the session's sandbox running. Attaching to `/pty` starts the agent if it isn't running; with `attach=existing` it answers `409` instead, so a client that only shows the ticket never launches an agent. `/shell` starts a shell, never an agent.
+The session's agent terminal and a plain shell in its worktree, as WebSockets: binary frames carry terminal bytes, and a text frame `{ "type": "resize", "cols", "rows" }` resizes. Both need the session's sandbox running. Attaching to `/pty` starts the agent if it isn't running; with `attach=existing` it answers `409` instead, so a client that only shows the ticket never launches an agent. An agent attaching a session whose ticket is in `Untriaged` gets `403`. `/shell` starts a shell, never an agent.
 
 ### `GET /api/harnesses?board=<id>`
 
@@ -202,7 +210,7 @@ Lists the board's sessions, each with `agent_running` and `agent_harness`: the h
 
 ### `POST /api/boards/{id}/run`
 
-Gives a ticket to a worker agent. A missing, empty or whitespace-only `prompt` returns 400 before any session changes. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>", "model": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one) and its persisted `model` override when `model` is given (Codex only; changing a running agent's model stops it so the replacement starts on the requested model), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, one other than the board's `director.worker_harness` (a run that names none takes that one), or a `model` on a harness without model support, 403 when the director or another agent calls it on a ticket in `Untriaged`, 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done. See [Automatic column moves](/guide/board-files#automatic-column-moves).
+Gives a ticket to a worker agent. A missing, empty or whitespace-only `prompt` returns 400 before any session changes. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>", "model": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one) and its persisted `model` override when `model` is given (Codex only; changing a running agent's model stops it so the replacement starts on the requested model), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, one other than the board's `director.worker_harness` (a run that names none takes that one), or a `model` on a harness without model support, 403 when the director or another agent calls it on a ticket in `Untriaged`, 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done; an `Untriaged` ticket stays put until the user moves it. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 ### `POST /api/sessions/{id}/send`
 
