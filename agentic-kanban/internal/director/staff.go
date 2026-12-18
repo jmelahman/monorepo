@@ -32,29 +32,44 @@ func staffStartPrompt(name, briefFile string) string {
 	return fmt.Sprintf("You are this board's %s staff agent. Read %s (if present) and wait for messages. Do not start worker sessions or submit jobs unless the user explicitly asks you to.", name, briefFile)
 }
 
-func hasStaffConversation(ss StaffState) bool {
-	return ss.ClaudeSessionID != "" || ss.AgyConversationID != "" || ss.OpencodeSessionID != ""
+// See REGRESSIONS.md: "Staff PTYs belong to names across board edits".
+type staffKey struct {
+	boardID int64
+	name    string
+}
+
+type staffRun struct {
+	pty int64
+	sb  *sandbox.Sandbox
+	agy *agyStart
 }
 
 // startStaff starts every staff agent configured on the board that isn't
 // already running, updating their conversation ids in st.
 func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, root string, fb *board.Board, st *State) error {
+	d.reconcileStaff(ctx, boardID, fb, st)
 	if fb.Director == nil || len(fb.Director.Staff) == 0 {
 		return nil
 	}
 	projects, dirs := d.projects(ctx, b)
 	binds := append([]string{filepath.Join(root, board.Dir)}, dirs...)
-	for i, staff := range fb.Director.Staff {
-		pty := staffPTYID(boardID, i)
-		ss := st.Staff[staff.Name]
-		if d.cfg.Sessions.AgentRunning(pty) {
+	for _, staff := range fb.Director.Staff {
+		key := staffKey{boardID, staff.Name}
+		d.mu.Lock()
+		_, running := d.staff[key]
+		d.mu.Unlock()
+		if running {
 			continue
 		}
+		// Never recycle an id under an in-flight send, attach or queued notice.
+		pty := staffPTYID(boardID, d.nextStaff)
+		d.nextStaff++
+		ss := st.Staff[staff.Name]
 		h := harness.Get(staff.Harness)
 		if h.ID != staff.Harness {
 			return fmt.Errorf("staff %q runs on Claude Code, Antigravity or OpenCode, not %q", staff.Name, staff.Harness)
 		}
-		d.findStaffAgy(pty, &ss)
+
 		cmd, err := d.staffCommand(h, staff, &ss, fb, root)
 		if err != nil {
 			return err
@@ -84,20 +99,21 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 			}
 		}
 		sb := &sandbox.Sandbox{ID: fmt.Sprintf("staff-%d-%s", boardID, staff.Name), Spec: spec}
+		run := staffRun{pty: pty, sb: sb}
 		if h.ID == "agy" && ss.AgyConversationID == "" {
-			d.mu.Lock()
-			d.staffAgy[pty] = agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
-			d.mu.Unlock()
+			run.agy = &agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
 		}
 		cmd, err = harness.ResolveCommand(cmd)
 		if err != nil {
 			return fmt.Errorf("start staff %q: %w", staff.Name, err)
 		}
-		if _, err := d.cfg.Sessions.StartStandalone(pty, sb, h.ID, cmd, root); err != nil {
+		if started, err := d.cfg.Sessions.StartStandalone(pty, sb, h.ID, cmd, root); err != nil {
 			return fmt.Errorf("start staff %q: %w", staff.Name, err)
+		} else if !started {
+			return fmt.Errorf("start staff %q: PTY already in use", staff.Name)
 		}
 		d.mu.Lock()
-		d.staffSBs[pty] = sb
+		d.staff[key] = run
 		d.mu.Unlock()
 		if st.Staff == nil {
 			st.Staff = map[string]StaffState{}
@@ -107,72 +123,55 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 	return nil
 }
 
-// stopStaff stops every staff agent configured on the board, keeping its
-// conversation ids in st so a later start resumes it.
-func (d *Director) stopStaff(ctx context.Context, boardID int64, st *State) {
-	_, _, fb, err := d.open(ctx, boardID)
-	if err != nil || fb.Director == nil {
-		return
-	}
-	for i, staff := range fb.Director.Staff {
-		pty := staffPTYID(boardID, i)
-		ss := st.Staff[staff.Name]
-		d.findStaffAgy(pty, &ss)
-		if hasStaffConversation(ss) || st.Staff[staff.Name].ClaudeSessionID != "" ||
-			st.Staff[staff.Name].AgyConversationID != "" || st.Staff[staff.Name].OpencodeSessionID != "" {
-			if st.Staff == nil {
-				st.Staff = map[string]StaffState{}
-			}
-			st.Staff[staff.Name] = ss
+// With life held, retire removed or exited agents. A nil board stops all
+// launches, even if the board file is missing or unreadable.
+func (d *Director) reconcileStaff(ctx context.Context, boardID int64, fb *board.Board, st *State) {
+	for key, run := range d.staff {
+		if key.boardID != boardID || (staffIndex(fb, key.name) >= 0 && d.cfg.Sessions.AgentRunning(run.pty)) {
+			continue
 		}
-		d.cfg.Sessions.StopAgent(ctx, pty)
 		d.mu.Lock()
-		delete(d.staffSBs, pty)
+		delete(d.staff, key)
 		d.mu.Unlock()
+		if start := run.agy; start != nil {
+			ss := st.Staff[key.name]
+			if id := harness.AgyNew(start.before, start.since); id != "" {
+				ss.AgyConversationID = id
+				if st.Staff == nil {
+					st.Staff = map[string]StaffState{}
+				}
+				st.Staff[key.name] = ss
+			}
+		}
+		d.cfg.Sessions.StopAgent(ctx, run.pty)
 	}
 }
 
-func (d *Director) findStaffAgy(pty int64, ss *StaffState) {
-	if ss.AgyConversationID != "" {
-		return
-	}
-	d.mu.Lock()
-	start, ok := d.staffAgy[pty]
-	d.mu.Unlock()
-	if !ok {
-		return
-	}
-	id := harness.AgyNew(start.before, start.since)
-	if id == "" {
-		return
-	}
-	ss.AgyConversationID = id
-	d.mu.Lock()
-	delete(d.staffAgy, pty)
-	d.mu.Unlock()
-}
-
-// staffAgent returns a board's named staff configuration and its PTY id.
-func (d *Director) staffAgent(ctx context.Context, boardID int64, name string) (board.StaffAgent, int64, error) {
+func (d *Director) staffAgent(ctx context.Context, boardID int64, name string) (board.StaffAgent, staffRun, error) {
 	_, _, fb, err := d.open(ctx, boardID)
 	if err != nil {
-		return board.StaffAgent{}, 0, err
+		return board.StaffAgent{}, staffRun{}, err
 	}
 	idx := staffIndex(fb, name)
 	if idx < 0 {
-		return board.StaffAgent{}, 0, fmt.Errorf("%w: %q", ErrStaffNotFound, name)
+		return board.StaffAgent{}, staffRun{}, fmt.Errorf("%w: %q", ErrStaffNotFound, name)
 	}
-	return fb.Director.Staff[idx], staffPTYID(boardID, idx), nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return fb.Director.Staff[idx], d.staff[staffKey{boardID, name}], nil
 }
 
 // SendStaff types a message into a named staff agent's running PTY, as the
 // user would at its terminal.
 func (d *Director) SendStaff(ctx context.Context, boardID int64, name, text string) error {
-	_, pty, err := d.staffAgent(ctx, boardID, name)
+	_, run, err := d.staffAgent(ctx, boardID, name)
 	if err != nil {
 		return err
 	}
-	if err := d.cfg.Sessions.SendAgent(pty, text); err != nil {
+	if run.pty == 0 {
+		return fmt.Errorf("staff agent %q isn't running", name)
+	}
+	if err := d.cfg.Sessions.SendAgent(run.pty, text); err != nil {
 		if errors.Is(err, session.ErrAgentNotRunning) {
 			return fmt.Errorf("staff agent %q isn't running", name)
 		}
@@ -183,11 +182,14 @@ func (d *Director) SendStaff(ctx context.Context, boardID int64, name, text stri
 
 // ScreenStaff returns a named staff agent's raw terminal output and PTY size.
 func (d *Director) ScreenStaff(ctx context.Context, boardID int64, name string) ([]byte, uint, uint, error) {
-	_, pty, err := d.staffAgent(ctx, boardID, name)
+	_, run, err := d.staffAgent(ctx, boardID, name)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	return d.cfg.Sessions.AgentScreenSize(pty)
+	if run.pty == 0 {
+		return nil, 0, 0, session.ErrAgentNotRunning
+	}
+	return d.cfg.Sessions.AgentScreenSize(run.pty)
 }
 
 // LogStaff returns the last n messages of a named staff agent's conversation,
@@ -226,16 +228,9 @@ func (d *Director) LogStaff(ctx context.Context, boardID int64, name string, n i
 	}), nil
 }
 
-// staffSandbox returns the sandbox a running staff agent was started in.
-func (d *Director) staffSandbox(pty int64) *sandbox.Sandbox {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.staffSBs[pty]
-}
-
 // AttachStaff connects a WebSocket to a named staff agent's running terminal.
 func (d *Director) AttachStaff(ctx context.Context, boardID int64, name string, w http.ResponseWriter, r *http.Request) error {
-	_, pty, err := d.staffAgent(ctx, boardID, name)
+	_, run, err := d.staffAgent(ctx, boardID, name)
 	if err != nil {
 		code := http.StatusConflict
 		if errors.Is(err, ErrStaffNotFound) {
@@ -244,17 +239,11 @@ func (d *Director) AttachStaff(ctx context.Context, boardID int64, name string, 
 		http.Error(w, err.Error(), code)
 		return err
 	}
-	if !d.cfg.Sessions.AgentRunning(pty) {
+	if run.pty == 0 || !d.cfg.Sessions.AgentRunning(run.pty) {
 		http.Error(w, session.ErrAgentNotRunning.Error(), http.StatusConflict)
 		return session.ErrAgentNotRunning
 	}
-	// The broker already owns the running PTY; the sandbox is only needed if
-	// it has to start one, which the AgentRunning check above rules out.
-	sb := d.staffSandbox(pty)
-	if sb == nil {
-		sb = &sandbox.Sandbox{}
-	}
-	return d.cfg.Sessions.AttachStandalone(pty, sb, w, r)
+	return d.cfg.Sessions.AttachStandalone(run.pty, run.sb, w, r)
 }
 
 func staffIndex(fb *board.Board, name string) int {
@@ -265,15 +254,8 @@ func staffIndex(fb *board.Board, name string) int {
 }
 
 func (d *Director) staffPTY(ctx context.Context, boardID int64, name string) (int64, bool) {
-	_, _, fb, err := d.open(ctx, boardID)
-	if err != nil {
-		return 0, false
-	}
-	idx := staffIndex(fb, name)
-	if idx < 0 {
-		return 0, false
-	}
-	return staffPTYID(boardID, idx), true
+	_, run, err := d.staffAgent(ctx, boardID, name)
+	return run.pty, err == nil && run.pty != 0
 }
 
 // staffCommand returns a staff agent's argv, resuming its conversation when

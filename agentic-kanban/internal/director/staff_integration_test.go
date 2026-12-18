@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 type launch struct {
@@ -118,6 +121,7 @@ func TestStaffStartSendAndRestore(t *testing.T) {
 	script := `#!/bin/sh
 f="` + argvDir + `/argv-$$"
 printf '%s\0' "$@" > "$f.tmp" && mv "$f.tmp" "$f"
+echo "actor=$KANBAN_ACTOR"
 IFS= read -r line
 printf '%s' "$line" > "` + recvDir + `/recv-$$"
 exec sleep 60
@@ -138,14 +142,15 @@ exec sleep 60
 			t.Fatal(err)
 		}
 	}
-	if _, err := board.Init(root, board.Board{
+	files, err := board.Init(root, board.Board{
 		Name:    "Root",
 		Columns: []string{"Ready", "Doing", "Done"},
 		Director: &board.Director{Staff: []board.StaffAgent{
 			{Name: "scout", Harness: "claude", BriefFile: ".board/scout.md"},
 			{Name: "sre", Harness: "claude", BriefFile: ".board/sre.md"},
 		}},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	b := &db.Board{Name: "Root", Slug: "root", RepoPath: root, BaseBranch: "main"}
@@ -232,12 +237,77 @@ exec sleep 60
 	if i := slices.Index(resumed.argv, "--append-system-prompt"); i < 0 || i+1 >= len(resumed.argv) || resumed.argv[i+1] != scoutBrief {
 		t.Fatalf("resumed scout --append-system-prompt missing its brief: %q", resumed.argv)
 	}
-	if _, ok := launchContaining(launches, "You are this board's sre staff agent. Read .board/sre.md"); !ok {
+	sre, ok := launchContaining(launches, "You are this board's sre staff agent. Read .board/sre.md")
+	if !ok {
 		t.Fatal("sre was not started again after restore")
 	}
 
+	edit := func(fn func(*board.Director)) {
+		t.Helper()
+		if _, err := files.UpdateDirector(fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit(func(cfg *board.Director) { slices.Reverse(cfg.Staff) })
 	if err := d2.SendStaff(ctx, b.ID, "scout", "scope second"); err != nil {
 		t.Fatalf("SendStaff after restore: %v", err)
 	}
 	waitReceived(t, filepath.Join(recvDir, "recv-"+resumed.pid), "scope second")
+
+	if err := d2.SendStaff(ctx, b.ID, "sre", "check errors"); err != nil {
+		t.Fatal(err)
+	}
+	waitReceived(t, filepath.Join(recvDir, "recv-"+sre.pid), "check errors")
+	for _, name := range []string{"scout", "sre"} {
+		screen, _, _, err := d2.ScreenStaff(ctx, b.ID, name)
+		if err != nil || !strings.Contains(string(screen), "actor="+name) {
+			t.Fatalf("%s screen %q: %v", name, screen, err)
+		}
+	}
+	edit(func(cfg *board.Director) { cfg.Staff = cfg.Staff[1:] })
+	if err := d2.SendStaff(ctx, b.ID, "sre", "removed"); !errors.Is(err, director.ErrStaffNotFound) {
+		t.Fatalf("removed SRE: %v", err)
+	}
+	edit(func(cfg *board.Director) {
+		cfg.Staff = append(cfg.Staff, board.StaffAgent{Name: "ops", Harness: "claude", BriefFile: ".board/sre.md"})
+	})
+	if _, _, _, err := d2.ScreenStaff(ctx, b.ID, "ops"); !errors.Is(err, session.ErrAgentNotRunning) {
+		t.Fatalf("unstarted replacement screen: %v", err)
+	}
+	if err := d2.SendStaff(ctx, b.ID, "ops", "too early"); err == nil {
+		t.Fatal("unstarted replacement accepted message")
+	}
+	if _, err := d2.Start(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	ops, ok := launchContaining(waitLaunches(t, argvDir, 4), "this board's ops staff agent")
+	if !ok {
+		t.Fatal("replacement never started")
+	}
+	waitStopped(t, sre)
+	if err := d2.SendStaff(ctx, b.ID, "ops", "new role"); err != nil {
+		t.Fatal(err)
+	}
+	waitReceived(t, filepath.Join(recvDir, "recv-"+ops.pid), "new role")
+	edit(func(cfg *board.Director) { cfg.Staff = nil })
+	if _, err := d2.Stop(ctx, b.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	waitStopped(t, resumed)
+	waitStopped(t, ops)
+}
+
+func waitStopped(t *testing.T, l launch) {
+	t.Helper()
+	pid, err := strconv.Atoi(l.pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("staff process %d survived shutdown", pid)
 }

@@ -224,11 +224,11 @@ type Director struct {
 	cfg     Config
 	notices *noticeQueue
 
-	mu       sync.Mutex
-	sbs      map[int64]*sandbox.Sandbox
-	agy      map[int64]agyStart
-	staffSBs map[int64]*sandbox.Sandbox
-	staffAgy map[int64]agyStart
+	mu        sync.Mutex
+	sbs       map[int64]*sandbox.Sandbox
+	agy       map[int64]agyStart
+	staff     map[staffKey]staffRun
+	nextStaff int // protected by life
 
 	// life holds a start or stop from its check to its saved state, so two
 	// at once can't both start the director.
@@ -245,13 +245,12 @@ func New(cfg Config) *Director {
 	notices := newNoticeQueue(io)
 	notices.decision = cfg.Decision
 	return &Director{
-		cfg:      cfg,
-		codex:    make(map[int64]*codexStart),
-		notices:  notices,
-		sbs:      map[int64]*sandbox.Sandbox{},
-		agy:      map[int64]agyStart{},
-		staffSBs: map[int64]*sandbox.Sandbox{},
-		staffAgy: map[int64]agyStart{},
+		cfg:     cfg,
+		codex:   make(map[int64]*codexStart),
+		notices: notices,
+		sbs:     map[int64]*sandbox.Sandbox{},
+		agy:     map[int64]agyStart{},
+		staff:   map[staffKey]staffRun{},
 	}
 }
 
@@ -530,7 +529,7 @@ func (d *Director) Stop(ctx context.Context, boardID int64, pause bool) (*Status
 	d.mu.Lock()
 	delete(d.sbs, boardID)
 	d.mu.Unlock()
-	d.stopStaff(ctx, boardID, &st)
+	d.reconcileStaff(ctx, boardID, nil, &st)
 	if pause {
 		st.Paused = st.Enabled
 	} else {

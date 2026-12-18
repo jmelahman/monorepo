@@ -159,11 +159,12 @@ func TestNotifyWorkerCanTargetStaffByName(t *testing.T) {
 		t.Fatalf("CreateBoard: %v", err)
 	}
 	pty := newFakePTY()
-	staffPTY := staffPTYID(b.ID, 0)
+	staffPTY := staffPTYID(b.ID, 7) // The launch ID is independent of list position.
 	pty.mu.Lock()
 	pty.acts[staffPTY] = session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Second)}
 	pty.mu.Unlock()
 	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
+	d.staff[staffKey{b.ID, "scout"}] = staffRun{pty: staffPTY}
 	d.notices.quietWindow = 10 * time.Millisecond
 	d.notices.inputQuietWindow = 10 * time.Millisecond
 	d.notices.pollInterval = 5 * time.Millisecond

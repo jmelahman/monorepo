@@ -142,7 +142,7 @@ func TestStaffEndpointsRunning(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	bin := t.TempDir()
-	script := "#!/bin/sh\nprintf 'SCOUT_READY\\n'\nexec sleep 60\n"
+	script := "#!/bin/sh\necho \"${KANBAN_ACTOR}_READY\"\nexec sleep 60\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +151,7 @@ func TestStaffEndpointsRunning(t *testing.T) {
 	e := newEnv(t)
 	b := seedStaffBoard(t, e, "Staff Running", e.repoPath, []board.StaffAgent{
 		{Name: "scout", Harness: "claude", BriefFile: ".board/scout.md"},
+		{Name: "sre", Harness: "claude", BriefFile: ".board/sre.md"},
 	})
 	ctx := context.Background()
 	if _, err := e.directors.SetAgent(ctx, b.ID, "claude"); err != nil {
@@ -161,6 +162,16 @@ func TestStaffEndpointsRunning(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = e.directors.Stop(context.Background(), b.ID, false) })
 
+	files, err := board.Open(e.repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.UpdateDirector(func(cfg *board.Director) {
+		cfg.Staff[0], cfg.Staff[1] = cfg.Staff[1], cfg.Staff[0]
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	screenURL := fmt.Sprintf("%s/api/boards/%d/staff/scout/screen?lines=40", e.srv.URL, b.ID)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -170,7 +181,7 @@ func TestStaffEndpointsRunning(t *testing.T) {
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode == http.StatusOK && strings.Contains(string(body), "SCOUT_READY") {
+		if resp.StatusCode == http.StatusOK && strings.Contains(string(body), "scout_READY") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -186,7 +197,7 @@ func TestStaffEndpointsRunning(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var out strings.Builder
-	for !strings.Contains(out.String(), "SCOUT_READY") {
+	for !strings.Contains(out.String(), "scout_READY") {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatalf("read staff websocket waiting for output: %v (got %q)", err, out.String())

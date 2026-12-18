@@ -336,6 +336,14 @@ is internal and kept out of the published `docs/` site.
   frontend error and check the ticket shows `src/` paths.
 - The dedup fingerprint hashes frame locations only, never function names.
 
+### Staff PTYs belong to names across board edits
+
+- Reordering Scout and SRE in a running board used to redirect terminals,
+  messages and worker notices to whichever process occupied the new list
+  position. Resolve configured names through the board's launch records.
+- Give replacements fresh PTY IDs because queued notices retain their target.
+  Stop from the launch records even when the staff list has been cleared.
+
 ### Error alerts to staff need a running agent
 
 - The error reporter delivers SRE alerts through `errreport.StaffSender`
