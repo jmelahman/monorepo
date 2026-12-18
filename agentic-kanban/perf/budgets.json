@@ -1,0 +1,156 @@
+{
+  "comment": "Ceilings for BenchmarkHotHandlers, checked by scripts/perf/check.sh. Regenerate with scripts/perf/check.sh --update after an intended change.",
+  "allocs_headroom": 0.05,
+  "benchmarks": {
+    "L/inbox": {
+      "allocs": 12529,
+      "queries": 1,
+      "opens": 402
+    },
+    "L/insights-168h-all": {
+      "allocs": 284507,
+      "queries": 18,
+      "opens": 2418
+    },
+    "L/insights-168h-board": {
+      "allocs": 48457,
+      "queries": 6,
+      "opens": 403
+    },
+    "L/insights-24h-all": {
+      "allocs": 276687,
+      "queries": 18,
+      "opens": 2418
+    },
+    "L/insights-24h-board": {
+      "allocs": 47156,
+      "queries": 6,
+      "opens": 403
+    },
+    "L/queue": {
+      "allocs": 37128,
+      "queries": 10,
+      "opens": 1
+    },
+    "L/research": {
+      "allocs": 503,
+      "queries": 1,
+      "opens": 27
+    },
+    "L/sessions": {
+      "allocs": 32917,
+      "queries": 3,
+      "opens": 0
+    },
+    "L/tickets": {
+      "allocs": 54709,
+      "queries": 371,
+      "opens": 1
+    },
+    "L/usage": {
+      "allocs": 224283,
+      "queries": 24,
+      "opens": 6
+    },
+    "M/inbox": {
+      "allocs": 3897,
+      "queries": 1,
+      "opens": 122
+    },
+    "M/insights-168h-all": {
+      "allocs": 44307,
+      "queries": 12,
+      "opens": 369
+    },
+    "M/insights-168h-board": {
+      "allocs": 15254,
+      "queries": 6,
+      "opens": 123
+    },
+    "M/insights-24h-all": {
+      "allocs": 43027,
+      "queries": 12,
+      "opens": 369
+    },
+    "M/insights-24h-board": {
+      "allocs": 14801,
+      "queries": 6,
+      "opens": 123
+    },
+    "M/queue": {
+      "allocs": 11767,
+      "queries": 10,
+      "opens": 1
+    },
+    "M/research": {
+      "allocs": 312,
+      "queries": 1,
+      "opens": 12
+    },
+    "M/sessions": {
+      "allocs": 10105,
+      "queries": 3,
+      "opens": 0
+    },
+    "M/tickets": {
+      "allocs": 17182,
+      "queries": 117,
+      "opens": 1
+    },
+    "M/usage": {
+      "allocs": 34732,
+      "queries": 15,
+      "opens": 3
+    },
+    "S/inbox": {
+      "allocs": 985,
+      "queries": 1,
+      "opens": 27
+    },
+    "S/insights-168h-all": {
+      "allocs": 3654,
+      "queries": 8,
+      "opens": 28
+    },
+    "S/insights-168h-board": {
+      "allocs": 3429,
+      "queries": 6,
+      "opens": 28
+    },
+    "S/insights-24h-all": {
+      "allocs": 3624,
+      "queries": 8,
+      "opens": 28
+    },
+    "S/insights-24h-board": {
+      "allocs": 3397,
+      "queries": 6,
+      "opens": 28
+    },
+    "S/queue": {
+      "allocs": 2795,
+      "queries": 10,
+      "opens": 1
+    },
+    "S/research": {
+      "allocs": 220,
+      "queries": 1,
+      "opens": 5
+    },
+    "S/sessions": {
+      "allocs": 1957,
+      "queries": 3,
+      "opens": 0
+    },
+    "S/tickets": {
+      "allocs": 4367,
+      "queries": 30,
+      "opens": 1
+    },
+    "S/usage": {
+      "allocs": 2894,
+      "queries": 9,
+      "opens": 1
+    }
+  }
+}

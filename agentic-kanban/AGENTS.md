@@ -49,6 +49,14 @@ starts from zero and shutdown discards everything.
 - DB perf: `go test -tags=perfbench -run TestPerfReport -v ./internal/db/`
   times hot queries with vs. without `idx_*` indexes. Run it for
   schema/query changes; `MaxPosition`/`ListArchived` regressing is the canary.
+- API perf: `scripts/perf/check.sh` (~20s) benchmarks the hot read handlers
+  (insights, usage, sessions, board state, inbox, queue, research) over the
+  `internal/perffixture` boards at sizes S/M/L. It fails when allocs/op, SQL
+  statements/op (`queries/op`) or files opened/op (`opens/op`) go over
+  `perf/budgets.json`, and only warns on ns/op through benchstat against
+  `perf/baseline.txt`. Run it for handler, store or board-file changes. For
+  an intended change, run `scripts/perf/check.sh --update` and commit `perf/`
+  with it; a rise in queries or opens should be explained in the commit.
 
 ## Playwright MCP
 
