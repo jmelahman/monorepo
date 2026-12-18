@@ -667,7 +667,14 @@ func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time)
 // MergeOpencodeScreenTracked is MergeOpencodeScreen with whether the plan
 // changed.
 func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now time.Time) (*PlanUsage, bool) {
-	if len(limits) == 0 {
+	usable := false
+	for _, lim := range limits {
+		if lim.Kind == "weekly" || lim.Kind == "session" {
+			usable = true
+			break
+		}
+	}
+	if !usable {
 		return clonePlan(base), false
 	}
 	out := clonePlan(base)

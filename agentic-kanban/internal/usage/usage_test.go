@@ -214,6 +214,21 @@ func TestMergeOpencodeScreenAndCacheRoundTrip(t *testing.T) {
 	}
 }
 
+func TestMergeOpencodeScreenMonthlyOnlyReturnsNil(t *testing.T) {
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	limits := ParseOpencodeScreen("30d 10%")
+	if len(limits) != 1 || limits[0].Kind != "monthly" {
+		t.Fatalf("ParseOpencodeScreen = %+v, want one monthly limit", limits)
+	}
+	merged, changed := MergeOpencodeScreenTracked(nil, limits, now)
+	if merged != nil || changed {
+		t.Fatalf("MergeOpencodeScreenTracked(nil, monthly) = %+v, %v; want nil, false", merged, changed)
+	}
+	if MergeOpencodeScreen(nil, limits, now) != nil {
+		t.Fatal("monthly-only merge produced a non-nil empty plan")
+	}
+}
+
 func TestParseOpencodeStats(t *testing.T) {
 	raw := []byte(`{
 	  "range": {"from": 1796882400000, "to": 1797467336875},
