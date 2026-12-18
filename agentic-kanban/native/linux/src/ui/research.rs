@@ -23,22 +23,43 @@ pub struct ResearchListItemKey {
     pub selected: bool,
 }
 
+/// An inline run of plain text or a backtick code span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InlineSpan {
+    Text(String),
+    Code(String),
+}
+
+/// Column alignment from a GFM table's delimiter row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+    None,
+}
+
 /// A simple block from the markdown report body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownBlock {
     Heading {
         level: u8,
-        text: String,
+        text: Vec<InlineSpan>,
     },
-    Paragraph(String),
+    Paragraph(Vec<InlineSpan>),
     ListItem {
         indent: usize,
         marker: String,
-        text: String,
+        text: Vec<InlineSpan>,
     },
     Code(String),
-    Quote(String),
+    Quote(Vec<InlineSpan>),
     Rule,
+    Table {
+        alignments: Vec<Align>,
+        headers: Vec<Vec<InlineSpan>>,
+        rows: Vec<Vec<Vec<InlineSpan>>>,
+    },
 }
 
 /// Formats a report's metadata line on the document header.
@@ -107,6 +128,238 @@ fn is_rule(trimmed: &str) -> bool {
     count >= 3
 }
 
+fn find_closing_backticks(text: &str, count: usize) -> Option<usize> {
+    let mut chars = text.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch != '`' {
+            continue;
+        }
+        let mut run = 1;
+        while let Some(&(_, '`')) = chars.peek() {
+            chars.next();
+            run += 1;
+        }
+        if run == count {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn normalize_code_span(content: &str) -> String {
+    let normalized = content.replace(['\r', '\n'], " ");
+    if normalized.len() >= 2
+        && normalized.starts_with(' ')
+        && normalized.ends_with(' ')
+        && normalized.chars().any(|ch| ch != ' ')
+    {
+        normalized[1..normalized.len() - 1].to_string()
+    } else {
+        normalized
+    }
+}
+
+/// Splits text into plain and backtick code spans. Unmatched backticks stay
+/// literal text; an escaped backtick (`\``) is plain text too.
+pub fn parse_inline_spans(text: &str) -> Vec<InlineSpan> {
+    let mut spans = Vec::new();
+    let mut text_buf = String::new();
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if ch == '\\' {
+            let after = &rest[1..];
+            match after.chars().next() {
+                Some('`') => {
+                    text_buf.push('`');
+                    i += 2;
+                }
+                Some('\\') => {
+                    text_buf.push('\\');
+                    i += 2;
+                }
+                _ => {
+                    text_buf.push('\\');
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if ch == '`' {
+            let run = rest.chars().take_while(|c| *c == '`').count();
+            if let Some(close) = find_closing_backticks(&rest[run..], run) {
+                if !text_buf.is_empty() {
+                    spans.push(InlineSpan::Text(std::mem::take(&mut text_buf)));
+                }
+                let content = &rest[run..run + close];
+                spans.push(InlineSpan::Code(normalize_code_span(content)));
+                i += run + close + run;
+                continue;
+            }
+            for _ in 0..run {
+                text_buf.push('`');
+            }
+            i += run;
+            continue;
+        }
+        text_buf.push(ch);
+        i += ch.len_utf8();
+    }
+    if !text_buf.is_empty() {
+        spans.push(InlineSpan::Text(text_buf));
+    }
+    spans
+}
+
+/// XML-escapes text for safe insertion into Pango markup.
+pub fn escape_pango_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Renders inline spans as escaped Pango markup with a flat code-chip span.
+pub fn inline_spans_markup(spans: &[InlineSpan]) -> String {
+    let mut out = String::new();
+    for span in spans {
+        match span {
+            InlineSpan::Text(text) => out.push_str(&escape_pango_markup(text)),
+            InlineSpan::Code(code) => {
+                out.push_str(
+                    "<span font_family=\"monospace\" foreground=\"#e4e4e7\" background=\"#161616\">",
+                );
+                out.push_str(&escape_pango_markup(code));
+                out.push_str("</span>");
+            }
+        }
+    }
+    out
+}
+
+/// Splits a pipe-table row into trimmed cells, respecting backslash-escaped
+/// pipes, optional leading/trailing pipes, and pipes inside backtick spans.
+fn split_table_cells(line: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut i = if trimmed.starts_with('|') { 1 } else { 0 };
+    let mut ended_with_pipe = false;
+    while i < trimmed.len() {
+        let rest = &trimmed[i..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if ch == '\\' {
+            let after = &rest[1..];
+            match after.chars().next() {
+                Some('|') => {
+                    cell.push('|');
+                    ended_with_pipe = false;
+                    i += 2;
+                }
+                Some(next) => {
+                    cell.push('\\');
+                    cell.push(next);
+                    ended_with_pipe = false;
+                    i += 1 + next.len_utf8();
+                }
+                None => {
+                    cell.push('\\');
+                    ended_with_pipe = false;
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if ch == '`' {
+            let run = rest.chars().take_while(|c| *c == '`').count();
+            if let Some(close) = find_closing_backticks(&rest[run..], run) {
+                let end = run + close + run;
+                cell.push_str(&rest[..end]);
+                ended_with_pipe = false;
+                i += end;
+            } else {
+                for _ in 0..run {
+                    cell.push('`');
+                }
+                ended_with_pipe = false;
+                i += run;
+            }
+            continue;
+        }
+        if ch == '|' {
+            cells.push(cell.trim().to_string());
+            cell.clear();
+            ended_with_pipe = true;
+            i += 1;
+            continue;
+        }
+        cell.push(ch);
+        ended_with_pipe = false;
+        i += ch.len_utf8();
+    }
+    if !ended_with_pipe {
+        cells.push(cell.trim().to_string());
+    }
+    cells
+}
+
+fn parse_delimiter_row(line: &str) -> Option<Vec<Align>> {
+    if !line.contains('|') {
+        return None;
+    }
+    let cells = split_table_cells(line);
+    if cells.is_empty() {
+        return None;
+    }
+    let mut alignments = Vec::with_capacity(cells.len());
+    for cell in cells {
+        let cell = cell.trim();
+        let (starts_colon, rest) = match cell.strip_prefix(':') {
+            Some(rest) => (true, rest),
+            None => (false, cell),
+        };
+        let (ends_colon, dashes) = match rest.strip_suffix(':') {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        if dashes.is_empty() || !dashes.chars().all(|ch| ch == '-') {
+            return None;
+        }
+        alignments.push(match (starts_colon, ends_colon) {
+            (true, true) => Align::Center,
+            (true, false) => Align::Left,
+            (false, true) => Align::Right,
+            (false, false) => Align::None,
+        });
+    }
+    Some(alignments)
+}
+
+fn starts_block(line: &str) -> bool {
+    let trimmed = line.trim();
+    fence_marker(trimmed).is_some()
+        || heading_line(line).is_some()
+        || is_rule(trimmed)
+        || parse_list_item(line).is_some()
+        || trimmed.starts_with('>')
+}
+
 fn parse_list_item(line: &str) -> Option<(usize, String, String)> {
     let indent: usize = line
         .chars()
@@ -149,7 +402,9 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
         let trimmed = line.trim();
         if let Some(fence) = fence_marker(trimmed) {
             if !paragraph.is_empty() {
-                blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+                blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                    &paragraph.join(" "),
+                )));
                 paragraph.clear();
             }
             i += 1;
@@ -167,24 +422,71 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
         }
         if trimmed.is_empty() {
             if !paragraph.is_empty() {
-                blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+                blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                    &paragraph.join(" "),
+                )));
                 paragraph.clear();
             }
             i += 1;
             continue;
         }
+        if i + 1 < lines.len() && line.contains('|') {
+            if let Some(alignments) = parse_delimiter_row(lines[i + 1]) {
+                let header_cells = split_table_cells(line);
+                if header_cells.len() == alignments.len() {
+                    if !paragraph.is_empty() {
+                        blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                            &paragraph.join(" "),
+                        )));
+                        paragraph.clear();
+                    }
+                    let headers = header_cells
+                        .iter()
+                        .map(|cell| parse_inline_spans(cell))
+                        .collect();
+                    i += 2;
+                    let mut rows = Vec::new();
+                    while i < lines.len() {
+                        let row_line = lines[i];
+                        if row_line.trim().is_empty() || starts_block(row_line) {
+                            break;
+                        }
+                        let mut cells = split_table_cells(row_line);
+                        cells.truncate(alignments.len());
+                        while cells.len() < alignments.len() {
+                            cells.push(String::new());
+                        }
+                        rows.push(cells.iter().map(|cell| parse_inline_spans(cell)).collect());
+                        i += 1;
+                    }
+                    blocks.push(MarkdownBlock::Table {
+                        alignments,
+                        headers,
+                        rows,
+                    });
+                    continue;
+                }
+            }
+        }
         if let Some((level, text)) = heading_line(line) {
             if !paragraph.is_empty() {
-                blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+                blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                    &paragraph.join(" "),
+                )));
                 paragraph.clear();
             }
-            blocks.push(MarkdownBlock::Heading { level, text });
+            blocks.push(MarkdownBlock::Heading {
+                level,
+                text: parse_inline_spans(&text),
+            });
             i += 1;
             continue;
         }
         if is_rule(trimmed) {
             if !paragraph.is_empty() {
-                blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+                blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                    &paragraph.join(" "),
+                )));
                 paragraph.clear();
             }
             blocks.push(MarkdownBlock::Rule);
@@ -193,25 +495,29 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
         }
         if let Some((indent, marker, text)) = parse_list_item(line) {
             if !paragraph.is_empty() {
-                blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+                blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                    &paragraph.join(" "),
+                )));
                 paragraph.clear();
             }
             blocks.push(MarkdownBlock::ListItem {
                 indent,
                 marker,
-                text,
+                text: parse_inline_spans(&text),
             });
             i += 1;
             continue;
         }
         if let Some(quote) = trimmed.strip_prefix('>') {
             if !paragraph.is_empty() {
-                blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+                blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+                    &paragraph.join(" "),
+                )));
                 paragraph.clear();
             }
-            blocks.push(MarkdownBlock::Quote(
-                quote.trim_start_matches('>').trim().to_string(),
-            ));
+            blocks.push(MarkdownBlock::Quote(parse_inline_spans(
+                quote.trim_start_matches('>').trim(),
+            )));
             i += 1;
             continue;
         }
@@ -219,7 +525,9 @@ pub fn parse_markdown(markdown: &str) -> Vec<MarkdownBlock> {
         i += 1;
     }
     if !paragraph.is_empty() {
-        blocks.push(MarkdownBlock::Paragraph(paragraph.join(" ")));
+        blocks.push(MarkdownBlock::Paragraph(parse_inline_spans(
+            &paragraph.join(" "),
+        )));
     }
     blocks
 }
@@ -371,6 +679,78 @@ fn text_label(text: &str, classes: &[&str]) -> gtk4::Label {
         .build()
 }
 
+fn markup_label(spans: &[InlineSpan], classes: &[&str]) -> gtk4::Label {
+    let label = gtk4::Label::builder()
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .selectable(true)
+        .css_classes(classes.to_vec())
+        .build();
+    label.set_markup(&inline_spans_markup(spans));
+    label
+}
+
+fn table_cell_label(spans: &[InlineSpan], class: &str, align: Align) -> gtk4::Label {
+    let (xalign, justify) = match align {
+        Align::Center => (0.5, gtk4::Justification::Center),
+        Align::Right => (1.0, gtk4::Justification::Right),
+        Align::Left | Align::None => (0.0, gtk4::Justification::Left),
+    };
+    let label = gtk4::Label::builder()
+        .halign(gtk4::Align::Fill)
+        .valign(gtk4::Align::Start)
+        .hexpand(true)
+        .xalign(xalign)
+        .justify(justify)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .selectable(true)
+        .css_classes([class])
+        .build();
+    label.set_markup(&inline_spans_markup(spans));
+    label
+}
+
+fn table_widget(
+    alignments: &[Align],
+    headers: &[Vec<InlineSpan>],
+    rows: &[Vec<Vec<InlineSpan>>],
+) -> gtk4::Grid {
+    let grid = gtk4::Grid::builder()
+        .hexpand(true)
+        .halign(gtk4::Align::Fill)
+        .column_homogeneous(true)
+        .column_spacing(1)
+        .row_spacing(1)
+        .css_classes(["research-table"])
+        .build();
+    for (col, cell) in headers.iter().enumerate() {
+        let align = alignments.get(col).copied().unwrap_or(Align::None);
+        grid.attach(
+            &table_cell_label(cell, "research-table-head", align),
+            col as i32,
+            0,
+            1,
+            1,
+        );
+    }
+    for (row_idx, row) in rows.iter().enumerate() {
+        for (col, cell) in row.iter().enumerate().take(alignments.len()) {
+            let align = alignments.get(col).copied().unwrap_or(Align::None);
+            grid.attach(
+                &table_cell_label(cell, "research-table-cell", align),
+                col as i32,
+                row_idx as i32 + 1,
+                1,
+                1,
+            );
+        }
+    }
+    grid
+}
+
 fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
     match block {
         MarkdownBlock::Heading { level, text } => {
@@ -380,17 +760,19 @@ fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
                 3 => "research-h3",
                 _ => "research-h4",
             };
-            body.append(&text_label(text, &[size]));
+            body.append(&markup_label(text, &[size]));
         }
         MarkdownBlock::Paragraph(text) => {
-            body.append(&text_label(text, &["research-paragraph"]));
+            body.append(&markup_label(text, &["research-paragraph"]));
         }
         MarkdownBlock::ListItem {
             indent,
             marker,
             text,
         } => {
-            let label = text_label(&format!("{marker} {text}"), &["research-list-item"]);
+            let mut spans = vec![InlineSpan::Text(format!("{marker} "))];
+            spans.extend(text.iter().cloned());
+            let label = markup_label(&spans, &["research-list-item"]);
             if *indent > 0 {
                 label.set_margin_start((indent * 12).min(96) as i32);
             }
@@ -402,7 +784,7 @@ fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
             body.append(&label);
         }
         MarkdownBlock::Quote(text) => {
-            body.append(&text_label(text, &["research-quote"]));
+            body.append(&markup_label(text, &["research-quote"]));
         }
         MarkdownBlock::Rule => {
             let rule = gtk4::Box::builder()
@@ -412,6 +794,13 @@ fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
                 .css_classes(["research-rule"])
                 .build();
             body.append(&rule);
+        }
+        MarkdownBlock::Table {
+            alignments,
+            headers,
+            rows,
+        } => {
+            body.append(&table_widget(alignments, headers, rows));
         }
     }
 }
@@ -608,6 +997,14 @@ impl StudioWindow {
 mod tests {
     use super::*;
 
+    fn plain(text: &str) -> Vec<InlineSpan> {
+        if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![InlineSpan::Text(text.to_string())]
+        }
+    }
+
     #[test]
     fn strip_title_line_and_meta_formatting() {
         assert_eq!(
@@ -637,29 +1034,29 @@ mod tests {
             vec![
                 MarkdownBlock::Heading {
                     level: 2,
-                    text: "Question".to_string()
+                    text: plain("Question")
                 },
-                MarkdownBlock::Paragraph("Which renderer?".to_string()),
-                MarkdownBlock::Paragraph("First line second line".to_string()),
+                MarkdownBlock::Paragraph(plain("Which renderer?")),
+                MarkdownBlock::Paragraph(plain("First line second line")),
                 MarkdownBlock::ListItem {
                     indent: 0,
                     marker: "-".to_string(),
-                    text: "one".to_string()
+                    text: plain("one")
                 },
                 MarkdownBlock::ListItem {
                     indent: 2,
                     marker: "-".to_string(),
-                    text: "nested".to_string()
+                    text: plain("nested")
                 },
                 MarkdownBlock::ListItem {
                     indent: 0,
                     marker: "1.".to_string(),
-                    text: "ordered".to_string()
+                    text: plain("ordered")
                 },
                 MarkdownBlock::ListItem {
                     indent: 0,
                     marker: "2.".to_string(),
-                    text: "second".to_string()
+                    text: plain("second")
                 },
             ]
         );
@@ -674,8 +1071,8 @@ mod tests {
             blocks,
             vec![
                 MarkdownBlock::Code("fn main() {\n    ## not a heading\n}".to_string()),
-                MarkdownBlock::Quote("quoted".to_string()),
-                MarkdownBlock::Quote("more".to_string()),
+                MarkdownBlock::Quote(plain("quoted")),
+                MarkdownBlock::Quote(plain("more")),
                 MarkdownBlock::Rule,
                 MarkdownBlock::Code("unclosed".to_string()),
             ]
@@ -683,14 +1080,140 @@ mod tests {
     }
 
     #[test]
-    fn heading_needs_space_and_unknown_syntax_is_a_paragraph() {
+    fn heading_needs_space_and_inline_code_becomes_a_span() {
         let blocks = parse_markdown("#hashtag\n***\n####### too deep\nplain `code`");
         assert_eq!(
             blocks,
             vec![
-                MarkdownBlock::Paragraph("#hashtag".to_string()),
+                MarkdownBlock::Paragraph(plain("#hashtag")),
                 MarkdownBlock::Rule,
-                MarkdownBlock::Paragraph("####### too deep plain `code`".to_string()),
+                MarkdownBlock::Paragraph(vec![
+                    InlineSpan::Text("####### too deep plain ".to_string()),
+                    InlineSpan::Code("code".to_string()),
+                ]),
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_tokenizer_handles_code_spans_and_escapes() {
+        assert_eq!(
+            parse_inline_spans("plain `code` end"),
+            vec![
+                InlineSpan::Text("plain ".to_string()),
+                InlineSpan::Code("code".to_string()),
+                InlineSpan::Text(" end".to_string()),
+            ]
+        );
+        assert_eq!(
+            parse_inline_spans("``a ` b``"),
+            vec![InlineSpan::Code("a ` b".to_string())]
+        );
+        assert_eq!(
+            parse_inline_spans("a ` spaced ` b"),
+            vec![
+                InlineSpan::Text("a ".to_string()),
+                InlineSpan::Code("spaced".to_string()),
+                InlineSpan::Text(" b".to_string()),
+            ]
+        );
+        assert_eq!(
+            parse_inline_spans("escaped \\`tick\\`"),
+            vec![InlineSpan::Text("escaped `tick`".to_string())]
+        );
+        assert_eq!(
+            parse_inline_spans("unmatched `tick"),
+            vec![InlineSpan::Text("unmatched `tick".to_string())]
+        );
+        assert_eq!(parse_inline_spans(""), Vec::new());
+        assert_eq!(
+            parse_inline_spans("`<b>`"),
+            vec![InlineSpan::Code("<b>".to_string())]
+        );
+    }
+
+    #[test]
+    fn markup_escapes_text_and_inline_code() {
+        assert_eq!(
+            escape_pango_markup("a < b & c > \"d\""),
+            "a &lt; b &amp; c &gt; &quot;d&quot;"
+        );
+        let spans = parse_inline_spans("a < b & `x < y`");
+        assert_eq!(
+            inline_spans_markup(&spans),
+            "a &lt; b &amp; <span font_family=\"monospace\" foreground=\"#e4e4e7\" background=\"#161616\">x &lt; y</span>"
+        );
+        let unmatched = parse_inline_spans("a ` b < c");
+        assert_eq!(inline_spans_markup(&unmatched), "a ` b &lt; c");
+    }
+
+    #[test]
+    fn parses_gfm_pipe_tables_with_alignment_and_ragged_rows() {
+        let blocks = parse_markdown(
+            "| Name | Code | Notes |\n| :--- | :---: | ---: |\n| alpha | `a | b` | x \\| y |\n| beta |\n| gamma | `d` | e | extra |\n",
+        );
+        assert_eq!(
+            blocks,
+            vec![MarkdownBlock::Table {
+                alignments: vec![Align::Left, Align::Center, Align::Right],
+                headers: vec![plain("Name"), plain("Code"), plain("Notes")],
+                rows: vec![
+                    vec![
+                        plain("alpha"),
+                        vec![InlineSpan::Code("a | b".to_string())],
+                        plain("x | y"),
+                    ],
+                    vec![plain("beta"), Vec::new(), Vec::new()],
+                    vec![
+                        plain("gamma"),
+                        vec![InlineSpan::Code("d".to_string())],
+                        plain("e"),
+                    ],
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_table_alignments_and_rejects_malformed_delimiters() {
+        assert_eq!(
+            parse_delimiter_row("| :--- | :---: | ---: | --- |"),
+            Some(vec![Align::Left, Align::Center, Align::Right, Align::None])
+        );
+        assert_eq!(
+            parse_delimiter_row("| - | :- |"),
+            Some(vec![Align::None, Align::Left])
+        );
+        assert_eq!(parse_delimiter_row("| --- | nope |"), None);
+        assert_eq!(parse_delimiter_row("| : | --- |"), None);
+        assert_eq!(parse_delimiter_row("no pipes"), None);
+        assert_eq!(parse_delimiter_row("| :: |"), None);
+    }
+
+    #[test]
+    fn malformed_delimiter_rows_degrade_to_paragraphs() {
+        let blocks = parse_markdown("| a | b |\n| --- | nope |\n| 1 | 2 |\n");
+        assert_eq!(
+            blocks,
+            vec![MarkdownBlock::Paragraph(parse_inline_spans(
+                "| a | b | | --- | nope | | 1 | 2 |"
+            ))]
+        );
+    }
+
+    #[test]
+    fn table_interrupts_paragraph_and_ends_at_blank_line() {
+        let blocks = parse_markdown("before\n| a | b |\n| - | - |\n| 1 | 2 |\n\nafter\n");
+        assert_eq!(
+            blocks,
+            vec![
+                MarkdownBlock::Paragraph(plain("before")),
+                MarkdownBlock::Table {
+                    alignments: vec![Align::None, Align::None],
+                    headers: vec![plain("a"), plain("b")],
+                    rows: vec![vec![plain("1"), plain("2")]],
+                },
+                MarkdownBlock::Paragraph(plain("after")),
             ]
         );
     }
