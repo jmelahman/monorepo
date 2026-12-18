@@ -3,7 +3,11 @@ use crate::api::ResearchReportSummary;
 use crate::protocol::{project_boards_for, project_label};
 use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
+use gtk4::{gio, glib};
 use std::rc::Rc;
+
+/// Narrow, collapsible report-list column beside the document.
+pub const RESEARCH_SIDEBAR_WIDTH: i32 = 240;
 
 /// A research report summary paired with the board it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,11 +27,14 @@ pub struct ResearchListItemKey {
     pub selected: bool,
 }
 
-/// An inline run of plain text or a backtick code span.
+/// An inline run of text, code, emphasis, or a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InlineSpan {
     Text(String),
     Code(String),
+    Bold(Vec<InlineSpan>),
+    Italic(Vec<InlineSpan>),
+    Link { text: Vec<InlineSpan>, url: String },
 }
 
 /// Column alignment from a GFM table's delimiter row.
@@ -159,9 +166,53 @@ fn normalize_code_span(content: &str) -> String {
     }
 }
 
-/// Splits text into plain and backtick code spans. Unmatched backticks stay
-/// literal text; an escaped backtick (`\``) is plain text too.
+fn flush_inline_text(spans: &mut Vec<InlineSpan>, text_buf: &mut String) {
+    if !text_buf.is_empty() {
+        spans.push(InlineSpan::Text(std::mem::take(text_buf)));
+    }
+}
+
+fn is_escapable_markdown(ch: char) -> bool {
+    matches!(
+        ch,
+        '\\' | '`'
+            | '*'
+            | '_'
+            | '['
+            | ']'
+            | '('
+            | ')'
+            | '#'
+            | '+'
+            | '-'
+            | '.'
+            | '!'
+            | '<'
+            | '>'
+            | '|'
+    )
+}
+
+fn previous_char(text: &str, i: usize) -> Option<char> {
+    text[..i].chars().next_back()
+}
+
+fn next_char(text: &str) -> Option<char> {
+    text.chars().next()
+}
+
+fn is_supported_link(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+}
+
+/// Splits text into plain text, code, bold, italic and link spans. Unmatched
+/// markers stay literal text; backslash-escaped punctuation is plain text.
 pub fn parse_inline_spans(text: &str) -> Vec<InlineSpan> {
+    parse_inline_with(text, true)
+}
+
+fn parse_inline_with(text: &str, allow_links: bool) -> Vec<InlineSpan> {
     let mut spans = Vec::new();
     let mut text_buf = String::new();
     let mut i = 0;
@@ -173,13 +224,9 @@ pub fn parse_inline_spans(text: &str) -> Vec<InlineSpan> {
         if ch == '\\' {
             let after = &rest[1..];
             match after.chars().next() {
-                Some('`') => {
-                    text_buf.push('`');
-                    i += 2;
-                }
-                Some('\\') => {
-                    text_buf.push('\\');
-                    i += 2;
+                Some(next) if is_escapable_markdown(next) => {
+                    text_buf.push(next);
+                    i += 1 + next.len_utf8();
                 }
                 _ => {
                     text_buf.push('\\');
@@ -191,9 +238,7 @@ pub fn parse_inline_spans(text: &str) -> Vec<InlineSpan> {
         if ch == '`' {
             let run = rest.chars().take_while(|c| *c == '`').count();
             if let Some(close) = find_closing_backticks(&rest[run..], run) {
-                if !text_buf.is_empty() {
-                    spans.push(InlineSpan::Text(std::mem::take(&mut text_buf)));
-                }
+                flush_inline_text(&mut spans, &mut text_buf);
                 let content = &rest[run..run + close];
                 spans.push(InlineSpan::Code(normalize_code_span(content)));
                 i += run + close + run;
@@ -205,13 +250,277 @@ pub fn parse_inline_spans(text: &str) -> Vec<InlineSpan> {
             i += run;
             continue;
         }
+        if allow_links && ch == '[' {
+            if let Some((label, url, consumed)) = parse_markdown_link(rest) {
+                if is_supported_link(&url) {
+                    flush_inline_text(&mut spans, &mut text_buf);
+                    spans.push(InlineSpan::Link {
+                        text: parse_inline_with(label, false),
+                        url,
+                    });
+                    i += consumed;
+                    continue;
+                }
+            }
+        }
+        if allow_links && ch == '<' {
+            if let Some((url, consumed)) = parse_autolink(rest) {
+                flush_inline_text(&mut spans, &mut text_buf);
+                let text = vec![InlineSpan::Text(url.to_string())];
+                spans.push(InlineSpan::Link {
+                    text,
+                    url: url.to_string(),
+                });
+                i += consumed;
+                continue;
+            }
+        }
+        if allow_links
+            && (rest.starts_with("http://") || rest.starts_with("https://"))
+            && previous_char(text, i).is_none_or(|c| !c.is_alphanumeric())
+        {
+            let len = bare_url_len(rest);
+            if len > 0 {
+                let url = &rest[..len];
+                if is_supported_link(url) {
+                    flush_inline_text(&mut spans, &mut text_buf);
+                    let text = vec![InlineSpan::Text(url.to_string())];
+                    spans.push(InlineSpan::Link {
+                        text,
+                        url: url.to_string(),
+                    });
+                    i += len;
+                    continue;
+                }
+            }
+        }
+        if ch == '*' || ch == '_' {
+            let run = rest.chars().take_while(|c| *c == ch).count();
+            let after_open = &rest[run..];
+            let opens = next_char(after_open).is_some_and(|c| !c.is_whitespace())
+                && (ch != '_' || previous_char(text, i).is_none_or(|c| !c.is_alphanumeric()));
+            if opens {
+                if let Some((span, consumed)) = parse_emphasis(rest, ch, run, allow_links) {
+                    flush_inline_text(&mut spans, &mut text_buf);
+                    spans.push(span);
+                    i += consumed;
+                    continue;
+                }
+            }
+            for _ in 0..run {
+                text_buf.push(ch);
+            }
+            i += run;
+            continue;
+        }
         text_buf.push(ch);
         i += ch.len_utf8();
     }
-    if !text_buf.is_empty() {
-        spans.push(InlineSpan::Text(text_buf));
-    }
+    flush_inline_text(&mut spans, &mut text_buf);
     spans
+}
+
+fn parse_emphasis(
+    rest: &str,
+    delim: char,
+    run: usize,
+    allow_links: bool,
+) -> Option<(InlineSpan, usize)> {
+    if run >= 3 {
+        if let Some(close) = find_emphasis_close(&rest[3..], delim, 3) {
+            let inner = parse_inline_with(&rest[3..3 + close], allow_links);
+            return Some((
+                InlineSpan::Bold(vec![InlineSpan::Italic(inner)]),
+                3 + close + 3,
+            ));
+        }
+    }
+    if run >= 2 {
+        if let Some(close) = find_emphasis_close(&rest[2..], delim, 2) {
+            let inner = parse_inline_with(&rest[2..2 + close], allow_links);
+            return Some((InlineSpan::Bold(inner), 2 + close + 2));
+        }
+        return None;
+    }
+    if let Some(close) = find_emphasis_close(&rest[1..], delim, 1) {
+        let inner = parse_inline_with(&rest[1..1 + close], allow_links);
+        return Some((InlineSpan::Italic(inner), 1 + close + 1));
+    }
+    None
+}
+
+fn find_emphasis_close(text: &str, delim: char, count: usize) -> Option<usize> {
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if ch == '\\' {
+            let after = &rest[1..];
+            i += match after.chars().next() {
+                Some(next) => 1 + next.len_utf8(),
+                None => 1,
+            };
+            continue;
+        }
+        if ch == '`' {
+            let run = rest.chars().take_while(|c| *c == '`').count();
+            i += match find_closing_backticks(&rest[run..], run) {
+                Some(close) => run + close + run,
+                None => run,
+            };
+            continue;
+        }
+        if ch == delim {
+            let run = rest.chars().take_while(|c| *c == delim).count();
+            if run >= count && i > 0 {
+                let close_start = i + (run - count);
+                let before = previous_char(text, i);
+                let after = next_char(&text[close_start + count..]);
+                let after_ok = delim != '_' || after.is_none_or(|c| !c.is_alphanumeric());
+                if before.is_some_and(|c| !c.is_whitespace()) && after_ok {
+                    return Some(close_start);
+                }
+            }
+            i += run;
+            continue;
+        }
+        i += ch.len_utf8();
+    }
+    None
+}
+
+fn parse_markdown_link(rest: &str) -> Option<(&str, String, usize)> {
+    let mut depth = 0usize;
+    let mut j = 1;
+    let mut close_bracket = None;
+    while j < rest.len() {
+        let ch = rest[j..].chars().next()?;
+        if ch == '\\' {
+            let after = &rest[j + 1..];
+            j += match after.chars().next() {
+                Some(next) => 1 + next.len_utf8(),
+                None => 1,
+            };
+            continue;
+        }
+        if ch == '`' {
+            let run = rest[j..].chars().take_while(|c| *c == '`').count();
+            j += match find_closing_backticks(&rest[j + run..], run) {
+                Some(close) => run + close + run,
+                None => run,
+            };
+            continue;
+        }
+        if ch == '[' {
+            depth += 1;
+            j += 1;
+            continue;
+        }
+        if ch == ']' {
+            if depth == 0 {
+                close_bracket = Some(j);
+                break;
+            }
+            depth -= 1;
+            j += 1;
+            continue;
+        }
+        j += ch.len_utf8();
+    }
+    let cb = close_bracket?;
+    if next_char(&rest[cb + 1..]) != Some('(') {
+        return None;
+    }
+    let url_start = cb + 2;
+    let mut parens = 1usize;
+    let mut k = url_start;
+    let mut close_paren = None;
+    while k < rest.len() {
+        let ch = rest[k..].chars().next()?;
+        if ch == '\\' {
+            let after = &rest[k + 1..];
+            k += match after.chars().next() {
+                Some(next) => 1 + next.len_utf8(),
+                None => 1,
+            };
+            continue;
+        }
+        match ch {
+            '(' => parens += 1,
+            ')' => {
+                parens -= 1;
+                if parens == 0 {
+                    close_paren = Some(k);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        k += ch.len_utf8();
+    }
+    let cp = close_paren?;
+    let raw = rest[url_start..cp].trim();
+    let url = if raw.starts_with('<') && raw.ends_with('>') && raw.len() >= 2 {
+        &raw[1..raw.len() - 1]
+    } else {
+        raw.split_whitespace().next().unwrap_or("")
+    };
+    if url.is_empty() {
+        return None;
+    }
+    Some((&rest[1..cb], url.to_string(), cp + 1))
+}
+
+fn parse_autolink(rest: &str) -> Option<(&str, usize)> {
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let end = rest.find('>')?;
+    let inner = &rest[1..end];
+    if inner.is_empty()
+        || inner
+            .chars()
+            .any(|c| c.is_whitespace() || c == '<' || c == '>')
+        || !is_supported_link(inner)
+    {
+        return None;
+    }
+    Some((inner, end + 1))
+}
+
+fn count_char(text: &str, target: char) -> usize {
+    text.chars().filter(|c| *c == target).count()
+}
+
+fn trim_bare_url(url: &str) -> &str {
+    let mut out = url;
+    loop {
+        let Some(last) = out.chars().next_back() else {
+            return out;
+        };
+        let trim = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
+            ')' => count_char(out, ')') > count_char(out, '('),
+            ']' => count_char(out, ']') > count_char(out, '['),
+            '}' => count_char(out, '}') > count_char(out, '{'),
+            _ => false,
+        };
+        if !trim {
+            return out;
+        }
+        out = &out[..out.len() - last.len_utf8()];
+    }
+}
+
+fn bare_url_len(rest: &str) -> usize {
+    let end = rest
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
+        .map(|(idx, _)| idx)
+        .unwrap_or(rest.len());
+    trim_bare_url(&rest[..end]).len()
 }
 
 /// XML-escapes text for safe insertion into Pango markup.
@@ -242,6 +551,23 @@ pub fn inline_spans_markup(spans: &[InlineSpan]) -> String {
                 );
                 out.push_str(&escape_pango_markup(code));
                 out.push_str("</span>");
+            }
+            InlineSpan::Bold(inner) => {
+                out.push_str("<b>");
+                out.push_str(&inline_spans_markup(inner));
+                out.push_str("</b>");
+            }
+            InlineSpan::Italic(inner) => {
+                out.push_str("<i>");
+                out.push_str(&inline_spans_markup(inner));
+                out.push_str("</i>");
+            }
+            InlineSpan::Link { text, url } => {
+                out.push_str("<a href=\"");
+                out.push_str(&escape_pango_markup(url));
+                out.push_str("\"><span foreground=\"#7dd3fc\" underline=\"single\">");
+                out.push_str(&inline_spans_markup(text));
+                out.push_str("</span></a>");
             }
         }
     }
@@ -591,7 +917,7 @@ pub fn build_research_page() -> ResearchWidgets {
     let sidebar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(0)
-        .width_request(320)
+        .width_request(RESEARCH_SIDEBAR_WIDTH)
         .hexpand(false)
         .vexpand(true)
         .css_classes(["pane-overview", "research-sidebar"])
@@ -619,8 +945,14 @@ pub fn build_research_page() -> ResearchWidgets {
         .css_classes(["research-list"])
         .build();
 
+    let list_scroll = gtk4::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&report_list_box)
+        .build();
+
     sidebar.append(&sidebar_header);
-    sidebar.append(&report_list_box);
+    sidebar.append(&list_scroll);
 
     let document = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -631,9 +963,15 @@ pub fn build_research_page() -> ResearchWidgets {
         .build();
 
     let doc_header = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(2)
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
         .css_classes(["research-doc-header"])
+        .build();
+
+    let doc_titles = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .spacing(2)
         .build();
 
     let meta_label = gtk4::Label::builder()
@@ -653,8 +991,29 @@ pub fn build_research_page() -> ResearchWidgets {
         .selectable(true)
         .build();
 
-    doc_header.append(&meta_label);
-    doc_header.append(&title_label);
+    let sidebar_toggle = gtk4::Button::builder()
+        .label("Hide list")
+        .css_classes(["studio-btn-quiet"])
+        .valign(gtk4::Align::Start)
+        .tooltip_text("Hide the report list")
+        .build();
+    let sidebar_for_toggle = sidebar.clone();
+    let toggle_for_label = sidebar_toggle.clone();
+    sidebar_toggle.connect_clicked(move |_| {
+        let show = !sidebar_for_toggle.is_visible();
+        sidebar_for_toggle.set_visible(show);
+        toggle_for_label.set_label(if show { "Hide list" } else { "Show list" });
+        toggle_for_label.set_tooltip_text(Some(if show {
+            "Hide the report list"
+        } else {
+            "Show the report list"
+        }));
+    });
+
+    doc_titles.append(&meta_label);
+    doc_titles.append(&title_label);
+    doc_header.append(&doc_titles);
+    doc_header.append(&sidebar_toggle);
     document.append(&doc_header);
 
     let body_box = gtk4::Box::builder()
@@ -702,6 +1061,18 @@ fn text_label(text: &str, classes: &[&str]) -> gtk4::Label {
         .build()
 }
 
+fn wire_report_links(label: &gtk4::Label) {
+    label.connect_activate_link(|_, uri| {
+        if is_supported_link(uri)
+            && gio::AppInfo::launch_default_for_uri(uri, None::<&gio::AppLaunchContext>).is_ok()
+        {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+}
+
 fn markup_label(spans: &[InlineSpan], classes: &[&str]) -> gtk4::Label {
     let label = gtk4::Label::builder()
         .halign(gtk4::Align::Start)
@@ -712,6 +1083,7 @@ fn markup_label(spans: &[InlineSpan], classes: &[&str]) -> gtk4::Label {
         .css_classes(classes.to_vec())
         .build();
     label.set_markup(&inline_spans_markup(spans));
+    wire_report_links(&label);
     label
 }
 
@@ -725,7 +1097,6 @@ fn table_cell_label(spans: &[InlineSpan], class: &str, align: Align) -> gtk4::La
         .halign(gtk4::Align::Fill)
         .valign(gtk4::Align::Fill)
         .hexpand(true)
-        .vexpand(true)
         .xalign(xalign)
         .yalign(0.0)
         .justify(justify)
@@ -735,6 +1106,7 @@ fn table_cell_label(spans: &[InlineSpan], class: &str, align: Align) -> gtk4::La
         .css_classes([class])
         .build();
     label.set_markup(&inline_spans_markup(spans));
+    wire_report_links(&label);
     label
 }
 
@@ -1314,6 +1686,148 @@ mod tests {
                     rows: vec![vec![plain("1"), plain("2")]],
                 },
                 MarkdownBlock::Paragraph(plain("after")),
+            ]
+        );
+    }
+
+    fn bold(text: &str) -> InlineSpan {
+        InlineSpan::Bold(plain(text))
+    }
+
+    fn italic(text: &str) -> InlineSpan {
+        InlineSpan::Italic(plain(text))
+    }
+
+    fn link(text: &str, url: &str) -> InlineSpan {
+        InlineSpan::Link {
+            text: plain(text),
+            url: url.to_string(),
+        }
+    }
+
+    #[test]
+    fn inline_tokenizer_parses_bold_italic_and_snake_case() {
+        assert_eq!(
+            parse_inline_spans("**bold** and *italic* and _under_ but snake_case_name"),
+            vec![
+                bold("bold"),
+                InlineSpan::Text(" and ".to_string()),
+                italic("italic"),
+                InlineSpan::Text(" and ".to_string()),
+                italic("under"),
+                InlineSpan::Text(" but snake_case_name".to_string()),
+            ]
+        );
+        assert_eq!(
+            parse_inline_spans("2 * 3 * 4 and **unclosed"),
+            vec![InlineSpan::Text("2 * 3 * 4 and **unclosed".to_string())]
+        );
+    }
+
+    #[test]
+    fn inline_tokenizer_parses_links_and_bare_urls() {
+        let spans = parse_inline_spans(
+            "See [**GTK** and `code`](https://docs.gtk.org/a?b=1&c=2), <https://gnome.org>, and https://example.com/path_(x).",
+        );
+        assert_eq!(
+            spans,
+            vec![
+                InlineSpan::Text("See ".to_string()),
+                InlineSpan::Link {
+                    text: vec![
+                        bold("GTK"),
+                        InlineSpan::Text(" and ".to_string()),
+                        InlineSpan::Code("code".to_string()),
+                    ],
+                    url: "https://docs.gtk.org/a?b=1&c=2".to_string(),
+                },
+                InlineSpan::Text(", ".to_string()),
+                link("https://gnome.org", "https://gnome.org"),
+                InlineSpan::Text(", and ".to_string()),
+                link(
+                    "https://example.com/path_(x)",
+                    "https://example.com/path_(x)"
+                ),
+                InlineSpan::Text(".".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_links_only_accept_browser_schemes() {
+        assert_eq!(
+            parse_inline_spans("[safe](https://example.com) [bad](javascript:alert(1))"),
+            vec![
+                link("safe", "https://example.com"),
+                InlineSpan::Text(" [bad](javascript:alert(1))".to_string()),
+            ]
+        );
+        assert!(is_supported_link("https://example.com"));
+        assert!(is_supported_link("http://example.com"));
+        assert!(is_supported_link("mailto:user@example.com"));
+        assert!(!is_supported_link("javascript:alert(1)"));
+        assert!(!is_supported_link("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn nested_inline_markdown_and_markup_escape_attributes() {
+        let spans =
+            parse_inline_spans("**bold `code` and *italic*** and [x & y](https://e.test/?a=1&b=2)");
+        assert_eq!(
+            spans,
+            vec![
+                InlineSpan::Bold(vec![
+                    InlineSpan::Text("bold ".to_string()),
+                    InlineSpan::Code("code".to_string()),
+                    InlineSpan::Text(" and ".to_string()),
+                    italic("italic"),
+                ]),
+                InlineSpan::Text(" and ".to_string()),
+                InlineSpan::Link {
+                    text: vec![InlineSpan::Text("x & y".to_string())],
+                    url: "https://e.test/?a=1&b=2".to_string(),
+                },
+            ]
+        );
+        assert_eq!(
+            inline_spans_markup(&spans),
+            "<b>bold <span font_family=\"monospace\" foreground=\"#e4e4e7\" background=\"#161616\">code</span> and <i>italic</i></b> and <a href=\"https://e.test/?a=1&amp;b=2\"><span foreground=\"#7dd3fc\" underline=\"single\">x &amp; y</span></a>"
+        );
+    }
+
+    #[test]
+    fn inline_markdown_works_in_lists_quotes_and_table_cells() {
+        let blocks = parse_markdown(
+            "- **bold** [doc](https://docs.gtk.org) https://example.com.\n\n> *quoted* `code`\n\n| A | B |\n| - | - |\n| **cell** | [link](https://e.test) |\n",
+        );
+        assert_eq!(
+            blocks,
+            vec![
+                MarkdownBlock::ListItem {
+                    indent: 0,
+                    marker: "-".to_string(),
+                    text: vec![
+                        bold("bold"),
+                        InlineSpan::Text(" ".to_string()),
+                        link("doc", "https://docs.gtk.org"),
+                        InlineSpan::Text(" ".to_string()),
+                        link("https://example.com", "https://example.com"),
+                        InlineSpan::Text(".".to_string()),
+                    ],
+                },
+                MarkdownBlock::Quote(vec![
+                    italic("quoted"),
+                    InlineSpan::Text(" ".to_string()),
+                    InlineSpan::Code("code".to_string()),
+                ]),
+                MarkdownBlock::Table {
+                    alignments: vec![Align::None, Align::None],
+                    headers: vec![plain("A"), plain("B")],
+                    rows: vec![vec![
+                        vec![bold("cell")],
+                        vec![link("link", "https://e.test")],
+                    ]],
+                },
             ]
         );
     }
