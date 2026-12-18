@@ -31,8 +31,9 @@ default = "kanban"            # board for CLI commands that aren't given one (un
 allowed_hosts = ["kanban.example.com"]  # extra Host names accepted besides loopback (none by default)
 
 [harness]
-id = "claude"                 # default agent: "claude", "agy" or "opencode"
+id = "claude"                 # default agent: "claude", "agy", "opencode" or "codex"
 opencode_model = "opencode-go/deepseek-v4.1-flash"  # model OpenCode workers run (this is the default)
+# codex_model = "gpt-5.2-codex" # model Codex workers run (unset: Codex's ~/.codex/config.toml default)
 
 [agents]
 bin_dir = "~/.local/share/kanban/agents/bin"  # pinned agent CLIs dir (user config only; unset falls back to PATH)
@@ -216,7 +217,9 @@ A value that matches no board, or more than one, is an error, and commands don't
 
 `[harness].opencode_model` picks the model OpenCode sessions run, as `provider/model`. It defaults to `opencode-go/deepseek-v4.1-flash`, DeepSeek through the OpenCode Go subscription. Kanban passes it, together with its activity plugin, in `OPENCODE_CONFIG_CONTENT`, layered over your own OpenCode config. To replace that value completely, set `OPENCODE_CONFIG_CONTENT` in `[sandbox].env` or the board's env vars. See [OpenCode workers](/guide/opencode).
 
-`[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. When unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
+`[harness].codex_model` picks the model Codex workers run. When it is unset or empty, kanban passes no `--model` flag and Codex uses the default from your `~/.codex/config.toml`. See [Codex workers](/guide/codex).
+
+`[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`, `codex`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. When unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
 
 ## Sync and merge
 
@@ -261,7 +264,7 @@ Kanban reads a GitHub token from `$GH_TOKEN`, then `$GITHUB_TOKEN`, then `gh aut
 Each session runs in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox on the machine running `kanban serve`, so `bwrap` must be on the server's `PATH`. Every process a session starts (the agent, a shell, a task) is its own sandbox, and it ends when the server does. The sandbox:
 
 - sees the whole filesystem read-only, with a private `/tmp`;
-- can write to the ticket's worktree, the repo's `.git`, and the agent and tool state in your home: `~/.claude`, `~/.gemini`, `~/.codex`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache`, `~/go`, `~/.npm` and `~/.bun`;
+- can write to the ticket's worktree, the repo's `.git`, and the agent and tool state in your home: `~/.claude`, `~/.gemini`, `~/.codex`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache`, `~/go`, `~/.npm` and `~/.bun` (`~/.codex` holds Codex's auth, config and session rollouts);
 - shares the host's network, so a session reaches the kanban API and the internet directly.
 
 Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `CLAUDE_CONFIG_DIR=~/.claude` and keep that file as `~/.claude/.claude.json`. Kanban copies your `~/.claude.json` there the first time, and after that the two are separate: a folder you trust in a session isn't trusted outside one, and the reverse. Set `CLAUDE_CONFIG_DIR` in `[sandbox].env` to use another directory.

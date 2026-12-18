@@ -153,6 +153,7 @@ const HARNESS_SHORT: Record<string, string> = {
   claude: "Claude",
   agy: "agy",
   opencode: "OpenCode",
+  codex: "Codex",
 };
 
 export function harnessShortLabel(id: string, fallback?: string): string {

@@ -1739,6 +1739,7 @@ func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, 
 	if err != nil {
 		return "", nil, err
 	}
+	cmd = resolved.CommandWithModel(cmd, harness.ModelFor(repoPath, resolved.ID))
 	// Resume the prior Claude Code conversation when we have its UUID. The
 	// SessionStart hook in .claude/settings.local.json captures the UUID on
 	// every launch, so this preserves the conversation across container

@@ -600,6 +600,38 @@ func mustLink(t *testing.T, target, link string) {
 	}
 }
 
+func TestLoad_HarnessCodexModelMergesPerField(t *testing.T) {
+	withUserConfig(t, `[harness]
+codex_model = "user-codex-model"
+`)
+	repo := writeProject(t, `[harness]
+id = "codex"
+codex_model = "project-codex-model"
+opencode_model = "opencode-go/project-pick"
+`)
+
+	f := Load(repo)
+	if f.Harness == nil || f.Harness.ID == nil || *f.Harness.ID != "codex" {
+		t.Fatalf("harness id = %v; want the project's codex", f.Harness)
+	}
+	if f.Harness.CodexModel == nil || *f.Harness.CodexModel != "user-codex-model" {
+		t.Errorf("codex_model = %v; want the user's pick", f.Harness.CodexModel)
+	}
+	if f.Harness.OpencodeModel == nil || *f.Harness.OpencodeModel != "opencode-go/project-pick" {
+		t.Errorf("opencode_model = %v; want the project's untouched pick", f.Harness.OpencodeModel)
+	}
+
+	// A user file setting only the other harness's model must not drop the
+	// project's codex_model.
+	withUserConfig(t, `[harness]
+opencode_model = "opencode-go/user-pick"
+`)
+	f = Load(repo)
+	if f.Harness == nil || f.Harness.CodexModel == nil || *f.Harness.CodexModel != "project-codex-model" {
+		t.Errorf("codex_model after unrelated user key = %+v; want project-codex-model", f.Harness)
+	}
+}
+
 func TestLoad_HarnessOpencodeModelMergesPerField(t *testing.T) {
 	withUserConfig(t, `[harness]
 opencode_model = "opencode-go/user-pick"

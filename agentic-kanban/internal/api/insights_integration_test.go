@@ -227,6 +227,10 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		h.WeeklyPercent == nil || *h.WeeklyPercent != 80 || h.SessionPercent == nil || *h.SessionPercent != 25 {
 		t.Errorf("claude spend = %+v", h)
 	}
+	if h, ok := spend["codex"]; !ok || h.Label != "Codex" || h.Tokens != nil || h.CostUSD != nil ||
+		h.PercentOnly || h.Source != "" || h.LastSeenAt != nil {
+		t.Errorf("codex spend = %+v (ok=%v); want a zeroed entry", h, ok)
+	}
 
 	if got.QualityLoop.AutoReviewRounds != 3 || got.QualityLoop.AutoReviewLGTM != 1 ||
 		got.QualityLoop.AutoReviewChangesNeeded != 1 || got.QualityLoop.AutoReviewErrors != 1 ||
@@ -274,6 +278,9 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	}
 	if h := wfHarness["opencode"]; h.Limit == nil || *h.Limit != 1 {
 		t.Errorf("opencode workforce = %+v", h)
+	}
+	if h, ok := wfHarness["codex"]; !ok || h.Label != "Codex" || h.Used != 0 || h.Limit != nil {
+		t.Errorf("codex workforce = %+v (ok=%v); want zeroed and uncapped", h, ok)
 	}
 
 	if got.Reliability.ErrorBoardID != errBoard.ID || got.Reliability.ErrorTicketsFiled != 2 ||

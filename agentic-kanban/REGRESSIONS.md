@@ -466,6 +466,20 @@ is internal and kept out of the published `docs/` site.
   through `internal/vtscreen` at the PTY's tracked size (`AgentScreenSize`).
   Initialize and recover that size (120x40 default) rather than assuming zero.
 
+### Codex's own Linux sandbox nests inside kanban bwrap
+
+- Codex CLI on Linux runs model commands through its own bubblewrap + seccomp
+  sandbox (`--sandbox read-only` / `workspace-write`) by default. That is the
+  same nested-sandbox trap as Antigravity's `sbox`: inside kanban's `bwrap`
+  the inner sandbox can't create its namespaces or mount `/nix/store`, so
+  every shell command fails. Codex's own docs say to run
+  `--sandbox danger-full-access` inside a container when the container is the
+  isolation boundary.
+- Keep `--sandbox danger-full-access --ask-for-approval never` in the `codex`
+  harness `PTYCommand` (`internal/harness`): kanban's bwrap stays the
+  filesystem boundary, and Codex never stalls on an approval prompt. The
+  permission screen watcher is still the backstop for a prompt that shows.
+
 ### OpenCode workers must run --standalone
 
 - Without `--standalone`, `opencode` attaches to (or starts) a background

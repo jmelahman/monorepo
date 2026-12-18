@@ -3,6 +3,7 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -59,4 +60,16 @@ func TestClaudeConfigDir(t *testing.T) {
 			t.Fatalf("expected no config file, stat err = %v", err)
 		}
 	})
+}
+
+func TestCodexBindsInDefaultHome(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "home")
+	want := filepath.Join(dir, ".codex")
+	var found bool
+	if slices.Contains(HomeBinds(dir), want) {
+		found = true
+	}
+	if !found {
+		t.Errorf("HomeBinds(%q) = %v; missing %q for Codex auth, config and session rollouts", dir, HomeBinds(dir), want)
+	}
 }

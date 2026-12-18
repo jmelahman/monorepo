@@ -29,6 +29,10 @@ type Harness struct {
 	// once ReadyMarker shows. See CommandWithPrompt.
 	PromptPositional bool   `json:"-"`
 	PromptFlag       string `json:"-"`
+	// ModelFlag is the command-line flag the harness takes a configured model
+	// on, when it has one. Empty means the harness ignores [harness] model
+	// keys.
+	ModelFlag string `json:"-"`
 	// ReadyMarker is text the harness's TUI shows once it reads typed input,
 	// such as a footer hint. Text typed into its terminal before then is
 	// lost, so typing into a freshly started agent waits for it (whitespace
@@ -104,6 +108,34 @@ var Registry = []Harness{
 		// the plugin didn't load.
 		WatchPermissionPrompt: true,
 	},
+	{
+		ID:    "codex",
+		Label: "Codex",
+		// Codex CLI on Linux runs commands in its own bwrap + seccomp sandbox
+		// by default, which breaks nested inside kanban's bwrap the same way
+		// Antigravity's sbox does. --sandbox danger-full-access makes kanban's
+		// bwrap the only filesystem boundary; --ask-for-approval never keeps
+		// Codex from stopping on approval prompts. Its first prompt goes on the
+		// command line, so no ReadyMarker is needed (same as Claude Code).
+		// See REGRESSIONS.md: "Codex's own Linux sandbox nests inside kanban bwrap"
+		PTYCommand:        []string{"codex", "--sandbox", "danger-full-access", "--ask-for-approval", "never"},
+		CommitMsgTemplate: ``,
+		PromptPositional:  true,
+		ModelFlag:         "--model",
+		// Codex has no hook kanban wires yet; watch the screen for a permission
+		// prompt as the backstop if one still shows.
+		WatchPermissionPrompt: true,
+	},
+}
+
+// CommandWithModel returns cmd with model added via the harness's ModelFlag
+// when both are non-empty. Harnesses without a ModelFlag, or with an empty
+// model, come back unchanged (a copy is made only when appending).
+func (h Harness) CommandWithModel(cmd []string, model string) []string {
+	if h.ModelFlag == "" || strings.TrimSpace(model) == "" {
+		return cmd
+	}
+	return append(slices.Clone(cmd), h.ModelFlag, strings.TrimSpace(model))
 }
 
 // CommandWithPrompt returns cmd with prompt added as the harness's first

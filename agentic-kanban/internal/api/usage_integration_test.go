@@ -208,6 +208,9 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 			t.Errorf("harness %s limit = %v, want %d", id, h.Limit, wantCap)
 		}
 	}
+	if h, ok := byID["codex"]; !ok || h.Label != "Codex" || h.Used != 0 || h.Limit != nil || h.Plan != nil {
+		t.Errorf("codex usage = %+v (ok=%v); want zeroed with no plan", h, ok)
+	}
 	if byID["claude"].Used != 1 || byID["opencode"].Used != 1 || byID["agy"].Used != 0 {
 		t.Errorf("used counts = claude %d opencode %d agy %d",
 			byID["claude"].Used, byID["opencode"].Used, byID["agy"].Used)

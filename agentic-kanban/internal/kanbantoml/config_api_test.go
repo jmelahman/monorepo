@@ -205,9 +205,11 @@ func TestGetValue(t *testing.T) {
 	rebase := true
 	prefix := "feat"
 	devToolbar := true
+	codexModel := "gpt-5.2-codex"
 	f := File{
 		Sync:       &SyncSection{AllowRebase: &rebase},
 		Branches:   &BranchesSection{Prefix: &prefix},
+		Harness:    &HarnessSection{CodexModel: &codexModel},
 		DevToolbar: &DevToolbarSection{Enabled: &devToolbar},
 		Tasks:      []TaskEntry{{Label: "web", ContainerPort: 3000}},
 	}
@@ -219,6 +221,12 @@ func TestGetValue(t *testing.T) {
 	}
 	if v, ok := GetValue(f, "branches.prefix"); !ok || v != "feat" {
 		t.Errorf("string: %v, %v", v, ok)
+	}
+	if v, ok := GetValue(f, "harness.codex_model"); !ok || v != "gpt-5.2-codex" {
+		t.Errorf("harness.codex_model: %v, %v", v, ok)
+	}
+	if v, err := NormalizeValue("harness.codex_model", json.RawMessage(`"gpt-5.2-codex"`)); err != nil || v != "gpt-5.2-codex" {
+		t.Errorf("NormalizeValue(harness.codex_model) = %v, %v", v, err)
 	}
 	if v, ok := GetValue(f, "task"); !ok {
 		t.Errorf("task: %v, %v", v, ok)

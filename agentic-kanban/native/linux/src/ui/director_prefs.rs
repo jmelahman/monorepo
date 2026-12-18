@@ -21,11 +21,12 @@ pub const DRIVERS: [(&str, &str); 3] = [
 ];
 
 /// Choices for the workers' harness; `""` lets the director pick.
-pub const WORKER_CHOICES: [(&str, &str); 4] = [
+pub const WORKER_CHOICES: [(&str, &str); 5] = [
     ("", "Director picks"),
     ("claude", "Claude Code"),
     ("agy", "Antigravity"),
     ("opencode", "OpenCode"),
+    ("codex", "Codex"),
 ];
 
 /// What the director may be kept from doing, as `(forbid value, label)`.
@@ -863,7 +864,7 @@ mod tests {
         assert_eq!(DRIVERS.map(|(id, _)| id), ["claude", "agy", "opencode"]);
         assert_eq!(
             WORKER_CHOICES.map(|(id, _)| id),
-            ["", "claude", "agy", "opencode"]
+            ["", "claude", "agy", "opencode", "codex"]
         );
         assert_eq!(PERMISSIONS.map(|(id, _)| id), ["workers", "jobs", "land"]);
     }

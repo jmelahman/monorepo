@@ -49,6 +49,9 @@ type HarnessSection struct {
 	// "opencode-go/deepseek-v4.1-flash" (harness.OpencodeDefaultModel when
 	// unset).
 	OpencodeModel *string `toml:"opencode_model"`
+	// CodexModel is the model Codex workers run. When unset or empty, kanban
+	// passes no --model flag and Codex uses the user's own ~/.codex/config.toml.
+	CodexModel *string `toml:"codex_model"`
 }
 
 type WorktreesSection struct {
@@ -64,7 +67,7 @@ type ServerSection struct {
 }
 
 // AgentsSection configures where the server looks for pinned agent CLI
-// binaries (claude, agy, opencode). Only the user-level config is honored by
+// binaries (claude, agy, opencode, codex). Only the user-level config is honored by
 // the server (overridden by $KANBAN_AGENTS_BIN); a repo's .kanban.toml cannot
 // redirect host binaries.
 type AgentsSection struct {
@@ -539,6 +542,11 @@ func mergeHarness(p, u *HarnessSection) *HarnessSection {
 		func(s *HarnessSection) *string { return s.OpencodeModel },
 		func(s *HarnessSection, v *string) { s.OpencodeModel = v }); model != nil {
 		out.OpencodeModel = model.OpencodeModel
+	}
+	if model := mergeSinglePtrField(p, u, (*string)(nil),
+		func(s *HarnessSection) *string { return s.CodexModel },
+		func(s *HarnessSection, v *string) { s.CodexModel = v }); model != nil {
+		out.CodexModel = model.CodexModel
 	}
 	return out
 }

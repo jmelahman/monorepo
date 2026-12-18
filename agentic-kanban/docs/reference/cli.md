@@ -249,7 +249,7 @@ Passing `--title` skips the form and doesn't attach unless you add `--attach`. I
 | `--body`        |                                  | Markdown description. Fills in the form if there's no `--title`. |
 | `--column`      | leftmost column                  | Column name or ID. |
 | `--attach`      | `true` with the form, else `false` | Start the session and attach to the agent. |
-| `--harness`     | board default                    | Agent to use, such as `claude`, `agy` or `opencode`. Needs `--attach`. |
+| `--harness`     | board default                    | Agent to use, such as `claude`, `agy`, `opencode` or `codex`. Needs `--attach`. |
 | `--detach-keys` | `ctrl-p,ctrl-q`                  | Keys that detach from the agent. |
 | `--json`        | `false`                          | Print the ticket as JSON. |
 
@@ -467,7 +467,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | ---------------- | ------------------------------------------- | ------------------- | ----------- |
 | `--ticket`       | `ensure`, `run`                             | none                | Required. A ticket slug or ID. A slug is looked up on `--board`. `ensure` treats a numeric value as a ticket ID unless `--board` is given. |
 | `--board`        | `ensure`, `list`, `run`                     | `$KANBAN_BOARD_ID`  | Board ID. |
-| `--harness`      | `ensure`, `run`                             | the session's       | The agent to run, such as `claude`, `agy` or `opencode`. It's saved on the session; a running agent on another harness is stopped and the new one starts. `ensure` sets it before the agent starts. |
+| `--harness`      | `ensure`, `run`                             | the session's       | The agent to run, such as `claude`, `agy`, `opencode` or `codex`. It's saved on the session; a running agent on another harness is stopped and the new one starts. `ensure` sets it before the agent starts. |
 | `--prompt`       | `run`                                       | none                | What to tell the agent. |
 | `--prompt-stdin` | `run`                                       | `false`             | Read the prompt from stdin instead. |
 | `-n`, `--n`      | `log`                                       | `10`                | How many messages. |

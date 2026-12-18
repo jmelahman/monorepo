@@ -48,6 +48,7 @@ var schema = []KeySpec{
 
 	{Key: "harness.id", Kind: KindString},
 	{Key: "harness.opencode_model", Kind: KindString},
+	{Key: "harness.codex_model", Kind: KindString},
 
 	{Key: "sync.allow_rebase", Kind: KindBool},
 	{Key: "sync.allow_merge", Kind: KindBool},
@@ -305,6 +306,10 @@ func getCoreValue(f File, key string) (any, bool) {
 	case "harness.opencode_model":
 		if f.Harness != nil && f.Harness.OpencodeModel != nil {
 			return *f.Harness.OpencodeModel, true
+		}
+	case "harness.codex_model":
+		if f.Harness != nil && f.Harness.CodexModel != nil {
+			return *f.Harness.CodexModel, true
 		}
 	case "sync.allow_rebase":
 		if f.Sync != nil && f.Sync.AllowRebase != nil {

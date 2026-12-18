@@ -70,6 +70,9 @@ type Sandbox struct {
 var DefaultHomeBinds = []string{
 	".claude",
 	".gemini",
+	// Codex keeps auth.json and config.toml here and writes every session's
+	// rollout JSONL under ~/.codex/sessions/YYYY/MM/DD, so the whole directory
+	// is writable inside the sandbox.
 	".codex",
 	// OpenCode keeps its credentials, sessions database and logs in its
 	// data dir and its model and prompt history in its state dir, and

@@ -741,6 +741,7 @@ pub fn harness_short_label(id: &str, fallback: &str) -> String {
         "claude" => "Claude".to_string(),
         "agy" => "agy".to_string(),
         "opencode" => "OpenCode".to_string(),
+        "codex" => "Codex".to_string(),
         _ if !fallback.is_empty() => fallback.to_string(),
         _ => id.to_string(),
     }

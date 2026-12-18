@@ -2,6 +2,7 @@ package harness
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
@@ -32,6 +33,20 @@ func ForSession(sessionHarness, repoPath string) Harness {
 		return Get(sessionHarness)
 	}
 	return Resolve(repoPath)
+}
+
+// ModelFor returns the configured model for harnessID from the merged user
+// and project config. Empty means the harness uses its own default (for Codex,
+// no --model flag at all, so ~/.codex/config.toml decides).
+func ModelFor(repoPath, harnessID string) string {
+	if harnessID != "codex" {
+		return ""
+	}
+	f := kanbantoml.Load(repoPath)
+	if f.Harness != nil && f.Harness.CodexModel != nil {
+		return strings.TrimSpace(*f.Harness.CodexModel)
+	}
+	return ""
 }
 
 // WriteUserHarness sets (or clears, when id == "") the user-config harness

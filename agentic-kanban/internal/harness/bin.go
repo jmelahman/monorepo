@@ -17,7 +17,7 @@ import (
 )
 
 // AgentsBinEnv names the environment variable that points the server at a
-// directory containing the pinned agent CLI binaries (claude, agy, opencode).
+// directory containing the pinned agent CLI binaries (claude, agy, opencode, codex).
 const AgentsBinEnv = "KANBAN_AGENTS_BIN"
 
 // versionProbeTimeout bounds each `<agent> --version` invocation.
@@ -52,7 +52,7 @@ func AgentsBinDir() string {
 }
 
 // ResolveBinary resolves a harness executable name (e.g. "claude", "agy",
-// "opencode") using AgentsBinDir() when set, falling back to PATH when unset.
+// "opencode", "codex") using AgentsBinDir() when set, falling back to PATH when unset.
 func ResolveBinary(name string) (string, error) {
 	return ResolveBinaryIn(AgentsBinDir(), name)
 }

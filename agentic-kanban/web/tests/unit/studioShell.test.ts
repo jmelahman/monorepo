@@ -8,6 +8,7 @@ import {
   directorAgentLabel,
   directorStateText,
   formatDriverChip,
+  harnessShortLabel,
   queueChipLabel,
   queueTarget,
   queueTone,
@@ -121,6 +122,7 @@ describe("director dock", () => {
     expect(formatDriverChip(undefined)).toBe("Antigravity ▾");
     expect(formatDriverChip("opencode")).toBe("OpenCode ▾");
     expect(formatDriverChip("codex")).toBe("codex ▾");
+    expect(harnessShortLabel("codex", "Codex")).toBe("Codex");
 
     expect(directorAgentLabel("claude")).toBe("claude");
     expect(directorAgentLabel("claude-code")).toBe("claude");
