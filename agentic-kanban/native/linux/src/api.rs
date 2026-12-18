@@ -1032,11 +1032,9 @@ pub fn worker_groups_from_workers(
     groups
 }
 
-/// The three harnesses always shown in the native header status widget, in
-/// display order. Codex is intentionally omitted until it has a local plan
-/// usage reader and icon; it still appears in the usage pane's harness list
-/// and running-worker groups.
-pub const HEADER_HARNESS_IDS: [&str; 3] = ["claude", "agy", "opencode"];
+/// The harnesses always shown in the native header status widget, in display
+/// order (the server's harness registry order).
+pub const HEADER_HARNESS_IDS: [&str; 4] = ["claude", "agy", "opencode", "codex"];
 
 /// One harness's header ring: which icon to draw, how full the ring is, whether
 /// it is dimmed (capped at zero/unavailable), and the exact tooltip numbers.
@@ -1049,7 +1047,7 @@ pub struct HarnessRing {
     pub tooltip: String,
 }
 
-/// Builds the three header rings for `claude`, `agy` and `opencode`. Missing
+/// Builds the header rings for `claude`, `agy`, `opencode` and `codex`. Missing
 /// harnesses or a missing usage response still produce an empty, dimmed ring.
 pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
     HEADER_HARNESS_IDS
@@ -2960,13 +2958,19 @@ mod tests {
                     limit: Some(2),
                     plan: None,
                 },
+                serde_json::from_str(
+                    r#"{"id":"codex","label":"Codex","used":0,
+                        "plan":{"source":"codex-rollout","session_percent":42,
+                                "weekly_percent":17}}"#,
+                )
+                .expect("parse codex usage"),
             ],
             ..Default::default()
         };
         let rings = harness_rings(Some(&usage));
         assert_eq!(
             rings.iter().map(|r| r.id).collect::<Vec<_>>(),
-            vec!["claude", "agy", "opencode"]
+            vec!["claude", "agy", "opencode", "codex"]
         );
         assert!((rings[0].fraction - 0.99).abs() < 1e-9);
         assert!((rings[1].fraction - 1.0).abs() < 1e-9);
@@ -2975,9 +2979,13 @@ mod tests {
         assert!(rings[0].tooltip.contains("Session limit: 99%"));
         assert!(rings[1].tooltip.contains("2/2 workers"));
         assert!(rings[2].tooltip.contains("Last 7 days: $0.42"));
+        assert!((rings[3].fraction - 0.42).abs() < 1e-9);
+        assert!(!rings[3].dimmed);
+        assert!(rings[3].tooltip.contains("Session limit: 42%"));
+        assert!(rings[3].tooltip.contains("Weekly limit: 17%"));
 
         let missing = harness_rings(None);
-        assert_eq!(missing.len(), 3);
+        assert_eq!(missing.len(), 4);
         assert!(missing
             .iter()
             .all(|r| r.fraction == 0.0 && r.dimmed && r.tooltip.contains("unavailable")));

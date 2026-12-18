@@ -13,6 +13,7 @@ const LOGO_SIZE: i32 = 13;
 const CLAUDE_SVG: &[u8] = include_bytes!("../../resources/icons/claude.svg");
 const AGY_SVG: &[u8] = include_bytes!("../../resources/icons/agy.svg");
 const OPENCODE_SVG: &[u8] = include_bytes!("../../resources/icons/opencode.svg");
+const CODEX_SVG: &[u8] = include_bytes!("../../resources/icons/codex.svg");
 
 const TRACK_RGB: (f64, f64, f64) = (0.25, 0.25, 0.29);
 const DIM_TRACK_RGB: (f64, f64, f64) = (0.16, 0.16, 0.18);
@@ -33,7 +34,7 @@ struct RingItem {
     visual: Rc<Cell<RingVisual>>,
 }
 
-/// The three harness logo + usage ring pairs shown inside the header status
+/// The harness logo + usage ring pairs shown inside the header status
 /// widget. Updated in place on every poll so the rings animate/repaint without
 /// rebuilding the header.
 pub(super) struct UsageRingsWidget {
@@ -76,6 +77,7 @@ fn logo_bytes(id: &str) -> &'static [u8] {
         "claude" => CLAUDE_SVG,
         "agy" => AGY_SVG,
         "opencode" => OPENCODE_SVG,
+        "codex" => CODEX_SVG,
         _ => &[],
     }
 }

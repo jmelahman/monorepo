@@ -1693,15 +1693,6 @@ impl StudioWindow {
                 }
             }
         }
-
-        let footer = gtk4::Label::builder()
-            .label("Usage is read locally; values are last seen at the timestamp in each tooltip.")
-            .css_classes(["usage-dim"])
-            .halign(gtk4::Align::Start)
-            .wrap(true)
-            .xalign(0.0)
-            .build();
-        bx.append(&footer);
     }
 
     fn worker_row(&self, w: &UsageWorker) -> gtk4::Button {

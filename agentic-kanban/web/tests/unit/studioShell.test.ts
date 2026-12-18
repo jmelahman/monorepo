@@ -251,6 +251,24 @@ describe("header usage helpers", () => {
     expect(usageCompactSummary(null)).toBe("");
   });
 
+  test("shows a Codex percent from its rollout plan", () => {
+    const codex = {
+      id: "codex",
+      label: "Codex",
+      used: 1,
+      plan: {
+        source: "codex-rollout",
+        session_percent: 42,
+        session_resets_at: "2026-12-18T19:00:00Z",
+        weekly_percent: 17,
+      },
+    };
+    expect(harnessUsageChip(codex)).toBe("Codex 1 · 17% wk");
+    const tip = usageHarnessTooltip(codex);
+    expect(tip).toContain("Weekly limit: 17%");
+    expect(tip).toContain("Session limit: 42% · resets 2026-12-18T19:00:00Z");
+  });
+
   test("tooltips carry reset time, last seen and token details", () => {
     const u = usage();
     const claude = usageHarnessTooltip(u.harnesses[0]);

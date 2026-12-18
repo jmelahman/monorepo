@@ -212,11 +212,6 @@ export function QueueChip({
               </div>
             )}
           </section>
-          {usage && (
-            <div className="mt-2 border-t border-border pt-1.5 text-[10px] text-fg-dim">
-              Usage is read locally; values are last seen at the timestamp in each tooltip.
-            </div>
-          )}
         </dialog>
       )}
     </div>
