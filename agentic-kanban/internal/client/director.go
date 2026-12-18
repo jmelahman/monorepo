@@ -350,6 +350,16 @@ func (c *Client) GetFileTicket(ctx context.Context, boardID int64, slug string) 
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/files/%s", boardID, url.PathEscape(slug)), nil, http.StatusOK)
 }
 
+// ListFileTickets lists a board's .board/ tickets and broken files, restoring
+// a missing mirror from the database first: GET /api/boards/{id}/files.
+func (c *Client) ListFileTickets(ctx context.Context, boardID int64, all bool) (json.RawMessage, error) {
+	path := fmt.Sprintf("/api/boards/%d/files", boardID)
+	if all {
+		path += "?all=1"
+	}
+	return c.do(ctx, http.MethodGet, path, nil, http.StatusOK)
+}
+
 // CreateFileTicket adds a ticket.
 func (c *Client) CreateFileTicket(ctx context.Context, boardID int64, t FileTicket) (json.RawMessage, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files", boardID), t, http.StatusCreated)

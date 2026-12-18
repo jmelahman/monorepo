@@ -47,6 +47,26 @@ func (s *Store) Watch(ctx context.Context, report func(Change)) error {
 			return err
 		}
 	}
+	// A deleted and recreated .board/ (or .board/tickets/) gets new inodes.
+	// Keep watching the existing paths, re-adding any that were recreated.
+	rewatch := func() bool {
+		watched := map[string]bool{}
+		for _, p := range w.WatchList() {
+			watched[filepath.Clean(p)] = true
+		}
+		added := false
+		for _, d := range []string{s.dir(), s.ticketDir()} {
+			if watched[filepath.Clean(d)] {
+				continue
+			}
+			if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+				if err := w.Add(d); err == nil {
+					added = true
+				}
+			}
+		}
+		return added
+	}
 	pending := map[string]time.Time{}
 	tick := time.NewTicker(settle / 3)
 	defer tick.Stop()
@@ -72,6 +92,9 @@ func (s *Store) Watch(ctx context.Context, report func(Change)) error {
 			}
 			return err
 		case now := <-tick.C:
+			if rewatch() {
+				report(Change{Kind: ChangeBoard})
+			}
 			for path, at := range pending {
 				if now.Sub(at) < settle {
 					continue

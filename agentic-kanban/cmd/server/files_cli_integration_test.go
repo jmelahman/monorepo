@@ -2,10 +2,17 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
 // runFiles runs `kanban files ARGS...` against root and returns its output.
@@ -97,6 +104,77 @@ func TestFilesCLIRefusesBadInput(t *testing.T) {
 		if strings.Contains(out, "Usage:") {
 			t.Errorf("files %v printed usage:\n%s", args, out)
 		}
+	}
+}
+
+// With the .board/ mirror gone, list and show read the server's database and
+// restore the mirror instead of failing with "no board: run init first". init
+// refuses to replace an existing database board with an empty one.
+func TestFilesCLIRecoversMissingMirrorFromServerDatabase(t *testing.T) {
+	env := kanbantest.New(t)
+	ctx := context.Background()
+	b := &db.Board{Name: "Demo", Slug: "demo", RepoPath: env.RepoPath, BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := env.Store.ListColumns(ctx, b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("columns = %v, %v", cols, err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "Durable ticket", Slug: "durable-ticket"}
+	if err := env.Store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_API_URL", env.Server.URL)
+	t.Setenv("KANBAN_BOARD_ID", strconv.FormatInt(b.ID, 10))
+	t.Setenv("KANBAN_SESSION_ID", "")
+	t.Setenv("KANBAN_PROJECT_BOARDS", "")
+
+	// list restores the mirror and reports the database ticket.
+	var listed struct {
+		Tickets []ticketJSON `json:"tickets"`
+	}
+	out := mustFiles(t, env.RepoPath, "list", "--json")
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		t.Fatalf("list printed %q: %v", out, err)
+	}
+	if len(listed.Tickets) != 1 || listed.Tickets[0].Slug != "durable-ticket" {
+		t.Fatalf("list = %+v, want durable-ticket", listed.Tickets)
+	}
+	if _, err := board.Open(env.RepoPath); err != nil {
+		t.Fatalf("list did not restore .board: %v", err)
+	}
+
+	// show works on a deleted mirror too.
+	if err := os.RemoveAll(filepath.Join(env.RepoPath, board.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	var shown ticketJSON
+	if err := json.Unmarshal([]byte(mustFiles(t, env.RepoPath, "show", "durable-ticket", "--json")), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if shown.Slug != "durable-ticket" || shown.Title != "Durable ticket" {
+		t.Fatalf("show = %+v", shown)
+	}
+
+	// init must not create an empty board over the database one.
+	if err := os.RemoveAll(filepath.Join(env.RepoPath, board.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runFiles(t, env.RepoPath, "init", "--name", "Empty"); err == nil {
+		t.Fatalf("init over a database board succeeded:\n%s", out)
+	}
+	active, err := env.Store.ListTickets(ctx, b.ID)
+	if err != nil || len(active) != 1 || active[0].Slug != "durable-ticket" {
+		t.Fatalf("database tickets after init = %+v, %v; want durable-ticket", active, err)
+	}
+	restored, err := board.Open(env.RepoPath)
+	if err != nil {
+		t.Fatalf("mirror not restored after refused init: %v", err)
+	}
+	if got, err := restored.Get("durable-ticket"); err != nil || got.Title != "Durable ticket" {
+		t.Fatalf("restored ticket = %+v, %v", got, err)
 	}
 }
 

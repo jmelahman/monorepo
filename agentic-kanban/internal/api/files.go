@@ -33,10 +33,52 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 		return nil, http.StatusNotFound, fmt.Errorf("board %d keeps no files", b.ID)
 	}
 	fs, err := board.Open(root)
-	if err != nil {
+	if err == nil {
+		missing, merr := board.Missing(root)
+		if merr != nil {
+			return nil, http.StatusInternalServerError, merr
+		}
+		if !missing {
+			return fs, 0, nil
+		}
+	} else if !errors.Is(err, board.ErrNoBoard) {
+		return nil, http.StatusNotFound, err
+	}
+	if err := filesync.Ensure(r.Context(), h.store, b); err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	if fs, err = board.Open(root); err != nil {
 		return nil, http.StatusNotFound, err
 	}
 	return fs, 0, nil
+}
+
+// listFileTickets lists a board's .board/ tickets and broken files:
+// GET /api/boards/{id}/files[?all=1].
+func (h *handlers) listFileTickets(w http.ResponseWriter, r *http.Request) {
+	fs, code, err := h.boardFiles(r)
+	if err != nil {
+		h.httpError(w, err, code)
+		return
+	}
+	all := r.URL.Query().Get("all") == "1"
+	tickets, problems, err := fs.List(all)
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	out := make([]fileTicketResp, 0, len(tickets))
+	for _, t := range tickets {
+		id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
+		out = append(out, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
+	}
+	if problems == nil {
+		problems = []board.Problem{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Tickets  []fileTicketResp `json:"tickets"`
+		Problems []board.Problem  `json:"problems"`
+	}{out, problems})
 }
 
 // fileSlug reads the ticket slug from the route path and rejects anything that

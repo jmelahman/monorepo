@@ -93,6 +93,20 @@ is internal and kept out of the published `docs/` site.
   and auto-reviews first, or the reviewer can still write notes/notify/send
   into a stopped or deleted worker.
 
+### A missing `.board/` mirror is not a deletion
+
+- The database is the durable copy and `.board/` is a mirror. If
+  `board.json`, `tickets/` or the whole directory is gone, re-export the
+  missing parts from the database; never let an empty directory delete
+  database tickets or let a rebuilt `board.json` drop columns. Preserve known
+  lanes when restoring `board.json`.
+- The server restores a missing mirror in `filesync.ensureFiles` and in the
+  API's `boardFiles`, so `kanban files list`/`show` can recover through the
+  server. `kanban files init` must check the server board for its root first
+  and refuse instead of writing an empty board over a database board.
+- Recreated `.board/` directories have new inodes: `board.Store.Watch` re-adds
+  the directories when they come back, or later edits stop syncing.
+
 ### Native terminal replay must not answer replayed queries
 
 - The server replays up to 64 KiB of raw PTY output on every attach. A VTE

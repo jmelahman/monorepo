@@ -387,6 +387,10 @@ Body: `{ "board": <id or slug>, "dry_run": false }`; both are optional (`board` 
 
 A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the web UI does when you click a still. `on` must match one of the ticket's attachment paths, and `x` and `y` are both required, each from 0 to 1. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
 
+### `GET /api/boards/{id}/files`
+
+Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets", "problems" }`; `?all=1` includes archived tickets. If `.board/board.json`, `.board/tickets/` or the whole directory is missing, the server first re-exports the missing mirror from the database without removing any database ticket, column or lane. The other `.board/` read routes restore a missing mirror the same way.
+
 ### `GET /api/boards/{id}/files/{slug}`
 
 Returns the ticket's `.board/` file with its `slug`, database `id` and `active_session_id` when one exists: notes, attachments, `needs_user` and history included. See [Ticket files](/guide/board-files#ticket-files).

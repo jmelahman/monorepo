@@ -33,6 +33,30 @@ func (o *filesOpts) open() (*board.Store, error) {
 	return board.Open(r)
 }
 
+// localBoard opens the local mirror. missing is true when board.json or
+// tickets/ is absent, so a read can fall back to the server's database.
+func (o *filesOpts) localBoard() (s *board.Store, missing bool, err error) {
+	r, err := findBoardRoot(o.root)
+	if errors.Is(err, board.ErrNoBoard) {
+		return nil, true, err
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	absent, err := board.Missing(r)
+	if err != nil {
+		return nil, false, err
+	}
+	if absent {
+		return nil, true, board.ErrNoBoard
+	}
+	s, err = board.Open(r)
+	if errors.Is(err, board.ErrNoBoard) {
+		return nil, true, err
+	}
+	return s, false, err
+}
+
 func (o *filesOpts) emit(out io.Writer, v any, text func()) error {
 	if o.asJSON {
 		enc := json.NewEncoder(out)
@@ -161,6 +185,60 @@ func (o *filesOpts) serverBoard(ctx context.Context) (*client.Client, int64, boo
 	return nil, 0, false
 }
 
+// serverBoardForRoot is the server board whose root is root, among this
+// session's own board and project boards.
+func (o *filesOpts) serverBoardForRoot(ctx context.Context, root string) (*client.Client, int64, bool) {
+	c, own, ok := sessionServer()
+	if !ok {
+		return nil, 0, false
+	}
+	want, err := filepath.Abs(root)
+	if err != nil {
+		return nil, 0, false
+	}
+	ids := map[int64]bool{own: true}
+	for p := range strings.SplitSeq(os.Getenv("KANBAN_PROJECT_BOARDS"), ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil {
+			ids[id] = true
+		}
+	}
+	boards, err := c.ListBoards(ctx)
+	if err != nil {
+		return nil, 0, false
+	}
+	for _, b := range boards {
+		if ids[b.ID] && b.Kind == "" && b.RepoPath != "" &&
+			samePath(filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir)), want) {
+			return c, b.ID, true
+		}
+	}
+	return nil, 0, false
+}
+
+// serverList reads the board's ticket list from the server, which restores a
+// missing mirror from the database first. ok is false without a server board.
+func (o *filesOpts) serverList(ctx context.Context, all bool) (tickets []ticketJSON, problems []board.Problem, ok bool, err error) {
+	c, id, ok := o.serverBoard(ctx)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	raw, err := c.ListFileTickets(ctx, id, all)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	var resp struct {
+		Tickets  []ticketJSON    `json:"tickets"`
+		Problems []board.Problem `json:"problems"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, nil, true, err
+	}
+	for i := range resp.Tickets {
+		resp.Tickets[i].Ticket.Slug = resp.Tickets[i].Slug
+	}
+	return resp.Tickets, resp.Problems, true, nil
+}
+
 // sessionServer is the server and board a session runs under, from the
 // environment the server gives it.
 func sessionServer() (*client.Client, int64, bool) {
@@ -215,6 +293,13 @@ func (o *filesOpts) initCmd() *cobra.Command {
 			if r == "" {
 				r = "."
 			}
+			// A board already in the server's database is the durable copy:
+			// never create an empty mirror here that the next sync would read
+			// as deleting every ticket.
+			if c, id, ok := o.serverBoardForRoot(cmd.Context(), r); ok {
+				_, _ = c.ListFileTickets(cmd.Context(), id, false)
+				return fmt.Errorf("board: %s already exists in the database; its .board/ mirror is restored from it", filepath.Join(r, board.Dir))
+			}
 			s, err := board.Init(r, board.Board{Name: name, Columns: columns, Lanes: lanes})
 			if err != nil {
 				return err
@@ -243,29 +328,47 @@ func (o *filesOpts) listCmd() *cobra.Command {
 		Short: "List tickets by column and rank, and any broken ticket files",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, err := o.open()
+			ctx := cmd.Context()
+			out := cmd.OutOrStdout()
+			emit := func(tsj []ticketJSON, problems []board.Problem) error {
+				kept := tsj[:0]
+				for _, t := range tsj {
+					if (column == "" || t.Column == column) && (lane == "" || t.Lane == lane) && (!inbox || t.Waiting()) {
+						kept = append(kept, t)
+					}
+				}
+				ts := make([]board.Ticket, len(kept))
+				for i := range kept {
+					ts[i] = kept[i].Ticket
+				}
+				return o.emit(out, struct {
+					Tickets  []ticketJSON    `json:"tickets"`
+					Problems []board.Problem `json:"problems"`
+				}{kept, orEmpty(problems)}, func() { printList(out, ts, problems) })
+			}
+			s, missing, err := o.localBoard()
 			if err != nil {
-				return err
+				if !missing {
+					return err
+				}
+				tsj, problems, ok, serr := o.serverList(ctx, all)
+				if !ok {
+					return err
+				}
+				if serr != nil {
+					return serr
+				}
+				return emit(tsj, problems)
 			}
 			ts, problems, err := s.List(all)
 			if err != nil {
 				return err
 			}
-			kept := ts[:0]
-			for _, t := range ts {
-				if (column == "" || t.Column == column) && (lane == "" || t.Lane == lane) && (!inbox || t.Waiting()) {
-					kept = append(kept, t)
-				}
-			}
-			out := cmd.OutOrStdout()
-			tsj := toJSON(kept)
+			tsj := toJSON(ts)
 			if o.asJSON {
-				o.annotateTickets(cmd.Context(), tsj)
+				o.annotateTickets(ctx, tsj)
 			}
-			return o.emit(out, struct {
-				Tickets  []ticketJSON    `json:"tickets"`
-				Problems []board.Problem `json:"problems"`
-			}{tsj, orEmpty(problems)}, func() { printList(out, kept, problems) })
+			return emit(tsj, problems)
 		},
 	}
 	c.Flags().BoolVar(&all, "all", false, "include archived tickets")
@@ -289,9 +392,43 @@ func printList(out io.Writer, ts []board.Ticket, problems []board.Problem) {
 }
 
 func (o *filesOpts) showCmd() *cobra.Command {
-	return o.editCmd("show SLUG", "Print one ticket", 1, func(s *board.Store, args []string) (board.Ticket, error) {
-		return s.Get(args[0])
-	})
+	return &cobra.Command{
+		Use:   "show SLUG",
+		Short: "Print one ticket",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			s, missing, err := o.localBoard()
+			if err == nil {
+				t, err := s.Get(args[0])
+				if err != nil {
+					return err
+				}
+				ts := []ticketJSON{{Slug: t.Slug, Ticket: t}}
+				if o.asJSON {
+					o.annotateTickets(ctx, ts)
+				}
+				return emitTicketValue(cmd.OutOrStdout(), o.asJSON, ts[0])
+			}
+			if !missing {
+				return err
+			}
+			c, id, ok := o.serverBoard(ctx)
+			if !ok {
+				return err
+			}
+			raw, err := c.GetFileTicket(ctx, id, args[0])
+			if err != nil {
+				return err
+			}
+			var tj ticketJSON
+			if err := json.Unmarshal(raw, &tj); err != nil {
+				return fmt.Errorf("the server's reply: %w", err)
+			}
+			tj.Ticket.Slug = tj.Slug
+			return emitTicketValue(cmd.OutOrStdout(), o.asJSON, tj)
+		},
+	}
 }
 
 func (o *filesOpts) newCmd() *cobra.Command {

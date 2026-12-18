@@ -360,6 +360,70 @@ func TestEditsWhileStoppedWinOnStart(t *testing.T) {
 	})
 }
 
+// Deleting a piece of the mirror, or the whole .board directory, must never
+// read as deleting tickets from the database: the server re-exports the
+// missing files from the database.
+func TestDeletedMirrorIsReExportedFromDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove string
+	}{
+		{"tickets dir", filepath.Join(board.Dir, "tickets")},
+		{"board.json", filepath.Join(board.Dir, "board.json")},
+		{"whole .board dir", board.Dir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.newTicket("First", "first", "Backlog")
+			f.newTicket("Second", "second", "Doing")
+			f.start()
+			fs := f.files()
+			f.eventually("both ticket files", func() bool {
+				_, errA := fs.Get("first")
+				_, errB := fs.Get("second")
+				return errA == nil && errB == nil
+			})
+
+			if err := os.RemoveAll(filepath.Join(f.root, tc.remove)); err != nil {
+				t.Fatal(err)
+			}
+
+			var restored *board.Store
+			f.eventually("board.json and both ticket files restored", func() bool {
+				var err error
+				restored, err = board.Open(f.root)
+				if err != nil {
+					return false
+				}
+				_, errA := restored.Get("first")
+				_, errB := restored.Get("second")
+				return errA == nil && errB == nil
+			})
+			for _, slug := range []string{"first", "second"} {
+				if _, ok := f.dbTicket(slug); !ok {
+					t.Errorf("%s disappeared from the database", slug)
+				}
+			}
+			cols, err := f.db.ListColumns(context.Background(), f.board.ID)
+			if err != nil || len(cols) != 5 {
+				t.Errorf("columns = %d, %v; want 5", len(cols), err)
+			}
+			// The recreated mirror is still watched: a later file edit syncs.
+			time.Sleep(100 * time.Millisecond)
+			if _, err := restored.Update("first", "director", func(t *board.Ticket) error {
+				t.Title = "Edited after restore"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.eventually("the edit after restore in the database", func() bool {
+				tk, ok := f.dbTicket("first")
+				return ok && tk.Title == "Edited after restore"
+			})
+		})
+	}
+}
+
 func TestBrokenFileLeavesItsTicketAlone(t *testing.T) {
 	f := newFixture(t)
 	f.newTicket("Fragile", "fragile", "Backlog")

@@ -83,6 +83,9 @@ type fileBoard struct {
 	// one side lacks can be told apart as added on the other or removed
 	// from this one.
 	cols []string
+	// known is the last valid board.json's metadata, so a board.json deleted
+	// while the server runs can be re-exported with its lanes and settings.
+	known *board.Board
 
 	dirty  bool // synced since the last commit
 	lastWr time.Time
@@ -305,28 +308,20 @@ func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
 	return nil
 }
 
-// adopt opens a board's files, first writing them from the database if the
-// board has none.
+// adopt opens a board's files, first writing whatever is missing from the
+// database.
 func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoard, error) {
-	fs, err := board.Open(root)
-	fresh := errors.Is(err, board.ErrNoBoard)
-	if fresh {
-		cols, err := s.db.ListColumns(ctx, b.ID)
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, 0, len(cols))
-		for _, c := range cols {
-			names = append(names, c.Name)
-		}
-		if fs, err = board.Init(root, board.Board{Name: b.Name, Columns: names}); err != nil {
-			return nil, err
-		}
-		log.Printf("filesync: board %s: wrote %s", b.Slug, filepath.Join(root, board.Dir))
-	} else if err != nil {
+	fs, fresh, err := ensureMirror(ctx, s.db, b, root, nil)
+	if err != nil {
 		return nil, err
 	}
+	if fresh {
+		log.Printf("filesync: board %s: wrote %s", b.Slug, filepath.Join(root, board.Dir))
+	}
 	fb := &fileBoard{id: b.ID, store: fs}
+	if fbBoard, err := fs.Board(); err == nil {
+		fb.known = &fbBoard
+	}
 	s.report(fb) // remember what's there, so only later activity is reported
 	// Like the tickets, the columns start as the database's, so a column
 	// taken out of board.json while the server was down is removed.
@@ -426,6 +421,9 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 		return nil
 	}
 
+	if err := s.ensureFiles(ctx, fb); err != nil {
+		return err
+	}
 	if err := s.syncColumns(ctx, fb); err != nil {
 		return err
 	}
@@ -569,6 +567,42 @@ func (s *Syncer) report(fb *fileBoard) {
 		}
 	}
 	fb.seen = seen
+}
+
+// ensureFiles re-exports any missing part of a board's mirror from the
+// database before a sync. A missing board.json or tickets/ is never read as a
+// deletion: restoring tickets/ clears the snapshot so every database ticket is
+// written back out. The caller holds fb.mu.
+// See REGRESSIONS.md: "A missing `.board/` mirror is not a deletion"
+func (s *Syncer) ensureFiles(ctx context.Context, fb *fileBoard) error {
+	missing, err := board.Missing(fb.store.Root())
+	if err != nil {
+		return err
+	}
+	if !missing {
+		if b, err := fb.store.Board(); err == nil {
+			fb.known = &b
+		}
+		return nil
+	}
+	b, err := s.db.GetBoard(ctx, fb.id)
+	if err != nil {
+		return err
+	}
+	fs, rebuiltTickets, err := ensureMirror(ctx, s.db, b, fb.store.Root(), fb.known)
+	if err != nil {
+		return err
+	}
+	fb.store = fs
+	if rebuiltTickets {
+		fb.snap = map[string]state{}
+		fb.order = map[string][]string{}
+	}
+	if fbBoard, err := fs.Board(); err == nil {
+		fb.known = &fbBoard
+	}
+	fb.dirty = true
+	return nil
 }
 
 // syncColumns makes both sides have the same columns. A column only

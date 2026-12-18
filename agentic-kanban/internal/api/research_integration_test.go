@@ -120,17 +120,15 @@ func TestResearchListAndFetch(t *testing.T) {
 func TestResearchEmptyAndNonFileBoard(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Research Empty")
-	// No .board/ files at all: same 404 as the other file routes.
-	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/research", b.ID)), http.StatusNotFound)
-	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/research/any", b.ID)), http.StatusNotFound)
-
-	e.initBoardFiles("Research Empty", nil)
+	// No .board/ files at all: the server restores the mirror from the
+	// database, so there is an empty set of reports.
 	resp := e.get(fmt.Sprintf("/api/boards/%d/research", b.ID))
 	assertStatus(t, resp, http.StatusOK)
 	list := decodeJSON[[]map[string]any](t, resp)
 	if len(list) != 0 {
 		t.Fatalf("list = %v; want []", list)
 	}
+	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/research/any", b.ID)), http.StatusNotFound)
 }
 
 func TestResearchRejectsInvalidSlugs(t *testing.T) {

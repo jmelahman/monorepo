@@ -622,7 +622,7 @@ Outside a session, and for `files new`, `move`, `ask` and pinned notes too, they
 kanban files init --name <name> [--columns a,b,c] [--lanes a,b]
 ```
 
-Creates `.board/board.json` in the current directory, or in `--root`.
+Creates `.board/board.json` in the current directory, or in `--root`. If the directory belongs to a board already stored on the server, `files init` refuses and restores the missing mirror from the database instead of creating an empty board.
 
 | Flag        | Default                                  | Description |
 | ----------- | ---------------------------------------- | ----------- |
@@ -632,7 +632,7 @@ Creates `.board/board.json` in the current directory, or in `--root`.
 
 ### `files list`
 
-Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an open question `[needs you]`. Ticket files that don't parse or validate are listed as `BROKEN`, with the reason.
+Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an open question `[needs you]`. Ticket files that don't parse or validate are listed as `BROKEN`, with the reason. If the local `.board/` mirror is missing and the server board is known from the session environment, the server restores it from the database and `list` reads that.
 
 | Flag       | Default | Description |
 | ---------- | ------- | ----------- |
@@ -643,7 +643,7 @@ Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an
 
 ### `files show <slug>`
 
-Prints one ticket.
+Prints one ticket. Like `files list`, it reads the server board and restores a missing `.board/` mirror from the database when needed.
 
 ### `files new <title>`
 

@@ -65,6 +65,24 @@ func Open(root string) (*Store, error) {
 	return s, nil
 }
 
+// Missing reports whether board.json or the tickets directory is absent under
+// root. A caller with a database board can use it to re-export a deleted
+// mirror instead of treating it as an empty board.
+func Missing(root string) (bool, error) {
+	for _, path := range []string{
+		filepath.Join(root, Dir, "board.json"),
+		filepath.Join(root, Dir, "tickets"),
+	} {
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return true, nil
+			}
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // Root is the project root the store was opened on.
 func (s *Store) Root() string { return s.root }
 

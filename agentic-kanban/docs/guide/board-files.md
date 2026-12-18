@@ -16,6 +16,8 @@ A board whose repo is set keeps its tickets in the repo as well as in the server
 
 The project root is the repo, or the board's [project directory](/guide/monorepos) in a monorepo. `kanban files init` creates `.board/`, and the server writes it for a repo board that has none when it starts.
 
+The database is the durable copy and `.board/` is a mirror: safe for directors and agents to read and edit, but never the only place a ticket lives. If `board.json`, `tickets/` or the whole `.board/` directory goes missing, such as after a `git clean` of the gitignored folder, the server re-exports the missing pieces from the database instead of treating them as deletions; no ticket, column or lane is removed. `kanban files list` and `kanban files show` recover or read from the database through the server when the local mirror is missing, and `kanban files init` refuses to replace an existing database board with an empty one.
+
 ## Editing the files
 
 [`kanban files`](/reference/cli#files) edits them without a server: it takes a lock on `.board/.lock` so the server and the CLI never interleave half-written changes, validates each edit and records it in the ticket's history. You can also edit the files by hand. Each file is written whole, so an editor's save is fine.

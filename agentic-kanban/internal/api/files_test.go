@@ -101,7 +101,13 @@ func TestFileTicketResponseIDIsNotPersisted(t *testing.T) {
 func TestInboxBoardWithoutFiles(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("NoFiles")
-	assertStatus(t, e.get(fmt.Sprintf("/api/boards/%d/inbox", b.ID)), http.StatusNotFound)
+	// A repo board whose .board/ is missing gets its mirror restored from the
+	// database, so it has an empty inbox rather than a 404.
+	resp := e.get(fmt.Sprintf("/api/boards/%d/inbox", b.ID))
+	assertStatus(t, resp, http.StatusOK)
+	if got := decodeJSON[[]map[string]any](t, resp); len(got) != 0 {
+		t.Fatalf("inbox = %v, want []", got)
+	}
 }
 
 func TestGetFileTicketAttachmentsAndPinnedNotes(t *testing.T) {
