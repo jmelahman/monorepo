@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,14 @@ func GitCommit(ctx context.Context, root string) error {
 		}
 		return out.String(), nil
 	}
+	// Research reports are part of the board's git history even when the
+	// repository ignores .board/ (the monorepo ignores all board state).
+	researchDir := filepath.Join(board.Dir, "research")
+	if info, statErr := os.Stat(filepath.Join(root, researchDir)); statErr == nil && info.IsDir() {
+		if _, err := git("add", "-f", "--", researchDir); err != nil {
+			return err
+		}
+	}
 	status, err := git("status", "--porcelain", "--", board.Dir)
 	if err != nil || strings.TrimSpace(status) == "" {
 		return err
@@ -35,8 +44,24 @@ func GitCommit(ctx context.Context, root string) error {
 	if rel, err := filepath.Rel(strings.TrimSpace(top), root); err == nil && rel != "." {
 		subject = fmt.Sprintf("chore(%s): update the board", filepath.Base(rel))
 	}
-	if _, err := git("add", "--", board.Dir); err != nil {
+	tracked, err := git("ls-files", "--", board.Dir)
+	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(tracked) != "" {
+		if _, err := git("add", "--update", "--", board.Dir); err != nil {
+			return err
+		}
+	}
+	untracked, err := git("ls-files", "--others", "--exclude-standard", "--", board.Dir)
+	if err != nil {
+		return err
+	}
+	if paths := strings.Fields(untracked); len(paths) > 0 {
+		args := append([]string{"add", "--"}, paths...)
+		if _, err := git(args...); err != nil {
+			return err
+		}
 	}
 	_, err = git("commit", "-q", "-m", subject, "--", board.Dir)
 	return err

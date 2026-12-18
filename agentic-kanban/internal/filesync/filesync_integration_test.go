@@ -433,6 +433,56 @@ func TestGitCommitRecordsOnlyTheBoard(t *testing.T) {
 	}
 }
 
+func TestGitCommitIncludesIgnoredResearchReports(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "test@example.com")
+	git("config", "commit.gpgsign", "false")
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".board/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-q", "-m", "root")
+	fs, err := board.Init(root, board.Board{Name: "Game", Columns: []string{"Backlog"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: "One"}, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	researchDir := filepath.Join(root, board.Dir, "research")
+	if err := os.MkdirAll(researchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(researchDir, "renderer.md"), []byte("# Renderer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+
+	if err := GitCommit(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	files := git("show", "--name-only", "--format=")
+	if !strings.Contains(files, ".board/research/renderer.md") {
+		t.Errorf("committed %q; want the ignored research report included", files)
+	}
+	if strings.Contains(files, "board.json") || strings.Contains(files, "tickets/") {
+		t.Errorf("committed %q; want only research reports from ignored board state", files)
+	}
+}
+
 func historyKinds(t board.Ticket) []string {
 	out := make([]string, 0, len(t.History))
 	for _, e := range t.History {

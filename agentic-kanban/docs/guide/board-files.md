@@ -8,7 +8,9 @@ A board whose repo is set keeps its tickets in the repo as well as in the server
 ├── director.md           the director's brief (optional, see Director)
 ├── scout.md              a staff agent's brief (optional, see Staff agents)
 ├── sre.md                the SRE staff agent's brief (optional, see Staff agents)
+├── researcher.md         the researcher staff agent's brief (optional, see Staff agents)
 ├── tickets/<slug>.json   one file per ticket, named by its slug
+├── research/<slug>.md    research reports (optional, see Staff agents)
 └── labs/<name>.json      lab definitions (optional)
 ```
 
