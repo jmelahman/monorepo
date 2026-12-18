@@ -4,9 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -433,4 +437,156 @@ func TestInsightsEndpointValidationAndBoardScope(t *testing.T) {
 	if got.Window.Hours != 6 || got.Window.BoardID != b.ID {
 		t.Errorf("window = %+v", got.Window)
 	}
+}
+
+func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Efficiency")
+	fs, err := board.Init(e.repoPath, board.Board{
+		Name:    "Efficiency",
+		Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+
+	slug := map[string]string{}
+	createTicket := func(title string, doneAt time.Time, readyWait, workDur, reviewDur time.Duration, noteTexts []string) {
+		t.Helper()
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		readyAt := doneAt.Add(-(readyWait + workDur + reviewDur))
+		doingAt := readyAt.Add(readyWait)
+		reviewAt := doingAt.Add(workDur)
+		notes := make([]board.Note, 0, len(noteTexts)+1)
+		for i, text := range noteTexts {
+			notes = append(notes, board.Note{
+				At:     doneAt.Add(-time.Duration(len(noteTexts)-i) * time.Minute),
+				Author: "kanban",
+				Text:   text,
+			})
+		}
+		notes = append(notes, board.Note{
+			At:     doneAt.Add(time.Second),
+			Author: "director",
+			Text:   "Landed branch onto master (abcdef123456)",
+		})
+		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+			t.History = []board.Event{
+				{At: readyAt, Actor: "director", Kind: board.EventCreated, To: "Ready"},
+				{At: doingAt, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Doing"},
+				{At: reviewAt, Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Review"},
+				{At: doneAt, Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+			}
+			t.Notes = notes
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		slug[title] = tk.Slug
+	}
+
+	// Current 7-day cohort: 10 landed tickets with known review outcomes.
+	createTicket("cur-timeout", at(-24*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
+		"Auto-review (round 1): error — reviewer timed out after 10m",
+		"Auto-review (round 1): LGTM — answered on retry",
+	})
+	createTicket("cur-changes", at(-26*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
+		"Auto-review (round 1): CHANGES NEEDED — fix the edge case",
+		"Auto-review (round 2): LGTM",
+	})
+	createTicket("cur-first", at(-28*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
+		"Auto-review (round 1): LGTM",
+	})
+	createTicket("cur-noreview", at(-30*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, nil)
+	for i := range 6 {
+		createTicket(fmt.Sprintf("cur-extra-%d", i), at(time.Duration(-32-2*i)*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
+			"Auto-review (round 1): LGTM",
+		})
+	}
+
+	// Previous 28-day baseline: 10 landed tickets, all first-pass LGTM with a
+	// shorter review-to-done latency.
+	for i := range 10 {
+		createTicket(fmt.Sprintf("base-%d", i), at(time.Duration(-10*24-2*i)*time.Hour), time.Hour, 2*time.Hour, time.Hour, []string{
+			"Auto-review (round 1): LGTM",
+		})
+	}
+
+	resp := e.get("/api/insights?hours=168&board_id=" + strconv.FormatInt(b.ID, 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	eff := got.Efficiency
+	if eff.LandedTickets != 10 || eff.TimeoutTickets != 1 || eff.ChangesNeededTickets != 1 ||
+		eff.FirstPassLGTMTickets != 8 || eff.Rounds != 10 {
+		t.Fatalf("efficiency counts = %+v, want landed=10 timeout=1 changes=1 first-pass=8 rounds=10", eff)
+	}
+	near := func(name string, p *float64, want float64) {
+		t.Helper()
+		if p == nil {
+			t.Errorf("%s = nil, want %v", name, want)
+			return
+		}
+		if math.Abs(*p-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, *p, want)
+		}
+	}
+	near("timeout_rate", eff.TimeoutRate, 0.1)
+	near("changes_needed_rate", eff.ChangesNeededRate, 0.1)
+	near("first_pass_lgtm_rate", eff.FirstPassLGTMRate, 0.8)
+	near("rounds_per_ticket", eff.RoundsPerTicket, 1.0)
+	near("median_ready_to_doing_seconds", eff.MedianReadyToDoingSeconds, 3600)
+	near("median_doing_to_review_seconds", eff.MedianDoingToReviewSeconds, 7200)
+	near("median_review_to_done_seconds", eff.MedianReviewToDoneSeconds, 10800)
+	if eff.ReadyToDoingTickets != 10 || eff.DoingToReviewTickets != 10 || eff.ReviewToDoneTickets != 10 {
+		t.Errorf("latency denominators = %d/%d/%d, want 10/10/10",
+			eff.ReadyToDoingTickets, eff.DoingToReviewTickets, eff.ReviewToDoneTickets)
+	}
+
+	if len(eff.Exceptions) != 4 {
+		t.Fatalf("exceptions = %+v, want 4", eff.Exceptions)
+	}
+	allCurrentSlugs := make([]string, 0, 10)
+	for _, title := range []string{"cur-changes", "cur-extra-0", "cur-extra-1", "cur-extra-2", "cur-extra-3", "cur-extra-4", "cur-extra-5", "cur-first", "cur-noreview", "cur-timeout"} {
+		allCurrentSlugs = append(allCurrentSlugs, slug[title])
+	}
+	sort.Strings(allCurrentSlugs)
+
+	byMetric := map[string]api.InsightsEfficiencyException{}
+	for _, ex := range eff.Exceptions {
+		byMetric[ex.Metric] = ex
+	}
+	checkException := func(metric string, cur, base float64, slugs []string) {
+		t.Helper()
+		ex, ok := byMetric[metric]
+		if !ok {
+			t.Fatalf("missing exception %q in %+v", metric, eff.Exceptions)
+		}
+		if math.Abs(ex.Current-cur) > 1e-9 || math.Abs(ex.Baseline-base) > 1e-9 ||
+			math.Abs(ex.Delta-(cur-base)) > 1e-9 {
+			t.Errorf("%s = current %v baseline %v delta %v, want %v/%v/%v",
+				metric, ex.Current, ex.Baseline, ex.Delta, cur, base, cur-base)
+		}
+		if ex.CurrentN != 10 || ex.BaselineN != 10 {
+			t.Errorf("%s n = %d/%d, want 10/10", metric, ex.CurrentN, ex.BaselineN)
+		}
+		if !reflect.DeepEqual(ex.TicketSlugs, slugs) {
+			t.Errorf("%s ticket_slugs = %v, want %v", metric, ex.TicketSlugs, slugs)
+		}
+	}
+	checkException("timeout_rate", 0.1, 0, []string{slug["cur-timeout"]})
+	checkException("changes_needed_rate", 0.1, 0, []string{slug["cur-changes"]})
+	checkException("first_pass_lgtm_rate", 0.8, 1.0, []string{slug["cur-changes"]})
+	checkException("review_to_done_seconds", 10800, 3600, allCurrentSlugs)
 }

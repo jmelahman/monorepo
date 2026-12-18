@@ -1227,6 +1227,60 @@ pub struct InsightsQuality {
     pub review_notes: i64,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsEfficiencyException {
+    #[serde(default)]
+    pub metric: String,
+    #[serde(default)]
+    pub current: f64,
+    #[serde(default)]
+    pub baseline: f64,
+    #[serde(default)]
+    pub delta: f64,
+    #[serde(default)]
+    pub current_n: i64,
+    #[serde(default)]
+    pub baseline_n: i64,
+    #[serde(default)]
+    pub ticket_slugs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsEfficiency {
+    #[serde(default)]
+    pub landed_tickets: i64,
+    #[serde(default)]
+    pub timeout_tickets: i64,
+    #[serde(default)]
+    pub timeout_rate: Option<f64>,
+    #[serde(default)]
+    pub changes_needed_tickets: i64,
+    #[serde(default)]
+    pub changes_needed_rate: Option<f64>,
+    #[serde(default)]
+    pub first_pass_lgtm_tickets: i64,
+    #[serde(default)]
+    pub first_pass_lgtm_rate: Option<f64>,
+    #[serde(default)]
+    pub rounds: i64,
+    #[serde(default)]
+    pub rounds_per_ticket: Option<f64>,
+    #[serde(default)]
+    pub median_ready_to_doing_seconds: Option<f64>,
+    #[serde(default)]
+    pub ready_to_doing_tickets: i64,
+    #[serde(default)]
+    pub median_doing_to_review_seconds: Option<f64>,
+    #[serde(default)]
+    pub doing_to_review_tickets: i64,
+    #[serde(default)]
+    pub median_review_to_done_seconds: Option<f64>,
+    #[serde(default)]
+    pub review_to_done_tickets: i64,
+    #[serde(default)]
+    pub exceptions: Vec<InsightsEfficiencyException>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct InsightsHarnessWorkforce {
     #[serde(default)]
@@ -1300,6 +1354,8 @@ pub struct InsightsResponse {
     pub spend: InsightsSpend,
     #[serde(default)]
     pub quality_loop: InsightsQuality,
+    #[serde(default)]
+    pub efficiency: InsightsEfficiency,
     #[serde(default)]
     pub workforce: InsightsWorkforce,
     #[serde(default)]
@@ -3022,6 +3078,21 @@ mod tests {
                 "quality_loop": {"auto_review_rounds": 7, "auto_review_lgtm": 4,
                                  "auto_review_changes_needed": 2, "auto_review_errors": 1,
                                  "auto_review_max_round": 3, "review_notes": 5},
+                "efficiency": {"landed_tickets": 10, "timeout_tickets": 1,
+                               "timeout_rate": 0.1, "changes_needed_tickets": 1,
+                               "changes_needed_rate": 0.1, "first_pass_lgtm_tickets": 8,
+                               "first_pass_lgtm_rate": 0.8, "rounds": 10,
+                               "rounds_per_ticket": 1.0,
+                               "median_ready_to_doing_seconds": 3600,
+                               "ready_to_doing_tickets": 10,
+                               "median_doing_to_review_seconds": 7200,
+                               "doing_to_review_tickets": 10,
+                               "median_review_to_done_seconds": 10800,
+                               "review_to_done_tickets": 10,
+                               "exceptions": [{"metric": "timeout_rate", "current": 0.1,
+                                               "baseline": 0.0, "delta": 0.1,
+                                               "current_n": 10, "baseline_n": 10,
+                                               "ticket_slugs": ["cur-timeout"]}]},
                 "workforce": {"worker_seconds": 8100, "worker_hours": 2.25,
                               "worker_seconds_per_day": {"2026-12-16": 3600, "2026-12-17": 4500},
                               "sessions_started": 8, "sessions_stopped": 6,
@@ -3063,6 +3134,20 @@ mod tests {
         assert_eq!(opencode.summary_text(), "$0.42 · 1.1k tokens");
         assert_eq!(insights.quality_loop.auto_review_max_round, 3);
         assert_eq!(insights.quality_loop.review_notes, 5);
+        assert_eq!(insights.efficiency.landed_tickets, 10);
+        assert_eq!(insights.efficiency.timeout_tickets, 1);
+        assert_eq!(insights.efficiency.timeout_rate, Some(0.1));
+        assert_eq!(insights.efficiency.first_pass_lgtm_rate, Some(0.8));
+        assert_eq!(
+            insights.efficiency.median_review_to_done_seconds,
+            Some(10800.0)
+        );
+        assert_eq!(insights.efficiency.review_to_done_tickets, 10);
+        assert_eq!(insights.efficiency.exceptions.len(), 1);
+        assert_eq!(
+            insights.efficiency.exceptions[0].ticket_slugs,
+            vec!["cur-timeout".to_string()]
+        );
         assert_eq!(insights.workforce.worker_seconds, 8100);
         assert_eq!(
             insights.workforce.worker_seconds_per_day["2026-12-17"],
@@ -3095,6 +3180,9 @@ mod tests {
         assert!(sparse.throughput.done_tickets_per_day.is_empty());
         assert_eq!(sparse.spend.harnesses.len(), 0);
         assert_eq!(sparse.quality_loop.auto_review_rounds, 0);
+        assert_eq!(sparse.efficiency.landed_tickets, 0);
+        assert_eq!(sparse.efficiency.timeout_rate, None);
+        assert!(sparse.efficiency.exceptions.is_empty());
         assert_eq!(sparse.workforce.worker_seconds, 0);
         assert!(sparse.workforce.worker_seconds_per_day.is_empty());
         assert_eq!(sparse.reliability.error_tickets_filed, 0);

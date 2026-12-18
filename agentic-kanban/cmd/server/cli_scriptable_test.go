@@ -40,7 +40,7 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 				http.Error(w, "bad query: "+r.URL.RawQuery, http.StatusBadRequest)
 				return
 			}
-			fmt.Fprint(w, `{"generated_at":"2026-12-17T12:00:00Z","window":{"hours":24,"since":"2026-12-16T12:00:00Z","until":"2026-12-17T12:00:00Z","board_id":7},"throughput":{"done_tickets":2,"done_per_hour":0.083,"landed_commits":3,"landed_commits_per_day":{"2026-12-17":3}},"spend":{"window_days":1,"harnesses":[{"id":"claude","label":"Claude Code","percent_only":true,"weekly_percent":80}]},"quality_loop":{"auto_review_lgtm":1,"auto_review_changes_needed":1,"auto_review_rounds":3,"review_notes":2},"workforce":{"worker_seconds":3600,"worker_hours":1,"sessions_started":1,"sessions_stopped":0,"harnesses":[]},"reliability":{"error_tickets_filed":2,"error_tickets_closed_as_noise":1}}`)
+			fmt.Fprint(w, `{"generated_at":"2026-12-17T12:00:00Z","window":{"hours":24,"since":"2026-12-16T12:00:00Z","until":"2026-12-17T12:00:00Z","board_id":7},"throughput":{"done_tickets":2,"done_per_hour":0.083,"landed_commits":3,"landed_commits_per_day":{"2026-12-17":3}},"spend":{"window_days":1,"harnesses":[{"id":"claude","label":"Claude Code","percent_only":true,"weekly_percent":80}]},"quality_loop":{"auto_review_lgtm":1,"auto_review_changes_needed":1,"auto_review_rounds":3,"review_notes":2},"efficiency":{"landed_tickets":10,"timeout_tickets":1,"timeout_rate":0.1,"changes_needed_tickets":1,"changes_needed_rate":0.1,"first_pass_lgtm_tickets":8,"first_pass_lgtm_rate":0.8,"rounds":10,"rounds_per_ticket":1.0,"median_ready_to_doing_seconds":3600,"ready_to_doing_tickets":10,"median_doing_to_review_seconds":7200,"doing_to_review_tickets":10,"median_review_to_done_seconds":10800,"review_to_done_tickets":10,"exceptions":[{"metric":"timeout_rate","current":0.1,"baseline":0,"delta":0.1,"current_n":10,"baseline_n":10,"ticket_slugs":["cur-timeout"]}]},"workforce":{"worker_seconds":3600,"worker_hours":1,"sessions_started":1,"sessions_stopped":0,"harnesses":[]},"reliability":{"error_tickets_filed":2,"error_tickets_closed_as_noise":1}}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs":
 			fmt.Fprint(w, `[{"id":42,"board_id":7,"command":"go test ./...","state":"running","log_path":"/tmp/j.log"}]`)
 		default:
@@ -101,7 +101,7 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"Tickets done", "2 (0.08/hour)", "Landed commits", "Auto-review", "Worker-hours", "Reliability", "percent-only"} {
+		for _, want := range []string{"Tickets done", "2 (0.08/hour)", "Landed commits", "Auto-review", "Review timeout", "10.0% (1/10)", "Exception timeout_rate", "cur-timeout", "Worker-hours", "Reliability", "percent-only"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("human report missing %q:\n%s", want, out)
 			}

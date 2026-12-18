@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -72,6 +73,42 @@ type InsightsQuality struct {
 	ReviewNotes             int `json:"review_notes"`
 }
 
+// InsightsEfficiency is the review-loop efficiency section of GET /api/insights.
+// Rates and medians are per landed ticket in the report window, with their
+// denominators alongside them. A review timeout is reported separately and
+// does not count as rework or as a completed review round.
+type InsightsEfficiency struct {
+	LandedTickets              int                           `json:"landed_tickets"`
+	TimeoutTickets             int                           `json:"timeout_tickets"`
+	TimeoutRate                *float64                      `json:"timeout_rate,omitempty"`
+	ChangesNeededTickets       int                           `json:"changes_needed_tickets"`
+	ChangesNeededRate          *float64                      `json:"changes_needed_rate,omitempty"`
+	FirstPassLGTMTickets       int                           `json:"first_pass_lgtm_tickets"`
+	FirstPassLGTMRate          *float64                      `json:"first_pass_lgtm_rate,omitempty"`
+	Rounds                     int                           `json:"rounds"`
+	RoundsPerTicket            *float64                      `json:"rounds_per_ticket,omitempty"`
+	MedianReadyToDoingSeconds  *float64                      `json:"median_ready_to_doing_seconds,omitempty"`
+	ReadyToDoingTickets        int                           `json:"ready_to_doing_tickets"`
+	MedianDoingToReviewSeconds *float64                      `json:"median_doing_to_review_seconds,omitempty"`
+	DoingToReviewTickets       int                           `json:"doing_to_review_tickets"`
+	MedianReviewToDoneSeconds  *float64                      `json:"median_review_to_done_seconds,omitempty"`
+	ReviewToDoneTickets        int                           `json:"review_to_done_tickets"`
+	Exceptions                 []InsightsEfficiencyException `json:"exceptions"`
+}
+
+// InsightsEfficiencyException is one metric whose current 7-day value differs
+// significantly from its previous 28-day baseline. TicketSlugs drills down into
+// the current-window tickets behind the current measurement.
+type InsightsEfficiencyException struct {
+	Metric      string   `json:"metric"`
+	Current     float64  `json:"current"`
+	Baseline    float64  `json:"baseline"`
+	Delta       float64  `json:"delta"`
+	CurrentN    int      `json:"current_n"`
+	BaselineN   int      `json:"baseline_n"`
+	TicketSlugs []string `json:"ticket_slugs"`
+}
+
 // InsightsHarnessWorkforce is one harness's current running workers vs cap.
 type InsightsHarnessWorkforce struct {
 	ID    string `json:"id"`
@@ -105,6 +142,7 @@ type InsightsResponse struct {
 	Throughput  InsightsThroughput  `json:"throughput"`
 	Spend       InsightsSpend       `json:"spend"`
 	QualityLoop InsightsQuality     `json:"quality_loop"`
+	Efficiency  InsightsEfficiency  `json:"efficiency"`
 	Workforce   InsightsWorkforce   `json:"workforce"`
 	Reliability InsightsReliability `json:"reliability"`
 }
@@ -182,6 +220,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 			WindowDays: (hours + 23) / 24,
 			Harnesses:  []InsightsHarnessSpend{},
 		},
+		Efficiency: InsightsEfficiency{
+			Exceptions: []InsightsEfficiencyException{},
+		},
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},
 			Harnesses:           []InsightsHarnessWorkforce{},
@@ -207,6 +248,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 
 	aggregateThroughput(&resp, files, hours, since, now)
 	aggregateQuality(&resp, files, since, now)
+	aggregateEfficiency(&resp, files, since, now)
 
 	if err := h.aggregateWorkforce(ctx, &resp, boards, since, now); err != nil {
 		return InsightsResponse{}, err
@@ -219,11 +261,12 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 }
 
 var (
-	landedBulletRE = regexp.MustCompile(`(?m)^\s*-\s*([0-9a-fA-F]{7,40})\b`)
-	landedParenRE  = regexp.MustCompile(`\(([0-9a-fA-F]{7,40})\)`)
-	landedAnySHARe = regexp.MustCompile(`\b([0-9a-fA-F]{7,40})\b`)
-	autoReviewRE   = regexp.MustCompile(`(?i)^Auto-review \(round (\d+)\):\s*(LGTM|CHANGES NEEDED|error)\b`)
-	noiseLineRE    = regexp.MustCompile(`(?im)^\s*Noise:`)
+	landedBulletRE  = regexp.MustCompile(`(?m)^\s*-\s*([0-9a-fA-F]{7,40})\b`)
+	landedParenRE   = regexp.MustCompile(`\(([0-9a-fA-F]{7,40})\)`)
+	landedAnySHARe  = regexp.MustCompile(`\b([0-9a-fA-F]{7,40})\b`)
+	autoReviewRE    = regexp.MustCompile(`(?i)^Auto-review \(round (\d+)\):\s*(LGTM|CHANGES NEEDED|error)\b`)
+	reviewTimeoutRE = regexp.MustCompile(`(?i)\btimed out\b`)
+	noiseLineRE     = regexp.MustCompile(`(?im)^\s*Noise:`)
 )
 
 func inWindow(t, since, now time.Time) bool {
@@ -372,6 +415,328 @@ func aggregateQuality(resp *InsightsResponse, files []insightsFileBoard, since, 
 			}
 		}
 	}
+}
+
+type autoReviewNote struct {
+	outcome string
+	timeout bool
+}
+
+func parseAutoReviewNote(text string) (autoReviewNote, bool) {
+	m := autoReviewRE.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return autoReviewNote{}, false
+	}
+	outcome := strings.ToUpper(strings.Join(strings.Fields(m[2]), " "))
+	return autoReviewNote{
+		outcome: outcome,
+		timeout: outcome == "ERROR" && reviewTimeoutRE.MatchString(text),
+	}, true
+}
+
+type efficiencyTicket struct {
+	slug             string
+	timeout          bool
+	changesNeeded    bool
+	firstPassLGTM    bool
+	reviewed         bool
+	rounds           int
+	readyToDoing     time.Duration
+	hasReadyToDoing  bool
+	doingToReview    time.Duration
+	hasDoingToReview bool
+	reviewToDone     time.Duration
+	hasReviewToDone  bool
+}
+
+// latestLandingTime returns the most recent landing note at or before until.
+func latestLandingTime(notes []board.Note, until time.Time) (time.Time, bool) {
+	var latest time.Time
+	ok := false
+	for _, n := range notes {
+		if !isLandedNote(n.Text) || len(parseLandedCommits(n.Text)) == 0 || n.At.After(until) {
+			continue
+		}
+		if !ok || n.At.After(latest) {
+			latest = n.At
+			ok = true
+		}
+	}
+	return latest, ok
+}
+
+func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landedAt time.Time) {
+	events := append([]board.Event(nil), history...)
+	slices.SortFunc(events, func(a, b board.Event) int { return a.At.Compare(b.At) })
+	var lastReady, lastDoing, lastReview time.Time
+	hasReady, hasDoing, hasReview := false, false, false
+	for _, ev := range events {
+		if ev.At.After(landedAt) {
+			break
+		}
+		if ev.Kind != board.EventMoved && ev.Kind != board.EventCreated {
+			continue
+		}
+		switch {
+		case strings.EqualFold(ev.To, "Ready"):
+			lastReady, hasReady = ev.At, true
+		case strings.EqualFold(ev.To, "Doing"):
+			if hasReady && !et.hasReadyToDoing && !ev.At.Before(lastReady) {
+				et.readyToDoing, et.hasReadyToDoing = ev.At.Sub(lastReady), true
+			}
+			lastDoing, hasDoing = ev.At, true
+		case strings.EqualFold(ev.To, "Review"):
+			if hasDoing && !et.hasDoingToReview && !ev.At.Before(lastDoing) {
+				et.doingToReview, et.hasDoingToReview = ev.At.Sub(lastDoing), true
+			}
+			lastReview, hasReview = ev.At, true
+		case strings.EqualFold(ev.To, "Done"):
+			if hasReview && !ev.At.Before(lastReview) {
+				et.reviewToDone, et.hasReviewToDone = ev.At.Sub(lastReview), true
+			}
+		}
+	}
+}
+
+// efficiencyCohort collects the landed tickets in [since, until]. A ticket's
+// landing note places it in the cohort; its review-loop and latency metrics
+// come from notes and history up to that landing.
+func efficiencyCohort(files []insightsFileBoard, since, until time.Time) []efficiencyTicket {
+	var out []efficiencyTicket
+	for _, fb := range files {
+		for _, t := range fb.tickets {
+			landedAt, ok := latestLandingTime(t.Notes, until)
+			if !ok || landedAt.Before(since) {
+				continue
+			}
+			et := efficiencyTicket{slug: t.Slug}
+			notes := append([]board.Note(nil), t.Notes...)
+			slices.SortFunc(notes, func(a, b board.Note) int { return a.At.Compare(b.At) })
+			firstCompleted := false
+			for _, n := range notes {
+				if n.At.After(landedAt) {
+					break
+				}
+				ar, ok := parseAutoReviewNote(n.Text)
+				if !ok {
+					continue
+				}
+				et.reviewed = true
+				if ar.timeout {
+					// A timeout is not rework: it does not add a completed
+					// review round or disqualify a later first-pass LGTM.
+					et.timeout = true
+					continue
+				}
+				switch ar.outcome {
+				case "LGTM":
+					et.rounds++
+					if !firstCompleted {
+						et.firstPassLGTM = true
+						firstCompleted = true
+					}
+				case "CHANGES NEEDED":
+					et.rounds++
+					et.changesNeeded = true
+					firstCompleted = true
+				}
+			}
+			fillEfficiencyLatencies(&et, t.History, landedAt)
+			out = append(out, et)
+		}
+	}
+	return out
+}
+
+func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
+	e := InsightsEfficiency{
+		LandedTickets: len(tickets),
+		Exceptions:    []InsightsEfficiencyException{},
+	}
+	var readyToDoing, doingToReview, reviewToDone []time.Duration
+	for _, t := range tickets {
+		if t.timeout {
+			e.TimeoutTickets++
+		}
+		if t.changesNeeded {
+			e.ChangesNeededTickets++
+		}
+		if t.firstPassLGTM {
+			e.FirstPassLGTMTickets++
+		}
+		e.Rounds += t.rounds
+		if t.hasReadyToDoing {
+			readyToDoing = append(readyToDoing, t.readyToDoing)
+		}
+		if t.hasDoingToReview {
+			doingToReview = append(doingToReview, t.doingToReview)
+		}
+		if t.hasReviewToDone {
+			reviewToDone = append(reviewToDone, t.reviewToDone)
+		}
+	}
+	if e.LandedTickets > 0 {
+		n := float64(e.LandedTickets)
+		timeoutRate := float64(e.TimeoutTickets) / n
+		e.TimeoutRate = &timeoutRate
+		changesRate := float64(e.ChangesNeededTickets) / n
+		e.ChangesNeededRate = &changesRate
+		firstPassRate := float64(e.FirstPassLGTMTickets) / n
+		e.FirstPassLGTMRate = &firstPassRate
+		roundsPerTicket := float64(e.Rounds) / n
+		e.RoundsPerTicket = &roundsPerTicket
+	}
+	if len(readyToDoing) > 0 {
+		v := medianDuration(readyToDoing).Seconds()
+		e.MedianReadyToDoingSeconds = &v
+		e.ReadyToDoingTickets = len(readyToDoing)
+	}
+	if len(doingToReview) > 0 {
+		v := medianDuration(doingToReview).Seconds()
+		e.MedianDoingToReviewSeconds = &v
+		e.DoingToReviewTickets = len(doingToReview)
+	}
+	if len(reviewToDone) > 0 {
+		v := medianDuration(reviewToDone).Seconds()
+		e.MedianReviewToDoneSeconds = &v
+		e.ReviewToDoneTickets = len(reviewToDone)
+	}
+	return e
+}
+
+const (
+	efficiencyExceptionMinSample     = 10
+	efficiencyRateDeltaThreshold     = 0.10
+	efficiencyRelativeDeltaThreshold = 0.25
+)
+
+func efficiencySlugs(tickets []efficiencyTicket, pred func(efficiencyTicket) bool) []string {
+	slugs := make([]string, 0)
+	for _, t := range tickets {
+		if pred(t) {
+			slugs = append(slugs, t.slug)
+		}
+	}
+	slices.Sort(slugs)
+	return slugs
+}
+
+func efficiencyRelativeChange(current, baseline float64) bool {
+	if baseline == 0 {
+		return current != 0
+	}
+	return math.Abs(current-baseline)/math.Abs(baseline) >= efficiencyRelativeDeltaThreshold-1e-9
+}
+
+func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEfficiencyException {
+	out := []InsightsEfficiencyException{}
+	addRate := func(metric string, counts func(efficiencyTicket) bool, drill func(efficiencyTicket) bool) {
+		curN, baseN := len(current), len(baseline)
+		if curN < efficiencyExceptionMinSample || baseN < efficiencyExceptionMinSample {
+			return
+		}
+		curCount, baseCount := 0, 0
+		for _, t := range current {
+			if counts(t) {
+				curCount++
+			}
+		}
+		for _, t := range baseline {
+			if counts(t) {
+				baseCount++
+			}
+		}
+		cur := float64(curCount) / float64(curN)
+		base := float64(baseCount) / float64(baseN)
+		if math.Abs(cur-base) < efficiencyRateDeltaThreshold-1e-9 {
+			return
+		}
+		out = append(out, InsightsEfficiencyException{
+			Metric:      metric,
+			Current:     cur,
+			Baseline:    base,
+			Delta:       cur - base,
+			CurrentN:    curN,
+			BaselineN:   baseN,
+			TicketSlugs: efficiencySlugs(current, drill),
+		})
+	}
+	addRate("timeout_rate", func(t efficiencyTicket) bool { return t.timeout }, func(t efficiencyTicket) bool { return t.timeout })
+	addRate("changes_needed_rate", func(t efficiencyTicket) bool { return t.changesNeeded }, func(t efficiencyTicket) bool { return t.changesNeeded })
+	addRate("first_pass_lgtm_rate", func(t efficiencyTicket) bool { return t.firstPassLGTM }, func(t efficiencyTicket) bool { return t.reviewed && !t.firstPassLGTM })
+
+	{
+		curN, baseN := len(current), len(baseline)
+		if curN >= efficiencyExceptionMinSample && baseN >= efficiencyExceptionMinSample {
+			curRounds, baseRounds := 0, 0
+			for _, t := range current {
+				curRounds += t.rounds
+			}
+			for _, t := range baseline {
+				baseRounds += t.rounds
+			}
+			cur := float64(curRounds) / float64(curN)
+			base := float64(baseRounds) / float64(baseN)
+			if efficiencyRelativeChange(cur, base) {
+				out = append(out, InsightsEfficiencyException{
+					Metric:      "rounds_per_ticket",
+					Current:     cur,
+					Baseline:    base,
+					Delta:       cur - base,
+					CurrentN:    curN,
+					BaselineN:   baseN,
+					TicketSlugs: efficiencySlugs(current, func(t efficiencyTicket) bool { return t.rounds > 0 }),
+				})
+			}
+		}
+	}
+
+	addDuration := func(metric string, get func(efficiencyTicket) (time.Duration, bool)) {
+		var curDur, baseDur []time.Duration
+		var curSlugs []string
+		for _, t := range current {
+			if d, ok := get(t); ok {
+				curDur = append(curDur, d)
+				curSlugs = append(curSlugs, t.slug)
+			}
+		}
+		for _, t := range baseline {
+			if d, ok := get(t); ok {
+				baseDur = append(baseDur, d)
+			}
+		}
+		if len(curDur) < efficiencyExceptionMinSample || len(baseDur) < efficiencyExceptionMinSample {
+			return
+		}
+		cur := medianDuration(curDur).Seconds()
+		base := medianDuration(baseDur).Seconds()
+		if !efficiencyRelativeChange(cur, base) {
+			return
+		}
+		slices.Sort(curSlugs)
+		out = append(out, InsightsEfficiencyException{
+			Metric:      metric,
+			Current:     cur,
+			Baseline:    base,
+			Delta:       cur - base,
+			CurrentN:    len(curDur),
+			BaselineN:   len(baseDur),
+			TicketSlugs: curSlugs,
+		})
+	}
+	addDuration("ready_to_doing_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.readyToDoing, t.hasReadyToDoing })
+	addDuration("doing_to_review_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.doingToReview, t.hasDoingToReview })
+	addDuration("review_to_done_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.reviewToDone, t.hasReviewToDone })
+	return out
+}
+
+func aggregateEfficiency(resp *InsightsResponse, files []insightsFileBoard, since, now time.Time) {
+	resp.Efficiency = summarizeEfficiency(efficiencyCohort(files, since, now))
+	weekStart := now.Add(-7 * 24 * time.Hour)
+	baselineStart := now.Add(-35 * 24 * time.Hour)
+	week := efficiencyCohort(files, weekStart, now)
+	baseline := efficiencyCohort(files, baselineStart, weekStart)
+	resp.Efficiency.Exceptions = efficiencyExceptions(week, baseline)
 }
 
 // sessionWorkerSeconds returns the seconds of a session's run that fall inside

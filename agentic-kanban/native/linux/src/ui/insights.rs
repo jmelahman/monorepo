@@ -253,6 +253,7 @@ impl StudioWindow {
 
         clear_box(&self.insights.sections_box);
         let throughput_section = build_throughput_section(&resp, accent);
+        let efficiency_section = build_efficiency_section(&resp);
         let spend_card = build_spend_section(&resp, accent);
         let quality_card = build_quality_section(&resp, accent);
         let spend_quality_row = chart_pair(&spend_card, &quality_card);
@@ -260,6 +261,7 @@ impl StudioWindow {
         let reliability_card = build_reliability_section(&resp);
         let workforce_reliability_row = chart_pair(&workforce_card, &reliability_card);
         self.insights.sections_box.append(&throughput_section);
+        self.insights.sections_box.append(&efficiency_section);
         self.insights.sections_box.append(&spend_quality_row);
         self.insights
             .sections_box
@@ -464,6 +466,126 @@ fn build_quality_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box {
     card
 }
 
+fn format_rate_with_n(rate: Option<f64>, numerator: i64, denominator: i64) -> String {
+    match rate {
+        Some(rate) => format!(
+            "{} ({}/{})",
+            format_percent(rate * 100.0),
+            numerator,
+            denominator
+        ),
+        None => format!("— ({}/{})", numerator, denominator),
+    }
+}
+
+fn format_rounds_per_ticket(rate: Option<f64>, rounds: i64, tickets: i64) -> String {
+    match rate {
+        Some(rate) => format!(
+            "{} ({} rounds / {} tickets)",
+            format_rate(rate),
+            rounds,
+            tickets
+        ),
+        None => format!("— ({} rounds / {} tickets)", rounds, tickets),
+    }
+}
+
+fn format_median_with_n(seconds: Option<f64>, n: i64) -> String {
+    match seconds {
+        Some(seconds) => format!("{} (n={})", format_human_duration(seconds), n),
+        None => format!("— (n={})", n),
+    }
+}
+
+fn format_exception_value(metric: &str, value: f64) -> String {
+    if metric.ends_with("_rate") {
+        format_percent(value * 100.0)
+    } else if metric.ends_with("_seconds") {
+        format_human_duration(value)
+    } else {
+        format_rate(value)
+    }
+}
+
+fn build_efficiency_section(resp: &InsightsResponse) -> gtk4::Box {
+    let (card, body) = section_card(
+        "EFFICIENCY",
+        Some("review loop · per landed ticket · exceptions: 7d vs prior 28d"),
+    );
+    let e = &resp.efficiency;
+    metric_row(&body, "Landed tickets", &e.landed_tickets.to_string(), None);
+    metric_row(
+        &body,
+        "Review timeout",
+        &format_rate_with_n(e.timeout_rate, e.timeout_tickets, e.landed_tickets),
+        None,
+    );
+    metric_row(
+        &body,
+        "Changes needed",
+        &format_rate_with_n(
+            e.changes_needed_rate,
+            e.changes_needed_tickets,
+            e.landed_tickets,
+        ),
+        None,
+    );
+    metric_row(
+        &body,
+        "First-pass LGTM",
+        &format_rate_with_n(
+            e.first_pass_lgtm_rate,
+            e.first_pass_lgtm_tickets,
+            e.landed_tickets,
+        ),
+        None,
+    );
+    metric_row(
+        &body,
+        "Rounds / ticket",
+        &format_rounds_per_ticket(e.rounds_per_ticket, e.rounds, e.landed_tickets),
+        None,
+    );
+    metric_row(
+        &body,
+        "Ready → Doing",
+        &format_median_with_n(e.median_ready_to_doing_seconds, e.ready_to_doing_tickets),
+        None,
+    );
+    metric_row(
+        &body,
+        "Doing → Review",
+        &format_median_with_n(e.median_doing_to_review_seconds, e.doing_to_review_tickets),
+        None,
+    );
+    metric_row(
+        &body,
+        "Review → Done",
+        &format_median_with_n(e.median_review_to_done_seconds, e.review_to_done_tickets),
+        None,
+    );
+    for ex in &e.exceptions {
+        let detail = format!(
+            "n {}/{} · {}",
+            ex.baseline_n,
+            ex.current_n,
+            ex.ticket_slugs.join(", ")
+        );
+        let value = format!(
+            "{} → {}",
+            format_exception_value(&ex.metric, ex.baseline),
+            format_exception_value(&ex.metric, ex.current)
+        );
+        metric_row(
+            &body,
+            &format!("Exception {}", ex.metric),
+            &value,
+            Some(&detail),
+        );
+    }
+    card
+}
+
 /// Builds compact horizontal harness-slot rows: capped harnesses use
 /// `used / limit`, uncapped ones scale against the busiest uncapped harness.
 fn workforce_slot_data(
@@ -583,6 +705,21 @@ mod tests {
                                  "auto_review_changes_needed": 1,
                                  "auto_review_errors": 1, "auto_review_max_round": 2,
                                  "review_notes": 4},
+                "efficiency": {"landed_tickets": 10, "timeout_tickets": 1,
+                               "timeout_rate": 0.1, "changes_needed_tickets": 1,
+                               "changes_needed_rate": 0.1, "first_pass_lgtm_tickets": 8,
+                               "first_pass_lgtm_rate": 0.8, "rounds": 10,
+                               "rounds_per_ticket": 1.0,
+                               "median_ready_to_doing_seconds": 3600,
+                               "ready_to_doing_tickets": 10,
+                               "median_doing_to_review_seconds": 7200,
+                               "doing_to_review_tickets": 10,
+                               "median_review_to_done_seconds": 10800,
+                               "review_to_done_tickets": 10,
+                               "exceptions": [{"metric": "timeout_rate", "current": 0.1,
+                                               "baseline": 0.0, "delta": 0.1,
+                                               "current_n": 10, "baseline_n": 10,
+                                               "ticket_slugs": ["cur-timeout"]}]},
                 "workforce": {"worker_seconds": 9000, "worker_hours": 2.5,
                               "worker_seconds_per_day": {"2026-12-16": 3600, "2026-12-17": 5400},
                               "sessions_started": 6, "sessions_stopped": 5,
@@ -626,6 +763,33 @@ mod tests {
         assert_eq!(resp.workforce.harnesses[0].usage_text(), "1 / 2");
         assert_eq!(resp.workforce.harnesses[0].usage_fraction(), 0.5);
         assert_eq!(resp.reliability.error_tickets_noise_total, 5);
+        assert_eq!(
+            format_rate_with_n(
+                resp.efficiency.timeout_rate,
+                resp.efficiency.timeout_tickets,
+                resp.efficiency.landed_tickets
+            ),
+            "10% (1/10)"
+        );
+        assert_eq!(
+            format_rounds_per_ticket(
+                resp.efficiency.rounds_per_ticket,
+                resp.efficiency.rounds,
+                resp.efficiency.landed_tickets
+            ),
+            "1 (10 rounds / 10 tickets)"
+        );
+        assert_eq!(
+            format_median_with_n(
+                resp.efficiency.median_review_to_done_seconds,
+                resp.efficiency.review_to_done_tickets
+            ),
+            "3h (n=10)"
+        );
+        assert_eq!(
+            resp.efficiency.exceptions[0].ticket_slugs,
+            vec!["cur-timeout".to_string()]
+        );
         assert_eq!(format_human_duration(9000.0), "2h 30m");
         assert_eq!(format_rate(0.126), "0.13");
     }

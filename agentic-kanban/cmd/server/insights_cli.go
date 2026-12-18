@@ -55,6 +55,32 @@ type insightsReport struct {
 		AutoReviewMaxRound      int `json:"auto_review_max_round"`
 		ReviewNotes             int `json:"review_notes"`
 	} `json:"quality_loop"`
+	Efficiency struct {
+		LandedTickets              int      `json:"landed_tickets"`
+		TimeoutTickets             int      `json:"timeout_tickets"`
+		TimeoutRate                *float64 `json:"timeout_rate,omitempty"`
+		ChangesNeededTickets       int      `json:"changes_needed_tickets"`
+		ChangesNeededRate          *float64 `json:"changes_needed_rate,omitempty"`
+		FirstPassLGTMTickets       int      `json:"first_pass_lgtm_tickets"`
+		FirstPassLGTMRate          *float64 `json:"first_pass_lgtm_rate,omitempty"`
+		Rounds                     int      `json:"rounds"`
+		RoundsPerTicket            *float64 `json:"rounds_per_ticket,omitempty"`
+		MedianReadyToDoingSeconds  *float64 `json:"median_ready_to_doing_seconds,omitempty"`
+		ReadyToDoingTickets        int      `json:"ready_to_doing_tickets"`
+		MedianDoingToReviewSeconds *float64 `json:"median_doing_to_review_seconds,omitempty"`
+		DoingToReviewTickets       int      `json:"doing_to_review_tickets"`
+		MedianReviewToDoneSeconds  *float64 `json:"median_review_to_done_seconds,omitempty"`
+		ReviewToDoneTickets        int      `json:"review_to_done_tickets"`
+		Exceptions                 []struct {
+			Metric      string   `json:"metric"`
+			Current     float64  `json:"current"`
+			Baseline    float64  `json:"baseline"`
+			Delta       float64  `json:"delta"`
+			CurrentN    int      `json:"current_n"`
+			BaselineN   int      `json:"baseline_n"`
+			TicketSlugs []string `json:"ticket_slugs"`
+		} `json:"exceptions"`
+	} `json:"efficiency"`
 	Workforce struct {
 		WorkerSeconds   int64   `json:"worker_seconds"`
 		WorkerHours     float64 `json:"worker_hours"`
@@ -185,6 +211,37 @@ func formatInsights(w io.Writer, r insightsReport) {
 		r.QualityLoop.AutoReviewLGTM, r.QualityLoop.AutoReviewChangesNeeded,
 		r.QualityLoop.AutoReviewErrors, r.QualityLoop.AutoReviewRounds, r.QualityLoop.AutoReviewMaxRound)
 	fmt.Fprintf(tw, "Review notes\t%d\n", r.QualityLoop.ReviewNotes)
+	eff := r.Efficiency
+	rate := func(p *float64) string {
+		if p == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("%.1f%%", *p*100)
+	}
+	roundsPerTicket := "n/a"
+	if eff.RoundsPerTicket != nil {
+		roundsPerTicket = strconv.FormatFloat(*eff.RoundsPerTicket, 'f', 2, 64)
+	}
+	medianText := func(sec *float64, n int) string {
+		if sec == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("%s (n=%d)", formatSeconds(*sec), n)
+	}
+	fmt.Fprintf(tw, "Efficiency\t%d landed tickets\n", eff.LandedTickets)
+	fmt.Fprintf(tw, "Review timeout\t%s (%d/%d)\n", rate(eff.TimeoutRate), eff.TimeoutTickets, eff.LandedTickets)
+	fmt.Fprintf(tw, "Changes needed\t%s (%d/%d)\n", rate(eff.ChangesNeededRate), eff.ChangesNeededTickets, eff.LandedTickets)
+	fmt.Fprintf(tw, "First-pass LGTM\t%s (%d/%d)\n", rate(eff.FirstPassLGTMRate), eff.FirstPassLGTMTickets, eff.LandedTickets)
+	fmt.Fprintf(tw, "Rounds / ticket\t%s (%d rounds / %d tickets)\n", roundsPerTicket, eff.Rounds, eff.LandedTickets)
+	fmt.Fprintf(tw, "Ready→Doing\t%s\n", medianText(eff.MedianReadyToDoingSeconds, eff.ReadyToDoingTickets))
+	fmt.Fprintf(tw, "Doing→Review\t%s\n", medianText(eff.MedianDoingToReviewSeconds, eff.DoingToReviewTickets))
+	fmt.Fprintf(tw, "Review→Done\t%s\n", medianText(eff.MedianReviewToDoneSeconds, eff.ReviewToDoneTickets))
+	for _, ex := range eff.Exceptions {
+		slugs := strings.Join(ex.TicketSlugs, ", ")
+		fmt.Fprintf(tw, "Exception %s\t%s → %s (n %d → %d; delta %s; %s)\n",
+			ex.Metric, formatEfficiencyValue(ex.Metric, ex.Baseline), formatEfficiencyValue(ex.Metric, ex.Current),
+			ex.BaselineN, ex.CurrentN, formatEfficiencyValue(ex.Metric, ex.Delta), slugs)
+	}
 	fmt.Fprintf(tw, "Worker-hours\t%.2fh (%d started, %d stopped)\n",
 		r.Workforce.WorkerHours, r.Workforce.SessionsStarted, r.Workforce.SessionsStopped)
 	for _, h := range r.Workforce.Harnesses {
@@ -200,6 +257,17 @@ func formatInsights(w io.Writer, r insightsReport) {
 	}
 	fmt.Fprintf(tw, "Reliability\t%s\n", rel)
 	_ = tw.Flush()
+}
+
+func formatEfficiencyValue(metric string, value float64) string {
+	switch {
+	case strings.HasSuffix(metric, "_rate"):
+		return fmt.Sprintf("%.1f%%", value*100)
+	case strings.HasSuffix(metric, "_seconds"):
+		return formatSeconds(value)
+	default:
+		return strconv.FormatFloat(value, 'f', 2, 64)
+	}
 }
 
 func formatSeconds(sec float64) string {
