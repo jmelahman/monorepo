@@ -82,6 +82,33 @@ If a message is unclear, ask a short clarifying question instead of guessing.
 
 Add that brief as `.board/scout.md` and the `staff` entry above to `.board/board.json`, then start or restart the board's director (`kanban director start --board 3`). The scout starts alongside it and resumes its conversation after a server restart.
 
+## Researcher reports
+
+The repository's `.board/researcher.md` is a worked **researcher** staff agent:
+send it `research <topic>` and it inspects the project checkout for context,
+researches the open web (citing source URLs), compares the realistic options,
+and writes a self-contained report to `.board/research/<topic-slug>.md` with
+the sections Question, Context, Options compared, Recommendation and Sources.
+`.board/research/` is its only write area.
+
+Configure it on a repo board with:
+
+```json
+{
+  "director": {
+    "staff": [
+      { "name": "researcher", "harness": "opencode", "brief_file": ".board/researcher.md" }
+    ]
+  }
+}
+```
+
+The reports are read by the native client's **RESEARCH** tab through
+`GET /api/boards/{id}/research` and `GET /api/boards/{id}/research/{slug}`
+(see the [API reference](/reference/api#get-api-boards-id-research)).
+The first line of each report is its title; the file name (without `.md`) is
+the slug and must match `^[a-z0-9][a-z0-9-]*$`.
+
 ## SRE error alerts
 
 A worked **SRE** staff agent watches the server's **Errors** board (columns
