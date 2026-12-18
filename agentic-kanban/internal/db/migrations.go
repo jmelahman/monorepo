@@ -106,9 +106,6 @@ func addTicketLabelsReporter(tx *sql.Tx) error {
 			return fmt.Errorf("add tickets.%s: %w", col, err)
 		}
 	}
-	if _, err := tx.Exec(`UPDATE tickets SET reporter='user' WHERE reporter IS NULL OR reporter=''`); err != nil {
-		return fmt.Errorf("backfill tickets.reporter: %w", err)
-	}
 	return nil
 }
 

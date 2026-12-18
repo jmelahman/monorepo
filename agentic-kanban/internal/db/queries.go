@@ -3,9 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -350,9 +350,6 @@ func (s *Store) FindColumnByName(ctx context.Context, boardID int64, name string
 // Tickets
 
 func (s *Store) CreateTicket(ctx context.Context, t *Ticket) error {
-	if strings.TrimSpace(t.Reporter) == "" {
-		t.Reporter = "user"
-	}
 	maxPos, err := s.MaxTicketPosition(ctx, t.ColumnID)
 	if err != nil {
 		return err
@@ -364,10 +361,7 @@ func (s *Store) CreateTicket(ctx context.Context, t *Ticket) error {
 		if attempt > 1 {
 			t.Slug = fmt.Sprintf("%s-%d", baseSlug, attempt)
 		}
-		labels, err := encodeLabels(t.Labels)
-		if err != nil {
-			return err
-		}
+		labels := encodeLabels(t.Labels)
 		res, err := s.db.ExecContext(ctx,
 			`INSERT INTO tickets (board_id, column_id, title, slug, body, position, fingerprint, labels, reporter) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			t.BoardID, t.ColumnID, t.Title, t.Slug, t.Body, t.Position, nullIfEmpty(t.Fingerprint), nullIfEmpty(labels), nullIfEmpty(t.Reporter),
@@ -396,12 +390,16 @@ func (s *Store) ListTickets(ctx context.Context, boardID int64) ([]Ticket, error
 }
 
 func (s *Store) GetTicket(ctx context.Context, id int64) (*Ticket, error) {
-	t, err := scanTicket(s.db.QueryRowContext(ctx,
-		`SELECT `+ticketCols+` FROM tickets WHERE id=?`, id))
+	t := &Ticket{}
+	err := scanTicket(s.db.QueryRowContext(ctx,
+		`SELECT `+ticketCols+` FROM tickets WHERE id=?`, id), t)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	return t, err
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 // FindOpenTicketByFingerprint returns the open (non-archived) ticket on
@@ -432,10 +430,7 @@ func (s *Store) FindOpenTicketByFingerprint(ctx context.Context, boardID int64, 
 }
 
 func (s *Store) UpdateTicket(ctx context.Context, t *Ticket) error {
-	labels, err := encodeLabels(t.Labels)
-	if err != nil {
-		return err
-	}
+	labels := encodeLabels(t.Labels)
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE tickets SET title=?, body=?, labels=?, reporter=COALESCE(NULLIF(?,''), reporter) WHERE id=?`,
 		t.Title, t.Body, nullIfEmpty(labels), t.Reporter, t.ID,
@@ -876,13 +871,12 @@ func (s *Store) queryTickets(ctx context.Context, query string, args ...any) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	tickets := []Ticket{}
+	tickets := make([]Ticket, 0, 64)
 	for rows.Next() {
-		t, err := scanTicket(rows)
-		if err != nil {
+		tickets = append(tickets, Ticket{})
+		if err := scanTicket(rows, &tickets[len(tickets)-1]); err != nil {
 			return nil, err
 		}
-		tickets = append(tickets, *t)
 	}
 	return tickets, rows.Err()
 }
@@ -1157,33 +1151,194 @@ func scanSession(sc scanner) (*Session, error) {
 }
 
 // ticketCols is the projection scanned by scanTicket. Keep them in sync.
-const ticketCols = "id, board_id, column_id, title, slug, body, position, created_at, archived_at, labels, reporter"
+const ticketCols = "id, board_id, column_id, title, slug, body, position, created_at, archived_at, COALESCE(labels,''), COALESCE(reporter,'')"
 
-func scanTicket(sc scanner) (*Ticket, error) {
-	var t Ticket
-	var labels, reporter sql.NullString
+func scanTicket(sc scanner, t *Ticket) error {
+	var labels, reporter string
 	if err := sc.Scan(&t.ID, &t.BoardID, &t.ColumnID, &t.Title, &t.Slug, &t.Body, &t.Position, &t.CreatedAt, &t.ArchivedAt, &labels, &reporter); err != nil {
-		return nil, err
+		return err
 	}
-	t.Reporter = reporter.String
-	if labels.Valid && strings.TrimSpace(labels.String) != "" {
-		if err := json.Unmarshal([]byte(labels.String), &t.Labels); err != nil {
-			return nil, fmt.Errorf("ticket %d labels: %w", t.ID, err)
+	t.Reporter = reporter
+	if labels != "" && labels != "[]" {
+		parsed, err := parseLabels(labels)
+		if err != nil {
+			return fmt.Errorf("ticket %d labels: %w", t.ID, err)
 		}
+		t.Labels = parsed
 	}
-	return &t, nil
+	return nil
 }
 
-// encodeLabels stores labels as a JSON array so they round-trip exactly.
-func encodeLabels(labels []string) (string, error) {
+// encodeLabels stores labels as a compact JSON string array without
+// reflection overhead on the ticket allocation hot path.
+func encodeLabels(labels []string) string {
 	if len(labels) == 0 {
-		return "", nil
+		return ""
 	}
-	b, err := json.Marshal(labels)
-	if err != nil {
-		return "", fmt.Errorf("encode ticket labels: %w", err)
+	var b strings.Builder
+	b.Grow(len(labels) * 8)
+	b.WriteByte('[')
+	for i, label := range labels {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		appendJSONString(&b, label)
 	}
-	return string(b), nil
+	b.WriteByte(']')
+	return b.String()
+}
+
+func appendJSONString(b *strings.Builder, s string) {
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				const hex = "0123456789abcdef"
+				b.WriteString(`\u00`)
+				b.WriteByte(hex[r>>4])
+				b.WriteByte(hex[r&0xf])
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+}
+
+func skipJSONSpace(s string, i int) int {
+	for i < len(s) {
+		switch s[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func parseLabelString(s string, i int) (string, int, error) {
+	var b strings.Builder
+	for {
+		if i >= len(s) {
+			return "", i, errors.New("unterminated label string")
+		}
+		c := s[i]
+		if c == '"' {
+			return b.String(), i + 1, nil
+		}
+		if c != '\\' {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		i++
+		if i >= len(s) {
+			return "", i, errors.New("unterminated label escape")
+		}
+		if next, ok, err := parseLabelEscape(s, i); err != nil {
+			return "", i, err
+		} else if ok {
+			b.WriteByte(next)
+			i++
+			continue
+		}
+		if s[i] == 'u' {
+			if i+4 >= len(s) {
+				return "", i, errors.New("short unicode escape")
+			}
+			v, err := strconv.ParseUint(s[i+1:i+5], 16, 16)
+			if err != nil {
+				return "", i, fmt.Errorf("invalid unicode escape: %w", err)
+			}
+			b.WriteRune(rune(v))
+			i += 5
+			continue
+		}
+		return "", i, fmt.Errorf("invalid label escape \\%c", s[i])
+	}
+}
+
+func parseLabelEscape(s string, i int) (byte, bool, error) {
+	if i >= len(s) {
+		return 0, false, errors.New("unterminated label escape")
+	}
+	switch s[i] {
+	case '"', '\\', '/':
+		return s[i], true, nil
+	case 'b':
+		return '\b', true, nil
+	case 'f':
+		return '\f', true, nil
+	case 'n':
+		return '\n', true, nil
+	case 'r':
+		return '\r', true, nil
+	case 't':
+		return '\t', true, nil
+	}
+	return 0, false, nil
+}
+
+func parseLabels(s string) ([]string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == "[]" {
+		return nil, nil
+	}
+	if len(s) < 2 || s[0] != '[' {
+		return nil, errors.New("labels must be a JSON array")
+	}
+	i := skipJSONSpace(s, 1)
+	var out []string
+	for {
+		if i >= len(s) {
+			return nil, errors.New("unterminated labels array")
+		}
+		if s[i] == ']' {
+			i++
+			break
+		}
+		if s[i] != '"' {
+			return nil, errors.New("label is not a string")
+		}
+		label, next, err := parseLabelString(s, i+1)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, label)
+		i = skipJSONSpace(s, next)
+		if i >= len(s) {
+			return nil, errors.New("unterminated labels array")
+		}
+		if s[i] == ',' {
+			i = skipJSONSpace(s, i+1)
+			continue
+		}
+		if s[i] == ']' {
+			i++
+			break
+		}
+		return nil, errors.New("expected comma or ] in labels")
+	}
+	if skipJSONSpace(s, i) != len(s) {
+		return nil, errors.New("trailing data after labels array")
+	}
+	return out, nil
 }
 
 func scanTaskRun(sc scanner) (*TaskRun, error) {

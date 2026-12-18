@@ -162,12 +162,9 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limits := h.directorLimits(ctx, b.ID)
-	if fixed := limits.WorkerHarness; fixed != "" {
-		if req.Harness != "" && req.Harness != fixed {
-			h.httpError(w, fmt.Errorf("workers on this board run %s (director.worker_harness in board.json), not %s", fixed, req.Harness), 400)
-			return
-		}
-		req.Harness = fixed
+	if err := applyWorkerHarness(&req, limits); err != nil {
+		h.httpError(w, err, 400)
+		return
 	}
 	t, err := h.findTicket(ctx, b.ID, req.Ticket)
 	if err != nil {
@@ -255,6 +252,20 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, resp)
+}
+
+// applyWorkerHarness validates a run's requested harness against the
+// board's fixed director.worker_harness, if any, and adopts it.
+func applyWorkerHarness(req *runTicketReq, limits board.Director) error {
+	fixed := limits.WorkerHarness
+	if fixed == "" {
+		return nil
+	}
+	if req.Harness != "" && req.Harness != fixed {
+		return fmt.Errorf("workers on this board run %s (director.worker_harness in board.json), not %s", fixed, req.Harness)
+	}
+	req.Harness = fixed
+	return nil
 }
 
 // checkWorkerBudget says whether one more worker running harness want fits

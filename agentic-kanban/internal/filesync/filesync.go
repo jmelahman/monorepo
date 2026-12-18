@@ -516,13 +516,15 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 			keep(sl, fv, fok)
 			continue
 		}
-		if err := s.toFile(fb.store, sl, dv, dok, d.tickets[sl], fv, fok); err != nil {
+		if err := s.toFile(ctx, fb.store, sl, dv, dok, d.tickets[sl], fv, fok); err != nil {
 			if !errors.Is(err, errStale) {
 				log.Printf("filesync: board %d: %s to its file: %v", boardID, sl, err)
 			}
 			sv, sok := fb.snap[sl]
 			keep(sl, sv, sok)
+			continue
 		}
+		keepWrittenFile(fb.store, sl, keep)
 	}
 	order := d.order
 
@@ -854,10 +856,17 @@ func (s *Syncer) destroySessionForTicket(ctx context.Context, ticketID int64) {
 // errStale means a file changed after this sync read it.
 var errStale = errors.New("the file changed during the sync")
 
+// keepWrittenFile records the file state just written in the sync snapshot.
+func keepWrittenFile(fs *board.Store, sl string, keep func(string, state, bool)) {
+	if written, err := fs.Get(sl); err == nil {
+		keep(sl, stateOf(&written), true)
+	}
+}
+
 // toFile applies a ticket's database row to its file, unless the file no
 // longer holds f, what this sync read: then it was edited meanwhile, and the
 // next sync, which the edit set off, decides.
-func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) error {
+func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) error {
 	if !dok {
 		cur, err := fs.Get(sl)
 		if err == nil && (!fok || stateOf(&cur) != f) {
@@ -886,7 +895,18 @@ func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Tick
 		}
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if t.Reporter == "" {
+		if written, gerr := fs.Get(sl); gerr == nil && strings.TrimSpace(written.Reporter) != "" {
+			t.Reporter = written.Reporter
+			if uerr := s.db.UpdateTicket(ctx, &t); uerr != nil {
+				log.Printf("filesync: board ticket %s reporter: %v", sl, uerr)
+			}
+		}
+	}
+	return nil
 }
 
 // reorderDB puts a column's tickets in the database in the files' order.

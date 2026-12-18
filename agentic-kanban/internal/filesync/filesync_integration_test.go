@@ -217,7 +217,7 @@ func TestAdoptKeepsTheDatabasesTimes(t *testing.T) {
 		t.Errorf("created = %v, want %v", got.Created, made)
 	}
 	want := []board.Event{
-		{At: made, Actor: "user", Kind: board.EventCreated, To: "Done"},
+		{At: made, Actor: Actor, Kind: board.EventCreated, To: "Done"},
 		{At: archived, Actor: Actor, Kind: board.EventArchived},
 	}
 	if !slices.Equal(got.History, want) {
@@ -227,7 +227,7 @@ func TestAdoptKeepsTheDatabasesTimes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []board.Event{{At: made, Actor: "user", Kind: board.EventCreated, To: "Backlog"}}; !slices.Equal(open.History, want) {
+	if want := []board.Event{{At: made, Actor: Actor, Kind: board.EventCreated, To: "Backlog"}}; !slices.Equal(open.History, want) {
 		t.Errorf("open's history = %+v, want %+v", open.History, want)
 	}
 }
