@@ -204,6 +204,8 @@ pub(super) struct ProgressThumbKey {
     pub is_current: bool,
 }
 
+pub(super) type ResearchDocKey = (i64, String, Option<ResearchReport>, Option<String>);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LabListItemKey {
     pub board_id: i64,
@@ -370,6 +372,7 @@ pub(super) struct AppState {
     pub research_by_board: HashMap<i64, Vec<ResearchReportSummary>>,
     pub research_selected: Option<(i64, String)>,
     pub research_reports: HashMap<(i64, String), ResearchReport>,
+    pub research_report_errors: HashMap<(i64, String), String>,
     pub labs_by_board: HashMap<i64, Vec<Lab>>,
     pub jobs_by_board: HashMap<i64, Vec<Job>>,
     pub progress_selected_camera: Option<String>,
@@ -491,7 +494,7 @@ pub struct StudioWindow {
     last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
     last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
     last_rendered_research_list: RefCell<Option<(bool, Vec<research::ResearchListItemKey>)>>,
-    last_rendered_research_doc: RefCell<Option<(i64, String, Option<ResearchReport>)>>,
+    last_rendered_research_doc: RefCell<Option<ResearchDocKey>>,
     last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
     last_rendered_lab_params: RefCell<Option<(i64, String)>>,
     image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
@@ -774,6 +777,7 @@ impl StudioWindow {
                 research_by_board: HashMap::new(),
                 research_selected: None,
                 research_reports: HashMap::new(),
+                research_report_errors: HashMap::new(),
                 labs_by_board: HashMap::new(),
                 jobs_by_board: HashMap::new(),
                 progress_selected_camera: None,
@@ -2655,6 +2659,7 @@ impl StudioWindow {
             st.research_by_board.clear();
             st.research_selected = None;
             st.research_reports.clear();
+            st.research_report_errors.clear();
             st.labs_by_board.clear();
             st.jobs_by_board.clear();
             st.lab_run_error = None;
@@ -3014,7 +3019,6 @@ impl StudioWindow {
             if let Ok(lists) = res {
                 {
                     let mut st = s.state.borrow_mut();
-                    st.research_by_board.clear();
                     for (bid, reports) in lists {
                         st.research_by_board.insert(bid, reports);
                     }
@@ -3029,7 +3033,11 @@ impl StudioWindow {
     }
 
     pub(super) fn select_research_report(self: &Rc<Self>, key: (i64, String)) {
-        self.state.borrow_mut().research_selected = Some(key.clone());
+        {
+            let mut st = self.state.borrow_mut();
+            st.research_selected = Some(key.clone());
+            st.research_report_errors.remove(&key);
+        }
         self.render_research_page();
         self.refresh_research_report(key.0, key.1);
     }
@@ -3046,15 +3054,27 @@ impl StudioWindow {
                 .spawn(async move { api.research_report(board_id, &slug).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok(Ok(report)) = res {
-                let active = {
+            let active = match res {
+                Ok(Ok(report)) => {
                     let mut st = s.state.borrow_mut();
+                    st.research_report_errors.remove(&key);
                     st.research_reports.insert(key.clone(), report);
                     st.research_selected.as_ref() == Some(&key)
-                };
-                if active {
-                    s.render_research_page();
                 }
+                Ok(Err(err)) => {
+                    let mut st = s.state.borrow_mut();
+                    st.research_report_errors.insert(key.clone(), err);
+                    st.research_selected.as_ref() == Some(&key)
+                }
+                Err(err) => {
+                    let mut st = s.state.borrow_mut();
+                    st.research_report_errors
+                        .insert(key.clone(), err.to_string());
+                    st.research_selected.as_ref() == Some(&key)
+                }
+            };
+            if active {
+                s.render_research_page();
             }
         });
     }

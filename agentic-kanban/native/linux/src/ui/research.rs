@@ -545,9 +545,12 @@ impl StudioWindow {
             .iter()
             .find(|br| br.board_id == active_key.0 && br.summary.slug == active_key.1)
             .unwrap_or(&reports[0]);
-        let report = {
+        let (report, report_error) = {
             let st = self.state.borrow();
-            st.research_reports.get(&active_key).cloned()
+            (
+                st.research_reports.get(&active_key).cloned(),
+                st.research_report_errors.get(&active_key).cloned(),
+            )
         };
         let title = report
             .as_ref()
@@ -565,7 +568,12 @@ impl StudioWindow {
             active.summary.bytes,
         ));
 
-        let doc_key = (active_key.0, active_key.1.clone(), report.clone());
+        let doc_key = (
+            active_key.0,
+            active_key.1.clone(),
+            report.clone(),
+            report_error.clone(),
+        );
         if self.last_rendered_research_doc.borrow().as_ref() != Some(&doc_key) {
             *self.last_rendered_research_doc.borrow_mut() = Some(doc_key);
             clear_box(&self.research.body_box);
@@ -582,6 +590,11 @@ impl StudioWindow {
                         append_markdown_block(&self.research.body_box, block);
                     }
                 }
+            } else if let Some(err) = &report_error {
+                self.research.body_box.append(&text_label(
+                    &format!("Could not load this report: {err}"),
+                    &["mono", "text-error"],
+                ));
             } else {
                 self.research
                     .body_box
