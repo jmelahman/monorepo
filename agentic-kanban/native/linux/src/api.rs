@@ -1400,6 +1400,17 @@ pub struct DirectorBrief {
 
 /// One message of a director or staff conversation.
 #[allow(dead_code)]
+/// Outcome of probing a staff agent's `/screen` endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StaffScreen {
+    /// The agent is running; carries the rendered screen text.
+    Running(String),
+    /// `409`: the named agent isn't running.
+    NotRunning,
+    /// `404`: the board doesn't configure a staff agent by that name.
+    NotFound,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct Turn {
     #[serde(default)]
@@ -1864,14 +1875,14 @@ impl ApiClient {
         }
     }
 
-    /// Reads a staff agent's rendered screen, returning `None` when the
-    /// server answers `409` because the agent isn't running.
+    /// Reads a staff agent's rendered screen, distinguishing a running agent
+    /// from the server's `409` not-running and `404` unknown-staff answers.
     pub async fn staff_screen(
         &self,
         board_id: i64,
         name: &str,
         lines: usize,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<StaffScreen, String> {
         let path = format!("{}?lines={lines}", staff_screen_path(board_id, name));
         let resp = self
             .http
@@ -1880,7 +1891,10 @@ impl ApiClient {
             .await
             .map_err(|e| format!("GET {path}: {e}"))?;
         if resp.status() == reqwest::StatusCode::CONFLICT {
-            return Ok(None);
+            return Ok(StaffScreen::NotRunning);
+        }
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(StaffScreen::NotFound);
         }
         let status = resp.status();
         let text = resp
@@ -1890,7 +1904,7 @@ impl ApiClient {
         if !status.is_success() {
             return Err(format!("HTTP {status}: {text}"));
         }
-        Ok(Some(text))
+        Ok(StaffScreen::Running(text))
     }
 
     /// Reads a staff agent's recent conversation turns:

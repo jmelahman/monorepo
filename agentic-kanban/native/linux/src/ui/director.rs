@@ -1,4 +1,4 @@
-use crate::api::{staff_ws_path, Board, DirectorStatus};
+use crate::api::{staff_ws_path, Board, DirectorStatus, StaffScreen};
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::director_prefs::DRIVERS;
 use crate::ui::widgets::{flush_dropdown, set_active, style_dropdown, underline_tabs};
@@ -16,6 +16,16 @@ pub const DIRECTOR_MIN_HEIGHT: i32 = 120;
 /// Width of the "waiting on you" column beside the director terminal.
 pub const NEEDS_YOU_WIDTH: i32 = 380;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaffProbe {
+    Unchecked,
+    Checking,
+    Running,
+    NotRunning,
+    NotFound,
+    Unavailable,
+}
+
 pub struct StaffPane {
     pub name: String,
     pub button: gtk4::Button,
@@ -25,9 +35,9 @@ pub struct StaffPane {
     pub input_row: gtk4::Box,
     pub entry: gtk4::Entry,
     pub send_btn: gtk4::Button,
-    pub probing: Cell<bool>,
-    pub running: Cell<bool>,
-    pub has_checked: Cell<bool>,
+    pub placeholder_title: gtk4::Label,
+    pub placeholder_desc: gtk4::Label,
+    pub probe: Cell<StaffProbe>,
 }
 
 fn staff_page_name(name: &str) -> String {
@@ -210,9 +220,9 @@ fn build_staff_pane(tokio: TokioHandle, name: &str) -> Rc<StaffPane> {
         input_row,
         entry,
         send_btn,
-        probing: Cell::new(false),
-        running: Cell::new(false),
-        has_checked: Cell::new(false),
+        placeholder_title,
+        placeholder_desc,
+        probe: Cell::new(StaffProbe::Unchecked),
     })
 }
 
@@ -709,6 +719,15 @@ impl StudioWindow {
                     }
                 });
             }
+            {
+                let weak = Rc::downgrade(self);
+                let staff_name = name.clone();
+                pane.terminal.set_on_closed(Some(Rc::new(move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.handle_staff_terminal_closed(board_id, staff_name.clone());
+                    }
+                })));
+            }
             let send = {
                 let weak = Rc::downgrade(self);
                 let staff_name = name.clone();
@@ -1006,9 +1025,7 @@ impl StudioWindow {
                     .find(|pane| &pane.name == name)
                     .cloned();
                 if let Some(pane) = pane {
-                    pane.has_checked.set(false);
-                    pane.probing.set(false);
-                    pane.running.set(false);
+                    pane.probe.set(StaffProbe::Unchecked);
                     pane.terminal.disconnect();
                 }
             }
@@ -1030,7 +1047,17 @@ impl StudioWindow {
 
         // Only the visible tab's WebSocket stays attached. Switching tabs
         // disconnects the outgoing terminal so both sockets aren't live at
-        // once and a hidden shell can't linger on a stale board.
+        // once and hidden staff tabs can't linger on a stale board/agent.
+        let active_staff = match &tab {
+            DirectorTab::Staff(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let panes: Vec<Rc<StaffPane>> = self.director.staff_tabs.borrow().clone();
+        for pane in &panes {
+            if active_staff != Some(pane.name.as_str()) {
+                pane.terminal.disconnect();
+            }
+        }
         match tab {
             DirectorTab::Director => {
                 self.director.shell.disconnect();
@@ -1072,31 +1099,24 @@ impl StudioWindow {
             DirectorTab::Staff(ref name) => {
                 self.director.terminal.disconnect();
                 self.director.shell.disconnect();
-                let panes: Vec<Rc<StaffPane>> = self.director.staff_tabs.borrow().clone();
-                for pane in &panes {
-                    if &pane.name != name {
-                        pane.terminal.disconnect();
-                    }
-                }
                 if let Some(pane) = panes.iter().find(|pane| &pane.name == name).cloned() {
-                    if !pane.has_checked.get() && !pane.probing.get() {
+                    if pane.probe.get() == StaffProbe::Unchecked {
                         if let Some(board) = dir_board.as_ref() {
                             if base_url.is_some() {
-                                pane.probing.set(true);
+                                pane.probe.set(StaffProbe::Checking);
+                                self.set_staff_placeholder(&pane);
                                 pane.stack.set_visible_child_name("placeholder");
                                 pane.input_row.set_visible(false);
                                 self.probe_staff(board.id, name.clone());
                             } else {
-                                pane.has_checked.set(true);
-                                pane.running.set(false);
+                                pane.probe.set(StaffProbe::Unavailable);
                             }
                         } else {
-                            pane.has_checked.set(true);
-                            pane.running.set(false);
+                            pane.probe.set(StaffProbe::Unavailable);
                         }
                     }
                     let page_name = staff_page_name(name);
-                    if pane.has_checked.get() && pane.running.get() {
+                    if pane.probe.get() == StaffProbe::Running {
                         if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref())
                         {
                             let ws_path = staff_ws_path(board.id, name);
@@ -1110,11 +1130,13 @@ impl StudioWindow {
                             }
                         } else {
                             pane.terminal.disconnect();
+                            self.set_staff_placeholder(&pane);
                             pane.stack.set_visible_child_name("placeholder");
                             pane.input_row.set_visible(false);
                         }
                     } else {
                         pane.terminal.disconnect();
+                        self.set_staff_placeholder(&pane);
                         pane.stack.set_visible_child_name("placeholder");
                         pane.input_row.set_visible(false);
                     }
@@ -1236,6 +1258,61 @@ impl StudioWindow {
         });
     }
 
+    fn set_staff_placeholder(&self, pane: &StaffPane) {
+        let name = pane.name.to_ascii_uppercase();
+        let (title, desc) = match pane.probe.get() {
+            StaffProbe::Checking => (
+                format!("{name} · CHECKING…"),
+                "Checking whether the staff agent is running.".to_string(),
+            ),
+            StaffProbe::Running => (
+                format!("{name} · NOT RUNNING"),
+                "The staff agent isn't running. Start the director to attach here.".to_string(),
+            ),
+            StaffProbe::NotFound => (
+                format!("{name} · NOT FOUND"),
+                "The board no longer configures this staff agent.".to_string(),
+            ),
+            StaffProbe::Unavailable => (
+                format!("{name} · UNAVAILABLE"),
+                "Couldn't check whether the staff agent is running. Reopen this tab to try again."
+                    .to_string(),
+            ),
+            StaffProbe::Unchecked | StaffProbe::NotRunning => (
+                format!("{name} · NOT RUNNING"),
+                "The staff agent isn't running. Start the director to attach here.".to_string(),
+            ),
+        };
+        pane.placeholder_title.set_text(&title);
+        pane.placeholder_desc.set_text(&desc);
+    }
+
+    fn handle_staff_terminal_closed(self: &Rc<Self>, board_id: i64, name: String) {
+        let (same_board, selected) = {
+            let st = self.state.borrow();
+            (
+                st.director_board.as_ref().map(|b| b.id) == Some(board_id),
+                matches!(&st.director_tab, DirectorTab::Staff(selected) if selected == &name),
+            )
+        };
+        if !same_board || !selected {
+            return;
+        }
+        let pane = self
+            .director
+            .staff_tabs
+            .borrow()
+            .iter()
+            .find(|pane| pane.name == name)
+            .cloned();
+        let Some(pane) = pane else { return };
+        pane.probe.set(StaffProbe::Unchecked);
+        pane.terminal.disconnect();
+        pane.stack.set_visible_child_name("placeholder");
+        pane.input_row.set_visible(false);
+        self.render_director();
+    }
+
     fn probe_staff(self: &Rc<Self>, board_id: i64, name: String) {
         let Some(api) = self.state.borrow().api.clone() else {
             return;
@@ -1251,7 +1328,12 @@ impl StudioWindow {
             if s.state.borrow().director_board.as_ref().map(|b| b.id) != Some(board_id) {
                 return;
             }
-            let running = matches!(res, Ok(Ok(Some(_))));
+            let probe = match res {
+                Ok(Ok(StaffScreen::Running(_))) => StaffProbe::Running,
+                Ok(Ok(StaffScreen::NotRunning)) => StaffProbe::NotRunning,
+                Ok(Ok(StaffScreen::NotFound)) => StaffProbe::NotFound,
+                Ok(Err(_)) | Err(_) => StaffProbe::Unavailable,
+            };
             let pane = s
                 .director
                 .staff_tabs
@@ -1260,10 +1342,8 @@ impl StudioWindow {
                 .find(|pane| pane.name == lookup_name)
                 .cloned();
             if let Some(pane) = pane {
-                pane.probing.set(false);
-                pane.running.set(running);
-                pane.has_checked.set(true);
-                if !running {
+                pane.probe.set(probe);
+                if probe != StaffProbe::Running {
                     pane.terminal.disconnect();
                     pane.stack.set_visible_child_name("placeholder");
                     pane.input_row.set_visible(false);
@@ -1299,9 +1379,7 @@ impl StudioWindow {
                     .find(|pane| pane.name == lookup_name)
                     .cloned();
                 if let Some(pane) = pane {
-                    pane.has_checked.set(false);
-                    pane.probing.set(false);
-                    pane.running.set(false);
+                    pane.probe.set(StaffProbe::Unchecked);
                     pane.terminal.disconnect();
                 }
                 s.render_director();

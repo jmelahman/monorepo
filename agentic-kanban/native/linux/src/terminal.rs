@@ -72,6 +72,7 @@ pub struct PtyTerminalWidget {
     context_menu: gtk4::PopoverMenu,
     cmd_tx: RefCell<Option<mpsc::UnboundedSender<PtyCommand>>>,
     connected_path: RefCell<Option<String>>,
+    on_closed: RefCell<Option<Rc<dyn Fn()>>>,
     last_size: Rc<Cell<(u16, u16)>>,
     tokio_handle: TokioHandle,
 }
@@ -207,6 +208,7 @@ impl PtyTerminalWidget {
             context_menu,
             cmd_tx: RefCell::new(None),
             connected_path: RefCell::new(None),
+            on_closed: RefCell::new(None),
             last_size: Rc::new(Cell::new((80, 24))),
             tokio_handle,
         });
@@ -259,6 +261,13 @@ impl PtyTerminalWidget {
         self.connected_path.borrow().clone()
     }
 
+    /// Sets a callback invoked on the GTK main loop when the PTY socket closes
+    /// or fails to connect (for example when the server answers 409 because
+    /// the agent stopped).
+    pub fn set_on_closed(&self, handler: Option<Rc<dyn Fn()>>) {
+        *self.on_closed.borrow_mut() = handler;
+    }
+
     /// Connects (or reconnects) the terminal to the given server + WebSocket path.
     /// No-op if already connected to the exact same path.
     pub fn connect(&self, server_base: &str, ws_path: &str) {
@@ -295,6 +304,7 @@ impl PtyTerminalWidget {
         });
 
         let term_clone = self.terminal.clone();
+        let on_closed = self.on_closed.borrow().clone();
         glib::MainContext::default().spawn_local(async move {
             while let Some(msg) = out_rx.recv().await {
                 match msg {
@@ -304,6 +314,9 @@ impl PtyTerminalWidget {
                     PtyOutput::Closed(reason) => {
                         let notice = format!("\r\n[{reason}]\r\n");
                         term_clone.feed(notice.as_bytes());
+                        if let Some(handler) = on_closed {
+                            handler();
+                        }
                         break;
                     }
                 }
