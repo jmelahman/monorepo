@@ -55,7 +55,7 @@ inputs.agentic-kanban = {
 |--------|---------|---|
 | `services.kanban.enable` | `false` | Install `kanban` and run the `kanban` user service. |
 | `services.kanban.package` | the flake's `kanban` | The package to run. |
-| `services.kanban.agentsPackage` | the flake's `agents` | Pinned agent CLIs (`claude`, `agy`, `opencode`), passed as `KANBAN_AGENTS_BIN`. Set to `null` to fall back to `PATH`. |
+| `services.kanban.agentsPackage` | the flake's `agents` | Pinned agent CLIs (`claude`, `agy`, `opencode`, `codex`), passed as `KANBAN_AGENTS_BIN`. Set to `null` to fall back to `PATH`. |
 | `services.kanban.addr` | `127.0.0.1:7474` | `--addr`. Keep it on loopback: kanban has no login. |
 | `services.kanban.dataDir` | `$XDG_DATA_HOME/kanban` | `KANBAN_DATA_DIR`. |
 | `services.kanban.environment` | `{ }` | Extra variables. systemd specifiers such as `%h` and `%t` are expanded. |
@@ -67,7 +67,7 @@ The flake pins its own nixpkgs, because `go.mod` needs a recent Go. Don't make i
 
 ### Pinned agent CLIs
 
-The flake's `agents` package (`nix build .#agents`) pins `claude`, `agy`, and `opencode` in `flake.lock` so worker and director sessions run known versions rather than whatever happens to be on the host's `PATH`.
+The flake's `agents` package (`nix build .#agents`) pins `claude`, `agy`, `opencode`, and `codex` in `flake.lock` so worker and director sessions run known versions rather than whatever happens to be on the host's `PATH`.
 
 - **Home-manager module**: sets `KANBAN_AGENTS_BIN` to `${services.kanban.agentsPackage}/bin` by default.
 - **Standalone systemd service** (or servers updated with `kanban server deploy`, which builds with Go rather than Nix): run `./scripts/update-agents.sh` to build `.#agents` with a GC root at `~/.local/share/kanban/agents`, write a systemd drop-in setting `KANBAN_AGENTS_BIN`, and restart `kanban.service`.

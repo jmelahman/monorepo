@@ -9,7 +9,7 @@
 # binary while ~/.local/bin stays read-only, run scripts/migrate-server-bin.sh
 # once to copy kanban-server into $KANBAN_DATA_DIR/bin/kanban-server and write
 # a drop-in setting Environment=KANBAN_SERVER_BIN=... .
-# To run workers with the flake-pinned agent CLIs (claude, agy, opencode), run
+# To run workers with the flake-pinned agent CLIs (claude, agy, opencode, codex), run
 # scripts/update-agents.sh to build .#agents with a GC root at
 # $KANBAN_DATA_DIR/agents and write a drop-in setting
 # Environment=KANBAN_AGENTS_BIN=... .

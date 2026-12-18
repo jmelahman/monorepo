@@ -31,7 +31,7 @@ in
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.agents;
       defaultText = lib.literalExpression "agentic-kanban.packages.\${system}.agents";
       description = ''
-        Package providing the pinned agent CLIs (claude, agy, opencode) under
+        Package providing the pinned agent CLIs (claude, agy, opencode, codex) under
         `bin/`. Passed to the server as `KANBAN_AGENTS_BIN` so worker and
         director sessions run the flake-pinned binaries instead of whatever is
         on PATH. Set to `null` to fall back to PATH.
