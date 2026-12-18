@@ -189,3 +189,17 @@ func TestParseNumstatZHandlesRenames(t *testing.T) {
 		t.Errorf("second normal entry = %+v", entries[2])
 	}
 }
+
+func TestFailedCheckSignal(t *testing.T) {
+	for report, want := range map[string]string{
+		"go test ./... passed, 0 failed":      "no",
+		"go test ./... failed":                "yes",
+		"go test -race ./internal/api failed": "yes",
+		"go test ./... completed, 0 failed":   "unknown",
+		"go test ./... passed, lint failed":   "yes",
+	} {
+		if got := failedCheckSignal(report); got != want {
+			t.Errorf("%q: failed-checks=%s, want %s", report, got, want)
+		}
+	}
+}

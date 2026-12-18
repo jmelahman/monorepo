@@ -156,10 +156,26 @@ func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotic
 	return triageScore{Depth: depth, DepthProb: depthProb, Urgency: urgency, Source: source}, true
 }
 
+// Limit go test arguments to flags and package paths so a later count
+// such as "passed, 0 failed" cannot become the command's outcome.
+const goTestCommand = `go test(?: (?:-[\w.=/-]+|[\w.-]*/[\w./-]+))*`
+
 var (
-	failedCheckReport = regexp.MustCompile(`\b(?:(?:checks?|tests?|build|lint|ci):? (?:have |has )?failed|go test [^\n;]*failed)\b`)
-	passedCheckReport = regexp.MustCompile(`\b(?:all )?(?:checks|tests|ci):? (?:have |has )?passed\b`)
+	failedCheckReport = regexp.MustCompile(`\b(?:checks?|tests?|build|lint|ci|` + goTestCommand + `):? (?:have |has )?failed\b`)
+	passedCheckReport = regexp.MustCompile(`\b(?:checks|tests|ci|` + goTestCommand + `):? (?:have |has )?passed\b`)
 )
+
+func failedCheckSignal(report string) string {
+	evidence := strings.ToLower(report)
+	switch {
+	case failedCheckReport.MatchString(evidence):
+		return "yes"
+	case passedCheckReport.MatchString(evidence):
+		return "no"
+	default:
+		return "unknown"
+	}
+}
 
 // renderTriageState builds a compact, bounded state for the decision model:
 // ticket identity, harness, auto-review verdict, diffstat by file category,
@@ -196,14 +212,7 @@ func (h *handlers) renderTriageState(ctx context.Context, b *db.Board, sess *db.
 	}
 
 	stats, security, commits := h.triageDiff(ctx, b, sess)
-	failedChecks := "unknown"
-	evidence := strings.ToLower(n.State + " " + n.Summary)
-	switch {
-	case failedCheckReport.MatchString(evidence):
-		failedChecks = "yes"
-	case passedCheckReport.MatchString(evidence):
-		failedChecks = "no"
-	}
+	failedChecks := failedCheckSignal(n.State + " " + n.Summary)
 
 	secList := "none"
 	if len(security) > 0 {
