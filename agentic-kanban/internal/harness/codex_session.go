@@ -5,9 +5,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -27,20 +27,55 @@ func CodexHome(specEnv map[string]string) string {
 	return filepath.Join(home, ".codex")
 }
 
+// codexRecentDayDirs returns the sessions/YYYY/MM/DD directories for today
+// and yesterday in both UTC and local time, deduplicated. Codex writes each
+// rollout under the date it started, so scanning older dates is wasted work.
+func codexRecentDayDirs(codexHome string, now time.Time) []string {
+	sessions := filepath.Join(codexHome, "sessions")
+	var dirs []string
+	add := func(t time.Time) {
+		dir := filepath.Join(sessions, t.Format("2006"), t.Format("01"), t.Format("02"))
+		if slices.Contains(dirs, dir) {
+			return
+		}
+		dirs = append(dirs, dir)
+	}
+	for _, t := range []time.Time{now.UTC(), now.In(time.Local)} {
+		add(t)
+		add(t.AddDate(0, 0, -1))
+	}
+	return dirs
+}
+
+// codexEachRollout calls fn for each rollout JSONL directly under the recent
+// day directories. Missing or unreadable directories are skipped.
+func codexEachRollout(codexHome string, now time.Time, fn func(path string, info os.FileInfo)) {
+	for _, dir := range codexRecentDayDirs(codexHome, now) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			fn(filepath.Join(dir, name), info)
+		}
+	}
+}
+
 // CodexRollouts snapshots the rollout JSONL files already on disk under
 // <codexHome>/sessions, so a newly started Codex worker can find the rollout
 // it creates without mistaking an older session's file for its own.
 func CodexRollouts(codexHome string) map[string]bool {
 	out := map[string]bool{}
-	_ = filepath.WalkDir(filepath.Join(codexHome, "sessions"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // best-effort scan; skip unreadable entries
-		}
-		name := d.Name()
-		if strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, ".jsonl") {
-			out[path] = true
-		}
-		return nil
+	codexEachRollout(codexHome, time.Now(), func(path string, _ os.FileInfo) {
+		out[path] = true
 	})
 	return out
 }
@@ -51,26 +86,17 @@ func CodexRollouts(codexHome string) map[string]bool {
 func CodexNewRollout(codexHome string, before map[string]bool, since time.Time, cwd string) string {
 	var newest string
 	var newestTime time.Time
-	_ = filepath.WalkDir(filepath.Join(codexHome, "sessions"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // best-effort scan; skip unreadable entries
-		}
-		name := d.Name()
-		if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") || before[path] {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || info.ModTime().Before(since) {
-			return nil //nolint:nilerr // best-effort scan; skip entries without stat
+	codexEachRollout(codexHome, time.Now(), func(path string, info os.FileInfo) {
+		if before[path] || info.ModTime().Before(since) {
+			return
 		}
 		if !codexRolloutMatchesCwd(path, cwd) {
-			return nil
+			return
 		}
 		if newest == "" || info.ModTime().After(newestTime) ||
 			(info.ModTime().Equal(newestTime) && path > newest) {
 			newest, newestTime = path, info.ModTime()
 		}
-		return nil
 	})
 	return newest
 }
@@ -82,23 +108,14 @@ func CodexNewRollout(codexHome string, before map[string]bool, since time.Time, 
 func CodexLatestRollout(codexHome, cwd string) (string, int64) {
 	var newest string
 	var newestTime time.Time
-	_ = filepath.WalkDir(filepath.Join(codexHome, "sessions"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // best-effort scan; skip unreadable entries
-		}
-		name := d.Name()
-		if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || !codexRolloutMatchesCwd(path, cwd) {
-			return nil //nolint:nilerr // best-effort scan; skip entries without stat
+	codexEachRollout(codexHome, time.Now(), func(path string, info os.FileInfo) {
+		if !codexRolloutMatchesCwd(path, cwd) {
+			return
 		}
 		if newest == "" || info.ModTime().After(newestTime) ||
 			(info.ModTime().Equal(newestTime) && path > newest) {
 			newest, newestTime = path, info.ModTime()
 		}
-		return nil
 	})
 	if newest == "" {
 		return "", 0

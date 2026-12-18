@@ -4,13 +4,18 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
 
+func codexTestDayDir(home string, t time.Time) string {
+	return filepath.Join(home, "sessions", t.Format("2006"), t.Format("01"), t.Format("02"))
+}
+
 func TestCodexNewRolloutAndReadEvents(t *testing.T) {
 	home := t.TempDir()
-	day := filepath.Join(home, "sessions", "2026", "12", "18")
+	day := codexTestDayDir(home, time.Now())
 	if err := os.MkdirAll(day, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +104,7 @@ func TestCodexNewRolloutAndReadEvents(t *testing.T) {
 
 func TestCodexLatestRolloutAndSchemaTolerance(t *testing.T) {
 	home := t.TempDir()
-	day := filepath.Join(home, "sessions", "2026", "12", "18")
+	day := codexTestDayDir(home, time.Now())
 	if err := os.MkdirAll(day, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +130,70 @@ func TestCodexLatestRolloutAndSchemaTolerance(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].State != "finished" || events[0].Summary != "" {
 		t.Fatalf("events = %+v, want finished with empty summary", events)
+	}
+}
+
+func TestCodexDiscoveryScansOnlyRecentDayDirs(t *testing.T) {
+	home := t.TempDir()
+	workDir := t.TempDir()
+	recent := codexTestDayDir(home, time.Now())
+	if err := os.MkdirAll(recent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recentPath := filepath.Join(recent, "rollout-2026-12-18T00-00-00-recent.jsonl")
+	meta := `{"type":"session_meta","payload":{"id":"recent","cwd":"` + workDir + `"}}` + "\n"
+	if err := os.WriteFile(recentPath, []byte(meta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(recentPath, time.Now().Add(-time.Minute), time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1000 old dated directories, each holding a rollout that would win on
+	// mtime if discovery walked the whole sessions tree.
+	future := time.Now().Add(time.Hour)
+	base := time.Now().UTC().AddDate(-5, 0, 0)
+	for i := range 1000 {
+		day := codexTestDayDir(home, base.AddDate(0, 0, i))
+		if err := os.MkdirAll(day, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		oldPath := filepath.Join(day, "rollout-2000-01-01T00-00-00-old.jsonl")
+		if err := os.WriteFile(oldPath, []byte(meta), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(oldPath, future, future); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := CodexRollouts(home)
+	if len(got) != 1 || !got[recentPath] {
+		t.Fatalf("CodexRollouts returned %d paths, want only %q", len(got), recentPath)
+	}
+	if path := CodexNewRollout(home, nil, time.Now().Add(-time.Hour), workDir); path != recentPath {
+		t.Fatalf("CodexNewRollout = %q, want %q", path, recentPath)
+	}
+	if path, _ := CodexLatestRollout(home, workDir); path != recentPath {
+		t.Fatalf("CodexLatestRollout = %q, want %q", path, recentPath)
+	}
+
+	dirs := codexRecentDayDirs(home, time.Now())
+	if len(dirs) < 2 || len(dirs) > 4 {
+		t.Fatalf("codexRecentDayDirs = %v, want 2-4 recent day dirs", dirs)
+	}
+	local := time.Now().In(time.Local)
+	utc := time.Now().UTC()
+	for _, want := range []string{
+		codexTestDayDir(home, utc),
+		codexTestDayDir(home, utc.AddDate(0, 0, -1)),
+		codexTestDayDir(home, local),
+		codexTestDayDir(home, local.AddDate(0, 0, -1)),
+	} {
+		found := slices.Contains(dirs, want)
+		if !found {
+			t.Errorf("codexRecentDayDirs missing %q: %v", want, dirs)
+		}
 	}
 }
 

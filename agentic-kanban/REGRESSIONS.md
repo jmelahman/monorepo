@@ -584,6 +584,11 @@ is internal and kept out of the published `docs/` site.
   whose `primary`/`secondary` are null; skip those rather than taking the last
   line, or the Codex ring blanks after every call. Keep the discovery bounded
   to the newest day directories and file tails: it runs on every usage poll.
+- Worker/director rollout discovery walks only the today/yesterday
+  `sessions/YYYY/MM/DD` directories (UTC and local), never the whole tree;
+  Codex accumulates years of dated directories. Watchers back off from 250ms
+  to 2s and give up after 10 minutes without finding a rollout, with a log
+  line, so a missing rollout doesn't leave a goroutine polling forever.
 
 ### Codex's own Linux sandbox nests inside kanban bwrap
 
