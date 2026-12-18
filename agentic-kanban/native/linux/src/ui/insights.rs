@@ -2,7 +2,7 @@ use super::chart::{BarChart, ChartValueFormat};
 use super::progress::format_short_date;
 use crate::api::{
     format_cost, format_human_duration, format_percent, format_rate, format_tokens,
-    InsightsHarnessSpend, InsightsHarnessWorkforce, InsightsResponse,
+    InsightsHarnessSpend, InsightsHarnessWorkforce, InsightsResponse, InsightsWindow,
 };
 use crate::theme::Accent;
 use crate::ui::widgets::studio_dropdown;
@@ -18,6 +18,7 @@ pub const DEFAULT_INSIGHTS_HOURS: i64 = 7 * 24;
 pub struct InsightsWidgets {
     pub root: gtk4::Stack,
     pub retry: gtk4::Button,
+    pub scope_label: gtk4::Label,
     pub window_dropdown: gtk4::DropDown,
     pub sections_box: gtk4::Box,
 }
@@ -175,6 +176,12 @@ pub fn build_insights_page() -> InsightsWidgets {
         .halign(gtk4::Align::Start)
         .build();
 
+    let scope_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono", "text-dim"])
+        .halign(gtk4::Align::Start)
+        .build();
+
     let header_spacer = gtk4::Box::builder().hexpand(true).build();
 
     let window_dropdown = studio_dropdown(&["24h", "7d"]);
@@ -187,6 +194,7 @@ pub fn build_insights_page() -> InsightsWidgets {
 
     header_row.append(&title_label);
     header_row.append(&subtitle_label);
+    header_row.append(&scope_label);
     header_row.append(&header_spacer);
     header_row.append(&window_dropdown);
 
@@ -213,6 +221,7 @@ pub fn build_insights_page() -> InsightsWidgets {
     InsightsWidgets {
         retry: gtk4::Button::new(),
         root,
+        scope_label,
         window_dropdown,
         sections_box,
     }
@@ -223,14 +232,16 @@ impl StudioWindow {
         if self.state.borrow().top_view != TopView::Insights {
             return;
         }
-        let (key, hours, accent, response, warning) = {
+        let (key, hours, accent, filtered, response, warning) = {
             let st = self.state.borrow();
             let hours = st.insights_hours;
+            let filtered = st.selected_project_filter.is_some();
             let key = (st.selected_project_filter.unwrap_or(0), hours);
             (
                 key,
                 hours,
                 st.config.accent,
+                filtered,
                 st.insights_by_board.get(&key).and_then(|l| l.value.clone()),
                 st.insights_by_board
                     .get(&key)
@@ -244,6 +255,9 @@ impl StudioWindow {
             return;
         };
         self.insights.root.set_visible_child_name("content");
+        self.insights
+            .scope_label
+            .set_text(&window_scope_text(&resp.window, filtered));
 
         let render_key = (key.0, key.1, resp.clone());
         if self.last_rendered_insights.borrow().as_ref() == Some(&render_key) {
@@ -266,6 +280,25 @@ impl StudioWindow {
         self.insights
             .sections_box
             .append(&workforce_reliability_row);
+    }
+}
+
+fn window_scope_text(window: &InsightsWindow, filtered: bool) -> String {
+    if window.scope == "server"
+        || (window.scope.is_empty() && window.board_id.is_none() && window.board_ids.is_empty())
+    {
+        "server-wide view".to_string()
+    } else if filtered {
+        String::new()
+    } else {
+        "visible projects".to_string()
+    }
+}
+
+fn median_sample_text(seconds: Option<f64>, n: i64) -> String {
+    match seconds {
+        Some(seconds) => format!("{} (n={})", format_human_duration(seconds), n),
+        None => "—".to_string(),
     }
 }
 
@@ -300,10 +333,7 @@ fn build_throughput_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Bo
         &t.landed_commits.to_string(),
         (!per_day.is_empty()).then_some(per_day.as_str()),
     );
-    let median = t
-        .median_ready_to_done_seconds
-        .map(format_human_duration)
-        .unwrap_or_else(|| "—".to_string());
+    let median = median_sample_text(t.median_ready_to_done_seconds, t.ready_to_done_tickets);
     metric_row(&body, "Median Ready → Done", &median, None);
 
     let landed_chart = BarChart::new();
@@ -329,80 +359,87 @@ fn build_throughput_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Bo
     card
 }
 
-/// Builds the horizontal spend rows. Harnesses that report percentages get
-/// weekly/session percent bars; token-only harnesses get a token row scaled
-/// relative to the largest token total.
-fn spend_chart_data(
-    harnesses: &[InsightsHarnessSpend],
-) -> (Vec<(String, i64)>, Vec<String>, Option<i64>) {
-    let max_tokens = harnesses
-        .iter()
-        .filter(|h| h.weekly_percent.is_none() && h.session_percent.is_none())
-        .filter_map(|h| h.tokens.as_ref().map(|t| t.total.max(0)))
-        .filter(|total| *total > 0)
-        .max()
-        .unwrap_or(0);
-    let max_cost = harnesses
-        .iter()
-        .filter(|h| {
-            h.weekly_percent.is_none()
-                && h.session_percent.is_none()
-                && h.tokens.as_ref().map(|t| t.total <= 0).unwrap_or(true)
-        })
-        .filter_map(|h| h.cost_usd.filter(|c| *c > 0.0))
-        .fold(0.0_f64, f64::max);
-
+/// Quota percentages are absolute provider limits (0-100%) and are charted
+/// separately from tokens and dollars, which are relative across harnesses.
+fn quota_chart_data(harnesses: &[InsightsHarnessSpend]) -> (Vec<(String, i64)>, Vec<String>) {
     let mut rows = Vec::new();
     let mut labels = Vec::new();
-    let mut any_percent = false;
     for harness in harnesses {
         let name = harness.display_label();
-        let has_percent = harness.weekly_percent.is_some() || harness.session_percent.is_some();
-        if has_percent {
-            any_percent = true;
-            if let Some(pct) = harness.weekly_percent {
-                rows.push((format!("{name} wk"), pct.round() as i64));
+        for (suffix, pct) in [
+            ("wk", harness.weekly_percent),
+            ("ses", harness.session_percent),
+            ("mo", harness.monthly_percent),
+        ] {
+            if let Some(pct) = pct {
+                rows.push((format!("{name} {suffix}"), pct.round() as i64));
                 labels.push(format_percent(pct));
             }
-            if let Some(pct) = harness.session_percent {
-                rows.push((format!("{name} ses"), pct.round() as i64));
-                labels.push(format_percent(pct));
-            }
-        } else if let Some(tokens) = &harness.tokens {
-            let bar = if max_tokens > 0 {
-                ((tokens.total.max(0) as f64 / max_tokens as f64) * 100.0).round() as i64
-            } else {
-                0
-            };
-            rows.push((format!("{name} tokens"), bar));
+        }
+    }
+    (rows, labels)
+}
+
+fn token_chart_data(harnesses: &[InsightsHarnessSpend]) -> (Vec<(String, i64)>, Vec<String>) {
+    let mut rows = Vec::new();
+    let mut labels = Vec::new();
+    for harness in harnesses {
+        if let Some(tokens) = &harness.tokens {
+            rows.push((
+                format!("{} tokens", harness.display_label()),
+                tokens.total.max(0),
+            ));
             labels.push(format!("{} tok", format_tokens(tokens.total)));
-        } else if let Some(cost) = harness.cost_usd.filter(|c| *c > 0.0) {
+        }
+    }
+    (rows, labels)
+}
+
+fn cost_chart_data(harnesses: &[InsightsHarnessSpend]) -> (Vec<(String, i64)>, Vec<String>) {
+    let max_cost = harnesses
+        .iter()
+        .filter_map(|h| h.cost_usd.filter(|c| *c > 0.0))
+        .fold(0.0_f64, f64::max);
+    let mut rows = Vec::new();
+    let mut labels = Vec::new();
+    for harness in harnesses {
+        if let Some(cost) = harness.cost_usd.filter(|c| *c >= 0.0) {
             let bar = if max_cost > 0.0 {
                 ((cost / max_cost) * 100.0).round() as i64
             } else {
-                100
+                0
             };
-            rows.push((format!("{name} cost"), bar));
+            rows.push((format!("{} cost", harness.display_label()), bar));
             labels.push(format_cost(cost));
-        } else {
-            rows.push((name, 0));
-            labels.push("—".to_string());
         }
     }
-    let scale_max = if any_percent || !rows.is_empty() {
-        Some(100)
+    (rows, labels)
+}
+
+fn spend_scope_note(resp: &InsightsResponse) -> String {
+    let scope = if resp.spend.scope.is_empty() {
+        "machine-wide"
     } else {
-        None
+        resp.spend.scope.as_str()
     };
-    (rows, labels, scale_max)
+    if resp.spend.window_days > 0 {
+        format!("global ({scope}) · last {}d", resp.spend.window_days)
+    } else {
+        format!("global ({scope})")
+    }
+}
+
+fn reliability_scope_note(resp: &InsightsResponse) -> String {
+    let scope = if resp.reliability.scope.is_empty() {
+        "server-wide"
+    } else {
+        resp.reliability.scope.as_str()
+    };
+    format!("global ({scope}) · Errors board")
 }
 
 fn build_spend_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box {
-    let note = if resp.spend.window_days > 0 {
-        format!("machine-wide · last {}d", resp.spend.window_days)
-    } else {
-        "machine-wide".to_string()
-    };
+    let note = spend_scope_note(resp);
     let (card, body) = section_card("SPEND", Some(&note));
     if resp.spend.harnesses.is_empty() {
         metric_row(&body, "Harnesses", "—", None);
@@ -415,13 +452,32 @@ fn build_spend_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box {
                 None,
             );
         }
-        let (rows, labels, scale_max) = spend_chart_data(&resp.spend.harnesses);
-        let chart = BarChart::new();
-        chart.set_accent(accent);
-        chart.set_horizontal_chart("Spend / harness usage", &rows);
-        chart.set_scale_max(scale_max);
-        chart.set_value_labels(&labels);
-        body.append(chart.widget());
+        let (quota_rows, quota_labels) = quota_chart_data(&resp.spend.harnesses);
+        if !quota_rows.is_empty() {
+            let chart = BarChart::new();
+            chart.set_accent(accent);
+            chart.set_horizontal_chart("Quota usage (%)", &quota_rows);
+            chart.set_scale_max(Some(100));
+            chart.set_value_labels(&quota_labels);
+            body.append(chart.widget());
+        }
+        let (token_rows, token_labels) = token_chart_data(&resp.spend.harnesses);
+        if !token_rows.is_empty() {
+            let chart = BarChart::new();
+            chart.set_accent(accent);
+            chart.set_horizontal_chart("Tokens (relative to largest source)", &token_rows);
+            chart.set_value_labels(&token_labels);
+            body.append(chart.widget());
+        }
+        let (cost_rows, cost_labels) = cost_chart_data(&resp.spend.harnesses);
+        if !cost_rows.is_empty() {
+            let chart = BarChart::new();
+            chart.set_accent(accent);
+            chart.set_horizontal_chart("Cost (relative to largest source)", &cost_rows);
+            chart.set_scale_max(Some(100));
+            chart.set_value_labels(&cost_labels);
+            body.append(chart.widget());
+        }
     }
     card
 }
@@ -638,7 +694,8 @@ fn build_workforce_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box
     for harness in &w.harnesses {
         let detail = match harness.limit {
             Some(limit) if limit > 0 => Some(format_percent(harness.usage_fraction() * 100.0)),
-            _ => None,
+            Some(_) => Some("0%".to_string()),
+            None => None,
         };
         metric_row(
             &body,
@@ -658,7 +715,8 @@ fn build_workforce_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box
 }
 
 fn build_reliability_section(resp: &InsightsResponse) -> gtk4::Box {
-    let (card, body) = section_card("RELIABILITY", None);
+    let note = reliability_scope_note(resp);
+    let (card, body) = section_card("RELIABILITY", Some(&note));
     let r = &resp.reliability;
     metric_row(
         &body,
@@ -688,13 +746,15 @@ mod tests {
             r#"{
                 "generated_at": "2026-12-17T12:00:00Z",
                 "window": {"hours": 168, "since": "2026-12-10T12:00:00Z",
-                           "until": "2026-12-17T12:00:00Z"},
+                           "until": "2026-12-17T12:00:00Z", "scope": "boards",
+                           "board_ids": [30]},
                 "throughput": {"done_tickets": 3, "done_per_hour": 0.125,
                                "done_tickets_per_day": {"2026-12-17": 3},
                                "landed_commits": 4,
                                "landed_commits_per_day": {"2026-12-17": 4},
+                               "ready_to_done_tickets": 3,
                                "median_ready_to_done_seconds": 8100},
-                "spend": {"window_days": 1, "harnesses": [
+                "spend": {"scope": "machine-wide", "window_days": 1, "harnesses": [
                     {"id": "claude", "label": "Claude Code", "percent_only": true,
                      "weekly_percent": 40, "session_percent": 12},
                     {"id": "opencode", "label": "OpenCode", "window_days": 7,
@@ -727,7 +787,8 @@ mod tests {
                                   {"id": "claude", "label": "Claude Code",
                                    "used": 1, "limit": 2}
                               ]},
-                "reliability": {"error_board_id": 29, "error_tickets_filed": 8,
+                "reliability": {"scope": "server-wide", "error_board_id": 30,
+                                "error_tickets_filed": 8,
                                 "error_tickets_closed_as_noise": 3,
                                 "error_tickets_noise_total": 5}
             }"#,
@@ -751,6 +812,20 @@ mod tests {
                 .median_ready_to_done_seconds
                 .map(format_human_duration),
             Some("2h 15m".to_string())
+        );
+        assert_eq!(
+            median_sample_text(
+                resp.throughput.median_ready_to_done_seconds,
+                resp.throughput.ready_to_done_tickets
+            ),
+            "2h 15m (n=3)"
+        );
+        assert_eq!(window_scope_text(&resp.window, false), "visible projects");
+        assert_eq!(window_scope_text(&resp.window, true), "");
+        assert_eq!(spend_scope_note(&resp), "global (machine-wide) · last 1d");
+        assert_eq!(
+            reliability_scope_note(&resp),
+            "global (server-wide) · Errors board"
         );
         assert_eq!(resp.spend.harnesses[0].display_label(), "Claude");
         assert!(resp.spend.harnesses[0]
@@ -795,23 +870,74 @@ mod tests {
     }
 
     #[test]
-    fn chart_data_helpers_shape_spend_quality_and_workforce() {
+    fn chart_data_helpers_separate_quota_tokens_and_dollars() {
         let resp = sample_response();
-        let (rows, labels, scale_max) = spend_chart_data(&resp.spend.harnesses);
+        let (quota_rows, quota_labels) = quota_chart_data(&resp.spend.harnesses);
         assert_eq!(
-            rows,
+            quota_rows,
             vec![
                 ("Claude wk".to_string(), 40),
                 ("Claude ses".to_string(), 12),
-                ("OpenCode tokens".to_string(), 100),
             ]
         );
-        assert_eq!(labels, vec!["40%", "12%", "2.5k tok"]);
-        assert_eq!(scale_max, Some(100));
+        assert_eq!(quota_labels, vec!["40%", "12%"]);
 
-        let (rows, labels) = workforce_slot_data(&resp.workforce.harnesses);
-        assert_eq!(rows, vec![("Claude".to_string(), 50)]);
-        assert_eq!(labels, vec!["1 / 2"]);
+        // One token source is charted in tokens, not as a fake 100% quota bar.
+        let (token_rows, token_labels) = token_chart_data(&resp.spend.harnesses);
+        assert_eq!(token_rows, vec![("OpenCode tokens".to_string(), 2500)]);
+        assert_eq!(token_labels, vec!["2.5k tok"]);
+
+        let (cost_rows, cost_labels) = cost_chart_data(&resp.spend.harnesses);
+        assert_eq!(cost_rows, vec![("OpenCode cost".to_string(), 100)]);
+        assert_eq!(cost_labels, vec!["$1.50"]);
+    }
+
+    #[test]
+    fn workforce_helpers_distinguish_uncapped_and_zero_capacity() {
+        let harnesses: Vec<InsightsHarnessWorkforce> = serde_json::from_str(
+            r#"[
+                {"id":"claude","label":"Claude Code","used":1,"limit":2},
+                {"id":"agy","label":"Antigravity CLI","used":1,"limit":0},
+                {"id":"opencode","label":"OpenCode","used":3},
+                {"id":"codex","label":"Codex","used":1}
+            ]"#,
+        )
+        .expect("parse workforce harnesses");
+        let (rows, labels) = workforce_slot_data(&harnesses);
+        assert_eq!(
+            rows,
+            vec![
+                ("Claude".to_string(), 50),
+                ("agy".to_string(), 0),
+                ("OpenCode".to_string(), 100),
+                ("Codex".to_string(), 33),
+            ]
+        );
+        assert_eq!(
+            labels,
+            vec![
+                "1 / 2",
+                "1 / 0 (no capacity)",
+                "3 (uncapped)",
+                "1 (uncapped)",
+            ]
+        );
+        assert_eq!(harnesses[1].usage_fraction(), 0.0);
+        assert_eq!(harnesses[2].usage_fraction(), 0.0);
+    }
+
+    #[test]
+    fn window_scope_identifies_server_wide_view() {
+        let server: InsightsWindow = serde_json::from_str(
+            r#"{"hours":24,"since":"2026-12-16T12:00:00Z","until":"2026-12-17T12:00:00Z","scope":"server"}"#,
+        )
+        .expect("parse server window");
+        assert_eq!(window_scope_text(&server, false), "server-wide view");
+
+        // An older server omits scope; no board filter still means server-wide.
+        let legacy: InsightsWindow =
+            serde_json::from_str(r#"{"hours":24}"#).expect("parse legacy window");
+        assert_eq!(window_scope_text(&legacy, false), "server-wide view");
     }
 
     #[test]

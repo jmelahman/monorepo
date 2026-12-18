@@ -1159,6 +1159,10 @@ pub struct InsightsWindow {
     pub until: String,
     #[serde(default)]
     pub board_id: Option<i64>,
+    #[serde(default)]
+    pub board_ids: Vec<i64>,
+    #[serde(default)]
+    pub scope: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -1173,6 +1177,8 @@ pub struct InsightsThroughput {
     pub landed_commits: i64,
     #[serde(default)]
     pub landed_commits_per_day: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub ready_to_done_tickets: i64,
     #[serde(default)]
     pub median_ready_to_done_seconds: Option<f64>,
 }
@@ -1202,6 +1208,8 @@ pub struct InsightsHarnessSpend {
     #[serde(default)]
     pub session_resets_at: Option<String>,
     #[serde(default)]
+    pub monthly_percent: Option<f64>,
+    #[serde(default)]
     pub last_seen_at: Option<String>,
 }
 
@@ -1218,6 +1226,9 @@ impl InsightsHarnessSpend {
         }
         if let Some(pct) = self.session_percent {
             parts.push(format!("{} ses", format_percent(pct)));
+        }
+        if let Some(pct) = self.monthly_percent {
+            parts.push(format!("{} mo", format_percent(pct)));
         }
         if let Some(cost) = self.cost_usd {
             parts.push(format_cost(cost));
@@ -1238,6 +1249,8 @@ impl InsightsHarnessSpend {
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct InsightsSpend {
+    #[serde(default)]
+    pub scope: String,
     #[serde(default)]
     pub window_days: i64,
     #[serde(default)]
@@ -1333,6 +1346,7 @@ impl InsightsHarnessWorkforce {
 
     pub fn usage_text(&self) -> String {
         match self.limit {
+            Some(0) => format!("{} / 0 (no capacity)", self.used),
             Some(limit) => format!("{} / {}", self.used, limit),
             None => format!("{} (uncapped)", self.used),
         }
@@ -1365,6 +1379,8 @@ pub struct InsightsWorkforce {
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct InsightsReliability {
+    #[serde(default)]
+    pub scope: String,
     #[serde(default)]
     pub error_board_id: Option<i64>,
     #[serde(default)]
@@ -1908,15 +1924,21 @@ impl ApiClient {
         self.get_json("/api/usage").await
     }
 
-    /// Fetches `GET /api/insights?hours=N` (optionally scoped to one board).
+    /// Fetches `GET /api/insights?hours=N`, scoped to the given board IDs.
+    /// An empty slice asks for the server-wide report.
     pub async fn insights(
         &self,
-        board_id: Option<i64>,
+        board_ids: &[i64],
         hours: i64,
     ) -> Result<InsightsResponse, String> {
         let mut path = format!("/api/insights?hours={hours}");
-        if let Some(id) = board_id {
-            path.push_str(&format!("&board_id={id}"));
+        match board_ids {
+            [] => {}
+            [id] => path.push_str(&format!("&board_id={id}")),
+            ids => {
+                let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+                path.push_str(&format!("&board_ids={list}"));
+            }
         }
         self.get_json(&path).await
     }

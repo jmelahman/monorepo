@@ -21,12 +21,16 @@ import (
 	"github.com/jmelahman/kanban/internal/usage"
 )
 
-// InsightsWindow describes the rolling window a report covers.
+// InsightsWindow describes the rolling window a report covers. Scope is
+// "server" when no board filter was requested (all boards on the server) and
+// "boards" when the report is scoped to the requested board or boards.
 type InsightsWindow struct {
-	Hours   int       `json:"hours"`
-	Since   time.Time `json:"since"`
-	Until   time.Time `json:"until"`
-	BoardID int64     `json:"board_id,omitempty"`
+	Hours    int       `json:"hours"`
+	Since    time.Time `json:"since"`
+	Until    time.Time `json:"until"`
+	BoardID  int64     `json:"board_id,omitempty"`
+	BoardIDs []int64   `json:"board_ids,omitempty"`
+	Scope    string    `json:"scope"`
 }
 
 // InsightsThroughput is the throughput section of GET /api/insights.
@@ -36,6 +40,7 @@ type InsightsThroughput struct {
 	DoneTicketsPerDay        map[string]int `json:"done_tickets_per_day"`
 	LandedCommits            int            `json:"landed_commits"`
 	LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
+	ReadyToDoneTickets       int            `json:"ready_to_done_tickets"`
 	MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
 }
 
@@ -58,8 +63,10 @@ type InsightsHarnessSpend struct {
 	LastSeenAt     *time.Time    `json:"last_seen_at,omitempty"`
 }
 
-// InsightsSpend is the spend section of GET /api/insights.
+// InsightsSpend is the spend section of GET /api/insights. Scope is always
+// "machine-wide": local harness usage is not board-scoped.
 type InsightsSpend struct {
+	Scope      string                 `json:"scope"`
 	WindowDays int                    `json:"window_days"`
 	Harnesses  []InsightsHarnessSpend `json:"harnesses"`
 }
@@ -128,12 +135,15 @@ type InsightsWorkforce struct {
 	Harnesses           []InsightsHarnessWorkforce `json:"harnesses"`
 }
 
-// InsightsReliability is the reliability section of GET /api/insights.
+// InsightsReliability is the reliability section of GET /api/insights. Scope
+// is always "server-wide": it reads the server's Errors board even when the
+// rest of the report is scoped to a board.
 type InsightsReliability struct {
-	ErrorBoardID              int64 `json:"error_board_id,omitempty"`
-	ErrorTicketsFiled         int   `json:"error_tickets_filed"`
-	ErrorTicketsClosedAsNoise int   `json:"error_tickets_closed_as_noise"`
-	ErrorTicketsNoiseTotal    int   `json:"error_tickets_noise_total"`
+	Scope                     string `json:"scope"`
+	ErrorBoardID              int64  `json:"error_board_id,omitempty"`
+	ErrorTicketsFiled         int    `json:"error_tickets_filed"`
+	ErrorTicketsClosedAsNoise int    `json:"error_tickets_closed_as_noise"`
+	ErrorTicketsNoiseTotal    int    `json:"error_tickets_noise_total"`
 }
 
 // InsightsResponse is GET /api/insights.
@@ -163,16 +173,31 @@ func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
 		}
 		hours = n
 	}
-	var boardID int64
+	var boardIDs []int64
+	addBoardID := func(id int64) {
+		if !slices.Contains(boardIDs, id) {
+			boardIDs = append(boardIDs, id)
+		}
+	}
 	if v := strings.TrimSpace(r.URL.Query().Get("board_id")); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || id <= 0 {
 			h.httpError(w, errors.New("board_id must be a positive integer"), http.StatusBadRequest)
 			return
 		}
-		boardID = id
+		addBoardID(id)
 	}
-	resp, err := h.collectInsights(r.Context(), time.Now().UTC(), hours, boardID)
+	if v := strings.TrimSpace(r.URL.Query().Get("board_ids")); v != "" {
+		for part := range strings.SplitSeq(v, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err != nil || id <= 0 {
+				h.httpError(w, errors.New("board_ids must be positive integers"), http.StatusBadRequest)
+				return
+			}
+			addBoardID(id)
+		}
+	}
+	resp, err := h.collectInsights(r.Context(), time.Now().UTC(), hours, boardIDs)
 	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, db.ErrNotFound) {
@@ -184,40 +209,52 @@ func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int, boardID int64) (InsightsResponse, error) {
+func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int, boardIDs []int64) (InsightsResponse, error) {
 	allBoards, err := h.store.ListBoards(ctx)
 	if err != nil {
 		return InsightsResponse{}, err
 	}
-	var boards []db.Board
-	if boardID != 0 {
+	boards := allBoards
+	scope := "server"
+	if len(boardIDs) > 0 {
+		scope = "boards"
+		want := make(map[int64]bool, len(boardIDs))
+		for _, id := range boardIDs {
+			want[id] = true
+		}
+		boards = make([]db.Board, 0, len(boardIDs))
 		for _, b := range allBoards {
-			if b.ID == boardID {
+			if want[b.ID] {
 				boards = append(boards, b)
-				break
+				delete(want, b.ID)
 			}
 		}
-		if len(boards) == 0 {
+		if len(want) > 0 {
 			return InsightsResponse{}, db.ErrNotFound
 		}
-	} else {
-		boards = allBoards
 	}
 
 	since := now.Add(-time.Duration(hours) * time.Hour)
+	window := InsightsWindow{
+		Hours: hours,
+		Since: since,
+		Until: now,
+		Scope: scope,
+	}
+	if len(boardIDs) == 1 {
+		window.BoardID = boardIDs[0]
+	} else if len(boardIDs) > 1 {
+		window.BoardIDs = slices.Clone(boardIDs)
+	}
 	resp := InsightsResponse{
 		GeneratedAt: now,
-		Window: InsightsWindow{
-			Hours:   hours,
-			Since:   since,
-			Until:   now,
-			BoardID: boardID,
-		},
+		Window:      window,
 		Throughput: InsightsThroughput{
 			DoneTicketsPerDay:   map[string]int{},
 			LandedCommitsPerDay: map[string]int{},
 		},
 		Spend: InsightsSpend{
+			Scope:      "machine-wide",
 			WindowDays: (hours + 23) / 24,
 			Harnesses:  []InsightsHarnessSpend{},
 		},
@@ -227,6 +264,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},
 			Harnesses:           []InsightsHarnessWorkforce{},
+		},
+		Reliability: InsightsReliability{
+			Scope: "server-wide",
 		},
 	}
 
@@ -331,6 +371,7 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 	}
 	maps.Copy(resp.Throughput.DoneTicketsPerDay, done)
 	maps.Copy(resp.Throughput.LandedCommitsPerDay, landed)
+	resp.Throughput.ReadyToDoneTickets = len(ages)
 	if len(ages) > 0 {
 		median := medianDuration(ages).Seconds()
 		resp.Throughput.MedianReadyToDoneSeconds = &median
@@ -1011,24 +1052,30 @@ func copySpendPlan(dst *InsightsHarnessSpend, p *usage.PlanUsage) {
 	}
 }
 
-func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
-	var errBoard *db.Board
+// resolveErrorsBoard finds the server's Errors board by identity: its kind
+// first, then the legacy ordinary board with slug/name "errors". It never
+// guesses from a board ID.
+func resolveErrorsBoard(boards []db.Board) *db.Board {
 	for i := range boards {
 		if boards[i].Kind == db.BoardKindErrors {
 			b := boards[i]
-			errBoard = &b
-			break
+			return &b
 		}
 	}
-	if errBoard == nil {
-		for i := range boards {
-			if boards[i].Slug == "errors" || strings.EqualFold(boards[i].Name, "Errors") {
-				b := boards[i]
-				errBoard = &b
-				break
-			}
+	for i := range boards {
+		if boards[i].Kind != "" {
+			continue
+		}
+		if boards[i].Slug == "errors" || strings.EqualFold(boards[i].Name, "Errors") {
+			b := boards[i]
+			return &b
 		}
 	}
+	return nil
+}
+
+func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
+	errBoard := resolveErrorsBoard(boards)
 	if errBoard == nil {
 		return nil
 	}

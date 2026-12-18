@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +225,12 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	if got.Throughput.MedianReadyToDoneSeconds == nil || *got.Throughput.MedianReadyToDoneSeconds != 3.5*3600 {
 		t.Errorf("median_ready_to_done_seconds = %v, want 12600", got.Throughput.MedianReadyToDoneSeconds)
 	}
+	if got.Throughput.ReadyToDoneTickets != 2 {
+		t.Errorf("ready_to_done_tickets = %d, want 2", got.Throughput.ReadyToDoneTickets)
+	}
+	if got.Window.Scope != "server" || got.Spend.Scope != "machine-wide" || got.Reliability.Scope != "server-wide" {
+		t.Errorf("scopes = window %q spend %q reliability %q", got.Window.Scope, got.Spend.Scope, got.Reliability.Scope)
+	}
 
 	spend := map[string]api.InsightsHarnessSpend{}
 	for _, h := range got.Spend.Harnesses {
@@ -430,6 +437,8 @@ func TestInsightsEndpointValidationAndBoardScope(t *testing.T) {
 		"/api/insights?hours=nope",
 		"/api/insights?board_id=0",
 		"/api/insights?board_id=999999",
+		"/api/insights?board_ids=abc",
+		"/api/insights?board_ids=999999",
 	} {
 		resp := e.get(path)
 		body := readBody(t, resp)
@@ -605,4 +614,200 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	checkException("changes_needed_rate", 0.1, 0, []string{slug["cur-changes"]})
 	checkException("first_pass_lgtm_rate", 0.8, 1.0, []string{slug["cur-changes"], slug["cur-noreview"]})
 	checkException("review_to_done_seconds", 10800, 3600, allCurrentSlugs)
+}
+
+func TestInsightsScopeServerWideAndExplicitBoards(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seedDone := func(b *db.Board, root, title string) {
+		t.Helper()
+		fs, err := board.Init(root, board.Board{
+			Name:    b.Name,
+			Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		doneAt := now.Add(-time.Hour)
+		if _, err := fs.Update(tk.Slug, "test", func(tk *board.Ticket) error {
+			tk.History = []board.Event{
+				{At: now.Add(-3 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Ready"},
+				{At: doneAt, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visible := e.seedBoard("Visible")
+	seedDone(visible, e.repoPath, "Visible done")
+
+	otherRepo := filepath.Join(e.dir, "unrelated-repo")
+	unrelated := &db.Board{
+		Name:       "Unrelated",
+		Slug:       "unrelated",
+		RepoPath:   otherRepo,
+		BaseBranch: "main",
+	}
+	if err := e.store.CreateBoard(ctx, unrelated); err != nil {
+		t.Fatal(err)
+	}
+	seedDone(unrelated, otherRepo, "Unrelated done")
+
+	get := func(path string) api.InsightsResponse {
+		t.Helper()
+		resp := e.get(path)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d: %s", path, resp.StatusCode, readBody(t, resp))
+		}
+		var got api.InsightsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return got
+	}
+
+	single := get("/api/insights?hours=24&board_ids=" + strconv.FormatInt(visible.ID, 10))
+	if single.Throughput.DoneTickets != 1 || single.Window.BoardID != visible.ID ||
+		single.Window.Scope != "boards" || len(single.Window.BoardIDs) != 0 {
+		t.Errorf("single scope = throughput %d window %+v, want only visible board", single.Throughput.DoneTickets, single.Window)
+	}
+	if single.Spend.Scope != "machine-wide" || single.Reliability.Scope != "server-wide" {
+		t.Errorf("single scopes = spend %q reliability %q", single.Spend.Scope, single.Reliability.Scope)
+	}
+
+	both := get(fmt.Sprintf("/api/insights?hours=24&board_ids=%d,%d", visible.ID, unrelated.ID))
+	if both.Throughput.DoneTickets != 2 || both.Window.BoardID != 0 ||
+		both.Window.Scope != "boards" || len(both.Window.BoardIDs) != 2 {
+		t.Errorf("multi scope = throughput %d window %+v, want both boards listed", both.Throughput.DoneTickets, both.Window)
+	}
+
+	server := get("/api/insights?hours=24")
+	if server.Throughput.DoneTickets != 2 || server.Window.Scope != "server" ||
+		len(server.Window.BoardIDs) != 0 || server.Window.BoardID != 0 {
+		t.Errorf("server scope = throughput %d window %+v, want explicit server-wide scope", server.Throughput.DoneTickets, server.Window)
+	}
+}
+
+func TestInsightsReliabilityResolvesErrorsByIdentityNotBoardID(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	ctx := context.Background()
+	// An ordinary board occupying ID 29 must never be treated as the Errors board.
+	if _, err := e.store.DB().ExecContext(ctx,
+		`INSERT INTO boards (id, name, slug, repo_path, base_branch, created_at, position) VALUES (29, 'Ordinary 29', 'ordinary-29', ?, 'main', 0, 0)`,
+		e.repoPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.DB().ExecContext(ctx,
+		`INSERT INTO columns (board_id, name, position) VALUES (29, 'Backlog', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.DB().ExecContext(ctx,
+		`INSERT INTO tickets (board_id, column_id, title, slug, body, position, created_at)
+		 SELECT 29, id, 'Ordinary ticket', 'ordinary-ticket', '', 0, ? FROM columns WHERE board_id = 29 LIMIT 1`,
+		time.Now().UTC().Unix()); err != nil {
+		t.Fatal(err)
+	}
+
+	errBoard := &db.Board{Name: "Errors", Slug: "errors", Kind: db.BoardKindErrors, BaseBranch: "main"}
+	if err := e.store.CreateBoard(ctx, errBoard); err != nil {
+		t.Fatal(err)
+	}
+	if errBoard.ID == 29 {
+		t.Fatal("Errors board unexpectedly reused ordinary board ID 29")
+	}
+	errCols, err := e.store.ListColumns(ctx, errBoard.ID)
+	if err != nil || len(errCols) == 0 {
+		t.Fatalf("errors columns: %v, %v", errCols, err)
+	}
+	if err := e.store.CreateTicket(ctx, &db.Ticket{
+		BoardID: errBoard.ID, ColumnID: errCols[0].ID,
+		Title: "Real error", Slug: "real-error", Body: "boom",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{
+		"/api/insights?hours=24",
+		"/api/insights?hours=24&board_id=29",
+	} {
+		resp := e.get(path)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d: %s", path, resp.StatusCode, readBody(t, resp))
+		}
+		var got api.InsightsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got.Reliability.ErrorBoardID != errBoard.ID ||
+			got.Reliability.ErrorBoardID == 29 ||
+			got.Reliability.ErrorTicketsFiled != 1 {
+			t.Errorf("GET %s reliability = %+v, want Errors board %d with 1 filed", path, got.Reliability, errBoard.ID)
+		}
+	}
+}
+
+func TestInsightsWorkforceDistinguishesZeroAndUncappedCaps(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	b := e.seedBoard("Mixed Caps")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name:    "Mixed Caps",
+		Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+		Director: &board.Director{
+			MaxSessions:   4,
+			HarnessLimits: map[string]int{"claude": 0, "opencode": 2},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.get("/api/insights?hours=24&board_id=" + strconv.FormatInt(b.ID, 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	body := readBody(t, resp)
+	if !strings.Contains(string(body), `"limit":0`) {
+		t.Errorf("JSON does not preserve zero capacity: %s", body)
+	}
+	var got api.InsightsResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]api.InsightsHarnessWorkforce{}
+	for _, h := range got.Workforce.Harnesses {
+		byID[h.ID] = h
+	}
+	if h := byID["claude"]; h.Limit == nil || *h.Limit != 0 {
+		t.Errorf("claude workforce = %+v, want non-nil zero limit", h)
+	}
+	if h := byID["opencode"]; h.Limit == nil || *h.Limit != 2 {
+		t.Errorf("opencode workforce = %+v, want limit 2", h)
+	}
+	for _, id := range []string{"agy", "codex"} {
+		if h := byID[id]; h.Limit != nil {
+			t.Errorf("%s workforce = %+v, want uncapped (nil limit)", id, h)
+		}
+	}
 }

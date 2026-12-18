@@ -22,16 +22,19 @@ type insightsReport struct {
 		Since   time.Time `json:"since"`
 		Until   time.Time `json:"until"`
 		BoardID int64     `json:"board_id,omitempty"`
+		Scope   string    `json:"scope,omitempty"`
 	} `json:"window"`
 	Throughput struct {
 		DoneTickets              int            `json:"done_tickets"`
 		DonePerHour              float64        `json:"done_per_hour"`
 		LandedCommits            int            `json:"landed_commits"`
 		LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
+		ReadyToDoneTickets       int            `json:"ready_to_done_tickets"`
 		MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
 	} `json:"throughput"`
 	Spend struct {
-		WindowDays int `json:"window_days"`
+		Scope      string `json:"scope,omitempty"`
+		WindowDays int    `json:"window_days"`
 		Harnesses  []struct {
 			ID          string `json:"id"`
 			Source      string `json:"source,omitempty"`
@@ -42,6 +45,7 @@ type insightsReport struct {
 			CostUSD        *float64   `json:"cost_usd,omitempty"`
 			WeeklyPercent  *float64   `json:"weekly_percent,omitempty"`
 			SessionPercent *float64   `json:"session_percent,omitempty"`
+			MonthlyPercent *float64   `json:"monthly_percent,omitempty"`
 			WeeklyResetsAt *time.Time `json:"weekly_resets_at,omitempty"`
 			SessionResets  *time.Time `json:"session_resets_at,omitempty"`
 			LastSeenAt     *time.Time `json:"last_seen_at,omitempty"`
@@ -93,9 +97,10 @@ type insightsReport struct {
 		} `json:"harnesses"`
 	} `json:"workforce"`
 	Reliability struct {
-		ErrorBoardID              int64 `json:"error_board_id,omitempty"`
-		ErrorTicketsFiled         int   `json:"error_tickets_filed"`
-		ErrorTicketsClosedAsNoise int   `json:"error_tickets_closed_as_noise"`
+		Scope                     string `json:"scope,omitempty"`
+		ErrorBoardID              int64  `json:"error_board_id,omitempty"`
+		ErrorTicketsFiled         int    `json:"error_tickets_filed"`
+		ErrorTicketsClosedAsNoise int    `json:"error_tickets_closed_as_noise"`
 	} `json:"reliability"`
 }
 
@@ -149,6 +154,8 @@ func formatInsights(w io.Writer, r insightsReport) {
 	win := fmt.Sprintf("%dh (%s → %s)", r.Window.Hours, r.Window.Since.Format(time.RFC3339), r.Window.Until.Format(time.RFC3339))
 	if r.Window.BoardID != 0 {
 		win += fmt.Sprintf(" board %d", r.Window.BoardID)
+	} else if r.Window.Scope == "server" || r.Window.Scope == "" {
+		win += " server-wide (all boards)"
 	}
 	fmt.Fprintf(tw, "Window\t%s\n", win)
 	fmt.Fprintf(tw, "Tickets done\t%d (%.2f/hour)\n", r.Throughput.DoneTickets, r.Throughput.DonePerHour)
@@ -170,10 +177,15 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Landed per day\t%s\n", perDay)
 	median := "n/a"
 	if r.Throughput.MedianReadyToDoneSeconds != nil {
-		median = formatSeconds(*r.Throughput.MedianReadyToDoneSeconds)
+		median = fmt.Sprintf("%s (n=%d)", formatSeconds(*r.Throughput.MedianReadyToDoneSeconds), r.Throughput.ReadyToDoneTickets)
 	}
 	fmt.Fprintf(tw, "Median Ready→Done\t%s\n", median)
 
+	spendScope := r.Spend.Scope
+	if spendScope == "" {
+		spendScope = "machine-wide"
+	}
+	fmt.Fprintf(tw, "Spend scope\tglobal (%s)\n", spendScope)
 	for _, h := range r.Spend.Harnesses {
 		label := "Spend " + h.ID
 		if h.PercentOnly {
@@ -183,6 +195,9 @@ func formatInsights(w io.Writer, r insightsReport) {
 			}
 			if h.SessionPercent != nil {
 				pct = append(pct, fmt.Sprintf("session %.1f%%", *h.SessionPercent))
+			}
+			if h.MonthlyPercent != nil {
+				pct = append(pct, fmt.Sprintf("monthly %.1f%%", *h.MonthlyPercent))
 			}
 			if len(pct) == 0 {
 				fmt.Fprintf(tw, "%s\tunavailable (percent-only, no tokens)\n", label)
@@ -245,16 +260,23 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Worker-hours\t%.2fh (%d started, %d stopped)\n",
 		r.Workforce.WorkerHours, r.Workforce.SessionsStarted, r.Workforce.SessionsStopped)
 	for _, h := range r.Workforce.Harnesses {
-		if h.Limit != nil {
+		if h.Limit != nil && *h.Limit == 0 {
+			fmt.Fprintf(tw, "Harness %s\t%d used (0 capacity)\n", h.ID, h.Used)
+		} else if h.Limit != nil {
 			fmt.Fprintf(tw, "Harness %s\t%d/%d used/cap\n", h.ID, h.Used, *h.Limit)
 		} else {
 			fmt.Fprintf(tw, "Harness %s\t%d used (uncapped)\n", h.ID, h.Used)
 		}
 	}
-	rel := fmt.Sprintf("%d filed, %d closed as noise", r.Reliability.ErrorTicketsFiled, r.Reliability.ErrorTicketsClosedAsNoise)
-	if r.Reliability.ErrorBoardID != 0 {
-		rel += fmt.Sprintf(" (board %d)", r.Reliability.ErrorBoardID)
+	relScope := r.Reliability.Scope
+	if relScope == "" {
+		relScope = "server-wide"
 	}
+	rel := fmt.Sprintf("%d filed, %d closed as noise (global (%s", r.Reliability.ErrorTicketsFiled, r.Reliability.ErrorTicketsClosedAsNoise, relScope)
+	if r.Reliability.ErrorBoardID != 0 {
+		rel += fmt.Sprintf(", board %d", r.Reliability.ErrorBoardID)
+	}
+	rel += ")"
 	fmt.Fprintf(tw, "Reliability\t%s\n", rel)
 	_ = tw.Flush()
 }

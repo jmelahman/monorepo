@@ -3104,10 +3104,17 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_insights(self: &Rc<Self>) {
-        let (api, scope, key, hours, request) = {
+        let (api, board_ids, key, hours, request) = {
             let mut st = self.state.borrow_mut();
             let Some(api) = st.api.clone() else { return };
             let scope = st.selected_project_filter;
+            let board_ids: Vec<i64> = match scope {
+                Some(id) => vec![id],
+                None => project_boards_for(&st.boards, st.director_board.as_ref())
+                    .into_iter()
+                    .map(|b| b.id)
+                    .collect(),
+            };
             let hours = st.insights_hours;
             let key = (scope.unwrap_or(0), hours);
             let request = st
@@ -3116,13 +3123,13 @@ impl StudioWindow {
                 .or_default()
                 .request
                 .advance();
-            (api, scope, key, hours, request)
+            (api, board_ids, key, hours, request)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
-                .spawn(async move { api.insights(scope, hours).await })
+                .spawn(async move { api.insights(&board_ids, hours).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
             let result = res.unwrap_or_else(|e| Err(e.to_string()));

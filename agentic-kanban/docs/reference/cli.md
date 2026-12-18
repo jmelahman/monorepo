@@ -576,7 +576,7 @@ Without `--json`, a successful send prints `sent to staff <name> on board <id>`.
 kanban insights [--hours N] [--board <id>] [--json]
 ```
 
-Prints a compact, aligned business-insights report over the last `N` hours (default `24`): tickets moved to Done per hour, landed commits and landed commits per day, median Ready→Done age, per-harness spend/usage (Claude Code is percent-only; OpenCode and Antigravity report tokens, and OpenCode cost), auto-review verdict/round counts, `Review:` notes, review-loop efficiency per landed ticket (review timeout and changes-needed rates with their counts, first-pass LGTM rate and rounds per ticket excluding timeout retries, and median Ready→Doing, Doing→Review, and Review→Done latencies with sample sizes, plus 7d-vs-previous-28d exceptions with ticket slugs), worker-hours and session starts/stops, current harness workers vs caps, and Errors-board tickets filed vs closed as noise. Everything is computed on request from local kanban data; nothing is collected in the background.
+Prints a compact, aligned business-insights report over the last `N` hours (default `24`): tickets moved to Done per hour, landed commits and landed commits per day, median Ready→Done age with its sample size, per-harness global machine-wide spend/usage (Claude Code is percent-only; OpenCode and Antigravity report tokens, and OpenCode cost), auto-review verdict/round counts, `Review:` notes, review-loop efficiency per landed ticket (review timeout and changes-needed rates with their counts, first-pass LGTM rate and rounds per ticket excluding timeout retries, and median Ready→Doing, Doing→Review, and Review→Done latencies with sample sizes, plus 7d-vs-previous-28d exceptions with ticket slugs), worker-hours and session starts/stops, current harness workers vs caps (zero capacity distinguished from uncapped), and global server-wide Errors-board tickets filed vs closed as noise. Without `--board` the board-derived metrics are labeled server-wide across all boards. Everything is computed on request from local kanban data; nothing is collected in the background.
 
 ```sh
 kanban insights
@@ -587,7 +587,7 @@ kanban insights --json | jq .throughput
 | Flag       | Default   | Description |
 | ---------- | --------- | ----------- |
 | `--hours`  | `24`      | Window in hours. |
-| `--board`  | all       | Limit board-derived metrics to this board ID. Spend is global (machine-wide) and reliability reads the Errors board. |
+| `--board`  | all       | Limit board-derived metrics to this board ID; omitted means server-wide across all boards. Spend is global (machine-wide) and reliability reads the server-wide Errors board. |
 | `--json`   | `false`   | Print the full report as JSON. |
 
 ## `files`
