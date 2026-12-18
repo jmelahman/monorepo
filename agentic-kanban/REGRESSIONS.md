@@ -147,6 +147,22 @@ is internal and kept out of the published `docs/` site.
   must drop zero pixel-size reports instead of forwarding them.
 
 
+### A hidden native terminal must repaint its TUI when shown again
+
+- Folding the director dock hides the VTE pane but keeps its PTY socket
+  attached. Unfolding lays the pane out over several frames while the paned
+  hands the strip's height back, so the grid passes through sizes that last a
+  frame or two. VTE rewraps its own grid at each one, and the old 100ms poll
+  forwarded whichever it caught as a resize. Claude Code then redrew for a
+  size that was already gone, or (when the final size matched the PTY's)
+  never redrew at all, leaving a garbled screen until the app restarted.
+- `ResizeGate` in `native/linux/src/terminal.rs` sends nothing while the
+  terminal is unmapped, unallocated or under 2x2, sends a size only after two
+  matching samples, and after a hide/show forces a repaint by sending one row
+  less and then the real size 150ms later. The kernel only raises SIGWINCH
+  when the size changes, and Node only emits `resize` when the size it reads
+  differs, so a same-size resize or two back-to-back frames repaint nothing.
+
 ### Closing a PTY broker doesn't end its process
 
 - Closing the PTY only sends SIGHUP, which an agent can ignore. Replacing a

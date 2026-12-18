@@ -82,7 +82,9 @@ pub struct PtyTerminalWidget {
     /// all `commit` output is swallowed instead of being sent to the PTY as
     /// input. The sentinel clears it once the replay has been consumed.
     awaiting_replay: Rc<RefCell<Option<String>>>,
-    last_size: Rc<Cell<(u16, u16)>>,
+    /// Decides which sampled VTE grid sizes reach the PTY. See
+    /// [`ResizeGate`].
+    resize_gate: Rc<RefCell<ResizeGate>>,
     tokio_handle: TokioHandle,
 }
 
@@ -220,7 +222,7 @@ impl PtyTerminalWidget {
             on_closed: RefCell::new(None),
             generation: Rc::new(Cell::new(0)),
             awaiting_replay: Rc::new(RefCell::new(None)),
-            last_size: Rc::new(Cell::new((80, 24))),
+            resize_gate: Rc::new(RefCell::new(ResizeGate::new((80, 24)))),
             tokio_handle,
         });
 
@@ -270,19 +272,54 @@ impl PtyTerminalWidget {
             }
         });
 
-        // Track VTE grid changes (from window resize, sway tiling, or GtkPaned drag)
-        // and send resize control frames whenever (cols, rows) changes.
+        // Track VTE grid changes (from window resize, sway tiling, GtkPaned
+        // drag, or folding the director dock) and send resize control frames
+        // once a new (cols, rows) has settled. See REGRESSIONS.md: "A hidden
+        // native terminal must repaint its TUI when shown again".
         let weak_for_resize = Rc::downgrade(&widget);
-        glib::timeout_add_local(Duration::from_millis(100), move || {
+        glib::timeout_add_local(RESIZE_POLL, move || {
             let Some(w) = weak_for_resize.upgrade() else {
                 return glib::ControlFlow::Break;
             };
             let cols = w.terminal.column_count().clamp(1, u16::MAX as i64) as u16;
             let rows = w.terminal.row_count().clamp(1, u16::MAX as i64) as u16;
-            if (cols, rows) != w.last_size.get() {
-                w.last_size.set((cols, rows));
-                if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                    let _ = tx.send(PtyCommand::Resize { cols, rows });
+            let mapped =
+                w.terminal.is_mapped() && w.terminal.width() > 0 && w.terminal.height() > 0;
+            let step = w.resize_gate.borrow_mut().sample(mapped, (cols, rows));
+            match step {
+                ResizeStep::Hold => {}
+                ResizeStep::Send((cols, rows)) => {
+                    if let Some(tx) = w.cmd_tx.borrow().as_ref() {
+                        let _ = tx.send(PtyCommand::Resize { cols, rows });
+                    }
+                }
+                ResizeStep::Repaint { nudge } => {
+                    let Some(tx) = w.cmd_tx.borrow().clone() else {
+                        return glib::ControlFlow::Continue;
+                    };
+                    let _ = tx.send(PtyCommand::Resize {
+                        cols: nudge.0,
+                        rows: nudge.1,
+                    });
+                    // The kernel only raises SIGWINCH when the size changes,
+                    // and Node only emits 'resize' when the size it reads
+                    // differs from the last one, so the real size goes out a
+                    // beat later rather than coalescing with the nudge. It
+                    // sends whatever size has settled by then.
+                    let weak = weak_for_resize.clone();
+                    let generation = w.generation.get();
+                    glib::timeout_add_local_once(REPAINT_NUDGE_DELAY, move || {
+                        let Some(w) = weak.upgrade() else {
+                            return;
+                        };
+                        if w.generation.get() != generation {
+                            return;
+                        }
+                        let (cols, rows) = w.resize_gate.borrow().sent();
+                        if let Some(tx) = w.cmd_tx.borrow().as_ref() {
+                            let _ = tx.send(PtyCommand::Resize { cols, rows });
+                        };
+                    });
                 }
             }
             glib::ControlFlow::Continue
@@ -338,7 +375,7 @@ impl PtyTerminalWidget {
         let rows = self.terminal.row_count().clamp(1, u16::MAX as i64) as u16;
         let init_cols = if cols > 1 { cols } else { 80 };
         let init_rows = if rows > 1 { rows } else { 24 };
-        self.last_size.set((init_cols, init_rows));
+        self.resize_gate.borrow_mut().reset((init_cols, init_rows));
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
@@ -486,6 +523,108 @@ fn apply_style(terminal: &vte4::Terminal, style: &ResolvedTerminal) {
     font.set_family(&style.font_family);
     font.set_size((style.font_size * f64::from(pango::SCALE)).round() as i32);
     terminal.set_font(Some(&font));
+}
+
+/// How often the VTE grid size is sampled.
+const RESIZE_POLL: Duration = Duration::from_millis(100);
+
+/// Gap between the one-row nudge and the real size in a forced repaint.
+const REPAINT_NUDGE_DELAY: Duration = Duration::from_millis(150);
+
+/// What the resize poll should send to the PTY after one grid sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResizeStep {
+    /// Nothing to send.
+    Hold,
+    /// Send this size.
+    Send((u16, u16)),
+    /// The grid is back at the size the PTY already has, but the pane was
+    /// hidden, so VTE has rewrapped the screen locally without the TUI
+    /// knowing. Send `nudge` and then the settled size so the TUI repaints
+    /// all of it.
+    Repaint { nudge: (u16, u16) },
+}
+
+/// Filters VTE grid samples before they become PTY resizes.
+///
+/// Folding the director dock hides the pane while its socket stays
+/// attached. Unfolding lays the pane out over a few frames as the paned gives
+/// the strip's height back, so the grid passes through sizes that last a frame
+/// or two. Forwarding those makes Claude Code reflow for a size that is gone at
+/// once, and VTE rewraps its own grid along the way, so the screen ends up
+/// garbled until the app restarts. The gate:
+///
+/// - never sends a size while the terminal is unmapped or has no allocation,
+///   or a degenerate grid (under 2x2);
+/// - sends a size only once two samples in a row agree, which drops transient
+///   layouts;
+/// - after the terminal is shown again, forces a repaint even when the settled
+///   size equals the one the PTY already has.
+#[derive(Debug, Clone)]
+struct ResizeGate {
+    /// The size the PTY was last told.
+    sent: (u16, u16),
+    /// The last usable sample, waiting for a second matching one.
+    candidate: Option<(u16, u16)>,
+    /// Whether the terminal was mapped at the previous sample.
+    mapped: bool,
+    /// Set when the terminal is hidden; cleared once the shown pane settles.
+    repaint_pending: bool,
+}
+
+impl ResizeGate {
+    fn new(size: (u16, u16)) -> Self {
+        Self {
+            sent: size,
+            candidate: None,
+            mapped: false,
+            repaint_pending: false,
+        }
+    }
+
+    /// A fresh connection told the server `size` and replays the screen, so
+    /// there is nothing to repaint.
+    fn reset(&mut self, size: (u16, u16)) {
+        self.sent = size;
+        self.candidate = None;
+        self.repaint_pending = false;
+    }
+
+    fn sent(&self) -> (u16, u16) {
+        self.sent
+    }
+
+    fn sample(&mut self, mapped: bool, size: (u16, u16)) -> ResizeStep {
+        let was_mapped = std::mem::replace(&mut self.mapped, mapped);
+        if !mapped {
+            if was_mapped {
+                self.repaint_pending = true;
+            }
+            self.candidate = None;
+            return ResizeStep::Hold;
+        }
+        if size.0 < 2 || size.1 < 2 {
+            self.candidate = None;
+            return ResizeStep::Hold;
+        }
+        if self.candidate != Some(size) {
+            self.candidate = Some(size);
+            return ResizeStep::Hold;
+        }
+        if size != self.sent {
+            self.sent = size;
+            self.repaint_pending = false;
+            return ResizeStep::Send(size);
+        }
+        if self.repaint_pending {
+            self.repaint_pending = false;
+            let nudge_rows = if size.1 > 2 { size.1 - 1 } else { size.1 + 1 };
+            return ResizeStep::Repaint {
+                nudge: (size.0, nudge_rows),
+            };
+        }
+        ResizeStep::Hold
+    }
 }
 
 /// DECRQM parameters reserved for the replay-completion sentinel, well away
@@ -649,7 +788,7 @@ mod tests {
 
     #[test]
     fn scrollback_is_at_least_ten_thousand_lines() {
-        assert!(DEFAULT_SCROLLBACK_LINES >= 10_000);
+        const { assert!(DEFAULT_SCROLLBACK_LINES >= 10_000) };
     }
 
     #[test]
@@ -672,6 +811,139 @@ mod tests {
         assert!(!is_replay_sentinel_reply(&replay_sentinel_reply(64_000)));
         assert_eq!(replay_sentinel_param(0), 60_000);
         assert_eq!(replay_sentinel_param(4_001), 60_001);
+    }
+
+    /// Feeds samples through a gate and collects every non-hold step.
+    fn run_gate(gate: &mut ResizeGate, samples: &[(bool, (u16, u16))]) -> Vec<ResizeStep> {
+        samples
+            .iter()
+            .map(|&(mapped, size)| gate.sample(mapped, size))
+            .filter(|step| *step != ResizeStep::Hold)
+            .collect()
+    }
+
+    #[test]
+    fn resize_gate_sends_a_size_once_it_settles() {
+        let mut gate = ResizeGate::new((80, 24));
+        let steps = run_gate(
+            &mut gate,
+            &[
+                (true, (80, 24)),
+                (true, (80, 24)),
+                (true, (120, 40)),
+                (true, (120, 40)),
+                (true, (120, 40)),
+            ],
+        );
+        assert_eq!(steps, vec![ResizeStep::Send((120, 40))]);
+        assert_eq!(gate.sent(), (120, 40));
+    }
+
+    #[test]
+    fn resize_gate_drops_transient_sizes_while_a_pane_lays_out() {
+        let mut gate = ResizeGate::new((120, 40));
+        // An unfolding dock passes through short-lived heights.
+        let steps = run_gate(
+            &mut gate,
+            &[
+                (true, (120, 40)),
+                (true, (120, 40)),
+                (true, (120, 3)),
+                (true, (120, 31)),
+                (true, (120, 40)),
+                (true, (120, 40)),
+            ],
+        );
+        assert!(steps.is_empty(), "{steps:?}");
+    }
+
+    #[test]
+    fn resize_gate_holds_while_hidden_and_repaints_when_shown_at_the_same_size() {
+        // Regression: folding then unfolding the director dock left Claude
+        // Code's screen garbled until the app restarted.
+        let mut gate = ResizeGate::new((120, 40));
+        let steps = run_gate(
+            &mut gate,
+            &[
+                (true, (120, 40)),
+                (true, (120, 40)),
+                // Folded: unmapped, and the grid may report anything.
+                (false, (120, 40)),
+                (false, (1, 1)),
+                (false, (80, 24)),
+                // Unfolded: a transient frame, then the old size settles.
+                (true, (120, 12)),
+                (true, (120, 40)),
+                (true, (120, 40)),
+                (true, (120, 40)),
+            ],
+        );
+        assert_eq!(steps, vec![ResizeStep::Repaint { nudge: (120, 39) }]);
+        assert_eq!(gate.sent(), (120, 40));
+    }
+
+    #[test]
+    fn resize_gate_sends_the_new_size_instead_of_a_repaint_when_shown_resized() {
+        let mut gate = ResizeGate::new((120, 40));
+        let steps = run_gate(
+            &mut gate,
+            &[
+                (true, (120, 40)),
+                (true, (120, 40)),
+                (false, (120, 40)),
+                (true, (120, 30)),
+                (true, (120, 30)),
+                (true, (120, 30)),
+            ],
+        );
+        assert_eq!(steps, vec![ResizeStep::Send((120, 30))]);
+    }
+
+    #[test]
+    fn resize_gate_ignores_degenerate_grids_and_the_first_map() {
+        let mut gate = ResizeGate::new((80, 24));
+        // Starts unmapped: showing it for the first time is not a re-show.
+        let steps = run_gate(
+            &mut gate,
+            &[
+                (false, (80, 24)),
+                (true, (1, 1)),
+                (true, (1, 1)),
+                (true, (80, 1)),
+                (true, (80, 1)),
+                (true, (80, 24)),
+                (true, (80, 24)),
+            ],
+        );
+        assert!(steps.is_empty(), "{steps:?}");
+    }
+
+    #[test]
+    fn resize_gate_reconnect_cancels_a_pending_repaint() {
+        let mut gate = ResizeGate::new((120, 40));
+        run_gate(
+            &mut gate,
+            &[(true, (120, 40)), (true, (120, 40)), (false, (120, 40))],
+        );
+        // A new connection replays the screen at the size it attached with.
+        gate.reset((120, 40));
+        let steps = run_gate(&mut gate, &[(true, (120, 40)), (true, (120, 40))]);
+        assert!(steps.is_empty(), "{steps:?}");
+    }
+
+    #[test]
+    fn resize_gate_nudge_stays_a_usable_size() {
+        let mut gate = ResizeGate::new((40, 2));
+        let steps = run_gate(
+            &mut gate,
+            &[
+                (true, (40, 2)),
+                (false, (40, 2)),
+                (true, (40, 2)),
+                (true, (40, 2)),
+            ],
+        );
+        assert_eq!(steps, vec![ResizeStep::Repaint { nudge: (40, 3) }]);
     }
 
     #[test]
