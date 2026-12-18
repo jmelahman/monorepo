@@ -123,6 +123,17 @@ fn main() {
     });
 
     app.connect_activate(move |app| {
+        // A second launch of a D-Bus-unique application activates the running
+        // primary instance instead of starting a new process. Present the
+        // existing window rather than stacking another one. `--non-unique`
+        // gives each process its own application, so that path still builds a
+        // window per launch.
+        let windows = app.windows();
+        if let Some(window) = windows.first() {
+            window.present();
+            return;
+        }
+
         let studio =
             ui::StudioWindow::build(app, handle.clone(), server_override.clone(), initial_view);
         studio.present();
