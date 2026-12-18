@@ -142,7 +142,8 @@ sre_threshold = 0.7                                         # SRE call site only
   occurrence count, first-seen context) and asks whether to "wake the SRE
   agent" or "batch as low-signal noise". If the probability of waking is
   **below** `sre_threshold`, the error goes into the existing batch/digest
-  path instead of an immediate alert.
+  path instead of an immediate alert. A batch choice without an explicit
+  wake probability still triggers the immediate alert.
 - **Finished-work triage:** when a worker finishes, the hook renders a compact
   state (ticket title/slug, harness, auto-review verdict/detail, diffstat by
   go/web/native/docs/other, commit count, ticket age, and waiting-on-user /
@@ -152,6 +153,8 @@ sre_threshold = 0.7                                         # SRE call site only
   `[triage depth=... 0.91 · urgency=0.35]` and adds one `Triage:` ticket note.
   It is advisory only: it never gates `review_required_for` or the auto-review
   loop, and scoring runs off the activity lock and HTTP request path.
+  The failed-checks signal uses explicit pass or failure reports from the
+  worker summary or review. A finish or LGTM alone leaves it unknown.
 - All requests time out after a few seconds and fail **open**: any error,
   missing/malformed score, or timeout leaves the SRE alert or director notice
   unchanged, so the model can never swallow an alert or hide a finished worker.

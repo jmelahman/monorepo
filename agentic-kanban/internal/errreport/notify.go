@@ -286,16 +286,8 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 		return true
 	}
 	p, ok := ans.Probabilities["wake the SRE agent"]
-	if !ok {
-		switch ans.Choice {
-		case "wake the SRE agent":
-			p, ok = 1, true
-		case "batch as low-signal noise":
-			p, ok = 0, true
-		}
-	}
-	if !ok {
-		log.Printf("errreport: pre-triage response missing wake probability, alerting anyway")
+	if ans.Type != systemone.KindChoice || !ok || !(p >= 0 && p <= 1) {
+		log.Printf("errreport: missing or invalid wake probability, alerting anyway")
 		return true
 	}
 	return p >= threshold

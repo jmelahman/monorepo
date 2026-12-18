@@ -3,6 +3,7 @@ package api_test
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +99,7 @@ func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 		"commits: 1",
 		"ticket age:",
 		"waiting-on-user=no",
-		"failed-checks=no",
+		"failed-checks=unknown",
 		"security-relevant-paths=none",
 	} {
 		if !strings.Contains(state, want) {
@@ -174,7 +175,9 @@ func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 
 	a.put(t, "Doing")
 	sess := a.session(t, db.SessionStatusWorking)
-	a.activity(t, sess, "finished")
+	assertStatus(t, a.e.post(fmt.Sprintf("/api/sessions/%d/activity", sess.ID), map[string]string{
+		"state": "finished", "summary": "Tests failed in the API package",
+	}), http.StatusNoContent)
 
 	waitFor(t, 5*time.Second, "plain triage notice", func() bool { return len(rec.Notices()) == 1 })
 	notice := rec.Notices()[0]
@@ -189,6 +192,9 @@ func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 	calls := decision.Calls()
 	if len(calls) != 1 {
 		t.Fatalf("decision calls = %d, want 1", len(calls))
+	}
+	if !strings.Contains(calls[0].State, "failed-checks=yes") {
+		t.Errorf("missing failed checks in plain finish: %s", calls[0].State)
 	}
 	if !strings.Contains(calls[0].State, "auto-review: none") {
 		t.Errorf("plain finish state missing auto-review: none:\n%s", calls[0].State)

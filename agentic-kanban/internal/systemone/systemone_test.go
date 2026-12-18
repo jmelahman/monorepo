@@ -272,3 +272,37 @@ func TestFromConfigEmptyAndValidation(t *testing.T) {
 		t.Errorf("clef source = %v, %v; want clef", src, ok)
 	}
 }
+
+func TestDecodeAnswersRejectsMalformedValues(t *testing.T) {
+	for _, tc := range []struct {
+		kind Kind
+		body string
+	}{
+		{KindNoul, `{"type":"choice","confidence":1,"choice":"a","probabilities":{"a":1,"b":0}}`},
+		{KindNoul, `{"type":"noul"}`},
+		{KindNoul, `{"type":"noul","noul":null}`},
+		{KindNoul, `{"type":"noul","noul":1.1}`},
+		{KindScore, `{"type":"score","probabilities":{"0":1,"1":0}}`},
+		{KindChoice, `{"type":"choice","choice":"a","probabilities":{"a":1,"b":0}}`},
+		{KindChoice, `{"type":"choice","choice":"a","confidence":1,"probabilities":{"a":1}}`},
+		{KindChoice, `{"type":"choice","choice":"a","confidence":1,"probabilities":{"a":1,"b":null}}`},
+		{KindChoice, `{"type":"choice","choice":"a","confidence":1,"probabilities":{"a":1.1,"b":-0.1}}`},
+		{KindChoice, `{"type":"choice","choice":"a","confidence":1,"probabilities":{"a":0,"b":0}}`},
+	} {
+		q := Question{ID: "q", Type: tc.kind, Instructions: "?", Options: []Option{{Label: "a"}, {Label: "b"}}}
+		expected, err := buildQuestions([]Question{q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeAnswers([]byte(`{"answers":{"q":`+tc.body+`}}`), expected); err == nil {
+			t.Errorf("accepted %s for %s", tc.body, tc.kind)
+		}
+	}
+}
+
+func TestDecodeExplicitZeroNoul(t *testing.T) {
+	res, err := decodeAnswers([]byte(`{"answers":{"q":{"type":"noul","noul":0}}}`), map[string]wireQuestion{"q": {Type: KindNoul}})
+	if err != nil || res["q"].Probabilities["false"] != 1 {
+		t.Fatalf("zero noul: %v, %v", res, err)
+	}
+}

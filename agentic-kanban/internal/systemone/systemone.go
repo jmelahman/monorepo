@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -221,18 +223,21 @@ func buildQuestions(questions []Question) (map[string]wireQuestion, error) {
 }
 
 type wireAnswer struct {
-	Type          Kind               `json:"type"`
-	Noul          float64            `json:"noul"`
-	Choice        string             `json:"choice"`
-	Confidence    float64            `json:"confidence"`
-	Score         float64            `json:"score"`
-	Probabilities map[string]float64 `json:"probabilities"`
+	Type          Kind                `json:"type"`
+	Noul          *float64            `json:"noul"`
+	Choice        string              `json:"choice"`
+	Confidence    *float64            `json:"confidence"`
+	Score         *float64            `json:"score"`
+	Probabilities map[string]*float64 `json:"probabilities"`
 }
 
 type wireResponse struct {
 	Model   string                `json:"model"`
 	Answers map[string]wireAnswer `json:"answers"`
 }
+
+// See REGRESSIONS.md: "Missing decision numbers look like zero".
+func validProbability(p *float64) bool { return p != nil && *p >= 0 && *p <= 1 }
 
 func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error) {
 	raw := body
@@ -255,27 +260,66 @@ func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error
 		return nil, fmt.Errorf("decode decision response: %w", err)
 	}
 	out := make(Result, len(expected))
-	for id := range expected {
+	for id, q := range expected {
 		wa, ok := resp.Answers[id]
 		if !ok {
 			return nil, fmt.Errorf("decision response is missing answer %q", id)
 		}
-		ans := Answer{
-			Type:          wa.Type,
-			Choice:        wa.Choice,
-			Confidence:    wa.Confidence,
-			Score:         wa.Score,
-			Noul:          wa.Noul,
-			Probabilities: map[string]float64{},
+		if wa.Type != q.Type {
+			return nil, fmt.Errorf("answer %q: expected %q, got %q", id, q.Type, wa.Type)
 		}
-		if wa.Type == KindNoul {
-			ans.Probabilities["true"] = wa.Noul
-			ans.Probabilities["false"] = 1 - wa.Noul
-		} else {
-			if len(wa.Probabilities) == 0 {
-				return nil, fmt.Errorf("decision response answer %q has no probabilities", id)
+		ans := Answer{Type: wa.Type, Choice: wa.Choice, Probabilities: map[string]float64{}}
+		if wa.Confidence != nil {
+			if !validProbability(wa.Confidence) {
+				return nil, fmt.Errorf("answer %q: invalid confidence", id)
 			}
-			maps.Copy(ans.Probabilities, wa.Probabilities)
+			ans.Confidence = *wa.Confidence
+		}
+		switch q.Type {
+		case KindNoul:
+			if !validProbability(wa.Noul) {
+				return nil, fmt.Errorf("answer %q: missing or invalid noul", id)
+			}
+			ans.Noul = *wa.Noul
+			ans.Probabilities["true"] = ans.Noul
+			ans.Probabilities["false"] = 1 - ans.Noul
+		case KindChoice, KindScore:
+			var labels []string
+			switch criteria := q.Criteria.(type) {
+			case orderedChoice:
+				for _, opt := range criteria {
+					labels = append(labels, opt.Label)
+				}
+				if wa.Confidence == nil || !slices.Contains(labels, wa.Choice) {
+					return nil, fmt.Errorf("answer %q: missing confidence or invalid choice", id)
+				}
+			case []string:
+				if wa.Score == nil {
+					return nil, fmt.Errorf("answer %q: missing score", id)
+				}
+				ans.Score = *wa.Score
+				for i := range criteria {
+					labels = append(labels, strconv.Itoa(i))
+				}
+			}
+			if len(labels) == 0 || len(wa.Probabilities) != len(labels) {
+				return nil, fmt.Errorf("answer %q: unexpected probability keys", id)
+			}
+			var sum float64
+			for _, label := range labels {
+				p := wa.Probabilities[label]
+				if !validProbability(p) {
+					return nil, fmt.Errorf("answer %q: missing or invalid probability for %q", id, label)
+				}
+				ans.Probabilities[label] = *p
+				sum += *p
+			}
+			// Allow for kev rounding each probability to four decimal places.
+			if math.Abs(sum-1) > 0.00005*float64(len(labels))+1e-12 {
+				return nil, fmt.Errorf("answer %q: probabilities do not sum to one", id)
+			}
+		default:
+			return nil, fmt.Errorf("answer %q: unknown type %q", id, q.Type)
 		}
 		out[id] = ans
 	}

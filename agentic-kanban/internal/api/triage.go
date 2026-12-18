@@ -8,6 +8,7 @@ import (
 	"math"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,6 +156,11 @@ func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotic
 	return triageScore{Depth: depth, DepthProb: depthProb, Urgency: urgency, Source: source}, true
 }
 
+var (
+	failedCheckReport = regexp.MustCompile(`\b(?:(?:checks?|tests?|build|lint|ci):? (?:have |has )?failed|go test [^\n;]*failed)\b`)
+	passedCheckReport = regexp.MustCompile(`\b(?:all )?(?:checks|tests|ci):? (?:have |has )?passed\b`)
+)
+
 // renderTriageState builds a compact, bounded state for the decision model:
 // ticket identity, harness, auto-review verdict, diffstat by file category,
 // commit count, ticket age, and urgency signals.
@@ -190,9 +196,14 @@ func (h *handlers) renderTriageState(ctx context.Context, b *db.Board, sess *db.
 	}
 
 	stats, security, commits := h.triageDiff(ctx, b, sess)
-	lowerAuto := strings.ToLower(autoReview)
-	failedChecks := strings.Contains(lowerAuto, "needs attention") ||
-		strings.Contains(lowerAuto, "error") || strings.Contains(lowerAuto, "failed")
+	failedChecks := "unknown"
+	evidence := strings.ToLower(n.State + " " + n.Summary)
+	switch {
+	case failedCheckReport.MatchString(evidence):
+		failedChecks = "yes"
+	case passedCheckReport.MatchString(evidence):
+		failedChecks = "no"
+	}
 
 	secList := "none"
 	if len(security) > 0 {
@@ -215,7 +226,7 @@ func (h *handlers) renderTriageState(ctx context.Context, b *db.Board, sess *db.
 	fmt.Fprintf(&st, "commits: %d\n", commits)
 	fmt.Fprintf(&st, "ticket age: %s\n", formatTicketAge(ticket.CreatedAt))
 	fmt.Fprintf(&st, "signals: waiting-on-user=%s failed-checks=%s security-relevant-paths=%s\n",
-		yesNo(needsUser), yesNo(failedChecks), secList)
+		yesNo(needsUser), failedChecks, secList)
 	return truncateTriageState(st.String())
 }
 

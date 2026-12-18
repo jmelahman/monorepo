@@ -372,6 +372,15 @@ is internal and kept out of the published `docs/` site.
 - Keep arrival order intact while scores settle. Display the attention score
   used for ordering even when advisory triage urgency differs.
 
+### Missing decision numbers look like zero
+
+- JSON decoding into a float turns omitted and null fields into a plausible
+  zero. Keep numeric wire values nullable until the question kind and its
+  required values have been checked. A missing wake probability must alert
+  even when the model selected batching.
+- A finished worker or an LGTM alone says nothing about check results.
+  Preserve unknown when the summary gives no explicit outcome.
+
 ### Schema changes go in the numbered migration list
 
 - Append to `migrations` in `internal/db/migrations.go`. Never edit
