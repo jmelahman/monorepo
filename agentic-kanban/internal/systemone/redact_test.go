@@ -28,6 +28,11 @@ func TestRedactState(t *testing.T) {
 		{"github token", "ghp_abcdefgh12345678", "[REDACTED]"},
 		{"multiple secrets", "Bearer one api_key=two token=three", "Bearer [REDACTED] api_key=[REDACTED] token=[REDACTED]"},
 		{"ordinary word token untouched", "token limit exceeded", "token limit exceeded"},
+		{"database password env", "DATABASE_PASSWORD=hunter2", "DATABASE_PASSWORD=[REDACTED]"},
+		{"my secret env quoted", `MY_SECRET="s3cr3t value"`, "MY_SECRET=[REDACTED]"},
+		{"kanban clef token env", "KANBAN_CLEF_TOKEN=cf_token_123", "KANBAN_CLEF_TOKEN=[REDACTED]"},
+		{"escaped quote in value", `password="abc\"def\"ghi" user=bob`, "password=[REDACTED] user=bob"},
+		{"escaped quote single quoted", `token='a\'b c'`, "token=[REDACTED]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := RedactState(tc.in); got != tc.want {
