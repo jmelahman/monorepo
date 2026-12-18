@@ -96,12 +96,13 @@ type CodexRolloutReader struct {
 	path   string
 	offset int64
 
-	sessionID     string
-	currentModel  string
-	currentTurnID string
-	lastTurnID    string
-	nextTurnIndex int
-	lastTotal     CodexTokenUsage
+	sessionID      string
+	currentModel   string
+	currentTurnID  string
+	lastTurnID     string
+	nextTurnIndex  int
+	lastTotal      CodexTokenUsage
+	tokenCountSeen map[string]bool
 
 	turns map[string]*codexTurnAccumulator
 	order []string
@@ -125,7 +126,6 @@ type codexTurnAccumulator struct {
 	// total-only snapshots that lack last_token_usage.
 	tokenCountByKey      map[string]CodexTokenUsage
 	tokenCountCumulative CodexTokenUsage
-	prevTotal            CodexTokenUsage
 	hasTokenCount        bool
 }
 
@@ -208,6 +208,7 @@ func (r *CodexRolloutReader) reset() {
 	r.lastTurnID = ""
 	r.nextTurnIndex = 1
 	r.lastTotal = CodexTokenUsage{}
+	r.tokenCountSeen = map[string]bool{}
 	r.turns = map[string]*codexTurnAccumulator{}
 	r.order = nil
 }
@@ -375,7 +376,7 @@ func (r *CodexRolloutReader) consumeTaskStarted(raw json.RawMessage, at *time.Ti
 		}
 	}
 	if acc.startedAt == nil {
-		if t := firstTime(at, unixTime(p.StartedAt)); t != nil {
+		if t := firstTime(unixTime(p.StartedAt), at); t != nil {
 			acc.startedAt = t
 		}
 	}
@@ -404,7 +405,7 @@ func (r *CodexRolloutReader) consumeTaskComplete(raw json.RawMessage, at *time.T
 			acc.startedAt = t
 		}
 	}
-	if end := firstTime(at, unixTime(p.CompletedAt)); end != nil {
+	if end := firstTime(unixTime(p.CompletedAt), at); end != nil {
 		acc.endedAt = end
 	}
 	acc.status = CodexTurnCompleted
@@ -431,7 +432,7 @@ func (r *CodexRolloutReader) consumeTurnAborted(raw json.RawMessage, at *time.Ti
 			acc.startedAt = t
 		}
 	}
-	if end := firstTime(at, unixTime(p.CompletedAt)); end != nil {
+	if end := firstTime(unixTime(p.CompletedAt), at); end != nil {
 		acc.endedAt = end
 	}
 	acc.status = CodexTurnAborted
@@ -461,10 +462,7 @@ func (r *CodexRolloutReader) consumeTokenCount(raw json.RawMessage, ts string) {
 		return
 	}
 	r.observeModel(acc, p.Model)
-	acc.addTokenCount(ts, last, total)
-	if total != nil {
-		r.lastTotal = cloneCodexUsage(*total)
-	}
+	r.addTokenCount(acc, ts, last, total)
 }
 
 func (r *CodexRolloutReader) consumeThreadSettings(raw json.RawMessage) {
@@ -494,32 +492,44 @@ func (r *CodexRolloutReader) consumeThreadSettings(raw json.RawMessage) {
 	r.currentModel = strings.TrimSpace(model)
 }
 
-func (acc *codexTurnAccumulator) addTokenCount(ts string, last, total *CodexTokenUsage) {
-	acc.hasTokenCount = true
-	if total != nil {
-		if last != nil {
-			key := "total:" + canonicalCodexUsage(*total)
-			if acc.tokenCountByKey == nil {
-				acc.tokenCountByKey = map[string]CodexTokenUsage{}
-			}
-			acc.tokenCountByKey[key] = cloneCodexUsage(*last)
-		} else {
-			// Cumulative-only snapshots: add the positive delta from the
-			// previous total so duplicate snapshots add nothing.
-			delta := codexUsageDelta(*total, acc.prevTotal)
-			addCodexUsage(&acc.tokenCountCumulative, delta)
+func (r *CodexRolloutReader) addTokenCount(acc *codexTurnAccumulator, ts string, last, total *CodexTokenUsage) {
+	if total == nil {
+		if last == nil {
+			return
 		}
-		acc.prevTotal = cloneCodexUsage(*total)
+		acc.hasTokenCount = true
+		key := "event:" + ts + "|" + canonicalCodexUsage(*last)
+		if acc.tokenCountByKey == nil {
+			acc.tokenCountByKey = map[string]CodexTokenUsage{}
+		}
+		acc.tokenCountByKey[key] = cloneCodexUsage(*last)
 		return
 	}
-	if last == nil {
+	key := canonicalCodexUsage(*total)
+	if r.tokenCountSeen[key] {
+		// Same session-cumulative snapshot seen before. This also drops the
+		// unchanged snapshot Codex emits on a queued turn with no model call,
+		// whose last_token_usage still describes the previous response.
 		return
 	}
-	key := "event:" + ts + "|" + canonicalCodexUsage(*last)
-	if acc.tokenCountByKey == nil {
-		acc.tokenCountByKey = map[string]CodexTokenUsage{}
+	if r.lastTotal.Known() && codexUsageDecreased(*total, r.lastTotal) {
+		// An unseen cumulative total moved backwards: treat it as a genuine
+		// counter reset and start a new dedupe epoch from zero.
+		clear(r.tokenCountSeen)
+		r.lastTotal = CodexTokenUsage{}
 	}
-	acc.tokenCountByKey[key] = cloneCodexUsage(*last)
+	r.tokenCountSeen[key] = true
+	acc.hasTokenCount = true
+	if last != nil {
+		if acc.tokenCountByKey == nil {
+			acc.tokenCountByKey = map[string]CodexTokenUsage{}
+		}
+		acc.tokenCountByKey["total:"+key] = cloneCodexUsage(*last)
+	} else {
+		delta := codexUsageDelta(*total, r.lastTotal)
+		addCodexUsage(&acc.tokenCountCumulative, delta)
+	}
+	r.lastTotal = cloneCodexUsage(*total)
 }
 
 func (acc *codexTurnAccumulator) recordUsage() CodexTokenUsage {
@@ -585,10 +595,9 @@ func (r *CodexRolloutReader) getOrCreateTurn(id string) *codexTurnAccumulator {
 		return acc
 	}
 	acc := &codexTurnAccumulator{
-		turnID:    id,
-		model:     r.currentModel,
-		status:    CodexTurnUnknown,
-		prevTotal: cloneCodexUsage(r.lastTotal),
+		turnID: id,
+		model:  r.currentModel,
+		status: CodexTurnUnknown,
 	}
 	r.turns[id] = acc
 	r.order = append(r.order, id)
@@ -745,6 +754,30 @@ func fillMissingCodexUsage(dst *CodexTokenUsage, src CodexTokenUsage) {
 	fillInt64Ptr(&dst.Total, src.Total)
 }
 
+func codexUsageDecreased(latest, prev CodexTokenUsage) bool {
+	// Compare the primary counters when both snapshots report them; cached
+	// and reasoning subsets can vary independently of a reset.
+	if latest.Total != nil && prev.Total != nil {
+		return *latest.Total < *prev.Total
+	}
+	if latest.Input != nil && prev.Input != nil {
+		return *latest.Input < *prev.Input
+	}
+	for _, pair := range [][2]*int64{
+		{latest.Input, prev.Input},
+		{latest.CachedInput, prev.CachedInput},
+		{latest.CacheWriteInput, prev.CacheWriteInput},
+		{latest.Output, prev.Output},
+		{latest.Reasoning, prev.Reasoning},
+		{latest.Total, prev.Total},
+	} {
+		if pair[0] != nil && pair[1] != nil && *pair[0] < *pair[1] {
+			return true
+		}
+	}
+	return false
+}
+
 func codexUsageDelta(latest, prev CodexTokenUsage) CodexTokenUsage {
 	delta := func(a, b *int64) *int64 {
 		if a == nil {
@@ -754,12 +787,11 @@ func codexUsageDelta(latest, prev CodexTokenUsage) CodexTokenUsage {
 			v := *a
 			return &v
 		}
-		v := *a - *b
-		if v < 0 {
-			// A reset in the cumulative counter: treat the new value as the
-			// delta rather than dropping it or producing a negative count.
-			v = *a
-		}
+		v := max(*a-*b,
+			// A subset counter moving backwards is not new usage; genuine
+			// whole-counter resets are handled at the reader level by
+			// starting a new dedupe epoch from zero.
+			0)
 		return &v
 	}
 	return CodexTokenUsage{
