@@ -340,12 +340,17 @@ func (d *Director) staffCommandPlan(h harness.Harness, staff board.StaffAgent, s
 	return nil, fmt.Errorf("staff %q runs on Claude Code, Antigravity or OpenCode, not %q", staff.Name, h.ID)
 }
 
+// See REGRESSIONS.md: "Staff brief files must not follow symlinks".
 func readStaffBrief(root, rel string) (string, error) {
-	path := rel
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
+	if _, err := board.StaffBriefPath(root, rel); err != nil {
+		return "", fmt.Errorf("staff brief %q: %w", rel, err)
 	}
-	data, err := os.ReadFile(path)
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return "", fmt.Errorf("staff brief %q: %w", rel, err)
+	}
+	defer rootFS.Close()
+	data, err := rootFS.ReadFile(filepath.Clean(rel))
 	if err != nil {
 		return "", fmt.Errorf("staff brief %q: %w", rel, err)
 	}

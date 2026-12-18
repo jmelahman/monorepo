@@ -523,22 +523,72 @@ func validateStaff(root string, staff []StaffAgent) error {
 		if strings.TrimSpace(s.BriefFile) == "" {
 			return fmt.Errorf("director staff %q has empty brief_file", s.Name)
 		}
-		if filepath.IsAbs(s.BriefFile) {
-			return fmt.Errorf("director staff %q brief_file %q must be relative to the board root", s.Name, s.BriefFile)
-		}
-		clean := filepath.Clean(s.BriefFile)
-		if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("director staff %q brief_file %q must stay under the board root", s.Name, s.BriefFile)
-		}
-		fi, err := os.Stat(filepath.Join(root, clean))
-		if err != nil {
-			return fmt.Errorf("director staff %q brief_file %q: %w", s.Name, s.BriefFile, err)
-		}
-		if fi.IsDir() {
-			return fmt.Errorf("director staff %q brief_file %q is a directory", s.Name, s.BriefFile)
+		if _, err := StaffBriefPath(root, s.BriefFile); err != nil {
+			return fmt.Errorf("director staff %q %w", s.Name, err)
 		}
 	}
 	return nil
+}
+
+// StaffBriefPath resolves a staff agent's brief_file under root. Brief files
+// come from board.json, so reject absolute paths, paths that escape root,
+// symlinks at any component, and targets that resolve outside root.
+//
+// See REGRESSIONS.md: "Staff brief files must not follow symlinks".
+func StaffBriefPath(root, rel string) (string, error) {
+	if strings.TrimSpace(rel) == "" {
+		return "", errors.New("brief_file is empty")
+	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("brief_file %q must be relative to the board root", rel)
+	}
+	clean := filepath.Clean(rel)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("brief_file %q must stay under the board root", rel)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("brief_file %q: resolve board root: %w", rel, err)
+	}
+	cur := root
+	parts := strings.Split(clean, string(filepath.Separator))
+	var fi os.FileInfo
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return "", fmt.Errorf("brief_file %q: %w", rel, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("brief_file %q: %s is a symlink", rel, cur)
+		}
+		if i < len(parts)-1 && !info.IsDir() {
+			return "", fmt.Errorf("brief_file %q: %s is not a directory", rel, cur)
+		}
+		fi = info
+	}
+	realPath, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", fmt.Errorf("brief_file %q: %w", rel, err)
+	}
+	if !pathWithin(realRoot, realPath) {
+		return "", fmt.Errorf("brief_file %q resolves outside the board root", rel)
+	}
+	if fi.IsDir() {
+		return "", fmt.Errorf("brief_file %q is a directory", rel)
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("brief_file %q is not a regular file", rel)
+	}
+	return cur, nil
+}
+
+func pathWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func uniqueNames(what string, names []string) error {

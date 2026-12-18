@@ -77,6 +77,15 @@ func TestDirectorStaffValidation(t *testing.T) {
 	}
 
 	validRoot := rootWithBrief(t, map[string]string{".board/scout.md": "# Scout\n"})
+	outsideRoot := t.TempDir()
+	outsideBrief := filepath.Join(outsideRoot, "secret.md")
+	if err := os.WriteFile(outsideBrief, []byte("SECRET OUTSIDE BRIEF\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkRoot := rootWithBrief(t, map[string]string{".board/ok.md": "# OK\n"})
+	if err := os.Symlink(outsideBrief, filepath.Join(symlinkRoot, ".board", "x.md")); err != nil {
+		t.Fatal(err)
+	}
 	s, err := Init(validRoot, Board{
 		Name:    "Valid",
 		Columns: []string{"Backlog"},
@@ -114,6 +123,7 @@ func TestDirectorStaffValidation(t *testing.T) {
 		staffCase{"empty brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ""}}, validRoot},
 		staffCase{"absolute brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: filepath.Join(validRoot, ".board/scout.md")}}, validRoot},
 		staffCase{"escaping brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: "../outside.md"}}, validRoot},
+		staffCase{"symlinked brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ".board/x.md"}}, symlinkRoot},
 	)
 	for _, badName := range []string{"Scout", "-scout", "scout_1", "scout 1", "", "scout/1"} {
 		cases = append(cases, staffCase{"bad name " + badName, []StaffAgent{{Name: badName, Harness: "claude", BriefFile: ".board/scout.md"}}, validRoot})

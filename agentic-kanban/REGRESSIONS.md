@@ -342,6 +342,17 @@ is internal and kept out of the published `docs/` site.
   symlinks, checks `EvalSymlinks` stays inside the worktree, and writes through
   an `os.Root` (temp file + rename) before rechecking the resolved target.
 
+### Staff brief files must not follow symlinks
+
+- `brief_file` comes from `.board/board.json` in a worktree, and its content
+  is passed to the staff agent's argv. A symlinked brief or parent directory
+  (or an absolute path) can pull a file from outside the board root into that
+  prompt.
+- `board.StaffBriefPath` rejects absolute/escaping paths, Lstats every path
+  component for symlinks, and requires `EvalSymlinks` to stay under the board
+  root. `board.validateStaff` and `director.readStaffBrief` both go through it,
+  and the latter reads through an `os.Root` after validating.
+
 ### Opening a ticket starts its agent
 
 - Attaching to `/ws/sessions/{id}/pty` launches the agent when no broker is

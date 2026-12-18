@@ -133,6 +133,39 @@ func TestStaffCommandPlan(t *testing.T) {
 	})
 }
 
+func TestStaffCommandRejectsSymlinkedBrief(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".board"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "SECRET OUTSIDE BRIEF"
+	outside := filepath.Join(t.TempDir(), "secret.md")
+	if err := os.WriteFile(outside, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".board", "x.md")); err != nil {
+		t.Fatal(err)
+	}
+	staff := board.StaffAgent{Name: "scout", Harness: "claude", BriefFile: ".board/x.md"}
+	fb := &board.Board{
+		Version:  board.Version,
+		Name:     "Test",
+		Columns:  []string{"Backlog"},
+		Director: &board.Director{Staff: []board.StaffAgent{staff}},
+	}
+	d := New(Config{})
+	argv, err := d.staffCommand(harness.Get("claude"), staff, &StaffState{}, fb, root)
+	if err == nil {
+		t.Fatal("staffCommand accepted a symlinked brief_file")
+	}
+	if slices.ContainsFunc(argv, func(arg string) bool { return strings.Contains(arg, secret) }) {
+		t.Fatalf("staff argv contains outside brief content: %q", argv)
+	}
+	if len(argv) != 0 {
+		t.Fatalf("failed staffCommand returned argv %q, want none", argv)
+	}
+}
+
 func TestNotifyWorkerCanTargetStaffByName(t *testing.T) {
 	store, err := db.Open(":memory:")
 	if err != nil {
