@@ -9,6 +9,14 @@ import { Button } from "@/components/Button";
 import { FormField } from "@/components/FormField";
 import { Modal } from "@/components/Modal";
 
+// userDefaultColumn picks the column a user-created ticket defaults to: the
+// first non-Untriaged column (Backlog when Untriaged is placed before it).
+function userDefaultColumn(columns: { id: number; name: string }[]): number | null {
+  return (
+    (columns.find((c) => c.name.trim().toLowerCase() !== "untriaged") ?? columns[0])?.id ?? null
+  );
+}
+
 // Mounted only while open. We deliberately read board metadata via
 // `qc.getQueryData` rather than `useQuery` so we don't add cache observers
 // during render — those subscriptions can fire notifications that cascade
@@ -34,7 +42,9 @@ export function NewTicketModal({
   const [structure, setStructure] = useState<BoardStructure | null>(() =>
     boardId != null ? (qc.getQueryData<BoardStructure>(queryKeys.board(boardId)) ?? null) : null,
   );
-  const [columnId, setColumnId] = useState<number | null>(() => structure?.columns[0]?.id ?? null);
+  const [columnId, setColumnId] = useState<number | null>(() =>
+    userDefaultColumn(structure?.columns ?? []),
+  );
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -53,7 +63,7 @@ export function NewTicketModal({
     const cached = qc.getQueryData<BoardStructure>(queryKeys.board(boardId));
     if (cached) {
       setStructure(cached);
-      setColumnId(cached.columns[0]?.id ?? null);
+      setColumnId(userDefaultColumn(cached.columns));
       return;
     }
     let cancelled = false;
@@ -63,7 +73,7 @@ export function NewTicketModal({
     }).then((s) => {
       if (cancelled) return;
       setStructure(s);
-      setColumnId(s.columns[0]?.id ?? null);
+      setColumnId(userDefaultColumn(s.columns));
     });
     return () => {
       cancelled = true;

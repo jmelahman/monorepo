@@ -33,19 +33,21 @@ function shape(cols: MergedColumn<TestTicket>[]): [string, string[]][] {
 }
 
 describe("columnRank", () => {
-  test("orders Backlog, Ready, Doing/In Progress, Review, other, Done", () => {
-    expect(columnRank("Backlog")).toBe(0);
-    expect(columnRank("  backlog  ")).toBe(0);
-    expect(columnRank("Ready")).toBe(1);
-    expect(columnRank("Todo")).toBe(1);
-    expect(columnRank("To Do")).toBe(1);
-    expect(columnRank("Doing")).toBe(2);
-    expect(columnRank("In Progress")).toBe(2);
-    expect(columnRank("Review")).toBe(3);
-    expect(columnRank("In Review")).toBe(3);
-    expect(columnRank("Blocked")).toBe(4);
-    expect(columnRank("Waiting")).toBe(4);
-    expect(columnRank("Done")).toBe(5);
+  test("orders Untriaged, Backlog, Ready, Doing/In Progress, Review, other, Done", () => {
+    expect(columnRank("Untriaged")).toBe(0);
+    expect(columnRank("  untriaged  ")).toBe(0);
+    expect(columnRank("Backlog")).toBe(1);
+    expect(columnRank("  backlog  ")).toBe(1);
+    expect(columnRank("Ready")).toBe(2);
+    expect(columnRank("Todo")).toBe(2);
+    expect(columnRank("To Do")).toBe(2);
+    expect(columnRank("Doing")).toBe(3);
+    expect(columnRank("In Progress")).toBe(3);
+    expect(columnRank("Review")).toBe(4);
+    expect(columnRank("In Review")).toBe(4);
+    expect(columnRank("Blocked")).toBe(5);
+    expect(columnRank("Waiting")).toBe(5);
+    expect(columnRank("Done")).toBe(6);
   });
 });
 

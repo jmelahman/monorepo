@@ -425,12 +425,12 @@ func TestMigrateAddsSessionModel(t *testing.T) {
 		t.Fatalf("drop model: %v", err)
 	}
 	// Pretend the database was created just before the add-session-model
-	// migration, so reopening runs only that last entry.
+	// migration, so reopening runs it and the migrations after it.
 	var last int
 	if err := store.DB().QueryRow(`PRAGMA user_version`).Scan(&last); err != nil {
 		t.Fatalf("read user_version: %v", err)
 	}
-	if _, err := store.DB().Exec(`PRAGMA user_version = ` + strconv.Itoa(last-1)); err != nil {
+	if _, err := store.DB().Exec(`PRAGMA user_version = ` + strconv.Itoa(last-2)); err != nil {
 		t.Fatalf("reset user_version: %v", err)
 	}
 	_ = store.Close()

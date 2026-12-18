@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Board, Ticket } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
@@ -7,6 +7,7 @@ import { fetchBoardStructure, ticketStore, useSession, useTicket } from "@/store
 import { projectLabel } from "../studioHelpers";
 import { TicketCardBadge, TicketCardTitle, ticketCardBadge } from "../Ticket";
 import { BOARD_COLUMN_MIN_WIDTH, mergeColumns, type MergeableBoardState } from "./boardColumns";
+import { collectBoardFilterOptions, ticketMatchesFilters } from "./boardFilter";
 
 type StudioBoardProps = {
   boards: Board[];
@@ -34,6 +35,10 @@ export function StudioBoard({
   onSelectTicket,
   onNewTicket,
 }: StudioBoardProps) {
+  const [filterLabel, setFilterLabel] = useState("all");
+  const [filterReporter, setFilterReporter] = useState("all");
+  const staff = useMemo(() => Array.from(new Set(boards.flatMap((b) => b.staff ?? []))), [boards]);
+
   const structures = useQueries({
     queries: boards.map((b) => ({
       queryKey: queryKeys.board(b.id),
@@ -67,6 +72,20 @@ export function StudioBoard({
     [activeFilter, projects],
   );
 
+  const filterOptions = useMemo(() => {
+    const tickets: Ticket[] = [];
+    for (const p of visibleProjects) {
+      if (!p.structure) continue;
+      for (const col of p.structure.columns) {
+        for (const tid of p.structure.ticketIdsByColumn[col.id] ?? []) {
+          const t = ticketStore.get(tid);
+          if (t) tickets.push(t);
+        }
+      }
+    }
+    return collectBoardFilterOptions(tickets);
+  }, [visibleProjects]);
+
   const showProject = visibleProjects.length > 1;
   const anyPending = visibleProjects.some((p) => p.isPending && !p.structure);
 
@@ -86,7 +105,12 @@ export function StudioBoard({
           const ids = p.structure.ticketIdsByColumn[col.id] ?? [];
           for (const tid of ids) {
             const t = ticketStore.get(tid);
-            if (t) tickets.push(t);
+            if (
+              t &&
+              ticketMatchesFilters(t, { label: filterLabel, reporter: filterReporter }, staff)
+            ) {
+              tickets.push(t);
+            }
           }
         }
         for (const [tid, sid] of Object.entries(p.structure.sessionIdByTicket)) {
@@ -105,7 +129,7 @@ export function StudioBoard({
         sessionIdByTicket: sessionIds,
         defaultHarnessByBoardId: harnesses,
       };
-    }, [visibleProjects]);
+    }, [visibleProjects, filterLabel, filterReporter, staff]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -113,15 +137,47 @@ export function StudioBoard({
         <span className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
           Board
         </span>
-        {onNewTicket && (
-          <button
-            type="button"
-            onClick={onNewTicket}
-            className="ml-auto border border-border-strong px-2.5 py-1 font-mono text-[12px] text-fg hover:border-accent-500 hover:bg-surface-2"
+        <div className="ml-auto flex items-center gap-2">
+          <select
+            aria-label="Label filter"
+            title="Filter cards by label"
+            value={filterLabel}
+            onChange={(e) => setFilterLabel(e.target.value)}
+            className="h-7 border border-border-strong bg-bg px-1.5 font-mono text-[12px] text-fg hover:border-accent-500 focus:border-accent-500 focus:outline-none"
           >
-            New ticket
-          </button>
-        )}
+            <option value="all">All labels</option>
+            {filterOptions.labels.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Reporter filter"
+            title="Filter cards by reporter"
+            value={filterReporter}
+            onChange={(e) => setFilterReporter(e.target.value)}
+            className="h-7 border border-border-strong bg-bg px-1.5 font-mono text-[12px] text-fg hover:border-accent-500 focus:border-accent-500 focus:outline-none"
+          >
+            <option value="all">All reporters</option>
+            <option value="user">User</option>
+            <option value="agent">Agents</option>
+            {filterOptions.reporters.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+          {onNewTicket && (
+            <button
+              type="button"
+              onClick={onNewTicket}
+              className="border border-border-strong px-2.5 py-1 font-mono text-[12px] text-fg hover:border-accent-500 hover:bg-surface-2"
+            >
+              New ticket
+            </button>
+          )}
+        </div>
       </div>
       <section
         aria-label="Board"
@@ -238,6 +294,24 @@ function StudioBoardCard({
         title={ticket.title}
         className="line-clamp-3 break-words text-[14px] leading-snug font-normal"
       />
+      {((ticket.labels?.length ?? 0) > 0 || ticket.reporter) && (
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-[0.04em] text-fg-dim">
+          {(ticket.labels ?? []).map((l) => (
+            <span
+              key={l}
+              data-ticket-label={l}
+              className="border border-border-strong px-1.5 py-0.5 uppercase text-fg-muted"
+            >
+              {l}
+            </span>
+          ))}
+          {ticket.reporter && (
+            <span data-ticket-reporter className="ml-auto truncate normal-case">
+              {ticket.reporter}
+            </span>
+          )}
+        </div>
+      )}
       {(projectLabel || badge) && (
         <div className="flex w-full items-center gap-2.5 font-mono text-[12px] font-medium tracking-[0.03em]">
           {projectLabel ? (

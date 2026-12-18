@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -18,6 +18,7 @@ import { forwardedPortUrl } from "@/forwardedPort";
 import { MARKDOWN_COMPONENTS } from "./markdownComponents";
 import { StillsSection } from "./StillsSection";
 import { ignoreNotFound } from "./studioHelpers";
+import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
 import { latestNotes, sessionIsLive, shortTime, statusText } from "./studio/ticketPane";
 import { STATUS_LABEL } from "./Ticket";
 
@@ -75,6 +76,8 @@ export function InfoPanel({
   );
   const notes = latestNotes(fileTicket?.notes, 3);
   const body = (fileTicket?.body?.trim() ? fileTicket.body : (ticket?.body ?? "")).trim();
+  const reporter = (fileTicket?.reporter ?? ticket?.reporter ?? "").trim();
+  const labels = fileTicket?.labels ?? ticket?.labels ?? [];
   const headingTone = studioMode ? "text-accent-500" : "text-fg-muted";
 
   return (
@@ -99,6 +102,12 @@ export function InfoPanel({
             Status
           </h2>
           <div className="text-fg">{statusDisplay}</div>
+          <div className="mt-2 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-fg-dim">
+            Reporter
+          </div>
+          <div data-ticket-reporter className="text-fg-soft">
+            {reporter || "unknown"}
+          </div>
         </div>
         <div>
           <h2
@@ -130,6 +139,18 @@ export function InfoPanel({
       <div className="mt-1 max-w-[920px]">
         <DescriptionSection ticketId={ticketId} body={body} headingTone={headingTone} />
       </div>
+
+      {ticket?.slug && (
+        <div className="max-w-[920px]">
+          <LabelsSection
+            boardId={boardId}
+            ticketId={ticketId}
+            slug={ticket.slug}
+            labels={labels}
+            headingTone={headingTone}
+          />
+        </div>
+      )}
 
       {session && (
         <div className="mt-2 flex flex-col gap-4 border-t border-border pt-4">
@@ -196,6 +217,108 @@ export function InfoPanel({
         </div>
       )}
     </div>
+  );
+}
+
+function LabelsSection({
+  boardId,
+  ticketId,
+  slug,
+  labels,
+  headingTone,
+}: {
+  boardId: number;
+  ticketId: number;
+  slug: string;
+  labels: string[];
+  headingTone: string;
+}) {
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState("");
+  const saveMut = useMutation({
+    mutationFn: (next: string[]) => api.setFileLabels(boardId, slug, next),
+    onSuccess: (updated) => {
+      qc.setQueryData(queryKeys.fileTicket(boardId, slug), updated);
+      const cur = ticketStore.get(ticketId);
+      if (cur) {
+        ticketStore.set(ticketId, {
+          ...cur,
+          labels: updated.labels ?? [],
+          reporter: updated.reporter || cur.reporter,
+        });
+      }
+    },
+  });
+  const add = (raw: string) => {
+    const value = raw.trim();
+    if (!value || labels.some((l) => l.toLowerCase() === value.toLowerCase())) return;
+    saveMut.mutate([...labels, value]);
+    setDraft("");
+  };
+  const remove = (label: string) => saveMut.mutate(labels.filter((l) => l !== label));
+  const suggestions = DEFAULT_LABEL_TAXONOMY.filter(
+    (l) => !labels.some((have) => have.toLowerCase() === l),
+  );
+  return (
+    <Section title="Labels" headingTone={headingTone}>
+      <div className="flex flex-wrap items-center gap-1.5" data-ticket-labels>
+        {labels.length === 0 && <span className="text-fg-dim">No labels yet.</span>}
+        {labels.map((label) => (
+          <span
+            key={label}
+            data-ticket-label={label}
+            className="inline-flex items-center gap-1 border border-border-strong px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.04em] text-fg-muted"
+          >
+            {label}
+            <button
+              type="button"
+              aria-label={`Remove label ${label}`}
+              title={`Remove ${label}`}
+              disabled={saveMut.isPending}
+              onClick={() => remove(label)}
+              className="text-fg-dim hover:text-danger disabled:opacity-50"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <input
+          aria-label="Add label"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add(draft);
+            }
+          }}
+          disabled={saveMut.isPending}
+          placeholder="add label…"
+          className="h-7 w-32 border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg outline-none focus:border-accent-500"
+        />
+        <button
+          type="button"
+          disabled={saveMut.isPending || draft.trim() === ""}
+          onClick={() => add(draft)}
+          className="h-7 border border-border-strong px-2 font-mono text-[11px] uppercase text-fg-muted hover:border-accent-500 hover:text-fg disabled:opacity-50"
+        >
+          Add
+        </button>
+        {suggestions.map((label) => (
+          <button
+            key={label}
+            type="button"
+            disabled={saveMut.isPending}
+            onClick={() => add(label)}
+            className="h-7 border border-dashed border-border px-2 font-mono text-[11px] uppercase text-fg-dim hover:border-accent-500 hover:text-fg disabled:opacity-50"
+          >
+            + {label}
+          </button>
+        ))}
+      </div>
+    </Section>
   );
 }
 

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +104,19 @@ type fileBoard struct {
 type state struct {
 	Title, Body, Column string
 	Archived            bool
+	Labels              string // unit-separator-joined labels, comparable
+	Reporter            string
+}
+
+func joinLabels(labels []string) string {
+	return strings.Join(labels, "\x1f")
+}
+
+func splitLabels(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\x1f")
 }
 
 // New returns a Syncer. Call Run to start it, and Kick when the database
@@ -375,12 +389,12 @@ func (s *Syncer) dbState(ctx context.Context, boardID int64) (*side, error) {
 	d := &side{states: map[string]state{}, order: map[string][]string{}, tickets: map[string]db.Ticket{}}
 	// ListTickets is ordered by column then position.
 	for _, t := range active {
-		d.states[t.Slug] = state{Title: t.Title, Body: t.Body, Column: colName[t.ColumnID]}
+		d.states[t.Slug] = state{Title: t.Title, Body: t.Body, Column: colName[t.ColumnID], Labels: joinLabels(t.Labels), Reporter: t.Reporter}
 		d.order[colName[t.ColumnID]] = append(d.order[colName[t.ColumnID]], t.Slug)
 		d.tickets[t.Slug] = t
 	}
 	for _, t := range archived {
-		d.states[t.Slug] = state{Title: t.Title, Body: t.Body, Column: colName[t.ColumnID], Archived: true}
+		d.states[t.Slug] = state{Title: t.Title, Body: t.Body, Column: colName[t.ColumnID], Archived: true, Labels: joinLabels(t.Labels), Reporter: t.Reporter}
 		d.tickets[t.Slug] = t
 	}
 	return d, nil
@@ -748,7 +762,7 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 		return fmt.Errorf("column %q: %w", f.Column, err)
 	}
 	if !dok {
-		t = db.Ticket{BoardID: boardID, ColumnID: col.ID, Title: f.Title, Slug: sl, Body: f.Body}
+		t = db.Ticket{BoardID: boardID, ColumnID: col.ID, Title: f.Title, Slug: sl, Body: f.Body, Labels: splitLabels(f.Labels), Reporter: f.Reporter}
 		if err := s.db.CreateTicket(ctx, &t); err != nil {
 			return err
 		}
@@ -763,8 +777,9 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 		}
 		return nil
 	}
-	if t.Title != f.Title || t.Body != f.Body {
+	if t.Title != f.Title || t.Body != f.Body || joinLabels(t.Labels) != f.Labels || t.Reporter != f.Reporter {
 		t.Title, t.Body = f.Title, f.Body
+		t.Labels, t.Reporter = splitLabels(f.Labels), f.Reporter
 		if err := s.db.UpdateTicket(ctx, &t); err != nil {
 			return err
 		}
@@ -852,6 +867,7 @@ func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Tick
 			return errStale
 		}
 		ft.Title, ft.Body, ft.Column, ft.Archived = d.Title, d.Body, d.Column, d.Archived
+		ft.Labels, ft.Reporter = splitLabels(d.Labels), d.Reporter
 		if created {
 			// Keep when the ticket was made and archived, not when its file
 			// was first written.
@@ -917,7 +933,7 @@ func (s *Syncer) commitQuiet(ctx context.Context) {
 }
 
 func stateOf(t *board.Ticket) state {
-	return state{Title: t.Title, Body: t.Body, Column: t.Column, Archived: t.Archived}
+	return state{Title: t.Title, Body: t.Body, Column: t.Column, Archived: t.Archived, Labels: joinLabels(t.Labels), Reporter: t.Reporter}
 }
 
 func unionKeys[V any, W any, X any](a map[string]V, b map[string]W, c map[string]X) []string {

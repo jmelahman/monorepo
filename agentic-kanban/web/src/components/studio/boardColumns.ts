@@ -3,26 +3,28 @@ import type { Column, Ticket } from "@/api/client";
 // Smallest width of one Board view column, matching native/linux/src/ui/board.rs.
 export const BOARD_COLUMN_MIN_WIDTH = 240;
 
-// Board view order for a column name: Backlog, Ready, Doing (or In Progress),
-// Review, then any other column, then Done.
+// Board view order for a column name: Untriaged, Backlog, Ready, Doing (or
+// In Progress), Review, then any other column, then Done.
 export function columnRank(name: string): number {
   switch (name.trim().toLowerCase()) {
-    case "backlog":
+    case "untriaged":
       return 0;
+    case "backlog":
+      return 1;
     case "ready":
     case "todo":
     case "to do":
-      return 1;
+      return 2;
     case "doing":
     case "in progress":
-      return 2;
+      return 3;
     case "review":
     case "in review":
-      return 3;
-    case "done":
-      return 5;
-    default:
       return 4;
+    case "done":
+      return 6;
+    default:
+      return 5;
   }
 }
 

@@ -112,6 +112,10 @@ pub struct Ticket {
     pub position: i64,
     #[serde(default)]
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub reporter: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1559,6 +1563,10 @@ pub struct FileTicket {
     #[serde(default)]
     pub lane: String,
     #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub reporter: String,
+    #[serde(default)]
     pub notes: Vec<FileNote>,
     #[serde(default)]
     pub attachments: Vec<FileAttachment>,
@@ -2071,6 +2079,28 @@ impl ApiClient {
             return Ok(None);
         }
         Self::parse_json(resp).await.map(Some)
+    }
+
+    /// Replaces a file ticket's labels:
+    /// `POST /api/boards/{id}/files/{slug}/labels`.
+    pub async fn set_file_labels(
+        &self,
+        board_id: i64,
+        slug: &str,
+        labels: &[String],
+    ) -> Result<FileTicket, String> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            labels: &'a [String],
+        }
+        let resp = self
+            .http
+            .post(self.url(&format!("/api/boards/{board_id}/files/{slug}/labels")))
+            .json(&Body { labels })
+            .send()
+            .await
+            .map_err(|e| format!("set labels: {e}"))?;
+        Self::parse_json(resp).await
     }
 
     /// Fetches attachment `n`'s image bytes:

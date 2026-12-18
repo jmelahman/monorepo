@@ -365,6 +365,10 @@ type Ticket struct {
 	Rank   float64  `json:"rank"`
 	Lane   string   `json:"lane,omitempty"`
 	Labels []string `json:"labels,omitempty"`
+	// Reporter is the actor of the ticket's creation history entry (for
+	// example user, director, worker or a staff agent's name). It is derived
+	// from History and kept in sync when the ticket is read or written.
+	Reporter string `json:"reporter,omitempty"`
 	// Parent is the slug of the ticket this one was split from.
 	Parent string `json:"parent,omitempty"`
 	// Body is markdown: the what and why, kept current rather than appended to.
@@ -378,6 +382,145 @@ type Ticket struct {
 	Created     time.Time    `json:"created"`
 	Updated     time.Time    `json:"updated"`
 	Archived    bool         `json:"archived,omitempty"`
+}
+
+// DefaultLabels is the small taxonomy suggested for ticket labels.
+var DefaultLabels = []string{"feature", "bug", "productivity", "performance", "chore"}
+
+// ColumnUntriaged is the review column agents file tickets into by default.
+const ColumnUntriaged = "Untriaged"
+
+// IsUntriaged reports whether column is the Untriaged review column.
+func IsUntriaged(column string) bool {
+	return strings.EqualFold(strings.TrimSpace(column), ColumnUntriaged)
+}
+
+// IsAgentActor reports whether actor is one of the built-in agent actors:
+// director, worker, auto-review or the server (kanban). Staff agent names
+// are passed in separately when the board knows them.
+func IsAgentActor(actor string) bool {
+	switch strings.ToLower(strings.TrimSpace(actor)) {
+	case "director", "staff", "worker", "auto-review", "auto_review", "kanban":
+		return true
+	}
+	return false
+}
+
+// IsAgentActorOn reports whether actor is a built-in agent actor or one of
+// the board's configured staff agents.
+func (b *Board) IsAgentActorOn(actor string) bool {
+	if IsAgentActor(actor) {
+		return true
+	}
+	if b != nil && b.Director != nil {
+		for _, s := range b.Director.Staff {
+			if strings.EqualFold(strings.TrimSpace(s.Name), strings.TrimSpace(actor)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// DefaultColumn is the column a ticket created by actor lands in when no
+// column is named. With an Untriaged column, agent actors file there and the
+// user's tickets keep the default first non-Untriaged column (Backlog when
+// Untriaged is placed before it). Without Untriaged, every actor uses the
+// first column.
+func (b *Board) DefaultColumn(actor string) string {
+	if b == nil || len(b.Columns) == 0 {
+		return ""
+	}
+	firstDefault := ""
+	for _, c := range b.Columns {
+		if !IsUntriaged(c) {
+			firstDefault = c
+			break
+		}
+	}
+	if firstDefault == "" {
+		firstDefault = b.Columns[0]
+	}
+	if b.IsAgentActorOn(actor) {
+		for _, c := range b.Columns {
+			if IsUntriaged(c) {
+				return c
+			}
+		}
+	}
+	return firstDefault
+}
+
+// ReporterKind returns "user" or "agent" for a reporter actor, given staff
+// names when known. A known agent actor is an agent; everything else
+// (including an empty legacy actor) is the user.
+func ReporterKind(reporter string, staff ...string) string {
+	if IsAgentActor(reporter) {
+		return "agent"
+	}
+	for _, name := range staff {
+		if strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(reporter)) {
+			return "agent"
+		}
+	}
+	return "user"
+}
+
+// ReporterMatches reports whether a ticket's reporter satisfies a CLI/API
+// reporter filter: user, agent, or an actor name (case-insensitive).
+func ReporterMatches(reporter, filter string, staff ...string) bool {
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
+		return true
+	}
+	switch strings.ToLower(filter) {
+	case "user":
+		return ReporterKind(reporter, staff...) == "user"
+	case "agent":
+		return ReporterKind(reporter, staff...) == "agent"
+	}
+	return strings.EqualFold(strings.TrimSpace(reporter), filter)
+}
+
+// NormalizeLabels trims labels, drops empties and duplicates, and preserves
+// their first-seen order.
+func NormalizeLabels(labels []string) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(labels))
+	out := make([]string, 0, len(labels))
+	for _, l := range labels {
+		l = strings.TrimSpace(l)
+		if l == "" || seen[l] {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// deriveReporter fills Reporter from the creation history entry when it
+// isn't already set on the ticket.
+func (t *Ticket) deriveReporter() {
+	if strings.TrimSpace(t.Reporter) != "" {
+		return
+	}
+	for _, ev := range t.History {
+		if ev.Kind == EventCreated {
+			if strings.TrimSpace(ev.Actor) != "" {
+				t.Reporter = ev.Actor
+			}
+			return
+		}
+	}
+	if len(t.History) > 0 {
+		t.Reporter = t.History[0].Actor
+	}
 }
 
 // Question is a decision put to the user.

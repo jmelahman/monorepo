@@ -505,17 +505,31 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// requestActor is who an edit's history names: the X-Kanban-Actor header
+// when set, else a worker session, else the body's as, else user.
+func requestActor(r *http.Request, as string) string {
+	if a := strings.TrimSpace(r.Header.Get(ActorHeader)); a != "" {
+		return a
+	}
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" && strings.TrimSpace(as) == "" {
+		return "worker"
+	}
+	return actorOr(as)
+}
+
 // Tickets
 
 type createTicketReq struct {
-	ColumnID int64  `json:"column_id,omitempty"`
-	Column   string `json:"column,omitempty"`
-	Title    string `json:"title"`
-	Body     string `json:"body"`
+	ColumnID int64    `json:"column_id,omitempty"`
+	Column   string   `json:"column,omitempty"`
+	Title    string   `json:"title"`
+	Body     string   `json:"body"`
+	Labels   []string `json:"labels,omitempty"`
+	As       string   `json:"as,omitempty"`
 }
 
 func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
-	board, err := h.resolveBoardIdent(r.Context(), r.PathValue("id"))
+	bd, err := h.resolveBoardIdent(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.httpError(w, err, 404)
 		return
@@ -529,27 +543,55 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, errors.New("title required"), 400)
 		return
 	}
-	columnID, err := h.resolveColumn(r.Context(), board.ID, req.ColumnID, req.Column)
-	if err != nil {
-		h.httpError(w, err, 400)
-		return
+	actor := requestActor(r, req.As)
+	var columnID int64
+	if req.ColumnID == 0 && strings.TrimSpace(req.Column) == "" {
+		columns, err := h.store.ListColumns(r.Context(), bd.ID)
+		if err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
+		bb := board.Board{}
+		for _, c := range columns {
+			bb.Columns = append(bb.Columns, c.Name)
+		}
+		want := bb.DefaultColumn(actor)
+		for _, c := range columns {
+			if c.Name == want {
+				columnID = c.ID
+				break
+			}
+		}
+		if columnID == 0 {
+			h.httpError(w, errors.New("board has no columns"), 400)
+			return
+		}
+	} else {
+		var err error
+		columnID, err = h.resolveColumn(r.Context(), bd.ID, req.ColumnID, req.Column)
+		if err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
 	}
 	t := &db.Ticket{
-		BoardID:  board.ID,
+		BoardID:  bd.ID,
 		ColumnID: columnID,
 		Title:    req.Title,
 		Slug:     slug.Make(req.Title, "x"),
 		Body:     req.Body,
+		Labels:   board.NormalizeLabels(req.Labels),
+		Reporter: actor,
 	}
 	if err := h.store.CreateTicket(r.Context(), t); err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
 	h.decorateTicket(r.Context(), t)
-	h.bus.Publish(board.ID, "ticket_created", t)
-	h.hooks.Fire(&board.ID, hooks.EventTicketCreated, map[string]string{
+	h.bus.Publish(bd.ID, "ticket_created", t)
+	h.hooks.Fire(&bd.ID, hooks.EventTicketCreated, map[string]string{
 		"ticket_id": strconv.FormatInt(t.ID, 10),
-		"board":     board.Name,
+		"board":     bd.Name,
 	})
 	writeJSON(w, 201, t)
 }
@@ -666,6 +708,17 @@ func (h *handlers) moveTicket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
+	}
+	before, err := h.store.GetTicket(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	if col, err := h.store.GetColumn(r.Context(), before.ColumnID); err == nil && board.IsUntriaged(col.Name) && req.ColumnID != before.ColumnID {
+		if !h.mayMoveTicketFromUntriaged(r.Context(), before, requestActor(r, "")) {
+			h.httpError(w, board.ErrUntriaged, http.StatusForbidden)
+			return
+		}
 	}
 	if err := h.store.MoveTicket(r.Context(), id, req.ColumnID, req.Position); err != nil {
 		h.httpError(w, err, 500)
@@ -1049,6 +1102,11 @@ func (h *handlers) sessionStartOrRestart(
 	if err := h.directorMaySession(r, board.ActWorkers); err != nil {
 		h.httpError(w, err, http.StatusForbidden)
 		return
+	}
+	if before, err := h.store.GetSession(r.Context(), id); err == nil {
+		if h.refuseAgentRunOnUntriaged(w, r, before.TicketID) {
+			return
+		}
 	}
 	if cancelDeferred {
 		h.cancelDeferredFinishForStop(id)

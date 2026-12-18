@@ -160,6 +160,8 @@ pub(super) struct BoardCardKey {
     pub ticket_id: i64,
     pub title: String,
     pub project_label: Option<String>,
+    pub labels: Vec<String>,
+    pub reporter: String,
     pub badge_text: Option<String>,
     pub badge_class: Option<&'static str>,
     pub badge_tooltip: Option<String>,
@@ -229,6 +231,8 @@ pub(super) struct TicketInfoKey {
     /// Whether the ticket's `.board/` file has loaded (notes say "Loading…"
     /// until then).
     pub file_loaded: bool,
+    pub reporter: String,
+    pub labels: Vec<String>,
     pub body_text: String,
     /// The latest notes, as (author, at, text).
     pub notes: Vec<(String, String, String)>,
@@ -412,6 +416,8 @@ pub(super) struct AppState {
     pub usage: Option<UsageResponse>,
     pub inbox: Vec<InboxItem>,
     pub selected_project_filter: Option<i64>,
+    pub selected_label_filter: Option<String>,
+    pub selected_reporter_filter: Option<String>,
     pub selected_ticket: Option<SelectedTicket>,
     pub selected_file_ticket: Option<FileTicket>,
     pub selected_diff: Option<TicketDiffState>,
@@ -445,6 +451,8 @@ pub struct StudioWindow {
     view_board_btn: gtk4::Button,
     view_ticket_btn: gtk4::Button,
     project_filter_dropdown: gtk4::DropDown,
+    label_filter_dropdown: gtk4::DropDown,
+    reporter_filter_dropdown: gtk4::DropDown,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
     queue_chip_compact: Cell<bool>,
@@ -499,6 +507,10 @@ pub struct StudioWindow {
     // Sync guards & cached UI keys
     project_filter_ids: RefCell<Vec<Option<i64>>>,
     project_filter_labels: RefCell<Vec<String>>,
+    label_filter_ids: RefCell<Vec<Option<String>>>,
+    label_filter_labels: RefCell<Vec<String>>,
+    reporter_filter_ids: RefCell<Vec<Option<String>>>,
+    reporter_filter_labels: RefCell<Vec<String>>,
     updating_filter: RefCell<bool>,
     director_busy: Cell<bool>,
     /// Board id + staff names the dock's staff tabs were built for.
@@ -578,6 +590,18 @@ impl StudioWindow {
         project_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(24)));
         project_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(60)));
 
+        let label_filter_dropdown = studio_dropdown(&["All labels"]);
+        flush_dropdown(&label_filter_dropdown);
+        label_filter_dropdown.set_tooltip_text(Some("Board cards by label"));
+        label_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(18)));
+        label_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(40)));
+
+        let reporter_filter_dropdown = studio_dropdown(&["All reporters"]);
+        flush_dropdown(&reporter_filter_dropdown);
+        reporter_filter_dropdown.set_tooltip_text(Some("Board cards by reporter"));
+        reporter_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(18)));
+        reporter_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(40)));
+
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
         let right_box = gtk4::Box::builder()
@@ -639,6 +663,8 @@ impl StudioWindow {
 
         top_bar.append(&nav_box);
         top_bar.append(&project_filter_dropdown);
+        top_bar.append(&label_filter_dropdown);
+        top_bar.append(&reporter_filter_dropdown);
         top_bar.append(&view_toggle);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
@@ -825,6 +851,8 @@ impl StudioWindow {
                 usage: None,
                 inbox: Vec::new(),
                 selected_project_filter: None,
+                selected_label_filter: None,
+                selected_reporter_filter: None,
                 selected_ticket: None,
                 selected_file_ticket: None,
                 selected_diff: None,
@@ -848,6 +876,8 @@ impl StudioWindow {
             view_board_btn,
             view_ticket_btn,
             project_filter_dropdown,
+            label_filter_dropdown,
+            reporter_filter_dropdown,
             queue_chip_btn,
             queue_chip_label,
             queue_chip_compact: Cell::new(false),
@@ -885,6 +915,10 @@ impl StudioWindow {
             sidebar_width_save: RefCell::new(None),
             project_filter_ids: RefCell::new(vec![None]),
             project_filter_labels: RefCell::new(vec!["All projects".to_string()]),
+            label_filter_ids: RefCell::new(vec![None]),
+            label_filter_labels: RefCell::new(vec!["All labels".to_string()]),
+            reporter_filter_ids: RefCell::new(vec![None]),
+            reporter_filter_labels: RefCell::new(vec!["All reporters".to_string()]),
             updating_filter: RefCell::new(false),
             director_busy: Cell::new(false),
             staff_tabs_key: RefCell::new(None),
@@ -1311,6 +1345,32 @@ impl StudioWindow {
             self.refresh_research();
         }
         self.refresh_director_and_inbox();
+    }
+
+    /// Updates the Board view's label filter and re-renders open views.
+    pub(super) fn set_label_filter(self: &Rc<Self>, chosen: Option<String>) {
+        {
+            let mut st = self.state.borrow_mut();
+            if st.selected_label_filter == chosen {
+                return;
+            }
+            st.selected_label_filter = chosen;
+        }
+        self.sync_dropdowns();
+        self.render_tickets_list();
+    }
+
+    /// Updates the Board view's reporter filter and re-renders open views.
+    pub(super) fn set_reporter_filter(self: &Rc<Self>, chosen: Option<String>) {
+        {
+            let mut st = self.state.borrow_mut();
+            if st.selected_reporter_filter == chosen {
+                return;
+            }
+            st.selected_reporter_filter = chosen;
+        }
+        self.sync_dropdowns();
+        self.render_tickets_list();
     }
 
     /// Re-renders the currently visible board/overview view. Hidden tabs and
@@ -2182,6 +2242,34 @@ impl StudioWindow {
                 });
         }
 
+        // Board label and reporter filters.
+        {
+            let weak = Rc::downgrade(self);
+            self.label_filter_dropdown
+                .connect_selected_notify(move |dd| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if *s.updating_filter.borrow() {
+                        return;
+                    }
+                    let idx = dd.selected() as usize;
+                    let chosen = s.label_filter_ids.borrow().get(idx).cloned().flatten();
+                    s.set_label_filter(chosen);
+                });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.reporter_filter_dropdown
+                .connect_selected_notify(move |dd| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if *s.updating_filter.borrow() {
+                        return;
+                    }
+                    let idx = dd.selected() as usize;
+                    let chosen = s.reporter_filter_ids.borrow().get(idx).cloned().flatten();
+                    s.set_reporter_filter(chosen);
+                });
+        }
+
         // Director harness switch inside driver chip popover
         for (btn, (id, _)) in self
             .director
@@ -2524,10 +2612,14 @@ impl StudioWindow {
                 self.form_modal.show_error("No board is available yet.");
                 return;
             };
-            let column = st
-                .board_states
-                .get(&board.id)
-                .and_then(|bs| bs.columns.first().cloned());
+            let column = st.board_states.get(&board.id).and_then(|bs| {
+                bs.columns
+                    .iter()
+                    .filter(|c| !c.name.trim().eq_ignore_ascii_case("untriaged"))
+                    .min_by_key(|c| c.position)
+                    .or_else(|| bs.columns.first())
+                    .cloned()
+            });
             let Some(column) = column else {
                 self.form_modal.show_error("That board has no columns yet.");
                 return;

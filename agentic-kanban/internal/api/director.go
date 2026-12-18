@@ -174,6 +174,9 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
+	if h.refuseAgentRunOnUntriaged(w, r, t.ID) {
+		return
+	}
 	h.budget.Lock()
 	defer h.budget.Unlock()
 	sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)

@@ -179,7 +179,9 @@ func (s *Store) Get(sl string) (Ticket, error) {
 }
 
 // Create adds a ticket. Its slug comes from the title, made unique; Column
-// defaults to the board's first; it goes to the bottom of its column.
+// defaults to the board's DefaultColumn for actor (Untriaged for agents when
+// the board has that column, otherwise the first user/default column); it
+// goes to the bottom of its column.
 func (s *Store) Create(t Ticket, actor string) (Ticket, error) {
 	err := s.locked(func() error {
 		b, err := s.Board()
@@ -187,17 +189,19 @@ func (s *Store) Create(t Ticket, actor string) (Ticket, error) {
 			return err
 		}
 		if t.Column == "" {
-			t.Column = b.Columns[0]
+			t.Column = b.DefaultColumn(actor)
 		}
 		sl, err := s.freeSlug(slug.Make(t.Title, "ticket"))
 		if err != nil {
 			return err
 		}
 		t.Slug = sl
+		t.Labels = NormalizeLabels(t.Labels)
 		now := s.stamp()
 		t.Created, t.Updated = now, now
 		t.Archived = false
 		t.History = []Event{{At: now, Actor: actor, Kind: EventCreated, To: t.Column}}
+		t.Reporter = actor
 		if t.Rank == 0 {
 			t.Rank = s.bottomRank(t.Column)
 		}
@@ -236,10 +240,15 @@ func (s *Store) Update(sl, actor string, edit func(*Ticket) error) (Ticket, erro
 		if err := edit(&t); err != nil {
 			return err
 		}
+		if IsUntriaged(before.Column) && !IsUntriaged(t.Column) && !mayLeaveUntriaged(&b, &before, actor) {
+			return ErrUntriaged
+		}
 		t.Slug = sl
+		t.Labels = NormalizeLabels(t.Labels)
 		now := s.stamp()
 		t.Updated = now
 		t.History = append(t.History, changes(&before, &t, actor, now)...)
+		t.deriveReporter()
 		if err := t.validate(&b); err != nil {
 			return err
 		}
@@ -281,12 +290,14 @@ func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) 
 			return err
 		}
 		t.Slug = sl
+		t.Labels = NormalizeLabels(t.Labels)
 		t.Updated = now
 		if created {
 			t.History = append([]Event{{At: t.Created, Actor: actor, Kind: EventCreated, To: t.Column}}, t.History...)
 		} else {
 			t.History = append(t.History, changes(&before, &t, actor, now)...)
 		}
+		t.deriveReporter()
 		if err := t.validate(&b); err != nil {
 			return err
 		}
@@ -351,6 +362,25 @@ func changes(a, b *Ticket, actor string, at time.Time) []Event {
 	return ev
 }
 
+// ErrUntriaged is returned when an actor other than the user (or the
+// director acting on the user's answered question) tries to move a ticket
+// out of Untriaged.
+var ErrUntriaged = errors.New("only the user (or the director acting on the user's answer) may move a ticket out of Untriaged")
+
+func mayLeaveUntriaged(b *Board, t *Ticket, actor string) bool {
+	if !b.IsAgentActorOn(actor) {
+		return true
+	}
+	// The server's own sync writes carry tickets between mirrors.
+	if strings.EqualFold(strings.TrimSpace(actor), "kanban") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(actor), "director") && t.NeedsUser != nil && strings.TrimSpace(t.NeedsUser.Answer) != "" {
+		return true
+	}
+	return false
+}
+
 // Move puts a ticket in column, just above the ticket before, or at the
 // bottom when before is "".
 func (s *Store) Move(sl, column, before, actor string) (Ticket, error) {
@@ -368,6 +398,14 @@ func (s *Store) Move(sl, column, before, actor string) (Ticket, error) {
 	return s.Update(sl, actor, func(t *Ticket) error {
 		t.Column = column
 		t.Rank = rank
+		return nil
+	})
+}
+
+// SetLabels replaces a ticket's labels (normalized by NormalizeLabels).
+func (s *Store) SetLabels(sl string, labels []string, actor string) (Ticket, error) {
+	return s.Update(sl, actor, func(t *Ticket) error {
+		t.Labels = labels
 		return nil
 	})
 }
@@ -497,6 +535,7 @@ func (s *Store) read(b *Board, sl string) (Ticket, error) {
 		return t, err
 	}
 	t.Slug = sl
+	t.deriveReporter()
 	if err := t.validate(b); err != nil {
 		return t, err
 	}

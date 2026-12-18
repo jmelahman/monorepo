@@ -6,6 +6,7 @@ use crate::ticket_view::{
     pick_stills, session_is_live, short_time, status_text, DiffLine, DiffLineKind, Still,
     TaskStateTone,
 };
+use crate::ui::board::DEFAULT_TAXONOMY;
 use crate::ui::widgets::{set_active, underline_tabs};
 use crate::ui::{
     clear_box, close_ticket_state, select_ticket_state, MainView, SelectedTicket, StudioWindow,
@@ -760,6 +761,13 @@ impl StudioWindow {
             let key: StillKey = (sel.board_id, ticket.slug.clone(), still.index);
             self.ticket.stills.borrow().contains_key(&key)
         });
+        let reporter = ft
+            .map(|f| f.reporter.trim().to_string())
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| ticket.reporter.trim().to_string());
+        let labels = ft
+            .map(|f| f.labels.clone())
+            .unwrap_or_else(|| ticket.labels.clone());
         let body_text = ft
             .and_then(|ft| ft.body.as_deref())
             .filter(|b| !b.trim().is_empty())
@@ -782,6 +790,8 @@ impl StudioWindow {
             session_status,
             open_question: ft.and_then(|f| f.open_question()).map(str::to_string),
             file_loaded: ft.is_some(),
+            reporter,
+            labels,
             body_text,
             notes,
             stills,
@@ -903,6 +913,195 @@ impl StudioWindow {
             self.ticket.info_box.append(&body_hdr);
             self.ticket.info_box.append(&body_lbl);
         }
+
+        // Reporter and labels editor.
+        let meta_hdr = section_heading("REPORTED BY");
+        meta_hdr.set_margin_top(10);
+        self.ticket.info_box.append(&meta_hdr);
+        self.ticket.info_box.append(
+            &gtk4::Label::builder()
+                .label(if info.reporter.is_empty() {
+                    "unknown"
+                } else {
+                    &info.reporter
+                })
+                .css_classes(["text-term"])
+                .halign(gtk4::Align::Start)
+                .xalign(0.0)
+                .selectable(true)
+                .build(),
+        );
+
+        let labels_hdr = section_heading("LABELS");
+        labels_hdr.set_margin_top(10);
+        self.ticket.info_box.append(&labels_hdr);
+        self.ticket.info_box.append(&self.labels_editor(
+            info.board_id,
+            info.ticket_id,
+            &info.slug,
+            &info.labels,
+        ));
+    }
+
+    fn labels_editor(
+        &self,
+        board_id: i64,
+        ticket_id: i64,
+        slug: &str,
+        labels: &[String],
+    ) -> gtk4::Box {
+        let section = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(8)
+            .build();
+        let chips = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(6)
+            .build();
+        if labels.is_empty() {
+            chips.append(
+                &gtk4::Label::builder()
+                    .label("No labels yet")
+                    .css_classes(["text-dim"])
+                    .halign(gtk4::Align::Start)
+                    .build(),
+            );
+        }
+        for label in labels {
+            let btn = gtk4::Button::builder()
+                .label(format!("{label} ×"))
+                .css_classes(["board-card-label", "ticket-label-chip"])
+                .tooltip_text(format!("Remove {label}"))
+                .build();
+            let weak = self.self_weak.clone();
+            let slug = slug.to_string();
+            let label = label.clone();
+            let next: Vec<String> = labels.iter().filter(|l| **l != label).cloned().collect();
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.save_ticket_labels(board_id, ticket_id, &slug, next.clone());
+                }
+            });
+            chips.append(&btn);
+        }
+        section.append(&chips);
+
+        let add_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(6)
+            .build();
+        let entry = gtk4::Entry::builder()
+            .placeholder_text("add label…")
+            .width_chars(14)
+            .build();
+        let add_btn = gtk4::Button::builder()
+            .label("Add")
+            .css_classes(["studio-btn-quiet"])
+            .build();
+        let submit = {
+            let weak = self.self_weak.clone();
+            let slug = slug.to_string();
+            let entry = entry.clone();
+            let labels = labels.to_vec();
+            move || {
+                let value = entry.text().trim().to_string();
+                if value.is_empty() || labels.iter().any(|l| l.eq_ignore_ascii_case(&value)) {
+                    return;
+                }
+                let mut next = labels.clone();
+                next.push(value);
+                entry.set_text("");
+                if let Some(s) = weak.upgrade() {
+                    s.save_ticket_labels(board_id, ticket_id, &slug, next);
+                }
+            }
+        };
+        {
+            let submit = submit.clone();
+            add_btn.connect_clicked(move |_| submit());
+        }
+        {
+            let submit = submit.clone();
+            entry.connect_activate(move |_| submit());
+        }
+        add_row.append(&entry);
+        add_row.append(&add_btn);
+        section.append(&add_row);
+
+        let suggest_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(6)
+            .build();
+        for suggestion in DEFAULT_TAXONOMY {
+            if labels.iter().any(|l| l.eq_ignore_ascii_case(suggestion)) {
+                continue;
+            }
+            let btn = gtk4::Button::builder()
+                .label(format!("+ {suggestion}"))
+                .css_classes(["studio-btn-quiet", "ticket-label-suggest"])
+                .build();
+            let weak = self.self_weak.clone();
+            let slug = slug.to_string();
+            let mut next = labels.to_vec();
+            next.push(suggestion.to_string());
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.save_ticket_labels(board_id, ticket_id, &slug, next.clone());
+                }
+            });
+            suggest_row.append(&btn);
+        }
+        section.append(&suggest_row);
+        section
+    }
+
+    fn save_ticket_labels(
+        self: &Rc<Self>,
+        board_id: i64,
+        ticket_id: i64,
+        slug: &str,
+        labels: Vec<String>,
+    ) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        let slug = slug.to_string();
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.set_file_labels(board_id, &slug, &labels).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            let Ok(Ok(ft)) = res else { return };
+            {
+                let mut st = s.state.borrow_mut();
+                if st.selected_ticket
+                    == Some(SelectedTicket {
+                        board_id,
+                        ticket_id,
+                    })
+                {
+                    st.selected_file_ticket = Some(ft.clone());
+                }
+                if let Some(bs) = st.board_states.get_mut(&board_id) {
+                    if let Some(t) = bs.tickets.iter_mut().find(|t| t.id == ticket_id) {
+                        t.labels = ft.labels.clone();
+                        t.reporter = ft.reporter.clone();
+                    }
+                }
+            }
+            s.sync_dropdowns();
+            s.render_tickets_list();
+            let selected = s.state.borrow().selected_ticket
+                == Some(SelectedTicket {
+                    board_id,
+                    ticket_id,
+                });
+            if selected {
+                s.render_ticket_info();
+            }
+        });
     }
 
     /// The shown still at 16:9, loaded from the attachments route and cached.

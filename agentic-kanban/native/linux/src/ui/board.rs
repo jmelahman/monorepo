@@ -5,17 +5,78 @@ use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Board view order for a column name: Backlog, Ready, Doing (or In
-/// Progress), Review, then any other column, then Done.
+/// Board view order for a column name: Untriaged, Backlog, Ready, Doing (or
+/// In Progress), Review, then any other column, then Done.
 fn column_rank(name: &str) -> u8 {
     match name.trim().to_ascii_lowercase().as_str() {
-        "backlog" => 0,
-        "ready" | "todo" | "to do" => 1,
-        "doing" | "in progress" => 2,
-        "review" | "in review" => 3,
-        "done" => 5,
-        _ => 4,
+        "untriaged" => 0,
+        "backlog" => 1,
+        "ready" | "todo" | "to do" => 2,
+        "doing" | "in progress" => 3,
+        "review" | "in review" => 4,
+        "done" => 6,
+        _ => 5,
     }
+}
+
+/// Small default label taxonomy suggested for tickets.
+pub const DEFAULT_TAXONOMY: [&str; 5] = ["feature", "bug", "productivity", "performance", "chore"];
+
+const BUILTIN_AGENT_ACTORS: [&str; 5] =
+    ["director", "worker", "auto-review", "auto_review", "kanban"];
+
+/// Classifies a ticket's reporter actor as user or agent, given the board's
+/// configured staff names when known.
+pub fn reporter_kind(reporter: &str, staff: &[String]) -> &'static str {
+    let actor = reporter.trim().to_ascii_lowercase();
+    if actor.is_empty() {
+        return "user";
+    }
+    if BUILTIN_AGENT_ACTORS.contains(&actor.as_str()) {
+        return "agent";
+    }
+    if staff
+        .iter()
+        .any(|name| name.trim().eq_ignore_ascii_case(&actor))
+    {
+        return "agent";
+    }
+    "user"
+}
+
+/// Applies a reporter filter: empty/all, user, agent(s), or an actor name.
+pub fn reporter_matches(reporter: &str, filter: &str, staff: &[String]) -> bool {
+    let f = filter.trim().to_ascii_lowercase();
+    if f.is_empty() || f == "all" {
+        return true;
+    }
+    if f == "user" {
+        return reporter_kind(reporter, staff) == "user";
+    }
+    if f == "agent" || f == "agents" {
+        return reporter_kind(reporter, staff) == "agent";
+    }
+    reporter.trim().eq_ignore_ascii_case(filter.trim())
+}
+
+/// Returns whether a ticket passes the selected label and reporter filters.
+pub fn ticket_matches_filters(
+    ticket: &Ticket,
+    label_filter: &str,
+    reporter_filter: &str,
+    staff: &[String],
+) -> bool {
+    let label = label_filter.trim();
+    if !label.is_empty()
+        && !label.eq_ignore_ascii_case("all")
+        && !ticket
+            .labels
+            .iter()
+            .any(|have| have.trim().eq_ignore_ascii_case(label))
+    {
+        return false;
+    }
+    reporter_matches(&ticket.reporter, reporter_filter, staff)
 }
 
 /// Smallest width of one Board view column.
@@ -37,7 +98,17 @@ pub struct MergedColumn<'a> {
 /// Merges the columns of `states` by case-insensitive name, ordered by
 /// [`column_rank`] and then by position. Only columns some board has are
 /// shown; archived tickets are left out.
+#[allow(dead_code)]
 pub fn merge_columns<'a>(states: &[&'a BoardState]) -> Vec<MergedColumn<'a>> {
+    merge_columns_where(states, |_| true)
+}
+
+/// Like [`merge_columns`], keeping only tickets `keep` accepts (label and
+/// reporter board filters).
+pub fn merge_columns_where<'a, F: Fn(&Ticket) -> bool>(
+    states: &[&'a BoardState],
+    keep: F,
+) -> Vec<MergedColumn<'a>> {
     let mut merged: Vec<(u8, i64, MergedColumn<'a>)> = Vec::new();
 
     for bs in states {
@@ -65,7 +136,7 @@ pub fn merge_columns<'a>(states: &[&'a BoardState]) -> Vec<MergedColumn<'a>> {
             let mut tickets: Vec<&Ticket> = bs
                 .tickets
                 .iter()
-                .filter(|t| t.column_id == col.id && t.archived_at.is_none())
+                .filter(|t| t.column_id == col.id && t.archived_at.is_none() && keep(t))
                 .collect();
             tickets.sort_by_key(|t| t.position);
             merged[idx]
@@ -113,6 +184,7 @@ pub fn build_board_view() -> BoardViewWidgets {
 
 impl StudioWindow {
     pub(super) fn render_board_view(self: &Rc<Self>) {
+        self.sync_dropdowns();
         let column_keys: Vec<BoardColumnKey> = {
             let st = self.state.borrow();
             let projects = project_boards_for(&st.boards, st.director_board.as_ref());
@@ -134,6 +206,12 @@ impl StudioWindow {
                 .map(|b| (b.id, project_label(*b, st.director_board.as_ref())))
                 .collect();
             let waiting: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
+            let staff: Vec<String> = visible
+                .iter()
+                .flat_map(|b| b.staff.iter().cloned())
+                .collect();
+            let label_filter = st.selected_label_filter.clone().unwrap_or_default();
+            let reporter_filter = st.selected_reporter_filter.clone().unwrap_or_default();
             let sessions: HashMap<(i64, i64), (&BoardState, &Session)> = states
                 .iter()
                 .flat_map(|bs| {
@@ -144,17 +222,18 @@ impl StudioWindow {
                 .collect();
             let selected = st.selected_ticket.clone();
 
-            merge_columns(&states)
-                .into_iter()
-                .map(|col| {
-                    let cards = col
-                        .tickets
-                        .into_iter()
-                        .map(|(board_id, ticket)| {
-                            let proj = labels.get(&board_id).filter(|_| show_project).cloned();
-                            let (badge_text, badge_class, badge_tooltip) = if waiting
-                                .contains(ticket.slug.as_str())
-                            {
+            merge_columns_where(&states, |t| {
+                ticket_matches_filters(t, &label_filter, &reporter_filter, &staff)
+            })
+            .into_iter()
+            .map(|col| {
+                let cards = col
+                    .tickets
+                    .into_iter()
+                    .map(|(board_id, ticket)| {
+                        let proj = labels.get(&board_id).filter(|_| show_project).cloned();
+                        let (badge_text, badge_class, badge_tooltip) =
+                            if waiting.contains(ticket.slug.as_str()) {
                                 (
                                     Some("waiting on you".to_string()),
                                     Some("ticket-flag-waiting"),
@@ -176,29 +255,31 @@ impl StudioWindow {
                             } else {
                                 (None, None, None)
                             };
-                            let is_selected = selected.as_ref()
-                                == Some(&SelectedTicket {
-                                    board_id,
-                                    ticket_id: ticket.id,
-                                });
-                            BoardCardKey {
+                        let is_selected = selected.as_ref()
+                            == Some(&SelectedTicket {
                                 board_id,
                                 ticket_id: ticket.id,
-                                title: ticket.title.clone(),
-                                project_label: proj,
-                                badge_text,
-                                badge_class,
-                                badge_tooltip,
-                                selected: is_selected,
-                            }
-                        })
-                        .collect();
-                    BoardColumnKey {
-                        name: col.name,
-                        cards,
-                    }
-                })
-                .collect()
+                            });
+                        BoardCardKey {
+                            board_id,
+                            ticket_id: ticket.id,
+                            title: ticket.title.clone(),
+                            project_label: proj,
+                            labels: ticket.labels.clone(),
+                            reporter: ticket.reporter.clone(),
+                            badge_text,
+                            badge_class,
+                            badge_tooltip,
+                            selected: is_selected,
+                        }
+                    })
+                    .collect();
+                BoardColumnKey {
+                    name: col.name,
+                    cards,
+                }
+            })
+            .collect()
         };
 
         if self.last_rendered_board.borrow().as_ref() == Some(&column_keys) {
@@ -257,6 +338,33 @@ impl StudioWindow {
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
+
+                if !ticket.labels.is_empty() || !ticket.reporter.trim().is_empty() {
+                    let labels_row = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(6)
+                        .build();
+                    for label in &ticket.labels {
+                        labels_row.append(
+                            &gtk4::Label::builder()
+                                .label(label)
+                                .css_classes(["board-card-label"])
+                                .halign(gtk4::Align::Start)
+                                .build(),
+                        );
+                    }
+                    if !ticket.reporter.trim().is_empty() {
+                        labels_row.append(
+                            &gtk4::Label::builder()
+                                .label(format!("by {}", ticket.reporter.trim()))
+                                .css_classes(["board-card-reporter"])
+                                .hexpand(true)
+                                .halign(gtk4::Align::End)
+                                .build(),
+                        );
+                    }
+                    card_box.append(&labels_row);
+                }
 
                 let meta = gtk4::Box::builder()
                     .orientation(gtk4::Orientation::Horizontal)
@@ -403,6 +511,46 @@ mod tests {
         );
         let names: Vec<String> = merge_columns(&[&a]).into_iter().map(|c| c.name).collect();
         assert_eq!(names, ["Backlog", "In Progress", "Review", "Done"]);
+    }
+
+    #[test]
+    fn untriaged_comes_before_backlog() {
+        let a = board_state(
+            1,
+            &[(1, "Backlog", 1), (2, "Untriaged", 0), (3, "Ready", 2)],
+            &[],
+        );
+        let names: Vec<String> = merge_columns(&[&a]).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["Untriaged", "Backlog", "Ready"]);
+    }
+
+    #[test]
+    fn filters_by_label_and_reporter() {
+        let a = board_state(
+            1,
+            &[(1, "Untriaged", 0), (2, "Backlog", 1)],
+            &[(1, 1, "agent filed", 0), (2, 2, "user filed", 0)],
+        );
+        let mut a = a;
+        a.tickets[0].labels = vec!["bug".into(), "performance".into()];
+        a.tickets[0].reporter = "scout".into();
+        a.tickets[1].reporter = "user".into();
+        let staff = vec!["scout".to_string()];
+        let keep = |t: &Ticket| ticket_matches_filters(t, "bug", "agent", &staff);
+        let merged = merge_columns_where(&[&a], keep);
+        assert_eq!(
+            shape(&merged),
+            vec![
+                ("Untriaged".to_string(), vec!["agent filed".to_string()]),
+                ("Backlog".to_string(), vec![]),
+            ]
+        );
+        assert!(reporter_matches("user", "user", &staff));
+        assert!(reporter_matches("director", "agent", &staff));
+        assert!(reporter_matches("worker", "agent", &staff));
+        assert!(reporter_matches("scout", "agent", &staff));
+        assert!(reporter_matches("scout", "scout", &staff));
+        assert!(!reporter_matches("scout", "user", &staff));
     }
 
     #[test]

@@ -1447,3 +1447,45 @@ scale.studio-scale value {
   color: #d4d4d8;
   background-color: #000000;
 }
+
+/* Ticket labels and reporter */
+.board-card-label {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  color: #a1a1aa;
+  border: 1px solid #3f3f46;
+  padding: 1px 5px;
+  min-height: 0;
+  min-width: 0;
+  background-color: transparent;
+  background-image: none;
+}
+
+.board-card-reporter {
+  font-size: 11px;
+  color: #8a8a93;
+}
+
+.ticket-label-chip {
+  font-size: 12px;
+  color: #d4d4d8;
+  padding: 2px 6px;
+}
+
+.ticket-label-chip:hover,
+.ticket-label-suggest:hover {
+  border-color: @studio_accent;
+  color: #ffffff;
+}
+
+.ticket-label-suggest {
+  font-size: 11px;
+  color: #8a8a93;
+  border: 1px dashed #3f3f46;
+  min-height: 0;
+  min-width: 0;
+  padding: 2px 6px;
+  background-color: transparent;
+  background-image: none;
+}

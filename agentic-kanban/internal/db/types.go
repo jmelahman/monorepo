@@ -43,15 +43,20 @@ type Column struct {
 }
 
 type Ticket struct {
-	ID          int64  `json:"id"`
-	BoardID     int64  `json:"board_id"`
-	ColumnID    int64  `json:"column_id"`
-	Title       string `json:"title"`
-	Slug        string `json:"slug"`
-	Body        string `json:"body"`
-	Position    int    `json:"position"`
-	CreatedAt   int64  `json:"created_at"`
-	ArchivedAt  *int64 `json:"archived_at,omitempty"`
+	ID         int64    `json:"id"`
+	BoardID    int64    `json:"board_id"`
+	ColumnID   int64    `json:"column_id"`
+	Title      string   `json:"title"`
+	Slug       string   `json:"slug"`
+	Body       string   `json:"body"`
+	Position   int      `json:"position"`
+	CreatedAt  int64    `json:"created_at"`
+	ArchivedAt *int64   `json:"archived_at,omitempty"`
+	Labels     []string `json:"labels,omitempty"`
+	// Reporter is the actor of the ticket's creation history entry (user,
+	// director, staff name, worker or auto-review). Response field synced
+	// from .board/ files where present.
+	Reporter    string `json:"reporter,omitempty"`
 	Fingerprint string `json:"-"`
 	// ActiveSessionID is the id of the ticket's session whose agent is not
 	// exited, populated at read time by the API layer and never persisted.

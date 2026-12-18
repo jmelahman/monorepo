@@ -74,14 +74,53 @@ func (h *handlers) listFileTickets(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, code)
 		return
 	}
-	all := r.URL.Query().Get("all") == "1"
+	q := r.URL.Query()
+	all := q.Get("all") == "1"
 	tickets, problems, err := fs.List(all)
 	if err != nil {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	column, lane, reporter := q.Get("column"), q.Get("lane"), q.Get("reporter")
+	inbox := q.Get("inbox") == "1"
+	var labels []string
+	for _, v := range q["label"] {
+		for l := range strings.SplitSeq(v, ",") {
+			if l = strings.TrimSpace(l); l != "" {
+				labels = append(labels, l)
+			}
+		}
+	}
+	var staff []string
+	if bb, err := fs.Board(); err == nil && bb.Director != nil {
+		for _, st := range bb.Director.Staff {
+			staff = append(staff, st.Name)
+		}
+	}
 	out := make([]fileTicketResp, 0, len(tickets))
 	for _, t := range tickets {
+		if column != "" && !strings.EqualFold(t.Column, column) {
+			continue
+		}
+		if lane != "" && t.Lane != lane {
+			continue
+		}
+		if inbox && !t.Waiting() {
+			continue
+		}
+		if !board.ReporterMatches(t.Reporter, reporter, staff...) {
+			continue
+		}
+		missingLabel := false
+		for _, want := range labels {
+			if !slices.ContainsFunc(t.Labels, func(have string) bool { return strings.EqualFold(have, want) }) {
+				missingLabel = true
+				break
+			}
+		}
+		if missingLabel {
+			continue
+		}
 		id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
 		out = append(out, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
 	}
@@ -324,6 +363,21 @@ type fileTicketReq struct {
 	As     string   `json:"as"`
 }
 
+// fileAttachReq records an attachment on a ticket.
+type fileAttachReq struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Group   string `json:"group,omitempty"`
+	As      string `json:"as"`
+}
+
+// fileLabelsReq replaces a ticket's labels.
+type fileLabelsReq struct {
+	Labels []string `json:"labels"`
+	As     string   `json:"as"`
+}
+
 // fileMoveReq is where moveFileTicket puts a ticket.
 type fileMoveReq struct {
 	Column string `json:"column"`
@@ -363,7 +417,7 @@ func (h *handlers) createFileTicket(w http.ResponseWriter, r *http.Request) {
 		return fs.Create(board.Ticket{
 			Title: strings.TrimSpace(req.Title), Column: req.Column, Lane: req.Lane,
 			Body: req.Body, Labels: req.Labels, Parent: req.Parent,
-		}, actorOr(req.As))
+		}, requestActor(r, req.As))
 	})
 }
 
@@ -384,7 +438,57 @@ func (h *handlers) moveFileTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
-		return fs.Move(slug, req.Column, req.Before, actorOr(req.As))
+		return fs.Move(slug, req.Column, req.Before, requestActor(r, req.As))
+	})
+}
+
+// attachFile records a file kept outside git on a ticket:
+// POST /api/boards/{id}/files/{slug}/attach {"path": "/abs/file", "kind": "still", "caption": "...", "group": "...", "as": "worker"}.
+func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	req, err := decodeBody[fileAttachReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	path, err := filepath.Abs(strings.TrimSpace(req.Path))
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if !fi.Mode().IsRegular() {
+		h.httpError(w, errors.New("attachment is not a regular file"), 400)
+		return
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Attach(slug, board.Attachment{
+			Path: path, Kind: strings.TrimSpace(req.Kind), Caption: req.Caption, Group: req.Group,
+		}, requestActor(r, req.As))
+	})
+}
+
+// setFileLabels replaces a ticket's labels:
+// POST /api/boards/{id}/files/{slug}/labels {"labels": ["bug"], "as": "user"}.
+func (h *handlers) setFileLabels(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	req, err := decodeBody[fileLabelsReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.SetLabels(slug, req.Labels, requestActor(r, req.As))
 	})
 }
 
@@ -483,6 +587,9 @@ func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, w
 		return
 	case errors.Is(err, board.ErrNotFound):
 		h.httpError(w, err, 404)
+		return
+	case errors.Is(err, board.ErrUntriaged):
+		h.httpError(w, err, http.StatusForbidden)
 		return
 	case err != nil:
 		h.httpError(w, err, 400)

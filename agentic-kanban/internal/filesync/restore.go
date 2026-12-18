@@ -173,6 +173,8 @@ func writeAllTickets(ctx context.Context, d *db.Store, fs *board.Store, boardID 
 			ft.Title, ft.Body = t.Title, t.Body
 			ft.Column = colName[t.ColumnID]
 			ft.Archived = t.ArchivedAt != nil
+			ft.Labels = slices.Clone(t.Labels)
+			ft.Reporter = t.Reporter
 			if created {
 				ft.Created = time.Unix(t.CreatedAt, 0).UTC()
 				ft.Rank = float64(t.Position)

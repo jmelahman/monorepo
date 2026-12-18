@@ -243,6 +243,72 @@ impl StudioWindow {
             filter_labels,
             selected_filter_idx as u32,
         );
+
+        // Board label and reporter filters from all loaded tickets.
+        let mut all_labels: Vec<String> = Vec::new();
+        let mut all_reporters: Vec<String> = Vec::new();
+        for bs in st.board_states.values() {
+            for t in &bs.tickets {
+                for l in &t.labels {
+                    let l = l.trim().to_string();
+                    if !l.is_empty() && !all_labels.iter().any(|x| x.eq_ignore_ascii_case(&l)) {
+                        all_labels.push(l);
+                    }
+                }
+                let r = t.reporter.trim().to_string();
+                if !r.is_empty() && !all_reporters.iter().any(|x| x.eq_ignore_ascii_case(&r)) {
+                    all_reporters.push(r);
+                }
+            }
+        }
+        all_labels.sort_by_key(|s| s.to_ascii_lowercase());
+        all_reporters.sort_by_key(|s| s.to_ascii_lowercase());
+
+        let mut label_labels = vec!["All labels".to_string()];
+        let mut label_ids: Vec<Option<String>> = vec![None];
+        for l in all_labels {
+            label_labels.push(l.clone());
+            label_ids.push(Some(l));
+        }
+        let selected_label_idx = st
+            .selected_label_filter
+            .as_ref()
+            .and_then(|want| label_ids.iter().position(|id| id == &Some(want.clone())))
+            .unwrap_or(0);
+        *self.label_filter_ids.borrow_mut() = label_ids;
+        sync_dropdown_model(
+            &self.label_filter_dropdown,
+            &self.label_filter_labels,
+            label_labels,
+            selected_label_idx as u32,
+        );
+
+        let mut reporter_labels = vec![
+            "All reporters".to_string(),
+            "User".to_string(),
+            "Agents".to_string(),
+        ];
+        let mut reporter_ids: Vec<Option<String>> =
+            vec![None, Some("user".to_string()), Some("agent".to_string())];
+        for r in all_reporters {
+            if r.eq_ignore_ascii_case("user") || r.eq_ignore_ascii_case("agent") {
+                continue;
+            }
+            reporter_labels.push(r.clone());
+            reporter_ids.push(Some(r));
+        }
+        let selected_reporter_idx = st
+            .selected_reporter_filter
+            .as_ref()
+            .and_then(|want| reporter_ids.iter().position(|id| id == &Some(want.clone())))
+            .unwrap_or(0);
+        *self.reporter_filter_ids.borrow_mut() = reporter_ids;
+        sync_dropdown_model(
+            &self.reporter_filter_dropdown,
+            &self.reporter_filter_labels,
+            reporter_labels,
+            selected_reporter_idx as u32,
+        );
         *self.updating_filter.borrow_mut() = false;
     }
 

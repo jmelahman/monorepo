@@ -604,10 +604,10 @@ Every `files` command takes these flags:
 | -------- | ------------------------------------------- | ----------- |
 | `--root` | the nearest directory up from here with `.board/board.json` | Project root that holds `.board/`. |
 | `--server` | `$KANBAN_URL`, else `$KANBAN_API_URL`     | Server to check for an existing board during `files init`, or to restore/read a missing `.board/` mirror through. |
-| `--as`   | `$KANBAN_ACTOR`, else `$USER`               | Who's making the change, for the ticket's history and a note's author. |
+| `--as`   | `$KANBAN_ACTOR`, else `worker` in a session, else `$USER` | Who's making the change, for the ticket's history, its reporter and a note's author. |
 | `--json` | `false`                                     | Print JSON: the ticket for commands that change one, `{tickets, problems}` for `list`, the board for `init`. |
 
-Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes. Ticket JSON includes the ticket's `id` (the number session listings and `kanban ticket` commands use, when known from the server), its `notes` array (`at`, `author`, `text`), and `active_session_id` when one of its sessions' agents hasn't exited. `id` and `active_session_id` are response-only; they aren't written into the `.board/` ticket files.
+Without `--json`, commands that change a ticket print it: its slug, column and title, then its lane, body, open question, attachments and notes. Ticket JSON includes the ticket's `id` (the number session listings and `kanban ticket` commands use, when known from the server), `reporter` (the actor of its creation history entry), `labels`, its `notes` array (`at`, `author`, `text`), and `active_session_id` when one of its sessions' agents hasn't exited. `id` and `active_session_id` are response-only; they aren't written into the `.board/` ticket files.
 
 ### Inside a session
 
@@ -639,6 +639,7 @@ Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an
 | `--column` | all     | Only this column (case-insensitive). |
 | `--lane`   | all     | Only this lane. |
 | `--label`  | all     | Only tickets carrying all these labels (comma-separated or repeated, case-insensitive). |
+| `--reporter` | all   | Only tickets reported by `user`, `agent`, or an actor name such as `director`, `worker` or a staff agent. |
 | `--inbox`  | `false` | Only tickets waiting on your answer. |
 
 ### `files show <slug>`
@@ -651,10 +652,10 @@ Adds a ticket at the bottom of its column. Its slug is made from the title, with
 
 | Flag       | Default          | Description |
 | ---------- | ---------------- | ----------- |
-| `--column` | the first column | Column. |
+| `--column` | `Untriaged` for agent actors when the board has it, else Backlog/first non-Untriaged (user) or first column | Column. |
 | `--lane`   | none             | Roadmap lane. |
 | `--body`   | none             | Markdown body. |
-| `--label`  | none             | Labels, comma-separated or repeated. |
+| `--label`  | none             | Labels, comma-separated or repeated. Suggested taxonomy: `feature`, `bug`, `productivity`, `performance`, `chore`. |
 | `--parent` | none             | Slug of the ticket this was split from. |
 
 ### `files move <slug> <column>`

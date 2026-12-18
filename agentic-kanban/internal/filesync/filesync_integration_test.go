@@ -864,3 +864,36 @@ func TestReboardBeforeRunWaitsForScan(t *testing.T) {
 		return err == nil
 	})
 }
+
+// Labels and reporter travel with a ticket both ways.
+func TestLabelsAndReporterSyncBothWays(t *testing.T) {
+	f := newFixture(t)
+	s := f.start()
+	f.eventually("board files", func() bool {
+		_, err := board.Open(f.root)
+		return err == nil
+	})
+	fs, err := board.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := fs.Create(board.Ticket{Title: "Agent bug", Column: "Backlog", Labels: []string{"bug", "performance"}}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("labels and reporter in the database", func() bool {
+		dt, ok := f.dbTicket(tk.Slug)
+		return ok && dt.Reporter == "director" && slices.Equal(dt.Labels, []string{"bug", "performance"})
+	})
+	dt, _ := f.dbTicket(tk.Slug)
+	dt.Labels = []string{"chore"}
+	if err := f.db.UpdateTicket(context.Background(), &dt); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("labels from the database in the file", func() bool {
+		ft, err := fs.Get(tk.Slug)
+		return err == nil && slices.Equal(ft.Labels, []string{"chore"}) && ft.Reporter == "director"
+	})
+}

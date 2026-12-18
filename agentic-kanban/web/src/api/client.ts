@@ -4,6 +4,7 @@ import { sseStatus, trackRequestEnd, trackRequestStart } from "@/api/runtimeSign
 export type Board = {
   id: number;
   name: string;
+  staff?: string[];
   slug: string;
   repo_path: string;
   mount_path: string;
@@ -33,6 +34,8 @@ export type Ticket = {
   position: number;
   created_at: number;
   archived_at?: number;
+  labels?: string[];
+  reporter?: string;
 };
 
 export type PRState = "draft" | "open" | "merged" | "closed";
@@ -400,6 +403,7 @@ export type FileTicket = {
   rank: number;
   lane?: string;
   labels?: string[];
+  reporter?: string;
   parent?: string;
   body?: string;
   needs_user?: FileQuestion;
@@ -621,6 +625,11 @@ export const api = {
   listTicketJobs: (ticketId: number) => request<Job[]>(`/api/jobs?ticket_id=${ticketId}&limit=50`),
   getFileTicket: (boardId: number, slug: string) =>
     request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}`),
+  setFileLabels: (boardId: number, slug: string, labels: string[]) =>
+    request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/labels`, {
+      method: "POST",
+      body: JSON.stringify({ labels }),
+    }),
   answerQuestion: (boardId: number, slug: string, text: string) =>
     request<unknown>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`, {
       method: "POST",

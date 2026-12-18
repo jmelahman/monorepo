@@ -328,7 +328,7 @@ and record them in the ticket's history.`,
 	}
 	parent.PersistentFlags().StringVar(&o.root, "root", "", "project root holding .board/ (default: search upward from the current directory)")
 	parent.PersistentFlags().StringVar(&o.serverURL, "server", "", "server to check for an existing board or restore a missing mirror from (default: $KANBAN_URL or $KANBAN_API_URL)")
-	parent.PersistentFlags().StringVar(&o.actor, "as", defaultActor(), "who is making the change, for the history; $KANBAN_ACTOR or $USER when unset")
+	parent.PersistentFlags().StringVar(&o.actor, "as", defaultActor(), "who is making the change, for the history; $KANBAN_ACTOR, else worker in a session, else $USER")
 	parent.PersistentFlags().BoolVar(&o.asJSON, "json", false, "print JSON")
 
 	parent.AddCommand(
@@ -390,7 +390,7 @@ func (o *filesOpts) initCmd() *cobra.Command {
 
 func (o *filesOpts) listCmd() *cobra.Command {
 	var all, inbox bool
-	var column, lane string
+	var column, lane, reporter string
 	var labels []string
 	c := &cobra.Command{
 		Use:   "list",
@@ -399,10 +399,11 @@ func (o *filesOpts) listCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			out := cmd.OutOrStdout()
+			var staff []string
 			emit := func(tsj []ticketJSON, problems []board.Problem) error {
 				kept := tsj[:0]
 				for _, t := range tsj {
-					if listTicketMatches(&t.Ticket, column, lane, labels, inbox) {
+					if listTicketMatches(&t.Ticket, staff, column, lane, reporter, labels, inbox) {
 						kept = append(kept, t)
 					}
 				}
@@ -429,6 +430,11 @@ func (o *filesOpts) listCmd() *cobra.Command {
 				}
 				return emit(tsj, problems)
 			}
+			if b, berr := s.Board(); berr == nil && b.Director != nil {
+				for _, st := range b.Director.Staff {
+					staff = append(staff, st.Name)
+				}
+			}
 			ts, problems, err := s.List(all)
 			if err != nil {
 				return err
@@ -445,12 +451,13 @@ func (o *filesOpts) listCmd() *cobra.Command {
 	c.Flags().StringVar(&column, "column", "", "only this column")
 	c.Flags().StringVar(&lane, "lane", "", "only this lane")
 	c.Flags().StringSliceVar(&labels, "label", nil, "only tickets carrying all these labels")
+	c.Flags().StringVar(&reporter, "reporter", "", "only tickets reported by user, agent, or an actor name")
 	return c
 }
 
-// listTicketMatches applies files list's column, lane, label and inbox
-// filters.
-func listTicketMatches(t *board.Ticket, column, lane string, labels []string, inbox bool) bool {
+// listTicketMatches applies files list's column, lane, label, reporter and
+// inbox filters.
+func listTicketMatches(t *board.Ticket, staff []string, column, lane, reporter string, labels []string, inbox bool) bool {
 	if column != "" && !strings.EqualFold(strings.TrimSpace(t.Column), strings.TrimSpace(column)) {
 		return false
 	}
@@ -458,6 +465,9 @@ func listTicketMatches(t *board.Ticket, column, lane string, labels []string, in
 		return false
 	}
 	if inbox && !t.Waiting() {
+		return false
+	}
+	if !board.ReporterMatches(t.Reporter, reporter, staff...) {
 		return false
 	}
 	for _, want := range labels {
@@ -633,7 +643,7 @@ func (o *filesOpts) answerCmd() *cobra.Command {
 
 func (o *filesOpts) attachCmd() *cobra.Command {
 	var kind, caption, group string
-	c := o.editCmd("attach SLUG PATH", "Point a ticket at a file kept outside git, such as a build's still", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("attach SLUG PATH", "Point a ticket at a file kept outside git, such as a build's still", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		path, err := filepath.Abs(args[1])
 		if err != nil {
 			return board.Ticket{}, err
@@ -642,7 +652,19 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 			return board.Ticket{}, err
 		}
 		return s.Attach(args[0], board.Attachment{Path: path, Kind: kind, Caption: caption, Group: group}, o.actor)
-	})
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		path, err := filepath.Abs(args[1])
+		if err != nil {
+			return nil, true, err
+		}
+		if _, err := os.Stat(path); err != nil {
+			return nil, true, err
+		}
+		raw, err := c.AttachFile(ctx, id, args[0], client.FileAttachment{
+			Path: path, Kind: kind, Caption: caption, Group: group, As: o.actor,
+		})
+		return raw, true, err
+	}, true)
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
@@ -688,10 +710,16 @@ the next edit, whoever makes it.`,
 }
 
 func defaultActor() string {
-	for _, k := range []string{"KANBAN_ACTOR", "USER"} {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
+	if v := os.Getenv("KANBAN_ACTOR"); v != "" {
+		return v
+	}
+	// A worker session has no actor env of its own; it reports as worker so
+	// agent-filed tickets are distinguishable from the user's.
+	if os.Getenv("KANBAN_SESSION_ID") != "" {
+		return "worker"
+	}
+	if v := os.Getenv("USER"); v != "" {
+		return v
 	}
 	return "unknown"
 }

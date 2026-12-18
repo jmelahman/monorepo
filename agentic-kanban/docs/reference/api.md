@@ -79,7 +79,7 @@ Returns one board, including its `staff` names.
 
 ### `GET /api/boards/{id}/state`
 
-Returns the board with all its columns, tickets, and sessions in one response. `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`. If the board's `.board/board.json` sets `column_sort` for a column to `"newest-first"`, that column's tickets are ordered by their last move into the column, newest first, with tickets that have no move event after them, preserving their rank order; other columns keep rank order. The response's `position` values in that column follow this sorted order for clients, while the stored database positions and ticket files' `rank` values are unchanged.
+Returns the board with all its columns, tickets, and sessions in one response. Each ticket carries its `labels` and `reporter` (the actor of its creation history entry). `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`. If the board's `.board/board.json` sets `column_sort` for a column to `"newest-first"`, that column's tickets are ordered by their last move into the column, newest first, with tickets that have no move event after them, preserving their rank order; other columns keep rank order. The response's `position` values in that column follow this sorted order for clients, while the stored database positions and ticket files' `rank` values are unchanged.
 
 ### `POST /api/boards`
 
@@ -202,7 +202,7 @@ Lists the board's sessions, each with `agent_running` and `agent_harness`: the h
 
 ### `POST /api/boards/{id}/run`
 
-Gives a ticket to a worker agent. A missing, empty or whitespace-only `prompt` returns 400 before any session changes. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>", "model": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one) and its persisted `model` override when `model` is given (Codex only; changing a running agent's model stops it so the replacement starts on the requested model), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, one other than the board's `director.worker_harness` (a run that names none takes that one), or a `model` on a harness without model support, 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done. See [Automatic column moves](/guide/board-files#automatic-column-moves).
+Gives a ticket to a worker agent. A missing, empty or whitespace-only `prompt` returns 400 before any session changes. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>", "model": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one) and its persisted `model` override when `model` is given (Codex only; changing a running agent's model stops it so the replacement starts on the requested model), then starts its agent with the prompt, or types the prompt into the agent that's already running. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, one other than the board's `director.worker_harness` (a run that names none takes that one), or a `model` on a harness without model support, 403 when the director or another agent calls it on a ticket in `Untriaged`, 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
 ### `POST /api/sessions/{id}/send`
 
@@ -367,11 +367,19 @@ For a `Review:` note from `director` without a worker session header, the server
 
 ### `POST /api/boards/{id}/files/{slug}/move`
 
-Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket.
+Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket. Moving a ticket out of `Untriaged` as an agent actor returns `403`; the user may move it, and the director may after the ticket's question has been answered.
+
+### `POST /api/boards/{id}/files/{slug}/attach`
+
+Records a file kept outside git on the ticket: `{ "path": "/abs/file", "kind": "still", "caption": "untriaged-board", "group": "v1", "as": "worker" }`. The path must name an existing regular file; image files with a caption show in the Info tab and Progress view. Returns the ticket.
+
+### `POST /api/boards/{id}/files/{slug}/labels`
+
+Replaces a ticket's labels: `{ "labels": ["bug", "performance"], "as": "user" }`. Labels are trimmed and de-duplicated. Returns the ticket.
 
 ### `POST /api/boards/{id}/files`
 
-Adds a ticket to the board's `.board/` files: `{ "title", "column", "lane", "body", "parent", "labels", "as" }`. Only `title` is required, and the column defaults to the first. Its slug comes from the title. Returns `201` and the ticket.
+Adds a ticket to the board's `.board/` files: `{ "title", "column", "lane", "body", "parent", "labels", "as" }`. Only `title` is required. Without `column`, agent tickets default to `Untriaged` when the board has that column, while user tickets keep the default non-Untriaged column (Backlog when `Untriaged` is first). The response includes `reporter` and normalized `labels`. Its slug comes from the title. Returns `201` and the ticket.
 
 `kanban files` uses these routes when it can't write `.board/` itself. Inside a session, `files note` and `files answer` always use them, because a worker's worktree holds only its branch's copy of `.board/`. Otherwise, `files new`, `move`, `note`, `ask` and `answer` use them when they can't take the board's lock or write its files, as in a sandbox that mounts `.board/` read-only.
 
@@ -396,7 +404,7 @@ A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the we
 
 ### `GET /api/boards/{id}/files`
 
-Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets", "problems" }`; `?all=1` includes archived tickets. If `.board/board.json`, `.board/tickets/` or the whole directory is missing, the server first re-exports the missing mirror from the database without removing any database ticket, column or lane. The other `.board/` read routes restore a missing mirror the same way.
+Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets", "problems" }`; `?all=1` includes archived tickets. Query filters `column`, `lane`, `label` (repeatable/comma-separated), `reporter` (`user`, `agent` or an actor name) and `inbox=1` narrow the list like `kanban files list`. If `.board/board.json`, `.board/tickets/` or the whole directory is missing, the server first re-exports the missing mirror from the database without removing any database ticket, column or lane. The other `.board/` read routes restore a missing mirror the same way.
 
 ### `GET /api/boards/{id}/files/{slug}`
 

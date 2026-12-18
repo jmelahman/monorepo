@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -317,6 +318,20 @@ func (s *Store) ListColumns(ctx context.Context, boardID int64) ([]Column, error
 	return cols, rows.Err()
 }
 
+func (s *Store) GetColumn(ctx context.Context, id int64) (*Column, error) {
+	var c Column
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, board_id, name, position FROM columns WHERE id=?`, id,
+	).Scan(&c.ID, &c.BoardID, &c.Name, &c.Position)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
 func (s *Store) FindColumnByName(ctx context.Context, boardID int64, name string) (*Column, error) {
 	var c Column
 	err := s.db.QueryRowContext(ctx,
@@ -335,6 +350,9 @@ func (s *Store) FindColumnByName(ctx context.Context, boardID int64, name string
 // Tickets
 
 func (s *Store) CreateTicket(ctx context.Context, t *Ticket) error {
+	if strings.TrimSpace(t.Reporter) == "" {
+		t.Reporter = "user"
+	}
 	maxPos, err := s.MaxTicketPosition(ctx, t.ColumnID)
 	if err != nil {
 		return err
@@ -346,9 +364,13 @@ func (s *Store) CreateTicket(ctx context.Context, t *Ticket) error {
 		if attempt > 1 {
 			t.Slug = fmt.Sprintf("%s-%d", baseSlug, attempt)
 		}
+		labels, err := encodeLabels(t.Labels)
+		if err != nil {
+			return err
+		}
 		res, err := s.db.ExecContext(ctx,
-			`INSERT INTO tickets (board_id, column_id, title, slug, body, position, fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			t.BoardID, t.ColumnID, t.Title, t.Slug, t.Body, t.Position, nullIfEmpty(t.Fingerprint),
+			`INSERT INTO tickets (board_id, column_id, title, slug, body, position, fingerprint, labels, reporter) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.BoardID, t.ColumnID, t.Title, t.Slug, t.Body, t.Position, nullIfEmpty(t.Fingerprint), nullIfEmpty(labels), nullIfEmpty(t.Reporter),
 		)
 		if err != nil {
 			// tickets' only UNIQUE constraint is (board_id, slug): the slug is taken.
@@ -410,9 +432,13 @@ func (s *Store) FindOpenTicketByFingerprint(ctx context.Context, boardID int64, 
 }
 
 func (s *Store) UpdateTicket(ctx context.Context, t *Ticket) error {
+	labels, err := encodeLabels(t.Labels)
+	if err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE tickets SET title=?, body=? WHERE id=?`,
-		t.Title, t.Body, t.ID,
+		`UPDATE tickets SET title=?, body=?, labels=?, reporter=COALESCE(NULLIF(?,''), reporter) WHERE id=?`,
+		t.Title, t.Body, nullIfEmpty(labels), t.Reporter, t.ID,
 	)
 	if err != nil {
 		return err
@@ -1131,14 +1157,33 @@ func scanSession(sc scanner) (*Session, error) {
 }
 
 // ticketCols is the projection scanned by scanTicket. Keep them in sync.
-const ticketCols = "id, board_id, column_id, title, slug, body, position, created_at, archived_at"
+const ticketCols = "id, board_id, column_id, title, slug, body, position, created_at, archived_at, labels, reporter"
 
 func scanTicket(sc scanner) (*Ticket, error) {
 	var t Ticket
-	if err := sc.Scan(&t.ID, &t.BoardID, &t.ColumnID, &t.Title, &t.Slug, &t.Body, &t.Position, &t.CreatedAt, &t.ArchivedAt); err != nil {
+	var labels, reporter sql.NullString
+	if err := sc.Scan(&t.ID, &t.BoardID, &t.ColumnID, &t.Title, &t.Slug, &t.Body, &t.Position, &t.CreatedAt, &t.ArchivedAt, &labels, &reporter); err != nil {
 		return nil, err
 	}
+	t.Reporter = reporter.String
+	if labels.Valid && strings.TrimSpace(labels.String) != "" {
+		if err := json.Unmarshal([]byte(labels.String), &t.Labels); err != nil {
+			return nil, fmt.Errorf("ticket %d labels: %w", t.ID, err)
+		}
+	}
 	return &t, nil
+}
+
+// encodeLabels stores labels as a JSON array so they round-trip exactly.
+func encodeLabels(labels []string) (string, error) {
+	if len(labels) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(labels)
+	if err != nil {
+		return "", fmt.Errorf("encode ticket labels: %w", err)
+	}
+	return string(b), nil
 }
 
 func scanTaskRun(sc scanner) (*TaskRun, error) {

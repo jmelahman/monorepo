@@ -28,6 +28,18 @@ The server keeps the files and its database in step both ways: a change in the w
 
 Boards with no repo, such as the error reports board, have no files.
 
+## Untriaged, reporter and labels
+
+A board can put a column named `Untriaged` before `Backlog` in `board.json`:
+
+```json
+"columns": ["Untriaged", "Backlog", "Ready", "Doing", "Review", "Done"]
+```
+
+Tickets an agent files with `kanban files new` and no `--column` land in `Untriaged`; the user's own tickets keep the default non-Untriaged column (Backlog when `Untriaged` is first). Agent actors are `director`, `staff`, `worker`, `auto-review` and the board's configured `director.staff` names (plus `kanban` for server writes). The server never starts a worker on an `Untriaged` ticket unless the user moves it out; a director may move it out only after the user has answered the ticket's question. The column sorts before Backlog in both the web and native Board views.
+
+Every ticket exposes `reporter`, the actor of its creation history entry (`user`, `director`, a staff name, `worker` or `auto-review`), and its `labels` array. Labels are free-form tags normalized to remove blanks and duplicates; the suggested taxonomy is **feature**, **bug**, **productivity** (agent/tooling efficiency and velocity), **performance** (app performance), and **chore**. Cards and the Info tab show labels as chips and show the reporter; the Info tab is where the user adds or removes them.
+
 ## `board.json`
 
 ```json
@@ -52,7 +64,7 @@ Boards with no repo, such as the error reports board, have no files.
 | --- | --- |
 | `version` | File format. Always `1`. |
 | `name` | Board name. Required. |
-| `columns` | The workflow stages, left to right. At least one, with unique names. A ticket's `column` must name one of them, and new tickets go to the first. |
+| `columns` | The workflow stages, left to right. At least one, with unique names. A ticket's `column` must name one of them. A new ticket goes to `Untriaged` when the board has that column and an agent creates it; user tickets and boards without `Untriaged` use the first non-Untriaged column (or the first column). |
 | `auto_columns` | Optional. `false` stops the server moving tickets between columns as their workers start and finish. Default on. See [Automatic column moves](#automatic-column-moves). |
 | `column_sort` | Optional per-column presentation order, keyed by column name. The only mode is `"newest-first"`, such as `{"Done": "newest-first"}`, which makes the API list that column by each ticket's last move into it, newest first; tickets with no move event (for example, created directly there) follow in rank order. Other columns stay in rank order, and the API response's `position` values in that column follow the sorted order for clients; stored positions and ticket files' `rank` values are unchanged, so `kanban files move` still positions tickets by `rank`. Absent keeps rank order everywhere. |
 | `lanes` | Optional themes that group tickets on the roadmap. A ticket's `lane` is empty or one of them. |
@@ -87,7 +99,7 @@ It moves a ticket in these cases:
 | `kanban session run` sends the ticket to a worker | Any column left of Done | Doing |
 | The worker finishes a turn or is stopped, and its branch has commits ahead of the base branch | Doing | Review |
 
-A ticket already past the target stays put, so a session starting on a Review ticket leaves it in Review. Done and archived tickets never move. A board without the target column is left alone. Each move lands at the bottom of the column, is written to the ticket's file, and is recorded in its history by `kanban`. Opening a ticket or creating its session doesn't move it.
+A ticket already past the target stays put, so a session starting on a Review ticket leaves it in Review. Tickets in `Untriaged` are never moved automatically. Done and archived tickets never move. A board without the target column is left alone. Each move lands at the bottom of the column, is written to the ticket's file, and is recorded in its history by `kanban`. Opening a ticket or creating its session doesn't move it.
 
 ## Ticket files
 
@@ -98,8 +110,9 @@ A ticket already past the target stays put, so a session starting on a Review ti
 | `title` | Required. |
 | `column` | One of the board's columns. |
 | `rank` | Order within the column, lowest first. `files move --before` picks a rank between two tickets. |
-| `lane`, `labels` | Optional grouping. |
+| `lane`, `labels` | Optional grouping. Labels are free-form tags; the suggested taxonomy is `feature`, `bug`, `productivity`, `performance`, `chore`. |
 | `parent` | Slug of the ticket this one was split from. |
+| `reporter` | The actor of the creation history entry, filled automatically (`user`, `director`, a staff agent name, `worker` or `auto-review`). |
 | `body` | Markdown: what and why. |
 | `needs_user` | An open question for you: `{ "question", "options", "asked", "answer" }`. Until `answer` is set the ticket is in the **Needs you** inbox. The first option shows as the recommended answer. |
 | `notes` | `[{ "at", "author", "text", "on", "x", "y" }]`. `on` names an attachment's `path`, and `x`, `y` (each from 0 to 1, from the top left) pin the note to a point on that picture. |

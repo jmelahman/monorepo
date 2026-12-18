@@ -34,6 +34,7 @@ var migrations = []migration{
 	{name: "drop releases", apply: dropReleases},
 	{name: "add session worktree cleaned", apply: addSessionWorktreeCleaned},
 	{name: "add session model", apply: addSessionModel},
+	{name: "add ticket labels reporter", apply: addTicketLabelsReporter},
 }
 
 // addSessionWorktreeCleaned marks sessions whose worktree was removed after
@@ -67,6 +68,46 @@ func addSessionWorktreeCleaned(tx *sql.Tx) error {
 	}
 	if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN worktree_cleaned_at INTEGER`); err != nil {
 		return fmt.Errorf("add sessions.worktree_cleaned_at: %w", err)
+	}
+	return nil
+}
+
+// addTicketLabelsReporter stores a ticket's labels and reporter (the actor
+// of its creation history entry) so API clients can show and filter them.
+func addTicketLabelsReporter(tx *sql.Tx) error {
+	for _, col := range []string{"labels", "reporter"} {
+		rows, err := tx.Query(`PRAGMA table_info(tickets)`)
+		if err != nil {
+			return fmt.Errorf("inspect tickets: %w", err)
+		}
+		exists := false
+		for rows.Next() {
+			var cid, notnull, pk int
+			var name, ctype string
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return fmt.Errorf("inspect tickets: %w", err)
+			}
+			if name == col {
+				exists = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("inspect tickets: %w", err)
+		}
+		rows.Close()
+		if exists {
+			continue
+		}
+		// SQLite allows one column per ALTER; labels is JSON array text.
+		if _, err := tx.Exec(`ALTER TABLE tickets ADD COLUMN ` + col + ` TEXT`); err != nil {
+			return fmt.Errorf("add tickets.%s: %w", col, err)
+		}
+	}
+	if _, err := tx.Exec(`UPDATE tickets SET reporter='user' WHERE reporter IS NULL OR reporter=''`); err != nil {
+		return fmt.Errorf("backfill tickets.reporter: %w", err)
 	}
 	return nil
 }

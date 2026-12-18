@@ -104,6 +104,11 @@ func (h *handlers) autoMoveToDoing(ctx context.Context, ticketID int64, how doin
 	if doing < 0 || cur < 0 || cur == doing || cur == done {
 		return
 	}
+	// Untriaged tickets leave only when the user (or the director on an
+	// answered question) moves them; starting a worker doesn't triage them.
+	if board.IsUntriaged(names[cur]) {
+		return
+	}
 	switch how {
 	case doingFromAnyOpen:
 		// A run brings the ticket back to Doing from any open column.
