@@ -1,4 +1,5 @@
 mod board;
+mod chart;
 mod dialogs;
 mod director;
 mod director_prefs;

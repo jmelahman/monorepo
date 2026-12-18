@@ -1,8 +1,11 @@
+use super::chart::BarChart;
 use super::progress::format_short_date;
 use crate::api::{format_human_duration, format_percent, format_rate, InsightsResponse};
+use crate::theme::Accent;
 use crate::ui::widgets::studio_dropdown;
 use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub struct InsightsWidgets {
@@ -195,11 +198,16 @@ impl StudioWindow {
         if self.state.borrow().top_view != TopView::Insights {
             return;
         }
-        let (key, hours, response) = {
+        let (key, hours, accent, response) = {
             let st = self.state.borrow();
             let hours = st.insights_hours;
             let key = (st.selected_project_filter.unwrap_or(0), hours);
-            (key, hours, st.insights_by_board.get(&key).cloned())
+            (
+                key,
+                hours,
+                st.config.accent,
+                st.insights_by_board.get(&key).cloned(),
+            )
         };
         let Some(resp) = response.filter(|r| r.window.hours == hours) else {
             self.insights.root.set_visible_child_name("empty");
@@ -215,7 +223,7 @@ impl StudioWindow {
         *self.last_rendered_insights.borrow_mut() = Some(render_key);
 
         clear_box(&self.insights.sections_box);
-        let throughput_section = build_throughput_section(&resp);
+        let throughput_section = build_throughput_section(&resp, accent);
         let spend_section = build_spend_section(&resp);
         let quality_section = build_quality_section(&resp);
         let workforce_section = build_workforce_section(&resp);
@@ -228,7 +236,14 @@ impl StudioWindow {
     }
 }
 
-fn build_throughput_section(resp: &InsightsResponse) -> gtk4::Box {
+fn series_data(series: &BTreeMap<String, i64>) -> Vec<(String, i64)> {
+    series
+        .iter()
+        .map(|(day, count)| (day.clone(), *count))
+        .collect()
+}
+
+fn build_throughput_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box {
     let (card, body) = section_card("THROUGHPUT", None);
     let t = &resp.throughput;
     metric_row(
@@ -257,6 +272,19 @@ fn build_throughput_section(resp: &InsightsResponse) -> gtk4::Box {
         .map(format_human_duration)
         .unwrap_or_else(|| "—".to_string());
     metric_row(&body, "Median Ready → Done", &median, None);
+
+    let landed_chart = BarChart::new();
+    landed_chart.set_accent(accent);
+    landed_chart.set_chart(
+        "Landed commits / day",
+        &series_data(&t.landed_commits_per_day),
+    );
+    body.append(landed_chart.widget());
+
+    let done_chart = BarChart::new();
+    done_chart.set_accent(accent);
+    done_chart.set_chart("Tickets done / day", &series_data(&t.done_tickets_per_day));
+    body.append(done_chart.widget());
     card
 }
 
@@ -380,6 +408,7 @@ mod tests {
                 "window": {"hours": 24, "since": "2026-12-16T12:00:00Z",
                            "until": "2026-12-17T12:00:00Z"},
                 "throughput": {"done_tickets": 3, "done_per_hour": 0.125,
+                               "done_tickets_per_day": {"2026-12-17": 3},
                                "landed_commits": 4,
                                "landed_commits_per_day": {"2026-12-17": 4},
                                "median_ready_to_done_seconds": 8100},
@@ -410,6 +439,10 @@ mod tests {
         // only exercises the parsed values and pure helpers used by them.
         assert_eq!(resp.window.hours, 24);
         assert_eq!(resp.throughput.done_tickets, 3);
+        assert_eq!(
+            series_data(&resp.throughput.done_tickets_per_day),
+            vec![("2026-12-17".to_string(), 3)]
+        );
         assert_eq!(
             resp.throughput
                 .median_ready_to_done_seconds

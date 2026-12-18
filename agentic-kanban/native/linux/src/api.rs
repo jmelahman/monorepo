@@ -1134,6 +1134,8 @@ pub struct InsightsThroughput {
     #[serde(default)]
     pub done_per_hour: f64,
     #[serde(default)]
+    pub done_tickets_per_day: BTreeMap<String, i64>,
+    #[serde(default)]
     pub landed_commits: i64,
     #[serde(default)]
     pub landed_commits_per_day: BTreeMap<String, i64>,
@@ -2984,6 +2986,7 @@ mod tests {
                 "window": {"hours": 24, "since": "2026-12-16T12:00:00Z",
                            "until": "2026-12-17T12:00:00Z", "board_id": 30},
                 "throughput": {"done_tickets": 6, "done_per_hour": 0.25,
+                               "done_tickets_per_day": {"2026-12-16": 2, "2026-12-17": 4},
                                "landed_commits": 9,
                                "landed_commits_per_day": {"2026-12-16": 4, "2026-12-17": 5},
                                "median_ready_to_done_seconds": 8100},
@@ -3024,6 +3027,8 @@ mod tests {
         assert_eq!(insights.window.board_id, Some(30));
         assert_eq!(insights.throughput.done_tickets, 6);
         assert_eq!(insights.throughput.done_per_hour, 0.25);
+        assert_eq!(insights.throughput.done_tickets_per_day["2026-12-16"], 2);
+        assert_eq!(insights.throughput.done_tickets_per_day["2026-12-17"], 4);
         assert_eq!(insights.throughput.landed_commits_per_day["2026-12-17"], 5);
         assert_eq!(
             insights
@@ -3069,6 +3074,7 @@ mod tests {
             serde_json::from_str(r#"{"throughput": {"done_tickets": 1}}"#)
                 .expect("parse sparse insights");
         assert_eq!(sparse.throughput.done_tickets, 1);
+        assert!(sparse.throughput.done_tickets_per_day.is_empty());
         assert_eq!(sparse.spend.harnesses.len(), 0);
         assert_eq!(sparse.quality_loop.auto_review_rounds, 0);
         assert_eq!(sparse.workforce.worker_seconds, 0);
