@@ -277,12 +277,12 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string) sandbox.Spec {
 		spec.ROBinds = append(spec.ROBinds, expandPath(p))
 	}
 	env := map[string]string{}
-	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
+	if !spec.Direct && home != "" {
 		if d, err := sandbox.ClaudeConfigDir(home); err == nil {
 			env["CLAUDE_CONFIG_DIR"] = d
 		}
 	}
-	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
+	if home != "" {
 		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
 	}
 	applyAgentsBinPath(env)

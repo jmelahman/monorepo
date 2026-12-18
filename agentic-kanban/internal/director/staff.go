@@ -266,10 +266,6 @@ func (d *Director) staffPTY(ctx context.Context, boardID int64, name string) (in
 // staffCommand returns a staff agent's argv, resuming its conversation when
 // there is one.
 func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root string) ([]string, error) {
-	return d.staffCommandPlan(h, staff, ss, fb, root)
-}
-
-func (d *Director) staffCommandPlan(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root string) ([]string, error) {
 	brief, err := readStaffBrief(root, staff.BriefFile)
 	if err != nil {
 		return nil, err
