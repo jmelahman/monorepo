@@ -93,6 +93,23 @@ is internal and kept out of the published `docs/` site.
   and auto-reviews first, or the reviewer can still write notes/notify/send
   into a stopped or deleted worker.
 
+### Native terminal replay must not answer replayed queries
+
+- The server replays up to 64 KiB of raw PTY output on every attach. A VTE
+  terminal parses replayed output asynchronously and answers any historical
+  queries in it (DA1 `ESC[?61;...c`, OSC color replies, DECRPM, cursor and
+  cell-size reports) through VTE's `commit` signal. Forwarding those replies
+  to the PTY input leaves them in the app's input; when its line discipline
+  echoes (shell prompt, cooked/suspended TUI), the terminal shows raw
+  caret-escaped garbage on every tab switch.
+- The native client must swallow `commit` output until a sentinel query
+  appended to the replay frame has been processed (and drop the sentinel plus
+  superseded sentinels). Do not gate only around `feed()`: VTE processes the
+  feed on the frame clock, after `feed()` has returned.
+- Also gate by connection generation so a previous socket's buffered output or
+  close notice can't feed into a freshly reset terminal or fire `on_closed`
+  against the new connection.
+
 ### Closing a PTY broker doesn't end its process
 
 - Closing the PTY only sends SIGHUP, which an agent can ignore. Replacing a

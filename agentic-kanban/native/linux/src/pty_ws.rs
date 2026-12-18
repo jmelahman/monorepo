@@ -15,8 +15,22 @@ pub enum PtyCommand {
 
 #[derive(Debug, Clone)]
 pub enum PtyOutput {
+    /// The first frame from the server: a terminal reset plus the recent
+    /// output snapshot replayed on attach.
+    Replay(Vec<u8>),
     Data(Vec<u8>),
     Closed(String),
+}
+
+/// Classifies the first data frame from a freshly opened PTY WebSocket as the
+/// server's replay snapshot. The server writes the replay before registering
+/// the connection for live output, so it is always the first data frame.
+fn output_frame(first_data: &mut bool, bytes: Vec<u8>) -> PtyOutput {
+    if std::mem::replace(first_data, false) {
+        PtyOutput::Replay(bytes)
+    } else {
+        PtyOutput::Data(bytes)
+    }
 }
 
 /// Explains a failed connect. A 409 is the server refusing an
@@ -92,16 +106,20 @@ pub async fn run_pty_websocket(
 
     let read_out_tx = out_tx.clone();
     let read_task = tokio::spawn(async move {
+        let mut first_data = true;
         while let Some(msg_res) = reader.next().await {
             match msg_res {
                 Ok(Message::Binary(bytes)) => {
-                    if read_out_tx.send(PtyOutput::Data(bytes.to_vec())).is_err() {
+                    if read_out_tx
+                        .send(output_frame(&mut first_data, bytes.to_vec()))
+                        .is_err()
+                    {
                         break;
                     }
                 }
                 Ok(Message::Text(text)) => {
                     if read_out_tx
-                        .send(PtyOutput::Data(text.as_bytes().to_vec()))
+                        .send(output_frame(&mut first_data, text.as_bytes().to_vec()))
                         .is_err()
                     {
                         break;
@@ -141,4 +159,19 @@ pub async fn run_pty_websocket(
     }
 
     read_task.abort();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_output_frame_is_replay_then_live_data() {
+        let mut first = true;
+        let replay = output_frame(&mut first, b"\x1bchello".to_vec());
+        let live = output_frame(&mut first, b"next".to_vec());
+        assert!(matches!(replay, PtyOutput::Replay(ref b) if b == b"\x1bchello"));
+        assert!(matches!(live, PtyOutput::Data(ref b) if b == b"next"));
+        assert!(!first);
+    }
 }

@@ -73,6 +73,15 @@ pub struct PtyTerminalWidget {
     cmd_tx: RefCell<Option<mpsc::UnboundedSender<PtyCommand>>>,
     connected_path: RefCell<Option<String>>,
     on_closed: RefCell<Option<Rc<dyn Fn()>>>,
+    /// Bumped on every connect/disconnect so a previous connection's reader
+    /// task can't feed stale output into a freshly reset terminal or fire its
+    /// on_closed callback against the new connection.
+    generation: Rc<Cell<u64>>,
+    /// Expected reply to the sentinel query appended to the replay snapshot.
+    /// While set, VTE is still asynchronously parsing replayed history, so
+    /// all `commit` output is swallowed instead of being sent to the PTY as
+    /// input. The sentinel clears it once the replay has been consumed.
+    awaiting_replay: Rc<RefCell<Option<String>>>,
     last_size: Rc<Cell<(u16, u16)>>,
     tokio_handle: TokioHandle,
 }
@@ -209,6 +218,8 @@ impl PtyTerminalWidget {
             cmd_tx: RefCell::new(None),
             connected_path: RefCell::new(None),
             on_closed: RefCell::new(None),
+            generation: Rc::new(Cell::new(0)),
+            awaiting_replay: Rc::new(RefCell::new(None)),
             last_size: Rc::new(Cell::new((80, 24))),
             tokio_handle,
         });
@@ -217,6 +228,30 @@ impl PtyTerminalWidget {
         let weak_for_commit = Rc::downgrade(&widget);
         widget.terminal.connect_commit(move |_term, text, _size| {
             if let Some(w) = weak_for_commit.upgrade() {
+                // VTE emits terminal query responses through `commit` just
+                // like keyboard input, and processes `feed` asynchronously on
+                // the frame clock. Drop everything until the sentinel reply at
+                // the end of the replayed snapshot arrives, then drop the
+                // sentinel itself. Otherwise stale replies to historical
+                // queries get injected into the PTY input and the line
+                // discipline can echo them as visible garbage. See
+                // REGRESSIONS.md: "Native terminal replay must not answer
+                // replayed queries".
+                let replay = {
+                    let awaiting = w.awaiting_replay.borrow();
+                    awaiting.as_deref().map(|expected| text == expected)
+                };
+                if let Some(is_sentinel) = replay {
+                    if is_sentinel {
+                        w.awaiting_replay.borrow_mut().take();
+                    }
+                    return;
+                }
+                // A superseded connection's sentinel can finish after the new
+                // replay has already completed; never forward it as input.
+                if is_replay_sentinel_reply(text) {
+                    return;
+                }
                 if let Some(tx) = w.cmd_tx.borrow().as_ref() {
                     let _ = tx.send(PtyCommand::Input(text.to_string()));
                 }
@@ -283,6 +318,8 @@ impl PtyTerminalWidget {
             return;
         }
         self.disconnect();
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
         self.terminal.reset(true, true);
 
         let cols = self.terminal.column_count().clamp(1, u16::MAX as i64) as u16;
@@ -305,9 +342,23 @@ impl PtyTerminalWidget {
 
         let term_clone = self.terminal.clone();
         let on_closed = self.on_closed.borrow().clone();
+        let generation_cell = self.generation.clone();
+        let awaiting_replay = self.awaiting_replay.clone();
         glib::MainContext::default().spawn_local(async move {
             while let Some(msg) = out_rx.recv().await {
+                if generation_cell.get() != generation {
+                    break;
+                }
                 match msg {
+                    PtyOutput::Replay(mut bytes) => {
+                        let param = replay_sentinel_param(generation);
+                        *awaiting_replay.borrow_mut() = Some(replay_sentinel_reply(param));
+                        // A trailing partial escape sequence in the raw ring
+                        // snapshot would swallow a bare sentinel; CAN cancels
+                        // any open sequence before the DECRQM query.
+                        bytes.extend_from_slice(replay_sentinel_query(param).as_bytes());
+                        term_clone.feed(&bytes);
+                    }
                     PtyOutput::Data(bytes) => {
                         term_clone.feed(&bytes);
                     }
@@ -331,6 +382,7 @@ impl PtyTerminalWidget {
     }
 
     pub fn disconnect(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
         if let Some(tx) = self.cmd_tx.borrow_mut().take() {
             let _ = tx.send(PtyCommand::Close);
         }
@@ -404,6 +456,34 @@ fn apply_style(terminal: &vte4::Terminal, style: &ResolvedTerminal) {
     font.set_family(&style.font_family);
     font.set_size((style.font_size * f64::from(pango::SCALE)).round() as i32);
     terminal.set_font(Some(&font));
+}
+
+/// DECRQM parameters reserved for the replay-completion sentinel, well away
+/// from the modes real terminal apps query. VTE echoes the queried parameter,
+/// so the reply uniquely identifies this connection's sentinel.
+const REPLAY_SENTINEL_BASE: u16 = 60_000;
+const REPLAY_SENTINEL_SPAN: u64 = 4_000;
+
+fn replay_sentinel_param(generation: u64) -> u16 {
+    REPLAY_SENTINEL_BASE + (generation % REPLAY_SENTINEL_SPAN) as u16
+}
+
+fn replay_sentinel_query(param: u16) -> String {
+    format!("\x18\x1b[?{param}$p")
+}
+
+fn replay_sentinel_reply(param: u16) -> String {
+    format!("\x1b[?{param};0$y")
+}
+
+fn is_replay_sentinel_reply(text: &str) -> bool {
+    text.strip_prefix("\x1b[?")
+        .and_then(|rest| rest.strip_suffix(";0$y"))
+        .and_then(|param| param.parse::<u16>().ok())
+        .is_some_and(|param| {
+            (REPLAY_SENTINEL_BASE..REPLAY_SENTINEL_BASE + REPLAY_SENTINEL_SPAN as u16)
+                .contains(&param)
+        })
 }
 
 #[cfg(test)]
@@ -525,5 +605,27 @@ mod tests {
     #[test]
     fn scrollback_is_at_least_ten_thousand_lines() {
         assert!(DEFAULT_SCROLLBACK_LINES >= 10_000);
+    }
+
+    #[test]
+    fn replay_sentinel_round_trips_through_vte_reply_format() {
+        let param = replay_sentinel_param(7);
+        assert_eq!(param, 60_007);
+        assert_eq!(replay_sentinel_query(param), "\x18\x1b[?60007$p");
+        let reply = replay_sentinel_reply(param);
+        assert_eq!(reply, "\x1b[?60007;0$y");
+        assert!(is_replay_sentinel_reply(&reply));
+    }
+
+    #[test]
+    fn replay_sentinel_distinguishes_its_range_from_app_queries() {
+        assert!(!is_replay_sentinel_reply("\x1b[?2026;4$y"));
+        assert!(!is_replay_sentinel_reply("\x1b[?60000;1$y"));
+        assert!(!is_replay_sentinel_reply("not a reply"));
+        assert!(is_replay_sentinel_reply(&replay_sentinel_reply(60_000)));
+        assert!(is_replay_sentinel_reply(&replay_sentinel_reply(63_999)));
+        assert!(!is_replay_sentinel_reply(&replay_sentinel_reply(64_000)));
+        assert_eq!(replay_sentinel_param(0), 60_000);
+        assert_eq!(replay_sentinel_param(4_001), 60_001);
     }
 }
