@@ -252,6 +252,18 @@ impl PtyTerminalWidget {
                 if is_replay_sentinel_reply(text) {
                     return;
                 }
+                // VTE answers XTWINOPS pixel-size probes (CSI 14 t) from its
+                // cell metrics, which stay 0 until the widget is mapped. A
+                // folded dock hides the pane but keeps this socket attached,
+                // so a TUI probing the window while hidden is told the
+                // window is 0x0 pixels — Claude Code in Code Mode reports
+                // that as invalid window dimensions. No answer at all is the
+                // failure apps already handle with guarded defaults, so drop
+                // the degenerate report. See REGRESSIONS.md: "An unmapped
+                // VTE answers window-size probes with 0x0".
+                if is_zero_pixel_size_report(text) {
+                    return;
+                }
                 if let Some(tx) = w.cmd_tx.borrow().as_ref() {
                     let _ = tx.send(PtyCommand::Input(text.to_string()));
                 }
@@ -358,6 +370,24 @@ impl PtyTerminalWidget {
                         // any open sequence before the DECRQM query.
                         bytes.extend_from_slice(replay_sentinel_query(param).as_bytes());
                         term_clone.feed(&bytes);
+                        // Failsafe: if this VTE build never answers the
+                        // sentinel (or a payload swallows it), the gate must
+                        // not swallow keyboard input and live query replies
+                        // forever. VTE parses the replay and flushes replies
+                        // within a couple of frame ticks, so a gate still
+                        // holding after 750ms is stuck, not busy.
+                        let gen_cell = generation_cell.clone();
+                        let awaiting_cell = awaiting_replay.clone();
+                        let expected = replay_sentinel_reply(param);
+                        glib::timeout_add_local_once(Duration::from_millis(750), move || {
+                            if gen_cell.get() != generation {
+                                return;
+                            }
+                            let mut awaiting = awaiting_cell.borrow_mut();
+                            if awaiting.as_deref() == Some(&expected) {
+                                awaiting.take();
+                            }
+                        });
                     }
                     PtyOutput::Data(bytes) => {
                         term_clone.feed(&bytes);
@@ -484,6 +514,21 @@ fn is_replay_sentinel_reply(text: &str) -> bool {
             (REPLAY_SENTINEL_BASE..REPLAY_SENTINEL_BASE + REPLAY_SENTINEL_SPAN as u16)
                 .contains(&param)
         })
+}
+
+/// True for VTE's XTWINOPS pixel-size reply when its cell metrics are unset
+/// (`CSI 4 ; 0 ; 0 t`): the widget is unmapped, so it reports a 0x0 window.
+fn is_zero_pixel_size_report(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("\x1b[4;") else {
+        return false;
+    };
+    let Some((height, width)) = rest.split_once(';') else {
+        return false;
+    };
+    let Some(width) = width.strip_suffix('t') else {
+        return false;
+    };
+    height.parse::<u32>() == Ok(0) || width.parse::<u32>() == Ok(0)
 }
 
 #[cfg(test)]
@@ -627,5 +672,22 @@ mod tests {
         assert!(!is_replay_sentinel_reply(&replay_sentinel_reply(64_000)));
         assert_eq!(replay_sentinel_param(0), 60_000);
         assert_eq!(replay_sentinel_param(4_001), 60_001);
+    }
+
+    #[test]
+    fn zero_pixel_size_reports_are_recognized_and_real_sizes_pass() {
+        // VTE emits exactly this while its widget is unmapped.
+        assert!(is_zero_pixel_size_report("\x1b[4;0;0t"));
+        // A zero on either axis is degenerate.
+        assert!(is_zero_pixel_size_report("\x1b[4;0;720t"));
+        assert!(is_zero_pixel_size_report("\x1b[4;480;0t"));
+        // Real dimensions forward.
+        assert!(!is_zero_pixel_size_report("\x1b[4;480;720t"));
+        assert!(!is_zero_pixel_size_report("\x1b[4;1020;621t"));
+        // Cell-size reports and other replies are untouched.
+        assert!(!is_zero_pixel_size_report("\x1b[8;40;120t"));
+        assert!(!is_zero_pixel_size_report("\x1b[?60001;0$y"));
+        assert!(!is_zero_pixel_size_report("plain input"));
+        assert!(!is_zero_pixel_size_report("\x1b[4;480;720"));
     }
 }

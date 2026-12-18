@@ -109,6 +109,24 @@ is internal and kept out of the published `docs/` site.
 - Also gate by connection generation so a previous socket's buffered output or
   close notice can't feed into a freshly reset terminal or fire `on_closed`
   against the new connection.
+- The gate needs a failsafe: if the VTE build never answers the sentinel
+  DECRQM (unassigned private mode), the gate would swallow keyboard input and
+  live query replies forever. Clear it on a timer as well as the exact-match
+  reply; VTE flushes replay replies within a couple of frame ticks, so a gate
+  still holding after 750ms is stuck, not busy.
+
+### An unmapped VTE answers window-size probes with 0x0
+
+- VTE answers XTWINOPS pixel-size probes (`CSI 14 t`) from its cell metrics,
+  which stay 0x0 until the widget is mapped. Folding the director dock hides
+  the pane but keeps the terminal's WebSocket attached, so an agent probing
+  the window while the dock is folded is told its window is 0x0 pixels.
+- Claude Code runs directors in Code Mode, whose renderer probes the window
+  dimensions; a `CSI 4 ; 0 ; 0 t` reply surfaces as "Claude Code is trying to
+  find the fullscreen dimensions of the window". A missing reply is the
+  failure apps already handle with guarded defaults — so the native client
+  must drop zero pixel-size reports instead of forwarding them.
+
 
 ### Closing a PTY broker doesn't end its process
 
