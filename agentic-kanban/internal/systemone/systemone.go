@@ -397,7 +397,7 @@ func (k *Kev) Ask(ctx context.Context, state string, questions []Question) (Resu
 	if err != nil {
 		return nil, err
 	}
-	payload := kevRequest{State: TruncateState(state), Questions: qs}
+	payload := kevRequest{State: TruncateState(RedactState(state)), Questions: qs}
 	return postJSON(ctx, k.client, k.endpoint, nil, payload, qs)
 }
 
@@ -460,6 +460,6 @@ func (c *Clef) Ask(ctx context.Context, state string, questions []Question) (Res
 	}
 	endpoint := c.baseURL + "/accounts/" + url.PathEscape(c.accountID) +
 		"/ai/run/@cf/cloudflare/" + url.PathEscape(c.model)
-	payload := clefRequest{Model: c.model, State: TruncateState(state), Questions: qs}
+	payload := clefRequest{Model: c.model, State: TruncateState(RedactState(state)), Questions: qs}
 	return postJSON(ctx, c.client, endpoint, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
 }

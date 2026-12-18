@@ -6,6 +6,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -18,6 +19,10 @@ const (
 	maxPendingAlerts  = 64
 	maxListedInBatch  = 5
 	alertBatchLineMax = 900
+	// maxConcurrentScoring bounds pre-triage fan-out per batch.
+	maxConcurrentScoring = 8
+	// decisionScoreTimeout bounds one pre-triage request.
+	decisionScoreTimeout = 4 * time.Second
 )
 
 // pendingAlert is one error ticket's unflushed update in the alert batch.
@@ -195,16 +200,7 @@ func (r *Reporter) runFlush(errorsBoardID int64, immediate bool) {
 	items = r.dropInvestigating(items)
 	var deferred []pendingAlert
 	if immediate {
-		kept := make([]pendingAlert, 0, len(items))
-		for _, it := range items {
-			if it.isNew && !r.shouldWake(it) {
-				it.deferred = true
-				deferred = append(deferred, it)
-				continue
-			}
-			kept = append(kept, it)
-		}
-		items = kept
+		items, deferred = r.splitByWake(items)
 	}
 	attempted := len(items) > 0 || overflow > 0 || len(deferred) > 0
 	if len(items) > 0 || overflow > 0 {
@@ -265,7 +261,7 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 	if decision == nil {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), decisionScoreTimeout)
 	defer cancel()
 	res, err := decision.Ask(ctx, formatDecisionState(it), []systemone.Question{{
 		ID:           "triage",
@@ -291,6 +287,44 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 		return true
 	}
 	return p >= threshold
+}
+
+// splitByWake scores new alerts concurrently with a bounded worker set so a
+// slow decision model costs about one timeout for a whole batch rather than
+// one timeout per alert. Non-new items pass through untouched. The original
+// order is preserved in both returned slices.
+func (r *Reporter) splitByWake(items []pendingAlert) (kept, deferred []pendingAlert) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	wake := make([]bool, len(items))
+	sem := make(chan struct{}, maxConcurrentScoring)
+	var wg sync.WaitGroup
+	for i := range items {
+		if !items[i].isNew {
+			wake[i] = true
+			continue
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			wake[i] = r.shouldWake(items[i])
+		}(i)
+	}
+	wg.Wait()
+
+	kept = make([]pendingAlert, 0, len(items))
+	for i, it := range items {
+		if it.isNew && !wake[i] {
+			it.deferred = true
+			deferred = append(deferred, it)
+			continue
+		}
+		kept = append(kept, it)
+	}
+	return kept, deferred
 }
 
 func formatDecisionState(it pendingAlert) string {
