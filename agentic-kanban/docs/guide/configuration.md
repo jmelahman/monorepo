@@ -110,10 +110,10 @@ notify_board = "agentic-kanban"
 
 ### Decision models (advisory scoring)
 
-An optional external decision model can score two advisory call sites: SRE
-error pre-triage and finished-work triage. Neither model is loaded into the
-kanban process — both backends are HTTP services. Configure the shared
-backend in `[decision]`:
+An optional external decision model can score three advisory call sites: SRE
+error pre-triage, finished-work triage, and pending-notice attention ranking.
+No model is loaded into the kanban process — both backends are HTTP services.
+Configure the shared backend in `[decision]`:
 
 ```toml
 [decision]
@@ -134,9 +134,12 @@ sre_threshold = 0.7                                         # SRE call site only
 - `clef` posts to Cloudflare Workers AI's hosted `@cf/cloudflare/clef` model
   using `account_id` and `model` (`clef` or `clef-flash`). The API token is
   read from the **`KANBAN_CLEF_TOKEN`** environment variable, never from the
-  config file and never logged. **Choosing `clef` sends error text and
-  finished-work summaries, ticket titles/slugs, and diffstat file paths to
-  Cloudflare.** Cloudflare describes clef as zero data retention and priced at
+  config file and never logged. **Choosing `clef` sends error text,
+  finished-work summaries, ticket titles/slugs, diffstat file paths, and
+  pending-notice state to Cloudflare: the notice kind (`finished` or
+  `waiting`), ticket title and slug, worker harness id, waiting-on-user flag,
+  any existing triage tag, and the sanitized one-line notice with its session
+  id and worker summary.** Cloudflare describes clef as zero data retention and priced at
   $0.24 per million input tokens. Leave the backend unset if that content must
   not leave the machine.
 - **SRE error pre-triage:** before an immediate new-error alert wakes the

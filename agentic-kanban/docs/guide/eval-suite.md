@@ -15,6 +15,13 @@ llama.cpp) catches regressions in model-driven behaviour without paying for
 frontier models. Frontier-model accuracy is not the bar; repeatability, clear
 failure signals, and safety are.
 
+> **Status: a plan, not a shipped suite.** Nothing here is wired into CI or
+> the server, and no `evals/` directory exists yet. What exists today is the
+> PoC scope: `scripts/eval-poc.sh` (see [Proof of concept](#proof-of-concept))
+> drives the one deterministic auto-review scenario end to end. The runner,
+> scenario catalogue, canary tier, and baselines below are the proposed
+> design, broken down in [Proposed subtickets](#proposed-subtickets).
+
 ## Goals and non-goals
 
 Goals:
