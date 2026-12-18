@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/sandbox"
@@ -256,6 +257,66 @@ func TestFinishPrunesFinishedJobsAtRuntime(t *testing.T) {
 	if count != keep {
 		t.Fatalf("retained jobs = %d, want %d", count, keep)
 	}
+}
+
+func TestRetentionAcrossResources(t *testing.T) {
+	q, _, _ := open(t)
+	q.mu.Lock()
+	slow := &entry{job: Job{ID: 1, Resource: "gpu", State: Running}, done: make(chan struct{})}
+	q.jobs[1] = slow
+	for id := int64(2); id <= keep+1; id++ {
+		finished := time.Unix(id, 0)
+		done := make(chan struct{})
+		close(done)
+		q.jobs[id] = &entry{job: Job{ID: id, Resource: "cpu", State: Succeeded, FinishedAt: &finished}, done: done}
+	}
+	q.finish(slow, Succeeded, nil, "")
+	q.mu.Unlock()
+	if j, ok := q.Get(1); !ok || j.State != Succeeded {
+		t.Errorf("last completion missing: %+v", j)
+	}
+	if _, ok := q.Get(2); ok {
+		t.Error("oldest completion retained")
+	}
+	if _, err := os.Stat(filepath.Join(q.dir, "1.json")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestWaitAndCancelAfterEviction(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q, _, _ := open(t)
+		e := &entry{job: Job{ID: 1, State: Running}, done: make(chan struct{})}
+		requested := make(chan State, 1)
+		e.cancel = func(state State) { requested <- state }
+		q.jobs[1] = e
+		results := make(chan Job, 2)
+		go func() {
+			j, err := q.Wait(t.Context(), 1)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- j
+		}()
+		go func() {
+			j, err := q.Cancel(1)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- j
+		}()
+		synctest.Wait()
+		q.mu.Lock()
+		q.finish(e, <-requested, nil, "")
+		// Evict before either caller can reacquire the lock.
+		delete(q.jobs, 1)
+		q.mu.Unlock()
+		for range 2 {
+			if j := <-results; j.ID != 1 || j.State != Canceled || j.FinishedAt == nil {
+				t.Errorf("lost final job: %+v", j)
+			}
+		}
+	})
 }
 
 func TestSubmitValidates(t *testing.T) {

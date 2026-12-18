@@ -317,8 +317,7 @@ func (q *Queue) Wait(ctx context.Context, id int64) (Job, error) {
 	case <-e.done:
 	case <-ctx.Done():
 	}
-	j, _ := q.Get(id)
-	return j, nil
+	return q.snapshot(e), nil
 }
 
 // Cancel stops a queued or running job. Canceling a finished job does
@@ -344,8 +343,15 @@ func (q *Queue) Cancel(id int64) (Job, error) {
 	if running {
 		<-e.done
 	}
-	j, _ := q.Get(id)
-	return j, nil
+	return q.snapshot(e), nil
+}
+
+// snapshot reads the entry held by Wait or Cancel even after pruning.
+// See REGRESSIONS.md: "Job retention follows completion order".
+func (q *Queue) snapshot(e *entry) Job {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.view(e)
 }
 
 // view is a job as callers see it. Callers hold q.mu.
@@ -571,7 +577,15 @@ func (q *Queue) prune() {
 	if len(done) <= keep {
 		return
 	}
-	slices.Sort(done)
+	finished := func(id int64) time.Time {
+		if t := q.jobs[id].job.FinishedAt; t != nil {
+			return *t
+		}
+		return time.Time{}
+	}
+	slices.SortFunc(done, func(a, b int64) int {
+		return cmp.Or(finished(a).Compare(finished(b)), cmp.Compare(a, b))
+	})
 	for _, id := range done[:len(done)-keep] {
 		base := filepath.Join(q.dir, strconv.FormatInt(id, 10))
 		_ = os.Remove(base + ".json")

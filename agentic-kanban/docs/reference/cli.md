@@ -750,7 +750,7 @@ Queues a job and prints its ID.
 
 ### `job list`
 
-Lists queued and running jobs, newest first.
+Lists queued and running jobs, newest first. The server keeps the 500 most recently finished jobs and their logs across all resources.
 
 | Flag            | Default            | Description |
 | --------------- | ------------------ | ----------- |

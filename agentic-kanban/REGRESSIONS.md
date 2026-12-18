@@ -531,3 +531,10 @@ to zeros or a missing plan instead of erroring. If `agy`'s usage numbers look
 wrong after a CLI upgrade, re-check the map against a real database before
 touching anything else, and don't add new queries against these blobs without
 doing the same.
+
+### Job retention follows completion order
+
+Jobs on different resources can finish out of submission order. Pruning by ID
+can delete a long-running job and its log as soon as it finishes. Use the
+finish time for retention. Even then, more completions can evict the job
+before a waiter wakes. Wait and Cancel must read the entry they captured.
