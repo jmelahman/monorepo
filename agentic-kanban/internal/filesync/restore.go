@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -169,7 +170,11 @@ func writeAllTickets(ctx context.Context, d *db.Store, fs *board.Store, boardID 
 		colName[c.ID] = c.Name
 	}
 	write := func(t db.Ticket) error {
-		_, err := fs.Put(t.Slug, Actor, func(ft *board.Ticket, created bool) error {
+		actor := Actor
+		if strings.TrimSpace(t.Reporter) != "" {
+			actor = t.Reporter
+		}
+		_, err := fs.Put(t.Slug, actor, func(ft *board.Ticket, created bool) error {
 			ft.Title, ft.Body = t.Title, t.Body
 			ft.Column = colName[t.ColumnID]
 			ft.Archived = t.ArchivedAt != nil

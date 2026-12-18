@@ -143,6 +143,21 @@ func TestUntriagedMovesAndLabels(t *testing.T) {
 		t.Fatalf("director move after answer = %+v, %v", moved, err)
 	}
 
+	// An agent answering its own question does not unlock the director move.
+	tk3, err := s.Create(Ticket{Title: "Self answered"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Ask(tk3.Slug, "Should this move?", nil, "director"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Answer(tk3.Slug, "yes", "director"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Move(tk3.Slug, "Backlog", "", "director"); !errors.Is(err, ErrUntriaged) {
+		t.Fatalf("director move after agent answer error = %v, want ErrUntriaged", err)
+	}
+
 	labels, err := s.SetLabels(tk.Slug, []string{"feature", " chore ", "feature", ""}, "user")
 	if err != nil {
 		t.Fatal(err)

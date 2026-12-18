@@ -505,16 +505,19 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// requestActor is who an edit's history names: the X-Kanban-Actor header
-// when set, else a worker session, else the body's as, else user.
+// requestActor is who an edit's history names: an explicit body as wins,
+// else the X-Kanban-Actor header, else a worker session, else user.
 func requestActor(r *http.Request, as string) string {
+	if as = strings.TrimSpace(as); as != "" {
+		return as
+	}
 	if a := strings.TrimSpace(r.Header.Get(ActorHeader)); a != "" {
 		return a
 	}
-	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" && strings.TrimSpace(as) == "" {
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
 		return "worker"
 	}
-	return actorOr(as)
+	return "user"
 }
 
 // Tickets
@@ -989,6 +992,12 @@ func (h *handlers) doneTicket(w http.ResponseWriter, r *http.Request) {
 	if len(cols) == 0 {
 		h.httpError(w, errors.New("board has no columns"), 409)
 		return
+	}
+	if cur, err := h.store.GetColumn(r.Context(), t.ColumnID); err == nil && board.IsUntriaged(cur.Name) && t.ColumnID != cols[len(cols)-1].ID {
+		if !h.mayMoveTicketFromUntriaged(r.Context(), t, requestActor(r, "")) {
+			h.httpError(w, board.ErrUntriaged, http.StatusForbidden)
+			return
+		}
 	}
 	doneCol := cols[len(cols)-1]
 	if sess, err := h.store.GetSessionByTicket(r.Context(), id); err == nil && sess != nil {

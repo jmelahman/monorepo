@@ -8,8 +8,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 )
 
 func TestFileTicketsUntriagedReporterLabels(t *testing.T) {
@@ -95,6 +97,14 @@ func TestFileTicketsUntriagedReporterLabels(t *testing.T) {
 	scoutSlug, _ := scout["slug"].(string)
 	resp = e.post(fmt.Sprintf("/api/boards/%d/files/%s/move", b.ID, scoutSlug), map[string]any{"column": "Backlog", "as": "scout"})
 	assertStatus(t, resp, http.StatusForbidden)
+
+	// A non-user answer does not unlock the director's move; a user answer does.
+	assertStatus(t, e.post(base+"/ask", map[string]any{"text": "Proceed?", "as": "director"}), http.StatusOK)
+	assertStatus(t, e.post(base+"/answer", map[string]any{"text": "yes", "as": "director"}), http.StatusOK)
+	assertStatus(t, e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"}), http.StatusForbidden)
+	assertStatus(t, e.post(base+"/ask", map[string]any{"text": "Really proceed?", "as": "director"}), http.StatusOK)
+	assertStatus(t, e.post(base+"/answer", map[string]any{"text": "yes", "as": "user"}), http.StatusOK)
+	assertStatus(t, e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"}), http.StatusOK)
 }
 
 func TestCreateTicketUsesStaffActorForDefaultColumn(t *testing.T) {
@@ -148,5 +158,56 @@ func TestCreateTicketUsesStaffActorForDefaultColumn(t *testing.T) {
 	user := create("User files", "user")
 	if user.ColumnID != colID["Backlog"] || user.Reporter != "user" {
 		t.Fatalf("user ticket column=%d reporter=%q, want Backlog (%d) reporter user", user.ColumnID, user.Reporter, colID["Backlog"])
+	}
+
+	// Configured staff cannot start a worker on an Untriaged ticket.
+	assertStatus(t, e.sendAs("POST", fmt.Sprintf("/api/boards/%d/run", b.ID),
+		map[string]string{"ticket": scout.Slug}, map[string]string{"X-Kanban-Actor": "scout"}), http.StatusForbidden)
+	// Nor can an agent move an Untriaged ticket straight to Done.
+	assertStatus(t, e.sendAs("POST", fmt.Sprintf("/api/tickets/%d/done", scout.ID), nil,
+		map[string]string{"X-Kanban-Actor": "scout"}), http.StatusForbidden)
+	assertStatus(t, e.sendAs("POST", fmt.Sprintf("/api/tickets/%d/done", director.ID), nil,
+		map[string]string{"X-Kanban-Actor": "director"}), http.StatusForbidden)
+	// The user can still finish their own ticket.
+	assertStatus(t, e.post(fmt.Sprintf("/api/tickets/%d/done", director.ID), nil), http.StatusNoContent)
+}
+
+func TestLandUntriagedRefusedForAgent(t *testing.T) {
+	f := newLandFixture(t, "Untriaged Land")
+	cols, err := f.e.store.ListColumns(t.Context(), f.board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.store.CreateColumn(t.Context(), &db.Column{BoardID: f.board.ID, Name: "Untriaged", Position: len(cols)}); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, 1+len(cols))
+	names = append(names, "Untriaged")
+	for _, c := range cols {
+		names = append(names, c.Name)
+	}
+	if err := f.e.store.ReorderColumns(t.Context(), f.board.ID, names); err != nil {
+		t.Fatal(err)
+	}
+	cols, err = f.e.store.ListColumns(t.Context(), f.board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	untriagedID := int64(0)
+	for _, c := range cols {
+		if c.Name == "Untriaged" {
+			untriagedID = c.ID
+		}
+	}
+	if err := f.e.store.MoveTicket(t.Context(), f.tk.ID, untriagedID, 1); err != nil {
+		t.Fatal(err)
+	}
+	beforeMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusForbidden)
+	assertGitOut(t, f.repo(), beforeMaster, "rev-parse", "refs/heads/master")
+	got, err := f.e.store.GetTicket(t.Context(), f.tk.ID)
+	if err != nil || got.ColumnID != untriagedID {
+		t.Fatalf("ticket column = %d, %v; want Untriaged (%d)", got.ColumnID, err, untriagedID)
 	}
 }

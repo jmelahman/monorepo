@@ -11,26 +11,42 @@ import (
 	"github.com/jmelahman/kanban/internal/filesync"
 )
 
-// ticketColumnName returns the board column name a ticket sits in.
-func (h *handlers) ticketColumnName(ctx context.Context, ticketID int64) (string, error) {
-	t, err := h.store.GetTicket(ctx, ticketID)
+// boardFilesConfig loads the board's .board/ config and store when it keeps
+// files. Both are nil for a database-only board or an unreadable mirror.
+func (h *handlers) boardFilesConfig(ctx context.Context, boardID int64) (*board.Board, *board.Store) {
+	b, err := h.store.GetBoard(ctx, boardID)
 	if err != nil {
-		return "", err
+		return nil, nil
 	}
-	col, err := h.store.GetColumn(ctx, t.ColumnID)
+	root := filesync.Root(b)
+	if root == "" {
+		return nil, nil
+	}
+	fs, err := board.Open(root)
 	if err != nil {
-		return "", err
+		return nil, nil
 	}
-	return col.Name, nil
+	fb, err := fs.Board()
+	if err != nil {
+		return nil, nil
+	}
+	return &fb, fs
 }
 
 // requestAgentActor reports whether a request comes from an agent actor
 // rather than the user. A worker session counts as its worker actor even
-// when no actor header is set.
-func requestAgentActor(r *http.Request) bool {
-	actor := strings.TrimSpace(r.Header.Get(ActorHeader))
-	if actor == "" && strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
+// when no actor header is set. Configured staff names are recognized when
+// the board's files are available.
+func requestAgentActor(r *http.Request, fb *board.Board) bool {
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
 		return true
+	}
+	actor := strings.TrimSpace(r.Header.Get(ActorHeader))
+	if actor == "" {
+		return false
+	}
+	if fb != nil {
+		return fb.IsAgentActorOn(actor)
 	}
 	return board.IsAgentActor(actor)
 }
@@ -38,15 +54,20 @@ func requestAgentActor(r *http.Request) bool {
 // refuseAgentRunOnUntriaged refuses an agent trying to start a worker on a
 // ticket still in Untriaged; the user triages those tickets out first.
 func (h *handlers) refuseAgentRunOnUntriaged(w http.ResponseWriter, r *http.Request, ticketID int64) bool {
-	if !requestAgentActor(r) {
+	t, err := h.store.GetTicket(r.Context(), ticketID)
+	if err != nil {
 		return false
 	}
-	col, err := h.ticketColumnName(r.Context(), ticketID)
-	if err == nil && board.IsUntriaged(col) {
-		h.httpError(w, errUntriagedAgent, http.StatusForbidden)
-		return true
+	col, err := h.store.GetColumn(r.Context(), t.ColumnID)
+	if err != nil || !board.IsUntriaged(col.Name) {
+		return false
 	}
-	return false
+	fb, _ := h.boardFilesConfig(r.Context(), t.BoardID)
+	if !requestAgentActor(r, fb) {
+		return false
+	}
+	h.httpError(w, errUntriagedAgent, http.StatusForbidden)
+	return true
 }
 
 var errUntriagedAgent = errors.New("agents may not start workers on Untriaged tickets; the user moves them out first")
@@ -55,20 +76,10 @@ var errUntriagedAgent = errors.New("agents may not start workers on Untriaged ti
 // Untriaged to another column. The user may; the director may when the
 // ticket's question has been answered by the user; the server's own sync may.
 func (h *handlers) mayMoveTicketFromUntriaged(ctx context.Context, t *db.Ticket, actor string) bool {
-	b, err := h.store.GetBoard(ctx, t.BoardID)
-	if err != nil {
+	if t == nil {
 		return false
 	}
-	root := filesync.Root(b)
-	var fb *board.Board
-	var fs *board.Store
-	if root != "" {
-		if opened, err := board.Open(root); err == nil {
-			if bb, err := opened.Board(); err == nil {
-				fb, fs = &bb, opened
-			}
-		}
-	}
+	fb, fs := h.boardFilesConfig(ctx, t.BoardID)
 	isAgent := board.IsAgentActor(actor)
 	if fb != nil {
 		isAgent = fb.IsAgentActorOn(actor)
@@ -79,8 +90,8 @@ func (h *handlers) mayMoveTicketFromUntriaged(ctx context.Context, t *db.Ticket,
 	if strings.EqualFold(strings.TrimSpace(actor), "kanban") {
 		return true
 	}
-	if strings.EqualFold(strings.TrimSpace(actor), "director") && fs != nil {
-		if ft, err := fs.Get(t.Slug); err == nil && ft.NeedsUser != nil && strings.TrimSpace(ft.NeedsUser.Answer) != "" {
+	if strings.EqualFold(strings.TrimSpace(actor), "director") && fb != nil && fs != nil {
+		if ft, err := fs.Get(t.Slug); err == nil && fb.AnsweredByUser(&ft) {
 			return true
 		}
 	}

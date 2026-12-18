@@ -171,6 +171,55 @@ func TestFilesCLIWritesThroughServerWhenBoardIsReadOnly(t *testing.T) {
 	}
 }
 
+// An explicit --as on a server-fallback edit wins over $KANBAN_ACTOR.
+func TestFilesCLIExplicitAsBeatsAmbientActorThroughServer(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes through file modes")
+	}
+	env := kanbantest.New(t)
+	ctx := context.Background()
+	b := &db.Board{Name: "As Board", Slug: "as-board", RepoPath: env.RepoPath,
+		WorktreeRoot: filepath.Join(env.Dir, "wt-as"), BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Init(env.RepoPath, board.Board{Name: "As Board", Columns: []string{"Untriaged", "Backlog", "Doing"}}); err != nil {
+		t.Fatal(err)
+	}
+	setBoardWritable(t, false, env.RepoPath)
+	t.Cleanup(func() { setBoardWritable(t, true, env.RepoPath) })
+	inner := env.Server.Config.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setBoardWritable(t, true, env.RepoPath)
+		defer setBoardWritable(t, false, env.RepoPath)
+		inner.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_API_URL", srv.URL)
+	t.Setenv("KANBAN_SESSION_ID", "")
+	t.Setenv("KANBAN_BOARD_ID", strconv.FormatInt(b.ID, 10))
+	t.Setenv("KANBAN_ACTOR", "director")
+	t.Chdir(env.RepoPath)
+
+	cmd := filesCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--as", "user", "--json", "new", "User idea"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("files new: %v\n%s", err, out.String())
+	}
+	var created ticketJSON
+	if err := json.Unmarshal(out.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Column != "Backlog" || created.Reporter != "user" {
+		t.Fatalf("created = %+v, want Backlog reported by user despite KANBAN_ACTOR=director", created)
+	}
+}
+
 func mustOpen(t *testing.T, root string) *board.Store {
 	t.Helper()
 	s, err := board.Open(root)

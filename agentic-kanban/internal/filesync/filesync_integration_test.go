@@ -217,7 +217,7 @@ func TestAdoptKeepsTheDatabasesTimes(t *testing.T) {
 		t.Errorf("created = %v, want %v", got.Created, made)
 	}
 	want := []board.Event{
-		{At: made, Actor: Actor, Kind: board.EventCreated, To: "Done"},
+		{At: made, Actor: "user", Kind: board.EventCreated, To: "Done"},
 		{At: archived, Actor: Actor, Kind: board.EventArchived},
 	}
 	if !slices.Equal(got.History, want) {
@@ -227,7 +227,7 @@ func TestAdoptKeepsTheDatabasesTimes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []board.Event{{At: made, Actor: Actor, Kind: board.EventCreated, To: "Backlog"}}; !slices.Equal(open.History, want) {
+	if want := []board.Event{{At: made, Actor: "user", Kind: board.EventCreated, To: "Backlog"}}; !slices.Equal(open.History, want) {
 		t.Errorf("open's history = %+v, want %+v", open.History, want)
 	}
 }
@@ -952,5 +952,32 @@ func TestRemovedColumnRehomesPastUntriaged(t *testing.T) {
 	}
 	if tickets, err := f.db.ListTicketsInColumn(context.Background(), untriaged.ID); err != nil || len(tickets) != 0 {
 		t.Fatalf("Untriaged tickets = %+v, %v; want none", tickets, err)
+	}
+}
+
+// A ticket created in the database keeps its reporter as the creation
+// history actor when written to its file.
+func TestAdoptedCreationActorMatchesReporter(t *testing.T) {
+	f := newFixture(t)
+	tk := db.Ticket{BoardID: f.board.ID, ColumnID: f.cols["Backlog"], Title: "From the API", Slug: "from-the-api", Reporter: "director"}
+	if err := f.db.CreateTicket(context.Background(), &tk); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	f.eventually("the ticket file", func() bool {
+		_, err := board.Open(f.root)
+		return err == nil
+	})
+	fs, err := board.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ft board.Ticket
+	f.eventually("the ticket file with history", func() bool {
+		ft, err = fs.Get("from-the-api")
+		return err == nil && len(ft.History) > 0
+	})
+	if ft.Reporter != "director" || ft.History[0].Kind != board.EventCreated || ft.History[0].Actor != "director" {
+		t.Fatalf("file reporter=%q history[0]=%+v, want reporter and created actor director", ft.Reporter, ft.History[0])
 	}
 }

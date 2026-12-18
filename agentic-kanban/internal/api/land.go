@@ -97,6 +97,10 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 
 	t, _ := h.findTicket(ctx, b.ID, slug)
+	if err := h.refuseUntriagedLand(ctx, t, actor, req.MoveToDone, req.DryRun); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
 	branch, err := h.resolveLandBranch(ctx, b, paths.RepoPath, t, slug, strings.TrimSpace(req.Branch))
 	if err != nil {
 		h.httpError(w, err, http.StatusNotFound)
@@ -165,6 +169,19 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// refuseUntriagedLand refuses an agent landing a ticket with move_to_done
+// while the ticket still sits in Untriaged.
+func (h *handlers) refuseUntriagedLand(ctx context.Context, t *db.Ticket, actor string, moveToDone, dryRun bool) error {
+	if !moveToDone || dryRun || t == nil {
+		return nil
+	}
+	cur, err := h.store.GetColumn(ctx, t.ColumnID)
+	if err == nil && board.IsUntriaged(cur.Name) && !h.mayMoveTicketFromUntriaged(ctx, t, actor) {
+		return board.ErrUntriaged
+	}
+	return nil
 }
 
 // checkReviewed returns a commit validator only for guarded harnesses.
@@ -270,6 +287,7 @@ func boardBranchPrefix(b *db.Board, repoPath string) string {
 func (h *handlers) markTicketLandedDone(ctx context.Context, b *db.Board, t *db.Ticket, slug, actor string, res *git.LandResult) bool {
 	noteText := formatLandNote(res)
 	moved := false
+	blocked := false
 
 	if root := filesync.Root(b); root != "" {
 		if fs, err := board.Open(root); err == nil {
@@ -285,7 +303,11 @@ func (h *handlers) markTicketLandedDone(ctx context.Context, b *db.Board, t *db.
 					log.Printf("land: add note to %s: %v", slug, err)
 				}
 				if _, err := fs.Move(slug, doneCol, "", actor); err != nil {
-					log.Printf("land: move file ticket %s to %s: %v", slug, doneCol, err)
+					if errors.Is(err, board.ErrUntriaged) {
+						blocked = true
+					} else {
+						log.Printf("land: move file ticket %s to %s: %v", slug, doneCol, err)
+					}
 				} else {
 					moved = true
 					if h.kick != nil {
@@ -296,7 +318,7 @@ func (h *handlers) markTicketLandedDone(ctx context.Context, b *db.Board, t *db.
 		}
 	}
 
-	if t != nil {
+	if t != nil && !blocked {
 		cols, err := h.store.ListColumns(ctx, b.ID)
 		if err == nil && len(cols) > 0 {
 			doneCol := cols[len(cols)-1]

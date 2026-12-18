@@ -482,6 +482,25 @@ func ReporterMatches(reporter, filter string, staff ...string) bool {
 	return strings.EqualFold(strings.TrimSpace(reporter), filter)
 }
 
+// AnsweredByUser reports whether the ticket's current question has an answer
+// recorded by a user actor rather than an agent.
+func (b *Board) AnsweredByUser(t *Ticket) bool {
+	if t == nil || t.NeedsUser == nil || strings.TrimSpace(t.NeedsUser.Answer) == "" {
+		return false
+	}
+	for _, ev := range slices.Backward(t.History) {
+		if ev.Kind != EventAnswered {
+			continue
+		}
+		actor := strings.TrimSpace(ev.Actor)
+		if actor == "" {
+			return false
+		}
+		return !b.IsAgentActorOn(actor)
+	}
+	return false
+}
+
 // NormalizeLabels trims labels, drops empties and duplicates, and preserves
 // their first-seen order.
 func NormalizeLabels(labels []string) []string {

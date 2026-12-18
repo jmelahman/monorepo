@@ -367,7 +367,7 @@ For a `Review:` note from `director` without a worker session header, the server
 
 ### `POST /api/boards/{id}/files/{slug}/move`
 
-Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket. Moving a ticket out of `Untriaged` as an agent actor returns `403`; the user may move it, and the director may after the ticket's question has been answered.
+Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket. Moving a ticket out of `Untriaged` as an agent actor returns `403`; the user may move it, and the director may after the user has answered the ticket's question.
 
 ### `POST /api/boards/{id}/files/{slug}/labels`
 

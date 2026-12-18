@@ -375,7 +375,7 @@ func mayLeaveUntriaged(b *Board, t *Ticket, actor string) bool {
 	if strings.EqualFold(strings.TrimSpace(actor), "kanban") {
 		return true
 	}
-	if strings.EqualFold(strings.TrimSpace(actor), "director") && t.NeedsUser != nil && strings.TrimSpace(t.NeedsUser.Answer) != "" {
+	if strings.EqualFold(strings.TrimSpace(actor), "director") && b.AnsweredByUser(t) {
 		return true
 	}
 	return false

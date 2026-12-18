@@ -865,7 +865,11 @@ func (s *Syncer) toFile(fs *board.Store, sl string, d state, dok bool, t db.Tick
 		}
 		return fs.Remove(sl)
 	}
-	_, err := fs.Put(sl, Actor, func(ft *board.Ticket, created bool) error {
+	actor := Actor
+	if !fok && strings.TrimSpace(d.Reporter) != "" {
+		actor = d.Reporter
+	}
+	_, err := fs.Put(sl, actor, func(ft *board.Ticket, created bool) error {
 		if created == fok || (!created && stateOf(ft) != f) {
 			return errStale
 		}
