@@ -188,6 +188,26 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	if dayTotal != 3 {
 		t.Errorf("landed_commits_per_day = %v, want total 3", got.Throughput.LandedCommitsPerDay)
 	}
+	wantDoneDays := map[string]int{}
+	for _, d := range []time.Duration{-2 * time.Hour, -time.Hour} {
+		wantDoneDays[at(d).UTC().Format("2006-01-02")]++
+	}
+	doneDayTotal := 0
+	for _, n := range got.Throughput.DoneTicketsPerDay {
+		doneDayTotal += n
+	}
+	if doneDayTotal != 2 {
+		t.Errorf("done_tickets_per_day = %v, want total 2", got.Throughput.DoneTicketsPerDay)
+	}
+	for day, want := range wantDoneDays {
+		if got.Throughput.DoneTicketsPerDay[day] != want {
+			t.Errorf("done_tickets_per_day[%s] = %d, want %d (%v)", day, got.Throughput.DoneTicketsPerDay[day], want, got.Throughput.DoneTicketsPerDay)
+		}
+	}
+	startDay := got.Window.Since.UTC().Format("2006-01-02")
+	if _, ok := got.Throughput.DoneTicketsPerDay[startDay]; !ok {
+		t.Errorf("done_tickets_per_day = %v, missing zero-filled start day %s", got.Throughput.DoneTicketsPerDay, startDay)
+	}
 	if got.Throughput.MedianReadyToDoneSeconds == nil || *got.Throughput.MedianReadyToDoneSeconds != 3.5*3600 {
 		t.Errorf("median_ready_to_done_seconds = %v, want 12600", got.Throughput.MedianReadyToDoneSeconds)
 	}

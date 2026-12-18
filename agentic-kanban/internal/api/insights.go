@@ -32,6 +32,7 @@ type InsightsWindow struct {
 type InsightsThroughput struct {
 	DoneTickets              int            `json:"done_tickets"`
 	DonePerHour              float64        `json:"done_per_hour"`
+	DoneTicketsPerDay        map[string]int `json:"done_tickets_per_day"`
 	LandedCommits            int            `json:"landed_commits"`
 	LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
 	MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
@@ -173,6 +174,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 			BoardID: boardID,
 		},
 		Throughput: InsightsThroughput{
+			DoneTicketsPerDay:   map[string]int{},
 			LandedCommitsPerDay: map[string]int{},
 		},
 		Spend: InsightsSpend{
@@ -228,6 +230,7 @@ func inWindow(t, since, now time.Time) bool {
 
 func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hours int, since, now time.Time) {
 	var ages []time.Duration
+	done := map[string]int{}
 	landed := map[string]int{}
 	totalLanded := 0
 
@@ -243,6 +246,7 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 						continue
 					}
 					resp.Throughput.DoneTickets++
+					done[ev.At.UTC().Format("2006-01-02")]++
 					if !readyAt.IsZero() && !ev.At.Before(readyAt) {
 						ages = append(ages, ev.At.Sub(readyAt))
 					}
@@ -270,8 +274,11 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 	start := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, time.UTC)
 	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
-		resp.Throughput.LandedCommitsPerDay[d.Format("2006-01-02")] = 0
+		day := d.Format("2006-01-02")
+		resp.Throughput.DoneTicketsPerDay[day] = 0
+		resp.Throughput.LandedCommitsPerDay[day] = 0
 	}
+	maps.Copy(resp.Throughput.DoneTicketsPerDay, done)
 	maps.Copy(resp.Throughput.LandedCommitsPerDay, landed)
 	if len(ages) > 0 {
 		median := medianDuration(ages).Seconds()
