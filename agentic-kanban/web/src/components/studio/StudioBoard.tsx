@@ -3,11 +3,21 @@ import { useMemo, useState } from "react";
 import type { Board, Ticket } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
-import { fetchBoardStructure, ticketStore, useSession, useTicket } from "@/store";
+import {
+  fetchBoardStructure,
+  ticketStore,
+  useEntityStoreRevision,
+  useSession,
+  useTicket,
+} from "@/store";
 import { projectLabel } from "../studioHelpers";
 import { TicketCardBadge, TicketCardTitle, ticketCardBadge } from "../Ticket";
 import { BOARD_COLUMN_MIN_WIDTH, mergeColumns, type MergeableBoardState } from "./boardColumns";
-import { collectBoardFilterOptions, ticketMatchesFilters } from "./boardFilter";
+import {
+  collectBoardFilterOptions,
+  specificReporterOptions,
+  ticketMatchesFilters,
+} from "./boardFilter";
 
 type StudioBoardProps = {
   boards: Board[];
@@ -38,6 +48,7 @@ export function StudioBoard({
   const [filterLabel, setFilterLabel] = useState("all");
   const [filterReporter, setFilterReporter] = useState("all");
   const staff = useMemo(() => Array.from(new Set(boards.flatMap((b) => b.staff ?? []))), [boards]);
+  const ticketRevision = useEntityStoreRevision(ticketStore);
 
   const structures = useQueries({
     queries: boards.map((b) => ({
@@ -73,6 +84,8 @@ export function StudioBoard({
   );
 
   const filterOptions = useMemo(() => {
+    // ticketRevision makes this recompute when any ticket's labels/reporter change.
+    void ticketRevision;
     const tickets: Ticket[] = [];
     for (const p of visibleProjects) {
       if (!p.structure) continue;
@@ -84,13 +97,15 @@ export function StudioBoard({
       }
     }
     return collectBoardFilterOptions(tickets);
-  }, [visibleProjects]);
+  }, [visibleProjects, ticketRevision]);
 
   const showProject = visibleProjects.length > 1;
   const anyPending = visibleProjects.some((p) => p.isPending && !p.structure);
 
   const { mergedColumns, projectByBoardId, sessionIdByTicket, defaultHarnessByBoardId } =
     useMemo(() => {
+      // ticketRevision re-applies filters when a ticket changes in place.
+      void ticketRevision;
       const states: MergeableBoardState<Ticket>[] = [];
       const labels = new Map<number, string>();
       const sessionIds = new Map<string, number>();
@@ -129,7 +144,7 @@ export function StudioBoard({
         sessionIdByTicket: sessionIds,
         defaultHarnessByBoardId: harnesses,
       };
-    }, [visibleProjects, filterLabel, filterReporter, staff]);
+    }, [visibleProjects, filterLabel, filterReporter, staff, ticketRevision]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -162,7 +177,7 @@ export function StudioBoard({
             <option value="all">All reporters</option>
             <option value="user">User</option>
             <option value="agent">Agents</option>
-            {filterOptions.reporters.map((r) => (
+            {specificReporterOptions(filterOptions.reporters).map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>

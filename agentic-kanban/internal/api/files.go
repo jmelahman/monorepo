@@ -363,15 +363,6 @@ type fileTicketReq struct {
 	As     string   `json:"as"`
 }
 
-// fileAttachReq records an attachment on a ticket.
-type fileAttachReq struct {
-	Path    string `json:"path"`
-	Kind    string `json:"kind,omitempty"`
-	Caption string `json:"caption,omitempty"`
-	Group   string `json:"group,omitempty"`
-	As      string `json:"as"`
-}
-
 // fileLabelsReq replaces a ticket's labels.
 type fileLabelsReq struct {
 	Labels []string `json:"labels"`
@@ -439,39 +430,6 @@ func (h *handlers) moveFileTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return fs.Move(slug, req.Column, req.Before, requestActor(r, req.As))
-	})
-}
-
-// attachFile records a file kept outside git on a ticket:
-// POST /api/boards/{id}/files/{slug}/attach {"path": "/abs/file", "kind": "still", "caption": "...", "group": "...", "as": "worker"}.
-func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
-	slug, ok := h.fileSlug(w, r)
-	if !ok {
-		return
-	}
-	req, err := decodeBody[fileAttachReq](r)
-	if err != nil {
-		h.httpError(w, err, 400)
-		return
-	}
-	path, err := filepath.Abs(strings.TrimSpace(req.Path))
-	if err != nil {
-		h.httpError(w, err, 400)
-		return
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		h.httpError(w, err, 400)
-		return
-	}
-	if !fi.Mode().IsRegular() {
-		h.httpError(w, errors.New("attachment is not a regular file"), 400)
-		return
-	}
-	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
-		return fs.Attach(slug, board.Attachment{
-			Path: path, Kind: strings.TrimSpace(req.Kind), Caption: req.Caption, Group: req.Group,
-		}, requestActor(r, req.As))
 	})
 }
 

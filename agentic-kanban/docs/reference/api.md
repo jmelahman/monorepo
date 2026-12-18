@@ -369,10 +369,6 @@ For a `Review:` note from `director` without a worker session header, the server
 
 Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket. Moving a ticket out of `Untriaged` as an agent actor returns `403`; the user may move it, and the director may after the ticket's question has been answered.
 
-### `POST /api/boards/{id}/files/{slug}/attach`
-
-Records a file kept outside git on the ticket: `{ "path": "/abs/file", "kind": "still", "caption": "untriaged-board", "group": "v1", "as": "worker" }`. The path must name an existing regular file; image files with a caption show in the Info tab and Progress view. Returns the ticket.
-
 ### `POST /api/boards/{id}/files/{slug}/labels`
 
 Replaces a ticket's labels: `{ "labels": ["bug", "performance"], "as": "user" }`. Labels are trimmed and de-duplicated. Returns the ticket.

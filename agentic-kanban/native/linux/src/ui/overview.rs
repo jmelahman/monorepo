@@ -221,7 +221,7 @@ pub fn build_overview_pane() -> OverviewWidgets {
 
 impl StudioWindow {
     pub(super) fn sync_dropdowns(&self) {
-        let st = self.state.borrow();
+        let mut st = self.state.borrow_mut();
         let projects = project_boards_for(&st.boards, st.director_board.as_ref());
 
         // Project filter dropdown (top bar; shared by Board and Ticket views)
@@ -270,11 +270,18 @@ impl StudioWindow {
             label_labels.push(l.clone());
             label_ids.push(Some(l));
         }
-        let selected_label_idx = st
+        let mut selected_label_idx = st
             .selected_label_filter
             .as_ref()
             .and_then(|want| label_ids.iter().position(|id| id == &Some(want.clone())))
             .unwrap_or(0);
+        if selected_label_idx == 0 && st.selected_label_filter.is_some() {
+            st.selected_label_filter = None;
+        }
+        if selected_label_idx >= label_ids.len() {
+            selected_label_idx = 0;
+            st.selected_label_filter = None;
+        }
         *self.label_filter_ids.borrow_mut() = label_ids;
         sync_dropdown_model(
             &self.label_filter_dropdown,
@@ -297,11 +304,18 @@ impl StudioWindow {
             reporter_labels.push(r.clone());
             reporter_ids.push(Some(r));
         }
-        let selected_reporter_idx = st
+        let mut selected_reporter_idx = st
             .selected_reporter_filter
             .as_ref()
             .and_then(|want| reporter_ids.iter().position(|id| id == &Some(want.clone())))
             .unwrap_or(0);
+        if selected_reporter_idx == 0 && st.selected_reporter_filter.is_some() {
+            st.selected_reporter_filter = None;
+        }
+        if selected_reporter_idx >= reporter_ids.len() {
+            selected_reporter_idx = 0;
+            st.selected_reporter_filter = None;
+        }
         *self.reporter_filter_ids.borrow_mut() = reporter_ids;
         sync_dropdown_model(
             &self.reporter_filter_dropdown,

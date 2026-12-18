@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 )
 
 func TestFileTicketsUntriagedReporterLabels(t *testing.T) {
@@ -16,14 +18,20 @@ func TestFileTicketsUntriagedReporterLabels(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(e.repoPath, board.Dir, "tickets"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Write board.json directly so this board has an Untriaged column.
+	if err := os.WriteFile(filepath.Join(e.repoPath, board.Dir, "scout.md"), []byte("# Scout\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	staff := []board.StaffAgent{{Name: "scout", Harness: "opencode", BriefFile: ".board/scout.md"}}
+	// Write board.json directly so this board has an Untriaged column and staff.
 	if _, err := board.Init(e.repoPath, board.Board{
 		Name: "Triage API", Columns: []string{"Untriaged", "Backlog", "Ready", "Doing", "Review", "Done"},
+		Director: &board.Director{Staff: staff},
 	}); err != nil {
 		// board.Init refuses when .board already exists; write board.json instead.
 		if b, err2 := board.Open(e.repoPath); err2 == nil {
 			if _, err2 := b.UpdateBoard(func(bb *board.Board) error {
 				bb.Columns = []string{"Untriaged", "Backlog", "Ready", "Doing", "Review", "Done"}
+				bb.Director = &board.Director{Staff: staff}
 				return nil
 			}); err2 != nil {
 				t.Fatal(err2)
@@ -77,4 +85,68 @@ func TestFileTicketsUntriagedReporterLabels(t *testing.T) {
 	// Director cannot move a ticket out of Untriaged.
 	resp = e.post(base+"/move", map[string]any{"column": "Backlog", "as": "director"})
 	assertStatus(t, resp, http.StatusForbidden)
+
+	// Configured staff agents are agents too: they file into Untriaged and
+	// cannot move their tickets out.
+	scout := create(map[string]any{"title": "Scout idea", "as": "scout"})
+	if scout["column"] != "Untriaged" || scout["reporter"] != "scout" {
+		t.Fatalf("scout ticket = %v, want Untriaged reporter scout", scout)
+	}
+	scoutSlug, _ := scout["slug"].(string)
+	resp = e.post(fmt.Sprintf("/api/boards/%d/files/%s/move", b.ID, scoutSlug), map[string]any{"column": "Backlog", "as": "scout"})
+	assertStatus(t, resp, http.StatusForbidden)
+}
+
+func TestCreateTicketUsesStaffActorForDefaultColumn(t *testing.T) {
+	e := newEnv(t)
+	root := t.TempDir()
+	b := seedStaffBoard(t, e, "Staff Triage", root, []board.StaffAgent{
+		{Name: "scout", Harness: "opencode", BriefFile: ".board/scout.md"},
+	})
+	cols, err := e.store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CreateColumn(t.Context(), &db.Column{BoardID: b.ID, Name: "Untriaged", Position: len(cols)}); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, 1+len(cols))
+	names = append(names, "Untriaged")
+	for _, c := range cols {
+		names = append(names, c.Name)
+	}
+	if err := e.store.ReorderColumns(t.Context(), b.ID, names); err != nil {
+		t.Fatal(err)
+	}
+	cols, err = e.store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	colID := map[string]int64{}
+	for _, c := range cols {
+		colID[c.Name] = c.ID
+	}
+	if !slices.Contains(names, "Backlog") {
+		t.Fatalf("columns = %v", names)
+	}
+
+	create := func(title, as string) *db.Ticket {
+		t.Helper()
+		resp := e.post(fmt.Sprintf("/api/boards/%d/tickets", b.ID), map[string]any{"title": title, "as": as})
+		assertStatus(t, resp, http.StatusCreated)
+		tk := decodeJSON[db.Ticket](t, resp)
+		return &tk
+	}
+	scout := create("Scout files", "scout")
+	if scout.ColumnID != colID["Untriaged"] || scout.Reporter != "scout" {
+		t.Fatalf("scout ticket column=%d reporter=%q, want Untriaged (%d) reporter scout", scout.ColumnID, scout.Reporter, colID["Untriaged"])
+	}
+	director := create("Director files", "director")
+	if director.ColumnID != colID["Untriaged"] || director.Reporter != "director" {
+		t.Fatalf("director ticket column=%d reporter=%q, want Untriaged (%d)", director.ColumnID, director.Reporter, colID["Untriaged"])
+	}
+	user := create("User files", "user")
+	if user.ColumnID != colID["Backlog"] || user.Reporter != "user" {
+		t.Fatalf("user ticket column=%d reporter=%q, want Backlog (%d) reporter user", user.ColumnID, user.Reporter, colID["Backlog"])
+	}
 }

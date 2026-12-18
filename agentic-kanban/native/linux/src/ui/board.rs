@@ -22,8 +22,14 @@ fn column_rank(name: &str) -> u8 {
 /// Small default label taxonomy suggested for tickets.
 pub const DEFAULT_TAXONOMY: [&str; 5] = ["feature", "bug", "productivity", "performance", "chore"];
 
-const BUILTIN_AGENT_ACTORS: [&str; 5] =
-    ["director", "worker", "auto-review", "auto_review", "kanban"];
+const BUILTIN_AGENT_ACTORS: [&str; 6] = [
+    "director",
+    "staff",
+    "worker",
+    "auto-review",
+    "auto_review",
+    "kanban",
+];
 
 /// Classifies a ticket's reporter actor as user or agent, given the board's
 /// configured staff names when known.
@@ -548,6 +554,7 @@ mod tests {
         assert!(reporter_matches("user", "user", &staff));
         assert!(reporter_matches("director", "agent", &staff));
         assert!(reporter_matches("worker", "agent", &staff));
+        assert!(reporter_matches("staff", "agent", &staff));
         assert!(reporter_matches("scout", "agent", &staff));
         assert!(reporter_matches("scout", "scout", &staff));
         assert!(!reporter_matches("scout", "user", &staff));

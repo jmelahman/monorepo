@@ -147,6 +147,7 @@ export function InfoPanel({
             ticketId={ticketId}
             slug={ticket.slug}
             labels={labels}
+            editable={fileTicket !== null}
             headingTone={headingTone}
           />
         </div>
@@ -225,12 +226,14 @@ function LabelsSection({
   ticketId,
   slug,
   labels,
+  editable,
   headingTone,
 }: {
   boardId: number;
   ticketId: number;
   slug: string;
   labels: string[];
+  editable: boolean;
   headingTone: string;
 }) {
   const qc = useQueryClient();
@@ -270,54 +273,58 @@ function LabelsSection({
             className="inline-flex items-center gap-1 border border-border-strong px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.04em] text-fg-muted"
           >
             {label}
-            <button
-              type="button"
-              aria-label={`Remove label ${label}`}
-              title={`Remove ${label}`}
-              disabled={saveMut.isPending}
-              onClick={() => remove(label)}
-              className="text-fg-dim hover:text-danger disabled:opacity-50"
-            >
-              ×
-            </button>
+            {editable && (
+              <button
+                type="button"
+                aria-label={`Remove label ${label}`}
+                title={`Remove ${label}`}
+                disabled={saveMut.isPending}
+                onClick={() => remove(label)}
+                className="text-fg-dim hover:text-danger disabled:opacity-50"
+              >
+                ×
+              </button>
+            )}
           </span>
         ))}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <input
-          aria-label="Add label"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              add(draft);
-            }
-          }}
-          disabled={saveMut.isPending}
-          placeholder="add label…"
-          className="h-7 w-32 border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg outline-none focus:border-accent-500"
-        />
-        <button
-          type="button"
-          disabled={saveMut.isPending || draft.trim() === ""}
-          onClick={() => add(draft)}
-          className="h-7 border border-border-strong px-2 font-mono text-[11px] uppercase text-fg-muted hover:border-accent-500 hover:text-fg disabled:opacity-50"
-        >
-          Add
-        </button>
-        {suggestions.map((label) => (
-          <button
-            key={label}
-            type="button"
+      {editable && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <input
+            aria-label="Add label"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add(draft);
+              }
+            }}
             disabled={saveMut.isPending}
-            onClick={() => add(label)}
-            className="h-7 border border-dashed border-border px-2 font-mono text-[11px] uppercase text-fg-dim hover:border-accent-500 hover:text-fg disabled:opacity-50"
+            placeholder="add label…"
+            className="h-7 w-32 border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg outline-none focus:border-accent-500"
+          />
+          <button
+            type="button"
+            disabled={saveMut.isPending || draft.trim() === ""}
+            onClick={() => add(draft)}
+            className="h-7 border border-border-strong px-2 font-mono text-[11px] uppercase text-fg-muted hover:border-accent-500 hover:text-fg disabled:opacity-50"
           >
-            + {label}
+            Add
           </button>
-        ))}
-      </div>
+          {suggestions.map((label) => (
+            <button
+              key={label}
+              type="button"
+              disabled={saveMut.isPending}
+              onClick={() => add(label)}
+              className="h-7 border border-dashed border-border px-2 font-mono text-[11px] uppercase text-fg-dim hover:border-accent-500 hover:text-fg disabled:opacity-50"
+            >
+              + {label}
+            </button>
+          ))}
+        </div>
+      )}
     </Section>
   );
 }

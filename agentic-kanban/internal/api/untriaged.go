@@ -56,28 +56,32 @@ var errUntriagedAgent = errors.New("agents may not start workers on Untriaged ti
 // ticket's question has been answered by the user; the server's own sync may.
 func (h *handlers) mayMoveTicketFromUntriaged(ctx context.Context, t *db.Ticket, actor string) bool {
 	b, err := h.store.GetBoard(ctx, t.BoardID)
-	if err == nil {
-		if root := filesync.Root(b); root != "" {
-			if fs, err := board.Open(root); err == nil {
-				if bb, err := fs.Board(); err == nil && !bb.IsAgentActorOn(actor) {
-					return true
-				}
+	if err != nil {
+		return false
+	}
+	root := filesync.Root(b)
+	var fb *board.Board
+	var fs *board.Store
+	if root != "" {
+		if opened, err := board.Open(root); err == nil {
+			if bb, err := opened.Board(); err == nil {
+				fb, fs = &bb, opened
 			}
 		}
 	}
-	if !board.IsAgentActor(actor) {
+	isAgent := board.IsAgentActor(actor)
+	if fb != nil {
+		isAgent = fb.IsAgentActorOn(actor)
+	}
+	if !isAgent {
 		return true
 	}
 	if strings.EqualFold(strings.TrimSpace(actor), "kanban") {
 		return true
 	}
-	if strings.EqualFold(strings.TrimSpace(actor), "director") {
-		if root := filesync.Root(b); root != "" {
-			if fs, err := board.Open(root); err == nil {
-				if ft, err := fs.Get(t.Slug); err == nil && ft.NeedsUser != nil && strings.TrimSpace(ft.NeedsUser.Answer) != "" {
-					return true
-				}
-			}
+	if strings.EqualFold(strings.TrimSpace(actor), "director") && fs != nil {
+		if ft, err := fs.Get(t.Slug); err == nil && ft.NeedsUser != nil && strings.TrimSpace(ft.NeedsUser.Answer) != "" {
+			return true
 		}
 	}
 	return false

@@ -897,3 +897,60 @@ func TestLabelsAndReporterSyncBothWays(t *testing.T) {
 		return err == nil && slices.Equal(ft.Labels, []string{"chore"}) && ft.Reporter == "director"
 	})
 }
+
+// Removing a column rehomes its tickets to the first non-Untriaged column,
+// not into the Untriaged review queue.
+func TestRemovedColumnRehomesPastUntriaged(t *testing.T) {
+	f := newFixture(t)
+	s := f.start()
+	f.eventually("board files", func() bool {
+		_, err := board.Open(f.root)
+		return err == nil
+	})
+	fs, err := board.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.UpdateBoard(func(b *board.Board) error {
+		b.Columns = append([]string{"Untriaged"}, b.Columns...)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("Untriaged in the database", func() bool {
+		_, err := f.db.FindColumnByName(context.Background(), f.board.ID, "Untriaged")
+		return err == nil
+	})
+	tk, err := fs.Create(board.Ticket{Title: "Mover", Column: "Doing"}, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("Mover in Doing in the database", func() bool {
+		dt, ok := f.dbTicket(tk.Slug)
+		return ok && dt.ColumnID == f.cols["Doing"]
+	})
+	if _, err := fs.UpdateBoard(func(b *board.Board) error {
+		b.Columns = slices.DeleteFunc(b.Columns, func(c string) bool { return c == "Doing" })
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Kick(f.board.ID)
+	f.eventually("Mover rehomed to Backlog, not Untriaged", func() bool {
+		ft, err := fs.Get(tk.Slug)
+		if err != nil || ft.Column != "Backlog" {
+			return false
+		}
+		dt, ok := f.dbTicket(tk.Slug)
+		return ok && dt.ColumnID == f.cols["Backlog"]
+	})
+	untriaged, err := f.db.FindColumnByName(context.Background(), f.board.ID, "Untriaged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tickets, err := f.db.ListTicketsInColumn(context.Background(), untriaged.ID); err != nil || len(tickets) != 0 {
+		t.Fatalf("Untriaged tickets = %+v, %v; want none", tickets, err)
+	}
+}

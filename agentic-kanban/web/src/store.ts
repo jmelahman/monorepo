@@ -9,14 +9,31 @@ import { clearSessionTab } from "@/storage";
 export class EntityStore<T> {
   private values = new Map<number, T>();
   private idListeners = new Map<number, Set<() => void>>();
+  private allListeners = new Set<() => void>();
+  private revision = 0;
 
   get = (id: number): T | undefined => this.values.get(id);
+
+  getRevision = (): number => this.revision;
+
+  subscribeAll = (cb: () => void): (() => void) => {
+    this.allListeners.add(cb);
+    return () => {
+      this.allListeners.delete(cb);
+    };
+  };
+
+  private bumpRevision(): void {
+    this.revision++;
+    for (const l of this.allListeners) l();
+  }
 
   set = (id: number, value: T): void => {
     if (this.values.get(id) === value) return;
     this.values.set(id, value);
     const listeners = this.idListeners.get(id);
     if (listeners) for (const l of listeners) l();
+    this.bumpRevision();
   };
 
   delete = (id: number): void => {
@@ -24,6 +41,7 @@ export class EntityStore<T> {
     this.values.delete(id);
     const listeners = this.idListeners.get(id);
     if (listeners) for (const l of listeners) l();
+    this.bumpRevision();
   };
 
   subscribe = (id: number, cb: () => void): (() => void) => {
@@ -76,6 +94,12 @@ export function useEntity<T>(store: EntityStore<T>, id: number): T | undefined {
   const subscribe = useCallback((cb: () => void) => store.subscribe(id, cb), [store, id]);
   const getSnapshot = useCallback(() => store.get(id), [store, id]);
   return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+// useEntityStoreRevision re-renders a consumer when any entry in the store
+// changes, for aggregate views (filters, counts) that read many ids.
+export function useEntityStoreRevision<T>(store: EntityStore<T>): number {
+  return useSyncExternalStore(store.subscribeAll, store.getRevision);
 }
 
 export function useScalarStore<T>(store: ScalarStore<T>): T {

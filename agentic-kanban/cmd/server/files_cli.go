@@ -277,26 +277,34 @@ func (o *filesOpts) readServerBoard(ctx context.Context) (*client.Client, int64,
 
 // serverList reads the board's ticket list from the server, which restores a
 // missing mirror from the database first. ok is false without a server board.
-func (o *filesOpts) serverList(ctx context.Context, all bool) (tickets []ticketJSON, problems []board.Problem, ok bool, err error) {
+func (o *filesOpts) serverList(ctx context.Context, all bool) (tickets []ticketJSON, problems []board.Problem, staff []string, ok bool, err error) {
 	c, id, ok, err := o.readServerBoard(ctx)
 	if !ok || err != nil {
-		return nil, nil, ok, err
+		return nil, nil, nil, ok, err
 	}
 	raw, err := c.ListFileTickets(ctx, id, all)
 	if err != nil {
-		return nil, nil, true, err
+		return nil, nil, nil, true, err
 	}
 	var resp struct {
 		Tickets  []ticketJSON    `json:"tickets"`
 		Problems []board.Problem `json:"problems"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, nil, true, err
+		return nil, nil, nil, true, err
 	}
 	for i := range resp.Tickets {
 		resp.Tickets[i].Ticket.Slug = resp.Tickets[i].Slug
 	}
-	return resp.Tickets, resp.Problems, true, nil
+	if braw, berr := c.GetBoard(ctx, id); berr == nil {
+		var b struct {
+			Staff []string `json:"staff"`
+		}
+		if json.Unmarshal(braw, &b) == nil {
+			staff = b.Staff
+		}
+	}
+	return resp.Tickets, resp.Problems, staff, true, nil
 }
 
 // sessionServer is the server and board a session runs under, from the
@@ -421,13 +429,14 @@ func (o *filesOpts) listCmd() *cobra.Command {
 				if !missing {
 					return err
 				}
-				tsj, problems, ok, serr := o.serverList(ctx, all)
+				tsj, problems, serverStaff, ok, serr := o.serverList(ctx, all)
 				if !ok {
 					return err
 				}
 				if serr != nil {
 					return serr
 				}
+				staff = serverStaff
 				return emit(tsj, problems)
 			}
 			if b, berr := s.Board(); berr == nil && b.Director != nil {
@@ -554,7 +563,7 @@ func (o *filesOpts) newCmd() *cobra.Command {
 		})
 		return raw, true, err
 	}, false)
-	c.Flags().StringVar(&column, "column", "", "column (default: the first)")
+	c.Flags().StringVar(&column, "column", "", "column (default: Untriaged for agents when present, else the first non-Untriaged/first column)")
 	c.Flags().StringVar(&lane, "lane", "", "roadmap lane")
 	c.Flags().StringVar(&body, "body", "", "markdown body")
 	c.Flags().StringVar(&parent, "parent", "", "slug of the ticket this was split from")
@@ -643,7 +652,7 @@ func (o *filesOpts) answerCmd() *cobra.Command {
 
 func (o *filesOpts) attachCmd() *cobra.Command {
 	var kind, caption, group string
-	c := o.editCmdVia("attach SLUG PATH", "Point a ticket at a file kept outside git, such as a build's still", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmd("attach SLUG PATH", "Point a ticket at a file kept outside git, such as a build's still", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		path, err := filepath.Abs(args[1])
 		if err != nil {
 			return board.Ticket{}, err
@@ -652,19 +661,7 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 			return board.Ticket{}, err
 		}
 		return s.Attach(args[0], board.Attachment{Path: path, Kind: kind, Caption: caption, Group: group}, o.actor)
-	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
-		path, err := filepath.Abs(args[1])
-		if err != nil {
-			return nil, true, err
-		}
-		if _, err := os.Stat(path); err != nil {
-			return nil, true, err
-		}
-		raw, err := c.AttachFile(ctx, id, args[0], client.FileAttachment{
-			Path: path, Kind: kind, Caption: caption, Group: group, As: o.actor,
-		})
-		return raw, true, err
-	}, true)
+	})
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
@@ -863,6 +860,12 @@ func emitTicketValue(out io.Writer, asJSON bool, tj ticketJSON) error {
 	fmt.Fprintf(out, "%s  [%s]  %s\n", t.Slug, t.Column, t.Title)
 	if t.Lane != "" {
 		fmt.Fprintf(out, "lane: %s\n", t.Lane)
+	}
+	if len(t.Labels) > 0 {
+		fmt.Fprintf(out, "labels: %s\n", strings.Join(t.Labels, ", "))
+	}
+	if t.Reporter != "" {
+		fmt.Fprintf(out, "reporter: %s\n", t.Reporter)
 	}
 	if t.Body != "" {
 		fmt.Fprintf(out, "\n%s\n", t.Body)

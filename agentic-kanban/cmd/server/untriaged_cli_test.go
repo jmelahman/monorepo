@@ -3,6 +3,9 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -92,5 +95,43 @@ func TestFilesDefaultColumnReporterAndFilters(t *testing.T) {
 		t.Fatal(gerr)
 	} else if got, _ := tk.Get("agent-bug"); got.Column != "Untriaged" {
 		t.Fatalf("agent-bug moved to %q", got.Column)
+	}
+}
+
+// A missing mirror read from the server still classifies configured staff
+// reporters for --reporter agent.
+func TestFilesListServerFallbackKnowsStaffReporters(t *testing.T) {
+	root := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/boards":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "name": "Demo", "slug": "demo", "repo_path": root}})
+		case "/api/boards/7/files":
+			fmt.Fprint(w, `{"tickets":[
+				{"slug":"scout-idea","title":"Scout idea","column":"Untriaged","rank":1,"reporter":"scout","labels":["bug"]},
+				{"slug":"user-idea","title":"User idea","column":"Backlog","rank":1,"reporter":"user","labels":["feature"]}
+			],"problems":[]}`)
+		case "/api/boards/7":
+			fmt.Fprint(w, `{"id":7,"name":"Demo","staff":["scout"]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("KANBAN_URL", srv.URL)
+	t.Setenv("KANBAN_API_URL", "")
+	t.Setenv("KANBAN_BOARD_ID", "7")
+	out, err := runFilesActor(t, root, "worker", "list", "--reporter", "agent", "--json")
+	if err != nil {
+		t.Fatalf("list agent: %v\n%s", err, out)
+	}
+	var got struct {
+		Tickets []ticketJSON `json:"tickets"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Tickets) != 1 || got.Tickets[0].Slug != "scout-idea" {
+		t.Fatalf("agent tickets = %+v, want scout-idea", got.Tickets)
 	}
 }

@@ -555,6 +555,12 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		for _, c := range columns {
 			bb.Columns = append(bb.Columns, c.Name)
 		}
+		if names := boardStaffNames(bd); len(names) > 0 {
+			bb.Director = &board.Director{}
+			for _, name := range names {
+				bb.Director.Staff = append(bb.Director.Staff, board.StaffAgent{Name: name})
+			}
+		}
 		want := bb.DefaultColumn(actor)
 		for _, c := range columns {
 			if c.Name == want {

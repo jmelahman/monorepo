@@ -3,6 +3,7 @@ import {
   collectBoardFilterOptions,
   reporterKind,
   reporterMatches,
+  specificReporterOptions,
   ticketMatchesFilters,
 } from "@/components/studio/boardFilter";
 
@@ -11,6 +12,7 @@ describe("board filters", () => {
     expect(reporterKind("user")).toBe("user");
     expect(reporterKind("jamison")).toBe("user");
     expect(reporterKind("director")).toBe("agent");
+    expect(reporterKind("staff")).toBe("agent");
     expect(reporterKind("worker")).toBe("agent");
     expect(reporterKind("auto-review")).toBe("agent");
     expect(reporterKind("scout", ["scout"])).toBe("agent");
@@ -22,6 +24,7 @@ describe("board filters", () => {
     expect(reporterMatches("user", "user")).toBe(true);
     expect(reporterMatches("director", "user")).toBe(false);
     expect(reporterMatches("director", "agent")).toBe(true);
+    expect(reporterMatches("staff", "agent")).toBe(true);
     expect(reporterMatches("worker", "agent")).toBe(true);
     expect(reporterMatches("scout", "agent", ["scout"])).toBe(true);
     expect(reporterMatches("scout", "scout")).toBe(true);
@@ -35,6 +38,13 @@ describe("board filters", () => {
     expect(ticketMatchesFilters(ticket, { label: "BUG", reporter: "agent" }, ["scout"])).toBe(true);
     expect(ticketMatchesFilters(ticket, { label: "feature", reporter: "all" })).toBe(false);
     expect(ticketMatchesFilters(ticket, { label: "all", reporter: "user" }, ["scout"])).toBe(false);
+  });
+
+  test("drops pseudo reporter filters from dynamic options", () => {
+    expect(specificReporterOptions(["director", "user", "agent", "Agents", "scout"])).toEqual([
+      "director",
+      "scout",
+    ]);
   });
 
   test("collects distinct sorted options", () => {

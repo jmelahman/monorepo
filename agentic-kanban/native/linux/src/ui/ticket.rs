@@ -940,6 +940,7 @@ impl StudioWindow {
             info.ticket_id,
             &info.slug,
             &info.labels,
+            info.file_loaded,
         ));
     }
 
@@ -949,6 +950,7 @@ impl StudioWindow {
         ticket_id: i64,
         slug: &str,
         labels: &[String],
+        editable: bool,
     ) -> gtk4::Box {
         let section = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -968,23 +970,35 @@ impl StudioWindow {
             );
         }
         for label in labels {
-            let btn = gtk4::Button::builder()
-                .label(format!("{label} ×"))
-                .css_classes(["board-card-label", "ticket-label-chip"])
-                .tooltip_text(format!("Remove {label}"))
-                .build();
-            let weak = self.self_weak.clone();
-            let slug = slug.to_string();
-            let label = label.clone();
-            let next: Vec<String> = labels.iter().filter(|l| **l != label).cloned().collect();
-            btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.save_ticket_labels(board_id, ticket_id, &slug, next.clone());
-                }
-            });
-            chips.append(&btn);
+            if editable {
+                let btn = gtk4::Button::builder()
+                    .label(format!("{label} ×"))
+                    .css_classes(["board-card-label", "ticket-label-chip"])
+                    .tooltip_text(format!("Remove {label}"))
+                    .build();
+                let weak = self.self_weak.clone();
+                let slug = slug.to_string();
+                let label = label.clone();
+                let next: Vec<String> = labels.iter().filter(|l| **l != label).cloned().collect();
+                btn.connect_clicked(move |_| {
+                    if let Some(s) = weak.upgrade() {
+                        s.save_ticket_labels(board_id, ticket_id, &slug, next.clone());
+                    }
+                });
+                chips.append(&btn);
+            } else {
+                chips.append(
+                    &gtk4::Label::builder()
+                        .label(label)
+                        .css_classes(["board-card-label", "ticket-label-chip"])
+                        .build(),
+                );
+            }
         }
         section.append(&chips);
+        if !editable {
+            return section;
+        }
 
         let add_row = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)

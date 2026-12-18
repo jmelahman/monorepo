@@ -694,7 +694,10 @@ func (s *Syncer) syncColumns(ctx context.Context, fb *fileBoard) error {
 		}
 	}
 	if len(removed) > 0 {
-		home := fbBoard.Columns[0]
+		home := fbBoard.DefaultColumn("user")
+		if home == "" {
+			home = fbBoard.Columns[0]
+		}
 		moved, err := fb.store.Rehome(removed, home, Actor)
 		if err != nil {
 			return fmt.Errorf("move tickets out of removed columns %q: %w", removed, err)

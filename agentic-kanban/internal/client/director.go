@@ -348,20 +348,6 @@ func (c *Client) AskFileQuestion(ctx context.Context, boardID int64, slug, quest
 	return c.fileEdit(ctx, boardID, slug, "ask", map[string]any{"text": question, "options": options, "as": as})
 }
 
-// FileAttachment is a file kept outside git to attach to a ticket.
-type FileAttachment struct {
-	Path    string `json:"path"`
-	Kind    string `json:"kind,omitempty"`
-	Caption string `json:"caption,omitempty"`
-	Group   string `json:"group,omitempty"`
-	As      string `json:"as"`
-}
-
-// AttachFile records an attachment on a ticket.
-func (c *Client) AttachFile(ctx context.Context, boardID int64, slug string, a FileAttachment) (json.RawMessage, error) {
-	return c.fileEdit(ctx, boardID, slug, "attach", a)
-}
-
 // SetFileLabels replaces a ticket's labels.
 func (c *Client) SetFileLabels(ctx context.Context, boardID int64, slug string, labels []string, as string) (json.RawMessage, error) {
 	return c.fileEdit(ctx, boardID, slug, "labels", map[string]any{"labels": labels, "as": as})

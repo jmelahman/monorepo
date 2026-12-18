@@ -81,7 +81,7 @@ A missing or zero budget takes its default. `kanban director status` prints the 
 
 ### Removing a column
 
-Take a column out of `columns` and the server deletes it from the board too. Its tickets, archived ones included, move to the bottom of the first column, and each ticket's history records the move by `kanban`. Renaming a column in `board.json` counts as removing the old name and adding the new one, so its tickets also land in the first column unless you change their `column` in the same edit.
+Take a column out of `columns` and the server deletes it from the board too. Its tickets, archived ones included, move to the bottom of the first non-Untriaged column (or the first column when Untriaged is absent), and each ticket's history records the move by `kanban`. Renaming a column in `board.json` counts as removing the old name and adding the new one, so its tickets also land in the first non-Untriaged column unless you change their `column` in the same edit.
 
 ### Automatic column moves
 

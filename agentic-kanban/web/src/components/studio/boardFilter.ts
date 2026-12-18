@@ -16,6 +16,7 @@ export type BoardTicketFilters = {
 
 const BUILTIN_AGENT_ACTORS = new Set([
   "director",
+  "staff",
   "worker",
   "auto-review",
   "auto_review",
@@ -63,6 +64,15 @@ export function ticketMatchesFilters(
 
 // collectBoardFilterOptions returns the labels and reporters on a set of
 // tickets for populating filter menus.
+// specificReporterOptions drops the pseudo-filters (user/agent) from a
+// dynamic reporter option list so they don't duplicate the fixed menu entries.
+export function specificReporterOptions(reporters: readonly string[]): string[] {
+  return reporters.filter((r) => {
+    const lower = r.trim().toLowerCase();
+    return lower !== "user" && lower !== "agent" && lower !== "agents";
+  });
+}
+
 export function collectBoardFilterOptions(
   tickets: readonly Pick<Ticket, "labels" | "reporter">[],
 ): {
