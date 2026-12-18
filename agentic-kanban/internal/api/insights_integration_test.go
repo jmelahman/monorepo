@@ -71,6 +71,15 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	)
 
 	e := newEnv(t)
+	if err := os.WriteFile(filepath.Join(e.dir, "usage-opencode-screen.json"), []byte(fmt.Sprintf(`{
+	  "source": "opencode-screen",
+	  "last_seen_at": %q,
+	  "session_percent": 21,
+	  "weekly_percent": 20,
+	  "monthly_percent": 77
+	}`, now.Format(time.RFC3339))), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	b := e.seedBoard("Insights")
 	fs, err := board.Init(e.repoPath, board.Board{
@@ -221,7 +230,10 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		spend[h.ID] = h
 	}
 	if h := spend["opencode"]; h.Source != "opencode-db" || h.CostUSD == nil || *h.CostUSD != 0.42 ||
-		h.Tokens == nil || h.Tokens.Total != 1125 || h.WindowDays != 1 {
+		h.Tokens == nil || h.Tokens.Total != 1125 || h.WindowDays != 1 ||
+		h.SessionPercent == nil || *h.SessionPercent != 21 ||
+		h.WeeklyPercent == nil || *h.WeeklyPercent != 20 ||
+		h.MonthlyPercent == nil || *h.MonthlyPercent != 77 {
 		t.Errorf("opencode spend = %+v", h)
 	}
 	if h := spend["agy"]; h.Source != "agy-db" || h.Tokens == nil || h.Tokens.Total != 19314 {

@@ -14,8 +14,17 @@ The **agent status** chip in the native and web Studio header (for example
   Click a worker to open its ticket in the Studio ticket view (or the Board's
   ticket pane once it is open there).
 
-Hover a harness row for the full detail: cap, weekly/session percentages, reset
-time, rolling cost/tokens and when the value was last seen.
+Hover a harness row for the full detail: cap, weekly/session/monthly
+percentages, reset time, rolling cost/tokens and when the value was last seen.
+
+In the native header, each harness's usage ring shows its fullest plan window
+and is colored by that window: session/hourly (`ses`, such as Claude and Codex
+5h or OpenCode 1h) is yellow (`#facc15`), weekly (`wk`) is orange (`#f97316`),
+and monthly (`mo`) is red (`#ef4444`). A ring whose fraction comes from worker
+slots rather than a plan percentage keeps the accent color. Past 80% the fill
+keeps its window color, and the unfilled track is tinted dim red (`#5a1d1d`)
+so a nearly full ring still stands out. The tooltip includes the `session`,
+`weekly` and `monthly` limit lines (for example `Monthly limit: 75%`).
 
 ## Where the numbers come from
 
@@ -70,10 +79,12 @@ no plan shown.
 OpenCode's rolling subscription percentages come from the
 `1h N% · 7d M% · 30d K%` footer shown on running OpenCode worker screens (kanban
 does not read them from `opencode stats`). Kanban maps `1h` to
-`session_percent` and `7d` to `weekly_percent`; these labels mean OpenCode's
-1h and 7d subscription windows (the native header's `ses` / `wk` labels are
-approximations of those rolling windows), and `30d` is not shown in the header.
-The parsed percentages and the time they were seen are cached in
+`session_percent`, `7d` to `weekly_percent`, and `30d` to `monthly_percent`;
+these labels mean OpenCode's 1h, 7d and 30d subscription windows (the native
+header's `ses` / `wk` / `mo` labels are approximations of those rolling
+windows). The native header headline picks the fullest of the three windows and
+its tooltip shows the monthly value as `Monthly limit: N%`. The parsed
+percentages and the time they were seen are cached in
 `<data-dir>/usage-opencode-screen.json`, so the last seen value survives the
 footer scrolling away or the worker stopping. Cost and tokens still come from
 the database or `opencode stats` fallback as above; when percentages are
