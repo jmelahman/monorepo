@@ -58,7 +58,7 @@ func TestMedianDuration(t *testing.T) {
 	}
 }
 
-func TestSessionWorkerSecondsClampsToWindow(t *testing.T) {
+func TestBucketSessionWorkerSecondsClampsToWindow(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	since := now.Add(-24 * time.Hour)
 	ts := func(d time.Duration) int64 { return now.Add(d).Unix() }
@@ -82,8 +82,8 @@ func TestSessionWorkerSecondsClampsToWindow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := sessionWorkerSeconds(tc.started, tc.stopped, tc.live, since, now); got != tc.want {
-				t.Fatalf("sessionWorkerSeconds = %d, want %d", got, tc.want)
+			if got := bucketSessionWorkerSeconds(map[string]int64{}, tc.started, tc.stopped, tc.live, since, now); got != tc.want {
+				t.Fatalf("bucketSessionWorkerSeconds = %d, want %d", got, tc.want)
 			}
 		})
 	}

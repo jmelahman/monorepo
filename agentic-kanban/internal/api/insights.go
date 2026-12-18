@@ -751,32 +751,6 @@ func aggregateEfficiency(resp *InsightsResponse, files []insightsFileBoard, sinc
 	resp.Efficiency.Exceptions = efficiencyExceptions(week, baseline)
 }
 
-// sessionWorkerSeconds returns the seconds of a session's run that fall inside
-// [since, now]. A stopped session contributes the intersection of
-// [StartedAt, StoppedAt] with the window; a session without StoppedAt only
-// counts while its agent is actually running, so stale rows that never got a
-// stopped stamp contribute nothing.
-func sessionWorkerSeconds(started time.Time, stopped *int64, live bool, since, now time.Time) int64 {
-	start := started
-	if start.Before(since) {
-		start = since
-	}
-	end := now
-	switch {
-	case stopped != nil && *stopped > 0:
-		end = time.Unix(*stopped, 0).UTC()
-	case !live:
-		return 0
-	}
-	if end.After(now) {
-		end = now
-	}
-	if !end.After(start) {
-		return 0
-	}
-	return int64(end.Sub(start).Seconds())
-}
-
 // bucketSessionWorkerSeconds splits a session's assistant run inside
 // [since, now] across UTC days, adding each day's overlap to perDay and
 // returning the total. A stopped session contributes the intersection of
@@ -989,7 +963,7 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 	for _, reg := range harness.Registry {
 		add(reg.ID)
 	}
-	for id := range map[string]bool{"claude": true, "opencode": true, "agy": true} {
+	for _, id := range []string{"claude", "opencode", "agy"} {
 		add(id)
 	}
 	sort.SliceStable(resp.Spend.Harnesses, func(i, j int) bool {
