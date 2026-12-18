@@ -826,6 +826,17 @@ button:focus-visible {
   padding: 0;
 }
 
+.pty-terminal-staff {
+  background-color: #000000;
+  padding: 0;
+}
+
+.director-staff-input {
+  background-color: #000000;
+  border-top: 1px solid #262626;
+  padding: 6px 10px;
+}
+
 /* Inputs */
 .studio-entry {
   font-size: 15px;

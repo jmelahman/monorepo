@@ -312,12 +312,14 @@ enum FormModalKind {
     NewBoard,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum DirectorTab {
     /// The director agent's terminal.
     Director,
     /// A plain shell at the director board's checkout.
     Terminal,
+    /// One of the board's configured staff agents' terminals.
+    Staff(String),
 }
 
 /// What the main section above the director shows.
@@ -463,6 +465,10 @@ pub struct StudioWindow {
     project_filter_labels: RefCell<Vec<String>>,
     updating_filter: RefCell<bool>,
     director_busy: Cell<bool>,
+    /// Board id + staff names the dock's staff tabs were built for.
+    staff_tabs_key: RefCell<Option<(i64, Vec<String>)>>,
+    /// Board id + staff tab + director running state last probed for liveness.
+    last_staff_probe: RefCell<Option<(i64, String, bool)>>,
     last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>)>,
     last_rendered_board: RefCell<Option<Vec<BoardColumnKey>>>,
     last_rendered_overview_filters: RefCell<Option<OverviewFiltersKey>>,
@@ -824,6 +830,8 @@ impl StudioWindow {
             project_filter_labels: RefCell::new(vec!["All projects".to_string()]),
             updating_filter: RefCell::new(false),
             director_busy: Cell::new(false),
+            staff_tabs_key: RefCell::new(None),
+            last_staff_probe: RefCell::new(None),
             last_rendered_inbox: RefCell::new((None, Vec::new())),
             last_rendered_board: RefCell::new(None),
             last_rendered_overview_filters: RefCell::new(None),
@@ -2161,7 +2169,7 @@ impl StudioWindow {
             let weak = Rc::downgrade(self);
             btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.set_director_tab(tab);
+                    s.set_director_tab(tab.clone());
                 }
             });
         }
@@ -2311,6 +2319,12 @@ impl StudioWindow {
             || focus.is_ancestor(self.ticket.shell.widget())
             || focus.is_ancestor(self.director.terminal.widget())
             || focus.is_ancestor(self.director.shell.widget())
+            || self
+                .director
+                .staff_tabs
+                .borrow()
+                .iter()
+                .any(|pane| focus.is_ancestor(pane.terminal.widget()))
     }
 
     fn widget_is_text_input(widget: &gtk4::Widget) -> bool {
@@ -2623,6 +2637,7 @@ impl StudioWindow {
         self.api_banner.show(None);
         self.director.terminal.disconnect();
         self.director.shell.disconnect();
+        self.reset_staff_tabs();
         self.disconnect_ticket_terminals();
         self.refresh_all();
     }

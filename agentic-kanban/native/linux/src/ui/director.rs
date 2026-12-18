@@ -1,10 +1,11 @@
-use crate::api::DirectorStatus;
+use crate::api::{staff_ws_path, Board, DirectorStatus};
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::director_prefs::DRIVERS;
 use crate::ui::widgets::{flush_dropdown, set_active, style_dropdown, underline_tabs};
 use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tokio::runtime::Handle as TokioHandle;
 
@@ -15,6 +16,24 @@ pub const DIRECTOR_MIN_HEIGHT: i32 = 120;
 /// Width of the "waiting on you" column beside the director terminal.
 pub const NEEDS_YOU_WIDTH: i32 = 380;
 
+pub struct StaffPane {
+    pub name: String,
+    pub button: gtk4::Button,
+    pub page: gtk4::Box,
+    pub stack: gtk4::Stack,
+    pub terminal: Rc<PtyTerminalWidget>,
+    pub input_row: gtk4::Box,
+    pub entry: gtk4::Entry,
+    pub send_btn: gtk4::Button,
+    pub probing: Cell<bool>,
+    pub running: Cell<bool>,
+    pub has_checked: Cell<bool>,
+}
+
+fn staff_page_name(name: &str) -> String {
+    format!("staff:{name}")
+}
+
 pub struct DirectorWidgets {
     /// Full-width bottom pane: header, then terminal beside the inbox.
     pub expanded_pane: gtk4::Box,
@@ -23,8 +42,10 @@ pub struct DirectorWidgets {
     pub strip_btn: gtk4::Button,
     pub strip_state_label: gtk4::Label,
     pub strip_count_label: gtk4::Label,
+    pub tabs_box: gtk4::Box,
     pub tab_director_btn: gtk4::Button,
     pub tab_terminal_btn: gtk4::Button,
+    pub staff_tabs: RefCell<Vec<Rc<StaffPane>>>,
     pub driver_chip_btn: gtk4::MenuButton,
     pub driver_chip_label: gtk4::Label,
     pub fullscreen_btn: gtk4::Button,
@@ -106,6 +127,93 @@ pub fn director_fullscreen_button(fullscreen: bool) -> (&'static str, &'static s
 pub fn clamp_director_height(height: i32, available: i32) -> i32 {
     let max = (available - DIRECTOR_MIN_HEIGHT).max(DIRECTOR_MIN_HEIGHT);
     height.clamp(DIRECTOR_MIN_HEIGHT, max)
+}
+
+fn build_staff_pane(tokio: TokioHandle, name: &str) -> Rc<StaffPane> {
+    let button = gtk4::Button::builder()
+        .label(name.to_ascii_uppercase())
+        .valign(gtk4::Align::Fill)
+        .css_classes(["tab"])
+        .tooltip_text(format!("{name}'s terminal"))
+        .build();
+
+    let terminal = PtyTerminalWidget::new(tokio);
+    terminal.widget().add_css_class("pty-terminal-director");
+    terminal.widget().add_css_class("pty-terminal-staff");
+
+    let placeholder_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .spacing(8)
+        .margin_start(24)
+        .margin_end(24)
+        .build();
+    let placeholder_title = gtk4::Label::builder()
+        .label(format!("{} · NOT RUNNING", name.to_ascii_uppercase()))
+        .css_classes(["section-label-white"])
+        .build();
+    let placeholder_desc = gtk4::Label::builder()
+        .label("The staff agent isn't running. Start the director to attach here.")
+        .css_classes(["text-dim", "mono"])
+        .wrap(true)
+        .max_width_chars(60)
+        .justify(gtk4::Justification::Center)
+        .build();
+    placeholder_box.append(&placeholder_title);
+    placeholder_box.append(&placeholder_desc);
+
+    let stack = gtk4::Stack::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .build();
+    stack.add_named(terminal.widget(), Some("terminal"));
+    stack.add_named(&placeholder_box, Some("placeholder"));
+    stack.set_visible_child_name("placeholder");
+
+    let input_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .css_classes(["director-staff-input"])
+        .visible(false)
+        .build();
+    let entry = gtk4::Entry::builder()
+        .placeholder_text(format!("Message {name}…"))
+        .css_classes(["studio-entry"])
+        .hexpand(true)
+        .build();
+    let send_btn = gtk4::Button::builder()
+        .label("Send")
+        .css_classes(["studio-btn-primary"])
+        .build();
+    input_row.append(&entry);
+    input_row.append(&send_btn);
+
+    let page = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    page.append(&stack);
+    page.append(&input_row);
+
+    Rc::new(StaffPane {
+        name: name.to_string(),
+        button,
+        page,
+        stack,
+        terminal,
+        input_row,
+        entry,
+        send_btn,
+        probing: Cell::new(false),
+        running: Cell::new(false),
+        has_checked: Cell::new(false),
+    })
 }
 
 pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
@@ -413,8 +521,10 @@ pub fn build_director_pane(tokio: TokioHandle) -> DirectorWidgets {
         strip_btn,
         strip_state_label,
         strip_count_label,
+        tabs_box,
         tab_director_btn,
         tab_terminal_btn,
+        staff_tabs: RefCell::new(Vec::new()),
         driver_chip_btn,
         driver_chip_label,
         fullscreen_btn,
@@ -536,8 +646,96 @@ impl StudioWindow {
         match self.director.body_stack.visible_child_name().as_deref() {
             Some("terminal") => self.director.terminal.focus_deferred(),
             Some("shell") => self.director.shell.focus_deferred(),
+            Some(name) if name.starts_with("staff:") => {
+                let staff = name.strip_prefix("staff:").unwrap_or("");
+                let pane = self
+                    .director
+                    .staff_tabs
+                    .borrow()
+                    .iter()
+                    .find(|pane| pane.name == staff)
+                    .cloned();
+                if let Some(pane) = pane {
+                    pane.terminal.focus_deferred();
+                }
+            }
             _ => {}
         }
+    }
+
+    pub(super) fn reset_staff_tabs(self: &Rc<Self>) {
+        *self.staff_tabs_key.borrow_mut() = None;
+        *self.last_staff_probe.borrow_mut() = None;
+        for pane in self.director.staff_tabs.borrow().iter() {
+            pane.terminal.disconnect();
+        }
+    }
+
+    fn sync_staff_tabs(self: &Rc<Self>, board: Option<&Board>) {
+        let board_id = board.map(|b| b.id).unwrap_or(0);
+        let names: Vec<String> = board.map(|b| b.staff.clone()).unwrap_or_default();
+        let key = (board_id, names.clone());
+        if self.staff_tabs_key.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *self.staff_tabs_key.borrow_mut() = Some(key);
+
+        let old: Vec<Rc<StaffPane>> = {
+            let mut panes = self.director.staff_tabs.borrow_mut();
+            std::mem::take(&mut *panes)
+        };
+        for pane in old {
+            pane.terminal.disconnect();
+            self.director.tabs_box.remove(&pane.button);
+            self.director.body_stack.remove(&pane.page);
+        }
+        let reset_tab = matches!(
+            &self.state.borrow().director_tab,
+            DirectorTab::Staff(name) if !names.iter().any(|n| n == name)
+        );
+        if reset_tab {
+            self.state.borrow_mut().director_tab = DirectorTab::Director;
+        }
+
+        let mut panes = Vec::new();
+        for name in names {
+            let pane = build_staff_pane(self.tokio.clone(), &name);
+            {
+                let weak = Rc::downgrade(self);
+                let staff_name = name.clone();
+                pane.button.connect_clicked(move |_| {
+                    if let Some(s) = weak.upgrade() {
+                        s.set_director_tab(DirectorTab::Staff(staff_name.clone()));
+                    }
+                });
+            }
+            let send = {
+                let weak = Rc::downgrade(self);
+                let staff_name = name.clone();
+                let entry = pane.entry.clone();
+                move || {
+                    let text = entry.text().trim().to_string();
+                    if text.is_empty() {
+                        return;
+                    }
+                    entry.set_text("");
+                    if let Some(s) = weak.upgrade() {
+                        s.send_staff_message(staff_name.clone(), text);
+                    }
+                }
+            };
+            {
+                let f = send.clone();
+                pane.send_btn.connect_clicked(move |_| f());
+            }
+            pane.entry.connect_activate(move |_| send());
+            self.director.tabs_box.append(&pane.button);
+            self.director
+                .body_stack
+                .add_named(&pane.page, Some(&staff_page_name(&name)));
+            panes.push(pane);
+        }
+        *self.director.staff_tabs.borrow_mut() = panes;
     }
 
     pub(super) fn set_director_tab(self: &Rc<Self>, tab: DirectorTab) {
@@ -548,20 +746,30 @@ impl StudioWindow {
         }
     }
 
-    fn set_director_tab_active(&self, tab: DirectorTab) {
-        set_active(
-            &[
-                self.director.tab_director_btn.clone(),
-                self.director.tab_terminal_btn.clone(),
-            ],
-            Some(match tab {
-                DirectorTab::Director => 0,
-                DirectorTab::Terminal => 1,
-            }),
-        );
+    fn set_director_tab_active(&self, tab: &DirectorTab) {
+        let mut buttons = vec![
+            self.director.tab_director_btn.clone(),
+            self.director.tab_terminal_btn.clone(),
+        ];
+        let mut active = match tab {
+            DirectorTab::Director => Some(0),
+            DirectorTab::Terminal => Some(1),
+            DirectorTab::Staff(_) => None,
+        };
+        for (i, pane) in self.director.staff_tabs.borrow().iter().enumerate() {
+            buttons.push(pane.button.clone());
+            if let DirectorTab::Staff(name) = tab {
+                if name == &pane.name {
+                    active = Some(i + 2);
+                }
+            }
+        }
+        set_active(&buttons, active);
     }
 
     pub(super) fn render_director(self: &Rc<Self>) {
+        let board_pre = self.state.borrow().director_board.clone();
+        self.sync_staff_tabs(board_pre.as_ref());
         let (dir_board, status, inbox, base_url, has_selected_ticket, tab, folded) = {
             let st = self.state.borrow();
             (
@@ -570,7 +778,7 @@ impl StudioWindow {
                 st.inbox.clone(),
                 st.api.as_ref().map(|a| a.base_url().to_string()),
                 st.selected_ticket.is_some(),
-                st.director_tab,
+                st.director_tab.clone(),
                 st.director_folded,
             )
         };
@@ -781,7 +989,31 @@ impl StudioWindow {
             }
         }
 
-        self.set_director_tab_active(tab);
+        self.set_director_tab_active(&tab);
+
+        let probe_key = match &tab {
+            DirectorTab::Staff(name) => dir_board.as_ref().map(|b| (b.id, name.clone(), running)),
+            _ => None,
+        };
+        let probe_changed = self.last_staff_probe.borrow().as_ref() != probe_key.as_ref();
+        if probe_changed {
+            if let Some((_, name, _)) = &probe_key {
+                let pane = self
+                    .director
+                    .staff_tabs
+                    .borrow()
+                    .iter()
+                    .find(|pane| &pane.name == name)
+                    .cloned();
+                if let Some(pane) = pane {
+                    pane.has_checked.set(false);
+                    pane.probing.set(false);
+                    pane.running.set(false);
+                    pane.terminal.disconnect();
+                }
+            }
+            *self.last_staff_probe.borrow_mut() = probe_key;
+        }
 
         if !running {
             self.director.stopped_title.set_text(if paused {
@@ -834,6 +1066,60 @@ impl StudioWindow {
                     }
                 } else {
                     self.director.shell.disconnect();
+                    self.director.body_stack.set_visible_child_name("stopped");
+                }
+            }
+            DirectorTab::Staff(ref name) => {
+                self.director.terminal.disconnect();
+                self.director.shell.disconnect();
+                let panes: Vec<Rc<StaffPane>> = self.director.staff_tabs.borrow().clone();
+                for pane in &panes {
+                    if &pane.name != name {
+                        pane.terminal.disconnect();
+                    }
+                }
+                if let Some(pane) = panes.iter().find(|pane| &pane.name == name).cloned() {
+                    if !pane.has_checked.get() && !pane.probing.get() {
+                        if let Some(board) = dir_board.as_ref() {
+                            if base_url.is_some() {
+                                pane.probing.set(true);
+                                pane.stack.set_visible_child_name("placeholder");
+                                pane.input_row.set_visible(false);
+                                self.probe_staff(board.id, name.clone());
+                            } else {
+                                pane.has_checked.set(true);
+                                pane.running.set(false);
+                            }
+                        } else {
+                            pane.has_checked.set(true);
+                            pane.running.set(false);
+                        }
+                    }
+                    let page_name = staff_page_name(name);
+                    if pane.has_checked.get() && pane.running.get() {
+                        if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref())
+                        {
+                            let ws_path = staff_ws_path(board.id, name);
+                            let was_connected =
+                                pane.terminal.current_path().as_deref() == Some(ws_path.as_str());
+                            pane.terminal.connect(base, &ws_path);
+                            pane.stack.set_visible_child_name("terminal");
+                            pane.input_row.set_visible(true);
+                            if !was_connected && !has_selected_ticket && !folded {
+                                pane.terminal.focus_deferred();
+                            }
+                        } else {
+                            pane.terminal.disconnect();
+                            pane.stack.set_visible_child_name("placeholder");
+                            pane.input_row.set_visible(false);
+                        }
+                    } else {
+                        pane.terminal.disconnect();
+                        pane.stack.set_visible_child_name("placeholder");
+                        pane.input_row.set_visible(false);
+                    }
+                    self.director.body_stack.set_visible_child_name(&page_name);
+                } else {
                     self.director.body_stack.set_visible_child_name("stopped");
                 }
             }
@@ -947,6 +1233,79 @@ impl StudioWindow {
                 }
             }
             s.render_director();
+        });
+    }
+
+    fn probe_staff(self: &Rc<Self>, board_id: i64, name: String) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        let lookup_name = name.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.staff_screen(board_id, &name, 1).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if s.state.borrow().director_board.as_ref().map(|b| b.id) != Some(board_id) {
+                return;
+            }
+            let running = matches!(res, Ok(Ok(Some(_))));
+            let pane = s
+                .director
+                .staff_tabs
+                .borrow()
+                .iter()
+                .find(|pane| pane.name == lookup_name)
+                .cloned();
+            if let Some(pane) = pane {
+                pane.probing.set(false);
+                pane.running.set(running);
+                pane.has_checked.set(true);
+                if !running {
+                    pane.terminal.disconnect();
+                    pane.stack.set_visible_child_name("placeholder");
+                    pane.input_row.set_visible(false);
+                }
+            }
+            s.render_director();
+        });
+    }
+
+    pub(super) fn send_staff_message(self: &Rc<Self>, name: String, text: String) {
+        let (api, board_id) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            let Some(board) = st.director_board.as_ref() else {
+                return;
+            };
+            (api, board.id)
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        let lookup_name = name.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.send_staff(board_id, &name, &text).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            if !matches!(res, Ok(Ok(()))) {
+                let pane = s
+                    .director
+                    .staff_tabs
+                    .borrow()
+                    .iter()
+                    .find(|pane| pane.name == lookup_name)
+                    .cloned();
+                if let Some(pane) = pane {
+                    pane.has_checked.set(false);
+                    pane.probing.set(false);
+                    pane.running.set(false);
+                    pane.terminal.disconnect();
+                }
+                s.render_director();
+            }
         });
     }
 
