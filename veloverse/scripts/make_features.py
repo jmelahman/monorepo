@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import itertools
 
 import gltf_writer
+import rail_plan
 import road_network
 
 PLAN = os.environ.get("OC_PLAN", "/workspace/ue/world_gen/hub")
@@ -572,6 +573,15 @@ class Road:
                     )
                     for rb in json.load(f)
                 ]
+        # Route-lines-only KD-tree: the built/ridden road polylines, without the raw graph edges
+        # or extra edge duplicates that sit off-register in plan and z. Used by pch_coast's
+        # rail clearance test so a nearby raw graph edge cannot punch a hole in a guardrail run.
+        route_parts = [self.line[::2, :3]] + [
+            np.array(rv, dtype=float)[::2, :3]
+            for rv in r.get("routes", {}).values()
+            if len(rv) and np.array(rv, dtype=float).shape[1] >= 3
+        ]
+        self.route_tree = cKDTree(np.vstack(route_parts)[:, :2])
         # Build a dense (<= 2 m) road KD-tree covering every route AND every edge in hub/graph.json
         # so roadside rocks/walls and deck trees never intrude onto switchbacks or branch roads.
         parts = [self.line[::2, :3]] + [
@@ -606,6 +616,11 @@ class Road:
 
     def dist(self, x, y):
         d, _ = self.tree.query(np.column_stack([np.ravel(x), np.ravel(y)]))
+        return d.reshape(np.shape(x))
+
+    def dist_route(self, x, y):
+        """Distance to the built/ridden route lines only (no raw graph/extra edges)."""
+        d, _ = self.route_tree.query(np.column_stack([np.ravel(x), np.ravel(y)]))
         return d.reshape(np.shape(x))
 
 
@@ -2067,7 +2082,9 @@ def sea_cliffs(out, g, road, rng, taken):
 
 
 RAIL_OUT = 3.65  # m from road centre: past M_MS_Prop's 3.25 m road-clear fold, right on shoulder
-RAIL_FOLLOW = 1.5  # m: keep rail flush with the smooth road elevation & grade (no stair-stepping)
+RAIL_POST_X = 3.445  # m: local +X of the baked post in xb1icckdw guardrail panels
+RAIL_POST_EMBED = 0.25  # m a post extension reaches below the shoulder ground
+RAIL_POST_MIN_DROP = 0.03  # m: ignore terrain gaps smaller than this
 
 
 def _sidewalk_seg_mesh():
@@ -5607,6 +5624,14 @@ def city(out, g, rng, taken, road):
     )
 
 
+def _rail_post_ext_mesh():
+    """Steel post skirt under a guardrail panel's baked post (1 m tall, scaled in Z)."""
+    mesh = gltf_writer.Mesh()
+    steel = mesh.part("steel")
+    box(steel, (RAIL_POST_X * 100.0, 0.0, -50.0), (11.0, 11.0, 100.0))
+    return mesh
+
+
 def pch_coast(out, g, bio, road, rng, taken):
     """Dresses Harbour Isle's outer coastal road (outside the Chicago Lakefront section) like
     California State Route 1 / Big Sur: seamless photoscanned 4K Megascans W-beam guardrails
@@ -5622,24 +5647,36 @@ def pch_coast(out, g, bio, road, rng, taken):
     ms_boulder = ms("coast", "nordic_beach_boulder_venjcjyqx")
     has_turnout = _copy_harbour_kit(out, "pch_turnout_wall", None)
     has_sign = _copy_harbour_kit(out, "pch_route_sign", None)
+    out.gltf("pch_rail_post_ext", _rail_post_ext_mesh())
     # Walk the Grand Tour (covers both SW Big Sur peninsula and SE coastal bluffs) rather than
     # only the short harbour loop, keeping guardrails strictly on coastal/temperate cliff stretches.
     line = road.line
     n = len(line)
     hx, hy = bio.world["landmarks"]["harbour"]
     rails, turnouts, signs, cuts, boulders = 0, 0, 0, 0, 0
-    turnout_spots = []
-    sign_spots = []
-    cut_spots = []
-    pch_view_added = False
+
+    # 1. Deterministic station pre-pass: record every candidate's geometry and validity reason
+    # without touching rng (the scenery loop below keeps its exact rng call order).
+    stations = []
     for k in range(30, n - 30, 3):
         px, py, pz = float(line[k, 0]), float(line[k, 1]), float(line[k, 2])
+        st = {"k": k, "px": px, "py": py, "pz": pz, "hard": None, "soft": False}
         # Stay outside the Chicago Lakefront bay/trail zone and off snowy/alpine mountain passes
         if math.hypot(px - hx, py - hy) < 1550.0:
+            st["hard"] = "harbour"
+            stations.append(st)
             continue
         if str(bio.best(px, py)) not in ("meadow", "forest", "heath"):
+            st["hard"] = "biome"
+            stations.append(st)
             continue
-        if pz < 5.5 or float(g.at(g.inland, px, py)) > 135.0:
+        if pz < 5.5:
+            st["hard"] = "low"
+            stations.append(st)
+            continue
+        if float(g.at(g.inland, px, py)) > 135.0:
+            st["hard"] = "inland"
+            stations.append(st)
             continue
         tx = float(line[min(k + 3, n - 1), 0] - line[max(k - 3, 0), 0])
         ty = float(line[min(k + 3, n - 1), 1] - line[max(k - 3, 0), 1])
@@ -5650,124 +5687,191 @@ def pch_coast(out, g, bio, road, rng, taken):
         in_pos = float(g.at(g.inland, px + nx * 16.0, py + ny * 16.0))
         in_neg = float(g.at(g.inland, px - nx * 16.0, py - ny * 16.0))
         sea_side = 1.0 if in_pos < in_neg else -1.0
-        # The guardrail at the gravel shoulder's sea edge, 6.8 m out, short of make_world_level's
-        # cliff brink (CLIFF_IN 9.5 m); at 3.9 m it stood in the grass with no shoulder (v193).
-        # 5.4 m out (the user's QA, 1 Dec: "Guardrails should be mostly flat. Maybe need to move
-        # them closer to the road?"): on the shoulder's gravel by the lane, and at the road's own
-        # height and grade where the ground there is within RAIL_FOLLOW of it, so a run reads as
-        # one level line instead of stepping with the 7 m heightfield's bumps (up to 0.7 m).
         gx, gy = px + nx * sea_side * RAIL_OUT, py + ny * sea_side * RAIL_OUT
         gz = float(g.z(gx, gy))
-        if gz < 4.0 or float(road.dist(gx, gy)) < RAIL_OUT - 0.6:
+        dz = float(line[min(k + 3, n - 1), 2] - line[max(k - 3, 0), 2])
+        st.update(
+            tx=tx,
+            ty=ty,
+            norm_t=norm_t,
+            nx=nx,
+            ny=ny,
+            yaw=yaw,
+            sea_side=sea_side,
+            gx=gx,
+            gy=gy,
+            gz=gz,
+            road_pitch=math.degrees(math.atan2(dz, norm_t)),
+        )
+        if gz < 4.0:
+            st["hard"] = "ground"
+            stations.append(st)
             continue
-        on_road = abs(gz - (pz - 0.15)) < RAIL_FOLLOW
-        # High headland scenic turnout parapet wall + overlook bench every ~450 m (G6 Big Sur).
-        if (
-            has_turnout
-            and pz > 9.0
-            and len(turnout_spots) < 12
-            and not any(math.hypot(px - ox, py - oy) < 450.0 for ox, oy in turnout_spots)
-        ):
+        # Soft clearance uses only the built route lines; the legacy all-edges test is kept
+        # solely to keep existing cliffs/boulders/signs (and turnouts) on their old positions.
+        st["soft"] = bool(float(road.dist_route(gx, gy)) < RAIL_OUT - 0.6)
+        st["legacy_soft"] = bool(float(road.dist(gx, gy)) < RAIL_OUT - 0.6)
+        stations.append(st)
+
+    # 2. Turnouts in a deterministic pass (same conditions as before, no rng).
+    turnout_by_k = {}
+    turnout_spots = []
+    if has_turnout:
+        for st in stations:
+            if st["hard"] is not None or st.get("legacy_soft"):
+                continue
+            px, py, pz = st["px"], st["py"], st["pz"]
+            if pz <= 9.0 or len(turnout_spots) >= 12:
+                continue
+            if any(math.hypot(px - ox, py - oy) < 450.0 for ox, oy in turnout_spots):
+                continue
+            nx, ny, sea_side, yaw = st["nx"], st["ny"], st["sea_side"], st["yaw"]
             tx2, ty2 = px + nx * sea_side * 8.6, py + ny * sea_side * 8.6
             tz2 = float(g.z(tx2, ty2))
             if tz2 > 7.5 and float(road.dist(tx2, ty2)) > 7.6:
-                tyaw = yaw + (0.0 if sea_side < 0 else 180.0)
-                out.add(
-                    "PCHCoast",
-                    "pch_turnout_wall",
-                    tx2,
-                    ty2,
-                    tz2 - 0.10,
-                    tyaw,
-                    mark=(210, 195, 165),
-                )
-                # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean,
-                # flanked by Coast_Dunes weathered wooden coastal overlook fences.
-                utx, uty = tx / norm_t, ty / norm_t
-                bx2 = px + nx * sea_side * 7.4 + utx * 1.4
-                by2 = py + ny * sea_side * 7.4 + uty * 1.4
-                bz2 = float(g.z(bx2, by2))
-                if bz2 > 7.0 and float(road.dist(bx2, by2)) > 6.6:
-                    out.add(
-                        "PCHCoast", f"{EURO_PROPS}/SM_TP2_Bench", bx2, by2, bz2 - 0.02, tyaw, 1.0
-                    )
-                    rx2 = bx2 - utx * 2.2
-                    ry2 = by2 - uty * 2.2
-                    rz2 = float(g.z(rx2, ry2))
-                    if rz2 > 7.0:
-                        out.add(
-                            "PCHCoast",
-                            f"{EURO_PROPS}/SM_TP2_Trashcan",
-                            rx2,
-                            ry2,
-                            rz2 - 0.02,
-                            tyaw,
-                            1.0,
-                        )
-                for f_off in (-5.6, -2.2, 2.2, 5.6):
-                    fx2 = tx2 + utx * f_off
-                    fy2 = ty2 + uty * f_off
-                    fz2 = float(g.z(fx2, fy2))
-                    if fz2 > 7.0 and float(road.dist(fx2, fy2)) > 7.2:
-                        out.add(
-                            "PCHCoast",
-                            f"{COAST_FENCES}/SM_wooden_fence_A",
-                            fx2,
-                            fy2,
-                            fz2 - 0.06,
-                            yaw,
-                            1.0,
-                        )
-                # Wave 5: sun-bleached Coast_Dunes driftwood logs along coastal turnout edges.
-                for d_off in (-7.5, 7.5):
-                    dx2 = tx2 + utx * d_off
-                    dy2 = ty2 + uty * d_off
-                    dz2 = float(g.z(dx2, dy2))
-                    if dz2 > 5.0 and float(road.dist(dx2, dy2)) > 8.0:
-                        dw = f"{COAST_DETAILS}/SM_beach_driftwood_0{int(rng.integers(1, 7))}"
-                        out.add(
-                            "PCHCoast",
-                            dw,
-                            dx2,
-                            dy2,
-                            dz2 + 0.04,
-                            yaw + float(rng.uniform(-35.0, 35.0)),
-                            float(rng.uniform(0.85, 1.25)),
-                        )
+                st = dict(st, tx2=tx2, ty2=ty2, tz2=tz2)
+                turnout_by_k[st["k"]] = st
                 turnout_spots.append((px, py))
-                taken.append((tx2, ty2, 5.5))
-                turnouts += 1
-                if not pch_view_added:
-                    eye_k = max(0, k - 26)
-                    ex, ey, ez = line[eye_k]
-                    out.views.append(
-                        [
-                            "feat_pch_coast",
-                            [float(ex), float(ey), float(ez) + 1.8],
-                            [px + nx * sea_side * 12.0, py + ny * sea_side * 12.0, pz + 0.5],
-                        ]
-                    )
-                    pch_view_added = True
-                continue
-        # Seamless 4K Megascans W-beam guardrail every 3 m (3.45 m panels overlap cleanly),
-        # pitched to match the exact road grade so inclines flow smoothly without stair-stepping.
-        if not any(math.hypot(px - ox, py - oy) < 12.0 for ox, oy in turnout_spots):
-            dz = float(line[min(k + 3, n - 1), 2] - line[max(k - 3, 0), 2])
-            road_pitch = math.degrees(math.atan2(dz, norm_t))
-            rail_pitch = road_pitch if sea_side > 0 else -road_pitch
+    # Exclude the full 12 m band around every turnout from the rail plan.
+    for st in stations:
+        if st["hard"] is None and any(
+            math.hypot(st["px"] - ox, st["py"] - oy) < 12.0 for ox, oy in turnout_spots
+        ):
+            st["hard"] = "turnout"
+
+    # 3. Plan continuous runs: bridge short soft-only holes, never hard failures, drop <4 panels.
+    planned = [st for run in rail_plan.plan_rail_runs(stations) for st in run]
+
+    # 4. Emit guardrail panels in run order (deterministic; alternates the two kit meshes).
+    for st in planned:
+        pz, gx, gy = st["pz"], st["gx"], st["gy"]
+        rail_yaw = st["yaw"] + (0.0 if st["sea_side"] > 0 else 180.0)
+        rail_pitch = st["road_pitch"] if st["sea_side"] > 0 else -st["road_pitch"]
+        beam_z = rail_plan.rail_beam_z(pz)
+        out.add(
+            "PCHCoast",
+            ms_rails[rails % len(ms_rails)],
+            gx,
+            gy,
+            beam_z,
+            rail_yaw,
+            1.0,
+            rail_pitch,
+            0.0,
+            mark=(200, 210, 220),
+        )
+        rails += 1
+        # The beam stays on the road profile; extend its baked post down to the shoulder ground
+        # wherever the terrain falls away (bury naturally where the bank rises above the beam).
+        ux, uy = math.cos(math.radians(rail_yaw)), math.sin(math.radians(rail_yaw))
+        post_gz = float(g.z(gx + ux * RAIL_POST_X, gy + uy * RAIL_POST_X))
+        top_z = beam_z + math.sin(math.radians(rail_pitch)) * RAIL_POST_X
+        drop = top_z - post_gz
+        if drop > RAIL_POST_MIN_DROP:
+            cos_p = max(math.cos(math.radians(rail_pitch)), 0.2)
+            ext = (drop + RAIL_POST_EMBED) / cos_p
             out.add(
                 "PCHCoast",
-                ms_rails[rails % len(ms_rails)],
+                "pch_rail_post_ext",
                 gx,
                 gy,
-                (pz - 0.08 if on_road else gz) - 0.04,
-                yaw + (0.0 if sea_side > 0 else 180.0),
-                1.0,
+                beam_z,
+                rail_yaw,
+                (1.0, 1.0, ext),
                 rail_pitch,
                 0.0,
-                mark=(200, 210, 220),
             )
-            rails += 1
+
+    # 5. Scenery loop: turnouts, rock cuts, boulders and signs keep the original rng call order.
+    sign_spots = []
+    cut_spots = []
+    pch_view_added = False
+    for st in stations:
+        k = st["k"]
+        if st["hard"] not in (None, "turnout") or st.get("legacy_soft"):
+            continue
+        px, py, pz = st["px"], st["py"], st["pz"]
+        tx, ty, norm_t = st["tx"], st["ty"], st["norm_t"]
+        nx, ny, sea_side, yaw = st["nx"], st["ny"], st["sea_side"], st["yaw"]
+        # High headland scenic turnout parapet wall + overlook bench every ~450 m (G6 Big Sur).
+        if k in turnout_by_k:
+            ts = turnout_by_k[k]
+            tx2, ty2, tz2 = ts["tx2"], ts["ty2"], ts["tz2"]
+            tyaw = yaw + (0.0 if sea_side < 0 else 180.0)
+            out.add(
+                "PCHCoast",
+                "pch_turnout_wall",
+                tx2,
+                ty2,
+                tz2 - 0.10,
+                tyaw,
+                mark=(210, 195, 165),
+            )
+            # Scenic pullout bench + bin tucked inside the turnout wall facing the ocean,
+            # flanked by Coast_Dunes weathered wooden coastal overlook fences.
+            utx, uty = tx / norm_t, ty / norm_t
+            bx2 = px + nx * sea_side * 7.4 + utx * 1.4
+            by2 = py + ny * sea_side * 7.4 + uty * 1.4
+            bz2 = float(g.z(bx2, by2))
+            if bz2 > 7.0 and float(road.dist(bx2, by2)) > 6.6:
+                out.add("PCHCoast", f"{EURO_PROPS}/SM_TP2_Bench", bx2, by2, bz2 - 0.02, tyaw, 1.0)
+                rx2 = bx2 - utx * 2.2
+                ry2 = by2 - uty * 2.2
+                rz2 = float(g.z(rx2, ry2))
+                if rz2 > 7.0:
+                    out.add(
+                        "PCHCoast",
+                        f"{EURO_PROPS}/SM_TP2_Trashcan",
+                        rx2,
+                        ry2,
+                        rz2 - 0.02,
+                        tyaw,
+                        1.0,
+                    )
+            for f_off in (-5.6, -2.2, 2.2, 5.6):
+                fx2 = tx2 + utx * f_off
+                fy2 = ty2 + uty * f_off
+                fz2 = float(g.z(fx2, fy2))
+                if fz2 > 7.0 and float(road.dist(fx2, fy2)) > 7.2:
+                    out.add(
+                        "PCHCoast",
+                        f"{COAST_FENCES}/SM_wooden_fence_A",
+                        fx2,
+                        fy2,
+                        fz2 - 0.06,
+                        yaw,
+                        1.0,
+                    )
+            # Wave 5: sun-bleached Coast_Dunes driftwood logs along coastal turnout edges.
+            for d_off in (-7.5, 7.5):
+                dx2 = tx2 + utx * d_off
+                dy2 = ty2 + uty * d_off
+                dz2 = float(g.z(dx2, dy2))
+                if dz2 > 5.0 and float(road.dist(dx2, dy2)) > 8.0:
+                    dw = f"{COAST_DETAILS}/SM_beach_driftwood_0{int(rng.integers(1, 7))}"
+                    out.add(
+                        "PCHCoast",
+                        dw,
+                        dx2,
+                        dy2,
+                        dz2 + 0.04,
+                        yaw + float(rng.uniform(-35.0, 35.0)),
+                        float(rng.uniform(0.85, 1.25)),
+                    )
+            taken.append((tx2, ty2, 5.5))
+            turnouts += 1
+            if not pch_view_added:
+                eye_k = max(0, k - 26)
+                ex, ey, ez = line[eye_k]
+                out.views.append(
+                    [
+                        "feat_pch_coast",
+                        [float(ex), float(ey), float(ez) + 1.8],
+                        [px + nx * sea_side * 12.0, py + ny * sea_side * 12.0, pz + 0.5],
+                    ]
+                )
+                pch_view_added = True
+            continue
         # Inland Big Sur rock-cut cliffs: only embed 1-sided cliff slabs into genuinely steep
         # high banks (slope > 0.35, rise > 3.5 m) so their backs are 100% buried in the earth.
         if k % 15 == 0 and not any(math.hypot(px - cx, py - cy) < 18.0 for cx, cy in cut_spots):
