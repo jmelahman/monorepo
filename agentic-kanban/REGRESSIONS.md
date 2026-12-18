@@ -538,3 +538,11 @@ Jobs on different resources can finish out of submission order. Pruning by ID
 can delete a long-running job and its log as soon as it finishes. Use the
 finish time for retention. Even then, more completions can evict the job
 before a waiter wakes. Wait and Cancel must read the entry they captured.
+
+### Auto-review send-backs count as rounds
+
+Insights counts ticket notes by their leading round and verdict. A successful
+send-back needs its own note even though only the final round emits
+`session.finished`. A failed send uses the final error path once. Take findings
+from the verdict onward before truncating, since reviewer progress can fill
+the whole note. Use the same commit for the diff and the recorded SHA.

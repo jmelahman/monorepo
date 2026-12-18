@@ -290,6 +290,20 @@ printf 'LGTM\nlooks good\n'
 	}
 }
 
+func checkReviewCounts(t *testing.T, a *autoBoard, want api.InsightsQuality) {
+	t.Helper()
+	resp := a.e.get(fmt.Sprintf("/api/insights?board_id=%d", a.board.ID))
+	defer resp.Body.Close()
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Insights %+v, ticket notes %+v", got.QualityLoop, autoReviewNotes(t, a))
+	if got.QualityLoop != want {
+		t.Fatalf("quality = %+v, want %+v", got.QualityLoop, want)
+	}
+}
+
 func TestAutoReviewChangesThenLGTM(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
 	a := newAutoReviewBoard(t, rec)
@@ -304,6 +318,7 @@ echo "$n" > `+shellQuote(reviewCount)+`
 cat >> `+shellQuote(reviewInput)+`
 printf '\n---\n' >> `+shellQuote(reviewInput)+`
 if [ "$n" -eq 1 ]; then
+  printf 'preamble %1500s\n' x
   printf 'CHANGES NEEDED\n- fix the bug in foo.go\n'
 else
   printf 'LGTM\nfixed and verified\n'
@@ -314,6 +329,7 @@ fi
 	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
 	startWorkerAgent(t, a, sess, workerInput)
 	a.commitOn(t, sess.BranchName)
+	first := gitOut(t, a.e.repoPath, "rev-parse", sess.BranchName)
 	a.activity(t, sess, "finished")
 
 	waitFor(t, 5*time.Second, "findings fed back to worker", func() bool {
@@ -329,6 +345,13 @@ fi
 	a.want(t, "Doing")
 
 	a.activity(t, sess, "working")
+	findings := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): CHANGES NEEDED")
+	if !strings.Contains(findings, first) || !strings.Contains(findings, "fix the bug in foo.go") || strings.Contains(findings, "preamble") {
+		t.Fatalf("round 1 note = %q", findings)
+	}
+	tree := gitOut(t, a.e.repoPath, "rev-parse", first+"^{tree}")
+	second := gitOut(t, a.e.repoPath, "commit-tree", tree, "-p", first, "-m", "fix")
+	mustGit(t, a.e.repoPath, "update-ref", "refs/heads/"+sess.BranchName, second, first)
 	a.activity(t, sess, "finished")
 
 	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(rec.Notices()) == 1 })
@@ -338,7 +361,8 @@ fi
 		t.Fatalf("director notice = %q, want %q", notice, prefix)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 2): LGTM")
-	if note == "" || !strings.Contains(note, "fixed and verified") {
+	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 2, AutoReviewChangesNeeded: 1, AutoReviewLGTM: 1, AutoReviewMaxRound: 2})
+	if !strings.Contains(note, second) || !strings.Contains(note, "fixed and verified") {
 		t.Fatalf("round 2 note = %q", note)
 	}
 	a.want(t, "Review")
@@ -361,6 +385,7 @@ n=0
 if [ -f `+shellQuote(reviewCount)+` ]; then n=$(cat `+shellQuote(reviewCount)+`); fi
 n=$((n+1))
 echo "$n" > `+shellQuote(reviewCount)+`
+printf 'preamble %1500s\n' x
 printf 'CHANGES NEEDED\n- still broken\n'
 `)
 
@@ -388,7 +413,8 @@ printf 'CHANGES NEEDED\n- still broken\n'
 		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 2): CHANGES NEEDED")
-	if note == "" || !strings.Contains(note, "still broken") {
+	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 2, AutoReviewChangesNeeded: 2, AutoReviewMaxRound: 2})
+	if strings.Contains(note, "preamble") || !strings.Contains(note, "still broken") {
 		t.Fatalf("max-rounds note = %q", note)
 	}
 	a.want(t, "Review")
@@ -636,7 +662,8 @@ printf 'LGTM\nlate verdict\n'
 		t.Fatalf("director notice = %q, want %q", notice, want)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): error")
-	if !strings.Contains(note, want) {
+	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 1, AutoReviewErrors: 1, AutoReviewMaxRound: 1})
+	if !strings.Contains(note, gitOut(t, a.e.repoPath, "rev-parse", sess.BranchName)) || !strings.Contains(note, want) {
 		t.Fatalf("auto-review note = %q, want %q", note, want)
 	}
 }

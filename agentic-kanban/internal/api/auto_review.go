@@ -48,7 +48,6 @@ type autoReviewRun struct {
 	maxRounds int
 	reviewer  string
 	timeout   time.Duration
-	branch    string
 	head      string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -176,7 +175,6 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 		maxRounds: settings.MaxRounds,
 		reviewer:  settings.Reviewer,
 		timeout:   settings.Timeout,
-		branch:    sess.BranchName,
 		head:      head,
 		ctx:       runCtx,
 		cancel:    cancel,
@@ -326,7 +324,7 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		return
 	}
 	if run.round < run.maxRounds {
-		h.autoReviewSendBack(run, output)
+		h.autoReviewSendBack(run, detail)
 		return
 	}
 	h.finishAutoReview(run, autoReviewChangesOutcome(run, detail))
@@ -360,6 +358,8 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 		run.cancel()
 	}
 	ctx := context.Background()
+	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
+	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output).noteText)
 	h.publishSessionUpdated(ctx, run.sessionID)
 }
 
@@ -382,6 +382,11 @@ func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome 
 }
 
 func autoReviewChangesOutcome(run *autoReviewRun, detail string) autoReviewOutcome {
+	// The note supplies its own verdict. Keep inline findings and all following lines.
+	first, following, _ := strings.Cut(detail, "\n")
+	if inline, ok := matchVerdictPrefix(cleanVerdictLine(first), "changes needed"); ok {
+		detail = inline + " " + following
+	}
 	detail = compactOneLine(detail, 0)
 	note := fmt.Sprintf("Auto-review (round %d): CHANGES NEEDED", run.round)
 	if detail != "" {
@@ -446,7 +451,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 
 	ctx := context.Background()
 	if out.noteText != "" {
-		h.addAutoReviewNote(ctx, run.boardID, run.slug, out.noteText)
+		h.addAutoReviewNote(ctx, run, out.noteText)
 	}
 	if sess, err := h.store.GetSession(ctx, run.sessionID); err == nil {
 		h.autoMoveToReview(ctx, sess)
@@ -477,7 +482,11 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 
 // addAutoReviewNote records the outcome on the ticket's board file, where
 // people and the final director sign-off can see it.
-func (h *handlers) addAutoReviewNote(ctx context.Context, boardID int64, slug, text string) {
+func (h *handlers) addAutoReviewNote(ctx context.Context, run *autoReviewRun, text string) {
+	boardID, slug := run.boardID, run.slug
+	if run.head != "" {
+		text += " (reviewed " + run.head + ")"
+	}
 	if strings.TrimSpace(text) == "" {
 		return
 	}
@@ -531,24 +540,24 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 	if base == "" {
 		return "", errors.New("board has no base branch for auto-review diff")
 	}
-	branch := strings.TrimSpace(run.branch)
-	if branch == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(base, "-") {
-		return "", fmt.Errorf("invalid review refs %q...%q", base, branch)
+	head := run.head
+	if head == "" || strings.HasPrefix(head, "-") || strings.HasPrefix(base, "-") {
+		return "", fmt.Errorf("invalid review refs %q...%q", base, head)
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", paths.RepoPath, "diff", base+"..."+branch, "--")
+	cmd := exec.CommandContext(ctx, "git", "-C", paths.RepoPath, "diff", base+"..."+head, "--")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
-			return "", fmt.Errorf("git diff %s...%s: %w: %s", base, branch, err, msg)
+			return "", fmt.Errorf("git diff %s...%s: %w: %s", base, head, err, msg)
 		}
-		return "", fmt.Errorf("git diff %s...%s: %w", base, branch, err)
+		return "", fmt.Errorf("git diff %s...%s: %w", base, head, err)
 	}
 	diff := stdout.String()
 	if strings.TrimSpace(diff) == "" {
-		return "", fmt.Errorf("empty diff between %s and %s", base, branch)
+		return "", fmt.Errorf("empty diff between %s and %s", base, head)
 	}
 	if len(diff) > 500_000 {
 		diff = diff[:500_000] + "\n... (diff truncated)\n"
@@ -584,7 +593,7 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 	fmt.Fprintf(&p, "Read the ticket body, notes, and git diff below. Do not modify any files.\n\n")
 	fmt.Fprintf(&p, "Ticket body:\n%s\n\nTicket notes:\n%s\n\n", body, notesText)
 	fmt.Fprintf(&p, "Respond with a structured verdict on the first line: either `LGTM` if the changes are correct and ready, or `CHANGES NEEDED` followed by concrete, actionable findings.\n\n")
-	fmt.Fprintf(&p, "Diff (git diff %s...%s):\n%s\n", base, branch, diff)
+	fmt.Fprintf(&p, "Diff (git diff %s...%s):\n%s\n", base, head, diff)
 	return p.String(), nil
 }
 
@@ -676,7 +685,7 @@ func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
 			continue
 		}
 		if _, matched := matchVerdictPrefix(line, "changes needed"); matched {
-			return "changes", strings.TrimSpace(output), true
+			return "changes", strings.TrimSpace(strings.Join(lines[i:], "\n")), true
 		}
 		if rest, matched := matchVerdictPrefix(line, "lgtm"); matched {
 			rest = strings.TrimSpace(rest)
