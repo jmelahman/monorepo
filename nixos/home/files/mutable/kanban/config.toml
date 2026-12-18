@@ -40,5 +40,8 @@ default_strategy = 'squash'
 [plans]
 dir = './plans'
 
+[server]
+allowed_hosts = ['amber.snapper-pride.ts.net']
+
 [sync]
 allow_merge = false
