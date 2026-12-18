@@ -37,6 +37,15 @@ func TestAgyRunCommandPromptIsPromptBlocked(t *testing.T) {
 	}
 }
 
+func TestCodexApprovalPromptIsPromptBlocked(t *testing.T) {
+	screen := []byte("Would you like to run the following command?\r\n$ rm -rf node_modules\r\n\r\n" +
+		"1. Yes, proceed (y)\r\n2. Yes, and don't ask again for commands that start with `rm` (p)\r\n" +
+		"3. No, and tell Codex what to do differently (esc)\r\n\r\nPress enter to confirm or esc to cancel\r\n")
+	if !permissionPromptShown(screen) {
+		t.Fatalf("permissionPromptShown = false for Codex approval dialog; tail: %q", screenTailLines(screen))
+	}
+}
+
 func TestPermissionPromptShownIgnoresAnsweredPrompt(t *testing.T) {
 	// The prompt was answered and agy is back at its input: the dialog's text
 	// is still in the scrollback, but the ready footer is the screen's end.

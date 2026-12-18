@@ -219,7 +219,7 @@ A value that matches no board, or more than one, is an error, and commands don't
 
 `[harness].codex_model` picks the model Codex workers run. When it is unset or empty, kanban passes no `--model` flag and Codex uses the default from your `~/.codex/config.toml`. See [Codex workers](/guide/codex).
 
-`[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`, `codex`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. When unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
+`[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. The flake's `.#agents` package does not pin Codex yet: to run Codex workers with `bin_dir` set, put a `codex` binary in that directory alongside the pinned three. When `bin_dir` is unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
 
 ## Sync and merge
 

@@ -159,13 +159,15 @@ func (m *Manager) Recover(ctx context.Context) int {
 			continue
 		}
 		m.sbMu.Lock()
-		if _, exists := m.sandboxes[sess.ID]; !exists {
+		sb := m.sandboxes[sess.ID]
+		if sb == nil {
 			board, _ := m.boardForSession(ctx, sess)
 			paths := ResolvePaths(board, sess)
 			// See REGRESSIONS.md: "Process sites recompute the session's workspace folder".
 			projectRoot := sess.WorkspaceDir()
 			spec := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
-			m.sandboxes[sess.ID] = &sandbox.Sandbox{ID: meta.SandboxID, Spec: spec}
+			sb = &sandbox.Sandbox{ID: meta.SandboxID, Spec: spec}
+			m.sandboxes[sess.ID] = sb
 		}
 		m.sbMu.Unlock()
 
@@ -178,6 +180,8 @@ func (m *Manager) Recover(ctx context.Context) int {
 			replay,
 			cols,
 			rows,
+			sb.Spec.Env,
+			sess.WorkspaceDir(),
 		)
 		log.Printf("session %d: recovered %s pty (pid %d)", meta.SessionID, meta.Kind, client.Pid())
 		recovered++

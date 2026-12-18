@@ -36,13 +36,20 @@ func ForSession(sessionHarness, repoPath string) Harness {
 }
 
 // ModelFor returns the configured model for harnessID from the merged user
-// and project config. Empty means the harness uses its own default (for Codex,
-// no --model flag at all, so ~/.codex/config.toml decides).
+// and repo-root config. Empty means the harness uses its own default (for
+// Codex, no --model flag at all, so ~/.codex/config.toml decides).
 func ModelFor(repoPath, harnessID string) string {
+	return ModelForFrom(repoPath, "", harnessID)
+}
+
+// ModelForFrom is ModelFor with a monorepo subproject directory layered
+// between the repo root and the user config, matching how sessions read
+// [sandbox] from the board's checkout.
+func ModelForFrom(repoPath, projectPath, harnessID string) string {
 	if harnessID != "codex" {
 		return ""
 	}
-	f := kanbantoml.Load(repoPath)
+	f := kanbantoml.LoadFrom(repoPath, projectPath)
 	if f.Harness != nil && f.Harness.CodexModel != nil {
 		return strings.TrimSpace(*f.Harness.CodexModel)
 	}

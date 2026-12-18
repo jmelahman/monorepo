@@ -186,6 +186,15 @@ var promptBlockedPatterns = []string{
 	"requesting permission for",
 	"run this command?",
 	"yes, and always allow",
+	// Codex CLI approval menu: "Yes, proceed (y)", "Yes, and don't ask again
+	// for commands that..." under a "Press enter to confirm or esc to cancel"
+	// footer. --ask-for-approval never keeps it away, so this is a backstop.
+	// See https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/approval_overlay.rs
+	"yes, proceed",
+	"and don't ask again",
+	"no, and tell codex",
+	"would you like to run the following command?",
+	"press enter to confirm or esc to cancel",
 	"do you want to proceed",
 	"allow once",
 	"allow always",

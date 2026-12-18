@@ -1730,16 +1730,19 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 // agent, resuming its last conversation where it can. cmd[0] is resolved
 // against KANBAN_AGENTS_BIN (or [agents].bin_dir) when set, else PATH.
 func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, []string, error) {
-	repoPath := ""
+	repoPath, projectPath := "", ""
 	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
 		repoPath = board.RepoPath
+		if dir, err := session.NormalizeProjectDir(board.ProjectDir); err == nil && dir != "" && repoPath != "" {
+			projectPath = filepath.Join(repoPath, filepath.FromSlash(dir))
+		}
 	}
 	resolved := harness.ForSession(sess.Harness, repoPath)
 	cmd, err := harness.ResolveCommand(resolved.PTYCommand)
 	if err != nil {
 		return "", nil, err
 	}
-	cmd = resolved.CommandWithModel(cmd, harness.ModelFor(repoPath, resolved.ID))
+	cmd = resolved.CommandWithModel(cmd, harness.ModelForFrom(repoPath, projectPath, resolved.ID))
 	// Resume the prior Claude Code conversation when we have its UUID. The
 	// SessionStart hook in .claude/settings.local.json captures the UUID on
 	// every launch, so this preserves the conversation across container

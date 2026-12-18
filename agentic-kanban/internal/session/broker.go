@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
@@ -162,6 +163,9 @@ type brokerSet struct {
 	// onPermission hears about permission prompts on agents' screens; see
 	// watchPermission. Nil when nothing is listening.
 	onPermission PermissionNotifier
+	// onActivity hears rollout-derived turn activity from Codex agents; see
+	// watchCodexRollout. Nil when nothing is listening.
+	onActivity ActivityNotifier
 }
 
 func newBrokerSet() *brokerSet {
@@ -195,6 +199,17 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		replay []byte
 		err    error
 	)
+	onActivity := s.onActivity
+	var (
+		codexHome   string
+		codexBefore map[string]bool
+		codexSince  time.Time
+	)
+	if kind == "agent" && harnessID == "codex" && onActivity != nil {
+		codexHome = harness.CodexHome(sb.Spec.Env)
+		codexBefore = harness.CodexRollouts(codexHome)
+		codexSince = time.Now().Add(-2 * time.Second)
+	}
 	if ptyDir != "" && sessionID > 0 {
 		cmdArgv, cmdDir, cmdEnv := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
 		proc, replay, err = ptyhold.Start(ptyDir, ptyhold.StartOptions{
@@ -245,13 +260,16 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
+	if kind == "agent" && harnessID == "codex" && onActivity != nil {
+		go b.watchCodexRollout(onActivity, codexHome, codexBefore, codexSince, workDir)
+	}
 	return b, nil
 }
 
 // attachExisting registers an already-running PTY (recovered from a detached
 // holder after a server restart) into the broker set and starts pumping its
 // output.
-func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint) *sessionPTY {
+func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint, env map[string]string, workDir string) *sessionPTY {
 	s.mu.Lock()
 	if b, ok := s.perSess[key]; ok {
 		s.mu.Unlock()
@@ -283,10 +301,19 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 	}
 	s.perSess[key] = b
 	onPermission := s.onPermission
+	onActivity := s.onActivity
 	s.mu.Unlock()
 	go b.readLoop()
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
+	}
+	if key.kind == "agent" && harnessID == "codex" && onActivity != nil {
+		codexHome := harness.CodexHome(env)
+		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
+			go b.watchCodexRolloutFrom(onActivity, path, offset, codexHome, nil, time.Time{}, workDir)
+		} else {
+			go b.watchCodexRollout(onActivity, codexHome, nil, time.Now().Add(-2*time.Second), workDir)
+		}
 	}
 	return b
 }

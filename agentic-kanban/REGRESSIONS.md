@@ -466,6 +466,19 @@ is internal and kept out of the published `docs/` site.
   through `internal/vtscreen` at the PTY's tracked size (`AgentScreenSize`).
   Initialize and recover that size (120x40 default) rather than assuming zero.
 
+### Codex's rollout JSONL schema varies across releases
+
+- The server watches `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` for turn
+  activity because Codex has no lifecycle hooks kanban wires. Only `event_msg`
+  `task_started` and `task_complete` are stable enough to read; keep the parser
+  limited to those and treat `task_complete.last_agent_message` as a
+  best-effort summary. Don't parse response items or agent/user message
+  records: their shape changes between Codex releases.
+- A missing rollout file must degrade quietly: the watcher reports nothing and
+  terminal-output recency plus the screen permission-prompt watcher remain the
+  fallback. The watcher must also be restarted for recovered detached Codex
+  PTYs after a server restart, starting at the existing rollout's end.
+
 ### Codex's own Linux sandbox nests inside kanban bwrap
 
 - Codex CLI on Linux runs model commands through its own bubblewrap + seccomp

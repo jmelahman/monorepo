@@ -422,6 +422,18 @@ func lastNonEmptyLine(s string) string {
 	return ""
 }
 
+// reportAgentActivity applies turn activity observed by the server itself
+// (Codex's rollout watcher) through the same path as harness hooks and the
+// OpenCode plugin: working/finished updates the session, emits events, wakes
+// the director, and runs auto-review.
+func (h *handlers) reportAgentActivity(id int64, state, summary string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := h.applySessionActivity(ctx, id, sessionActivityReq{State: state, Summary: summary}); err != nil {
+		log.Printf("session %d: report agent activity %q: %v", id, state, err)
+	}
+}
+
 // reportPermissionPrompt is the session manager's PermissionNotifier: it
 // reports a worker whose screen shows a permission prompt (and which has no
 // hook for it, like agy) as waiting, and as working again once the prompt

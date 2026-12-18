@@ -108,6 +108,28 @@ func TestCodexModelForConfig(t *testing.T) {
 	if got := ModelFor(repo, "opencode"); got != "" {
 		t.Errorf("ModelFor(opencode) = %q, want empty", got)
 	}
+
+	// A monorepo subproject layer overrides the repo-root model, while the
+	// user file still wins over both.
+	sub := filepath.Join(repo, "services", "api")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, ".kanban.toml"), []byte("[harness]\ncodex_model = \"subproject-model\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := ModelForFrom(repo, sub, "codex"); got != "subproject-model" {
+		t.Errorf("subproject codex model = %q, want subproject-model", got)
+	}
+	if err := os.WriteFile(cfg, []byte("[harness]\ncodex_model = \"user-model\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ModelForFrom(repo, sub, "codex"); got != "user-model" {
+		t.Errorf("user beats subproject codex model = %q, want user-model", got)
+	}
 }
 
 func TestProbeAllInIncludesCodexWithFakeBinary(t *testing.T) {

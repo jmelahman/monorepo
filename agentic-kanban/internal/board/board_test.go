@@ -109,6 +109,7 @@ func TestDirectorStaffValidation(t *testing.T) {
 		staffCase{"missing brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ".board/nope.md"}}, validRoot},
 		staffCase{"brief file is a directory", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ".board"}}, validRoot},
 		staffCase{"unknown harness", []StaffAgent{{Name: "scout", Harness: "not-a-harness", BriefFile: ".board/scout.md"}}, validRoot},
+		staffCase{"worker-only harness", []StaffAgent{{Name: "scout", Harness: "codex", BriefFile: ".board/scout.md"}}, validRoot},
 		staffCase{"empty brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: ""}}, validRoot},
 		staffCase{"absolute brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: filepath.Join(validRoot, ".board/scout.md")}}, validRoot},
 		staffCase{"escaping brief file", []StaffAgent{{Name: "scout", Harness: "claude", BriefFile: "../outside.md"}}, validRoot},

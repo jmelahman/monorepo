@@ -32,6 +32,11 @@ import (
 // Dir is the board's folder under a project root.
 const Dir = ".board"
 
+// staffHarnesses are the harnesses a board's long-running staff agent can
+// run on. Codex is a worker harness only for now, like other known harnesses
+// that lack a staff command plan.
+var staffHarnesses = []string{"claude", "agy", "opencode"}
+
 // Version is the file format the package reads and writes.
 const Version = 1
 
@@ -503,6 +508,9 @@ func validateStaff(root string, staff []StaffAgent) error {
 		seen[s.Name] = true
 		if s.Harness == "" || !harness.IsKnown(s.Harness) {
 			return fmt.Errorf("director staff %q has unknown harness %q", s.Name, s.Harness)
+		}
+		if !slices.Contains(staffHarnesses, s.Harness) {
+			return fmt.Errorf("director staff %q harness %q is not supported for staff agents (use %s)", s.Name, s.Harness, strings.Join(staffHarnesses, ", "))
 		}
 		if strings.TrimSpace(s.BriefFile) == "" {
 			return fmt.Errorf("director staff %q has empty brief_file", s.Name)

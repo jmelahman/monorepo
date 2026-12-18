@@ -1033,7 +1033,9 @@ pub fn worker_groups_from_workers(
 }
 
 /// The three harnesses always shown in the native header status widget, in
-/// display order.
+/// display order. Codex is intentionally omitted until it has a local plan
+/// usage reader and icon; it still appears in the usage pane's harness list
+/// and running-worker groups.
 pub const HEADER_HARNESS_IDS: [&str; 3] = ["claude", "agy", "opencode"];
 
 /// One harness's header ring: which icon to draw, how full the ring is, whether

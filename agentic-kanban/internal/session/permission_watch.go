@@ -23,6 +23,19 @@ func (m *Manager) SetPermissionNotifier(fn PermissionNotifier) {
 	m.brokers.mu.Unlock()
 }
 
+// ActivityNotifier reports turn lifecycle states ("working", "finished") from
+// a harness the server observes itself because the CLI has no hooks wired.
+type ActivityNotifier func(sessionID int64, state, summary string)
+
+// SetActivityNotifier registers fn to hear rollout-derived turn activity from
+// harnesses that need a server-side watcher (currently Codex). Call it before
+// sessions start.
+func (m *Manager) SetActivityNotifier(fn ActivityNotifier) {
+	m.brokers.mu.Lock()
+	m.brokers.onActivity = fn
+	m.brokers.mu.Unlock()
+}
+
 // watchesPermission reports whether an agent PTY of harnessID gets a
 // permission watcher.
 func watchesPermission(kind, harnessID string) bool {
