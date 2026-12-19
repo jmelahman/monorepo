@@ -29,3 +29,6 @@ Change all three constants in the same commit:
 - `API_VERSION` in `native/linux/src/api/version.rs`
 
 `TestAPIVersion_ClientsMatch` in `go test ./internal/api` fails until the three agree.
+
+Version 7 adds `GET /api/sessions/{id}/worker-models` and the model comparisons in
+`GET /api/insights`. It also includes the Progress screenshot deletion API from version 6.
