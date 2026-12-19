@@ -8,6 +8,7 @@ mod insights;
 mod labs;
 mod overview;
 mod progress;
+mod progress_compare;
 mod report_load;
 mod research;
 mod terminal_prefs;
@@ -44,7 +45,9 @@ use insights::{
 };
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
-use progress::{build_progress_page, ProgressPairKey, ProgressSidebarKey, ProgressWidgets};
+use progress::{
+    build_progress_page, ProgressPairKey, ProgressSidebarKey, ProgressStripKey, ProgressWidgets,
+};
 use report_load::{Generation, Load};
 use research::{build_research_page, HandoffDraft, ResearchWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -547,7 +550,7 @@ pub struct StudioWindow {
     last_rendered_ticket_diff: RefCell<Option<TicketDiffKey>>,
     last_rendered_ticket_tasks: RefCell<Option<TicketTasksKey>>,
     updating_progress_scrubber: RefCell<bool>,
-    last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
+    last_rendered_progress_thumbs: RefCell<Option<ProgressStripKey>>,
     last_rendered_progress_pairs: RefCell<Option<Vec<ProgressPairKey>>>,
     last_rendered_progress_sidebar: RefCell<Option<ProgressSidebarKey>>,
     last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
@@ -2494,6 +2497,7 @@ impl StudioWindow {
         }
 
         // Progress scrubber and Prev/Next buttons
+        self.wire_progress_compare();
         {
             let weak = Rc::downgrade(self);
             self.progress.scrubber.connect_value_changed(move |sc| {
@@ -2881,6 +2885,7 @@ impl StudioWindow {
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
         *self.last_rendered_progress_pairs.borrow_mut() = None;
         *self.last_rendered_progress_sidebar.borrow_mut() = None;
+        self.progress.compare_cache.borrow_mut().clear();
         *self.last_rendered_insights.borrow_mut() = None;
         *self.last_rendered_research_list.borrow_mut() = None;
         *self.last_rendered_research_doc.borrow_mut() = None;

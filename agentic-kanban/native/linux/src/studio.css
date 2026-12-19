@@ -1088,6 +1088,41 @@ separator {
   background-color: #0b0b0b;
 }
 
+.progress-thumb-a {
+  border-color: #a1a1aa;
+  color: #ffffff;
+}
+
+.progress-mode-btn:checked,
+.progress-mode-btn:checked:hover {
+  color: #000000;
+  background-color: @studio_accent;
+  border-color: @studio_accent;
+}
+
+.progress-compare-tag {
+  font-size: 12px;
+  color: #e4e4e7;
+  background-color: rgba(0, 0, 0, 0.72);
+  padding: 2px 8px;
+}
+
+.progress-compare-badge {
+  font-size: 11px;
+  color: #000000;
+  background-color: @studio_accent;
+  padding: 0 5px;
+}
+
+.progress-compare-badge-a {
+  background-color: #a1a1aa;
+}
+
+.progress-hint {
+  font-size: 11px;
+  margin-top: 8px;
+}
+
 .progress-thumb-label {
   font-size: 14px;
   padding: 6px 8px;
