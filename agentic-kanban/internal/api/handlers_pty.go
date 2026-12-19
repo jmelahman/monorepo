@@ -1,0 +1,147 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"path/filepath"
+	"strings"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/session"
+)
+
+// PTY
+
+func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	sess, err := h.store.GetSession(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	if h.refuseAgentRunOnUntriaged(w, r, sess.TicketID) {
+		return
+	}
+	// ?attach=existing joins the agent only if one is already running:
+	// attaching otherwise launches it, and a client that only opened the
+	// ticket must not start an agent. See REGRESSIONS.md: "Opening a ticket
+	// starts its agent".
+	if r.URL.Query().Get("attach") == "existing" && !h.sessions.AgentRunning(sess.ID) {
+		h.httpError(w, errors.New("no agent is running for this session"), http.StatusConflict)
+		return
+	}
+	if h.paused() && !h.sessions.AgentRunning(sess.ID) {
+		h.httpError(w, director.ErrPaused, http.StatusConflict)
+		return
+	}
+	harnessID, cmd, err := h.agentCommand(r.Context(), sess)
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
+		h.reconcileAfterAttach(r.Context(), sess)
+	}
+}
+
+// boardProjectPath returns the monorepo subproject directory for b, or "".
+func boardProjectPath(b *db.Board) string {
+	if b == nil || b.RepoPath == "" {
+		return ""
+	}
+	dir, err := session.NormalizeProjectDir(b.ProjectDir)
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(b.RepoPath, filepath.FromSlash(dir))
+}
+
+// agentCommand returns the session's harness and the argv that starts its
+// agent, resuming its last conversation where it can. cmd[0] is resolved
+// against KANBAN_AGENTS_BIN (or [agents].bin_dir) when set, else PATH.
+func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, []string, error) {
+	repoPath, projectPath := "", ""
+	if board, err := h.boardForSession(ctx, sess); err == nil && board != nil {
+		repoPath = board.RepoPath
+		projectPath = boardProjectPath(board)
+	}
+	resolved := harness.ForSession(sess.Harness, repoPath)
+	cmd, err := harness.ResolveCommand(resolved.PTYCommand)
+	if err != nil {
+		return "", nil, err
+	}
+	model := strings.TrimSpace(sess.Model)
+	if model == "" {
+		model = harness.ModelForFrom(repoPath, projectPath, resolved.ID)
+	}
+	cmd = resolved.CommandWithModel(cmd, model)
+	// Resume the prior Claude Code conversation when we have its UUID. The
+	// SessionStart hook in .claude/settings.local.json captures the UUID on
+	// every launch, so this preserves the conversation across container
+	// restarts. Other harnesses don't have an equivalent flag, so this is
+	// gated on the resolved harness ID.
+	//
+	// SessionStart fires the moment `claude` boots — before any prompt is
+	// submitted and before claude flushes a transcript file. If the user
+	// restarts the container in that window, the DB holds a UUID that has
+	// no matching `~/.claude/projects/*/<uuid>.jsonl`, and `claude --resume`
+	// bombs out with "No conversation found with session ID". Verify the
+	// transcript exists on disk before resuming; clear the dead UUID so the
+	// UI stops advertising it and the next launch starts cleanly.
+	if resolved.ID == "claude" && sess.ClaudeSessionID != "" {
+		state := h.sessions.SessionSandboxState(ctx, sess)
+		if claudeTranscriptExists(state.Home, state.Env, sess.ClaudeSessionID) {
+			cmd = append(append([]string(nil), cmd...), "--resume", sess.ClaudeSessionID)
+		} else {
+			if err := h.store.UpdateClaudeSessionID(ctx, sess.ID, ""); err != nil {
+				log.Printf("clear stale claude_session_id for session %d: %v", sess.ID, err)
+			} else {
+				h.publishSessionUpdated(ctx, sess.ID)
+			}
+		}
+	}
+	return resolved.ID, cmd, nil
+}
+
+// reconcileAfterAttach runs when attaching to a session's container failed.
+// The usual cause is a container that died while the row still claims a live
+// session; Reconcile flips such rows to stopped, and the board is told so its
+// cards stop advertising a session that isn't there.
+func (h *handlers) reconcileAfterAttach(ctx context.Context, sess *db.Session) {
+	fresh, err := h.sessions.Reconcile(ctx, sess)
+	if err != nil {
+		log.Printf("reconcile session %d after attach failure: %v", sess.ID, err)
+		return
+	}
+	if fresh.Status != sess.Status {
+		h.publishSessionUpdated(ctx, sess.ID)
+	}
+}
+
+// claudeTranscriptExists reports whether Claude Code has a persisted JSONL
+// transcript for the given session UUID on the host's `~/.claude/projects/`
+// tree (bind-mounted into the container by ClaudeConfigMounts). The
+// project subdirectory name encodes the cwd Claude saw at launch, which
+// from inside the session container is just `/workspace` — but rather
+// than couple to that encoding, glob across all project directories
+// since the UUID is unique. Returns false on any I/O error so callers
+// fall back to launching `claude` fresh.
+func claudeTranscriptExists(stateHome string, env map[string]string, uuid string) bool {
+	return harness.ClaudeTranscriptFor(stateHome, env, uuid) != ""
+}
+
+func (h *handlers) wsShell(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	sess, err := h.store.GetSession(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	if err := h.sessions.AttachShell(r.Context(), sess, w, r, sess.WorkspaceDir()); err != nil {
+		h.reconcileAfterAttach(r.Context(), sess)
+	}
+}

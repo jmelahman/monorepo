@@ -1,0 +1,440 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/slug"
+)
+
+// Boards
+
+type createBoardReq struct {
+	Name           string `json:"name"`
+	RepoPath       string `json:"repo_path"`
+	MountPath      string `json:"mount_path"`
+	ProjectDir     string `json:"project_dir"`
+	WorktreeRoot   string `json:"worktree_root"`
+	BaseBranch     string `json:"base_branch"`
+	BranchPrefix   string `json:"branch_prefix"`
+	GitAuthorName  string `json:"git_author_name"`
+	GitAuthorEmail string `json:"git_author_email"`
+}
+
+func (h *handlers) listBoards(w http.ResponseWriter, r *http.Request) {
+	boards, err := h.store.ListBoards(r.Context())
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	for i := range boards {
+		h.decorateBoard(&boards[i])
+	}
+	writeJSON(w, 200, boards)
+}
+
+// boardStaffNames returns the names of the board's configured director.staff
+// agents from its .board/board.json, or an empty list when it has none (or
+// keeps no board files).
+func boardStaffNames(b *db.Board) []string {
+	names := []string{}
+	root := filesync.Root(b)
+	if root == "" {
+		return names
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return names
+	}
+	fb, err := fs.Board()
+	if err != nil || fb.Director == nil {
+		return names
+	}
+	for _, staff := range fb.Director.Staff {
+		names = append(names, staff.Name)
+	}
+	return names
+}
+
+func (h *handlers) decorateBoard(b *db.Board) *db.Board {
+	b.Staff = boardStaffNames(b)
+	return b
+}
+
+func (h *handlers) createBoard(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[createBoardReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.RepoPath = strings.TrimSpace(req.RepoPath)
+	req.MountPath = strings.TrimSpace(req.MountPath)
+	if req.Name == "" {
+		h.httpError(w, errors.New("name required"), 400)
+		return
+	}
+	if req.RepoPath == "" && req.MountPath == "" {
+		h.httpError(w, errors.New("at least one of repo_path or mount_path required"), 400)
+		return
+	}
+	projectDir, err := session.ValidateProjectDir(req.ProjectDir, req.RepoPath, req.MountPath)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if req.BaseBranch == "" && req.RepoPath != "" {
+		if b, err := git.DefaultBranch(req.RepoPath); err == nil {
+			req.BaseBranch = strings.TrimSpace(b)
+		}
+	}
+	if req.BaseBranch == "" {
+		req.BaseBranch = "main"
+	}
+	if req.WorktreeRoot == "" && req.RepoPath != "" {
+		req.WorktreeRoot = filepath.Join(h.config.WorktreesDir(), slug.Make(req.Name, "x"))
+	}
+	board := &db.Board{
+		Name:           req.Name,
+		Slug:           slug.Make(req.Name, "x"),
+		RepoPath:       req.RepoPath,
+		MountPath:      req.MountPath,
+		ProjectDir:     projectDir,
+		WorktreeRoot:   req.WorktreeRoot,
+		BaseBranch:     req.BaseBranch,
+		BranchPrefix:   strings.TrimSpace(req.BranchPrefix),
+		GitAuthorName:  strings.TrimSpace(req.GitAuthorName),
+		GitAuthorEmail: strings.TrimSpace(req.GitAuthorEmail),
+	}
+	if err := h.store.CreateBoard(r.Context(), board); err != nil {
+		if db.IsUniqueViolation(err) {
+			h.httpError(w, fmt.Errorf("a board named %q already exists", req.Name), http.StatusConflict)
+			return
+		}
+		h.httpError(w, err, 500)
+		return
+	}
+	h.insightsCache.invalidate()
+	writeJSON(w, 201, h.decorateBoard(board))
+}
+
+type updateBoardReq struct {
+	Name           *string `json:"name"`
+	RepoPath       *string `json:"repo_path"`
+	MountPath      *string `json:"mount_path"`
+	ProjectDir     *string `json:"project_dir"`
+	WorktreeRoot   *string `json:"worktree_root"`
+	BaseBranch     *string `json:"base_branch"`
+	BranchPrefix   *string `json:"branch_prefix"`
+	GitAuthorName  *string `json:"git_author_name"`
+	GitAuthorEmail *string `json:"git_author_email"`
+}
+
+func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	board, err := h.store.GetBoard(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	oldRoot := filesync.Root(board)
+	req, err := decodeBody[updateBoardReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" {
+			h.httpError(w, errors.New("name cannot be empty"), 400)
+			return
+		}
+		board.Name = name
+	}
+	if req.RepoPath != nil {
+		board.RepoPath = strings.TrimSpace(*req.RepoPath)
+	}
+	if req.MountPath != nil {
+		board.MountPath = strings.TrimSpace(*req.MountPath)
+	}
+	if board.RepoPath == "" && board.MountPath == "" {
+		h.httpError(w, errors.New("at least one of repo_path or mount_path required"), 400)
+		return
+	}
+	if req.ProjectDir != nil {
+		board.ProjectDir = strings.TrimSpace(*req.ProjectDir)
+	}
+	// Re-validate on every update, not just when project_dir itself changes:
+	// setting mount_path on a board that already has a project_dir is the
+	// same invalid pair arrived at from the other side.
+	projectDir, err := session.ValidateProjectDir(board.ProjectDir, board.RepoPath, board.MountPath)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	board.ProjectDir = projectDir
+	if req.WorktreeRoot != nil {
+		board.WorktreeRoot = strings.TrimSpace(*req.WorktreeRoot)
+	}
+	if req.BaseBranch != nil {
+		base := strings.TrimSpace(*req.BaseBranch)
+		if base == "" {
+			h.httpError(w, errors.New("base_branch cannot be empty"), 400)
+			return
+		}
+		board.BaseBranch = base
+	}
+	if req.BranchPrefix != nil {
+		board.BranchPrefix = strings.TrimSpace(*req.BranchPrefix)
+	}
+	if req.GitAuthorName != nil {
+		board.GitAuthorName = strings.TrimSpace(*req.GitAuthorName)
+	}
+	if req.GitAuthorEmail != nil {
+		board.GitAuthorEmail = strings.TrimSpace(*req.GitAuthorEmail)
+	}
+	if err := h.store.UpdateBoard(r.Context(), board); err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	if filesync.Root(board) != oldRoot && h.reboard != nil {
+		if err := h.reboard(r.Context(), board); err != nil {
+			log.Printf("update board %d: reboard: %v", id, err)
+		}
+	}
+	h.insightsCache.invalidate()
+	writeJSON(w, 200, h.decorateBoard(board))
+}
+
+type moveBoardReq struct {
+	Position int `json:"position"`
+}
+
+func (h *handlers) moveBoard(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	req, err := decodeBody[moveBoardReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if err := h.store.MoveBoard(r.Context(), id, req.Position); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			h.httpError(w, err, 404)
+			return
+		}
+		h.httpError(w, err, 500)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	board, err := h.store.GetBoard(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	// Stop the watcher and wait for any in-flight sync before the DB row
+	// disappears, so a queued sync can't hit FK errors against a deleted
+	// board. Re-adopt the root if a later step fails.
+	if h.forgetBoard != nil {
+		if err := h.forgetBoard(r.Context(), id); err != nil {
+			log.Printf("delete board %d: forget in filesync: %v", id, err)
+		}
+	}
+	readopt := func() {
+		if h.reboard != nil {
+			if err := h.reboard(r.Context(), board); err != nil {
+				log.Printf("delete board %d: re-adopt after failed delete: %v", id, err)
+			}
+		}
+	}
+	sessions, err := h.store.ListSessionsByBoard(r.Context(), id)
+	if err != nil {
+		readopt()
+		h.httpError(w, err, 500)
+		return
+	}
+	for _, sess := range sessions {
+		h.cancelDeferredFinishForStop(sess.ID)
+		if err := h.sessions.Destroy(r.Context(), sess.ID); err != nil {
+			log.Printf("delete board %d: destroy session %d: %v", id, sess.ID, err)
+		}
+	}
+	if err := h.store.DeleteBoard(r.Context(), id); err != nil {
+		readopt()
+		h.httpError(w, err, 500)
+		return
+	}
+	h.insightsCache.invalidate()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) getBoard(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	board, err := h.store.GetBoard(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	writeJSON(w, 200, h.decorateBoard(board))
+}
+
+// Board env vars — write-only secrets injected into session containers at
+// launch. Responses carry key names only; values never leave the server.
+
+// envKeyRe matches POSIX-style environment variable names.
+var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// reservedEnvPrefix guards the system-injected KANBAN_* variables
+// (KANBAN_SESSION_ID, KANBAN_API_URL) from being shadowed by board vars.
+const reservedEnvPrefix = "KANBAN_"
+
+type boardEnvResp struct {
+	Keys []string `json:"keys"`
+}
+
+type patchBoardEnvReq struct {
+	Set   map[string]string `json:"set"`
+	Unset []string          `json:"unset"`
+}
+
+func (h *handlers) listBoardEnv(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	if _, err := h.store.GetBoard(r.Context(), id); err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	keys, err := h.store.ListBoardEnvVarKeys(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, boardEnvResp{Keys: keys})
+}
+
+func (h *handlers) patchBoardEnv(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	if _, err := h.store.GetBoard(r.Context(), id); err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	req, err := decodeBody[patchBoardEnvReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if len(req.Set) == 0 && len(req.Unset) == 0 {
+		h.httpError(w, errors.New("nothing to set or unset"), 400)
+		return
+	}
+	for key := range req.Set {
+		if err := validateEnvKey(key); err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
+	}
+	for _, key := range req.Unset {
+		if err := validateEnvKey(key); err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
+	}
+	for key, value := range req.Set {
+		if err := h.store.SetBoardEnvVar(r.Context(), id, key, value); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
+	}
+	for _, key := range req.Unset {
+		if err := h.store.DeleteBoardEnvVar(r.Context(), id, key); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
+	}
+	keys, err := h.store.ListBoardEnvVarKeys(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, boardEnvResp{Keys: keys})
+}
+
+func validateEnvKey(key string) error {
+	if !envKeyRe.MatchString(key) {
+		return fmt.Errorf("invalid env var key %q", key)
+	}
+	if strings.HasPrefix(strings.ToUpper(key), reservedEnvPrefix) {
+		return fmt.Errorf("key %q is reserved (%s prefix)", key, reservedEnvPrefix)
+	}
+	return nil
+}
+
+type boardStateResp struct {
+	Board    *db.Board    `json:"board"`
+	Columns  []db.Column  `json:"columns"`
+	Tickets  []db.Ticket  `json:"tickets"`
+	Sessions []db.Session `json:"sessions"`
+	// DefaultHarness is the harness a session with no harness of its own
+	// runs: the user/project default for the board's repo.
+	DefaultHarness string      `json:"default_harness"`
+	MergeConfig    MergeConfig `json:"merge_config"`
+	SyncConfig     SyncConfig  `json:"sync_config"`
+}
+
+func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	board, err := h.store.GetBoard(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	cols, err := h.store.ListColumns(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	tickets, err := h.store.ListTickets(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	h.sortTicketsForBoard(board, cols, tickets)
+	sessions, err := h.store.ListSessionsByBoard(r.Context(), id)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	// Decorate tickets from the raw session rows, before the response overlay
+	// rewrites their status/activity: sessionNotExited distinguishes stopped and
+	// errored sessions by raw status and must not see a review overlay there.
+	h.decorateTicketsWithSessions(tickets, sessions)
+	if h.sessions != nil {
+		for i := range sessions {
+			sessions[i].Status = h.sessionViewStatus(&sessions[i])
+			sessions[i].Activity = h.sessionActivityInfo(&sessions[i]).State
+		}
+	}
+	h.decorateBoard(board)
+	writeJSON(w, 200, boardStateResp{
+		Board:          board,
+		Columns:        cols,
+		Tickets:        tickets,
+		Sessions:       sessions,
+		DefaultHarness: harness.Resolve(board.RepoPath).ID,
+		MergeConfig:    loadMergeConfig(board.RepoPath),
+		SyncConfig:     loadSyncConfig(board.RepoPath),
+	})
+}
