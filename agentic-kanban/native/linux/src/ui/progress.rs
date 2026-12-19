@@ -1,7 +1,7 @@
 use crate::api::{attachment_path, ProgressStill};
 use crate::protocol::project_boards_for;
 use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
-use crate::ui::{ProgressThumbKey, StudioWindow, TopView};
+use crate::ui::{ImageCacheEntry, ProgressThumbKey, StudioWindow, TopView, IMAGE_MISSING};
 use gtk4::prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -686,8 +686,22 @@ fn sidebar_row(
         .build()
 }
 
+/// Drops stills whose attachment the server answered is missing. The server
+/// already leaves out stills whose file is gone; this covers one removed after
+/// the list was fetched.
+pub(super) fn drop_missing_stills(
+    stills: Vec<BoardProgressStill>,
+    is_missing: impl Fn(&str) -> bool,
+) -> Vec<BoardProgressStill> {
+    stills
+        .into_iter()
+        .filter(|s| !is_missing(&attachment_path(s.board_id, &s.still.slug, s.still.index)))
+        .collect()
+}
+
 impl StudioWindow {
-    /// Returns all progress stills visible under the current project filter.
+    /// Returns all progress stills visible under the current project filter,
+    /// leaving out any whose file the server reported missing.
     pub(super) fn visible_progress_stills(&self) -> Vec<BoardProgressStill> {
         let st = self.state.borrow();
         let projects = project_boards_for(&st.boards, st.director_board.as_ref());
@@ -707,7 +721,17 @@ impl StudioWindow {
                 }
             }
         }
-        out
+        drop(st);
+        let cache = self.image_cache.borrow();
+        drop_missing_stills(out, |path| {
+            matches!(
+                cache.get(path),
+                Some(ImageCacheEntry::Failed {
+                    message: IMAGE_MISSING,
+                    ..
+                })
+            )
+        })
     }
 
     /// Opens one camera large, at its latest version.
@@ -1100,6 +1124,15 @@ mod tests {
         assert_eq!(groups[0].items.len(), 2);
         assert_eq!(groups[1].key, "harbour overlook");
         assert_eq!(groups[1].items.len(), 1);
+    }
+
+    #[test]
+    fn drops_stills_whose_file_is_missing() {
+        let a = sample_still(1, "a", "Coast", "v1");
+        let b = sample_still(1, "b", "Coast", "v2");
+        let gone = attachment_path(1, "a", 0);
+        let kept = drop_missing_stills(vec![a, b.clone()], |p| p == gone);
+        assert_eq!(kept, vec![b]);
     }
 
     #[test]

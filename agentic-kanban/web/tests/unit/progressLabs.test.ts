@@ -3,7 +3,9 @@ import type { ProgressStill } from "@/api/client";
 import {
   formatShortDate,
   groupByCaption,
+  stillKey,
   versionLabel,
+  visibleStills,
   type BoardProgressStill,
 } from "@/components/ProgressView";
 import { defaultValues, findBaselineForLab, formatParamNumber } from "@/components/LabsView";
@@ -26,6 +28,15 @@ function boardStill(boardId: number, overrides: Partial<ProgressStill> = {}): Bo
 }
 
 describe("Progress helpers", () => {
+  test("hides stills whose image failed to load", () => {
+    const a = boardStill(1, { slug: "a", index: 0 });
+    const b = boardStill(1, { slug: "b", index: 1 });
+    const none = new Set<string>();
+    expect(visibleStills([a, b], none)).toEqual([a, b]);
+    expect(visibleStills([a, b], new Set([stillKey(a)]))).toEqual([b]);
+    expect(groupByCaption(visibleStills([a], new Set([stillKey(a)])))).toEqual([]);
+  });
+
   test("groups stills across boards by caption, case-insensitively, skipping blanks", () => {
     const items = [
       boardStill(1, { slug: "a", caption: "Coast descent", group: "v1" }),

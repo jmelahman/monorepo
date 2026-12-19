@@ -144,6 +144,10 @@ pub(super) fn close_ticket_state(
     changed
 }
 
+/// The placeholder for an attachment whose file the server no longer has
+/// (HTTP 404). Progress leaves such stills out instead of showing it.
+pub(super) const IMAGE_MISSING: &str = "File missing";
+
 #[derive(Clone)]
 pub(super) enum ImageCacheEntry {
     Loaded(gdk::Texture),
@@ -3452,11 +3456,22 @@ impl StudioWindow {
                         },
                     }
                 }
+                Ok(Err(e)) if e.starts_with("HTTP 404") => ImageCacheEntry::Failed {
+                    message: IMAGE_MISSING,
+                    failed_at: Instant::now(),
+                },
                 _ => ImageCacheEntry::Failed {
                     message: "Image unavailable",
                     failed_at: Instant::now(),
                 },
             };
+            let missing = matches!(
+                entry,
+                ImageCacheEntry::Failed {
+                    message: IMAGE_MISSING,
+                    ..
+                }
+            );
 
             s.image_cache
                 .borrow_mut()
@@ -3487,6 +3502,12 @@ impl StudioWindow {
                         }
                     }
                 }
+            }
+            // A progress still whose file is gone drops out of the timeline
+            // rather than showing a broken tile.
+            // See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+            if missing {
+                s.render_progress_page();
             }
         });
     }

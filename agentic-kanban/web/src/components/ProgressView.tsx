@@ -66,6 +66,21 @@ export function groupByCaption(stills: BoardProgressStill[]): CaptionGroup[] {
   return [...map.values()];
 }
 
+export function stillKey(item: BoardProgressStill): string {
+  return `${item.boardId}-${item.still.slug}-${item.still.index}-${item.still.added}`;
+}
+
+// visibleStills drops stills whose image failed to load. The server already
+// leaves out stills whose file is gone; this covers one removed after the list
+// was fetched, so the timeline never shows a broken tile.
+export function visibleStills(
+  stills: BoardProgressStill[],
+  broken: ReadonlySet<string>,
+): BoardProgressStill[] {
+  if (broken.size === 0) return stills;
+  return stills.filter((item) => !broken.has(stillKey(item)));
+}
+
 export function ProgressView({
   stills,
   currentSlug,
@@ -73,7 +88,13 @@ export function ProgressView({
   stills: BoardProgressStill[];
   currentSlug?: string;
 }) {
-  const groups = useMemo(() => groupByCaption(stills), [stills]);
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const markBroken = (item: BoardProgressStill) => {
+    const key = stillKey(item);
+    setBroken((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
+  };
+  const shown = useMemo(() => visibleStills(stills, broken), [stills, broken]);
+  const groups = useMemo(() => groupByCaption(shown), [shown]);
   const [chosenKey, setChosenKey] = useState<string | null>(null);
   const [selectedVersionIdx, setSelectedVersionIdx] = useState<number | null>(null);
 
@@ -151,6 +172,7 @@ export function ProgressView({
           <img
             src={attachmentUrl(chosen.boardId, chosen.still.slug, chosen.still.index)}
             alt={`${chosen.still.caption} (${chosenName})`}
+            onError={() => markBroken(chosen)}
             className="h-full w-full object-cover"
           />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
@@ -219,7 +241,7 @@ export function ProgressView({
           const vName = versionLabel(item.still, idx);
           return (
             <button
-              key={`${item.boardId}-${item.still.slug}-${item.still.index}-${item.still.added}`}
+              key={stillKey(item)}
               type="button"
               onClick={() => selectVersion(idx)}
               title={`${vName} — ${item.still.title}`}
@@ -235,6 +257,7 @@ export function ProgressView({
                   src={attachmentUrl(item.boardId, item.still.slug, item.still.index)}
                   alt={`${item.still.caption} (${vName})`}
                   loading="lazy"
+                  onError={() => markBroken(item)}
                   className="h-full w-full object-cover"
                 />
               </div>
