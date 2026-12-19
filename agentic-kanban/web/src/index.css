@@ -367,3 +367,28 @@ body {
     animation: none;
   }
 }
+
+/* Shared harness colors: ticket assignee badges and sidebar tags use these
+   harness-specific classes instead of per-context colors. */
+:root {
+  --harness-claude: #fb923c;
+  --harness-agy: #60a5fa;
+  --harness-codex: #4ade80;
+  --harness-opencode: #c0c0c0;
+}
+
+.harness-claude {
+  color: var(--harness-claude);
+}
+
+.harness-agy {
+  color: var(--harness-agy);
+}
+
+.harness-codex {
+  color: var(--harness-codex);
+}
+
+.harness-opencode {
+  color: var(--harness-opencode);
+}

@@ -1583,3 +1583,26 @@ scale.studio-scale value {
   background-color: transparent;
   background-image: none;
 }
+
+/* Shared harness colors: usage rings and ticket assignee tags use these
+   harness-specific classes instead of per-context hex values. */
+@define-color harness_claude #fb923c;
+@define-color harness_agy #60a5fa;
+@define-color harness_codex #4ade80;
+@define-color harness_opencode #c0c0c0;
+
+.harness-claude {
+  color: @harness_claude;
+}
+
+.harness-agy {
+  color: @harness_agy;
+}
+
+.harness-codex {
+  color: @harness_codex;
+}
+
+.harness-opencode {
+  color: @harness_opencode;
+}

@@ -108,9 +108,10 @@ describe("ticketStatusTag", () => {
     expect(
       ticketStatusTag("Doing", false, { status: "idle", activity: "", harness: "claude" }),
     ).toEqual({
-      label: "● claude",
+      label: "claude",
       tone: "session",
       tooltip: "Harness: claude",
+      harness: "claude",
     });
     expect(ticketStatusTag("Doing", false, { status: "idle", activity: "" })?.label).toBe("● idle");
 

@@ -63,6 +63,7 @@ export type SidebarFlag = {
   label: string;
   tone: SidebarFlagTone;
   tooltip?: string;
+  harness?: string;
 };
 
 // ticketStatusTag computes the colored mono status flag shown at the right edge
@@ -123,11 +124,18 @@ export function ticketStatusTag(
         case "error":
           return { label: "● error", tone: "stalled", tooltip: harnessTip };
         case "idle":
-          return {
-            label: harness ? `● ${harness}` : "● idle",
-            tone: "session",
-            tooltip: harnessTip,
-          };
+          return harness
+            ? {
+                label: harness,
+                tone: "session",
+                tooltip: harnessTip,
+                harness,
+              }
+            : {
+                label: "● idle",
+                tone: "session",
+                tooltip: harnessTip,
+              };
       }
     }
   }

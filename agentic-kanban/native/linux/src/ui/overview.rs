@@ -1,4 +1,5 @@
 use crate::api::{Board, Column, Session, Ticket};
+use crate::harness;
 use crate::protocol::{project_boards_for, project_label};
 use crate::ui::{
     clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
@@ -21,6 +22,7 @@ pub struct StatusTag {
     pub label: String,
     pub css_class: &'static str,
     pub tooltip: Option<String>,
+    pub harness: Option<String>,
 }
 
 /// Overview column priority matching `Studio.dc.html`: most actionable columns
@@ -60,6 +62,7 @@ pub fn ticket_status_tag(
             label: "waiting on you".to_string(),
             css_class: "ticket-flag-waiting",
             tooltip: Some("Needs your answer".to_string()),
+            harness: None,
         });
     }
 
@@ -70,6 +73,7 @@ pub fn ticket_status_tag(
                 label: "● working".to_string(),
                 css_class: "ticket-flag-working",
                 tooltip: harness_tip,
+                harness: None,
             }),
             "reviewing" => Some(StatusTag {
                 label: "● reviewing".to_string(),
@@ -79,6 +83,7 @@ pub fn ticket_status_tag(
                         .map(|h| format!("Auto-review in progress ({h})"))
                         .unwrap_or_else(|| "Auto-review in progress".to_string()),
                 ),
+                harness: None,
             }),
             "prompt-blocked" => Some(StatusTag {
                 label: "● blocked".to_string(),
@@ -88,6 +93,7 @@ pub fn ticket_status_tag(
                         .map(|h| format!("Permission prompt blocked ({h})"))
                         .unwrap_or_else(|| "Permission prompt blocked".to_string()),
                 ),
+                harness: None,
             }),
             "waiting-for-input" => Some(StatusTag {
                 label: "● waiting".to_string(),
@@ -97,17 +103,20 @@ pub fn ticket_status_tag(
                         .map(|h| format!("Waiting for input ({h})"))
                         .unwrap_or_else(|| "Waiting for input".to_string()),
                 ),
+                harness: None,
             }),
             "exited" if sess.status != "stopped" => Some(StatusTag {
                 label: "● exited".to_string(),
                 css_class: "ticket-flag-stalled",
                 tooltip: harness_tip,
+                harness: None,
             }),
             "" => match sess.status.as_str() {
                 "working" => Some(StatusTag {
                     label: "● working".to_string(),
                     css_class: "ticket-flag-working",
                     tooltip: harness_tip,
+                    harness: None,
                 }),
                 "reviewing" => Some(StatusTag {
                     label: "● reviewing".to_string(),
@@ -117,28 +126,33 @@ pub fn ticket_status_tag(
                             .map(|h| format!("Auto-review in progress ({h})"))
                             .unwrap_or_else(|| "Auto-review in progress".to_string()),
                     ),
+                    harness: None,
                 }),
                 "starting" => Some(StatusTag {
                     label: "● starting".to_string(),
                     css_class: "ticket-flag-working",
                     tooltip: harness_tip,
+                    harness: None,
                 }),
                 "awaiting_perm" => Some(StatusTag {
                     label: "● blocked".to_string(),
                     css_class: "ticket-flag-stalled",
                     tooltip: Some("Waiting for permission".to_string()),
+                    harness: None,
                 }),
                 "error" => Some(StatusTag {
                     label: "● error".to_string(),
                     css_class: "ticket-flag-stalled",
                     tooltip: harness_tip,
+                    harness: None,
                 }),
                 "idle" => Some(StatusTag {
                     label: harness
-                        .map(|h| format!("● {h}"))
+                        .map(str::to_string)
                         .unwrap_or_else(|| "● idle".to_string()),
                     css_class: "ticket-flag-session",
                     tooltip: harness_tip,
+                    harness: harness.map(str::to_string),
                 }),
                 _ => None,
             },
@@ -154,11 +168,13 @@ pub fn ticket_status_tag(
             label: "review".to_string(),
             css_class: "ticket-flag-review",
             tooltip: None,
+            harness: None,
         }),
         "blocked" => Some(StatusTag {
             label: "blocked".to_string(),
             css_class: "ticket-flag-stalled",
             tooltip: None,
+            harness: None,
         }),
         _ => None,
     }
@@ -438,7 +454,8 @@ impl StudioWindow {
                             title: ticket.title.clone(),
                             badge_label: tag.as_ref().map(|t| t.label.clone()),
                             badge_class: tag.as_ref().map(|t| t.css_class),
-                            badge_tooltip: tag.and_then(|t| t.tooltip),
+                            badge_tooltip: tag.as_ref().and_then(|t| t.tooltip.clone()),
+                            badge_harness: tag.as_ref().and_then(|t| t.harness.clone()),
                             selected: is_selected,
                         });
                     }
@@ -512,12 +529,18 @@ impl StudioWindow {
                     if let (Some(label), Some(css_class)) =
                         (ticket.badge_label.as_deref(), ticket.badge_class)
                     {
-                        let badge = gtk4::Label::builder()
-                            .label(label)
-                            .css_classes([css_class])
-                            .halign(gtk4::Align::End)
-                            .hexpand(false)
-                            .build();
+                        let badge: gtk4::Widget = match ticket.badge_harness.as_deref() {
+                            Some(harness) => {
+                                harness::harness_badge(harness, label, 12, &[css_class]).upcast()
+                            }
+                            None => gtk4::Label::builder()
+                                .label(label)
+                                .css_classes([css_class])
+                                .halign(gtk4::Align::End)
+                                .hexpand(false)
+                                .build()
+                                .upcast(),
+                        };
                         if let Some(tip) = ticket.badge_tooltip.as_deref() {
                             badge.set_tooltip_text(Some(tip));
                         }
@@ -629,8 +652,9 @@ mod tests {
 
         let idle = sess("idle", "", Some("claude"));
         let tag = ticket_status_tag("Doing", false, Some(&idle), Some("claude")).unwrap();
-        assert_eq!(tag.label, "● claude");
+        assert_eq!(tag.label, "claude");
         assert_eq!(tag.css_class, "ticket-flag-session");
+        assert_eq!(tag.harness.as_deref(), Some("claude"));
 
         // Column fallback when there is no active session
         let review = ticket_status_tag("Review", false, None, None).unwrap();

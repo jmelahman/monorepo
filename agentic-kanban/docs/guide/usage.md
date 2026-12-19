@@ -17,14 +17,17 @@ The **agent status** chip in the native and web Studio header (for example
 Hover a harness row for the full detail: cap, weekly/session/monthly
 percentages, reset time, rolling cost/tokens and when the value was last seen.
 
-In the native header, each harness's usage ring shows its fullest plan window
-and is colored by that window: session/hourly (`ses`, such as Claude and Codex
-5h or OpenCode 1h) is yellow (`#facc15`), weekly (`wk`) is orange (`#f97316`),
-and monthly (`mo`) is red (`#ef4444`). A ring whose fraction comes from worker
-slots rather than a plan percentage keeps the accent color. Past 80% the fill
-keeps its window color, and the unfilled track is tinted dim red (`#5a1d1d`)
-so a nearly full ring still stands out. The tooltip includes the `session`,
-`weekly` and `monthly` limit lines (for example `Monthly limit: 75%`).
+In the native header, each harness's usage icon and ring share one color
+across the app: Claude is orange (`#fb923c`), agy is blue (`#60a5fa`), Codex
+is green (`#4ade80`) and OpenCode is silver (`#c0c0c0`). The same harness
+colors and icons appear on ticket assignee badges in the native and web
+boards, so a worker's harness reads the same in the header and on its ticket.
+Each ring is filled to its fullest plan window (the tooltip names that window;
+the ring fill itself keeps the harness color). A ring whose fraction comes
+from worker slots also uses its harness color. Past 80% the unfilled track is
+tinted dim red (`#5a1d1d`) so a nearly full ring still stands out. The tooltip
+includes the `session`, `weekly` and `monthly` limit lines (for example
+`Monthly limit: 75%`).
 
 ## Where the numbers come from
 

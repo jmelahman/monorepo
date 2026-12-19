@@ -1,4 +1,5 @@
 use crate::api::{BoardState, Session, Ticket};
+use crate::harness;
 use crate::protocol::{project_boards_for, project_label};
 use crate::ui::{clear_box, BoardCardKey, BoardColumnKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
@@ -238,28 +239,38 @@ impl StudioWindow {
                     .into_iter()
                     .map(|(board_id, ticket)| {
                         let proj = labels.get(&board_id).filter(|_| show_project).cloned();
-                        let (badge_text, badge_class, badge_tooltip) =
+                        let (badge_text, badge_class, badge_tooltip, badge_harness) =
                             if waiting.contains(ticket.slug.as_str()) {
                                 (
                                     Some("waiting on you".to_string()),
                                     Some("ticket-flag-waiting"),
                                     Some("Needs your answer".to_string()),
+                                    None,
                                 )
                             } else if let Some((bs, sess)) = sessions.get(&(board_id, ticket.id)) {
                                 if matches!(
                                     sess.status.as_str(),
                                     "working" | "idle" | "awaiting_perm" | "starting"
                                 ) {
-                                    let tag = bs
-                                        .session_harness(sess)
-                                        .map(|h| format!("● {h}"))
-                                        .unwrap_or_else(|| format!("● {}", sess.status));
-                                    (Some(tag), Some("ticket-flag-session"), None)
+                                    match bs.session_harness(sess) {
+                                        Some(h) => (
+                                            Some(h.to_string()),
+                                            Some("ticket-flag-session"),
+                                            None,
+                                            Some(h.to_string()),
+                                        ),
+                                        None => (
+                                            Some(format!("● {}", sess.status)),
+                                            Some("ticket-flag-session"),
+                                            None,
+                                            None,
+                                        ),
+                                    }
                                 } else {
-                                    (None, None, None)
+                                    (None, None, None, None)
                                 }
                             } else {
-                                (None, None, None)
+                                (None, None, None, None)
                             };
                         let is_selected = selected.as_ref()
                             == Some(&SelectedTicket {
@@ -276,6 +287,7 @@ impl StudioWindow {
                             badge_text,
                             badge_class,
                             badge_tooltip,
+                            badge_harness,
                             selected: is_selected,
                         }
                     })
@@ -393,10 +405,16 @@ impl StudioWindow {
                 if let (Some(text), Some(css_class)) =
                     (ticket.badge_text.as_deref(), ticket.badge_class)
                 {
-                    let badge = gtk4::Label::builder()
-                        .label(text)
-                        .css_classes([css_class])
-                        .build();
+                    let badge: gtk4::Widget = match ticket.badge_harness.as_deref() {
+                        Some(harness) => {
+                            harness::harness_badge(harness, text, 12, &[css_class]).upcast()
+                        }
+                        None => gtk4::Label::builder()
+                            .label(text)
+                            .css_classes([css_class])
+                            .build()
+                            .upcast(),
+                    };
                     if let Some(tip) = ticket.badge_tooltip.as_deref() {
                         badge.set_tooltip_text(Some(tip));
                     }

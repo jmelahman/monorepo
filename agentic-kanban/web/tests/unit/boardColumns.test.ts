@@ -162,7 +162,7 @@ describe("ticketCardBadge", () => {
         session: { status: "working", harness: "claude" },
         waiting: false,
       }),
-    ).toEqual({ text: "● claude", tone: "session" });
+    ).toEqual({ text: "claude", tone: "session", harness: "claude" });
 
     expect(
       ticketCardBadge({
@@ -170,7 +170,7 @@ describe("ticketCardBadge", () => {
         defaultHarness: "agy",
         waiting: false,
       }),
-    ).toEqual({ text: "● agy", tone: "session" });
+    ).toEqual({ text: "agy", tone: "session", harness: "agy" });
 
     expect(
       ticketCardBadge({

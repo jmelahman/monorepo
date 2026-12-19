@@ -1,4 +1,5 @@
 import type { Session } from "@/api/client";
+import { HarnessIcon, harnessClass } from "./HarnessBadge";
 
 export const STATUS_BG: Record<string, string> = {
   stopped: "bg-fg-muted",
@@ -30,6 +31,7 @@ export type TicketCardBadgeInfo = {
   text: string;
   tone: "waiting" | "session";
   tooltip?: string;
+  harness?: string;
 };
 
 // Returns the harness a session runs: its own pick, else the board's default.
@@ -63,7 +65,10 @@ export function ticketCardBadge({
   }
   if (session && ACTIVE_SESSION_STATUSES.has(session.status)) {
     const harness = sessionHarnessLabel(session, defaultHarness);
-    const label = harness ? `● ${harness}` : `● ${STATUS_LABEL[session.status] ?? session.status}`;
+    if (harness) {
+      return { text: harness, tone: "session", harness };
+    }
+    const label = `● ${STATUS_LABEL[session.status] ?? session.status}`;
     return { text: label, tone: "session" };
   }
   return null;
@@ -74,14 +79,15 @@ export function TicketCardTitle({ title, className }: { title: string; className
 }
 
 export function TicketCardBadge({ badge }: { badge: TicketCardBadgeInfo }) {
+  const colorClass =
+    badge.tone === "waiting" ? "text-accent-500" : (harnessClass(badge.harness) ?? "text-fg-dim");
   return (
     <span
       title={badge.tooltip}
       data-card-badge={badge.tone}
-      className={`shrink-0 font-mono text-[12px] font-medium tracking-[0.03em] ${
-        badge.tone === "waiting" ? "text-accent-500" : "text-fg-dim"
-      }`}
+      className={`inline-flex shrink-0 items-center gap-1 font-mono text-[12px] font-medium tracking-[0.03em] ${colorClass}`}
     >
+      {badge.harness && <HarnessIcon harness={badge.harness} />}
       {badge.text}
     </span>
   );

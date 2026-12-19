@@ -1,5 +1,5 @@
-use crate::api::{harness_rings, HarnessRing, UsageResponse, Window, HEADER_HARNESS_IDS};
-use crate::theme::Accent;
+use crate::api::{harness_rings, HarnessRing, UsageResponse, HEADER_HARNESS_IDS};
+use crate::harness::{harness_css_class, harness_icon, tint_harness_icon};
 use gtk4::cairo;
 use gtk4::gdk;
 use gtk4::prelude::*;
@@ -10,19 +10,8 @@ use std::rc::Rc;
 const RING_SIZE: i32 = 16;
 const LOGO_SIZE: i32 = 13;
 
-const CLAUDE_SVG: &[u8] = include_bytes!("../../resources/icons/claude.svg");
-const AGY_SVG: &[u8] = include_bytes!("../../resources/icons/agy.svg");
-const OPENCODE_SVG: &[u8] = include_bytes!("../../resources/icons/opencode.svg");
-const CODEX_SVG: &[u8] = include_bytes!("../../resources/icons/codex.svg");
-
 const TRACK_RGB: (f64, f64, f64) = (0.25, 0.25, 0.29);
 const DIM_TRACK_RGB: (f64, f64, f64) = (0.16, 0.16, 0.18);
-/// Session/hourly window fill (#facc15): Claude/Codex 5h and OpenCode 1h.
-const SESSION_RGB: (f64, f64, f64) = (250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0);
-/// Weekly window fill (#f97316).
-const WEEKLY_RGB: (f64, f64, f64) = (249.0 / 255.0, 115.0 / 255.0, 22.0 / 255.0);
-/// Monthly window fill (#ef4444).
-const MONTHLY_RGB: (f64, f64, f64) = (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0);
 /// Near-full (>80%) track tint (#5a1d1d), a dim red behind the fill.
 const WARNING_TRACK_RGB: (f64, f64, f64) = (90.0 / 255.0, 29.0 / 255.0, 29.0 / 255.0);
 
@@ -31,13 +20,16 @@ struct RingVisual {
     fraction: f64,
     dimmed: bool,
     warning: bool,
-    accent_rgb: (f64, f64, f64),
-    window: Option<Window>,
+    /// Harness color resolved from its shared `.harness-*` CSS class.
+    fill_rgb: (f64, f64, f64),
 }
 
 struct RingItem {
+    id: &'static str,
     container: gtk4::Box,
     drawing: gtk4::DrawingArea,
+    logo: gtk4::Image,
+    logo_rgb: Cell<Option<[u8; 3]>>,
     visual: Rc<Cell<RingVisual>>,
 }
 
@@ -70,45 +62,26 @@ impl UsageRingsWidget {
         &self.root
     }
 
-    pub(super) fn update(&self, usage: Option<&UsageResponse>, accent: Accent) {
+    pub(super) fn update(&self, usage: Option<&UsageResponse>) {
         let rings = harness_rings(usage);
-        let accent_rgb = accent.rgb();
         for (item, ring) in self.items.iter().zip(rings.iter()) {
-            update_ring_item(item, ring, accent_rgb);
+            update_ring_item(item, ring);
         }
     }
 }
 
-fn logo_bytes(id: &str) -> &'static [u8] {
-    match id {
-        "claude" => CLAUDE_SVG,
-        "agy" => AGY_SVG,
-        "opencode" => OPENCODE_SVG,
-        "codex" => CODEX_SVG,
-        _ => &[],
-    }
-}
-
-fn build_logo(id: &str) -> gtk4::Image {
-    let bytes = gtk4::glib::Bytes::from_static(logo_bytes(id));
-    let logo = match gdk::Texture::from_bytes(&bytes) {
-        Ok(texture) => gtk4::Image::from_paintable(Some(&texture)),
-        Err(_) => gtk4::Image::new(),
-    };
-    logo.set_pixel_size(LOGO_SIZE);
-    logo.set_valign(gtk4::Align::Center);
-    logo
-}
-
-fn build_ring_item(id: &str) -> RingItem {
+fn build_ring_item(id: &'static str) -> RingItem {
     let container = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(2)
         .valign(gtk4::Align::Center)
         .css_classes(["usage-ring"])
         .build();
+    if let Some(class) = harness_css_class(id) {
+        container.add_css_class(class);
+    }
 
-    let logo = build_logo(id);
+    let logo = harness_icon(id, LOGO_SIZE);
 
     let drawing = gtk4::DrawingArea::builder()
         .content_width(RING_SIZE)
@@ -116,6 +89,9 @@ fn build_ring_item(id: &str) -> RingItem {
         .valign(gtk4::Align::Center)
         .build();
     drawing.set_size_request(RING_SIZE, RING_SIZE);
+    if let Some(class) = harness_css_class(id) {
+        drawing.add_css_class(class);
+    }
 
     let visual = Rc::new(Cell::new(RingVisual::default()));
     let draw_visual = Rc::clone(&visual);
@@ -127,20 +103,45 @@ fn build_ring_item(id: &str) -> RingItem {
     container.append(&drawing);
 
     RingItem {
+        id,
         container,
         drawing,
+        logo,
+        logo_rgb: Cell::new(None),
         visual,
     }
 }
 
-fn update_ring_item(item: &RingItem, ring: &HarnessRing, accent_rgb: (f64, f64, f64)) {
+fn rgb_key(color: gdk::RGBA) -> [u8; 3] {
+    let channel = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
+    [
+        channel(color.red()),
+        channel(color.green()),
+        channel(color.blue()),
+    ]
+}
+
+fn sync_ring_logo(item: &RingItem) {
+    let key = rgb_key(item.logo.color());
+    if item.logo_rgb.get() != Some(key) {
+        tint_harness_icon(&item.logo, item.id);
+        item.logo_rgb.set(Some(key));
+    }
+}
+
+fn update_ring_item(item: &RingItem, ring: &HarnessRing) {
     let warning = ring.fraction > 0.8 && !ring.dimmed;
+    sync_ring_logo(item);
+    let fill = item.drawing.color();
     item.visual.set(RingVisual {
         fraction: ring.fraction.clamp(0.0, 1.0),
         dimmed: ring.dimmed,
         warning,
-        accent_rgb,
-        window: ring.window,
+        fill_rgb: (
+            f64::from(fill.red()),
+            f64::from(fill.green()),
+            f64::from(fill.blue()),
+        ),
     });
     item.container.set_tooltip_text(Some(&ring.tooltip));
     item.drawing.queue_draw();
@@ -169,12 +170,7 @@ fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) 
 
     let fraction = visual.fraction.clamp(0.0, 1.0);
     if !visual.dimmed && fraction > 0.0 {
-        let color = match visual.window {
-            Some(Window::Session) => SESSION_RGB,
-            Some(Window::Weekly) => WEEKLY_RGB,
-            Some(Window::Monthly) => MONTHLY_RGB,
-            None => visual.accent_rgb,
-        };
+        let color = visual.fill_rgb;
         ctx.set_source_rgb(color.0, color.1, color.2);
         let start = -PI / 2.0;
         let end = start + 2.0 * PI * fraction;

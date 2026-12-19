@@ -169,6 +169,7 @@ pub(super) struct BoardCardKey {
     pub badge_text: Option<String>,
     pub badge_class: Option<&'static str>,
     pub badge_tooltip: Option<String>,
+    pub badge_harness: Option<String>,
     pub selected: bool,
 }
 
@@ -188,6 +189,7 @@ pub(super) struct OverviewTicketKey {
     pub badge_label: Option<String>,
     pub badge_class: Option<&'static str>,
     pub badge_tooltip: Option<String>,
+    pub badge_harness: Option<String>,
     pub selected: bool,
 }
 
@@ -653,7 +655,7 @@ impl StudioWindow {
             .has_arrow(false)
             .build();
         let usage_rings = UsageRingsWidget::new();
-        usage_rings.update(None, config.accent);
+        usage_rings.update(None);
         let queue_chip_label = gtk4::Label::builder()
             .label("○ IDLE · READY 0")
             .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -1589,13 +1591,9 @@ impl StudioWindow {
     }
 
     pub(super) fn render_queue_chip(&self) {
-        let (summary, usage, accent) = {
+        let (summary, usage) = {
             let st = self.state.borrow();
-            (
-                Self::effective_queue_summary(&st),
-                st.usage.clone(),
-                st.config.accent,
-            )
+            (Self::effective_queue_summary(&st), st.usage.clone())
         };
         for cls in [
             "queue-running",
@@ -1605,7 +1603,7 @@ impl StudioWindow {
         ] {
             self.queue_chip_btn.remove_css_class(cls);
         }
-        self.usage_rings.update(usage.as_ref(), accent);
+        self.usage_rings.update(usage.as_ref());
         let compact = self.queue_chip_should_compact();
         self.queue_chip_compact.set(compact);
         let Some(q) = summary else {

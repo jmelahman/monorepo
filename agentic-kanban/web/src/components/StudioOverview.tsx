@@ -5,6 +5,7 @@ import { queryKeys } from "@/api/keys";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { fetchBoardStructure, type BoardStructure, useSession, useTicket } from "@/store";
 import { projectLabel } from "./studioHelpers";
+import { HarnessIcon, harnessClass } from "./HarnessBadge";
 import { type SidebarFlagTone, ticketStatusTag } from "./studio/ticketPane";
 
 function columnRank(name: string): number {
@@ -273,8 +274,13 @@ function StudioTicketRow({
       {tag && (
         <span
           title={tag.tooltip}
-          className={`shrink-0 font-mono text-[11px] font-medium tracking-[0.04em] ${FLAG_TONE_CLASS[tag.tone]}`}
+          className={`inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium tracking-[0.04em] ${
+            tag.harness
+              ? (harnessClass(tag.harness) ?? FLAG_TONE_CLASS[tag.tone])
+              : FLAG_TONE_CLASS[tag.tone]
+          }`}
         >
+          {tag.harness && <HarnessIcon harness={tag.harness} size={11} />}
           {tag.label}
         </span>
       )}
