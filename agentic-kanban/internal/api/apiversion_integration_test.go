@@ -58,7 +58,7 @@ func TestAPIVersion_ClientsMatch(t *testing.T) {
 		re   *regexp.Regexp
 	}{
 		{"web/src/api/apiVersion.ts", regexp.MustCompile(`export const WEB_API_VERSION = (\d+);`)},
-		{"native/linux/src/api.rs", regexp.MustCompile(`pub const API_VERSION: u32 = (\d+);`)},
+		{"native/linux/src/api/version.rs", regexp.MustCompile(`pub const API_VERSION: u32 = (\d+);`)},
 	}
 	for _, c := range cases {
 		src, err := os.ReadFile(filepath.Join(root, c.file))
