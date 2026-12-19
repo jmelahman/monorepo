@@ -925,16 +925,21 @@ STACK_FOOT = [
     (ms("coast", "nordic_beach_rock_formation"), 7.1, 3.0, (1.0, 2.0)),
     (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, 1.9, (1.2, 2.6)),
 ]
-# Rock on the sea cliffs' faces: coastal cliffs scaled to the face's height, base in the
-# water, facing the sea, packed along the shore. volcanic_dolerite_cliff is one-sided and read
-# as floating shards from the road above (feat_pch_coast, v141), so only closed cliff scans go here.
-# Not large_nordic_coastal_cliff: it's a low one-sided slab, 6.5 m wide, 2.9 deep and only 2.2 m
+# Rock on the sea cliffs' faces: closed 360-degree monoliths scaled to the face's height,
+# base in the water, facing the sea, packed along the shore. One-sided cliff scans show their
+# hollow backs and stray shards from the road above (volcanic_dolerite_cliff, v141;
+# granite_cliff_rivav in the Big Sur turnout opening, #980), so go with closed rocks: the
+# local Rock_Pack monolith and the closed huge_nordic coastal chunk. Not
+# large_nordic_coastal_cliff: it's a low one-sided slab, 6.5 m wide, 2.9 deep and only 2.2 m
 # tall (its Fab metadata; this list had 4.5). Scaled up to fill a 25 m face, it lay along the
 # foot 30 m long, jutting 14 m out over the drop with its pale open back showing (the user, 1 Dec:
 # floating rocks "parallel to the cliff edge and only extended outwards"; v215 sea_cliffs).
+# (mesh, actual width m, face height m, spacing m at scale 1). SM_Rock_A is 14.7 m wide, but
+# keeps the 29.6 m spacing of the hollow granite face it replaces, so the closed rocks overlap
+# into the same wall and no other face gets repacked into the turnout opening.
 SEA_FACES = [
-    (ms("coast", "granite_cliff_rivav"), 29.6, 16.7),
-    (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9),
+    (f"{ROCK_PACK}/SM_Rock_A", 14.7, 16.7, 29.6),
+    (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9, 13.7),
 ]
 SEA_FACES_MOST = 3600
 STACK_OUT = (30.0, 250.0)
@@ -1147,9 +1152,9 @@ def sea_faces(out, g, bio, road, rng, taken):
     for k in rng.permutation(len(x)):
         if len(placed) >= SEA_FACES_MOST:
             break
-        mesh, size, tall = SEA_FACES[int(rng.integers(len(SEA_FACES)))]
+        mesh, _size, tall, spread = SEA_FACES[int(rng.integers(len(SEA_FACES)))]
         scale = float(np.clip(top[k] / tall * rng.uniform(1.12, 1.42), 0.95, 4.8))
-        r = size * scale * 0.5
+        r = spread * scale * 0.5
         if road.dist(x[k : k + 1], y[k : k + 1])[0] < r + 6:
             continue
         cx, cy = int(x[k] // cell), int(y[k] // cell)
