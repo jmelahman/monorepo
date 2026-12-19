@@ -120,13 +120,15 @@ func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.Respon
 	return d.cfg.Sessions.AttachStandaloneShell(ptyID(boardID), sb, w, r, root)
 }
 
-var errBoardShellNoCheckout = errors.New("board has no repo checkout for a shell")
+var errBoardShellNoCheckout = errors.New("has no repo checkout for a shell")
 
 // boardShellSandbox builds the sandbox for a board's TERMINAL pane shell.
 // Its HISTFILE lives in the board's persistent shell state dir, which is bound
 // read-write into the sandbox so zsh can lock and append history without
-// making $HOME or ~/.zsh_history writable. See REGRESSIONS.md: "Terminal
-// shell history must use a writable bind".
+// making $HOME or ~/.zsh_history writable. A board-specific ZDOTDIR wrapper
+// re-applies HISTFILE after the user's .zshrc, which may point it back at
+// ~/.zsh_history. See REGRESSIONS.md: "Terminal shell history must use a
+// writable bind".
 func (d *Director) boardShellSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, string, error) {
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil {
@@ -159,17 +161,85 @@ func (d *Director) boardShellSandbox(ctx context.Context, boardID int64) (*sandb
 	spec, err := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, map[string]string{
 		"KANBAN_BOARD_ID": strconv.FormatInt(b.ID, 10),
 		"KANBAN_API_URL":  d.cfg.APIBase,
-		"HISTFILE":        filepath.Join(historyDir, ".zsh_history"),
 	}, fmt.Sprintf("director-shell-%d", b.ID))
 	if err != nil {
 		return nil, "", err
 	}
+	zdotdir, histfile, err := prepareBoardShellZdotdir(historyDir, spec.Env["ZDOTDIR"])
+	if err != nil {
+		return nil, "", err
+	}
+	spec.Env["HISTFILE"] = histfile
+	spec.Env["ZDOTDIR"] = zdotdir
 	// A board shell is not a worker session, even if the server environment
 	// or an old board env row still carries KANBAN_SESSION_ID.
 	delete(spec.Env, "KANBAN_SESSION_ID")
 	spec.Unset = append(spec.Unset, "KANBAN_SESSION_ID")
 	sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-shell-%d", boardID), Spec: spec}
 	return sb, root, nil
+}
+
+// prepareBoardShellZdotdir writes a ZDOTDIR wrapper that preserves the user's
+// zsh startup files and pins HISTFILE to the board shell's writable history
+// file after the user's .zshrc runs. It returns the wrapper ZDOTDIR and the
+// history file path.
+func prepareBoardShellZdotdir(historyDir, userZdotdir string) (string, string, error) {
+	zdotdir := filepath.Join(historyDir, "zdotdir")
+	if err := os.MkdirAll(zdotdir, 0o700); err != nil {
+		return "", "", fmt.Errorf("create board shell ZDOTDIR: %w", err)
+	}
+	userExpr := `"$HOME"`
+	if user := strings.TrimSpace(userZdotdir); user != "" {
+		userExpr = shellQuote(user)
+	}
+	histfile := filepath.Join(historyDir, ".zsh_history")
+	header := "# Managed by kanban for the board TERMINAL pane; edits are overwritten.\n"
+	sourceFile := func(name string, keepWrapperZDOTDIR bool) string {
+		restore := "ZDOTDIR=" + shellQuote(zdotdir) + "\n"
+		if !keepWrapperZDOTDIR {
+			restore = ""
+		}
+		return fmt.Sprintf("%s__kanban_user_zdotdir=%s\nif [[ -r \"$__kanban_user_zdotdir/%s\" ]]; then\n  ZDOTDIR=\"$__kanban_user_zdotdir\"\n  source \"$__kanban_user_zdotdir/%s\"\nfi\n",
+			header, userExpr, name, name) + restore + "unset __kanban_user_zdotdir\n"
+	}
+	zshrc := fmt.Sprintf("%s__kanban_user_zdotdir=%s\nZDOTDIR=\"$__kanban_user_zdotdir\"\nif [[ -r \"$ZDOTDIR/.zshrc\" ]]; then\n  source \"$ZDOTDIR/.zshrc\"\nfi\nHISTFILE=%s\nunset __kanban_user_zdotdir\n",
+		header, userExpr, shellQuote(histfile))
+	files := map[string]string{
+		".zshenv":   sourceFile(".zshenv", true),
+		".zprofile": sourceFile(".zprofile", true),
+		".zshrc":    zshrc,
+	}
+	for name, body := range files {
+		if err := writeBoardShellFile(filepath.Join(zdotdir, name), []byte(body), 0o600); err != nil {
+			return "", "", fmt.Errorf("write board shell %s wrapper: %w", name, err)
+		}
+	}
+	return zdotdir, histfile, nil
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func writeBoardShellFile(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 // shellStateDir is a board's persistent directory for TERMINAL pane state such

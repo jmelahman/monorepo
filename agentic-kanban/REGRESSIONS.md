@@ -362,7 +362,9 @@ is internal and kept out of the published `docs/` site.
   `~/.zsh_history` writable, and don't widen worker agent sessions.
 - Set `HISTFILE` for the board shell to a file under its persistent per-board
   state dir and bind that dir read-write in the shell's sandbox, so history
-  works within and across shells without warnings.
+  works within and across shells without warnings. A board-specific `ZDOTDIR`
+  wrapper sources the user's zsh startup files and re-applies `HISTFILE` after
+  `.zshrc`, which may otherwise point it back at `~/.zsh_history`.
 
 ### A bind of a directory git can recreate goes read-only
 
