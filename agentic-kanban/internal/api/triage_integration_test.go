@@ -159,8 +159,9 @@ func TestFinishedWorkTriageFailsOpen(t *testing.T) {
 	if notes := triageNotes(t, a); len(notes) != 0 {
 		t.Fatalf("fail-open wrote triage notes: %+v", notes)
 	}
-	if calls := decision.Calls(); len(calls) != 1 {
-		t.Fatalf("decision calls = %d, want 1", len(calls))
+	// One failed triage call, then the fallback attention call on the same backend.
+	if calls := decision.Calls(); len(calls) != 2 {
+		t.Fatalf("decision calls = %d, want 2", len(calls))
 	}
 }
 

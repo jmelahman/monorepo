@@ -331,6 +331,93 @@ func TestNoticeQueueReusesTriageUrgencyAsAttentionScore(t *testing.T) {
 	}
 }
 
+func TestNoticeQueueFallsBackToAttentionWhenTriageUnscored(t *testing.T) {
+	pty := newFakePTY()
+	q := newNoticeQueue(pty)
+	q.quietWindow = 20 * time.Millisecond
+	q.inputQuietWindow = 20 * time.Millisecond
+	q.pollInterval = 5 * time.Millisecond
+	var mu sync.Mutex
+	calls := 0
+	ask := askFunc(func(_ context.Context, state string, qs []systemone.Question) (systemone.Result, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		res := make(systemone.Result, len(qs))
+		for _, qu := range qs {
+			ans := systemone.Answer{Type: qu.Type, Probabilities: map[string]float64{}}
+			if qu.Type == systemone.KindChoice {
+				ans.Choice = "full read"
+				for _, opt := range qu.Options {
+					ans.Probabilities[opt.Label] = 0.1
+				}
+				ans.Probabilities["full read"] = 0.8
+				ans.Confidence = 0.8
+			} else {
+				p := 0.2
+				if strings.Contains(state, "wait") {
+					p = 0.8
+				}
+				ans.Noul = p
+				ans.Probabilities["true"] = p
+				ans.Probabilities["false"] = 1 - p
+			}
+			res[qu.ID] = ans
+		}
+		return res, nil
+	})
+	q.decision = ask
+	triageFn := func(ctx context.Context, n WorkerNotice) (WorkerNotice, float64, bool) {
+		if n.State == "waiting" {
+			return n, 0, false
+		}
+		res, err := ask.Ask(ctx, n.Slug, triage.Questions())
+		if err != nil {
+			return n, 0, false
+		}
+		depth, depthProb, ok := triage.ExtractReviewDepth(res)
+		if !ok {
+			return n, 0, false
+		}
+		urgency, ok := triage.ExtractAttentionUrgency(res)
+		if !ok {
+			return n, 0, false
+		}
+		score := triage.Score{Depth: depth, DepthProb: depthProb, Urgency: urgency, Source: "kev"}
+		n.Tag = score.Tag()
+		return n, urgency, true
+	}
+
+	pty.set(1, session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Second),
+		UserTyping: true,
+	})
+	q.enqueue(ptyID(1), WorkerNotice{SessionID: 1, Slug: "wait", State: "waiting"}, triageFn)
+	q.enqueue(ptyID(1), WorkerNotice{SessionID: 2, Slug: "done", State: "finished"}, triageFn)
+
+	pty.set(1, session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-time.Second),
+	})
+	got := receiveNotices(t, pty, 2)
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("decision calls = %d, want 2 (one per notice)", gotCalls)
+	}
+	want := []string{
+		"[attention 0.80] [kanban] session 1 (wait) waiting",
+		"[triage depth=full 0.80 · urgency 0.20] [kanban] session 2 (done) finished",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("delivered =\n%v\nwant\n%v", got, want)
+	}
+}
+
 func TestNoticeQueueRescoresChangedPendingState(t *testing.T) {
 	pty := newFakePTY()
 	q := newNoticeQueue(pty)

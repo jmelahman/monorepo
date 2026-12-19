@@ -287,7 +287,7 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 		q.mu.Unlock()
 	}
 	line := FormatNotice(n)
-	if triage == nil && q.decision != nil && ctx.Err() == nil {
+	if score < 0 && q.decision != nil && ctx.Err() == nil {
 		res, err := q.decision.Ask(ctx, renderNoticeState(n, line), attentionQuestions())
 		if err != nil {
 			log.Printf("director: notice attention score failed for session %d (%s), using arrival order: %v", n.SessionID, n.Slug, err)
