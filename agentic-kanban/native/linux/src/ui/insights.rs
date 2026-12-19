@@ -1,8 +1,8 @@
-use super::chart::{BarChart, ChartValueFormat};
-use super::progress::format_short_date;
+use super::chart::{BarChart, ChartValueFormat, LineSeries, WARNING_RGB};
 use crate::api::{
     format_cost, format_human_duration, format_percent, format_rate, format_tokens,
-    InsightsHarnessSpend, InsightsHarnessWorkforce, InsightsResponse, InsightsWindow,
+    InsightsHarnessSpend, InsightsHarnessWorkforce, InsightsResponse, InsightsTrendBucket,
+    InsightsTrendTotals, InsightsTrends, InsightsWindow,
 };
 use crate::theme::Accent;
 use crate::ui::widgets::studio_dropdown;
@@ -15,6 +15,46 @@ use std::rc::Rc;
 /// buckets instead of two partial days at 24h.
 pub const DEFAULT_INSIGHTS_HOURS: i64 = 7 * 24;
 
+/// Report windows offered by the picker, as (label, hours). 90d is the
+/// server's maximum window.
+pub const INSIGHTS_WINDOWS: [(&str, i64); 4] = [
+    ("24h", 24),
+    ("7d", 7 * 24),
+    ("30d", 30 * 24),
+    ("90d", 90 * 24),
+];
+
+/// Hours for the picker's selected index (unknown indexes fall back to the
+/// default window).
+pub fn insights_window_hours(index: u32) -> i64 {
+    INSIGHTS_WINDOWS
+        .get(index as usize)
+        .map_or(DEFAULT_INSIGHTS_HOURS, |(_, hours)| *hours)
+}
+
+/// Picker index showing `hours`, or the default window's index.
+pub fn insights_window_index(hours: i64) -> u32 {
+    let find = |h: i64| INSIGHTS_WINDOWS.iter().position(|(_, wh)| *wh == h);
+    find(hours)
+        .or_else(|| find(DEFAULT_INSIGHTS_HOURS))
+        .unwrap_or(0) as u32
+}
+
+/// Short window label (`7d`, `24h`) used in "vs prev" captions.
+fn window_label(hours: i64) -> String {
+    INSIGHTS_WINDOWS
+        .iter()
+        .find(|(_, h)| *h == hours)
+        .map(|(label, _)| (*label).to_string())
+        .unwrap_or_else(|| {
+            if hours % 24 == 0 {
+                format!("{}d", hours / 24)
+            } else {
+                format!("{hours}h")
+            }
+        })
+}
+
 pub struct InsightsWidgets {
     pub root: gtk4::Stack,
     pub retry: gtk4::Button,
@@ -26,18 +66,25 @@ pub struct InsightsWidgets {
 fn section_card(label: &str, note: Option<&str>) -> (gtk4::Box, gtk4::Box) {
     let card = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
+        .valign(gtk4::Align::Start)
         .css_classes(["insights-section"])
         .build();
 
+    // Heading and scope note share one line to save a row per section.
+    let heading_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .css_classes(["insights-section-head"])
+        .build();
     let heading = gtk4::Label::builder()
         .label(label)
-        .css_classes(["section-label"])
+        .css_classes(["insights-section-label"])
         .halign(gtk4::Align::Start)
         .xalign(0.0)
         .build();
-    card.append(&heading);
+    heading_row.append(&heading);
 
     if let Some(note) = note {
         let note_label = gtk4::Label::builder()
@@ -45,13 +92,15 @@ fn section_card(label: &str, note: Option<&str>) -> (gtk4::Box, gtk4::Box) {
             .css_classes(["mono", "text-dim", "insights-section-note"])
             .halign(gtk4::Align::Start)
             .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .build();
-        card.append(&note_label);
+        heading_row.append(&note_label);
     }
+    card.append(&heading_row);
 
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(0)
         .hexpand(true)
         .build();
     card.append(&body);
@@ -72,6 +121,7 @@ fn metric_row(body: &gtk4::Box, label: &str, value: &str, detail: Option<&str>) 
         .halign(gtk4::Align::Start)
         .xalign(0.0)
         .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
     row.append(&label_widget);
 
@@ -82,6 +132,8 @@ fn metric_row(body: &gtk4::Box, label: &str, value: &str, detail: Option<&str>) 
                 .css_classes(["mono", "text-dim", "insights-row-detail"])
                 .halign(gtk4::Align::End)
                 .xalign(1.0)
+                .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+                .tooltip_text(detail)
                 .build();
             row.append(&detail_widget);
         }
@@ -101,12 +153,433 @@ fn chart_pair(left: &impl IsA<gtk4::Widget>, right: &impl IsA<gtk4::Widget>) -> 
     let row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .homogeneous(true)
-        .spacing(12)
+        .spacing(28)
         .hexpand(true)
         .build();
     row.append(left);
     row.append(right);
     row
+}
+
+/// Whether a KPI moving up is good news, bad news, or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Better {
+    Up,
+    Down,
+}
+
+/// How a period-over-period delta reads: improving, regressing or flat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeltaTone {
+    Good,
+    Bad,
+    Flat,
+}
+
+impl DeltaTone {
+    fn css_class(self) -> &'static str {
+        match self {
+            DeltaTone::Good => "insights-delta-good",
+            DeltaTone::Bad => "insights-delta-bad",
+            DeltaTone::Flat => "insights-delta-flat",
+        }
+    }
+
+    fn from_change(change: f64, better: Better) -> Self {
+        if change.abs() < 1e-9 {
+            DeltaTone::Flat
+        } else if (change > 0.0) == (better == Better::Up) {
+            DeltaTone::Good
+        } else {
+            DeltaTone::Bad
+        }
+    }
+}
+
+fn arrow(change: f64) -> &'static str {
+    if change > 0.0 {
+        "▲"
+    } else if change < 0.0 {
+        "▼"
+    } else {
+        "■"
+    }
+}
+
+/// Count delta: percent change, or the raw difference when the previous
+/// window was empty.
+fn count_delta(current: i64, previous: i64, better: Better) -> (String, DeltaTone) {
+    let change = (current - previous) as f64;
+    let tone = DeltaTone::from_change(change, better);
+    let text = if previous > 0 {
+        format!(
+            "{} {:.0}%",
+            arrow(change),
+            (change / previous as f64 * 100.0).abs()
+        )
+    } else {
+        format!("{} {}", arrow(change), (current - previous).abs())
+    };
+    (text, tone)
+}
+
+/// Rate delta in percentage points; None when either window has no sample.
+fn rate_delta(
+    current: Option<f64>,
+    previous: Option<f64>,
+    better: Better,
+) -> Option<(String, DeltaTone)> {
+    let (current, previous) = (current?, previous?);
+    let points = (current - previous) * 100.0;
+    let rounded = points.round();
+    Some((
+        format!("{} {:.0} pts", arrow(rounded), rounded.abs()),
+        DeltaTone::from_change(rounded, better),
+    ))
+}
+
+/// Duration delta as a percent change; None when either side is missing.
+fn duration_delta(
+    current: Option<f64>,
+    previous: Option<f64>,
+    better: Better,
+) -> Option<(String, DeltaTone)> {
+    let (current, previous) = (current?, previous.filter(|p| *p > 0.0)?);
+    let pct = ((current - previous) / previous * 100.0).round();
+    Some((
+        format!("{} {:.0}%", arrow(pct), pct.abs()),
+        DeltaTone::from_change(pct, better),
+    ))
+}
+
+fn ratio(numerator: i64, denominator: i64) -> Option<f64> {
+    (denominator > 0).then(|| numerator as f64 / denominator as f64)
+}
+
+/// One headline stat card: value, caption, delta vs the previous window and a
+/// sparkline over the trend buckets.
+#[derive(Clone, Debug, PartialEq)]
+struct Kpi {
+    label: &'static str,
+    value: String,
+    caption: String,
+    delta: Option<(String, DeltaTone)>,
+    spark: Vec<Option<f64>>,
+    spark_max: Option<f64>,
+}
+
+fn rate_spark(
+    buckets: &[InsightsTrendBucket],
+    pick: fn(&InsightsTrendBucket) -> i64,
+) -> Vec<Option<f64>> {
+    buckets
+        .iter()
+        .map(|b| ratio(pick(b), b.landed_tickets))
+        .collect()
+}
+
+fn totals_rate(t: &InsightsTrendTotals, pick: fn(&InsightsTrendTotals) -> i64) -> Option<f64> {
+    ratio(pick(t), t.landed_tickets)
+}
+
+fn kpi_cards(resp: &InsightsResponse) -> Vec<Kpi> {
+    let trends = &resp.trends;
+    let (cur, prev) = (&trends.current, &trends.previous);
+    let buckets = &trends.buckets;
+    let has_trends = !trends.bucket.is_empty();
+    // Older servers send no trends: fall back to the efficiency cohort.
+    let e = &resp.efficiency;
+    let landed = if has_trends {
+        cur.landed_tickets
+    } else {
+        e.landed_tickets
+    };
+    let first_pass = if has_trends {
+        cur.first_pass_lgtm_tickets
+    } else {
+        e.first_pass_lgtm_tickets
+    };
+    let changes = if has_trends {
+        cur.changes_needed_tickets
+    } else {
+        e.changes_needed_tickets
+    };
+    let cycle = if has_trends {
+        cur.median_cycle_seconds
+    } else {
+        resp.throughput.median_ready_to_done_seconds
+    };
+    let cycle_n = if has_trends {
+        cur.cycle_tickets
+    } else {
+        resp.throughput.ready_to_done_tickets
+    };
+    let prev_label = format!("vs prev {}", window_label(resp.window.hours));
+    let with_prev = |delta: Option<(String, DeltaTone)>| {
+        delta
+            .filter(|_| has_trends)
+            .map(|(text, tone)| (format!("{text} {prev_label}"), tone))
+    };
+    let rate_text =
+        |rate: Option<f64>| rate.map_or("—".to_string(), |r| format_percent(r * 100.0));
+
+    vec![
+        Kpi {
+            label: "LANDED TICKETS",
+            value: landed.to_string(),
+            caption: format!(
+                "{} commits · {} done",
+                resp.throughput.landed_commits, resp.throughput.done_tickets
+            ),
+            delta: with_prev(Some(count_delta(landed, prev.landed_tickets, Better::Up))),
+            spark: buckets
+                .iter()
+                .map(|b| Some(b.landed_tickets as f64))
+                .collect(),
+            spark_max: None,
+        },
+        Kpi {
+            label: "WORKER HOURS",
+            value: format!("{:.1}h", resp.workforce.worker_seconds as f64 / 3600.0),
+            caption: format!(
+                "{} sessions · {}/landed",
+                resp.workforce.sessions_started,
+                ratio(resp.workforce.worker_seconds, landed)
+                    .map_or("—".to_string(), format_human_duration)
+            ),
+            delta: None,
+            spark: buckets
+                .iter()
+                .map(|b| Some(b.worker_seconds as f64))
+                .collect(),
+            spark_max: None,
+        },
+        Kpi {
+            label: "FIRST-PASS LGTM",
+            value: rate_text(ratio(first_pass, landed)),
+            caption: format!("{first_pass} of {landed} landed"),
+            delta: with_prev(rate_delta(
+                totals_rate(cur, |t| t.first_pass_lgtm_tickets),
+                totals_rate(prev, |t| t.first_pass_lgtm_tickets),
+                Better::Up,
+            )),
+            spark: rate_spark(buckets, |b| b.first_pass_lgtm_tickets),
+            spark_max: Some(1.0),
+        },
+        Kpi {
+            label: "CHANGES NEEDED",
+            value: rate_text(ratio(changes, landed)),
+            caption: format!("{changes} of {landed} landed"),
+            delta: with_prev(rate_delta(
+                totals_rate(cur, |t| t.changes_needed_tickets),
+                totals_rate(prev, |t| t.changes_needed_tickets),
+                Better::Down,
+            )),
+            spark: rate_spark(buckets, |b| b.changes_needed_tickets),
+            spark_max: Some(1.0),
+        },
+        Kpi {
+            label: "MEDIAN CYCLE",
+            value: cycle.map_or("—".to_string(), format_human_duration),
+            caption: format!("Ready → Done · n={cycle_n}"),
+            delta: with_prev(duration_delta(
+                cycle,
+                prev.median_cycle_seconds,
+                Better::Down,
+            )),
+            spark: buckets.iter().map(|b| b.median_cycle_seconds).collect(),
+            spark_max: None,
+        },
+    ]
+}
+
+fn kpi_card(kpi: &Kpi, accent: Accent) -> gtk4::Box {
+    let card = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .css_classes(["insights-kpi"])
+        .build();
+    card.append(
+        &gtk4::Label::builder()
+            .label(kpi.label)
+            .css_classes(["insights-kpi-label"])
+            .halign(gtk4::Align::Start)
+            .build(),
+    );
+    card.append(
+        &gtk4::Label::builder()
+            .label(&kpi.value)
+            .css_classes(["insights-kpi-value"])
+            .halign(gtk4::Align::Start)
+            .build(),
+    );
+    // The delta gets its own line so five cards fit one row at ~1100px.
+    let (delta_text, delta_class) = match &kpi.delta {
+        Some((text, tone)) => (text.as_str(), tone.css_class()),
+        None => ("", DeltaTone::Flat.css_class()),
+    };
+    card.append(
+        &gtk4::Label::builder()
+            .label(delta_text)
+            .css_classes(["mono", "insights-delta", delta_class])
+            .halign(gtk4::Align::Start)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build(),
+    );
+    card.append(
+        &gtk4::Label::builder()
+            .label(&kpi.caption)
+            .css_classes(["mono", "text-dim", "insights-kpi-caption"])
+            .halign(gtk4::Align::Start)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build(),
+    );
+    let spark = BarChart::new();
+    spark.set_accent(accent);
+    spark.set_sparkline(&kpi.spark);
+    spark.set_line_scale_max(kpi.spark_max);
+    spark.widget().add_css_class("insights-kpi-spark");
+    card.append(spark.widget());
+    card
+}
+
+fn build_kpi_row(resp: &InsightsResponse, accent: Accent) -> gtk4::FlowBox {
+    let flow = gtk4::FlowBox::builder()
+        .homogeneous(true)
+        .min_children_per_line(2)
+        .max_children_per_line(5)
+        .column_spacing(10)
+        .row_spacing(10)
+        .selection_mode(gtk4::SelectionMode::None)
+        .hexpand(true)
+        .css_classes(["insights-kpis"])
+        .build();
+    for kpi in kpi_cards(resp) {
+        flow.insert(&kpi_card(&kpi, accent), -1);
+    }
+    flow
+}
+
+fn bucket_noun(trends: &InsightsTrends) -> &'static str {
+    if trends.bucket == "week" {
+        "week"
+    } else {
+        "day"
+    }
+}
+
+fn bucket_labels(trends: &InsightsTrends) -> Vec<String> {
+    trends.buckets.iter().map(|b| b.start.clone()).collect()
+}
+
+/// Bars per bucket for one counter of the trend series.
+fn bucket_bars(
+    trends: &InsightsTrends,
+    pick: fn(&InsightsTrendBucket) -> i64,
+) -> Vec<(String, i64)> {
+    trends
+        .buckets
+        .iter()
+        .map(|b| (b.start.clone(), pick(b)))
+        .collect()
+}
+
+/// The two review-rate lines (first-pass LGTM, changes needed) per bucket.
+fn review_rate_series(trends: &InsightsTrends, accent: Accent) -> Vec<LineSeries> {
+    vec![
+        LineSeries {
+            label: "first-pass".to_string(),
+            values: rate_spark(&trends.buckets, |b| b.first_pass_lgtm_tickets),
+            color: Some(accent.rgb()),
+        },
+        LineSeries {
+            label: "changes".to_string(),
+            values: rate_spark(&trends.buckets, |b| b.changes_needed_tickets),
+            color: Some(WARNING_RGB),
+        },
+    ]
+}
+
+const TREND_CHART_HEIGHT: i32 = 150;
+
+fn build_trends_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box {
+    let trends = &resp.trends;
+    let noun = bucket_noun(trends);
+    let (card, body) = section_card(
+        "TRENDS",
+        Some(&format!(
+            "per {noun} · landed tickets, review loop, worker time, cycle"
+        )),
+    );
+    body.set_spacing(14);
+    let chart = |title: String, data: Vec<(String, i64)>, format: ChartValueFormat| {
+        let c = BarChart::new();
+        c.set_accent(accent);
+        c.set_chart(&title, &data);
+        c.set_value_format(format);
+        c.set_height(TREND_CHART_HEIGHT);
+        c
+    };
+
+    if trends.buckets.is_empty() {
+        // Server predates trends: chart its per-day maps instead.
+        let done = chart(
+            "Tickets done / day".to_string(),
+            series_data(&resp.throughput.done_tickets_per_day),
+            ChartValueFormat::Count,
+        );
+        let worker = chart(
+            "Worker hours / day".to_string(),
+            series_data(&resp.workforce.worker_seconds_per_day),
+            ChartValueFormat::SecondsAsHours,
+        );
+        body.append(&chart_pair(done.widget(), worker.widget()));
+        return card;
+    }
+
+    let labels = bucket_labels(trends);
+    let landed = chart(
+        format!("Landed tickets / {noun}"),
+        bucket_bars(trends, |b| b.landed_tickets),
+        ChartValueFormat::Count,
+    );
+    let rates = BarChart::new();
+    rates.set_accent(accent);
+    rates.set_line_chart(
+        &format!("Review outcome rate / {noun}"),
+        &labels,
+        &review_rate_series(trends, accent),
+    );
+    rates.set_line_scale_max(Some(1.0));
+    rates.set_value_format(ChartValueFormat::Percent);
+    rates.set_height(TREND_CHART_HEIGHT);
+    body.append(&chart_pair(landed.widget(), rates.widget()));
+
+    let worker = chart(
+        format!("Worker hours / {noun}"),
+        bucket_bars(trends, |b| b.worker_seconds),
+        ChartValueFormat::SecondsAsHours,
+    );
+    let cycle = BarChart::new();
+    cycle.set_accent(accent);
+    cycle.set_line_chart(
+        &format!("Median cycle time / {noun}"),
+        &labels,
+        &[LineSeries {
+            label: "Ready → Done".to_string(),
+            values: trends
+                .buckets
+                .iter()
+                .map(|b| b.median_cycle_seconds)
+                .collect(),
+            color: None,
+        }],
+    );
+    cycle.set_value_format(ChartValueFormat::Duration);
+    cycle.set_height(TREND_CHART_HEIGHT);
+    body.append(&chart_pair(worker.widget(), cycle.widget()));
+    card
 }
 
 pub fn build_insights_page() -> InsightsWidgets {
@@ -138,7 +611,7 @@ pub fn build_insights_page() -> InsightsWidgets {
         .build();
 
     let empty_desc = gtk4::Label::builder()
-        .label("Connect to a kanban server to see throughput, spend, quality loop, workforce and reliability over the last 7 days or 24 hours.")
+        .label("Connect to a kanban server to see trends in landed tickets, review outcomes, worker time and cycle time, plus spend, workforce and reliability, over the last 24 hours to 90 days.")
         .css_classes(["text-dim", "mono"])
         .halign(gtk4::Align::Start)
         .xalign(0.0)
@@ -171,7 +644,7 @@ pub fn build_insights_page() -> InsightsWidgets {
         .build();
 
     let subtitle_label = gtk4::Label::builder()
-        .label("throughput, spend, quality, workforce, reliability")
+        .label("trends, review loop, spend, workforce, reliability")
         .css_classes(["screen-subtitle"])
         .halign(gtk4::Align::Start)
         .build();
@@ -184,13 +657,10 @@ pub fn build_insights_page() -> InsightsWidgets {
 
     let header_spacer = gtk4::Box::builder().hexpand(true).build();
 
-    let window_dropdown = studio_dropdown(&["24h", "7d"]);
+    let window_labels: Vec<&str> = INSIGHTS_WINDOWS.iter().map(|(label, _)| *label).collect();
+    let window_dropdown = studio_dropdown(&window_labels);
     window_dropdown.set_tooltip_text(Some("Report window"));
-    window_dropdown.set_selected(if DEFAULT_INSIGHTS_HOURS == 7 * 24 {
-        1
-    } else {
-        0
-    });
+    window_dropdown.set_selected(insights_window_index(DEFAULT_INSIGHTS_HOURS));
 
     header_row.append(&title_label);
     header_row.append(&subtitle_label);
@@ -200,7 +670,7 @@ pub fn build_insights_page() -> InsightsWidgets {
 
     let sections_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(10)
+        .spacing(18)
         .hexpand(true)
         .build();
 
@@ -266,20 +736,33 @@ impl StudioWindow {
         *self.last_rendered_insights.borrow_mut() = Some(render_key);
 
         clear_box(&self.insights.sections_box);
-        let throughput_section = build_throughput_section(&resp, accent);
-        let efficiency_section = build_efficiency_section(&resp);
-        let spend_card = build_spend_section(&resp, accent);
-        let quality_card = build_quality_section(&resp, accent);
-        let spend_quality_row = chart_pair(&spend_card, &quality_card);
-        let workforce_card = build_workforce_section(&resp, accent);
-        let reliability_card = build_reliability_section(&resp);
-        let workforce_reliability_row = chart_pair(&workforce_card, &reliability_card);
-        self.insights.sections_box.append(&throughput_section);
-        self.insights.sections_box.append(&efficiency_section);
-        self.insights.sections_box.append(&spend_quality_row);
-        self.insights
-            .sections_box
-            .append(&workforce_reliability_row);
+        let sections = &self.insights.sections_box;
+        sections.append(&build_kpi_row(&resp, accent));
+        sections.append(&build_trends_section(&resp, accent));
+        // Two independent columns so a long section doesn't leave a gap
+        // beside a short one.
+        let column = |cards: &[gtk4::Box]| {
+            let col = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(18)
+                .hexpand(true)
+                .build();
+            for card in cards {
+                col.append(card);
+            }
+            col
+        };
+        let left = column(&[
+            build_throughput_section(&resp),
+            build_quality_section(&resp, accent),
+            build_spend_section(&resp, accent),
+        ]);
+        let right = column(&[
+            build_efficiency_section(&resp),
+            build_workforce_section(&resp, accent),
+            build_reliability_section(&resp),
+        ]);
+        sections.append(&chart_pair(&left, &right));
     }
 }
 
@@ -309,7 +792,7 @@ fn series_data(series: &BTreeMap<String, i64>) -> Vec<(String, i64)> {
         .collect()
 }
 
-fn build_throughput_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Box {
+fn build_throughput_section(resp: &InsightsResponse) -> gtk4::Box {
     let (card, body) = section_card("THROUGHPUT", None);
     let t = &resp.throughput;
     metric_row(
@@ -318,44 +801,9 @@ fn build_throughput_section(resp: &InsightsResponse, accent: Accent) -> gtk4::Bo
         &t.done_tickets.to_string(),
         Some(&format!("{}/h", format_rate(t.done_per_hour))),
     );
-    let per_day = if t.landed_commits_per_day.is_empty() {
-        String::new()
-    } else {
-        t.landed_commits_per_day
-            .iter()
-            .map(|(day, count)| format!("{}: {}", format_short_date(day), count))
-            .collect::<Vec<_>>()
-            .join(" · ")
-    };
-    metric_row(
-        &body,
-        "Landed commits",
-        &t.landed_commits.to_string(),
-        (!per_day.is_empty()).then_some(per_day.as_str()),
-    );
+    metric_row(&body, "Landed commits", &t.landed_commits.to_string(), None);
     let median = median_sample_text(t.median_ready_to_done_seconds, t.ready_to_done_tickets);
     metric_row(&body, "Median Ready → Done", &median, None);
-
-    let landed_chart = BarChart::new();
-    landed_chart.set_accent(accent);
-    landed_chart.set_chart(
-        "Landed commits / day",
-        &series_data(&t.landed_commits_per_day),
-    );
-
-    let done_chart = BarChart::new();
-    done_chart.set_accent(accent);
-    done_chart.set_chart("Tickets done / day", &series_data(&t.done_tickets_per_day));
-    body.append(&chart_pair(landed_chart.widget(), done_chart.widget()));
-
-    let worker_chart = BarChart::new();
-    worker_chart.set_accent(accent);
-    worker_chart.set_chart(
-        "Worker hours / day",
-        &series_data(&resp.workforce.worker_seconds_per_day),
-    );
-    worker_chart.set_value_format(ChartValueFormat::SecondsAsHours);
-    body.append(worker_chart.widget());
     card
 }
 
@@ -790,7 +1238,22 @@ mod tests {
                 "reliability": {"scope": "server-wide", "error_board_id": 30,
                                 "error_tickets_filed": 8,
                                 "error_tickets_closed_as_noise": 3,
-                                "error_tickets_noise_total": 5}
+                                "error_tickets_noise_total": 5},
+                "trends": {"bucket": "day",
+                           "buckets": [
+                               {"start": "2026-12-16", "days": 1, "landed_tickets": 0,
+                                "worker_seconds": 3600},
+                               {"start": "2026-12-17", "days": 1, "landed_tickets": 4,
+                                "first_pass_lgtm_tickets": 3, "changes_needed_tickets": 1,
+                                "worker_seconds": 5400, "cycle_tickets": 4,
+                                "median_cycle_seconds": 7200}
+                           ],
+                           "current": {"landed_tickets": 4, "first_pass_lgtm_tickets": 3,
+                                       "changes_needed_tickets": 1, "cycle_tickets": 4,
+                                       "median_cycle_seconds": 7200},
+                           "previous": {"landed_tickets": 2, "first_pass_lgtm_tickets": 1,
+                                        "changes_needed_tickets": 1, "cycle_tickets": 2,
+                                        "median_cycle_seconds": 9000}}
             }"#,
         )
         .expect("parse insights")
@@ -943,5 +1406,112 @@ mod tests {
     #[test]
     fn default_window_is_seven_days() {
         assert_eq!(DEFAULT_INSIGHTS_HOURS, 168);
+        assert_eq!(insights_window_index(DEFAULT_INSIGHTS_HOURS), 1);
+    }
+
+    #[test]
+    fn window_picker_maps_indexes_to_hours() {
+        assert_eq!(
+            (0..4).map(insights_window_hours).collect::<Vec<_>>(),
+            vec![24, 168, 720, 2160]
+        );
+        assert_eq!(insights_window_hours(9), DEFAULT_INSIGHTS_HOURS);
+        assert_eq!(insights_window_index(720), 2);
+        assert_eq!(insights_window_index(5), 1);
+        assert_eq!(window_label(2160), "90d");
+        assert_eq!(window_label(48), "2d");
+        assert_eq!(window_label(5), "5h");
+    }
+
+    #[test]
+    fn deltas_respect_direction_and_empty_windows() {
+        assert_eq!(
+            count_delta(4, 2, Better::Up),
+            ("▲ 100%".to_string(), DeltaTone::Good)
+        );
+        assert_eq!(
+            count_delta(1, 2, Better::Up),
+            ("▼ 50%".to_string(), DeltaTone::Bad)
+        );
+        assert_eq!(
+            count_delta(3, 0, Better::Up),
+            ("▲ 3".to_string(), DeltaTone::Good)
+        );
+        assert_eq!(
+            count_delta(2, 2, Better::Up),
+            ("■ 0%".to_string(), DeltaTone::Flat)
+        );
+        // Changes-needed going up is bad news.
+        assert_eq!(
+            rate_delta(Some(0.5), Some(0.25), Better::Down),
+            Some(("▲ 25 pts".to_string(), DeltaTone::Bad))
+        );
+        assert_eq!(rate_delta(None, Some(0.5), Better::Up), None);
+        // Faster cycle time is good news.
+        assert_eq!(
+            duration_delta(Some(7200.0), Some(9000.0), Better::Down),
+            Some(("▼ 20%".to_string(), DeltaTone::Good))
+        );
+        assert_eq!(duration_delta(Some(1.0), Some(0.0), Better::Down), None);
+    }
+
+    #[test]
+    fn kpis_and_trend_series_come_from_trend_buckets() {
+        let resp = sample_response();
+        let kpis = kpi_cards(&resp);
+        let labels: Vec<_> = kpis.iter().map(|k| k.label).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "LANDED TICKETS",
+                "WORKER HOURS",
+                "FIRST-PASS LGTM",
+                "CHANGES NEEDED",
+                "MEDIAN CYCLE"
+            ]
+        );
+        assert_eq!(kpis[0].value, "4");
+        assert_eq!(
+            kpis[0].delta,
+            Some(("▲ 100% vs prev 7d".to_string(), DeltaTone::Good))
+        );
+        assert_eq!(kpis[0].spark, vec![Some(0.0), Some(4.0)]);
+        assert_eq!(kpis[1].value, "2.5h");
+        assert_eq!(kpis[1].delta, None);
+        assert_eq!(kpis[2].value, "75%");
+        assert_eq!(kpis[2].caption, "3 of 4 landed");
+        assert_eq!(
+            kpis[2].delta,
+            Some(("▲ 25 pts vs prev 7d".to_string(), DeltaTone::Good))
+        );
+        // A bucket with no landed tickets has no rate, not a 0% dip.
+        assert_eq!(kpis[2].spark, vec![None, Some(0.75)]);
+        assert_eq!(
+            kpis[3].delta,
+            Some(("▼ 25 pts vs prev 7d".to_string(), DeltaTone::Good))
+        );
+        assert_eq!(kpis[4].value, "2h");
+        assert_eq!(kpis[4].spark, vec![None, Some(7200.0)]);
+
+        assert_eq!(bucket_noun(&resp.trends), "day");
+        assert_eq!(
+            bucket_bars(&resp.trends, |b| b.landed_tickets),
+            vec![("2026-12-16".to_string(), 0), ("2026-12-17".to_string(), 4)]
+        );
+        let series = review_rate_series(&resp.trends, Accent::default());
+        assert_eq!(series[1].values, vec![None, Some(0.25)]);
+        assert_eq!(series[1].color, Some(WARNING_RGB));
+    }
+
+    #[test]
+    fn kpis_fall_back_to_efficiency_without_trends() {
+        let mut resp = sample_response();
+        resp.trends = InsightsTrends::default();
+        let kpis = kpi_cards(&resp);
+        assert_eq!(kpis[0].value, "10");
+        assert_eq!(kpis[0].delta, None);
+        assert_eq!(kpis[2].value, "80%");
+        assert_eq!(kpis[4].value, "2h 15m");
+        assert!(kpis.iter().all(|k| k.spark.is_empty()));
     }
 }

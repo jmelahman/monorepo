@@ -1011,7 +1011,7 @@ separator {
 
 .insights-content {
   background-color: #000000;
-  padding: 10px 16px;
+  padding: 12px 20px 20px 20px;
 }
 
 .studio-empty-state {
@@ -1116,10 +1116,23 @@ separator {
   color: #a1a1aa;
 }
 
+/* Insights: flat sections on the black canvas, separated by hairlines and
+   accent headings instead of gray panels. */
 .insights-section {
-  background-color: #0b0b0b;
-  border: 1px solid #262626;
-  padding: 4px 12px;
+  background-color: transparent;
+  border-top: 1px solid #1f1f23;
+  padding: 8px 0 0 0;
+}
+
+.insights-section-head {
+  padding-bottom: 4px;
+}
+
+.insights-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  color: @studio_accent;
 }
 
 .insights-section-note {
@@ -1127,11 +1140,12 @@ separator {
 }
 
 .insights-row {
-  padding: 1px 0;
+  padding: 3px 0;
+  border-bottom: 1px solid #141417;
 }
 
 .insights-row-label {
-  font-size: 14px;
+  font-size: 13px;
   color: #a1a1aa;
 }
 
@@ -1140,9 +1154,57 @@ separator {
 }
 
 .insights-row-value {
-  font-size: 14px;
+  font-size: 13px;
   color: #ffffff;
   font-weight: 500;
+}
+
+.insights-kpis > flowboxchild {
+  padding: 0;
+}
+
+.insights-kpi {
+  background-color: alpha(@studio_accent, 0.04);
+  border: 1px solid #1f1f23;
+  border-top: 2px solid alpha(@studio_accent, 0.55);
+  padding: 8px 12px 6px 12px;
+}
+
+.insights-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.1px;
+  color: #8a8a93;
+}
+
+.insights-kpi-value {
+  font-size: 26px;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.insights-kpi-caption {
+  font-size: 11px;
+}
+
+.insights-kpi-spark {
+  margin-top: 4px;
+}
+
+.insights-delta {
+  font-size: 12px;
+}
+
+.insights-delta-good {
+  color: @studio_accent;
+}
+
+.insights-delta-bad {
+  color: @studio_warning;
+}
+
+.insights-delta-flat {
+  color: #8a8a93;
 }
 
 .labs-list {

@@ -1412,6 +1412,63 @@ pub struct InsightsResponse {
     pub workforce: InsightsWorkforce,
     #[serde(default)]
     pub reliability: InsightsReliability,
+    /// Per-day or per-week series; empty from servers older than trends.
+    #[serde(default)]
+    pub trends: InsightsTrends,
+}
+
+/// One day or week of `trends.buckets`; `start` is its first UTC day.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsTrendBucket {
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub days: i64,
+    #[serde(default)]
+    pub landed_tickets: i64,
+    #[serde(default)]
+    pub first_pass_lgtm_tickets: i64,
+    #[serde(default)]
+    pub changes_needed_tickets: i64,
+    #[serde(default)]
+    pub done_tickets: i64,
+    #[serde(default)]
+    pub landed_commits: i64,
+    #[serde(default)]
+    pub worker_seconds: i64,
+    #[serde(default)]
+    pub cycle_tickets: i64,
+    #[serde(default)]
+    pub median_cycle_seconds: Option<f64>,
+}
+
+/// Landed-ticket totals over one window, for period-over-period deltas.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsTrendTotals {
+    #[serde(default)]
+    pub landed_tickets: i64,
+    #[serde(default)]
+    pub first_pass_lgtm_tickets: i64,
+    #[serde(default)]
+    pub changes_needed_tickets: i64,
+    #[serde(default)]
+    pub cycle_tickets: i64,
+    #[serde(default)]
+    pub median_cycle_seconds: Option<f64>,
+}
+
+/// The trends section of `GET /api/insights`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsTrends {
+    /// `"day"` or `"week"`; empty when the server predates trends.
+    #[serde(default)]
+    pub bucket: String,
+    #[serde(default)]
+    pub buckets: Vec<InsightsTrendBucket>,
+    #[serde(default)]
+    pub current: InsightsTrendTotals,
+    #[serde(default)]
+    pub previous: InsightsTrendTotals,
 }
 
 /// Humanizes a duration in seconds, e.g. `45s`, `12m`, `2h 15m`, `1d 3h`.
@@ -3336,6 +3393,38 @@ mod tests {
         assert!(sparse.workforce.worker_seconds_per_day.is_empty());
         assert_eq!(sparse.reliability.error_tickets_filed, 0);
         assert_eq!(sparse.window.board_id, None);
+    }
+
+    #[test]
+    fn insights_trends_parse_and_default_when_absent() {
+        let insights: InsightsResponse = serde_json::from_str(
+            r#"{"window": {"hours": 2160},
+                "trends": {"bucket": "week",
+                           "buckets": [{"start": "2026-09-14", "days": 7,
+                                        "landed_tickets": 5, "first_pass_lgtm_tickets": 4,
+                                        "changes_needed_tickets": 1, "done_tickets": 6,
+                                        "landed_commits": 9, "worker_seconds": 36000,
+                                        "cycle_tickets": 5, "median_cycle_seconds": 5400.5},
+                                       {"start": "2026-09-21", "days": 7}],
+                           "current": {"landed_tickets": 5, "first_pass_lgtm_tickets": 4,
+                                       "changes_needed_tickets": 1, "cycle_tickets": 5,
+                                       "median_cycle_seconds": 5400.5},
+                           "previous": {"landed_tickets": 0, "median_cycle_seconds": null}}}"#,
+        )
+        .expect("parse trends");
+        let trends = &insights.trends;
+        assert_eq!(trends.bucket, "week");
+        assert_eq!(trends.buckets.len(), 2);
+        assert_eq!(trends.buckets[0].worker_seconds, 36000);
+        assert_eq!(trends.buckets[0].median_cycle_seconds, Some(5400.5));
+        assert_eq!(trends.buckets[1].landed_tickets, 0);
+        assert_eq!(trends.buckets[1].median_cycle_seconds, None);
+        assert_eq!(trends.current.first_pass_lgtm_tickets, 4);
+        assert_eq!(trends.previous.median_cycle_seconds, None);
+
+        let legacy: InsightsResponse =
+            serde_json::from_str(r#"{"window": {"hours": 24}}"#).expect("parse legacy");
+        assert_eq!(legacy.trends, InsightsTrends::default());
     }
 
     #[test]

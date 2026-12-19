@@ -39,7 +39,9 @@ use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
-use insights::{build_insights_page, InsightsWidgets, DEFAULT_INSIGHTS_HOURS};
+use insights::{
+    build_insights_page, insights_window_hours, InsightsWidgets, DEFAULT_INSIGHTS_HOURS,
+};
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressPairKey, ProgressWidgets};
@@ -2462,14 +2464,14 @@ impl StudioWindow {
                     s.select_research_staff(dd.selected());
                 });
         }
-        // Insights window selector: 24h / 7d
+        // Insights window selector: 24h / 7d / 30d / 90d
         {
             let weak = Rc::downgrade(self);
             self.insights
                 .window_dropdown
                 .connect_selected_notify(move |dd| {
                     let Some(s) = weak.upgrade() else { return };
-                    let hours = if dd.selected() == 1 { 7 * 24 } else { 24 };
+                    let hours = insights_window_hours(dd.selected());
                     let changed = {
                         let mut st = s.state.borrow_mut();
                         if st.insights_hours == hours {
