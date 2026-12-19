@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -406,6 +407,40 @@ func (h *handlers) detachFile(w http.ResponseWriter, r *http.Request) {
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return fs.Detach(slug, *req.Index, requestActor(r, req.As))
+	})
+}
+
+// deleteFileAttachment removes a ticket's attachment n and, when it is a copy
+// in this board's own attachment store that nothing else on the board names,
+// deletes that file too: DELETE /api/boards/{id}/files/{slug}/attachments/{n}[?as=...].
+// A file anywhere else (the repo, a worktree, the original "source") is left
+// alone. The actor is ?as=, else X-Kanban-Actor, else worker/user, as for
+// attach and detach, which share its permissions.
+func (h *handlers) deleteFileAttachment(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 0 {
+		h.httpError(w, fmt.Errorf("attachment index must be a number from 0: %q", r.PathValue("n")), http.StatusBadRequest)
+		return
+	}
+	actor := requestActor(r, r.URL.Query().Get("as"))
+	boardKey := strconv.FormatInt(pathID(r), 10)
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		t, att, err := fs.DetachAttachment(slug, n, actor)
+		if errors.Is(err, board.ErrNoAttachment) {
+			return t, fmt.Errorf("%w: %w", board.ErrNotFound, err)
+		}
+		if err != nil {
+			return t, err
+		}
+		// The entry is gone either way; a file left behind is only clutter.
+		if _, err := h.attachments().Delete(fs, boardKey, att.Path); err != nil {
+			log.Printf("board %s: %s: delete attachment file %s: %v", boardKey, slug, att.Path, err)
+		}
+		return t, nil
 	})
 }
 

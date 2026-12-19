@@ -11,12 +11,12 @@ import (
 // built for in the same commit:
 //
 //   - web/src/api/apiVersion.ts (WEB_API_VERSION)
-//   - native/linux/src/api.rs (API_VERSION)
+//   - native/linux/src/api/version.rs (API_VERSION)
 //
 // TestAPIVersion_ClientsMatch fails until they agree. A server too old to
 // send the version counts as 0, so clients built for 1 or later notice it.
 // See docs/guide/api-versions.md.
-const APIVersion = 5
+const APIVersion = 6
 
 // APIVersionHeader carries APIVersion on every response.
 const APIVersionHeader = "X-Kanban-Api-Version"

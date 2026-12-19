@@ -535,15 +535,30 @@ func (s *Store) Repoint(sl, from, to, actor string) (Ticket, error) {
 // the API serves them) and records it in the history. The file itself is
 // left alone; notes pinned to it stay, as text.
 func (s *Store) Detach(sl string, n int, actor string) (Ticket, error) {
-	return s.Update(sl, actor, func(t *Ticket) error {
+	t, _, err := s.DetachAttachment(sl, n, actor)
+	return t, err
+}
+
+// ErrNoAttachment is returned for an attachment index a ticket doesn't have.
+var ErrNoAttachment = errors.New("no such attachment")
+
+// DetachAttachment is Detach that also returns the attachment it removed, so
+// a caller can clean up the file it named.
+func (s *Store) DetachAttachment(sl string, n int, actor string) (Ticket, Attachment, error) {
+	var removed Attachment
+	t, err := s.Update(sl, actor, func(t *Ticket) error {
 		if n < 0 || n >= len(t.Attachments) {
-			return fmt.Errorf("%s has no attachment %d (it has %d)", sl, n, len(t.Attachments))
+			return fmt.Errorf("%w: %s has no attachment %d (it has %d)", ErrNoAttachment, sl, n, len(t.Attachments))
 		}
-		path := t.Attachments[n].Path
+		removed = t.Attachments[n]
 		t.Attachments = slices.Delete(t.Attachments, n, n+1)
-		t.History = append(t.History, Event{At: s.stamp(), Actor: actor, Kind: EventDetached, From: path})
+		t.History = append(t.History, Event{At: s.stamp(), Actor: actor, Kind: EventDetached, From: removed.Path})
 		return nil
 	})
+	if err != nil {
+		return t, Attachment{}, err
+	}
+	return t, removed, nil
 }
 
 func repointNotes(t *Ticket, from, to string) {

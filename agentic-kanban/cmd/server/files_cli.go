@@ -705,6 +705,7 @@ came from. In a session the server makes the copy.`
 }
 
 func (o *filesOpts) detachCmd() *cobra.Command {
+	var del bool
 	parse := func(s string) (int, error) {
 		n, err := strconv.Atoi(s)
 		if err != nil || n < 0 {
@@ -712,23 +713,46 @@ func (o *filesOpts) detachCmd() *cobra.Command {
 		}
 		return n, nil
 	}
-	c := o.editCmdVia("detach SLUG INDEX", "Remove a ticket's attachment by its index (from 0); the file is left alone", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("detach SLUG INDEX", "Remove a ticket's attachment by its index (from 0); the file is left alone unless --delete", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		n, err := parse(args[1])
 		if err != nil {
 			return board.Ticket{}, err
 		}
-		return s.Detach(args[0], n, o.actor)
+		if !del {
+			return s.Detach(args[0], n, o.actor)
+		}
+		if err := s.Lockable(); err != nil {
+			return board.Ticket{}, err
+		}
+		t, att, err := s.DetachAttachment(args[0], n, o.actor)
+		if err != nil {
+			return t, err
+		}
+		if _, err := localAttachments().Delete(s, o.attachmentBoardKey(context.Background(), s), att.Path); err != nil {
+			return t, fmt.Errorf("detached, but could not delete %s: %w", att.Path, err)
+		}
+		return t, nil
 	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
 		n, err := parse(args[1])
 		if err != nil {
 			return nil, true, err
 		}
-		raw, err := c.DetachFile(ctx, id, args[0], n, o.actor)
+		var raw json.RawMessage
+		if del {
+			raw, err = c.DeleteFileAttachment(ctx, id, args[0], n, o.actor)
+		} else {
+			raw, err = c.DetachFile(ctx, id, args[0], n, o.actor)
+		}
 		if err != nil && missingRoute(err) {
 			return nil, false, nil
 		}
 		return raw, true, err
 	}, true)
+	c.Long = `Remove a ticket's attachment by its index (from 0, as files show lists them).
+The file is left where it is. With --delete, a copy in the kanban data dir's
+attachment store (<data dir>/attachments/<board>/) is deleted too once no other
+attachment on the board names it; a file anywhere else is never deleted.`
+	c.Flags().BoolVar(&del, "delete", false, "also delete the attachment store's copy of the file")
 	return c
 }
 

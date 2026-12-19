@@ -363,6 +363,16 @@ func (c *Client) DetachFile(ctx context.Context, boardID int64, slug string, n i
 	return c.fileEdit(ctx, boardID, slug, "detach", map[string]any{"index": n, "as": as})
 }
 
+// DeleteFileAttachment removes a ticket's attachment n and deletes the
+// server's stored copy of it, if it has one that nothing else uses.
+func (c *Client) DeleteFileAttachment(ctx context.Context, boardID int64, slug string, n int, as string) (json.RawMessage, error) {
+	path := fmt.Sprintf("/api/boards/%d/files/%s/attachments/%d", boardID, url.PathEscape(slug), n)
+	if as != "" {
+		path += "?as=" + url.QueryEscape(as)
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, http.StatusOK)
+}
+
 // AskFileQuestion puts a question to the user on a ticket.
 func (c *Client) AskFileQuestion(ctx context.Context, boardID int64, slug, question string, options []string, as string) (json.RawMessage, error) {
 	return c.fileEdit(ctx, boardID, slug, "ask", map[string]any{"text": question, "options": options, "as": as})

@@ -26,6 +26,6 @@ Change all three constants in the same commit:
 
 - `APIVersion` in `internal/api/apiversion.go`
 - `WEB_API_VERSION` in `web/src/api/apiVersion.ts`
-- `API_VERSION` in `native/linux/src/api.rs`
+- `API_VERSION` in `native/linux/src/api/version.rs`
 
 `TestAPIVersion_ClientsMatch` in `go test ./internal/api` fails until the three agree.

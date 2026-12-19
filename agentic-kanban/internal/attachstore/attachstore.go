@@ -199,6 +199,70 @@ func (s Store) RescueBoard(b *db.Board, dir string) {
 	}
 }
 
+// BoardDir is the store directory holding one board's attachments; empty
+// when the store keeps nothing.
+func (s Store) BoardDir(boardKey string) string {
+	if s.Dir == "" {
+		return ""
+	}
+	return filepath.Join(s.Dir, Key(boardKey))
+}
+
+// Delete removes the stored copy at path once nothing on fs's board names it
+// any more. It reports whether it removed a file. It never touches a file
+// outside this board's directory in the store (a repo or worktree file, or
+// another board's copy), a symlink, or a copy another attachment still uses:
+// Keep names copies by content, so one copy can back several attachments.
+// Emptied ticket directories are tidied away.
+func (s Store) Delete(fs *board.Store, boardKey, path string) (bool, error) {
+	dir := s.BoardDir(boardKey)
+	if dir == "" || path == "" || !filepath.IsAbs(path) {
+		return false, nil
+	}
+	path = filepath.Clean(path)
+	if !Within(dir, path) || resolve(path) == resolve(dir) {
+		return false, nil
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !fi.Mode().IsRegular() {
+		return false, nil
+	}
+	if fs != nil {
+		tickets, _, err := fs.List(true)
+		if err != nil {
+			return false, err
+		}
+		for _, t := range tickets {
+			for _, a := range t.Attachments {
+				if a.Path != "" && resolve(a.Path) == resolve(path) {
+					return false, nil
+				}
+			}
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		return false, err
+	}
+	pruneEmptyDirs(resolve(dir), filepath.Dir(resolve(path)))
+	return true, nil
+}
+
+// pruneEmptyDirs removes d and its parents while they are empty, stopping
+// at root, which it keeps.
+func pruneEmptyDirs(root, d string) {
+	for ; d != root && Within(root, d); d = filepath.Dir(d) {
+		if err := os.Remove(d); err != nil {
+			return // not empty, or not ours to remove
+		}
+	}
+}
+
 // Within reports whether path is dir or lies under it, after resolving
 // symlinks where it can.
 func Within(dir, path string) bool {

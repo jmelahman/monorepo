@@ -707,6 +707,8 @@ An image (`.png`, `.jpg`, `.jpeg`, `.webp` or `.gif`, up to 25 MiB) is copied in
 
 Removes the attachment at `index` (counting from 0, in the order `files show` lists them) and records a `detached` event in the ticket's history. The file itself is left alone. `files show` marks attachments whose file is gone with `[file missing]`; the **Progress** view hides them.
 
+With `--delete`, a copy in the attachment store (`<data dir>/attachments/<board>/`) is deleted too, once no other attachment on the board names it. Files anywhere else are never deleted. Through the server this is `DELETE /api/boards/{id}/files/{slug}/attachments/{n}`.
+
 ### `files archive <slug>`
 
 Marks the ticket archived. Its file stays.

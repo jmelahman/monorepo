@@ -179,6 +179,106 @@ func TestDetachRemovesAttachmentAndRecordsHistory(t *testing.T) {
 	}
 }
 
+func TestDeleteAttachmentRemovesEntryAndStoredCopy(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Delete Still")
+	fs := filesBoard(t, e.repoPath, "Delete Still")
+	tk, err := fs.Create(board.Ticket{Title: "Bad shots", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(b.WorktreeRoot, "bad-shots", "blurry.png")
+	writePNG(t, shot)
+	base := fmt.Sprintf("/api/boards/%d/files/%s/", b.ID, tk.Slug)
+	got := decodeJSON[map[string]any](t, e.post(base+"attach", map[string]string{"path": shot, "caption": "blurry"}))
+	atts, _ := got["attachments"].([]any)
+	first, ok := firstAttachment(atts)
+	kept, _ := first["path"].(string)
+	if !ok || !strings.HasPrefix(kept, storeDir(e, b, tk.Slug)) {
+		t.Fatalf("path = %q, want a store copy", kept)
+	}
+
+	assertStatus(t, e.delete(base+"attachments/x"), http.StatusBadRequest)
+	assertStatus(t, e.delete(base+"attachments/-1"), http.StatusBadRequest)
+	assertStatus(t, e.delete(base+"attachments/1"), http.StatusNotFound)
+	assertStatus(t, e.delete(fmt.Sprintf("/api/boards/%d/files/nope/attachments/0", b.ID)), http.StatusNotFound)
+	assertStatus(t, e.delete(base+"attachments/0?as=director"), http.StatusOK)
+
+	tkt, err := fs.Get(tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tkt.Attachments) != 0 {
+		t.Fatalf("attachments = %+v, want none", tkt.Attachments)
+	}
+	last := tkt.History[len(tkt.History)-1]
+	if last.Kind != board.EventDetached || last.From != kept || last.Actor != "director" {
+		t.Fatalf("last history event = %+v, want director detaching %s", last, kept)
+	}
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("stored copy should be deleted (err=%v)", err)
+	}
+	if _, err := os.Stat(storeDir(e, b, tk.Slug)); !os.IsNotExist(err) {
+		t.Fatalf("emptied ticket store dir should be removed (err=%v)", err)
+	}
+	if _, err := os.Stat(shot); err != nil {
+		t.Fatalf("the original source must be left alone: %v", err)
+	}
+	if p := decodeJSON[[]map[string]any](t, e.get(fmt.Sprintf("/api/boards/%d/progress", b.ID))); len(p) != 0 {
+		t.Fatalf("progress = %v, want the deleted still gone", p)
+	}
+}
+
+func TestDeleteAttachmentLeavesFilesOutsideTheBoardStore(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Delete Guard")
+	fs := filesBoard(t, e.repoPath, "Delete Guard")
+	tk, err := fs.Create(board.Ticket{Title: "Guarded", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(e.cfg.DataDir, "attachments")
+	repoFile := filepath.Join(e.repoPath, "keep.png")
+	otherBoard := filepath.Join(store, "999", "x", "other.png")
+	escape := filepath.Join(store, strconv.FormatInt(b.ID, 10), "..", "999", "x", "other.png")
+	shared := filepath.Join(storeDir(e, b, tk.Slug), "abc-shared.png")
+	for _, p := range []string{repoFile, otherBoard, shared} {
+		writePNG(t, p)
+	}
+	// A symlink in the board's store dir that points out of it.
+	link := filepath.Join(storeDir(e, b, tk.Slug), "link.png")
+	if err := os.Symlink(repoFile, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update(tk.Slug, "worker", func(tk *board.Ticket) error {
+		for _, p := range []string{repoFile, otherBoard, escape, link, shared, shared} {
+			tk.Attachments = append(tk.Attachments, board.Attachment{Path: p, Caption: "shot"})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("/api/boards/%d/files/%s/attachments/0", b.ID, tk.Slug)
+	// Each delete removes the first entry; only the last, unshared, copy goes.
+	for range 5 {
+		assertStatus(t, e.delete(base), http.StatusOK)
+	}
+	for _, p := range []string{repoFile, otherBoard, link, shared} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("%s must be left alone: %v", p, err)
+		}
+	}
+	assertStatus(t, e.delete(base), http.StatusOK)
+	if _, err := os.Stat(shared); !os.IsNotExist(err) {
+		t.Fatalf("last use of the shared copy should delete it (err=%v)", err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("the symlink's dir holds it, so it must survive: %v", err)
+	}
+}
+
 func TestProgressSkipsStillsWhoseFileIsGone(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Progress Missing")

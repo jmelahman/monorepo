@@ -437,6 +437,10 @@ Returns the ticket's `.board/` file with its `slug`, database `id` and `active_s
 
 Serves the bytes of the ticket's attachment at index `n`. Only regular files ending in `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` are served. Others return 403.
 
+### `DELETE /api/boards/{id}/files/{slug}/attachments/{n}[?as=<actor>]`
+
+Removes the ticket's attachment at index `n`, as `detach` does (a `detached` history event naming the actor from `as`, else `X-Kanban-Actor`, else `worker` in a session or `user`), and then deletes the file when it is a copy in this board's attachment store (`<data dir>/attachments/<board id>/`) that no other attachment on the board names. A file anywhere else, such as the repo, a worktree or the attachment's `source`, and any symlink, are left alone. It has the same permissions as `attach` and `detach`. A non-numeric or negative `n` returns `400`; an unknown ticket or out-of-range `n` returns `404`. Returns the ticket. The **Progress** view's delete button uses it.
+
 ### `GET /api/boards/{id}/progress?caption=<caption>`
 
 Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added" }]`. `index` is the attachment's index for the route above. `caption` keeps only those with that caption, ignoring case. Attachments whose file no longer exists are left out; the ticket still lists them.
