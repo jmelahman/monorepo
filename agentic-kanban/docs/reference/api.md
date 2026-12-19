@@ -333,8 +333,9 @@ For Claude Code, `weekly_as_of` and `session_as_of` are optional RFC 3339 timest
 for each limit's reading; compare them with `generated_at` to get its age.
 `last_seen_at` is the newest timestamp among the returned Claude limits.
 The source is `claude-cache`, `claude-screen`, or `claude-mixed` when the
-limits come from both. A JSON cache older than 15 minutes (or with no fetch
-timestamp) can be supplemented by newer screen readings per limit.
+limits come from both. Newer screen readings can supplement the JSON cache
+per limit regardless of the snapshot's age, unless the screen reading comes
+from an older reset window.
 
 ### `GET /api/insights?hours=24&board_id=<id>`
 

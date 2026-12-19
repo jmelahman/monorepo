@@ -81,6 +81,7 @@ impl StudioWindow {
             st.jobs_by_board.clear();
             st.lab_run_error = None;
             st.usage = None;
+            st.usage_in_flight = false;
         }
         self.image_cache.borrow_mut().clear();
         self.image_in_flight.borrow_mut().clear();
@@ -178,6 +179,7 @@ impl StudioWindow {
                     s.render_queue_chip();
                     s.render_tickets_list();
                     s.ensure_sse(board_ids);
+                    s.refresh_usage();
                     s.refresh_director_and_inbox();
                     s.refresh_progress_and_labs();
                     s.refresh_insights();
@@ -270,6 +272,37 @@ impl StudioWindow {
         });
     }
 
+    // Usage is global: poll even with no director board, and don't wait for
+    // per-board queue/inbox requests. Allow one request per connection.
+    // See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
+    pub(super) fn refresh_usage(self: &Rc<Self>) {
+        let (api, connection) = {
+            let mut st = self.state.borrow_mut();
+            let Some(api) = st.api.clone() else { return };
+            if st.usage_in_flight {
+                return;
+            }
+            st.usage_in_flight = true;
+            (api, st.connection.clone())
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let result = tokio.spawn(async move { api.usage().await }).await;
+            let Some(s) = weak.upgrade() else { return };
+            {
+                let mut st = s.state.borrow_mut();
+                if !st.connection.matches(&connection) {
+                    return;
+                }
+                st.usage_in_flight = false;
+                let Ok(Ok(usage)) = result else { return };
+                st.usage = Some(usage);
+            }
+            s.render_queue_chip();
+        });
+    }
+
     pub(super) fn refresh_director_and_inbox(self: &Rc<Self>) {
         let (api, dir_id, primary_queue_id, queue_board_ids, inbox_board_ids) = {
             let st = self.state.borrow();
@@ -305,12 +338,11 @@ impl StudioWindow {
                             queues.push(q);
                         }
                     }
-                    let usage_res = api.usage().await;
-                    (status, pause_res, inbox, queues, usage_res)
+                    (status, pause_res, inbox, queues)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((status_res, pause_res, inbox, queues, usage_res)) = res {
+            if let Ok((status_res, pause_res, inbox, queues)) = res {
                 {
                     let mut st = s.state.borrow_mut();
                     if let Ok(status) = status_res {
@@ -318,9 +350,6 @@ impl StudioWindow {
                     }
                     if let Ok(pause) = pause_res {
                         st.global_paused = Some(pause.paused);
-                    }
-                    if let Ok(usage) = usage_res {
-                        st.usage = Some(usage);
                     }
                     st.inbox = inbox;
                     st.queue_summary = if queues.is_empty() {

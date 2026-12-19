@@ -11,7 +11,8 @@ mod tests {
                     {"id": "claude", "label": "Claude Code", "used": 0, "limit": 0,
                      "plan": {"source": "claude-cache", "weekly_percent": 92.5,
                               "weekly_resets_at": "2026-12-18T18:00:00Z",
-                              "session_percent": 99, "last_seen_at": "2026-12-16T18:00:00Z"}},
+                              "weekly_as_of": "2026-12-16T17:00:00Z", "session_percent": 99,
+                              "session_as_of": "2026-12-16T18:00:00Z", "last_seen_at": "2026-12-16T18:00:00Z"}},
                     {"id": "agy", "label": "Antigravity CLI", "used": 2, "limit": 2,
                      "plan": {"source": "agy-db", "session_percent": 79.1, "window_days": 7,
                               "tokens": {"input": 50000, "output": 9000, "reasoning": 3000,
@@ -36,12 +37,14 @@ mod tests {
             }"#,
         )
         .expect("parse usage response");
-        assert_eq!(usage.harnesses[0].chip_text(), "Claude 0/0 · 99% ses");
+        assert_eq!(usage.harnesses[0].chip_text(), "Claude 0/0 · 99% 5h");
         assert_eq!(usage.harnesses[1].chip_text(), "agy 2/2 · 79.1% ses");
         assert_eq!(usage.harnesses[2].chip_text(), "OpenCode 1/4 · $0.42 7d");
         assert!(usage.harnesses[0].warning());
         assert!(!usage.harnesses[1].warning());
         let claude = usage.harnesses[0].tooltip();
+        assert!(claude.contains("as of 2026-12-16 17:00 UTC"));
+        assert!(claude.contains("5-hour session limit: 99% · as of 2026-12-16 18:00 UTC"));
         assert!(claude.contains("Weekly limit: 92.5%"));
         assert!(claude.contains("2026-12-18 18:00 UTC"));
         assert!(claude.contains("Last seen at 2026-12-16 18:00 UTC (claude-cache)"));
@@ -110,11 +113,11 @@ mod tests {
     fn header_ring_fraction_prefers_plan_then_worker_slots() {
         let claude: HarnessUsage = serde_json::from_str(
             r#"{"id":"claude","label":"Claude Code","used":1,"limit":2,
-                "plan":{"weekly_percent":92.5,"session_percent":99}}"#,
+                "plan":{"weekly_percent":17,"session_percent":92}}"#,
         )
         .expect("parse claude usage");
-        assert_eq!(claude.plan_percent(), Some(99.0));
-        assert!((claude.usage_fraction() - 0.99).abs() < 1e-9);
+        assert_eq!(claude.plan_headline(), Some((92.0, Window::Session)));
+        assert!((claude.usage_fraction() - 0.92).abs() < 1e-9);
         assert!(!claude.ring_dimmed());
 
         let weekly_only: HarnessUsage = serde_json::from_str(
@@ -124,7 +127,7 @@ mod tests {
         .expect("parse weekly usage");
         assert!((weekly_only.usage_fraction() - 0.42).abs() < 1e-9);
         assert_eq!(weekly_only.chip_text(), "Claude 0/0 · 42% wk");
-        assert_eq!(claude.chip_text(), "Claude 1/2 · 99% ses");
+        assert_eq!(claude.chip_text(), "Claude 1/2 · 92% 5h");
         assert!(!weekly_only.ring_dimmed());
 
         let capped: HarnessUsage =
@@ -187,11 +190,11 @@ mod tests {
             rings.iter().map(|r| r.id).collect::<Vec<_>>(),
             vec!["claude", "agy", "opencode", "codex"]
         );
-        assert!((rings[0].fraction - 0.99).abs() < 1e-9);
+        assert!((rings[0].fraction - 0.92).abs() < 1e-9);
         assert!((rings[1].fraction - 1.0).abs() < 1e-9);
         assert!((rings[2].fraction - 0.25).abs() < 1e-9);
-        assert!(rings[0].tooltip.contains("Weekly limit: 92.5%"));
-        assert!(rings[0].tooltip.contains("Session limit: 99%"));
+        assert!(rings[0].tooltip.contains("Weekly limit: 17%"));
+        assert!(rings[0].tooltip.contains("5-hour session limit: 92%"));
         assert!(rings[1].tooltip.contains("2/2 workers"));
         assert!(rings[2].tooltip.contains("Last 7 days: $0.42"));
         assert!((rings[3].fraction - 0.42).abs() < 1e-9);
@@ -222,7 +225,9 @@ mod tests {
         assert!(monthly_fullest.warning());
         assert_eq!(monthly_fullest.chip_text(), "Claude 0/0 · 93% mo");
         assert!(monthly_fullest.tooltip().contains("Monthly limit: 93%"));
-        assert!(monthly_fullest.tooltip().contains("Session limit: 20%"));
+        assert!(monthly_fullest
+            .tooltip()
+            .contains("5-hour session limit: 20%"));
         assert!(monthly_fullest.tooltip().contains("Weekly limit: 40%"));
 
         let weekly_fullest: HarnessUsage = serde_json::from_str(

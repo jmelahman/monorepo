@@ -299,7 +299,7 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 func seedClaudeUsageCache(t *testing.T, home string, fetched time.Time) {
 	t.Helper()
 	raw := fmt.Appendf(nil, `{"cachedUsageUtilization":{"fetchedAtMs":%d,"utilization":{
-		"five_hour":{"utilization":35},"seven_day":{"utilization":87}
+		"five_hour":{"utilization":35},"seven_day":{"utilization":17}
 	}}}`, fetched.UnixMilli())
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
@@ -326,16 +326,15 @@ func readClaudeUsage(t *testing.T, e *testEnv) *usage.PlanUsage {
 	return nil
 }
 
-func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
+func TestUsageClaudeScreenRefreshCachesLastSeen(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		age     time.Duration
-		source  string
-		percent float64
+		name   string
+		age    time.Duration
+		source string
 	}{
-		{"no_cache", 0, "claude-screen", 91},
-		{"stale_cache", 2 * time.Hour, "claude-mixed", 91},
-		{"fresh_cache", 5 * time.Minute, "claude-cache", 87},
+		{"no_cache", 0, "claude-screen"},
+		{"stale_cache", 2 * time.Hour, "claude-mixed"},
+		{"fresh_cache", 5 * time.Minute, "claude-mixed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -351,6 +350,12 @@ func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
 				seedClaudeUsageCache(t, home, fetched)
 			}
 			e := newEnv(t)
+			if tc.age > 0 {
+				initial := readClaudeUsage(t, e)
+				if initial.SessionPercent == nil || *initial.SessionPercent != 35 {
+					t.Fatalf("initial session plan = %+v", initial)
+				}
+			}
 			b := e.seedBoard("Screen")
 			if _, err := board.Init(e.repoPath, board.Board{
 				Name: "Screen", Columns: []string{"Doing"},
@@ -362,7 +367,7 @@ func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
 			m := e.sessions
 			m.SetDirect(true)
 			sb := &sandbox.Sandbox{ID: "usage-screen", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
-			script := `printf "You've used 91%% of your weekly limit · resets in 2h\n"; sleep 30`
+			script := `printf "You've used 92%% of your 5-hour limit · resets in 2h\n"; sleep 30`
 			started, err := m.StartStandalone(sess.ID, sb, "claude", []string{"bash", "-c", script}, e.dir)
 			if err != nil || !started {
 				t.Fatalf("StartStandalone = %v, %v", started, err)
@@ -383,30 +388,23 @@ func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
 			}
 
 			plan := readClaudeUsage(t, e)
-			if plan.Source != tc.source || plan.WeeklyPercent == nil || *plan.WeeklyPercent != tc.percent {
-				t.Fatalf("Claude plan = %+v, want %s and weekly %g%%", plan, tc.source, tc.percent)
+			if plan.Source != tc.source || plan.SessionPercent == nil || *plan.SessionPercent != 92 {
+				t.Fatalf("Claude plan = %+v, want %s and 92%% session", plan, tc.source)
 			}
-			if plan.LastSeenAt == nil || plan.WeeklyAsOf == nil || !plan.LastSeenAt.Equal(*plan.WeeklyAsOf) {
-				t.Fatalf("weekly observation time missing or inconsistent: %+v", plan)
+			if plan.LastSeenAt == nil || plan.SessionAsOf == nil ||
+				!plan.LastSeenAt.Equal(*plan.SessionAsOf) || plan.SessionAsOf.Before(now) ||
+				plan.SessionResetsAt == nil {
+				t.Fatalf("session observation time or reset missing: %+v", plan)
 			}
-			if tc.age > 0 && (plan.SessionPercent == nil || *plan.SessionPercent != 35 ||
-				plan.SessionAsOf == nil || !plan.SessionAsOf.Equal(fetched)) {
-				t.Fatalf("session limit or its JSON fetch time changed: %+v", plan)
-			}
-			if tc.source == "claude-cache" {
-				if !plan.WeeklyAsOf.Equal(fetched) {
-					t.Fatalf("weekly_as_of = %v, want JSON fetch time %v", plan.WeeklyAsOf, fetched)
-				}
-				return
-			}
-			if plan.WeeklyAsOf.Before(now) || plan.WeeklyResetsAt == nil {
-				t.Fatalf("screen reading time or reset missing: %+v", plan)
+			if tc.age > 0 && (plan.WeeklyPercent == nil || *plan.WeeklyPercent != 17 ||
+				plan.WeeklyAsOf == nil || !plan.WeeklyAsOf.Equal(fetched)) {
+				t.Fatalf("weekly limit or its JSON fetch time changed: %+v", plan)
 			}
 
 			// Repeated polls of the same countdown text don't refresh the timestamp.
 			again := readClaudeUsage(t, e)
-			if again.WeeklyAsOf == nil || !again.WeeklyAsOf.Equal(*plan.WeeklyAsOf) {
-				t.Fatalf("unchanged screen refreshed weekly_as_of: %v -> %v", plan.WeeklyAsOf, again.WeeklyAsOf)
+			if again.SessionAsOf == nil || !again.SessionAsOf.Equal(*plan.SessionAsOf) {
+				t.Fatalf("unchanged screen refreshed session_as_of: %v -> %v", plan.SessionAsOf, again.SessionAsOf)
 			}
 
 			// After the worker stops, the persisted screen reading still wins
@@ -420,9 +418,9 @@ func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 			}
 			afterStop := readClaudeUsage(t, e)
-			if afterStop.Source != plan.Source || afterStop.WeeklyPercent == nil ||
-				*afterStop.WeeklyPercent != *plan.WeeklyPercent || afterStop.WeeklyAsOf == nil ||
-				!afterStop.WeeklyAsOf.Equal(*plan.WeeklyAsOf) {
+			if afterStop.Source != plan.Source || afterStop.SessionPercent == nil ||
+				*afterStop.SessionPercent != *plan.SessionPercent || afterStop.SessionAsOf == nil ||
+				!afterStop.SessionAsOf.Equal(*plan.SessionAsOf) {
 				t.Fatalf("screen reading not preserved after stop: %+v", afterStop)
 			}
 		})
@@ -456,7 +454,7 @@ func TestUsageClaudeOlderScreenLimitDoesNotOverrideCache(t *testing.T) {
 
 	got := readClaudeUsage(t, e)
 	if got.Source != "claude-mixed" ||
-		got.WeeklyPercent == nil || *got.WeeklyPercent != 87 ||
+		got.WeeklyPercent == nil || *got.WeeklyPercent != 17 ||
 		got.WeeklyAsOf == nil || !got.WeeklyAsOf.Equal(fetched) ||
 		got.SessionPercent == nil || *got.SessionPercent != 60 ||
 		got.SessionAsOf == nil || !got.SessionAsOf.Equal(newer) {

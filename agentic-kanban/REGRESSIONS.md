@@ -697,7 +697,11 @@ is internal and kept out of the published `docs/` site.
 
 - Compare the response time with Claude's `fetchedAtMs`, not the file mtime
   or the short-lived read memo's expiry. A stale JSON snapshot must not
-  hide newer screen readings.
+  hide newer screen readings. Do not skip the merge just because the JSON
+  snapshot is recent; the 5-hour limit can change quickly.
+- The headline must compare reported windows rather than prefer weekly.
+  Poll native usage independently of the director/inbox so standalone Studio
+  views and slow queue calls don't leave the ring stale.
 - Keep the screen cache separate from the JSON snapshot and timestamp each
   limit independently; a fresh session reading doesn't refresh the weekly
   reading. Repeated polls of an unchanged relative reset line don't make it

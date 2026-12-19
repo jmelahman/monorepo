@@ -428,6 +428,7 @@ pub(super) struct AppState {
     pub global_paused: Option<bool>,
     pub queue_summary: Option<QueueSummary>,
     pub usage: Option<UsageResponse>,
+    usage_in_flight: bool,
     pub inbox: Vec<InboxItem>,
     pub selected_project_filter: Option<i64>,
     pub selected_label_filter: Option<String>,
@@ -918,6 +919,7 @@ impl StudioWindow {
                 global_paused: None,
                 queue_summary: None,
                 usage: None,
+                usage_in_flight: false,
                 inbox: Vec::new(),
                 selected_project_filter: None,
                 selected_label_filter: None,
@@ -1039,6 +1041,7 @@ impl StudioWindow {
                 return glib::ControlFlow::Break;
             };
             if s.root_stack.visible_child_name().as_deref() == Some("studio") {
+                s.refresh_usage();
                 s.refresh_director_and_inbox();
                 s.refresh_worker_models();
                 let (top_view, active_lab_board) = {

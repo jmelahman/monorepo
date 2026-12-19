@@ -217,17 +217,11 @@ func harnessOrder(id string) int {
 	return len(harness.Registry)
 }
 
-const claudeCacheFreshFor = 15 * time.Minute
-
-// claudePlan prefers a recent Claude Code cache. Otherwise, newer limit
-// readings from worker screens can replace individual cached limits.
+// claudePlan merges the newest observations per limit. Even a recent JSON
+// snapshot can be behind what a worker screen says about the 5-hour window.
 // See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
 func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
-	plan := usage.ReadClaudeCache(home)
-	if plan != nil && plan.LastSeenAt != nil && now.Sub(*plan.LastSeenAt) <= claudeCacheFreshFor {
-		return plan
-	}
-	return usage.MergeClaudePlans(plan, h.claudeScreenPlan(screens, now))
+	return usage.MergeClaudePlans(usage.ReadClaudeCache(home), h.claudeScreenPlan(screens, now))
 }
 
 // claudeScreenPlan keeps screen readings separate from Claude's own cache so

@@ -30,11 +30,15 @@ pub struct PlanUsage {
     #[serde(default)]
     pub weekly_reset_text: Option<String>,
     #[serde(default)]
+    pub weekly_as_of: Option<String>,
+    #[serde(default)]
     pub session_percent: Option<f64>,
     #[serde(default)]
     pub session_resets_at: Option<String>,
     #[serde(default)]
     pub session_reset_text: Option<String>,
+    #[serde(default)]
+    pub session_as_of: Option<String>,
     #[serde(default)]
     pub monthly_percent: Option<f64>,
     #[serde(default)]
@@ -270,7 +274,12 @@ impl HarnessUsage {
         };
         let mut out = format!("{label} {count}");
         if let Some((pct, window)) = self.plan_headline() {
-            out.push_str(&format!(" · {} {}", format_percent(pct), window.label()));
+            let label = if self.id == "claude" && window == Window::Session {
+                "5h"
+            } else {
+                window.label()
+            };
+            out.push_str(&format!(" · {} {label}", format_percent(pct)));
         }
         if let Some(plan) = &self.plan {
             if self.id == "opencode" {
@@ -305,7 +314,11 @@ impl HarnessUsage {
                     .map(format_iso_time)
                     .or_else(|| p.weekly_reset_text.clone());
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                lines.push(format!("Weekly limit: {}{}", format_percent(pct), reset));
+                let as_of = format_observation(p.weekly_as_of.as_deref());
+                lines.push(format!(
+                    "Weekly limit: {}{reset}{as_of}",
+                    format_percent(pct)
+                ));
             }
             if let Some(pct) = p.session_percent {
                 let reset = p
@@ -314,7 +327,13 @@ impl HarnessUsage {
                     .map(format_iso_time)
                     .or_else(|| p.session_reset_text.clone());
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                lines.push(format!("Session limit: {}{}", format_percent(pct), reset));
+                let as_of = format_observation(p.session_as_of.as_deref());
+                let limit = if self.id == "claude" {
+                    "5-hour session limit"
+                } else {
+                    "Session limit"
+                };
+                lines.push(format!("{limit}: {}{reset}{as_of}", format_percent(pct)));
             }
             if let Some(pct) = p.monthly_percent {
                 lines.push(format!("Monthly limit: {}", format_percent(pct)));
@@ -349,6 +368,12 @@ impl HarnessUsage {
         }
         lines.join("\n")
     }
+}
+
+fn format_observation(as_of: Option<&str>) -> String {
+    as_of
+        .map(|time| format!(" · as of {}", format_iso_time(time)))
+        .unwrap_or_default()
 }
 
 pub fn fallback_usage_workers(q: &QueueSummary) -> Vec<UsageWorker> {

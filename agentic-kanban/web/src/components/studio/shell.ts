@@ -177,12 +177,30 @@ export function formatDuration(seconds: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
+// See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
+// Ties favor the shorter window, matching the native usage ring.
+function fullestWindow(plan: PlanUsage | undefined) {
+  const windows = [
+    { percent: plan?.session_percent, label: "ses" },
+    { percent: plan?.weekly_percent, label: "wk" },
+    { percent: plan?.monthly_percent, label: "mo" },
+  ];
+  let best: { percent: number; label: string } | undefined;
+  for (const { percent, label } of windows) {
+    if (percent != null && (!best || percent > best.percent)) best = { percent, label };
+  }
+  return best;
+}
+
+function usageHeadline(h: HarnessUsage): string | undefined {
+  const window = fullestWindow(h.plan);
+  if (!window) return undefined;
+  const label = h.id === "claude" && window.label === "ses" ? "5h" : window.label;
+  return `${formatPercent(window.percent)} ${label}`;
+}
+
 export function usagePlanWarning(plan: PlanUsage | undefined): boolean {
-  if (!plan) return false;
-  return (
-    (plan.weekly_percent != null && plan.weekly_percent > 80) ||
-    (plan.session_percent != null && plan.session_percent > 80)
-  );
+  return (fullestWindow(plan)?.percent ?? 0) > 80;
 }
 
 export function harnessUsageWarning(h: HarnessUsage): boolean {
@@ -193,12 +211,8 @@ export function harnessUsageChip(h: HarnessUsage): string {
   const label = harnessShortLabel(h.id, h.label);
   const count = h.limit != null ? `${h.used}/${h.limit}` : `${h.used}`;
   const plan = h.plan;
-  let suffix = "";
-  if (plan?.weekly_percent != null) {
-    suffix = ` · ${formatPercent(plan.weekly_percent)} wk`;
-  } else if (plan?.session_percent != null) {
-    suffix = ` · ${formatPercent(plan.session_percent)} ses`;
-  }
+  const headline = usageHeadline(h);
+  let suffix = headline ? ` · ${headline}` : "";
   if (h.id === "opencode" && plan?.cost_usd != null) {
     suffix += ` · ${formatCost(plan.cost_usd)} ${plan.window_days ?? 7}d`;
   }
@@ -211,8 +225,8 @@ export function usageCompactSummary(usage: UsageResponse | null | undefined): st
   const parts: string[] = [];
   for (const h of usage.harnesses) {
     if (h.id === "claude") {
-      const pct = h.plan?.weekly_percent != null ? h.plan.weekly_percent : h.plan?.session_percent;
-      if (pct != null) parts.push(`Claude ${formatPercent(pct)}`);
+      const headline = usageHeadline(h);
+      if (headline) parts.push(`Claude ${headline}`);
     }
     if (h.id === "opencode" && (h.plan?.cost_usd ?? 0) > 0) {
       parts.push(`OpenCode ${formatCost(h.plan!.cost_usd!)}`);
@@ -237,9 +251,13 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
     if (p.session_percent != null) {
       const reset = p.session_resets_at ?? p.session_reset_text;
       const asOf = p.session_as_of ? ` · as of ${p.session_as_of}` : "";
+      const limit = h.id === "claude" ? "5-hour session limit" : "Session limit";
       lines.push(
-        `Session limit: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
+        `${limit}: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );
+    }
+    if (p.monthly_percent != null) {
+      lines.push(`Monthly limit: ${formatPercent(p.monthly_percent)}`);
     }
     if (p.cost_usd != null || p.tokens != null) {
       const days = p.window_days ?? 7;

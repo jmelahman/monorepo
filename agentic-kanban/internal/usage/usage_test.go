@@ -472,29 +472,32 @@ func TestReadOpencodeDBCountsOldSessionUpdatedRecently(t *testing.T) {
 	}
 }
 
-func TestReadClaudeCacheCachesWithinTTL(t *testing.T) {
-	ClearCache()
-	t.Cleanup(ClearCache)
+func TestReadClaudeCacheRefreshesAfterTTL(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	path := filepath.Join(home, ".claude.json")
-	write := func(percent float64) {
+	now := time.Now().Truncate(time.Millisecond)
+	write := func(fetched time.Time, percent float64) {
 		t.Helper()
-		raw := []byte(fmt.Sprintf(`{"cachedUsageUtilization":{"fetchedAtMs":100,"utilization":{"limits":[{"kind":"weekly_all","percent":%g}]}}}`, percent))
+		raw := fmt.Appendf(nil, `{"cachedUsageUtilization":{"fetchedAtMs":%d,"utilization":{
+			"five_hour":{"utilization":%g},"seven_day":{"utilization":17}
+		}}}`, fetched.UnixMilli(), percent)
 		if err := os.WriteFile(path, raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(91)
-	if got := ReadClaudeCache(home); got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 91 {
-		t.Fatalf("first read = %+v", got)
+	check := func(readAt, asOf time.Time, want float64) {
+		t.Helper()
+		got := readClaudeCache(home, readAt)
+		if got == nil || got.SessionPercent == nil || *got.SessionPercent != want ||
+			got.SessionAsOf == nil || !got.SessionAsOf.Equal(asOf) {
+			t.Fatalf("Claude plan = %+v, want session %g%% as of %v", got, want, asOf)
+		}
 	}
-	write(42)
-	if got := ReadClaudeCache(home); got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 91 {
-		t.Fatalf("cached read = %+v, want 91", got)
-	}
-	ClearCache()
-	if got := ReadClaudeCache(home); got == nil || got.WeeklyPercent == nil || *got.WeeklyPercent != 42 {
-		t.Fatalf("after clearing cache = %+v, want 42", got)
-	}
+	write(now, 12)
+	check(now, now, 12)
+	newFetch := now.Add(time.Second)
+	write(newFetch, 92)
+	check(newFetch, now, 12)
+	check(now.Add(cacheTTL), newFetch, 92)
 }

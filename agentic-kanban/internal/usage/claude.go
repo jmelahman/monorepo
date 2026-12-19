@@ -40,6 +40,10 @@ func parseRFC3339(s string) *time.Time {
 // cached utilization block. The memo's TTL controls disk reads, not the
 // freshness of its contents, which is given by Claude's fetchedAtMs.
 func ReadClaudeCache(home string) *PlanUsage {
+	return readClaudeCache(home, time.Now())
+}
+
+func readClaudeCache(home string, now time.Time) *PlanUsage {
 	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	var candidates []string
 	if configDir != "" {
@@ -60,7 +64,6 @@ func ReadClaudeCache(home string) *PlanUsage {
 		}
 	}
 	cacheKey := strings.Join(unique, "\x00")
-	now := time.Now()
 	usageCacheMu.Lock()
 	if entry, ok := claudeCacheMemo[cacheKey]; ok && now.Before(entry.expires) {
 		plan := clonePlan(entry.plan)

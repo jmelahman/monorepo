@@ -234,16 +234,34 @@ function usage(over: Partial<UsageResponse> = {}): UsageResponse {
 describe("header usage helpers", () => {
   test("formats per-harness chips and warnings", () => {
     const u = usage();
-    expect(harnessUsageChip(u.harnesses[0])).toBe("Claude 0/0 · 92.5% wk");
+    expect(harnessUsageChip(u.harnesses[0])).toBe("Claude 0/0 · 99% 5h");
     expect(harnessUsageChip(u.harnesses[1])).toBe("agy 2/2 · 79.1% ses");
     expect(harnessUsageChip(u.harnesses[2])).toBe("OpenCode 1/4 · $0.42 7d");
     expect(harnessUsageWarning(u.harnesses[0])).toBe(true);
     expect(harnessUsageWarning(u.harnesses[1])).toBe(false);
-    expect(usageCompactSummary(u)).toBe("Claude 92.5% · OpenCode $0.42");
+    expect(usageCompactSummary(u)).toBe("Claude 99% 5h · OpenCode $0.42");
     expect(queueChipLabel(summary({ state: "running", running_workers: 2 }), u)).toBe(
-      "● RUNNING 2/2 · READY 0 · Claude 92.5% · OpenCode $0.42",
+      "● RUNNING 2/2 · READY 0 · Claude 99% 5h · OpenCode $0.42",
     );
     expect(usageCompactSummary(null)).toBe("");
+  });
+
+  test("shows the highest Claude limit in both the header and dropdown", () => {
+    const base = usage().harnesses[0];
+    for (const [session, weekly, headline] of [
+      [92, 17, "92% 5h"],
+      [12, 83, "83% wk"],
+      [17, 17, "17% 5h"],
+      [0, undefined, "0% 5h"],
+    ] as const) {
+      const claude = {
+        ...base,
+        plan: { source: "claude-cache", session_percent: session, weekly_percent: weekly },
+      };
+      const u = usage({ harnesses: [claude] });
+      expect(harnessUsageChip(claude)).toBe(`Claude 0/0 · ${headline}`);
+      expect(usageCompactSummary(u)).toBe(`Claude ${headline}`);
+    }
   });
 
   test("shows a Codex percent from its rollout plan", () => {
@@ -258,7 +276,7 @@ describe("header usage helpers", () => {
         weekly_percent: 17,
       },
     };
-    expect(harnessUsageChip(codex)).toBe("Codex 1 · 17% wk");
+    expect(harnessUsageChip(codex)).toBe("Codex 1 · 42% ses");
     const tip = usageHarnessTooltip(codex);
     expect(tip).toContain("Weekly limit: 17%");
     expect(tip).toContain("Session limit: 42% · resets 2026-12-18T19:00:00Z");
@@ -293,7 +311,7 @@ describe("header usage helpers", () => {
       },
     });
     expect(tip).toContain("Weekly limit: 91% · as of 2026-12-19T18:00:00Z");
-    expect(tip).toContain("Session limit: 35% · as of 2026-12-19T16:00:00Z");
+    expect(tip).toContain("5-hour session limit: 35% · as of 2026-12-19T16:00:00Z");
   });
 
   test("groups workers by harness in harness order", () => {

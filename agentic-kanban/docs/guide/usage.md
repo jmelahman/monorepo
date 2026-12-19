@@ -1,7 +1,7 @@
 # Header usage and agent status
 
 The **agent status** chip in the native and web Studio header (for example
-`○ IDLE · READY 0 · Claude 92.5%`) is a dropdown. Open it to see:
+`○ IDLE · READY 0 · Claude 92.5% 5h`) is a dropdown. Open it to see:
 
 - **Queue:** whether the board's queue is running, stalled or idle, its reason
   when stalled, the Ready count and how many slots are in use.
@@ -14,8 +14,11 @@ The **agent status** chip in the native and web Studio header (for example
   Click a worker to open its ticket in the Studio ticket view (or the Board's
   ticket pane once it is open there).
 
-Hover a harness row for the full detail: cap, weekly/session/monthly
-percentages, reset time, rolling cost/tokens and when the value was last seen.
+The web Claude headline, native rings and harness rows show the fullest
+reported plan window, with ties favoring the shorter window. Claude's 5-hour
+session limit is labeled `5h` where the percentage is printed; the weekly
+limit is labeled `wk`. Hover a harness row or native ring for all reported
+windows, reset times, rolling cost/tokens and observation times.
 
 In the native header, each harness's logo keeps its harness color across the
 app: Claude is orange (`#fb923c`), agy is blue (`#60a5fa`), Codex is green
@@ -27,7 +30,7 @@ readable on light surfaces. On native ticket cards, the assignee badge sits in
 the top-right corner and the reporter (`by ...`) sits bottom-right.
 
 Each native usage ring is filled to its fullest plan window and colored by
-that window: session/hourly (`ses`, such as Claude and Codex 5h or OpenCode 1h)
+that window: session/hourly (Claude/Codex 5h or OpenCode 1h)
 is yellow (`#facc15`), weekly (`wk`) is orange (`#f97316`), and monthly (`mo`)
 is red (`#ef4444`). A ring whose fraction comes from worker slots rather than
 a plan percentage keeps the harness color. Past 80% the fill keeps its window
@@ -38,9 +41,10 @@ ring still stands out. The tooltip includes the `session`, `weekly` and
 ## Where the numbers come from
 
 Kanban reads only local files and processes no network requests for usage.
-Every plan value records a `last_seen_at` timestamp; the tooltip shows it next
-to the source name, and the figures can lag the provider until that source is
-updated.
+The web chip polls while the tab is visible, and the native Studio polls even
+when there is no director board. Polling does not force Claude to fetch from
+its provider. When neither the local cache nor a worker screen changes, the
+last observed figures stay visible with their observation times in the tooltip.
 
 ### Workers vs caps
 
@@ -56,17 +60,16 @@ board's limits has no cap shown; `0` is a real cap (that harness is disabled).
    `~/.claude/.claude.json`, and uses the newest one. This has the weekly
    (`seven_day` / `weekly_all`) and session (`five_hour` / `session`)
    percentages, their reset times, and the timestamp Claude fetched them.
-2. **Worker screen fallback** — if the cached utilization is missing, has no
-   fetch timestamp, or is more than 15 minutes old, kanban checks for the
-   `You've used N% of your weekly limit · resets ...` line on running Claude
-   worker screens (and the session-limit equivalent). A newer screen reading
-   can replace a cached limit, but not one for a later reset window. A limit
-   without a newer reading keeps its cached value. Screen readings are saved in
-   `<data-dir>/usage-claude-screen.json`, so the last seen value survives the
-   line scrolling away or the worker stopping. Relative reset text such as
-   `in 2h 30m` is resolved against the current time; an unrecognized reset
-   string is still shown as printed. The web tooltip shows each limit's
-   observation timestamp when available.
+2. **Worker screen readings** — kanban also checks running Claude worker
+   screens for the `You've used N% of your weekly limit · resets ...` line
+   (and the 5-hour session equivalent). A newer screen observation can
+   replace a cached limit even if the JSON snapshot was fetched recently, but
+   never replaces a reading for a later reset window. One limit can update
+   while the other keeps its value and timestamp. Screen observations are
+   saved in `<data-dir>/usage-claude-screen.json`, so they survive the line
+   scrolling away or the worker stopping. Relative reset text such as
+   `in 2h 30m` is resolved against the observation time; an unrecognized
+   reset string is shown as printed.
 
 ### OpenCode
 
