@@ -153,7 +153,11 @@ type Config struct {
 	// Decision optionally ranks pending worker notices by how much the
 	// director needs to see them now. Nil keeps arrival order.
 	Decision systemone.Asker
-	Bus      eventbus.Publisher
+	// CheckinProgressing is [decision].checkin_progressing_threshold: the
+	// probability at or above which a check-in counts a long-running worker
+	// as progressing. Nil uses kanbantoml.DefaultCheckinProgressingThreshold.
+	CheckinProgressing *float64
+	Bus                eventbus.Publisher
 	// StateDir keeps each board's director state across restarts.
 	StateDir string
 	// APIBase is the server URL the director's CLI calls.

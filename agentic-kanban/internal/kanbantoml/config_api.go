@@ -89,6 +89,7 @@ var schema = []KeySpec{
 	{Key: "decision.account_id", Kind: KindString},
 	{Key: "decision.model", Kind: KindString},
 	{Key: "decision.sre_threshold", Kind: KindFloat, Validate: validateSreThreshold},
+	{Key: "decision.checkin_progressing_threshold", Kind: KindFloat, Validate: validateCheckinProgressingThreshold},
 
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
@@ -158,6 +159,14 @@ func validateSreThreshold(v any) error {
 	f, _ := v.(float64)
 	if f < 0 || f > 1 {
 		return errors.New("decision.sre_threshold must be between 0 and 1")
+	}
+	return nil
+}
+
+func validateCheckinProgressingThreshold(v any) error {
+	f, _ := v.(float64)
+	if f < 0 || f > 1 {
+		return errors.New("decision.checkin_progressing_threshold must be between 0 and 1")
 	}
 	return nil
 }
@@ -501,6 +510,10 @@ func getDecisionValue(f File, key string) (any, bool) {
 	case "decision.sre_threshold":
 		if d.SreThreshold != nil {
 			return *d.SreThreshold, true
+		}
+	case "decision.checkin_progressing_threshold":
+		if d.CheckinProgressingThreshold != nil {
+			return *d.CheckinProgressingThreshold, true
 		}
 	}
 	return nil, false

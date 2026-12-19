@@ -316,3 +316,17 @@ func TestEnqueueLineDeliversAndReplaces(t *testing.T) {
 		t.Errorf("received %q", got)
 	}
 }
+
+func TestCheckinProgressingThresholdFromConfig(t *testing.T) {
+	if got := New(Config{StateDir: t.TempDir()}).checkinProgressing(); got != 0.8 {
+		t.Errorf("unset = %v; want the [decision] default 0.8", got)
+	}
+	set := 0.6
+	if got := New(Config{StateDir: t.TempDir(), CheckinProgressing: &set}).checkinProgressing(); got != 0.6 {
+		t.Errorf("configured = %v; want 0.6", got)
+	}
+	bad := 2.0
+	if got := New(Config{StateDir: t.TempDir(), CheckinProgressing: &bad}).checkinProgressing(); got != 0.8 {
+		t.Errorf("out of range = %v; want 0.8", got)
+	}
+}

@@ -125,6 +125,7 @@ endpoint = "http://127.0.0.1:8085/v1/systemone"            # kev only
 # account_id = "your-cloudflare-account-id"                 # clef only
 model = "clef"                                              # clef or clef-flash (default "clef")
 sre_threshold = 0.7                                         # SRE call site only (default 0.7)
+checkin_progressing_threshold = 0.8                         # director check-ins only (default 0.8)
 ```
 
 - `backend` chooses a backend; unset or empty turns decision models off, and
@@ -184,8 +185,9 @@ sre_threshold = 0.7                                         # SRE call site only
   `unsent_prompt_text`, `looping`, or `finished_unreported`. The most likely
   answer and its probability annotate that worker's entry, such as
   `— likely waiting for input 0.82`. When every worker scores `progressing` at or
-  above `director.checkin_progressing_threshold` (board.json, default `0.8`),
-  the line is terser. The hint never changes which tickets are listed and
+  above `checkin_progressing_threshold` (default `0.8`, between 0 and 1; an
+  unset or out-of-range value uses the default), the line is terser. The
+  threshold only shapes the line. It is read once when the server starts. The hint never changes which tickets are listed and
   never acts on its own. Workers are scored one at a time, each with a
   three-second timeout.
 - All requests time out after a few seconds and fail **open**: any error,
@@ -209,7 +211,8 @@ sre_threshold = 0.7                                         # SRE call site only
   Up to eight notices can be scored concurrently across boards. On saturation,
   error or timeout, unscored notices follow scored ones in arrival order.
   `decision.sre_threshold`
-  applies only to error pre-triage, not notice ranking.
+  applies only to error pre-triage, not notice ranking, and
+  `decision.checkin_progressing_threshold` only to check-ins.
 
 ## How the files merge
 
@@ -224,7 +227,7 @@ When `kanban serve` launches, it resumes every board's director that was on befo
 
 ## Director check-ins
 
-While a board's director takes notices (`director.notify`), the server types it a check-in line listing workers running longer than `director.checkin_after_minutes` (default `30`) and Review/Doing tickets idle that long. It comes every `director.checkin_minutes` (default `60`; `0` turns it off). With a decision model configured under `[decision]`, each long-running worker gets a hint about what it is likely doing. When every worker scores as progressing at or above `director.checkin_progressing_threshold` (default `0.8`), the line is terser. These keys go under `director` in `.board/board.json`. See [Check-ins](/guide/director#check-ins).
+While a board's director takes notices (`director.notify`), the server types it a check-in line listing workers running longer than `director.checkin_after_minutes` (default `30`) and Review/Doing tickets idle that long. It comes every `director.checkin_minutes` (default `60`; `0` turns it off). With a decision model configured under `[decision]`, each long-running worker gets a hint about what it is likely doing. When every worker scores as progressing at or above `[decision].checkin_progressing_threshold` (default `0.8`), the line is terser. The `director.*` keys go under `director` in `.board/board.json`; the threshold is server config, next to `sre_threshold`. See [Check-ins](/guide/director#check-ins).
 
 ## Server network and HTTP hardening
 

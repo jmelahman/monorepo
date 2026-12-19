@@ -226,8 +226,8 @@ func TestHasReviewRequiresDirectorAndCommit(t *testing.T) {
 
 func TestCheckinSettings(t *testing.T) {
 	def := (*Board)(nil).Limits()
-	if def.CheckinInterval() != 60*time.Minute || def.CheckinAfter() != 30*time.Minute || def.CheckinProgressing() != 0.8 {
-		t.Errorf("defaults = %s, %s, %g", def.CheckinInterval(), def.CheckinAfter(), def.CheckinProgressing())
+	if def.CheckinInterval() != 60*time.Minute || def.CheckinAfter() != 30*time.Minute {
+		t.Errorf("defaults = %s, %s", def.CheckinInterval(), def.CheckinAfter())
 	}
 	if def.CheckinAfterMinutes != DefaultCheckinAfterMinutes {
 		t.Errorf("Limits should fill checkin_after_minutes, got %d", def.CheckinAfterMinutes)
@@ -236,16 +236,16 @@ func TestCheckinSettings(t *testing.T) {
 	if got := (Director{CheckinMinutes: &off}).CheckinInterval(); got != 0 {
 		t.Errorf("checkin_minutes 0 should turn check-ins off, got %s", got)
 	}
-	d := Director{CheckinMinutes: &every, CheckinAfterMinutes: 45, CheckinProgressingThreshold: 0.6}
-	if d.CheckinInterval() != 15*time.Minute || d.CheckinAfter() != 45*time.Minute || d.CheckinProgressing() != 0.6 {
-		t.Errorf("set = %s, %s, %g", d.CheckinInterval(), d.CheckinAfter(), d.CheckinProgressing())
+	d := Director{CheckinMinutes: &every, CheckinAfterMinutes: 45}
+	if d.CheckinInterval() != 15*time.Minute || d.CheckinAfter() != 45*time.Minute {
+		t.Errorf("set = %s, %s", d.CheckinInterval(), d.CheckinAfter())
 	}
 
 	var b Board
-	if err := json.Unmarshal([]byte(`{"director":{"checkin_minutes":0,"checkin_after_minutes":20,"checkin_progressing_threshold":0.9}}`), &b); err != nil {
+	if err := json.Unmarshal([]byte(`{"director":{"checkin_minutes":0,"checkin_after_minutes":20}}`), &b); err != nil {
 		t.Fatal(err)
 	}
-	if b.Director.CheckinMinutes == nil || *b.Director.CheckinMinutes != 0 || b.Director.CheckinAfterMinutes != 20 || b.Director.CheckinProgressingThreshold != 0.9 {
+	if b.Director.CheckinMinutes == nil || *b.Director.CheckinMinutes != 0 || b.Director.CheckinAfterMinutes != 20 {
 		t.Errorf("decoded = %+v", b.Director)
 	}
 
@@ -253,14 +253,12 @@ func TestCheckinSettings(t *testing.T) {
 	for name, dir := range map[string]*Director{
 		"negative checkin_minutes":       {CheckinMinutes: &neg},
 		"negative checkin_after_minutes": {CheckinAfterMinutes: -1},
-		"threshold over 1":               {CheckinProgressingThreshold: 1.5},
-		"negative threshold":             {CheckinProgressingThreshold: -0.1},
 	} {
 		if _, err := Init(t.TempDir(), Board{Name: "Bad", Columns: []string{"Backlog"}, Director: dir}); err == nil {
 			t.Errorf("%s should fail validation", name)
 		}
 	}
-	if _, err := Init(t.TempDir(), Board{Name: "OK", Columns: []string{"Backlog"}, Director: &Director{CheckinMinutes: &off, CheckinProgressingThreshold: 1}}); err != nil {
+	if _, err := Init(t.TempDir(), Board{Name: "OK", Columns: []string{"Backlog"}, Director: &Director{CheckinMinutes: &off, CheckinAfterMinutes: 1}}); err != nil {
 		t.Errorf("valid check-in settings rejected: %v", err)
 	}
 }

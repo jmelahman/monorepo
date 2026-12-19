@@ -121,7 +121,8 @@ type ErrorsSection struct {
 }
 
 // DecisionSection configures the shared external decision-model backend used
-// by advisory call sites (SRE error pre-triage and finished-work triage). An
+// by advisory call sites (SRE error pre-triage, finished-work triage, notice
+// ranking and director check-ins). An
 // empty Backend turns decision models off.
 type DecisionSection struct {
 	// Backend is "kev" (local kev-go HTTP service) or "clef" (Cloudflare
@@ -135,6 +136,27 @@ type DecisionSection struct {
 	// SreThreshold is the SRE call site's wake probability below which a new
 	// error is batched instead of alerting immediately (default 0.7).
 	SreThreshold *float64 `toml:"sre_threshold"`
+	// CheckinProgressingThreshold is the director check-in call site's
+	// probability at or above which a long-running worker counts as
+	// progressing; when every worker does, the check-in line is terser
+	// (default 0.8). Read it through CheckinProgressing.
+	CheckinProgressingThreshold *float64 `toml:"checkin_progressing_threshold"`
+}
+
+// DefaultCheckinProgressingThreshold is the default
+// [decision].checkin_progressing_threshold.
+const DefaultCheckinProgressingThreshold = 0.8
+
+// CheckinProgressing returns [decision].checkin_progressing_threshold, or
+// DefaultCheckinProgressingThreshold when it is unset or outside [0, 1].
+func (d *DecisionSection) CheckinProgressing() float64 {
+	if d == nil || d.CheckinProgressingThreshold == nil {
+		return DefaultCheckinProgressingThreshold
+	}
+	if t := *d.CheckinProgressingThreshold; t >= 0 && t <= 1 {
+		return t
+	}
+	return DefaultCheckinProgressingThreshold
 }
 
 // DevToolbarSection toggles the in-app developer metrics widget — a small
@@ -543,6 +565,12 @@ func mergeDecision(p, u *DecisionSection) *DecisionSection {
 	}
 	if u != nil && u.SreThreshold != nil {
 		out.SreThreshold = u.SreThreshold
+	}
+	if p != nil && p.CheckinProgressingThreshold != nil {
+		out.CheckinProgressingThreshold = p.CheckinProgressingThreshold
+	}
+	if u != nil && u.CheckinProgressingThreshold != nil {
+		out.CheckinProgressingThreshold = u.CheckinProgressingThreshold
 	}
 	return &out
 }

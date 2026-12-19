@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 )
@@ -432,9 +433,18 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		if target != b.ID {
 			c.Board = b.Slug
 		}
-		c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, lim.CheckinProgressing())
+		c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, d.checkinProgressing())
 		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", b.ID), FormatCheckin(c))
 	}
+}
+
+// checkinProgressing is the configured progressing threshold, or the
+// default.
+func (d *Director) checkinProgressing() float64 {
+	if p := d.cfg.CheckinProgressing; p != nil && *p >= 0 && *p <= 1 {
+		return *p
+	}
+	return kanbantoml.DefaultCheckinProgressingThreshold
 }
 
 // checkinScreen returns the tail of a worker's screen, or nil.

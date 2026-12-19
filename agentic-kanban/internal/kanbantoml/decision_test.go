@@ -70,3 +70,42 @@ func TestDecisionConfigAPIKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionCheckinProgressingThreshold(t *testing.T) {
+	withUserConfig(t, "[decision]\ncheckin_progressing_threshold = 0.65\n")
+	repo := writeProject(t, "[decision]\ncheckin_progressing_threshold = 0.9\n")
+	f := Load(repo)
+	if got := f.Decision.CheckinProgressing(); got != 0.65 {
+		t.Errorf("CheckinProgressing = %v; want user override 0.65", got)
+	}
+	if v, ok := GetValue(f, "decision.checkin_progressing_threshold"); !ok || v != 0.65 {
+		t.Errorf("GetValue = %v, %v", v, ok)
+	}
+
+	var unset *DecisionSection
+	if got := unset.CheckinProgressing(); got != DefaultCheckinProgressingThreshold {
+		t.Errorf("unset = %v; want 0.8", got)
+	}
+	if got := (&DecisionSection{}).CheckinProgressing(); got != 0.8 {
+		t.Errorf("no key = %v; want 0.8", got)
+	}
+	for _, bad := range []float64{-0.1, 1.5} {
+		if got := (&DecisionSection{CheckinProgressingThreshold: &bad}).CheckinProgressing(); got != 0.8 {
+			t.Errorf("out-of-range %v = %v; want default 0.8", bad, got)
+		}
+	}
+	zero := 0.0
+	if got := (&DecisionSection{CheckinProgressingThreshold: &zero}).CheckinProgressing(); got != 0 {
+		t.Errorf("explicit 0 = %v; want 0", got)
+	}
+
+	if v, err := NormalizeValue("decision.checkin_progressing_threshold", json.RawMessage("0.75")); err != nil || v != 0.75 {
+		t.Fatalf("normalize = %v, %v", v, err)
+	}
+	if _, err := NormalizeValue("decision.checkin_progressing_threshold", json.RawMessage("1.5")); err == nil {
+		t.Fatal("threshold > 1 should be rejected")
+	}
+	if v, err := CoerceCLIValue("decision.checkin_progressing_threshold", "0.7"); err != nil || v != 0.7 {
+		t.Fatalf("coerce = %v, %v", v, err)
+	}
+}
