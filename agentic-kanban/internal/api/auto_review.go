@@ -317,7 +317,11 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 	if info, statErr := os.Stat(workDir); statErr != nil || !info.IsDir() {
 		workDir = b.RepoPath
 	}
-	spec := h.sessions.ReviewerSpec(b, workDir, fmt.Sprintf("auto-review-%d", run.sessionID))
+	spec, err := h.sessions.ReviewerSpec(b, workDir, fmt.Sprintf("auto-review-%d", run.sessionID))
+	if err != nil {
+		h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))
+		return
+	}
 	if !spec.Direct {
 		if err := sandbox.Available(); err != nil {
 			h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))

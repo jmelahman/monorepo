@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/kanbantest"
@@ -51,5 +52,35 @@ func TestIsLoopbackListenAddr(t *testing.T) {
 		if got := isLoopbackListenAddr(tc.addr); got != tc.want {
 			t.Errorf("isLoopbackListenAddr(%q) = %v, want %v", tc.addr, got, tc.want)
 		}
+	}
+}
+
+func TestResolveSandboxStateDir(t *testing.T) {
+	dataDir := t.TempDir()
+	persistent, cleanup, err := resolveSandboxStateDir(dataDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if want := filepath.Join(dataDir, "sandbox-state"); persistent != want {
+		t.Fatalf("persistent sandbox state dir = %q; want %q", persistent, want)
+	}
+
+	ephemeral, cleanup, err := resolveSandboxStateDir(dataDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ephemeral == persistent || filepath.Dir(ephemeral) == dataDir {
+		t.Fatalf("ephemeral sandbox state dir = %q; must not use persistent data dir", ephemeral)
+	}
+	if info, err := os.Stat(ephemeral); err != nil || !info.IsDir() {
+		t.Fatalf("ephemeral dir %q not created: %v", ephemeral, err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "sandbox-state")); !os.IsNotExist(err) {
+		t.Fatalf("in-memory mode created persistent sandbox-state in data dir: %v", err)
+	}
+	cleanup()
+	if _, err := os.Stat(ephemeral); !os.IsNotExist(err) {
+		t.Fatalf("ephemeral dir %q still exists after cleanup: %v", ephemeral, err)
 	}
 }

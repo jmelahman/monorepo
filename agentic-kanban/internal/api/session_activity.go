@@ -160,7 +160,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
 	var summary string
 	if eventKind != "" && ticket != nil && !suppressFinished {
-		summary = h.sessionSummaryLine(sess, req.Summary)
+		summary = h.sessionSummaryLine(ctx, sess, req.Summary)
 		// Publish session.finished / session.waiting before session_updated so
 		// activity.Feed records awaiting_perm first and does not emit a
 		// duplicate session.waiting entry on the accompanying session_updated.
@@ -370,12 +370,13 @@ func (h *handlers) workerScreenBusy(sessionID int64) (string, bool) {
 // output: the caller-provided summary if present, else the last assistant
 // line from a Claude transcript, else the last non-empty line on the
 // worker's PTY screen.
-func (h *handlers) sessionSummaryLine(sess *db.Session, explicit string) string {
+func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, explicit string) string {
 	if line := lastNonEmptyLine(explicit); line != "" {
 		return line
 	}
 	if sess.ClaudeSessionID != "" {
-		if path := harness.ClaudeTranscript(sess.ClaudeSessionID); path != "" {
+		stateHome := h.sessions.SessionStateHome(ctx, sess)
+		if path := harness.ClaudeTranscriptFor(stateHome, sess.ClaudeSessionID); path != "" {
 			if turns, err := harness.ClaudeTail(path, 2); err == nil {
 				for _, turn := range slices.Backward(turns) {
 					if turn.Role == "assistant" {

@@ -85,6 +85,9 @@ type Options struct {
 	Triage systemone.Asker
 	// Decision overrides the pending-notice attention scorer; nil disables it.
 	Decision systemone.Asker
+	// Sandbox leaves sessions non-direct so restricted-profile state/config
+	// tests exercise the real sandbox spec without starting bubblewrap.
+	Sandbox bool
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
@@ -157,9 +160,12 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	cfg := &config.Config{DataDir: dir}
 	hookRunner := hooks.NewRunner(store)
 	sessionMgr := session.NewManager(store, hookRunner)
-	// Sessions run their processes straight on the host: tests don't need
-	// bubblewrap, and only short-lived fakes get started.
-	sessionMgr.SetDirect(true)
+	sessionMgr.SetSandboxStateDir(filepath.Join(dir, "sandbox-state"))
+	// Sessions run their processes straight on the host by default: tests
+	// don't need bubblewrap, and only short-lived fakes get started.
+	if !opts.Sandbox {
+		sessionMgr.SetDirect(true)
+	}
 
 	// The default push client refuses non-public addresses, and the fake push
 	// service in these tests lives on loopback.

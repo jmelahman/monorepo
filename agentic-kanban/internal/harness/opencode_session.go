@@ -22,13 +22,35 @@ func OpencodeDBPath() string {
 	return filepath.Join(dataHome, "opencode", "opencode.db")
 }
 
+// OpencodeDBPathFor maps OpenCode's host database path into a restricted
+// sandbox's dedicated state home.
+func OpencodeDBPathFor(stateHome string) string {
+	path := OpencodeDBPath()
+	if stateHome == "" {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	home = filepath.Clean(home)
+	clean := filepath.Clean(path)
+	if rel, ok := strings.CutPrefix(clean, home+string(filepath.Separator)); ok {
+		return filepath.Join(stateHome, rel)
+	}
+	return path
+}
+
 // OpencodeSession returns the path of OpenCode's local database when it holds
 // this session, or "" when there's none.
-func OpencodeSession(id string) string {
+func OpencodeSession(id string) string { return OpencodeSessionFor("", id) }
+
+// OpencodeSessionFor is OpencodeSession against a restricted state home.
+func OpencodeSessionFor(stateHome, id string) string {
 	if id == "" {
 		return ""
 	}
-	path := OpencodeDBPath()
+	path := OpencodeDBPathFor(stateHome)
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return ""

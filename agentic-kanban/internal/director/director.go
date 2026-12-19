@@ -200,8 +200,9 @@ func (s State) agent() string {
 // agyStart is a new Antigravity conversation not yet found on disk: the
 // ids saved before it started, and when.
 type agyStart struct {
-	before map[string]bool
-	since  time.Time
+	before    map[string]bool
+	since     time.Time
+	stateHome string
 }
 
 // Status is a board's director as the API shows it.
@@ -321,7 +322,10 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 		// The bind of .board/ is lost if the host recreates the directory;
 		// `kanban files` then writes through the server. See REGRESSIONS.md:
 		// "A bind of a directory git can recreate goes read-only".
-		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env, fmt.Sprintf("director-%d", boardID))
+		spec, err := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env, fmt.Sprintf("director-%d", boardID))
+		if err != nil {
+			return nil, fmt.Errorf("start the director: %w", err)
+		}
 		d.finishCodex(boardID, &st)
 		home := spec.StateHostPath(harness.CodexHome(spec.Env))
 		if h.ID == "codex" {
@@ -330,7 +334,7 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 				st.codexPath = ""
 			}
 		}
-		plan, err := d.commandPlan(h, &st, fb, projects, root)
+		plan, err := d.commandPlan(h, &st, fb, projects, root, spec.StateHome)
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +350,7 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 		sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-%d", boardID), Spec: spec}
 		if h.ID == "agy" && st.AgyConversationID == "" {
 			d.mu.Lock()
-			d.agy[boardID] = agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
+			d.agy[boardID] = agyStart{before: harness.AgyIDsFor(spec.StateHome), since: time.Now().Add(-time.Second), stateHome: spec.StateHome}
 			d.mu.Unlock()
 		}
 		cmd, err = harness.ResolveCommand(cmd)
@@ -389,7 +393,7 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 // with their permissive flags; the sandbox still lets them write only the
 // board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
-	plan, err := d.commandPlan(h, st, fb, projects, "")
+	plan, err := d.commandPlan(h, st, fb, projects, "", "")
 	return plan.argv, err
 }
 
@@ -398,7 +402,7 @@ type commandPlan struct {
 	argv []string
 }
 
-func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root string) (commandPlan, error) {
+func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root, stateHome string) (commandPlan, error) {
 	limits := fb.Limits()
 	skillName := "director"
 	start, resume := startPrompt, ""
@@ -421,7 +425,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
 		cmd = append(cmd, "--dangerously-skip-permissions")
 		if st.AgyConversationID != "" {
-			if path := harness.AgyConversation(st.AgyConversationID); path != "" {
+			if path := harness.AgyConversationFor(stateHome, st.AgyConversationID); path != "" {
 				if tokens, err := harness.AgyContextTokens(path); err == nil && tokens >= limits.AutocompactTokens {
 					summary := ""
 					if turns, err := harness.AgyTail(path, handoverMaxTurns); err == nil {
@@ -467,7 +471,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		// "ses": OpenCode rejects anything else.
 		// See REGRESSIONS.md: "OpenCode director session tracking".
 		if st.OpencodeSessionID != "" {
-			if path := harness.OpencodeSession(st.OpencodeSessionID); path != "" {
+			if path := harness.OpencodeSessionFor(stateHome, st.OpencodeSessionID); path != "" {
 				if tokens, err := harness.OpencodeContextTokens(path, st.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
 					summary := ""
 					if turns, err := harness.OpencodeTail(path, st.OpencodeSessionID, handoverMaxTurns); err == nil {
@@ -493,7 +497,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 	if h.ID != "claude" {
 		return commandPlan{}, fmt.Errorf("the director runs on Claude Code, Antigravity, Codex or OpenCode, not %q", h.ID)
 	}
-	if st.ClaudeSessionID != "" && harness.ClaudeTranscript(st.ClaudeSessionID) != "" {
+	if st.ClaudeSessionID != "" && harness.ClaudeTranscriptFor(stateHome, st.ClaudeSessionID) != "" {
 		if resume != "" {
 			cmd = append(cmd, resume)
 		}
@@ -838,13 +842,14 @@ func (d *Director) ScreenSize(boardID int64) ([]byte, uint, uint, error) {
 // Log returns the last n messages of the director's conversation.
 func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	st := d.load(boardID)
+	stateHome := d.stateHomeFor(context.Background(), boardID, fmt.Sprintf("director-%d", boardID))
 	var (
 		turns []harness.Turn
 		err   error
 	)
 	switch st.agent() {
 	case "claude":
-		path := harness.ClaudeTranscript(st.ClaudeSessionID)
+		path := harness.ClaudeTranscriptFor(stateHome, st.ClaudeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -855,7 +860,7 @@ func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 		}
 		turns, err = harness.CodexTail(st.codexPath, n)
 	case "opencode":
-		path := harness.OpencodeSession(st.OpencodeSessionID)
+		path := harness.OpencodeSessionFor(stateHome, st.OpencodeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -917,10 +922,14 @@ func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.Respon
 			binds = append(binds, gitDir)
 		}
 	}
-	spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, map[string]string{
+	spec, err := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, map[string]string{
 		"KANBAN_BOARD_ID": strconv.FormatInt(b.ID, 10),
 		"KANBAN_API_URL":  d.cfg.APIBase,
 	}, fmt.Sprintf("director-shell-%d", b.ID))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return err
+	}
 	// A board shell is not a worker session, even if the server environment
 	// or an old board env row still carries KANBAN_SESSION_ID.
 	delete(spec.Env, "KANBAN_SESSION_ID")
@@ -1092,7 +1101,7 @@ func (d *Director) findAgy(boardID int64, st *State) {
 	if !ok {
 		return
 	}
-	id := harness.AgyNew(start.before, start.since)
+	id := harness.AgyNewFor(start.stateHome, start.before, start.since)
 	if id == "" {
 		return
 	}
@@ -1107,16 +1116,25 @@ func (d *Director) findAgy(boardID int64, st *State) {
 
 // transcript is the file of the director's current conversation, or "".
 func (d *Director) transcript(boardID int64, st State) string {
+	stateHome := d.stateHomeFor(context.Background(), boardID, fmt.Sprintf("director-%d", boardID))
 	switch st.agent() {
 	case "agy":
 		d.findAgy(boardID, &st)
-		return harness.AgyConversation(st.AgyConversationID)
+		return harness.AgyConversationFor(stateHome, st.AgyConversationID)
 	case "codex":
 		return st.codexPath
 	case "opencode":
-		return harness.OpencodeSession(st.OpencodeSessionID)
+		return harness.OpencodeSessionFor(stateHome, st.OpencodeSessionID)
 	}
-	return harness.ClaudeTranscript(st.ClaudeSessionID)
+	return harness.ClaudeTranscriptFor(stateHome, st.ClaudeSessionID)
+}
+
+func (d *Director) stateHomeFor(ctx context.Context, boardID int64, key string) string {
+	b, err := d.cfg.Store.GetBoard(ctx, boardID)
+	if err != nil {
+		return ""
+	}
+	return d.cfg.Sessions.StandaloneStateHome(b, filesync.Root(b), key)
 }
 
 // SetAgent switches the harness the director runs on, restarting it if it

@@ -106,17 +106,79 @@ func TestRestrictedStateHomeIsDedicatedAndSanitized(t *testing.T) {
 	}
 }
 
+func TestRestrictedStateKeysDoNotCollideAfterSanitizing(t *testing.T) {
+	root := t.TempDir()
+	a, err := RestrictedStateHome(root, "staff-1-a/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := RestrictedStateHome(root, "staff-1-a_b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatalf("lossy sanitized keys share state home %q", a)
+	}
+	if empty, err := RestrictedStateHome(root, ""); err != nil {
+		t.Fatal(err)
+	} else if empty == a || empty == b {
+		t.Fatalf("empty key shares state home: %q", empty)
+	}
+}
+
 func TestArgsMountsStateHomeAtHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	state := t.TempDir()
+	state, err := RestrictedStateHome(t.TempDir(), "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Git config is re-mounted read-only so commits keep the user's identity.
+	gitconfig := filepath.Join(home, ".gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[user]\n\tname = Test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(home, ".ssh", "id_test")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sb := &Sandbox{Spec: Spec{Dir: home, StateHome: state}}
 	args := sb.Args([]string{"true"}, home)
-	want := []string{"--bind", filepath.Clean(state), filepath.Clean(home)}
+	contains := func(want ...string) bool {
+		for i := range args {
+			if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {
+				return true
+			}
+		}
+		return false
+	}
+	if !contains("--bind", filepath.Clean(state), filepath.Clean(home)) {
+		t.Fatalf("args %v missing state home mount", args)
+	}
+	if !contains("--ro-bind", gitconfig, filepath.Join(home, ".gitconfig")) {
+		t.Fatalf("args %v missing read-only gitconfig bind", args)
+	}
+	for _, a := range args {
+		if a == secret || a == filepath.Dir(secret) {
+			t.Fatalf("args mounted private home path %q: %v", a, args)
+		}
+	}
+}
+
+func TestArgsFailsClosedWhenStateHomeMissing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	missing := filepath.Join(t.TempDir(), "missing-state-home")
+	sb := &Sandbox{Spec: Spec{Dir: home, StateHome: missing}}
+	args := sb.Args([]string{"true"}, home)
+	want := []string{"--bind", filepath.Clean(missing), filepath.Clean(home)}
 	for i := range args {
 		if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {
 			return
 		}
 	}
-	t.Fatalf("args %v missing state home mount %v", args, want)
+	t.Fatalf("args %v skipped missing state home instead of failing closed", args)
 }

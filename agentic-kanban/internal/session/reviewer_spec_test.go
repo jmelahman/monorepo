@@ -14,7 +14,10 @@ func TestReviewerSpecReadOnlyAndCleanEnv(t *testing.T) {
 	worktree := filepath.Join(t.TempDir(), "worktree")
 	m := &Manager{}
 	b := &db.Board{RepoPath: repo, BaseBranch: "main"}
-	spec := m.ReviewerSpec(b, worktree)
+	spec, err := m.ReviewerSpec(b, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.Direct {
 		t.Fatal("reviewer sandbox should use bwrap by default")
 	}

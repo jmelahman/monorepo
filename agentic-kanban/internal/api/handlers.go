@@ -1363,7 +1363,7 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 					SessionID: sess.ID,
 					Slug:      t.Slug,
 					State:     "waiting",
-					Summary:   h.sessionSummaryLine(sess, ""),
+					Summary:   h.sessionSummaryLine(r.Context(), sess, ""),
 				})
 			case req.Status == db.SessionStatusIdle &&
 				(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
@@ -1371,7 +1371,7 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 					SessionID: sess.ID,
 					Slug:      t.Slug,
 					State:     "finished",
-					Summary:   h.sessionSummaryLine(sess, ""),
+					Summary:   h.sessionSummaryLine(r.Context(), sess, ""),
 				})
 			}
 		}
@@ -1869,7 +1869,8 @@ func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, 
 	// transcript exists on disk before resuming; clear the dead UUID so the
 	// UI stops advertising it and the next launch starts cleanly.
 	if resolved.ID == "claude" && sess.ClaudeSessionID != "" {
-		if claudeTranscriptExists(sess.ClaudeSessionID) {
+		stateHome := h.sessions.SessionStateHome(ctx, sess)
+		if claudeTranscriptExists(stateHome, sess.ClaudeSessionID) {
 			cmd = append(append([]string(nil), cmd...), "--resume", sess.ClaudeSessionID)
 		} else {
 			if err := h.store.UpdateClaudeSessionID(ctx, sess.ID, ""); err != nil {
@@ -1905,8 +1906,8 @@ func (h *handlers) reconcileAfterAttach(ctx context.Context, sess *db.Session) {
 // than couple to that encoding, glob across all project directories
 // since the UUID is unique. Returns false on any I/O error so callers
 // fall back to launching `claude` fresh.
-func claudeTranscriptExists(uuid string) bool {
-	return harness.ClaudeTranscript(uuid) != ""
+func claudeTranscriptExists(stateHome, uuid string) bool {
+	return harness.ClaudeTranscriptFor(stateHome, uuid) != ""
 }
 
 func (h *handlers) wsShell(w http.ResponseWriter, r *http.Request) {

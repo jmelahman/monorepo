@@ -70,10 +70,6 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 			return fmt.Errorf("staff %q runs on Claude Code, Antigravity or OpenCode, not %q", staff.Name, staff.Harness)
 		}
 
-		cmd, err := d.staffCommand(h, staff, &ss, fb, root)
-		if err != nil {
-			return err
-		}
 		env := map[string]string{
 			"KANBAN_BOARD_ID": strconv.FormatInt(boardID, 10),
 			"KANBAN_API_URL":  d.cfg.APIBase,
@@ -89,7 +85,14 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 		// The board's .board/ is writable, as it is for the director, so a
 		// staff agent can use kanban files; the rest of the checkout is
 		// read-only unless the board's [sandbox] config says otherwise.
-		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, env, fmt.Sprintf("staff-%d-%s", boardID, staff.Name))
+		spec, err := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, env, fmt.Sprintf("staff-%d-%s", boardID, staff.Name))
+		if err != nil {
+			return fmt.Errorf("start staff %q: %w", staff.Name, err)
+		}
+		cmd, err := d.staffCommand(h, staff, &ss, fb, root, spec.StateHome)
+		if err != nil {
+			return err
+		}
 		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
 			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
 		}
@@ -101,7 +104,7 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 		sb := &sandbox.Sandbox{ID: fmt.Sprintf("staff-%d-%s", boardID, staff.Name), Spec: spec}
 		run := staffRun{pty: pty, sb: sb}
 		if h.ID == "agy" && ss.AgyConversationID == "" {
-			run.agy = &agyStart{before: harness.AgyIDs(), since: time.Now().Add(-time.Second)}
+			run.agy = &agyStart{before: harness.AgyIDsFor(spec.StateHome), since: time.Now().Add(-time.Second), stateHome: spec.StateHome}
 		}
 		cmd, err = harness.ResolveCommand(cmd)
 		if err != nil {
@@ -140,7 +143,7 @@ func (d *Director) reconcileStaff(ctx context.Context, boardID int64, fb *board.
 		d.mu.Unlock()
 		if start := run.agy; start != nil {
 			ss := st.Staff[key.name]
-			if id := harness.AgyNew(start.before, start.since); id != "" {
+			if id := harness.AgyNewFor(start.stateHome, start.before, start.since); id != "" {
 				ss.AgyConversationID = id
 				if st.Staff == nil {
 					st.Staff = map[string]StaffState{}
@@ -205,16 +208,17 @@ func (d *Director) LogStaff(ctx context.Context, boardID int64, name string, n i
 		return nil, err
 	}
 	ss := d.load(boardID).Staff[name]
+	stateHome := d.stateHomeFor(ctx, boardID, fmt.Sprintf("staff-%d-%s", boardID, name))
 	var turns []harness.Turn
 	switch staff.Harness {
 	case "claude":
-		path := harness.ClaudeTranscript(ss.ClaudeSessionID)
+		path := harness.ClaudeTranscriptFor(stateHome, ss.ClaudeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
 		turns, err = harness.ClaudeTail(path, n)
 	case "opencode":
-		path := harness.OpencodeSession(ss.OpencodeSessionID)
+		path := harness.OpencodeSessionFor(stateHome, ss.OpencodeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -265,7 +269,7 @@ func (d *Director) staffPTY(ctx context.Context, boardID int64, name string) (in
 
 // staffCommand returns a staff agent's argv, resuming its conversation when
 // there is one.
-func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root string) ([]string, error) {
+func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root, stateHome string) ([]string, error) {
 	brief, err := readStaffBrief(root, staff.BriefFile)
 	if err != nil {
 		return nil, err
@@ -279,7 +283,7 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 		// inside kanban bwrap".
 		cmd = append(cmd, "--dangerously-skip-permissions")
 		if ss.AgyConversationID != "" {
-			if path := harness.AgyConversation(ss.AgyConversationID); path != "" {
+			if path := harness.AgyConversationFor(stateHome, ss.AgyConversationID); path != "" {
 				if tokens, err := harness.AgyContextTokens(path); err == nil && tokens >= limits.AutocompactTokens {
 					summary := ""
 					if turns, err := harness.AgyTail(path, handoverMaxTurns); err == nil {
@@ -297,7 +301,7 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 	case "opencode":
 		// See REGRESSIONS.md: "OpenCode director session tracking".
 		if ss.OpencodeSessionID != "" {
-			if path := harness.OpencodeSession(ss.OpencodeSessionID); path != "" {
+			if path := harness.OpencodeSessionFor(stateHome, ss.OpencodeSessionID); path != "" {
 				if tokens, err := harness.OpencodeContextTokens(path, ss.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
 					summary := ""
 					if turns, err := harness.OpencodeTail(path, ss.OpencodeSessionID, handoverMaxTurns); err == nil {
@@ -315,7 +319,7 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 		cmd = append(cmd, "--session", ss.OpencodeSessionID)
 		return append(cmd, "--prompt", brief+"\n\n"+start), nil
 	case "claude":
-		if ss.ClaudeSessionID != "" && harness.ClaudeTranscript(ss.ClaudeSessionID) != "" {
+		if ss.ClaudeSessionID != "" && harness.ClaudeTranscriptFor(stateHome, ss.ClaudeSessionID) != "" {
 			cmd = append(cmd, "--resume", ss.ClaudeSessionID)
 		} else {
 			ss.ClaudeSessionID = newUUID()

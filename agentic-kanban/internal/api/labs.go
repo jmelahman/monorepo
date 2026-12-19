@@ -97,7 +97,11 @@ func (h *handlers) runLab(w http.ResponseWriter, r *http.Request) {
 		}
 		if sb == nil {
 			if h.sessions != nil {
-				sbSpec := h.sessions.StandaloneSpec(r.Context(), b, fs.Root(), nil, nil, fmt.Sprintf("lab-%d-%s", b.ID, lab.Name))
+				sbSpec, err := h.sessions.StandaloneSpec(r.Context(), b, fs.Root(), nil, nil, fmt.Sprintf("lab-%d-%s", b.ID, lab.Name))
+				if err != nil {
+					h.httpError(w, err, http.StatusInternalServerError)
+					return
+				}
 				if !sbSpec.Direct {
 					if err := sandbox.Available(); err != nil {
 						h.httpError(w, err, http.StatusInternalServerError)

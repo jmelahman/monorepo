@@ -11,11 +11,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// agyConversations is where the Antigravity CLI keeps each conversation, as
-// <id>.db.
-func agyConversations() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+// agyConversationsFor is where the Antigravity CLI keeps each conversation,
+// as <id>.db, under stateHome or the host's home.
+func agyConversationsFor(stateHome string) string {
+	home := stateHomeDir(stateHome)
+	if home == "" {
 		return ""
 	}
 	return filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
@@ -23,8 +23,11 @@ func agyConversations() string {
 
 // AgyConversation returns the path of an Antigravity conversation's file, or
 // "" when there's none.
-func AgyConversation(id string) string {
-	dir := agyConversations()
+func AgyConversation(id string) string { return AgyConversationFor("", id) }
+
+// AgyConversationFor is AgyConversation against a restricted state home.
+func AgyConversationFor(stateHome, id string) string {
+	dir := agyConversationsFor(stateHome)
 	if dir == "" || id == "" || strings.ContainsAny(id, `/\*?[`) {
 		return ""
 	}
@@ -36,9 +39,12 @@ func AgyConversation(id string) string {
 }
 
 // AgyIDs lists the Antigravity conversations saved so far.
-func AgyIDs() map[string]bool {
+func AgyIDs() map[string]bool { return AgyIDsFor("") }
+
+// AgyIDsFor lists the Antigravity conversations saved in stateHome.
+func AgyIDsFor(stateHome string) map[string]bool {
 	ids := map[string]bool{}
-	entries, _ := os.ReadDir(agyConversations())
+	entries, _ := os.ReadDir(agyConversationsFor(stateHome))
 	for _, e := range entries {
 		if !e.IsDir() && filepath.Ext(e.Name()) == ".db" {
 			ids[strings.TrimSuffix(e.Name(), ".db")] = true
@@ -54,7 +60,12 @@ func AgyIDs() map[string]bool {
 // picks the one written last: an agy the user started at the same moment
 // could be taken for it.
 func AgyNew(before map[string]bool, since time.Time) string {
-	entries, err := os.ReadDir(agyConversations())
+	return AgyNewFor("", before, since)
+}
+
+// AgyNewFor is AgyNew against a restricted state home.
+func AgyNewFor(stateHome string, before map[string]bool, since time.Time) string {
+	entries, err := os.ReadDir(agyConversationsFor(stateHome))
 	if err != nil {
 		return ""
 	}

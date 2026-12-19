@@ -115,19 +115,72 @@ func (m *Manager) SetDirect(direct bool) { m.direct = direct }
 // restricted profile creates. The server puts it under its data directory.
 func (m *Manager) SetSandboxStateDir(dir string) { m.stateDir = dir }
 
-func (m *Manager) restrictedStateHome(key string) string {
-	root := m.stateDir
-	if root == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			root = filepath.Join(home, ".local", "state", "kanban", "sandbox-state")
-		}
+func (m *Manager) stateRoot() string {
+	if m.stateDir != "" {
+		return m.stateDir
 	}
-	home, err := sandbox.RestrictedStateHome(root, key)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "state", "kanban", "sandbox-state")
+	}
+	return ""
+}
+
+func (m *Manager) stateHomePath(key string) string {
+	root := m.stateRoot()
+	if root == "" {
+		return ""
+	}
+	home, err := sandbox.RestrictedStateHomePath(root, key)
 	if err != nil {
-		log.Printf("sandbox restricted state home %q: %v", key, err)
 		return ""
 	}
 	return home
+}
+
+func (m *Manager) restrictedStateHome(key string) (string, error) {
+	root := m.stateRoot()
+	if root == "" {
+		return "", errors.New("sandbox state root is not configured")
+	}
+	return sandbox.RestrictedStateHome(root, key)
+}
+
+// roleStateHome returns the dedicated state home for a restricted-profile
+// role described by file, or "" for the default profile or host/direct mode.
+func (m *Manager) roleStateHome(file kanbantoml.File, key string) string {
+	cfg := file.Sandbox
+	if m.direct || cfg == nil || (cfg.Enabled != nil && !*cfg.Enabled) || !sandbox.RestrictedProfile(cfg) {
+		return ""
+	}
+	return m.stateHomePath(key)
+}
+
+// SessionStateHome returns the dedicated state home a restricted-profile
+// worker session reads/writes, or "" for the default profile.
+func (m *Manager) SessionStateHome(ctx context.Context, sess *db.Session) string {
+	if m == nil || m.direct || sess == nil {
+		return ""
+	}
+	board, _ := m.boardForSession(ctx, sess)
+	paths := ResolvePaths(board, sess)
+	projectRoot := paths.ProjectRoot(sess.WorktreePath)
+	file := boardConfig(paths, sess.WorktreePath, projectRoot)
+	return m.roleStateHome(file, fmt.Sprintf("session-%d", sess.ID))
+}
+
+// StandaloneStateHome returns the dedicated state home for a restricted
+// standalone role (director, staff, lab) on board b, or "" for the default
+// profile.
+func (m *Manager) StandaloneStateHome(b *db.Board, dir, key string) string {
+	if m == nil || m.direct {
+		return ""
+	}
+	paths := ResolvePaths(b, &db.Session{})
+	root := dir
+	if paths.HasRepo {
+		root = paths.RepoPath
+	}
+	return m.roleStateHome(kanbantoml.LoadFrom(root, dir), key)
 }
 
 // SetPTYDir enables persistent out-of-process PTY holders stored under dir so
@@ -187,7 +240,13 @@ func (m *Manager) Recover(ctx context.Context) int {
 			paths := ResolvePaths(board, sess)
 			// See REGRESSIONS.md: "Process sites recompute the session's workspace folder".
 			projectRoot := sess.WorkspaceDir()
-			spec := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+			spec, specErr := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+			if specErr != nil {
+				m.sbMu.Unlock()
+				log.Printf("session %d: recover %s pty: %v", sess.ID, meta.Kind, specErr)
+				_ = client.End(ctx, 2*time.Second)
+				continue
+			}
 			sb = &sandbox.Sandbox{ID: meta.SandboxID, Spec: spec}
 			m.sandboxes[sess.ID] = sb
 		}
@@ -444,7 +503,11 @@ func (m *Manager) Start(ctx context.Context, sessionID int64) (*db.Session, erro
 	}
 	projectRoot := paths.ProjectRoot(sess.WorktreePath)
 
-	spec := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+	spec, err := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+	if err != nil {
+		m.failed(ctx, sess.ID)
+		return nil, err
+	}
 	if !spec.Direct {
 		if err := sandbox.Available(); err != nil {
 			m.failed(ctx, sess.ID)
@@ -518,7 +581,7 @@ func mergeEnv(base, protect map[string]string) map[string]string {
 // repo's git directory (a worktree's commits and refs live there), the agent
 // CLIs' state under $HOME and whatever [sandbox].binds adds. Everything else
 // is read-only.
-func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Session, paths ResolvedPaths, projectRoot string) sandbox.Spec {
+func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Session, paths ResolvedPaths, projectRoot string) (sandbox.Spec, error) {
 	file := boardConfig(paths, sess.WorktreePath, projectRoot)
 	cfg := file.Sandbox
 	if cfg == nil {
@@ -530,7 +593,11 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	}
 	restricted := !spec.Direct && sandbox.RestrictedProfile(cfg)
 	if restricted {
-		spec.StateHome = m.restrictedStateHome(fmt.Sprintf("session-%d", sess.ID))
+		home, err := m.restrictedStateHome(fmt.Sprintf("session-%d", sess.ID))
+		if err != nil {
+			return sandbox.Spec{}, fmt.Errorf("create restricted sandbox state home: %w", err)
+		}
+		spec.StateHome = home
 	}
 
 	spec.Binds = append(spec.Binds, sess.WorktreePath)
@@ -592,7 +659,7 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	}
 	spec.Env = mergeEnv(env, system)
 	applyAgentsBinPath(spec.Env)
-	return spec
+	return spec, nil
 }
 
 // applyAgentsBinPath puts the configured pinned-agents bin directory first on

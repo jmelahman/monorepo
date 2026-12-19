@@ -205,7 +205,7 @@ func (m *Manager) AttachStandaloneShell(id int64, sb *sandbox.Sandbox, w http.Re
 // board's checkout rather than a session's worktree, such as the director.
 // It may write only binds; it gets the board's [sandbox] devShell, binds and
 // env, and its board env vars, as a session would, with protect set last.
-func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, binds []string, protect map[string]string, roleKey ...string) sandbox.Spec {
+func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, binds []string, protect map[string]string, roleKey ...string) (sandbox.Spec, error) {
 	paths := ResolvePaths(b, &db.Session{})
 	root := dir
 	if paths.HasRepo {
@@ -226,7 +226,11 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		if key == "" {
 			key = fmt.Sprintf("standalone-%d-%s", b.ID, shortHash(dir))
 		}
-		spec.StateHome = m.restrictedStateHome(key)
+		home, err := m.restrictedStateHome(key)
+		if err != nil {
+			return sandbox.Spec{}, fmt.Errorf("create restricted sandbox state home: %w", err)
+		}
+		spec.StateHome = home
 	}
 	spec.Binds = append(spec.Binds, binds...)
 	home, _ := os.UserHomeDir()
@@ -258,7 +262,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	}
 	spec.Env = mergeEnv(env, protect)
 	applyAgentsBinPath(spec.Env)
-	return spec
+	return spec, nil
 }
 
 // ReviewerSpec is the read-only sandbox for the headless first-pass peer
@@ -266,7 +270,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 // read-only), gets the agent state home binds it needs to start, and has no
 // board env vars or KANBAN_* control variables from the server. It never
 // mounts the worktree, repo git dir, or project [sandbox].binds read-write.
-func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) sandbox.Spec {
+func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sandbox.Spec, error) {
 	paths := ResolvePaths(b, &db.Session{})
 	root := dir
 	if paths.HasRepo {
@@ -287,7 +291,11 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) sandb
 		if key == "" {
 			key = fmt.Sprintf("reviewer-%d-%s", b.ID, shortHash(dir))
 		}
-		spec.StateHome = m.restrictedStateHome(key)
+		home, err := m.restrictedStateHome(key)
+		if err != nil {
+			return sandbox.Spec{}, fmt.Errorf("create restricted sandbox state home: %w", err)
+		}
+		spec.StateHome = home
 	}
 	home, _ := os.UserHomeDir()
 	if !restricted {
@@ -318,7 +326,7 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) sandb
 	applyAgentsBinPath(env)
 	spec.Env = env
 	spec.UnsetPrefixes = []string{"KANBAN_"}
-	return spec
+	return spec, nil
 }
 
 func firstKey(keys []string) string {

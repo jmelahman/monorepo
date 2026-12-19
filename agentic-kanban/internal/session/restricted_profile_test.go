@@ -40,7 +40,10 @@ func TestRestrictedProfileWorkerSpec(t *testing.T) {
 	ctx := context.Background()
 
 	sess := &db.Session{ID: 12, WorktreePath: worktree}
-	spec := m.sandboxSpec(ctx, nil, sess, paths, worktree)
+	spec, err := m.sandboxSpec(ctx, nil, sess, paths, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.Direct {
 		t.Fatal("restricted profile should still use bwrap")
 	}
@@ -77,11 +80,17 @@ func TestRestrictedProfileWorkerSpec(t *testing.T) {
 		t.Errorf("opencode plugin not written into dedicated state home: %v", err)
 	}
 
-	same := m.sandboxSpec(ctx, nil, sess, paths, worktree)
+	same, err := m.sandboxSpec(ctx, nil, sess, paths, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if same.StateHome != spec.StateHome {
 		t.Errorf("state home changed across restart: %q vs %q", same.StateHome, spec.StateHome)
 	}
-	other := m.sandboxSpec(ctx, nil, &db.Session{ID: 13, WorktreePath: worktree}, paths, worktree)
+	other, err := m.sandboxSpec(ctx, nil, &db.Session{ID: 13, WorktreePath: worktree}, paths, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if other.StateHome == spec.StateHome {
 		t.Errorf("sessions 12 and 13 share state home %q", spec.StateHome)
 	}
@@ -94,7 +103,10 @@ func TestRestrictedProfileReviewerSpec(t *testing.T) {
 	m := &Manager{stateDir: stateRoot}
 	b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
 
-	spec := m.ReviewerSpec(b, worktree, "auto-review-12")
+	spec, err := m.ReviewerSpec(b, worktree, "auto-review-12")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.StateHome == "" || !strings.HasPrefix(spec.StateHome, stateRoot+string(filepath.Separator)) {
 		t.Fatalf("reviewer StateHome = %q; want dedicated dir under %q", spec.StateHome, stateRoot)
 	}
@@ -123,12 +135,18 @@ func TestRestrictedProfileStandaloneSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	director := m.StandaloneSpec(context.Background(), b, repo, []string{boardDir}, map[string]string{
+	director, err := m.StandaloneSpec(context.Background(), b, repo, []string{boardDir}, map[string]string{
 		"KANBAN_ACTOR": "director",
 	}, "director-4")
-	staff := m.StandaloneSpec(context.Background(), b, repo, []string{boardDir}, map[string]string{
+	if err != nil {
+		t.Fatal(err)
+	}
+	staff, err := m.StandaloneSpec(context.Background(), b, repo, []string{boardDir}, map[string]string{
 		"KANBAN_ACTOR": "sre",
 	}, "staff-4-sre")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, spec := range map[string]sandbox.Spec{"director": director, "staff": staff} {
 		if spec.StateHome == "" || !strings.HasPrefix(spec.StateHome, stateRoot+string(filepath.Separator)) {
 			t.Errorf("%s StateHome = %q; want dedicated dir under %q", name, spec.StateHome, stateRoot)
@@ -147,5 +165,24 @@ func TestRestrictedProfileStandaloneSpec(t *testing.T) {
 	}
 	if director.StateHome == staff.StateHome {
 		t.Errorf("director and staff share state home %q", director.StateHome)
+	}
+	if got := m.StandaloneStateHome(b, repo, "director-4"); got != director.StateHome {
+		t.Errorf("StandaloneStateHome = %q; want %q", got, director.StateHome)
+	}
+}
+
+func TestRestrictedStateHomeCreationFailureFailsClosed(t *testing.T) {
+	repo := restrictedRepo(t)
+	notDir := filepath.Join(t.TempDir(), "state-root-file")
+	if err := os.WriteFile(notDir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{stateDir: notDir, store: &db.Store{}}
+	b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
+	if _, err := m.StandaloneSpec(context.Background(), b, repo, nil, nil, "director-4"); err == nil {
+		t.Fatal("expected restricted state-home creation failure, got nil")
+	}
+	if _, err := m.ReviewerSpec(b, repo, "auto-review-1"); err == nil {
+		t.Fatal("expected reviewer restricted state-home creation failure, got nil")
 	}
 }

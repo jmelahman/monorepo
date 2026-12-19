@@ -12,6 +12,8 @@ package sandbox
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,17 +157,48 @@ func RestrictedProfile(cfg *kanbantoml.SandboxSection) bool {
 	return cfg != nil && cfg.Profile != nil && strings.TrimSpace(*cfg.Profile) == ProfileRestricted
 }
 
+// RestrictedHomeReadOnlyFiles are safe host-home config files mounted
+// read-only into a restricted sandbox's dedicated home so git still sees the
+// user's global identity and config. Credentials and agent state are not
+// included.
+var RestrictedHomeReadOnlyFiles = []string{
+	".gitconfig",
+	".config/git/config",
+	".config/git/ignore",
+}
+
+// RestrictedStateHomePath returns the dedicated state home path for key under
+// root without creating it.
+func RestrictedStateHomePath(root, key string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", errors.New("sandbox state root is not configured")
+	}
+	return filepath.Join(root, sanitizeStateKey(key), "home"), nil
+}
+
 // RestrictedStateHome creates and returns a dedicated state directory for
 // key under root. The directory is bound at the sandbox's $HOME, isolating
 // agent credentials, history and caches from the host and other sandboxes.
 func RestrictedStateHome(root, key string) (string, error) {
-	if strings.TrimSpace(root) == "" {
-		return "", errors.New("sandbox state root is not configured")
+	home, err := RestrictedStateHomePath(root, key)
+	if err != nil {
+		return "", err
 	}
-	key = sanitizeStateKey(key)
-	home := filepath.Join(root, key, "home")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
+	}
+	for _, rel := range RestrictedHomeReadOnlyFiles {
+		dst := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return "", err
+		}
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			return "", err
+		}
 	}
 	return home, nil
 }
@@ -182,7 +215,13 @@ func sanitizeStateKey(key string) string {
 	}
 	out := strings.Trim(b.String(), "_")
 	if out == "" {
-		return "sandbox"
+		out = "sandbox"
+	}
+	// Keep lossy sanitization collision-free: a staff name like "a/b" must
+	// not share a state home with "a_b".
+	if out != key {
+		h := sha256.Sum256([]byte(key))
+		out += "-" + hex.EncodeToString(h[:4])
 	}
 	return out
 }
@@ -236,8 +275,23 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 		args = append(args, "--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix")
 	}
 	if s.Spec.StateHome != "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" && exists(s.Spec.StateHome) {
-			args = append(args, "--bind", filepath.Clean(s.Spec.StateHome), filepath.Clean(home))
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			// Without a home to shadow, fail closed by binding a missing
+			// source rather than running with the host home visible.
+			args = append(args, "--bind", filepath.Clean(s.Spec.StateHome), filepath.Join(string(filepath.Separator), "nonexistent-home"))
+		} else {
+			home = filepath.Clean(home)
+			// Do not skip a missing source: bwrap itself must fail instead of
+			// falling back to exposing the real host home read-only.
+			args = append(args, "--bind", filepath.Clean(s.Spec.StateHome), home)
+			for _, rel := range RestrictedHomeReadOnlyFiles {
+				hostPath := filepath.Join(home, filepath.FromSlash(rel))
+				if info, err := os.Stat(hostPath); err != nil || info.IsDir() {
+					continue
+				}
+				args = append(args, "--ro-bind", hostPath, filepath.Join(home, filepath.FromSlash(rel)))
+			}
 		}
 	}
 	seen := map[string]bool{}

@@ -15,7 +15,7 @@ func TestClaudeTranscriptExists(t *testing.T) {
 
 	t.Run("missing_when_no_jsonl_on_disk", func(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
-		if claudeTranscriptExists(uuid) {
+		if claudeTranscriptExists("", uuid) {
 			t.Fatal("expected false when ~/.claude/projects is empty")
 		}
 	})
@@ -33,7 +33,7 @@ func TestClaudeTranscriptExists(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, uuid+".jsonl"), nil, 0o644); err != nil {
 			t.Fatalf("write jsonl: %v", err)
 		}
-		if !claudeTranscriptExists(uuid) {
+		if !claudeTranscriptExists("", uuid) {
 			t.Fatal("expected true once jsonl is on disk")
 		}
 	})
@@ -49,8 +49,26 @@ func TestClaudeTranscriptExists(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, other+".jsonl"), nil, 0o644); err != nil {
 			t.Fatalf("write jsonl: %v", err)
 		}
-		if claudeTranscriptExists(uuid) {
+		if claudeTranscriptExists("", uuid) {
 			t.Fatal("expected false when only an unrelated uuid is on disk")
+		}
+	})
+	t.Run("found_in_restricted_state_home", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		stateHome := filepath.Join(t.TempDir(), "state-home")
+		dir := filepath.Join(stateHome, ".claude", "projects", "-workspace")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, uuid+".jsonl"), nil, 0o644); err != nil {
+			t.Fatalf("write jsonl: %v", err)
+		}
+		if !claudeTranscriptExists(stateHome, uuid) {
+			t.Fatal("expected true against restricted state home")
+		}
+		if claudeTranscriptExists("", uuid) {
+			t.Fatal("host lookup must not find restricted state home transcript")
 		}
 	})
 }

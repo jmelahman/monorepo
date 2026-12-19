@@ -202,6 +202,20 @@ func applyConfigPath(p string) error {
 	return os.Setenv("KANBAN_CONFIG", abs)
 }
 
+// resolveSandboxStateDir picks where restricted-profile sandboxes keep state.
+// Persistent servers use <data-dir>/sandbox-state; --in-memory uses an
+// ephemeral temp directory removed by the returned cleanup during shutdown.
+func resolveSandboxStateDir(dataDir string, inMemory bool) (string, func(), error) {
+	if !inMemory {
+		return filepath.Join(dataDir, "sandbox-state"), func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "kanban-sandbox-state-")
+	if err != nil {
+		return "", nil, fmt.Errorf("create ephemeral sandbox state dir: %w", err)
+	}
+	return dir, func() { _ = os.RemoveAll(dir) }, nil
+}
+
 func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) error {
 	cfg, err := config.Load(dataDirOverride, worktreesDirOverride)
 	if err != nil {
@@ -252,7 +266,12 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	log.Printf("session callback api base: %s", apiBase)
 	sessionMgr.SetAPIBase(apiBase)
-	sessionMgr.SetSandboxStateDir(filepath.Join(cfg.DataDir, "sandbox-state"))
+	sandboxStateDir, cleanupSandboxState, err := resolveSandboxStateDir(cfg.DataDir, inMemory)
+	if err != nil {
+		return err
+	}
+	defer cleanupSandboxState()
+	sessionMgr.SetSandboxStateDir(sandboxStateDir)
 	if !inMemory {
 		sessionMgr.SetPTYDir(filepath.Join(cfg.DataDir, "ptys"))
 		if n := sessionMgr.Recover(context.Background()); n > 0 {

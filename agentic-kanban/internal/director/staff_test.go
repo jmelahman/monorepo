@@ -58,7 +58,7 @@ func TestStaffCommandPlan(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		ss := StaffState{}
-		argv, err := d.staffCommand(harness.Get("claude"), staff, &ss, fb, root)
+		argv, err := d.staffCommand(harness.Get("claude"), staff, &ss, fb, root, "")
 		if err != nil {
 			t.Fatalf("staffCommand: %v", err)
 		}
@@ -90,7 +90,7 @@ func TestStaffCommandPlan(t *testing.T) {
 			t.Fatal(err)
 		}
 		ss := StaffState{ClaudeSessionID: id}
-		argv, err := d.staffCommand(harness.Get("claude"), staff, &ss, fb, root)
+		argv, err := d.staffCommand(harness.Get("claude"), staff, &ss, fb, root, "")
 		if err != nil {
 			t.Fatalf("staffCommand: %v", err)
 		}
@@ -104,7 +104,7 @@ func TestStaffCommandPlan(t *testing.T) {
 
 	t.Run("opencode fresh uses brief as prompt", func(t *testing.T) {
 		ss := StaffState{}
-		argv, err := d.staffCommand(harness.Get("opencode"), board.StaffAgent{Name: "scout", Harness: "opencode", BriefFile: ".board/scout.md"}, &ss, fb, root)
+		argv, err := d.staffCommand(harness.Get("opencode"), board.StaffAgent{Name: "scout", Harness: "opencode", BriefFile: ".board/scout.md"}, &ss, fb, root, "")
 		if err != nil {
 			t.Fatalf("staffCommand: %v", err)
 		}
@@ -119,7 +119,7 @@ func TestStaffCommandPlan(t *testing.T) {
 
 	t.Run("agy fresh uses brief as prompt", func(t *testing.T) {
 		ss := StaffState{}
-		argv, err := d.staffCommand(harness.Get("agy"), board.StaffAgent{Name: "scout", Harness: "agy", BriefFile: ".board/scout.md"}, &ss, fb, root)
+		argv, err := d.staffCommand(harness.Get("agy"), board.StaffAgent{Name: "scout", Harness: "agy", BriefFile: ".board/scout.md"}, &ss, fb, root, "")
 		if err != nil {
 			t.Fatalf("staffCommand: %v", err)
 		}
@@ -154,7 +154,7 @@ func TestStaffCommandRejectsSymlinkedBrief(t *testing.T) {
 		Director: &board.Director{Staff: []board.StaffAgent{staff}},
 	}
 	d := New(Config{})
-	argv, err := d.staffCommand(harness.Get("claude"), staff, &StaffState{}, fb, root)
+	argv, err := d.staffCommand(harness.Get("claude"), staff, &StaffState{}, fb, root, "")
 	if err == nil {
 		t.Fatal("staffCommand accepted a symlinked brief_file")
 	}
