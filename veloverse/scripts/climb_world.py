@@ -1901,38 +1901,36 @@ def _feature_guardrail(folder):
     """Dark, rough galvanized steel for the coastal W-beam guardrails.
 
     The imported Megascans MI sits on M_MS_Prop, which has no Metallic output and a bright scan,
-    so it read as clean white paint (44, Gemini P4). Keep the scan's normal and roughness detail
-    from its own textures, but darken the albedo, add world-space weathering and wire metallic,
-    with two sides for the mirrored instances. Parameters can be tuned from a look if needed.
+    so it read as clean white paint (44, Gemini P4). Keep the scan's albedo and roughness detail
+    from its own textures, darken and cool the albedo, add world-space weathering and wire
+    metallic, with two sides for the mirrored instances. Nanite and instanced-mesh usage must be
+    set on the material or Nanite draws it black. A small self-lit share of the albedo keeps the
+    shaded road-side face readable instead of crushing to black under the look's low EV.
     """
     g = lib.Graph("M_FeatureGuardrail", folder)
     d_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_D")
-    n_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_N")
     m_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_M")
-    if d_tex is not None and n_tex is not None and m_tex is not None:
+    if d_tex is not None and m_tex is not None:
         raw = g.mask(g.sample(d_tex, kind="colour"), "rgb")
-        colour = g.mul(raw, g.mask(g.param("Tint", (0.30, 0.32, 0.34)), "rgb"))
-        colour = g.mul(colour, g.world_noise(0.0035, 0.84, 1.12, 3))
-        normal = g.mask(g.sample(n_tex, kind="normal"), "rgb")
+        colour = g.mul(raw, g.mask(g.param("Tint", (0.36, 0.38, 0.41)), "rgb"))
+        colour = g.mul(colour, g.world_noise(0.0035, 0.82, 1.10, 3))
         masks = g.sample(m_tex, kind="masks")
         rough = g.saturate(
             g.add(
-                g.mul(g.mask(masks, "g"), g.param("Roughness", 1.05)), g.param("Rough bias", 0.18)
+                g.mul(g.mask(masks, "g"), g.param("Roughness", 0.80)), g.param("Rough bias", 0.10)
             )
         )
-        ao = g.mask(masks, "r")
     else:
-        colour = g.mask(g.param("Tint", (0.18, 0.20, 0.22)), "rgb")
-        normal = None
-        rough = g.param("Roughness", 0.72)
-        ao = None
+        colour = g.mask(g.param("Tint", (0.38, 0.40, 0.43)), "rgb")
+        rough = g.param("Roughness", 0.62)
+    fill = g.mul(colour, g.param("Fill", 0.12))
     g.output(
         colour,
-        normal,
+        None,
         rough,
-        metallic=g.param("Metallic", 0.55),
-        ao=ao,
-        specular=0.35,
+        metallic=g.param("Metallic", 0.45),
+        emissive=fill,
+        specular=0.45,
     )
     material = g.material
     material.set_editor_property("used_with_instanced_static_meshes", True)
@@ -1962,6 +1960,9 @@ def feature_material_steps(out):
     g = lib.Graph("M_FeaturePaint", folder)
     colour = g.param("colour", (0.5, 0.5, 0.5))
     g.output(colour, rough=g.param("rough", 0.6), metallic=g.param("metal", 0.0), specular=0.4)
+    paint_material = g.material
+    paint_material.set_editor_property("used_with_instanced_static_meshes", True)
+    paint_material.set_editor_property("used_with_nanite", True)
     master = g.finish(two_sided=True)
     yield
     warm_glass = _feature_shop_glass(folder)
