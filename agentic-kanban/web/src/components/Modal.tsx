@@ -27,14 +27,13 @@ export function Modal({
   children,
   busy = false,
   wide = false,
-  icon,
-}: Common & { wide?: boolean; icon?: ReactNode }) {
+}: Common & { wide?: boolean }) {
   return (
     <DialogShell open={open} onClose={onClose} busy={busy} flavor="modal">
       <div
         className={`relative ${wide ? "w-[820px]" : "w-[520px]"} max-h-full max-w-full overflow-y-auto animate-modal-in border border-border-strong bg-surface`}
       >
-        <DialogHeader title={title} icon={icon} onClose={onClose} busy={busy} />
+        <DialogHeader title={title} onClose={onClose} busy={busy} />
         {children}
       </div>
     </DialogShell>
@@ -177,24 +176,20 @@ function DialogShell({
   );
 }
 
-// The header's optional `icon` sits before the title, like the Settings gear;
-// the close control is the same window-style X as the ticket pane's.
+// The close control is the same window-style X as the ticket pane's.
 function DialogHeader({
   title,
-  icon,
   onClose,
   busy,
 }: {
   title: string;
-  icon?: ReactNode;
   onClose: () => void;
   busy: boolean;
 }) {
   const titleId = useContext(TitleIdContext);
   return (
     <header className="flex items-center justify-between gap-3 border-b border-border px-6 py-4">
-      <h2 id={titleId} className="flex items-center gap-2 text-[18px] font-medium">
-        {icon != null && <span className="flex shrink-0 text-fg-muted">{icon}</span>}
+      <h2 id={titleId} className="text-[18px] font-medium">
         {title}
       </h2>
       <button

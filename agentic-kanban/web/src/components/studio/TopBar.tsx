@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useClickOutside } from "@/hooks/useClickOutside";
-import { CogIcon } from "@/icons";
+import { SlidersIcon } from "@/icons";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
 import {
@@ -94,7 +94,7 @@ export function TopBar({
           title="Settings"
           className="flex shrink-0 items-center p-1 text-fg-muted hover:text-accent-500"
         >
-          <CogIcon size={18} />
+          <SlidersIcon size={18} />
         </button>
       </span>
     </header>

@@ -7,7 +7,6 @@ import { ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
 import { type Contrast, setContrast, useContrast } from "@/hooks/useContrast";
 import { useDevToolbarEnabled } from "@/hooks/useDevToolbarEnabled";
 import { setThemeMode, type ThemeMode, useThemeMode } from "@/hooks/useThemeMode";
-import { CogIcon } from "@/icons";
 import {
   setTerminalOrientation,
   type TerminalOrientation,
@@ -158,13 +157,7 @@ export function AppSettings({
   const formTab = tab === "general";
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Settings"
-      icon={<CogIcon size={18} />}
-      busy={busy || briefOpen}
-    >
+    <Modal open={open} onClose={onClose} title="Settings" busy={busy || briefOpen}>
       <div className="flex flex-nowrap gap-x-2.5 overflow-x-auto border-b border-border px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {hasDirector && (
           <Tab
