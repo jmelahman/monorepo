@@ -2,6 +2,7 @@
 //! Progress still. It shows what will go, why it can't be undone, and an
 //! optional preview picture.
 
+use crate::ui::widgets::CLOSE_ICON;
 use gtk4::prelude::*;
 
 pub struct ConfirmModal {
@@ -13,6 +14,7 @@ pub struct ConfirmModal {
     error_label: gtk4::Label,
     pub confirm_btn: gtk4::Button,
     pub cancel_btn: gtk4::Button,
+    close_btn: gtk4::Button,
     confirm_label: std::cell::RefCell<String>,
 }
 
@@ -38,10 +40,27 @@ pub fn build_confirm_modal() -> ConfirmModal {
         .css_classes(["modal-panel", "modal-panel-danger"])
         .build();
 
+    // Header: the title and the same window-close icon as Settings and the
+    // ticket pane. It closes like Cancel.
+    let hdr = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
     let title = gtk4::Label::builder()
         .css_classes(["modal-title"])
         .halign(gtk4::Align::Start)
+        .hexpand(true)
+        .xalign(0.0)
         .build();
+    let close_btn = gtk4::Button::builder()
+        .child(&gtk4::Image::from_icon_name(CLOSE_ICON))
+        .css_classes(["studio-btn-quiet", "studio-btn-icon"])
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Close (Esc)")
+        .build();
+    close_btn.update_property(&[gtk4::accessible::Property::Label("Close")]);
+    hdr.append(&title);
+    hdr.append(&close_btn);
     let description = gtk4::Label::builder()
         .css_classes(["text-secondary"])
         .halign(gtk4::Align::Start)
@@ -83,8 +102,12 @@ pub fn build_confirm_modal() -> ConfirmModal {
         .build();
     footer.append(&cancel_btn);
     footer.append(&confirm_btn);
+    {
+        let cancel_btn = cancel_btn.clone();
+        close_btn.connect_clicked(move |_| cancel_btn.emit_clicked());
+    }
 
-    panel.append(&title);
+    panel.append(&hdr);
     panel.append(&description);
     panel.append(&preview);
     panel.append(&consequence);
@@ -102,6 +125,7 @@ pub fn build_confirm_modal() -> ConfirmModal {
         error_label,
         confirm_btn,
         cancel_btn,
+        close_btn,
         confirm_label: std::cell::RefCell::new(String::new()),
     }
 }
@@ -139,6 +163,7 @@ impl ConfirmModal {
     pub fn set_busy(&self, busy: bool) {
         self.confirm_btn.set_sensitive(!busy);
         self.cancel_btn.set_sensitive(!busy);
+        self.close_btn.set_sensitive(!busy);
         if busy {
             self.confirm_btn.set_label("deleting…");
         } else {
