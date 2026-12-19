@@ -377,6 +377,23 @@ body {
   --harness-opencode: #c0c0c0;
 }
 
+/* Light-theme harness colors keep each harness's hue while clearing 4.5:1 on
+   bg/surface; the high-contrast light shades clear 7:1 there. Dark-surface
+   tokens above already clear 7:1 on the dark bg/surface tones. */
+[data-theme="light"] {
+  --harness-claude: #c2410c;
+  --harness-agy: #2563eb;
+  --harness-codex: #15803d;
+  --harness-opencode: #52525b;
+}
+
+[data-theme="light"][data-contrast="high"] {
+  --harness-claude: #7c2d12;
+  --harness-agy: #1e40af;
+  --harness-codex: #14532d;
+  --harness-opencode: #404040;
+}
+
 .harness-claude {
   color: var(--harness-claude);
 }

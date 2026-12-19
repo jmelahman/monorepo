@@ -22,6 +22,9 @@ across the app: Claude is orange (`#fb923c`), agy is blue (`#60a5fa`), Codex
 is green (`#4ade80`) and OpenCode is silver (`#c0c0c0`). The same harness
 colors and icons appear on ticket assignee badges in the native and web
 boards, so a worker's harness reads the same in the header and on its ticket.
+In the light web theme the harness colors use darker shades of the same hues
+to stay readable on light surfaces. On native ticket cards, the assignee badge
+sits in the top-right corner and the reporter (`by ...`) sits bottom-right.
 Each ring is filled to its fullest plan window (the tooltip names that window;
 the ring fill itself keeps the harness color). A ring whose fraction comes
 from worker slots also uses its harness color. Past 80% the unfilled track is

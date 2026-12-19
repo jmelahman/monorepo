@@ -344,64 +344,26 @@ impl StudioWindow {
                     .orientation(gtk4::Orientation::Vertical)
                     .spacing(6)
                     .build();
-                card_box.append(
+
+                // Header row: title on the left, assignee/status badge in the
+                // top-right corner.
+                let header = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .spacing(8)
+                    .build();
+                header.append(
                     &gtk4::Label::builder()
                         .label(&ticket.title)
                         .css_classes(["board-card-title"])
                         .halign(gtk4::Align::Start)
                         .xalign(0.0)
+                        .hexpand(true)
                         .wrap(true)
                         .wrap_mode(gtk4::pango::WrapMode::WordChar)
                         .lines(3)
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
-
-                if !ticket.labels.is_empty() || !ticket.reporter.trim().is_empty() {
-                    let labels_row = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Horizontal)
-                        .spacing(6)
-                        .build();
-                    for label in &ticket.labels {
-                        labels_row.append(
-                            &gtk4::Label::builder()
-                                .label(label)
-                                .css_classes(["board-card-label"])
-                                .halign(gtk4::Align::Start)
-                                .build(),
-                        );
-                    }
-                    if !ticket.reporter.trim().is_empty() {
-                        labels_row.append(
-                            &gtk4::Label::builder()
-                                .label(format!("by {}", ticket.reporter.trim()))
-                                .css_classes(["board-card-reporter"])
-                                .hexpand(true)
-                                .halign(gtk4::Align::End)
-                                .build(),
-                        );
-                    }
-                    card_box.append(&labels_row);
-                }
-
-                let meta = gtk4::Box::builder()
-                    .orientation(gtk4::Orientation::Horizontal)
-                    .spacing(10)
-                    .build();
-                // The project name takes the row's free space (ellipsized only
-                // when a tag needs the room); otherwise a spacer right-aligns tags.
-                match ticket.project_label.as_deref() {
-                    Some(label) => meta.append(
-                        &gtk4::Label::builder()
-                            .label(label)
-                            .css_classes(["mono-tag"])
-                            .hexpand(true)
-                            .xalign(0.0)
-                            .ellipsize(gtk4::pango::EllipsizeMode::End)
-                            .build(),
-                    ),
-                    None => meta.append(&gtk4::Box::builder().hexpand(true).build()),
-                }
                 if let (Some(text), Some(css_class)) =
                     (ticket.badge_text.as_deref(), ticket.badge_class)
                 {
@@ -418,9 +380,60 @@ impl StudioWindow {
                     if let Some(tip) = ticket.badge_tooltip.as_deref() {
                         badge.set_tooltip_text(Some(tip));
                     }
-                    meta.append(&badge);
+                    badge.set_halign(gtk4::Align::End);
+                    badge.set_valign(gtk4::Align::Start);
+                    header.append(&badge);
                 }
-                card_box.append(&meta);
+                card_box.append(&header);
+
+                if !ticket.labels.is_empty() {
+                    let labels_row = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(6)
+                        .build();
+                    for label in &ticket.labels {
+                        labels_row.append(
+                            &gtk4::Label::builder()
+                                .label(label)
+                                .css_classes(["board-card-label"])
+                                .halign(gtk4::Align::Start)
+                                .build(),
+                        );
+                    }
+                    card_box.append(&labels_row);
+                }
+
+                let reporter = ticket.reporter.trim();
+                if ticket.project_label.is_some() || !reporter.is_empty() {
+                    // Footer row: project on the left, reporter in the
+                    // bottom-right corner.
+                    let footer = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(10)
+                        .build();
+                    match ticket.project_label.as_deref() {
+                        Some(label) => footer.append(
+                            &gtk4::Label::builder()
+                                .label(label)
+                                .css_classes(["mono-tag"])
+                                .hexpand(true)
+                                .xalign(0.0)
+                                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                                .build(),
+                        ),
+                        None => footer.append(&gtk4::Box::builder().hexpand(true).build()),
+                    }
+                    if !reporter.is_empty() {
+                        footer.append(
+                            &gtk4::Label::builder()
+                                .label(format!("by {reporter}"))
+                                .css_classes(["board-card-reporter"])
+                                .halign(gtk4::Align::End)
+                                .build(),
+                        );
+                    }
+                    card_box.append(&footer);
+                }
 
                 let card = gtk4::Button::builder()
                     .child(&card_box)
