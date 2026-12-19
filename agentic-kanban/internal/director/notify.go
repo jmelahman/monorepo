@@ -57,9 +57,15 @@ const (
 	defaultTypingStaleAfter = 2 * time.Minute
 	// defaultNoticeHoldLog is how long the oldest notice waits before the
 	// queue logs why it is held, and then how often it logs again.
-	defaultNoticeHoldLog  = 5 * time.Minute
-	maxNoticeStateRunes   = 96
-	maxNoticeSummaryRunes = 160
+	defaultNoticeHoldLog = 5 * time.Minute
+	// defaultNoticeForceAfter is how long a notice may be held for a soft
+	// reason (output or input not quiet, scoring) before the queue types it
+	// anyway: a director whose screen never settles, or whose prompt the
+	// broker never recognises, must not hide workers forever. See
+	// REGRESSIONS.md: "Worker notices must reach a director that acts on them".
+	defaultNoticeForceAfter = 10 * time.Minute
+	maxNoticeStateRunes     = 96
+	maxNoticeSummaryRunes   = 160
 )
 
 // FormatNotice renders a WorkerNotice as a single line suitable for typing
@@ -164,6 +170,7 @@ type noticeQueue struct {
 	pollInterval     time.Duration
 	typingStaleAfter time.Duration
 	holdLogAfter     time.Duration
+	forceAfter       time.Duration
 	now              func() time.Time
 
 	// decision optionally scores each notice for how much the director needs
@@ -188,6 +195,7 @@ func newNoticeQueue(io AgentIO) *noticeQueue {
 		pollInterval:     defaultNoticePoll,
 		typingStaleAfter: defaultTypingStaleAfter,
 		holdLogAfter:     defaultNoticeHoldLog,
+		forceAfter:       defaultNoticeForceAfter,
 		now:              time.Now,
 		scoreTimeout:     systemone.DefaultTimeout,
 		targets:          map[int64]*targetNoticeQueue{},
@@ -502,6 +510,18 @@ func (q *noticeQueue) holdReason(act session.AgentActivity, lastSent time.Time) 
 	return ""
 }
 
+// forceDue reports whether a held notice has waited long enough to be typed
+// despite a soft hold. A live typing count is never overridden (it already
+// goes stale on its own), an agent that hasn't drawn its first screen may not
+// be reading input yet, and a notice for an agent that isn't running is
+// dropped, not forced.
+func (q *noticeQueue) forceDue(act session.AgentActivity, reason string, item *queuedNotice) bool {
+	if q.forceAfter <= 0 || reason == "" || !act.Running || !act.HasOutput || reason == "user typing" {
+		return false
+	}
+	return q.now().Sub(item.queued) >= q.forceAfter
+}
+
 // logHoldLocked logs once the oldest pending notice has waited past
 // holdLogAfter, and again each holdLogAfter after, so a stall shows in the
 // journal with its reason. Caller holds q.mu.
@@ -564,6 +584,11 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 			q.mu.Unlock()
 			act := q.io.AgentActivity(item.ptyID)
 			reason := q.holdReason(act, lastSent)
+			if q.forceDue(act, reason, item) {
+				log.Printf("director notices: delivering %q to pty %d after %s held (%s)",
+					item.key, item.ptyID, q.now().Sub(item.queued).Round(time.Second), reason)
+				reason = ""
+			}
 			if !act.Running || reason == "" {
 				q.mu.Lock()
 				if q.targets[target] != tq || tq.next() != item {
@@ -576,8 +601,12 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 					tq.lastSent[item.ptyID] = q.now()
 				}
 				q.mu.Unlock()
-				if act.Running {
-					_ = q.io.SendAgent(item.ptyID, item.line)
+				if !act.Running {
+					log.Printf("director notices: dropped %q for pty %d: agent not running", item.key, item.ptyID)
+					continue
+				}
+				if err := q.io.SendAgent(item.ptyID, item.line); err != nil {
+					log.Printf("director notices: send %q to pty %d: %v", item.key, item.ptyID, err)
 				}
 				continue
 			}
@@ -619,13 +648,15 @@ func (d *Director) NotifyWorkerWithTriage(ctx context.Context, boardID int64, n 
 	if n.Staff != "" {
 		pty, ok := d.staffPTY(ctx, boardID, n.Staff)
 		if !ok || d.notices.io == nil || !d.notices.io.AgentActivity(pty).Running {
+			log.Printf("director notices: board %d: session %d %s not delivered: staff %q not running", boardID, n.SessionID, n.State, n.Staff)
 			return false
 		}
 		d.notices.enqueue(pty, n, triage)
 		return true
 	}
-	target := d.notifyTarget(ctx, boardID)
+	target, why := d.routeNotice(ctx, boardID)
 	if target == 0 {
+		log.Printf("director notices: board %d: session %d %s not delivered: %s", boardID, n.SessionID, n.State, why)
 		return false
 	}
 	d.notices.enqueue(ptyID(target), n, triage)
@@ -684,37 +715,57 @@ func (d *Director) enrichNotice(ctx context.Context, boardID int64, n WorkerNoti
 	return n
 }
 
+// notifyTarget is the board whose director receives boardID's worker
+// notices and check-ins, or 0 when none does.
 func (d *Director) notifyTarget(ctx context.Context, boardID int64) int64 {
-	if d.agentRunning(boardID) {
-		if d.Limits(ctx, boardID).NotifyEnabled() {
-			return boardID
-		}
-		return 0
+	target, _ := d.routeNotice(ctx, boardID)
+	return target
+}
+
+// routeNotice picks the director for boardID's notices: the board's own
+// running director when it takes notices, else, for a monorepo project
+// board, the running repo-root director that also directs it. A project
+// board's own director with notify merely unset (interactive mode) doesn't
+// swallow its notices; only an explicit notify = false on the project
+// board stops them reaching the root. When it returns 0, why says why.
+// See REGRESSIONS.md: "Worker notices must reach a director that acts on them".
+func (d *Director) routeNotice(ctx context.Context, boardID int64) (int64, string) {
+	own := d.Limits(ctx, boardID)
+	ownRunning := d.agentRunning(boardID)
+	if ownRunning && own.NotifyEnabled() {
+		return boardID, ""
+	}
+	why := "no director running"
+	if ownRunning {
+		why = "director notify is off (set director.notify = true)"
 	}
 	if d.cfg.Store == nil {
-		return 0
+		return 0, why
 	}
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
-	if err != nil || b.ProjectDir == "" {
-		return 0
+	if err != nil {
+		return 0, fmt.Sprintf("%s; load board: %v", why, err)
 	}
-	// If this subproject board explicitly disabled notify, respect it.
-	if lim := d.Limits(ctx, boardID); lim.Notify != nil && !*lim.Notify {
-		return 0
+	if b.ProjectDir == "" {
+		return 0, why
+	}
+	if own.Notify != nil && !*own.Notify {
+		return 0, "project board sets director.notify = false"
 	}
 	all, err := d.cfg.Store.ListBoards(ctx)
 	if err != nil {
-		return 0
+		return 0, fmt.Sprintf("%s; list boards: %v", why, err)
 	}
 	for _, o := range all {
-		if o.RepoPath == b.RepoPath && o.ProjectDir == "" && o.Kind == "" && d.agentRunning(o.ID) {
-			if d.Limits(ctx, o.ID).NotifyEnabled() {
-				return o.ID
-			}
-			return 0
+		if o.RepoPath != b.RepoPath || o.ProjectDir != "" || o.Kind != "" || !d.agentRunning(o.ID) {
+			continue
 		}
+		if d.Limits(ctx, o.ID).NotifyEnabled() {
+			return o.ID, ""
+		}
+		return 0, fmt.Sprintf("%s, and repo-root board %d's director notify is off", why, o.ID)
 	}
-	return 0
+	return 0, why + ", and no repo-root director is running"
 }
 
 func (d *Director) agentRunning(boardID int64) bool {

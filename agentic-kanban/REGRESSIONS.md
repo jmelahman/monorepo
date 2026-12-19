@@ -531,6 +531,20 @@ is internal and kept out of the published `docs/` site.
   input for that long is ignored. Keep the hold log and the status fields
   `pending_notices` / `oldest_notice_age_seconds` so a stall is visible.
 
+### Worker notices must reach a director that acts on them
+
+- A repo-root operator director runs workers on its project boards, and those
+  boards autostart directors of their own, usually `interactive` with
+  `notify` unset (off). Routing to the project's running director first and
+  returning "no target" when its notify was off dropped every notice and
+  check-in. The root director heard nothing for a day (boards 27/28/30, Dec
+  2026). A project director that won't take notices must fall through to
+  the root. Only an explicit `notify = false` on the project board stops
+  that.
+- Never drop or skip a notice silently: log the reason (no director, notify
+  off, agent stopped). Keep the force bound (`forceAfter`) so a screen that
+  never settles can't hold notices forever. Never force past live typing.
+
 ### Worker capacity notices belong to the source board
 
 - Several subprojects can notify the same root director. Key the finish

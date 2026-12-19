@@ -187,7 +187,9 @@ When a worker reports `finished` or `waiting`:
   [kanban] session 17 (fix-bug) finished: all tests pass
   ```
 
-  Notices wait until the director's PTY output has settled at its prompt and no user is mid-typing, so they never interrupt an in-progress response or keystroke. In a monorepo, a subproject worker's notice routes to the repo-root director when the subproject has no director of its own.
+  Notices wait until the director's PTY output has settled at its prompt and no user is mid-typing, so they never interrupt an in-progress response or keystroke. A notice held for 10 minutes by output or input that never settles is typed anyway; one held by a user mid-typing is not. The server logs each notice it holds for long, forces through, drops or has no director for, with the reason.
+
+  In a monorepo, a subproject worker's notice goes to the subproject's own director when that director is running with notify on. Otherwise it goes to the repo-root director. This includes a subproject director in `interactive` mode with `notify` unset. Set `"notify": false` on the subproject board to keep its notices from the repo-root director too.
 
 ### Check-ins
 
