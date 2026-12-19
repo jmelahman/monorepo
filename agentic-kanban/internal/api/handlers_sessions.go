@@ -466,6 +466,7 @@ func (h *handlers) updateSessionBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, fresh)
 }
+
 func (h *handlers) prDetail(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
 	sess, err := h.store.GetSession(r.Context(), id)

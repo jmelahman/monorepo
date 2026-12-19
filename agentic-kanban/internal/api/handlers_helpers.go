@@ -32,6 +32,7 @@ func requestActor(r *http.Request, as string) string {
 	}
 	return "user"
 }
+
 func (h *handlers) boardForSession(ctx context.Context, sess *db.Session) (*db.Board, error) {
 	_, board, _, err := h.ticketBoard(ctx, sess.TicketID)
 	return board, err
