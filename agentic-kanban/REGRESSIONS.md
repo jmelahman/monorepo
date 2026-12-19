@@ -619,6 +619,18 @@ is internal and kept out of the published `docs/` site.
   filesystem boundary, and Codex never stalls on an approval prompt. The
   permission screen watcher is still the backstop for a prompt that shows.
 
+### Codex's shell environment policy hides KANBAN_*
+
+- Codex CLI's default `shell_environment_policy.inherit = "core"` gives its
+  shell commands only a small allowlist (`HOME`, `PATH`, `USER`, ...) and
+  drops the session's `KANBAN_API_URL`, `KANBAN_SESSION_ID`, `KANBAN_BOARD_ID`
+  and `KANBAN_ACTOR`. `kanban files note --as worker` then falls back to the
+  offline path, finds no `.board/` in the worktree, and reports no local board
+  without contacting the server. Keep
+  `-c shell_environment_policy.inherit="all"` on every Codex launch
+  (`CodexContextCommand`): the other harnesses inherit the session env, and
+  Codex's default `KEY`/`SECRET`/`TOKEN` exclusions still apply.
+
 ### OpenCode workers must run --standalone
 
 - Without `--standalone`, `opencode` attaches to (or starts) a background

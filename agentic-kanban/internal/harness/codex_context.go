@@ -14,7 +14,13 @@ import (
 // CodexContextCommand adds session overrides before the prompt or resume
 // subcommand. The token threshold is independent of the lean setting.
 func CodexContextCommand(cmd []string, tokens int, lean bool, home, dir string) []string {
-	var options []string
+	// Codex's default shell_environment_policy inherits only its "core" set of
+	// variables, which drops the session's KANBAN_* variables from shell
+	// commands; `kanban files note --as worker` then sees no server or board.
+	// Inherit the session environment as the other harnesses do. Codex's
+	// default KEY/SECRET/TOKEN exclusions still apply.
+	// See REGRESSIONS.md: "Codex's shell environment policy hides KANBAN_*"
+	options := []string{"-c", `shell_environment_policy.inherit="all"`}
 	if tokens > 0 {
 		options = append(options,
 			"-c", "model_auto_compact_token_limit="+strconv.Itoa(tokens),
@@ -30,9 +36,6 @@ func CodexContextCommand(cmd []string, tokens int, lean bool, home, dir string) 
 		if servers := codexMCPOverrides(home, dir); servers != "" {
 			options = append(options, "-c", "mcp_servers="+servers)
 		}
-	}
-	if len(options) == 0 {
-		return cmd
 	}
 	return append(append(slices.Clone(cmd[:1]), options...), cmd[1:]...)
 }

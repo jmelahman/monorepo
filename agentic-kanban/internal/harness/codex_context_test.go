@@ -45,9 +45,24 @@ func TestCodexContextCommand(t *testing.T) {
 					t.Errorf("lean override %q: argv = %q", prefix, got)
 				}
 			}
-			if tt.cap == 0 && !tt.lean && !slices.Equal(got, base) {
-				t.Errorf("unconfigured argv = %q, want %q", got, base)
-			}
 		})
+	}
+}
+
+func TestCodexContextCommandInheritsSessionEnv(t *testing.T) {
+	base := []string{"codex", "--sandbox", "danger-full-access", "fix it"}
+	got := CodexContextCommand(base, 0, false, t.TempDir(), t.TempDir())
+	found := false
+	for i := 0; i+1 < len(got); i++ {
+		if got[i] == "-c" && got[i+1] == `shell_environment_policy.inherit="all"` {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("codex argv = %q, want -c %q so shell commands see KANBAN_API_URL/SESSION_ID/BOARD_ID; the CLI otherwise reports no local board without contacting the server", got, `shell_environment_policy.inherit="all"`)
+	}
+	if got[0] != "codex" || !slices.Equal(got[len(got)-len(base[1:]):], base[1:]) {
+		t.Fatalf("launch args changed: %q", got)
 	}
 }
