@@ -642,6 +642,7 @@ impl StudioWindow {
             .margin_bottom(10)
             .margin_start(12)
             .margin_end(12)
+            .width_request(320)
             .build();
         for (row, (caption, dropdown)) in [
             ("PROJECT", &project_filter_dropdown),
