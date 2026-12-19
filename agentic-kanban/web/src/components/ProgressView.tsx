@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { attachmentUrl, type ProgressStill } from "@/api/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, attachmentUrl, type ProgressStill } from "@/api/client";
+import { queryKeys } from "@/api/keys";
+import { TrashIcon } from "@/icons";
+import { useToast } from "@/toast";
+import { ConfirmModal } from "@/components/Modal";
 import {
   clampIndex,
   COMPARE_MODES,
@@ -110,6 +115,24 @@ export function progressKeyStep(
   return { target: e.shiftKey ? "a" : "b", delta };
 }
 
+// indexAfterDelete keeps a chosen version pointing at the same still after
+// the still at `deleted` leaves a list that now has `length` items: later ones
+// shift down one, and the deleted one falls to its next neighbour (or the new
+// last). null (the default) stays null.
+export function indexAfterDelete(
+  selected: number | null,
+  deleted: number,
+  length: number,
+): number | null {
+  if (selected == null || length <= 0) return null;
+  const idx = selected > deleted ? selected - 1 : selected;
+  return Math.max(0, Math.min(idx, length - 1));
+}
+
+// PendingDelete is the still a delete was asked for, with its place in the
+// shot's versions at that moment.
+type PendingDelete = { item: BoardProgressStill; idx: number; name: string; count: number };
+
 const BTN =
   "h-8 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50";
 
@@ -134,6 +157,32 @@ export function ProgressView({
   const [wipe, setWipe] = useState(50);
   const [diffStyle, setDiffStyle] = useState<DiffStyle>("abs");
   const [gain, setGain] = useState(4);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const qc = useQueryClient();
+  const { push } = useToast();
+  const deleteMut = useMutation({
+    mutationFn: ({ item }: PendingDelete) =>
+      api.deleteFileAttachment(item.boardId, item.still.slug, item.still.index),
+    onSuccess: async (_t, { item, idx, name, count }) => {
+      // Other stills of the ticket shift index, so wait for the fresh list
+      // before another delete can be asked for.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.progress(item.boardId) }),
+        qc.invalidateQueries({ queryKey: queryKeys.fileTicket(item.boardId, item.still.slug) }),
+      ]);
+      const left = count - 1;
+      setSelectedVersionIdx((v) => indexAfterDelete(v, idx, left));
+      setCompareAIdx((a) => indexAfterDelete(a, idx, left));
+      setPendingDelete(null);
+      push("success", `Deleted ${name} of ${item.still.caption}.`);
+    },
+  });
+  const askDelete = (idx: number) => {
+    const item = items[idx];
+    if (item) {
+      setPendingDelete({ item, idx, name: versionLabel(item.still, idx), count: items.length });
+    }
+  };
 
   const defaultKey = useMemo(() => {
     if (currentSlug) {
@@ -397,6 +446,13 @@ export function ProgressView({
               </button>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => askDelete(versionIdx)}
+            className={`${BTN} mt-3 inline-flex items-center gap-1.5 text-fg-muted hover:border-danger hover:text-danger`}
+          >
+            <TrashIcon size={12} /> Delete {comparing ? `B (${chosenName})` : "still"}
+          </button>
           {items.length > 1 && (
             <p className="mt-3 font-mono text-[11px] leading-relaxed text-fg-dim">
               {comparing
@@ -433,7 +489,43 @@ export function ProgressView({
         current={versionIdx}
         compareA={comparing ? aIdx : null}
         onSelect={(idx, shift) => (comparing && shift ? selectA(idx) : selectVersion(idx))}
+        onDelete={askDelete}
         onBroken={markBroken}
+      />
+
+      <ConfirmModal
+        open={pendingDelete != null}
+        onClose={() => {
+          setPendingDelete(null);
+          deleteMut.reset();
+        }}
+        title="Delete screenshot"
+        description={
+          pendingDelete && (
+            <>
+              Delete <span className="font-medium">{pendingDelete.name}</span> of{" "}
+              <span className="font-medium">{pendingDelete.item.still.caption}</span> from{" "}
+              <span className="font-mono">{pendingDelete.item.still.slug}</span>?
+            </>
+          )
+        }
+        consequence={
+          <>
+            {pendingDelete && (
+              <img
+                src={stillUrl(pendingDelete.item)}
+                alt=""
+                className="mb-2 block aspect-video w-full border border-border bg-black object-contain"
+              />
+            )}
+            It is removed from the ticket and from Progress, and the server's stored copy is
+            deleted. The original file in a repo or worktree is left alone.
+          </>
+        }
+        onConfirm={() => pendingDelete && deleteMut.mutate(pendingDelete)}
+        confirmLabel="delete screenshot"
+        confirmPendingLabel="deleting…"
+        pending={deleteMut.isPending}
       />
     </div>
   );
@@ -739,12 +831,14 @@ function Filmstrip({
   current,
   compareA,
   onSelect,
+  onDelete,
   onBroken,
 }: {
   items: BoardProgressStill[];
   current: number;
   compareA: number | null;
   onSelect: (idx: number, shift: boolean) => void;
+  onDelete: (idx: number) => void;
   onBroken: (item: BoardProgressStill) => void;
 }) {
   const currentRef = useRef<HTMLButtonElement>(null);
@@ -761,7 +855,7 @@ function Filmstrip({
         const isA = compareA === idx;
         const vName = versionLabel(item.still, idx);
         return (
-          <li key={stillKey(item)} className="shrink-0">
+          <li key={stillKey(item)} className="group relative shrink-0">
             <button
               ref={isCur ? currentRef : undefined}
               type="button"
@@ -799,6 +893,15 @@ function Filmstrip({
                   )}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              aria-label={`Delete ${vName}`}
+              title={`Delete ${vName}`}
+              onClick={() => onDelete(idx)}
+              className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center border border-border-strong bg-black/70 text-fg-soft opacity-0 transition-opacity group-hover:opacity-100 hover:border-danger hover:text-danger focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+            >
+              <TrashIcon size={12} />
             </button>
           </li>
         );

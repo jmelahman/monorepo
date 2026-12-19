@@ -626,6 +626,9 @@ export const api = {
     }),
   listBoardJobs: (boardId: number) => request<Job[]>(`/api/jobs?board_id=${boardId}&limit=50`),
   listTicketJobs: (ticketId: number) => request<Job[]>(`/api/jobs?ticket_id=${ticketId}&limit=50`),
+  // Removes a ticket's attachment n and the server's stored copy of its file.
+  deleteFileAttachment: (boardId: number, slug: string, n: number) =>
+    request<FileTicket>(attachmentUrl(boardId, slug, n), { method: "DELETE" }),
   getFileTicket: (boardId: number, slug: string) =>
     request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}`),
   setFileLabels: (boardId: number, slug: string, labels: string[]) =>

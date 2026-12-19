@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { progressKeyStep } from "@/components/ProgressView";
+import { indexAfterDelete, progressKeyStep } from "@/components/ProgressView";
 import { absDiff, clampIndex, DIFF_MAX_PIXELS, diffSize } from "@/components/progressCompare";
 
 function key(
@@ -44,5 +44,17 @@ describe("Progress compare", () => {
     expect(progressKeyStep(key("ArrowRight", { shiftKey: true }), false)).toBeNull();
     expect(progressKeyStep(key("ArrowLeft", { ctrlKey: true }), true)).toBeNull();
     expect(progressKeyStep(key("a"), true)).toBeNull();
+  });
+
+  test("indexAfterDelete keeps a choice on the same still after a delete", () => {
+    // Five versions, delete index 2 (four left).
+    expect(indexAfterDelete(null, 2, 4)).toBeNull();
+    expect(indexAfterDelete(1, 2, 4)).toBe(1);
+    expect(indexAfterDelete(3, 2, 4)).toBe(2);
+    // The deleted one itself falls to its next neighbour...
+    expect(indexAfterDelete(2, 2, 4)).toBe(2);
+    // ...or to the new last when it was last.
+    expect(indexAfterDelete(4, 4, 4)).toBe(3);
+    expect(indexAfterDelete(0, 0, 0)).toBeNull();
   });
 });
