@@ -338,3 +338,37 @@ func TestListWorkerTurnsInWindowManyLandedTicketsUsesOneParameterAndIndexes(t *t
 		t.Errorf("query plan scanned worker_turns:\n%s", joined)
 	}
 }
+
+func TestListWorkerTurnsInWindowEmptyBoardsReturnsNoTurns(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	start := int64(50)
+	if err := store.UpsertWorkerTurns(ctx, []WorkerTurn{{
+		SessionID: 1, BoardID: 10, TicketSlug: "landed", TurnID: "orphan-turn",
+		Status: "running", StartedAt: &start,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	landed := []WorkerTurnTicket{{BoardID: 10, TicketSlug: "landed"}}
+	for _, boards := range [][]int64{nil, {}} {
+		rows, err := store.ListWorkerTurnsInWindow(ctx, boards, 0, 100, landed)
+		if err != nil {
+			t.Fatalf("ListWorkerTurnsInWindow(%#v): %v", boards, err)
+		}
+		if len(rows) != 0 {
+			t.Fatalf("ListWorkerTurnsInWindow(%#v) = %+v, want no turns for empty board selection", boards, rows)
+		}
+	}
+	query, args := workerTurnsInWindowQuery(nil, 0, 100, landed)
+	rows, err := store.queryWorkerTurns(ctx, query, args...)
+	if err != nil {
+		t.Fatalf("empty-board query failed: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("empty-board query = %+v, want none", rows)
+	}
+}

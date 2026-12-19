@@ -250,7 +250,11 @@ is internal and kept out of the published `docs/` site.
   separate so SQLite uses `idx_worker_turns_board_started` and
   `idx_worker_turns_board_ticket` rather than scanning all history. Bind landed
   ticket keys as one JSON array (`json_each`) so a long window cannot exceed
-  SQLite's variable limit.
+  SQLite's variable limit or expression depth.
+- `ListWorkerTurnsInWindow` must treat an empty `boardIDs` as selecting no
+  boards (returning no turns), not as "all boards": retained `worker_turns`
+  evidence from deleted boards would otherwise leak unfinished/mixed work into
+  an empty server insights report.
 - Keep `sessions.task_category` out of the board-list session projection that
   `/state`, `/sessions`, `/queue` and `/usage` read; only `GetSession` /
   `GetSessionByTicket` need it. Decoding the extra column on hot list reads

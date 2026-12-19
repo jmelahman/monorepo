@@ -1688,7 +1688,7 @@ func modelEfficiencyRows(models map[string]*modelMetricAccumulator) []InsightsMo
 
 func (h *handlers) aggregateModelEfficiency(ctx context.Context, resp *InsightsResponse, cohort []efficiencyTicket, turnBoards []int64, since, now time.Time) error {
 	var turns []db.WorkerTurn
-	if h.store != nil {
+	if h.store != nil && len(turnBoards) > 0 {
 		landed := make([]db.WorkerTurnTicket, 0, len(cohort))
 		for _, et := range cohort {
 			landed = append(landed, db.WorkerTurnTicket{BoardID: et.boardID, TicketSlug: et.slug})

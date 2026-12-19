@@ -1513,53 +1513,48 @@ func (s *Store) ListWorkerTurns(ctx context.Context, boardIDs []int64) ([]Worker
 // ListWorkerTurnsInWindow returns only turn evidence that overlaps
 // [since, until] (by turn interval) or belongs to one of the landed tickets,
 // whose retry-inclusive totals need its older turns too. Filtering happens in
-// SQL so insights does not load unbounded history for every board.
+// SQL so insights does not load unbounded history for every board. An empty
+// boardIDs selects no boards and returns no turns: unlike ListWorkerTurns,
+// empty must not mean "every board", or retained evidence from deleted boards
+// would leak into an empty server report.
 // See REGRESSIONS.md: "Codex turn persistence must not rewrite or invalidate on every poll".
 func (s *Store) ListWorkerTurnsInWindow(ctx context.Context, boardIDs []int64, since, until int64, landed []WorkerTurnTicket) ([]WorkerTurn, error) {
+	if len(boardIDs) == 0 {
+		return []WorkerTurn{}, nil
+	}
 	query, args := workerTurnsInWindowQuery(boardIDs, since, until, landed)
 	return s.queryWorkerTurns(ctx, query, args...)
 }
 
 func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []WorkerTurnTicket) (string, []any) {
+	if len(boardIDs) == 0 {
+		return workerTurnsSelect + ` WHERE 0` + workerTurnsOrder, nil
+	}
 	ended := `(ended_at IS NULL OR ended_at >= ?)`
-	var branches []string
+	ph := placeholders(len(boardIDs))
+	// Keep started_at predicates direct (and the NULL-started usage-only
+	// fallback separate) so SQLite uses idx_worker_turns_board_started
+	// instead of scanning the board's ticket index.
+	branches := []string{
+		`(board_id IN (` + ph + `) AND started_at <= ? AND ` + ended + `)`,
+		`(board_id IN (` + ph + `) AND started_at IS NULL AND first_seen_at <= ? AND ` + ended + `)`,
+	}
 	var args []any
-	if len(boardIDs) > 0 {
-		ph := placeholders(len(boardIDs))
-		// Keep started_at predicates direct (and the NULL-started usage-only
-		// fallback separate) so SQLite uses idx_worker_turns_board_started
-		// instead of scanning the board's ticket index.
-		branches = append(branches,
-			`(board_id IN (`+ph+`) AND started_at <= ? AND `+ended+`)`,
-			`(board_id IN (`+ph+`) AND started_at IS NULL AND first_seen_at <= ? AND `+ended+`)`,
-		)
-		for range 2 {
-			for _, id := range boardIDs {
-				args = append(args, id)
-			}
-			args = append(args, until, since)
+	for range 2 {
+		for _, id := range boardIDs {
+			args = append(args, id)
 		}
-	} else {
-		branches = append(branches,
-			`(started_at <= ? AND `+ended+`)`,
-			`(started_at IS NULL AND first_seen_at <= ? AND `+ended+`)`,
-		)
-		for range 2 {
-			args = append(args, until, since)
-		}
+		args = append(args, until, since)
 	}
 	if len(landed) > 0 {
-		var allowed map[int64]bool
-		if len(boardIDs) > 0 {
-			allowed = make(map[int64]bool, len(boardIDs))
-			for _, id := range boardIDs {
-				allowed[id] = true
-			}
+		allowed := make(map[int64]bool, len(boardIDs))
+		for _, id := range boardIDs {
+			allowed[id] = true
 		}
 		seen := make(map[WorkerTurnTicket]bool, len(landed))
 		keys := make([]WorkerTurnTicket, 0, len(landed))
 		for _, l := range landed {
-			if allowed != nil && !allowed[l.BoardID] {
+			if !allowed[l.BoardID] {
 				continue
 			}
 			if seen[l] {

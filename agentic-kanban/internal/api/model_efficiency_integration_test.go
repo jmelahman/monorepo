@@ -441,3 +441,40 @@ sleep 30
 			after.ModelEfficiency.UnfinishedTickets, after.ModelEfficiency.UnfinishedTurns)
 	}
 }
+
+func TestInsightsModelEfficiencyIgnoresOrphanedTurnsWhenNoBoards(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	ctx := t.Context()
+	start := time.Now().UTC().Add(-time.Hour).Unix()
+	total := int64(25)
+	orphan := db.WorkerTurn{
+		SessionID: 1, BoardID: 999, TicketSlug: "deleted-ticket", TurnID: "turn-orphan",
+		RequestedModel: "requested-x", ObservedModel: "model-x", ObservedModels: []string{"model-x"},
+		TaskCategory: "feature", Status: "running", StartedAt: &start,
+		InputTokens: &total, TotalTokens: &total,
+	}
+	if err := e.store.UpsertWorkerTurns(ctx, []db.WorkerTurn{orphan}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(e.srv.URL + "/api/insights?hours=24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	me := got.ModelEfficiency
+	if me.LandedTickets != 0 || me.TicketsWithTurnEvidence != 0 || me.UnfinishedTickets != 0 || me.UnfinishedTurns != 0 ||
+		me.MixedModelTickets != 0 || me.MixedModelTurns != 0 || len(me.Models) != 0 {
+		t.Fatalf("empty server leaked orphaned turns into model efficiency: %+v", me)
+	}
+}
