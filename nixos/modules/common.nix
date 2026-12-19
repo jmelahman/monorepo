@@ -34,6 +34,21 @@
   networking.firewall.trustedInterfaces = [ "tailscale0" ];
   networking.networkmanager.enable = true;
 
+  # Kill the biggest memory hog before the machine thrashes into a freeze.
+  # sway is this config's compositor; desktop.nix starts it via greetd.
+  services.earlyoom = {
+    enable = true;
+    freeMemThreshold = 5;
+    freeSwapThreshold = 10;
+    enableNotifications = true;
+    extraArgs = [
+      "--avoid"
+      "^(sway|systemd|sshd|tailscaled)$"
+      "--prefer"
+      "^(cc1plus|rustc|ld|clang|node|bun|UnrealEditor|java)$"
+    ];
+  };
+
   virtualisation.docker = {
     enable = true;
     rootless = {
