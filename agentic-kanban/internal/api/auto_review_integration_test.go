@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,14 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/systemone"
 )
+
+// Worker completion assertions exclude the separate board capacity line.
+func workerNotices(rec *kanbantest.NoticeRecorder) []string {
+	notices := rec.Notices()
+	return slices.DeleteFunc(notices, func(line string) bool {
+		return strings.HasPrefix(line, "[kanban] idle capacity:")
+	})
+}
 
 func newAutoReviewBoard(t *testing.T, rec *kanbantest.NoticeRecorder) *autoBoard {
 	t.Helper()
@@ -271,12 +280,17 @@ printf 'LGTM\nlooks good\n'
 		t.Fatal(err)
 	}
 
-	waitFor(t, 5*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "director notice", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "looks good") {
 		t.Fatalf("director notice = %q, want prefix %q with detail", notice, prefix)
 	}
+	waitFor(t, 5*time.Second, "idle-capacity notice after review", func() bool {
+		return slices.ContainsFunc(rec.Notices(), func(line string) bool {
+			return strings.HasPrefix(line, "[kanban] idle capacity:") && strings.Contains(line, "Ready is empty")
+		})
+	})
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): LGTM")
 	if note == "" || !strings.Contains(note, "looks good") {
 		t.Fatalf("auto-review note = %q", note)
@@ -286,7 +300,7 @@ printf 'LGTM\nlooks good\n'
 		return len(autoReviewFinishedEvents(t, a)) == 1
 	})
 	time.Sleep(150 * time.Millisecond)
-	if got := rec.Notices(); len(got) != 1 {
+	if got := workerNotices(rec); len(got) != 1 {
 		t.Fatalf("director notices = %v, want exactly one", got)
 	}
 }
@@ -355,8 +369,8 @@ fi
 	mustGit(t, a.e.repoPath, "update-ref", "refs/heads/"+sess.BranchName, second, first)
 	a.activity(t, sess, "finished")
 
-	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "fixed and verified") {
 		t.Fatalf("director notice = %q, want %q", notice, prefix)
@@ -407,8 +421,8 @@ printf 'CHANGES NEEDED\n- still broken\n'
 	a.activity(t, sess, "working")
 	a.activity(t, sess, "finished")
 
-	waitFor(t, 5*time.Second, "escalation notice", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "escalation notice", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review needs attention after 2 rounds)", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "still broken") {
 		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
@@ -423,7 +437,7 @@ printf 'CHANGES NEEDED\n- still broken\n'
 		return len(autoReviewFinishedEvents(t, a)) == 1
 	})
 	time.Sleep(150 * time.Millisecond)
-	if got := rec.Notices(); len(got) != 1 {
+	if got := workerNotices(rec); len(got) != 1 {
 		t.Fatalf("director notices = %v, want one", got)
 	}
 }
@@ -540,8 +554,8 @@ fi
 
 	a.activity(t, sess, "working")
 	a.activity(t, sess, "finished")
-	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "director notice after round two", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "now fixed") {
 		t.Fatalf("director notice = %q, want %q", notice, prefix)
@@ -566,7 +580,7 @@ printf 'LGTM\nlooks good\n'
 	a.commitOn(t, sess.BranchName)
 	a.activity(t, sess, "finished")
 
-	waitFor(t, 5*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	waitFor(t, 5*time.Second, "director notice", func() bool { return len(workerNotices(rec)) == 1 })
 	waitFor(t, 2*time.Second, "one finished event", func() bool {
 		return len(autoReviewFinishedEvents(t, a)) == 1
 	})
@@ -580,7 +594,7 @@ printf 'LGTM\nlooks good\n'
 	if err != nil || strings.TrimSpace(string(rawCount)) != "1" {
 		t.Fatalf("reviewer count after duplicate settled finished = %q (%v), want 1", rawCount, err)
 	}
-	if got := rec.Notices(); len(got) != 1 {
+	if got := workerNotices(rec); len(got) != 1 {
 		t.Fatalf("director notices = %v, want one", got)
 	}
 	if events := autoReviewFinishedEvents(t, a); len(events) != 1 {
@@ -657,9 +671,9 @@ printf 'LGTM\nlate verdict\n'
 		_, err := os.Stat(started)
 		return err == nil
 	})
-	waitFor(t, 10*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	waitFor(t, 10*time.Second, "director notice", func() bool { return len(workerNotices(rec)) == 1 })
 	want := "reviewer timed out after " + timeout.String()
-	if notice := rec.Notices()[0]; !strings.Contains(notice, want) {
+	if notice := workerNotices(rec)[0]; !strings.Contains(notice, want) {
 		t.Fatalf("director notice = %q, want %q", notice, want)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): error")
@@ -744,9 +758,9 @@ printf 'LGTM\nanswered on retry\n'
 	a.commitOn(t, sess.BranchName)
 	a.activity(t, sess, "finished")
 
-	waitFor(t, 10*time.Second, "director notice", func() bool { return len(rec.Notices()) == 1 })
+	waitFor(t, 10*time.Second, "director notice", func() bool { return len(workerNotices(rec)) == 1 })
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
-	if notice := rec.Notices()[0]; !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "answered on retry") {
+	if notice := workerNotices(rec)[0]; !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "answered on retry") {
 		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
 	}
 	rawCount, err := os.ReadFile(reviewCount)

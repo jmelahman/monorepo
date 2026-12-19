@@ -531,6 +531,14 @@ is internal and kept out of the published `docs/` site.
   input for that long is ignored. Keep the hold log and the status fields
   `pending_notices` / `oldest_notice_age_seconds` so a stall is visible.
 
+### Worker capacity notices belong to the source board
+
+- Several subprojects can notify the same root director. Key the finish
+  cooldown and pending capacity line by source board, not destination PTY.
+- A finish hook means a turn ended, not that its agent exited. Count live
+  agents against the slot budget, and apply both the overall and harness
+  caps before calling a slot free.
+
 ### Missing decision numbers look like zero
 
 - JSON decoding into a float turns omitted and null fields into a plausible

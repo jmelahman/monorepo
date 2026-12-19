@@ -73,8 +73,8 @@ func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 	})
 	a.activity(t, sess, "finished")
 
-	waitFor(t, 5*time.Second, "triage-tagged director notice", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "triage-tagged director notice", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[triage depth=full 0.91 · urgency 0.35] [kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) || !strings.Contains(notice, "looks good") {
 		t.Fatalf("director notice = %q, want prefix %q with detail", notice, prefix)
@@ -184,7 +184,7 @@ func TestFinishedWorkTriageFixtureAllowlistAndRedaction(t *testing.T) {
 		"state": "finished", "summary": summary,
 	}), http.StatusNoContent)
 
-	waitFor(t, 5*time.Second, "triage notice", func() bool { return len(rec.Notices()) == 1 })
+	waitFor(t, 5*time.Second, "triage notice", func() bool { return len(workerNotices(rec)) == 1 })
 	var state string
 	select {
 	case state = <-states:
@@ -264,8 +264,8 @@ func TestFinishedWorkTriageFailsOpen(t *testing.T) {
 	a.commitOn(t, sess.BranchName)
 	a.activity(t, sess, "finished")
 
-	waitFor(t, 5*time.Second, "untagged director notice", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "untagged director notice", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished (auto-review LGTM)", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) {
 		t.Fatalf("fail-open notice changed: %q, want prefix %q", notice, prefix)
@@ -298,8 +298,8 @@ func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 		"state": "finished", "summary": "Tests failed in the API package",
 	}), http.StatusNoContent)
 
-	waitFor(t, 5*time.Second, "plain triage notice", func() bool { return len(rec.Notices()) == 1 })
-	notice := rec.Notices()[0]
+	waitFor(t, 5*time.Second, "plain triage notice", func() bool { return len(workerNotices(rec)) == 1 })
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[triage depth=full+checks 0.83 · urgency 0.72] [kanban] session %d (%s) finished", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) {
 		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
@@ -335,11 +335,11 @@ func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
 
 	// The scoring goroutine times out after triageTimeout (3s) and delivers
 	// the notice unchanged.
-	waitFor(t, 5*time.Second, "fail-open notice after triage timeout", func() bool { return len(rec.Notices()) == 1 })
+	waitFor(t, 5*time.Second, "fail-open notice after triage timeout", func() bool { return len(workerNotices(rec)) == 1 })
 	if elapsed := time.Since(start); elapsed < 2*time.Second {
 		t.Fatalf("notice arrived after %s, want decision timeout before failing open", elapsed)
 	}
-	notice := rec.Notices()[0]
+	notice := workerNotices(rec)[0]
 	prefix := fmt.Sprintf("[kanban] session %d (%s) finished", sess.ID, a.tk.Slug)
 	if !strings.HasPrefix(notice, prefix) {
 		t.Fatalf("timeout notice = %q, want prefix %q", notice, prefix)

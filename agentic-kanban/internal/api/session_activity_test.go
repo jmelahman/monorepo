@@ -174,6 +174,15 @@ func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
 		t.Fatal("director never received finished notice")
 	}
 
+	select {
+	case notice := <-fakePTY.sent:
+		if !strings.HasPrefix(notice, "[kanban] idle capacity:") || !strings.Contains(notice, "Ready is empty") {
+			t.Fatalf("director capacity notice = %q", notice)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("director never received idle-capacity notice")
+	}
+
 	// Report working -> waiting: should update status to awaiting_perm, emit
 	// exactly one session.waiting entry in the activity feed, and notify director.
 	resp = postActivity(sess.ID, map[string]string{"state": "working"})

@@ -3,6 +3,7 @@ package kanbantoml
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestLoad_DecisionSectionAndUserOverride(t *testing.T) {
@@ -107,5 +108,44 @@ func TestDecisionCheckinProgressingThreshold(t *testing.T) {
 	}
 	if v, err := CoerceCLIValue("decision.checkin_progressing_threshold", "0.7"); err != nil || v != 0.7 {
 		t.Fatalf("coerce = %v, %v", v, err)
+	}
+}
+
+func TestDecisionCapacityDurations(t *testing.T) {
+	withUserConfig(t, "[decision]\ncapacity_alerts_enabled = false\nidle_capacity_cooldown = \"0\"\n")
+	repo := writeProject(t, "[decision]\nidle_capacity_cooldown = \"1h\"\nready_stall_after = \"15m\"\n")
+	f := Load(repo)
+	if f.Decision.CapacityAlerts() {
+		t.Fatal("capacity alerts should be disabled")
+	}
+	if got := f.Decision.IdleCooldown(); got != 0 {
+		t.Errorf("IdleCooldown = %v, want disabled", got)
+	}
+	if got := f.Decision.ReadyStall(); got != 15*time.Minute {
+		t.Errorf("ReadyStall = %v, want 15m", got)
+	}
+	for key, want := range map[string]string{
+		"decision.idle_capacity_cooldown": "0",
+		"decision.ready_stall_after":      "15m",
+	} {
+		if got, ok := GetValue(f, key); !ok || got != want {
+			t.Errorf("GetValue(%q) = %v, %v; want %q", key, got, ok, want)
+		}
+		if got, err := CoerceCLIValue(key, want); err != nil || got != want {
+			t.Errorf("CoerceCLIValue(%q, %q) = %v, %v", key, want, got, err)
+		}
+		for _, bad := range []string{`"tomorrow"`, `"-1m"`, `10`} {
+			if _, err := NormalizeValue(key, json.RawMessage(bad)); err == nil {
+				t.Errorf("NormalizeValue(%q, %s) accepted invalid duration", key, bad)
+			}
+		}
+	}
+	var unset *DecisionSection
+	if !unset.CapacityAlerts() || unset.IdleCooldown() != 30*time.Minute || unset.ReadyStall() != 10*time.Minute {
+		t.Fatal("unexpected capacity warning defaults")
+	}
+	bad := &DecisionSection{IdleCapacityCooldown: new("soon"), ReadyStallAfter: new("-1m")}
+	if bad.IdleCooldown() != unset.IdleCooldown() || bad.ReadyStall() != unset.ReadyStall() {
+		t.Fatal("invalid durations did not fall back to defaults")
 	}
 }

@@ -1,0 +1,200 @@
+package director
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
+)
+
+type checkinBoard struct {
+	columns  []db.Column
+	tickets  []db.Ticket
+	sessions []db.Session
+}
+
+func (d *Director) loadCheckinBoard(ctx context.Context, boardID int64) (checkinBoard, error) {
+	cols, err := d.cfg.Store.ListColumns(ctx, boardID)
+	if err != nil {
+		return checkinBoard{}, err
+	}
+	tickets, err := d.cfg.Store.ListTickets(ctx, boardID)
+	if err != nil {
+		return checkinBoard{}, err
+	}
+	sessions, err := d.cfg.Store.ListSessionsByBoard(ctx, boardID)
+	if err != nil {
+		return checkinBoard{}, err
+	}
+	return checkinBoard{columns: cols, tickets: tickets, sessions: sessions}, nil
+}
+
+type capacitySnapshot struct {
+	hasReady    bool
+	ready       int
+	slots       board.WorkerSlots
+	lastStarted time.Time
+}
+
+func (d *Director) sampleCapacity(b checkinBoard, limits board.Director) capacitySnapshot {
+	c := capacitySnapshot{slots: board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)}
+	var readyID int64
+	for _, col := range b.columns {
+		if strings.EqualFold(strings.TrimSpace(col.Name), "Ready") {
+			readyID = col.ID
+		}
+	}
+	c.hasReady = readyID != 0
+	if !c.hasReady {
+		return c
+	}
+	for _, t := range b.tickets {
+		if t.ColumnID == readyID && t.ArchivedAt == nil {
+			c.ready++
+		}
+	}
+	for _, s := range b.sessions {
+		if s.StartedAt != nil && *s.StartedAt > 0 {
+			if started := time.Unix(*s.StartedAt, 0); started.After(c.lastStarted) {
+				c.lastStarted = started
+			}
+		}
+		if d.cfg.Sessions != nil {
+			if id, running := d.cfg.Sessions.AgentHarness(s.ID); running {
+				c.slots.Occupy(id)
+			}
+		}
+	}
+	return c
+}
+
+// freeCapacity describes the usable worker slots, respecting both the total
+// and per-harness caps and any fixed choice of worker harness.
+func (c capacitySnapshot) freeCapacity(limits board.Director) string {
+	if !c.hasReady || !limits.May(board.ActWorkers) || c.slots.Used >= c.slots.Limit {
+		return ""
+	}
+	parts := make([]string, 0, len(harness.Registry))
+	for _, h := range harness.Registry {
+		if limits.WorkerHarness != "" && limits.WorkerHarness != h.ID {
+			continue
+		}
+		if c.slots.Free(h.ID) == 0 {
+			continue
+		}
+		slot := c.slots.ByHarness[h.ID]
+		if slot.Limit == nil {
+			parts = append(parts, fmt.Sprintf("%s %d used", h.ID, slot.Used))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s %d/%d used", h.ID, slot.Used, *slot.Limit))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d slots free overall (%s)", c.slots.Limit-c.slots.Used, c.slots.Limit, strings.Join(parts, ", "))
+}
+
+func idleCapacityLine(free string) string {
+	return "idle capacity: " + free + "; Ready is empty, groom Backlog into Ready"
+}
+
+// RecordWorkerStart resets the Ready stall clock after a successful dispatch,
+// including when the work is sent to a session whose PTY is already running.
+func (d *Director) RecordWorkerStart(boardID int64, now time.Time) {
+	if d == nil || d.checkins == nil || !d.capacityAlertsEnabled() || d.readyStallAfter() == 0 {
+		return
+	}
+	d.checkins.mu.Lock()
+	defer d.checkins.mu.Unlock()
+	if d.checkins.readySince[boardID].Before(now) {
+		d.checkins.readySince[boardID] = now
+	}
+}
+
+// readyStallAge tracks how long Ready and free capacity have coexisted
+// without a start. A failure to sample breaks the observation window.
+func (t *checkinTracker) readyStallAge(boardID int64, now time.Time, waiting bool, lastStarted time.Time) time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !waiting {
+		delete(t.readySince, boardID)
+		return 0
+	}
+	since := t.readySince[boardID]
+	if since.IsZero() {
+		since = now
+	}
+	if lastStarted.After(since) {
+		since = lastStarted
+	}
+	t.readySince[boardID] = since
+	return now.Sub(since)
+}
+
+func (d *Director) capacityAlertsEnabled() bool {
+	return d.cfg.CapacityAlerts == nil || *d.cfg.CapacityAlerts
+}
+
+func (d *Director) idleCapacityCooldown() time.Duration {
+	if v := d.cfg.IdleCapacityCooldown; v != nil && *v >= 0 {
+		return *v
+	}
+	return kanbantoml.DefaultIdleCapacityCooldown
+}
+
+func (d *Director) readyStallAfter() time.Duration {
+	if v := d.cfg.ReadyStallAfter; v != nil && *v >= 0 {
+		return *v
+	}
+	return kanbantoml.DefaultReadyStallAfter
+}
+
+// notifyIdleCapacity queues a deterministic line alongside a finish notice
+// without running the decision model or waiting for the next check-in.
+func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64) {
+	cooldown := d.idleCapacityCooldown()
+	if !d.capacityAlertsEnabled() || cooldown == 0 || d.cfg.Store == nil || d.Paused() {
+		return
+	}
+	now := d.notices.now()
+	t := d.checkins
+	// See REGRESSIONS.md: "Worker capacity notices belong to the source board".
+	t.mu.Lock()
+	withinCooldown := now.Sub(t.lastCapacityNotice[boardID]) < cooldown
+	t.mu.Unlock()
+	if withinCooldown {
+		return
+	}
+	sample, err := d.loadCheckinBoard(ctx, boardID)
+	if err != nil {
+		return
+	}
+	limits := d.Limits(ctx, boardID)
+	c := d.sampleCapacity(sample, limits)
+	free := c.freeCapacity(limits)
+	if c.ready != 0 || free == "" {
+		return
+	}
+
+	title := "[kanban] "
+	if target != boardID {
+		b, err := d.cfg.Store.GetBoard(ctx, boardID)
+		if err != nil {
+			return
+		}
+		title += fmt.Sprintf("(%s) ", sanitizeInline(b.Slug, 80))
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// Recheck under the lock: concurrent finish reports share a board budget.
+	if now.Sub(t.lastCapacityNotice[boardID]) >= cooldown {
+		t.lastCapacityNotice[boardID] = now
+		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("idle-capacity:%d", boardID), title+idleCapacityLine(free))
+	}
+}

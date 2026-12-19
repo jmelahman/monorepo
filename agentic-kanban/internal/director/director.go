@@ -157,7 +157,13 @@ type Config struct {
 	// probability at or above which a check-in counts a long-running worker
 	// as progressing. Nil uses kanbantoml.DefaultCheckinProgressingThreshold.
 	CheckinProgressing *float64
-	Bus                eventbus.Publisher
+	// CapacityAlerts is [decision].capacity_alerts_enabled. Nil enables alerts.
+	CapacityAlerts *bool
+	// IdleCapacityCooldown and ReadyStallAfter come from [decision].
+	// Nil uses the default; zero disables the corresponding warning.
+	IdleCapacityCooldown *time.Duration
+	ReadyStallAfter      *time.Duration
+	Bus                  eventbus.Publisher
 	// StateDir keeps each board's director state across restarts.
 	StateDir string
 	// APIBase is the server URL the director's CLI calls.

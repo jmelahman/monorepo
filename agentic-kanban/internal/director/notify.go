@@ -604,6 +604,9 @@ func (d *Director) NotifyWorkerWithTriage(ctx context.Context, boardID int64, n 
 		return false
 	}
 	d.notices.enqueue(ptyID(target), n, triage)
+	if strings.HasPrefix(n.State, "finished") {
+		d.notifyIdleCapacity(ctx, boardID, target)
+	}
 	return true
 }
 

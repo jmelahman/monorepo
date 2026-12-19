@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -141,6 +142,12 @@ type DecisionSection struct {
 	// progressing; when every worker does, the check-in line is terser
 	// (default 0.8). Read it through CheckinProgressing.
 	CheckinProgressingThreshold *float64 `toml:"checkin_progressing_threshold"`
+	CapacityAlertsEnabled       *bool    `toml:"capacity_alerts_enabled"`
+	// IdleCapacityCooldown rate-limits extra finish notices per board.
+	// ReadyStallAfter is the check-in threshold for Ready work not starting.
+	// Both are duration strings; "0" disables the respective warning.
+	IdleCapacityCooldown *string `toml:"idle_capacity_cooldown"`
+	ReadyStallAfter      *string `toml:"ready_stall_after"`
 }
 
 // DefaultCheckinProgressingThreshold is the default
@@ -157,6 +164,39 @@ func (d *DecisionSection) CheckinProgressing() float64 {
 		return t
 	}
 	return DefaultCheckinProgressingThreshold
+}
+
+const (
+	DefaultIdleCapacityCooldown = 30 * time.Minute
+	DefaultReadyStallAfter      = 10 * time.Minute
+)
+
+// CapacityAlerts reports whether to include capacity and Ready stall warnings.
+func (d *DecisionSection) CapacityAlerts() bool {
+	return d == nil || d.CapacityAlertsEnabled == nil || *d.CapacityAlertsEnabled
+}
+
+func (d *DecisionSection) IdleCooldown() time.Duration {
+	if d != nil {
+		return decisionDuration(d.IdleCapacityCooldown, DefaultIdleCapacityCooldown)
+	}
+	return DefaultIdleCapacityCooldown
+}
+
+func (d *DecisionSection) ReadyStall() time.Duration {
+	if d != nil {
+		return decisionDuration(d.ReadyStallAfter, DefaultReadyStallAfter)
+	}
+	return DefaultReadyStallAfter
+}
+
+func decisionDuration(value *string, fallback time.Duration) time.Duration {
+	if value != nil {
+		if d, err := time.ParseDuration(*value); err == nil && d >= 0 {
+			return d
+		}
+	}
+	return fallback
 }
 
 // DevToolbarSection toggles the in-app developer metrics widget — a small
@@ -560,6 +600,14 @@ func mergeDecision(p, u *DecisionSection) *DecisionSection {
 	merge(&out.Endpoint, func(s *DecisionSection) *string { return s.Endpoint })
 	merge(&out.AccountID, func(s *DecisionSection) *string { return s.AccountID })
 	merge(&out.Model, func(s *DecisionSection) *string { return s.Model })
+	merge(&out.IdleCapacityCooldown, func(s *DecisionSection) *string { return s.IdleCapacityCooldown })
+	merge(&out.ReadyStallAfter, func(s *DecisionSection) *string { return s.ReadyStallAfter })
+	if p != nil && p.CapacityAlertsEnabled != nil {
+		out.CapacityAlertsEnabled = p.CapacityAlertsEnabled
+	}
+	if u != nil && u.CapacityAlertsEnabled != nil {
+		out.CapacityAlertsEnabled = u.CapacityAlertsEnabled
+	}
 	if p != nil && p.SreThreshold != nil {
 		out.SreThreshold = p.SreThreshold
 	}

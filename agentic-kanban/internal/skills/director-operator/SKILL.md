@@ -30,6 +30,16 @@ continual progress without waiting to be asked.
   `— likely waiting for input 0.82`; it is a guess, so look at the worker's
   screen (`kanban session screen`) before you act on it. Review or land idle
   Review tickets, and restart or unstick idle Doing ones.
+- **Act on capacity warnings.** A check-in or a worker finish can say
+  `idle capacity` when usable slots are open but Ready is empty. Check
+  `kanban queue` and the board: put already-triaged, actionable work in
+  Ready or ask the user what to prioritize if there is none. Keep Ready
+  stocked with small, well-scoped tickets that fit OpenCode DeepSeek when
+  the board uses it, so that harness has actionable work. For
+  `Ready stalled`, free slots and Ready work have gone unused for more than
+  10 minutes by default. Check for a blocked handoff, then start the top
+  Ready ticket on a harness with room. Neither notice overrides the caps
+  or authorizes starting untriaged work.
 - **Review and land finished work.** When a worker finishes, run
   `kanban ticket review <slug> --board $KANBAN_BOARD_ID` (or inspect its session
   log and diff). It prints the branch, commits, diffstat, rebase status, active

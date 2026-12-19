@@ -90,17 +90,18 @@ type CheckinEntry struct {
 type Checkin struct {
 	// Board names the board when the line goes to another board's director
 	// (a monorepo's root director); empty otherwise.
-	Board   string
-	After   time.Duration
-	Running []CheckinEntry
-	Idle    []CheckinEntry
+	Board    string
+	After    time.Duration
+	Running  []CheckinEntry
+	Idle     []CheckinEntry
+	Capacity string
 	// AllProgressing is set when every running worker was scored as
 	// progressing at or above the configured threshold.
 	AllProgressing bool
 }
 
 // Empty reports whether the check-in has nothing to list.
-func (c Checkin) Empty() bool { return len(c.Running) == 0 && len(c.Idle) == 0 }
+func (c Checkin) Empty() bool { return len(c.Running) == 0 && len(c.Idle) == 0 && c.Capacity == "" }
 
 // selectCheckin picks, deterministically, the workers working for at least
 // after and the Review/Doing tickets with no working worker idle for at
@@ -302,6 +303,9 @@ func FormatCheckin(c Checkin) string {
 			return fmt.Sprintf("%s (%s, %s %s)", checkinName(e), sanitizeInline(e.Column, 40), e.State, formatCheckinDuration(e.For))
 		}))
 	}
+	if c.Capacity != "" {
+		sections = append(sections, c.Capacity)
+	}
 	if len(sections) == 0 {
 		b.WriteString(" nothing running over " + after)
 		return b.String()
@@ -353,13 +357,18 @@ type checkinTracker struct {
 	// last is when each board's check-in clock last started: its last
 	// check-in, or when its director was first seen taking notices.
 	last map[int64]time.Time
+	// Capacity clocks are keyed by the source board, not the destination PTY.
+	readySince         map[int64]time.Time
+	lastCapacityNotice map[int64]time.Time
 }
 
 func newCheckinTracker() *checkinTracker {
 	return &checkinTracker{
-		workingSince: map[int64]time.Time{},
-		lastWorked:   map[int64]time.Time{},
-		last:         map[int64]time.Time{},
+		workingSince:       map[int64]time.Time{},
+		lastWorked:         map[int64]time.Time{},
+		last:               map[int64]time.Time{},
+		readySince:         map[int64]time.Time{},
+		lastCapacityNotice: map[int64]time.Time{},
 	}
 }
 
@@ -387,7 +396,13 @@ func (d *Director) RunCheckins(ctx context.Context) {
 // checkinTick runs one sample over every board whose notices reach a
 // running director, and sends the check-ins that are due.
 func (d *Director) checkinTick(ctx context.Context, now time.Time) {
-	if d == nil || d.cfg.Store == nil || d.notices == nil || d.checkins == nil || d.Paused() {
+	if d == nil || d.cfg.Store == nil || d.notices == nil || d.checkins == nil {
+		return
+	}
+	if d.Paused() {
+		d.checkins.mu.Lock()
+		clear(d.checkins.readySince)
+		d.checkins.mu.Unlock()
 		return
 	}
 	boards, err := d.cfg.Store.ListBoards(ctx)
@@ -403,18 +418,31 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		if target == 0 {
 			d.checkins.mu.Lock()
 			delete(d.checkins.last, b.ID)
+			delete(d.checkins.readySince, b.ID)
 			d.checkins.mu.Unlock()
 			continue
 		}
 		lim := d.Limits(ctx, b.ID)
 		interval := lim.CheckinInterval()
 		if interval <= 0 {
+			d.checkins.readyStallAge(b.ID, now, false, time.Time{})
 			continue
 		}
-		tickets, err := d.sampleCheckin(ctx, b.ID, now)
+		sample, err := d.loadCheckinBoard(ctx, b.ID)
 		if err != nil {
+			d.checkins.readyStallAge(b.ID, now, false, time.Time{})
 			log.Printf("director: board %d: check-in: %v", b.ID, err)
 			continue
+		}
+		tickets := d.sampleCheckin(sample, now)
+		var capacity capacitySnapshot
+		var free string
+		var stallAge time.Duration
+		stallAfter := d.readyStallAfter()
+		if d.capacityAlertsEnabled() {
+			capacity = d.sampleCapacity(sample, lim)
+			free = capacity.freeCapacity(lim)
+			stallAge = d.checkins.readyStallAge(b.ID, now, stallAfter > 0 && free != "" && capacity.ready > 0, capacity.lastStarted)
 		}
 		d.checkins.mu.Lock()
 		last, seen := d.checkins.last[b.ID]
@@ -427,6 +455,14 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			continue
 		}
 		c := selectCheckin(now, lim.CheckinAfter(), tickets)
+		if free != "" {
+			switch {
+			case capacity.ready == 0:
+				c.Capacity = idleCapacityLine(free)
+			case stallAfter > 0 && stallAge > stallAfter:
+				c.Capacity = fmt.Sprintf("Ready stalled: %d ready, no worker started for %s; %s", capacity.ready, formatCheckinDuration(stallAge), free)
+			}
+		}
 		if c.Empty() {
 			continue
 		}
@@ -461,25 +497,13 @@ func (d *Director) checkinScreen(sessionID int64) []string {
 
 // sampleCheckin reads a board's tickets and latest sessions, updates the
 // working-stretch clocks, and returns the selection input.
-func (d *Director) sampleCheckin(ctx context.Context, boardID int64, now time.Time) ([]checkinTicket, error) {
-	cols, err := d.cfg.Store.ListColumns(ctx, boardID)
-	if err != nil {
-		return nil, err
-	}
-	colName := make(map[int64]string, len(cols))
-	for _, c := range cols {
+func (d *Director) sampleCheckin(sample checkinBoard, now time.Time) []checkinTicket {
+	colName := make(map[int64]string, len(sample.columns))
+	for _, c := range sample.columns {
 		colName[c.ID] = c.Name
 	}
-	tickets, err := d.cfg.Store.ListTickets(ctx, boardID)
-	if err != nil {
-		return nil, err
-	}
-	sessions, err := d.cfg.Store.ListSessionsByBoard(ctx, boardID)
-	if err != nil {
-		return nil, err
-	}
-	latest := make(map[int64]db.Session, len(sessions))
-	for _, s := range sessions {
+	latest := make(map[int64]db.Session, len(sample.sessions))
+	for _, s := range sample.sessions {
 		if cur, ok := latest[s.TicketID]; !ok || s.ID > cur.ID {
 			latest[s.TicketID] = s
 		}
@@ -487,8 +511,8 @@ func (d *Director) sampleCheckin(ctx context.Context, boardID int64, now time.Ti
 
 	d.checkins.mu.Lock()
 	defer d.checkins.mu.Unlock()
-	out := make([]checkinTicket, 0, len(tickets))
-	for _, t := range tickets {
+	out := make([]checkinTicket, 0, len(sample.tickets))
+	for _, t := range sample.tickets {
 		ct := checkinTicket{Slug: t.Slug, Column: colName[t.ColumnID]}
 		s, ok := latest[t.ID]
 		if !ok {
@@ -538,5 +562,5 @@ func (d *Director) sampleCheckin(ctx context.Context, boardID int64, now time.Ti
 		ct.IdleSince = idle
 		out = append(out, ct)
 	}
-	return out, nil
+	return out
 }

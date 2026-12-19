@@ -865,19 +865,19 @@ func TestNotifyWorkerRespectsBoardConfigAndOperatorDefault(t *testing.T) {
 		t.Error("operator mode with notify=false should not notify")
 	}
 
-	// Drain both expected deliveries.
-	for range 2 {
+	// Both enabled boards receive their finish and idle-capacity notices.
+	for range 4 {
 		select {
 		case <-pty.ch:
 		case <-time.After(time.Second):
 			t.Fatal("timed out waiting for queued director notices")
 		}
 	}
-	if got := len(pty.received(interactiveOn.ID)); got != 1 {
-		t.Errorf("interactiveOn received %d notices, want 1", got)
+	if got := len(pty.received(interactiveOn.ID)); got != 2 {
+		t.Errorf("interactiveOn received %d notices, want 2", got)
 	}
-	if got := len(pty.received(operatorDefault.ID)); got != 1 {
-		t.Errorf("operatorDefault received %d notices, want 1", got)
+	if got := len(pty.received(operatorDefault.ID)); got != 2 {
+		t.Errorf("operatorDefault received %d notices, want 2", got)
 	}
 }
 
@@ -1164,8 +1164,8 @@ func TestStopDirectorKeepsStaffNotices(t *testing.T) {
 	if !d.NotifyWorker(ctx, b.ID, WorkerNotice{SessionID: 2, Slug: "staff-task", State: "finished", Staff: "scout"}) {
 		t.Fatal("staff notice was not queued")
 	}
-	if got := d.notices.Pending(b.ID); got != 1 {
-		t.Fatalf("director pending = %d, want 1", got)
+	if got := d.notices.Pending(b.ID); got != 2 {
+		t.Fatalf("director pending = %d, want finish and capacity notices", got)
 	}
 	if got := d.notices.pendingTarget(staffPTY); got != 1 {
 		t.Fatalf("staff pending = %d, want 1", got)

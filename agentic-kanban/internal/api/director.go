@@ -249,6 +249,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.director.RecordWorkerStart(b.ID, time.Now())
 	writeJSON(w, 200, resp)
 }
 

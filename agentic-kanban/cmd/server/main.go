@@ -335,15 +335,21 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 			noticeDecision = a
 		}
 	}
-	checkinProgressing := kanbantoml.Load("").Decision.CheckinProgressing()
+	decisionConfig := kanbantoml.Load("").Decision
+	checkinProgressing := decisionConfig.CheckinProgressing()
+	capacityAlerts := decisionConfig.CapacityAlerts()
+	idleCooldown, readyStall := decisionConfig.IdleCooldown(), decisionConfig.ReadyStall()
 	directors := director.New(director.Config{
-		Store:              store,
-		Sessions:           sessionMgr,
-		Decision:           noticeDecision,
-		CheckinProgressing: &checkinProgressing,
-		Bus:                bus,
-		StateDir:           filepath.Join(cfg.DataDir, "director"),
-		APIBase:            apiBase,
+		Store:                store,
+		Sessions:             sessionMgr,
+		Decision:             noticeDecision,
+		CheckinProgressing:   &checkinProgressing,
+		CapacityAlerts:       &capacityAlerts,
+		IdleCapacityCooldown: &idleCooldown,
+		ReadyStallAfter:      &readyStall,
+		Bus:                  bus,
+		StateDir:             filepath.Join(cfg.DataDir, "director"),
+		APIBase:              apiBase,
 	})
 	// SRE alerts go through the staff-session API. The compiler enforces
 	// *director.Director.SendStaff; delivery is asynchronous inside the

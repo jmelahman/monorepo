@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/harness"
@@ -39,10 +40,7 @@ type QueueWorker struct {
 // HarnessSlot reports how many active workers are running a harness and its
 // configured cap from director.harness_limits (nil when bounded only by
 // director.max_sessions).
-type HarnessSlot struct {
-	Used  int  `json:"used"`
-	Limit *int `json:"limit,omitempty"`
-}
+type HarnessSlot = board.HarnessSlot
 
 // QueueSummary summarizes whether a board's work queue is running, stalled, or
 // idle, combining live session PTY activity, slot budget, Ready/Doing counts,
@@ -84,9 +82,10 @@ type queueInput struct {
 // EvaluateQueue computes a QueueSummary from the board's current workers,
 // column counts, slot budget, and director liveness.
 func EvaluateQueue(in queueInput) QueueSummary {
+	slots := board.NewWorkerSlots(in.Slots, in.HarnessLimits)
 	summary := QueueSummary{
 		BoardID:         in.BoardID,
-		Slots:           max(in.Slots, 1),
+		Slots:           slots.Limit,
 		ReadyCount:      in.ReadyCount,
 		DoingCount:      in.DoingCount,
 		DirectorRunning: in.DirectorRunning,
@@ -102,6 +101,7 @@ func EvaluateQueue(in queueInput) QueueSummary {
 	stallSecs := int64(WorkerStallThreshold.Seconds())
 	for i := range summary.Workers {
 		w := &summary.Workers[i]
+		slots.Occupy(w.Harness)
 		switch w.Activity {
 		case session.ActivityWorking:
 			summary.RunningWorkers++
@@ -117,25 +117,8 @@ func EvaluateQueue(in queueInput) QueueSummary {
 			}
 		}
 	}
-	summary.ActiveWorkers = len(summary.Workers)
-	if len(in.HarnessLimits) > 0 || len(summary.Workers) > 0 {
-		slots := make(map[string]HarnessSlot, len(in.HarnessLimits))
-		for id, lim := range in.HarnessLimits {
-			v := max(lim, 0)
-			slots[id] = HarnessSlot{Limit: &v}
-		}
-		for _, w := range summary.Workers {
-			if w.Harness == "" {
-				continue
-			}
-			s := slots[w.Harness]
-			s.Used++
-			slots[w.Harness] = s
-		}
-		if len(slots) > 0 {
-			summary.HarnessSlots = slots
-		}
-	}
+	summary.ActiveWorkers = slots.Used
+	summary.HarnessSlots = slots.ByHarness
 
 	// 1. A worker sitting at an empty prompt or permission prompt past the
 	//    stall threshold stalls the queue and names the offending session.

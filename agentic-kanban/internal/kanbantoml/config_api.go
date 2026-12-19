@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -90,6 +91,9 @@ var schema = []KeySpec{
 	{Key: "decision.model", Kind: KindString},
 	{Key: "decision.sre_threshold", Kind: KindFloat, Validate: validateSreThreshold},
 	{Key: "decision.checkin_progressing_threshold", Kind: KindFloat, Validate: validateCheckinProgressingThreshold},
+	{Key: "decision.capacity_alerts_enabled", Kind: KindBool},
+	{Key: "decision.idle_capacity_cooldown", Kind: KindString, Validate: validateDecisionDuration("decision.idle_capacity_cooldown")},
+	{Key: "decision.ready_stall_after", Kind: KindString, Validate: validateDecisionDuration("decision.ready_stall_after")},
 
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
@@ -169,6 +173,16 @@ func validateCheckinProgressingThreshold(v any) error {
 		return errors.New("decision.checkin_progressing_threshold must be between 0 and 1")
 	}
 	return nil
+}
+
+func validateDecisionDuration(key string) func(any) error {
+	return func(v any) error {
+		raw, _ := v.(string)
+		if d, err := time.ParseDuration(raw); err != nil || d < 0 {
+			return fmt.Errorf("%s must be a non-negative duration (such as 10m, or 0 to disable)", key)
+		}
+		return nil
+	}
 }
 
 func validateTasks(v any) error {
@@ -514,6 +528,18 @@ func getDecisionValue(f File, key string) (any, bool) {
 	case "decision.checkin_progressing_threshold":
 		if d.CheckinProgressingThreshold != nil {
 			return *d.CheckinProgressingThreshold, true
+		}
+	case "decision.capacity_alerts_enabled":
+		if d.CapacityAlertsEnabled != nil {
+			return *d.CapacityAlertsEnabled, true
+		}
+	case "decision.idle_capacity_cooldown":
+		if d.IdleCapacityCooldown != nil {
+			return *d.IdleCapacityCooldown, true
+		}
+	case "decision.ready_stall_after":
+		if d.ReadyStallAfter != nil {
+			return *d.ReadyStallAfter, true
 		}
 	}
 	return nil, false
