@@ -1,0 +1,131 @@
+package api_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/systemone"
+)
+
+// TestInsightsDecisionJoinsCallsToOutcomes pins the decision section: hit
+// rate, p95 latency, queue depth, and the joins from a skim to a later
+// CHANGES NEEDED review and from a wake to an error closed as noise. It is
+// server-wide, so a board-scoped report shows the same numbers.
+func TestInsightsDecisionJoinsCallsToOutcomes(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	work := e.seedBoard("Work")
+	fs, err := board.Init(e.repoPath, board.Board{Name: work.Name, Columns: []string{"Backlog", "Review"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileTicket := func(title string, notes ...board.Note) string {
+		t.Helper()
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Review"}, "worker")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Update(tk.Slug, "worker", func(t *board.Ticket) error {
+			t.Notes = notes
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return tk.Slug
+	}
+	callAt := now.Add(-2 * time.Hour)
+	bad := fileTicket("skimmed then rejected",
+		board.Note{At: callAt.Add(-time.Hour), Author: "auto-review", Text: "Auto-review (round 1): CHANGES NEEDED — before the skim"},
+		board.Note{At: callAt.Add(-time.Hour), Author: "auto-review", Text: "Auto-review (round 2): LGTM"},
+	)
+	late := fileTicket("skimmed then rejected later",
+		board.Note{At: callAt.Add(time.Hour), Author: "auto-review", Text: "Auto-review (round 1): CHANGES NEEDED — missed a case"},
+	)
+	full := fileTicket("read in full",
+		board.Note{At: callAt.Add(time.Hour), Author: "auto-review", Text: "Auto-review (round 1): CHANGES NEEDED"},
+	)
+
+	errBoard := &db.Board{Name: "Errors", Slug: "errors", Kind: db.BoardKindErrors, BaseBranch: "main"}
+	if err := e.store.CreateBoard(ctx, errBoard); err != nil {
+		t.Fatal(err)
+	}
+	errCols, err := e.store.ListColumns(ctx, errBoard.ID)
+	if err != nil || len(errCols) == 0 {
+		t.Fatalf("errors columns: %v, %v", errCols, err)
+	}
+	for slug, body := range map[string]string{"noisy-error": "boom\n\nNoise: duplicate of a known flake", "real-error": "boom"} {
+		if err := e.store.CreateTicket(ctx, &db.Ticket{BoardID: errBoard.ID, ColumnID: errCols[0].ID, Title: slug, Slug: slug, Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	record := func(c systemone.Call, outcome string, applied bool) {
+		t.Helper()
+		if c.At.IsZero() {
+			c.At = callAt
+		}
+		id, err := e.store.RecordDecisionCall(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if applied {
+			if err := e.store.MarkDecisionCallApplied(ctx, id, outcome); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ms := time.Millisecond
+	record(systemone.Call{CallSite: systemone.SiteFinishedTriage, BoardID: work.ID, Subject: bad, Latency: 100 * ms}, systemone.OutcomeSkim, true)
+	record(systemone.Call{CallSite: systemone.SiteFinishedTriage, BoardID: work.ID, Subject: late, Latency: 200 * ms}, systemone.OutcomeSkim, true)
+	record(systemone.Call{CallSite: systemone.SiteFinishedTriage, BoardID: work.ID, Subject: full, Latency: 300 * ms}, "full", true)
+	record(systemone.Call{CallSite: systemone.SiteFinishedTriage, BoardID: work.ID, Subject: full, Latency: 2000 * ms, Error: "timeout"}, "", false)
+	record(systemone.Call{CallSite: systemone.SiteErrorPreTriage, BoardID: errBoard.ID, Subject: "noisy-error", Latency: 50 * ms}, systemone.OutcomeWake, true)
+	record(systemone.Call{CallSite: systemone.SiteErrorPreTriage, BoardID: errBoard.ID, Subject: "real-error", Latency: 60 * ms}, systemone.OutcomeWake, true)
+	record(systemone.Call{CallSite: systemone.SiteErrorPreTriage, BoardID: errBoard.ID, Subject: "real-error", Latency: 70 * ms}, systemone.OutcomeBatch, true)
+	record(systemone.Call{CallSite: systemone.SiteNoticeAttention, Subject: "a", Latency: 10 * ms, QueueDepth: new(1)}, "", true)
+	record(systemone.Call{CallSite: systemone.SiteNoticeAttention, Subject: "b", Latency: 20 * ms, QueueDepth: new(4)}, "", true)
+	// Outside the 24h window.
+	record(systemone.Call{CallSite: systemone.SiteNoticeAttention, Subject: "old", Latency: 9000 * ms, QueueDepth: new(50), At: now.Add(-48 * time.Hour)}, "", true)
+
+	other := &db.Board{Name: "Other", Slug: "other", RepoPath: t.TempDir(), BaseBranch: "main"}
+	if err := e.store.CreateBoard(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", fmt.Sprintf("&board_id=%d", other.ID)} {
+		resp := e.get("/api/insights?hours=24" + query)
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("insights status=%d: %s", resp.StatusCode, body)
+		}
+		var got api.InsightsResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		d := got.Decision
+		if d.Scope != "server-wide" || d.Calls != 9 || d.Errors != 1 || d.Applied != 8 {
+			t.Fatalf("scope %q: decision totals = %+v", query, d)
+		}
+		if d.HitRate == nil || *d.HitRate != 8.0/9 || d.LatencyP95MS == nil || *d.LatencyP95MS != 2000 {
+			t.Fatalf("scope %q: hit rate / p95 = %v / %v", query, d.HitRate, d.LatencyP95MS)
+		}
+		if len(d.Sites) != 3 || d.Sites[0].CallSite != systemone.SiteErrorPreTriage || d.Sites[1].CallSite != systemone.SiteFinishedTriage ||
+			d.Sites[1].Calls != 4 || d.Sites[1].Errors != 1 || *d.Sites[1].LatencyP95MS != 2000 || *d.Sites[2].LatencyP95MS != 20 {
+			t.Fatalf("scope %q: sites = %+v", query, d.Sites)
+		}
+		if q := d.QueueDepth; q.Samples != 2 || q.Max != 4 || q.Mean == nil || *q.Mean != 2.5 {
+			t.Fatalf("scope %q: queue depth = %+v", query, q)
+		}
+		o := d.Outcomes
+		if o.SkimCalls != 2 || o.SkimChangesNeeded != 1 || *o.SkimChangesNeededRate != 0.5 ||
+			o.WakeCalls != 2 || o.WakeNoise != 1 || *o.WakeNoiseRate != 0.5 {
+			t.Fatalf("scope %q: outcomes = %+v", query, o)
+		}
+	}
+}

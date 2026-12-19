@@ -38,7 +38,7 @@ func (h *handlers) triageWorkerNotice(ctx context.Context, boardID int64, n dire
 	if !ok || ctx.Err() != nil {
 		return n, 0, false
 	}
-	trace.Applied()
+	trace.Applied(score.Depth) // "skim" is systemone.OutcomeSkim
 	n.Tag = score.Tag()
 	return n, score.Urgency, true
 }

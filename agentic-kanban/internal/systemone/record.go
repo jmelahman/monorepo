@@ -45,7 +45,7 @@ type Call struct {
 // Sink stores recorded calls. *db.Store implements it.
 type Sink interface {
 	RecordDecisionCall(ctx context.Context, c Call) (int64, error)
-	MarkDecisionCallApplied(ctx context.Context, id int64) error
+	MarkDecisionCallApplied(ctx context.Context, id int64, outcome string) error
 }
 
 // Trace carries what a call site knows about one call to the Recorder and
@@ -67,9 +67,19 @@ func WithTrace(ctx context.Context, t *Trace) context.Context {
 	return context.WithValue(ctx, traceKey{}, t)
 }
 
-// Applied marks the recorded call as having changed what the call site did.
-// It is a no-op on a nil Trace or one whose call wrote no row.
-func (t *Trace) Applied() {
+// Outcomes a call site passes to Trace.Applied. Insights joins them to what
+// happened next: a skim that drew CHANGES NEEDED, a wake that was noise.
+const (
+	OutcomeSkim  = "skim"
+	OutcomeWake  = "wake"
+	OutcomeBatch = "batch"
+)
+
+// Applied marks the recorded call as having changed what the call site did,
+// with outcome naming what it did (one of the Outcome constants, a review
+// depth, or empty). It is a no-op on a nil Trace or one whose call wrote no
+// row.
+func (t *Trace) Applied(outcome string) {
 	if t == nil {
 		return
 	}
@@ -81,7 +91,7 @@ func (t *Trace) Applied() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
-	if err := sink.MarkDecisionCallApplied(ctx, id); err != nil {
+	if err := sink.MarkDecisionCallApplied(ctx, id, outcome); err != nil {
 		log.Printf("systemone: mark decision call %d applied: %v", id, err)
 	}
 }

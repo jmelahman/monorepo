@@ -35,7 +35,7 @@ func TestDecisionCallsRecordedAtEveryCallSite(t *testing.T) {
 		return len(rows) == 1 && rows[0].Applied
 	})
 	tr := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)[0]
-	if tr.BoardID != a.board.ID || tr.Subject != a.tk.Slug || tr.Backend != "kev" || tr.Error != "" || tr.QueueDepth != nil {
+	if tr.BoardID != a.board.ID || tr.Subject != a.tk.Slug || tr.Backend != "kev" || tr.Outcome != "full+checks" || tr.Error != "" || tr.QueueDepth != nil {
 		t.Fatalf("triage row = %+v", tr)
 	}
 	if got := systemone.ParseAnswer(tr.Answer)["review_depth"].Choice; got != "full read plus rerun checks" {
@@ -66,7 +66,7 @@ func TestDecisionCallsRecordedAtEveryCallSite(t *testing.T) {
 		return len(rows) == 1 && rows[0].Applied
 	})
 	ep := decisionCalls(t, env.store, systemone.SiteErrorPreTriage)[0]
-	if ep.BoardID == 0 || ep.Subject == "" || ep.Error != "" {
+	if ep.BoardID == 0 || ep.Subject == "" || ep.Outcome != systemone.OutcomeWake || ep.Error != "" {
 		t.Fatalf("pre-triage row = %+v", ep)
 	}
 	if got := systemone.ParseAnswer(ep.Answer)["triage"].Choice; got != "wake the SRE agent" {

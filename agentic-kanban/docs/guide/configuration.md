@@ -174,7 +174,7 @@ ready_stall_after = "10m"                                    # Ready work not st
   failed-checks / security-relevant-path signals) and asks two typed questions:
   `review_depth` (skim the diff, full read, or full read plus rerun checks)
   and `attention_urgency`. A score prefixes the director notice with
-  `[triage depth=... 0.91 · urgency=0.35]`, adds one `Triage:` ticket note, and
+  `[triage depth=... 0.91 · urgency=0.35]` and
   reports `attention_urgency` as the notice's attention score so delivery
   ordering reuses that same score without a second model call. The tag's
   urgency is the one score used for both display and ordering.
@@ -216,6 +216,29 @@ ready_stall_after = "10m"                                    # Ready work not st
   `decision.sre_threshold`
   applies only to error pre-triage, not notice ranking, and
   `decision.checkin_progressing_threshold` only to check-ins.
+
+#### Decision calls
+
+Every SRE pre-triage, finished-work triage and notice-attention call is
+recorded in the server database's `decision_calls` table, answered or failed:
+call site (`error_pretriage`, `finished_triage`, `notice_attention`), board
+and subject (ticket slug, or `session N` for a notice without one), backend
+and model, latency, the typed answer, any error, the notice-queue depth at
+scoring time (attention only), and when it ran. When the call site acts on
+the answer, the row is marked applied with what it did: the review depth
+(`skim`, `full`, `full+checks`) for triage, `wake` or `batch` for SRE
+pre-triage. This record replaces the old free-text `Triage:` ticket note.
+A failed call still writes its error row and the call site fails open as
+before; a failed row write only logs. Stuck-worker check-in hints are not
+recorded.
+
+Rows are kept for **90 days** and capped at the newest **50,000**; each write
+prunes the rest. `--in-memory` discards them on shutdown with the rest of the
+database. `kanban insights` and `GET /api/insights` summarize them in a
+server-wide `decision` section: hit rate (applied / calls), p95 latency per
+call site, queue depth at scoring time, and outcomes — how often a "skim the
+diff" answer was followed by an auto-review `CHANGES NEEDED`, and how often a
+wake was for an error later closed as noise.
 
 ## How the files merge
 

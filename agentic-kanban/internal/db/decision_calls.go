@@ -28,6 +28,7 @@ type DecisionCall struct {
 	LatencyMS  int64
 	Answer     string // systemone.AnswerJSON; empty on error
 	Applied    bool
+	Outcome    string // what the applied answer did; see systemone.Outcome*
 	Error      string
 	QueueDepth *int
 	At         time.Time
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS decision_calls (
   latency_ms INTEGER NOT NULL,
   answer TEXT NOT NULL DEFAULT '',
   applied INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
   queue_depth INTEGER,
   created_at_ms INTEGER NOT NULL
@@ -96,12 +98,12 @@ func (s *Store) RecordDecisionCall(ctx context.Context, c systemone.Call) (int64
 }
 
 // MarkDecisionCallApplied records that the call's answer changed what its
-// call site did.
-func (s *Store) MarkDecisionCallApplied(ctx context.Context, id int64) error {
+// call site did, and what that was.
+func (s *Store) MarkDecisionCallApplied(ctx context.Context, id int64, outcome string) error {
 	if s == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE decision_calls SET applied = 1 WHERE id = ?`, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE decision_calls SET applied = 1, outcome = ? WHERE id = ?`, outcome, id)
 	return err
 }
 
@@ -128,7 +130,7 @@ func (s *Store) PruneDecisionCalls(ctx context.Context, before time.Time, maxRow
 // ListDecisionCalls returns calls made in [since, until], oldest first.
 func (s *Store) ListDecisionCalls(ctx context.Context, since, until time.Time) ([]DecisionCall, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, call_site, board_id, subject, backend, model,
-  latency_ms, answer, applied, error, queue_depth, created_at_ms
+  latency_ms, answer, applied, outcome, error, queue_depth, created_at_ms
   FROM decision_calls WHERE created_at_ms >= ? AND created_at_ms <= ? ORDER BY created_at_ms, id`,
 		since.UnixMilli(), until.UnixMilli())
 	if err != nil {
@@ -141,7 +143,7 @@ func (s *Store) ListDecisionCalls(ctx context.Context, since, until time.Time) (
 		var board, depth sql.NullInt64
 		var at int64
 		if err := rows.Scan(&c.ID, &c.CallSite, &board, &c.Subject, &c.Backend, &c.Model,
-			&c.LatencyMS, &c.Answer, &c.Applied, &c.Error, &depth, &at); err != nil {
+			&c.LatencyMS, &c.Answer, &c.Applied, &c.Outcome, &c.Error, &depth, &at); err != nil {
 			return nil, err
 		}
 		c.BoardID = board.Int64

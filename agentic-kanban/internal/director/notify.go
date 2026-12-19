@@ -341,7 +341,7 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 			line = fmt.Sprintf("[attention %.2f] %s", score, line)
 			defer func() {
 				if applied {
-					trace.Applied()
+					trace.Applied("")
 				}
 			}()
 		}

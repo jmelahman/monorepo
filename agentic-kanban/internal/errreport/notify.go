@@ -289,8 +289,13 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 		log.Printf("errreport: missing or invalid wake probability, alerting anyway")
 		return true
 	}
-	trace.Applied()
-	return p >= threshold
+	wake := p >= threshold
+	if wake {
+		trace.Applied(systemone.OutcomeWake)
+	} else {
+		trace.Applied(systemone.OutcomeBatch)
+	}
+	return wake
 }
 
 // splitByWake scores new alerts concurrently with a bounded worker set so a

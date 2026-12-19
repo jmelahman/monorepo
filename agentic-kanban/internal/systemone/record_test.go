@@ -25,7 +25,7 @@ func (s *memSink) RecordDecisionCall(_ context.Context, c Call) (int64, error) {
 	return int64(len(s.calls)), nil
 }
 
-func (s *memSink) MarkDecisionCallApplied(_ context.Context, id int64) error {
+func (s *memSink) MarkDecisionCallApplied(_ context.Context, id int64, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.applied = append(s.applied, id)
@@ -56,7 +56,7 @@ func TestRecorderWritesAnswerAndApplied(t *testing.T) {
 	if _, err := r.Ask(WithTrace(context.Background(), tr), "s", nil); err != nil {
 		t.Fatal(err)
 	}
-	tr.Applied()
+	tr.Applied(OutcomeWake)
 	if len(sink.calls) != 1 || len(sink.applied) != 1 || sink.applied[0] != 1 {
 		t.Fatalf("calls=%+v applied=%v", sink.calls, sink.applied)
 	}
@@ -98,7 +98,7 @@ func TestRecorderSinkFailureKeepsResult(t *testing.T) {
 	if err != nil || res["n"].Noul != 0.4 {
 		t.Fatalf("res=%v err=%v", res, err)
 	}
-	tr.Applied() // no row: no-op
+	tr.Applied("") // no row: no-op
 	if len(sink.applied) != 0 {
 		t.Fatal("Applied without a row should not write")
 	}

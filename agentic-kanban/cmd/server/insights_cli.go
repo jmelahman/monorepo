@@ -157,6 +157,37 @@ type insightsReport struct {
 		ErrorTicketsFiled         int    `json:"error_tickets_filed"`
 		ErrorTicketsClosedAsNoise int    `json:"error_tickets_closed_as_noise"`
 	} `json:"reliability"`
+	Decision insightsDecisionReport `json:"decision"`
+}
+
+type insightsDecisionReport struct {
+	Scope        string   `json:"scope,omitempty"`
+	Calls        int      `json:"calls"`
+	Errors       int      `json:"errors"`
+	Applied      int      `json:"applied"`
+	HitRate      *float64 `json:"hit_rate,omitempty"`
+	LatencyP95MS *int64   `json:"latency_p95_ms,omitempty"`
+	Sites        []struct {
+		CallSite     string   `json:"call_site"`
+		Calls        int      `json:"calls"`
+		Errors       int      `json:"errors"`
+		Applied      int      `json:"applied"`
+		HitRate      *float64 `json:"hit_rate,omitempty"`
+		LatencyP95MS *int64   `json:"latency_p95_ms,omitempty"`
+	} `json:"sites"`
+	QueueDepth struct {
+		Samples int      `json:"samples"`
+		Mean    *float64 `json:"mean,omitempty"`
+		Max     int      `json:"max"`
+	} `json:"queue_depth"`
+	Outcomes struct {
+		SkimCalls             int      `json:"skim_calls"`
+		SkimChangesNeeded     int      `json:"skim_changes_needed"`
+		SkimChangesNeededRate *float64 `json:"skim_changes_needed_rate,omitempty"`
+		WakeCalls             int      `json:"wake_calls"`
+		WakeNoise             int      `json:"wake_noise"`
+		WakeNoiseRate         *float64 `json:"wake_noise_rate,omitempty"`
+	} `json:"outcomes"`
 }
 
 func insightsCmd() *cobra.Command {
@@ -168,13 +199,14 @@ func insightsCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "insights",
-		Short: "Show throughput, spend, quality, workforce, and reliability metrics",
+		Short: "Show throughput, spend, quality, workforce, reliability, and decision-model metrics",
 		Long: `Show a business-insights report computed from local kanban data.
 
 Aggregates ticket moves, landed commits, auto-review and review notes, session
-time, local harness usage, and Errors-board tickets. Read-only: nothing is
-recorded or collected in the background. --board limits board-derived metrics
-to one board; local spend is always machine-wide.`,
+time, local harness usage, Errors-board tickets, and recorded decision-model
+calls. Read-only: nothing is recorded or collected in the background. --board
+limits board-derived metrics to one board; local spend, reliability and
+decision calls are always global.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, err := client.New(resolveURL(cmd, serverURL), nil).Insights(cmd.Context(), hours, boardID)
@@ -334,7 +366,36 @@ func formatInsights(w io.Writer, r insightsReport) {
 	}
 	rel += ")"
 	fmt.Fprintf(tw, "Reliability\t%s\n", rel)
+	formatDecision(tw, r.Decision, rate)
 	_ = tw.Flush()
+}
+
+// formatDecision prints the decision-model section: hit rate and p95 latency
+// overall and per call site, notice-queue depth at scoring time, and the
+// skim → CHANGES NEEDED and wake → noise outcome joins.
+func formatDecision(tw io.Writer, d insightsDecisionReport, rate func(*float64) string) {
+	scope := d.Scope
+	if scope == "" {
+		scope = "server-wide"
+	}
+	p95 := func(ms *int64) string {
+		if ms == nil {
+			return "n/a"
+		}
+		return (time.Duration(*ms) * time.Millisecond).String()
+	}
+	fmt.Fprintf(tw, "Decision calls\t%d, %d applied (hit rate %s), %d errors, p95 %s (global (%s))\n",
+		d.Calls, d.Applied, rate(d.HitRate), d.Errors, p95(d.LatencyP95MS), scope)
+	for _, s := range d.Sites {
+		fmt.Fprintf(tw, "Decision %s\t%d, %d applied (hit rate %s), %d errors, p95 %s\n",
+			s.CallSite, s.Calls, s.Applied, rate(s.HitRate), s.Errors, p95(s.LatencyP95MS))
+	}
+	if q := d.QueueDepth; q.Samples > 0 && q.Mean != nil {
+		fmt.Fprintf(tw, "Decision queue depth\tmean %.1f, max %d (n=%d)\n", *q.Mean, q.Max, q.Samples)
+	}
+	o := d.Outcomes
+	fmt.Fprintf(tw, "Skim → changes needed\t%s (%d/%d)\n", rate(o.SkimChangesNeededRate), o.SkimChangesNeeded, o.SkimCalls)
+	fmt.Fprintf(tw, "Wake → noise\t%s (%d/%d)\n", rate(o.WakeNoiseRate), o.WakeNoise, o.WakeCalls)
 }
 
 func formatEfficiencyValue(metric string, value float64) string {

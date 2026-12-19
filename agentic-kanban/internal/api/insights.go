@@ -222,6 +222,7 @@ type InsightsResponse struct {
 	ModelEfficiency InsightsModelEfficiency `json:"model_efficiency"`
 	Workforce       InsightsWorkforce       `json:"workforce"`
 	Reliability     InsightsReliability     `json:"reliability"`
+	Decision        InsightsDecision        `json:"decision"`
 	Trends          InsightsTrends          `json:"trends"`
 }
 
@@ -351,6 +352,10 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		Reliability: InsightsReliability{
 			Scope: "server-wide",
 		},
+		Decision: InsightsDecision{
+			Scope: "server-wide",
+			Sites: []InsightsDecisionSite{},
+		},
 	}
 
 	files := make([]insightsFileBoard, 0, len(boards))
@@ -374,6 +379,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	}
 	h.aggregateSpend(ctx, &resp, now)
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {
+		return InsightsResponse{}, err
+	}
+	if err := h.aggregateDecision(ctx, &resp, allBoards, files, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
 	aggregateTrends(&resp, files, hours, since, now)
