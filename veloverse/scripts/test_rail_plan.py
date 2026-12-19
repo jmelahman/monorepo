@@ -1,9 +1,13 @@
-"""Unit tests for the coastal guardrail run planner."""
+"""Unit tests for the coastal guardrail run planner and offline guardrail QA."""
 
+import json
+import math
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import qa_guardrails
 import rail_plan
 
 
@@ -81,6 +85,202 @@ def test_exposed_tip_picks_the_unposted_run_end():
     assert rail_plan.exposed_tip(run, forward) is run[0]
     # sea_side -1: local +X points back along the run, so the end station's tip is exposed.
     assert rail_plan.exposed_tip(run, backward) is run[-1]
+
+
+def test_exposed_tip_uses_local_panel_orientation_on_curved_runs():
+    # A U-shaped run: the first panel points into the run (+X toward station 2), but the
+    # endpoint chord from first to last points backwards. The old chord test picked the wrong
+    # end; local panel orientation picks the first station.
+    run = [
+        {"px": 0.0, "py": 0.0, "pz": 10.0, "yaw": 0.0},
+        {"px": 3.0, "py": 0.0, "pz": 10.0, "yaw": 15.0},
+        {"px": 5.5, "py": 2.5, "pz": 10.0, "yaw": 60.0},
+        {"px": 3.0, "py": 6.0, "pz": 10.0, "yaw": 150.0},
+        {"px": -2.0, "py": 5.0, "pz": 10.0, "yaw": 180.0},
+    ]
+    yaw_of = lambda s: s["yaw"]  # noqa: E731
+    # Endpoint chord (first -> last) has negative X against the first panel's +X.
+    assert run[-1]["px"] - run[0]["px"] < 0
+    assert rail_plan.exposed_tip(run, yaw_of) is run[0]
+
+
+def test_terminal_placements_forward_and_reversed_use_local_panel_axes():
+    forward = [
+        {"gx": 10.0, "gy": 20.0, "pz": 30.0, "yaw": 0.0, "road_pitch": 3.0, "sea_side": 1},
+        {"gx": 13.0, "gy": 20.0, "pz": 30.0, "yaw": 0.0, "road_pitch": 4.0, "sea_side": 1},
+        {"gx": 16.0, "gy": 20.0, "pz": 31.0, "yaw": 0.0, "road_pitch": 5.0, "sea_side": 1},
+    ]
+    yaw_of = lambda s: rail_plan.rail_yaw(s["yaw"], s["sea_side"])  # noqa: E731
+    pitch_of = lambda s: rail_plan.rail_pitch(s["road_pitch"], s["sea_side"])  # noqa: E731
+    ends = rail_plan.terminal_placements(forward, yaw_of, pitch_of)
+    tip, far = ends["tip"], ends["far"]
+    assert tip["station"] is forward[0] and tip["has_post"]
+    assert tip["x"] == 10.0 and tip["y"] == 20.0 and tip["z"] == 30.0 - 0.12
+    assert tip["yaw"] == 0.0 and tip["pitch"] == 3.0
+    # Far nose anchors at the last panel's baked post and faces back into the run.
+    assert far["station"] is forward[-1] and not far["has_post"]
+    assert math.isclose(far["x"], 16.0 + rail_plan.RAIL_POST_X, abs_tol=1e-9)
+    assert math.isclose(far["y"], 20.0, abs_tol=1e-9)
+    assert math.isclose(
+        far["z"],
+        31.0 - 0.12 + math.sin(math.radians(5.0)) * rail_plan.RAIL_POST_X,
+        abs_tol=1e-9,
+    )
+    assert far["yaw"] == 180.0 and far["pitch"] == -5.0
+
+    reversed_run = [
+        {"gx": 10.0, "gy": 20.0, "pz": 30.0, "yaw": 0.0, "road_pitch": 3.0, "sea_side": -1},
+        {"gx": 13.0, "gy": 20.0, "pz": 30.0, "yaw": 0.0, "road_pitch": 4.0, "sea_side": -1},
+        {"gx": 16.0, "gy": 20.0, "pz": 31.0, "yaw": 0.0, "road_pitch": 5.0, "sea_side": -1},
+    ]
+    ends = rail_plan.terminal_placements(reversed_run, yaw_of, pitch_of)
+    tip, far = ends["tip"], ends["far"]
+    # Reversed run: local +X points back along the route, so the free tip is the last station.
+    assert tip["station"] is reversed_run[-1]
+    assert tip["x"] == 16.0 and tip["y"] == 20.0 and tip["yaw"] == 180.0
+    assert tip["pitch"] == -5.0
+    # Far nose sits at the first panel's baked post, 3.445 m along its reversed local +X (-X).
+    assert far["station"] is reversed_run[0]
+    assert math.isclose(far["x"], 10.0 - rail_plan.RAIL_POST_X, abs_tol=1e-9)
+    assert far["yaw"] == 0.0 and far["pitch"] == 3.0
+
+
+def test_terminal_placements_follow_each_boundary_panel_on_a_bend():
+    # The far boundary panel points at 130 deg, not along the endpoint chord (about 90 deg).
+    run = [
+        {"gx": 0.0, "gy": 0.0, "pz": 5.0, "yaw": 0.0, "pitch": 0.0},
+        {"gx": 3.0, "gy": 1.0, "pz": 5.5, "yaw": 30.0, "pitch": 2.0},
+        {"gx": 4.0, "gy": 4.0, "pz": 6.5, "yaw": 90.0, "pitch": 4.0},
+        {"gx": 3.0, "gy": 6.5, "pz": 7.5, "yaw": 130.0, "pitch": 6.0},
+    ]
+    yaw_of = lambda s: s["yaw"]  # noqa: E731
+    pitch_of = lambda s: s["pitch"]  # noqa: E731
+    ends = rail_plan.terminal_placements(run, yaw_of, pitch_of)
+    assert ends["tip"]["station"] is run[0]
+    far = ends["far"]
+    assert far["station"] is run[-1]
+    ux, uy = math.cos(math.radians(130.0)), math.sin(math.radians(130.0))
+    assert math.isclose(far["x"], 3.0 + ux * rail_plan.RAIL_POST_X, abs_tol=1e-9)
+    assert math.isclose(far["y"], 6.5 + uy * rail_plan.RAIL_POST_X, abs_tol=1e-9)
+    assert far["yaw"] == 310.0 and far["pitch"] == -6.0
+
+
+def _qa_case(curved=True, reversed_run=False):
+    """Build a features.json/routes.json pair with one clean two-ended rail run."""
+    line = []
+    stations = []
+    for k in range(80):
+        if curved:
+            # Gentle curve turning from east toward north-east over 40 m.
+            x = k * math.cos(math.radians(k * 0.8))
+            y = k * math.sin(math.radians(k * 0.8)) * 0.6
+        else:
+            x, y = float(k), 0.0
+        line.append([x, y, 10.0 + 0.02 * k])
+    for station in range(10, 61, 3):
+        st = {"px": line[station][0], "py": line[station][1], "pz": line[station][2]}
+        if curved:
+            yaw = math.degrees(
+                math.atan2(
+                    line[station + 1][1] - line[station][1], line[station + 1][0] - line[station][0]
+                )
+            )
+        else:
+            yaw = 0.0
+        st.update(
+            gx=st["px"],
+            gy=st["py"],
+            yaw=yaw,
+            road_pitch=1.0,
+            sea_side=-1 if reversed_run else 1,
+        )
+        stations.append(st)
+    yaw_of = lambda s: rail_plan.rail_yaw(s["yaw"], s["sea_side"])  # noqa: E731
+    pitch_of = lambda s: rail_plan.rail_pitch(s["road_pitch"], s["sea_side"])  # noqa: E731
+    items = []
+    for st in stations:
+        items.append(
+            [
+                "PCHCoast",
+                "xb1icckdw_LOD0_TIER1_000",
+                st["gx"] * 100.0,
+                st["gy"] * 100.0,
+                (st["pz"] - 0.12) * 100.0,
+                yaw_of(st),
+                [1.0, -1.0, 1.0],
+                pitch_of(st),
+                0.0,
+            ]
+        )
+    ends = rail_plan.terminal_placements(stations, yaw_of, pitch_of)
+    for end, mesh in (("tip", "pch_rail_terminal"), ("far", "pch_rail_terminal_nose")):
+        p = ends[end]
+        items.append(
+            [
+                "PCHCoast",
+                mesh,
+                p["x"] * 100.0,
+                p["y"] * 100.0,
+                p["z"] * 100.0,
+                p["yaw"],
+                1.0,
+                p["pitch"],
+                0.0,
+            ]
+        )
+    features = {"items": items}
+    routes = {"island": line}
+    tmp = tempfile.mkdtemp()
+    fp, rp = os.path.join(tmp, "features.json"), os.path.join(tmp, "routes.json")
+    with open(fp, "w") as f:
+        json.dump(features, f)
+    with open(rp, "w") as f:
+        json.dump(routes, f)
+    return fp, rp, items
+
+
+def test_qa_accepts_both_ends_on_curved_and_reversed_runs():
+    for curved, reversed_run in ((True, False), (False, True), (True, True)):
+        fp, rp, _ = _qa_case(curved, reversed_run)
+        stats = qa_guardrails.analyze(fp, rp)
+        assert stats["runs"] == 1
+        assert stats["terminals"] == 2
+        assert stats["terminal_tips"] == 1 and stats["terminal_fars"] == 1
+        assert stats["terminal_ends"] == 2 and stats["terminal_runs"] == 1
+        assert stats["missing_terminal_ends"] == 0
+        assert stats["misoriented_terminals"] == 0
+        assert stats["extra_terminals"] == 0
+
+
+def test_qa_flags_missing_misoriented_and_extra_terminals():
+    fp, rp, items = _qa_case(curved=True)
+    # Drop the far nose: one exposed end is missing.
+    fp2 = fp.replace("features.json", "missing.json")
+    with open(fp2, "w") as f:
+        json.dump({"items": [it for it in items if "terminal_nose" not in it[1]]}, f)
+    stats = qa_guardrails.analyze(fp2, rp)
+    assert stats["missing_terminal_ends"] == 1 and stats["terminal_runs"] == 0
+
+    # Turn the far nose around: position matches but orientation is wrong.
+    fp3 = fp.replace("features.json", "wrong_yaw.json")
+    bad = [list(it) for it in items]
+    for it in bad:
+        if "terminal_nose" in it[1]:
+            it[5] = (it[5] + 25.0) % 360.0
+    with open(fp3, "w") as f:
+        json.dump({"items": bad}, f)
+    stats = qa_guardrails.analyze(fp3, rp)
+    assert stats["misoriented_terminals"] == 1 and stats["terminal_runs"] == 0
+    assert stats["extra_terminals"] == 0
+
+    # A stray third terminal is extra and cannot stand in for an end.
+    fp4 = fp.replace("features.json", "extra.json")
+    extra = [list(it) for it in items]
+    extra.append(["PCHCoast", "pch_rail_terminal_nose", 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    with open(fp4, "w") as f:
+        json.dump({"items": extra}, f)
+    stats = qa_guardrails.analyze(fp4, rp)
+    assert stats["extra_terminals"] == 1 and stats["terminal_runs"] == 1
 
 
 def test_panel_mirror_keeps_beam_roadward_and_posts_seaward():

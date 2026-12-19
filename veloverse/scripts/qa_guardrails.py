@@ -16,9 +16,14 @@ import os
 import statistics
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rail_plan
+
 RAIL_GROUP = "PCHCoast"
 RAIL_MESH = "xb1icckdw"  # the two Megascans modular guardrail panel meshes
 RUN_GAP_M = 4.5  # panels on a 3 m pitch; more than this starts a new run
+TERMINAL_POS_M = 0.45  # expected terminal placement tolerance (mesh origin to item point)
+TERMINAL_ANGLE_DEG = 6.0  # yaw/pitch orientation tolerance for each terminal end
 GAP_BINS = (0.0, 3.0, 10.0, 30.0, 100.0, 300.0, float("inf"))
 
 
@@ -81,8 +86,29 @@ def analyze(features_path, routes_path):
             continue
         key = str(item[1])
         x, y, z = item[2] / 100.0, item[3] / 100.0, item[4] / 100.0
+        if "pch_rail_terminal_nose" in key:
+            terminals.append(
+                {
+                    "kind": "far",
+                    "x": x,
+                    "y": y,
+                    "z": z,
+                    "yaw": float(item[5]),
+                    "pitch": float(item[7]) if len(item) > 7 else 0.0,
+                }
+            )
+            continue
         if "pch_rail_terminal" in key:
-            terminals.append(_nearest_station(line, x, y))
+            terminals.append(
+                {
+                    "kind": "tip",
+                    "x": x,
+                    "y": y,
+                    "z": z,
+                    "yaw": float(item[5]),
+                    "pitch": float(item[7]) if len(item) > 7 else 0.0,
+                }
+            )
             continue
         if RAIL_MESH not in key:
             continue
@@ -90,28 +116,37 @@ def analyze(features_path, routes_path):
         if isinstance(scale, list) and len(scale) > 1 and scale[1] < 0:
             mirrored += 1
         station = _nearest_station(line, x, y)
-        panels.append((station, z))
-    panels.sort()
+        panels.append(
+            {
+                "station": station,
+                "z": z,
+                "x": x,
+                "y": y,
+                "yaw": float(item[5]),
+                "pitch": float(item[7]) if len(item) > 7 else 0.0,
+            }
+        )
+    panels.sort(key=lambda p: p["station"])
 
     runs = []
-    for station, z in panels:
-        if not runs or station - runs[-1][-1][0] > RUN_GAP_M:
-            runs.append([(station, z)])
+    for panel in panels:
+        if not runs or panel["station"] - runs[-1][-1]["station"] > RUN_GAP_M:
+            runs.append([panel])
         else:
-            runs[-1].append((station, z))
+            runs[-1].append(panel)
 
     lengths = [len(r) for r in runs]
     # Centre-to-centre distance along the road between the last panel of one run and the
     # first panel of the next.
-    gaps = [runs[i + 1][0][0] - runs[i][-1][0] for i in range(len(runs) - 1)]
+    gaps = [runs[i + 1][0]["station"] - runs[i][-1]["station"] for i in range(len(runs) - 1)]
 
     jumps = []
     beam_err = []
     for run in runs:
-        for (_, z0), (_, z1) in itertools.pairwise(run):
-            jumps.append(abs(z1 - z0))
-    for station, z in panels:
-        beam_err.append(abs(z - line[station][2]))
+        for p0, p1 in itertools.pairwise(run):
+            jumps.append(abs(p1["z"] - p0["z"]))
+    for panel in panels:
+        beam_err.append(abs(panel["z"] - line[panel["station"]][2]))
 
     hist = [0] * (len(GAP_BINS) - 1)
     for gap in gaps:
@@ -120,11 +155,62 @@ def analyze(features_path, routes_path):
                 hist[b] += 1
                 break
     labels = ("0-3", "3-10", "10-30", "30-100", "100-300", "300+")
-    terminal_runs = sum(
-        1
-        for run in runs
-        if any(abs(ts - run[0][0]) <= 1 or abs(ts - run[-1][0]) <= 1 for ts in terminals)
-    )
+
+    # Every run must have both exposed ends terminated in the correct local orientation: the
+    # free-tip final post/nose at local x=0 and the far nose anchored to the boundary panel's
+    # baked post, placed from the boundary panel's local yaw/pitch (curved/reversed safe).
+    def yaw_of(st):
+        return st["panel"]["yaw"]
+
+    def pitch_of(st):
+        return st["panel"]["pitch"]
+
+    matched = [False] * len(terminals)
+    missing_ends = 0
+    misoriented_ends = 0
+    matched_ends = 0
+    terminal_runs = 0
+    for run in runs:
+        synthetic = [
+            {
+                "panel": panel,
+                "gx": panel["x"],
+                "gy": panel["y"],
+                "pz": panel["z"] - rail_plan.RAIL_DZ,
+            }
+            for panel in run
+        ]
+        expected = rail_plan.terminal_placements(synthetic, yaw_of, pitch_of)
+        run_ok = True
+        for end in ("tip", "far"):
+            exp = expected[end]
+            best_i, best_d = None, float("inf")
+            for i, term in enumerate(terminals):
+                if matched[i] or term["kind"] != end:
+                    continue
+                d = math.sqrt(
+                    (term["x"] - exp["x"]) ** 2
+                    + (term["y"] - exp["y"]) ** 2
+                    + (term["z"] - exp["z"]) ** 2
+                )
+                if d < best_d:
+                    best_i, best_d = i, d
+            if best_i is None or best_d > TERMINAL_POS_M:
+                missing_ends += 1
+                run_ok = False
+                continue
+            matched[best_i] = True
+            term = terminals[best_i]
+            yaw_err = abs((term["yaw"] - exp["yaw"] + 180.0) % 360.0 - 180.0)
+            pitch_err = abs((term["pitch"] - exp["pitch"] + 180.0) % 360.0 - 180.0)
+            if yaw_err > TERMINAL_ANGLE_DEG or pitch_err > TERMINAL_ANGLE_DEG:
+                misoriented_ends += 1
+                run_ok = False
+            else:
+                matched_ends += 1
+        if run_ok:
+            terminal_runs += 1
+    extra_terminals = sum(not m for m in matched)
 
     return {
         "panels": len(panels),
@@ -140,7 +226,13 @@ def analyze(features_path, routes_path):
         "max_beam_vs_road_error": max(beam_err) if beam_err else 0.0,
         "mirrored_panels": mirrored,
         "terminals": len(terminals),
+        "terminal_tips": sum(1 for t in terminals if t["kind"] == "tip"),
+        "terminal_fars": sum(1 for t in terminals if t["kind"] == "far"),
+        "terminal_ends": matched_ends,
         "terminal_runs": terminal_runs,
+        "missing_terminal_ends": missing_ends,
+        "misoriented_terminals": misoriented_ends,
+        "extra_terminals": extra_terminals,
     }
 
 
@@ -162,7 +254,10 @@ def main(argv=None):
         f"max adjacent dz {stats['max_adjacent_z_jump']:.2f} m, "
         f"max beam-road error {stats['max_beam_vs_road_error']:.2f} m, "
         f"mirrored {stats['mirrored_panels']}, end terminals {stats['terminals']} "
-        f"covering {stats['terminal_runs']} runs"
+        f"({stats['terminal_tips']} tips + {stats['terminal_fars']} far noses), "
+        f"{stats['terminal_ends']} oriented ends covering {stats['terminal_runs']} runs, "
+        f"missing {stats['missing_terminal_ends']}, "
+        f"misoriented {stats['misoriented_terminals']}, extra {stats['extra_terminals']}"
     )
 
 

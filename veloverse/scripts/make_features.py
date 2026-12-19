@@ -2100,7 +2100,7 @@ def sea_cliffs(out, g, road, rng, taken):
 
 
 RAIL_OUT = 3.65  # m from road centre: past M_MS_Prop's 3.25 m road-clear fold, right on shoulder
-RAIL_POST_X = 3.445  # m: local +X of the baked post in xb1icckdw guardrail panels
+RAIL_POST_X = rail_plan.RAIL_POST_X  # m: local +X of the baked post in xb1icckdw panels
 RAIL_POST_EMBED = 0.25  # m a post extension reaches below the shoulder ground
 RAIL_POST_MIN_DROP = 0.03  # m: ignore terrain gaps smaller than this
 RAIL_END_POST_X = 0.10  # m: final/terminal post centre from the exposed beam tip (local x=0)
@@ -5665,29 +5665,48 @@ def _rail_end_post_ext_mesh():
     return mesh
 
 
-def _rail_terminal_mesh():
-    """A final post with a turned-down W-beam end terminal at a run's exposed tip.
+def _rail_turned_down_nose(steel, shift_cm=0.0):
+    """The turned-down W-beam end shoe, with local +X pointing into the panel run.
 
-    Local +X points along the panel run, so the terminal nose sweeps outward along -X and
+    Starts at the W-beam tip (x ~7 cm, z ~34..66 cm) and sweeps outward/downward along -X into
+    the shoulder. `sweep` profiles are across/up cm; `shift_cm` moves the shoe along X so the
+    nose-only mesh can anchor at a panel's existing baked post (10 cm behind the beam tip)."""
+    sweep(
+        steel,
+        [
+            (7.0 + shift_cm, 0.0, 50.0),
+            (-8.0 + shift_cm, 0.0, 50.0),
+            (-30.0 + shift_cm, 0.0, 36.0),
+            (-48.0 + shift_cm, 0.0, 8.0),
+            (-60.0 + shift_cm, 0.0, -38.0),
+        ],
+        [(-3.5, -16.0), (3.5, -16.0), (3.5, 16.0), (-3.5, 16.0)],
+        closed=True,
+    )
+
+
+def _rail_terminal_mesh():
+    """A final post with a turned-down W-beam end terminal at a run's free beam tip.
+
+    Local +X points into the panel run, so the terminal nose sweeps outward along -X and
     buries itself below the shoulder, closing the open beam tip in a rounded/tapered end."""
     mesh = gltf_writer.Mesh()
     steel = mesh.part("railsteel")
     # Final post, matching the scan's 11 cm square section and 72 cm height above beam origin.
     box(steel, (RAIL_END_POST_X * 100.0, 0.0, 36.0), (11.0, 11.0, 72.0))
-    # Turned-down end shoe, starting at the W-beam tip (x ~7 cm, z ~34..66 cm) and sweeping
-    # outward/downward into the shoulder. `sweep` profiles are across/up cm.
-    sweep(
-        steel,
-        [
-            (7.0, 0.0, 50.0),
-            (-8.0, 0.0, 50.0),
-            (-30.0, 0.0, 36.0),
-            (-48.0, 0.0, 8.0),
-            (-60.0, 0.0, -38.0),
-        ],
-        [(-3.5, -16.0), (3.5, -16.0), (3.5, 16.0), (-3.5, 16.0)],
-        closed=True,
-    )
+    _rail_turned_down_nose(steel)
+    return mesh
+
+
+def _rail_terminal_nose_mesh():
+    """Turned-down end shoe for a run's far end, anchored to the panel's existing baked post.
+
+    Local +X points into the run and the origin sits at the baked post (RAIL_POST_X along the
+    boundary panel): the shoe starts 3 cm outward of that post and sweeps to 70 cm outward,
+    matching the free-tip terminal without adding a second post."""
+    mesh = gltf_writer.Mesh()
+    steel = mesh.part("railsteel")
+    _rail_turned_down_nose(steel, shift_cm=-RAIL_END_POST_X * 100.0)
     return mesh
 
 
@@ -5709,6 +5728,7 @@ def pch_coast(out, g, bio, road, rng, taken):
     out.gltf("pch_rail_post_ext", _rail_post_ext_mesh())
     out.gltf("pch_rail_end_post_ext", _rail_end_post_ext_mesh())
     out.gltf("pch_rail_terminal", _rail_terminal_mesh())
+    out.gltf("pch_rail_terminal_nose", _rail_terminal_nose_mesh())
     # Walk the Grand Tour (covers both SW Big Sur peninsula and SE coastal bluffs) rather than
     # only the short harbour loop, keeping guardrails strictly on coastal/temperate cliff stretches.
     line = road.line
@@ -5806,10 +5826,15 @@ def pch_coast(out, g, bio, road, rng, taken):
     def rail_panel_yaw(st):
         return rail_plan.rail_yaw(st["yaw"], st["sea_side"])
 
+    def rail_terminal_pitch(st):
+        return rail_plan.rail_pitch(st["road_pitch"], st["sea_side"])
+
     # 4. Emit guardrail panels in run order (deterministic; alternates the two kit meshes).
     # The scan puts the W-beam on local +Y and local +Y points seaward, so mirror local Y:
     # the beam then faces the road and its posts sit behind it on the seaward side. Each run
-    # gets a final post + turned-down end terminal at the free beam tip of its exposed end.
+    # gets both exposed ends terminated from the boundary panel's local orientation: a final
+    # post + turned-down nose at the free tip, and a nose-only shoe on the far end's existing
+    # baked post.
     rail_pts, terminals = [], 0
     for run in runs:
         for st in run:
@@ -5852,42 +5877,75 @@ def pch_coast(out, g, bio, road, rng, taken):
                     rail_pitch,
                     0.0,
                 )
-        # Final post + flared turned-down terminal on the exposed tip (local x=0). Local +X
-        # points into the run at that station, so the nose sweeps outward along -X.
-        tip = rail_plan.exposed_tip(run, rail_panel_yaw)
-        pz, gx, gy = tip["pz"], tip["gx"], tip["gy"]
-        rail_yaw = rail_panel_yaw(tip)
-        rail_pitch = rail_plan.rail_pitch(tip["road_pitch"], tip["sea_side"])
-        beam_z = rail_plan.rail_beam_z(pz)
-        out.add(
-            "PCHCoast",
-            "pch_rail_terminal",
-            gx,
-            gy,
-            beam_z,
-            rail_yaw,
-            1.0,
-            rail_pitch,
-            0.0,
-        )
-        terminals += 1
-        ux, uy = math.cos(math.radians(rail_yaw)), math.sin(math.radians(rail_yaw))
-        post_gz = float(g.z(gx + ux * RAIL_END_POST_X, gy + uy * RAIL_END_POST_X))
-        top_z = beam_z + math.sin(math.radians(rail_pitch)) * RAIL_END_POST_X
-        drop = top_z - post_gz
-        if drop > RAIL_POST_MIN_DROP:
-            cos_p = max(math.cos(math.radians(rail_pitch)), 0.2)
-            ext = (drop + RAIL_POST_EMBED) / cos_p
+        # Both ends from each boundary panel's local orientation (curved/reversed safe).
+        ends = rail_plan.terminal_placements(run, rail_panel_yaw, rail_terminal_pitch)
+        for end in ("tip", "far"):
+            place = ends[end]
+            mesh_name = "pch_rail_terminal" if end == "tip" else "pch_rail_terminal_nose"
             out.add(
                 "PCHCoast",
-                "pch_rail_end_post_ext",
-                gx,
-                gy,
-                beam_z,
-                rail_yaw,
-                (1.0, 1.0, ext),
-                rail_pitch,
+                mesh_name,
+                place["x"],
+                place["y"],
+                place["z"],
+                place["yaw"],
+                1.0,
+                place["pitch"],
                 0.0,
+            )
+            terminals += 1
+            if not place["has_post"]:
+                continue  # far end already has the panel's baked post + post skirt
+            rail_yaw = place["yaw"]
+            rail_pitch = place["pitch"]
+            ux, uy = math.cos(math.radians(rail_yaw)), math.sin(math.radians(rail_yaw))
+            post_gz = float(
+                g.z(place["x"] + ux * RAIL_END_POST_X, place["y"] + uy * RAIL_END_POST_X)
+            )
+            top_z = place["z"] + math.sin(math.radians(rail_pitch)) * RAIL_END_POST_X
+            drop = top_z - post_gz
+            if drop > RAIL_POST_MIN_DROP:
+                cos_p = max(math.cos(math.radians(rail_pitch)), 0.2)
+                ext = (drop + RAIL_POST_EMBED) / cos_p
+                out.add(
+                    "PCHCoast",
+                    "pch_rail_end_post_ext",
+                    place["x"],
+                    place["y"],
+                    place["z"],
+                    rail_yaw,
+                    (1.0, 1.0, ext),
+                    rail_pitch,
+                    0.0,
+                )
+
+    # Close-up review views of both terminal orientations, from actual run endpoints.
+    closeup_run = next((r for r in runs if 20 <= len(r) <= 120), None) or next(
+        (r for r in runs if len(r) >= 4), None
+    )
+    if closeup_run:
+        ends = rail_plan.terminal_placements(closeup_run, rail_panel_yaw, rail_terminal_pitch)
+        for name, end in (
+            ("feat_coast_rail_terminal_tip", "tip"),
+            ("feat_coast_rail_terminal_far", "far"),
+        ):
+            place = ends[end]
+            st = place["station"]
+            yaw = math.radians(place["yaw"])
+            out_x, out_y = -math.cos(yaw), -math.sin(yaw)  # away from the run
+            rw_x, rw_y = -st["nx"] * st["sea_side"], -st["ny"] * st["sea_side"]
+            ex = place["x"] + out_x * 2.4 + rw_x * 2.8
+            ey = place["y"] + out_y * 2.4 + rw_y * 2.8
+            ez = max(float(g.z(ex, ey)), float(st["pz"]) - 0.2) + 1.5
+            tx = place["x"] + out_x * 0.25 + rw_x * 0.15
+            ty = place["y"] + out_y * 0.25 + rw_y * 0.15
+            tz = place["z"] + 0.42
+            out.views.append(
+                [
+                    name,
+                    [round(ex, 3), round(ey, 3), round(ez, 3)],
+                    [round(tx, 3), round(ty, 3), round(tz, 3)],
+                ]
             )
 
     # Keep later boulders, cliff slabs and roadside props clear of the rail corridor.
@@ -5982,6 +6040,16 @@ def pch_coast(out, g, bio, road, rng, taken):
                     ]
                 )
                 pch_view_added = True
+            if turnouts == 1:
+                eye_k = max(0, k - 20)
+                ex, ey, ez = line[eye_k]
+                out.views.append(
+                    [
+                        "feat_coast_rails_turnout",
+                        [float(ex), float(ey), float(ez) + 1.65],
+                        [round(tx2, 3), round(ty2, 3), round(tz2 + 0.75, 3)],
+                    ]
+                )
             continue
         # Inland Big Sur rock-cut cliffs: only embed 1-sided cliff slabs into genuinely steep
         # high banks (slope > 0.35, rise > 3.5 m) so their backs are 100% buried in the earth.

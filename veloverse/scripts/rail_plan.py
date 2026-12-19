@@ -6,6 +6,7 @@ RAIL_DZ = -0.12  # m: beam origin below the road centreline height (road z + RAI
 MIN_RAIL_PANELS = 4
 GAP_BRIDGE_K = 2  # consecutive soft (clearance-only) holes that get bridged
 RAIL_PANEL_LEN = 3.4925  # m: the xb1icckdw W-beam panel's local +X extent
+RAIL_POST_X = 3.445  # m: local +X of the baked post in xb1icckdw guardrail panels
 PANEL_Y_SCALE = -1.0  # mirror the scan across local X so its posts sit behind the beam (seaward)
 
 
@@ -71,15 +72,72 @@ def rail_pitch(road_pitch, sea_side):
     return road_pitch if sea_side > 0 else -road_pitch
 
 
+def _station_xy(station):
+    """Plan point of a station (the shoulder rail point when present, else its road point)."""
+    if "gx" in station and "gy" in station:
+        return float(station["gx"]), float(station["gy"])
+    return float(station.get("px", 0.0)), float(station.get("py", 0.0))
+
+
+def _panel_forward_dot(station, other, yaw_of):
+    """Dot product of a station panel's local +X with the step to its in-run neighbour."""
+    yaw = yaw_of(station)
+    ux, uy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    sx, sy = _station_xy(station)
+    ox, oy = _station_xy(other)
+    return ux * (ox - sx) + uy * (oy - sy)
+
+
 def exposed_tip(run, yaw_of):
     """The boundary station whose panel has its free beam tip (local x=0) exposed.
 
-    Panels carry their baked post at local +X ~3.445 m. A run's panels extend along local +X
-    from each station, so the exposed tip is the run start when +X points along the run and
-    the run end when it points back along it."""
-    first, last = run[0], run[-1]
-    dx = float(last.get("px", 0.0)) - float(first.get("px", 0.0))
-    dy = float(last.get("py", 0.0)) - float(first.get("py", 0.0))
-    yaw = yaw_of(first)
-    ux, uy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-    return first if ux * dx + uy * dy >= 0.0 else last
+    Panels carry their baked post at local +X = RAIL_POST_X. Each panel extends along its own
+    local +X from its station, so the free tip is the run start when the first panel's +X points
+    toward the next station (into the run), otherwise the run end. Using the local neighbour
+    step rather than the endpoint chord keeps curved runs correct."""
+    if len(run) == 1:
+        return run[0]
+    return run[0] if _panel_forward_dot(run[0], run[1], yaw_of) >= 0.0 else run[-1]
+
+
+def terminal_placements(run, yaw_of, pitch_of):
+    """Both exposed-end receptor transforms of a run, in world metres and degrees.
+
+    Returns ``{"tip": ..., "far": ...}`` placements. ``tip`` is the free beam end (local x=0)
+    and carries the final post + turned-down nose mesh at the boundary station. ``far`` is the
+    other end of the run's last panel (local x=RAIL_PANEL_LEN), where the panel's baked post at
+    local x=RAIL_POST_X already stands; its nose-only mesh is anchored to that baked post and
+    points back into the run. Every transform is built from the boundary panel's own local
+    yaw/pitch, never from the run endpoint chord.
+    """
+    free = exposed_tip(run, yaw_of)
+    far = run[-1] if free is run[0] else run[0]
+    fx, fy = _station_xy(free)
+    fyaw = yaw_of(free)
+    fpitch = pitch_of(free)
+    tip = {
+        "end": "tip",
+        "station": free,
+        "x": fx,
+        "y": fy,
+        "z": rail_beam_z(float(free.get("pz", 0.0))),
+        "yaw": fyaw % 360.0,
+        "pitch": fpitch,
+        "has_post": True,
+    }
+    bx, by = _station_xy(far)
+    byaw = yaw_of(far)
+    bpitch = pitch_of(far)
+    ux, uy = math.cos(math.radians(byaw)), math.sin(math.radians(byaw))
+    post_z = rail_beam_z(float(far.get("pz", 0.0))) + math.sin(math.radians(bpitch)) * RAIL_POST_X
+    far_end = {
+        "end": "far",
+        "station": far,
+        "x": bx + ux * RAIL_POST_X,
+        "y": by + uy * RAIL_POST_X,
+        "z": post_z,
+        "yaw": (byaw + 180.0) % 360.0,
+        "pitch": -bpitch,
+        "has_post": False,
+    }
+    return {"tip": tip, "far": far_end}
