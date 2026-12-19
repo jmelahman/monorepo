@@ -1,0 +1,412 @@
+use super::{BoardState, DirectorStatus};
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct DirectorWorker {
+    #[serde(default)]
+    pub ticket_id: i64,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub activity: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct QueueWorker {
+    #[serde(default)]
+    pub board_id: i64,
+    #[serde(default)]
+    pub session_id: i64,
+    #[serde(default)]
+    pub ticket_id: i64,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
+    pub idle_seconds: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct QueueSummary {
+    #[serde(default)]
+    pub board_id: i64,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub running_workers: i64,
+    #[serde(default)]
+    pub waiting_workers: i64,
+    #[serde(default)]
+    pub reviewing_workers: i64,
+    #[serde(default)]
+    pub active_workers: i64,
+    #[serde(default)]
+    pub slots: i64,
+    #[serde(default)]
+    pub ready_count: i64,
+    #[serde(default)]
+    pub doing_count: i64,
+    #[serde(default)]
+    pub director_running: bool,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub director_waiting: bool,
+    #[serde(default)]
+    pub stalled_session: Option<QueueWorker>,
+    #[serde(default)]
+    pub workers: Vec<QueueWorker>,
+}
+
+impl QueueSummary {
+    pub fn chip_label(&self) -> String {
+        let slots = self.slots.max(1);
+        match self.state.as_str() {
+            "running" => {
+                let reviewing = self.reviewing_workers.max(0);
+                if self.running_workers == 0 && reviewing > 0 {
+                    return format!(
+                        "● REVIEWING {}/{} · READY {}",
+                        reviewing, slots, self.ready_count
+                    );
+                }
+                let review_part = if reviewing > 0 {
+                    format!(" · {reviewing} REVIEWING")
+                } else {
+                    String::new()
+                };
+                if self.waiting_workers > 0 {
+                    format!(
+                        "● RUNNING {}/{}{} · {} WAITING · READY {}",
+                        self.running_workers,
+                        slots,
+                        review_part,
+                        self.waiting_workers,
+                        self.ready_count
+                    )
+                } else {
+                    format!(
+                        "● RUNNING {}/{}{} · READY {}",
+                        self.running_workers, slots, review_part, self.ready_count
+                    )
+                }
+            }
+            "stalled" => {
+                if !self.reason.is_empty() {
+                    format!("● STALLED · {} · READY {}", self.reason, self.ready_count)
+                } else {
+                    format!(
+                        "● STALLED {}/{} · READY {}",
+                        self.running_workers, slots, self.ready_count
+                    )
+                }
+            }
+            _ => format!("○ IDLE · READY {}", self.ready_count),
+        }
+    }
+
+    pub fn compact_chip_label(&self) -> String {
+        let slots = self.slots.max(1);
+        match self.state.as_str() {
+            "running" => {
+                let reviewing = self.reviewing_workers.max(0);
+                if self.running_workers == 0 && reviewing > 0 {
+                    format!(
+                        "● REVIEWING {}/{} · R{}",
+                        reviewing, slots, self.ready_count
+                    )
+                } else {
+                    format!(
+                        "● {}/{} · R{}",
+                        self.running_workers, slots, self.ready_count
+                    )
+                }
+            }
+            "stalled" => format!("● STALLED · R{}", self.ready_count),
+            _ => format!("○ IDLE · R{}", self.ready_count),
+        }
+    }
+
+    pub fn chip_css_class(&self) -> &'static str {
+        match self.state.as_str() {
+            "running" => "queue-running",
+            "stalled" => {
+                if self.running_workers == 0 && self.ready_count > 0 {
+                    "queue-stalled-critical"
+                } else {
+                    "queue-stalled"
+                }
+            }
+            _ => "queue-idle",
+        }
+    }
+
+    pub fn chip_tooltip(&self) -> String {
+        let mut lines = Vec::new();
+        let state = if self.state.is_empty() {
+            "idle"
+        } else {
+            self.state.as_str()
+        };
+        lines.push(format!(
+            "Queue: {} ({}/{} running, {} reviewing, {} waiting, {} ready)",
+            state,
+            self.running_workers,
+            self.slots.max(1),
+            self.reviewing_workers,
+            self.waiting_workers,
+            self.ready_count
+        ));
+        if !self.reason.is_empty() {
+            lines.push(format!("Reason: {}", self.reason));
+        }
+        let dir_state = if self.director_running {
+            if self.director_waiting {
+                "running (waiting on events)"
+            } else {
+                "running (not waiting on events)"
+            }
+        } else if self.paused {
+            "paused (everything paused)"
+        } else {
+            "stopped"
+        };
+        lines.push(format!("Director: {dir_state}"));
+        for w in &self.workers {
+            let name = if !w.title.is_empty() {
+                w.title.as_str()
+            } else {
+                w.slug.as_str()
+            };
+            lines.push(format!("• {name}: {} ({}s)", w.activity, w.idle_seconds));
+        }
+        if self.stalled_session.is_some() {
+            lines.push("Click to open stalled session".to_string());
+        }
+        lines.join("\n")
+    }
+
+    /// Combines per-board queue summaries (for example, all project boards under
+    /// a monorepo director) into a single studio header summary, using the
+    /// director board's liveness and slot budget when available.
+    pub fn aggregate(
+        board_id: i64,
+        summaries: &[QueueSummary],
+        director_status: Option<&DirectorStatus>,
+    ) -> QueueSummary {
+        let mut running_workers = 0i64;
+        let mut waiting_workers = 0i64;
+        let mut reviewing_workers = 0i64;
+        let mut active_workers = 0i64;
+        let mut ready_count = 0i64;
+        let mut doing_count = 0i64;
+        let mut workers = Vec::new();
+        let mut stalled_session: Option<QueueWorker> = None;
+        let mut stalled_reason = String::new();
+
+        for s in summaries {
+            running_workers += s.running_workers;
+            waiting_workers += s.waiting_workers;
+            reviewing_workers += s.reviewing_workers;
+            active_workers += s.active_workers;
+            ready_count += s.ready_count;
+            doing_count += s.doing_count;
+            for w in &s.workers {
+                let mut tagged = w.clone();
+                if tagged.board_id == 0 {
+                    tagged.board_id = s.board_id;
+                }
+                workers.push(tagged);
+            }
+            if let Some(stalled) = &s.stalled_session {
+                let replace = stalled_session
+                    .as_ref()
+                    .is_none_or(|cur| stalled.idle_seconds > cur.idle_seconds);
+                if replace {
+                    let mut tagged = stalled.clone();
+                    if tagged.board_id == 0 {
+                        tagged.board_id = s.board_id;
+                    }
+                    stalled_session = Some(tagged);
+                    stalled_reason = s.reason.clone();
+                }
+            }
+        }
+
+        let slots = director_status
+            .map(|d| d.limits.max_sessions)
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| summaries.iter().map(|s| s.slots).max().unwrap_or(1))
+            .max(1);
+        let director_running = director_status
+            .map(|d| d.running)
+            .unwrap_or_else(|| summaries.iter().any(|s| s.director_running));
+        let paused = summaries.iter().any(|s| s.paused);
+        let director_waiting = summaries.iter().any(|s| s.director_waiting);
+
+        let (state, reason) = if stalled_session.is_some() {
+            ("stalled".to_string(), stalled_reason)
+        } else if ready_count > 0 && active_workers < slots {
+            let reason = if paused {
+                "paused".to_string()
+            } else if !director_running {
+                "director not running".to_string()
+            } else if !director_waiting && running_workers == 0 {
+                "director not waiting on events".to_string()
+            } else if active_workers == 0 {
+                format!("{ready_count} ready, 0/{slots} slots used")
+            } else {
+                format!(
+                    "{ready_count} ready, {}/{slots} slots free",
+                    slots - active_workers
+                )
+            };
+            ("stalled".to_string(), reason)
+        } else if active_workers > 0 {
+            ("running".to_string(), String::new())
+        } else {
+            ("idle".to_string(), String::new())
+        };
+
+        QueueSummary {
+            board_id,
+            state,
+            reason,
+            running_workers,
+            waiting_workers,
+            reviewing_workers,
+            active_workers,
+            slots,
+            ready_count,
+            doing_count,
+            director_running,
+            paused,
+            director_waiting,
+            stalled_session,
+            workers,
+        }
+    }
+
+    /// Fallback queue summary derived from loaded `BoardState`s when the server
+    /// does not expose `GET /api/boards/{id}/queue` (servers predating 574e5741).
+    pub fn from_board_states(
+        board_id: i64,
+        states: &[&BoardState],
+        director_status: Option<&DirectorStatus>,
+    ) -> QueueSummary {
+        let mut running_workers = 0i64;
+        let mut waiting_workers = 0i64;
+        let mut reviewing_workers = 0i64;
+        let mut ready_count = 0i64;
+        let mut doing_count = 0i64;
+        let mut workers = Vec::new();
+
+        for bs in states {
+            let mut ready_cols = Vec::new();
+            let mut doing_cols = Vec::new();
+            for c in &bs.columns {
+                match c.name.trim().to_ascii_lowercase().as_str() {
+                    "ready" | "todo" | "to do" => ready_cols.push(c.id),
+                    "doing" | "in progress" => doing_cols.push(c.id),
+                    _ => {}
+                }
+            }
+
+            let mut ticket_by_id = std::collections::HashMap::with_capacity(bs.tickets.len());
+            for t in &bs.tickets {
+                ticket_by_id.insert(t.id, t);
+                if t.archived_at.is_some() {
+                    continue;
+                }
+                if ready_cols.contains(&t.column_id) {
+                    ready_count += 1;
+                }
+                if doing_cols.contains(&t.column_id) {
+                    doing_count += 1;
+                }
+            }
+
+            for sess in &bs.sessions {
+                let ticket = ticket_by_id.get(&sess.ticket_id).copied();
+                if ticket.is_some_and(|t| t.archived_at.is_some()) {
+                    continue;
+                }
+                let activity = match sess.activity.as_str() {
+                    "working" => Some("working"),
+                    "reviewing" => Some("reviewing"),
+                    "prompt-blocked" => Some("prompt-blocked"),
+                    "waiting-for-input" => Some("waiting-for-input"),
+                    "" => match sess.status.as_str() {
+                        "working" | "starting" => Some("working"),
+                        "reviewing" => Some("reviewing"),
+                        "awaiting_perm" => Some("prompt-blocked"),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(activity) = activity {
+                    match activity {
+                        "reviewing" => reviewing_workers += 1,
+                        "working" => running_workers += 1,
+                        _ => waiting_workers += 1,
+                    }
+                    workers.push(QueueWorker {
+                        board_id: bs.board.id,
+                        session_id: sess.id,
+                        ticket_id: sess.ticket_id,
+                        slug: ticket.map(|t| t.slug.clone()).unwrap_or_default(),
+                        title: ticket.map(|t| t.title.clone()).unwrap_or_default(),
+                        harness: bs.session_harness(sess).unwrap_or_default().to_string(),
+                        activity: activity.to_string(),
+                        idle_seconds: 0,
+                    });
+                }
+            }
+        }
+
+        let active_workers = running_workers + waiting_workers + reviewing_workers;
+        let slots = director_status
+            .map(|d| d.limits.max_sessions)
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| active_workers.max(2))
+            .max(1);
+        let director_running = director_status.is_some_and(|d| d.running);
+
+        let (state, reason) = if active_workers > 0 {
+            ("running".to_string(), String::new())
+        } else if ready_count > 0 && director_status.is_some() && !director_running {
+            ("stalled".to_string(), "director not running".to_string())
+        } else {
+            ("idle".to_string(), String::new())
+        };
+
+        QueueSummary {
+            board_id,
+            state,
+            reason,
+            running_workers,
+            waiting_workers,
+            reviewing_workers,
+            active_workers,
+            slots,
+            ready_count,
+            doing_count,
+            director_running,
+            paused: false,
+            director_waiting: false,
+            stalled_session: None,
+            workers,
+        }
+    }
+}
