@@ -94,3 +94,17 @@ export function collectBoardFilterOptions(
     reporters: [...reporters].sort((a, b) => a.localeCompare(b)),
   };
 }
+
+// activeFilterCount counts the set filters among the composite header
+// filter's project, label and reporter values ("all" or empty is unset).
+export function activeFilterCount(values: readonly (string | undefined)[]): number {
+  return values.filter((v) => {
+    const f = (v ?? "").trim().toLowerCase();
+    return f !== "" && f !== "all";
+  }).length;
+}
+
+// filterSummaryLabel is the composite filter button's label.
+export function filterSummaryLabel(active: number): string {
+  return active > 0 ? `Filters · ${active}` : "Filters";
+}

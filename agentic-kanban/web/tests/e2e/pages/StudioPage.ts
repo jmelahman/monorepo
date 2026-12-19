@@ -96,6 +96,7 @@ export class TopBar {
   readonly queueChip: Locator;
   readonly boardSwitch: Locator;
   readonly ticketSwitch: Locator;
+  readonly filtersButton: Locator;
   readonly projectFilter: Locator;
 
   constructor(readonly page: Page) {
@@ -104,7 +105,16 @@ export class TopBar {
     const mainView = this.root.getByRole("group", { name: "Main view" });
     this.boardSwitch = mainView.getByRole("button", { name: "Board" });
     this.ticketSwitch = mainView.getByRole("button", { name: "Ticket" });
+    this.filtersButton = this.root.getByRole("button", { name: /^Filters/ });
     this.projectFilter = this.root.getByRole("combobox", { name: "Project" });
+  }
+
+  // selectProject picks a project in the Filters popover, then closes it.
+  async selectProject(value: string) {
+    await this.filtersButton.click();
+    await this.projectFilter.selectOption(value);
+    await this.page.keyboard.press("Escape");
+    await expect(this.projectFilter).toBeHidden();
   }
 
   async toggleMainViewByKey() {
@@ -227,7 +237,7 @@ export class DirectorPane {
 
   async expectFullscreen(on: boolean) {
     await expect(this.fullscreenButton).toHaveAttribute("aria-pressed", String(on));
-    await expect(this.fullscreenButton).toHaveText(on ? "Restore" : "Fullscreen");
+    await expect(this.fullscreenButton).toHaveAccessibleName(on ? "Restore" : "Fullscreen");
   }
 }
 

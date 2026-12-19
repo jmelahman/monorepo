@@ -4,6 +4,12 @@ import { api, formatApiError, type Board, type DirectorAgent } from "@/api/clien
 import { queryKeys } from "@/api/keys";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
+import {
+  WINDOW_ICON_BUTTON_CLASS,
+  WindowMaximizeIcon,
+  WindowMinimizeIcon,
+  WindowRestoreIcon,
+} from "@/icons";
 import { useToast } from "@/toast";
 import { useInbox } from "./useInbox";
 import { readJSON, writeJSON } from "../studioHelpers";
@@ -189,23 +195,25 @@ export function DirectorDock({
         <span data-director-state className="truncate text-[12px] text-fg-muted">
           {state}
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-4 text-[12px]">
+        <div className="ml-auto flex shrink-0 items-center gap-1 text-[12px]">
           <button
             type="button"
             aria-pressed={fullscreen}
             title={`${fullscreen ? "Restore the split view" : "Fullscreen the director"}${shortcutHint("director.fullscreen")}`}
-            className="text-fg-muted hover:text-accent-500"
+            aria-label={fullscreen ? "Restore" : "Fullscreen"}
+            className={WINDOW_ICON_BUTTON_CLASS}
             onClick={() => onFullscreenChange(!fullscreen)}
           >
-            {fullscreen ? "Restore" : "Fullscreen"}
+            {fullscreen ? <WindowRestoreIcon size={16} /> : <WindowMaximizeIcon size={16} />}
           </button>
           <button
             type="button"
             title={`Hide the director${shortcutHint("director.hide")}`}
-            className="text-fg-muted hover:text-accent-500"
+            aria-label="Hide"
+            className={WINDOW_ICON_BUTTON_CLASS}
             onClick={() => onHiddenChange(true)}
           >
-            Hide
+            <WindowMinimizeIcon size={16} />
           </button>
         </div>
       </div>

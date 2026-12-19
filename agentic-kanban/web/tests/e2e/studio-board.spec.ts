@@ -131,13 +131,13 @@ test.describe("Studio board view", () => {
     await expect(betaCard.locator("[data-card-project]")).toHaveText("beta");
 
     // Filtering to one project hides the other project's cards and drops the redundant project tag.
-    await studio.topBar.projectFilter.selectOption(String(alpha.id));
+    await studio.topBar.selectProject(String(alpha.id));
     await expect(alphaCard).toBeVisible();
     await expect(betaCard).toBeHidden();
     await expect(alphaCard.locator("[data-card-project]")).toHaveCount(0);
 
     // Restoring All projects brings beta back.
-    await studio.topBar.projectFilter.selectOption("all");
+    await studio.topBar.selectProject("all");
     await expect(betaCard).toBeVisible();
 
     // Clicking a card docks its ticket in the sidebar without leaving BOARD.

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/api/keys";
 import { fetchBoardStructure, useTicket } from "@/store";
 import { SessionView } from "../SessionView";
+import { WINDOW_ICON_BUTTON_CLASS, WindowMaximizeIcon } from "@/icons";
 
 // TicketPane is the Studio ticket view shared by the desktop Ticket main view
 // and the phone's full-screen ticket drill-in.
@@ -54,10 +55,11 @@ export function TicketPane({
           <button
             type="button"
             onClick={onExpand}
+            aria-label="Expand"
             title="Open the full-width ticket view"
-            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+            className={WINDOW_ICON_BUTTON_CLASS}
           >
-            Expand
+            <WindowMaximizeIcon size={16} />
           </button>
         ) : undefined
       }

@@ -14,6 +14,7 @@ import {
   TICKET_SIDEBAR_MIN_WIDTH,
   type MainView,
 } from "./studio/shell";
+import type { BoardTicketFilters } from "./studio/boardFilter";
 import { StudioBoard } from "./studio/StudioBoard";
 import { TicketPane } from "./studio/TicketView";
 import {
@@ -48,7 +49,11 @@ type StudioProps = {
   mainView?: MainView;
   onMainViewChange?: (view: MainView) => void;
   reveal?: RevealRequest | null;
+  // The Board view's label and reporter filters, set from the top bar.
+  boardFilters?: BoardTicketFilters;
 };
+
+const NO_BOARD_FILTERS: BoardTicketFilters = { label: "all", reporter: "all" };
 
 // Studio is the main desktop view: the main area (the Board view, or the
 // overview sidebar and the open ticket) above the full-width director dock.
@@ -64,6 +69,7 @@ function DesktopStudio({
   mainView: controlledMainView,
   onMainViewChange,
   reveal,
+  boardFilters = NO_BOARD_FILTERS,
 }: StudioProps) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [fullscreen, setFullscreen] = useState(() => readJSON(DIRECTOR_FULLSCREEN_KEY, false));
@@ -278,6 +284,7 @@ function DesktopStudio({
                 selectedTicketId={shown?.ticketId ?? null}
                 onSelectTicket={selectTicket}
                 onNewTicket={() => setNewTicketOpen(true)}
+                filters={boardFilters}
               />
               {shown && (
                 <div

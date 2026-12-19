@@ -13,6 +13,8 @@ import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
 import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
 import { Studio, type RevealRequest } from "@/components/Studio";
+import type { BoardTicketFilters } from "@/components/studio/boardFilter";
+import { useBoardFilterOptions } from "@/components/studio/useBoardFilterOptions";
 import type { MainView } from "@/components/studio/shell";
 import { TopBar } from "@/components/studio/TopBar";
 import {
@@ -82,6 +84,10 @@ export default function App() {
   const [mainView, setMainView] = useState<MainView>(() =>
     readJSON<MainView>(MAIN_VIEW_KEY, "ticket") === "board" ? "board" : "ticket",
   );
+  const [boardFilters, setBoardFilters] = useState<BoardTicketFilters>({
+    label: "all",
+    reporter: "all",
+  });
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [showAppSettings, setShowAppSettings] = useState(false);
   const [boardSettingsId, setBoardSettingsId] = useState<number | null>(null);
@@ -106,6 +112,12 @@ export default function App() {
     selectedProject === "all" || projectBoards.some((b) => String(b.id) === selectedProject)
       ? selectedProject
       : "all";
+  const boardFiltersShown = view === "studio" && mainView === "board";
+  const boardFilterOptions = useBoardFilterOptions(
+    projectBoards,
+    activeProjectFilter,
+    boardFiltersShown,
+  );
 
   const progressQueries = useQueries({
     queries: projectBoards.map((b) => ({
@@ -287,6 +299,9 @@ export default function App() {
         projects={projectOptions}
         selectedProject={activeProjectFilter}
         onSelectProject={setSelectedProject}
+        boardFilters={boardFilters}
+        onBoardFilters={setBoardFilters}
+        boardFilterOptions={boardFiltersShown ? boardFilterOptions : null}
         queueBoardId={queueBoardId}
         queueBoardName={queueBoardName}
         onOpenTicket={handleOpenTicket}
@@ -305,6 +320,7 @@ export default function App() {
             mainView={mainView}
             onMainViewChange={setMainView}
             reveal={reveal}
+            boardFilters={boardFilters}
           />
         ) : view === "progress" ? (
           <div className="h-full overflow-y-auto">

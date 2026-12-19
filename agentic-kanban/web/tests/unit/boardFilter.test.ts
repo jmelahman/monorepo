@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  activeFilterCount,
   collectBoardFilterOptions,
+  filterSummaryLabel,
   reporterKind,
   reporterMatches,
   specificReporterOptions,
@@ -54,5 +56,13 @@ describe("board filters", () => {
         { labels: ["BUG"], reporter: "user" },
       ]),
     ).toEqual({ labels: ["bug", "BUG", "feature"], reporters: ["director", "user"] });
+  });
+
+  test("summarizes the composite filter button", () => {
+    expect(activeFilterCount(["all", "all", "all"])).toBe(0);
+    expect(activeFilterCount(["12", "all", ""])).toBe(1);
+    expect(activeFilterCount(["12", "bug", "agent"])).toBe(3);
+    expect(filterSummaryLabel(0)).toBe("Filters");
+    expect(filterSummaryLabel(2)).toBe("Filters · 2");
   });
 });

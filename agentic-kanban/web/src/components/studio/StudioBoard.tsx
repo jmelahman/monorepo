@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { Board, Ticket } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
@@ -13,11 +13,7 @@ import {
 import { projectLabel } from "../studioHelpers";
 import { TicketCardBadge, TicketCardTitle, ticketCardBadge } from "../Ticket";
 import { BOARD_COLUMN_MIN_WIDTH, mergeColumns, type MergeableBoardState } from "./boardColumns";
-import {
-  collectBoardFilterOptions,
-  specificReporterOptions,
-  ticketMatchesFilters,
-} from "./boardFilter";
+import { type BoardTicketFilters, ticketMatchesFilters } from "./boardFilter";
 
 type StudioBoardProps = {
   boards: Board[];
@@ -31,6 +27,8 @@ type StudioBoardProps = {
     opts?: { tab?: "info" | "agent"; openLab?: boolean },
   ) => void;
   onNewTicket?: () => void;
+  // Label and reporter filters, set from the top bar's Filters popover.
+  filters: BoardTicketFilters;
 };
 
 // StudioBoard merges columns by name across visible project boards in native's
@@ -44,9 +42,10 @@ export function StudioBoard({
   selectedTicketId,
   onSelectTicket,
   onNewTicket,
+  filters,
 }: StudioBoardProps) {
-  const [filterLabel, setFilterLabel] = useState("all");
-  const [filterReporter, setFilterReporter] = useState("all");
+  const filterLabel = filters.label;
+  const filterReporter = filters.reporter;
   const staff = useMemo(() => Array.from(new Set(boards.flatMap((b) => b.staff ?? []))), [boards]);
   const ticketRevision = useEntityStoreRevision(ticketStore);
 
@@ -82,22 +81,6 @@ export function StudioBoard({
         : projects.filter((p) => String(p.board.id) === activeFilter),
     [activeFilter, projects],
   );
-
-  const filterOptions = useMemo(() => {
-    // ticketRevision makes this recompute when any ticket's labels/reporter change.
-    void ticketRevision;
-    const tickets: Ticket[] = [];
-    for (const p of visibleProjects) {
-      if (!p.structure) continue;
-      for (const col of p.structure.columns) {
-        for (const tid of p.structure.ticketIdsByColumn[col.id] ?? []) {
-          const t = ticketStore.get(tid);
-          if (t) tickets.push(t);
-        }
-      }
-    }
-    return collectBoardFilterOptions(tickets);
-  }, [visibleProjects, ticketRevision]);
 
   const showProject = visibleProjects.length > 1;
   const anyPending = visibleProjects.some((p) => p.isPending && !p.structure);
@@ -153,36 +136,6 @@ export function StudioBoard({
           Board
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <select
-            aria-label="Label filter"
-            title="Filter cards by label"
-            value={filterLabel}
-            onChange={(e) => setFilterLabel(e.target.value)}
-            className="h-7 border border-border-strong bg-bg px-1.5 font-mono text-[12px] text-fg hover:border-accent-500 focus:border-accent-500 focus:outline-none"
-          >
-            <option value="all">All labels</option>
-            {filterOptions.labels.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Reporter filter"
-            title="Filter cards by reporter"
-            value={filterReporter}
-            onChange={(e) => setFilterReporter(e.target.value)}
-            className="h-7 border border-border-strong bg-bg px-1.5 font-mono text-[12px] text-fg hover:border-accent-500 focus:border-accent-500 focus:outline-none"
-          >
-            <option value="all">All reporters</option>
-            <option value="user">User</option>
-            <option value="agent">Agents</option>
-            {specificReporterOptions(filterOptions.reporters).map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
           {onNewTicket && (
             <button
               type="button"

@@ -42,6 +42,7 @@ import {
   PullIcon,
   RestartIcon,
   StopIcon,
+  WINDOW_ICON_BUTTON_CLASS,
   XIcon,
 } from "@/icons";
 import { ActionButton } from "./ActionButton";
@@ -770,16 +771,16 @@ export function SessionView({
               {ticket?.title ?? `#${ticketId}`}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-4 pt-0.5">
+          <div className="flex shrink-0 items-center gap-1">
             {headerExtras}
             <button
               type="button"
               onClick={onClose}
               aria-label="Close ticket"
               title="Close ticket (Ctrl+Shift+W)"
-              className="font-mono text-[12px] text-fg-muted hover:text-fg"
+              className={WINDOW_ICON_BUTTON_CLASS}
             >
-              Close
+              <XIcon size={16} />
             </button>
           </div>
         </div>
