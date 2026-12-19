@@ -376,16 +376,14 @@ is internal and kept out of the published `docs/` site.
   updateRefs off and no hooks. It only checks out and rebases there, never
   `git add`s, so nothing gets committed unfiltered.
 
-### Land's SSH signing files need a private temp directory
+### Land signing errors are not merge conflicts
 
-- Git (not Kanban's signer) writes `.git_signing_key_tmp*` for inline SSH
-  public keys and `.git_signing_buffer_tmp*` for the commit payload. It passes
-  both paths to the signer and cleans them up after the call returns.
-- Set the rebase's `TMPDIR` to the private, absolute parent of the temporary
-  worktree. It is writable, survives until replay finishes, and is removed
-  with the worktree. Don't depend on the server's ambient temp path for signing.
+- With an empty SSH agent, a default key command can emit a bare `key::`.
+  Git writes an empty inline key file and the signer may report that it
+  couldn't load `.git_signing_key_tmp*`, even though the file exists.
 - A failed rebase without unmerged index entries is not a merge conflict.
-  Preserve Git's diagnostic (e.g. a signing error); do not report a 409 conflict.
+  Preserve Git's diagnostic and suggest `ssh-add -l` for SSH signing errors
+  instead of returning a 409 or retrying unsigned.
 
 ### `core.worktree` in the shared git config
 

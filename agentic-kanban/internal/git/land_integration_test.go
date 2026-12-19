@@ -31,10 +31,7 @@ func TestLandSignsRebasedCommit(t *testing.T) {
 	SetCommitSigning(true)
 	t.Cleanup(func() { SetCommitSigning(false) })
 
-	// Land has its own writable temp area. Git must create the inline key
-	// and the signing payload there even if the ambient temp path is gone.
 	tempDir := t.TempDir()
-	t.Setenv("TMPDIR", filepath.Join(tempDir, "missing"))
 	result, err := Land(repo, "ticket", "main", LandOptions{TempDir: tempDir})
 	if err != nil {
 		t.Fatal(err)

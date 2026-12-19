@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,21 +213,29 @@ func TestLandConflictRefusedAndUntouched(t *testing.T) {
 }
 
 func TestLandReportsSigningFailure(t *testing.T) {
+	signer, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen is required to reproduce Git's empty SSH key error")
+	}
 	f := newLandFixture(t, "Signing Failure")
 	commitFile(t, f.repo(), "base-only.txt", "base\n", "advance base")
 	baseTip := gitOut(t, f.repo(), "rev-parse", "HEAD")
 	ticketTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
 
-	// No user.signingkey or default key command: Git must reject signing
-	// the replayed commit before trying to call any signer.
+	// Reproduce the default key command's output when ssh-add -L has no
+	// identities. Git passes an empty inline public key to the real signer.
 	mustGit(t, f.repo(), "config", "commit.gpgsign", "true")
 	mustGit(t, f.repo(), "config", "gpg.format", "ssh")
+	mustGit(t, f.repo(), "config", "gpg.ssh.defaultKeyCommand", "echo key::")
+	mustGit(t, f.repo(), "config", "gpg.ssh.program", signer)
+	t.Setenv("SSH_AUTH_SOCK", "")
 	git.SetCommitSigning(true)
 	t.Cleanup(func() { git.SetCommitSigning(false) })
 	resp := f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor})
 	assertStatus(t, resp, http.StatusInternalServerError)
 	body := decodeJSON[map[string]json.RawMessage](t, resp)
-	if msg := string(body["error"]); !strings.Contains(msg, "user.signingkey") || strings.Contains(msg, " conflicted") {
+	if msg := string(body["error"]); !strings.Contains(msg, "failed to sign a commit") ||
+		!strings.Contains(msg, "ssh-add -l") || !strings.Contains(msg, ".git_signing_key_tmp") {
 		t.Fatalf("expected signing diagnostic, got %s", msg)
 	}
 	if _, ok := body["conflicts"]; ok {

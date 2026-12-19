@@ -411,7 +411,7 @@ Linearly replays a ticket branch's commits onto the board's base branch (`master
 
 If the main checkout has the base branch checked out, fast-forwarding uses `git merge --ff-only`, refusing if uncommitted changes in touched files would be overwritten. The rebase ignores the repo's `.gitattributes` filters (so git-lfs files never make the temporary worktree look dirty), hooks, `rebase.autoStash` and `rebase.updateRefs`. Landing refuses while `core.worktree` is set in the repository's shared `.git/config`, since git in the main checkout would then update another directory; remove it and set per-worktree values with `git config --worktree`. Only the board's director or the user may run this command; worker sessions are rejected with `403`.
 
-When commit signing is enabled, newly replayed commits follow Git's signing configuration. If signing fails, land reports Git's signing diagnostic rather than a merge conflict, and leaves the base unchanged.
+When commit signing is enabled, newly replayed commits follow Git's signing configuration. If signing fails, land reports Git's signing diagnostic rather than a merge conflict, and leaves the base unchanged. For SSH signing, run `ssh-add -l` against the server's SSH agent to check that it has your key.
 
 ### `ticket restart [id]`
 

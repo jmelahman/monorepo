@@ -424,7 +424,7 @@ Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "co
 
 - Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
 - Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, when the branch has no commits ahead of the base branch, or (not on a dry run) when the ticket's session ran a harness listed in `director.review_required_for` and the ticket lacks a director `Review:` note matching the selected branch tip or that tip changes during replay.
-- Returns `500` with Git's diagnostic in `{ "error" }` if the rebase fails without merge conflicts (for example, if committing fails because Git could not sign the commit).
+- Returns `500` with Git's diagnostic in `{ "error" }` if the rebase fails without merge conflicts. SSH signing errors include a hint to check the agent with `ssh-add -l`.
 
 In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
 

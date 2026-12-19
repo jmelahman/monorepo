@@ -74,7 +74,27 @@ type LandRebaseError struct {
 }
 
 func (e *LandRebaseError) Error() string {
-	return fmt.Sprintf("rebase of %s onto %s failed: %v", e.Branch, e.Base, e.Err)
+	// Git uses the same exit status for conflicts and failed commits.
+	// See REGRESSIONS.md: "Land signing errors are not merge conflicts".
+	detail := e.Err.Error()
+	msg := strings.ToLower(detail)
+	reason := "failed"
+	switch {
+	case strings.Contains(msg, ".git_signing_key_tmp"),
+		strings.Contains(msg, "couldn't load public key"),
+		strings.Contains(msg, "cannot sign with ssh-agent"),
+		strings.Contains(msg, "couldn't find key in agent"),
+		strings.Contains(msg, "couldn't get agent socket"),
+		strings.Contains(msg, "gpg.ssh.defaultkeycommand"),
+		strings.Contains(msg, "needs to be set for ssh signing"):
+		reason = "failed to sign a commit (check that the server's ssh-agent has your key with ssh-add -l)"
+	case strings.Contains(msg, "gpg failed to sign"):
+		reason = "failed to sign a commit"
+	case strings.Contains(msg, "failed to write commit object"):
+		// A failed commit write can also mean an object-store error.
+		reason = "failed to write a commit (if using SSH signing, check the server's ssh-agent with ssh-add -l)"
+	}
+	return fmt.Sprintf("rebase of %s onto %s %s: %s", e.Branch, e.Base, reason, detail)
 }
 
 func (e *LandRebaseError) Unwrap() error { return e.Err }
@@ -149,15 +169,7 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		return nil, fmt.Errorf("%w: branch %s has no commits ahead of %s", ErrNothingToLand, branch, base)
 	}
 
-	tempRoot := opts.TempDir
-	if tempRoot == "" {
-		tempRoot = os.TempDir()
-	}
-	tempRoot, err = filepath.Abs(tempRoot)
-	if err != nil {
-		return nil, fmt.Errorf("resolve land temp dir: %w", err)
-	}
-	parentDir, err := os.MkdirTemp(tempRoot, "kanban-land-*")
+	parentDir, err := os.MkdirTemp(opts.TempDir, "kanban-land-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -176,9 +188,7 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 	rebaseArgs := append([]string{}, landWorktreeArgs...)
 	rebaseArgs = append(rebaseArgs, opts.Identity.configArgs()...)
 	rebaseArgs = append(rebaseArgs, "rebase", "--no-autostash", "--no-update-refs", baseSHA)
-	// See REGRESSIONS.md: "Land's SSH signing files need a private temp directory".
-	rebaseEnv := append(env, "TMPDIR="+parentDir)
-	if err := runCommittingEnv(rebaseEnv, wtDir, rebaseArgs...); err != nil {
+	if err := runCommittingEnv(env, wtDir, rebaseArgs...); err != nil {
 		conflicts := conflictedFiles(wtDir)
 		_ = runEnv(env, append(append([]string{}, landWorktreeArgs...), "-C", wtDir, "rebase", "--abort")...)
 		if len(conflicts) == 0 {
