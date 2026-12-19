@@ -154,11 +154,21 @@ impl StudioWindow {
         };
         let Some(camera) = camera else { return };
         *self.progress.last_camera.borrow_mut() = Some((
-            camera,
+            camera.clone(),
             version.unwrap_or(usize::MAX),
             self.progress.compare_a.get(),
         ));
         self.open_progress_camera(None);
+        // Land on the camera just left, so the grid shows where you were
+        // and Enter opens it again.
+        let idx = self
+            .last_rendered_progress_pairs
+            .borrow()
+            .as_ref()
+            .and_then(|pairs| pairs.iter().position(|p| p.key == camera));
+        if let Some(card) = idx.and_then(|i| self.progress.pairs_box.child_at_index(i as i32)) {
+            card.grab_focus();
+        }
     }
 
     /// Shows the computed pair for the current A and B in the overlay box,
