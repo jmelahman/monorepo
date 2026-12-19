@@ -228,7 +228,13 @@ mod tests {
     #[test]
     fn progress_stills_letterbox_instead_of_cropping() {
         assert_eq!(STILL_FIT, gtk4::ContentFit::Contain);
-        let src = include_str!("progress.rs");
+        let src = concat!(
+            include_str!("progress/mod.rs"),
+            include_str!("progress/model.rs"),
+            include_str!("progress/layout.rs"),
+            include_str!("progress/widgets.rs"),
+            include_str!("progress/render.rs"),
+        );
         let cover = ["ContentFit", "::Cover"].concat();
         assert!(
             !src.contains(&cover),
