@@ -158,6 +158,7 @@ type InsightsResponse struct {
 	Efficiency  InsightsEfficiency  `json:"efficiency"`
 	Workforce   InsightsWorkforce   `json:"workforce"`
 	Reliability InsightsReliability `json:"reliability"`
+	Trends      InsightsTrends      `json:"trends"`
 }
 
 type insightsFileBoard struct {
@@ -301,6 +302,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
+	aggregateTrends(&resp, files, hours, since, now)
 	return resp, nil
 }
 
