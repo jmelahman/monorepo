@@ -4,14 +4,18 @@ import { register } from "./dispatcher";
 export function useShortcut(
   actionId: string,
   handler: () => void,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; when?: (event: KeyboardEvent) => boolean } = {},
 ): void {
   const enabled = options.enabled ?? true;
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
+  const latest = useRef({ handler, when: options.when });
+  latest.current = { handler, when: options.when };
 
   useEffect(() => {
     if (!enabled) return;
-    return register(actionId, () => handlerRef.current());
+    return register(
+      actionId,
+      () => latest.current.handler(),
+      (event) => latest.current.when?.(event) ?? true,
+    );
   }, [actionId, enabled]);
 }

@@ -480,6 +480,8 @@ pub struct StudioWindow {
     project_filter_dropdown: gtk4::DropDown,
     label_filter_dropdown: gtk4::DropDown,
     reporter_filter_dropdown: gtk4::DropDown,
+    board_search_entry: gtk4::SearchEntry,
+    board_search_count: gtk4::Label,
     filter_btn: gtk4::MenuButton,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
@@ -672,6 +674,19 @@ impl StudioWindow {
         style_dropdown(&filter_btn);
         flush_dropdown(&filter_btn);
 
+        let board_search_entry = gtk4::SearchEntry::builder()
+            .placeholder_text("Search tickets")
+            .tooltip_text("Search tickets (Ctrl+F)")
+            .width_chars(15)
+            .build();
+        let board_search_count = gtk4::Label::builder().css_classes(["mono-tag"]).build();
+        let board_search = gtk4::Box::builder()
+            .spacing(6)
+            .valign(gtk4::Align::Center)
+            .build();
+        board_search.append(&board_search_entry);
+        board_search.append(&board_search_count);
+
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
         let right_box = gtk4::Box::builder()
@@ -733,8 +748,9 @@ impl StudioWindow {
         right_box.append(&settings_btn);
 
         top_bar.append(&nav_box);
-        top_bar.append(&filter_btn);
         top_bar.append(&view_toggle);
+        top_bar.append(&filter_btn);
+        top_bar.append(&board_search);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
 
@@ -949,6 +965,8 @@ impl StudioWindow {
             project_filter_dropdown,
             label_filter_dropdown,
             reporter_filter_dropdown,
+            board_search_entry,
+            board_search_count,
             filter_btn,
             queue_chip_btn,
             queue_chip_label,
@@ -1149,6 +1167,7 @@ impl StudioWindow {
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
         self.filter_btn.set_visible(true);
+        self.sync_board_search_visibility();
         match view {
             TopView::Progress => {
                 self.render_progress_page();

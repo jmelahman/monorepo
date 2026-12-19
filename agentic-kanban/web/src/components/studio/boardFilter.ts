@@ -62,6 +62,19 @@ export function ticketMatchesFilters(
   return reporterMatches(ticket.reporter, filters.reporter, staff);
 }
 
+// Search is a case-insensitive substring of a text field, or a full ticket ID.
+export function ticketMatchesSearch(
+  ticket: Pick<Ticket, "title" | "body" | "slug" | "id">,
+  query: string,
+): boolean {
+  const term = query.trim().toLowerCase();
+  if (!term) return true;
+  if (term.replace(/^#/, "") === String(ticket.id)) return true;
+  return [ticket.title, ticket.body, ticket.slug].some((field) =>
+    field.toLowerCase().includes(term),
+  );
+}
+
 // collectBoardFilterOptions returns the labels and reporters on a set of
 // tickets for populating filter menus.
 // specificReporterOptions drops the pseudo-filters (user/agent) from a

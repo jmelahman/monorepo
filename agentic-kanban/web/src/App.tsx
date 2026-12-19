@@ -89,6 +89,7 @@ export default function App() {
     label: "all",
     reporter: "all",
   });
+  const [boardSearch, setBoardSearch] = useState("");
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [showAppSettings, setShowAppSettings] = useState(false);
   const [boardSettingsId, setBoardSettingsId] = useState<number | null>(null);
@@ -117,7 +118,9 @@ export default function App() {
   const boardFilterOptions = useBoardFilterOptions(
     projectBoards,
     activeProjectFilter,
-    boardFiltersShown,
+    boardFiltersShown && !isMobile,
+    boardFilters,
+    boardSearch,
   );
 
   const progressQueries = useQueries({
@@ -301,6 +304,8 @@ export default function App() {
         boardFilters={boardFilters}
         onBoardFilters={setBoardFilters}
         boardFilterOptions={boardFiltersShown ? boardFilterOptions : null}
+        boardSearch={boardSearch}
+        onBoardSearch={setBoardSearch}
         queueBoardId={queueBoardId}
         queueBoardName={queueBoardName}
         onOpenTicket={handleOpenTicket}
@@ -320,6 +325,7 @@ export default function App() {
             onMainViewChange={setMainView}
             reveal={reveal}
             boardFilters={boardFilters}
+            boardSearch={boardSearch}
           />
         ) : view === "progress" ? (
           <div className="h-full overflow-y-auto">

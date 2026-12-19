@@ -86,6 +86,16 @@ pub fn ticket_matches_filters(
     reporter_matches(&ticket.reporter, reporter_filter, staff)
 }
 
+/// Search matches a case-insensitive text substring or a full ticket ID.
+fn ticket_matches_search(ticket: &Ticket, query: &str) -> bool {
+    let term = query.trim().to_lowercase();
+    term.is_empty()
+        || term.strip_prefix('#').unwrap_or(&term) == ticket.id.to_string()
+        || [&ticket.title, &ticket.body, &ticket.slug]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&term))
+}
+
 /// Smallest width of one Board view column.
 const BOARD_COLUMN_WIDTH: i32 = 240;
 
@@ -192,6 +202,7 @@ pub fn build_board_view() -> BoardViewWidgets {
 impl StudioWindow {
     pub(super) fn render_board_view(self: &Rc<Self>) {
         self.sync_dropdowns();
+        let query = self.board_search_entry.text();
         let column_keys: Vec<BoardColumnKey> = {
             let st = self.state.borrow();
             let projects = project_boards_for(&st.boards, st.director_board.as_ref());
@@ -231,6 +242,7 @@ impl StudioWindow {
 
             merge_columns_where(&states, |t| {
                 ticket_matches_filters(t, &label_filter, &reporter_filter, &staff)
+                    && ticket_matches_search(t, &query)
             })
             .into_iter()
             .map(|col| {
@@ -299,6 +311,14 @@ impl StudioWindow {
             })
             .collect()
         };
+
+        let searching = !query.trim().is_empty();
+        if searching {
+            let count: usize = column_keys.iter().map(|col| col.cards.len()).sum();
+            let noun = if count == 1 { "match" } else { "matches" };
+            self.board_search_count.set_text(&format!("{count} {noun}"));
+        }
+        self.board_search_count.set_visible(searching);
 
         if self.last_rendered_board.borrow().as_ref() == Some(&column_keys) {
             return;
@@ -589,6 +609,28 @@ mod tests {
         assert!(reporter_matches("scout", "agent", &staff));
         assert!(reporter_matches("scout", "scout", &staff));
         assert!(!reporter_matches("scout", "user", &staff));
+    }
+
+    #[test]
+    fn searches_title_body_slug_and_full_id() {
+        let state = board_state(1, &[(1, "Backlog", 0)], &[(1014, 1, "Résumé card", 0)]);
+        let mut ticket = state.tickets.into_iter().next().unwrap();
+        ticket.body = "Refresh the Queue".into();
+        ticket.slug = "board-task".into();
+        for query in [
+            " RÉSUMÉ ",
+            "the QUEUE",
+            "BOARD-TASK",
+            "#1014",
+            "1014",
+            "",
+            "   ",
+        ] {
+            assert!(ticket_matches_search(&ticket, query), "{query:?}");
+        }
+        for query in ["#101", "014", "#1015", "missing"] {
+            assert!(!ticket_matches_search(&ticket, query), "{query:?}");
+        }
     }
 
     #[test]

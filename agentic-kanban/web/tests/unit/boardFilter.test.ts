@@ -7,6 +7,7 @@ import {
   reporterMatches,
   specificReporterOptions,
   ticketMatchesFilters,
+  ticketMatchesSearch,
 } from "@/components/studio/boardFilter";
 
 describe("board filters", () => {
@@ -40,6 +41,21 @@ describe("board filters", () => {
     expect(ticketMatchesFilters(ticket, { label: "BUG", reporter: "agent" }, ["scout"])).toBe(true);
     expect(ticketMatchesFilters(ticket, { label: "feature", reporter: "all" })).toBe(false);
     expect(ticketMatchesFilters(ticket, { label: "all", reporter: "user" }, ["scout"])).toBe(false);
+  });
+
+  test("searches title, body, slug and full ID, ignoring case and outer whitespace", () => {
+    const ticket = {
+      id: 1014,
+      title: "Résumé card",
+      body: "Refresh the Queue",
+      slug: "board-task",
+    };
+    for (const query of [" RÉSUMÉ ", "the QUEUE", "BOARD-TASK", "#1014", "1014", "", "   "]) {
+      expect(ticketMatchesSearch(ticket, query)).toBe(true);
+    }
+    for (const query of ["#101", "014", "#1015", "missing"]) {
+      expect(ticketMatchesSearch(ticket, query)).toBe(false);
+    }
   });
 
   test("drops pseudo reporter filters from dynamic options", () => {

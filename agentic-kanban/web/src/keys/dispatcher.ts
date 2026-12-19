@@ -4,15 +4,17 @@ import { getBinding } from "./storage";
 
 type Handler = () => void;
 
-const handlers = new Map<string, Set<Handler>>();
+type Registration = { handler: Handler; when?: (event: KeyboardEvent) => boolean };
+
+const handlers = new Map<string, Set<Registration>>();
 let listening = false;
 
-function isEditableTarget(el: EventTarget | null): boolean {
+export function isEditableTarget(el: EventTarget | null): boolean {
   if (!(el instanceof Element)) return false;
   const tag = el.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   if ((el as HTMLElement).isContentEditable) return true;
-  if (el.getAttribute("role") === "textbox") return true;
+  if (el.closest('[role="textbox"]')) return true;
   return false;
 }
 
@@ -32,9 +34,11 @@ function onKeyDown(e: KeyboardEvent): void {
     // Skip when typing into an editable element unless the binding uses
     // Ctrl or Meta — those modifiers can't be confused with text input.
     if (editable && !binding.ctrl && !binding.meta) return;
+    const active = [...set].filter(({ when }) => !when || when(e));
+    if (!active.length) continue;
     e.preventDefault();
     e.stopPropagation();
-    for (const h of set) h();
+    for (const { handler } of active) handler();
     return;
   }
 }
@@ -47,16 +51,21 @@ function ensureListening(): void {
   listening = true;
 }
 
-export function register(actionId: string, handler: Handler): () => void {
+export function register(
+  actionId: string,
+  handler: Handler,
+  when?: Registration["when"],
+): () => void {
+  const entry = { handler, when };
   let set = handlers.get(actionId);
   if (!set) {
     set = new Set();
     handlers.set(actionId, set);
   }
-  set.add(handler);
+  set.add(entry);
   ensureListening();
   return () => {
     const s = handlers.get(actionId);
-    if (s) s.delete(handler);
+    if (s) s.delete(entry);
   };
 }

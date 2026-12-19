@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { SlidersIcon } from "@/icons";
+import { isEditableTarget } from "@/keys/dispatcher";
+import { useShortcut } from "@/keys/useShortcut";
 import { formatBinding } from "@/keys/serialize";
 import { getBinding } from "@/keys/storage";
 import {
@@ -37,6 +39,8 @@ export function TopBar({
   boardFilters,
   onBoardFilters,
   boardFilterOptions,
+  boardSearch,
+  onBoardSearch,
   queueBoardId,
   queueBoardName,
   onOpenTicket,
@@ -53,7 +57,9 @@ export function TopBar({
   onBoardFilters: (filters: BoardTicketFilters) => void;
   // Label and reporter choices; null hides those menus (they filter only the
   // Studio's Board view).
-  boardFilterOptions: { labels: string[]; reporters: string[] } | null;
+  boardFilterOptions: { labels: string[]; reporters: string[]; matchCount: number } | null;
+  boardSearch: string;
+  onBoardSearch: (query: string) => void;
   queueBoardId: number | null;
   queueBoardName?: string;
   onOpenTicket: (boardId: number, ticketId: number) => void;
@@ -86,6 +92,14 @@ export function TopBar({
         />
       )}
 
+      {boardFilterOptions && (
+        <BoardSearch
+          query={boardSearch}
+          onQuery={onBoardSearch}
+          count={boardFilterOptions.matchCount}
+        />
+      )}
+
       <span className="ml-auto flex min-w-0 items-center gap-1">
         <QueueChip boardId={queueBoardId} boardName={queueBoardName} onOpenTicket={onOpenTicket} />
         <button
@@ -99,6 +113,52 @@ export function TopBar({
         </button>
       </span>
     </header>
+  );
+}
+
+function BoardSearch({
+  query,
+  onQuery,
+  count,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  count: number;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  useShortcut("board.search", () => input.current?.focus(), {
+    when: (event) =>
+      input.current !== null &&
+      !document.querySelector('[role="dialog"]') &&
+      ![event.target, document.activeElement].some(
+        (el) =>
+          isEditableTarget(el) || (el instanceof Element && el.closest("[data-terminal], .xterm")),
+      ),
+  });
+  const binding = getBinding("board.search");
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <input
+        ref={input}
+        type="search"
+        aria-label="Search tickets"
+        placeholder="Search tickets"
+        title={binding ? `Search tickets (${formatBinding(binding)})` : "Search tickets"}
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onQuery("");
+          e.currentTarget.blur();
+        }}
+        className="h-7 w-36 min-w-0 border border-border-strong bg-bg px-2 text-[12px] text-fg placeholder:text-fg-dim focus:border-accent-500 focus:outline-none"
+      />
+      <output className="shrink-0 whitespace-nowrap text-[11px] text-fg-muted">
+        {query.trim() && `${count} ${count === 1 ? "match" : "matches"}`}
+      </output>
+    </div>
   );
 }
 

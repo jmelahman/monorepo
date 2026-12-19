@@ -249,6 +249,7 @@ impl StudioWindow {
             });
         }
         self.window.add_controller(key_ctrl);
+        self.wire_board_search();
 
         // Switch the header status chip to its compact label at narrow widths.
         {
@@ -696,6 +697,58 @@ impl StudioWindow {
                 }
             });
         }
+    }
+
+    fn wire_board_search(self: &Rc<Self>) {
+        let binding = shortcuts::action_by_id("board.search")
+            .expect("board search shortcut")
+            .binding;
+        let trigger = gtk4::ShortcutTrigger::parse_string(&binding.gtk_accel())
+            .expect("valid board search shortcut");
+        // Unlike a global accelerator, this must let VTE and editable widgets
+        // receive Ctrl+F unchanged if they own keyboard focus.
+        let ctrl = gtk4::ShortcutController::new();
+        ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        let action = gtk4::CallbackAction::new(move |_, _| {
+            if let Some(s) = weak.upgrade() {
+                if s.board_search_entry.is_mapped()
+                    && s.focus_kind() == shortcuts::FocusKind::Other
+                    && !s.settings.backdrop.is_visible()
+                    && !s.brief_editor_open()
+                    && !s.form_modal.is_open()
+                    && !s.progress.delete_modal.is_open()
+                    && s.board_search_entry.grab_focus()
+                {
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        ctrl.add_shortcut(gtk4::Shortcut::new(Some(trigger), Some(action)));
+        self.window.add_controller(ctrl);
+
+        let weak = Rc::downgrade(self);
+        self.board_search_entry.connect_changed(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.render_tickets_list();
+            }
+        });
+
+        let escape = gtk4::EventControllerKey::new();
+        escape.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        escape.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                if let Some(s) = weak.upgrade() {
+                    s.board_search_entry.set_text("");
+                    s.view_board_btn.grab_focus();
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.board_search_entry.add_controller(escape);
     }
 
     pub(super) fn focus_kind(&self) -> shortcuts::FocusKind {

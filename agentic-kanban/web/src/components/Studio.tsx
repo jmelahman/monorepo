@@ -51,6 +51,7 @@ type StudioProps = {
   reveal?: RevealRequest | null;
   // The Board view's label and reporter filters, set from the top bar.
   boardFilters?: BoardTicketFilters;
+  boardSearch?: string;
 };
 
 const NO_BOARD_FILTERS: BoardTicketFilters = { label: "all", reporter: "all" };
@@ -70,6 +71,7 @@ function DesktopStudio({
   onMainViewChange,
   reveal,
   boardFilters = NO_BOARD_FILTERS,
+  boardSearch = "",
 }: StudioProps) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [fullscreen, setFullscreen] = useState(() => readJSON(DIRECTOR_FULLSCREEN_KEY, false));
@@ -285,6 +287,7 @@ function DesktopStudio({
                 onSelectTicket={selectTicket}
                 onNewTicket={() => setNewTicketOpen(true)}
                 filters={boardFilters}
+                search={boardSearch}
               />
               {shown && (
                 <div
