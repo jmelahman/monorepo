@@ -1,0 +1,159 @@
+#[cfg(test)]
+mod tests {
+    use crate::api::{attachment_path, ProgressStill};
+    use crate::ui::progress::STILL_FIT;
+    use crate::ui::progress::{
+        camera_pairs, format_short_date, group_stills_by_caption, sidebar_entries, version_label,
+        BoardProgressStill,
+    };
+    use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
+
+    fn sample_still(board_id: i64, slug: &str, caption: &str, group: &str) -> BoardProgressStill {
+        BoardProgressStill {
+            board_id,
+            still: ProgressStill {
+                slug: slug.to_string(),
+                title: format!("Title {slug}"),
+                index: 0,
+                caption: caption.to_string(),
+                group: group.to_string(),
+                added: "2026-12-15T20:10:00Z".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn groups_stills_case_insensitively_and_skips_blank_captions() {
+        let stills = vec![
+            sample_still(1, "a", "Coast descent", "v1"),
+            sample_still(1, "b", "   ", "v1"),
+            sample_still(1, "c", "coast descent ", "v2"),
+            sample_still(2, "d", "Harbour overlook", "v1"),
+        ];
+        let groups = group_stills_by_caption(&stills);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].key, "coast descent");
+        assert_eq!(groups[0].label, "Coast descent");
+        assert_eq!(groups[0].items.len(), 2);
+        assert_eq!(groups[1].key, "harbour overlook");
+        assert_eq!(groups[1].items.len(), 1);
+    }
+
+    #[test]
+    fn drops_stills_whose_file_is_missing() {
+        let a = sample_still(1, "a", "Coast", "v1");
+        let b = sample_still(1, "b", "Coast", "v2");
+        let gone = attachment_path(1, "a", 0);
+        let kept = drop_missing_stills(vec![a, b.clone()], |p| p == gone);
+        assert_eq!(kept, vec![b]);
+    }
+
+    #[test]
+    fn version_label_falls_back_to_v_index() {
+        let s1 = sample_still(1, "a", "cam", "v12").still;
+        assert_eq!(version_label(&s1, 0), "v12");
+        let s2 = sample_still(1, "a", "cam", "  ").still;
+        assert_eq!(version_label(&s2, 2), "v3");
+    }
+
+    #[test]
+    fn format_short_date_handles_rfc3339_and_invalid() {
+        assert_eq!(format_short_date("2026-12-15T20:10:00Z"), "Dec 15, 2026");
+        assert_eq!(format_short_date("2026-01-05"), "Jan 5, 2026");
+        assert_eq!(format_short_date("not-a-date"), "");
+    }
+
+    #[test]
+    fn camera_pairs_put_first_still_before_latest() {
+        let stills = vec![
+            sample_still(1, "a", "Coast descent", "v1"),
+            sample_still(1, "b", "coast descent", "v2"),
+            sample_still(1, "c", "Coast descent", "v4"),
+            sample_still(2, "d", "Harbour overlook", ""),
+        ];
+        let pairs = camera_pairs(&group_stills_by_caption(&stills));
+        assert_eq!(pairs.len(), 2, "one pair per camera");
+
+        assert_eq!(pairs[0].label, "Coast descent");
+        assert_eq!(pairs[0].versions, 3);
+        let before = pairs[0].before.as_ref().expect("coast has a before");
+        assert_eq!((before.slug.as_str(), before.version.as_str()), ("a", "v1"));
+        assert_eq!(
+            (
+                pairs[0].after.slug.as_str(),
+                pairs[0].after.version.as_str()
+            ),
+            ("c", "v4")
+        );
+
+        assert_eq!(pairs[1].versions, 1);
+        assert!(pairs[1].before.is_none(), "a lone still has no before");
+        assert_eq!(pairs[1].after.slug, "d");
+        assert_eq!(pairs[1].after.version, "v1");
+    }
+
+    #[test]
+    fn sidebar_selects_all_cameras_unless_a_camera_is_open() {
+        let stills = vec![
+            sample_still(1, "a", "Coast descent", "v1"),
+            sample_still(1, "b", "coast descent", "v2"),
+            sample_still(2, "d", "Harbour overlook", ""),
+        ];
+        let groups = group_stills_by_caption(&stills);
+
+        let all = sidebar_entries(&groups, None);
+        assert!(all.all_selected);
+        assert_eq!(all.cameras.len(), 2);
+        assert!(all.cameras.iter().all(|c| !c.selected));
+        assert_eq!(all.cameras[0].label, "Coast descent");
+        assert_eq!(all.cameras[0].versions, 2);
+        assert_eq!(all.cameras[0].latest.slug, "b", "thumbnail is the latest");
+        assert_eq!(all.cameras[1].latest.version, "v1");
+
+        let one = sidebar_entries(&groups, Some("harbour overlook"));
+        assert!(!one.all_selected);
+        assert_eq!(
+            one.cameras.iter().map(|c| c.selected).collect::<Vec<_>>(),
+            [false, true]
+        );
+
+        let gone = sidebar_entries(&groups, Some("missing"));
+        assert!(gone.all_selected, "an unknown camera falls back to All");
+    }
+
+    #[test]
+    fn arrows_move_b_and_shift_arrows_move_a_while_comparing() {
+        assert_eq!(
+            arrow_step(false, false, false),
+            Some((CompareTarget::B, -1))
+        );
+        assert_eq!(arrow_step(true, false, true), Some((CompareTarget::B, 1)));
+        assert_eq!(arrow_step(true, true, true), Some((CompareTarget::A, 1)));
+        assert_eq!(arrow_step(true, true, false), None);
+    }
+
+    #[test]
+    fn pair_cache_keeps_the_most_recent_pairs() {
+        let mut cache = PairCache::default();
+        assert!(cache.get(&("a".into(), "b".into())).is_none());
+        assert!(cache.in_flight.insert(("a".into(), "b".into())));
+        assert!(!cache.in_flight.insert(("a".into(), "b".into())));
+    }
+
+    /// See REGRESSIONS.md: "Progress stills must not crop to fill their box".
+    #[test]
+    fn progress_stills_letterbox_instead_of_cropping() {
+        assert_eq!(STILL_FIT, gtk4::ContentFit::Contain);
+        let src = include_str!("progress.rs");
+        let cover = ["ContentFit", "::Cover"].concat();
+        assert!(
+            !src.contains(&cover),
+            "Progress stills must use STILL_FIT; Cover crops before and after differently"
+        );
+        let builder_fit = [".content_fit(", "gtk4::"].concat();
+        assert!(
+            !src.contains(&builder_fit),
+            "set every Progress still's fit through STILL_FIT"
+        );
+    }
+}

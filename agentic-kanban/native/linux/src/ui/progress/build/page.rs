@@ -1,0 +1,458 @@
+use crate::ui::progress_compare::{self, CompareDraw, CompareMode};
+use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
+use gtk4::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use super::super::{still_box, PairCache, ProgressWidgets};
+use super::{
+    build_empty_state, compare_tag, labeled_scale, screen_header, scroll_page, segmented,
+    version_dropdown,
+};
+
+pub fn build_progress_page() -> ProgressWidgets {
+    let root = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["pane-progress"])
+        .build();
+
+    // Overview: every camera's before|after pair at once.
+    let grid_content = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["progress-content"])
+        .build();
+    let grid_title = gtk4::Label::builder()
+        .label("Progress")
+        .css_classes(["screen-title"])
+        .halign(gtk4::Align::Start)
+        .build();
+    let grid_header = screen_header(&grid_title, "first version | latest, every camera");
+    let grid_spacer = gtk4::Box::builder().hexpand(true).build();
+    let grid_count_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono", "text-dim"])
+        .build();
+    grid_header.append(&grid_spacer);
+    grid_header.append(&grid_count_label);
+
+    let pairs_box = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
+        .column_spacing(16)
+        .row_spacing(16)
+        .valign(gtk4::Align::Start)
+        .build();
+
+    grid_content.append(&grid_header);
+    grid_content.append(&pairs_box);
+
+    // Detail: one camera large, with its whole timeline.
+    let content = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["progress-content"])
+        .build();
+
+    let title_label = gtk4::Label::builder()
+        .label("Progress")
+        .css_classes(["screen-title"])
+        .halign(gtk4::Align::Start)
+        .build();
+    let header_row = screen_header(&title_label, "the same camera, every version");
+
+    // Stage row: 16:9 main still on left, metadata + prev/next on right
+    let stage_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(20)
+        .hexpand(true)
+        .build();
+
+    let stage = still_box(720, 405);
+    stage.root.set_xalign(0.0);
+    let stage_picture = stage.picture.clone();
+
+    let stage_empty_label = gtk4::Label::builder()
+        .label("Loading still…")
+        .css_classes(["mono", "text-dim"])
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let stage_badge = gtk4::Label::builder()
+        .label("")
+        .css_classes(["image-caption-overlay", "mono"])
+        .halign(gtk4::Align::Fill)
+        .valign(gtk4::Align::End)
+        .xalign(0.0)
+        .build();
+
+    stage.overlay.add_overlay(&stage_empty_label);
+    stage.overlay.add_overlay(&stage_badge);
+    stage.overlay.set_tooltip_text(Some(
+        "Click the left or right side for the previous or next version (or ← →)",
+    ));
+    let stage_overlay = stage.overlay.clone();
+
+    // Side by side: A and B each letterboxed in their own box.
+    let side_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .homogeneous(true)
+        .hexpand(true)
+        .build();
+    let side_a = still_box(440, 248);
+    let side_b = still_box(440, 248);
+    let side_a_tag = compare_tag(gtk4::Align::Start);
+    let side_b_tag = compare_tag(gtk4::Align::Start);
+    side_a.overlay.add_overlay(&side_a_tag);
+    side_b.overlay.add_overlay(&side_b_tag);
+    side_row.append(&side_a.root);
+    side_row.append(&side_b.root);
+
+    // Wipe and Difference: one box, drawn with cairo from the computed pair.
+    let overlay_box = still_box(720, 405);
+    overlay_box.root.set_xalign(0.0);
+    overlay_box.picture.set_visible(false);
+    let overlay_area = gtk4::DrawingArea::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    let compare_draw = Rc::new(RefCell::new(CompareDraw::default()));
+    {
+        let state = compare_draw.clone();
+        overlay_area.set_draw_func(move |_, cr, w, h| progress_compare::draw(&state, cr, w, h));
+    }
+    let overlay_status = gtk4::Label::builder()
+        .label("Computing difference…")
+        .css_classes(["mono", "text-dim"])
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .build();
+    let overlay_a_tag = compare_tag(gtk4::Align::Start);
+    let overlay_b_tag = compare_tag(gtk4::Align::End);
+    let overlay_info = gtk4::Label::builder()
+        .css_classes(["progress-compare-tag", "mono"])
+        .halign(gtk4::Align::End)
+        .valign(gtk4::Align::End)
+        .margin_end(8)
+        .margin_bottom(8)
+        .build();
+    overlay_box.overlay.add_overlay(&overlay_area);
+    overlay_box.overlay.add_overlay(&overlay_status);
+    overlay_box.overlay.add_overlay(&overlay_a_tag);
+    overlay_box.overlay.add_overlay(&overlay_b_tag);
+    overlay_box.overlay.add_overlay(&overlay_info);
+    for tag in [&overlay_a_tag, &overlay_b_tag, &overlay_info] {
+        tag.set_can_target(false);
+    }
+    overlay_status.set_can_target(false);
+
+    let stage_stack = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .hexpand(true)
+        .build();
+    stage_stack.add_named(&stage.root, Some("single"));
+    stage_stack.add_named(&side_row, Some("side"));
+    stage_stack.add_named(&overlay_box.root, Some("overlay"));
+
+    let meta_col = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(8)
+        .valign(gtk4::Align::Start)
+        .width_request(280)
+        .css_classes(["progress-meta-col"])
+        .build();
+
+    let meta_version_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono", "text-secondary"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .build();
+
+    let meta_title_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["progress-meta-title"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+
+    let meta_date_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono", "text-dim"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .build();
+
+    let meta_slug_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono-tag"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .build();
+
+    let nav_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .margin_top(12)
+        .build();
+    let prev_btn = gtk4::Button::builder()
+        .label("← Prev")
+        .css_classes(["studio-btn"])
+        .build();
+    let next_btn = gtk4::Button::builder()
+        .label("Next →")
+        .css_classes(["studio-btn"])
+        .build();
+    nav_row.append(&prev_btn);
+    nav_row.append(&next_btn);
+
+    meta_col.append(&meta_version_label);
+    meta_col.append(&meta_title_label);
+    meta_col.append(&meta_date_label);
+    meta_col.append(&meta_slug_label);
+    meta_col.append(&nav_row);
+    let hint_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono", "text-dim", "progress-hint"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .max_width_chars(36)
+        .build();
+    meta_col.append(&hint_label);
+
+    stage_row.append(&stage_stack);
+    stage_row.append(&meta_col);
+
+    // Version scrubber row
+    let scrubber_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .valign(gtk4::Align::Center)
+        .css_classes(["progress-scrubber-row"])
+        .build();
+
+    let scrubber_label = gtk4::Label::builder()
+        .label("TIMELINE")
+        .css_classes(["mono-tag"])
+        .build();
+
+    let scrubber = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 1.0, 1.0);
+    scrubber.set_draw_value(false);
+    scrubber.set_hexpand(true);
+    scrubber.set_round_digits(0);
+    scrubber.add_css_class("studio-scale");
+
+    let scrubber_count_label = gtk4::Label::builder()
+        .label("1 / 1")
+        .css_classes(["mono", "text-dim"])
+        .build();
+
+    scrubber_row.append(&scrubber_label);
+    scrubber_row.append(&scrubber);
+    scrubber_row.append(&scrubber_count_label);
+
+    // Filmstrip: every version in one scrollable row.
+    let thumbs_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Start)
+        .build();
+    let thumbs_scroll = gtk4::ScrolledWindow::builder()
+        .hexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&thumbs_box)
+        .css_classes(["progress-filmstrip"])
+        .build();
+
+    // Compare toolbar: mode, then A/B pickers and the mode's own controls.
+    let mode_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .valign(gtk4::Align::Center)
+        .build();
+    let (mode_seg, mode_toggle_btns) = segmented(&CompareMode::ALL.map(CompareMode::label));
+    let mode_btns: Vec<(CompareMode, gtk4::ToggleButton)> =
+        CompareMode::ALL.into_iter().zip(mode_toggle_btns).collect();
+    let compare_controls = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk4::Align::Center)
+        .build();
+    let (a_dropdown, a_model) = version_dropdown();
+    let (b_dropdown, b_model) = version_dropdown();
+    let swap_btn = gtk4::Button::builder()
+        .label("⇄")
+        .tooltip_text("Swap A and B")
+        .css_classes(["studio-btn"])
+        .build();
+    let tag = |text: &str| {
+        gtk4::Label::builder()
+            .label(text)
+            .css_classes(["mono", "text-dim"])
+            .build()
+    };
+    compare_controls.append(&tag("A"));
+    compare_controls.append(&a_dropdown);
+    compare_controls.append(&swap_btn);
+    compare_controls.append(&tag("B"));
+    compare_controls.append(&b_dropdown);
+    let diff_controls = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .valign(gtk4::Align::Center)
+        .build();
+    let (style_seg, style_btns) = segmented(&["Delta", "Tint over B"]);
+    let delta_btn = style_btns[0].clone();
+    let tint_btn = style_btns[1].clone();
+    delta_btn.set_active(true);
+    let (gain_row, gain_scale) = labeled_scale("Amplify", 1.0, 16.0, 4.0, 120);
+    diff_controls.append(&style_seg);
+    diff_controls.append(&gain_row);
+    let (wipe_controls, wipe_scale) = labeled_scale("Wipe", 0.0, 100.0, 50.0, 160);
+    mode_row.append(&mode_seg);
+    mode_row.append(&compare_controls);
+    mode_row.append(&diff_controls);
+    mode_row.append(&wipe_controls);
+
+    content.append(&header_row);
+    content.append(&mode_row);
+    content.append(&stage_row);
+    content.append(&scrubber_row);
+    content.append(&thumbs_scroll);
+
+    // Sidebar: "All cameras", then one row per camera, like Research's.
+    let sidebar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .width_request(RESEARCH_SIDEBAR_WIDTH)
+        .hexpand(false)
+        .vexpand(true)
+        .css_classes(["pane-overview", "research-sidebar"])
+        .build();
+    let sidebar_header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .height_request(44)
+        .css_classes(["pane-header", "research-sidebar-header"])
+        .build();
+    sidebar_header.append(
+        &gtk4::Label::builder()
+            .label("CAMERAS")
+            .css_classes(["section-label"])
+            .halign(gtk4::Align::Start)
+            .valign(gtk4::Align::Center)
+            .build(),
+    );
+    let camera_list_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .margin_top(8)
+        .margin_bottom(16)
+        .css_classes(["research-list"])
+        .build();
+    let list_scroll = gtk4::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .min_content_height(0)
+        .child(&camera_list_box)
+        .build();
+    sidebar.append(&sidebar_header);
+    sidebar.append(&list_scroll);
+
+    let view_stack = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    view_stack.add_named(&scroll_page(&grid_content), Some("grid"));
+    view_stack.add_named(&scroll_page(&content), Some("detail"));
+
+    let split = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(0)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    split.append(&sidebar);
+    split.append(&view_stack);
+
+    root.add_named(&build_empty_state(), Some("empty"));
+    root.add_named(&split, Some("content"));
+    root.set_visible_child_name("empty");
+
+    ProgressWidgets {
+        root,
+        view_stack,
+        camera_list_box,
+        grid_count_label,
+        pairs_box,
+        title_label,
+        stage_picture,
+        stage_badge,
+        stage_empty_label,
+        meta_version_label,
+        meta_title_label,
+        meta_date_label,
+        meta_slug_label,
+        prev_btn,
+        next_btn,
+        scrubber_row,
+        scrubber,
+        scrubber_count_label,
+        thumbs_scroll,
+        thumbs_box,
+        mode_row,
+        mode_btns,
+        compare_controls,
+        a_dropdown,
+        a_model,
+        b_dropdown,
+        b_model,
+        swap_btn,
+        diff_controls,
+        delta_btn,
+        tint_btn,
+        gain_scale,
+        wipe_controls,
+        wipe_scale,
+        stage_stack,
+        stage_overlay,
+        side_a_picture: side_a.picture,
+        side_b_picture: side_b.picture,
+        side_a_tag,
+        side_b_tag,
+        overlay_area,
+        overlay_status,
+        overlay_a_tag,
+        overlay_b_tag,
+        overlay_info,
+        hint_label,
+        compare_draw,
+        compare_cache: RefCell::new(PairCache::default()),
+        compare_mode: Cell::new(CompareMode::Single),
+        compare_a: Cell::new(None),
+        compare_labels: RefCell::new(Vec::new()),
+        updating_compare: Cell::new(false),
+    }
+}

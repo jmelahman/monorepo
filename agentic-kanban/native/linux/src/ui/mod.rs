@@ -8,6 +8,7 @@ mod insights;
 mod labs;
 mod overview;
 mod progress;
+mod progress_actions;
 mod progress_compare;
 mod report_load;
 mod research;
