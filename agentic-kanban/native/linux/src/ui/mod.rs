@@ -1,5 +1,6 @@
 mod board;
 mod chart;
+mod confirm_modal;
 mod dialogs;
 mod director;
 mod director_prefs;
@@ -881,6 +882,7 @@ impl StudioWindow {
         overlay.add_overlay(&brief_editor.backdrop);
         let form_modal = build_form_modal();
         overlay.add_overlay(&form_modal.backdrop);
+        overlay.add_overlay(&progress.delete_modal.backdrop);
         overlay.add_css_class("studio-root");
 
         window.set_child(Some(&overlay));
@@ -2086,6 +2088,10 @@ impl StudioWindow {
                         s.form_modal.close();
                         return glib::Propagation::Stop;
                     }
+                    if s.progress.delete_modal.is_open() {
+                        s.cancel_progress_delete();
+                        return glib::Propagation::Stop;
+                    }
                     if s.brief_editor_open() {
                         s.close_brief_editor();
                         return glib::Propagation::Stop;
@@ -2129,6 +2135,7 @@ impl StudioWindow {
                     if s.settings.backdrop.is_visible()
                         || s.brief_editor.backdrop.is_visible()
                         || s.form_modal.is_open()
+                        || s.progress.delete_modal.is_open()
                     {
                         return glib::Propagation::Proceed;
                     }

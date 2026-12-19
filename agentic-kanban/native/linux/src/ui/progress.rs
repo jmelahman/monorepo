@@ -2,6 +2,7 @@ mod build;
 mod data;
 
 use crate::api::attachment_path;
+use crate::ui::confirm_modal::ConfirmModal;
 use crate::ui::progress_compare::{CompareDraw, CompareMode};
 use crate::ui::{ProgressThumbKey, StudioWindow, TopView};
 use gtk4::prelude::*;
@@ -155,6 +156,35 @@ fn still_box(width: i32, height: i32) -> StillBox {
     }
 }
 
+/// Keeps a chosen version pointing at the same still after the still at
+/// `deleted` leaves a list that now has `len` items: later ones shift down
+/// one, and the deleted one falls to its next neighbour (or the new last).
+pub(super) fn index_after_delete(
+    selected: Option<usize>,
+    deleted: usize,
+    len: usize,
+) -> Option<usize> {
+    let selected = selected?;
+    if len == 0 {
+        return None;
+    }
+    let idx = if selected > deleted {
+        selected - 1
+    } else {
+        selected
+    };
+    Some(idx.min(len - 1))
+}
+
+/// The still a delete was asked for, with its place among the camera's
+/// versions at that moment.
+#[derive(Clone, Debug)]
+pub struct PendingDelete {
+    pub item: BoardProgressStill,
+    pub idx: usize,
+    pub count: usize,
+}
+
 /// The thumbnail strip as last rendered: its thumbs, and A's index while
 /// comparing (A gets a badge).
 pub(super) type ProgressStripKey = (Vec<ProgressThumbKey>, Option<usize>);
@@ -177,6 +207,10 @@ pub struct ProgressWidgets {
     pub meta_slug_label: gtk4::Label,
     pub prev_btn: gtk4::Button,
     pub next_btn: gtk4::Button,
+    /// Deletes the shown still (B while comparing), after confirming.
+    pub delete_btn: gtk4::Button,
+    pub delete_modal: ConfirmModal,
+    pub pending_delete: RefCell<Option<PendingDelete>>,
     pub scrubber_row: gtk4::Box,
     pub scrubber: gtk4::Scale,
     pub scrubber_count_label: gtk4::Label,
@@ -544,6 +578,11 @@ impl StudioWindow {
             .set_label(if comparing { "← B" } else { "← Prev" });
         p.next_btn
             .set_label(if comparing { "B →" } else { "Next →" });
+        p.delete_btn.set_label(&if comparing {
+            format!("Delete B ({v_name})")
+        } else {
+            "Delete still".to_string()
+        });
         p.hint_label.set_visible(items.len() > 1);
         p.hint_label.set_text(if comparing {
             "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
@@ -728,10 +767,35 @@ impl StudioWindow {
             let thumb_path = attachment_path(item.board_id, &item.slug, item.index);
             self.load_image_into_picture(&thumb_path, &thumb.picture, None);
 
+            let wrap = gtk4::Overlay::builder()
+                .css_classes(["progress-thumb-wrap"])
+                .build();
+            wrap.set_child(Some(&btn));
+            let trash = gtk4::Button::builder()
+                .child(&gtk4::Image::from_icon_name("user-trash-symbolic"))
+                .css_classes(["progress-thumb-delete"])
+                .halign(gtk4::Align::End)
+                .valign(gtk4::Align::Start)
+                .margin_top(4)
+                .margin_end(4)
+                .tooltip_text(format!("Delete {}", item.version))
+                .build();
+            trash.update_property(&[gtk4::accessible::Property::Label(&format!(
+                "Delete {}",
+                item.version
+            ))]);
+            let weak = Rc::downgrade(self);
+            trash.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.ask_delete_progress_still(Some(idx));
+                }
+            });
+            wrap.add_overlay(&trash);
+
             if item.is_current {
                 current_btn = Some(btn.clone());
             }
-            p.thumbs_box.append(&btn);
+            p.thumbs_box.append(&wrap);
         }
 
         // Keep the current frame in view once the strip is laid out.

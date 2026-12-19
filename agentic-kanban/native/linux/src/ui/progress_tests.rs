@@ -1,12 +1,26 @@
 #[cfg(test)]
 mod tests {
     use crate::api::{attachment_path, ProgressStill};
+    use crate::ui::progress::index_after_delete;
     use crate::ui::progress::STILL_FIT;
     use crate::ui::progress::{
         camera_pairs, format_short_date, group_stills_by_caption, sidebar_entries, version_label,
         BoardProgressStill,
     };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
+
+    #[test]
+    fn index_after_delete_keeps_a_choice_on_the_same_still() {
+        // Five versions, delete index 2 (four left).
+        assert_eq!(index_after_delete(None, 2, 4), None);
+        assert_eq!(index_after_delete(Some(1), 2, 4), Some(1));
+        assert_eq!(index_after_delete(Some(3), 2, 4), Some(2));
+        // The deleted one itself falls to its next neighbour...
+        assert_eq!(index_after_delete(Some(2), 2, 4), Some(2));
+        // ...or to the new last when it was last.
+        assert_eq!(index_after_delete(Some(4), 4, 4), Some(3));
+        assert_eq!(index_after_delete(Some(0), 0, 0), None);
+    }
 
     fn sample_still(board_id: i64, slug: &str, caption: &str, group: &str) -> BoardProgressStill {
         BoardProgressStill {

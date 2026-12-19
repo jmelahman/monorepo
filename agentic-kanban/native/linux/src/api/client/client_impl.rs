@@ -382,6 +382,24 @@ impl ApiClient {
             .map_err(|e| format!("read attachment: {e}"))
     }
 
+    /// Removes a ticket's attachment `n` and the server's stored copy of its
+    /// file: `DELETE /api/boards/{id}/files/{slug}/attachments/{n}`.
+    pub async fn delete_attachment(
+        &self,
+        board_id: i64,
+        slug: &str,
+        n: usize,
+    ) -> Result<FileTicket, String> {
+        let path = attachment_path(board_id, slug, n);
+        let resp = self
+            .http
+            .delete(self.url(&path))
+            .send()
+            .await
+            .map_err(|e| format!("DELETE {path}: {e}"))?;
+        Self::parse_json(resp).await
+    }
+
     /// Creates (or returns) the ticket's session. Only the ticket pane's
     /// explicit Start Session button calls this; opening a ticket never does.
     pub async fn ensure_session(&self, ticket_id: i64) -> Result<Session, String> {

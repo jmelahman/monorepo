@@ -1,0 +1,148 @@
+//! A modal that asks before a destructive action, such as deleting a
+//! Progress still. It shows what will go, why it can't be undone, and an
+//! optional preview picture.
+
+use gtk4::prelude::*;
+
+pub struct ConfirmModal {
+    pub backdrop: gtk4::Box,
+    title: gtk4::Label,
+    description: gtk4::Label,
+    pub preview: gtk4::Picture,
+    consequence: gtk4::Label,
+    error_label: gtk4::Label,
+    pub confirm_btn: gtk4::Button,
+    pub cancel_btn: gtk4::Button,
+    confirm_label: std::cell::RefCell<String>,
+}
+
+pub fn build_confirm_modal() -> ConfirmModal {
+    let backdrop = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["modal-backdrop"])
+        .visible(false)
+        .build();
+    let center = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    let panel = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .width_request(480)
+        .spacing(14)
+        .css_classes(["modal-panel", "modal-panel-danger"])
+        .build();
+
+    let title = gtk4::Label::builder()
+        .css_classes(["modal-title"])
+        .halign(gtk4::Align::Start)
+        .build();
+    let description = gtk4::Label::builder()
+        .css_classes(["text-secondary"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .max_width_chars(56)
+        .build();
+    let preview = gtk4::Picture::builder()
+        .content_fit(gtk4::ContentFit::Contain)
+        .height_request(180)
+        .css_classes(["confirm-preview"])
+        .build();
+    let consequence = gtk4::Label::builder()
+        .css_classes(["mono", "text-dim"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .max_width_chars(56)
+        .build();
+    let error_label = gtk4::Label::builder()
+        .css_classes(["text-error", "mono"])
+        .visible(false)
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+
+    let footer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .halign(gtk4::Align::End)
+        .spacing(12)
+        .build();
+    let cancel_btn = gtk4::Button::builder()
+        .label("Cancel")
+        .css_classes(["studio-btn-quiet"])
+        .build();
+    let confirm_btn = gtk4::Button::builder()
+        .css_classes(["studio-btn-danger"])
+        .build();
+    footer.append(&cancel_btn);
+    footer.append(&confirm_btn);
+
+    panel.append(&title);
+    panel.append(&description);
+    panel.append(&preview);
+    panel.append(&consequence);
+    panel.append(&error_label);
+    panel.append(&footer);
+    center.append(&panel);
+    backdrop.append(&center);
+
+    ConfirmModal {
+        backdrop,
+        title,
+        description,
+        preview,
+        consequence,
+        error_label,
+        confirm_btn,
+        cancel_btn,
+        confirm_label: std::cell::RefCell::new(String::new()),
+    }
+}
+
+impl ConfirmModal {
+    pub fn open(&self, title: &str, description: &str, consequence: &str, confirm_label: &str) {
+        self.title.set_text(title);
+        self.description.set_text(description);
+        self.consequence.set_text(consequence);
+        *self.confirm_label.borrow_mut() = confirm_label.to_string();
+        self.error_label.set_visible(false);
+        self.set_busy(false);
+        self.backdrop.set_visible(true);
+        // Focus Cancel, so a stray Enter doesn't delete.
+        self.cancel_btn.grab_focus();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.backdrop.is_visible()
+    }
+
+    pub fn close(&self) {
+        self.backdrop.set_visible(false);
+        self.error_label.set_visible(false);
+        self.preview.set_paintable(None::<&gtk4::gdk::Paintable>);
+        self.set_busy(false);
+    }
+
+    pub fn show_error(&self, message: &str) {
+        self.error_label.set_text(message);
+        self.error_label.set_visible(true);
+        self.set_busy(false);
+    }
+
+    pub fn set_busy(&self, busy: bool) {
+        self.confirm_btn.set_sensitive(!busy);
+        self.cancel_btn.set_sensitive(!busy);
+        if busy {
+            self.confirm_btn.set_label("deleting…");
+        } else {
+            self.confirm_btn.set_label(&self.confirm_label.borrow());
+        }
+    }
+}

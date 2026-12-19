@@ -1,3 +1,4 @@
+use crate::ui::confirm_modal::build_confirm_modal;
 use crate::ui::progress_compare::{self, CompareDraw, CompareMode};
 use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
 use gtk4::prelude::*;
@@ -220,12 +221,20 @@ pub fn build_progress_page() -> ProgressWidgets {
         .build();
     nav_row.append(&prev_btn);
     nav_row.append(&next_btn);
+    let delete_btn = gtk4::Button::builder()
+        .label("Delete still")
+        .css_classes(["studio-btn", "studio-btn-danger-outline"])
+        .halign(gtk4::Align::Start)
+        .margin_top(4)
+        .tooltip_text("Remove this screenshot from its ticket")
+        .build();
 
     meta_col.append(&meta_version_label);
     meta_col.append(&meta_title_label);
     meta_col.append(&meta_date_label);
     meta_col.append(&meta_slug_label);
     meta_col.append(&nav_row);
+    meta_col.append(&delete_btn);
     let hint_label = gtk4::Label::builder()
         .label("")
         .css_classes(["mono", "text-dim", "progress-hint"])
@@ -417,6 +426,9 @@ pub fn build_progress_page() -> ProgressWidgets {
         meta_slug_label,
         prev_btn,
         next_btn,
+        delete_btn,
+        delete_modal: build_confirm_modal(),
+        pending_delete: RefCell::new(None),
         scrubber_row,
         scrubber,
         scrubber_count_label,

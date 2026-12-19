@@ -2,6 +2,7 @@ use crate::api::attachment_path;
 use crate::protocol::project_boards_for;
 use crate::ui::progress::group_stills_by_caption;
 use crate::ui::progress::BoardProgressStill;
+use crate::ui::progress::{index_after_delete, version_label, PendingDelete};
 use crate::ui::progress_compare::{self, CompareMode, ComparePair, DiffStyle};
 use crate::ui::{ImageCacheEntry, StudioWindow, TopView, IMAGE_MISSING};
 use gtk4::prelude::*;
@@ -239,6 +240,26 @@ impl StudioWindow {
     /// targets and Left/Right keys.
     pub(super) fn wire_progress_compare(self: &Rc<Self>) {
         let p = &self.progress;
+        {
+            let weak = Rc::downgrade(self);
+            p.delete_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.ask_delete_progress_still(None);
+                }
+            });
+            let weak = Rc::downgrade(self);
+            p.delete_modal.cancel_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.cancel_progress_delete();
+                }
+            });
+            let weak = Rc::downgrade(self);
+            p.delete_modal.confirm_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.confirm_progress_delete();
+                }
+            });
+        }
         for (mode, btn) in &p.mode_btns {
             let weak = Rc::downgrade(self);
             let mode = *mode;
@@ -404,6 +425,7 @@ impl StudioWindow {
                 || s.settings.backdrop.is_visible()
                 || s.brief_editor.backdrop.is_visible()
                 || s.form_modal.is_open()
+                || s.progress.delete_modal.is_open()
                 || s.focus_kind() != crate::shortcuts::FocusKind::Other
                 || s.focus_takes_arrows()
             {
@@ -444,5 +466,119 @@ impl StudioWindow {
             self.state.borrow_mut().progress_selected_version = Some(next);
             self.render_progress_page();
         }
+    }
+
+    /// The open camera's versions, oldest first, if a camera is open.
+    fn active_progress_items(&self) -> Option<Vec<BoardProgressStill>> {
+        let stills = self.visible_progress_stills();
+        let key = self.state.borrow().progress_selected_camera.clone()?;
+        group_stills_by_caption(&stills)
+            .into_iter()
+            .find(|g| g.key == key)
+            .map(|g| g.items)
+    }
+
+    /// Asks before deleting the version at `idx` of the open camera, or the
+    /// shown version (B while comparing) when `idx` is `None`.
+    pub(super) fn ask_delete_progress_still(self: &Rc<Self>, idx: Option<usize>) {
+        let Some(items) = self.active_progress_items() else {
+            return;
+        };
+        let idx = idx
+            .or(self.state.borrow().progress_selected_version)
+            .unwrap_or_else(|| items.len().saturating_sub(1));
+        let Some(item) = items.get(idx).cloned() else {
+            return;
+        };
+        let name = version_label(&item.still, idx);
+        let p = &self.progress;
+        p.delete_modal.open(
+            "Delete screenshot",
+            &format!(
+                "Delete {name} of “{}” from ticket {}?",
+                item.still.caption.trim(),
+                item.still.slug
+            ),
+            "The attachment is removed from the ticket (recorded in its history) \
+             and the board's stored copy of the image is deleted. This can't be undone.",
+            "delete screenshot",
+        );
+        let path = attachment_path(item.board_id, &item.still.slug, item.still.index);
+        self.load_image_into_picture(&path, &p.delete_modal.preview, None);
+        *p.pending_delete.borrow_mut() = Some(PendingDelete {
+            item,
+            idx,
+            count: items.len(),
+        });
+    }
+
+    pub(super) fn cancel_progress_delete(&self) {
+        *self.progress.pending_delete.borrow_mut() = None;
+        self.progress.delete_modal.close();
+    }
+
+    /// Deletes the still the open confirm modal is for, then reloads that
+    /// board's stills and keeps the chosen versions on the same stills.
+    pub(super) fn confirm_progress_delete(self: &Rc<Self>) {
+        let Some(pending) = self.progress.pending_delete.borrow().clone() else {
+            return;
+        };
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        self.progress.delete_modal.set_busy(true);
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        let (board_id, slug, index) = (
+            pending.item.board_id,
+            pending.item.still.slug.clone(),
+            pending.item.still.index,
+        );
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move {
+                    api.delete_attachment(board_id, &slug, index).await?;
+                    // A failed reload still deleted; the next refresh catches up.
+                    Ok::<_, String>(api.board_progress(board_id).await.ok())
+                })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            let stills = match res {
+                Ok(Ok(stills)) => stills,
+                Ok(Err(err)) => return s.progress.delete_modal.show_error(&err),
+                Err(err) => return s.progress.delete_modal.show_error(&err.to_string()),
+            };
+            s.forget_attachments_from(board_id, &pending.item.still.slug, index);
+            {
+                let mut st = s.state.borrow_mut();
+                if let Some(stills) = stills {
+                    st.progress_by_board.insert(board_id, stills);
+                }
+                let left = pending.count - 1;
+                st.progress_selected_version =
+                    index_after_delete(st.progress_selected_version, pending.idx, left);
+                let a = s.progress.compare_a.get();
+                s.progress
+                    .compare_a
+                    .set(index_after_delete(a, pending.idx, left));
+            }
+            s.cancel_progress_delete();
+            s.render_progress_page();
+        });
+    }
+
+    /// Drops cached images and compare pairs for a ticket's attachments from
+    /// `index` on: deleting one shifts the later ones down, so their paths
+    /// now name other images.
+    fn forget_attachments_from(&self, board_id: i64, slug: &str, index: usize) {
+        let prefix = attachment_path(board_id, slug, 0);
+        let prefix = prefix.trim_end_matches('0');
+        self.image_cache.borrow_mut().retain(|path, _| {
+            path.strip_prefix(prefix)
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_none_or(|n| n < index)
+        });
+        self.progress.compare_cache.borrow_mut().clear();
+        *self.last_rendered_progress_thumbs.borrow_mut() = None;
     }
 }

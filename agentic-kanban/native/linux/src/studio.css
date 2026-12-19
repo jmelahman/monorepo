@@ -1128,6 +1128,75 @@ separator {
   padding: 6px 8px;
 }
 
+/* Delete a still: a trash button over each filmstrip frame, shown on hover
+   or keyboard focus, and the "Delete still" button beside the stage. */
+.progress-thumb-delete {
+  color: #fca5a5;
+  background-color: rgba(0, 0, 0, 0.78);
+  background-image: none;
+  border: 1px solid #4a4a4a;
+  border-radius: 0;
+  padding: 3px;
+  min-height: 0;
+  min-width: 0;
+  opacity: 0;
+}
+
+.progress-thumb-wrap:hover .progress-thumb-delete,
+.progress-thumb-delete:focus-visible {
+  opacity: 1;
+}
+
+.progress-thumb-delete:hover {
+  color: #ffffff;
+  background-color: #7f1d1d;
+  border-color: #f87171;
+}
+
+.studio-btn-danger-outline {
+  color: #fca5a5;
+}
+
+.studio-btn-danger-outline:hover {
+  color: #ffffff;
+  background-color: #3a1212;
+  border-color: #f87171;
+}
+
+/* Confirm modal for a destructive action */
+.modal-panel-danger {
+  border-color: alpha(#f87171, 0.55);
+}
+
+.confirm-preview {
+  background-color: #000000;
+  border: 1px solid #262626;
+}
+
+.studio-btn-danger {
+  font-size: 15px;
+  font-weight: 500;
+  color: #ffffff;
+  background-color: #b91c1c;
+  background-image: none;
+  border: 1px solid #b91c1c;
+  border-radius: 0;
+  padding: 6px 12px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.studio-btn-danger:hover {
+  background-color: #dc2626;
+  border-color: #dc2626;
+}
+
+.studio-btn-danger:disabled {
+  color: #8a8a93;
+  background-color: #262626;
+  border-color: #262626;
+}
+
 .progress-pair {
   background-color: #050505;
   background-image: none;
