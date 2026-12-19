@@ -115,7 +115,7 @@ func TestCodexWatcherSkipsUnchangedTurnPersistence(t *testing.T) {
 	timing := codexWatchTiming{min: 5 * time.Millisecond, max: 10 * time.Millisecond, timeout: 5 * time.Second}
 	done := make(chan struct{})
 	go func() {
-		pty.watchCodexRolloutWithTiming(nil, m.persistWorkerTurns, rolloutPath, 0, home, nil, time.Time{}, dir, timing)
+		pty.watchCodexRolloutWithTiming(nil, m.newWorkerTurnRecorder(sess.ID), rolloutPath, 0, home, nil, time.Time{}, dir, timing)
 		close(done)
 	}()
 	t.Cleanup(func() {
@@ -189,4 +189,12 @@ func TestCodexWatcherSkipsUnchangedTurnPersistence(t *testing.T) {
 	// Reaching a terminal status invalidates immediately despite the window.
 	appendLine(`{"timestamp":"2026-12-18T10:00:05Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-watch","started_at":1797588001,"completed_at":1797588005}}`)
 	waitFor(func(w, i int64) bool { return w == 3 && i == 2 }, "terminal status write and invalidation")
+
+	// A later completed-row update persists but does not re-trigger the
+	// terminal bypass within the coalescing window.
+	appendLine(`{"timestamp":"2026-12-18T10:00:06Z","type":"token_usage_record","payload":{"turn_id":"turn-watch","response_id":"resp-3","model":"model-watch","usage":{"input_tokens":7,"output_tokens":0,"total_tokens":7}}}`)
+	waitFor(func(w, _ int64) bool { return w == 4 }, "post-completion usage write")
+	if writes, invalidated := counts(); writes != 4 || invalidated != 2 {
+		t.Fatalf("after post-completion update: writes=%d invalidations=%d, want 4/2", writes, invalidated)
+	}
 }

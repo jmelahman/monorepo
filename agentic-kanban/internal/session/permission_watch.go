@@ -47,6 +47,7 @@ type TurnNotifier func(sessionID int64, turns []harness.CodexTurn)
 func (m *Manager) SetTurnNotifier(fn TurnNotifier) {
 	m.brokers.mu.Lock()
 	m.brokers.onTurns = fn
+	m.brokers.onTurnsSet = true
 	m.brokers.mu.Unlock()
 }
 

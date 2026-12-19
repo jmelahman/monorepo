@@ -66,10 +66,9 @@ type Manager struct {
 	// read-side caches (such as the API insights cache) can be invalidated.
 	onTurnPersisted func()
 
-	// workerTurnMu guards the per-session turn attribution cache and the
-	// coalescing window for insights cache invalidations.
+	// workerTurnMu guards the coalescing window for insights cache
+	// invalidations from persisted worker turns.
 	workerTurnMu       sync.Mutex
-	workerTurnAttrs    map[int64]workerTurnAttribution
 	lastTurnNotify     time.Time
 	turnNotifyInterval time.Duration
 
@@ -93,7 +92,7 @@ func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 		return m.sandboxByID(id) != nil, nil
 	}
 	m.endPTY = endPTYProcess
-	m.brokers.onTurns = m.persistWorkerTurns
+	m.brokers.turnRecorderFor = m.newWorkerTurnRecorder
 	return m
 }
 
@@ -927,7 +926,6 @@ func (m *Manager) StopAgentUnless(ctx context.Context, sessionID int64, harnessI
 	if b == nil {
 		return false
 	}
-	m.forgetWorkerTurnAttribution(sessionID)
 	// Finish the job even if the request that asked for it goes away.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endPTYTimeout)
 	defer cancel()
@@ -983,7 +981,6 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 			}
 		}
 	}
-	m.forgetWorkerTurnAttribution(sessionID)
 	m.sbMu.Lock()
 	delete(m.sandboxes, sessionID)
 	m.sbMu.Unlock()
@@ -1283,28 +1280,31 @@ type workerTurnAttribution struct {
 	taskCategory   string
 }
 
-// forgetWorkerTurnAttribution drops cached session attribution when an agent
-// or session stops so a later start on the same session re-reads its model
-// and category rather than retaining stale values for the life of the server.
-func (m *Manager) forgetWorkerTurnAttribution(sessionID int64) {
-	m.workerTurnMu.Lock()
-	delete(m.workerTurnAttrs, sessionID)
-	m.workerTurnMu.Unlock()
+// workerTurnRecorderState is owned by one rollout watcher: attribution is
+// resolved once for the running session and per-turn statuses are remembered
+// so cache invalidation fires when a turn reaches a terminal status, not on
+// every later completed-row update. The state dies with the watcher.
+type workerTurnRecorderState struct {
+	attr       *workerTurnAttribution
+	lastStatus map[string]string
+}
+
+// newWorkerTurnRecorder returns the per-watcher turn recorder used in
+// production. Tests that replace the notifier via SetTurnNotifier bypass it.
+func (m *Manager) newWorkerTurnRecorder(sessionID int64) TurnNotifier {
+	state := &workerTurnRecorderState{}
+	return func(_ int64, turns []harness.CodexTurn) {
+		m.persistWorkerTurnsWithState(sessionID, turns, state)
+	}
 }
 
 // workerTurnAttributionFor returns the session/ticket/board snapshot used to
-// attribute observed turns, caching it for the running session so ongoing
-// rollout updates do not repeat three store lookups each time.
-func (m *Manager) workerTurnAttributionFor(ctx context.Context, sessionID int64) (workerTurnAttribution, error) {
-	m.workerTurnMu.Lock()
-	if m.workerTurnAttrs != nil {
-		if attr, ok := m.workerTurnAttrs[sessionID]; ok {
-			m.workerTurnMu.Unlock()
-			return attr, nil
-		}
+// attribute observed turns, caching it for this watcher so ongoing rollout
+// updates do not repeat three store lookups each time.
+func (m *Manager) workerTurnAttributionFor(ctx context.Context, sessionID int64, state *workerTurnRecorderState) (workerTurnAttribution, error) {
+	if state.attr != nil {
+		return *state.attr, nil
 	}
-	m.workerTurnMu.Unlock()
-
 	sess, err := m.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return workerTurnAttribution{}, err
@@ -1332,31 +1332,20 @@ func (m *Manager) workerTurnAttributionFor(ctx context.Context, sessionID int64)
 		requestedModel: requested,
 		taskCategory:   sess.TaskCategory,
 	}
-	m.workerTurnMu.Lock()
-	if m.workerTurnAttrs == nil {
-		m.workerTurnAttrs = map[int64]workerTurnAttribution{}
-	}
-	if existing, ok := m.workerTurnAttrs[sessionID]; ok {
-		attr = existing
-	} else {
-		m.workerTurnAttrs[sessionID] = attr
-	}
-	m.workerTurnMu.Unlock()
+	state.attr = &attr
 	return attr, nil
+}
+
+func terminalCodexTurnStatus(status string) bool {
+	return status == string(harness.CodexTurnCompleted) || status == string(harness.CodexTurnAborted)
 }
 
 // shouldNotifyTurnPersisted reports whether a persisted turn batch should
 // invalidate read-side caches. Non-terminal progress updates are coalesced to
 // one invalidation per workerTurnNotifyInterval so polling Codex output cannot
-// defeat the insights cache; a terminal status notifies immediately.
-func (m *Manager) shouldNotifyTurnPersisted(rows []db.WorkerTurn) bool {
-	terminal := false
-	for _, row := range rows {
-		if row.Status == string(harness.CodexTurnCompleted) || row.Status == string(harness.CodexTurnAborted) {
-			terminal = true
-			break
-		}
-	}
+// defeat the insights cache; a turn newly reaching a terminal status notifies
+// immediately.
+func (m *Manager) shouldNotifyTurnPersisted(reachedTerminal bool) bool {
 	m.workerTurnMu.Lock()
 	defer m.workerTurnMu.Unlock()
 	interval := m.turnNotifyInterval
@@ -1364,7 +1353,7 @@ func (m *Manager) shouldNotifyTurnPersisted(rows []db.WorkerTurn) bool {
 		interval = workerTurnNotifyInterval
 	}
 	now := time.Now()
-	if terminal {
+	if reachedTerminal {
 		m.lastTurnNotify = now
 		return true
 	}
@@ -1375,17 +1364,21 @@ func (m *Manager) shouldNotifyTurnPersisted(rows []db.WorkerTurn) bool {
 	return true
 }
 
-// persistWorkerTurns attributes observed Codex turns to the session, ticket
-// and board they belong to and upserts them into the durable turn table. The
-// attribution fields are snapshotted on first insert so the evidence remains
-// queryable after the session is deleted or its worktree cleaned up.
-func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn) {
+// persistWorkerTurnsWithState attributes observed Codex turns to the session,
+// ticket and board they belong to and upserts them into the durable turn
+// table. The attribution fields are snapshotted on first insert so the
+// evidence remains queryable after the session is deleted or its worktree
+// cleaned up.
+func (m *Manager) persistWorkerTurnsWithState(sessionID int64, turns []harness.CodexTurn, state *workerTurnRecorderState) {
 	if sessionID <= 0 || len(turns) == 0 || m.store == nil {
 		return
 	}
+	if state == nil {
+		state = &workerTurnRecorderState{}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	attr, err := m.workerTurnAttributionFor(ctx, sessionID)
+	attr, err := m.workerTurnAttributionFor(ctx, sessionID, state)
 	if err != nil {
 		return
 	}
@@ -1435,11 +1428,24 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 	if len(rows) == 0 {
 		return
 	}
+	reachedTerminal := false
+	for _, row := range rows {
+		if terminalCodexTurnStatus(row.Status) && !terminalCodexTurnStatus(state.lastStatus[row.TurnID]) {
+			reachedTerminal = true
+			break
+		}
+	}
 	if err := m.store.UpsertWorkerTurns(ctx, rows); err != nil {
 		log.Printf("session %d: persist codex turns: %v", sessionID, err)
 		return
 	}
-	if m.onTurnPersisted != nil && m.shouldNotifyTurnPersisted(rows) {
+	if state.lastStatus == nil {
+		state.lastStatus = map[string]string{}
+	}
+	for _, row := range rows {
+		state.lastStatus[row.TurnID] = row.Status
+	}
+	if m.onTurnPersisted != nil && m.shouldNotifyTurnPersisted(reachedTerminal) {
 		m.onTurnPersisted()
 	}
 }

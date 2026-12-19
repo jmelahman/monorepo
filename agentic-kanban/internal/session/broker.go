@@ -167,9 +167,12 @@ type brokerSet struct {
 	// watchCodexRollout. Nil when nothing is listening.
 	onActivity ActivityNotifier
 	// onTurns receives observed per-turn metadata and usage from Codex
-	// rollouts so the manager can persist attributed evidence. Nil when
-	// nothing is listening.
-	onTurns TurnNotifier
+	// rollouts so the manager can persist attributed evidence. onTurnsSet
+	// distinguishes an explicit SetTurnNotifier override (including nil to
+	// disable recording) from the manager's per-watcher default factory.
+	onTurns         TurnNotifier
+	onTurnsSet      bool
+	turnRecorderFor func(sessionID int64) TurnNotifier
 }
 
 func newBrokerSet() *brokerSet {
@@ -204,7 +207,12 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		err    error
 	)
 	onActivity := s.onActivity
-	onTurns := s.onTurns
+	var onTurns TurnNotifier
+	if s.onTurnsSet {
+		onTurns = s.onTurns
+	} else if s.turnRecorderFor != nil {
+		onTurns = s.turnRecorderFor(sessionID)
+	}
 	var (
 		codexHome   string
 		codexBefore map[string]bool
@@ -311,7 +319,12 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 	s.perSess[key] = b
 	onPermission := s.onPermission
 	onActivity := s.onActivity
-	onTurns := s.onTurns
+	var onTurns TurnNotifier
+	if s.onTurnsSet {
+		onTurns = s.onTurns
+	} else if s.turnRecorderFor != nil {
+		onTurns = s.turnRecorderFor(key.sessionID)
+	}
 	s.mu.Unlock()
 	go b.readLoop()
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {

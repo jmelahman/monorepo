@@ -210,7 +210,10 @@ func TestListWorkerTurnsInWindowFiltersAndUsesIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows, err := store.ListWorkerTurnsInWindow(ctx, []int64{10}, 100, 200, []WorkerTurnTicket{{BoardID: 10, TicketSlug: "landed"}})
+	rows, err := store.ListWorkerTurnsInWindow(ctx, []int64{10}, 100, 200, []WorkerTurnTicket{
+		{BoardID: 10, TicketSlug: "landed"},
+		{BoardID: 11, TicketSlug: "landed"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

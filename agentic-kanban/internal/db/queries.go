@@ -1530,12 +1530,29 @@ func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []Wor
 		}
 	}
 	if len(landed) > 0 {
+		var allowed map[int64]bool
+		if len(boardIDs) > 0 {
+			allowed = make(map[int64]bool, len(boardIDs))
+			for _, id := range boardIDs {
+				allowed[id] = true
+			}
+		}
+		seen := make(map[WorkerTurnTicket]bool, len(landed))
 		parts := make([]string, 0, len(landed))
 		for _, l := range landed {
+			if allowed != nil && !allowed[l.BoardID] {
+				continue
+			}
+			if seen[l] {
+				continue
+			}
+			seen[l] = true
 			parts = append(parts, `(board_id = ? AND ticket_slug = ?)`)
 			args = append(args, l.BoardID, l.TicketSlug)
 		}
-		branches = append(branches, `(`+strings.Join(parts, " OR ")+`)`)
+		if len(parts) > 0 {
+			branches = append(branches, `(`+strings.Join(parts, " OR ")+`)`)
+		}
 	}
 	return workerTurnsSelect + ` WHERE ` + strings.Join(branches, " OR ") + workerTurnsOrder, args
 }
