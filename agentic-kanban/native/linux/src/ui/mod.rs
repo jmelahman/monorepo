@@ -61,8 +61,8 @@ use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
 use usage_rings::UsageRingsWidget;
 use widgets::{
-    filter_summary_label, flush_dropdown, set_active, studio_dropdown, style_dropdown,
-    underline_tabs, SETTINGS_ICON,
+    filter_summary_label, flush_dropdown, set_active, sliders_icon, studio_dropdown,
+    style_dropdown, underline_tabs,
 };
 
 const REPORT_POLL_INTERVAL: Duration = Duration::from_secs(30);
@@ -726,7 +726,7 @@ impl StudioWindow {
             .tooltip_text("Agent status and usage")
             .build();
         let settings_btn = gtk4::Button::builder()
-            .child(&gtk4::Image::from_icon_name(SETTINGS_ICON))
+            .child(&sliders_icon(16))
             .css_classes(["top-bar-btn", "studio-btn-icon"])
             .tooltip_text("Settings (Ctrl+Shift+P)")
             .build();

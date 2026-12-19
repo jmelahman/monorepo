@@ -2,11 +2,49 @@
 
 use gtk4::prelude::*;
 
-/// Theme icon for the header Settings button: the traditional gear.
-pub const SETTINGS_ICON: &str = "emblem-system-symbolic";
 /// Window-style icons shared by the Director and ticket pane headers.
 pub const EXPAND_ICON: &str = "window-maximize-symbolic";
 pub const CLOSE_ICON: &str = "window-close-symbolic";
+
+/// Each slider of the Settings glyph, on a 24-unit grid: its row and knob.
+/// Matches the web `SlidersIcon`.
+const SLIDERS: [(f64, f64); 3] = [(6.0, 15.0), (12.0, 8.0), (18.0, 17.0)];
+
+/// The header Settings glyph: three tuning sliders, a settings-panel icon.
+/// Adwaita has no such symbolic icon, so it is drawn in the widget's CSS
+/// color and follows hover and the theme like a symbolic icon.
+pub fn sliders_icon(size: i32) -> gtk4::DrawingArea {
+    let area = gtk4::DrawingArea::builder()
+        .content_width(size)
+        .content_height(size)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .build();
+    area.set_draw_func(|area, cr, w, h| {
+        let scale = f64::from(w.min(h)) / 24.0;
+        let color = area.color();
+        cr.scale(scale, scale);
+        cr.set_source_rgba(
+            f64::from(color.red()),
+            f64::from(color.green()),
+            f64::from(color.blue()),
+            f64::from(color.alpha()),
+        );
+        cr.set_line_width(2.0);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        let r = 2.5;
+        for (y, knob) in SLIDERS {
+            cr.move_to(3.0, y);
+            cr.line_to(knob - r - 0.5, y);
+            cr.move_to(knob + r + 0.5, y);
+            cr.line_to(21.0, y);
+            cr.new_sub_path();
+            cr.arc(knob, y, r, 0.0, std::f64::consts::TAU);
+        }
+        let _ = cr.stroke();
+    });
+    area
+}
 
 /// Counts how many of the top bar's project, label and reporter filters are set.
 pub fn active_filter_count(project: bool, label: bool, reporter: bool) -> usize {
