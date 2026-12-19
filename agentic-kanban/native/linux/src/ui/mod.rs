@@ -215,6 +215,7 @@ pub(super) struct OverviewBoardKey {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProgressThumbKey {
+    pub still: progress::BoardProgressStill,
     pub board_id: i64,
     pub slug: String,
     pub index: usize,

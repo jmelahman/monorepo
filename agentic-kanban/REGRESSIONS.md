@@ -154,20 +154,28 @@ is internal and kept out of the published `docs/` site.
   zoomed while a 16:9 one is not, so one side looks zoomed in. A `Picture` as
   a container's main child also sizes the box from its image, so differently
   shaped stills got different-sized boxes.
-- Every still in `native/linux/src/ui/progress.rs` goes through `still_box`:
+- Stills in `native/linux/src/ui/progress/layout.rs` share `still_contents`:
   the fit is `STILL_FIT` (`Contain`) and the `Picture` is an `Overlay` child,
   which `Overlay` leaves out of its measurement, so the box size comes only
-  from the fixed sizer. `progress_stills_letterbox_instead_of_cropping`
+  from its layout slot, not the loaded image. `progress_stills_letterbox_instead_of_cropping`
   fails on `ContentFit::Cover` or a `.content_fit(gtk4::...)` there.
 
-### Progress grid zoom must resize the tiles
+### Progress scale changes only the preview images
 
-- On web, changing only a minimum column width with a `1fr` maximum leaves
-  tiles the same size whenever the number of columns stays the same. Use
-  zoom-sized tracks that can shrink to fit the viewport.
-- On native, a zoom change does not change the camera pairs' content keys.
-  Resize the existing still sizers so the grid reflows without rebuilding
-  its tiles or dropping focus.
+- Measure scale against the space left for the preview, not against a fixed
+  pixel cap or the still's intrinsic size. At 100% both frames must fill
+  their column without forcing the column to grow.
+- Stack the before/after preview frames. Keep the sidebar and filmstrip
+  outside the scaled layout. In GTK, measure the preview height from its
+  allocated width and resize in place rather than rebuilding the cards.
+
+### Bulk progress deletion must work from the highest index down
+
+- Progress images use ticket-wide attachment indices, even when different
+  cameras are shown separately. Deleting an attachment shifts all higher
+  indices on that ticket. Deduplicate the selected stills and delete them
+  serially from the highest index down, after checking that the selected
+  snapshots still match the current list.
 
 ### A hidden native terminal must repaint its TUI when shown again
 

@@ -1,0 +1,75 @@
+import { test, expect } from "@playwright/test";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { api } from "./fixtures/api";
+import { createMonorepo } from "./fixtures/repo";
+import { mountRootFromConfig } from "./fixtures/seed";
+import { ProgressPage } from "./pages/ProgressPage";
+
+// 1×1 PNG; the frames are sized by the UI rather than the input dimensions.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvK0AAAAASUVORK5CYII=",
+  "base64",
+);
+
+test("Progress stacks scaled previews and confirms bulk deletion", async ({ page }, testInfo) => {
+  const repo = await createMonorepo(mountRootFromConfig(testInfo), "project");
+  const stamp = Date.now();
+  const board = await api.createBoard({ name: `Progress ${stamp}`, repo_path: repo });
+  try {
+    const { slug } = await api.createFileTicket(board.id, "Progress stills");
+    const pair = `Peak ${stamp}`;
+    const single = `Sky ${stamp}`;
+    for (const [caption, group] of [
+      [pair, "v1"],
+      [single, "solo"],
+      [pair, "v2"],
+    ]) {
+      const path = join(repo, `${group}.png`);
+      await writeFile(path, PNG);
+      await api.attachStill(board.id, slug, path, caption, group);
+    }
+
+    const progress = new ProgressPage(page);
+    await progress.open(board.id);
+    await progress.openCamera(pair);
+    await progress.showStacked();
+    await progress.chooseScale(0);
+    await progress.expectScale(pair, 40);
+    const sidebar = await progress.cameraSidebarSize();
+    await progress.chooseScale(4);
+    await progress.expectScale(pair, 100);
+    expect(await progress.cameraSidebarSize()).toEqual(sidebar);
+    await progress.expectNoSelection();
+
+    await progress.startSelection();
+    await progress.chooseStill(`Select ${pair} (v1)`);
+    await progress.cancelWithEscape();
+    await progress.expectNoSelection();
+
+    await progress.startSelection();
+    await progress.chooseStill(`Select ${pair} (v1)`);
+    await progress.chooseStill(`Select ${pair} (v2)`);
+    await progress.reviewDelete(2);
+    expect(await api.progress(board.id)).toHaveLength(3);
+    await progress.confirmDelete(2);
+    await progress.expectNoSelection();
+    await expect
+      .poll(() => api.progress(board.id))
+      .toEqual([
+        {
+          caption: single,
+          group: "solo",
+          index: 0,
+          added: expect.any(String),
+          slug,
+          title: "Progress stills",
+        },
+      ]);
+    await progress.openCamera(single);
+    await progress.expectSingleAtFullWidth(single);
+  } finally {
+    await api.deleteBoard(board.id);
+    await rm(repo, { recursive: true, force: true });
+  }
+});

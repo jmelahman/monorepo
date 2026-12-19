@@ -53,7 +53,12 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api": `http://${process.env.KANBAN_BACKEND ?? "127.0.0.1:7474"}`,
+      "/api": {
+        target: `http://${process.env.KANBAN_BACKEND ?? "127.0.0.1:7474"}`,
+        // The API checks the browser's Origin against Host for mutations.
+        // Vite's string shorthand changes Host to the backend's address.
+        changeOrigin: false,
+      },
       "/ws": { target: `ws://${process.env.KANBAN_BACKEND ?? "127.0.0.1:7474"}`, ws: true },
     },
   },

@@ -5,13 +5,12 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use std::rc::Rc;
 
-use super::layout::{grid_still_size, keep_scroll_ratio, sidebar_row_orientation};
+use super::layout::{FILM_THUMB_SIZE, SIDEBAR_THUMB_SIZE};
 use super::model::{plural, thumb_key};
 use super::widgets::{pair_side, sidebar_row};
 use super::{
-    camera_pairs, clamp_thumb_zoom, film_thumb_size, format_short_date, group_stills_by_caption,
-    sidebar_entries, sidebar_thumb_size, still_box, version_label, CaptionGroup, ProgressStripKey,
-    THUMB_ZOOM_STEPS,
+    camera_pairs, clamp_thumb_zoom, format_short_date, group_stills_by_caption, sidebar_entries,
+    still_box, version_label, CaptionGroup, ProgressStripKey, THUMB_ZOOM_STEPS,
 };
 
 impl StudioWindow {
@@ -20,6 +19,13 @@ impl StudioWindow {
             return;
         }
         let stills = self.visible_progress_stills();
+        let p = &self.progress;
+        if p.selection.active.get() && !p.deleting.get() && !p.delete_modal.is_open() {
+            p.selection
+                .selected
+                .borrow_mut()
+                .retain(|item| stills.contains(item));
+        }
         let groups = group_stills_by_caption(&stills);
         if groups.is_empty() {
             self.progress.root.set_visible_child_name("empty");
@@ -51,6 +57,7 @@ impl StudioWindow {
                 self.render_progress_grid(&groups);
             }
         }
+        self.sync_progress_selection();
     }
 
     /// Rebuilds the camera sidebar when its rows or selection changed.
@@ -81,9 +88,7 @@ impl StudioWindow {
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
-        let zoom = self.progress.zoom.get();
-        let (thumb_w, thumb_h) = sidebar_thumb_size(zoom);
-        let mut tiles = Vec::with_capacity(entries.cameras.len() + 1);
+        let (thumb_w, thumb_h) = SIDEBAR_THUMB_SIZE;
 
         // "All cameras" gets a glyph in a thumbnail-sized box, so every
         // row's tile and text line up.
@@ -102,14 +107,12 @@ impl StudioWindow {
                 .valign(gtk4::Align::Center)
                 .build(),
         );
-        let (all_btn, all_row) = sidebar_row(
+        let all_btn = sidebar_row(
             &all_tile.root,
             "All cameras",
             &plural(entries.cameras.len(), "camera", "cameras"),
             entries.all_selected,
-            zoom,
         );
-        tiles.push((all_row, all_tile.sizer.clone()));
         let weak = Rc::downgrade(self);
         all_btn.connect_clicked(move |_| {
             if let Some(s) = weak.upgrade() {
@@ -125,14 +128,12 @@ impl StudioWindow {
             thumb.root.set_valign(gtk4::Align::Center);
             thumb.overlay.remove_css_class("still-frame");
             thumb.overlay.add_css_class("still-thumb-frame");
-            let (btn, row) = sidebar_row(
+            let btn = sidebar_row(
                 &thumb.root,
                 &cam.label,
                 &plural(cam.versions, "version", "versions"),
                 cam.selected,
-                zoom,
             );
-            tiles.push((row, thumb.sizer.clone()));
             btn.set_tooltip_text(Some(&format!(
                 "{} — latest {}",
                 cam.label, cam.latest.version
@@ -148,11 +149,9 @@ impl StudioWindow {
             self.load_image_into_picture(&path, &thumb.picture, None);
             list.append(&btn);
         }
-        *self.progress.sidebar_tiles.borrow_mut() = tiles;
     }
 
-    /// Resizes the overview and sidebar tiles in place, rebuilds the
-    /// filmstrip, and saves the zoom step in the native settings.
+    /// Resizes just the preview stills in place and saves the zoom step.
     pub(crate) fn set_progress_zoom(self: &Rc<Self>, step: i32) {
         let zoom = clamp_thumb_zoom(step);
         let p = &self.progress;
@@ -166,23 +165,14 @@ impl StudioWindow {
         }
         p.zoom.set(zoom);
 
-        let adj = p.list_scroll.vadjustment();
-        let max = adj.upper() - adj.page_size();
-        let ratio = if max > 0.0 { adj.value() / max } else { 0.0 };
-        let (w, h) = sidebar_thumb_size(zoom);
-        for (row, sizer) in p.sidebar_tiles.borrow().iter() {
-            sizer.set_size_request(w, h);
-            row.set_orientation(sidebar_row_orientation(zoom));
+        for frame in p
+            .detail_previews
+            .iter()
+            .chain(p.grid_previews.borrow().iter())
+        {
+            frame.set_zoom(zoom);
         }
-        keep_scroll_ratio(&adj, ratio);
-
-        let (w, h) = grid_still_size(zoom);
-        for sizer in p.pair_sizers.borrow().iter() {
-            sizer.set_size_request(w, h);
-        }
-
-        *self.last_rendered_progress_thumbs.borrow_mut() = None;
-        self.render_progress_page();
+        p.overlay_preview.set_zoom(zoom);
 
         let mut st = self.state.borrow_mut();
         st.config.progress_thumb_zoom = Some(zoom);
@@ -204,8 +194,8 @@ impl StudioWindow {
             self.progress.pairs_box.remove(&child);
         }
 
-        let size = grid_still_size(self.progress.zoom.get());
-        let mut sizers = Vec::with_capacity(pairs.len() * 2);
+        let zoom = self.progress.zoom.get();
+        let mut previews = Vec::with_capacity(pairs.len() * 2);
         for pair in &pairs {
             let card = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
@@ -235,23 +225,33 @@ impl StudioWindow {
             head.append(&count);
 
             let sides = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Horizontal)
-                .spacing(10)
-                .homogeneous(true)
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(8)
                 .build();
-            let (before_box, before_pic, before_sizer) =
-                pair_side("BEFORE", pair.before.as_ref(), size);
-            let (after_box, after_pic, after_sizer) = pair_side("AFTER", Some(&pair.after), size);
-            sizers.extend([before_sizer, after_sizer]);
-            sides.append(&before_box);
-            sides.append(&after_box);
-
-            card.append(&head);
-            card.append(&sides);
+            let stills = pair.before.iter().map(|item| ("FIRST", item));
+            for (tag, item) in stills.chain([("LATEST", &pair.after)]) {
+                let (row, picture, frame, overlay) = pair_side(tag, item, zoom);
+                overlay.add_overlay(&self.progress_checkbox(&item.still, &item.version));
+                let click = gtk4::GestureClick::new();
+                let weak = Rc::downgrade(self);
+                let key = pair.key.clone();
+                click.connect_released(move |_, _, _, _| {
+                    if let Some(s) = weak.upgrade() {
+                        if !s.progress.selection.active.get() {
+                            s.open_progress_camera(Some(key.clone()));
+                        }
+                    }
+                });
+                picture.add_controller(click);
+                let path = attachment_path(item.board_id, &item.slug, item.index);
+                self.load_image_into_picture(&path, &picture, None);
+                previews.push(frame);
+                sides.append(&row);
+            }
 
             let btn = gtk4::Button::builder()
-                .child(&card)
-                .css_classes(["progress-pair"])
+                .child(&head)
+                .css_classes(["studio-btn-quiet"])
                 .build();
             let weak = Rc::downgrade(self);
             let key = pair.key.clone();
@@ -260,36 +260,12 @@ impl StudioWindow {
                     s.open_progress_camera(Some(key.clone()));
                 }
             });
-
-            for (item, pic) in [
-                (pair.before.as_ref(), before_pic),
-                (Some(&pair.after), after_pic),
-            ] {
-                if let (Some(item), Some(pic)) = (item, pic) {
-                    let path = attachment_path(item.board_id, &item.slug, item.index);
-                    self.load_image_into_picture(&path, &pic, None);
-                }
-            }
-
-            let wrap = gtk4::Overlay::builder()
-                .child(&btn)
-                .halign(gtk4::Align::Start)
-                .valign(gtk4::Align::Start)
-                .build();
-            let label = format!("Delete latest still for {}", pair.label);
-            let trash = still_trash_button(&label);
-            trash.add_css_class("progress-pair-delete");
-            let weak = Rc::downgrade(self);
-            let key = pair.key.clone();
-            trash.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.ask_delete_latest_progress_still(&key);
-                }
-            });
-            wrap.add_overlay(&trash);
-            self.progress.pairs_box.append(&wrap);
+            card.add_css_class("progress-pair");
+            card.append(&btn);
+            card.append(&sides);
+            self.progress.pairs_box.append(&card);
         }
-        *self.progress.pair_sizers.borrow_mut() = sizers;
+        *self.progress.grid_previews.borrow_mut() = previews;
     }
 
     fn render_progress_detail(self: &Rc<Self>, active_group: &CaptionGroup) {
@@ -338,11 +314,6 @@ impl StudioWindow {
             .set_label(if comparing { "← B" } else { "← Prev" });
         p.next_btn
             .set_label(if comparing { "B →" } else { "Next →" });
-        p.delete_btn.set_label(&if comparing {
-            format!("Delete B ({v_name})")
-        } else {
-            "Delete still".to_string()
-        });
         p.hint_label.set_visible(items.len() > 1);
         p.hint_label.set_text(if comparing {
             "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
@@ -350,8 +321,17 @@ impl StudioWindow {
             "← → step through versions"
         });
 
+        self.bind_progress_checkbox(&p.stage_check, chosen, &v_name);
+        if comparing {
+            self.bind_progress_checkbox(&p.side_a_check, a_item, &format!("A: {a_name}"));
+            self.bind_progress_checkbox(&p.side_b_check, chosen, &format!("B: {v_name}"));
+            self.bind_progress_checkbox(&p.overlay_a_check, a_item, &format!("A: {a_name}"));
+            self.bind_progress_checkbox(&p.overlay_b_check, chosen, &format!("B: {v_name}"));
+        }
+
         // Compare toolbar.
         p.updating_compare.set(true);
+        p.thumbs_scroll.set_visible(items.len() > 1);
         p.mode_row.set_visible(items.len() > 1);
         for (m, btn) in &p.mode_btns {
             if btn.is_active() != (*m == mode) {
@@ -387,7 +367,7 @@ impl StudioWindow {
         let a_path = attachment_path(a_item.board_id, &a_item.still.slug, a_item.still.index);
         let page = match mode {
             _ if !comparing => "single",
-            CompareMode::SideBySide => "side",
+            CompareMode::Stacked => "stacked",
             _ => "overlay",
         };
         p.stage_stack.set_visible_child_name(page);
@@ -450,7 +430,7 @@ impl StudioWindow {
                 .spacing(0)
                 .build();
 
-            let (film_w, film_h) = film_thumb_size(p.zoom.get());
+            let (film_w, film_h) = FILM_THUMB_SIZE;
             let thumb = still_box(film_w, film_h);
             thumb.root.set_hexpand(false);
             thumb.overlay.remove_css_class("still-frame");
@@ -528,18 +508,8 @@ impl StudioWindow {
             let thumb_path = attachment_path(item.board_id, &item.slug, item.index);
             self.load_image_into_picture(&thumb_path, &thumb.picture, None);
 
-            let wrap = gtk4::Overlay::builder()
-                .css_classes(["progress-thumb-wrap"])
-                .build();
-            wrap.set_child(Some(&btn));
-            let trash = still_trash_button(&format!("Delete {}", item.version));
-            let weak = Rc::downgrade(self);
-            trash.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.ask_delete_progress_still(Some(idx));
-                }
-            });
-            wrap.add_overlay(&trash);
+            let wrap = gtk4::Overlay::builder().child(&btn).build();
+            wrap.add_overlay(&self.progress_checkbox(&item.still, &item.version));
 
             if item.is_current {
                 current_btn = Some(btn.clone());
@@ -564,18 +534,4 @@ impl StudioWindow {
             });
         }
     }
-}
-
-fn still_trash_button(label: &str) -> gtk4::Button {
-    let trash = gtk4::Button::builder()
-        .child(&gtk4::Image::from_icon_name("user-trash-symbolic"))
-        .css_classes(["progress-thumb-delete"])
-        .halign(gtk4::Align::End)
-        .valign(gtk4::Align::Start)
-        .margin_top(4)
-        .margin_end(4)
-        .tooltip_text(label)
-        .build();
-    trash.update_property(&[gtk4::accessible::Property::Label(label)]);
-    trash
 }

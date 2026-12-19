@@ -8,35 +8,26 @@ mod progress {
         BoardProgressStill,
     };
     use crate::ui::progress::{
-        clamp_thumb_zoom, film_thumb_size, grid_still_size, sidebar_thumb_size, zoom_key_step,
-        ZoomKey, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
+        clamp_thumb_zoom, preview_width, zoom_key_step, ZoomKey, DEFAULT_THUMB_ZOOM,
+        THUMB_ZOOM_STEPS,
     };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
-    use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
     use gtk4::gdk;
 
     #[test]
-    fn thumbnail_zoom_steps_scale_grid_and_strips_and_clamp() {
-        assert_eq!(sidebar_thumb_size(DEFAULT_THUMB_ZOOM), (64, 36));
-        assert_eq!(film_thumb_size(DEFAULT_THUMB_ZOOM), (176, 99));
-        for step in 1..THUMB_ZOOM_STEPS {
-            assert!(sidebar_thumb_size(step).0 > sidebar_thumb_size(step - 1).0);
-            assert!(film_thumb_size(step).0 > film_thumb_size(step - 1).0);
-            assert!(grid_still_size(step).0 > grid_still_size(step - 1).0);
-            assert!(grid_still_size(step).1 > grid_still_size(step - 1).1);
-        }
-        // The largest sidebar tile still fits the sidebar.
-        assert!(sidebar_thumb_size(THUMB_ZOOM_STEPS - 1).0 <= RESEARCH_SIDEBAR_WIDTH - 32);
+    fn preview_zoom_scales_to_exactly_the_available_width() {
+        let widths = (0..THUMB_ZOOM_STEPS)
+            .map(|step| preview_width(1237, step))
+            .collect::<Vec<_>>();
+        assert_eq!(widths, [494, 680, 865, 1051, 1237]);
+        assert_eq!(preview_width(220, 99), 220);
+        assert_eq!(preview_width(0, DEFAULT_THUMB_ZOOM), 0);
         assert_eq!(clamp_thumb_zoom(-1), 0);
         assert_eq!(clamp_thumb_zoom(99), THUMB_ZOOM_STEPS - 1);
-        assert_eq!(
-            sidebar_thumb_size(200),
-            sidebar_thumb_size(THUMB_ZOOM_STEPS - 1)
-        );
     }
 
     #[test]
-    fn plus_minus_and_ctrl_zero_zoom_thumbnails() {
+    fn plus_minus_and_ctrl_zero_zoom_previews() {
         let ctrl = gdk::ModifierType::CONTROL_MASK;
         let shift = gdk::ModifierType::SHIFT_MASK;
         assert_eq!(
@@ -111,6 +102,20 @@ mod progress {
                 added: "2026-12-15T20:10:00Z".to_string(),
             },
         }
+    }
+
+    #[test]
+    fn bulk_delete_deduplicates_and_orders_indices_high_to_low() {
+        use crate::ui::progress::progress_delete_order;
+        use std::collections::HashSet;
+
+        let mut a = sample_still(1, "same-ticket", "one camera", "v1");
+        a.still.index = 1;
+        let mut b = sample_still(1, "same-ticket", "other camera", "v2");
+        b.still.index = 4;
+        let other = sample_still(2, "same-ticket", "one camera", "v1");
+        let selected = HashSet::from([a.clone(), a.clone(), b.clone(), other.clone()]);
+        assert_eq!(progress_delete_order(&selected), [b, a, other]);
     }
 
     #[test]

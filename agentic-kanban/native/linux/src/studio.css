@@ -1132,30 +1132,11 @@ separator {
   padding: 6px 8px;
 }
 
-/* Delete a still: a trash button over each filmstrip frame, shown on hover
-   or keyboard focus, and an always-visible one on each camera tile. */
-.progress-thumb-delete {
-  color: #fca5a5;
-  background-color: rgba(0, 0, 0, 0.78);
-  background-image: none;
-  border: 1px solid #4a4a4a;
-  border-radius: 0;
-  padding: 3px;
-  min-height: 0;
-  min-width: 0;
-  opacity: 0;
-}
-
-.progress-thumb-wrap:hover .progress-thumb-delete,
-.progress-thumb-delete:focus-visible,
-.progress-pair-delete {
-  opacity: 1;
-}
-
-.progress-thumb-delete:hover {
+.progress-select-check {
   color: #ffffff;
-  background-color: #7f1d1d;
-  border-color: #f87171;
+  background-color: rgba(0, 0, 0, 0.78);
+  border: 1px solid #4a4a4a;
+  padding: 4px;
 }
 
 .studio-btn-danger-outline {
@@ -1730,8 +1711,8 @@ scale.studio-scale value {
 
 /* Progress thumbnail zoom, under the camera list. */
 .progress-zoom-row {
-  padding: 8px 12px;
-  border-top: 1px solid #262626;
+  padding: 8px 28px;
+  border-bottom: 1px solid #262626;
 }
 .progress-zoom-btn {
   min-width: 24px;

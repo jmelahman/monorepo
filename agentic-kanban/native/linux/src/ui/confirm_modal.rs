@@ -1,6 +1,6 @@
 //! A modal that asks before a destructive action, such as deleting a
 //! Progress still. It shows what will go, why it can't be undone, and an
-//! optional preview picture.
+//! explanation of its consequences.
 
 use crate::ui::widgets::CLOSE_ICON;
 use gtk4::prelude::*;
@@ -8,14 +8,10 @@ use gtk4::prelude::*;
 /// Content width of the dialog; with the panel's 24px padding it is about
 /// 520px across, like the web's form-width modal.
 const CONFIRM_PANEL_WIDTH: i32 = 472;
-/// Height of the preview area; the still scales down inside it.
-const CONFIRM_PREVIEW_HEIGHT: i32 = 300;
-
 pub struct ConfirmModal {
     pub backdrop: gtk4::Box,
     title: gtk4::Label,
     description: gtk4::Label,
-    pub preview: gtk4::Picture,
     consequence: gtk4::Label,
     error_label: gtk4::Label,
     pub confirm_btn: gtk4::Button,
@@ -74,22 +70,6 @@ pub fn build_confirm_modal() -> ConfirmModal {
         .wrap(true)
         .max_width_chars(48)
         .build();
-    let preview = gtk4::Picture::builder()
-        .content_fit(gtk4::ContentFit::ScaleDown)
-        .can_shrink(true)
-        .build();
-    // A Picture asks for its image's full size, which made the dialog fill
-    // the window. This frame neither scrolls nor passes that size up, so the
-    // still scales down to the panel's width and the preview's height.
-    let preview_frame = gtk4::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .vscrollbar_policy(gtk4::PolicyType::Never)
-        .propagate_natural_width(false)
-        .propagate_natural_height(false)
-        .height_request(CONFIRM_PREVIEW_HEIGHT)
-        .css_classes(["confirm-preview"])
-        .child(&preview)
-        .build();
     let consequence = gtk4::Label::builder()
         .css_classes(["mono", "text-dim"])
         .halign(gtk4::Align::Start)
@@ -127,7 +107,6 @@ pub fn build_confirm_modal() -> ConfirmModal {
 
     panel.append(&hdr);
     panel.append(&description);
-    panel.append(&preview_frame);
     panel.append(&consequence);
     panel.append(&error_label);
     panel.append(&footer);
@@ -138,7 +117,6 @@ pub fn build_confirm_modal() -> ConfirmModal {
         backdrop,
         title,
         description,
-        preview,
         consequence,
         error_label,
         confirm_btn,
@@ -168,7 +146,6 @@ impl ConfirmModal {
     pub fn close(&self) {
         self.backdrop.set_visible(false);
         self.error_label.set_visible(false);
-        self.preview.set_paintable(None::<&gtk4::gdk::Paintable>);
         self.set_busy(false);
     }
 

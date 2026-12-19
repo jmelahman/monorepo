@@ -125,10 +125,16 @@ fn screen_header(title: &gtk4::Label) -> gtk4::Box {
 }
 
 fn scroll_page(child: &impl IsA<gtk4::Widget>) -> gtk4::ScrolledWindow {
+    let viewport = gtk4::Viewport::builder()
+        // The image height is a natural height-for-width, not a minimum
+        // window height. Scroll the natural height rather than squeezing it.
+        .vscroll_policy(gtk4::ScrollablePolicy::Natural)
+        .child(child)
+        .build();
     gtk4::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(child)
+        .child(&viewport)
         .build()
 }

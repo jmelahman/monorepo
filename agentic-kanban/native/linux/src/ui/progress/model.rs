@@ -8,6 +8,7 @@ pub(super) fn thumb_key(
     is_current: bool,
 ) -> ProgressThumbKey {
     ProgressThumbKey {
+        still: item.clone(),
         board_id: item.board_id,
         slug: item.still.slug.clone(),
         index: item.still.index,
@@ -143,16 +144,6 @@ pub(crate) fn index_after_delete(
         selected
     };
     Some(idx.min(len - 1))
-}
-
-/// The still a delete was asked for, with its place among the camera's
-/// versions at that moment.
-#[derive(Clone, Debug)]
-pub struct PendingDelete {
-    pub camera_key: String,
-    pub item: BoardProgressStill,
-    pub idx: usize,
-    pub count: usize,
 }
 
 /// The thumbnail strip as last rendered: its thumbs, and A's index while

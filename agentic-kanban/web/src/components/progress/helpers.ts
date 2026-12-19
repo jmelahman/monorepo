@@ -66,7 +66,14 @@ export function groupByCaption(stills: BoardProgressStill[]): CaptionGroup[] {
 }
 
 export function stillKey(item: BoardProgressStill): string {
-  return `${item.boardId}-${item.still.slug}-${item.still.index}-${item.still.added}`;
+  return JSON.stringify([
+    item.boardId,
+    item.still.slug,
+    item.still.index,
+    item.still.added,
+    item.still.caption,
+    item.still.group,
+  ]);
 }
 
 // visibleStills drops stills whose image failed to load. The server already
@@ -108,15 +115,9 @@ export function indexAfterDelete(
   return Math.max(0, Math.min(idx, length - 1));
 }
 
-// Thumbnail zoom, like a file browser's: a handful of steps from compact
-// to large, shared by the camera sidebar, the grid and the filmstrip.
+// Five preview widths, persisted as a zero-based slider step.
 export const THUMB_ZOOM_STEPS = 5;
 export const DEFAULT_THUMB_ZOOM = 1;
-export const SIDEBAR_THUMB_W = [48, 64, 96, 144, 208];
-export const FILM_THUMB_W = [128, 176, 224, 288, 352];
-export const GRID_CARD_WIDTH = [260, 380, 500, 620, 780];
-// From this step the sidebar puts each thumbnail above its text.
-export const SIDEBAR_STACK_ZOOM = 3;
 
 export function clampZoom(step: number): number {
   if (!Number.isFinite(step)) return DEFAULT_THUMB_ZOOM;
@@ -143,10 +144,32 @@ export function isBackKey(
   return e.key === "Escape" || e.key === "Backspace";
 }
 
-// stillUrl carries the still's added time because attachment URLs are by
-// index: deleting a still shifts later ones down, and the browser must not
-// serve the deleted image (cached for a minute) under its old index.
+// Attachment URLs are indexed, so a deletion can move a different still to
+// the same URL. Include caption and version as well as the added time: two
+// stills can be attached within the same second.
 export function stillUrl(item: BoardProgressStill): string {
   const url = attachmentUrl(item.boardId, item.still.slug, item.still.index);
-  return `${url}?v=${encodeURIComponent(item.still.added)}`;
+  return `${url}?v=${encodeURIComponent(stillKey(item))}`;
+}
+
+// Attachment indices are ticket-wide and shift on delete. Delete highest
+// indices first, regardless of camera grouping or the order boxes were ticked.
+// See REGRESSIONS.md: "Bulk progress deletion must work from the highest index down".
+export function progressDeleteOrder(items: readonly BoardProgressStill[]): BoardProgressStill[] {
+  const unique = new Map(items.map((item) => [stillKey(item), item]));
+  return [...unique.values()].sort((a, b) => b.still.index - a.still.index);
+}
+
+export function indexAfterDeletes(
+  selected: number | null,
+  items: readonly BoardProgressStill[],
+  deleted: ReadonlySet<string>,
+): number | null {
+  let length = items.length;
+  for (let idx = length - 1; idx >= 0; idx--) {
+    if (deleted.has(stillKey(items[idx]))) {
+      selected = indexAfterDelete(selected, idx, --length);
+    }
+  }
+  return selected;
 }

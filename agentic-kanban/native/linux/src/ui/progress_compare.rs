@@ -1,4 +1,4 @@
-//! Progress compare mode: two versions of one camera side by side, under a
+//! Progress compare mode: two versions of one camera stacked vertically, under a
 //! wipe, or as a per-pixel difference. The pixel work (downloading both
 //! textures, scaling B to A, the diff) runs on a worker thread through
 //! [`compute_pair`]; the main thread only wraps the result in cairo surfaces
@@ -15,7 +15,7 @@ pub enum CompareMode {
     /// One version at a time (the classic view).
     #[default]
     Single,
-    SideBySide,
+    Stacked,
     Wipe,
     Difference,
 }
@@ -23,7 +23,7 @@ pub enum CompareMode {
 impl CompareMode {
     pub const ALL: [CompareMode; 4] = [
         CompareMode::Single,
-        CompareMode::SideBySide,
+        CompareMode::Stacked,
         CompareMode::Wipe,
         CompareMode::Difference,
     ];
@@ -31,7 +31,7 @@ impl CompareMode {
     pub fn label(self) -> &'static str {
         match self {
             CompareMode::Single => "Single",
-            CompareMode::SideBySide => "Side by side",
+            CompareMode::Stacked => "Stacked",
             CompareMode::Wipe => "Wipe",
             CompareMode::Difference => "Difference",
         }
@@ -330,7 +330,7 @@ pub fn pair_rect(state: &CompareDraw, bw: f64, bh: f64) -> Option<(f64, f64, f64
     Some(contain_rect(pair.width as f64, pair.height as f64, bw, bh))
 }
 
-/// Draws the overlay modes; Single and SideBySide use plain pictures.
+/// Draws the overlay modes; Single and Stacked use plain pictures.
 pub fn draw(state: &RefCell<CompareDraw>, cr: &cairo::Context, bw: i32, bh: i32) {
     let (bw, bh) = (f64::from(bw), f64::from(bh));
     cr.set_source_rgb(0.0, 0.0, 0.0);
@@ -375,7 +375,7 @@ pub fn draw(state: &RefCell<CompareDraw>, cr: &cairo::Context, bw: i32, bh: i32)
                 paint_scaled(cr, &s, rect);
             }
         }
-        CompareMode::Single | CompareMode::SideBySide => {}
+        CompareMode::Single | CompareMode::Stacked => {}
     }
 }
 

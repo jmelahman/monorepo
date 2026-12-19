@@ -3,14 +3,14 @@ use crate::protocol::project_boards_for;
 use crate::ui::progress::group_stills_by_caption;
 use crate::ui::progress::BoardProgressStill;
 use crate::ui::progress::{
-    clamp_thumb_zoom, index_after_delete, version_label, zoom_key_step, PendingDelete, ZoomKey,
+    clamp_thumb_zoom, index_after_delete, progress_delete_order, zoom_key_step, ZoomKey,
     DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
 };
 use crate::ui::progress_compare::{self, CompareMode, ComparePair, DiffStyle};
 use crate::ui::{ImageCacheEntry, StudioWindow, TopView, IMAGE_MISSING};
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Which two attachment paths a compare pair is for: (A, B).
@@ -193,6 +193,8 @@ impl StudioWindow {
             p.overlay_area.queue_draw();
             return;
         };
+        p.overlay_preview
+            .set_ratio(f64::from(ta.width()) / f64::from(ta.height()));
         let hit = p.compare_cache.borrow_mut().get(&key);
         {
             let mut draw = p.compare_draw.borrow_mut();
@@ -290,9 +292,25 @@ impl StudioWindow {
         }
         {
             let weak = Rc::downgrade(self);
+            p.select_btn.connect_toggled(move |btn| {
+                let Some(s) = weak.upgrade() else { return };
+                let selection = &s.progress.selection;
+                selection.active.set(btn.is_active());
+                if !btn.is_active() {
+                    selection.selected.borrow_mut().clear();
+                }
+                s.sync_progress_selection();
+            });
+            let weak = Rc::downgrade(self);
+            p.cancel_select_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.cancel_progress_delete();
+                }
+            });
+            let weak = Rc::downgrade(self);
             p.delete_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.ask_delete_progress_still(None);
+                    s.ask_delete_progress_selection();
                 }
             });
             let weak = Rc::downgrade(self);
@@ -425,6 +443,9 @@ impl StudioWindow {
             let weak = Rc::downgrade(self);
             click.connect_released(move |g, _, x, _| {
                 let Some(s) = weak.upgrade() else { return };
+                if s.progress.selection.active.get() {
+                    return;
+                }
                 let Some(w) = g.widget() else { return };
                 let width = f64::from(w.width());
                 if x < width / 3.0 {
@@ -470,15 +491,23 @@ impl StudioWindow {
                 | gdk::ModifierType::ALT_MASK
                 | gdk::ModifierType::SUPER_MASK
                 | gdk::ModifierType::META_MASK;
-            if !in_detail
-                || state.intersects(blocked)
+            if state.intersects(blocked)
                 || s.settings.backdrop.is_visible()
                 || s.brief_editor.backdrop.is_visible()
                 || s.form_modal.is_open()
                 || s.progress.delete_modal.is_open()
                 || s.focus_kind() != crate::shortcuts::FocusKind::Other
-                || s.focus_takes_arrows()
             {
+                return glib::Propagation::Proceed;
+            }
+            if key == gdk::Key::Escape
+                && s.progress.selection.active.get()
+                && s.state.borrow().top_view == TopView::Progress
+            {
+                s.cancel_progress_delete();
+                return glib::Propagation::Stop;
+            }
+            if !in_detail || s.focus_takes_arrows() {
                 return glib::Propagation::Proceed;
             }
             // Escape and Backspace go back to every camera.
@@ -498,13 +527,17 @@ impl StudioWindow {
         self.window.add_controller(keys);
     }
 
-    /// The sidebar's zoom slider and buttons, Ctrl+scroll over the page,
+    /// The preview zoom slider and buttons, Ctrl+scroll over the page,
     /// and + / − (Ctrl+0 to reset) from the keyboard.
     fn wire_progress_zoom(self: &Rc<Self>) {
         let p = &self.progress;
         let saved = self.state.borrow().config.progress_thumb_zoom;
         let start = clamp_thumb_zoom(i32::from(saved.unwrap_or(DEFAULT_THUMB_ZOOM)));
         p.zoom.set(start);
+        for frame in &p.detail_previews {
+            frame.set_zoom(start);
+        }
+        p.overlay_preview.set_zoom(start);
         p.updating_zoom.set(true);
         p.zoom_scale.set_value(f64::from(start));
         p.updating_zoom.set(false);
@@ -604,126 +637,156 @@ impl StudioWindow {
         }
     }
 
-    /// Asks before deleting the version at `idx` of the open camera, or the
-    /// shown version (B while comparing) when `idx` is `None`.
-    pub(super) fn ask_delete_progress_still(self: &Rc<Self>, idx: Option<usize>) {
-        let (key, idx) = {
-            let st = self.state.borrow();
-            (
-                st.progress_selected_camera.clone(),
-                idx.or(st.progress_selected_version),
-            )
-        };
-        if let Some(key) = key {
-            self.ask_delete_camera_still(&key, idx);
-        }
-    }
-
-    pub(super) fn ask_delete_latest_progress_still(self: &Rc<Self>, key: &str) {
-        self.ask_delete_camera_still(key, None);
-    }
-
-    fn ask_delete_camera_still(self: &Rc<Self>, key: &str, idx: Option<usize>) {
-        let stills = self.visible_progress_stills();
-        let Some(group) = group_stills_by_caption(&stills)
-            .into_iter()
-            .find(|g| g.key == key)
-        else {
-            return;
-        };
-        let items = group.items;
-        let idx = idx.unwrap_or_else(|| items.len().saturating_sub(1));
-        let Some(item) = items.get(idx).cloned() else {
-            return;
-        };
-        let name = version_label(&item.still, idx);
+    fn ask_delete_progress_selection(&self) {
         let p = &self.progress;
+        let targets = progress_delete_order(&p.selection.selected.borrow());
+        if targets.is_empty() {
+            return;
+        }
+        let count = targets.len();
+        *p.pending_delete.borrow_mut() = targets;
         p.delete_modal.open(
-            "Delete screenshot",
-            &format!(
-                "Delete {name} of “{}” from ticket {}?",
-                item.still.caption.trim(),
-                item.still.slug
-            ),
-            "The attachment is removed from the ticket (recorded in its history) \
-             and the board's stored copy of the image is deleted. This can't be undone.",
-            "delete screenshot",
+            &format!("Delete {count} screenshots?"),
+            "The selected screenshots will be removed from Progress and their tickets.",
+            "The server’s stored copies will be deleted. This can’t be undone.",
+            &format!("Delete {count}"),
         );
-        let path = attachment_path(item.board_id, &item.still.slug, item.still.index);
-        self.load_image_into_picture(&path, &p.delete_modal.preview, None);
-        *p.pending_delete.borrow_mut() = Some(PendingDelete {
-            camera_key: group.key,
-            item,
-            idx,
-            count: items.len(),
-        });
     }
 
     pub(super) fn cancel_progress_delete(&self) {
-        *self.progress.pending_delete.borrow_mut() = None;
-        self.progress.delete_modal.close();
+        let p = &self.progress;
+        if p.deleting.get() {
+            return;
+        }
+        p.pending_delete.borrow_mut().clear();
+        p.delete_modal.close();
+        p.select_btn.set_active(false);
     }
 
-    /// Deletes the still the open confirm modal is for, then reloads that
-    /// board's stills and keeps the chosen versions on the same stills.
     pub(super) fn confirm_progress_delete(self: &Rc<Self>) {
-        let Some(pending) = self.progress.pending_delete.borrow().clone() else {
+        let p = &self.progress;
+        let targets = p.pending_delete.borrow().clone();
+        if targets.is_empty() || p.deleting.get() {
             return;
-        };
+        }
         let Some(api) = self.state.borrow().api.clone() else {
             return;
         };
-        self.progress.delete_modal.set_busy(true);
+        let groups = group_stills_by_caption(&self.visible_progress_stills());
+        p.deleting.set(true);
+        p.delete_modal.set_busy(true);
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
-        let (board_id, slug, index) = (
-            pending.item.board_id,
-            pending.item.still.slug.clone(),
-            pending.item.still.index,
-        );
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move {
-                    api.delete_attachment(board_id, &slug, index).await?;
-                    // A failed reload still deleted; the next refresh catches up.
-                    Ok::<_, String>(api.board_progress(board_id).await.ok())
+                    let boards = targets
+                        .iter()
+                        .map(|item| item.board_id)
+                        .collect::<HashSet<_>>();
+                    let mut deleted = Vec::new();
+                    let result = async {
+                        let mut current = HashMap::new();
+                        for &board in &boards {
+                            current.insert(board, api.board_progress(board).await?);
+                        }
+                        if targets
+                            .iter()
+                            .any(|item| !current[&item.board_id].contains(&item.still))
+                        {
+                            return Err(
+                                "The screenshots changed. Select them again before deleting."
+                                    .to_string(),
+                            );
+                        }
+                        for item in targets {
+                            api.delete_attachment(
+                                item.board_id,
+                                &item.still.slug,
+                                item.still.index,
+                            )
+                            .await?;
+                            deleted.push(item);
+                        }
+                        Ok(())
+                    }
+                    .await;
+                    let mut updated = HashMap::new();
+                    for board in boards {
+                        if let Ok(stills) = api.board_progress(board).await {
+                            updated.insert(board, stills);
+                        }
+                    }
+                    (deleted, updated, result)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            let stills = match res {
-                Ok(Ok(stills)) => stills,
-                Ok(Err(err)) => return s.progress.delete_modal.show_error(&err),
-                Err(err) => return s.progress.delete_modal.show_error(&err.to_string()),
+            let p = &s.progress;
+            p.deleting.set(false);
+            p.pending_delete.borrow_mut().clear();
+            let (deleted, updated, result) = match res {
+                Ok(outcome) => outcome,
+                Err(err) => (Vec::new(), HashMap::new(), Err(err.to_string())),
             };
-            s.forget_attachments_from(board_id, &pending.item.still.slug, index);
-            {
-                let mut st = s.state.borrow_mut();
-                if let Some(stills) = stills {
-                    st.progress_by_board.insert(board_id, stills);
-                }
-                let left = pending.count - 1;
-                if st.progress_selected_camera.as_ref() == Some(&pending.camera_key) {
-                    st.progress_selected_version =
-                        index_after_delete(st.progress_selected_version, pending.idx, left);
-                    let a = s.progress.compare_a.get();
-                    s.progress
-                        .compare_a
-                        .set(index_after_delete(a, pending.idx, left));
-                }
-                let mut last = s.progress.last_camera.borrow_mut();
-                if let Some((key, version, a)) = last.as_mut() {
-                    if *key == pending.camera_key {
-                        if let Some(next) = index_after_delete(Some(*version), pending.idx, left) {
-                            *version = next;
-                            *a = index_after_delete(*a, pending.idx, left);
-                        } else {
-                            *last = None;
+            for item in &deleted {
+                s.forget_attachments_from(item.board_id, &item.still.slug, item.still.index);
+            }
+            let deleted_keys = deleted.iter().collect::<HashSet<_>>();
+            let adjust = |key: &str, mut version: Option<usize>| {
+                if let Some(group) = groups.iter().find(|g| g.key == key) {
+                    let mut length = group.items.len();
+                    for (idx, item) in group.items.iter().enumerate().rev() {
+                        if deleted_keys.contains(item) {
+                            length -= 1;
+                            version = index_after_delete(version, idx, length);
                         }
                     }
                 }
+                version
+            };
+            {
+                let mut st = s.state.borrow_mut();
+                // If a read failed after a successful delete, don't leave
+                // stale targets behind with indices that now name other stills.
+                for item in &deleted {
+                    if let Some(stills) = st.progress_by_board.get_mut(&item.board_id) {
+                        stills.retain_mut(|still| {
+                            if still.slug != item.still.slug {
+                                return true;
+                            }
+                            if still.index == item.still.index {
+                                return false;
+                            }
+                            if still.index > item.still.index {
+                                still.index -= 1;
+                            }
+                            true
+                        });
+                    }
+                }
+                st.progress_by_board.extend(updated);
+                if let Some(key) = st.progress_selected_camera.as_deref() {
+                    p.compare_a.set(adjust(key, p.compare_a.get()));
+                    st.progress_selected_version = adjust(key, st.progress_selected_version);
+                }
+                let mut last = p.last_camera.borrow_mut();
+                if let Some((key, version, a)) = last.as_mut() {
+                    *a = adjust(key, *a);
+                    if let Some(next) = adjust(key, Some(*version)) {
+                        *version = next;
+                    } else {
+                        *last = None;
+                    }
+                }
             }
-            s.cancel_progress_delete();
+            p.select_btn.set_active(false);
             s.render_progress_page();
+            if let Err(err) = result {
+                p.delete_modal.show_error(&err);
+                p.delete_modal.confirm_btn.set_sensitive(false);
+            } else {
+                s.cancel_progress_delete();
+            }
         });
     }
 

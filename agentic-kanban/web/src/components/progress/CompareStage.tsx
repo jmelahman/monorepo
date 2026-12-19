@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pairDiff, type CompareMode, type DiffStyle, type PairDiff } from "../progressCompare";
+import { StillCheckbox } from "./Selection";
 import { type BoardProgressStill, stillUrl } from "./helpers";
 
 function Tag({ children, className = "" }: { children: React.ReactNode; className?: string }) {
@@ -53,25 +54,23 @@ export function CompareStage({
     onWipe(Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * 1000) / 10);
   };
 
-  if (mode === "side") {
+  if (mode === "stacked") {
     return (
-      <div className="grid min-w-0 max-w-[1200px] flex-1 grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 gap-2.5">
         {(
           [
             [a, aName, "A"],
             [b, bName, "B"],
           ] as const
         ).map(([item, name, tag]) => (
-          <div
-            key={tag}
-            className="relative aspect-video min-w-0 overflow-hidden border border-border bg-bg"
-          >
+          <div key={tag} className="relative aspect-video min-w-0 overflow-hidden bg-bg">
             <img
               src={stillUrl(item)}
               alt={`${item.still.caption} (${tag}: ${name})`}
               onError={() => onBroken(item)}
               className="h-full w-full object-contain"
             />
+            <StillCheckbox item={item} version={`${tag}: ${name}`} />
             <Tag className="left-2">
               {tag} · {name}
             </Tag>
@@ -81,8 +80,13 @@ export function CompareStage({
     );
   }
 
-  const box =
-    "relative min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-black";
+  const checkboxes = (
+    <div className="absolute bottom-2 left-2 z-10 flex gap-2">
+      <StillCheckbox item={a} version={`A: ${aName}`} inline />
+      <StillCheckbox item={b} version={`B: ${bName}`} inline />
+    </div>
+  );
+  const box = "relative w-full overflow-hidden bg-black";
   if (mode === "wipe") {
     return (
       <div
@@ -122,6 +126,7 @@ export function CompareStage({
             ⇔
           </div>
         </div>
+        {checkboxes}
         <Tag className="left-2">A · {aName}</Tag>
         <Tag className="right-2">B · {bName}</Tag>
       </div>
@@ -147,6 +152,7 @@ export function CompareStage({
           className="absolute inset-0 h-full w-full object-fill [filter:grayscale(1)_brightness(0.35)]"
         />
       )}
+      {checkboxes}
       <DiffCanvas urlA={urlA} urlB={urlB} style={diffStyle} gain={gain} />
       <Tag className="left-2">
         |{aName} − {bName}|{diffStyle === "tint" ? " over B" : ""}

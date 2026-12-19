@@ -5,7 +5,9 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::super::{still_box, PairCache, ProgressWidgets, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS};
+use super::super::layout::PreviewFrame;
+use super::super::selection::Selection;
+use super::super::{PairCache, ProgressWidgets, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS};
 use super::{
     build_empty_state, compare_tag, labeled_scale, screen_header, scroll_page, segmented,
     version_dropdown,
@@ -21,7 +23,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .css_classes(["pane-progress"])
         .build();
 
-    // Overview: every camera's before|after pair at once.
+    // Overview: every camera's stacked pair at once.
     let grid_content = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(16)
@@ -47,7 +49,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .selection_mode(gtk4::SelectionMode::None)
         .homogeneous(true)
         .min_children_per_line(1)
-        .max_children_per_line(12)
+        .max_children_per_line(1)
         .column_spacing(16)
         .row_spacing(16)
         .valign(gtk4::Align::Start)
@@ -86,9 +88,16 @@ pub fn build_progress_page() -> ProgressWidgets {
         .hexpand(true)
         .build();
 
-    let stage = still_box(720, 405);
-    stage.root.set_xalign(0.0);
-    let stage_picture = stage.picture.clone();
+    let (stage, stage_overlay, stage_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
+
+    let check_slot = || {
+        gtk4::Box::builder()
+            .halign(gtk4::Align::End)
+            .valign(gtk4::Align::Start)
+            .build()
+    };
+    let stage_check = check_slot();
+    stage_overlay.add_overlay(&stage_check);
 
     let stage_empty_label = gtk4::Label::builder()
         .label("Loading still…")
@@ -105,33 +114,34 @@ pub fn build_progress_page() -> ProgressWidgets {
         .xalign(0.0)
         .build();
 
-    stage.overlay.add_overlay(&stage_empty_label);
-    stage.overlay.add_overlay(&stage_badge);
-    stage.overlay.set_tooltip_text(Some(
+    stage_overlay.add_overlay(&stage_empty_label);
+    stage_overlay.add_overlay(&stage_badge);
+    stage_overlay.set_tooltip_text(Some(
         "Click the left or right side for the previous or next version (or ← →)",
     ));
-    let stage_overlay = stage.overlay.clone();
 
-    // Side by side: A and B each letterboxed in their own box.
+    // Stacked: A and B each letterboxed in their own box.
     let side_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
+        .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
-        .homogeneous(true)
         .hexpand(true)
         .build();
-    let side_a = still_box(440, 248);
-    let side_b = still_box(440, 248);
+    let (side_a, side_a_overlay, side_a_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
+    let (side_b, side_b_overlay, side_b_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
     let side_a_tag = compare_tag(gtk4::Align::Start);
     let side_b_tag = compare_tag(gtk4::Align::Start);
-    side_a.overlay.add_overlay(&side_a_tag);
-    side_b.overlay.add_overlay(&side_b_tag);
-    side_row.append(&side_a.root);
-    side_row.append(&side_b.root);
+    side_a_overlay.add_overlay(&side_a_tag);
+    side_b_overlay.add_overlay(&side_b_tag);
+    let side_a_check = check_slot();
+    let side_b_check = check_slot();
+    side_a_overlay.add_overlay(&side_a_check);
+    side_b_overlay.add_overlay(&side_b_check);
+    side_row.append(&side_a);
+    side_row.append(&side_b);
 
     // Wipe and Difference: one box, drawn with cairo from the computed pair.
-    let overlay_box = still_box(720, 405);
-    overlay_box.root.set_xalign(0.0);
-    overlay_box.picture.set_visible(false);
+    let (overlay_preview, overlay_box, overlay_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
+    overlay_picture.set_visible(false);
     let overlay_area = gtk4::DrawingArea::builder()
         .hexpand(true)
         .vexpand(true)
@@ -149,6 +159,17 @@ pub fn build_progress_page() -> ProgressWidgets {
         .build();
     let overlay_a_tag = compare_tag(gtk4::Align::Start);
     let overlay_b_tag = compare_tag(gtk4::Align::End);
+    let overlay_checks = gtk4::Box::builder()
+        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::End)
+        .margin_start(4)
+        .margin_bottom(4)
+        .build();
+    let overlay_a_check = check_slot();
+    let overlay_b_check = check_slot();
+    overlay_checks.append(&overlay_a_check);
+    overlay_checks.append(&overlay_b_check);
+    overlay_box.add_overlay(&overlay_checks);
     let overlay_info = gtk4::Label::builder()
         .css_classes(["progress-compare-tag", "mono"])
         .halign(gtk4::Align::End)
@@ -156,11 +177,11 @@ pub fn build_progress_page() -> ProgressWidgets {
         .margin_end(8)
         .margin_bottom(8)
         .build();
-    overlay_box.overlay.add_overlay(&overlay_area);
-    overlay_box.overlay.add_overlay(&overlay_status);
-    overlay_box.overlay.add_overlay(&overlay_a_tag);
-    overlay_box.overlay.add_overlay(&overlay_b_tag);
-    overlay_box.overlay.add_overlay(&overlay_info);
+    overlay_box.add_overlay(&overlay_area);
+    overlay_box.add_overlay(&overlay_status);
+    overlay_box.add_overlay(&overlay_a_tag);
+    overlay_box.add_overlay(&overlay_b_tag);
+    overlay_box.add_overlay(&overlay_info);
     for tag in [&overlay_a_tag, &overlay_b_tag, &overlay_info] {
         tag.set_can_target(false);
     }
@@ -172,9 +193,9 @@ pub fn build_progress_page() -> ProgressWidgets {
         .vhomogeneous(false)
         .hexpand(true)
         .build();
-    stage_stack.add_named(&stage.root, Some("single"));
-    stage_stack.add_named(&side_row, Some("side"));
-    stage_stack.add_named(&overlay_box.root, Some("overlay"));
+    stage_stack.add_named(&stage, Some("single"));
+    stage_stack.add_named(&side_row, Some("stacked"));
+    stage_stack.add_named(&overlay_preview, Some("overlay"));
 
     let meta_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -228,20 +249,11 @@ pub fn build_progress_page() -> ProgressWidgets {
         .build();
     nav_row.append(&prev_btn);
     nav_row.append(&next_btn);
-    let delete_btn = gtk4::Button::builder()
-        .label("Delete still")
-        .css_classes(["studio-btn", "studio-btn-danger-outline"])
-        .halign(gtk4::Align::Start)
-        .margin_top(4)
-        .tooltip_text("Remove this screenshot from its ticket")
-        .build();
-
     meta_col.append(&meta_version_label);
     meta_col.append(&meta_title_label);
     meta_col.append(&meta_date_label);
     meta_col.append(&meta_slug_label);
     meta_col.append(&nav_row);
-    meta_col.append(&delete_btn);
     let hint_label = gtk4::Label::builder()
         .label("")
         .css_classes(["mono", "text-dim", "progress-hint"])
@@ -406,8 +418,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         b.update_property(&[gtk4::accessible::Property::Label(name)]);
         b
     };
-    let zoom_out_btn = zoom_btn("−", "Smaller thumbnails (−)", "Smaller thumbnails");
-    let zoom_in_btn = zoom_btn("+", "Larger thumbnails (+)", "Larger thumbnails");
+    let zoom_out_btn = zoom_btn("−", "Smaller previews (−)", "Smaller previews");
+    let zoom_in_btn = zoom_btn("+", "Larger previews (+)", "Larger previews");
     let zoom_scale = gtk4::Scale::with_range(
         gtk4::Orientation::Horizontal,
         0.0,
@@ -416,19 +428,42 @@ pub fn build_progress_page() -> ProgressWidgets {
     );
     zoom_scale.set_draw_value(false);
     zoom_scale.set_round_digits(0);
-    zoom_scale.set_hexpand(true);
+    zoom_scale.set_width_request(112);
     for step in 0..THUMB_ZOOM_STEPS {
         zoom_scale.add_mark(f64::from(step), gtk4::PositionType::Bottom, None);
     }
     zoom_scale.set_value(f64::from(DEFAULT_THUMB_ZOOM));
-    zoom_scale.set_tooltip_text(Some("Thumbnail size (Ctrl+scroll, + / −, Ctrl+0 resets)"));
-    zoom_scale.update_property(&[gtk4::accessible::Property::Label("Thumbnail size")]);
+    zoom_scale.set_tooltip_text(Some("Preview scale (Ctrl+scroll, + / −, Ctrl+0 resets)"));
+    zoom_scale.update_property(&[gtk4::accessible::Property::Label("Preview scale")]);
+    zoom_row.append(
+        &gtk4::Label::builder()
+            .label("Preview scale")
+            .css_classes(["mono", "text-dim"])
+            .build(),
+    );
     zoom_row.append(&zoom_out_btn);
     zoom_row.append(&zoom_scale);
     zoom_row.append(&zoom_in_btn);
+    zoom_row.append(&gtk4::Box::builder().hexpand(true).build());
+    let select_btn = gtk4::ToggleButton::builder()
+        .label("Select")
+        .css_classes(["studio-btn"])
+        .build();
+    let cancel_select_btn = gtk4::Button::builder()
+        .label("Cancel")
+        .css_classes(["studio-btn"])
+        .visible(false)
+        .build();
+    let delete_btn = gtk4::Button::builder()
+        .label("Delete 0")
+        .css_classes(["studio-btn", "studio-btn-danger-outline"])
+        .visible(false)
+        .build();
+    zoom_row.append(&select_btn);
+    zoom_row.append(&cancel_select_btn);
+    zoom_row.append(&delete_btn);
     sidebar.append(&sidebar_header);
     sidebar.append(&list_scroll);
-    sidebar.append(&zoom_row);
 
     let view_stack = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::None)
@@ -447,7 +482,13 @@ pub fn build_progress_page() -> ProgressWidgets {
         .vexpand(true)
         .build();
     split.append(&sidebar);
-    split.append(&view_stack);
+    let preview_pane = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    preview_pane.append(&zoom_row);
+    preview_pane.append(&view_stack);
+    split.append(&preview_pane);
 
     root.add_named(&build_empty_state(), Some("empty"));
     root.add_named(&split, Some("content"));
@@ -471,9 +512,18 @@ pub fn build_progress_page() -> ProgressWidgets {
         meta_slug_label,
         prev_btn,
         next_btn,
+        select_btn,
+        cancel_select_btn,
         delete_btn,
+        selection: Selection::default(),
+        deleting: Cell::new(false),
+        stage_check,
+        side_a_check,
+        side_b_check,
+        overlay_a_check,
+        overlay_b_check,
         delete_modal: build_confirm_modal(),
-        pending_delete: RefCell::new(None),
+        pending_delete: RefCell::default(),
         scrubber_row,
         scrubber,
         scrubber_count_label,
@@ -484,9 +534,9 @@ pub fn build_progress_page() -> ProgressWidgets {
         zoom_out_btn,
         zoom_in_btn,
         updating_zoom: Cell::new(false),
-        list_scroll,
-        sidebar_tiles: RefCell::new(Vec::new()),
-        pair_sizers: RefCell::new(Vec::new()),
+        grid_previews: RefCell::new(Vec::new()),
+        detail_previews: [stage, side_a, side_b],
+        overlay_preview,
         mode_row,
         mode_btns,
         compare_controls,
@@ -503,8 +553,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         wipe_scale,
         stage_stack,
         stage_overlay,
-        side_a_picture: side_a.picture,
-        side_b_picture: side_b.picture,
+        side_a_picture,
+        side_b_picture,
         side_a_tag,
         side_b_tag,
         overlay_area,

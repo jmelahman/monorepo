@@ -2,12 +2,21 @@ import { describe, expect, test } from "bun:test";
 import {
   clampZoom,
   indexAfterDelete,
+  indexAfterDeletes,
+  progressDeleteOrder,
+  stillKey,
   isBackKey,
   progressKeyStep,
   THUMB_ZOOM_STEPS,
   zoomKeyStep,
-} from "@/components/ProgressView";
-import { absDiff, clampIndex, DIFF_MAX_PIXELS, diffSize } from "@/components/progressCompare";
+} from "@/components/progress/helpers";
+import {
+  absDiff,
+  clampIndex,
+  DIFF_MAX_PIXELS,
+  diffSize,
+  previewWidthPercent,
+} from "@/components/progressCompare";
 
 function key(
   k: string,
@@ -74,7 +83,15 @@ describe("Progress compare", () => {
   });
 });
 
-describe("thumbnail zoom", () => {
+describe("preview zoom", () => {
+  test("five equal steps end at the full preview width", () => {
+    expect(
+      Array.from({ length: THUMB_ZOOM_STEPS }, (_, step) => previewWidthPercent(step)),
+    ).toEqual([40, 55, 70, 85, 100]);
+    expect(previewWidthPercent(-1)).toBe(40);
+    expect(previewWidthPercent(100)).toBe(100);
+  });
+
   const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
     key: k,
     altKey: false,
@@ -98,4 +115,18 @@ describe("thumbnail zoom", () => {
     expect(zoomKeyStep(key("-", { metaKey: true }))).toBe(0);
     expect(zoomKeyStep(key("a"))).toBe(0);
   });
+});
+
+test("bulk deletion deduplicates by attachment and orders the highest indices first", () => {
+  const stills = [0, 2, 4, 5].map((index) => ({
+    boardId: 1,
+    still: { slug: "a", title: "A", caption: "Shot", index, added: "", group: `v${index}` },
+  }));
+  const [first, second, third, last] = stills;
+  expect(progressDeleteOrder([first, third, first])).toEqual([third, first]);
+  const deleted = new Set([first, third].map(stillKey));
+  expect(indexAfterDeletes(1, stills, deleted)).toBe(0);
+  expect(indexAfterDeletes(3, stills, deleted)).toBe(1);
+  expect(indexAfterDeletes(2, stills, deleted)).toBe(1);
+  expect(indexAfterDeletes(1, [second, last], deleted)).toBe(1);
 });

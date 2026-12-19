@@ -6,8 +6,8 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::layout::{sidebar_row_orientation, still_box};
-use super::model::PendingDelete;
+use super::layout::PreviewFrame;
+use super::{selection::Selection, BoardProgressStill};
 
 pub struct ProgressWidgets {
     pub root: gtk4::Stack,
@@ -32,26 +32,32 @@ pub struct ProgressWidgets {
     pub meta_slug_label: gtk4::Label,
     pub prev_btn: gtk4::Button,
     pub next_btn: gtk4::Button,
-    /// Deletes the shown still (B while comparing), after confirming.
+    pub select_btn: gtk4::ToggleButton,
+    pub cancel_select_btn: gtk4::Button,
     pub delete_btn: gtk4::Button,
     pub delete_modal: ConfirmModal,
-    pub pending_delete: RefCell<Option<PendingDelete>>,
+    pub pending_delete: RefCell<Vec<BoardProgressStill>>,
+    pub deleting: Cell<bool>,
+    pub selection: Selection,
+    pub(super) stage_check: gtk4::Box,
+    pub(super) side_a_check: gtk4::Box,
+    pub(super) side_b_check: gtk4::Box,
+    pub(super) overlay_a_check: gtk4::Box,
+    pub(super) overlay_b_check: gtk4::Box,
     pub scrubber_row: gtk4::Box,
     pub scrubber: gtk4::Scale,
     pub scrubber_count_label: gtk4::Label,
     pub thumbs_scroll: gtk4::ScrolledWindow,
     pub thumbs_box: gtk4::Box,
-    // Thumbnail zoom.
+    // Preview zoom.
     pub zoom: Cell<u8>,
     pub zoom_scale: gtk4::Scale,
     pub zoom_out_btn: gtk4::Button,
     pub zoom_in_btn: gtk4::Button,
     pub(crate) updating_zoom: Cell<bool>,
-    pub list_scroll: gtk4::ScrolledWindow,
-    /// Each sidebar row's box and its tile's sizer, to resize in place.
-    pub(super) sidebar_tiles: RefCell<Vec<(gtk4::Box, gtk4::Box)>>,
-    /// Each grid still’s sizer, to reflow the grid without reloading images.
-    pub(super) pair_sizers: RefCell<Vec<gtk4::Box>>,
+    pub(super) grid_previews: RefCell<Vec<PreviewFrame>>,
+    pub(crate) detail_previews: [PreviewFrame; 3],
+    pub(crate) overlay_preview: PreviewFrame,
     // Compare mode.
     pub mode_row: gtk4::Box,
     pub mode_btns: Vec<(CompareMode, gtk4::ToggleButton)>,
@@ -93,56 +99,36 @@ pub struct ProgressWidgets {
 /// One side of a pair card: a 16:9 still box with a BEFORE/AFTER tag.
 pub(super) fn pair_side(
     tag: &str,
-    item: Option<&ProgressThumbKey>,
-    size: (i32, i32),
-) -> (gtk4::Box, Option<gtk4::Picture>, gtk4::Box) {
+    item: &ProgressThumbKey,
+    zoom: u8,
+) -> (gtk4::Box, gtk4::Picture, PreviewFrame, gtk4::Overlay) {
     let side = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(6)
         .hexpand(true)
         .build();
-    let caption = match item {
-        Some(k) => format!("{tag} · {}", k.version),
-        None => tag.to_string(),
-    };
     let tag_label = gtk4::Label::builder()
-        .label(&caption)
+        .label(format!("{tag} · {}", item.version))
         .css_classes(["mono", "progress-pair-tag"])
         .halign(gtk4::Align::Start)
         .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
-    let still = still_box(size.0, size.1);
-    let picture = match item {
-        Some(_) => Some(still.picture.clone()),
-        None => {
-            still.picture.set_visible(false);
-            let none = gtk4::Label::builder()
-                .label("only one version")
-                .css_classes(["mono", "text-dim"])
-                .halign(gtk4::Align::Center)
-                .valign(gtk4::Align::Center)
-                .build();
-            still.overlay.add_overlay(&none);
-            None
-        }
-    };
+    let (frame, overlay, picture) = PreviewFrame::new(zoom);
     side.append(&tag_label);
-    side.append(&still.root);
-    (side, picture, still.sizer)
+    side.append(&frame);
+    (side, picture, frame, overlay)
 }
 
 /// One sidebar row: a thumbnail-sized tile, then a title over a count.
-/// Returns the button and the box laying out tile and text.
 pub(super) fn sidebar_row(
     tile: &impl IsA<gtk4::Widget>,
     title: &str,
     count: &str,
     selected: bool,
-    zoom: u8,
-) -> (gtk4::Button, gtk4::Box) {
+) -> gtk4::Button {
     let row = gtk4::Box::builder()
-        .orientation(sidebar_row_orientation(zoom))
+        .orientation(gtk4::Orientation::Horizontal)
         .spacing(10)
         .build();
     let text = gtk4::Box::builder()
@@ -170,13 +156,12 @@ pub(super) fn sidebar_row(
     );
     row.append(tile);
     row.append(&text);
-    let btn = gtk4::Button::builder()
+    gtk4::Button::builder()
         .child(&row)
         .css_classes(if selected {
             vec!["research-item", "research-item-selected"]
         } else {
             vec!["research-item"]
         })
-        .build();
-    (btn, row)
+        .build()
 }

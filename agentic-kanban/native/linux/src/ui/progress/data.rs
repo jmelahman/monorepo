@@ -2,7 +2,7 @@ use crate::api::ProgressStill;
 use std::collections::HashMap;
 
 /// A progress still paired with the board it belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BoardProgressStill {
     pub board_id: i64,
     pub still: ProgressStill,

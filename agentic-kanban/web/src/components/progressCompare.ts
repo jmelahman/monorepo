@@ -1,16 +1,24 @@
+import { clampZoom } from "./progress/helpers";
+
 // Compare-mode helpers for the Progress view: picking the A/B pair and
 // computing a per-pixel difference between two stills. The pixel work runs in
 // progressDiff.worker.ts so a pair of 4K stills never blocks the UI; the pure
 // parts live here so unit tests can cover them.
 
-export type CompareMode = "single" | "side" | "wipe" | "diff";
+export type CompareMode = "single" | "stacked" | "wipe" | "diff";
 
 export const COMPARE_MODES: { mode: CompareMode; label: string }[] = [
   { mode: "single", label: "Single" },
-  { mode: "side", label: "Side by side" },
+  { mode: "stacked", label: "Stacked" },
   { mode: "wipe", label: "Wipe" },
   { mode: "diff", label: "Difference" },
 ];
+
+// Width relative to the preview column, shared by the overview and detail.
+// See REGRESSIONS.md: "Progress scale changes only the preview images".
+export function previewWidthPercent(step: number): number {
+  return 40 + 15 * clampZoom(step);
+}
 
 export type DiffStyle = "abs" | "tint";
 

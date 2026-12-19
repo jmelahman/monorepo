@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { TrashIcon } from "@/icons";
-import { type BoardProgressStill, FILM_THUMB_W, stillKey, stillUrl, versionLabel } from "./helpers";
+import { StillCheckbox } from "./Selection";
+import { type BoardProgressStill, stillKey, stillUrl, versionLabel } from "./helpers";
 
 export function VersionPicker({
   label,
@@ -64,17 +64,13 @@ export function Filmstrip({
   current,
   compareA,
   onSelect,
-  onDelete,
   onBroken,
-  zoom,
 }: {
   items: BoardProgressStill[];
   current: number;
   compareA: number | null;
   onSelect: (idx: number, shift: boolean) => void;
-  onDelete: (idx: number) => void;
   onBroken: (item: BoardProgressStill) => void;
-  zoom: number;
 }) {
   const currentRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -97,8 +93,7 @@ export function Filmstrip({
               onClick={(e) => onSelect(idx, e.shiftKey)}
               title={`${vName} — ${item.still.title}`}
               aria-current={isCur ? "true" : undefined}
-              style={{ width: FILM_THUMB_W[zoom] ?? 176 }}
-              className={`relative border bg-transparent p-0 text-left ${
+              className={`relative w-44 border bg-transparent p-0 text-left ${
                 isCur
                   ? "border-fg text-fg"
                   : isA
@@ -130,15 +125,7 @@ export function Filmstrip({
                 </span>
               )}
             </button>
-            <button
-              type="button"
-              aria-label={`Delete ${vName}`}
-              title={`Delete ${vName}`}
-              onClick={() => onDelete(idx)}
-              className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center border border-border-strong bg-black/70 text-fg-soft opacity-0 transition-opacity group-hover:opacity-100 hover:border-danger hover:text-danger focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-            >
-              <TrashIcon size={12} />
-            </button>
+            <StillCheckbox item={item} version={vName} />
           </li>
         );
       })}

@@ -67,6 +67,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  createFileTicket: (boardId: number, title: string) =>
+    request<{ slug: string }>(`/api/boards/${boardId}/files`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
+  attachStill: (boardId: number, slug: string, path: string, caption: string, group: string) =>
+    request<unknown>(`/api/boards/${boardId}/files/${slug}/attach`, {
+      method: "POST",
+      body: JSON.stringify({ path, caption, group }),
+    }),
+  progress: (boardId: number) =>
+    request<{ caption: string; group: string; index: number }[]>(`/api/boards/${boardId}/progress`),
   ensureSession: (ticketId: number) =>
     request<Session>(`/api/tickets/${ticketId}/session`, { method: "POST" }),
   startSession: (id: number) => request<Session>(`/api/sessions/${id}/start`, { method: "POST" }),
