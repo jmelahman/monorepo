@@ -1,0 +1,196 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/harness"
+)
+
+// runTicket gives a ticket to a worker: POST /api/boards/{id}/run. It makes
+// and starts the ticket's session if needed, sets its harness and model when
+// asked for, then starts its agent on the prompt, or types the prompt into
+// the agent if it's already running. The board's director.max_sessions caps
+// the agents running at once and director.harness_limits those running each
+// harness.
+func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	req, err := decodeBody[runTicketReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		h.httpError(w, errors.New("non-empty prompt is required"), http.StatusBadRequest)
+		return
+	}
+	if err := validateRunTicketRequest(&req); err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if h.paused() {
+		h.httpError(w, director.ErrPaused, http.StatusConflict)
+		return
+	}
+	b, err := h.store.GetBoard(ctx, pathID(r))
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	if err := h.directorMay(r, b.ID, board.ActWorkers); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	limits := h.directorLimits(ctx, b.ID)
+	if err := applyWorkerHarness(&req, limits); err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	t, err := h.findTicket(ctx, b.ID, req.Ticket)
+	if err != nil {
+		h.httpError(w, err, 404)
+		return
+	}
+	if h.refuseAgentRunOnUntriaged(w, r, t.ID) {
+		return
+	}
+	h.budget.Lock()
+	defer h.budget.Unlock()
+	sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	want := req.Harness
+	var running []string
+	for _, s := range sessions {
+		if s.TicketID == t.ID {
+			if want == "" {
+				want = harness.ForSession(s.Harness, b.RepoPath).ID
+			}
+			continue
+		}
+		if id, ok := h.sessions.AgentHarness(s.ID); ok {
+			running = append(running, id)
+		}
+	}
+	if want == "" {
+		want = harness.Resolve(b.RepoPath).ID
+	}
+	if req.Model != "" && !harness.Get(want).SupportsModel() {
+		h.httpError(w, fmt.Errorf("harness %s does not support --model; model overrides are only available on harnesses with a model flag, such as codex", want), 400)
+		return
+	}
+	if err := checkWorkerBudget(limits, running, want); err != nil {
+		h.httpError(w, err, http.StatusTooManyRequests)
+		return
+	}
+	sess, err := h.sessions.Ensure(ctx, b, t)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	if req.Harness != "" {
+		if sess, err = h.setSessionHarness(ctx, sess, req.Harness); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
+	}
+	if req.Model != "" {
+		if sess, err = h.setSessionModel(ctx, sess, req.Model); err != nil {
+			h.httpError(w, err, 500)
+			return
+		}
+	}
+	if sess, err = h.sessions.Start(ctx, sess.ID); err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	h.publishSessionUpdated(ctx, sess.ID)
+	h.autoMoveToDoing(ctx, t.ID, doingFromAnyOpen)
+	dispatchedAt := time.Now().UTC().Truncate(time.Second)
+	resp := runTicketResp{Session: sess}
+	if active, running := h.sessions.AgentHarness(sess.ID); running {
+		want = active
+		err = h.sessions.SendAgent(sess.ID, req.Prompt)
+	} else {
+		var harnessID string
+		var cmd []string
+		harnessID, cmd, err = h.agentCommand(ctx, sess)
+		if err == nil {
+			want = harnessID
+			// On the command line when the harness takes it there, else typed
+			// in once the agent is ready (SendAgent waits for its ReadyMarker).
+			var inArgv bool
+			cmd, inArgv = harness.Get(harnessID).CommandWithPrompt(cmd, req.Prompt)
+			resp.Started, err = h.sessions.StartAgent(ctx, sess, harnessID, cmd, sess.WorkspaceDir())
+			// Started false: another request started the agent first, without it.
+			if err == nil && (!inArgv || !resp.Started) {
+				err = h.sessions.SendAgent(sess.ID, req.Prompt)
+			}
+		}
+	}
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	h.recordWorkerDispatch(b, t, want, dispatchedAt)
+	h.director.RecordWorkerStart(b.ID, time.Now())
+	writeJSON(w, 200, resp)
+}
+
+// applyWorkerHarness validates a run's requested harness against the
+// board's fixed director.worker_harness, if any, and adopts it.
+func applyWorkerHarness(req *runTicketReq, limits board.Director) error {
+	fixed := limits.WorkerHarness
+	if fixed == "" {
+		return nil
+	}
+	if req.Harness != "" && req.Harness != fixed {
+		return fmt.Errorf("workers on this board run %s (director.worker_harness in board.json), not %s", fixed, req.Harness)
+	}
+	req.Harness = fixed
+	return nil
+}
+
+// checkWorkerBudget says whether one more worker running harness want fits
+// the board's limits, given the harnesses of the other workers whose agents
+// are running now. Sessions whose agent has exited aren't in running.
+func checkWorkerBudget(limits board.Director, running []string, want string) error {
+	if len(running) >= limits.MaxSessions {
+		return fmt.Errorf("%d workers are running, the board's limit (director.max_sessions in board.json): wait for one to finish or stop one", len(running))
+	}
+	limit, ok := limits.HarnessLimit(want)
+	if !ok {
+		return nil
+	}
+	n := 0
+	for _, id := range running {
+		if id == want {
+			n++
+		}
+	}
+	if n >= limit {
+		return fmt.Errorf("%d %s workers are running, the board's limit for %s (director.harness_limits in board.json): wait for one to finish, stop one, or pick another harness", n, want, want)
+	}
+	return nil
+}
+
+func validateRunTicketRequest(req *runTicketReq) error {
+	req.Harness = strings.TrimSpace(req.Harness)
+	req.Model = strings.TrimSpace(req.Model)
+	if req.Model != "" {
+		if err := validateSessionModel(req.Model); err != nil {
+			return err
+		}
+	}
+	if req.Harness != "" && !harness.IsKnown(req.Harness) {
+		return fmt.Errorf("unknown harness %q", req.Harness)
+	}
+	return nil
+}
