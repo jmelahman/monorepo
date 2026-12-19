@@ -693,7 +693,8 @@ function DiffCanvas({
     canvas
       .getContext("2d")
       ?.putImageData(new ImageData(ready.data, ready.width, ready.height), 0, 0);
-  }, [ready]);
+    // Switching style mounts a fresh canvas, which must be painted again.
+  }, [ready, style]);
 
   const current = state.key === key ? state : { key, status: "loading" as const };
   // Amplifying and tinting are CSS filters on the cached diff, so dragging
@@ -713,7 +714,7 @@ function DiffCanvas({
           <canvas
             ref={canvasRef}
             aria-label="Changed pixels tinted over B"
-            className="absolute inset-0 h-full w-full"
+            className="absolute inset-0 h-full w-full bg-black"
             style={{ filter: `grayscale(1) brightness(${gain * 1.5})` }}
           />
           <div className="absolute inset-0 bg-[#ff2bd6] mix-blend-multiply" />
