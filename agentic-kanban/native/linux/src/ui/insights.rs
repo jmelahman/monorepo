@@ -918,8 +918,7 @@ impl StudioWindow {
         metric_row(
             &body,
             "Tokens per landed ticket",
-            &g.tokens_per_landed_ticket
-                .map_or_else(|| "—".into(), |n| format!("{n:.1}")),
+            &format_tokens_per_landed_ticket(g.tokens_per_landed_ticket),
             Some(&format!("{}/{} with usage", g.token_tickets, g.sample_size)),
         );
 
@@ -986,6 +985,25 @@ fn join_models(models: &[String]) -> String {
 
 fn model_duration(seconds: Option<f64>) -> String {
     seconds.map_or_else(|| "—".into(), format_human_duration)
+}
+
+fn format_tokens_per_landed_ticket(value: Option<f64>) -> String {
+    let Some(value) = value else {
+        return "—".into();
+    };
+    let rounded = value.round() as i64;
+    let digits = rounded.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    if rounded < 0 {
+        out.push('-');
+    }
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn distribution_text(d: &ModelDistribution, render: fn(f64) -> String) -> String {
@@ -1428,6 +1446,18 @@ fn build_reliability_section(resp: &InsightsResponse) -> gtk4::Box {
 mod tests {
     use super::*;
     use crate::api::InsightsResponse;
+
+    #[test]
+    fn tokens_per_landed_ticket_is_rounded_with_thousands_separators() {
+        assert_eq!(format_tokens_per_landed_ticket(None), "—");
+        assert_eq!(format_tokens_per_landed_ticket(Some(40_000.0)), "40,000");
+        assert_eq!(format_tokens_per_landed_ticket(Some(40_000.6)), "40,001");
+        assert_eq!(format_tokens_per_landed_ticket(Some(999.4)), "999");
+        assert_eq!(
+            format_tokens_per_landed_ticket(Some(1_234_567.0)),
+            "1,234,567"
+        );
+    }
 
     #[test]
     fn model_evidence_decodes_partial_and_mixed_without_inventing_zeros() {
