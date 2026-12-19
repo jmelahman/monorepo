@@ -1118,13 +1118,13 @@ separator {
 
 /* "All cameras" row in the Progress sidebar: a glyph where cameras show a still */
 .progress-side-all-tile {
-  border: 1px solid #262626;
+  box-shadow: inset 0 0 0 1px #262626;
   color: #a1a1aa;
   font-size: 18px;
 }
 
 .research-item-selected .progress-side-all-tile {
-  border-color: @studio_accent;
+  box-shadow: inset 0 0 0 1px @studio_accent;
   color: @studio_accent;
 }
 

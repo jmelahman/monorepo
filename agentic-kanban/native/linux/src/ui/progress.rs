@@ -770,24 +770,24 @@ impl StudioWindow {
             list.remove(&child);
         }
 
-        // "All cameras" gets a glyph tile the size of a thumbnail, so every
-        // row's text lines up.
-        let all_tile = gtk4::Box::builder()
-            .width_request(SIDEBAR_THUMB_W)
-            .height_request(SIDEBAR_THUMB_H)
-            .valign(gtk4::Align::Center)
-            .css_classes(["still-thumb-frame", "progress-side-all-tile"])
-            .build();
-        all_tile.append(
+        // "All cameras" gets a glyph in a thumbnail-sized box, so every
+        // row's tile and text line up.
+        let all_tile = still_box(SIDEBAR_THUMB_W, SIDEBAR_THUMB_H);
+        all_tile.root.set_hexpand(false);
+        all_tile.root.set_valign(gtk4::Align::Center);
+        all_tile.picture.set_visible(false);
+        all_tile.overlay.remove_css_class("still-frame");
+        all_tile.overlay.add_css_class("still-thumb-frame");
+        all_tile.overlay.add_css_class("progress-side-all-tile");
+        all_tile.overlay.add_overlay(
             &gtk4::Label::builder()
                 .label("▦")
-                .hexpand(true)
                 .halign(gtk4::Align::Center)
                 .valign(gtk4::Align::Center)
                 .build(),
         );
         let all_btn = sidebar_row(
-            &all_tile,
+            &all_tile.root,
             "All cameras",
             &plural(entries.cameras.len(), "camera", "cameras"),
             entries.all_selected,
