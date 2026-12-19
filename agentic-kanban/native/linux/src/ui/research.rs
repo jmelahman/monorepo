@@ -28,6 +28,22 @@ pub struct ResearchListItemKey {
     pub selected: bool,
 }
 
+/// The board and staff agent an unsent question is meant for. Keeping the
+/// target with the draft prevents Retry from silently redirecting a failed
+/// question to a different project or agent after the selection changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffTarget {
+    pub board_id: i64,
+    pub name: String,
+}
+
+/// One in-flight send: the exact target and trimmed question text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffRequest {
+    pub target: HandoffTarget,
+    pub text: String,
+}
+
 /// Draft state for asking the selected project's staff a question.
 /// Text stays in the draft until the server acknowledges delivery.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,11 +51,12 @@ pub struct HandoffDraft {
     pub text: String,
     pub sending: bool,
     pub error: Option<String>,
+    pub target: Option<HandoffTarget>,
 }
 
 impl HandoffDraft {
     /// Starts a delivery if the draft is non-empty and nothing is in flight.
-    pub fn begin(&mut self) -> Option<String> {
+    pub fn begin(&mut self, target: HandoffTarget) -> Option<HandoffRequest> {
         if self.sending {
             return None;
         }
@@ -49,18 +66,20 @@ impl HandoffDraft {
         }
         self.sending = true;
         self.error = None;
-        Some(text)
+        self.target = Some(target.clone());
+        Some(HandoffRequest { target, text })
     }
 
     /// Applies the server result. Returns whether delivery succeeded, which
-    /// tells the page to refresh the report list. Failures keep the draft for
-    /// retry.
+    /// tells the page to refresh the report list. Failures keep the draft and
+    /// its target for retry.
     pub fn finish(&mut self, result: Result<(), String>) -> bool {
         self.sending = false;
         match result {
             Ok(()) => {
                 self.text.clear();
                 self.error = None;
+                self.target = None;
                 true
             }
             Err(err) => {
@@ -75,7 +94,20 @@ impl HandoffDraft {
     }
 
     pub fn can_retry(&self) -> bool {
-        self.error.is_some() && !self.sending && !self.text.trim().is_empty()
+        self.error.is_some()
+            && !self.sending
+            && !self.text.trim().is_empty()
+            && self.target.is_some()
+    }
+
+    /// Retry is offered only for the target currently shown in the composer;
+    /// the preserved text stays visible if the user switches projects/staff.
+    pub fn can_retry_for(&self, board_id: i64, name: &str) -> bool {
+        self.can_retry()
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|target| target.board_id == board_id && target.name == name)
     }
 }
 
@@ -85,7 +117,7 @@ pub fn staff_availability_text(probe: StaffProbe) -> &'static str {
         StaffProbe::Unchecked => "Availability unknown",
         StaffProbe::Checking => "Checking availability…",
         StaffProbe::Running => "Available · running",
-        StaffProbe::NotRunning => "Offline · director not running",
+        StaffProbe::NotRunning => "Offline · staff not running",
         StaffProbe::NotFound => "Not configured on this project",
         StaffProbe::Unavailable => "Could not check availability",
     }
@@ -1393,10 +1425,46 @@ fn document_header<'a>(
 }
 
 impl StudioWindow {
+    fn research_handoff_target(&self) -> Option<HandoffTarget> {
+        let st = self.state.borrow();
+        let board = st.staff_board()?;
+        let name = self.research_staff_choice.borrow().clone()?;
+        Some(HandoffTarget {
+            board_id: board.id,
+            name,
+        })
+    }
+
+    pub(super) fn render_research_handoff_controls(&self) {
+        let current = self.research_handoff_target();
+        let draft = self.research_handoff_draft.borrow();
+        let has_text = !draft.text.trim().is_empty();
+        self.research
+            .send_btn
+            .set_sensitive(current.is_some() && !draft.sending && has_text);
+        self.research
+            .send_btn
+            .set_label(if draft.sending { "Sending…" } else { "Send" });
+        self.research.question_entry.set_sensitive(!draft.sending);
+        if let Some(err) = &draft.error {
+            self.research.handoff_error_label.set_text(err);
+            self.research.handoff_error_label.set_visible(true);
+        } else {
+            self.research.handoff_error_label.set_visible(false);
+        }
+        let can_retry = current
+            .as_ref()
+            .is_some_and(|target| draft.can_retry_for(target.board_id, &target.name));
+        self.research.retry_send_btn.set_visible(can_retry);
+    }
+
     /// Refreshes the Research handoff composer: the selected project's staff
     /// list, the selected agent's availability, and any unsent draft/retry.
     pub(super) fn render_research_handoff(self: &Rc<Self>) {
-        let staff_board = self.state.borrow().staff_board();
+        let (staff_board, has_project_filter) = {
+            let st = self.state.borrow();
+            (st.staff_board(), st.selected_project_filter.is_some())
+        };
         let staff_names = staff_board
             .as_ref()
             .map(|b| b.staff.clone())
@@ -1428,11 +1496,14 @@ impl StudioWindow {
         self.updating_research_staff.set(false);
 
         let has_staff = chosen.is_some();
+        let no_staff_text = if has_project_filter {
+            "No staff configured for this project"
+        } else {
+            "Select a project to ask its staff"
+        };
         self.research.staff_dropdown.set_visible(has_staff);
         if !has_staff {
-            self.research
-                .staff_status_label
-                .set_text("No staff configured for this project");
+            self.research.staff_status_label.set_text(no_staff_text);
             self.research.staff_status_label.set_tooltip_text(None);
         }
 
@@ -1460,26 +1531,10 @@ impl StudioWindow {
                 .staff_status_label
                 .set_tooltip_text(Some(&format!("Project staff agent: {name}")));
         } else if !has_staff {
-            self.research
-                .staff_status_label
-                .set_text("No staff configured for this project");
+            self.research.staff_status_label.set_text(no_staff_text);
         }
 
-        let draft = self.research_handoff_draft.borrow();
-        self.research
-            .send_btn
-            .set_sensitive(has_staff && !draft.sending);
-        self.research
-            .send_btn
-            .set_label(if draft.sending { "Sending…" } else { "Send" });
-        self.research.question_entry.set_sensitive(!draft.sending);
-        if let Some(err) = &draft.error {
-            self.research.handoff_error_label.set_text(err);
-            self.research.handoff_error_label.set_visible(true);
-        } else {
-            self.research.handoff_error_label.set_visible(false);
-        }
-        self.research.retry_send_btn.set_visible(draft.can_retry());
+        self.render_research_handoff_controls();
     }
 
     pub(super) fn select_research_staff(self: &Rc<Self>, selected: u32) {
@@ -1504,6 +1559,8 @@ impl StudioWindow {
             self.render_research_handoff();
             return;
         };
+        let gen = self.research_staff_probe_gen.get().wrapping_add(1);
+        self.research_staff_probe_gen.set(gen);
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         let lookup = name.clone();
@@ -1513,7 +1570,7 @@ impl StudioWindow {
                 .await;
             let Some(s) = weak.upgrade() else { return };
             let current = s.research_staff_probe_key.borrow().clone();
-            if current != Some((board_id, lookup)) {
+            if s.research_staff_probe_gen.get() != gen || current != Some((board_id, lookup)) {
                 return;
             }
             let probe = match res {
@@ -1534,55 +1591,66 @@ impl StudioWindow {
         }
     }
 
-    pub(super) fn send_research_question(self: &Rc<Self>) {
+    pub(super) fn send_research_question(self: &Rc<Self>, retry: bool) {
         let text = self.research.question_entry.text().to_string();
         self.research_handoff_draft.borrow_mut().text = text;
-        let (api, board_id, name, sent) = {
-            let st = self.state.borrow();
-            let Some(board) = st.staff_board() else {
-                self.research_handoff_draft.borrow_mut().error =
-                    Some("No project staff configured.".to_string());
-                self.render_research_handoff();
-                return;
-            };
-            let Some(name) = self.research_staff_choice.borrow().clone() else {
-                self.research_handoff_draft.borrow_mut().error =
-                    Some("No project staff configured.".to_string());
-                self.render_research_handoff();
-                return;
-            };
-            let Some(api) = st.api.clone() else {
-                self.research_handoff_draft.borrow_mut().error =
-                    Some("Not connected to the server.".to_string());
-                self.render_research_handoff();
-                return;
-            };
-            let sent = {
+        let current_target = self.research_handoff_target();
+        let target = if retry {
+            self.research_handoff_draft.borrow().target.clone()
+        } else {
+            current_target
+        };
+        let Some(target) = target else {
+            {
                 let mut draft = self.research_handoff_draft.borrow_mut();
-                let Some(sent) = draft.begin() else {
-                    return;
-                };
-                sent
+                draft.error = Some("No project staff configured.".to_string());
+                draft.target = None;
+            }
+            self.render_research_handoff();
+            return;
+        };
+        let api = self.state.borrow().api.clone();
+        let Some(api) = api else {
+            {
+                let mut draft = self.research_handoff_draft.borrow_mut();
+                draft.error = Some("Not connected to the server.".to_string());
+                draft.target = Some(target);
+            }
+            self.render_research_handoff();
+            return;
+        };
+        let request = {
+            let mut draft = self.research_handoff_draft.borrow_mut();
+            let Some(request) = draft.begin(target) else {
+                return;
             };
-            (api, board.id, name, sent)
+            request
         };
         self.render_research_handoff();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
-        let send_text = sent.clone();
+        let HandoffRequest {
+            target,
+            text: send_text,
+        } = request;
+        let send_clone = send_text.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
-                .spawn(async move { api.send_staff(board_id, &name, &send_text).await })
+                .spawn(async move {
+                    api.send_staff(target.board_id, &target.name, &send_clone)
+                        .await
+                })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             let Some(s) = weak.upgrade() else { return };
             let delivered = s.research_handoff_draft.borrow_mut().finish(res);
             if delivered {
-                if s.research.question_entry.text() == sent {
+                let current = s.research.question_entry.text();
+                if current.trim() == send_text {
                     s.research.question_entry.set_text("");
                 } else {
                     // Keep anything typed while the request was in flight.
-                    let newer = s.research.question_entry.text().to_string();
+                    let newer = current.to_string();
                     s.research_handoff_draft.borrow_mut().text = newer;
                 }
                 s.refresh_research();
@@ -1647,14 +1715,10 @@ impl StudioWindow {
             self.state.borrow_mut().research_selected = None;
             super::show_report_warning(&self.research.retry, warnings);
             self.research.doc_stack.set_visible_child_name("empty");
-            if self
-                .last_rendered_research_list
-                .borrow_mut()
-                .take()
-                .is_some()
-            {
-                clear_box(&self.research.report_list_box);
-            }
+            // Reconnect clears the cached list key, so always empty the box:
+            // stale report buttons must not linger beside the empty state.
+            clear_box(&self.research.report_list_box);
+            *self.last_rendered_research_list.borrow_mut() = None;
             *self.last_rendered_research_doc.borrow_mut() = None;
             return;
         }
@@ -2248,42 +2312,75 @@ mod tests {
         );
     }
 
+    fn research_target() -> HandoffTarget {
+        HandoffTarget {
+            board_id: 30,
+            name: "researcher".to_string(),
+        }
+    }
+
     #[test]
     fn offline_project_director_preserves_question_and_offers_retry() {
+        let target = research_target();
         let mut draft = HandoffDraft {
             text: "research the next milestone".to_string(),
             sending: false,
             error: None,
+            target: None,
         };
-        assert_eq!(
-            draft.begin().as_deref(),
-            Some("research the next milestone")
-        );
+        let request = draft.begin(target.clone()).unwrap();
+        assert_eq!(request.text, "research the next milestone");
+        assert_eq!(request.target, target);
         assert!(!draft.finish(Err("HTTP 409 Conflict: staff not running".to_string())));
         assert_eq!(draft.text, "research the next milestone");
         assert!(draft.can_retry());
+        assert!(draft.can_retry_for(30, "researcher"));
+        assert!(!draft.can_retry_for(31, "researcher"));
+        assert!(!draft.can_retry_for(30, "scout"));
         assert!(draft.error.as_deref().is_some_and(|e| e.contains("409")));
-        // Retrying sends the same preserved text.
-        assert_eq!(
-            draft.begin().as_deref(),
-            Some("research the next milestone")
-        );
+        // Retrying sends the same preserved text to the original target.
+        let retry = draft.begin(target.clone()).unwrap();
+        assert_eq!(retry.text, "research the next milestone");
+        assert_eq!(retry.target, target);
+    }
+
+    #[test]
+    fn retry_after_failure_keeps_typed_whitespace_until_ack() {
+        let target = research_target();
+        let mut draft = HandoffDraft {
+            text: "  research the next milestone  ".to_string(),
+            sending: false,
+            error: None,
+            target: None,
+        };
+        let first = draft.begin(target.clone()).unwrap();
+        assert_eq!(first.text, "research the next milestone");
+        assert!(!draft.finish(Err("HTTP 409".to_string())));
+        assert_eq!(draft.text, "  research the next milestone  ");
+        let retry = draft.begin(target).unwrap();
+        assert_eq!(retry.text, "research the next milestone");
+        assert!(draft.finish(Ok(())));
+        assert!(draft.text.is_empty());
+        assert!(draft.target.is_none());
     }
 
     #[test]
     fn successful_handoff_clears_question_and_refreshes_reports() {
+        let target = research_target();
         let mut draft = HandoffDraft {
             text: "research the next milestone".to_string(),
             sending: false,
             error: None,
+            target: None,
         };
-        assert!(draft.begin().is_some());
+        assert!(draft.begin(target.clone()).is_some());
         let refresh_reports = draft.finish(Ok(()));
         assert!(refresh_reports);
         assert!(draft.text.is_empty());
         assert!(!draft.can_retry());
         assert!(draft.error.is_none());
-        assert_eq!(draft.begin(), None);
+        assert!(draft.target.is_none());
+        assert_eq!(draft.begin(target), None);
     }
 
     #[test]
@@ -2294,7 +2391,7 @@ mod tests {
         );
         assert_eq!(
             staff_availability_text(StaffProbe::NotRunning),
-            "Offline · director not running"
+            "Offline · staff not running"
         );
         assert_eq!(
             staff_availability_text(StaffProbe::NotFound),
@@ -2354,33 +2451,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn offline_project_director_reports_offline_and_keeps_question_for_retry() {
+    async fn offline_project_director_reports_offline_and_retries_after_failure() {
         let (base, requests) = serve_responses(vec![
             ("409 Conflict", "not running"),
             ("409 Conflict", "staff not running"),
+            ("204 No Content", ""),
         ]);
         let api = crate::api::ApiClient::new(base).unwrap();
         assert_eq!(
             api.staff_screen(30, "researcher", 1).await.unwrap(),
             crate::api::StaffScreen::NotRunning
         );
+        let target = research_target();
         let mut draft = HandoffDraft {
             text: "research offline workflow".to_string(),
             sending: false,
             error: None,
+            target: None,
         };
-        assert!(draft.begin().is_some());
+        let request = draft.begin(target.clone()).unwrap();
         let result = api
-            .send_staff(30, "researcher", "research offline workflow")
+            .send_staff(request.target.board_id, &request.target.name, &request.text)
             .await;
         assert!(result.is_err());
         assert!(!draft.finish(result));
         assert_eq!(draft.text, "research offline workflow");
-        assert!(draft.can_retry());
+        assert!(draft.can_retry_for(30, "researcher"));
+        let retry = draft.begin(target).unwrap();
+        let result = api
+            .send_staff(retry.target.board_id, &retry.target.name, &retry.text)
+            .await;
+        assert!(result.is_ok());
+        assert!(draft.finish(result));
+        assert!(draft.text.is_empty());
         let screen = requests.recv().unwrap();
-        let send = requests.recv().unwrap();
+        let failed = requests.recv().unwrap();
+        let retried = requests.recv().unwrap();
         assert!(screen.starts_with("GET /api/boards/30/staff/researcher/screen"));
-        assert!(send.starts_with("POST /api/boards/30/staff/researcher/send"));
+        assert!(failed.starts_with("POST /api/boards/30/staff/researcher/send"));
+        assert!(retried.starts_with("POST /api/boards/30/staff/researcher/send"));
+        assert!(retried.contains("research offline workflow"));
     }
 
     #[tokio::test]
@@ -2391,9 +2501,12 @@ mod tests {
             text: "research delivery refresh".to_string(),
             sending: false,
             error: None,
+            target: None,
         };
-        let sent = draft.begin().unwrap();
-        let result = api.send_staff(30, "researcher", &sent).await;
+        let sent = draft.begin(research_target()).unwrap();
+        let result = api
+            .send_staff(sent.target.board_id, &sent.target.name, &sent.text)
+            .await;
         assert!(result.is_ok());
         assert!(draft.finish(result));
         assert!(draft.text.is_empty());

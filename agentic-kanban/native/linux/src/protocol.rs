@@ -119,7 +119,6 @@ pub trait BoardGrouping {
     fn name(&self) -> &str;
     fn repo_path(&self) -> &str;
     fn project_dir(&self) -> &str;
-    fn staff(&self) -> &[String];
 }
 
 /// Returns the boards that run a director: each repo's root board, or each board
@@ -188,9 +187,8 @@ pub fn project_label<T: BoardGrouping>(board: &T, director: Option<&T>) -> Strin
 
 /// Returns the board whose staff agents are reachable for the active project.
 /// A selected project uses its own staff even when the repo-root director has
-/// none; without a project filter, fall back to the director's staff, then to
-/// the first project that configures staff. Director routing stays on the
-/// director board and is deliberately not changed here.
+/// none. With no selected project, the director's board stays in charge, as
+/// before. Director routing is deliberately independent of this helper.
 pub fn staff_board<T: BoardGrouping + Clone>(
     boards: &[T],
     director: Option<&T>,
@@ -203,14 +201,7 @@ pub fn staff_board<T: BoardGrouping + Clone>(
             .cloned()
             .or_else(|| director.cloned());
     }
-    if let Some(dir) = director.filter(|b| !b.staff().is_empty()) {
-        return Some(dir.clone());
-    }
-    project_boards_for(boards, director)
-        .into_iter()
-        .find(|b| !b.staff().is_empty())
-        .or_else(|| director.cloned())
-        .or_else(|| boards.first().cloned())
+    director.cloned()
 }
 
 #[cfg(test)]
@@ -297,9 +288,6 @@ mod tests {
         fn project_dir(&self) -> &str {
             &self.project_dir
         }
-        fn staff(&self) -> &[String] {
-            &self.staff
-        }
     }
 
     #[test]
@@ -372,13 +360,21 @@ mod tests {
         let picked = pick_director_board(&dirs).unwrap();
         assert_eq!(picked.id, 27);
 
-        // All projects with no root staff still reach the project's staff.
+        // With no project selected, stay on the root director board as before.
         let all = staff_board(&boards, Some(&root), None).unwrap();
-        assert_eq!(all.id, 30);
+        assert_eq!(all.id, 27);
+        assert!(all.staff.is_empty());
 
         // An explicitly selected project without staff does not borrow root/other staff.
         let bare_selected = staff_board(&boards, Some(&root), Some(31)).unwrap();
         assert_eq!(bare_selected.id, 31);
         assert!(bare_selected.staff.is_empty());
+
+        // Root staff still applies when no project is selected.
+        let mut root_with_staff = root;
+        root_with_staff.staff = vec!["sre".into()];
+        let root_selected = staff_board(&boards, Some(&root_with_staff), None).unwrap();
+        assert_eq!(root_selected.id, 27);
+        assert_eq!(root_selected.staff, vec!["sre".to_string()]);
     }
 }

@@ -92,9 +92,6 @@ impl BoardGrouping for Board {
     fn project_dir(&self) -> &str {
         &self.project_dir
     }
-    fn staff(&self) -> &[String] {
-        &self.staff
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

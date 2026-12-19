@@ -548,6 +548,7 @@ pub struct StudioWindow {
     research_staff_names: RefCell<Vec<String>>,
     research_staff_choice: RefCell<Option<String>>,
     research_staff_probe_key: RefCell<Option<(i64, String)>>,
+    research_staff_probe_gen: Cell<u64>,
     research_staff_probe: Cell<StaffProbe>,
     research_handoff_draft: RefCell<HandoffDraft>,
     updating_research_staff: Cell<bool>,
@@ -960,6 +961,7 @@ impl StudioWindow {
             research_staff_names: RefCell::new(Vec::new()),
             research_staff_choice: RefCell::new(None),
             research_staff_probe_key: RefCell::new(None),
+            research_staff_probe_gen: Cell::new(0),
             research_staff_probe: Cell::new(StaffProbe::Unchecked),
             research_handoff_draft: RefCell::new(HandoffDraft::default()),
             updating_research_staff: Cell::new(false),
@@ -2408,7 +2410,7 @@ impl StudioWindow {
             let weak = Rc::downgrade(self);
             self.research.send_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.send_research_question();
+                    s.send_research_question(false);
                 }
             });
         }
@@ -2416,7 +2418,7 @@ impl StudioWindow {
             let weak = Rc::downgrade(self);
             self.research.retry_send_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.send_research_question();
+                    s.send_research_question(true);
                 }
             });
         }
@@ -2424,7 +2426,16 @@ impl StudioWindow {
             let weak = Rc::downgrade(self);
             self.research.question_entry.connect_activate(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.send_research_question();
+                    s.send_research_question(false);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.research.question_entry.connect_changed(move |entry| {
+                if let Some(s) = weak.upgrade() {
+                    s.research_handoff_draft.borrow_mut().text = entry.text().to_string();
+                    s.render_research_handoff_controls();
                 }
             });
         }
@@ -2876,6 +2887,8 @@ impl StudioWindow {
         *self.last_rendered_research_list.borrow_mut() = None;
         *self.last_rendered_research_doc.borrow_mut() = None;
         *self.research_staff_probe_key.borrow_mut() = None;
+        self.research_staff_probe_gen
+            .set(self.research_staff_probe_gen.get().wrapping_add(1));
         self.research_staff_probe.set(StaffProbe::Unchecked);
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;

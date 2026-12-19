@@ -1353,6 +1353,9 @@ impl StudioWindow {
                 .await;
             let Some(s) = weak.upgrade() else { return };
             if !matches!(res, Ok(Ok(()))) {
+                if s.state.borrow().staff_board().map(|b| b.id) != Some(board_id) {
+                    return;
+                }
                 let pane = s
                     .director
                     .staff_tabs
