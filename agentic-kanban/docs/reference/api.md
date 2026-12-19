@@ -292,11 +292,12 @@ Reads or flips the server-wide **pause everything** switch. `GET` and `PUT` retu
 
 ### `GET /api/boards/{id}/director`
 
-Returns the director's status: `{ "board_id", "enabled", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "workers", "jobs" }`.
+Returns the director's status: `{ "board_id", "enabled", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "pending_notices", "oldest_notice_age_seconds", "workers", "jobs" }`.
 
 - `codex_session_id` appears once the director finds its Codex rollout.
 - `brief` is whether `.board/director.md` exists.
 - `last_active` is when its conversation last changed.
+- `pending_notices` counts worker notices queued for the director and not yet typed into it; `oldest_notice_age_seconds` (present while any wait) is how long the oldest has waited. Notices wait while the director's output or input is active, or while the user is typing at its prompt, for at most two minutes after their last keystroke.
 - `workers` are the board's running worker sessions, each `{ "session_id", "slug", "title", "status" }`.
 - `jobs` are the board's queued and running jobs.
 - `enabled` without `running` means it exited on its own.

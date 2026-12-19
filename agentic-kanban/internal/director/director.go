@@ -223,6 +223,11 @@ type Status struct {
 	// LastActive is when its conversation last changed: recent while it
 	// works, older while it waits for the board to change.
 	LastActive *time.Time `json:"last_active,omitempty"`
+	// PendingNotices counts worker notices queued for this director and not
+	// yet typed into it; OldestNoticeAge is how long, in seconds, the oldest
+	// has waited. A count that stays up with a growing age is a stall.
+	PendingNotices  int     `json:"pending_notices"`
+	OldestNoticeAge float64 `json:"oldest_notice_age_seconds,omitempty"`
 }
 
 // Director starts, stops and talks to the boards' directors.
@@ -558,6 +563,10 @@ func (d *Director) Status(ctx context.Context, boardID int64) (*Status, error) {
 	saved := d.load(boardID)
 	saved.Agent = saved.agent()
 	st := &Status{BoardID: boardID, State: saved, Running: d.cfg.Sessions.AgentRunning(ptyID(boardID))}
+	if n, oldest := d.notices.PendingStats(boardID); n > 0 {
+		st.PendingNotices = n
+		st.OldestNoticeAge = time.Since(oldest).Seconds()
+	}
 	_, root, fb, err := d.open(ctx, boardID)
 	if err != nil {
 		return st, nil //nolint:nilerr // a board without files has a director that can't start, not a broken status

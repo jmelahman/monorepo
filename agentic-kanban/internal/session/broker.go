@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -533,7 +535,13 @@ func (b *sessionPTY) write(from *websocket.Conn, p []byte) error {
 
 // trackTyping updates an approximate count of unsubmitted characters typed by
 // an attached terminal client. Escape sequences (focus events, arrows, mouse
-// reports) are skipped so terminal chatter never looks like active typing.
+// reports) are skipped so terminal chatter never looks like active typing,
+// except the ones that submit or clear the prompt: a lone Esc, and Enter,
+// Esc, Ctrl-C or Ctrl-U encoded by the kitty keyboard protocol (CSI code;mods
+// u, which ghostty-web sends once a TUI such as Claude Code enables it) or by
+// xterm's modifyOtherKeys (CSI 27;mods;code ~). The count is only an
+// estimate: the director's notice queue lets it go stale once input stops.
+// See REGRESSIONS.md: "A stuck typing count holds director notices".
 func trackTyping(cur int, p []byte) int {
 	for i := 0; i < len(p); i++ {
 		c := p[i]
@@ -545,12 +553,63 @@ func trackTyping(cur int, p []byte) int {
 				cur--
 			}
 		case c == 0x1b:
-			i = skipEscape(p, i)
+			end := skipEscape(p, i)
+			if escapeResets(p[i : end+1]) {
+				cur = 0
+			}
+			i = end
 		case c >= 0x20 && (c < 0x7f || c >= 0xc0):
 			cur++
 		}
 	}
 	return cur
+}
+
+// escapeResets reports whether seq, one escape sequence as skipEscape bounds
+// it, is a key that submits or clears the prompt.
+func escapeResets(seq []byte) bool {
+	switch {
+	case len(seq) == 1, len(seq) == 2 && seq[1] == 0x1b:
+		return true // Esc pressed alone (or twice)
+	case len(seq) < 4 || seq[1] != '[':
+		return false
+	}
+	params := strings.Split(string(seq[2:len(seq)-1]), ";")
+	var code, mods string
+	switch seq[len(seq)-1] {
+	case 'u': // kitty: CSI code[:alt...][;mods[:event]][;text] u
+		code = params[0]
+		if len(params) > 1 {
+			mods = params[1]
+		}
+	case '~': // modifyOtherKeys: CSI 27;mods;code ~
+		if len(params) != 3 || params[0] != "27" {
+			return false
+		}
+		code, mods = params[2], params[1]
+	default:
+		return false
+	}
+	code, _, _ = strings.Cut(code, ":")
+	mods, _, _ = strings.Cut(mods, ":")
+	m := 1
+	if mods != "" {
+		n, err := strconv.Atoi(mods)
+		if err != nil || n < 1 {
+			return false
+		}
+		m = n
+	}
+	// Modifier bits are mods-1; ignore Caps Lock (64) and Num Lock (128).
+	bits := (m - 1) &^ (64 | 128)
+	const ctrl = 4
+	switch code {
+	case "13", "27": // Enter, Esc
+		return bits == 0
+	case "99", "117": // c, u
+		return bits == ctrl
+	}
+	return false
 }
 
 // skipEscape advances past an ANSI escape sequence starting at p[i] == 0x1b

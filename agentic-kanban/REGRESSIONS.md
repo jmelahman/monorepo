@@ -517,6 +517,20 @@ is internal and kept out of the published `docs/` site.
   triage `attention_urgency` as the attention score, so one model call supplies
   both the tag and ordering and the two never disagree.
 
+### A stuck typing count holds director notices
+
+- The notice queue holds notices while the broker's typing count is above
+  zero. That count is a guess from raw client bytes; any submit or clear it
+  misses leaves it stuck for as long as a client stays attached, and notices
+  then pile up silently (sessions 165/166, Dec 2026).
+- `trackTyping` must reset on every encoding of Enter, Esc, Ctrl-C and
+  Ctrl-U: bare bytes (VTE, legacy ghostty-web), kitty CSI u (ghostty-web
+  once a TUI enables the protocol) and modifyOtherKeys CSI 27;m;c ~. Add a
+  case to `typing_test.go` for any new client or key protocol.
+- Keep `holdReason`'s staleness bound (`typingStaleAfter`): a count with no
+  input for that long is ignored. Keep the hold log and the status fields
+  `pending_notices` / `oldest_notice_age_seconds` so a stall is visible.
+
 ### Missing decision numbers look like zero
 
 - JSON decoding into a float turns omitted and null fields into a plausible

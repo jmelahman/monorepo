@@ -50,8 +50,16 @@ type WorkerNotice struct {
 const (
 	defaultNoticeQuietWindow = 1500 * time.Millisecond
 	defaultNoticePoll        = 200 * time.Millisecond
-	maxNoticeStateRunes      = 96
-	maxNoticeSummaryRunes    = 160
+	// defaultTypingStaleAfter bounds how long a typing count can hold
+	// notices once input stops: a count the broker failed to reset (an
+	// encoded Enter, a line cleared with Ctrl-W) must not hold them forever.
+	// See REGRESSIONS.md: "A stuck typing count holds director notices".
+	defaultTypingStaleAfter = 2 * time.Minute
+	// defaultNoticeHoldLog is how long the oldest notice waits before the
+	// queue logs why it is held, and then how often it logs again.
+	defaultNoticeHoldLog  = 5 * time.Minute
+	maxNoticeStateRunes   = 96
+	maxNoticeSummaryRunes = 160
 )
 
 // FormatNotice renders a WorkerNotice as a single line suitable for typing
@@ -114,6 +122,7 @@ type queuedNotice struct {
 	ptyID  int64
 	score  float64            // -1 ranks fallback below even a valid zero
 	cancel context.CancelFunc // non-nil while scoring
+	queued time.Time          // first enqueue; a replacement keeps it
 }
 
 type targetNoticeQueue struct {
@@ -122,6 +131,9 @@ type targetNoticeQueue struct {
 	lastSent map[int64]time.Time
 	wake     chan struct{}
 	cancel   chan struct{}
+	// holdLogged is when the queue last logged that its oldest notice was
+	// held; zero until it first does.
+	holdLogged time.Time
 }
 
 // NoticeTriage annotates a pending finish and reports the attention score
@@ -150,6 +162,8 @@ type noticeQueue struct {
 	quietWindow      time.Duration
 	inputQuietWindow time.Duration
 	pollInterval     time.Duration
+	typingStaleAfter time.Duration
+	holdLogAfter     time.Duration
 	now              func() time.Time
 
 	// decision optionally scores each notice for how much the director needs
@@ -172,6 +186,8 @@ func newNoticeQueue(io AgentIO) *noticeQueue {
 		quietWindow:      defaultNoticeQuietWindow,
 		inputQuietWindow: defaultNoticeQuietWindow,
 		pollInterval:     defaultNoticePoll,
+		typingStaleAfter: defaultTypingStaleAfter,
+		holdLogAfter:     defaultNoticeHoldLog,
 		now:              time.Now,
 		scoreTimeout:     systemone.DefaultTimeout,
 		targets:          map[int64]*targetNoticeQueue{},
@@ -237,9 +253,11 @@ func (q *noticeQueue) insertLocked(pty int64, item *queuedNotice) *targetNoticeQ
 	}
 	i := slices.IndexFunc(tq.items, func(old *queuedNotice) bool { return old.key == item.key })
 	if i < 0 {
+		item.queued = q.now()
 		tq.items = append(tq.items, item)
 	} else {
 		tq.items[i].stopScoring()
+		item.queued = tq.items[i].queued
 		tq.items[i] = item
 	}
 	return tq
@@ -403,21 +421,80 @@ func (q *noticeQueue) pendingTarget(target int64) int {
 	return 0
 }
 
-func (q *noticeQueue) ready(act session.AgentActivity, lastSent time.Time) bool {
-	if !act.Running || !act.HasOutput || act.UserTyping {
-		return false
+// PendingStats reports how many notices wait for the board's director and
+// when the oldest of them was first queued (zero when none wait).
+func (q *noticeQueue) PendingStats(boardID int64) (int, time.Time) {
+	if q == nil {
+		return 0, time.Time{}
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	tq := q.targets[ptyID(boardID)]
+	if tq == nil {
+		return 0, time.Time{}
+	}
+	return len(tq.items), tq.oldestLocked()
+}
+
+// oldestLocked returns the earliest queued time among pending items. Caller
+// holds q.mu.
+func (b *targetNoticeQueue) oldestLocked() time.Time {
+	var oldest time.Time
+	for _, item := range b.items {
+		if oldest.IsZero() || item.queued.Before(oldest) {
+			oldest = item.queued
+		}
+	}
+	return oldest
+}
+
+// holdReason says why a notice can't be typed into the agent now, or ""
+// when it can.
+func (q *noticeQueue) holdReason(act session.AgentActivity, lastSent time.Time) string {
+	if !act.Running {
+		return "agent not running"
+	}
+	if !act.HasOutput {
+		return "agent has no output yet"
 	}
 	now := q.now()
+	// A typing count goes stale once input has been quiet past the bound:
+	// the broker only estimates it, and a missed reset must not hold
+	// notices for as long as a client stays attached. See REGRESSIONS.md:
+	// "A stuck typing count holds director notices".
+	if act.UserTyping && (act.LastInput.IsZero() || now.Sub(act.LastInput) < q.typingStaleAfter) {
+		return "user typing"
+	}
 	if act.LastOutput.IsZero() || now.Sub(act.LastOutput) < q.quietWindow {
-		return false
+		return "output not quiet"
 	}
 	if !act.LastInput.IsZero() && now.Sub(act.LastInput) < q.inputQuietWindow {
-		return false
+		return "input not quiet"
 	}
 	if !lastSent.IsZero() && now.Sub(lastSent) < q.quietWindow {
-		return false
+		return "previous notice just sent"
 	}
-	return true
+	return ""
+}
+
+// logHoldLocked logs once the oldest pending notice has waited past
+// holdLogAfter, and again each holdLogAfter after, so a stall shows in the
+// journal with its reason. Caller holds q.mu.
+func (q *noticeQueue) logHoldLocked(target int64, tq *targetNoticeQueue, reason string) {
+	if q.holdLogAfter <= 0 {
+		return
+	}
+	now := q.now()
+	oldest := tq.oldestLocked()
+	if oldest.IsZero() || now.Sub(oldest) < q.holdLogAfter {
+		return
+	}
+	if !tq.holdLogged.IsZero() && now.Sub(tq.holdLogged) < q.holdLogAfter {
+		return
+	}
+	tq.holdLogged = now
+	log.Printf("director notices: %d held for pty %d, oldest %s: %s",
+		len(tq.items), target, now.Sub(oldest).Round(time.Second), reason)
 }
 
 // next waits for the batch to settle, but new arrivals cannot extend its
@@ -455,12 +532,14 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 		delay := q.pollInterval
 		if item == nil {
 			delay = time.Until(tq.deadline)
+			q.logHoldLocked(target, tq, "scoring")
 			q.mu.Unlock()
 		} else {
 			lastSent := tq.lastSent[item.ptyID]
 			q.mu.Unlock()
 			act := q.io.AgentActivity(item.ptyID)
-			if !act.Running || q.ready(act, lastSent) {
+			reason := q.holdReason(act, lastSent)
+			if !act.Running || reason == "" {
 				q.mu.Lock()
 				if q.targets[target] != tq || tq.next() != item {
 					q.mu.Unlock()
@@ -477,6 +556,11 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 				}
 				continue
 			}
+			q.mu.Lock()
+			if q.targets[target] == tq {
+				q.logHoldLocked(target, tq, reason)
+			}
+			q.mu.Unlock()
 		}
 		timer := time.NewTimer(delay)
 		select {

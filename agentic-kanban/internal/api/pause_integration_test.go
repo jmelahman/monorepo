@@ -138,6 +138,9 @@ func TestGlobalPauseStopsDirectorsAndBlocksStart(t *testing.T) {
 	if !st.Running {
 		t.Fatalf("director after resume = %+v, want running", st)
 	}
+	if body := readDirectorJSON(t, e, b.ID); !strings.Contains(body, `"pending_notices":0`) {
+		t.Fatalf("director status lacks pending_notices: %s", body)
+	}
 }
 
 func readDirectorJSON(t *testing.T, e *testEnv, boardID int64) string {
