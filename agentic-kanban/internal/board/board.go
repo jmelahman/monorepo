@@ -115,6 +115,21 @@ type Director struct {
 	// when a worker finishes a turn or waits for input. Unset (nil)
 	// defaults to true in operator mode and false in interactive mode.
 	Notify *bool `json:"notify,omitempty"`
+	// CheckinMinutes is how often, in minutes, the server types a check-in
+	// line into the running director listing workers running longer than
+	// CheckinAfterMinutes and idle Review/Doing tickets. It is sent only
+	// while notices are on (see Notify) and only when there is something to
+	// list. Unset (nil) uses DefaultCheckinMinutes; 0 turns it off.
+	CheckinMinutes *int `json:"checkin_minutes,omitempty"`
+	// CheckinAfterMinutes is how long, in minutes, a worker must have been
+	// running, or a Review/Doing ticket idle, before a check-in lists it.
+	// Zero uses DefaultCheckinAfterMinutes.
+	CheckinAfterMinutes int `json:"checkin_after_minutes,omitempty"`
+	// CheckinProgressingThreshold is the decision-model probability at or
+	// above which a long-running worker counts as progressing. When every
+	// worker in a check-in does, the line is terser. It only shapes the
+	// line, never acts. Zero uses DefaultCheckinProgressingThreshold.
+	CheckinProgressingThreshold float64 `json:"checkin_progressing_threshold,omitempty"`
 	// WorkerHarness is the harness every worker runs, such as "claude",
 	// "agy" or "opencode". Empty lets the director pick one per ticket.
 	WorkerHarness string `json:"worker_harness,omitempty"`
@@ -295,6 +310,14 @@ const (
 	DefaultMaxJobsPerHour    = 6
 	DefaultAutocompactTokens = 200000
 	MinAutocompactTokens     = 100000
+	// DefaultCheckinMinutes is how often the director gets a check-in.
+	DefaultCheckinMinutes = 60
+	// DefaultCheckinAfterMinutes is how long a worker runs, or a ticket
+	// idles, before a check-in lists it.
+	DefaultCheckinAfterMinutes = 30
+	// DefaultCheckinProgressingThreshold is the probability at or above
+	// which a check-in counts a worker as progressing.
+	DefaultCheckinProgressingThreshold = 0.8
 )
 
 // Limits returns the board's director limits with the defaults filled in.
@@ -314,6 +337,9 @@ func (b *Board) Limits() Director {
 	}
 	if d.AutocompactTokens <= 0 {
 		d.AutocompactTokens = DefaultAutocompactTokens
+	}
+	if d.CheckinAfterMinutes <= 0 {
+		d.CheckinAfterMinutes = DefaultCheckinAfterMinutes
 	}
 	return d
 }
@@ -344,6 +370,35 @@ func (d Director) NotifyEnabled() bool {
 		return *d.Notify
 	}
 	return d.Mode == ModeOperator
+}
+
+// CheckinInterval is how often the director gets a check-in, or 0 when
+// check-ins are off. Unset uses DefaultCheckinMinutes.
+func (d Director) CheckinInterval() time.Duration {
+	if d.CheckinMinutes == nil {
+		return DefaultCheckinMinutes * time.Minute
+	}
+	return time.Duration(max(*d.CheckinMinutes, 0)) * time.Minute
+}
+
+// CheckinAfter is how long a worker runs, or a Review/Doing ticket idles,
+// before a check-in lists it. Zero or negative uses
+// DefaultCheckinAfterMinutes.
+func (d Director) CheckinAfter() time.Duration {
+	if d.CheckinAfterMinutes <= 0 {
+		return DefaultCheckinAfterMinutes * time.Minute
+	}
+	return time.Duration(d.CheckinAfterMinutes) * time.Minute
+}
+
+// CheckinProgressing is the probability at or above which a check-in counts
+// a long-running worker as progressing. Zero or out of range uses
+// DefaultCheckinProgressingThreshold.
+func (d Director) CheckinProgressing() float64 {
+	if d.CheckinProgressingThreshold <= 0 || d.CheckinProgressingThreshold > 1 {
+		return DefaultCheckinProgressingThreshold
+	}
+	return d.CheckinProgressingThreshold
 }
 
 // ReviewNotePrefix starts a note that records a review of a ticket's work,
@@ -667,6 +722,15 @@ func (b *Board) validate(root string) error {
 			if limit < 0 {
 				return fmt.Errorf("director harness_limits[%q] must be >= 0, got %d", id, limit)
 			}
+		}
+		if m := b.Director.CheckinMinutes; m != nil && *m < 0 {
+			return fmt.Errorf("director checkin_minutes must be >= 0, got %d", *m)
+		}
+		if b.Director.CheckinAfterMinutes < 0 {
+			return fmt.Errorf("director checkin_after_minutes must be >= 0, got %d", b.Director.CheckinAfterMinutes)
+		}
+		if t := b.Director.CheckinProgressingThreshold; t < 0 || t > 1 {
+			return fmt.Errorf("director checkin_progressing_threshold must be between 0 and 1, got %g", t)
 		}
 		if a := b.Director.AutoReview; a != nil {
 			if a.MaxRounds < 0 {

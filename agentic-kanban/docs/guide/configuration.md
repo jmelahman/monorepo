@@ -111,9 +111,10 @@ notify_board = "agentic-kanban"
 
 ### Decision models (advisory scoring)
 
-An optional external decision model can score three advisory call sites: SRE
-error pre-triage, finished-work triage, and pending-notice attention ranking
-(finished notices reuse their triage urgency as the attention score).
+An optional external decision model can score four advisory call sites: SRE
+error pre-triage, finished-work triage, pending-notice attention ranking
+(finished notices reuse their triage urgency as the attention score), and
+stuck-worker hints in director check-ins.
 No model is loaded into the kanban process — both backends are HTTP services.
 Configure the shared backend in `[decision]`:
 
@@ -149,7 +150,10 @@ sre_threshold = 0.7                                         # SRE call site only
   security-relevant-path signals, and the worker summary. Pending-notice
   attention sends the notice kind (`finished` or `waiting`), ticket title and
   slug, worker harness id, waiting-on-user flag, any existing triage tag, and
-  the sanitized one-line notice with its session id and worker summary.**
+  the sanitized one-line notice with its session id and worker summary.
+  Stuck-worker hints send the last 40 lines of a long-running worker's
+  terminal screen, its ticket slug, column and harness id, and how long it
+  has worked and gone without output.**
   Cloudflare describes clef as zero data retention and priced at
   $0.24 per million input tokens. Leave the backend unset (or use the local
   `kev` endpoint) if that content must not leave the machine.
@@ -174,9 +178,20 @@ sre_threshold = 0.7                                         # SRE call site only
   loop, and scoring runs off the activity lock and HTTP request path.
   The failed-checks signal uses explicit pass or failure reports from the
   worker summary or review. A finish or LGTM alone leaves it unknown.
+- **Stuck-worker hints:** for each worker a [director check-in](#director-check-ins)
+  lists as running over `director.checkin_after_minutes`, the check-in asks one
+  typed choice question, `worker_state`: `progressing`, `waiting_for_input`,
+  `unsent_prompt_text`, `looping`, or `finished_unreported`. The most likely
+  answer and its probability annotate that worker's entry, such as
+  `— likely waiting for input 0.82`. When every worker scores `progressing` at or
+  above `director.checkin_progressing_threshold` (board.json, default `0.8`),
+  the line is terser. The hint never changes which tickets are listed and
+  never acts on its own. Workers are scored one at a time, each with a
+  three-second timeout.
 - All requests time out after a few seconds and fail **open**: any error,
   missing/malformed score, or timeout leaves the SRE alert or director notice
   unchanged, so the model can never swallow an alert or hide a finished worker.
+  A check-in entry without a score goes out without a hint.
 - State text is capped at about 4 KB before sending, truncated safely.
 - The same configured backend also ranks pending director notices as they arrive.
   Finished notices reuse the triage `attention_urgency` as their attention
@@ -206,6 +221,10 @@ Most keys merge one at a time: a key in the user file replaces the same key in t
 ## Director autostart
 
 When `kanban serve` launches, it resumes every board's director that was on before it stopped, in the background once it is listening. It never starts a director that wasn't running. A board opts out with `"autostart": false` under `director` in its `.board/board.json`; it defaults to `true`. With `--in-memory` the server starts from an empty database, so autostart is skipped and nothing is resumed. See [Autostart on server launch](/guide/director#autostart-on-server-launch).
+
+## Director check-ins
+
+While a board's director takes notices (`director.notify`), the server types it a check-in line listing workers running longer than `director.checkin_after_minutes` (default `30`) and Review/Doing tickets idle that long. It comes every `director.checkin_minutes` (default `60`; `0` turns it off). With a decision model configured under `[decision]`, each long-running worker gets a hint about what it is likely doing. When every worker scores as progressing at or above `director.checkin_progressing_threshold` (default `0.8`), the line is terser. These keys go under `director` in `.board/board.json`. See [Check-ins](/guide/director#check-ins).
 
 ## Server network and HTTP hardening
 
@@ -356,6 +375,7 @@ leaves the process, regardless of backend. Only these fields are rendered:
 | --- | --- | --- |
 | **SRE error pre-triage** (new-error immediate alert) | `message` (cleaned ticket title), `source`, `occurrences`, `new_ticket`, `first_seen`. | Stack trace, request metadata, ticket id/slug, file paths, error ticket body. |
 | **Finished-work triage** (worker finishes) | Ticket title and slug, worker harness, auto-review verdict/detail (or `none`), worker summary (one sanitized line, up to 300 runes), diffstat counts by category (`go`, `web`, `native`, `docs`, `other`), commit count, ticket age, and signals `waiting-on-user`, `failed-checks`, `security-relevant-paths` (up to 8 sorted relative paths plus `… +N more`). | Diff body/content, non-security-relevant file paths, absolute host paths, full worker output, board env or secrets. |
+| **Stuck-worker hints** (director check-in, per long-running worker) | `slug`, `column`, `worker-harness`, `working-for`, `since-last-output`, and `screen-tail` (the last 40 non-empty lines of the worker's terminal, escape sequences stripped). | Ticket title and body, session id, diff, full scrollback, idle Review/Doing tickets, board env. |
 | **Pending-notice attention ranking** (director/staff notice queue) | `notice-kind`, `slug`, `title`, `worker-harness`, `waiting-on-user`, `existing-tag` (existing `[triage …]`/`[attention …]` or `none`), and `notice-line` (the sanitized one-line notice, which includes the session id and summary). | Staff target name, notices not evicted to this queue, raw multiline output, credentials, other session fields. |
 
 `security-relevant-paths` is filtered by the path allowlist (env files,

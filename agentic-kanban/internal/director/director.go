@@ -223,8 +223,9 @@ type Status struct {
 
 // Director starts, stops and talks to the boards' directors.
 type Director struct {
-	cfg     Config
-	notices *noticeQueue
+	cfg      Config
+	notices  *noticeQueue
+	checkins *checkinTracker
 
 	mu        sync.Mutex
 	sbs       map[int64]*sandbox.Sandbox
@@ -250,12 +251,13 @@ func New(cfg Config) *Director {
 	notices := newNoticeQueue(io)
 	notices.decision = cfg.Decision
 	d := &Director{
-		cfg:     cfg,
-		codex:   make(map[int64]*codexStart),
-		notices: notices,
-		sbs:     map[int64]*sandbox.Sandbox{},
-		agy:     map[int64]agyStart{},
-		staff:   map[staffKey]staffRun{},
+		cfg:      cfg,
+		codex:    make(map[int64]*codexStart),
+		notices:  notices,
+		checkins: newCheckinTracker(),
+		sbs:      map[int64]*sandbox.Sandbox{},
+		agy:      map[int64]agyStart{},
+		staff:    map[staffKey]staffRun{},
 	}
 	d.paused = readPaused(cfg.StateDir)
 	return d

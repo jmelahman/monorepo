@@ -1,0 +1,532 @@
+package director
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/systemone"
+)
+
+// The check-in is a periodic line typed into the running director (every
+// director.checkin_minutes, default 60) listing workers that have been
+// working longer than director.checkin_after_minutes (default 30) and
+// Review/Doing tickets idle that long. Selection is deterministic
+// (selectCheckin). When the server has a decision model, each long-running
+// worker is annotated with what it is likely doing (annotateCheckin); the
+// annotation only shapes the line and fails open.
+
+const (
+	// checkinTick is how often the check-in job samples worker activity and
+	// checks whether a board's check-in is due.
+	checkinTick = time.Minute
+	// maxCheckinEntries caps each list in one check-in line.
+	maxCheckinEntries = 8
+	// checkinScreenLines is how many screen lines go to the decision model.
+	checkinScreenLines = 40
+)
+
+// Columns whose tickets a check-in lists when they sit idle.
+var checkinIdleColumns = []string{"Review", "Doing"}
+
+// Idle states of a Review/Doing ticket in a check-in.
+const (
+	checkinWaiting  = "waiting"   // agent at its prompt
+	checkinBlocked  = "blocked"   // agent at a permission prompt
+	checkinStopped  = "stopped"   // agent exited
+	checkinNoWorker = "no worker" // ticket never had a session
+)
+
+// checkinTicket is what selection needs to know about one ticket and its
+// latest worker session.
+type checkinTicket struct {
+	Slug    string
+	Column  string
+	Harness string
+	// SessionID is the ticket's latest session, or 0 when it has none.
+	SessionID int64
+	// Live reports whether the session's agent PTY is running.
+	Live bool
+	// Activity is the agent's session.Activity* state.
+	Activity string
+	// WorkingSince is when the agent was first seen working without a
+	// break; zero when it isn't working.
+	WorkingSince time.Time
+	// IdleSince is when the worker last did anything: its last output, its
+	// last working sample, or when it stopped. Zero when unknown.
+	IdleSince time.Time
+	// LastOutput is the agent's last PTY output; zero when unknown.
+	LastOutput time.Time
+}
+
+// CheckinEntry is one ticket listed in a check-in.
+type CheckinEntry struct {
+	SessionID int64
+	Slug      string
+	Column    string
+	Harness   string
+	// State is "working" for a running worker, or an idle state.
+	State string
+	// For is how long it has been running, or idle.
+	For time.Duration
+	// SinceOutput is how long since the agent last printed anything.
+	SinceOutput time.Duration
+
+	// Verdict and Confidence are the decision model's answer for a running
+	// worker; Scored is false when there is none.
+	Verdict    string
+	Confidence float64
+	Scored     bool
+}
+
+// Checkin is one check-in for a board.
+type Checkin struct {
+	// Board names the board when the line goes to another board's director
+	// (a monorepo's root director); empty otherwise.
+	Board   string
+	After   time.Duration
+	Running []CheckinEntry
+	Idle    []CheckinEntry
+	// AllProgressing is set when every running worker was scored as
+	// progressing at or above the configured threshold.
+	AllProgressing bool
+}
+
+// Empty reports whether the check-in has nothing to list.
+func (c Checkin) Empty() bool { return len(c.Running) == 0 && len(c.Idle) == 0 }
+
+// selectCheckin picks, deterministically, the workers working for at least
+// after and the Review/Doing tickets with no working worker idle for at
+// least after. A ticket whose auto-review is running is left out. Each list
+// is sorted longest first, then by slug.
+func selectCheckin(now time.Time, after time.Duration, tickets []checkinTicket) Checkin {
+	c := Checkin{After: after}
+	for _, t := range tickets {
+		var sinceOutput time.Duration
+		if !t.LastOutput.IsZero() && now.After(t.LastOutput) {
+			sinceOutput = now.Sub(t.LastOutput)
+		}
+		entry := CheckinEntry{
+			SessionID: t.SessionID, Slug: t.Slug, Column: t.Column,
+			Harness: t.Harness, SinceOutput: sinceOutput,
+		}
+		if t.Live && t.Activity == session.ActivityWorking {
+			if t.WorkingSince.IsZero() || now.Sub(t.WorkingSince) < after {
+				continue
+			}
+			entry.State = session.ActivityWorking
+			entry.For = now.Sub(t.WorkingSince)
+			c.Running = append(c.Running, entry)
+			continue
+		}
+		if !slices.ContainsFunc(checkinIdleColumns, func(col string) bool { return strings.EqualFold(col, t.Column) }) {
+			continue
+		}
+		switch {
+		case t.Activity == session.ActivityReviewing:
+			continue
+		case t.SessionID == 0:
+			entry.State = checkinNoWorker
+		case !t.Live:
+			entry.State = checkinStopped
+		case t.Activity == session.ActivityPromptBlocked:
+			entry.State = checkinBlocked
+		default:
+			entry.State = checkinWaiting
+		}
+		if t.IdleSince.IsZero() || now.Sub(t.IdleSince) < after {
+			continue
+		}
+		entry.For = now.Sub(t.IdleSince)
+		c.Idle = append(c.Idle, entry)
+	}
+	byAge := func(a, b CheckinEntry) int {
+		if a.For != b.For {
+			if a.For > b.For {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Slug, b.Slug)
+	}
+	slices.SortFunc(c.Running, byAge)
+	slices.SortFunc(c.Idle, byAge)
+	return c
+}
+
+// Verdicts the decision model picks among for a long-running worker. The
+// order is the order the model reads them in.
+var checkinVerdicts = []systemone.Option{
+	{Label: "progressing", Description: "it is still making progress on the task: new tool calls, edits, builds or tests are moving forward"},
+	{Label: "waiting_for_input", Description: "it stopped and is waiting for the user or the director to answer a question, approve something or give direction"},
+	{Label: "unsent_prompt_text", Description: "text has been typed at its input prompt but never submitted"},
+	{Label: "looping", Description: "it is stuck: repeating the same failing step, retrying in a loop, or spinning without getting anywhere"},
+	{Label: "finished_unreported", Description: "it finished the task and is sitting idle at its prompt, but never reported that it was done"},
+}
+
+// checkinVerdictText is how each verdict reads in the check-in line.
+var checkinVerdictText = map[string]string{
+	"progressing":         "progressing",
+	"waiting_for_input":   "likely waiting for input",
+	"unsent_prompt_text":  "likely unsent text at its prompt",
+	"looping":             "likely looping or stuck",
+	"finished_unreported": "likely finished without reporting",
+}
+
+// checkinQuestions is the one typed question set asked about each
+// long-running worker in a check-in.
+func checkinQuestions() []systemone.Question {
+	return []systemone.Question{{
+		ID:   "worker_state",
+		Type: systemone.KindChoice,
+		Instructions: "A coding agent worker has been running on a kanban ticket for a long time. " +
+			"From the tail of its terminal screen and its timing, what is it most likely doing right now?",
+		Options: checkinVerdicts,
+	}}
+}
+
+// renderCheckinState builds the state sent to the decision model for one
+// long-running worker: its identity, age and idle features, and the tail of
+// its screen.
+func renderCheckinState(e CheckinEntry, screen []string) string {
+	var b strings.Builder
+	b.WriteString("Long-running kanban worker in the director's periodic check-in.\n")
+	fmt.Fprintf(&b, "slug: %s\n", sanitizeInline(e.Slug, 80))
+	if e.Column != "" {
+		fmt.Fprintf(&b, "column: %s\n", sanitizeInline(e.Column, 40))
+	}
+	harness := sanitizeInline(e.Harness, 60)
+	if harness == "" {
+		harness = "unknown"
+	}
+	fmt.Fprintf(&b, "worker-harness: %s\n", harness)
+	fmt.Fprintf(&b, "working-for: %s\n", formatCheckinDuration(e.For))
+	fmt.Fprintf(&b, "since-last-output: %s\n", formatCheckinDuration(e.SinceOutput))
+	b.WriteString("screen-tail:\n")
+	for _, line := range screen {
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return systemone.TruncateState(b.String())
+}
+
+// annotateCheckin asks the decision model, for each listed running worker,
+// what it is likely doing, and records the answer on its entry. It never
+// changes which entries are listed. A nil asker, an error, or an answer
+// outside the question's options leaves that entry unscored. screen returns
+// a session's screen tail; it may be nil.
+func annotateCheckin(ctx context.Context, asker systemone.Asker, c Checkin, screen func(sessionID int64) []string, progressing float64) Checkin {
+	if asker == nil || len(c.Running) == 0 {
+		return c
+	}
+	c.Running = slices.Clone(c.Running)
+	all := true
+	for i := range c.Running {
+		if i >= maxCheckinEntries || ctx.Err() != nil {
+			all = false
+			break
+		}
+		e := &c.Running[i]
+		var lines []string
+		if screen != nil {
+			lines = screen(e.SessionID)
+		}
+		askCtx, cancel := context.WithTimeout(ctx, systemone.DefaultTimeout)
+		res, err := asker.Ask(askCtx, renderCheckinState(*e, lines), checkinQuestions())
+		cancel()
+		if err != nil {
+			log.Printf("director: check-in score failed for session %d (%s), leaving it unannotated: %v", e.SessionID, e.Slug, err)
+			all = false
+			continue
+		}
+		ans, ok := res["worker_state"]
+		_, known := checkinVerdictText[ans.Choice]
+		if !ok || ans.Type != systemone.KindChoice || !known || ans.Confidence < 0 || ans.Confidence > 1 {
+			all = false
+			continue
+		}
+		e.Verdict, e.Confidence, e.Scored = ans.Choice, ans.Confidence, true
+		if ans.Choice != "progressing" || ans.Confidence < progressing {
+			all = false
+		}
+	}
+	c.AllProgressing = all
+	return c
+}
+
+// FormatCheckin renders a check-in as one line for the director's terminal,
+// for example:
+//
+//	[kanban] check-in: 1 running over 30m: fix-bug #17 (1h22m, opencode) — likely waiting for input 0.82 · 1 idle in Review/Doing: docs #9 (Review, waiting 1h10m)
+//
+// When every running worker scored as progressing, the running list drops
+// harness and annotations and says so once.
+func FormatCheckin(c Checkin) string {
+	var b strings.Builder
+	b.WriteString("[kanban] check-in")
+	if board := sanitizeInline(c.Board, 80); board != "" {
+		fmt.Fprintf(&b, " (%s)", board)
+	}
+	b.WriteString(":")
+	after := formatCheckinDuration(c.After)
+	var sections []string
+	if n := len(c.Running); n > 0 {
+		head := fmt.Sprintf("%d running over %s", n, after)
+		if c.AllProgressing {
+			head += ", all progressing"
+		}
+		sections = append(sections, head+": "+joinCheckinEntries(c.Running, func(e CheckinEntry) string {
+			if c.AllProgressing {
+				return fmt.Sprintf("%s (%s)", checkinName(e), formatCheckinDuration(e.For))
+			}
+			s := checkinName(e) + " (" + formatCheckinDuration(e.For)
+			if h := sanitizeInline(e.Harness, 40); h != "" {
+				s += ", " + h
+			}
+			s += ")"
+			if e.Scored {
+				s += fmt.Sprintf(" — %s %.2f", checkinVerdictText[e.Verdict], e.Confidence)
+			}
+			return s
+		}))
+	}
+	if n := len(c.Idle); n > 0 {
+		sections = append(sections, fmt.Sprintf("%d idle in Review/Doing: ", n)+joinCheckinEntries(c.Idle, func(e CheckinEntry) string {
+			return fmt.Sprintf("%s (%s, %s %s)", checkinName(e), sanitizeInline(e.Column, 40), e.State, formatCheckinDuration(e.For))
+		}))
+	}
+	if len(sections) == 0 {
+		b.WriteString(" nothing running over " + after)
+		return b.String()
+	}
+	b.WriteString(" " + strings.Join(sections, " · "))
+	return b.String()
+}
+
+func checkinName(e CheckinEntry) string {
+	name := sanitizeInline(e.Slug, 80)
+	if e.SessionID != 0 {
+		name += fmt.Sprintf(" #%d", e.SessionID)
+	}
+	return name
+}
+
+func joinCheckinEntries(entries []CheckinEntry, render func(CheckinEntry) string) string {
+	parts := make([]string, 0, min(len(entries), maxCheckinEntries)+1)
+	for i, e := range entries {
+		if i == maxCheckinEntries {
+			parts = append(parts, fmt.Sprintf("+%d more", len(entries)-maxCheckinEntries))
+			break
+		}
+		parts = append(parts, render(e))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// formatCheckinDuration renders d as "45m" or "1h05m", rounded down to the
+// minute.
+func formatCheckinDuration(d time.Duration) string {
+	m := int(d / time.Minute)
+	if m < 60 {
+		return fmt.Sprintf("%dm", max(m, 0))
+	}
+	return fmt.Sprintf("%dh%02dm", m/60, m%60)
+}
+
+// checkinTracker remembers, between samples, when each worker started its
+// current working stretch and when each board last had a check-in. It is in
+// memory: a server restart starts every clock again.
+type checkinTracker struct {
+	mu sync.Mutex
+	// workingSince is when each session was first seen working without a
+	// break.
+	workingSince map[int64]time.Time
+	// lastWorked is the last sample that saw each live session working.
+	lastWorked map[int64]time.Time
+	// last is when each board's check-in clock last started: its last
+	// check-in, or when its director was first seen taking notices.
+	last map[int64]time.Time
+}
+
+func newCheckinTracker() *checkinTracker {
+	return &checkinTracker{
+		workingSince: map[int64]time.Time{},
+		lastWorked:   map[int64]time.Time{},
+		last:         map[int64]time.Time{},
+	}
+}
+
+// RunCheckins samples worker activity every minute and sends each board's
+// director its check-in when one is due, until ctx is done. A panic is
+// logged rather than taking the server down.
+func (d *Director) RunCheckins(ctx context.Context) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("director: check-ins stopped: panicked: %v", rec)
+		}
+	}()
+	t := time.NewTicker(checkinTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			d.checkinTick(ctx, now)
+		}
+	}
+}
+
+// checkinTick runs one sample over every board whose notices reach a
+// running director, and sends the check-ins that are due.
+func (d *Director) checkinTick(ctx context.Context, now time.Time) {
+	if d == nil || d.cfg.Store == nil || d.notices == nil || d.checkins == nil || d.Paused() {
+		return
+	}
+	boards, err := d.cfg.Store.ListBoards(ctx)
+	if err != nil {
+		log.Printf("director: check-in: list boards: %v", err)
+		return
+	}
+	for _, b := range boards {
+		if ctx.Err() != nil {
+			return
+		}
+		target := d.notifyTarget(ctx, b.ID)
+		if target == 0 {
+			d.checkins.mu.Lock()
+			delete(d.checkins.last, b.ID)
+			d.checkins.mu.Unlock()
+			continue
+		}
+		lim := d.Limits(ctx, b.ID)
+		interval := lim.CheckinInterval()
+		if interval <= 0 {
+			continue
+		}
+		tickets, err := d.sampleCheckin(ctx, b.ID, now)
+		if err != nil {
+			log.Printf("director: board %d: check-in: %v", b.ID, err)
+			continue
+		}
+		d.checkins.mu.Lock()
+		last, seen := d.checkins.last[b.ID]
+		due := seen && now.Sub(last) >= interval
+		if !seen || due {
+			d.checkins.last[b.ID] = now
+		}
+		d.checkins.mu.Unlock()
+		if !due {
+			continue
+		}
+		c := selectCheckin(now, lim.CheckinAfter(), tickets)
+		if c.Empty() {
+			continue
+		}
+		if target != b.ID {
+			c.Board = b.Slug
+		}
+		c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, lim.CheckinProgressing())
+		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", b.ID), FormatCheckin(c))
+	}
+}
+
+// checkinScreen returns the tail of a worker's screen, or nil.
+func (d *Director) checkinScreen(sessionID int64) []string {
+	if d.cfg.Sessions == nil {
+		return nil
+	}
+	raw, err := d.cfg.Sessions.AgentScreen(sessionID)
+	if err != nil {
+		return nil
+	}
+	return session.ScreenTail(raw, checkinScreenLines)
+}
+
+// sampleCheckin reads a board's tickets and latest sessions, updates the
+// working-stretch clocks, and returns the selection input.
+func (d *Director) sampleCheckin(ctx context.Context, boardID int64, now time.Time) ([]checkinTicket, error) {
+	cols, err := d.cfg.Store.ListColumns(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	colName := make(map[int64]string, len(cols))
+	for _, c := range cols {
+		colName[c.ID] = c.Name
+	}
+	tickets, err := d.cfg.Store.ListTickets(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := d.cfg.Store.ListSessionsByBoard(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[int64]db.Session, len(sessions))
+	for _, s := range sessions {
+		if cur, ok := latest[s.TicketID]; !ok || s.ID > cur.ID {
+			latest[s.TicketID] = s
+		}
+	}
+
+	d.checkins.mu.Lock()
+	defer d.checkins.mu.Unlock()
+	out := make([]checkinTicket, 0, len(tickets))
+	for _, t := range tickets {
+		ct := checkinTicket{Slug: t.Slug, Column: colName[t.ColumnID]}
+		s, ok := latest[t.ID]
+		if !ok {
+			ct.IdleSince = time.Unix(t.CreatedAt, 0)
+			out = append(out, ct)
+			continue
+		}
+		ct.SessionID, ct.Harness = s.ID, s.Harness
+		var info session.ActivityInfo
+		if d.cfg.Sessions != nil {
+			info = d.cfg.Sessions.SessionActivity(s.ID, s.Status)
+		} else {
+			info = session.ClassifyActivity(now, false, s.Status, "", time.Time{}, time.Time{}, nil)
+		}
+		ct.Live, ct.Activity = info.AgentRunning, info.State
+		if ct.Harness == "" {
+			ct.Harness = info.Harness
+		}
+		if info.LastOutputAt != nil {
+			ct.LastOutput = *info.LastOutputAt
+		}
+		if ct.Live && ct.Activity == session.ActivityWorking {
+			since, ok := d.checkins.workingSince[s.ID]
+			if !ok {
+				since = now
+				d.checkins.workingSince[s.ID] = now
+			}
+			d.checkins.lastWorked[s.ID] = now
+			ct.WorkingSince = since
+		} else {
+			delete(d.checkins.workingSince, s.ID)
+			if !ct.Live {
+				delete(d.checkins.lastWorked, s.ID)
+			}
+		}
+		idle := d.checkins.lastWorked[s.ID]
+		for _, at := range []*int64{s.StartedAt, s.StoppedAt} {
+			if at != nil && *at > 0 {
+				if u := time.Unix(*at, 0); u.After(idle) {
+					idle = u
+				}
+			}
+		}
+		if ct.LastOutput.After(idle) {
+			idle = ct.LastOutput
+		}
+		ct.IdleSince = idle
+		out = append(out, ct)
+	}
+	return out, nil
+}

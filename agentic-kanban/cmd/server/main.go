@@ -430,6 +430,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	autostartCtx, cancelAutostart := context.WithCancel(context.Background())
 	defer cancelAutostart()
 	go autostartDirectors(autostartCtx, directors, inMemory)
+	go directors.RunCheckins(autostartCtx)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)

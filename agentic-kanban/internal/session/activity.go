@@ -2,6 +2,7 @@ package session
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -336,4 +337,27 @@ func looksWaitingForInput(_ string, tailLines []string) bool {
 		}
 	}
 	return false
+}
+
+// ScreenTail returns up to n of the last non-empty lines of a raw PTY
+// screen, oldest first, with ANSI control sequences stripped.
+func ScreenTail(raw []byte, n int) []string {
+	if n <= 0 || len(raw) == 0 {
+		return nil
+	}
+	const maxScan = 16384
+	if len(raw) > maxScan {
+		raw = raw[len(raw)-maxScan:]
+	}
+	cleaned := activityAnsiRe.ReplaceAllString(string(raw), "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
+	parts := strings.Split(cleaned, "\n")
+	lines := make([]string, 0, n)
+	for i := len(parts) - 1; i >= 0 && len(lines) < n; i-- {
+		if line := strings.TrimSpace(parts[i]); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	slices.Reverse(lines)
+	return lines
 }

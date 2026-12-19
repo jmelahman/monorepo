@@ -191,19 +191,7 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 	item := &queuedNotice{key: key, line: FormatNotice(n), ptyID: pty, score: -1}
 
 	q.mu.Lock()
-	tq := q.targets[pty]
-	if tq == nil {
-		tq = &targetNoticeQueue{wake: make(chan struct{}, 1), lastSent: map[int64]time.Time{}}
-		q.targets[pty] = tq
-	}
-	// Replace in place so fallback and tied scores retain original FIFO order.
-	i := slices.IndexFunc(tq.items, func(old *queuedNotice) bool { return old.key == key })
-	if i < 0 {
-		tq.items = append(tq.items, item)
-	} else {
-		tq.items[i].stopScoring()
-		tq.items[i] = item
-	}
+	tq := q.insertLocked(pty, item)
 	// See REGRESSIONS.md: "Worker notice scores belong to a pending turn"
 	if q.decision != nil || triage != nil {
 		select {
@@ -221,13 +209,50 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 		default: // Saturated: leave the notice in the queue unscored.
 		}
 	}
+	q.startLocked(pty, tq)
+	q.mu.Unlock()
+}
+
+// enqueueLine queues a pre-rendered line, such as a check-in, for the target
+// PTY. A pending line with the same key is replaced in place. It is never
+// scored: any decision-model annotation is already in the line.
+func (q *noticeQueue) enqueueLine(pty int64, key, line string) {
+	if q == nil || q.io == nil {
+		return
+	}
+	q.mu.Lock()
+	tq := q.insertLocked(pty, &queuedNotice{key: key, line: line, ptyID: pty, score: -1})
+	q.startLocked(pty, tq)
+	q.mu.Unlock()
+}
+
+// insertLocked adds item to the target's queue, replacing a pending item
+// with the same key in place so fallback and tied scores retain original
+// FIFO order. Caller holds q.mu.
+func (q *noticeQueue) insertLocked(pty int64, item *queuedNotice) *targetNoticeQueue {
+	tq := q.targets[pty]
+	if tq == nil {
+		tq = &targetNoticeQueue{wake: make(chan struct{}, 1), lastSent: map[int64]time.Time{}}
+		q.targets[pty] = tq
+	}
+	i := slices.IndexFunc(tq.items, func(old *queuedNotice) bool { return old.key == item.key })
+	if i < 0 {
+		tq.items = append(tq.items, item)
+	} else {
+		tq.items[i].stopScoring()
+		tq.items[i] = item
+	}
+	return tq
+}
+
+// startLocked starts the target's flush loop, or wakes it. Caller holds q.mu.
+func (q *noticeQueue) startLocked(pty int64, tq *targetNoticeQueue) {
 	if tq.cancel == nil {
 		tq.cancel = make(chan struct{})
 		go q.flushLoop(pty, tq)
 	} else {
 		tq.signal()
 	}
-	q.mu.Unlock()
 }
 
 // Clear drops the board director's pending notices, leaving each staff

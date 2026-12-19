@@ -2,6 +2,7 @@ package session
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -199,5 +200,18 @@ func TestOpenCodeSpinnerOverridesIdle(t *testing.T) {
 		if got.State != ActivityWorking {
 			t.Errorf("frame %c: got %s, want working", frame, got.State)
 		}
+	}
+}
+
+func TestScreenTail(t *testing.T) {
+	raw := []byte("old\r\n\x1b[32mone\x1b[0m\r\n\r\n  two  \r\nthree\x1b[2K")
+	if got := ScreenTail(raw, 3); strings.Join(got, "|") != "one|two|three" {
+		t.Errorf("ScreenTail = %q", got)
+	}
+	if got := ScreenTail(raw, 10); strings.Join(got, "|") != "old|one|two|three" {
+		t.Errorf("ScreenTail all = %q", got)
+	}
+	if ScreenTail(nil, 3) != nil || ScreenTail(raw, 0) != nil {
+		t.Error("empty input or n should return nil")
 	}
 }

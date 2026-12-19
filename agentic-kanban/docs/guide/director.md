@@ -101,6 +101,9 @@ The director's mode and limits live in `board.json`:
   "director": {
     "mode": "operator",
     "notify": true,
+    "checkin_minutes": 60,
+    "checkin_after_minutes": 30,
+    "checkin_progressing_threshold": 0.8,
     "max_sessions": 4,
     "harness_limits": { "claude": 2, "agy": 2 },
     "max_jobs_per_hour": 6,
@@ -123,6 +126,9 @@ The director's mode and limits live in `board.json`:
 
 - `mode` (default `"interactive"`) sets `"interactive"` or `"operator"`.
 - `notify` (default `true` in `"operator"` mode, `false` in `"interactive"` mode) pushes one-line notices into the running director's terminal when a worker finishes a turn or waits for input.
+- `checkin_minutes` (default `60`, `0` turns it off) is how often the running director gets a [check-in](#check-ins) while `notify` is on.
+- `checkin_after_minutes` (default `30`) is how long a worker must have been working, or a Review/Doing ticket idle, before a check-in lists it.
+- `checkin_progressing_threshold` (default `0.8`, between 0 and 1) is the decision-model probability at or above which a check-in counts a long-running worker as progressing. When every listed worker is, the line is terser.
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
 - `harness_limits` caps how many of those run each harness, keyed by harness ID (values must be `>= 0`). Starting a worker on a harness whose cap is full fails with 429 naming the harness. A harness left out is bounded only by `max_sessions`, and `0` allows none (for example `{"claude": 0, "agy": 2, "opencode": 4}`). Sessions whose agent has exited don't count toward either cap. `GET /api/boards/{id}/queue` and `kanban queue` report per-harness usage (`harness_slots`), and `PATCH /api/boards/{id}/director/limits` updates `harness_limits` (an empty object clears all per-harness caps).
 - `max_jobs_per_hour` (default 6) caps the jobs the director queues itself, and lab runs.
@@ -184,6 +190,18 @@ When a worker reports `finished` or `waiting`:
   ```
 
   Notices wait until the director's PTY output has settled at its prompt and no user is mid-typing, so they never interrupt an in-progress response or keystroke. In a monorepo, a subproject worker's notice routes to the repo-root director when the subproject has no director of its own.
+
+### Check-ins
+
+While `director.notify` is on, the server also types a check-in line into the running director every `checkin_minutes` (default 60). It lists the workers that have been working for more than `checkin_after_minutes` (default 30) without a break, and the tickets in Review or Doing that have had no working worker for that long, longest first:
+
+```text
+[kanban] check-in: 1 running over 30m: fix-bug #947 (1h22m, opencode) — likely waiting for input 0.82 · 1 idle in Review/Doing: docs-pass #9 (Review, waiting 1h10m)
+```
+
+An idle ticket's state is `waiting` (its worker sits at its prompt), `blocked` (at a permission prompt), `stopped` (its agent exited) or `no worker`. Tickets whose auto-review is running aren't listed. Each list shows at most 8 tickets, then `+N more`. Nothing is sent when there is nothing to list. A check-in waits for the director's prompt like other notices, and a newer one replaces a check-in still waiting. The first comes one interval after the director starts taking notices. Working time is sampled once a minute and kept in memory, so a server restart starts the clocks again. In a monorepo, a subproject's check-in goes to the repo-root director, with the subproject's board slug after `check-in`.
+
+**Stuck-worker hints.** When the server has a decision model configured (`[decision]`, the same one that ranks notices; see [Decision models](/guide/configuration#decision-models-advisory-scoring)), it asks one typed question about each long-running worker, over the last 40 lines of its screen (secrets redacted) and how long it has worked and gone without output: is it progressing, waiting for input, holding unsent text at its prompt, looping or stuck, or finished without reporting? The most likely answer and its probability annotate the entry, such as `— likely looping or stuck 0.71`. When every worker in the check-in scores as `progressing` at or above `checkin_progressing_threshold`, the line drops the harness and hints: `[kanban] check-in: 2 running over 30m, all progressing: fix-bug #947 (1h22m); docs #12 (45m)`. The hint only annotates: it never changes which tickets are listed, and the server takes no action on it. It fails open: with no decision model, or when a call errors, times out (3 seconds) or answers off the list, the entry goes out without a hint.
 
 For other board events (user answers, jobs, ticket moves) or when `director.notify` is off, [`kanban wait`](/reference/cli#wait) blocks until something happens on the board without polling. Its own edits don't wake it.
 

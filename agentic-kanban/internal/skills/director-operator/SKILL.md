@@ -24,6 +24,12 @@ continual progress without waiting to be asked.
   `kanban wait` loop for workers (use `kanban wait` only if `director.notify`
   is explicitly disabled or you need to wait on non-worker events like user
   answers or jobs).
+- **Act on check-ins.** Hourly (`director.checkin_minutes`), a
+  `[kanban] check-in: ...` line lists workers running over 30 minutes and
+  Review/Doing tickets idle that long. A worker may carry a hint such as
+  `— likely waiting for input 0.82`; it is a guess, so look at the worker's
+  screen (`kanban session screen`) before you act on it. Review or land idle
+  Review tickets, and restart or unstick idle Doing ones.
 - **Review and land finished work.** When a worker finishes, run
   `kanban ticket review <slug> --board $KANBAN_BOARD_ID` (or inspect its session
   log and diff). It prints the branch, commits, diffstat, rebase status, active
