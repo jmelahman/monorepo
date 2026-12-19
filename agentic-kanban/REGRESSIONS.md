@@ -248,7 +248,13 @@ is internal and kept out of the published `docs/` site.
 - Filter `worker_turns` by turn-window overlap plus landed ticket keys in SQL.
   Keep the `started_at` predicates direct and the NULL-started fallback branch
   separate so SQLite uses `idx_worker_turns_board_started` and
-  `idx_worker_turns_board_ticket` rather than scanning all history.
+  `idx_worker_turns_board_ticket` rather than scanning all history. Bind landed
+  ticket keys as one JSON array (`json_each`) so a long window cannot exceed
+  SQLite's variable limit.
+- Keep `sessions.task_category` out of the board-list session projection that
+  `/state`, `/sessions`, `/queue` and `/usage` read; only `GetSession` /
+  `GetSessionByTicket` need it. Decoding the extra column on hot list reads
+  raises allocations on paths this evidence should not affect.
 
 ### A deleted board can refetch its `/state` on a loop
 

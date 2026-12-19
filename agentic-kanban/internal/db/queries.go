@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -786,8 +787,8 @@ func (s *Store) RepointSessionBranch(ctx context.Context, id int64, branch strin
 }
 
 func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
-	sess, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, task_category, workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
+	sess, err := scanSessionWithCategory(s.db.QueryRowContext(ctx,
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -795,15 +796,15 @@ func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 }
 
 func (s *Store) GetSessionByTicket(ctx context.Context, ticketID int64) (*Session, error) {
-	sess, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, task_category, workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
+	sess, err := scanSessionWithCategory(s.db.QueryRowContext(ctx,
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return sess, err
 }
 
-const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.task_category, s.workspace_folder, s.worktree_cleaned_at
+const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at
          FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`
 
 func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Session, error) {
@@ -1161,10 +1162,13 @@ func scanBoard(sc scanner) (*Board, error) {
 	return &b, nil
 }
 
+// scanSession scans the board-list session projection, which omits
+// task_category so hot board/session/queue/usage reads do not pay to decode a
+// field they never display. Use GetSession/GetSessionByTicket for the full row.
 func scanSession(sc scanner) (*Session, error) {
 	var sess Session
-	var prState, prURL, prTitle, claudeSessionID, harness, model, taskCategory, workspaceFolder sql.NullString
-	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &taskCategory, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
+	var prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
+	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
 		return nil, err
 	}
 	sess.PRState = prState.String
@@ -1173,7 +1177,22 @@ func scanSession(sc scanner) (*Session, error) {
 	sess.ClaudeSessionID = claudeSessionID.String
 	sess.Harness = harness.String
 	sess.Model = model.String
-	sess.TaskCategory = taskCategory.String
+	sess.WorkspaceFolder = workspaceFolder.String
+	return &sess, nil
+}
+
+func scanSessionWithCategory(sc scanner) (*Session, error) {
+	var sess Session
+	var prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
+	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &sess.TaskCategory, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
+		return nil, err
+	}
+	sess.PRState = prState.String
+	sess.PRURL = prURL.String
+	sess.PRTitle = prTitle.String
+	sess.ClaudeSessionID = claudeSessionID.String
+	sess.Harness = harness.String
+	sess.Model = model.String
 	sess.WorkspaceFolder = workspaceFolder.String
 	return &sess, nil
 }
@@ -1538,7 +1557,7 @@ func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []Wor
 			}
 		}
 		seen := make(map[WorkerTurnTicket]bool, len(landed))
-		parts := make([]string, 0, len(landed))
+		keys := make([]WorkerTurnTicket, 0, len(landed))
 		for _, l := range landed {
 			if allowed != nil && !allowed[l.BoardID] {
 				continue
@@ -1547,11 +1566,20 @@ func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []Wor
 				continue
 			}
 			seen[l] = true
-			parts = append(parts, `(board_id = ? AND ticket_slug = ?)`)
-			args = append(args, l.BoardID, l.TicketSlug)
+			keys = append(keys, l)
 		}
-		if len(parts) > 0 {
-			branches = append(branches, `(`+strings.Join(parts, " OR ")+`)`)
+		if len(keys) > 0 {
+			// Bind the landed-ticket keys as one JSON parameter so a long
+			// window with thousands of landed tickets cannot exceed SQLite's
+			// variable limit or bloat the SQL text. See REGRESSIONS.md:
+			// "Codex turn persistence must not rewrite or invalidate on every poll".
+			pairs := make([][2]any, len(keys))
+			for i, k := range keys {
+				pairs[i] = [2]any{k.BoardID, k.TicketSlug}
+			}
+			encoded, _ := json.Marshal(pairs)
+			branches = append(branches, `(board_id, ticket_slug) IN (SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?))`)
+			args = append(args, string(encoded))
 		}
 	}
 	return workerTurnsSelect + ` WHERE ` + strings.Join(branches, " OR ") + workerTurnsOrder, args

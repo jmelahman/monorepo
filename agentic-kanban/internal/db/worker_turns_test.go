@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,6 +237,80 @@ func TestListWorkerTurnsInWindowFiltersAndUsesIndexes(t *testing.T) {
 	}
 
 	query, args := workerTurnsInWindowQuery([]int64{10}, 100, 200, []WorkerTurnTicket{{BoardID: 10, TicketSlug: "landed"}})
+	planRows, err := store.DB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer planRows.Close()
+	var plan []string
+	for planRows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := planRows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := planRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "\n")
+	for _, want := range []string{"idx_worker_turns_board_started", "idx_worker_turns_board_ticket"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("query plan did not use %s:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "SCAN worker_turns") {
+		t.Errorf("query plan scanned worker_turns:\n%s", joined)
+	}
+}
+
+func TestListWorkerTurnsInWindowManyLandedTicketsUsesOneParameterAndIndexes(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	ptr := func(v int64) *int64 { return &v }
+
+	const landedCount = 2500
+	turns := make([]WorkerTurn, 0, landedCount+2)
+	landed := make([]WorkerTurnTicket, 0, landedCount+10)
+	for i := range landedCount {
+		slug := fmt.Sprintf("landed-%04d", i)
+		turns = append(turns, WorkerTurn{
+			SessionID: int64(i + 1), BoardID: 10, TicketSlug: slug,
+			TurnID: fmt.Sprintf("landed-turn-%04d", i), Status: "completed",
+			StartedAt: ptr(0), EndedAt: ptr(10),
+		})
+		landed = append(landed, WorkerTurnTicket{BoardID: 10, TicketSlug: slug})
+	}
+	// Duplicates and other-board keys must not add bind variables or leak rows.
+	for range 5 {
+		landed = append(landed, WorkerTurnTicket{BoardID: 10, TicketSlug: "landed-0000"})
+	}
+	landed = append(landed, WorkerTurnTicket{BoardID: 11, TicketSlug: "other-board"})
+	turns = append(turns,
+		WorkerTurn{SessionID: 9001, BoardID: 10, TicketSlug: "not-landed", TurnID: "not-landed-turn", Status: "completed", StartedAt: ptr(0), EndedAt: ptr(10)},
+		WorkerTurn{SessionID: 9002, BoardID: 11, TicketSlug: "other-board", TurnID: "other-board-turn", Status: "completed", StartedAt: ptr(0), EndedAt: ptr(10)},
+	)
+	if err := store.UpsertWorkerTurns(ctx, turns); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := store.ListWorkerTurnsInWindow(ctx, []int64{10}, 100, 200, landed)
+	if err != nil {
+		t.Fatalf("ListWorkerTurnsInWindow with %d landed tickets: %v", len(landed), err)
+	}
+	if len(rows) != landedCount {
+		t.Fatalf("window rows = %d, want %d landed turns", len(rows), landedCount)
+	}
+
+	query, args := workerTurnsInWindowQuery([]int64{10}, 100, 200, landed)
+	if len(args) != 7 {
+		t.Fatalf("query binds %d args, want 7 (two board/window branches plus one landed JSON parameter) independent of landed count", len(args))
+	}
 	planRows, err := store.DB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
 		t.Fatal(err)
