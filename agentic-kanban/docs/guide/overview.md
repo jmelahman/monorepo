@@ -1,11 +1,11 @@
 # Studio
 
-The **Studio** tab is the main web view. It shows every project board at once above the director dock, with a **BOARD | TICKET** switch in the top bar (also **Ctrl+Shift+B**) and a project filter shared by all views.
+The **Studio** tab is the main web view. It shows every project board at once above the director dock, with a **BOARD | TICKET** switch in the top bar (also **Ctrl+Shift+B**) and a **Filters** button that opens the project, label and reporter filters in one popover. The project filter is shared by all views; the button reads **Filters · N** when N filters are set.
 
-- **Board** merges columns by name across the visible project boards, in the native order: Untriaged, Backlog, Ready, Doing/In Progress, Review, other, Done. Cards show the project, labels as chips, the ticket's reporter (`user`, `director`, a staff agent's name or `worker`), a waiting-on-you tag, and the worker's session state. Clicking a card opens that ticket. The Board view has label and reporter filters (All labels / All reporters, User, Agents) beside the title; the native client has the same filters in its top bar.
+- **Board** merges columns by name across the visible project boards, in the native order: Untriaged, Backlog, Ready, Doing/In Progress, Review, other, Done. Cards show the project, labels as chips, the ticket's reporter (`user`, `director`, a staff agent's name or `worker`), a waiting-on-you tag, and the worker's session state. Clicking a card opens that ticket. On the Board view the **Filters** popover adds label and reporter filters (All labels / All reporters, User, Agents); the native client has the same popover in its top bar.
 - **Ticket** shows the project sidebar and the open ticket pane. The pane has **Agent**, **Terminal**, **Diff**, **Tasks** and **Info** tabs. Opening a ticket creates nothing: **Agent** waits for **Start Session** when no worker is running, and **Info** works from the ticket's file before any session exists. **Info** shows the reporter and the ticket's labels; add a label from the suggested taxonomy or type one, and remove one with its × button.
 
-The top bar's queue chip opens the stalled worker's ticket (or the first waiting question), and **Settings** includes the terminal font and colours, theme and accent, keyboard shortcuts, notifications, and per-board director settings.
+The top bar's queue chip opens the stalled worker's ticket (or the first waiting question), and the gear icon (**Settings**) opens the terminal font and colours, theme and accent, keyboard shortcuts, notifications, and per-board director settings.
 
 ## Boards, tickets, and archives
 

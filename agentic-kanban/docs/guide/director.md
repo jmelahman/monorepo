@@ -77,7 +77,7 @@ Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID
 
 ## In the web UI
 
-The Studio dock sits along the bottom of the view. Its header has the driver chip (which switches the board's director harness and starts or stops it), the director's state, **Fullscreen**, and **Hide**. To copy the terminal attach command, open **Settings → director**.
+The Studio dock sits along the bottom of the view. Its header has the driver chip (which switches the board's director harness and starts or stops it), the director's state, and window-style **Fullscreen** (maximize) and **Hide** (minimize) icon buttons. The ticket pane's **Expand** and **Close** use the same maximize and close icons. To copy the terminal attach command, open **Settings → director**.
 
 - **Waiting on you** sits to the right of the terminal and lists the director's open questions. A recommended answer comes first and is highlighted. Click an answer or type your own. Answering wakes the director.
 - **The terminal** is the director's own agent session, live. Click it and type to direct it. New output and arriving questions never take focus away from what you're typing. OpenCode directors run with `--standalone --auto`, resume their session on restart, and use the same `[harness].opencode_model` and config as OpenCode workers.
