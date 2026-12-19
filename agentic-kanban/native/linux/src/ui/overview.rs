@@ -1,6 +1,7 @@
 use crate::api::{Board, Column, Session, Ticket};
 use crate::harness;
 use crate::protocol::{project_boards_for, project_label};
+use crate::ui::widgets::{active_filter_count, filter_summary_label};
 use crate::ui::{
     clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
     SelectedTicket, StudioWindow,
@@ -340,6 +341,22 @@ impl StudioWindow {
             selected_reporter_idx as u32,
         );
         *self.updating_filter.borrow_mut() = false;
+        drop(st);
+        self.render_filter_summary();
+    }
+
+    /// Relabels the composite top-bar filter button with how many of the
+    /// project, label and reporter filters are set.
+    pub(super) fn render_filter_summary(&self) {
+        let active = {
+            let st = self.state.borrow();
+            active_filter_count(
+                st.selected_project_filter.is_some(),
+                st.selected_label_filter.is_some(),
+                st.selected_reporter_filter.is_some(),
+            )
+        };
+        self.filter_btn.set_label(&filter_summary_label(active));
     }
 
     pub(super) fn render_overview_filters(self: &Rc<Self>) {

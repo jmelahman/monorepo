@@ -7,7 +7,7 @@ use crate::ticket_view::{
     TaskStateTone,
 };
 use crate::ui::board::DEFAULT_TAXONOMY;
-use crate::ui::widgets::{set_active, underline_tabs};
+use crate::ui::widgets::{set_active, underline_tabs, CLOSE_ICON, EXPAND_ICON};
 use crate::ui::{
     clear_box, close_ticket_state, select_ticket_state, MainView, SelectedTicket, StudioWindow,
     TicketDiffKey, TicketDiffState, TicketInfoKey, TicketTab, TicketTasksData, TicketTasksKey,
@@ -137,19 +137,21 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     titles.append(&title_label);
 
     let expand_btn = gtk4::Button::builder()
-        .label("Expand")
-        .css_classes(["studio-btn-quiet"])
+        .child(&gtk4::Image::from_icon_name(EXPAND_ICON))
+        .css_classes(["studio-btn-quiet", "studio-btn-icon"])
         .valign(gtk4::Align::Start)
         .tooltip_text("Open the full-width ticket view")
         .build();
 
     let close_btn = gtk4::Button::builder()
-        .label("Close")
-        .css_classes(["studio-btn-quiet"])
+        .child(&gtk4::Image::from_icon_name(CLOSE_ICON))
+        .css_classes(["studio-btn-quiet", "studio-btn-icon"])
         .valign(gtk4::Align::Start)
         .tooltip_text("Close ticket (Ctrl+Shift+W)")
         .action_name("win.close-ticket")
         .build();
+    expand_btn.update_property(&[gtk4::accessible::Property::Label("Expand")]);
+    close_btn.update_property(&[gtk4::accessible::Property::Label("Close")]);
 
     header.append(&titles);
     header.append(&expand_btn);

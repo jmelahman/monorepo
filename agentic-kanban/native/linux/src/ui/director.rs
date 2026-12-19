@@ -1,7 +1,7 @@
 use crate::api::{staff_ws_path, Board, DirectorStatus, StaffScreen};
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::director_prefs::DRIVERS;
-use crate::ui::widgets::{flush_dropdown, set_active, style_dropdown, underline_tabs};
+use crate::ui::widgets::{flush_dropdown, set_active, style_dropdown, underline_tabs, EXPAND_ICON};
 use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -124,10 +124,7 @@ pub fn director_fullscreen_button(fullscreen: bool) -> (&'static str, &'static s
             "Restore split view (Ctrl+Shift+F)",
         )
     } else {
-        (
-            "window-maximize-symbolic",
-            "Fullscreen the director (Ctrl+Shift+F)",
-        )
+        (EXPAND_ICON, "Fullscreen the director (Ctrl+Shift+F)")
     }
 }
 

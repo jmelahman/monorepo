@@ -58,7 +58,10 @@ use ticket::{build_ticket_pane, TicketWidgets};
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
 use usage_rings::UsageRingsWidget;
-use widgets::{flush_dropdown, set_active, studio_dropdown, underline_tabs};
+use widgets::{
+    filter_summary_label, flush_dropdown, set_active, studio_dropdown, style_dropdown,
+    underline_tabs, SETTINGS_ICON,
+};
 
 const REPORT_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
@@ -478,6 +481,7 @@ pub struct StudioWindow {
     project_filter_dropdown: gtk4::DropDown,
     label_filter_dropdown: gtk4::DropDown,
     reporter_filter_dropdown: gtk4::DropDown,
+    filter_btn: gtk4::MenuButton,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
     queue_chip_compact: Cell<bool>,
@@ -614,24 +618,59 @@ impl StudioWindow {
         view_ticket_btn.set_tooltip_text(Some("Sidebar + ticket view (Ctrl+Shift+B toggles)"));
         set_active(&[view_board_btn.clone(), view_ticket_btn.clone()], Some(0));
 
+        // One composite filter button holds the project, label and reporter
+        // pickers, so the top bar stays uncrowded at narrow widths.
         let project_filter_dropdown = studio_dropdown(&["All projects"]);
-        flush_dropdown(&project_filter_dropdown);
         project_filter_dropdown.set_tooltip_text(Some("Project shown in both views"));
-        project_filter_dropdown.set_hexpand(true);
-        project_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(24)));
+        project_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(28)));
         project_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(60)));
 
         let label_filter_dropdown = studio_dropdown(&["All labels"]);
-        flush_dropdown(&label_filter_dropdown);
         label_filter_dropdown.set_tooltip_text(Some("Board cards by label"));
-        label_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(18)));
+        label_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(28)));
         label_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(40)));
 
         let reporter_filter_dropdown = studio_dropdown(&["All reporters"]);
-        flush_dropdown(&reporter_filter_dropdown);
         reporter_filter_dropdown.set_tooltip_text(Some("Board cards by reporter"));
-        reporter_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(18)));
+        reporter_filter_dropdown.set_factory(Some(&ellipsizing_dropdown_factory(28)));
         reporter_filter_dropdown.set_list_factory(Some(&ellipsizing_dropdown_factory(40)));
+
+        let filter_grid = gtk4::Grid::builder()
+            .row_spacing(8)
+            .column_spacing(12)
+            .margin_top(10)
+            .margin_bottom(10)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        for (row, (caption, dropdown)) in [
+            ("PROJECT", &project_filter_dropdown),
+            ("LABEL", &label_filter_dropdown),
+            ("REPORTER", &reporter_filter_dropdown),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let caption = gtk4::Label::builder()
+                .label(caption)
+                .css_classes(["mono-tag"])
+                .xalign(0.0)
+                .build();
+            dropdown.set_hexpand(true);
+            filter_grid.attach(&caption, 0, row as i32, 1, 1);
+            filter_grid.attach(dropdown, 1, row as i32, 1, 1);
+        }
+        let filter_popover = gtk4::Popover::builder()
+            .child(&filter_grid)
+            .has_arrow(false)
+            .build();
+        let filter_btn = gtk4::MenuButton::builder()
+            .label(filter_summary_label(0))
+            .popover(&filter_popover)
+            .tooltip_text("Filter by project, label and reporter")
+            .build();
+        style_dropdown(&filter_btn);
+        flush_dropdown(&filter_btn);
 
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
@@ -684,18 +723,17 @@ impl StudioWindow {
             .tooltip_text("Agent status and usage")
             .build();
         let settings_btn = gtk4::Button::builder()
-            .label("Settings")
-            .css_classes(["top-bar-btn"])
+            .child(&gtk4::Image::from_icon_name(SETTINGS_ICON))
+            .css_classes(["top-bar-btn", "studio-btn-icon"])
             .tooltip_text("Settings (Ctrl+Shift+P)")
             .build();
+        settings_btn.update_property(&[gtk4::accessible::Property::Label("Settings")]);
 
         right_box.append(&queue_chip_btn);
         right_box.append(&settings_btn);
 
         top_bar.append(&nav_box);
-        top_bar.append(&project_filter_dropdown);
-        top_bar.append(&label_filter_dropdown);
-        top_bar.append(&reporter_filter_dropdown);
+        top_bar.append(&filter_btn);
         top_bar.append(&view_toggle);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
@@ -909,6 +947,7 @@ impl StudioWindow {
             project_filter_dropdown,
             label_filter_dropdown,
             reporter_filter_dropdown,
+            filter_btn,
             queue_chip_btn,
             queue_chip_label,
             queue_chip_compact: Cell::new(false),
@@ -1105,7 +1144,7 @@ impl StudioWindow {
         };
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
-        self.project_filter_dropdown.set_visible(true);
+        self.filter_btn.set_visible(true);
         match view {
             TopView::Progress => {
                 self.render_progress_page();
@@ -1386,6 +1425,7 @@ impl StudioWindow {
             .unwrap_or(0);
         self.project_filter_dropdown.set_selected(idx as u32);
         *self.updating_filter.borrow_mut() = false;
+        self.render_filter_summary();
 
         self.render_queue_chip();
         self.render_tickets_list();

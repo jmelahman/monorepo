@@ -2,6 +2,29 @@
 
 use gtk4::prelude::*;
 
+/// Theme icon for the header Settings button: the traditional gear.
+pub const SETTINGS_ICON: &str = "emblem-system-symbolic";
+/// Window-style icons shared by the Director and ticket pane headers.
+pub const EXPAND_ICON: &str = "window-maximize-symbolic";
+pub const CLOSE_ICON: &str = "window-close-symbolic";
+
+/// Counts how many of the top bar's project, label and reporter filters are set.
+pub fn active_filter_count(project: bool, label: bool, reporter: bool) -> usize {
+    [project, label, reporter]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+}
+
+/// Label for the composite filter button: "Filters", or "Filters · N".
+pub fn filter_summary_label(active: usize) -> String {
+    if active == 0 {
+        "Filters".to_string()
+    } else {
+        format!("Filters · {active}")
+    }
+}
+
 /// Builds a horizontal strip of underline tabs sharing the `.tab` style.
 pub fn underline_tabs<const N: usize>(labels: [&str; N]) -> (gtk4::Box, [gtk4::Button; N]) {
     let strip = gtk4::Box::builder()
@@ -67,5 +90,26 @@ pub fn flush_dropdown(widget: &impl IsA<gtk4::Widget>) {
         .and_then(|child| child.downcast::<gtk4::Button>().ok())
     {
         button.set_valign(gtk4::Align::Fill);
+    }
+}
+
+#[cfg(test)]
+mod filter_summary_tests {
+    use super::*;
+
+    #[test]
+    fn filter_summary_counts_active_filters() {
+        assert_eq!(
+            filter_summary_label(active_filter_count(false, false, false)),
+            "Filters"
+        );
+        assert_eq!(
+            filter_summary_label(active_filter_count(true, false, false)),
+            "Filters · 1"
+        );
+        assert_eq!(
+            filter_summary_label(active_filter_count(true, true, true)),
+            "Filters · 3"
+        );
     }
 }
