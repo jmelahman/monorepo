@@ -39,7 +39,8 @@ type WorkerNotice struct {
 	// It is derived from the notice state and ticket when not set explicitly.
 	WaitingOnUser bool
 	// Tag is an optional compact prefix for the rendered line, such as the
-	// advisory finished-work triage score. Attention separately shows queue priority.
+	// finished-work triage score; its urgency is also the notice's attention
+	// priority.
 	Tag string
 	// Staff, when set, names a staff agent to deliver the notice to instead
 	// of the board's director.
@@ -123,8 +124,9 @@ type targetNoticeQueue struct {
 	cancel   chan struct{}
 }
 
-// NoticeTriage annotates a pending finish before attention scoring.
-type NoticeTriage func(context.Context, WorkerNotice) WorkerNotice
+// NoticeTriage annotates a pending finish and reports the attention score
+// computed from the same decision-model call, when it scored the notice.
+type NoticeTriage func(context.Context, WorkerNotice) (WorkerNotice, float64, bool)
 
 func (b *targetNoticeQueue) signal() {
 	select {
@@ -270,9 +272,14 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 	if ctx.Err() != nil {
 		return
 	}
+	score := -1.0
 	if triage != nil {
-		n = triage(ctx, n)
-		// Keep successful triage even when the subsequent attention call times out.
+		var scored bool
+		n, score, scored = triage(ctx, n)
+		if !scored {
+			score = -1
+		}
+		// Keep successful triage even if the batch deadline passes afterwards.
 		q.mu.Lock()
 		if item.cancel != nil && ctx.Err() == nil {
 			item.line = FormatNotice(n)
@@ -280,8 +287,7 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 		q.mu.Unlock()
 	}
 	line := FormatNotice(n)
-	score := -1.0
-	if q.decision != nil && ctx.Err() == nil {
+	if triage == nil && q.decision != nil && ctx.Err() == nil {
 		res, err := q.decision.Ask(ctx, renderNoticeState(n, line), attentionQuestions())
 		if err != nil {
 			log.Printf("director: notice attention score failed for session %d (%s), using arrival order: %v", n.SessionID, n.Slug, err)
@@ -468,7 +474,9 @@ func (d *Director) NotifyWorker(ctx context.Context, boardID int64, n WorkerNoti
 }
 
 // NotifyWorkerWithTriage reserves the delivery position before running optional
-// finished-work triage under the same deadline as attention scoring.
+// finished-work triage under the same deadline as attention scoring. A scored
+// triage notice reuses its urgency as the attention score, so no second model
+// call is made for it.
 func (d *Director) NotifyWorkerWithTriage(ctx context.Context, boardID int64, n WorkerNotice, triage NoticeTriage) bool {
 	if d == nil || d.notices == nil {
 		return false

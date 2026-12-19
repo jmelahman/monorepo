@@ -238,7 +238,7 @@ func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
 
 func newPlainTriageBoard(t *testing.T, rec *kanbantest.NoticeRecorder, asker systemone.Asker) *autoBoard {
 	t.Helper()
-	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker})
+	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker, Decision: asker})
 	b := e.seedBoard("PlainTriage")
 	dbCols, err := e.store.ListColumns(t.Context(), b.ID)
 	if err != nil {

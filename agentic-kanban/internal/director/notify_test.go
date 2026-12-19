@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/systemonetest"
+	"github.com/jmelahman/kanban/internal/triage"
 )
 
 type askFunc func(ctx context.Context, state string, questions []systemone.Question) (systemone.Result, error)
@@ -246,19 +247,59 @@ func TestNoticeQueueScoreTimeoutDeliversUnscoredArrivalOrder(t *testing.T) {
 	}
 }
 
-func TestNoticeQueueShowsAttentionAlongsideAdvisoryTriage(t *testing.T) {
+func TestNoticeQueueReusesTriageUrgencyAsAttentionScore(t *testing.T) {
 	pty := newFakePTY()
 	q := newNoticeQueue(pty)
 	q.quietWindow = 20 * time.Millisecond
 	q.inputQuietWindow = 20 * time.Millisecond
 	q.pollInterval = 5 * time.Millisecond
-	decision := &systemonetest.Decision{Score: func(state string) float64 {
-		if strings.Contains(state, "slug: triaged") {
-			return 0.4
+	var mu sync.Mutex
+	calls := 0
+	ask := askFunc(func(_ context.Context, state string, qs []systemone.Question) (systemone.Result, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		res := make(systemone.Result, len(qs))
+		for _, qu := range qs {
+			ans := systemone.Answer{Type: qu.Type, Probabilities: map[string]float64{}}
+			if qu.Type == systemone.KindChoice {
+				ans.Choice = "full read"
+				for _, opt := range qu.Options {
+					ans.Probabilities[opt.Label] = 0.1
+				}
+				ans.Probabilities["full read"] = 0.8
+				ans.Confidence = 0.8
+			} else {
+				p := 0.9
+				if strings.Contains(state, "low") {
+					p = 0.2
+				}
+				ans.Noul = p
+				ans.Probabilities["true"] = p
+				ans.Probabilities["false"] = 1 - p
+			}
+			res[qu.ID] = ans
 		}
-		return 0.9
-	}}
-	q.decision = decision
+		return res, nil
+	})
+	q.decision = ask
+	triageFn := func(ctx context.Context, n WorkerNotice) (WorkerNotice, float64, bool) {
+		res, err := ask.Ask(ctx, n.Slug, triage.Questions())
+		if err != nil {
+			return n, 0, false
+		}
+		depth, depthProb, ok := triage.ExtractReviewDepth(res)
+		if !ok {
+			return n, 0, false
+		}
+		urgency, ok := triage.ExtractAttentionUrgency(res)
+		if !ok {
+			return n, 0, false
+		}
+		score := triage.Score{Depth: depth, DepthProb: depthProb, Urgency: urgency, Source: "kev"}
+		n.Tag = score.Tag()
+		return n, urgency, true
+	}
 
 	pty.set(1, session.AgentActivity{
 		Running:    true,
@@ -266,13 +307,8 @@ func TestNoticeQueueShowsAttentionAlongsideAdvisoryTriage(t *testing.T) {
 		LastOutput: time.Now().Add(-time.Second),
 		UserTyping: true,
 	})
-	q.Enqueue(1, WorkerNotice{
-		SessionID: 1,
-		Slug:      "triaged",
-		State:     "finished",
-		Tag:       "[triage depth=full read 0.80 · urgency 0.90]",
-	})
-	q.Enqueue(1, WorkerNotice{SessionID: 2, Slug: "urgent", State: "finished"})
+	q.enqueue(ptyID(1), WorkerNotice{SessionID: 1, Slug: "low", State: "finished"}, triageFn)
+	q.enqueue(ptyID(1), WorkerNotice{SessionID: 2, Slug: "high", State: "finished"}, triageFn)
 
 	pty.set(1, session.AgentActivity{
 		Running:    true,
@@ -280,27 +316,15 @@ func TestNoticeQueueShowsAttentionAlongsideAdvisoryTriage(t *testing.T) {
 		LastOutput: time.Now().Add(-time.Second),
 	})
 	got := receiveNotices(t, pty, 2)
-	calls := decision.Calls()
-	if len(calls) != 2 {
-		t.Fatalf("decision calls = %d, want 2", len(calls))
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("decision calls = %d, want 2 (one per finished notice)", gotCalls)
 	}
-	foundTag := false
-	for _, call := range calls {
-		if strings.Contains(call.State, "slug: triaged") {
-			foundTag = strings.Contains(call.State, "existing-tag: [triage depth=full read 0.80 · urgency 0.90]")
-		}
-		qerr := call.Questions[0]
-		if qerr.ID != "attention" || qerr.Type != systemone.KindNoul {
-			t.Errorf("question = %+v; want attention noul", qerr)
-		}
-	}
-	if !foundTag {
-		t.Errorf("triaged notice state did not include the existing triage tag: %+v", calls)
-	}
-
 	want := []string{
-		"[attention 0.90] [kanban] session 2 (urgent) finished",
-		"[attention 0.40] [triage depth=full read 0.80 · urgency 0.90] [kanban] session 1 (triaged) finished",
+		"[triage depth=full 0.80 · urgency 0.90] [kanban] session 2 (high) finished",
+		"[triage depth=full 0.80 · urgency 0.20] [kanban] session 1 (low) finished",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("delivered =\n%v\nwant\n%v", got, want)

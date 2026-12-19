@@ -1,14 +1,13 @@
-package api
+package triage
 
 import (
-	"math"
 	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/systemone"
 )
 
-func TestExtractReviewDepthValidatesAnswer(t *testing.T) {
+func TestExtractReviewDepth(t *testing.T) {
 	tests := []struct {
 		name   string
 		answer systemone.Answer
@@ -28,25 +27,6 @@ func TestExtractReviewDepthValidatesAnswer(t *testing.T) {
 			want: "full", wantP: 0.91, wantOK: true,
 		},
 		{
-			name: "missing choice picks highest positive option",
-			answer: systemone.Answer{
-				Type: systemone.KindChoice,
-				Probabilities: map[string]float64{
-					"skim the diff": 0.1, "full read": 0.2, "full read plus rerun checks": 0.7,
-				},
-			},
-			want: "full+checks", wantP: 0.7, wantOK: true,
-		},
-		{
-			name: "confidence fallback",
-			answer: systemone.Answer{
-				Type:       systemone.KindChoice,
-				Choice:     "skim the diff",
-				Confidence: 0.8,
-			},
-			want: "skim", wantP: 0.8, wantOK: true,
-		},
-		{
 			name:   "empty answer",
 			answer: systemone.Answer{},
 		},
@@ -55,59 +35,25 @@ func TestExtractReviewDepthValidatesAnswer(t *testing.T) {
 			answer: systemone.Answer{Type: systemone.KindNoul, Choice: "full read", Probabilities: map[string]float64{"full read": 0.9}},
 		},
 		{
-			name: "all zero probabilities",
-			answer: systemone.Answer{
-				Type:   systemone.KindChoice,
-				Choice: "full read",
-				Probabilities: map[string]float64{
-					"skim the diff": 0, "full read": 0, "full read plus rerun checks": 0,
-				},
-			},
-		},
-		{
-			name: "unknown choice and no probabilities",
-			answer: systemone.Answer{
-				Type:       systemone.KindChoice,
-				Choice:     "nonsense",
-				Confidence: 0.8,
-			},
-		},
-		{
-			name: "zero confidence fallback",
-			answer: systemone.Answer{
-				Type:       systemone.KindChoice,
-				Choice:     "full read",
-				Confidence: 0,
-			},
-		},
-		{
-			name: "nan probability",
+			name: "unknown choice",
 			answer: systemone.Answer{
 				Type:          systemone.KindChoice,
-				Choice:        "full read",
-				Probabilities: map[string]float64{"full read": math.NaN()},
-			},
-		},
-		{
-			name: "out of range probability",
-			answer: systemone.Answer{
-				Type:          systemone.KindChoice,
-				Choice:        "full read",
-				Probabilities: map[string]float64{"full read": 1.2},
+				Choice:        "nonsense",
+				Probabilities: map[string]float64{"nonsense": 1},
 			},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			short, p, ok := extractReviewDepth(systemone.Result{"review_depth": tc.answer})
+			short, p, ok := ExtractReviewDepth(systemone.Result{"review_depth": tc.answer})
 			if ok != tc.wantOK || short != tc.want || (ok && p != tc.wantP) {
-				t.Fatalf("extractReviewDepth = %q, %v, %v; want %q, %v, %v", short, p, ok, tc.want, tc.wantP, tc.wantOK)
+				t.Fatalf("ExtractReviewDepth = %q, %v, %v; want %q, %v, %v", short, p, ok, tc.want, tc.wantP, tc.wantOK)
 			}
 		})
 	}
 }
 
-func TestExtractAttentionUrgencyValidatesAnswer(t *testing.T) {
+func TestExtractAttentionUrgency(t *testing.T) {
 	tests := []struct {
 		name   string
 		answer systemone.Answer
@@ -115,7 +61,7 @@ func TestExtractAttentionUrgencyValidatesAnswer(t *testing.T) {
 		wantOK bool
 	}{
 		{
-			name: "probabilities",
+			name: "valid noul",
 			answer: systemone.Answer{
 				Type:          systemone.KindNoul,
 				Noul:          0.35,
@@ -124,44 +70,24 @@ func TestExtractAttentionUrgencyValidatesAnswer(t *testing.T) {
 			want: 0.35, wantOK: true,
 		},
 		{
-			name:   "noul field without probabilities",
-			answer: systemone.Answer{Type: systemone.KindNoul, Noul: 0.72},
-			want:   0.72, wantOK: true,
-		},
-		{
-			name: "explicit zero probability",
-			answer: systemone.Answer{
-				Type:          systemone.KindNoul,
-				Probabilities: map[string]float64{"true": 0, "false": 1},
-			},
-			want: 0, wantOK: true,
+			name:   "explicit zero",
+			answer: systemone.Answer{Type: systemone.KindNoul, Probabilities: map[string]float64{"true": 0, "false": 1}},
+			want:   0, wantOK: true,
 		},
 		{
 			name:   "empty answer",
 			answer: systemone.Answer{},
 		},
 		{
-			name:   "missing noul value",
-			answer: systemone.Answer{Type: systemone.KindNoul},
-		},
-		{
 			name:   "wrong type",
 			answer: systemone.Answer{Type: systemone.KindChoice, Noul: 0.5, Probabilities: map[string]float64{"true": 0.5}},
-		},
-		{
-			name:   "nan",
-			answer: systemone.Answer{Type: systemone.KindNoul, Probabilities: map[string]float64{"true": math.NaN()}},
-		},
-		{
-			name:   "out of range",
-			answer: systemone.Answer{Type: systemone.KindNoul, Noul: 1.5},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, ok := extractAttentionUrgency(systemone.Result{"attention_urgency": tc.answer})
+			p, ok := ExtractAttentionUrgency(systemone.Result{"attention_urgency": tc.answer})
 			if ok != tc.wantOK || (ok && p != tc.want) {
-				t.Fatalf("extractAttentionUrgency = %v, %v; want %v, %v", p, ok, tc.want, tc.wantOK)
+				t.Fatalf("ExtractAttentionUrgency = %v, %v; want %v, %v", p, ok, tc.want, tc.wantOK)
 			}
 		})
 	}

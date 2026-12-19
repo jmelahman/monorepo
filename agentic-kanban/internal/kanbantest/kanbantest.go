@@ -83,6 +83,8 @@ type Options struct {
 	DirectorIO director.AgentIO
 	// Triage overrides the finished-work decision-model seam; nil disables it.
 	Triage systemone.Asker
+	// Decision overrides the pending-notice attention scorer; nil disables it.
+	Decision systemone.Asker
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
@@ -171,7 +173,8 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	t.Cleanup(jobQueue.Close)
 
 	directors := director.New(director.Config{
-		Store: store, Sessions: sessionMgr, AgentIO: opts.DirectorIO, StateDir: filepath.Join(dir, "director"),
+		Store: store, Sessions: sessionMgr, AgentIO: opts.DirectorIO, Decision: opts.Decision,
+		StateDir: filepath.Join(dir, "director"),
 	})
 
 	handler := api.NewMux(api.Deps{

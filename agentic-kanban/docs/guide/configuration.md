@@ -111,7 +111,8 @@ notify_board = "agentic-kanban"
 ### Decision models (advisory scoring)
 
 An optional external decision model can score three advisory call sites: SRE
-error pre-triage, finished-work triage, and pending-notice attention ranking.
+error pre-triage, finished-work triage, and pending-notice attention ranking
+(finished notices reuse their triage urgency as the attention score).
 No model is loaded into the kanban process — both backends are HTTP services.
 Configure the shared backend in `[decision]`:
 
@@ -136,10 +137,14 @@ sre_threshold = 0.7                                         # SRE call site only
   read from the **`KANBAN_CLEF_TOKEN`** environment variable, never from the
   config file and never logged. **Choosing `clef` sends error text,
   finished-work summaries, ticket titles/slugs, diffstat file paths, and
-  pending-notice state to Cloudflare: the notice kind (`finished` or
-  `waiting`), ticket title and slug, worker harness id, waiting-on-user flag,
-  any existing triage tag, and the sanitized one-line notice with its session
-  id and worker summary.** Cloudflare describes clef as zero data retention and priced at
+  pending-notice state to Cloudflare. Finished-work triage sends the ticket
+  title and slug, worker harness id, auto-review state and detail, diffstat by
+  file category, commit count, ticket age, waiting-on-user / failed-checks /
+  security-relevant-path signals, and the worker summary. Pending-notice
+  attention sends the notice kind (`finished` or `waiting`), ticket title and
+  slug, worker harness id, waiting-on-user flag, any existing tag, and the
+  sanitized one-line notice with its session id and worker summary.**
+  Cloudflare describes clef as zero data retention and priced at
   $0.24 per million input tokens. Leave the backend unset if that content must
   not leave the machine.
 - **SRE error pre-triage:** before an immediate new-error alert wakes the
@@ -155,7 +160,10 @@ sre_threshold = 0.7                                         # SRE call site only
   failed-checks / security-relevant-path signals) and asks two typed questions:
   `review_depth` (skim the diff, full read, or full read plus rerun checks)
   and `attention_urgency`. A score prefixes the director notice with
-  `[triage depth=... 0.91 · urgency=0.35]` and adds one `Triage:` ticket note.
+  `[triage depth=... 0.91 · urgency=0.35]`, adds one `Triage:` ticket note, and
+  reports `attention_urgency` as the notice's attention score so delivery
+  ordering reuses that same score without a second model call. The tag's
+  urgency is the one score used for both display and ordering.
   It is advisory only: it never gates `review_required_for` or the auto-review
   loop, and scoring runs off the activity lock and HTTP request path.
   The failed-checks signal uses explicit pass or failure reports from the
@@ -165,14 +173,18 @@ sre_threshold = 0.7                                         # SRE call site only
   unchanged, so the model can never swallow an alert or hide a finished worker.
 - State text is capped at about 4 KB before sending, truncated safely.
 - The same configured backend also ranks pending director notices as they arrive.
-  Each notice is scored for how much the
-  director needs to see it now (waiting on user input or permissions, failed
+  Finished notices reuse the triage `attention_urgency` as their attention
+  score, so one model call supplies both the triage tag and delivery priority;
+  no separate attention request is made. Other notices (such as `waiting`) are
+  scored for how much the
+  director needs to see them now (waiting on user input or permissions, failed
   or blocked work, urgent changes), and within a delivery batch the highest
-  score is typed first. Ties keep arrival order. A scored line gets a compact
-  `[attention 0.82]` prefix showing the priority used for delivery, even when
-  a separate `[triage …]` tag reports a different urgency. Each new turn gets
-  a fresh score. A replacement keeps its pending position and cancels the old
-  request. Triage and attention share a three-second deadline per board batch.
+  score is typed first. Ties keep arrival order. A scored non-triaged line gets
+  a compact `[attention 0.82]` prefix showing the priority used for delivery,
+  while a finished notice carries its single `[triage … urgency=…]` score.
+  Each new turn gets a fresh score. A replacement keeps its pending position
+  and cancels the old request. Triage and attention share a three-second
+  deadline per board batch.
   Up to eight notices can be scored concurrently across boards. On saturation,
   error or timeout, unscored notices follow scored ones in arrival order.
   `decision.sre_threshold`
