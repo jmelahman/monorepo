@@ -34,7 +34,7 @@ var ptyDefaults = [][2]string{
 // PTYCommand returns the argv, working directory and merged environment for
 // starting argv in the sandbox on a pseudo-terminal. Used by StartPTY and by
 // out-of-process PTY holders so both launch identical processes.
-func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdArgv []string, cmdDir string, cmdEnv []string) {
+func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdArgv []string, cmdDir string, cmdEnv []string, err error) {
 	env := make([]string, 0, len(ptyDefaults)+len(extraEnv))
 	for _, kv := range ptyDefaults {
 		if _, set := s.Spec.Env[kv[0]]; !set {
@@ -42,7 +42,10 @@ func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdA
 		}
 	}
 	env = append(env, extraEnv...)
-	cmdArgv = s.Args(argv, dir)
+	cmdArgv, err = s.Args(argv, dir)
+	if err != nil {
+		return nil, "", nil, err
+	}
 	if s.Spec.Direct {
 		cmdDir = dir
 		if cmdDir == "" {
@@ -50,12 +53,15 @@ func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdA
 		}
 	}
 	cmdEnv = mergeEnv(BaseEnv(), s.Spec.Env, env, s.Spec.Unset, s.Spec.UnsetPrefixes)
-	return cmdArgv, cmdDir, cmdEnv
+	return cmdArgv, cmdDir, cmdEnv, nil
 }
 
 // StartPTY starts argv in the sandbox on a new pseudo-terminal.
 func (s *Sandbox) StartPTY(argv []string, dir string, extraEnv []string) (*PTY, error) {
-	cmdArgv, cmdDir, cmdEnv := s.PTYCommand(argv, dir, extraEnv)
+	cmdArgv, cmdDir, cmdEnv, err := s.PTYCommand(argv, dir, extraEnv)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(cmdArgv[0], cmdArgv[1:]...)
 	cmd.Dir = cmdDir
 	cmd.Env = cmdEnv

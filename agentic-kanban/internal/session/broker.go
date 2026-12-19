@@ -211,7 +211,11 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		codexSince = time.Now().Add(-2 * time.Second)
 	}
 	if ptyDir != "" && sessionID > 0 {
-		cmdArgv, cmdDir, cmdEnv := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+		cmdArgv, cmdDir, cmdEnv, cmdErr := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+		if cmdErr != nil {
+			s.mu.Unlock()
+			return nil, cmdErr
+		}
 		proc, replay, err = ptyhold.Start(ptyDir, ptyhold.StartOptions{
 			Argv:      cmdArgv,
 			Dir:       cmdDir,

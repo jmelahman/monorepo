@@ -152,7 +152,10 @@ func TestArgsMountsStateHomeAtHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb := &Sandbox{Spec: Spec{Dir: home, StateHome: state}}
-	args := sb.Args([]string{"true"}, home)
+	args, err := sb.Args([]string{"true"}, home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	contains := func(want ...string) bool {
 		for i := range args {
 			if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {
@@ -179,7 +182,10 @@ func TestArgsFailsClosedWhenStateHomeMissing(t *testing.T) {
 	t.Setenv("HOME", home)
 	missing := filepath.Join(t.TempDir(), "missing-state-home")
 	sb := &Sandbox{Spec: Spec{Dir: home, StateHome: missing}}
-	args := sb.Args([]string{"true"}, home)
+	args, err := sb.Args([]string{"true"}, home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"--bind", filepath.Clean(missing), filepath.Clean(home)}
 	for i := range args {
 		if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {
@@ -196,7 +202,10 @@ func TestArgsFailsClosedWhenHomeUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb := &Sandbox{Spec: Spec{Dir: state, StateHome: state}}
-	args := sb.Args([]string{"true"}, state)
+	args, err := sb.Args([]string{"true"}, state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dest := filepath.Join(string(filepath.Separator), "nonexistent-home")
 	for i := 0; i+2 < len(args); i++ {
 		if args[i] != "--bind" || args[i+2] != dest {
@@ -224,5 +233,53 @@ func TestStateHostPathOutsideHomeUnavailable(t *testing.T) {
 	}
 	if got, want := sb.StateHostPath(filepath.Join(home, "x")), filepath.Join(state, "x"); got != want {
 		t.Fatalf("StateHostPath(under home) = %q; want %q", got, want)
+	}
+}
+
+func TestRestrictedBindsOverlappingHomeFailClosed(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateHome := filepath.Join(t.TempDir(), "state")
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "home-link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	ancestor := filepath.Dir(home)
+
+	tests := []struct {
+		name string
+		bind string
+	}{
+		{"home", home},
+		{"ancestor", ancestor},
+		{"symlink_to_home", link},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := Spec{Dir: t.TempDir(), StateHome: stateHome, Binds: []string{tc.bind}}
+			if err := spec.Validate(); err == nil {
+				t.Fatalf("Spec.Validate accepted bind %q overlapping $HOME %q", tc.bind, home)
+			}
+			sb := &Sandbox{Spec: spec}
+			if _, err := sb.Args([]string{"true"}, spec.Dir); err == nil {
+				t.Fatalf("Args accepted bind %q overlapping $HOME %q", tc.bind, home)
+			}
+			if _, err := sb.StartPTY([]string{"true"}, spec.Dir, nil); err == nil {
+				t.Fatalf("StartPTY accepted bind %q overlapping $HOME %q", tc.bind, home)
+			}
+		})
+	}
+
+	// Read-only binds must be rejected the same way.
+	spec := Spec{Dir: t.TempDir(), StateHome: stateHome, ROBinds: []string{home}}
+	if err := spec.Validate(); err == nil {
+		t.Fatal("Spec.Validate accepted ro_bind equal to $HOME")
+	}
+	// A descendant of $HOME is allowed.
+	descendant := filepath.Join(home, "project")
+	spec = Spec{Dir: t.TempDir(), StateHome: stateHome, Binds: []string{descendant}}
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("Spec.Validate rejected descendant bind %q: %v", descendant, err)
 	}
 }

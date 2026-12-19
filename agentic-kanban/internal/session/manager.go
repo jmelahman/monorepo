@@ -632,6 +632,9 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	if cfg == nil {
 		cfg = &kanbantoml.SandboxSection{}
 	}
+	if err := sandbox.ValidateProfile(cfg); err != nil {
+		return sandbox.Spec{}, err
+	}
 	spec := sandbox.Spec{Dir: projectRoot, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
@@ -701,6 +704,9 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		// Lets `kanban files` write through the server when the sandbox
 		// can't write the board's directory.
 		system["KANBAN_BOARD_ID"] = strconv.FormatInt(board.ID, 10)
+	}
+	if err := spec.Validate(); err != nil {
+		return sandbox.Spec{}, err
 	}
 	spec.Env = mergeEnv(env, system)
 	applyAgentsBinPath(spec.Env)

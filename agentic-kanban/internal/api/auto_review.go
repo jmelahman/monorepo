@@ -750,7 +750,10 @@ func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.S
 		return "", err
 	}
 	argv = append([]string{bin}, argv[1:]...)
-	cmd := sb.Command(ctx, argv, workDir, nil)
+	cmd, err := sb.Command(ctx, argv, workDir, nil)
+	if err != nil {
+		return "", err
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

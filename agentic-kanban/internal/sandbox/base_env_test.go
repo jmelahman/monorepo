@@ -150,8 +150,14 @@ func TestBaseEnvInheritEnvConfig(t *testing.T) {
 	t.Setenv("SECRET_SHOULD_NOT_LEAK", "sentinel")
 
 	sb := &Sandbox{Spec: Spec{Dir: t.TempDir(), Direct: true}}
-	cmd := sb.Command(context.Background(), []string{"sh", "-c", "true"}, "", nil)
-	_, _, ptyEnv := sb.PTYCommand([]string{"sh", "-c", "true"}, "", nil)
+	cmd, err := sb.Command(context.Background(), []string{"sh", "-c", "true"}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, ptyEnv, err := sb.PTYCommand([]string{"sh", "-c", "true"}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for label, kvs := range map[string][]string{"BaseEnv": BaseEnv(), "Command().Env": cmd.Env, "PTY env": ptyEnv} {
 		m := envMap(kvs)
 		if m["CUSTOM_INHERITED"] != "from-config" {
@@ -176,7 +182,10 @@ func TestCommandAndPTYDoNotInheritServerSecrets(t *testing.T) {
 		},
 	}}
 
-	cmd := sb.Command(context.Background(), []string{"sh", "-c", "true"}, "", []string{"EXTRA_ENV=from-extra"})
+	cmd, err := sb.Command(context.Background(), []string{"sh", "-c", "true"}, "", []string{"EXTRA_ENV=from-extra"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	checkEnv := func(label string, kvs []string, extra bool) {
 		t.Helper()
 		m := envMap(kvs)
@@ -197,7 +206,10 @@ func TestCommandAndPTYDoNotInheritServerSecrets(t *testing.T) {
 	}
 	checkEnv("Command().Env", cmd.Env, true)
 
-	_, _, ptyEnv := sb.PTYCommand([]string{"sh", "-c", "true"}, "", nil)
+	_, _, ptyEnv, err := sb.PTYCommand([]string{"sh", "-c", "true"}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	checkEnv("PTYCommand env", ptyEnv, false)
 
 	out, err := sb.Run(context.Background(), []string{

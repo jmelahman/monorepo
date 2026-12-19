@@ -216,6 +216,9 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	if cfg == nil {
 		cfg = &kanbantoml.SandboxSection{}
 	}
+	if err := sandbox.ValidateProfile(cfg); err != nil {
+		return sandbox.Spec{}, err
+	}
 	spec := sandbox.Spec{Dir: dir, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
@@ -260,6 +263,9 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	if vars, err := m.store.GetBoardEnvVars(ctx, b.ID); err == nil {
 		maps.Copy(env, vars)
 	}
+	if err := spec.Validate(); err != nil {
+		return sandbox.Spec{}, err
+	}
 	spec.Env = mergeEnv(env, protect)
 	applyAgentsBinPath(spec.Env)
 	return spec, nil
@@ -280,6 +286,9 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sand
 	cfg := file.Sandbox
 	if cfg == nil {
 		cfg = &kanbantoml.SandboxSection{}
+	}
+	if err := sandbox.ValidateProfile(cfg); err != nil {
+		return sandbox.Spec{}, err
 	}
 	spec := sandbox.Spec{Dir: dir, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
 	if cfg.NixDevelop != nil {
@@ -324,6 +333,9 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sand
 		env[harness.OpencodeConfigEnv] = opencodeConfigFor(spec.StateHome, home, file.Harness)
 	}
 	applyAgentsBinPath(env)
+	if err := spec.Validate(); err != nil {
+		return sandbox.Spec{}, err
+	}
 	spec.Env = env
 	spec.UnsetPrefixes = []string{"KANBAN_"}
 	return spec, nil

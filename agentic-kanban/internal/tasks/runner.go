@@ -308,7 +308,11 @@ func (r *Runner) Start(ctx context.Context, sess *db.Session, task VSCodeTask) (
 	env = append(env, taskRunMarker(tr.ID))
 
 	// The run outlives the request that started it.
-	cmd := sb.Command(context.Background(), []string{"sh", "-c", full}, cwd, env)
+	cmd, err := sb.Command(context.Background(), []string{"sh", "-c", full}, cwd, env)
+	if err != nil {
+		r.abandon(ctx, tr.ID)
+		return nil, err
+	}
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw

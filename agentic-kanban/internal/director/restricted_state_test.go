@@ -3,8 +3,11 @@ package director
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -26,6 +29,44 @@ func writeCodexRollout(t *testing.T, path, id, cwd, msg string) {
 // existing board to profile = "restricted": the persisted Codex rollout path
 // still points at host ~/.codex, and director Log/transcript must not read it
 // until the path is resolved under the role's dedicated state home.
+// TestAttachShellRejectsRestrictedBindOverlappingHome covers the board shell
+// path: when the board checkout is $HOME, the restricted profile's state home
+// would be overwritten by the later bind, so the shell must be refused before
+// any websocket upgrade.
+func TestAttachShellRejectsRestrictedBindOverlappingHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	if err := os.MkdirAll(filepath.Join(home, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".kanban.toml"), []byte("[sandbox]\nprofile = \"restricted\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	b := &db.Board{Name: "Shell Home", Slug: "shell-home", RepoPath: home, BaseBranch: "main"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	sessions := session.NewManager(store, nil)
+	sessions.SetSandboxStateDir(t.TempDir())
+	d := New(Config{Store: store, Sessions: sessions, StateDir: t.TempDir()})
+
+	rec := httptest.NewRecorder()
+	err = d.AttachShell(ctx, b.ID, rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/ws/boards/%d/shell", b.ID), nil))
+	if err == nil {
+		t.Fatal("AttachShell accepted a restricted bind equal to $HOME")
+	}
+	if !strings.Contains(err.Error(), "$HOME") {
+		t.Fatalf("AttachShell error %q does not explain the $HOME overlap", err)
+	}
+}
+
 func TestRestrictedProfileIgnoresSavedHostCodexState(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -417,7 +417,12 @@ func (q *Queue) start(e *entry) {
 	}
 	env := append([]string{"KANBAN_JOB_ID=" + strconv.FormatInt(j.ID, 10)}, j.Env...)
 	// The job's own timer ends it, not a context.
-	cmd := e.sb.Command(context.Background(), []string{"sh", "-c", j.Command}, j.Dir, env)
+	cmd, err := e.sb.Command(context.Background(), []string{"sh", "-c", j.Command}, j.Dir, env)
+	if err != nil {
+		logf.Close()
+		q.finish(e, Failed, nil, "sandbox: "+err.Error())
+		return
+	}
 	// An *os.File, not a pipe: a daemonizing child keeping a pipe open would
 	// hang Wait. See REGRESSIONS.md: "Piping a daemonizing helper's stdio
 	// hangs cmd.Run()".

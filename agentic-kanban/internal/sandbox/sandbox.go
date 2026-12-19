@@ -169,9 +169,23 @@ const (
 	ProfileRestricted = "restricted"
 )
 
+// ValidateProfile rejects unknown [sandbox].profile values instead of letting
+// them silently fall back to the default profile.
+func ValidateProfile(cfg *kanbantoml.SandboxSection) error {
+	if cfg == nil || cfg.Profile == nil {
+		return nil
+	}
+	switch *cfg.Profile {
+	case "", ProfileDefault, ProfileRestricted:
+		return nil
+	default:
+		return fmt.Errorf("invalid [sandbox].profile %q: must be empty, %q, or %q", *cfg.Profile, ProfileDefault, ProfileRestricted)
+	}
+}
+
 // RestrictedProfile reports whether cfg opts into the restricted profile.
 func RestrictedProfile(cfg *kanbantoml.SandboxSection) bool {
-	return cfg != nil && cfg.Profile != nil && strings.TrimSpace(*cfg.Profile) == ProfileRestricted
+	return cfg != nil && cfg.Profile != nil && *cfg.Profile == ProfileRestricted
 }
 
 // RestrictedHomeReadOnlyFiles are safe host-home config files mounted
@@ -245,6 +259,96 @@ func sanitizeStateKey(key string) string {
 	return out + "-" + hex.EncodeToString(h[:])
 }
 
+// Validate checks the spec for restricted-profile bind rules. When StateHome
+// is set, the dedicated state home is mounted at $HOME, so a bind whose
+// source or destination equals $HOME or is an ancestor of it (after resolving
+// symlinks) would replace or shadow the dedicated state home. Such binds are
+// rejected with an error instead of being mounted.
+func (s *Spec) Validate() error {
+	if s == nil || s.StateHome == "" {
+		return nil
+	}
+	// When $HOME is unavailable there is no home path for a bind to overlap;
+	// Args still fails closed with a missing bind source.
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		resolvedHome, err := resolveBindPath(home)
+		if err != nil {
+			return fmt.Errorf("restricted sandbox: resolve $HOME %q: %w", home, err)
+		}
+		for _, b := range s.Binds {
+			if err := validateRestrictedBind(s.StateHome, resolvedHome, "bind", b); err != nil {
+				return err
+			}
+		}
+		for _, b := range s.ROBinds {
+			if err := validateRestrictedBind(s.StateHome, resolvedHome, "ro_bind", b); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateRestrictedBind(stateHome, resolvedHome, kind, path string) error {
+	if stateHome == "" || strings.TrimSpace(path) == "" {
+		return nil
+	}
+	// The source and destination are the same host path for Spec binds, but
+	// check both roles explicitly so a future split cannot bypass the rule.
+	for _, role := range []string{"source", "destination"} {
+		resolved, err := resolveBindPath(path)
+		if err != nil {
+			return fmt.Errorf("restricted sandbox: resolve %s %s %q: %w", kind, role, path, err)
+		}
+		if pathEqualsOrAncestor(resolved, resolvedHome) {
+			return fmt.Errorf("restricted sandbox: %s %q resolves to %q, which equals or is an ancestor of $HOME %q; refusing to replace the dedicated state home", kind, path, resolved, resolvedHome)
+		}
+	}
+	return nil
+}
+
+// resolveBindPath resolves symlinks for path, following the deepest existing
+// ancestor when the path does not exist yet.
+func resolveBindPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	missing := ""
+	for dir := abs; ; {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			if missing == "" {
+				return resolved, nil
+			}
+			return filepath.Join(resolved, missing), nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return abs, nil
+		}
+		missing = filepath.Join(filepath.Base(dir), missing)
+		dir = parent
+	}
+}
+
+// pathEqualsOrAncestor reports whether path equals target or is an ancestor
+// of target.
+func pathEqualsOrAncestor(path, target string) bool {
+	path = filepath.Clean(path)
+	target = filepath.Clean(target)
+	if path == target {
+		return true
+	}
+	rel, err := filepath.Rel(path, target)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // StateHostPath maps a path as seen inside the sandbox to the host path that
 // backs it when the restricted profile mounts a dedicated StateHome. A path
 // outside $HOME, a relative path, or a missing host home returns "", making
@@ -274,7 +378,7 @@ func (s *Spec) StateHostPath(path string) string {
 // Args returns the argv that runs argv in the sandbox with dir as its working
 // directory. env entries ("K=V") are set inside the sandbox on top of
 // Spec.Env.
-func (s *Sandbox) Args(argv []string, dir string) []string {
+func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 	if dir == "" {
 		dir = s.Spec.Dir
 	}
@@ -282,8 +386,11 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 	if s.Spec.NixDevelop != "" {
 		inner = append([]string{"nix", "develop", s.Spec.NixDevelop, "-c"}, argv...)
 	}
+	if err := s.Spec.Validate(); err != nil {
+		return nil, err
+	}
 	if s.Spec.Direct {
-		return inner
+		return inner, nil
 	}
 	args := []string{
 		"bwrap",
@@ -335,7 +442,7 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 		args = append(args, "--ro-bind", b, b)
 	}
 	args = append(args, "--chdir", dir, "--")
-	return append(args, inner...)
+	return append(args, inner...), nil
 }
 
 // baseEnvKeys are the server environment variables inherited by sandboxed
@@ -426,8 +533,11 @@ func BaseEnvFrom(environ []string, extra ...string) []string {
 // over Spec.Env, which wins over the allowlisted server environment. The
 // command runs in its own process group, so Signal reaches everything it
 // starts.
-func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraEnv []string) *exec.Cmd {
-	args := s.Args(argv, dir)
+func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraEnv []string) (*exec.Cmd, error) {
+	args, err := s.Args(argv, dir)
+	if err != nil {
+		return nil, err
+	}
 	var cmd *exec.Cmd
 	if ctx != nil {
 		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
@@ -442,12 +552,15 @@ func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraE
 	}
 	cmd.Env = mergeEnv(BaseEnv(), s.Spec.Env, extraEnv, s.Spec.Unset, s.Spec.UnsetPrefixes)
 	newGroup(cmd)
-	return cmd
+	return cmd, nil
 }
 
 // Run runs argv in the sandbox and returns its combined output.
 func (s *Sandbox) Run(ctx context.Context, argv []string, dir string) (string, error) {
-	cmd := s.Command(ctx, argv, dir, nil)
+	cmd, err := s.Command(ctx, argv, dir, nil)
+	if err != nil {
+		return "", err
+	}
 	cmd.Cancel = func() error { return SignalGroup(cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()

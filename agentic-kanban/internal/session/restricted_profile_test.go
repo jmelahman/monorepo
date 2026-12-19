@@ -173,6 +173,72 @@ func TestRestrictedProfileStandaloneSpec(t *testing.T) {
 	}
 }
 
+func TestUnknownSandboxProfileIsConfigError(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte("[sandbox]\nprofile = \"typo\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{stateDir: t.TempDir(), store: &db.Store{}}
+	b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
+	worktree := t.TempDir()
+	paths := ResolvedPaths{RepoPath: repo, MountPath: worktree, HasRepo: true}
+	ctx := context.Background()
+
+	if _, err := m.sandboxSpec(ctx, nil, &db.Session{ID: 12, WorktreePath: worktree}, paths, worktree); err == nil {
+		t.Error("sandboxSpec accepted unknown [sandbox].profile")
+	}
+	if _, err := m.StandaloneSpec(ctx, b, repo, nil, nil, "director-4"); err == nil {
+		t.Error("StandaloneSpec accepted unknown [sandbox].profile")
+	}
+	if _, err := m.ReviewerSpec(b, repo, "auto-review-12"); err == nil {
+		t.Error("ReviewerSpec accepted unknown [sandbox].profile")
+	}
+}
+
+func TestRestrictedProfileRejectsBindsOverlappingHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	link := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	// The repo can live anywhere for these checks; the role's own bind path
+	// is what overlaps home.
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"home", home},
+		{"ancestor", filepath.Dir(home)},
+		{"symlink_to_home", link},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := restrictedRepo(t)
+			m := &Manager{stateDir: t.TempDir(), store: &db.Store{}}
+			b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
+			ctx := context.Background()
+
+			paths := ResolvedPaths{RepoPath: repo, MountPath: tc.path, HasRepo: true}
+			sess := &db.Session{ID: 12, WorktreePath: tc.path}
+			if _, err := m.sandboxSpec(ctx, nil, sess, paths, tc.path); err == nil {
+				t.Errorf("sandboxSpec accepted bind %q overlapping $HOME %q", tc.path, home)
+			}
+			if _, err := m.StandaloneSpec(ctx, b, repo, []string{tc.path}, nil, "director-4"); err == nil {
+				t.Errorf("StandaloneSpec accepted bind %q overlapping $HOME %q", tc.path, home)
+			}
+			if _, err := m.ReviewerSpec(b, tc.path, "auto-review-12"); err == nil {
+				t.Errorf("ReviewerSpec accepted bind %q overlapping $HOME %q", tc.path, home)
+			}
+		})
+	}
+}
+
 func TestRestrictedStateHomeCreationFailureFailsClosed(t *testing.T) {
 	repo := restrictedRepo(t)
 	notDir := filepath.Join(t.TempDir(), "state-root-file")

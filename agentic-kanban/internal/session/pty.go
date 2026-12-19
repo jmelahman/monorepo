@@ -62,6 +62,10 @@ func (m *Manager) attachSandbox(sb *sandbox.Sandbox, id int64, w http.ResponseWr
 		http.Error(w, "no command configured", http.StatusBadRequest)
 		return errors.New("no command configured")
 	}
+	if err := sb.Spec.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return err
+	}
 	prepareHarness(kind, harnessID, sb, workDir)
 
 	conn, err := upgrader.Upgrade(w, r, nil)
