@@ -372,3 +372,114 @@ func TestListWorkerTurnsInWindowEmptyBoardsReturnsNoTurns(t *testing.T) {
 		t.Fatalf("empty-board query = %+v, want none", rows)
 	}
 }
+
+func TestListWorkerTurnsInWindowIgnoresEvidenceFromRecreatedBoardAndTicket(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	ptr := func(v int64) *int64 { return &v }
+
+	b := &Board{Name: "Reuse", Slug: "reuse", BaseBranch: "main"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("columns: %v %v", cols, err)
+	}
+	oldTicket := &Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "Same", Slug: "same"}
+	if err := store.CreateTicket(ctx, oldTicket); err != nil {
+		t.Fatal(err)
+	}
+	oldTurn := WorkerTurn{
+		SessionID: 1, BoardID: b.ID, TicketID: &oldTicket.ID, TicketSlug: oldTicket.Slug,
+		TurnID: "old-ticket-turn", Status: "completed", StartedAt: ptr(10), EndedAt: ptr(20),
+	}
+	if err := store.UpsertWorkerTurns(ctx, []WorkerTurn{oldTurn}); err != nil {
+		t.Fatal(err)
+	}
+	storedOld, err := store.ListWorkerTurns(ctx, []int64{b.ID})
+	if err != nil || len(storedOld) != 1 {
+		t.Fatalf("stored old turns = %+v, %v", storedOld, err)
+	}
+	if storedOld[0].BoardUID == "" || storedOld[0].TicketUID == "" {
+		t.Fatalf("old turn missing identity snapshot: %+v", storedOld[0])
+	}
+	if err := store.DeleteTicket(ctx, oldTicket.ID); err != nil {
+		t.Fatal(err)
+	}
+	newTicket := &Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "Same", Slug: "same"}
+	if err := store.CreateTicket(ctx, newTicket); err != nil {
+		t.Fatal(err)
+	}
+	if newTicket.ID != oldTicket.ID {
+		t.Fatalf("fixture did not reuse ticket rowid: old %d new %d", oldTicket.ID, newTicket.ID)
+	}
+	newTurn := WorkerTurn{
+		SessionID: 2, BoardID: b.ID, TicketID: &newTicket.ID, TicketSlug: newTicket.Slug,
+		TurnID: "new-ticket-turn", Status: "completed", StartedAt: ptr(30), EndedAt: ptr(40),
+	}
+	if err := store.UpsertWorkerTurns(ctx, []WorkerTurn{newTurn}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListWorkerTurnsInWindow(ctx, []int64{b.ID}, 0, 100, []WorkerTurnTicket{{BoardID: b.ID, TicketSlug: "same"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].TurnID != "new-ticket-turn" {
+		t.Fatalf("turns after ticket delete/recreate = %+v, want only new-ticket-turn", rows)
+	}
+	all, err := store.ListWorkerTurns(ctx, []int64{b.ID})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("retained turns after ticket delete = %d, %v; want 2", len(all), err)
+	}
+	var newStored WorkerTurn
+	for _, row := range all {
+		if row.TurnID == "new-ticket-turn" {
+			newStored = row
+		}
+	}
+	if newStored.TicketUID == "" || newStored.TicketUID == storedOld[0].TicketUID || newStored.BoardUID != storedOld[0].BoardUID {
+		t.Fatalf("recreated ticket identity did not change within board: old %+v new %+v", storedOld[0], newStored)
+	}
+
+	oldBoardUID := storedOld[0].BoardUID
+	if err := store.DeleteBoard(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	recreated := &Board{Name: "Reuse", Slug: "reuse", BaseBranch: "main"}
+	if err := store.CreateBoard(ctx, recreated); err != nil {
+		t.Fatal(err)
+	}
+	if recreated.ID != b.ID {
+		t.Fatalf("fixture did not reuse board rowid: old %d new %d", b.ID, recreated.ID)
+	}
+	cols, err = store.ListColumns(ctx, recreated.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("recreated columns: %v %v", cols, err)
+	}
+	tk := &Ticket{BoardID: recreated.ID, ColumnID: cols[0].ID, Title: "Same", Slug: "same"}
+	if err := store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	freshTurn := WorkerTurn{
+		SessionID: 3, BoardID: recreated.ID, TicketID: &tk.ID, TicketSlug: tk.Slug,
+		TurnID: "recreated-board-turn", Status: "completed", StartedAt: ptr(50), EndedAt: ptr(60),
+	}
+	if err := store.UpsertWorkerTurns(ctx, []WorkerTurn{freshTurn}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = store.ListWorkerTurnsInWindow(ctx, []int64{recreated.ID}, 0, 100, []WorkerTurnTicket{{BoardID: recreated.ID, TicketSlug: "same"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].TurnID != "recreated-board-turn" {
+		t.Fatalf("turns after board delete/recreate = %+v, want only recreated-board-turn", rows)
+	}
+	if rows[0].BoardUID == "" || rows[0].BoardUID == oldBoardUID {
+		t.Fatalf("recreated board identity did not change: old %q new %q", oldBoardUID, rows[0].BoardUID)
+	}
+}

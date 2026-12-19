@@ -116,7 +116,9 @@ type WorkerTurn struct {
 	ID                int64    `json:"id"`
 	SessionID         int64    `json:"session_id"`
 	BoardID           int64    `json:"board_id"`
+	BoardUID          string   `json:"board_uid,omitempty"`
 	TicketID          *int64   `json:"ticket_id,omitempty"`
+	TicketUID         string   `json:"ticket_uid,omitempty"`
 	TicketSlug        string   `json:"ticket_slug,omitempty"`
 	RolloutSessionID  string   `json:"rollout_session_id,omitempty"`
 	TurnID            string   `json:"turn_id"`

@@ -36,6 +36,80 @@ var migrations = []migration{
 	{name: "add session model", apply: addSessionModel},
 	{name: "add ticket labels reporter", apply: addTicketLabelsReporter},
 	{name: "add worker turns", apply: addWorkerTurns},
+	{name: "add board and ticket identities", apply: addBoardTicketIdentities},
+}
+
+// addBoardTicketIdentities gives boards and tickets non-reusable identities
+// and stores them on worker_turns. Board and ticket rowids can be reused after
+// deleting the highest row, so matching retained turn evidence by
+// (board_id, ticket_slug) alone would let a recreated board or ticket inherit
+// the deleted one's turns.
+func addBoardTicketIdentities(tx *sql.Tx) error {
+	columns := []struct {
+		table, column, ddl string
+	}{
+		{"boards", "uid", "ALTER TABLE boards ADD COLUMN uid TEXT NOT NULL DEFAULT ''"},
+		{"tickets", "uid", "ALTER TABLE tickets ADD COLUMN uid TEXT NOT NULL DEFAULT ''"},
+		{"worker_turns", "board_uid", "ALTER TABLE worker_turns ADD COLUMN board_uid TEXT"},
+		{"worker_turns", "ticket_uid", "ALTER TABLE worker_turns ADD COLUMN ticket_uid TEXT"},
+	}
+	for _, c := range columns {
+		exists, err := hasColumn(tx, c.table, c.column)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := tx.Exec(c.ddl); err != nil {
+			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	if _, err := tx.Exec(`UPDATE boards SET uid = lower(hex(randomblob(16))) WHERE COALESCE(uid,'') = ''`); err != nil {
+		return fmt.Errorf("backfill boards.uid: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE tickets SET uid = lower(hex(randomblob(16))) WHERE COALESCE(uid,'') = ''`); err != nil {
+		return fmt.Errorf("backfill tickets.uid: %w", err)
+	}
+	if _, err := tx.Exec(`
+UPDATE worker_turns
+SET board_uid = (SELECT b.uid FROM boards b WHERE b.id = worker_turns.board_id)
+WHERE COALESCE(board_uid,'') = ''
+  AND EXISTS (SELECT 1 FROM boards b WHERE b.id = worker_turns.board_id)`); err != nil {
+		return fmt.Errorf("backfill worker_turns.board_uid: %w", err)
+	}
+	if _, err := tx.Exec(`
+UPDATE worker_turns
+SET ticket_uid = COALESCE(
+  (SELECT t.uid FROM tickets t WHERE t.id = worker_turns.ticket_id AND t.board_id = worker_turns.board_id),
+  (SELECT t.uid FROM tickets t WHERE t.board_id = worker_turns.board_id AND t.slug = worker_turns.ticket_slug)
+)
+WHERE COALESCE(ticket_uid,'') = ''
+  AND COALESCE(ticket_id, 0) >= 0
+  AND COALESCE(ticket_slug,'') <> ''`); err != nil {
+		return fmt.Errorf("backfill worker_turns.ticket_uid: %w", err)
+	}
+	return nil
+}
+
+func hasColumn(tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, fmt.Errorf("inspect %s: %w", table, err)
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // addSessionWorktreeCleaned marks sessions whose worktree was removed after

@@ -1273,17 +1273,24 @@ func (m *Manager) boardForSession(ctx context.Context, sess *db.Session) (*db.Bo
 const workerTurnNotifyInterval = 30 * time.Second
 
 type workerTurnAttribution struct {
-	boardID        int64
-	ticketID       int64
-	ticketSlug     string
-	requestedModel string
-	taskCategory   string
+	boardID          int64
+	boardUID         string
+	ticketID         int64
+	ticketUID        string
+	ticketSlug       string
+	repoPath         string
+	modelProjectPath string
+	requestedModel   string
+	taskCategory     string
 }
 
-// workerTurnRecorderState is owned by one rollout watcher: attribution is
-// resolved once for the running session and per-turn statuses are remembered
-// so cache invalidation fires when a turn reaches a terminal status, not on
-// every later completed-row update. The state dies with the watcher.
+// workerTurnRecorderState is owned by one rollout watcher: the board/ticket
+// identity snapshot is resolved once for the running session and per-turn
+// statuses are remembered so cache invalidation fires when a turn reaches a
+// terminal status, not on every later completed-row update. Mutable session
+// attribution (requested model, task category) is refreshed on every persist
+// so a re-dispatch of an already-running worker does not keep stale values.
+// The state dies with the watcher.
 type workerTurnRecorderState struct {
 	attr       *workerTurnAttribution
 	lastStatus map[string]string
@@ -1299,40 +1306,54 @@ func (m *Manager) newWorkerTurnRecorder(sessionID int64) TurnNotifier {
 }
 
 // workerTurnAttributionFor returns the session/ticket/board snapshot used to
-// attribute observed turns, caching it for this watcher so ongoing rollout
-// updates do not repeat three store lookups each time.
+// attribute observed turns. The stable board/ticket identity is cached for
+// this watcher, while the session's mutable model override and task category
+// are read fresh on every persist so re-dispatching an already-running worker
+// picks up its new category/model.
 func (m *Manager) workerTurnAttributionFor(ctx context.Context, sessionID int64, state *workerTurnRecorderState) (workerTurnAttribution, error) {
-	if state.attr != nil {
-		return *state.attr, nil
-	}
 	sess, err := m.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return workerTurnAttribution{}, err
 	}
-	ticket, err := m.store.GetTicket(ctx, sess.TicketID)
-	if err != nil {
-		return workerTurnAttribution{}, err
-	}
-	board, err := m.store.GetBoard(ctx, ticket.BoardID)
-	if err != nil {
-		return workerTurnAttribution{}, err
-	}
-	requested := strings.TrimSpace(sess.Model)
-	if requested == "" {
+	if state.attr == nil {
+		ticket, err := m.store.GetTicket(ctx, sess.TicketID)
+		if err != nil {
+			return workerTurnAttribution{}, err
+		}
+		board, err := m.store.GetBoard(ctx, ticket.BoardID)
+		if err != nil {
+			return workerTurnAttribution{}, err
+		}
+		boardUID, err := m.store.GetBoardUID(ctx, board.ID)
+		if err != nil {
+			return workerTurnAttribution{}, err
+		}
+		ticketUID, err := m.store.GetTicketUID(ctx, ticket.ID)
+		if err != nil {
+			return workerTurnAttribution{}, err
+		}
 		projectPath := ""
 		if board.RepoPath != "" {
 			projectPath = filepath.Join(board.RepoPath, filepath.FromSlash(board.ProjectDir))
 		}
-		requested = strings.TrimSpace(harness.ModelForFrom(board.RepoPath, projectPath, "codex"))
+		attr := workerTurnAttribution{
+			boardID:          board.ID,
+			boardUID:         boardUID,
+			ticketID:         ticket.ID,
+			ticketUID:        ticketUID,
+			ticketSlug:       ticket.Slug,
+			repoPath:         board.RepoPath,
+			modelProjectPath: projectPath,
+		}
+		state.attr = &attr
 	}
-	attr := workerTurnAttribution{
-		boardID:        board.ID,
-		ticketID:       ticket.ID,
-		ticketSlug:     ticket.Slug,
-		requestedModel: requested,
-		taskCategory:   sess.TaskCategory,
+	attr := *state.attr
+	requested := strings.TrimSpace(sess.Model)
+	if requested == "" {
+		requested = strings.TrimSpace(harness.ModelForFrom(attr.repoPath, attr.modelProjectPath, "codex"))
 	}
-	state.attr = &attr
+	attr.requestedModel = requested
+	attr.taskCategory = sess.TaskCategory
 	return attr, nil
 }
 
@@ -1405,7 +1426,9 @@ func (m *Manager) persistWorkerTurnsWithState(sessionID int64, turns []harness.C
 		row := db.WorkerTurn{
 			SessionID:         sessionID,
 			BoardID:           attr.boardID,
+			BoardUID:          attr.boardUID,
 			TicketID:          &attr.ticketID,
+			TicketUID:         attr.ticketUID,
 			TicketSlug:        attr.ticketSlug,
 			RolloutSessionID:  t.SessionID,
 			TurnID:            turnID,

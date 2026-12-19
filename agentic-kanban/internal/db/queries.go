@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,8 +48,8 @@ func (s *Store) CreateBoardRaw(ctx context.Context, b *Board) error {
 	}
 	b.Position = int(maxPos.Int64) + 1
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO boards (name, slug, repo_path, mount_path, project_dir, kind, worktree_root, base_branch, branch_prefix, git_author_name, git_author_email, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.Name, b.Slug, nullIfEmpty(b.RepoPath), nullIfEmpty(b.MountPath), nullIfEmpty(b.ProjectDir), nullIfEmpty(b.Kind), nullIfEmpty(b.WorktreeRoot), b.BaseBranch, nullIfEmpty(b.BranchPrefix), nullIfEmpty(b.GitAuthorName), nullIfEmpty(b.GitAuthorEmail), b.Position,
+		`INSERT INTO boards (name, slug, repo_path, mount_path, project_dir, kind, worktree_root, base_branch, branch_prefix, git_author_name, git_author_email, position, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.Name, b.Slug, nullIfEmpty(b.RepoPath), nullIfEmpty(b.MountPath), nullIfEmpty(b.ProjectDir), nullIfEmpty(b.Kind), nullIfEmpty(b.WorktreeRoot), b.BaseBranch, nullIfEmpty(b.BranchPrefix), nullIfEmpty(b.GitAuthorName), nullIfEmpty(b.GitAuthorEmail), b.Position, newIdentity(),
 	)
 	if err != nil {
 		return err
@@ -357,6 +359,7 @@ func (s *Store) CreateTicket(ctx context.Context, t *Ticket) error {
 	}
 	t.Position = maxPos + 1
 
+	uid := newIdentity()
 	baseSlug := t.Slug
 	for attempt := 1; attempt <= 100; attempt++ {
 		if attempt > 1 {
@@ -364,8 +367,8 @@ func (s *Store) CreateTicket(ctx context.Context, t *Ticket) error {
 		}
 		labels := encodeLabels(t.Labels)
 		res, err := s.db.ExecContext(ctx,
-			`INSERT INTO tickets (board_id, column_id, title, slug, body, position, fingerprint, labels, reporter) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.BoardID, t.ColumnID, t.Title, t.Slug, t.Body, t.Position, nullIfEmpty(t.Fingerprint), nullIfEmpty(labels), nullIfEmpty(t.Reporter),
+			`INSERT INTO tickets (board_id, column_id, title, slug, body, position, fingerprint, labels, reporter, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.BoardID, t.ColumnID, t.Title, t.Slug, t.Body, t.Position, nullIfEmpty(t.Fingerprint), nullIfEmpty(labels), nullIfEmpty(t.Reporter), uid,
 		)
 		if err != nil {
 			// tickets' only UNIQUE constraint is (board_id, slug): the slug is taken.
@@ -1442,11 +1445,11 @@ func (s *Store) UpsertWorkerTurns(ctx context.Context, turns []WorkerTurn) error
 	defer tx.Rollback()
 	stmt, err := tx.PrepareContext(ctx, `
 INSERT INTO worker_turns (
-  session_id, board_id, ticket_id, ticket_slug, rollout_session_id, turn_id,
+  session_id, board_id, board_uid, ticket_id, ticket_uid, ticket_slug, rollout_session_id, turn_id,
   requested_model, observed_model, observed_models, task_category, status,
   started_at, ended_at, input_tokens, cached_input_tokens, cache_write_input_tokens,
   output_tokens, reasoning_output_tokens, total_tokens
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(session_id, turn_id) DO UPDATE SET
   rollout_session_id=excluded.rollout_session_id,
   observed_model=excluded.observed_model,
@@ -1465,10 +1468,55 @@ ON CONFLICT(session_id, turn_id) DO UPDATE SET
 		return err
 	}
 	defer stmt.Close()
+	boardUIDs := map[int64]string{}
+	ticketByID := map[int64]string{}
+	type slugKey struct {
+		boardID int64
+		slug    string
+	}
+	ticketsBySlug := map[slugKey]string{}
 	for _, t := range turns {
+		if t.BoardUID == "" {
+			uid, ok := boardUIDs[t.BoardID]
+			if !ok {
+				var err error
+				uid, err = queryIdentity(ctx, tx, `SELECT COALESCE(uid,'') FROM boards WHERE id=?`, t.BoardID)
+				if err != nil {
+					return fmt.Errorf("resolve board %d identity: %w", t.BoardID, err)
+				}
+				boardUIDs[t.BoardID] = uid
+			}
+			t.BoardUID = uid
+		}
+		if t.TicketUID == "" {
+			if t.TicketID != nil {
+				uid, ok := ticketByID[*t.TicketID]
+				if !ok {
+					var err error
+					uid, err = queryIdentity(ctx, tx, `SELECT COALESCE(uid,'') FROM tickets WHERE id=?`, *t.TicketID)
+					if err != nil {
+						return fmt.Errorf("resolve ticket %d identity: %w", *t.TicketID, err)
+					}
+					ticketByID[*t.TicketID] = uid
+				}
+				t.TicketUID = uid
+			} else if t.TicketSlug != "" {
+				key := slugKey{boardID: t.BoardID, slug: t.TicketSlug}
+				uid, ok := ticketsBySlug[key]
+				if !ok {
+					var err error
+					uid, err = queryIdentity(ctx, tx, `SELECT COALESCE(uid,'') FROM tickets WHERE board_id=? AND slug=?`, t.BoardID, t.TicketSlug)
+					if err != nil {
+						return fmt.Errorf("resolve ticket %q identity: %w", t.TicketSlug, err)
+					}
+					ticketsBySlug[key] = uid
+				}
+				t.TicketUID = uid
+			}
+		}
 		models := encodeLabels(t.ObservedModels)
 		if _, err := stmt.ExecContext(ctx,
-			t.SessionID, t.BoardID, t.TicketID, nullIfEmpty(t.TicketSlug), nullIfEmpty(t.RolloutSessionID), t.TurnID,
+			t.SessionID, t.BoardID, nullIfEmpty(t.BoardUID), t.TicketID, nullIfEmpty(t.TicketUID), nullIfEmpty(t.TicketSlug), nullIfEmpty(t.RolloutSessionID), t.TurnID,
 			nullIfEmpty(t.RequestedModel), nullIfEmpty(t.ObservedModel), nullIfEmpty(models), nullIfEmpty(t.TaskCategory), t.Status,
 			t.StartedAt, t.EndedAt, t.InputTokens, t.CachedInputTokens, t.CacheWriteTokens,
 			t.OutputTokens, t.ReasoningTokens, t.TotalTokens,
@@ -1479,7 +1527,7 @@ ON CONFLICT(session_id, turn_id) DO UPDATE SET
 	return tx.Commit()
 }
 
-const workerTurnsSelect = `SELECT id, session_id, board_id, ticket_id, COALESCE(ticket_slug,''), COALESCE(rollout_session_id,''),
+const workerTurnsSelect = `SELECT id, session_id, board_id, COALESCE(board_uid,''), ticket_id, COALESCE(ticket_uid,''), COALESCE(ticket_slug,''), COALESCE(rollout_session_id,''),
 		turn_id, COALESCE(requested_model,''), COALESCE(observed_model,''), COALESCE(observed_models,''), COALESCE(task_category,''),
 		status, started_at, ended_at, input_tokens, cached_input_tokens, cache_write_input_tokens,
 		output_tokens, reasoning_output_tokens, total_tokens, first_seen_at, updated_at
@@ -1523,7 +1571,102 @@ func (s *Store) ListWorkerTurnsInWindow(ctx context.Context, boardIDs []int64, s
 		return []WorkerTurn{}, nil
 	}
 	query, args := workerTurnsInWindowQuery(boardIDs, since, until, landed)
-	return s.queryWorkerTurns(ctx, query, args...)
+	turns, err := s.queryWorkerTurns(ctx, query, args...)
+	if err != nil || len(turns) == 0 {
+		return turns, err
+	}
+	return s.filterWorkerTurnsByIdentity(ctx, boardIDs, turns)
+}
+
+type ticketIdentity struct {
+	id    int64
+	uid   string
+	slug  string
+	board int64
+}
+
+type ticketSlugKey struct {
+	boardID int64
+	slug    string
+}
+
+// filterWorkerTurnsByIdentity drops retained turn evidence that belongs to a
+// deleted board or ticket whose rowid (and possibly slug) has since been
+// reused. Boards and tickets created without uids (synthetic fixtures or
+// pre-identity rows) keep the old id/slug matching behavior.
+func (s *Store) filterWorkerTurnsByIdentity(ctx context.Context, boardIDs []int64, turns []WorkerTurn) ([]WorkerTurn, error) {
+	ph := placeholders(len(boardIDs))
+	boardArgs := make([]any, len(boardIDs))
+	for i, id := range boardIDs {
+		boardArgs[i] = id
+	}
+	boardUIDs := map[int64]string{}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(uid,'') FROM boards WHERE id IN (`+ph+`)`, boardArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id int64
+		var uid string
+		if err := rows.Scan(&id, &uid); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		boardUIDs[id] = uid
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	ticketsByID := map[int64]ticketIdentity{}
+	ticketsBySlug := map[ticketSlugKey]ticketIdentity{}
+	rows, err = s.db.QueryContext(ctx, `SELECT id, board_id, slug, COALESCE(uid,'') FROM tickets WHERE board_id IN (`+ph+`)`, boardArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var t ticketIdentity
+		if err := rows.Scan(&t.id, &t.board, &t.slug, &t.uid); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ticketsByID[t.id] = t
+		ticketsBySlug[ticketSlugKey{boardID: t.board, slug: t.slug}] = t
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	out := make([]WorkerTurn, 0, len(turns))
+	for _, t := range turns {
+		curBoardUID, boardExists := boardUIDs[t.BoardID]
+		if boardExists && curBoardUID != "" && t.BoardUID != curBoardUID {
+			continue
+		}
+		if t.TicketID != nil {
+			if cur, ok := ticketsByID[*t.TicketID]; ok {
+				if cur.uid != "" && t.TicketUID != cur.uid {
+					continue
+				}
+			} else if boardExists && curBoardUID != "" {
+				// The ticket was deleted; retained evidence from it must not
+				// resurface as unfinished work on a live board.
+				continue
+			}
+		} else if t.TicketSlug != "" {
+			if cur, ok := ticketsBySlug[ticketSlugKey{boardID: t.BoardID, slug: t.TicketSlug}]; ok {
+				if cur.uid != "" && t.TicketUID != cur.uid {
+					continue
+				}
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []WorkerTurnTicket) (string, []any) {
@@ -1589,15 +1732,17 @@ func (s *Store) queryWorkerTurns(ctx context.Context, query string, args ...any)
 	out := []WorkerTurn{}
 	for rows.Next() {
 		var t WorkerTurn
-		var slug, rolloutSessionID, requestedModel, observedModel, observedModels, taskCategory string
+		var boardUID, ticketUID, slug, rolloutSessionID, requestedModel, observedModel, observedModels, taskCategory string
 		if err := rows.Scan(
-			&t.ID, &t.SessionID, &t.BoardID, &t.TicketID, &slug, &rolloutSessionID,
+			&t.ID, &t.SessionID, &t.BoardID, &boardUID, &t.TicketID, &ticketUID, &slug, &rolloutSessionID,
 			&t.TurnID, &requestedModel, &observedModel, &observedModels, &taskCategory,
 			&t.Status, &t.StartedAt, &t.EndedAt, &t.InputTokens, &t.CachedInputTokens, &t.CacheWriteTokens,
 			&t.OutputTokens, &t.ReasoningTokens, &t.TotalTokens, &t.FirstSeenAt, &t.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
+		t.BoardUID = boardUID
+		t.TicketUID = ticketUID
 		t.TicketSlug = slug
 		t.RolloutSessionID = rolloutSessionID
 		t.RequestedModel = requestedModel
@@ -1613,6 +1758,47 @@ func (s *Store) queryWorkerTurns(ctx context.Context, query string, args ...any)
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// GetBoardUID returns a board's stable non-reusable identity. Calls are kept
+// off hot list paths (which do not need identities) so those reads allocate
+// the same as before worker-turn persistence existed.
+func (s *Store) GetBoardUID(ctx context.Context, id int64) (string, error) {
+	var uid string
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(uid,'') FROM boards WHERE id=?`, id).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return uid, err
+}
+
+// GetTicketUID returns a ticket's stable non-reusable identity.
+func (s *Store) GetTicketUID(ctx context.Context, id int64) (string, error) {
+	var uid string
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(uid,'') FROM tickets WHERE id=?`, id).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return uid, err
+}
+
+func newIdentity() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return strconv.FormatInt(time.Now().UnixNano(), 10)
+}
+
+func queryIdentity(ctx context.Context, tx *sql.Tx, query string, args ...any) (string, error) {
+	var uid string
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&uid); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return uid, nil
 }
 
 func placeholders(n int) string {

@@ -120,17 +120,18 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 	// Alpha model-a tickets. Requested model is intentionally different from
 	// observed to prove the two are kept separate.
 	turns := []db.WorkerTurn{
-		turn(alpha.ID, 101, alphaFirst, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -2*time.Hour, -2*time.Hour+time.Minute, ptr(120)),
-		// Alpha rework: two turns/retries on model-a, total 250 tokens and 150s active.
-		turn(alpha.ID, 102, alphaRework, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -3*time.Hour, -3*time.Hour+100*time.Second, ptr(200)),
-		turn(alpha.ID, 102, alphaRework, "turn-2", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -3*time.Hour+2*time.Minute, -3*time.Hour+2*time.Minute+50*time.Second, ptr(50)),
-		turn(alpha.ID, 103, alphaTimeout, "turn-1", "requested-a", "model-a", []string{"model-a"}, "bug", "completed", -4*time.Hour, -4*time.Hour+30*time.Second, ptr(30)),
+		turn(alpha.ID, 101, alphaFirst, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -2*time.Hour-time.Minute, -2*time.Hour, ptr(120)),
+		// Alpha rework: two turns/retries on model-a before landing, total
+		// 250 tokens and 150s active.
+		turn(alpha.ID, 102, alphaRework, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -3*time.Hour-3*time.Minute, -3*time.Hour-3*time.Minute+100*time.Second, ptr(200)),
+		turn(alpha.ID, 102, alphaRework, "turn-2", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -3*time.Hour-2*time.Minute, -3*time.Hour-2*time.Minute+50*time.Second, ptr(50)),
+		turn(alpha.ID, 103, alphaTimeout, "turn-1", "requested-a", "model-a", []string{"model-a"}, "bug", "completed", -4*time.Hour-time.Minute, -4*time.Hour-time.Minute+30*time.Second, ptr(30)),
 		// Missing usage: status still persisted, token fields nil.
-		turn(alpha.ID, 104, alphaMissingUsage, "turn-1", "requested-a", "model-a", []string{"model-a"}, "chore", "completed", -5*time.Hour, -5*time.Hour+10*time.Second, nil),
+		turn(alpha.ID, 104, alphaMissingUsage, "turn-1", "requested-a", "model-a", []string{"model-a"}, "chore", "completed", -5*time.Hour-time.Minute, -5*time.Hour-time.Minute+10*time.Second, nil),
 		// Mixed-model work across retries and a model switch inside one turn.
-		turn(alpha.ID, 105, alphaMixed, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -6*time.Hour, -6*time.Hour+time.Minute, ptr(999)),
-		turn(alpha.ID, 106, alphaMixed, "turn-1", "requested-b", "model-b", []string{"model-b"}, "feature", "completed", -6*time.Hour+time.Minute, -6*time.Hour+2*time.Minute, ptr(888)),
-		turn(alpha.ID, 107, alphaSwitch, "turn-1", "requested-a", "model-b", []string{"model-a", "model-b"}, "feature", "completed", -7*time.Hour, -7*time.Hour+time.Minute, ptr(777)),
+		turn(alpha.ID, 105, alphaMixed, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -6*time.Hour-2*time.Minute, -6*time.Hour-time.Minute, ptr(999)),
+		turn(alpha.ID, 106, alphaMixed, "turn-1", "requested-b", "model-b", []string{"model-b"}, "feature", "completed", -6*time.Hour-time.Minute, -6*time.Hour, ptr(888)),
+		turn(alpha.ID, 107, alphaSwitch, "turn-1", "requested-a", "model-b", []string{"model-a", "model-b"}, "feature", "completed", -7*time.Hour-time.Minute, -7*time.Hour, ptr(777)),
 		// Unfinished open work in the window.
 		turn(alpha.ID, 108, "alpha-wip", "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "running", -time.Hour, -30*time.Minute, ptr(66)),
 		// Beta tickets.
@@ -476,5 +477,111 @@ func TestInsightsModelEfficiencyIgnoresOrphanedTurnsWhenNoBoards(t *testing.T) {
 	if me.LandedTickets != 0 || me.TicketsWithTurnEvidence != 0 || me.UnfinishedTickets != 0 || me.UnfinishedTurns != 0 ||
 		me.MixedModelTickets != 0 || me.MixedModelTurns != 0 || len(me.Models) != 0 {
 		t.Fatalf("empty server leaked orphaned turns into model efficiency: %+v", me)
+	}
+}
+
+func TestInsightsModelEfficiencySeparatesPostLandingTurnsFromLandedCohort(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &db.Board{
+		Name: "Postlanding", Slug: "postlanding",
+		RepoPath: dir, WorktreeRoot: filepath.Join(e.dir, "worktrees", "postlanding"), BaseBranch: "main",
+	}
+	if err := e.store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := board.Init(dir, board.Board{
+		Name: "Postlanding", Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := fs.Create(board.Ticket{Title: "Landed then reopened", Column: "Done"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	landedAt := now.Add(-2 * time.Hour)
+	if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+		t.Notes = []board.Note{{At: landedAt, Author: "director", Text: "Landed branch onto master (abcdef123456)"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	unix := func(d time.Duration) *int64 {
+		v := now.Add(d).Unix()
+		return &v
+	}
+	ptr := func(v int64) *int64 { return &v }
+	turns := []db.WorkerTurn{
+		// Pre-landing work belongs to the landed ticket's cohort.
+		{
+			SessionID: 401, BoardID: b.ID, TicketSlug: tk.Slug, TurnID: "pre-landing",
+			RequestedModel: "requested-a", ObservedModel: "model-a", ObservedModels: []string{"model-a"},
+			TaskCategory: "feature", Status: "completed",
+			StartedAt: unix(-3 * time.Hour), EndedAt: unix(-3*time.Hour + time.Minute),
+			InputTokens: ptr(100), TotalTokens: ptr(100),
+		},
+		// A later completed turn and a running turn after landing are
+		// unfinished post-landing work, not landed evidence.
+		{
+			SessionID: 402, BoardID: b.ID, TicketSlug: tk.Slug, TurnID: "post-completed",
+			RequestedModel: "requested-a", ObservedModel: "model-b", ObservedModels: []string{"model-b"},
+			TaskCategory: "feature", Status: "completed",
+			StartedAt: unix(-time.Hour), EndedAt: unix(-time.Hour + 10*time.Minute),
+			InputTokens: ptr(500), TotalTokens: ptr(500),
+		},
+		{
+			SessionID: 403, BoardID: b.ID, TicketSlug: tk.Slug, TurnID: "post-running",
+			RequestedModel: "requested-a", ObservedModel: "model-b", ObservedModels: []string{"model-b"},
+			TaskCategory: "feature", Status: "running",
+			StartedAt:   unix(-30 * time.Minute),
+			InputTokens: ptr(200), TotalTokens: ptr(200),
+		},
+	}
+	if err := e.store.UpsertWorkerTurns(ctx, turns); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(e.srv.URL + fmt.Sprintf("/api/insights?hours=24&board_id=%d", b.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	me := got.ModelEfficiency
+	if me.LandedTickets != 1 || me.TicketsWithTurnEvidence != 1 {
+		t.Fatalf("landed evidence = %+v, want 1 landed / 1 with turn evidence", me)
+	}
+	if me.UnfinishedTickets != 1 || me.UnfinishedTurns != 2 {
+		t.Errorf("unfinished = %d tickets / %d turns, want 1/2 for post-landing turns", me.UnfinishedTickets, me.UnfinishedTurns)
+	}
+	if me.MixedModelTickets != 0 || me.MixedModelTurns != 0 {
+		t.Errorf("mixed = %d tickets / %d turns, want 0/0; post-landing model-b must not join landed model-a", me.MixedModelTickets, me.MixedModelTurns)
+	}
+	if len(me.Models) != 1 || me.Models[0].ObservedModel != "model-a" {
+		t.Fatalf("models = %+v, want only landed cohort model-a", me.Models)
+	}
+	modelA := me.Models[0]
+	if modelA.SampleSize != 1 || modelA.TotalTokens == nil || *modelA.TotalTokens != 100 {
+		t.Errorf("model-a = %+v, want sample 1 with 100 tokens from pre-landing turn only", modelA)
+	}
+	if modelA.MedianActiveSeconds == nil || math.Abs(*modelA.MedianActiveSeconds-60) > 1e-9 {
+		t.Errorf("model-a median active = %v, want 60s from pre-landing turn", modelA.MedianActiveSeconds)
 	}
 }

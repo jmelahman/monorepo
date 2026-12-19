@@ -1608,10 +1608,32 @@ func summarizeTicketTurns(turns []db.WorkerTurn) ticketTurnSummary {
 	return sum
 }
 
+// turnStartedAfter reports whether a turn's observed start is after at.
+// Turns with no usable start are treated as part of the ticket's landed work
+// rather than post-landing follow-up.
+func turnStartedAfter(t db.WorkerTurn, at time.Time) bool {
+	start, _, ok := turnInterval(t, at)
+	return ok && start.After(at)
+}
+
+// landedTicketTurns keeps only turn evidence up to the ticket's landing time.
+// Work from a later reopen or follow-up dispatch is unfinished work, not part
+// of the landed ticket's model-efficiency cohort.
+func landedTicketTurns(turns []db.WorkerTurn, landedAt time.Time) []db.WorkerTurn {
+	out := make([]db.WorkerTurn, 0, len(turns))
+	for _, t := range turns {
+		if turnStartedAfter(t, landedAt) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 func addLandedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTurnKey]efficiencyTicket, turnsByTicket map[ticketTurnKey][]db.WorkerTurn) map[string]*modelMetricAccumulator {
 	models := map[string]*modelMetricAccumulator{}
 	for key, et := range cohortByKey {
-		ticketTurns := turnsByTicket[key]
+		ticketTurns := landedTicketTurns(turnsByTicket[key], et.landedAt)
 		if len(ticketTurns) == 0 {
 			continue
 		}
@@ -1634,15 +1656,19 @@ func addLandedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTu
 }
 
 func countUnfinishedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTurnKey]efficiencyTicket, turnsByTicket map[ticketTurnKey][]db.WorkerTurn, since, now time.Time) {
-	for key := range turnsByTicket {
-		if _, landed := cohortByKey[key]; landed {
-			continue
-		}
+	for key, turns := range turnsByTicket {
+		landed, isLanded := cohortByKey[key]
 		var inWindowTurns []db.WorkerTurn
-		for _, t := range turnsByTicket[key] {
-			if turnInWindow(t, since, now) {
-				inWindowTurns = append(inWindowTurns, t)
+		for _, t := range turns {
+			if !turnInWindow(t, since, now) {
+				continue
 			}
+			// A landed ticket's in-window turns up to landing are its landed
+			// evidence; only work started after landing is unfinished.
+			if isLanded && !turnStartedAfter(t, landed.landedAt) {
+				continue
+			}
+			inWindowTurns = append(inWindowTurns, t)
 		}
 		if len(inWindowTurns) == 0 {
 			continue
