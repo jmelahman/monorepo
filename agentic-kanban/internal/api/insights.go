@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"net/http"
@@ -159,45 +161,57 @@ type InsightsResponse struct {
 }
 
 type insightsFileBoard struct {
-	board   db.Board
+	id      int64
 	tickets []board.Ticket
 }
 
+const maxInsightsHours = 90 * 24
+
 func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
 	hours := 24
-	if v := strings.TrimSpace(r.URL.Query().Get("hours")); v != "" {
+	if v := strings.TrimSpace(query.Get("hours")); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			h.httpError(w, errors.New("hours must be a positive integer"), http.StatusBadRequest)
+		if err != nil || n <= 0 || n > maxInsightsHours {
+			h.httpError(w, fmt.Errorf("hours must be an integer between 1 and %d", maxInsightsHours), http.StatusBadRequest)
 			return
 		}
 		hours = n
 	}
 	var boardIDs []int64
-	addBoardID := func(id int64) {
-		if !slices.Contains(boardIDs, id) {
-			boardIDs = append(boardIDs, id)
-		}
-	}
-	if v := strings.TrimSpace(r.URL.Query().Get("board_id")); v != "" {
+	if v := strings.TrimSpace(query.Get("board_id")); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || id <= 0 {
 			h.httpError(w, errors.New("board_id must be a positive integer"), http.StatusBadRequest)
 			return
 		}
-		addBoardID(id)
+		boardIDs = append(boardIDs, id)
 	}
-	if v := strings.TrimSpace(r.URL.Query().Get("board_ids")); v != "" {
+	if v := strings.TrimSpace(query.Get("board_ids")); v != "" {
 		for part := range strings.SplitSeq(v, ",") {
 			id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
 			if err != nil || id <= 0 {
 				h.httpError(w, errors.New("board_ids must be positive integers"), http.StatusBadRequest)
 				return
 			}
-			addBoardID(id)
+			boardIDs = append(boardIDs, id)
 		}
 	}
-	resp, err := h.collectInsights(r.Context(), time.Now().UTC(), hours, boardIDs)
+	slices.Sort(boardIDs)
+	boardIDs = slices.Compact(boardIDs)
+	var scope []byte
+	for _, id := range boardIDs {
+		scope = strconv.AppendInt(scope, id, 10)
+		scope = append(scope, ',')
+	}
+	body, err := h.insightsCache.get(r.Context(), insightsKey{hours: hours, scope: string(scope)}, func() ([]byte, error) {
+		resp, err := h.collectInsights(r.Context(), time.Now().UTC(), hours, boardIDs)
+		if err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(resp)
+		return append(data, '\n'), err
+	})
 	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, db.ErrNotFound) {
@@ -206,7 +220,8 @@ func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, code)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }
 
 func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int, boardIDs []int64) (InsightsResponse, error) {
@@ -272,19 +287,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 
 	files := make([]insightsFileBoard, 0, len(boards))
 	for _, b := range boards {
-		root := filesync.Root(&b)
-		if root == "" {
-			continue
-		}
-		fs, err := board.Open(root)
-		if err != nil {
-			continue
-		}
-		tickets, _, err := fs.List(true)
-		if err != nil {
-			continue
-		}
-		files = append(files, insightsFileBoard{board: b, tickets: tickets})
+		files = append(files, insightsFileBoard{id: b.ID, tickets: insightsTickets(&b)})
 	}
 
 	aggregateThroughput(&resp, files, hours, since, now)
@@ -295,10 +298,26 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	h.aggregateSpend(ctx, &resp, now)
-	if err := h.aggregateReliability(ctx, &resp, allBoards, since, now); err != nil {
+	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
 	return resp, nil
+}
+
+func insightsTickets(b *db.Board) []board.Ticket {
+	root := filesync.Root(b)
+	if root == "" {
+		return nil
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return nil
+	}
+	tickets, _, err := fs.List(true)
+	if err != nil {
+		return nil
+	}
+	return tickets
 }
 
 var (
@@ -852,7 +871,7 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 			caps[id] += max(lim, 0)
 			hasCap[id] = true
 		}
-		sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
+		sessions, err := h.store.ListSessionsByBoardSince(ctx, b.ID, since.Unix())
 		if err != nil {
 			return err
 		}
@@ -881,17 +900,11 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 				}
 			}
 
-			if h.sessions == nil {
+			if h.sessions == nil || (!agentRunning && h.sessionViewStatus(s) != db.SessionStatusReviewing) {
 				continue
 			}
-			status := h.sessionViewStatus(s)
-			s.Status = status
-			info := h.sessionActivityInfo(s)
-			if !agentRunning || harnessID == "" {
+			if harnessID == "" {
 				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
-			}
-			if !info.AgentRunning && status != db.SessionStatusReviewing {
-				continue
 			}
 			used[harnessID]++
 		}
@@ -1074,7 +1087,7 @@ func resolveErrorsBoard(boards []db.Board) *db.Board {
 	return nil
 }
 
-func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsResponse, boards []db.Board, since, now time.Time) error {
+func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsResponse, boards []db.Board, files []insightsFileBoard, since, now time.Time) error {
 	errBoard := resolveErrorsBoard(boards)
 	if errBoard == nil {
 		return nil
@@ -1090,9 +1103,26 @@ func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsRespo
 	}
 	tickets = append(tickets, archived...)
 
-	var fs *board.Store
-	if root := filesync.Root(errBoard); root != "" {
-		fs, _ = board.Open(root)
+	// A legacy Errors board can be file-backed. Reuse the ticket listing
+	// when it is in scope; otherwise list it once instead of opening
+	// board.json and the ticket file for each DB row.
+	var noiseNotes map[string]time.Time
+	if filesync.Root(errBoard) != "" {
+		var fileTickets []board.Ticket
+		if i := slices.IndexFunc(files, func(f insightsFileBoard) bool { return f.id == errBoard.ID }); i >= 0 {
+			fileTickets = files[i].tickets
+		} else {
+			fileTickets = insightsTickets(errBoard)
+		}
+		noiseNotes = make(map[string]time.Time)
+		for _, ft := range fileTickets {
+			for _, n := range ft.Notes {
+				if hasNoiseLine(n.Text) {
+					noiseNotes[ft.Slug] = n.At
+					break
+				}
+			}
+		}
 	}
 	for _, t := range tickets {
 		created := time.Unix(t.CreatedAt, 0).UTC()
@@ -1100,33 +1130,14 @@ func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsRespo
 			resp.Reliability.ErrorTicketsFiled++
 		}
 		noise := hasNoiseLine(t.Body)
-		var noiseAt *time.Time
-		if !noise && fs != nil {
-			if ft, err := fs.Get(t.Slug); err == nil {
-				for _, n := range ft.Notes {
-					if hasNoiseLine(n.Text) {
-						noise = true
-						at := n.At
-						noiseAt = &at
-						break
-					}
-				}
-			}
-		}
-		if noise {
+		noiseAt, hasNoiseNote := noiseNotes[t.Slug]
+		if noise || hasNoiseNote {
 			resp.Reliability.ErrorTicketsNoiseTotal++
 		}
-		closedInWindow := false
-		if noise {
-			if noiseAt != nil {
-				closedInWindow = inWindow(*noiseAt, since, now)
-			} else {
-				// Error tickets are DB-only and have no updated_at timestamp;
-				// the Noise: line in the body records no closure time, so use
-				// the ticket's filing time to place it in a window.
-				closedInWindow = inWindow(created, since, now)
-			}
-		}
+		// DB-only body closures have no timestamp, so use the filing
+		// time. A body marker takes precedence over a file note.
+		closedInWindow := noise && inWindow(created, since, now) ||
+			!noise && hasNoiseNote && inWindow(noiseAt, since, now)
 		if closedInWindow {
 			resp.Reliability.ErrorTicketsClosedAsNoise++
 		}

@@ -790,10 +790,24 @@ func (s *Store) GetSessionByTicket(ctx context.Context, ticketID int64) (*Sessio
 	return sess, err
 }
 
+const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at
+         FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`
+
 func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at
-         FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`, boardID)
+	return s.listSessionsByBoard(ctx, sessionsByBoardSQL, boardID)
+}
+
+// ListSessionsByBoardSince skips historical terminal runs. A run can overlap
+// the window even if it started before it, and current capacity still needs
+// active/reviewing sessions and open rows with no recorded stop.
+func (s *Store) ListSessionsByBoardSince(ctx context.Context, boardID, since int64) ([]Session, error) {
+	return s.listSessionsByBoard(ctx, sessionsByBoardSQL+`
+           AND (s.started_at >= ? OR s.stopped_at >= ? OR COALESCE(s.stopped_at, 0) <= 0
+                OR s.status NOT IN ('stopped', 'error'))`, boardID, since, since)
+}
+
+func (s *Store) listSessionsByBoard(ctx context.Context, query string, args ...any) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

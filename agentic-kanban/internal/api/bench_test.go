@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/perffixture"
@@ -45,6 +46,8 @@ func BenchmarkHotHandlers(b *testing.B) {
 		for _, ep := range hotEndpoints() {
 			path := ep.path(f)
 			b.Run(size.Name+"/"+ep.name, func(b *testing.B) {
+				// Measure warms the handler first, so Insights numbers
+				// represent steady-state polling inside the TTL.
 				counts, err := perftest.Measure(f.Files, 3, func() { f.Get(b, path) })
 				if err != nil {
 					b.Fatal(err)
@@ -73,12 +76,50 @@ func TestHotHandlersFixture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if counts.Queries == 0 {
+		if strings.HasPrefix(ep.name, "insights-") {
+			if counts.Queries != 0 {
+				t.Errorf("%s: warm poll ran %v SQL statements, want none", ep.name, counts.Queries)
+			}
+		} else if counts.Queries == 0 {
 			t.Errorf("%s: counted no SQL statements", ep.name)
 		}
 		if perftest.FilesSupported && ep.name == "inbox" && counts.Opens < float64(perffixture.S.Tickets) {
 			t.Errorf("%s: counted %v file opens, want at least one per ticket (%d)", ep.name, counts.Opens, perffixture.S.Tickets)
 		}
+	}
+}
+
+// TestInsightsPollAvoidsFixtureIO measures both sides of the cache on the
+// large benchmark fixture. A cached poll should not reopen any board files.
+func TestInsightsPollAvoidsFixtureIO(t *testing.T) {
+	f := perffixture.New(t, perffixture.L)
+	for _, ep := range hotEndpoints() {
+		if !strings.HasPrefix(ep.name, "insights-") {
+			continue
+		}
+		t.Run(ep.name, func(t *testing.T) {
+			get := func() { f.Get(t, ep.path(f)) }
+			if _, err := f.Files.Drain(); err != nil {
+				t.Fatal(err)
+			}
+			before := perftest.Queries()
+			get()
+			coldQueries := perftest.Queries() - before
+			coldOpens, err := f.Files.Drain()
+			if err != nil {
+				t.Fatal(err)
+			}
+			warm, err := perftest.Measure(f.Files, 2, get)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if coldQueries == 0 || warm.Queries != 0 {
+				t.Errorf("SQL statements per request: cold=%v warm=%v, want none on hit", coldQueries, warm.Queries)
+			}
+			if perftest.FilesSupported && (float64(coldOpens) < 10 || warm.Opens > float64(coldOpens)/10) {
+				t.Errorf("opens/op: cold=%v warm=%v, want at least 10x fewer on hit", float64(coldOpens), warm.Opens)
+			}
+		})
 	}
 }
 

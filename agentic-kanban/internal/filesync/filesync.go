@@ -67,10 +67,10 @@ type Syncer struct {
 	lifecycleMu sync.Mutex
 	runCtx      context.Context
 
-	// sessMu guards sessions, which API wiring may replace after New and
-	// before Run.
-	sessMu   sync.RWMutex
-	sessions SessionLifecycle
+	// callbacksMu guards the API callbacks, which can be set after New.
+	callbacksMu  sync.RWMutex
+	sessions     SessionLifecycle
+	onFileChange func()
 }
 
 type fileBoard struct {
@@ -138,9 +138,17 @@ func New(store *db.Store, bus eventbus.Publisher, opts Options) *Syncer {
 // or archived from the files. Call before Run, or while Sync is not running
 // against the board.
 func (s *Syncer) SetSessionLifecycle(l SessionLifecycle) {
-	s.sessMu.Lock()
+	s.callbacksMu.Lock()
 	s.sessions = l
-	s.sessMu.Unlock()
+	s.callbacksMu.Unlock()
+}
+
+// SetFileChangeNotifier installs a callback for observed board-file edits,
+// including changes to notes/history that don't change a DB ticket.
+func (s *Syncer) SetFileChangeNotifier(fn func()) {
+	s.callbacksMu.Lock()
+	defer s.callbacksMu.Unlock()
+	s.onFileChange = fn
 }
 
 // Root is where a board's .board/ lives, or "" for a board kept only in the
@@ -246,7 +254,15 @@ func (s *Syncer) startWatchLocked(parent context.Context, id int64, slug string,
 	fb.watchDone = done
 	go func() {
 		defer close(done)
-		if err := fb.store.Watch(watchCtx, func(board.Change) { s.Kick(id) }); err != nil && watchCtx.Err() == nil {
+		if err := fb.store.Watch(watchCtx, func(board.Change) {
+			s.callbacksMu.RLock()
+			notify := s.onFileChange
+			s.callbacksMu.RUnlock()
+			if notify != nil {
+				notify()
+			}
+			s.Kick(id)
+		}); err != nil && watchCtx.Err() == nil {
 			log.Printf("filesync: watch board %s: %v", slug, err)
 		}
 	}()
@@ -838,8 +854,8 @@ func (s *Syncer) stopSessionForTicket(ctx context.Context, ticketID int64) {
 }
 
 func (s *Syncer) sessionLifecycle() SessionLifecycle {
-	s.sessMu.RLock()
-	defer s.sessMu.RUnlock()
+	s.callbacksMu.RLock()
+	defer s.callbacksMu.RUnlock()
 	return s.sessions
 }
 

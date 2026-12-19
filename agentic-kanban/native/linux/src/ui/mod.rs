@@ -55,6 +55,7 @@ use tokio::sync::mpsc;
 use usage_rings::UsageRingsWidget;
 use widgets::{flush_dropdown, set_active, studio_dropdown, underline_tabs};
 
+const REPORT_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
 /// Below this window width the header status chip uses its compact label.
 const QUEUE_CHIP_COMPACT_WIDTH: i32 = 1100;
@@ -1009,12 +1010,26 @@ impl StudioWindow {
                 } else if top_view == TopView::Progress {
                     s.refresh_progress_and_labs();
                 }
-                if top_view == TopView::Insights {
-                    s.refresh_insights();
-                }
-                if top_view == TopView::Research {
-                    s.refresh_research();
-                    s.reprobe_research_staff();
+            }
+            glib::ControlFlow::Continue
+        });
+
+        // Insights and Research do not need the light status poll's cadence.
+        // See REGRESSIONS.md: "Insights polling must not rescan the board".
+        let weak_report_poll = Rc::downgrade(&studio);
+        glib::timeout_add_local(REPORT_POLL_INTERVAL, move || {
+            let Some(s) = weak_report_poll.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if s.root_stack.visible_child_name().as_deref() == Some("studio") {
+                let top_view = s.state.borrow().top_view;
+                match top_view {
+                    TopView::Insights => s.refresh_insights(),
+                    TopView::Research => {
+                        s.refresh_research();
+                        s.reprobe_research_staff();
+                    }
+                    _ => {}
                 }
             }
             glib::ControlFlow::Continue
@@ -3559,6 +3574,12 @@ pub(super) fn clear_box(container: &gtk4::Box) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_reports_poll_is_at_least_thirty_seconds() {
+        let interval = std::hint::black_box(REPORT_POLL_INTERVAL);
+        assert!(interval >= Duration::from_secs(30));
+    }
 
     #[test]
     fn ticket_sidebar_width_keeps_board_usable() {

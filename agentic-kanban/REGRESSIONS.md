@@ -209,6 +209,20 @@ is internal and kept out of the published `docs/` site.
 - List and body refreshes fail independently. Keep each successful snapshot
   with its load time and derive document metadata from the displayed body.
 
+### Insights polling must not rescan the board
+
+- Keep native Insights and Research out of the fast status poll. The idle
+  interval is at least 30 seconds; refresh immediately on tab entry or
+  scope/window changes. Keep Research staff reprobes on the slow tick too.
+- Reuse the full snapshot for equivalent scopes and windows. Ticket SSE and
+  the filesync watcher invalidate it: note/history edits can leave the DB
+  mirror unchanged and may not emit any ticket SSE. Never cache a load
+  that was invalidated while it ran.
+- SQL can drop terminal sessions that ended before the window, but must
+  keep sessions that overlap the cutoff or may still be active. For a
+  legacy file-backed Errors board, list once rather than calling `Get`
+  for every DB ticket.
+
 ### A deleted board can refetch its `/state` on a loop
 
 - No board-level SSE exists, so other clients' deletions aren't seen. The

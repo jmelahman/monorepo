@@ -40,6 +40,7 @@ import (
 )
 
 type handlers struct {
+	insightsCache insightsCache
 	// budget holds the director's budget checks and what they allow
 	// together, so two requests at once can't both pass a limit.
 	budget sync.Mutex
@@ -195,6 +196,7 @@ func (h *handlers) createBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.insightsCache.invalidate()
 	writeJSON(w, 201, h.decorateBoard(board))
 }
 
@@ -282,6 +284,7 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 			log.Printf("update board %d: reboard: %v", id, err)
 		}
 	}
+	h.insightsCache.invalidate()
 	writeJSON(w, 200, h.decorateBoard(board))
 }
 
@@ -346,6 +349,7 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.insightsCache.invalidate()
 	w.WriteHeader(http.StatusNoContent)
 }
 

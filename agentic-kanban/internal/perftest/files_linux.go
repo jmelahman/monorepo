@@ -23,7 +23,7 @@ type FileWatch struct {
 // FilesSupported reports whether WatchFiles can count opens here.
 const FilesSupported = true
 
-// WatchFiles watches every directory under roots. Close it when done.
+// WatchFiles watches file roots and every directory under directory roots. Close it when done.
 func WatchFiles(roots ...string) (*FileWatch, error) {
 	fd, err := syscall.InotifyInit1(syscall.IN_NONBLOCK | syscall.IN_CLOEXEC)
 	if err != nil {
@@ -32,7 +32,7 @@ func WatchFiles(roots ...string) (*FileWatch, error) {
 	w := &FileWatch{fd: fd, buf: make([]byte, 64<<10)}
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || !d.IsDir() {
+			if err != nil || (path != root && !d.IsDir()) {
 				return err
 			}
 			if _, err := syscall.InotifyAddWatch(fd, path, syscall.IN_OPEN); err != nil {

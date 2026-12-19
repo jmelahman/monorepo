@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
@@ -114,12 +115,18 @@ func NewMux(d Deps) http.Handler {
 		return ""
 	}
 	bus.OnEvent(h.feed.Observe)
+	bus.OnEvent(func(_ int64, typ string, _ any) {
+		if typ == "board_updated" || strings.HasPrefix(typ, "ticket_") {
+			h.insightsCache.invalidate()
+		}
+	})
 	if d.Sessions != nil {
 		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
 	}
 	if d.Syncer != nil {
 		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})
+		d.Syncer.SetFileChangeNotifier(h.insightsCache.invalidate)
 	}
 
 	mux.HandleFunc("GET /health", h.health)

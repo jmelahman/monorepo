@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +19,10 @@ import (
 
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/usagetest"
 )
 
 func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
@@ -339,6 +343,25 @@ func TestInsightsWorkerHoursClampToWindowIntersection(t *testing.T) {
 	// (c) Started and stopped inside the window: exact 2h span.
 	seed("in-window", at(-4*time.Hour), &stoppedInside, db.SessionStatusStopped)
 
+	// SQL must actually prune the historical row, not just ignore it in
+	// aggregation, and must retain the rows that can overlap the window.
+	rows, err := e.store.ListSessionsByBoardSince(ctx, b.ID, at(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := e.store.ListSessionsByBoard(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != len(all)-1 {
+		t.Fatalf("sessions since cutoff = %d, all sessions = %d; want only the old terminal row excluded", len(rows), len(all))
+	}
+	for _, row := range rows {
+		if row.BranchName == "kanban/before-window" {
+			t.Fatal("historical terminal session was not pruned by SQL")
+		}
+	}
+
 	resp := e.get("/api/insights?hours=24")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
@@ -426,6 +449,149 @@ func TestInsightsCountsTicketDoneTwiceOnce(t *testing.T) {
 	}
 	if got.Throughput.MedianReadyToDoneSeconds == nil || *got.Throughput.MedianReadyToDoneSeconds != 3*3600 {
 		t.Errorf("median_ready_to_done_seconds = %v, want 10800", got.Throughput.MedianReadyToDoneSeconds)
+	}
+}
+
+func TestInsightsRejectsHoursAboveMaximum(t *testing.T) {
+	e := newEnv(t)
+	for _, hours := range []int{2161, 99999999} {
+		resp := e.get(fmt.Sprintf("/api/insights?hours=%d", hours))
+		if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("hours=%d: status=%d, want 400: %s", hours, resp.StatusCode, body)
+		}
+	}
+	resp := e.get("/api/insights?hours=2160")
+	if body := readBody(t, resp); resp.StatusCode != http.StatusOK {
+		t.Fatalf("hours=2160: status=%d, want 200: %s", resp.StatusCode, body)
+	}
+}
+
+func TestInsightsCachesSpendReadsByScopeAndHours(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	b := e.seedBoard("Cached")
+	tk := e.seedTicket(b, "Cached ticket")
+	data := t.TempDir()
+	count := usagetest.CountScreenReads(t, data)
+	bus := api.NewEventBus()
+	h := api.NewMux(api.Deps{Store: e.store, Bus: bus, Config: &config.Config{DataDir: data}})
+	get := func(q string, wantReads int64) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/insights"+q, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d: %s", q, w.Code, w.Body)
+		}
+		if got := count(); got != wantReads {
+			t.Errorf("GET %s: %d spend cache file opens, want %d", q, got, wantReads)
+		}
+		return w.Body.String()
+	}
+
+	scoped := fmt.Sprintf("?board_id=%d", b.ID)
+	first := get(scoped, 2) // one read of each harness's screen cache
+	if second := get(fmt.Sprintf("?hours=24&board_ids=%d,%d", b.ID, b.ID), 0); first != second {
+		t.Error("equivalent board scopes did not reuse the same report")
+	}
+	get(scoped+"&hours=6", 2)
+	get("", 2)
+	get(scoped, 0)
+
+	// A real ticket mutation publishes an SSE event, invalidating both scopes.
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, fmt.Sprintf("http://localhost/api/tickets/%d", tk.ID),
+		strings.NewReader(`{"body":"Updated body"}`))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PATCH ticket: status=%d: %s", w.Code, w.Body)
+	}
+	get(scoped, 2)
+	get("", 2)
+}
+
+func TestInsightsInvalidatedByFileOnlyEdit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	b := e.seedBoard("Watched")
+	fs, err := board.Init(e.repoPath, board.Board{Name: b.Name, Columns: []string{"Backlog"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := fs.Create(board.Ticket{Title: "Review", Column: "Backlog"}, "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.AddNote(tk.Slug, board.Note{Author: "worker", Text: "Auto-review (round 1): LGTM"}); err != nil {
+		t.Fatal(err)
+	}
+	bus := api.NewEventBus()
+	syncer := filesync.New(e.store, bus, filesync.Options{Settle: 20 * time.Millisecond})
+	h := api.NewMux(api.Deps{Store: e.store, Bus: bus, Syncer: syncer, Config: e.cfg})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := syncer.Run(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+
+	// Wait for the syncer's initial pass (the file ticket appears in SQL).
+	until := time.Now().Add(5 * time.Second)
+	for {
+		ts, err := e.store.ListTickets(ctx, b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ts) == 1 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("timed out waiting for filesync")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	get := func() api.InsightsQuality {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/insights", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("insights status=%d: %s", w.Code, w.Body)
+		}
+		var got api.InsightsResponse
+		if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got.QualityLoop
+	}
+	if got := get(); got.AutoReviewLGTM != 1 {
+		t.Fatalf("initial review counts: %+v", got)
+	}
+	// Edit in place: no new note, nor a DB-visible title/body change.
+	if _, err := fs.Update(tk.Slug, "worker", func(t *board.Ticket) error {
+		t.Notes[0].Text = "Auto-review (round 1): CHANGES NEEDED"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	until = time.Now().Add(5 * time.Second)
+	for {
+		if got := get(); got.AutoReviewLGTM == 0 && got.AutoReviewChangesNeeded == 1 {
+			break
+		} else if time.Now().After(until) {
+			t.Fatalf("file edit did not invalidate cached review counts: %+v", got)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -760,6 +926,53 @@ func TestInsightsReliabilityResolvesErrorsByIdentityNotBoardID(t *testing.T) {
 			got.Reliability.ErrorBoardID == 29 ||
 			got.Reliability.ErrorTicketsFiled != 1 {
 			t.Errorf("GET %s reliability = %+v, want Errors board %d with 1 filed", path, got.Reliability, errBoard.ID)
+		}
+	}
+}
+
+func TestInsightsLegacyErrorsBoardIncludesArchivedFileNotes(t *testing.T) {
+	e := newEnv(t)
+	errBoard := e.seedBoard("Errors")
+	tk := e.seedTicket(errBoard, "Noisy error")
+	fs, err := board.Init(e.repoPath, board.Board{Name: errBoard.Name, Columns: []string{"Backlog"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft, err := fs.Create(board.Ticket{Title: tk.Title, Column: "Backlog"}, "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ft.Slug != tk.Slug {
+		t.Fatalf("file ticket slug = %q, DB slug = %q", ft.Slug, tk.Slug)
+	}
+	if _, err := fs.Update(ft.Slug, "worker", func(t *board.Ticket) error {
+		t.Archived = true
+		t.Notes = []board.Note{{At: time.Now().UTC().Add(-time.Hour), Author: "worker", Text: "Noise: duplicate"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.ArchiveTicket(t.Context(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	other := &db.Board{Name: "Other", Slug: "other", RepoPath: t.TempDir(), BaseBranch: "main"}
+	if err := e.store.CreateBoard(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", fmt.Sprintf("?board_id=%d", other.ID)} {
+		resp := e.get("/api/insights" + query)
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("insights status=%d: %s", resp.StatusCode, body)
+		}
+		var got api.InsightsResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Reliability.ErrorBoardID != errBoard.ID || got.Reliability.ErrorTicketsNoiseTotal != 1 ||
+			got.Reliability.ErrorTicketsClosedAsNoise != 1 {
+			t.Errorf("scope %q: reliability = %+v, want one archived noise ticket", query, got.Reliability)
 		}
 	}
 }

@@ -8,24 +8,24 @@
       "opens": 402
     },
     "L/insights-168h-all": {
-      "allocs": 304210,
-      "queries": 18,
-      "opens": 2418
+      "allocs": 26,
+      "queries": 0,
+      "opens": 0
     },
     "L/insights-168h-board": {
-      "allocs": 51816,
-      "queries": 6,
-      "opens": 403
+      "allocs": 30,
+      "queries": 0,
+      "opens": 0
     },
     "L/insights-24h-all": {
-      "allocs": 294779,
-      "queries": 18,
-      "opens": 2418
+      "allocs": 26,
+      "queries": 0,
+      "opens": 0
     },
     "L/insights-24h-board": {
-      "allocs": 50183,
-      "queries": 6,
-      "opens": 403
+      "allocs": 30,
+      "queries": 0,
+      "opens": 0
     },
     "L/queue": {
       "allocs": 37128,
@@ -58,24 +58,24 @@
       "opens": 122
     },
     "M/insights-168h-all": {
-      "allocs": 47370,
-      "queries": 12,
-      "opens": 369
+      "allocs": 26,
+      "queries": 0,
+      "opens": 0
     },
     "M/insights-168h-board": {
-      "allocs": 16295,
-      "queries": 6,
-      "opens": 123
+      "allocs": 30,
+      "queries": 0,
+      "opens": 0
     },
     "M/insights-24h-all": {
-      "allocs": 45777,
-      "queries": 12,
-      "opens": 369
+      "allocs": 26,
+      "queries": 0,
+      "opens": 0
     },
     "M/insights-24h-board": {
-      "allocs": 15752,
-      "queries": 6,
-      "opens": 123
+      "allocs": 30,
+      "queries": 0,
+      "opens": 0
     },
     "M/queue": {
       "allocs": 11772,
@@ -108,24 +108,24 @@
       "opens": 27
     },
     "S/insights-168h-all": {
-      "allocs": 3889,
-      "queries": 8,
-      "opens": 28
+      "allocs": 26,
+      "queries": 0,
+      "opens": 0
     },
     "S/insights-168h-board": {
-      "allocs": 3665,
-      "queries": 6,
-      "opens": 28
+      "allocs": 30,
+      "queries": 0,
+      "opens": 0
     },
     "S/insights-24h-all": {
-      "allocs": 3855,
-      "queries": 8,
-      "opens": 28
+      "allocs": 26,
+      "queries": 0,
+      "opens": 0
     },
     "S/insights-24h-board": {
-      "allocs": 3632,
-      "queries": 6,
-      "opens": 28
+      "allocs": 30,
+      "queries": 0,
+      "opens": 0
     },
     "S/queue": {
       "allocs": 2793,
