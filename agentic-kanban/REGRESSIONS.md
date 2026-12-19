@@ -236,6 +236,20 @@ is internal and kept out of the published `docs/` site.
   legacy file-backed Errors board, list once rather than calling `Get`
   for every DB ticket.
 
+### Codex turn persistence must not rewrite or invalidate on every poll
+
+- Codex appends rollout lines continuously while a worker runs. The watcher must
+  fingerprint turns and call the turn recorder only when persisted metadata
+  changed; offset changes from ignored transcript/tool records must not upsert
+  every known turn or invalidate the insights cache.
+- Cache session turn attribution (board/ticket/requested model/category) for
+  the running session and coalesce non-terminal insights-cache invalidations to
+  about 30 seconds; terminal turn status notifies immediately.
+- Filter `worker_turns` by turn-window overlap plus landed ticket keys in SQL.
+  Keep the `started_at` predicates direct and the NULL-started fallback branch
+  separate so SQLite uses `idx_worker_turns_board_started` and
+  `idx_worker_turns_board_ticket` rather than scanning all history.
+
 ### A deleted board can refetch its `/state` on a loop
 
 - No board-level SSE exists, so other clients' deletions aren't seen. The

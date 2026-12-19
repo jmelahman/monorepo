@@ -366,9 +366,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	aggregateThroughput(&resp, files, hours, since, now)
 	aggregateQuality(&resp, files, since, now)
 	cohort := aggregateEfficiency(&resp, files, since, now)
-	turnBoards := []int64(nil)
-	if scope == "boards" {
-		turnBoards = boardIDs
+	turnBoards := make([]int64, 0, len(boards))
+	for _, b := range boards {
+		turnBoards = append(turnBoards, b.ID)
 	}
 	if err := h.aggregateModelEfficiency(ctx, &resp, cohort, turnBoards, since, now); err != nil {
 		return InsightsResponse{}, err
@@ -1689,8 +1689,12 @@ func modelEfficiencyRows(models map[string]*modelMetricAccumulator) []InsightsMo
 func (h *handlers) aggregateModelEfficiency(ctx context.Context, resp *InsightsResponse, cohort []efficiencyTicket, turnBoards []int64, since, now time.Time) error {
 	var turns []db.WorkerTurn
 	if h.store != nil {
+		landed := make([]db.WorkerTurnTicket, 0, len(cohort))
+		for _, et := range cohort {
+			landed = append(landed, db.WorkerTurnTicket{BoardID: et.boardID, TicketSlug: et.slug})
+		}
 		var err error
-		turns, err = h.store.ListWorkerTurns(ctx, turnBoards)
+		turns, err = h.store.ListWorkerTurnsInWindow(ctx, turnBoards, since.Unix(), now.Unix(), landed)
 		if err != nil {
 			return err
 		}

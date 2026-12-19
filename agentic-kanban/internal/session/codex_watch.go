@@ -1,6 +1,8 @@
 package session
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
@@ -32,6 +34,27 @@ func nextCodexDelay(delay, limit time.Duration) time.Duration {
 		delay = limit
 	}
 	return delay
+}
+
+// changedCodexTurns returns only turns whose persisted metadata changed since
+// the previous poll and records their fingerprints in seen. Codex appends
+// lines continuously while a worker runs, so offset changes alone (ignored
+// transcript/tool records) must not rewrite unchanged turns.
+// See REGRESSIONS.md: "Codex turn persistence must not rewrite or invalidate on every poll".
+func changedCodexTurns(turns []harness.CodexTurn, seen map[string]string) []harness.CodexTurn {
+	var changed []harness.CodexTurn
+	for _, t := range turns {
+		fp, err := json.Marshal(t)
+		if err != nil {
+			fp = []byte(fmt.Sprintf("%#v", t))
+		}
+		if seen[t.TurnID] == string(fp) {
+			continue
+		}
+		seen[t.TurnID] = string(fp)
+		changed = append(changed, t)
+	}
+	return changed
 }
 
 // watchCodexRollout follows the Codex worker's rollout JSONL and reports its
@@ -70,8 +93,9 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 	defer timer.Stop()
 	lastState := ""
 	var (
-		turnReader     *harness.CodexRolloutReader
-		lastTurnOffset int64 = -1
+		turnReader       *harness.CodexRolloutReader
+		lastTurnOffset   int64 = -1
+		turnFingerprints       = map[string]string{}
 	)
 	for {
 		<-timer.C
@@ -110,11 +134,17 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 		}
 		if turnReader != nil {
 			if turns, err := turnReader.Read(); err == nil {
-				if off := turnReader.Offset(); off != lastTurnOffset && len(turns) > 0 {
-					lastTurnOffset = off
-					record(b.key.sessionID, turns)
-					if len(turns) > 0 && discovered {
-						delay = timing.min
+				off := turnReader.Offset()
+				if off < lastTurnOffset {
+					clear(turnFingerprints)
+				}
+				lastTurnOffset = off
+				if len(turns) > 0 {
+					if changed := changedCodexTurns(turns, turnFingerprints); len(changed) > 0 {
+						record(b.key.sessionID, changed)
+						if discovered {
+							delay = timing.min
+						}
 					}
 				}
 			}

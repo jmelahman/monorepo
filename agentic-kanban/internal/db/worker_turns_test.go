@@ -179,3 +179,84 @@ func TestTicketTaskCategoryNotInUpsertSession(t *testing.T) {
 		t.Fatalf("UpsertSession clobbered task_category: %q", got.TaskCategory)
 	}
 }
+
+func TestListWorkerTurnsInWindowFiltersAndUsesIndexes(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	ptr := func(v int64) *int64 { return &v }
+	turns := []WorkerTurn{
+		// Older than since but still included because the ticket landed.
+		{SessionID: 1, BoardID: 10, TicketSlug: "landed", TurnID: "landed-old", Status: "completed", StartedAt: ptr(0), EndedAt: ptr(10)},
+		{SessionID: 1, BoardID: 10, TicketSlug: "other", TurnID: "old-completed", Status: "completed", StartedAt: ptr(0), EndedAt: ptr(50)},
+		{SessionID: 1, BoardID: 10, TicketSlug: "other", TurnID: "running-old", Status: "running", StartedAt: ptr(10)},
+		{SessionID: 1, BoardID: 10, TicketSlug: "other", TurnID: "in-window", Status: "completed", StartedAt: ptr(50), EndedAt: ptr(150)},
+		{SessionID: 1, BoardID: 10, TicketSlug: "other", TurnID: "future", Status: "running", StartedAt: ptr(250)},
+		{SessionID: 1, BoardID: 10, TicketSlug: "other", TurnID: "null-old", Status: "running"},
+		{SessionID: 1, BoardID: 10, TicketSlug: "other", TurnID: "null-future", Status: "running"},
+		// Same landed slug on another board must not leak across board scope.
+		{SessionID: 1, BoardID: 11, TicketSlug: "landed", TurnID: "other-board-landed", Status: "completed", StartedAt: ptr(0), EndedAt: ptr(10)},
+	}
+	if err := store.UpsertWorkerTurns(ctx, turns); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE worker_turns SET first_seen_at = 10 WHERE turn_id = 'null-old'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE worker_turns SET first_seen_at = 250 WHERE turn_id = 'null-future'`); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := store.ListWorkerTurnsInWindow(ctx, []int64{10}, 100, 200, []WorkerTurnTicket{{BoardID: 10, TicketSlug: "landed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range rows {
+		got[r.TurnID] = true
+	}
+	for _, id := range []string{"landed-old", "running-old", "in-window", "null-old"} {
+		if !got[id] {
+			t.Errorf("window rows missing %q: %v", id, got)
+		}
+	}
+	for _, id := range []string{"old-completed", "future", "null-future", "other-board-landed"} {
+		if got[id] {
+			t.Errorf("window rows unexpectedly included %q: %v", id, got)
+		}
+	}
+	if len(rows) != 4 {
+		t.Errorf("window rows = %d (%v), want 4", len(rows), got)
+	}
+
+	query, args := workerTurnsInWindowQuery([]int64{10}, 100, 200, []WorkerTurnTicket{{BoardID: 10, TicketSlug: "landed"}})
+	planRows, err := store.DB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer planRows.Close()
+	var plan []string
+	for planRows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := planRows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := planRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "\n")
+	for _, want := range []string{"idx_worker_turns_board_started", "idx_worker_turns_board_ticket"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("query plan did not use %s:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "SCAN worker_turns") {
+		t.Errorf("query plan scanned worker_turns:\n%s", joined)
+	}
+}

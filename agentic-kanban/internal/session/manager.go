@@ -66,6 +66,13 @@ type Manager struct {
 	// read-side caches (such as the API insights cache) can be invalidated.
 	onTurnPersisted func()
 
+	// workerTurnMu guards the per-session turn attribution cache and the
+	// coalescing window for insights cache invalidations.
+	workerTurnMu       sync.Mutex
+	workerTurnAttrs    map[int64]workerTurnAttribution
+	lastTurnNotify     time.Time
+	turnNotifyInterval time.Duration
+
 	// userStops counts in-flight user-initiated Stops per session, so a
 	// Reconcile that sees the container vanish mid-stop doesn't report it as
 	// a crash. reconciling makes concurrent Reconciles of one dead session
@@ -920,6 +927,7 @@ func (m *Manager) StopAgentUnless(ctx context.Context, sessionID int64, harnessI
 	if b == nil {
 		return false
 	}
+	m.forgetWorkerTurnAttribution(sessionID)
 	// Finish the job even if the request that asked for it goes away.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endPTYTimeout)
 	defer cancel()
@@ -975,6 +983,7 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 			}
 		}
 	}
+	m.forgetWorkerTurnAttribution(sessionID)
 	m.sbMu.Lock()
 	delete(m.sandboxes, sessionID)
 	m.sbMu.Unlock()
@@ -1264,6 +1273,108 @@ func (m *Manager) boardForSession(ctx context.Context, sess *db.Session) (*db.Bo
 	return m.store.GetBoard(ctx, t.BoardID)
 }
 
+const workerTurnNotifyInterval = 30 * time.Second
+
+type workerTurnAttribution struct {
+	boardID        int64
+	ticketID       int64
+	ticketSlug     string
+	requestedModel string
+	taskCategory   string
+}
+
+// forgetWorkerTurnAttribution drops cached session attribution when an agent
+// or session stops so a later start on the same session re-reads its model
+// and category rather than retaining stale values for the life of the server.
+func (m *Manager) forgetWorkerTurnAttribution(sessionID int64) {
+	m.workerTurnMu.Lock()
+	delete(m.workerTurnAttrs, sessionID)
+	m.workerTurnMu.Unlock()
+}
+
+// workerTurnAttributionFor returns the session/ticket/board snapshot used to
+// attribute observed turns, caching it for the running session so ongoing
+// rollout updates do not repeat three store lookups each time.
+func (m *Manager) workerTurnAttributionFor(ctx context.Context, sessionID int64) (workerTurnAttribution, error) {
+	m.workerTurnMu.Lock()
+	if m.workerTurnAttrs != nil {
+		if attr, ok := m.workerTurnAttrs[sessionID]; ok {
+			m.workerTurnMu.Unlock()
+			return attr, nil
+		}
+	}
+	m.workerTurnMu.Unlock()
+
+	sess, err := m.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return workerTurnAttribution{}, err
+	}
+	ticket, err := m.store.GetTicket(ctx, sess.TicketID)
+	if err != nil {
+		return workerTurnAttribution{}, err
+	}
+	board, err := m.store.GetBoard(ctx, ticket.BoardID)
+	if err != nil {
+		return workerTurnAttribution{}, err
+	}
+	requested := strings.TrimSpace(sess.Model)
+	if requested == "" {
+		projectPath := ""
+		if board.RepoPath != "" {
+			projectPath = filepath.Join(board.RepoPath, filepath.FromSlash(board.ProjectDir))
+		}
+		requested = strings.TrimSpace(harness.ModelForFrom(board.RepoPath, projectPath, "codex"))
+	}
+	attr := workerTurnAttribution{
+		boardID:        board.ID,
+		ticketID:       ticket.ID,
+		ticketSlug:     ticket.Slug,
+		requestedModel: requested,
+		taskCategory:   sess.TaskCategory,
+	}
+	m.workerTurnMu.Lock()
+	if m.workerTurnAttrs == nil {
+		m.workerTurnAttrs = map[int64]workerTurnAttribution{}
+	}
+	if existing, ok := m.workerTurnAttrs[sessionID]; ok {
+		attr = existing
+	} else {
+		m.workerTurnAttrs[sessionID] = attr
+	}
+	m.workerTurnMu.Unlock()
+	return attr, nil
+}
+
+// shouldNotifyTurnPersisted reports whether a persisted turn batch should
+// invalidate read-side caches. Non-terminal progress updates are coalesced to
+// one invalidation per workerTurnNotifyInterval so polling Codex output cannot
+// defeat the insights cache; a terminal status notifies immediately.
+func (m *Manager) shouldNotifyTurnPersisted(rows []db.WorkerTurn) bool {
+	terminal := false
+	for _, row := range rows {
+		if row.Status == string(harness.CodexTurnCompleted) || row.Status == string(harness.CodexTurnAborted) {
+			terminal = true
+			break
+		}
+	}
+	m.workerTurnMu.Lock()
+	defer m.workerTurnMu.Unlock()
+	interval := m.turnNotifyInterval
+	if interval <= 0 {
+		interval = workerTurnNotifyInterval
+	}
+	now := time.Now()
+	if terminal {
+		m.lastTurnNotify = now
+		return true
+	}
+	if !m.lastTurnNotify.IsZero() && now.Sub(m.lastTurnNotify) < interval {
+		return false
+	}
+	m.lastTurnNotify = now
+	return true
+}
+
 // persistWorkerTurns attributes observed Codex turns to the session, ticket
 // and board they belong to and upserts them into the durable turn table. The
 // attribution fields are snapshotted on first insert so the evidence remains
@@ -1274,25 +1385,9 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	sess, err := m.store.GetSession(ctx, sessionID)
+	attr, err := m.workerTurnAttributionFor(ctx, sessionID)
 	if err != nil {
 		return
-	}
-	ticket, err := m.store.GetTicket(ctx, sess.TicketID)
-	if err != nil {
-		return
-	}
-	board, err := m.store.GetBoard(ctx, ticket.BoardID)
-	if err != nil {
-		return
-	}
-	requested := strings.TrimSpace(sess.Model)
-	if requested == "" {
-		projectPath := ""
-		if board.RepoPath != "" {
-			projectPath = filepath.Join(board.RepoPath, filepath.FromSlash(board.ProjectDir))
-		}
-		requested = strings.TrimSpace(harness.ModelForFrom(board.RepoPath, projectPath, "codex"))
 	}
 	rows := make([]db.WorkerTurn, 0, len(turns))
 	for _, t := range turns {
@@ -1316,15 +1411,15 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 		}
 		row := db.WorkerTurn{
 			SessionID:         sessionID,
-			BoardID:           board.ID,
-			TicketID:          &ticket.ID,
-			TicketSlug:        ticket.Slug,
+			BoardID:           attr.boardID,
+			TicketID:          &attr.ticketID,
+			TicketSlug:        attr.ticketSlug,
 			RolloutSessionID:  t.SessionID,
 			TurnID:            turnID,
-			RequestedModel:    requested,
+			RequestedModel:    attr.requestedModel,
 			ObservedModel:     t.Model,
 			ObservedModels:    append([]string(nil), t.Models...),
-			TaskCategory:      sess.TaskCategory,
+			TaskCategory:      attr.taskCategory,
 			Status:            string(t.Status),
 			StartedAt:         unixSecondsPtr(t.StartedAt),
 			EndedAt:           unixSecondsPtr(t.EndedAt),
@@ -1344,7 +1439,7 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 		log.Printf("session %d: persist codex turns: %v", sessionID, err)
 		return
 	}
-	if m.onTurnPersisted != nil {
+	if m.onTurnPersisted != nil && m.shouldNotifyTurnPersisted(rows) {
 		m.onTurnPersisted()
 	}
 }

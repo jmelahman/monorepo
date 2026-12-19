@@ -1460,15 +1460,26 @@ ON CONFLICT(session_id, turn_id) DO UPDATE SET
 	return tx.Commit()
 }
 
-// ListWorkerTurns returns persisted turn evidence for the given boards
-// (all boards when boardIDs is empty), oldest turn first. Empty boardIDs means
-// no board filter; callers scoping to boards pass the selected IDs.
-func (s *Store) ListWorkerTurns(ctx context.Context, boardIDs []int64) ([]WorkerTurn, error) {
-	query := `SELECT id, session_id, board_id, ticket_id, COALESCE(ticket_slug,''), COALESCE(rollout_session_id,''),
+const workerTurnsSelect = `SELECT id, session_id, board_id, ticket_id, COALESCE(ticket_slug,''), COALESCE(rollout_session_id,''),
 		turn_id, COALESCE(requested_model,''), COALESCE(observed_model,''), COALESCE(observed_models,''), COALESCE(task_category,''),
 		status, started_at, ended_at, input_tokens, cached_input_tokens, cache_write_input_tokens,
 		output_tokens, reasoning_output_tokens, total_tokens, first_seen_at, updated_at
 		FROM worker_turns`
+
+const workerTurnsOrder = ` ORDER BY COALESCE(started_at, first_seen_at), id`
+
+// WorkerTurnTicket identifies a landed ticket whose complete turn history is
+// needed even when some turns fall outside the requested window.
+type WorkerTurnTicket struct {
+	BoardID    int64
+	TicketSlug string
+}
+
+// ListWorkerTurns returns persisted turn evidence for the given boards
+// (all boards when boardIDs is empty), oldest turn first. Empty boardIDs means
+// no board filter; callers scoping to boards pass the selected IDs.
+func (s *Store) ListWorkerTurns(ctx context.Context, boardIDs []int64) ([]WorkerTurn, error) {
+	query := workerTurnsSelect
 	var args []any
 	if len(boardIDs) > 0 {
 		query += ` WHERE board_id IN (` + placeholders(len(boardIDs)) + `)`
@@ -1476,7 +1487,60 @@ func (s *Store) ListWorkerTurns(ctx context.Context, boardIDs []int64) ([]Worker
 			args = append(args, id)
 		}
 	}
-	query += ` ORDER BY COALESCE(started_at, first_seen_at), id`
+	query += workerTurnsOrder
+	return s.queryWorkerTurns(ctx, query, args...)
+}
+
+// ListWorkerTurnsInWindow returns only turn evidence that overlaps
+// [since, until] (by turn interval) or belongs to one of the landed tickets,
+// whose retry-inclusive totals need its older turns too. Filtering happens in
+// SQL so insights does not load unbounded history for every board.
+// See REGRESSIONS.md: "Codex turn persistence must not rewrite or invalidate on every poll".
+func (s *Store) ListWorkerTurnsInWindow(ctx context.Context, boardIDs []int64, since, until int64, landed []WorkerTurnTicket) ([]WorkerTurn, error) {
+	query, args := workerTurnsInWindowQuery(boardIDs, since, until, landed)
+	return s.queryWorkerTurns(ctx, query, args...)
+}
+
+func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []WorkerTurnTicket) (string, []any) {
+	ended := `(ended_at IS NULL OR ended_at >= ?)`
+	var branches []string
+	var args []any
+	if len(boardIDs) > 0 {
+		ph := placeholders(len(boardIDs))
+		// Keep started_at predicates direct (and the NULL-started usage-only
+		// fallback separate) so SQLite uses idx_worker_turns_board_started
+		// instead of scanning the board's ticket index.
+		branches = append(branches,
+			`(board_id IN (`+ph+`) AND started_at <= ? AND `+ended+`)`,
+			`(board_id IN (`+ph+`) AND started_at IS NULL AND first_seen_at <= ? AND `+ended+`)`,
+		)
+		for range 2 {
+			for _, id := range boardIDs {
+				args = append(args, id)
+			}
+			args = append(args, until, since)
+		}
+	} else {
+		branches = append(branches,
+			`(started_at <= ? AND `+ended+`)`,
+			`(started_at IS NULL AND first_seen_at <= ? AND `+ended+`)`,
+		)
+		for range 2 {
+			args = append(args, until, since)
+		}
+	}
+	if len(landed) > 0 {
+		parts := make([]string, 0, len(landed))
+		for _, l := range landed {
+			parts = append(parts, `(board_id = ? AND ticket_slug = ?)`)
+			args = append(args, l.BoardID, l.TicketSlug)
+		}
+		branches = append(branches, `(`+strings.Join(parts, " OR ")+`)`)
+	}
+	return workerTurnsSelect + ` WHERE ` + strings.Join(branches, " OR ") + workerTurnsOrder, args
+}
+
+func (s *Store) queryWorkerTurns(ctx context.Context, query string, args ...any) ([]WorkerTurn, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
