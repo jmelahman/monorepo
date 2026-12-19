@@ -52,11 +52,12 @@ pub(crate) fn still_box(width: i32, height: i32) -> StillBox {
 }
 
 /// Thumbnail zoom, like a file browser's: a handful of steps from compact
-/// to large, for the camera sidebar and the filmstrip.
+/// to large, for the All cameras grid, sidebar and filmstrip.
 pub(crate) const THUMB_ZOOM_STEPS: u8 = 5;
 pub(crate) const DEFAULT_THUMB_ZOOM: u8 = 1;
 const SIDEBAR_THUMB_WIDTHS: [i32; THUMB_ZOOM_STEPS as usize] = [48, 64, 96, 140, 196];
 const FILM_THUMB_WIDTHS: [i32; THUMB_ZOOM_STEPS as usize] = [128, 176, 224, 288, 352];
+const GRID_STILL_WIDTHS: [i32; THUMB_ZOOM_STEPS as usize] = [112, 168, 228, 284, 344];
 /// From this step the sidebar puts each thumbnail above its text.
 const SIDEBAR_STACK_ZOOM: u8 = 3;
 
@@ -77,6 +78,11 @@ pub(crate) fn sidebar_thumb_size(zoom: u8) -> (i32, i32) {
 /// Size of a filmstrip frame at `zoom`.
 pub(crate) fn film_thumb_size(zoom: u8) -> (i32, i32) {
     sixteen_nine(FILM_THUMB_WIDTHS[usize::from(clamp_thumb_zoom(i32::from(zoom)))])
+}
+
+/// Size of one still in an All cameras tile at `zoom`.
+pub(crate) fn grid_still_size(zoom: u8) -> (i32, i32) {
+    sixteen_nine(GRID_STILL_WIDTHS[usize::from(clamp_thumb_zoom(i32::from(zoom)))])
 }
 
 fn sidebar_stacked(zoom: u8) -> bool {
@@ -119,18 +125,20 @@ pub(crate) enum ZoomKey {
     Reset,
 }
 
-/// Ctrl+plus (or =) zooms in, Ctrl+minus out and Ctrl+0 resets; Shift is
-/// allowed, since some layouts need it to type +, but not Alt or Super.
+/// Plus (or =) zooms in, minus out, and Ctrl+0 resets. Ctrl and Shift
+/// are also allowed with plus/minus, but not Alt or Super.
 pub(crate) fn zoom_key_step(key: gdk::Key, state: gdk::ModifierType) -> Option<ZoomKey> {
     let blocked =
         gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK;
-    if !state.contains(gdk::ModifierType::CONTROL_MASK) || state.intersects(blocked) {
+    if state.intersects(blocked) {
         return None;
     }
     match key {
         gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Some(ZoomKey::By(1)),
         gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => Some(ZoomKey::By(-1)),
-        gdk::Key::_0 | gdk::Key::KP_0 => Some(ZoomKey::Reset),
+        gdk::Key::_0 | gdk::Key::KP_0 if state.contains(gdk::ModifierType::CONTROL_MASK) => {
+            Some(ZoomKey::Reset)
+        }
         _ => None,
     }
 }

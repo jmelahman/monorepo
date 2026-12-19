@@ -160,6 +160,15 @@ is internal and kept out of the published `docs/` site.
   from the fixed sizer. `progress_stills_letterbox_instead_of_cropping`
   fails on `ContentFit::Cover` or a `.content_fit(gtk4::...)` there.
 
+### Progress grid zoom must resize the tiles
+
+- On web, changing only a minimum column width with a `1fr` maximum leaves
+  tiles the same size whenever the number of columns stays the same. Use
+  zoom-sized tracks that can shrink to fit the viewport.
+- On native, a zoom change does not change the camera pairs' content keys.
+  Resize the existing still sizers so the grid reflows without rebuilding
+  its tiles or dropping focus.
+
 ### A hidden native terminal must repaint its TUI when shown again
 
 - Folding the director dock hides the VTE pane but keeps its PTY socket

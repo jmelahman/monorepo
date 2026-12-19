@@ -90,15 +90,6 @@ fn build_empty_state() -> gtk4::Box {
         .halign(gtk4::Align::Start)
         .build();
 
-    let empty_desc = gtk4::Label::builder()
-        .label("When a ticket attaches stills of the same view (for example the coast descent) across versions, they line up here as a timeline.")
-        .css_classes(["text-dim", "mono"])
-        .halign(gtk4::Align::Start)
-        .xalign(0.0)
-        .wrap(true)
-        .max_width_chars(68)
-        .build();
-
     let empty_hint = gtk4::Label::builder()
         .label("Attach images to a ticket with the same caption and a group per version:")
         .css_classes(["text-dim", "mono"])
@@ -118,25 +109,18 @@ fn build_empty_state() -> gtk4::Box {
         .build();
 
     empty_outer.append(&empty_heading);
-    empty_outer.append(&empty_desc);
     empty_outer.append(&empty_hint);
     empty_outer.append(&empty_cmd);
     empty_outer
 }
 
-fn screen_header(title: &gtk4::Label, subtitle: &str) -> gtk4::Box {
+fn screen_header(title: &gtk4::Label) -> gtk4::Box {
     let header_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(14)
         .valign(gtk4::Align::Center)
         .build();
-    let subtitle_label = gtk4::Label::builder()
-        .label(subtitle)
-        .css_classes(["screen-subtitle"])
-        .halign(gtk4::Align::Start)
-        .build();
     header_row.append(title);
-    header_row.append(&subtitle_label);
     header_row
 }
 

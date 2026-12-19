@@ -29,6 +29,7 @@ import {
   visibleStills,
   zoomKeyStep,
   type BoardProgressStill,
+  type CaptionGroup,
 } from "@/components/progress/helpers";
 
 export {
@@ -59,7 +60,13 @@ type LastCamera = { key: string; version: number | null; a: number | null };
 
 // PendingDelete is the still a delete was asked for, with its place in the
 // shot's versions at that moment.
-type PendingDelete = { item: BoardProgressStill; idx: number; name: string; count: number };
+type PendingDelete = {
+  cameraKey: string;
+  item: BoardProgressStill;
+  idx: number;
+  name: string;
+  count: number;
+};
 
 const BTN =
   "h-8 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50";
@@ -122,7 +129,8 @@ export function ProgressView({
       acc = 0;
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      const isSlider = e.target instanceof HTMLInputElement && e.target.type === "range";
+      if (e.defaultPrevented || (!isSlider && isTypingTarget(e.target))) return;
       if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
       const d = zoomKeyStep(e);
       if (!d) return;
@@ -141,7 +149,7 @@ export function ProgressView({
   const deleteMut = useMutation({
     mutationFn: ({ item }: PendingDelete) =>
       api.deleteFileAttachment(item.boardId, item.still.slug, item.still.index),
-    onSuccess: async (_t, { item, idx, name, count }) => {
+    onSuccess: async (_t, { cameraKey, item, idx, name, count }) => {
       // Other stills of the ticket shift index, so wait for the fresh list
       // before another delete can be asked for.
       await Promise.all([
@@ -149,16 +157,35 @@ export function ProgressView({
         qc.invalidateQueries({ queryKey: queryKeys.fileTicket(item.boardId, item.still.slug) }),
       ]);
       const left = count - 1;
-      setSelectedVersionIdx((v) => indexAfterDelete(v, idx, left));
-      setCompareAIdx((a) => indexAfterDelete(a, idx, left));
+      if (cameraKey === activeKey) {
+        setSelectedVersionIdx((v) => indexAfterDelete(v, idx, left));
+        setCompareAIdx((a) => indexAfterDelete(a, idx, left));
+      }
+      setLastCamera((last) =>
+        last?.key !== cameraKey
+          ? last
+          : left > 0
+            ? {
+                key: last.key,
+                version: indexAfterDelete(last.version, idx, left),
+                a: indexAfterDelete(last.a, idx, left),
+              }
+            : null,
+      );
       setPendingDelete(null);
       push("success", `Deleted ${name} of ${item.still.caption}.`);
     },
   });
-  const askDelete = (idx: number) => {
-    const item = items[idx];
+  const askDelete = (group: CaptionGroup, idx: number) => {
+    const item = group.items[idx];
     if (item) {
-      setPendingDelete({ item, idx, name: versionLabel(item.still, idx), count: items.length });
+      setPendingDelete({
+        cameraKey: group.key,
+        item,
+        idx,
+        name: versionLabel(item.still, idx),
+        count: group.items.length,
+      });
     }
   };
 
@@ -219,10 +246,7 @@ export function ProgressView({
     return (
       <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
         <div className="w-full max-w-xl space-y-3 font-mono text-[13px] leading-relaxed text-fg-dim">
-          <p>
-            No progress yet. When a ticket attaches stills of the same view (for example the coast
-            descent) across versions, they line up here as a timeline.
-          </p>
+          <p>No progress yet.</p>
           <p>
             Attach images to a ticket with the same <code className="text-fg-muted">caption</code>{" "}
             (and a <code className="text-fg-muted">group</code> per version, e.g.{" "}
@@ -259,13 +283,12 @@ export function ProgressView({
             <button
               type="button"
               onClick={backToAll}
-              title="Back to every camera (Esc or Backspace)"
+              title="All cameras (Esc or Backspace)"
               className={`${BTN} self-center`}
             >
               ← All cameras
             </button>
             <h1 className="m-0 text-[20px] font-medium text-fg">{activeGroup.label}</h1>
-            <span className="text-[13px] text-fg-muted">the same camera, every version</span>
           </div>
 
           {items.length > 1 && (
@@ -445,7 +468,7 @@ export function ProgressView({
               )}
               <button
                 type="button"
-                onClick={() => askDelete(versionIdx)}
+                onClick={() => askDelete(activeGroup, versionIdx)}
                 className={`${BTN} mt-3 inline-flex items-center gap-1.5 text-fg-muted hover:border-danger hover:text-danger`}
               >
                 <TrashIcon size={12} /> Delete {comparing ? `B (${chosenName})` : "still"}
@@ -486,7 +509,7 @@ export function ProgressView({
             current={versionIdx}
             compareA={comparing ? aIdx : null}
             onSelect={(idx, shift) => (comparing && shift ? selectA(idx) : selectVersion(idx))}
-            onDelete={askDelete}
+            onDelete={(idx) => askDelete(activeGroup, idx)}
             onBroken={markBroken}
             zoom={zoom}
           />
@@ -496,6 +519,7 @@ export function ProgressView({
           groups={groups}
           lastKey={lastCamera?.key ?? null}
           onOpen={openCamera}
+          onDelete={askDelete}
           onBroken={markBroken}
           zoom={zoom}
         />

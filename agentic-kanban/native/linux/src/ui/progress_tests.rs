@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod tests {
+mod progress {
     use crate::api::{attachment_path, ProgressStill};
     use crate::ui::progress::index_after_delete;
     use crate::ui::progress::STILL_FIT;
@@ -8,20 +8,22 @@ mod tests {
         BoardProgressStill,
     };
     use crate::ui::progress::{
-        clamp_thumb_zoom, film_thumb_size, sidebar_thumb_size, zoom_key_step, ZoomKey,
-        DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
+        clamp_thumb_zoom, film_thumb_size, grid_still_size, sidebar_thumb_size, zoom_key_step,
+        ZoomKey, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
     };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
     use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
     use gtk4::gdk;
 
     #[test]
-    fn thumbnail_zoom_steps_scale_both_strips_and_clamp() {
+    fn thumbnail_zoom_steps_scale_grid_and_strips_and_clamp() {
         assert_eq!(sidebar_thumb_size(DEFAULT_THUMB_ZOOM), (64, 36));
         assert_eq!(film_thumb_size(DEFAULT_THUMB_ZOOM), (176, 99));
         for step in 1..THUMB_ZOOM_STEPS {
             assert!(sidebar_thumb_size(step).0 > sidebar_thumb_size(step - 1).0);
             assert!(film_thumb_size(step).0 > film_thumb_size(step - 1).0);
+            assert!(grid_still_size(step).0 > grid_still_size(step - 1).0);
+            assert!(grid_still_size(step).1 > grid_still_size(step - 1).1);
         }
         // The largest sidebar tile still fits the sidebar.
         assert!(sidebar_thumb_size(THUMB_ZOOM_STEPS - 1).0 <= RESEARCH_SIDEBAR_WIDTH - 32);
@@ -34,7 +36,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_plus_minus_and_zero_zoom_thumbnails() {
+    fn plus_minus_and_ctrl_zero_zoom_thumbnails() {
         let ctrl = gdk::ModifierType::CONTROL_MASK;
         let shift = gdk::ModifierType::SHIFT_MASK;
         assert_eq!(
@@ -44,8 +46,13 @@ mod tests {
         assert_eq!(zoom_key_step(gdk::Key::equal, ctrl), Some(ZoomKey::By(1)));
         assert_eq!(zoom_key_step(gdk::Key::minus, ctrl), Some(ZoomKey::By(-1)));
         assert_eq!(zoom_key_step(gdk::Key::_0, ctrl), Some(ZoomKey::Reset));
+        assert_eq!(zoom_key_step(gdk::Key::plus, shift), Some(ZoomKey::By(1)));
         assert_eq!(
-            zoom_key_step(gdk::Key::plus, gdk::ModifierType::empty()),
+            zoom_key_step(gdk::Key::minus, gdk::ModifierType::empty()),
+            Some(ZoomKey::By(-1))
+        );
+        assert_eq!(
+            zoom_key_step(gdk::Key::_0, gdk::ModifierType::empty()),
             None
         );
         assert_eq!(

@@ -114,7 +114,7 @@ export const THUMB_ZOOM_STEPS = 5;
 export const DEFAULT_THUMB_ZOOM = 1;
 export const SIDEBAR_THUMB_W = [48, 64, 96, 144, 208];
 export const FILM_THUMB_W = [128, 176, 224, 288, 352];
-export const GRID_CARD_MIN = [300, 420, 520, 640, 780];
+export const GRID_CARD_WIDTH = [260, 380, 500, 620, 780];
 // From this step the sidebar puts each thumbnail above its text.
 export const SIDEBAR_STACK_ZOOM = 3;
 

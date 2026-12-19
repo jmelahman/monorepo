@@ -24,8 +24,8 @@ pub struct AppConfig {
     /// across launches after the user drags its divider.
     #[serde(default)]
     pub ticket_sidebar_width: Option<i32>,
-    /// Zoom step of the Progress thumbnails (sidebar and filmstrip), from
-    /// 0 (compact) up; unset is the default size.
+    /// Progress thumbnail zoom for the grid, sidebar and filmstrip, from 0
+    /// (compact) up; unset is the default size.
     #[serde(default)]
     pub progress_thumb_zoom: Option<u8>,
 }

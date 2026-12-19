@@ -499,7 +499,7 @@ impl StudioWindow {
     }
 
     /// The sidebar's zoom slider and buttons, Ctrl+scroll over the page,
-    /// and Ctrl+plus / minus / 0 from the keyboard.
+    /// and + / − (Ctrl+0 to reset) from the keyboard.
     fn wire_progress_zoom(self: &Rc<Self>) {
         let p = &self.progress;
         let saved = self.state.borrow().config.progress_thumb_zoom;
@@ -604,25 +604,35 @@ impl StudioWindow {
         }
     }
 
-    /// The open camera's versions, oldest first, if a camera is open.
-    fn active_progress_items(&self) -> Option<Vec<BoardProgressStill>> {
-        let stills = self.visible_progress_stills();
-        let key = self.state.borrow().progress_selected_camera.clone()?;
-        group_stills_by_caption(&stills)
-            .into_iter()
-            .find(|g| g.key == key)
-            .map(|g| g.items)
-    }
-
     /// Asks before deleting the version at `idx` of the open camera, or the
     /// shown version (B while comparing) when `idx` is `None`.
     pub(super) fn ask_delete_progress_still(self: &Rc<Self>, idx: Option<usize>) {
-        let Some(items) = self.active_progress_items() else {
+        let (key, idx) = {
+            let st = self.state.borrow();
+            (
+                st.progress_selected_camera.clone(),
+                idx.or(st.progress_selected_version),
+            )
+        };
+        if let Some(key) = key {
+            self.ask_delete_camera_still(&key, idx);
+        }
+    }
+
+    pub(super) fn ask_delete_latest_progress_still(self: &Rc<Self>, key: &str) {
+        self.ask_delete_camera_still(key, None);
+    }
+
+    fn ask_delete_camera_still(self: &Rc<Self>, key: &str, idx: Option<usize>) {
+        let stills = self.visible_progress_stills();
+        let Some(group) = group_stills_by_caption(&stills)
+            .into_iter()
+            .find(|g| g.key == key)
+        else {
             return;
         };
-        let idx = idx
-            .or(self.state.borrow().progress_selected_version)
-            .unwrap_or_else(|| items.len().saturating_sub(1));
+        let items = group.items;
+        let idx = idx.unwrap_or_else(|| items.len().saturating_sub(1));
         let Some(item) = items.get(idx).cloned() else {
             return;
         };
@@ -642,6 +652,7 @@ impl StudioWindow {
         let path = attachment_path(item.board_id, &item.still.slug, item.still.index);
         self.load_image_into_picture(&path, &p.delete_modal.preview, None);
         *p.pending_delete.borrow_mut() = Some(PendingDelete {
+            camera_key: group.key,
             item,
             idx,
             count: items.len(),
@@ -691,12 +702,25 @@ impl StudioWindow {
                     st.progress_by_board.insert(board_id, stills);
                 }
                 let left = pending.count - 1;
-                st.progress_selected_version =
-                    index_after_delete(st.progress_selected_version, pending.idx, left);
-                let a = s.progress.compare_a.get();
-                s.progress
-                    .compare_a
-                    .set(index_after_delete(a, pending.idx, left));
+                if st.progress_selected_camera.as_ref() == Some(&pending.camera_key) {
+                    st.progress_selected_version =
+                        index_after_delete(st.progress_selected_version, pending.idx, left);
+                    let a = s.progress.compare_a.get();
+                    s.progress
+                        .compare_a
+                        .set(index_after_delete(a, pending.idx, left));
+                }
+                let mut last = s.progress.last_camera.borrow_mut();
+                if let Some((key, version, a)) = last.as_mut() {
+                    if *key == pending.camera_key {
+                        if let Some(next) = index_after_delete(Some(*version), pending.idx, left) {
+                            *version = next;
+                            *a = index_after_delete(*a, pending.idx, left);
+                        } else {
+                            *last = None;
+                        }
+                    }
+                }
             }
             s.cancel_progress_delete();
             s.render_progress_page();

@@ -1129,7 +1129,7 @@ separator {
 }
 
 /* Delete a still: a trash button over each filmstrip frame, shown on hover
-   or keyboard focus, and the "Delete still" button beside the stage. */
+   or keyboard focus, and an always-visible one on each camera tile. */
 .progress-thumb-delete {
   color: #fca5a5;
   background-color: rgba(0, 0, 0, 0.78);
@@ -1143,7 +1143,8 @@ separator {
 }
 
 .progress-thumb-wrap:hover .progress-thumb-delete,
-.progress-thumb-delete:focus-visible {
+.progress-thumb-delete:focus-visible,
+.progress-pair-delete {
   opacity: 1;
 }
 

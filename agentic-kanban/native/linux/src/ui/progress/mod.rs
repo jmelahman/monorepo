@@ -27,3 +27,6 @@ pub(super) use self::model::{
     camera_pairs, index_after_delete, sidebar_entries, ProgressPairKey, ProgressSidebarKey,
     ProgressStripKey,
 };
+
+#[cfg(test)]
+pub(super) use layout::grid_still_size;

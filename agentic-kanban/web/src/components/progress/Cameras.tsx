@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { TrashIcon } from "@/icons";
 import {
   type BoardProgressStill,
   type CaptionGroup,
-  GRID_CARD_MIN,
+  GRID_CARD_WIDTH,
+  DEFAULT_THUMB_ZOOM,
   SIDEBAR_STACK_ZOOM,
   SIDEBAR_THUMB_W,
   stillUrl,
@@ -183,12 +185,14 @@ export function CameraGrid({
   groups,
   lastKey,
   onOpen,
+  onDelete,
   onBroken,
   zoom,
 }: {
   groups: CaptionGroup[];
   lastKey: string | null;
   onOpen: (key: string) => void;
+  onDelete: (group: CaptionGroup, idx: number) => void;
   onBroken: (item: BoardProgressStill) => void;
   zoom: number;
 }) {
@@ -197,11 +201,11 @@ export function CameraGrid({
     lastRef.current?.scrollIntoView?.({ block: "nearest" });
     lastRef.current?.focus({ preventScroll: true });
   }, []);
+  const cardWidth = GRID_CARD_WIDTH[zoom] ?? GRID_CARD_WIDTH[DEFAULT_THUMB_ZOOM];
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-7 py-6">
       <div className="flex flex-wrap items-baseline gap-3.5">
         <h1 className="m-0 text-[20px] font-medium text-fg">Progress</h1>
-        <span className="text-[13px] text-fg-muted">first version | latest, every camera</span>
         <span className="ml-auto font-mono text-[12px] text-fg-dim">
           {plural(groups.length, "camera", "cameras")}
         </span>
@@ -209,7 +213,9 @@ export function CameraGrid({
       <ul
         className="m-0 grid list-none gap-4 p-0"
         style={{
-          gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${GRID_CARD_MIN[zoom] ?? 420}px), 1fr))`,
+          // Fractional tracks absorb zoom changes whenever the column count stays the same.
+          // See REGRESSIONS.md: "Progress grid zoom must resize the tiles".
+          gridTemplateColumns: `repeat(auto-fill, min(100%, ${cardWidth}px))`,
         }}
       >
         {groups.map((g) => {
@@ -217,7 +223,7 @@ export function CameraGrid({
           const latest = g.items[g.items.length - 1];
           const isLast = g.key === lastKey;
           return (
-            <li key={g.key}>
+            <li key={g.key} className="group relative">
               <button
                 ref={isLast ? lastRef : undefined}
                 type="button"
@@ -228,7 +234,7 @@ export function CameraGrid({
                     : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
                 }`}
               >
-                <span className="flex items-baseline gap-2">
+                <span className="flex items-baseline gap-2 pr-7">
                   <span className="min-w-0 flex-1 truncate text-[15px] text-fg">{g.label}</span>
                   <span className="font-mono text-[11px] text-fg-dim">
                     {plural(g.items.length, "version", "versions")}
@@ -258,6 +264,15 @@ export function CameraGrid({
                     </span>
                   ))}
                 </span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete latest still for ${g.label}`}
+                title={`Delete latest still for ${g.label}`}
+                onClick={() => onDelete(g, g.items.length - 1)}
+                className="absolute top-2 right-2 flex size-7 items-center justify-center border border-border bg-bg text-danger hover:border-danger focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100"
+              >
+                <TrashIcon size={14} />
               </button>
             </li>
           );

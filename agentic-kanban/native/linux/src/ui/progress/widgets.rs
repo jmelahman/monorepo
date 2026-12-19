@@ -50,6 +50,8 @@ pub struct ProgressWidgets {
     pub list_scroll: gtk4::ScrolledWindow,
     /// Each sidebar row's box and its tile's sizer, to resize in place.
     pub(super) sidebar_tiles: RefCell<Vec<(gtk4::Box, gtk4::Box)>>,
+    /// Each grid still’s sizer, to reflow the grid without reloading images.
+    pub(super) pair_sizers: RefCell<Vec<gtk4::Box>>,
     // Compare mode.
     pub mode_row: gtk4::Box,
     pub mode_btns: Vec<(CompareMode, gtk4::ToggleButton)>,
@@ -92,7 +94,8 @@ pub struct ProgressWidgets {
 pub(super) fn pair_side(
     tag: &str,
     item: Option<&ProgressThumbKey>,
-) -> (gtk4::Box, Option<gtk4::Picture>) {
+    size: (i32, i32),
+) -> (gtk4::Box, Option<gtk4::Picture>, gtk4::Box) {
     let side = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(6)
@@ -107,8 +110,9 @@ pub(super) fn pair_side(
         .css_classes(["mono", "progress-pair-tag"])
         .halign(gtk4::Align::Start)
         .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
-    let still = still_box(344, 194);
+    let still = still_box(size.0, size.1);
     let picture = match item {
         Some(_) => Some(still.picture.clone()),
         None => {
@@ -125,7 +129,7 @@ pub(super) fn pair_side(
     };
     side.append(&tag_label);
     side.append(&still.root);
-    (side, picture)
+    (side, picture, still.sizer)
 }
 
 /// One sidebar row: a thumbnail-sized tile, then a title over a count.

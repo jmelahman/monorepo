@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use std::rc::Rc;
 
-use super::layout::{keep_scroll_ratio, sidebar_row_orientation};
+use super::layout::{grid_still_size, keep_scroll_ratio, sidebar_row_orientation};
 use super::model::{plural, thumb_key};
 use super::widgets::{pair_side, sidebar_row};
 use super::{
@@ -110,7 +110,6 @@ impl StudioWindow {
             zoom,
         );
         tiles.push((all_row, all_tile.sizer.clone()));
-        all_btn.set_tooltip_text(Some("Every camera's first version | latest"));
         let weak = Rc::downgrade(self);
         all_btn.connect_clicked(move |_| {
             if let Some(s) = weak.upgrade() {
@@ -152,9 +151,8 @@ impl StudioWindow {
         *self.progress.sidebar_tiles.borrow_mut() = tiles;
     }
 
-    /// Sets the thumbnail zoom step: resizes the sidebar tiles in place,
-    /// so the list keeps its place, rebuilds the filmstrip, and saves the
-    /// step in the native settings.
+    /// Resizes the overview and sidebar tiles in place, rebuilds the
+    /// filmstrip, and saves the zoom step in the native settings.
     pub(crate) fn set_progress_zoom(self: &Rc<Self>, step: i32) {
         let zoom = clamp_thumb_zoom(step);
         let p = &self.progress;
@@ -177,6 +175,11 @@ impl StudioWindow {
             row.set_orientation(sidebar_row_orientation(zoom));
         }
         keep_scroll_ratio(&adj, ratio);
+
+        let (w, h) = grid_still_size(zoom);
+        for sizer in p.pair_sizers.borrow().iter() {
+            sizer.set_size_request(w, h);
+        }
 
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
         self.render_progress_page();
@@ -201,6 +204,8 @@ impl StudioWindow {
             self.progress.pairs_box.remove(&child);
         }
 
+        let size = grid_still_size(self.progress.zoom.get());
+        let mut sizers = Vec::with_capacity(pairs.len() * 2);
         for pair in &pairs {
             let card = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
@@ -214,7 +219,8 @@ impl StudioWindow {
             let title = gtk4::Label::builder()
                 .label(&pair.label)
                 .css_classes(["progress-pair-title"])
-                .halign(gtk4::Align::Start)
+                // Let the stills, not the longest camera name, size the columns.
+                .max_width_chars(1)
                 .xalign(0.0)
                 .hexpand(true)
                 .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -222,6 +228,7 @@ impl StudioWindow {
             let versions = plural(pair.versions, "version", "versions");
             let count = gtk4::Label::builder()
                 .label(&versions)
+                .margin_end(22)
                 .css_classes(["mono", "text-dim"])
                 .build();
             head.append(&title);
@@ -232,8 +239,10 @@ impl StudioWindow {
                 .spacing(10)
                 .homogeneous(true)
                 .build();
-            let (before_box, before_pic) = pair_side("BEFORE", pair.before.as_ref());
-            let (after_box, after_pic) = pair_side("AFTER", Some(&pair.after));
+            let (before_box, before_pic, before_sizer) =
+                pair_side("BEFORE", pair.before.as_ref(), size);
+            let (after_box, after_pic, after_sizer) = pair_side("AFTER", Some(&pair.after), size);
+            sizers.extend([before_sizer, after_sizer]);
             sides.append(&before_box);
             sides.append(&after_box);
 
@@ -243,7 +252,6 @@ impl StudioWindow {
             let btn = gtk4::Button::builder()
                 .child(&card)
                 .css_classes(["progress-pair"])
-                .tooltip_text(format!("Open {} with every version", pair.label))
                 .build();
             let weak = Rc::downgrade(self);
             let key = pair.key.clone();
@@ -263,8 +271,25 @@ impl StudioWindow {
                 }
             }
 
-            self.progress.pairs_box.append(&btn);
+            let wrap = gtk4::Overlay::builder()
+                .child(&btn)
+                .halign(gtk4::Align::Start)
+                .valign(gtk4::Align::Start)
+                .build();
+            let label = format!("Delete latest still for {}", pair.label);
+            let trash = still_trash_button(&label);
+            trash.add_css_class("progress-pair-delete");
+            let weak = Rc::downgrade(self);
+            let key = pair.key.clone();
+            trash.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.ask_delete_latest_progress_still(&key);
+                }
+            });
+            wrap.add_overlay(&trash);
+            self.progress.pairs_box.append(&wrap);
         }
+        *self.progress.pair_sizers.borrow_mut() = sizers;
     }
 
     fn render_progress_detail(self: &Rc<Self>, active_group: &CaptionGroup) {
@@ -507,19 +532,7 @@ impl StudioWindow {
                 .css_classes(["progress-thumb-wrap"])
                 .build();
             wrap.set_child(Some(&btn));
-            let trash = gtk4::Button::builder()
-                .child(&gtk4::Image::from_icon_name("user-trash-symbolic"))
-                .css_classes(["progress-thumb-delete"])
-                .halign(gtk4::Align::End)
-                .valign(gtk4::Align::Start)
-                .margin_top(4)
-                .margin_end(4)
-                .tooltip_text(format!("Delete {}", item.version))
-                .build();
-            trash.update_property(&[gtk4::accessible::Property::Label(&format!(
-                "Delete {}",
-                item.version
-            ))]);
+            let trash = still_trash_button(&format!("Delete {}", item.version));
             let weak = Rc::downgrade(self);
             trash.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
@@ -551,4 +564,18 @@ impl StudioWindow {
             });
         }
     }
+}
+
+fn still_trash_button(label: &str) -> gtk4::Button {
+    let trash = gtk4::Button::builder()
+        .child(&gtk4::Image::from_icon_name("user-trash-symbolic"))
+        .css_classes(["progress-thumb-delete"])
+        .halign(gtk4::Align::End)
+        .valign(gtk4::Align::Start)
+        .margin_top(4)
+        .margin_end(4)
+        .tooltip_text(label)
+        .build();
+    trash.update_property(&[gtk4::accessible::Property::Label(label)]);
+    trash
 }

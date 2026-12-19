@@ -34,7 +34,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .css_classes(["screen-title"])
         .halign(gtk4::Align::Start)
         .build();
-    let grid_header = screen_header(&grid_title, "first version | latest, every camera");
+    let grid_header = screen_header(&grid_title);
     let grid_spacer = gtk4::Box::builder().hexpand(true).build();
     let grid_count_label = gtk4::Label::builder()
         .label("")
@@ -47,7 +47,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .selection_mode(gtk4::SelectionMode::None)
         .homogeneous(true)
         .min_children_per_line(1)
-        .max_children_per_line(4)
+        .max_children_per_line(12)
         .column_spacing(16)
         .row_spacing(16)
         .valign(gtk4::Align::Start)
@@ -70,11 +70,11 @@ pub fn build_progress_page() -> ProgressWidgets {
         .css_classes(["screen-title"])
         .halign(gtk4::Align::Start)
         .build();
-    let header_row = screen_header(&title_label, "the same camera, every version");
+    let header_row = screen_header(&title_label);
     let back_btn = gtk4::Button::builder()
         .label("← All cameras")
         .css_classes(["studio-btn", "progress-back-btn"])
-        .tooltip_text("Back to every camera (Esc or Backspace)")
+        .tooltip_text("All cameras (Esc or Backspace)")
         .valign(gtk4::Align::Center)
         .build();
     header_row.prepend(&back_btn);
@@ -406,8 +406,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         b.update_property(&[gtk4::accessible::Property::Label(name)]);
         b
     };
-    let zoom_out_btn = zoom_btn("−", "Smaller thumbnails (Ctrl+−)", "Smaller thumbnails");
-    let zoom_in_btn = zoom_btn("+", "Larger thumbnails (Ctrl++)", "Larger thumbnails");
+    let zoom_out_btn = zoom_btn("−", "Smaller thumbnails (−)", "Smaller thumbnails");
+    let zoom_in_btn = zoom_btn("+", "Larger thumbnails (+)", "Larger thumbnails");
     let zoom_scale = gtk4::Scale::with_range(
         gtk4::Orientation::Horizontal,
         0.0,
@@ -421,9 +421,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         zoom_scale.add_mark(f64::from(step), gtk4::PositionType::Bottom, None);
     }
     zoom_scale.set_value(f64::from(DEFAULT_THUMB_ZOOM));
-    zoom_scale.set_tooltip_text(Some(
-        "Thumbnail size (Ctrl+scroll, Ctrl+plus / minus, Ctrl+0 resets)",
-    ));
+    zoom_scale.set_tooltip_text(Some("Thumbnail size (Ctrl+scroll, + / −, Ctrl+0 resets)"));
     zoom_scale.update_property(&[gtk4::accessible::Property::Label("Thumbnail size")]);
     zoom_row.append(&zoom_out_btn);
     zoom_row.append(&zoom_scale);
@@ -488,6 +486,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         updating_zoom: Cell::new(false),
         list_scroll,
         sidebar_tiles: RefCell::new(Vec::new()),
+        pair_sizers: RefCell::new(Vec::new()),
         mode_row,
         mode_btns,
         compare_controls,

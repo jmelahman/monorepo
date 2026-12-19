@@ -149,6 +149,7 @@ pub(crate) fn index_after_delete(
 /// versions at that moment.
 #[derive(Clone, Debug)]
 pub struct PendingDelete {
+    pub camera_key: String,
     pub item: BoardProgressStill,
     pub idx: usize,
     pub count: usize,
