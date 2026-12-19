@@ -142,6 +142,10 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		if _, ok := errors.AsType[*git.LandRebaseError](err); ok {
+			h.httpError(w, err, http.StatusInternalServerError)
+			return
+		}
 		if _, ok := errors.AsType[*git.LandDirtyCheckoutError](err); ok {
 			h.httpError(w, err, http.StatusConflict)
 			return

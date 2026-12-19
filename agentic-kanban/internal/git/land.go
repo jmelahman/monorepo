@@ -65,6 +65,20 @@ func (e *LandConflictError) Error() string {
 	return fmt.Sprintf("rebase of %s onto %s conflicted", e.Branch, e.Base)
 }
 
+// LandRebaseError is a failed replay with no unmerged files, such as a
+// signing failure. The underlying git error preserves the diagnostic.
+type LandRebaseError struct {
+	Branch string
+	Base   string
+	Err    error
+}
+
+func (e *LandRebaseError) Error() string {
+	return fmt.Sprintf("rebase of %s onto %s failed: %v", e.Branch, e.Base, e.Err)
+}
+
+func (e *LandRebaseError) Unwrap() error { return e.Err }
+
 // LandDirtyCheckoutError is returned when the main checkout has the base
 // branch checked out and fast-forwarding would overwrite uncommitted changes.
 type LandDirtyCheckoutError struct {
@@ -135,7 +149,15 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		return nil, fmt.Errorf("%w: branch %s has no commits ahead of %s", ErrNothingToLand, branch, base)
 	}
 
-	parentDir, err := os.MkdirTemp(opts.TempDir, "kanban-land-*")
+	tempRoot := opts.TempDir
+	if tempRoot == "" {
+		tempRoot = os.TempDir()
+	}
+	tempRoot, err = filepath.Abs(tempRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve land temp dir: %w", err)
+	}
+	parentDir, err := os.MkdirTemp(tempRoot, "kanban-land-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -154,9 +176,14 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 	rebaseArgs := append([]string{}, landWorktreeArgs...)
 	rebaseArgs = append(rebaseArgs, opts.Identity.configArgs()...)
 	rebaseArgs = append(rebaseArgs, "rebase", "--no-autostash", "--no-update-refs", baseSHA)
-	if err := runCommittingEnv(env, wtDir, rebaseArgs...); err != nil {
+	// See REGRESSIONS.md: "Land's SSH signing files need a private temp directory".
+	rebaseEnv := append(env, "TMPDIR="+parentDir)
+	if err := runCommittingEnv(rebaseEnv, wtDir, rebaseArgs...); err != nil {
 		conflicts := conflictedFiles(wtDir)
 		_ = runEnv(env, append(append([]string{}, landWorktreeArgs...), "-C", wtDir, "rebase", "--abort")...)
+		if len(conflicts) == 0 {
+			return nil, &LandRebaseError{Branch: branch, Base: base, Err: err}
+		}
 		return nil, &LandConflictError{
 			Branch:    branch,
 			Base:      base,

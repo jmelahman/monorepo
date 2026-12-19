@@ -211,6 +211,32 @@ func TestLandConflictRefusedAndUntouched(t *testing.T) {
 	assertNoTempLandWorktrees(t, f.repo())
 }
 
+func TestLandReportsSigningFailure(t *testing.T) {
+	f := newLandFixture(t, "Signing Failure")
+	commitFile(t, f.repo(), "base-only.txt", "base\n", "advance base")
+	baseTip := gitOut(t, f.repo(), "rev-parse", "HEAD")
+	ticketTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+	// No user.signingkey or default key command: Git must reject signing
+	// the replayed commit before trying to call any signer.
+	mustGit(t, f.repo(), "config", "commit.gpgsign", "true")
+	mustGit(t, f.repo(), "config", "gpg.format", "ssh")
+	git.SetCommitSigning(true)
+	t.Cleanup(func() { git.SetCommitSigning(false) })
+	resp := f.postLand(t, nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusInternalServerError)
+	body := decodeJSON[map[string]json.RawMessage](t, resp)
+	if msg := string(body["error"]); !strings.Contains(msg, "user.signingkey") || strings.Contains(msg, " conflicted") {
+		t.Fatalf("expected signing diagnostic, got %s", msg)
+	}
+	if _, ok := body["conflicts"]; ok {
+		t.Fatalf("signing failure returned a conflict response: %v", body)
+	}
+	assertGitOut(t, f.repo(), baseTip, "rev-parse", "HEAD")
+	assertGitOut(t, f.wt(), ticketTip, "rev-parse", "HEAD")
+	assertNoTempLandWorktrees(t, f.repo())
+}
+
 func TestLandDirtyCheckoutRefused(t *testing.T) {
 	f := newLandFixture(t, "Dirty Checkout")
 	commitFile(t, f.wt(), "tracked.txt", "ticket change\n", "ticket edits tracked.txt")
