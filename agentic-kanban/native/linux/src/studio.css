@@ -1116,6 +1116,18 @@ separator {
   color: #a1a1aa;
 }
 
+/* "All cameras" row in the Progress sidebar: a glyph where cameras show a still */
+.progress-side-all-tile {
+  border: 1px solid #262626;
+  color: #a1a1aa;
+  font-size: 18px;
+}
+
+.research-item-selected .progress-side-all-tile {
+  border-color: @studio_accent;
+  color: @studio_accent;
+}
+
 /* Insights: flat sections on the black canvas, separated by hairlines and
    accent headings instead of gray panels. */
 .insights-section {

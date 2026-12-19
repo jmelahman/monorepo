@@ -44,7 +44,7 @@ use insights::{
 };
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
-use progress::{build_progress_page, ProgressPairKey, ProgressWidgets};
+use progress::{build_progress_page, ProgressPairKey, ProgressSidebarKey, ProgressWidgets};
 use report_load::{Generation, Load};
 use research::{build_research_page, HandoffDraft, ResearchWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -545,6 +545,7 @@ pub struct StudioWindow {
     updating_progress_scrubber: RefCell<bool>,
     last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
     last_rendered_progress_pairs: RefCell<Option<Vec<ProgressPairKey>>>,
+    last_rendered_progress_sidebar: RefCell<Option<ProgressSidebarKey>>,
     last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
     last_rendered_research_list: RefCell<Option<(bool, Vec<research::ResearchListItemKey>)>>,
     last_rendered_research_doc: RefCell<Option<ResearchDocKey>>,
@@ -956,6 +957,7 @@ impl StudioWindow {
             updating_progress_scrubber: RefCell::new(false),
             last_rendered_progress_thumbs: RefCell::new(None),
             last_rendered_progress_pairs: RefCell::new(None),
+            last_rendered_progress_sidebar: RefCell::new(None),
             last_rendered_insights: RefCell::new(None),
             last_rendered_research_list: RefCell::new(None),
             last_rendered_research_doc: RefCell::new(None),
@@ -2487,15 +2489,7 @@ impl StudioWindow {
                 });
         }
 
-        // Progress back-to-grid, scrubber, and Prev/Next buttons
-        {
-            let weak = Rc::downgrade(self);
-            self.progress.back_btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.open_progress_camera(None);
-                }
-            });
-        }
+        // Progress scrubber and Prev/Next buttons
         {
             let weak = Rc::downgrade(self);
             self.progress.scrubber.connect_value_changed(move |sc| {
@@ -2882,6 +2876,7 @@ impl StudioWindow {
         *self.last_rendered_ticket_info.borrow_mut() = None;
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
         *self.last_rendered_progress_pairs.borrow_mut() = None;
+        *self.last_rendered_progress_sidebar.borrow_mut() = None;
         *self.last_rendered_insights.borrow_mut() = None;
         *self.last_rendered_research_list.borrow_mut() = None;
         *self.last_rendered_research_doc.borrow_mut() = None;

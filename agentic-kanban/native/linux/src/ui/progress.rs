@@ -1,5 +1,6 @@
 use crate::api::{attachment_path, ProgressStill};
 use crate::protocol::project_boards_for;
+use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
 use crate::ui::{ProgressThumbKey, StudioWindow, TopView};
 use gtk4::prelude::*;
 use std::collections::HashMap;
@@ -120,6 +121,53 @@ pub(super) fn camera_pairs(groups: &[CaptionGroup]) -> Vec<ProgressPairKey> {
         .collect()
 }
 
+/// One camera row in the sidebar, keyed for change detection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProgressCameraEntry {
+    pub key: String,
+    pub label: String,
+    pub versions: usize,
+    /// The latest still, shown as the row's thumbnail.
+    pub latest: ProgressThumbKey,
+    pub selected: bool,
+}
+
+/// The whole sidebar: whether "All cameras" is selected, then one row per
+/// camera in grid order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProgressSidebarKey {
+    pub all_selected: bool,
+    pub cameras: Vec<ProgressCameraEntry>,
+}
+
+/// Builds the sidebar rows: "All cameras" is selected when no camera is.
+pub(super) fn sidebar_entries(
+    groups: &[CaptionGroup],
+    selected: Option<&str>,
+) -> ProgressSidebarKey {
+    let cameras: Vec<ProgressCameraEntry> = groups
+        .iter()
+        .filter_map(|g| {
+            let last_idx = g.items.len().checked_sub(1)?;
+            Some(ProgressCameraEntry {
+                key: g.key.clone(),
+                label: g.label.clone(),
+                versions: g.items.len(),
+                latest: thumb_key(&g.items[last_idx], last_idx, false),
+                selected: selected == Some(g.key.as_str()),
+            })
+        })
+        .collect();
+    ProgressSidebarKey {
+        all_selected: !cameras.iter().any(|c| c.selected),
+        cameras,
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// How every Progress still is fitted into its box. Before and after sit in
 /// boxes of the same 16:9 size, so they only compare fairly if neither is
 /// cropped: `Cover` zooms whichever still's aspect ratio differs more.
@@ -171,9 +219,12 @@ fn still_box(width: i32, height: i32) -> StillBox {
 
 pub struct ProgressWidgets {
     pub root: gtk4::Stack,
+    /// "grid" (every camera) or "detail" (one camera's timeline), right of
+    /// the sidebar.
+    pub view_stack: gtk4::Stack,
+    pub camera_list_box: gtk4::Box,
     pub grid_count_label: gtk4::Label,
     pub pairs_box: gtk4::FlowBox,
-    pub back_btn: gtk4::Button,
     pub title_label: gtk4::Label,
     pub stage_picture: gtk4::Picture,
     pub stage_badge: gtk4::Label,
@@ -321,26 +372,12 @@ pub fn build_progress_page() -> ProgressWidgets {
         .css_classes(["progress-content"])
         .build();
 
-    let back_btn = gtk4::Button::builder()
-        .label("← All cameras")
-        .css_classes(["studio-btn"])
-        .tooltip_text("Back to every camera's before | after")
-        .build();
     let title_label = gtk4::Label::builder()
         .label("Progress")
         .css_classes(["screen-title"])
         .halign(gtk4::Align::Start)
         .build();
-    let header_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(14)
-        .valign(gtk4::Align::Center)
-        .build();
-    header_row.append(&back_btn);
-    header_row.append(&screen_header(
-        &title_label,
-        "the same camera, every version",
-    ));
+    let header_row = screen_header(&title_label, "the same camera, every version");
 
     // Stage row: 16:9 main still on left, metadata + prev/next on right
     let stage_row = gtk4::Box::builder()
@@ -349,7 +386,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .hexpand(true)
         .build();
 
-    let stage = still_box(820, 461);
+    let stage = still_box(720, 405);
     stage.root.set_xalign(0.0);
     let stage_picture = stage.picture.clone();
 
@@ -478,16 +515,74 @@ pub fn build_progress_page() -> ProgressWidgets {
     content.append(&scrubber_row);
     content.append(&thumbs_box);
 
+    // Sidebar: "All cameras", then one row per camera, like Research's.
+    let sidebar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .width_request(RESEARCH_SIDEBAR_WIDTH)
+        .hexpand(false)
+        .vexpand(true)
+        .css_classes(["pane-overview", "research-sidebar"])
+        .build();
+    let sidebar_header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .height_request(44)
+        .css_classes(["pane-header", "research-sidebar-header"])
+        .build();
+    sidebar_header.append(
+        &gtk4::Label::builder()
+            .label("CAMERAS")
+            .css_classes(["section-label"])
+            .halign(gtk4::Align::Start)
+            .valign(gtk4::Align::Center)
+            .build(),
+    );
+    let camera_list_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .margin_top(8)
+        .margin_bottom(16)
+        .css_classes(["research-list"])
+        .build();
+    let list_scroll = gtk4::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .min_content_height(0)
+        .child(&camera_list_box)
+        .build();
+    sidebar.append(&sidebar_header);
+    sidebar.append(&list_scroll);
+
+    let view_stack = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    view_stack.add_named(&scroll_page(&grid_content), Some("grid"));
+    view_stack.add_named(&scroll_page(&content), Some("detail"));
+
+    let split = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(0)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    split.append(&sidebar);
+    split.append(&view_stack);
+
     root.add_named(&build_empty_state(), Some("empty"));
-    root.add_named(&scroll_page(&grid_content), Some("grid"));
-    root.add_named(&scroll_page(&content), Some("content"));
+    root.add_named(&split, Some("content"));
     root.set_visible_child_name("empty");
 
     ProgressWidgets {
         root,
+        view_stack,
+        camera_list_box,
         grid_count_label,
         pairs_box,
-        back_btn,
         title_label,
         stage_picture,
         stage_badge,
@@ -540,6 +635,55 @@ fn pair_side(tag: &str, item: Option<&ProgressThumbKey>) -> (gtk4::Box, Option<g
     side.append(&tag_label);
     side.append(&still.root);
     (side, picture)
+}
+
+const SIDEBAR_THUMB_W: i32 = 64;
+const SIDEBAR_THUMB_H: i32 = 36;
+
+/// One sidebar row: a thumbnail-sized tile, then a title over a count.
+fn sidebar_row(
+    tile: &impl IsA<gtk4::Widget>,
+    title: &str,
+    count: &str,
+    selected: bool,
+) -> gtk4::Button {
+    let row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .build();
+    let text = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .build();
+    text.append(
+        &gtk4::Label::builder()
+            .label(title)
+            .css_classes(["research-item-title"])
+            .halign(gtk4::Align::Start)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build(),
+    );
+    text.append(
+        &gtk4::Label::builder()
+            .label(count)
+            .css_classes(["mono-tag", "research-item-board"])
+            .halign(gtk4::Align::Start)
+            .xalign(0.0)
+            .build(),
+    );
+    row.append(tile);
+    row.append(&text);
+    gtk4::Button::builder()
+        .child(&row)
+        .css_classes(if selected {
+            vec!["research-item", "research-item-selected"]
+        } else {
+            vec!["research-item"]
+        })
+        .build()
 }
 
 impl StudioWindow {
@@ -600,28 +744,97 @@ impl StudioWindow {
             }
             idx
         };
+        self.progress.root.set_visible_child_name("content");
+        self.render_progress_sidebar(&groups, active_idx.map(|i| groups[i].key.as_str()));
         match active_idx {
             Some(idx) => {
-                self.progress.root.set_visible_child_name("content");
+                self.progress.view_stack.set_visible_child_name("detail");
                 self.render_progress_detail(&groups[idx]);
             }
             None => {
-                self.progress.root.set_visible_child_name("grid");
+                self.progress.view_stack.set_visible_child_name("grid");
                 self.render_progress_grid(&groups);
             }
         }
     }
 
+    /// Rebuilds the camera sidebar when its rows or selection changed.
+    fn render_progress_sidebar(self: &Rc<Self>, groups: &[CaptionGroup], selected: Option<&str>) {
+        let entries = sidebar_entries(groups, selected);
+        if self.last_rendered_progress_sidebar.borrow().as_ref() == Some(&entries) {
+            return;
+        }
+        *self.last_rendered_progress_sidebar.borrow_mut() = Some(entries.clone());
+        let list = &self.progress.camera_list_box;
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
+
+        // "All cameras" gets a glyph tile the size of a thumbnail, so every
+        // row's text lines up.
+        let all_tile = gtk4::Box::builder()
+            .width_request(SIDEBAR_THUMB_W)
+            .height_request(SIDEBAR_THUMB_H)
+            .valign(gtk4::Align::Center)
+            .css_classes(["still-thumb-frame", "progress-side-all-tile"])
+            .build();
+        all_tile.append(
+            &gtk4::Label::builder()
+                .label("▦")
+                .hexpand(true)
+                .halign(gtk4::Align::Center)
+                .valign(gtk4::Align::Center)
+                .build(),
+        );
+        let all_btn = sidebar_row(
+            &all_tile,
+            "All cameras",
+            &plural(entries.cameras.len(), "camera", "cameras"),
+            entries.all_selected,
+        );
+        all_btn.set_tooltip_text(Some("Every camera's first version | latest"));
+        let weak = Rc::downgrade(self);
+        all_btn.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.open_progress_camera(None);
+            }
+        });
+        list.append(&all_btn);
+
+        for cam in &entries.cameras {
+            let thumb = still_box(SIDEBAR_THUMB_W, SIDEBAR_THUMB_H);
+            thumb.root.set_hexpand(false);
+            thumb.root.set_valign(gtk4::Align::Center);
+            thumb.overlay.remove_css_class("still-frame");
+            thumb.overlay.add_css_class("still-thumb-frame");
+            let btn = sidebar_row(
+                &thumb.root,
+                &cam.label,
+                &plural(cam.versions, "version", "versions"),
+                cam.selected,
+            );
+            btn.set_tooltip_text(Some(&format!(
+                "{} — latest {}",
+                cam.label, cam.latest.version
+            )));
+            let weak = Rc::downgrade(self);
+            let key = cam.key.clone();
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_progress_camera(Some(key.clone()));
+                }
+            });
+            let path = attachment_path(cam.latest.board_id, &cam.latest.slug, cam.latest.index);
+            self.load_image_into_picture(&path, &thumb.picture, None);
+            list.append(&btn);
+        }
+    }
+
     fn render_progress_grid(self: &Rc<Self>, groups: &[CaptionGroup]) {
         let pairs = camera_pairs(groups);
-        let cameras = if pairs.len() == 1 {
-            "camera"
-        } else {
-            "cameras"
-        };
         self.progress
             .grid_count_label
-            .set_text(&format!("{} {cameras}", pairs.len()));
+            .set_text(&plural(pairs.len(), "camera", "cameras"));
 
         // Rebuild only when the pairs changed; images come from the cache.
         if self.last_rendered_progress_pairs.borrow().as_ref() == Some(&pairs) {
@@ -650,11 +863,7 @@ impl StudioWindow {
                 .hexpand(true)
                 .ellipsize(gtk4::pango::EllipsizeMode::End)
                 .build();
-            let versions = if pair.versions == 1 {
-                "1 version".to_string()
-            } else {
-                format!("{} versions", pair.versions)
-            };
+            let versions = plural(pair.versions, "version", "versions");
             let count = gtk4::Label::builder()
                 .label(&versions)
                 .css_classes(["mono", "text-dim"])
@@ -935,6 +1144,35 @@ mod tests {
         assert!(pairs[1].before.is_none(), "a lone still has no before");
         assert_eq!(pairs[1].after.slug, "d");
         assert_eq!(pairs[1].after.version, "v1");
+    }
+
+    #[test]
+    fn sidebar_selects_all_cameras_unless_a_camera_is_open() {
+        let stills = vec![
+            sample_still(1, "a", "Coast descent", "v1"),
+            sample_still(1, "b", "coast descent", "v2"),
+            sample_still(2, "d", "Harbour overlook", ""),
+        ];
+        let groups = group_stills_by_caption(&stills);
+
+        let all = sidebar_entries(&groups, None);
+        assert!(all.all_selected);
+        assert_eq!(all.cameras.len(), 2);
+        assert!(all.cameras.iter().all(|c| !c.selected));
+        assert_eq!(all.cameras[0].label, "Coast descent");
+        assert_eq!(all.cameras[0].versions, 2);
+        assert_eq!(all.cameras[0].latest.slug, "b", "thumbnail is the latest");
+        assert_eq!(all.cameras[1].latest.version, "v1");
+
+        let one = sidebar_entries(&groups, Some("harbour overlook"));
+        assert!(!one.all_selected);
+        assert_eq!(
+            one.cameras.iter().map(|c| c.selected).collect::<Vec<_>>(),
+            [false, true]
+        );
+
+        let gone = sidebar_entries(&groups, Some("missing"));
+        assert!(gone.all_selected, "an unknown camera falls back to All");
     }
 
     /// See REGRESSIONS.md: "Progress stills must not crop to fill their box".
