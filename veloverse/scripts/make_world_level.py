@@ -296,7 +296,12 @@ def carve(h, line, bridge, closed=True, raised=None):
             # No causeway: a bridge's sea stays sea. Its ends ashore are carved like the road.
             result = np.where(bridge[pick] & (sub < 0.5), sub, result)
             if raised is not None:
+                # Only under the deck itself (slab half-width 3.9 m, walls at 3.8 m): `pick` is
+                # the nearest point of a long edge whose lift can be positive hundreds of metres
+                # away, and without this distance guard it truncated terrain across whole tiles
+                # (e.g. 25.8 m under the 33 m Big Sur coast road at feat_coast_rails_drop).
                 under = mi.smoothstep(DECK_FILL, DECK_FILL + 1.5, raised[pick])
+                under = under * (1.0 - mi.smoothstep(4.5, 6.5, dist))
                 result = result + (np.minimum(sub, bed - 1.0) - result) * under
             # Only the tile's own samples: the margin belongs to its neighbours.
             ir = slice(r0 - ra, r0 - ra + min(tile, RES - r0))
