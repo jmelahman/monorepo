@@ -531,8 +531,12 @@ export function ProgressView({
   );
 }
 
+// stillUrl carries the still's added time because attachment URLs are by
+// index: deleting a still shifts later ones down, and the browser must not
+// serve the deleted image (cached for a minute) under its old index.
 function stillUrl(item: BoardProgressStill): string {
-  return attachmentUrl(item.boardId, item.still.slug, item.still.index);
+  const url = attachmentUrl(item.boardId, item.still.slug, item.still.index);
+  return `${url}?v=${encodeURIComponent(item.still.added)}`;
 }
 
 function VersionPicker({
