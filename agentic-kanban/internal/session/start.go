@@ -1,0 +1,316 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+// Start brings up the sandbox for a session. Nothing runs in it until an
+// agent, shell or task attaches.
+func (m *Manager) Start(ctx context.Context, sessionID int64) (*db.Session, error) {
+	sess, err := m.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if sess.WorktreeCleanedAt != nil {
+		return nil, fmt.Errorf("session %d was cleaned up after its ticket landed: worktree %s was removed; create a new session to run it again", sess.ID, sess.WorktreePath)
+	}
+	// A session whose container died underneath it still reads as running;
+	// square the row with the daemon first so the switch below restarts it
+	// instead of returning the stale row as a no-op.
+	if sess, err = m.Reconcile(ctx, sess); err != nil {
+		return nil, err
+	}
+	// Snapshot the ticket's category on every start path (run, restarts, web
+	// UI attach, CLI attach), not just the director's run endpoint.
+	if ticket, err := m.store.GetTicket(ctx, sess.TicketID); err == nil {
+		if err := m.snapshotTaskCategory(ctx, sess, ticket); err != nil {
+			return nil, err
+		}
+	}
+	switch sess.Status {
+	case db.SessionStatusStopped, db.SessionStatusError:
+		// proceed
+	default:
+		return sess, nil
+	}
+
+	// Stale sandbox id from a prior run: clear it.
+	if sess.ContainerID != nil && *sess.ContainerID != "" {
+		cleared := ""
+		sess.ContainerID = &cleared
+	}
+
+	board, _ := m.boardForSession(ctx, sess)
+	paths := ResolvePaths(board, sess)
+	// Re-checked on every start, not just at Ensure: the board's project_dir
+	// can be edited (or the subproject deleted on a branch) between the
+	// session row being created and the sandbox starting.
+	if err := checkProjectRoot(board, paths, sess.WorktreePath); err != nil {
+		m.failed(ctx, sess.ID)
+		return nil, err
+	}
+	// Every process in the sandbox starts in the worktree, so a session
+	// whose worktree is gone can't run anything.
+	if !isDir(sess.WorktreePath) {
+		m.failed(ctx, sess.ID)
+		return nil, fmt.Errorf("worktree %s is missing", sess.WorktreePath)
+	}
+	projectRoot := paths.ProjectRoot(sess.WorktreePath)
+
+	spec, err := m.sandboxSpec(ctx, board, sess, paths, projectRoot)
+	if err != nil {
+		m.failed(ctx, sess.ID)
+		return nil, err
+	}
+	if !spec.Direct {
+		if err := sandbox.Available(); err != nil {
+			m.failed(ctx, sess.ID)
+			return nil, err
+		}
+	}
+	sb := &sandbox.Sandbox{ID: fmt.Sprintf("sbx-%s-%d", m.instance, sess.ID), Spec: spec}
+	m.sbMu.Lock()
+	m.sandboxes[sess.ID] = sb
+	m.sbMu.Unlock()
+
+	now := time.Now().Unix()
+	sess.ContainerID = &sb.ID
+	sess.Status = db.SessionStatusIdle
+	sess.StartedAt = &now
+	sess.StoppedAt = nil
+	sess.WorkspaceFolder = projectRoot
+	if err := m.store.UpdateSessionLifecycle(ctx, sess.ID, sess.Status, sess.ContainerID, sess.StartedAt, sess.StoppedAt, &projectRoot); err != nil {
+		return nil, err
+	}
+	// Refresh from DB so any columns written concurrently (e.g. the github
+	// poller's pr_* fields) are reflected in the returned value and in any
+	// session_updated event published from it.
+	if fresh, err := m.store.GetSession(ctx, sess.ID); err == nil {
+		sess = fresh
+	}
+
+	var boardID *int64
+	if board != nil {
+		boardID = &board.ID
+	}
+	m.hooks.Fire(boardID, hooks.EventSessionStarted, map[string]string{
+		"session_id": strconv.FormatInt(sess.ID, 10),
+		"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
+	})
+
+	return sess, nil
+}
+
+// resolveBranchPrefix picks the literal branch prefix for new sessions on a
+// board. Precedence: board.BranchPrefix, then [branches].prefix from the
+// merged kanban.toml (project file at repoPath plus user file), then the
+// hardcoded "kanban/<slug>" default. The returned value is concatenated with
+// "/" + ticket.Slug to form the full branch name.
+func resolveBranchPrefix(board *db.Board, repoPath string) string {
+	if p := strings.TrimSpace(board.BranchPrefix); p != "" {
+		return p
+	}
+	cfg := kanbantoml.Load(repoPath)
+	if cfg.Branches != nil && cfg.Branches.Prefix != nil {
+		if p := strings.TrimSpace(*cfg.Branches.Prefix); p != "" {
+			return p
+		}
+	}
+	return "kanban/" + board.Slug
+}
+
+// mergeEnv combines base with protect; protect entries win on collision.
+// The precedence is: [sandbox] env < board env vars < KANBAN_* system vars.
+func mergeEnv(base, protect map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+len(protect))
+	maps.Copy(out, base)
+	maps.Copy(out, protect)
+	return out
+}
+
+// sandboxSpec builds a session's sandbox from its paths, the merged
+// [sandbox] section of .kanban.toml and the board's env vars.
+//
+// The session may write its worktree (or the board's mount path), the
+// repo's git directory (a worktree's commits and refs live there), the agent
+// CLIs' state under $HOME and whatever [sandbox].binds adds. Everything else
+// is read-only.
+func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Session, paths ResolvedPaths, projectRoot string) (sandbox.Spec, error) {
+	file := boardConfig(paths, sess.WorktreePath, projectRoot)
+	cfg := file.Sandbox
+	if cfg == nil {
+		cfg = &kanbantoml.SandboxSection{}
+	}
+	if err := sandbox.ValidateProfile(cfg); err != nil {
+		return sandbox.Spec{}, err
+	}
+	spec := sandbox.Spec{Dir: projectRoot, Direct: m.direct || (cfg.Enabled != nil && !*cfg.Enabled)}
+	if cfg.NixDevelop != nil {
+		spec.NixDevelop = expandPath(*cfg.NixDevelop)
+	}
+	restricted := !spec.Direct && sandbox.RestrictedProfile(cfg)
+	if restricted {
+		home, err := m.restrictedStateHome(fmt.Sprintf("session-%d", sess.ID))
+		if err != nil {
+			return sandbox.Spec{}, fmt.Errorf("create restricted sandbox state home: %w", err)
+		}
+		spec.StateHome = home
+	}
+
+	spec.Binds = append(spec.Binds, sess.WorktreePath)
+	if paths.MountPath != "" && paths.MountPath != sess.WorktreePath {
+		spec.Binds = append(spec.Binds, paths.MountPath)
+	}
+	if paths.HasRepo {
+		if gitDir := filepath.Join(paths.RepoPath, ".git"); isDir(gitDir) {
+			spec.Binds = append(spec.Binds, gitDir)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	if !restricted {
+		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+		for _, b := range cfg.Binds {
+			spec.Binds = append(spec.Binds, expandPath(b))
+		}
+		for _, b := range cfg.ROBinds {
+			spec.ROBinds = append(spec.ROBinds, expandPath(b))
+		}
+	}
+
+	// Board-level env vars (decrypted from the DB) ride along. A failure here
+	// must not block the launch: the session just starts without them.
+	env := maps.Clone(cfg.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
+		if restricted {
+			env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, ".claude")
+		} else if dir, err := sandbox.ClaudeConfigDir(home); err != nil {
+			log.Printf("session %d: claude config dir: %v", sess.ID, err)
+		} else {
+			env["CLAUDE_CONFIG_DIR"] = dir
+		}
+	}
+	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
+		env[harness.OpencodeConfigEnv] = opencodeConfigFor(spec.StateHome, home, file.Harness)
+	}
+	if board != nil {
+		if vars, err := m.store.GetBoardEnvVars(ctx, board.ID); err != nil {
+			log.Printf("session %d: load board %d env vars: %v", sess.ID, board.ID, err)
+		} else {
+			maps.Copy(env, vars)
+		}
+	}
+	// mergeEnv keeps the KANBAN_* system vars authoritative even if a board
+	// var collides (patchBoardEnv rejects the prefix, but rows may predate
+	// that check or come from other writers).
+	system := map[string]string{
+		"KANBAN_SESSION_ID": strconv.FormatInt(sess.ID, 10),
+		"KANBAN_API_URL":    m.apiBase,
+	}
+	if board != nil {
+		// Lets `kanban files` write through the server when the sandbox
+		// can't write the board's directory.
+		system["KANBAN_BOARD_ID"] = strconv.FormatInt(board.ID, 10)
+	}
+	if err := spec.Validate(); err != nil {
+		return sandbox.Spec{}, err
+	}
+	spec.Env = mergeEnv(env, system)
+	applyAgentsBinPath(spec.Env)
+	return spec, nil
+}
+
+// applyAgentsBinPath puts the configured pinned-agents bin directory first on
+// PATH when set, so shell commands (like commit-message templates) and nested
+// agent invocations resolve the same pinned CLIs as PTYCommand[0].
+func applyAgentsBinPath(env map[string]string) {
+	binDir := harness.AgentsBinDir()
+	if binDir == "" {
+		return
+	}
+	basePath, ok := env["PATH"]
+	if !ok {
+		basePath = os.Getenv("PATH")
+	}
+	env["PATH"] = harness.PrependAgentsBin(basePath, binDir)
+}
+
+// boardConfig reads the .kanban.toml a session's sandbox is built from. It
+// comes from the board's own checkout, not the session's worktree: the
+// session can write its worktree, and a [sandbox] it wrote there could turn
+// the sandbox off or bind any host path on its next start. Boards without a
+// repo have nothing else to read.
+func boardConfig(paths ResolvedPaths, worktree, projectRoot string) kanbantoml.File {
+	root, project := worktree, projectRoot
+	if paths.HasRepo {
+		root, project = paths.RepoPath, paths.ProjectRoot(paths.RepoPath)
+	}
+	return kanbantoml.LoadFrom(root, project)
+}
+
+// opencodeConfig is the OPENCODE_CONFIG_CONTENT every session gets, so an
+// OpenCode worker runs [harness].opencode_model and reports its activity.
+// The plugin lives under ~/.cache, which sessions can read; a write failure
+// only costs the activity reports.
+func opencodeConfig(home string, h *kanbantoml.HarnessSection) string {
+	return opencodeConfigFor("", home, h)
+}
+
+// opencodeConfigFor builds the OpenCode config. With the restricted profile
+// stateHome is the host directory bound at $HOME, so the plugin is written
+// there while the config names its path as seen inside the sandbox.
+func opencodeConfigFor(stateHome, home string, h *kanbantoml.HarnessSection) string {
+	model := ""
+	if h != nil && h.OpencodeModel != nil {
+		model = *h.OpencodeModel
+	}
+	return harness.OpencodeConfig(model, opencodePluginDirFor(stateHome, home))
+}
+
+func opencodePluginDirFor(stateHome, home string) string {
+	if home == "" {
+		return ""
+	}
+	target := filepath.Join(home, ".cache", "kanban", "opencode-plugin")
+	writeDir := target
+	if stateHome != "" {
+		writeDir = filepath.Join(stateHome, ".cache", "kanban", "opencode-plugin")
+	}
+	if err := harness.WriteOpencodePlugin(writeDir); err != nil {
+		log.Printf("write opencode plugin: %v", err)
+		return ""
+	}
+	return target
+}
+
+// expandPath expands a leading ~ and $VARS in a path from .kanban.toml.
+func expandPath(p string) string {
+	p = os.ExpandEnv(p)
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(home, p[1:])
+		}
+	}
+	return p
+}
+
+func isDir(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
