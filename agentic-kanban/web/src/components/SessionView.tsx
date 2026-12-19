@@ -1,3 +1,4 @@
+import { workerModelText } from "@/components/modelInsightsPresentation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type ReactNode,
@@ -735,7 +736,28 @@ export function SessionView({
   );
 
   const studioMetaTag = headerTag(projectName, fileTicketQ.data?.lane, columnName);
-  const workerLine = agentLine(session?.harness, session?.worktree_path);
+  const workerModels = useQuery({
+    queryKey: [
+      "session-worker-models",
+      boardId,
+      ticketId,
+      sessionId,
+      session?.harness,
+      session?.model,
+    ],
+    queryFn: () => api.workerModels(sessionId!),
+    enabled: sessionId != null && tab === "agent",
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const workerLine = [
+    agentLine(workerModels.data?.harness ?? session?.harness),
+    workerModelText(
+      workerModels.data,
+      session?.model,
+      workerModels.isPending && !workerModels.isError,
+    ),
+  ].join(" · ");
   const canAttachAgent =
     session != null && agentAttachable(session.status, session.activity, spawnRequested);
   const canAttachShell = session != null && sessionIsLive(session.status);
@@ -854,12 +876,15 @@ export function SessionView({
       <div className="min-h-0 flex-1 bg-bg">
         {tab === "agent" && (
           <div className="flex h-full flex-col">
-            {studioMode && canAttachAgent && (
+            {session && (
               <div
-                title={session.branch_name || undefined}
+                title={[workerLine, session.worktree_path, session.branch_name]
+                  .filter(Boolean)
+                  .join(" · ")}
                 className="shrink-0 truncate border-b border-border bg-bg px-3 py-1 font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim"
               >
                 {workerLine}
+                {session.worktree_path && ` · ${session.worktree_path}`}
               </div>
             )}
             <div className="min-h-0 flex-1">

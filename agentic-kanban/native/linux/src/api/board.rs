@@ -71,7 +71,27 @@ pub struct Session {
     #[serde(default)]
     pub harness: Option<String>,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
     pub pr_number: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct WorkerModels {
+    pub harness: String,
+    pub requested_model: Option<String>,
+    pub observed_models: Vec<String>,
+}
+
+impl WorkerModels {
+    pub fn observed_text(&self) -> String {
+        match self.observed_models.len() {
+            0 => "Not observed".into(),
+            1 => self.observed_models[0].clone(),
+            _ => format!("{} (mixed)", self.observed_models.join(", ")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]

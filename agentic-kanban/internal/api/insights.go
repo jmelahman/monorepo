@@ -179,6 +179,7 @@ type InsightsModelEfficiency struct {
 	MixedModelTurns         int                          `json:"mixed_model_turns"`
 	UnfinishedTickets       int                          `json:"unfinished_tickets"`
 	UnfinishedTurns         int                          `json:"unfinished_turns"`
+	Comparisons             []InsightsModelComparison    `json:"comparisons"`
 	Models                  []InsightsModelEfficiencyRow `json:"models"`
 }
 
@@ -343,7 +344,8 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 			Exceptions: []InsightsEfficiencyException{},
 		},
 		ModelEfficiency: InsightsModelEfficiency{
-			Models: []InsightsModelEfficiencyRow{},
+			Models:      []InsightsModelEfficiencyRow{},
+			Comparisons: []InsightsModelComparison{},
 		},
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},

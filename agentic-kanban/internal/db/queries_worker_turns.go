@@ -364,3 +364,32 @@ func (s *Store) GetTicketUID(ctx context.Context, id int64) (string, error) {
 	}
 	return uid, err
 }
+
+// SessionModelEvidence projects only distinct observed model evidence for the
+// session's current board/ticket identity. Session row IDs can be recycled.
+func (s *Store) SessionModelEvidence(ctx context.Context, sessionID int64) ([]WorkerTurn, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT COALESCE(w.observed_model,''), COALESCE(w.observed_models,'')
+FROM worker_turns w
+JOIN sessions sess ON sess.id = w.session_id
+JOIN tickets t ON t.id = sess.ticket_id AND t.uid = w.ticket_uid
+JOIN boards b ON b.id = t.board_id AND b.uid = w.board_uid
+WHERE w.session_id = ? AND (w.observed_model IS NOT NULL OR w.observed_models IS NOT NULL)`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WorkerTurn
+	for rows.Next() {
+		var row WorkerTurn
+		var models string
+		if err := rows.Scan(&row.ObservedModel, &models); err != nil {
+			return nil, err
+		}
+		if row.ObservedModels, err = parseLabels(models); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}

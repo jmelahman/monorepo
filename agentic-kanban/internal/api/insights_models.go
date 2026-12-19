@@ -140,7 +140,7 @@ func turnStartedAfter(t db.WorkerTurn, at time.Time) bool {
 // Work from a later reopen or follow-up dispatch is unfinished work, not part
 // of the landed ticket's model-efficiency cohort.
 func landedTicketTurns(turns []db.WorkerTurn, landedAt time.Time) []db.WorkerTurn {
-	out := make([]db.WorkerTurn, 0, len(turns))
+	var out []db.WorkerTurn
 	for _, t := range turns {
 		if turnStartedAfter(t, landedAt) {
 			continue
@@ -152,8 +152,10 @@ func landedTicketTurns(turns []db.WorkerTurn, landedAt time.Time) []db.WorkerTur
 
 func addLandedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTurnKey]efficiencyTicket, turnsByTicket map[ticketTurnKey][]db.WorkerTurn) map[string]*modelMetricAccumulator {
 	models := map[string]*modelMetricAccumulator{}
+	comparisons := map[modelComparisonKey]*InsightsModelComparison{}
 	for key, et := range cohortByKey {
 		ticketTurns := landedTicketTurns(turnsByTicket[key], et.landedAt)
+		addModelComparison(comparisons, et, ticketTurns)
 		if len(ticketTurns) == 0 {
 			continue
 		}
@@ -172,6 +174,7 @@ func addLandedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTu
 		acc.mergeRequested(sum.requested)
 		acc.addTicket(et, sum.active, sum.hasActive, sum.tokens, sum.tokens.known, sum.category)
 	}
+	me.Comparisons = finishModelComparisons(comparisons)
 	return models
 }
 

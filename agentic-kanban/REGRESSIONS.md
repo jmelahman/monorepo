@@ -260,6 +260,15 @@ is internal and kept out of the published `docs/` site.
   `GetSessionByTicket` need it. Decoding the extra column on hot list reads
   raises allocations on paths this evidence should not affect.
 
+### Turnaround needs dispatch and observed intervals
+
+- Record a worker dispatch after the handoff succeeds, even if auto-columns
+  is off or the ticket was already in Doing. A Doing transition is not
+  evidence of dispatch, and the first observed turn can arrive much later.
+- Overlapping turns count once against wall clock. Don't report waiting as
+  the whole turnaround when turn timing is missing, or attribute a mixed
+  or partially attributed model cohort to a single observed model.
+
 ### A deleted board can refetch its `/state` on a loop
 
 - No board-level SSE exists, so other clients' deletions aren't seen. The

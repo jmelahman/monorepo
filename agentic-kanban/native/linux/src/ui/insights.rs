@@ -2,13 +2,14 @@ use super::chart::{BarChart, ChartValueFormat, LineSeries, WARNING_RGB};
 use crate::api::{
     format_cost, format_human_duration, format_percent, format_rate, format_tokens,
     InsightsHarnessSpend, InsightsHarnessWorkforce, InsightsResponse, InsightsTrendBucket,
-    InsightsTrendTotals, InsightsTrends, InsightsWindow,
+    InsightsTrendTotals, InsightsTrends, InsightsWindow, ModelComparison, ModelDistribution,
 };
 use crate::theme::Accent;
 use crate::ui::widgets::studio_dropdown;
 use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// Default Insights report window: 7 days, so per-day charts carry a week of
@@ -61,6 +62,8 @@ pub struct InsightsWidgets {
     pub scope_label: gtk4::Label,
     pub window_dropdown: gtk4::DropDown,
     pub sections_box: gtk4::Box,
+    model_category: Rc<RefCell<String>>,
+    model_box: gtk4::Box,
 }
 
 fn section_card(label: &str, note: Option<&str>) -> (gtk4::Box, gtk4::Box) {
@@ -675,6 +678,8 @@ pub fn build_insights_page() -> InsightsWidgets {
         .build();
 
     content.append(&header_row);
+    let model_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    content.append(&model_box);
     content.append(&sections_box);
 
     let scroll = gtk4::ScrolledWindow::builder()
@@ -694,6 +699,8 @@ pub fn build_insights_page() -> InsightsWidgets {
         scope_label,
         window_dropdown,
         sections_box,
+        model_category: Rc::new(RefCell::new(String::new())),
+        model_box,
     }
 }
 
@@ -733,7 +740,20 @@ impl StudioWindow {
         if self.last_rendered_insights.borrow().as_ref() == Some(&render_key) {
             return;
         }
+        let rebuild_models =
+            self.last_rendered_insights
+                .borrow()
+                .as_ref()
+                .is_none_or(|(board, hours, prev)| {
+                    (*board, *hours) != key || prev.model_efficiency != resp.model_efficiency
+                });
         *self.last_rendered_insights.borrow_mut() = Some(render_key);
+        if rebuild_models {
+            clear_box(&self.insights.model_box);
+            self.insights
+                .model_box
+                .append(&self.build_model_comparisons(&resp));
+        }
 
         clear_box(&self.insights.sections_box);
         let sections = &self.insights.sections_box;
@@ -764,6 +784,226 @@ impl StudioWindow {
         ]);
         sections.append(&chart_pair(&left, &right));
     }
+}
+
+impl StudioWindow {
+    fn build_model_comparisons(self: &Rc<Self>, resp: &InsightsResponse) -> gtk4::Box {
+        let (card, body) = section_card("MODEL EFFICIENCY & TURNAROUND", Some("Landed cohort"));
+        let evidence = &resp.model_efficiency;
+        let Some(groups) = evidence.comparisons.as_ref() else {
+            model_note(&body, "Model comparisons are unavailable on this server.");
+            return card;
+        };
+        model_note(
+            &body,
+            &format!(
+                "{} landed · {} with turns · {} mixed-model (landed or unfinished) · {} unfinished",
+                evidence.landed_tickets,
+                evidence.tickets_with_turn_evidence,
+                evidence.mixed_model_tickets,
+                evidence.unfinished_tickets,
+            ),
+        );
+        if groups.is_empty() {
+            model_note(&body, "No tickets landed in this window.");
+            return card;
+        }
+        model_note(&body, "Compare only within a project, category and window. Median / p90 (n = measured tickets).");
+        model_note(&body, "Waiting is elapsed time not covered by observed activity. Token averages include known usage only.");
+        let categories: Vec<_> = groups
+            .iter()
+            .map(|g| g.task_category.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let mut options = vec!["All categories (shown separately)"];
+        options.extend(categories.iter().map(String::as_str));
+        let dropdown = studio_dropdown(&options);
+        dropdown.set_tooltip_text(Some("Task category"));
+        dropdown.update_property(&[gtk4::accessible::Property::Label("Task category")]);
+        let selected = self.insights.model_category.borrow().clone();
+        dropdown.set_selected(
+            categories
+                .iter()
+                .position(|c| c == &selected)
+                .map_or(0, |index| index as u32 + 1),
+        );
+        body.append(&dropdown);
+
+        let content = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        body.append(&content);
+        let groups = groups.clone();
+        let category = self.insights.model_category.clone();
+        let weak = Rc::downgrade(self);
+        let render = move |dropdown: &gtk4::DropDown| {
+            clear_box(&content);
+            let filter = dropdown
+                .selected()
+                .checked_sub(1)
+                .and_then(|index| categories.get(index as usize))
+                .map(String::as_str);
+            *category.borrow_mut() = filter.unwrap_or_default().to_string();
+            let Some(s) = weak.upgrade() else { return };
+            for group in groups
+                .iter()
+                .filter(|g| filter.is_none_or(|c| c == g.task_category))
+            {
+                content.append(&s.model_comparison_card(group));
+            }
+        };
+        render(&dropdown);
+        dropdown.connect_selected_notify(render);
+        card
+    }
+
+    fn model_comparison_card(self: &Rc<Self>, g: &ModelComparison) -> gtk4::Box {
+        let project = {
+            let st = self.state.borrow();
+            st.boards.iter().find(|b| b.id == g.board_id).map_or_else(
+                || format!("Board {}", g.board_id),
+                |b| crate::protocol::project_label(b, st.director_board.as_ref()),
+            )
+        };
+        let (card, body) = section_card(&format!("{project} / {}", g.task_category), None);
+        let driver = if g.mixed_harness {
+            "Mixed harnesses"
+        } else {
+            g.harness.as_deref().unwrap_or("Unknown harness")
+        };
+        let model = if g.mixed_model {
+            "Mixed models"
+        } else {
+            g.observed_model.as_deref().unwrap_or("Unattributed model")
+        };
+        let small = if g.small_sample {
+            " · Small sample"
+        } else {
+            ""
+        };
+        metric_row(
+            &body,
+            &format!("{driver} · {model}"),
+            &format!("{} landed{small}", g.sample_size),
+            None,
+        );
+        model_note(
+            &body,
+            &format!(
+                "{}/{} reviewed · {}/{} reviewer timeouts · {}/{} needed rework",
+                g.reviewed_tickets,
+                g.sample_size,
+                g.reviewer_timeouts,
+                g.reviewed_tickets,
+                g.changes_requested,
+                g.reviewed_tickets,
+            ),
+        );
+        model_note(&body, &format!(
+            "{} without turns · {} missing some/all model evidence · {} missing some/all token evidence",
+            g.missing_turn_evidence_tickets, g.incomplete_model_tickets, g.incomplete_token_tickets,
+        ));
+        for (label, d, render) in [
+            (
+                "Dispatch → landed",
+                &g.turnaround_seconds,
+                format_human_duration as fn(f64) -> String,
+            ),
+            ("Active", &g.active_seconds, format_human_duration),
+            ("Waiting", &g.waiting_seconds, format_human_duration),
+            ("Review rounds", &g.review_rounds, |n| format!("{n}")),
+        ] {
+            metric_row(&body, label, &distribution_text(d, render), None);
+        }
+        metric_row(
+            &body,
+            "Tokens per landed ticket",
+            &g.tokens_per_landed_ticket
+                .map_or_else(|| "—".into(), |n| format!("{n:.1}")),
+            Some(&format!("{}/{} with usage", g.token_tickets, g.sample_size)),
+        );
+
+        let expander =
+            gtk4::Expander::new(Some(&format!("Supporting tickets ({})", g.sample_size)));
+        let weak = Rc::downgrade(self);
+        let tickets = g.tickets.clone();
+        let board_id = g.board_id;
+        expander.connect_expanded_notify(move |expander| {
+            if !expander.is_expanded() || expander.child().is_some() {
+                return;
+            }
+            let rows = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+            for ticket in &tickets {
+                let slug = ticket.slug.clone();
+                let ticket_id = weak.upgrade().and_then(|s| {
+                    let st = s.state.borrow();
+                    st.board_states.get(&board_id)?.tickets.iter().find(|t| t.slug == slug).map(|t| t.id)
+                });
+                if let Some(ticket_id) = ticket_id {
+                    let link = gtk4::Button::with_label(&slug);
+                    link.set_halign(gtk4::Align::Start);
+                    let weak = weak.clone();
+                    link.connect_clicked(move |_| {
+                        if let Some(s) = weak.upgrade() {
+                            s.set_top_view(TopView::Board);
+                            s.open_ticket(board_id, ticket_id, Some(super::TicketTab::Info));
+                        }
+                    });
+                    rows.append(&link);
+                } else {
+                    model_note(&rows, &slug);
+                }
+                model_note(&rows, &format!(
+                    "{} → {}  |  Wall {} · active {} · waiting {} · rounds {}{}{}",
+                    ticket.first_dispatch_at.as_deref().unwrap_or("Dispatch unavailable"),
+                    ticket.landed_at, model_duration(ticket.turnaround_seconds), model_duration(ticket.active_seconds),
+                    model_duration(ticket.waiting_seconds),
+                    ticket.review_rounds.map_or_else(|| "unreviewed".into(), |n| n.to_string()),
+                    if ticket.reviewer_timeout { " · Timeout" } else { "" },
+                    if ticket.changes_requested { " · Rework" } else { "" },
+                ));
+                model_note(&rows, &format!(
+                    "Requested: {} · Observed: {} · Tokens: {} ({}/{} turns) · {}/{} turns lack model",
+                    join_models(&ticket.requested_models), join_models(&ticket.observed_models),
+                    ticket.total_tokens.map_or_else(|| "—".into(), |n| n.to_string()),
+                    ticket.turns_with_tokens, ticket.turns, ticket.turns_without_model, ticket.turns,
+                ));
+            }
+            expander.set_child(Some(&rows));
+        });
+        body.append(&expander);
+        card
+    }
+}
+
+fn join_models(models: &[String]) -> String {
+    if models.is_empty() {
+        "—".into()
+    } else {
+        models.join(", ")
+    }
+}
+
+fn model_duration(seconds: Option<f64>) -> String {
+    seconds.map_or_else(|| "—".into(), format_human_duration)
+}
+
+fn distribution_text(d: &ModelDistribution, render: fn(f64) -> String) -> String {
+    let fmt = |v: Option<f64>| v.map_or_else(|| "—".into(), render);
+    format!("{} / {} (n={})", fmt(d.median), fmt(d.p90), d.n)
+}
+
+fn model_note(body: &gtk4::Box, text: &str) {
+    body.append(
+        &gtk4::Label::builder()
+            .label(text)
+            .halign(gtk4::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .selectable(true)
+            .css_classes(["mono", "text-dim", "insights-row"])
+            .build(),
+    );
 }
 
 fn window_scope_text(window: &InsightsWindow, filtered: bool) -> String {
@@ -1188,6 +1428,46 @@ fn build_reliability_section(resp: &InsightsResponse) -> gtk4::Box {
 mod tests {
     use super::*;
     use crate::api::InsightsResponse;
+
+    #[test]
+    fn model_evidence_decodes_partial_and_mixed_without_inventing_zeros() {
+        let response: InsightsResponse = serde_json::from_str(
+            r#"{
+            "model_efficiency": {"landed_tickets":1, "comparisons":[{
+                "board_id":4, "task_category":"bug", "harness":"codex", "mixed_model":true,
+                "sample_size":1, "small_sample":true,
+                "turnaround_seconds":{"n":1,"median":120,"p90":120},
+                "active_seconds":{"n":0},
+                "tickets":[{"slug":"fix","observed_models":["a","b"],"review_rounds":0}]
+            }]}
+        }"#,
+        )
+        .expect("parse model comparison");
+        let groups = response
+            .model_efficiency
+            .comparisons
+            .expect("comparison rows");
+        let group = &groups[0];
+        assert!(group.mixed_model && group.small_sample);
+        assert_eq!(group.tickets[0].review_rounds, Some(0));
+        assert_eq!(
+            distribution_text(&group.active_seconds, format_human_duration),
+            "— / — (n=0)"
+        );
+        assert_eq!(
+            distribution_text(&group.turnaround_seconds, format_human_duration),
+            "2m / 2m (n=1)"
+        );
+
+        let empty: InsightsResponse =
+            serde_json::from_str(r#"{"model_efficiency":{"comparisons":[]}}"#)
+                .expect("parse empty evidence");
+        assert_eq!(empty.model_efficiency.comparisons, Some(vec![]));
+        assert_eq!(
+            InsightsResponse::default().model_efficiency.comparisons,
+            None
+        );
+    }
 
     fn sample_response() -> InsightsResponse {
         serde_json::from_str(

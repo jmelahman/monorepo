@@ -141,7 +141,7 @@ export function directorStateText(
 }
 
 // Usage helpers shared by the header dropdown. They mirror the native
-// client's formatting in native/linux/src/api.rs.
+// client's formatting in native/linux/src/api/usage.rs.
 
 const HARNESS_SHORT: Record<string, string> = {
   claude: "Claude",

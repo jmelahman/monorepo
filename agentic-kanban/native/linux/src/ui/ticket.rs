@@ -1,4 +1,4 @@
-use crate::api::Session;
+use crate::api::{Session, WorkerModels};
 use crate::protocol::project_label;
 use crate::terminal::PtyTerminalWidget;
 use crate::ticket_view::{
@@ -7,10 +7,12 @@ use crate::ticket_view::{
     TaskStateTone,
 };
 use crate::ui::board::DEFAULT_TAXONOMY;
+use crate::ui::report_load::Generation;
 use crate::ui::widgets::{set_active, underline_tabs, CLOSE_ICON, EXPAND_ICON};
 use crate::ui::{
     clear_box, close_ticket_state, select_ticket_state, MainView, SelectedTicket, StudioWindow,
     TicketDiffKey, TicketDiffState, TicketInfoKey, TicketTab, TicketTasksData, TicketTasksKey,
+    TopView,
 };
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
@@ -22,6 +24,35 @@ use tokio::runtime::Handle as TokioHandle;
 
 /// A loaded still, keyed by board, ticket slug and attachment index.
 type StillKey = (i64, String, usize);
+
+#[derive(Clone, PartialEq, Eq)]
+struct WorkerKey {
+    board_id: i64,
+    ticket_id: i64,
+    session_id: i64,
+    harness: Option<String>,
+    model: Option<String>,
+}
+
+impl WorkerKey {
+    fn new(ticket: &SelectedTicket, session: &Session) -> Self {
+        Self {
+            board_id: ticket.board_id,
+            ticket_id: ticket.ticket_id,
+            session_id: session.id,
+            harness: session.harness.clone(),
+            model: session.model.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct WorkerRequest {
+    key: Option<WorkerKey>,
+    pending: bool,
+    generation: Generation,
+    value: Option<Result<WorkerModels, String>>,
+}
 
 pub struct TicketWidgets {
     pub root: gtk4::Box,
@@ -40,6 +71,7 @@ pub struct TicketWidgets {
     /// Starts the ticket's session on request; opening a ticket never does.
     pub start_session_btn: gtk4::Button,
     pub agent_line: gtk4::Label,
+    worker_request: RefCell<WorkerRequest>,
     /// The worker's agent terminal; typing in it talks to the worker.
     pub terminal: Rc<PtyTerminalWidget>,
     /// A plain shell in the ticket's worktree.
@@ -288,6 +320,7 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         status_desc,
         start_session_btn,
         agent_line,
+        worker_request: RefCell::new(WorkerRequest::default()),
         terminal,
         shell,
         diff_box,
@@ -586,7 +619,7 @@ impl StudioWindow {
     }
 
     pub(super) fn sync_ticket_view(&self, focus_terminal: bool) {
-        let (tab, ticket, col_name, project_name, lane, session, driver, base_url) = {
+        let (tab, ticket, col_name, project_name, lane, session, driver, base_url, selection) = {
             let st = self.state.borrow();
             let Some(sel) = st.selected_ticket.clone() else {
                 self.ticket.content_stack.set_visible_child_name("empty");
@@ -628,6 +661,7 @@ impl StudioWindow {
                 session,
                 driver,
                 base_url,
+                sel,
             )
         };
 
@@ -655,12 +689,45 @@ impl StudioWindow {
                 )
             }) {
                 Some((sess, base)) => {
-                    self.ticket
-                        .agent_line
-                        .set_text(&agent_line(driver.as_deref(), &sess.worktree_path));
-                    self.ticket.agent_line.set_tooltip_text(
-                        Some(sess.branch_name.as_str()).filter(|b| !b.is_empty()),
+                    let key = WorkerKey::new(&selection, sess);
+                    let request = self.ticket.worker_request.borrow();
+                    let value = request
+                        .value
+                        .as_ref()
+                        .filter(|_| request.key.as_ref() == Some(&key));
+                    let evidence = value.and_then(|result| result.as_ref().ok());
+                    let harness = evidence.map(|v| v.harness.as_str()).or(driver.as_deref());
+                    let requested = evidence
+                        .and_then(|v| v.requested_model.as_deref())
+                        .or(sess.model.as_deref())
+                        .unwrap_or(if evidence.is_some() {
+                            "Harness default"
+                        } else {
+                            "Unavailable"
+                        });
+                    let observed = evidence.map_or_else(
+                        || {
+                            if value.is_some() {
+                                "Unavailable".into()
+                            } else {
+                                "Loading…".into()
+                            }
+                        },
+                        WorkerModels::observed_text,
                     );
+                    let line = format!(
+                        "{} · Requested: {requested} · Observed: {observed}",
+                        agent_line(harness, ""),
+                    );
+                    let tooltip_line =
+                        format!("{line}\n{}", agent_line(harness, &sess.worktree_path));
+                    self.ticket.agent_line.set_text(&line);
+                    let tooltip = if sess.branch_name.is_empty() {
+                        tooltip_line
+                    } else {
+                        format!("{tooltip_line}\nBranch: {}", sess.branch_name)
+                    };
+                    self.ticket.agent_line.set_tooltip_text(Some(&tooltip));
                     self.ticket.body_stack.set_visible_child_name("agent");
                     // Joins the running agent only (see open_ticket), unless
                     // the user just pressed Start Session for this session.
@@ -1234,8 +1301,80 @@ impl StudioWindow {
         match tab {
             TicketTab::Diff => self.fetch_selected_ticket_diff(sel.board_id, sel.ticket_id),
             TicketTab::Tasks => self.fetch_selected_ticket_tasks(sel.board_id, sel.ticket_id),
-            TicketTab::Agent | TicketTab::Terminal | TicketTab::Info => {}
+            TicketTab::Agent => self.refresh_worker_models(),
+            TicketTab::Terminal | TicketTab::Info => {}
         }
+    }
+
+    fn selected_worker(&self) -> Option<WorkerKey> {
+        let st = self.state.borrow();
+        if st.top_view != TopView::Board || st.ticket_tab != TicketTab::Agent {
+            return None;
+        }
+        let sel = st.selected_ticket.as_ref()?;
+        let sess = st
+            .board_states
+            .get(&sel.board_id)?
+            .sessions
+            .iter()
+            .find(|s| s.ticket_id == sel.ticket_id && session_is_live(&s.status))?;
+        Some(WorkerKey::new(sel, sess))
+    }
+
+    pub(super) fn reset_worker_models(&self) {
+        *self.ticket.worker_request.borrow_mut() = WorkerRequest::default();
+    }
+
+    pub(super) fn refresh_worker_models(self: &Rc<Self>) {
+        let Some(key) = self.selected_worker() else {
+            return;
+        };
+        let (api, connection) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            (api, st.connection.clone())
+        };
+        let generation = {
+            let mut request = self.ticket.worker_request.borrow_mut();
+            if request.key.as_ref() == Some(&key) && request.pending {
+                return;
+            }
+            if request.key.as_ref() != Some(&key) {
+                *request = WorkerRequest {
+                    key: Some(key.clone()),
+                    ..WorkerRequest::default()
+                };
+            }
+            request.pending = true;
+            request.generation.advance()
+        };
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        let id = key.session_id;
+        glib::MainContext::default().spawn_local(async move {
+            let result = tokio
+                .spawn(async move { api.worker_models(id).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            // Report requests can outlive a connection (REGRESSIONS.md).
+            if !s.state.borrow().connection.matches(&connection) {
+                return;
+            }
+            {
+                let mut request = s.ticket.worker_request.borrow_mut();
+                if !request.generation.matches(&generation) {
+                    return;
+                }
+                request.pending = false;
+                let next = result.unwrap_or_else(|err| Err(err.to_string()));
+                if next.is_ok() || request.value.is_none() {
+                    request.value = Some(next);
+                }
+            }
+            if s.selected_worker().as_ref() == Some(&key) {
+                s.sync_ticket_view(false);
+            }
+        });
     }
 
     /// Refreshes the Diff tab when the selected ticket lives on `board_id`
@@ -1677,6 +1816,20 @@ fn build_diff_file_code(lines: &[DiffLine]) -> gtk4::TextView {
 mod tests {
     use super::*;
 
+    #[test]
+    fn worker_evidence_can_arrive_after_the_model_request() {
+        let mut pending: WorkerModels = serde_json::from_str(
+            r#"{"harness":"codex","requested_model":"configured","observed_models":[]}"#,
+        )
+        .expect("parse worker without observations");
+        assert_eq!(pending.observed_text(), "Not observed");
+        pending.observed_models.push("actual".into());
+        assert_eq!(pending.observed_text(), "actual");
+        pending.observed_models.push("fallback".into());
+        assert_eq!(pending.observed_text(), "actual, fallback (mixed)");
+        assert_eq!(pending.requested_model.as_deref(), Some("configured"));
+    }
+
     fn session(status: &str) -> Session {
         Session {
             id: 1,
@@ -1686,6 +1839,7 @@ mod tests {
             status: status.to_string(),
             activity: String::new(),
             harness: None,
+            model: None,
             pr_number: None,
         }
     }

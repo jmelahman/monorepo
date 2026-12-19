@@ -246,6 +246,70 @@ pub struct InsightsReliability {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ModelDistribution {
+    pub n: usize,
+    pub median: Option<f64>,
+    pub p90: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ModelComparisonTicket {
+    pub slug: String,
+    pub first_dispatch_at: Option<String>,
+    pub landed_at: String,
+    pub turnaround_seconds: Option<f64>,
+    pub active_seconds: Option<f64>,
+    pub waiting_seconds: Option<f64>,
+    pub review_rounds: Option<i64>,
+    pub changes_requested: bool,
+    pub reviewer_timeout: bool,
+    pub requested_models: Vec<String>,
+    pub observed_models: Vec<String>,
+    pub turns: usize,
+    pub turns_without_model: usize,
+    pub turns_with_tokens: usize,
+    pub total_tokens: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ModelComparison {
+    pub board_id: i64,
+    pub task_category: String,
+    pub harness: Option<String>,
+    pub observed_model: Option<String>,
+    pub mixed_model: bool,
+    pub mixed_harness: bool,
+    pub small_sample: bool,
+    pub sample_size: usize,
+    pub missing_turn_evidence_tickets: usize,
+    pub incomplete_model_tickets: usize,
+    pub incomplete_token_tickets: usize,
+    pub reviewed_tickets: usize,
+    pub reviewer_timeouts: usize,
+    pub changes_requested: usize,
+    pub token_tickets: usize,
+    pub tokens_per_landed_ticket: Option<f64>,
+    pub turnaround_seconds: ModelDistribution,
+    pub active_seconds: ModelDistribution,
+    pub waiting_seconds: ModelDistribution,
+    pub review_rounds: ModelDistribution,
+    pub tickets: Vec<ModelComparisonTicket>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ModelEfficiency {
+    pub landed_tickets: usize,
+    pub tickets_with_turn_evidence: usize,
+    pub mixed_model_tickets: usize,
+    pub unfinished_tickets: usize,
+    pub comparisons: Option<Vec<ModelComparison>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct InsightsResponse {
     #[serde(default)]
     pub generated_at: String,
@@ -259,6 +323,8 @@ pub struct InsightsResponse {
     pub quality_loop: InsightsQuality,
     #[serde(default)]
     pub efficiency: InsightsEfficiency,
+    #[serde(default)]
+    pub model_efficiency: ModelEfficiency,
     #[serde(default)]
     pub workforce: InsightsWorkforce,
     #[serde(default)]

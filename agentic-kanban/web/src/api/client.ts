@@ -1,3 +1,4 @@
+import type { ModelInsightsReport, WorkerModels } from "./modelInsights";
 import { observeApiVersion } from "@/api/apiVersion";
 import { sseStatus, trackRequestEnd, trackRequestStart } from "@/api/runtimeSignals";
 
@@ -64,6 +65,7 @@ export type Session = {
   pr_title?: string;
   claude_session_id?: string;
   harness?: string;
+  model?: string;
   worktree_cleaned_at?: number;
 };
 
@@ -516,6 +518,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  workerModels: (id: number) => request<WorkerModels>(`/api/sessions/${id}/worker-models`),
+  modelInsights: (boardIds: number[], hours: number, signal?: AbortSignal) =>
+    request<ModelInsightsReport>(`/api/insights?hours=${hours}&board_ids=${boardIds.join(",")}`, {
+      signal,
+    }),
   listBoards: () => request<Board[]>("/api/boards"),
   createBoard: (input: {
     name: string;

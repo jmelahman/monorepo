@@ -226,14 +226,17 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
 	h.autoMoveToDoing(ctx, t.ID, doingFromAnyOpen)
+	dispatchedAt := time.Now().UTC().Truncate(time.Second)
 	resp := runTicketResp{Session: sess}
-	if h.sessions.AgentRunning(sess.ID) {
+	if active, running := h.sessions.AgentHarness(sess.ID); running {
+		want = active
 		err = h.sessions.SendAgent(sess.ID, req.Prompt)
 	} else {
 		var harnessID string
 		var cmd []string
 		harnessID, cmd, err = h.agentCommand(ctx, sess)
 		if err == nil {
+			want = harnessID
 			// On the command line when the harness takes it there, else typed
 			// in once the agent is ready (SendAgent waits for its ReadyMarker).
 			var inArgv bool
@@ -249,6 +252,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.recordWorkerDispatch(b, t, want, dispatchedAt)
 	h.director.RecordWorkerStart(b.ID, time.Now())
 	writeJSON(w, 200, resp)
 }

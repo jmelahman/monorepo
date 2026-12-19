@@ -73,13 +73,17 @@ func TestRunTicketCodexModel(t *testing.T) {
 
 	b := e.seedBoard("Models")
 	lean := false
-	if _, err := board.Init(e.repoPath, board.Board{
+	fs, err := board.Init(e.repoPath, board.Board{
 		Name: "Models", Columns: []string{"Ready", "Doing", "Done"},
 		Director: &board.Director{AutocompactTokens: 150000, LeanContext: &lean},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	tk := e.seedTicket(b, "Use model")
+	if _, err := fs.Create(board.Ticket{Slug: tk.Slug, Title: tk.Title, Column: "Ready"}, "director"); err != nil {
+		t.Fatal(err)
+	}
 	runPath := fmt.Sprintf("/api/boards/%d/run", b.ID)
 	t.Cleanup(func() {
 		if sess, err := e.store.GetSessionByTicket(t.Context(), tk.ID); err == nil {
@@ -110,6 +114,19 @@ func TestRunTicketCodexModel(t *testing.T) {
 	}
 	if got, ok := apiModelFlag(argv); !ok || got != "config-worker" {
 		t.Fatalf("fresh argv --model = (%q, %v), want config-worker; argv=%q", got, ok, argv)
+	}
+	ft, err := fs.Get(tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatches := 0
+	for _, event := range ft.History {
+		if event.Kind == board.EventDispatched && event.Harness == "codex" && !event.At.IsZero() {
+			dispatches++
+		}
+	}
+	if dispatches != 1 {
+		t.Fatalf("want one recorded Codex dispatch; history: %+v", ft.History)
 	}
 	sessID := res.Session.ID
 	assertStatus(t, e.post(fmt.Sprintf("/api/sessions/%d/stop", sessID), nil), http.StatusNoContent)

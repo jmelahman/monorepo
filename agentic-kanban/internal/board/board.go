@@ -646,11 +646,13 @@ type Attachment struct {
 
 // Event is one line of a ticket's history.
 type Event struct {
-	At    time.Time `json:"at"`
-	Actor string    `json:"actor"`
-	Kind  string    `json:"kind"`
-	From  string    `json:"from,omitempty"`
-	To    string    `json:"to,omitempty"`
+	At           time.Time `json:"at"`
+	Actor        string    `json:"actor"`
+	Kind         string    `json:"kind"`
+	From         string    `json:"from,omitempty"`
+	To           string    `json:"to,omitempty"`
+	Harness      string    `json:"harness,omitempty"`
+	TaskCategory string    `json:"task_category,omitempty"`
 }
 
 // History event kinds.
@@ -660,6 +662,8 @@ const (
 	EventArchived = "archived"
 	EventAsked    = "asked"
 	EventAnswered = "answered"
+	// EventDispatched records a successful run handoff, independent of columns.
+	EventDispatched = "dispatched"
 	// EventDetached records an attachment removed; From is its path.
 	EventDetached = "detached"
 	// EventRepointed records an attachment moved to a durable copy; From is

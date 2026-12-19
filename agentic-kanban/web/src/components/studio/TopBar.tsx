@@ -12,7 +12,7 @@ import {
 import { QueueChip } from "./QueueChip";
 import type { MainView } from "./shell";
 
-export type TopView = "studio" | "progress" | "labs";
+export type TopView = "studio" | "progress" | "labs" | "insights";
 
 export type ProjectOption = { id: string; label: string };
 
@@ -20,6 +20,7 @@ const TABS: { view: TopView; label: string }[] = [
   { view: "studio", label: "Studio" },
   { view: "progress", label: "Progress" },
   { view: "labs", label: "Labs" },
+  { view: "insights", label: "Insights" },
 ];
 
 // TopBar is the Studio shell's header: the view tabs, the BOARD | TICKET

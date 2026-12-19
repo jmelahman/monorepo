@@ -177,6 +177,10 @@ type efficiencyTicket struct {
 	slug             string
 	boardID          int64
 	landedAt         time.Time
+	firstDispatch    time.Time
+	dispatchCategory string
+	dispatchHarness  string
+	mixedHarness     bool
 	timeout          bool
 	changesNeeded    bool
 	firstPassLGTM    bool
@@ -225,6 +229,13 @@ func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landed
 	for _, ev := range events {
 		if ev.At.After(cutoff) {
 			break
+		}
+		if ev.Kind == board.EventDispatched && !ev.At.After(landedAt) {
+			if et.firstDispatch.IsZero() {
+				et.firstDispatch, et.dispatchCategory, et.dispatchHarness = ev.At, ev.TaskCategory, ev.Harness
+			} else if ev.Harness != et.dispatchHarness {
+				et.mixedHarness = true
+			}
 		}
 		if ev.Kind != board.EventMoved && ev.Kind != board.EventCreated {
 			continue

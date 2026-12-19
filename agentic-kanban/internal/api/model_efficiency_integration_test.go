@@ -55,7 +55,14 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 	// giving it a measurable Ready->Doing wait. Returns its slug.
 	createLanded := func(fs *board.Store, title string, landedAt time.Time, readyWait, workDur, reviewDur time.Duration, reviewNotes []string) string {
 		t.Helper()
-		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		category := "feature"
+		switch title {
+		case "Alpha timeout", "Beta first", "Beta unreviewed":
+			category = "bug"
+		case "Alpha missing usage":
+			category = "chore"
+		}
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done", Labels: []string{category}}, "test")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +79,7 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 			t.History = []board.Event{
 				{At: readyAt, Actor: "director", Kind: board.EventCreated, To: "Ready"},
 				{At: doingAt, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Doing"},
+				{At: doingAt, Actor: "kanban", Kind: board.EventDispatched, Harness: "codex", TaskCategory: board.TicketCategory(t.Labels)},
 				{At: reviewAt, Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Review"},
 				{At: eventDoneAt, Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
 			}
@@ -269,6 +277,44 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 	near("model-b tokens_per_landed_ticket", b.TokensPerLandedTicket, 65)
 	near("model-b token_coverage", b.TokenCoverage, 1)
 
+	// Comparable rows keep every landed ticket, but never pool boards,
+	// categories or mixed work with a named model. Interval overlap in the
+	// rework ticket is counted once (110s, not 150s).
+	comparisonTotal, mixed := 0, 0
+	for _, g := range me.Comparisons {
+		comparisonTotal += g.SampleSize
+		if g.MixedModel {
+			mixed += g.SampleSize
+			if g.ObservedModel != "" || g.SampleSize != 2 {
+				t.Errorf("mixed models attributed: %+v", g)
+			}
+		}
+		if g.BoardID == alpha.ID && g.ObservedModel == "model-a" && g.TaskCategory == "feature" {
+			if g.SampleSize != 2 || !g.SmallSample || g.Turnaround.N != 2 || g.Active.N != 2 || g.Waiting.N != 2 || g.ReviewRounds.N != 2 {
+				t.Errorf("feature comparison denominators: %+v", g)
+			}
+			near("feature turnaround median", g.Turnaround.Median, 8999)
+			near("feature active median", g.Active.Median, 85)
+			near("feature active p90", g.Active.P90, 110)
+			near("feature waiting median", g.Waiting.Median, 8914)
+			near("review rounds p90", g.ReviewRounds.P90, 2)
+			near("comparison tokens per landed", g.TokensPerLandedTicket, 185)
+			if len(g.Tickets) != 2 || g.Tickets[1].Slug != alphaRework || !g.Tickets[1].Rework {
+				t.Errorf("feature comparison drilldown: %+v", g.Tickets)
+			}
+		}
+		if g.BoardID == alpha.ID && g.TaskCategory == "chore" &&
+			(g.PartialTokens != 1 || g.TokensPerLandedTicket != nil || g.ReviewRounds.N != 0) {
+			t.Errorf("partial comparison: %+v", g)
+		}
+		if g.MissingTurns != 0 && (g.Turnaround.N != 1 || g.Active.N != 0 || g.Waiting.N != 0 || g.ObservedModel != "") {
+			t.Errorf("missing turns must not become zero active or waiting: %+v", g)
+		}
+	}
+	if comparisonTotal != me.LandedTickets || mixed != me.MixedModelTickets {
+		t.Errorf("comparison counts = %d landed / %d mixed", comparisonTotal, mixed)
+	}
+
 	// Board-scoped report only includes that board's turns and metrics.
 	aOnly := fetch("/api/insights?hours=24&board_id=" + strconv.FormatInt(alpha.ID, 10))
 	if aOnly.Window.Scope != "boards" || aOnly.Window.BoardID != alpha.ID {
@@ -376,6 +422,26 @@ func TestInsightsModelEfficiencyCacheInvalidatedByPersistedTurn(t *testing.T) {
 	b := e.seedBoard("TurnCache")
 	tk := e.seedTicket(b, "Cache turn")
 	sess := e.seedSession(tk)
+	if err := e.store.UpdateSessionHarness(t.Context(), sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateSessionModel(t.Context(), sess.ID, "requested-before-rollout"); err != nil {
+		t.Fatal(err)
+	}
+	type workerEvidence struct {
+		Harness   string   `json:"harness"`
+		Requested string   `json:"requested_model"`
+		Observed  []string `json:"observed_models"`
+	}
+	fetchWorker := func() workerEvidence {
+		t.Helper()
+		resp := e.get(fmt.Sprintf("/api/sessions/%d/worker-models", sess.ID))
+		assertStatus(t, resp, http.StatusOK)
+		return decodeJSON[workerEvidence](t, resp)
+	}
+	if got := fetchWorker(); got.Harness != "codex" || got.Requested != "requested-before-rollout" || got.Observed == nil || len(got.Observed) != 0 {
+		t.Fatalf("worker prior to observations: %+v", got)
+	}
 
 	fetch := func() api.InsightsResponse {
 		t.Helper()
@@ -396,6 +462,9 @@ func TestInsightsModelEfficiencyCacheInvalidatedByPersistedTurn(t *testing.T) {
 
 	// Prime the cache before any turn evidence exists.
 	before := fetch()
+	if before.ModelEfficiency.Comparisons == nil || len(before.ModelEfficiency.Comparisons) != 0 {
+		t.Fatalf("expected an empty comparison list, got %+v", before.ModelEfficiency.Comparisons)
+	}
 	if before.ModelEfficiency.UnfinishedTurns != 0 {
 		t.Fatalf("before persisted turn unfinished_turns = %d, want 0", before.ModelEfficiency.UnfinishedTurns)
 	}
@@ -437,6 +506,21 @@ sleep 30
 	// so this immediate follow-up reflects the new evidence without waiting
 	// out the 35s TTL.
 	after := fetch()
+	if got := fetchWorker(); got.Requested != "requested-before-rollout" || len(got.Observed) != 1 || got.Observed[0] != "live-model" {
+		t.Fatalf("worker after observations: %+v", got)
+	}
+	if err := e.store.UpsertWorkerTurns(t.Context(), []db.WorkerTurn{{
+		SessionID: sess.ID, BoardID: b.ID, TicketID: &tk.ID, TicketSlug: tk.Slug,
+		TurnID: "model-switch", ObservedModels: []string{"live-model", "second-model"}, Status: "running",
+	}, {
+		SessionID: sess.ID, BoardID: b.ID, TicketID: &tk.ID, TicketSlug: tk.Slug, TicketUID: "old-ticket",
+		TurnID: "stale-session", ObservedModel: "stale-model", Status: "running",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fetchWorker(); len(got.Observed) != 2 || got.Observed[0] != "live-model" || got.Observed[1] != "second-model" {
+		t.Fatalf("worker mixed evidence (excluding recycled identity): %+v", got)
+	}
 	if after.ModelEfficiency.UnfinishedTurns != 1 || after.ModelEfficiency.UnfinishedTickets != 1 {
 		t.Fatalf("after persisted turn unfinished = %d tickets / %d turns, want 1/1 (cache not invalidated)",
 			after.ModelEfficiency.UnfinishedTickets, after.ModelEfficiency.UnfinishedTurns)

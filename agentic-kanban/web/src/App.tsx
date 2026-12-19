@@ -9,6 +9,7 @@ import { BoardSettings } from "@/components/BoardSettings";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
 import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
+import { ModelInsightsView } from "@/components/ModelInsightsView";
 import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
 import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
@@ -40,13 +41,13 @@ const VIEW_KEY = "app.view";
 const DIRECTOR_BOARD_KEY = "studio.director.board";
 const MAIN_VIEW_KEY = "studio.main";
 const PROJECT_KEY = "studio.project";
-const VIEWS = ["studio", "progress", "labs"] as const;
+const VIEWS = ["studio", "progress", "labs", "insights"] as const;
 type AppView = (typeof VIEWS)[number];
 
 function loadInitialView(): AppView {
   try {
     const raw = localStorage.getItem(VIEW_KEY);
-    if (raw === "studio" || raw === "progress" || raw === "labs") return raw;
+    if (raw && (VIEWS as readonly string[]).includes(raw)) return raw as AppView;
     return "studio";
   } catch {
     return "studio";
@@ -205,12 +206,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (view === "studio" || view === "progress" || view === "labs") {
-      try {
-        localStorage.setItem(VIEW_KEY, view);
-      } catch {
-        // ignore
-      }
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      // ignore
     }
   }, [view]);
 
@@ -326,6 +325,8 @@ export default function App() {
           <div className="h-full overflow-y-auto">
             <ProgressView stills={allProgressStills} />
           </div>
+        ) : view === "insights" ? (
+          <ModelInsightsView projects={projectOptions} selectedProject={activeProjectFilter} />
         ) : (
           <div className="h-full overflow-y-auto">
             <LabsView labs={allLabs} />

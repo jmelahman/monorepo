@@ -1044,6 +1044,7 @@ impl StudioWindow {
             };
             if s.root_stack.visible_child_name().as_deref() == Some("studio") {
                 s.refresh_director_and_inbox();
+                s.refresh_worker_models();
                 let (top_view, active_lab_board) = {
                     let st = s.state.borrow();
                     let active_bid = st
@@ -1168,6 +1169,7 @@ impl StudioWindow {
             }
             TopView::Board => {
                 self.render_tickets_list();
+                self.refresh_worker_models();
             }
         }
     }
@@ -2950,6 +2952,7 @@ impl StudioWindow {
         self.director.terminal.disconnect();
         self.director.shell.disconnect();
         self.reset_staff_tabs();
+        self.reset_worker_models();
         self.disconnect_ticket_terminals();
         self.refresh_all();
     }

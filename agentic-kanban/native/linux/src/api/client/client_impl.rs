@@ -115,6 +115,11 @@ impl ApiClient {
             .await
     }
 
+    pub async fn worker_models(&self, session_id: i64) -> Result<WorkerModels, String> {
+        self.get_json(&format!("/api/sessions/{session_id}/worker-models"))
+            .await
+    }
+
     pub async fn usage(&self) -> Result<UsageResponse, String> {
         self.get_json("/api/usage").await
     }
