@@ -1,5 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, type ProgressStill } from "@/api/client";
+import {
+  clampIndex,
+  COMPARE_MODES,
+  pairDiff,
+  type CompareMode,
+  type DiffStyle,
+  type PairDiff,
+} from "@/components/progressCompare";
 
 export type BoardProgressStill = {
   boardId: number;
@@ -81,6 +89,30 @@ export function visibleStills(
   return stills.filter((item) => !broken.has(stillKey(item)));
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA";
+}
+
+// progressKeyStep maps a keydown to the step it makes in the Progress detail
+// view: Left/Right move the shown version (B in compare mode), and with Shift
+// in compare mode they move A instead. null means the key is not ours.
+export function progressKeyStep(
+  e: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean },
+  comparing: boolean,
+): { target: "a" | "b"; delta: number } | null {
+  if (e.altKey || e.ctrlKey || e.metaKey) return null;
+  const delta = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+  if (delta === 0) return null;
+  if (e.shiftKey && !comparing) return null;
+  return { target: e.shiftKey ? "a" : "b", delta };
+}
+
+const BTN =
+  "h-8 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50";
+
 export function ProgressView({
   stills,
   currentSlug,
@@ -97,6 +129,11 @@ export function ProgressView({
   const groups = useMemo(() => groupByCaption(shown), [shown]);
   const [chosenKey, setChosenKey] = useState<string | null>(null);
   const [selectedVersionIdx, setSelectedVersionIdx] = useState<number | null>(null);
+  const [compareAIdx, setCompareAIdx] = useState<number | null>(null);
+  const [mode, setMode] = useState<CompareMode>("single");
+  const [wipe, setWipe] = useState(50);
+  const [diffStyle, setDiffStyle] = useState<DiffStyle>("abs");
+  const [gain, setGain] = useState(4);
 
   const defaultKey = useMemo(() => {
     if (currentSlug) {
@@ -108,8 +145,37 @@ export function ProgressView({
 
   const activeKey = chosenKey && groups.some((g) => g.key === chosenKey) ? chosenKey : defaultKey;
   const activeGroup = groups.find((g) => g.key === activeKey) ?? null;
+  const items = activeGroup?.items ?? [];
+  // The shown version, which is B in compare mode: the latest by default.
+  const versionIdx =
+    selectedVersionIdx != null && selectedVersionIdx >= 0 && selectedVersionIdx < items.length
+      ? selectedVersionIdx
+      : items.length - 1;
+  // A defaults to the first version.
+  const aIdx =
+    compareAIdx != null && compareAIdx >= 0 && compareAIdx < items.length ? compareAIdx : 0;
+  const comparing = mode !== "single" && items.length > 1;
 
-  if (!activeGroup || activeGroup.items.length === 0) {
+  const selectVersion = (idx: number) => setSelectedVersionIdx(clampIndex(idx, items.length));
+  const selectA = (idx: number) => setCompareAIdx(clampIndex(idx, items.length));
+
+  // Arrow keys step through versions from anywhere on the page except text
+  // fields and the sliders, which handle arrows themselves.
+  const itemCount = items.length;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      const step = progressKeyStep(e, comparing);
+      if (!step) return;
+      e.preventDefault();
+      if (step.target === "a") setCompareAIdx(clampIndex(aIdx + step.delta, itemCount));
+      else setSelectedVersionIdx(clampIndex(versionIdx + step.delta, itemCount));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [comparing, aIdx, versionIdx, itemCount]);
+
+  if (!activeGroup || items.length === 0) {
     return (
       <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
         <div className="w-full max-w-xl space-y-3 font-mono text-[13px] leading-relaxed text-fg-dim">
@@ -130,18 +196,11 @@ export function ProgressView({
     );
   }
 
-  const items = activeGroup.items;
-  const versionIdx =
-    selectedVersionIdx != null && selectedVersionIdx >= 0 && selectedVersionIdx < items.length
-      ? selectedVersionIdx
-      : items.length - 1;
   const chosen = items[versionIdx];
   const chosenName = versionLabel(chosen.still, versionIdx);
   const formattedDate = formatShortDate(chosen.still.added);
-
-  const selectVersion = (idx: number) => {
-    setSelectedVersionIdx(Math.max(0, Math.min(items.length - 1, idx)));
-  };
+  const aItem = items[aIdx];
+  const aName = versionLabel(aItem.still, aIdx);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto bg-bg px-7 py-6">
@@ -155,6 +214,7 @@ export function ProgressView({
             onChange={(e) => {
               setChosenKey(e.target.value);
               setSelectedVersionIdx(null);
+              setCompareAIdx(null);
             }}
             className="ml-auto h-7 cursor-pointer border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg"
           >
@@ -167,21 +227,147 @@ export function ProgressView({
         )}
       </div>
 
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="relative aspect-video min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-bg">
-          <img
-            src={attachmentUrl(chosen.boardId, chosen.still.slug, chosen.still.index)}
-            alt={`${chosen.still.caption} (${chosenName})`}
-            onError={() => markBroken(chosen)}
-            className="h-full w-full object-cover"
-          />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
-            {chosenName}
-          </div>
+      {items.length > 1 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <fieldset aria-label="Compare mode" className="m-0 flex border-0 p-0">
+            {COMPARE_MODES.map(({ mode: m, label }) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={mode === m}
+                onClick={() => setMode(m)}
+                className={`-ml-px h-8 border px-3 font-mono text-[12px] first:ml-0 ${
+                  mode === m
+                    ? "relative z-10 border-fg bg-fg text-bg"
+                    : "border-border-strong bg-surface text-fg-muted hover:text-fg"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </fieldset>
+          {comparing && (
+            <>
+              <VersionPicker label="A" items={items} value={aIdx} onChange={selectA} />
+              <button
+                type="button"
+                aria-label="Swap A and B"
+                title="Swap A and B"
+                onClick={() => {
+                  setCompareAIdx(versionIdx);
+                  setSelectedVersionIdx(aIdx);
+                }}
+                className={BTN}
+              >
+                ⇄
+              </button>
+              <VersionPicker label="B" items={items} value={versionIdx} onChange={selectVersion} />
+            </>
+          )}
+          {comparing && mode === "diff" && (
+            <>
+              <fieldset aria-label="Difference style" className="m-0 flex border-0 p-0">
+                {(
+                  [
+                    ["abs", "Delta"],
+                    ["tint", "Tint over B"],
+                  ] as const
+                ).map(([s, label]) => (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={diffStyle === s}
+                    onClick={() => setDiffStyle(s)}
+                    className={`-ml-px h-8 border px-3 font-mono text-[12px] first:ml-0 ${
+                      diffStyle === s
+                        ? "relative z-10 border-fg text-fg"
+                        : "border-border-strong bg-surface text-fg-muted hover:text-fg"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </fieldset>
+              <label className="flex items-center gap-2 font-mono text-[12px] text-fg-muted">
+                Amplify
+                <input
+                  type="range"
+                  aria-label="Amplify difference"
+                  min={1}
+                  max={16}
+                  step={1}
+                  value={gain}
+                  onChange={(e) => setGain(Number(e.target.value))}
+                  className="h-1 w-28 cursor-pointer [accent-color:var(--color-fg)]"
+                />
+                <span className="w-7 text-fg-dim">×{gain}</span>
+              </label>
+            </>
+          )}
+          {comparing && mode === "wipe" && (
+            <label className="flex items-center gap-2 font-mono text-[12px] text-fg-muted">
+              Wipe
+              <input
+                type="range"
+                aria-label="Wipe position"
+                min={0}
+                max={100}
+                step={1}
+                value={wipe}
+                onChange={(e) => setWipe(Number(e.target.value))}
+                className="h-1 w-32 cursor-pointer [accent-color:var(--color-fg)]"
+              />
+            </label>
+          )}
         </div>
+      )}
+
+      <div className="flex flex-wrap items-start gap-5">
+        {comparing ? (
+          <CompareStage
+            mode={mode}
+            a={aItem}
+            aName={aName}
+            b={chosen}
+            bName={chosenName}
+            wipe={wipe}
+            onWipe={setWipe}
+            diffStyle={diffStyle}
+            gain={gain}
+            onBroken={markBroken}
+          />
+        ) : (
+          <div className="group relative aspect-video min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-bg">
+            <img
+              src={stillUrl(chosen)}
+              alt={`${chosen.still.caption} (${chosenName})`}
+              onError={() => markBroken(chosen)}
+              className="h-full w-full object-contain"
+            />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
+              {chosenName}
+            </div>
+            {items.length > 1 && (
+              <>
+                <StageNav
+                  side="prev"
+                  disabled={versionIdx <= 0}
+                  onClick={() => selectVersion(versionIdx - 1)}
+                />
+                <StageNav
+                  side="next"
+                  disabled={versionIdx + 1 >= items.length}
+                  onClick={() => selectVersion(versionIdx + 1)}
+                />
+              </>
+            )}
+          </div>
+        )}
 
         <div className="ml-auto w-[280px] shrink-0 pt-1">
-          <div className="font-mono text-[13px] text-fg-muted">{chosenName}</div>
+          <div className="font-mono text-[13px] text-fg-muted">
+            {comparing ? `${aName} → ${chosenName}` : chosenName}
+          </div>
           <div className="mt-1 text-[18px] leading-snug text-fg">{chosen.still.title}</div>
           {formattedDate && (
             <div className="mt-2 font-mono text-[12px] text-fg-dim">{formattedDate}</div>
@@ -197,19 +383,26 @@ export function ProgressView({
                 type="button"
                 onClick={() => selectVersion(versionIdx - 1)}
                 disabled={versionIdx <= 0}
-                className="h-7 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50"
+                className={BTN}
               >
-                ← Prev
+                ← {comparing ? "B" : "Prev"}
               </button>
               <button
                 type="button"
                 onClick={() => selectVersion(versionIdx + 1)}
                 disabled={versionIdx + 1 >= items.length}
-                className="h-7 border border-border-strong bg-surface px-3 font-mono text-[12px] text-fg hover:border-fg disabled:cursor-default disabled:opacity-50"
+                className={BTN}
               >
-                Next →
+                {comparing ? "B" : "Next"} →
               </button>
             </div>
+          )}
+          {items.length > 1 && (
+            <p className="mt-3 font-mono text-[11px] leading-relaxed text-fg-dim">
+              {comparing
+                ? "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
+                : "← → step through versions"}
+            </p>
           )}
         </div>
       </div>
@@ -235,37 +428,380 @@ export function ProgressView({
         </div>
       )}
 
-      <div className="grid w-full grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-5">
-        {items.map((item, idx) => {
-          const isCur = idx === versionIdx;
-          const vName = versionLabel(item.still, idx);
-          return (
+      <Filmstrip
+        items={items}
+        current={versionIdx}
+        compareA={comparing ? aIdx : null}
+        onSelect={(idx, shift) => (comparing && shift ? selectA(idx) : selectVersion(idx))}
+        onBroken={markBroken}
+      />
+    </div>
+  );
+}
+
+function stillUrl(item: BoardProgressStill): string {
+  return attachmentUrl(item.boardId, item.still.slug, item.still.index);
+}
+
+function VersionPicker({
+  label,
+  items,
+  value,
+  onChange,
+}: {
+  label: string;
+  items: BoardProgressStill[];
+  value: number;
+  onChange: (idx: number) => void;
+}) {
+  return (
+    <label className="flex items-center gap-1.5 font-mono text-[12px] text-fg-muted">
+      {label}
+      <select
+        aria-label={`Compare ${label}`}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="h-8 cursor-pointer border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg"
+      >
+        {items.map((item, idx) => (
+          <option key={stillKey(item)} value={idx}>
+            {versionLabel(item.still, idx)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+// StageNav is a large click target over one side of the stage.
+function StageNav({
+  side,
+  disabled,
+  onClick,
+}: {
+  side: "prev" | "next";
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  if (disabled) return null;
+  return (
+    <button
+      type="button"
+      aria-label={side === "prev" ? "Previous version" : "Next version"}
+      onClick={onClick}
+      className={`absolute inset-y-0 flex w-1/4 items-center bg-transparent font-mono text-3xl text-fg opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100 ${
+        side === "prev"
+          ? "left-0 justify-start bg-gradient-to-r from-black/50 to-transparent pl-4"
+          : "right-0 justify-end bg-gradient-to-l from-black/50 to-transparent pr-4"
+      }`}
+    >
+      {side === "prev" ? "‹" : "›"}
+    </button>
+  );
+}
+
+function Tag({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span
+      className={`pointer-events-none absolute top-2 bg-black/70 px-2 py-0.5 font-mono text-[12px] text-fg-soft ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function CompareStage({
+  mode,
+  a,
+  aName,
+  b,
+  bName,
+  wipe,
+  onWipe,
+  diffStyle,
+  gain,
+  onBroken,
+}: {
+  mode: CompareMode;
+  a: BoardProgressStill;
+  aName: string;
+  b: BoardProgressStill;
+  bName: string;
+  wipe: number;
+  onWipe: (pct: number) => void;
+  diffStyle: DiffStyle;
+  gain: number;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  const urlA = stillUrl(a);
+  const urlB = stillUrl(b);
+  // A's own aspect ratio sizes the overlay box; B is stretched to it.
+  const [aspect, setAspect] = useState<{ url: string; ratio: number } | null>(null);
+  const ratio = aspect?.url === urlA ? aspect.ratio : 16 / 9;
+  const onALoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setAspect({ url: urlA, ratio: img.naturalWidth / img.naturalHeight });
+    }
+  };
+  const dragging = useRef(false);
+  const wipeFrom = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    onWipe(Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * 1000) / 10);
+  };
+
+  if (mode === "side") {
+    return (
+      <div className="grid min-w-0 max-w-[1200px] flex-1 grid-cols-2 gap-2.5">
+        {(
+          [
+            [a, aName, "A"],
+            [b, bName, "B"],
+          ] as const
+        ).map(([item, name, tag]) => (
+          <div
+            key={tag}
+            className="relative aspect-video min-w-0 overflow-hidden border border-border bg-bg"
+          >
+            <img
+              src={stillUrl(item)}
+              alt={`${item.still.caption} (${tag}: ${name})`}
+              onError={() => onBroken(item)}
+              className="h-full w-full object-contain"
+            />
+            <Tag className="left-2">
+              {tag} · {name}
+            </Tag>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const box =
+    "relative min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-black";
+  if (mode === "wipe") {
+    return (
+      <div
+        data-testid="compare-wipe"
+        className={`${box} cursor-ew-resize touch-none select-none`}
+        style={{ aspectRatio: ratio }}
+        onPointerDown={(e) => {
+          dragging.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          wipeFrom(e);
+        }}
+        onPointerMove={(e) => dragging.current && wipeFrom(e)}
+        onPointerUp={() => (dragging.current = false)}
+        onPointerCancel={() => (dragging.current = false)}
+      >
+        <img
+          src={urlA}
+          alt={`${a.still.caption} (A: ${aName})`}
+          draggable={false}
+          onLoad={onALoad}
+          onError={() => onBroken(a)}
+          className="absolute inset-0 h-full w-full object-fill"
+        />
+        <img
+          src={urlB}
+          alt={`${b.still.caption} (B: ${bName})`}
+          draggable={false}
+          onError={() => onBroken(b)}
+          className="absolute inset-0 h-full w-full object-fill"
+          style={{ clipPath: `inset(0 0 0 ${wipe}%)` }}
+        />
+        <div
+          className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_6px_rgba(0,0,0,0.8)]"
+          style={{ left: `${wipe}%` }}
+        >
+          <div className="absolute top-1/2 left-1/2 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-black/60 font-mono text-[12px] text-white">
+            ⇔
+          </div>
+        </div>
+        <Tag className="left-2">A · {aName}</Tag>
+        <Tag className="right-2">B · {bName}</Tag>
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="compare-diff" className={box} style={{ aspectRatio: ratio }}>
+      {/* Hidden A image just to learn A's aspect ratio for the box. */}
+      <img
+        src={urlA}
+        alt=""
+        aria-hidden
+        onLoad={onALoad}
+        onError={() => onBroken(a)}
+        className="hidden"
+      />
+      {diffStyle === "tint" && (
+        <img
+          src={urlB}
+          alt={`${b.still.caption} (B: ${bName})`}
+          onError={() => onBroken(b)}
+          className="absolute inset-0 h-full w-full object-fill [filter:grayscale(1)_brightness(0.35)]"
+        />
+      )}
+      <DiffCanvas urlA={urlA} urlB={urlB} style={diffStyle} gain={gain} />
+      <Tag className="left-2">
+        |{aName} − {bName}|{diffStyle === "tint" ? " over B" : ""}
+      </Tag>
+    </div>
+  );
+}
+
+type DiffState =
+  | { key: string; status: "loading" }
+  | { key: string; status: "ready"; diff: PairDiff }
+  | { key: string; status: "error"; message: string };
+
+function DiffCanvas({
+  urlA,
+  urlB,
+  style,
+  gain,
+}: {
+  urlA: string;
+  urlB: string;
+  style: DiffStyle;
+  gain: number;
+}) {
+  const key = `${urlA}\n${urlB}`;
+  const [state, setState] = useState<DiffState>({ key, status: "loading" });
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    pairDiff(urlA, urlB).then(
+      (diff) => live && setState({ key, status: "ready", diff }),
+      (err: unknown) => live && setState({ key, status: "error", message: String(err) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [key, urlA, urlB]);
+
+  const ready = state.key === key && state.status === "ready" ? state.diff : null;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !ready) return;
+    canvas.width = ready.width;
+    canvas.height = ready.height;
+    canvas
+      .getContext("2d")
+      ?.putImageData(new ImageData(ready.data, ready.width, ready.height), 0, 0);
+  }, [ready]);
+
+  const current = state.key === key ? state : { key, status: "loading" as const };
+  // Amplifying and tinting are CSS filters on the cached diff, so dragging
+  // the slider never recomputes it. Tint: the grey delta multiplied by a hot
+  // pink, then screened over the dimmed B.
+  return (
+    <>
+      {style === "abs" ? (
+        <canvas
+          ref={canvasRef}
+          aria-label="Difference between A and B"
+          className="absolute inset-0 h-full w-full"
+          style={{ filter: `brightness(${gain})` }}
+        />
+      ) : (
+        <div className="absolute inset-0 [isolation:isolate] mix-blend-screen">
+          <canvas
+            ref={canvasRef}
+            aria-label="Changed pixels tinted over B"
+            className="absolute inset-0 h-full w-full"
+            style={{ filter: `grayscale(1) brightness(${gain * 1.5})` }}
+          />
+          <div className="absolute inset-0 bg-[#ff2bd6] mix-blend-multiply" />
+        </div>
+      )}
+      {current.status !== "ready" && (
+        <div className="absolute inset-0 flex items-center justify-center font-mono text-[13px] text-fg-dim">
+          {current.status === "loading" ? "Computing difference…" : "Difference unavailable"}
+        </div>
+      )}
+      {ready && (
+        <span className="pointer-events-none absolute right-2 bottom-2 bg-black/70 px-2 py-0.5 font-mono text-[12px] text-fg-soft">
+          {(ready.changed * 100).toFixed(1)}% changed · {ready.width}×{ready.height}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Filmstrip({
+  items,
+  current,
+  compareA,
+  onSelect,
+  onBroken,
+}: {
+  items: BoardProgressStill[];
+  current: number;
+  compareA: number | null;
+  onSelect: (idx: number, shift: boolean) => void;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  const currentRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    currentRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [current]);
+  return (
+    <ul
+      aria-label="Filmstrip"
+      className="m-0 flex w-full list-none gap-2.5 overflow-x-auto p-0 pb-2 [scrollbar-width:thin]"
+    >
+      {items.map((item, idx) => {
+        const isCur = idx === current;
+        const isA = compareA === idx;
+        const vName = versionLabel(item.still, idx);
+        return (
+          <li key={stillKey(item)} className="shrink-0">
             <button
-              key={stillKey(item)}
+              ref={isCur ? currentRef : undefined}
               type="button"
-              onClick={() => selectVersion(idx)}
+              onClick={(e) => onSelect(idx, e.shiftKey)}
               title={`${vName} — ${item.still.title}`}
               aria-current={isCur ? "true" : undefined}
-              className={`border bg-transparent p-0 text-left ${
+              className={`relative w-44 border bg-transparent p-0 text-left ${
                 isCur
                   ? "border-fg text-fg"
-                  : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
+                  : isA
+                    ? "border-fg-muted text-fg"
+                    : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
               }`}
             >
               <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
                 <img
-                  src={attachmentUrl(item.boardId, item.still.slug, item.still.index)}
+                  src={stillUrl(item)}
                   alt={`${item.still.caption} (${vName})`}
                   loading="lazy"
-                  onError={() => markBroken(item)}
-                  className="h-full w-full object-cover"
+                  onError={() => onBroken(item)}
+                  className="h-full w-full object-contain"
                 />
               </div>
-              <div className="truncate px-2 py-1.5 font-mono text-[12px]">{vName}</div>
+              <div className="flex items-center gap-1.5 px-2 py-1.5 font-mono text-[12px]">
+                <span className="min-w-0 flex-1 truncate">{vName}</span>
+                <span className="text-fg-dim">{idx + 1}</span>
+              </div>
+              {(isA || (compareA != null && isCur)) && (
+                <span className="absolute top-1 left-1 flex gap-1">
+                  {isA && (
+                    <span className="bg-fg-muted px-1.5 font-mono text-[11px] text-bg">A</span>
+                  )}
+                  {compareA != null && isCur && (
+                    <span className="bg-fg px-1.5 font-mono text-[11px] text-bg">B</span>
+                  )}
+                </span>
+              )}
             </button>
-          );
-        })}
-      </div>
-    </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

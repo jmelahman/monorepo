@@ -1,0 +1,48 @@
+import { describe, expect, test } from "bun:test";
+import { progressKeyStep } from "@/components/ProgressView";
+import { absDiff, clampIndex, DIFF_MAX_PIXELS, diffSize } from "@/components/progressCompare";
+
+function key(
+  k: string,
+  mods: Partial<Record<"shiftKey" | "altKey" | "ctrlKey" | "metaKey", boolean>> = {},
+) {
+  return { key: k, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...mods };
+}
+
+describe("Progress compare", () => {
+  test("diffSize keeps small stills and downscales 4K to the pixel budget", () => {
+    expect(diffSize(1280, 720)).toEqual({ width: 1280, height: 720 });
+    const k4 = diffSize(3840, 2160);
+    expect(k4.width * k4.height).toBeLessThanOrEqual(DIFF_MAX_PIXELS);
+    expect(k4.width / k4.height).toBeCloseTo(16 / 9, 2);
+    expect(diffSize(0, 0)).toEqual({ width: 1, height: 1 });
+  });
+
+  test("absDiff writes per-channel deltas and counts changed pixels", () => {
+    const a = new Uint8ClampedArray([10, 20, 30, 255, 100, 100, 100, 255]);
+    const b = new Uint8ClampedArray([12, 18, 30, 0, 200, 50, 100, 255]);
+    const out = new Uint8ClampedArray(8);
+    const changed = absDiff(a, b, out, 16);
+    expect([...out]).toEqual([2, 2, 0, 255, 100, 50, 0, 255]);
+    expect(changed).toBe(0.5);
+    expect(absDiff(a, a, out)).toBe(0);
+  });
+
+  test("clampIndex keeps an index inside the list", () => {
+    expect(clampIndex(-1, 3)).toBe(0);
+    expect(clampIndex(5, 3)).toBe(2);
+    expect(clampIndex(1, 0)).toBe(0);
+  });
+
+  test("arrow keys move B, Shift+arrows move A only while comparing", () => {
+    expect(progressKeyStep(key("ArrowLeft"), false)).toEqual({ target: "b", delta: -1 });
+    expect(progressKeyStep(key("ArrowRight"), true)).toEqual({ target: "b", delta: 1 });
+    expect(progressKeyStep(key("ArrowRight", { shiftKey: true }), true)).toEqual({
+      target: "a",
+      delta: 1,
+    });
+    expect(progressKeyStep(key("ArrowRight", { shiftKey: true }), false)).toBeNull();
+    expect(progressKeyStep(key("ArrowLeft", { ctrlKey: true }), true)).toBeNull();
+    expect(progressKeyStep(key("a"), true)).toBeNull();
+  });
+});
