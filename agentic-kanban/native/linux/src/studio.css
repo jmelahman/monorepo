@@ -873,6 +873,10 @@ button:focus-visible {
   color: #ffffff;
 }
 
+.modal-title-icon {
+  color: #a1a1aa;
+}
+
 /* Popover menus (driver chip, right-click terminal menu, dropdown list) */
 popover > contents {
   background-color: #0e0e0e;

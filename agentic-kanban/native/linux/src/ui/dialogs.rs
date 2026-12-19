@@ -1,5 +1,5 @@
 use crate::config::{SUGGESTED_LOCAL_URL, SUGGESTED_TAILNET_URL};
-use crate::ui::widgets::{set_active, underline_tabs};
+use crate::ui::widgets::{set_active, underline_tabs, CLOSE_ICON, SETTINGS_ICON};
 use gtk4::prelude::*;
 use std::cell::Cell;
 
@@ -405,9 +405,17 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .css_classes(["modal-panel"])
         .build();
 
+    // The header carries the top bar's gear beside the title and the ticket
+    // pane's window-style close icon.
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(12)
+        .spacing(8)
+        .build();
+    let title_icon = gtk4::Image::builder()
+        .icon_name(SETTINGS_ICON)
+        .pixel_size(18)
+        .css_classes(["modal-title-icon"])
+        .valign(gtk4::Align::Center)
         .build();
     let title = gtk4::Label::builder()
         .label("Settings")
@@ -416,9 +424,13 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .hexpand(true)
         .build();
     let close_btn = gtk4::Button::builder()
-        .label("Close")
-        .css_classes(["studio-btn-quiet"])
+        .child(&gtk4::Image::from_icon_name(CLOSE_ICON))
+        .css_classes(["studio-btn-quiet", "studio-btn-icon"])
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Close (Esc)")
         .build();
+    close_btn.update_property(&[gtk4::accessible::Property::Label("Close")]);
+    hdr.append(&title_icon);
     hdr.append(&title);
     hdr.append(&close_btn);
 
