@@ -68,10 +68,6 @@ func (s Score) Tag() string {
 	return fmt.Sprintf("[triage depth=%s %.2f · urgency %.2f]", s.Depth, s.DepthProb, s.Urgency)
 }
 
-func (s Score) Note() string {
-	return fmt.Sprintf("Triage: depth=%s %.2f, urgency=%.2f (source: %s)", s.Depth, s.DepthProb, s.Urgency, s.Source)
-}
-
 // ExtractReviewDepth reads the chosen review depth and its probability from a
 // validated decision-model result.
 func ExtractReviewDepth(res systemone.Result) (string, float64, bool) {

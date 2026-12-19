@@ -2,14 +2,11 @@ package api
 
 import (
 	"context"
-	"errors"
 	"log"
 	"strings"
-	"time"
 
-	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/director"
-	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/triage"
 )
 
@@ -28,26 +25,25 @@ func (h *handlers) notifyWorker(ctx context.Context, boardID int64, n director.W
 }
 
 // triageWorkerNotice scores a finished worker notice through the optional
-// decision-model seam. It prefixes the notice with a compact triage tag,
-// records one ticket note, and reports its urgency as the notice's attention
-// score. Anything missing or failing fails open: the notice is returned
-// unchanged, unscored, and no note is written.
+// decision-model seam. It prefixes the notice with a compact triage tag and
+// reports its urgency as the notice's attention score; the call itself is
+// recorded in decision_calls (see systemone.Recorder). Anything missing or
+// failing fails open: the notice is returned unchanged and unscored.
 func (h *handlers) triageWorkerNotice(ctx context.Context, boardID int64, n director.WorkerNotice) (director.WorkerNotice, float64, bool) {
 	if h == nil || h.triage == nil || !strings.HasPrefix(n.State, "finished") {
 		return n, 0, false
 	}
-	score, ok := h.scoreFinishedWork(ctx, n)
+	trace := &systemone.Trace{BoardID: boardID, Subject: n.Slug}
+	score, ok := h.scoreFinishedWork(systemone.WithTrace(ctx, trace), trace, n)
 	if !ok || ctx.Err() != nil {
 		return n, 0, false
 	}
+	trace.Applied()
 	n.Tag = score.Tag()
-	noteCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	h.addTriageNote(noteCtx, boardID, n.Slug, score.Note())
 	return n, score.Urgency, true
 }
 
-func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotice) (triage.Score, bool) {
+func (h *handlers) scoreFinishedWork(ctx context.Context, trace *systemone.Trace, n director.WorkerNotice) (triage.Score, bool) {
 	if h.store == nil || n.SessionID == 0 {
 		return triage.Score{}, false
 	}
@@ -74,6 +70,7 @@ func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotic
 		log.Printf("triage: decision backend source %q is not kev or clef, leaving notice unchanged", source)
 		return triage.Score{}, false
 	}
+	trace.BoardID, trace.Subject = ticket.BoardID, ticket.Slug
 	state := triage.RenderState(ctx, triage.StateInput{
 		Board: b, Session: sess, Ticket: ticket, Sessions: h.sessions,
 		State: n.State, Summary: n.Summary,
@@ -94,36 +91,4 @@ func (h *handlers) scoreFinishedWork(ctx context.Context, n director.WorkerNotic
 		return triage.Score{}, false
 	}
 	return triage.Score{Depth: depth, DepthProb: depthProb, Urgency: urgency, Source: source}, true
-}
-
-// addTriageNote records the advisory score on the ticket's board file. It is
-// best-effort: a missing board file or write failure only logs, never blocks
-// the director notice.
-func (h *handlers) addTriageNote(ctx context.Context, boardID int64, slug, text string) {
-	if strings.TrimSpace(text) == "" || strings.TrimSpace(slug) == "" {
-		return
-	}
-	b, err := h.store.GetBoard(ctx, boardID)
-	if err != nil {
-		log.Printf("triage: note %s: get board %d: %v", slug, boardID, err)
-		return
-	}
-	root := filesync.Root(b)
-	if root == "" {
-		return
-	}
-	fs, err := board.Open(root)
-	if err != nil {
-		log.Printf("triage: note %s: open board files: %v", slug, err)
-		return
-	}
-	if _, err := fs.AddNote(slug, board.Note{Author: "triage", Text: text}); err != nil {
-		if !errors.Is(err, board.ErrNotFound) {
-			log.Printf("triage: note %s: %v", slug, err)
-		}
-		return
-	}
-	if h.kick != nil {
-		h.kick(boardID)
-	}
 }

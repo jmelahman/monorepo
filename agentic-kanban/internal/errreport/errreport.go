@@ -120,7 +120,7 @@ func New(store *db.Store, cfg Config) *Reporter {
 		if err != nil {
 			log.Printf("errreport: decision pre-triage disabled: %v", err)
 		} else {
-			r.decision = decision
+			r.decision = systemone.Record(decision, systemone.SiteErrorPreTriage, store)
 		}
 	}
 	return r
@@ -153,6 +153,7 @@ func (r *Reporter) SetDecisionModel(m systemone.Asker) {
 	if r == nil {
 		return
 	}
+	m = systemone.Record(m, systemone.SiteErrorPreTriage, r.store)
 	r.notifyMu.Lock()
 	r.decision = m
 	r.notifyMu.Unlock()

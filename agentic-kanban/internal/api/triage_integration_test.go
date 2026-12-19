@@ -40,6 +40,9 @@ func commitFilesOn(t *testing.T, repoPath, branch string, files map[string]strin
 	mustGit(t, repoPath, "worktree", "remove", "--force", wt)
 }
 
+// triageNotes returns the ticket's notes by the "triage" author. Triage
+// records its call in decision_calls instead of a ticket note, so tests pin
+// that there are none.
 func triageNotes(t *testing.T, a *autoBoard) []board.Note {
 	t.Helper()
 	ft, err := a.fs.Get(a.tk.Slug)
@@ -55,7 +58,23 @@ func triageNotes(t *testing.T, a *autoBoard) []board.Note {
 	return out
 }
 
-func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
+// decisionCalls returns every recorded decision-model call at site.
+func decisionCalls(t *testing.T, store *db.Store, site string) []db.DecisionCall {
+	t.Helper()
+	all, err := store.ListDecisionCalls(t.Context(), time.Unix(0, 0), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []db.DecisionCall
+	for _, c := range all {
+		if c.CallSite == site {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestFinishedWorkTriageAnnotatesNoticeAndRecordsCall(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
 	decision := &systemonetest.TriageDecision{
 		Choice:            "full read",
@@ -80,11 +99,20 @@ func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 		t.Fatalf("director notice = %q, want prefix %q with detail", notice, prefix)
 	}
 
-	waitFor(t, 2*time.Second, "triage ticket note", func() bool { return len(triageNotes(t, a)) == 1 })
-	note := triageNotes(t, a)[0]
-	wantNote := "Triage: depth=full 0.91, urgency=0.35 (source: kev)"
-	if note.Text != wantNote {
-		t.Fatalf("triage note = %q, want %q", note.Text, wantNote)
+	waitFor(t, 2*time.Second, "applied triage call row", func() bool {
+		rows := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)
+		return len(rows) == 1 && rows[0].Applied
+	})
+	row := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)[0]
+	if row.BoardID != a.board.ID || row.Subject != a.tk.Slug || row.Backend != "kev" || row.Error != "" {
+		t.Fatalf("triage call row = %+v", row)
+	}
+	ans := systemone.ParseAnswer(row.Answer)
+	if ans["review_depth"].Choice != "full read" || ans["attention_urgency"].Noul == nil || *ans["attention_urgency"].Noul != 0.35 {
+		t.Fatalf("triage call answer = %s", row.Answer)
+	}
+	if notes := triageNotes(t, a); len(notes) != 0 {
+		t.Fatalf("triage wrote ticket notes: %+v", notes)
 	}
 
 	calls := decision.Calls()
@@ -304,9 +332,12 @@ func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 	if !strings.HasPrefix(notice, prefix) {
 		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
 	}
-	waitFor(t, 2*time.Second, "plain triage note", func() bool { return len(triageNotes(t, a)) == 1 })
-	if got := triageNotes(t, a)[0].Text; got != "Triage: depth=full+checks 0.83, urgency=0.72 (source: kev)" {
-		t.Fatalf("triage note = %q", got)
+	waitFor(t, 2*time.Second, "plain triage call row", func() bool {
+		rows := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)
+		return len(rows) == 1 && rows[0].Applied
+	})
+	if notes := triageNotes(t, a); len(notes) != 0 {
+		t.Fatalf("triage wrote ticket notes: %+v", notes)
 	}
 	calls := decision.Calls()
 	if len(calls) != 1 {
@@ -352,6 +383,12 @@ func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
 	}
 	if calls := decision.Calls(); len(calls) != 1 {
 		t.Fatalf("decision calls = %d, want 1", len(calls))
+	}
+	waitFor(t, 2*time.Second, "timeout error row", func() bool {
+		return len(decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)) == 1
+	})
+	if row := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)[0]; row.Error == "" || row.Applied || row.Answer != "" {
+		t.Fatalf("timed-out triage row = %+v, want an unapplied error row", row)
 	}
 }
 

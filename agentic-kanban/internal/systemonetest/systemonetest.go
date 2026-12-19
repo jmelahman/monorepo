@@ -19,14 +19,24 @@ type Call struct {
 
 // Decision is a scriptable systemone.Asker. WakeProbability is returned for
 // the "wake the SRE agent" choice option; Err, when set, fails every Ask.
-// Score, when set, overrides the probability per request state.
+// Score, when set, overrides the probability per request state. SourceName
+// is the backend it reports (default "kev").
 type Decision struct {
 	WakeProbability float64
 	Err             error
 	Score           func(state string) float64
+	SourceName      string
 
 	mu    sync.Mutex
 	calls []Call
+}
+
+// Source names the backend, so finished-work triage accepts it.
+func (d *Decision) Source() string {
+	if d.SourceName != "" {
+		return d.SourceName
+	}
+	return "kev"
 }
 
 // Ask records the request and returns the configured wake probability.

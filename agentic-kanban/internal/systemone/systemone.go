@@ -413,6 +413,9 @@ type Clef struct {
 // Source names the configured backend for call-site notes.
 func (c *Clef) Source() string { return "clef" }
 
+// Model names the hosted model (clef or clef-flash) for recorded calls.
+func (c *Clef) Model() string { return c.model }
+
 // NewClef returns a clef driver for accountID. An empty model defaults to
 // "clef".
 func NewClef(accountID, model string) *Clef {

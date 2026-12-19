@@ -264,7 +264,7 @@ func New(cfg Config) *Director {
 		io = cfg.Sessions
 	}
 	notices := newNoticeQueue(io)
-	notices.decision = cfg.Decision
+	notices.decision = systemone.Record(cfg.Decision, systemone.SiteNoticeAttention, cfg.Store)
 	d := &Director{
 		cfg:      cfg,
 		codex:    make(map[int64]*codexStart),

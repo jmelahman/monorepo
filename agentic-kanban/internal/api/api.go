@@ -99,7 +99,7 @@ func NewMux(d Deps) http.Handler {
 		reporter:    d.Reporter,
 		jobs:        d.Jobs,
 		director:    d.Director,
-		triage:      d.Triage,
+		triage:      systemone.Record(d.Triage, systemone.SiteFinishedTriage, d.Store),
 		deployCfg:   d.Deploy,
 		feed:        activity.New(),
 		kick:        d.Kick,

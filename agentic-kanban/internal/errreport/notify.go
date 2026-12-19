@@ -263,7 +263,10 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), decisionScoreTimeout)
 	defer cancel()
-	res, err := decision.Ask(ctx, formatDecisionState(it), []systemone.Question{{
+	r.mu.Lock()
+	trace := &systemone.Trace{BoardID: r.boardID, Subject: it.slug}
+	r.mu.Unlock()
+	res, err := decision.Ask(systemone.WithTrace(ctx, trace), formatDecisionState(it), []systemone.Question{{
 		ID:           "triage",
 		Type:         systemone.KindChoice,
 		Instructions: "An automated error triager decides whether an SRE agent should be woken now.",
@@ -286,6 +289,7 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 		log.Printf("errreport: missing or invalid wake probability, alerting anyway")
 		return true
 	}
+	trace.Applied()
 	return p >= threshold
 }
 

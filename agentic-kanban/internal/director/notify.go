@@ -312,6 +312,7 @@ func attentionQuestions() []systemone.Question {
 
 func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, item *queuedNotice, n WorkerNotice, triage NoticeTriage) {
 	defer func() { <-q.slots }()
+	applied := false
 	if ctx.Err() != nil {
 		return
 	}
@@ -331,12 +332,18 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 	}
 	line := FormatNotice(n)
 	if score < 0 && q.decision != nil && ctx.Err() == nil {
-		res, err := q.decision.Ask(ctx, renderNoticeState(n, line), attentionQuestions())
+		trace := noticeTrace(q, tq, item, n)
+		res, err := q.decision.Ask(systemone.WithTrace(ctx, trace), renderNoticeState(n, line), attentionQuestions())
 		if err != nil {
 			log.Printf("director: notice attention score failed for session %d (%s), using arrival order: %v", n.SessionID, n.Slug, err)
 		} else if ans, ok := res["attention"]; ok && ans.Type == systemone.KindNoul && ans.Noul >= 0 && ans.Noul <= 1 {
 			score = ans.Noul
 			line = fmt.Sprintf("[attention %.2f] %s", score, line)
+			defer func() {
+				if applied {
+					trace.Applied()
+				}
+			}()
 		}
 	}
 	q.mu.Lock()
@@ -346,8 +353,26 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 		return
 	}
 	item.line, item.score = line, score
+	applied = true
 	item.stopScoring()
 	tq.signal()
+}
+
+// noticeTrace identifies a notice-attention call for decision_calls: the
+// board (for a director target), the ticket slug, and the target queue's
+// depth at scoring time.
+func noticeTrace(q *noticeQueue, tq *targetNoticeQueue, item *queuedNotice, n WorkerNotice) *systemone.Trace {
+	q.mu.Lock()
+	depth := len(tq.items)
+	q.mu.Unlock()
+	t := &systemone.Trace{Subject: n.Slug, QueueDepth: &depth}
+	if item.ptyID < 0 {
+		t.BoardID = -item.ptyID
+	}
+	if t.Subject == "" {
+		t.Subject = fmt.Sprintf("session %d", n.SessionID)
+	}
+	return t
 }
 
 // renderNoticeState builds the compact state sent to the decision model for
