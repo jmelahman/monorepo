@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, attachmentUrl, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { TrashIcon } from "@/icons";
+import { readProgressZoom, writeProgressZoom } from "@/storage";
 import { useToast } from "@/toast";
 import { ConfirmModal } from "@/components/Modal";
 import {
@@ -129,6 +130,32 @@ export function indexAfterDelete(
   return Math.max(0, Math.min(idx, length - 1));
 }
 
+// Thumbnail zoom, like a file browser's: a handful of steps from compact
+// to large, shared by the camera sidebar, the grid and the filmstrip.
+export const THUMB_ZOOM_STEPS = 5;
+export const DEFAULT_THUMB_ZOOM = 1;
+const SIDEBAR_THUMB_W = [48, 64, 96, 144, 208];
+const FILM_THUMB_W = [128, 176, 224, 288, 352];
+const GRID_CARD_MIN = [300, 420, 520, 640, 780];
+// From this step the sidebar puts each thumbnail above its text.
+const SIDEBAR_STACK_ZOOM = 3;
+
+export function clampZoom(step: number): number {
+  if (!Number.isFinite(step)) return DEFAULT_THUMB_ZOOM;
+  return Math.max(0, Math.min(THUMB_ZOOM_STEPS - 1, Math.round(step)));
+}
+
+// zoomKeyStep maps + (or =) and - to a zoom step; anything else, or any
+// modifier but the Shift that types +, is 0.
+export function zoomKeyStep(
+  e: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey">,
+): number {
+  if (e.altKey || e.ctrlKey || e.metaKey) return 0;
+  if (e.key === "+" || e.key === "=") return 1;
+  if (e.key === "-" || e.key === "_") return -1;
+  return 0;
+}
+
 // isBackKey reports whether a key leaves one camera for every camera:
 // Escape or Backspace with no modifier.
 export function isBackKey(
@@ -179,6 +206,47 @@ export function ProgressView({
   const [diffStyle, setDiffStyle] = useState<DiffStyle>("abs");
   const [gain, setGain] = useState(4);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [zoom, setZoomState] = useState(() => clampZoom(readProgressZoom() ?? DEFAULT_THUMB_ZOOM));
+  const zoomBy = (delta: number) =>
+    setZoomState((z) => {
+      const next = clampZoom(z + delta);
+      if (next !== z) writeProgressZoom(next);
+      return next;
+    });
+  const setZoom = (step: number) => zoomBy(step - zoom);
+
+  // Ctrl+scroll anywhere in the view, and + / - from the keyboard, zoom
+  // the thumbnails. The wheel listener isn't passive, so Ctrl+scroll
+  // doesn't zoom the page as well.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const hasGroups = groups.length > 0;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    let acc = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      acc += e.deltaY;
+      if (Math.abs(acc) < 40) return;
+      zoomBy(acc < 0 ? 1 : -1);
+      acc = 0;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
+      const d = zoomKeyStep(e);
+      if (!d) return;
+      e.preventDefault();
+      zoomBy(d);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("keydown", onKey);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [hasGroups]);
   const qc = useQueryClient();
   const { push } = useToast();
   const deleteMut = useMutation({
@@ -287,12 +355,14 @@ export function ProgressView({
   const aName = aItem ? versionLabel(aItem.still, aIdx) : "";
 
   return (
-    <div className="flex h-full min-h-0 bg-bg">
+    <div ref={rootRef} className="flex h-full min-h-0 bg-bg">
       <CameraSidebar
         groups={groups}
         activeKey={activeGroup?.key ?? null}
         onOpen={openCamera}
         onBroken={markBroken}
+        zoom={zoom}
+        onZoom={setZoom}
       />
       {activeGroup ? (
         <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-7 py-6">
@@ -529,6 +599,7 @@ export function ProgressView({
             onSelect={(idx, shift) => (comparing && shift ? selectA(idx) : selectVersion(idx))}
             onDelete={askDelete}
             onBroken={markBroken}
+            zoom={zoom}
           />
         </div>
       ) : (
@@ -537,6 +608,7 @@ export function ProgressView({
           lastKey={lastCamera?.key ?? null}
           onOpen={openCamera}
           onBroken={markBroken}
+          zoom={zoom}
         />
       )}
 
@@ -594,12 +666,32 @@ function CameraSidebar({
   activeKey,
   onOpen,
   onBroken,
+  zoom,
+  onZoom,
 }: {
   groups: CaptionGroup[];
   activeKey: string | null;
   onOpen: (key: string | null) => void;
   onBroken: (item: BoardProgressStill) => void;
+  zoom: number;
+  onZoom: (step: number) => void;
 }) {
+  // Zooming changes every row's height: keep the list at the same point
+  // of its length, so the rows in view stay in view.
+  const listRef = useRef<HTMLUListElement>(null);
+  const scrollRatio = useRef(0);
+  const onScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    scrollRatio.current = max > 0 ? el.scrollTop / max : 0;
+  };
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = scrollRatio.current * (el.scrollHeight - el.clientHeight);
+  }, [zoom]);
+  const thumbW = SIDEBAR_THUMB_W[zoom] ?? 64;
+  const stacked = zoom >= SIDEBAR_STACK_ZOOM;
   return (
     <nav
       aria-label="Cameras"
@@ -609,6 +701,8 @@ function CameraSidebar({
         Cameras
       </div>
       <ul
+        ref={listRef}
+        onScroll={onScroll}
         aria-label="Camera list"
         className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 py-2 [scrollbar-width:thin]"
       >
@@ -619,6 +713,8 @@ function CameraSidebar({
             title="All cameras"
             count={plural(groups.length, "camera", "cameras")}
             tile={<span className="text-[18px] text-fg-muted">▦</span>}
+            thumbW={thumbW}
+            stacked={stacked}
           />
         </li>
         {groups.map((g) => {
@@ -630,6 +726,8 @@ function CameraSidebar({
                 onClick={() => onOpen(g.key)}
                 title={g.label}
                 count={plural(g.items.length, "version", "versions")}
+                thumbW={thumbW}
+                stacked={stacked}
                 tile={
                   latest && (
                     <img
@@ -646,6 +744,39 @@ function CameraSidebar({
           );
         })}
       </ul>
+      <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2.5">
+        <button
+          type="button"
+          aria-label="Smaller thumbnails"
+          title="Smaller thumbnails (−)"
+          disabled={zoom <= 0}
+          onClick={() => onZoom(zoom - 1)}
+          className="h-6 w-6 shrink-0 border border-border-strong bg-surface font-mono text-[13px] leading-none text-fg-muted hover:text-fg disabled:opacity-40"
+        >
+          −
+        </button>
+        <input
+          type="range"
+          aria-label="Thumbnail size"
+          title="Thumbnail size (Ctrl+scroll, + / −)"
+          min={0}
+          max={THUMB_ZOOM_STEPS - 1}
+          step={1}
+          value={zoom}
+          onChange={(e) => onZoom(Number(e.target.value))}
+          className="h-1 min-w-0 flex-1 cursor-pointer [accent-color:var(--color-fg)]"
+        />
+        <button
+          type="button"
+          aria-label="Larger thumbnails"
+          title="Larger thumbnails (+)"
+          disabled={zoom >= THUMB_ZOOM_STEPS - 1}
+          onClick={() => onZoom(zoom + 1)}
+          className="h-6 w-6 shrink-0 border border-border-strong bg-surface font-mono text-[13px] leading-none text-fg-muted hover:text-fg disabled:opacity-40"
+        >
+          +
+        </button>
+      </div>
     </nav>
   );
 }
@@ -656,28 +787,37 @@ function SidebarRow({
   title,
   count,
   tile,
+  thumbW,
+  stacked,
 }: {
   selected: boolean;
   onClick: () => void;
   title: string;
   count: string;
   tile: React.ReactNode;
+  thumbW: number;
+  stacked: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-current={selected ? "true" : undefined}
-      className={`flex w-full items-center gap-2.5 border-l-2 px-3 py-2 text-left ${
+      className={`flex w-full gap-2.5 border-l-2 px-3 py-2 text-left ${
+        stacked ? "flex-col items-start" : "items-center"
+      } ${
         selected
           ? "border-fg bg-surface text-fg"
           : "border-transparent text-fg-muted hover:bg-surface hover:text-fg"
       }`}
     >
-      <span className="flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden border border-border bg-[#0a0a0a]">
+      <span
+        style={{ width: thumbW }}
+        className="flex aspect-video max-w-full shrink-0 items-center justify-center overflow-hidden border border-border bg-[#0a0a0a]"
+      >
         {tile}
       </span>
-      <span className="min-w-0 flex-1">
+      <span className="w-full min-w-0 flex-1">
         <span className="block truncate text-[14px]">{title}</span>
         <span className="block font-mono text-[11px] text-fg-dim">{count}</span>
       </span>
@@ -692,11 +832,13 @@ function CameraGrid({
   lastKey,
   onOpen,
   onBroken,
+  zoom,
 }: {
   groups: CaptionGroup[];
   lastKey: string | null;
   onOpen: (key: string) => void;
   onBroken: (item: BoardProgressStill) => void;
+  zoom: number;
 }) {
   const lastRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -712,7 +854,12 @@ function CameraGrid({
           {plural(groups.length, "camera", "cameras")}
         </span>
       </div>
-      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(420px,1fr))] gap-4 p-0">
+      <ul
+        className="m-0 grid list-none gap-4 p-0"
+        style={{
+          gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${GRID_CARD_MIN[zoom] ?? 420}px), 1fr))`,
+        }}
+      >
         {groups.map((g) => {
           const first = g.items[0];
           const latest = g.items[g.items.length - 1];
@@ -1070,6 +1217,7 @@ function Filmstrip({
   onSelect,
   onDelete,
   onBroken,
+  zoom,
 }: {
   items: BoardProgressStill[];
   current: number;
@@ -1077,6 +1225,7 @@ function Filmstrip({
   onSelect: (idx: number, shift: boolean) => void;
   onDelete: (idx: number) => void;
   onBroken: (item: BoardProgressStill) => void;
+  zoom: number;
 }) {
   const currentRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -1099,7 +1248,8 @@ function Filmstrip({
               onClick={(e) => onSelect(idx, e.shiftKey)}
               title={`${vName} — ${item.still.title}`}
               aria-current={isCur ? "true" : undefined}
-              className={`relative w-44 border bg-transparent p-0 text-left ${
+              style={{ width: FILM_THUMB_W[zoom] ?? 176 }}
+              className={`relative border bg-transparent p-0 text-left ${
                 isCur
                   ? "border-fg text-fg"
                   : isA

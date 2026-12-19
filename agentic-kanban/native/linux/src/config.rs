@@ -24,6 +24,10 @@ pub struct AppConfig {
     /// across launches after the user drags its divider.
     #[serde(default)]
     pub ticket_sidebar_width: Option<i32>,
+    /// Zoom step of the Progress thumbnails (sidebar and filmstrip), from
+    /// 0 (compact) up; unset is the default size.
+    #[serde(default)]
+    pub progress_thumb_zoom: Option<u8>,
 }
 
 impl AppConfig {
@@ -122,6 +126,7 @@ mod tests {
             accent: Accent::Red,
             director_height: Some(280),
             ticket_sidebar_width: Some(520),
+            progress_thumb_zoom: Some(3),
         };
         cfg.save_to(&path).expect("save config");
         let loaded = AppConfig::load_from(&path);
@@ -130,6 +135,7 @@ mod tests {
         // Existing configs without `accent` default to sky blue.
         let minimal: AppConfig = toml::from_str("director_height = 240\n").unwrap();
         assert_eq!(minimal.accent, Accent::Sky);
+        assert_eq!(minimal.progress_thumb_zoom, None);
 
         let _ = fs::remove_dir_all(&dir);
     }

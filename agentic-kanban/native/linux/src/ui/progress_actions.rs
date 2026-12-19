@@ -2,7 +2,10 @@ use crate::api::attachment_path;
 use crate::protocol::project_boards_for;
 use crate::ui::progress::group_stills_by_caption;
 use crate::ui::progress::BoardProgressStill;
-use crate::ui::progress::{index_after_delete, version_label, PendingDelete};
+use crate::ui::progress::{
+    clamp_thumb_zoom, index_after_delete, version_label, zoom_key_step, PendingDelete, ZoomKey,
+    DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
+};
 use crate::ui::progress_compare::{self, CompareMode, ComparePair, DiffStyle};
 use crate::ui::{ImageCacheEntry, StudioWindow, TopView, IMAGE_MISSING};
 use gtk4::prelude::*;
@@ -266,6 +269,7 @@ impl StudioWindow {
     /// targets and Left/Right keys.
     pub(super) fn wire_progress_compare(self: &Rc<Self>) {
         let p = &self.progress;
+        self.wire_progress_zoom();
         {
             let weak = Rc::downgrade(self);
             p.back_btn.connect_clicked(move |_| {
@@ -479,6 +483,87 @@ impl StudioWindow {
                 Some((CompareTarget::B, d)) => s.step_progress_version(d),
                 None => return glib::Propagation::Proceed,
             }
+            glib::Propagation::Stop
+        });
+        self.window.add_controller(keys);
+    }
+
+    /// The sidebar's zoom slider and buttons, Ctrl+scroll over the page,
+    /// and Ctrl+plus / minus / 0 from the keyboard.
+    fn wire_progress_zoom(self: &Rc<Self>) {
+        let p = &self.progress;
+        let saved = self.state.borrow().config.progress_thumb_zoom;
+        let start = clamp_thumb_zoom(i32::from(saved.unwrap_or(DEFAULT_THUMB_ZOOM)));
+        p.zoom.set(start);
+        p.updating_zoom.set(true);
+        p.zoom_scale.set_value(f64::from(start));
+        p.updating_zoom.set(false);
+        p.zoom_out_btn.set_sensitive(start > 0);
+        p.zoom_in_btn.set_sensitive(start + 1 < THUMB_ZOOM_STEPS);
+
+        let weak = Rc::downgrade(self);
+        p.zoom_scale.connect_value_changed(move |scale| {
+            let Some(s) = weak.upgrade() else { return };
+            if !s.progress.updating_zoom.get() {
+                s.set_progress_zoom(scale.value().round() as i32);
+            }
+        });
+        for (btn, delta) in [(&p.zoom_out_btn, -1), (&p.zoom_in_btn, 1)] {
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.set_progress_zoom(i32::from(s.progress.zoom.get()) + delta);
+                }
+            });
+        }
+
+        // Ctrl+scroll anywhere on the page, before the lists scroll.
+        let wheel = gtk4::EventControllerScroll::new(
+            gtk4::EventControllerScrollFlags::VERTICAL | gtk4::EventControllerScrollFlags::DISCRETE,
+        );
+        wheel.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        wheel.connect_scroll(move |ctl, _, dy| {
+            let Some(s) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if !ctl
+                .current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+                || dy == 0.0
+            {
+                return glib::Propagation::Proceed;
+            }
+            let delta = if dy < 0.0 { 1 } else { -1 };
+            s.set_progress_zoom(i32::from(s.progress.zoom.get()) + delta);
+            glib::Propagation::Stop
+        });
+        p.root.add_controller(wheel);
+
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(s) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let Some(step) = zoom_key_step(key, state) else {
+                return glib::Propagation::Proceed;
+            };
+            if s.state.borrow().top_view != TopView::Progress
+                || s.settings.backdrop.is_visible()
+                || s.brief_editor.backdrop.is_visible()
+                || s.form_modal.is_open()
+                || s.progress.delete_modal.is_open()
+                || s.focus_kind() != crate::shortcuts::FocusKind::Other
+            {
+                return glib::Propagation::Proceed;
+            }
+            let next = match step {
+                ZoomKey::By(d) => i32::from(s.progress.zoom.get()) + d,
+                ZoomKey::Reset => i32::from(DEFAULT_THUMB_ZOOM),
+            };
+            s.set_progress_zoom(next);
             glib::Propagation::Stop
         });
         self.window.add_controller(keys);

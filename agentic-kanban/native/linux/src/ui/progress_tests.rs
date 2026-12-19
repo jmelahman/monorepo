@@ -7,7 +7,53 @@ mod tests {
         camera_pairs, format_short_date, group_stills_by_caption, sidebar_entries, version_label,
         BoardProgressStill,
     };
+    use crate::ui::progress::{
+        clamp_thumb_zoom, film_thumb_size, sidebar_thumb_size, zoom_key_step, ZoomKey,
+        DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
+    };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
+    use crate::ui::research::RESEARCH_SIDEBAR_WIDTH;
+    use gtk4::gdk;
+
+    #[test]
+    fn thumbnail_zoom_steps_scale_both_strips_and_clamp() {
+        assert_eq!(sidebar_thumb_size(DEFAULT_THUMB_ZOOM), (64, 36));
+        assert_eq!(film_thumb_size(DEFAULT_THUMB_ZOOM), (176, 99));
+        for step in 1..THUMB_ZOOM_STEPS {
+            assert!(sidebar_thumb_size(step).0 > sidebar_thumb_size(step - 1).0);
+            assert!(film_thumb_size(step).0 > film_thumb_size(step - 1).0);
+        }
+        // The largest sidebar tile still fits the sidebar.
+        assert!(sidebar_thumb_size(THUMB_ZOOM_STEPS - 1).0 <= RESEARCH_SIDEBAR_WIDTH - 32);
+        assert_eq!(clamp_thumb_zoom(-1), 0);
+        assert_eq!(clamp_thumb_zoom(99), THUMB_ZOOM_STEPS - 1);
+        assert_eq!(
+            sidebar_thumb_size(200),
+            sidebar_thumb_size(THUMB_ZOOM_STEPS - 1)
+        );
+    }
+
+    #[test]
+    fn ctrl_plus_minus_and_zero_zoom_thumbnails() {
+        let ctrl = gdk::ModifierType::CONTROL_MASK;
+        let shift = gdk::ModifierType::SHIFT_MASK;
+        assert_eq!(
+            zoom_key_step(gdk::Key::plus, ctrl | shift),
+            Some(ZoomKey::By(1))
+        );
+        assert_eq!(zoom_key_step(gdk::Key::equal, ctrl), Some(ZoomKey::By(1)));
+        assert_eq!(zoom_key_step(gdk::Key::minus, ctrl), Some(ZoomKey::By(-1)));
+        assert_eq!(zoom_key_step(gdk::Key::_0, ctrl), Some(ZoomKey::Reset));
+        assert_eq!(
+            zoom_key_step(gdk::Key::plus, gdk::ModifierType::empty()),
+            None
+        );
+        assert_eq!(
+            zoom_key_step(gdk::Key::minus, ctrl | gdk::ModifierType::ALT_MASK),
+            None
+        );
+        assert_eq!(zoom_key_step(gdk::Key::a, ctrl), None);
+    }
 
     #[test]
     fn sidebar_selection_change_keeps_the_rows() {

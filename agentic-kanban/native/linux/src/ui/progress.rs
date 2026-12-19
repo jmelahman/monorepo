@@ -147,6 +147,8 @@ struct StillBox {
     root: gtk4::AspectFrame,
     overlay: gtk4::Overlay,
     picture: gtk4::Picture,
+    /// Sets the box's size: resize it to resize the still in place.
+    sizer: gtk4::Box,
 }
 
 /// Builds a 16:9 still box whose size comes from `width`×`height` alone. The
@@ -182,6 +184,91 @@ fn still_box(width: i32, height: i32) -> StillBox {
         root,
         overlay,
         picture,
+        sizer,
+    }
+}
+
+/// Thumbnail zoom, like a file browser's: a handful of steps from compact
+/// to large, for the camera sidebar and the filmstrip.
+pub(super) const THUMB_ZOOM_STEPS: u8 = 5;
+pub(super) const DEFAULT_THUMB_ZOOM: u8 = 1;
+const SIDEBAR_THUMB_WIDTHS: [i32; THUMB_ZOOM_STEPS as usize] = [48, 64, 96, 140, 196];
+const FILM_THUMB_WIDTHS: [i32; THUMB_ZOOM_STEPS as usize] = [128, 176, 224, 288, 352];
+/// From this step the sidebar puts each thumbnail above its text.
+const SIDEBAR_STACK_ZOOM: u8 = 3;
+
+/// Keeps a zoom step, stored or stepped past either end, on the slider.
+pub(super) fn clamp_thumb_zoom(step: i32) -> u8 {
+    step.clamp(0, i32::from(THUMB_ZOOM_STEPS) - 1) as u8
+}
+
+fn sixteen_nine(width: i32) -> (i32, i32) {
+    (width, width * 9 / 16)
+}
+
+/// Size of a camera sidebar thumbnail at `zoom`.
+pub(super) fn sidebar_thumb_size(zoom: u8) -> (i32, i32) {
+    sixteen_nine(SIDEBAR_THUMB_WIDTHS[usize::from(clamp_thumb_zoom(i32::from(zoom)))])
+}
+
+/// Size of a filmstrip frame at `zoom`.
+pub(super) fn film_thumb_size(zoom: u8) -> (i32, i32) {
+    sixteen_nine(FILM_THUMB_WIDTHS[usize::from(clamp_thumb_zoom(i32::from(zoom)))])
+}
+
+fn sidebar_stacked(zoom: u8) -> bool {
+    zoom >= SIDEBAR_STACK_ZOOM
+}
+
+/// Once `adj`'s length next changes, scrolls it to `ratio` of the new
+/// length, so the same rows stay in view as they grow or shrink. Gives up
+/// after half a second if the length never changes.
+fn keep_scroll_ratio(adj: &gtk4::Adjustment, ratio: f64) {
+    let old_upper = adj.upper();
+    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+    let slot = handler.clone();
+    let id = adj.connect_changed(move |a| {
+        if (a.upper() - old_upper).abs() < 0.5 {
+            return;
+        }
+        // The viewport is mid-layout here and would put its old value
+        // back: scroll once it's done.
+        let adj = a.clone();
+        glib::idle_add_local_once(move || {
+            adj.set_value(ratio * (adj.upper() - adj.page_size()).max(0.0));
+        });
+        if let Some(id) = slot.borrow_mut().take() {
+            a.disconnect(id);
+        }
+    });
+    *handler.borrow_mut() = Some(id);
+    let adj = adj.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+        if let Some(id) = handler.borrow_mut().take() {
+            adj.disconnect(id);
+        }
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ZoomKey {
+    By(i32),
+    Reset,
+}
+
+/// Ctrl+plus (or =) zooms in, Ctrl+minus out and Ctrl+0 resets; Shift is
+/// allowed, since some layouts need it to type +, but not Alt or Super.
+pub(super) fn zoom_key_step(key: gdk::Key, state: gdk::ModifierType) -> Option<ZoomKey> {
+    let blocked =
+        gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK;
+    if !state.contains(gdk::ModifierType::CONTROL_MASK) || state.intersects(blocked) {
+        return None;
+    }
+    match key {
+        gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Some(ZoomKey::By(1)),
+        gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => Some(ZoomKey::By(-1)),
+        gdk::Key::_0 | gdk::Key::KP_0 => Some(ZoomKey::Reset),
+        _ => None,
     }
 }
 
@@ -250,6 +337,15 @@ pub struct ProgressWidgets {
     pub scrubber_count_label: gtk4::Label,
     pub thumbs_scroll: gtk4::ScrolledWindow,
     pub thumbs_box: gtk4::Box,
+    // Thumbnail zoom.
+    pub zoom: Cell<u8>,
+    pub zoom_scale: gtk4::Scale,
+    pub zoom_out_btn: gtk4::Button,
+    pub zoom_in_btn: gtk4::Button,
+    pub(super) updating_zoom: Cell<bool>,
+    pub list_scroll: gtk4::ScrolledWindow,
+    /// Each sidebar row's box and its tile's sizer, to resize in place.
+    sidebar_tiles: RefCell<Vec<(gtk4::Box, gtk4::Box)>>,
     // Compare mode.
     pub mode_row: gtk4::Box,
     pub mode_btns: Vec<(CompareMode, gtk4::ToggleButton)>,
@@ -325,18 +421,27 @@ fn pair_side(tag: &str, item: Option<&ProgressThumbKey>) -> (gtk4::Box, Option<g
     (side, picture)
 }
 
-const SIDEBAR_THUMB_W: i32 = 64;
-const SIDEBAR_THUMB_H: i32 = 36;
+/// Which way a sidebar row lays out its tile and text: beside each other,
+/// or the tile above once thumbnails are large.
+fn sidebar_row_orientation(zoom: u8) -> gtk4::Orientation {
+    if sidebar_stacked(zoom) {
+        gtk4::Orientation::Vertical
+    } else {
+        gtk4::Orientation::Horizontal
+    }
+}
 
 /// One sidebar row: a thumbnail-sized tile, then a title over a count.
+/// Returns the button and the box laying out tile and text.
 fn sidebar_row(
     tile: &impl IsA<gtk4::Widget>,
     title: &str,
     count: &str,
     selected: bool,
-) -> gtk4::Button {
+    zoom: u8,
+) -> (gtk4::Button, gtk4::Box) {
     let row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
+        .orientation(sidebar_row_orientation(zoom))
         .spacing(10)
         .build();
     let text = gtk4::Box::builder()
@@ -364,14 +469,15 @@ fn sidebar_row(
     );
     row.append(tile);
     row.append(&text);
-    gtk4::Button::builder()
+    let btn = gtk4::Button::builder()
         .child(&row)
         .css_classes(if selected {
             vec!["research-item", "research-item-selected"]
         } else {
             vec!["research-item"]
         })
-        .build()
+        .build();
+    (btn, row)
 }
 
 impl StudioWindow {
@@ -441,11 +547,15 @@ impl StudioWindow {
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
+        let zoom = self.progress.zoom.get();
+        let (thumb_w, thumb_h) = sidebar_thumb_size(zoom);
+        let mut tiles = Vec::with_capacity(entries.cameras.len() + 1);
 
         // "All cameras" gets a glyph in a thumbnail-sized box, so every
         // row's tile and text line up.
-        let all_tile = still_box(SIDEBAR_THUMB_W, SIDEBAR_THUMB_H);
+        let all_tile = still_box(thumb_w, thumb_h);
         all_tile.root.set_hexpand(false);
+        all_tile.root.set_halign(gtk4::Align::Start);
         all_tile.root.set_valign(gtk4::Align::Center);
         all_tile.picture.set_visible(false);
         all_tile.overlay.remove_css_class("still-frame");
@@ -458,12 +568,14 @@ impl StudioWindow {
                 .valign(gtk4::Align::Center)
                 .build(),
         );
-        let all_btn = sidebar_row(
+        let (all_btn, all_row) = sidebar_row(
             &all_tile.root,
             "All cameras",
             &plural(entries.cameras.len(), "camera", "cameras"),
             entries.all_selected,
+            zoom,
         );
+        tiles.push((all_row, all_tile.sizer.clone()));
         all_btn.set_tooltip_text(Some("Every camera's first version | latest"));
         let weak = Rc::downgrade(self);
         all_btn.connect_clicked(move |_| {
@@ -474,17 +586,20 @@ impl StudioWindow {
         list.append(&all_btn);
 
         for cam in &entries.cameras {
-            let thumb = still_box(SIDEBAR_THUMB_W, SIDEBAR_THUMB_H);
+            let thumb = still_box(thumb_w, thumb_h);
             thumb.root.set_hexpand(false);
+            thumb.root.set_halign(gtk4::Align::Start);
             thumb.root.set_valign(gtk4::Align::Center);
             thumb.overlay.remove_css_class("still-frame");
             thumb.overlay.add_css_class("still-thumb-frame");
-            let btn = sidebar_row(
+            let (btn, row) = sidebar_row(
                 &thumb.root,
                 &cam.label,
                 &plural(cam.versions, "version", "versions"),
                 cam.selected,
+                zoom,
             );
+            tiles.push((row, thumb.sizer.clone()));
             btn.set_tooltip_text(Some(&format!(
                 "{} — latest {}",
                 cam.label, cam.latest.version
@@ -500,6 +615,41 @@ impl StudioWindow {
             self.load_image_into_picture(&path, &thumb.picture, None);
             list.append(&btn);
         }
+        *self.progress.sidebar_tiles.borrow_mut() = tiles;
+    }
+
+    /// Sets the thumbnail zoom step: resizes the sidebar tiles in place,
+    /// so the list keeps its place, rebuilds the filmstrip, and saves the
+    /// step in the native settings.
+    pub(super) fn set_progress_zoom(self: &Rc<Self>, step: i32) {
+        let zoom = clamp_thumb_zoom(step);
+        let p = &self.progress;
+        p.updating_zoom.set(true);
+        p.zoom_scale.set_value(f64::from(zoom));
+        p.updating_zoom.set(false);
+        p.zoom_out_btn.set_sensitive(zoom > 0);
+        p.zoom_in_btn.set_sensitive(zoom + 1 < THUMB_ZOOM_STEPS);
+        if zoom == p.zoom.get() {
+            return;
+        }
+        p.zoom.set(zoom);
+
+        let adj = p.list_scroll.vadjustment();
+        let max = adj.upper() - adj.page_size();
+        let ratio = if max > 0.0 { adj.value() / max } else { 0.0 };
+        let (w, h) = sidebar_thumb_size(zoom);
+        for (row, sizer) in p.sidebar_tiles.borrow().iter() {
+            sizer.set_size_request(w, h);
+            row.set_orientation(sidebar_row_orientation(zoom));
+        }
+        keep_scroll_ratio(&adj, ratio);
+
+        *self.last_rendered_progress_thumbs.borrow_mut() = None;
+        self.render_progress_page();
+
+        let mut st = self.state.borrow_mut();
+        st.config.progress_thumb_zoom = Some(zoom);
+        let _ = st.config.save();
     }
 
     fn render_progress_grid(self: &Rc<Self>, groups: &[CaptionGroup]) {
@@ -741,7 +891,8 @@ impl StudioWindow {
                 .spacing(0)
                 .build();
 
-            let thumb = still_box(176, 99);
+            let (film_w, film_h) = film_thumb_size(p.zoom.get());
+            let thumb = still_box(film_w, film_h);
             thumb.root.set_hexpand(false);
             thumb.overlay.remove_css_class("still-frame");
             thumb.overlay.add_css_class("still-thumb-frame");

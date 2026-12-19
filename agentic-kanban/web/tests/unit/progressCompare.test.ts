@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { indexAfterDelete, isBackKey, progressKeyStep } from "@/components/ProgressView";
+import {
+  clampZoom,
+  indexAfterDelete,
+  isBackKey,
+  progressKeyStep,
+  THUMB_ZOOM_STEPS,
+  zoomKeyStep,
+} from "@/components/ProgressView";
 import { absDiff, clampIndex, DIFF_MAX_PIXELS, diffSize } from "@/components/progressCompare";
 
 function key(
@@ -64,5 +71,31 @@ describe("Progress compare", () => {
     // ...or to the new last when it was last.
     expect(indexAfterDelete(4, 4, 4)).toBe(3);
     expect(indexAfterDelete(0, 0, 0)).toBeNull();
+  });
+});
+
+describe("thumbnail zoom", () => {
+  const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
+    key: k,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    ...mods,
+  });
+
+  test("clampZoom keeps a stored step inside the slider", () => {
+    expect(clampZoom(-3)).toBe(0);
+    expect(clampZoom(2)).toBe(2);
+    expect(clampZoom(99)).toBe(THUMB_ZOOM_STEPS - 1);
+    expect(clampZoom(Number.NaN)).toBe(1);
+  });
+
+  test("+ and - step the zoom, but not with Ctrl, Alt or Meta", () => {
+    expect(zoomKeyStep(key("+"))).toBe(1);
+    expect(zoomKeyStep(key("="))).toBe(1);
+    expect(zoomKeyStep(key("-"))).toBe(-1);
+    expect(zoomKeyStep(key("+", { ctrlKey: true }))).toBe(0);
+    expect(zoomKeyStep(key("-", { metaKey: true }))).toBe(0);
+    expect(zoomKeyStep(key("a"))).toBe(0);
   });
 });

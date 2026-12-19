@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::super::{still_box, PairCache, ProgressWidgets};
+use super::super::{still_box, PairCache, ProgressWidgets, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS};
 use super::{
     build_empty_state, compare_tag, labeled_scale, screen_header, scroll_page, segmented,
     version_dropdown,
@@ -391,8 +391,46 @@ pub fn build_progress_page() -> ProgressWidgets {
         .min_content_height(0)
         .child(&camera_list_box)
         .build();
+    let zoom_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .css_classes(["progress-zoom-row"])
+        .build();
+    let zoom_btn = |label: &str, tip: &str, name: &str| {
+        let b = gtk4::Button::builder()
+            .label(label)
+            .tooltip_text(tip)
+            .valign(gtk4::Align::Center)
+            .css_classes(["studio-btn", "progress-zoom-btn"])
+            .build();
+        b.update_property(&[gtk4::accessible::Property::Label(name)]);
+        b
+    };
+    let zoom_out_btn = zoom_btn("−", "Smaller thumbnails (Ctrl+−)", "Smaller thumbnails");
+    let zoom_in_btn = zoom_btn("+", "Larger thumbnails (Ctrl++)", "Larger thumbnails");
+    let zoom_scale = gtk4::Scale::with_range(
+        gtk4::Orientation::Horizontal,
+        0.0,
+        f64::from(THUMB_ZOOM_STEPS - 1),
+        1.0,
+    );
+    zoom_scale.set_draw_value(false);
+    zoom_scale.set_round_digits(0);
+    zoom_scale.set_hexpand(true);
+    for step in 0..THUMB_ZOOM_STEPS {
+        zoom_scale.add_mark(f64::from(step), gtk4::PositionType::Bottom, None);
+    }
+    zoom_scale.set_value(f64::from(DEFAULT_THUMB_ZOOM));
+    zoom_scale.set_tooltip_text(Some(
+        "Thumbnail size (Ctrl+scroll, Ctrl+plus / minus, Ctrl+0 resets)",
+    ));
+    zoom_scale.update_property(&[gtk4::accessible::Property::Label("Thumbnail size")]);
+    zoom_row.append(&zoom_out_btn);
+    zoom_row.append(&zoom_scale);
+    zoom_row.append(&zoom_in_btn);
     sidebar.append(&sidebar_header);
     sidebar.append(&list_scroll);
+    sidebar.append(&zoom_row);
 
     let view_stack = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::None)
@@ -443,6 +481,13 @@ pub fn build_progress_page() -> ProgressWidgets {
         scrubber_count_label,
         thumbs_scroll,
         thumbs_box,
+        zoom: Cell::new(DEFAULT_THUMB_ZOOM),
+        zoom_scale,
+        zoom_out_btn,
+        zoom_in_btn,
+        updating_zoom: Cell::new(false),
+        list_scroll,
+        sidebar_tiles: RefCell::new(Vec::new()),
         mode_row,
         mode_btns,
         compare_controls,
