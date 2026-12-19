@@ -205,7 +205,7 @@ Most keys merge one at a time: a key in the user file replaces the same key in t
 
 ## Director autostart
 
-When `kanban serve` launches, it resumes every board's director that was on before it stopped and starts one for each operator-mode board that never had one, in the background once it is listening. A board opts out with `"autostart": false` under `director` in its `.board/board.json`; it defaults to `true`. With `--in-memory` there is no saved director state, so only operator-mode boards get a fresh director. See [Autostart on server launch](/guide/director#autostart-on-server-launch).
+When `kanban serve` launches, it resumes every board's director that was on before it stopped, in the background once it is listening. It never starts a director that wasn't running. A board opts out with `"autostart": false` under `director` in its `.board/board.json`; it defaults to `true`. With `--in-memory` the server starts from an empty database, so autostart is skipped and nothing is resumed. See [Autostart on server launch](/guide/director#autostart-on-server-launch).
 
 ## Server network and HTTP hardening
 

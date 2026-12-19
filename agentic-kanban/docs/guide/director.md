@@ -60,13 +60,12 @@ kanban resume   # restart the directors and lift the blocks
 
 ### Autostart on server launch
 
-The server starts directors by itself when it launches, so a board keeps running without anyone attaching after a restart or `kanban server deploy`:
+When the server launches, it resumes directors by itself, so a board keeps running after a restart or `kanban server deploy` without anyone attaching:
 
 - A director that was on when the server stopped is **resumed**: the same conversation, plus, in operator mode, the prompt "The kanban server restarted; carry on." sent to the director itself. Your terminal and the web UI aren't interrupted; reattach whenever you like.
-- An **operator**-mode board whose director has never been started or stopped on this server gets a fresh director.
-- A director you stopped with `kanban director stop` stays stopped, an interactive board that never had a director isn't given one, and nothing starts while everything is paused.
+- Only directors that were running come back. Nothing new is spawned: a board whose director never ran, in either mode, waits for `kanban director start`. A director you stopped with `kanban director stop` stays stopped, and nothing starts while everything is paused.
 
-It's idempotent: a director already running is left alone, and a repo-root director already running a project board means that board doesn't get a second one. Directors start in the background after the server is listening, so launch isn't slowed; a director that fails to start is logged and the server keeps running. Worker caps (`max_sessions`, `harness_limits`) still apply to what an autostarted director spawns. To opt a board out, set `director.autostart` to `false` in `.board/board.json`:
+It's idempotent: a director already running is left alone. Directors start in the background after the server is listening, so launch isn't slowed; a director that fails to start is logged and the server keeps running. Worker caps (`max_sessions`, `harness_limits`) still apply to what an autostarted director spawns. To opt a board out, set `director.autostart` to `false` in `.board/board.json`:
 
 ```json
 { "director": { "mode": "operator", "autostart": false } }

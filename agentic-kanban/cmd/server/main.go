@@ -429,7 +429,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	// background and never holds up or fails the launch.
 	autostartCtx, cancelAutostart := context.WithCancel(context.Background())
 	defer cancelAutostart()
-	go autostartDirectors(autostartCtx, directors)
+	go autostartDirectors(autostartCtx, directors, inMemory)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -455,9 +455,14 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	return nil
 }
 
-// autostartDirectors starts the boards' directors after launch. A panic is
-// logged rather than taking the server down.
-func autostartDirectors(ctx context.Context, directors *director.Director) {
+// autostartDirectors resumes the boards' directors after launch. A panic is
+// logged rather than taking the server down. --in-memory starts from an empty
+// database, so the director state under the data dir names boards this server
+// doesn't have: it's skipped.
+func autostartDirectors(ctx context.Context, directors *director.Director, inMemory bool) {
+	if inMemory {
+		return
+	}
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("director: autostart panicked: %v", rec)

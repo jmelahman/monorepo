@@ -764,18 +764,13 @@ func TestAutostartDecision(t *testing.T) {
 		in   autostartInput
 		want autostartAction
 	}{
-		{"enabled director resumes", autostartInput{Saved: true, Enabled: true, Limits: interactive, Ordinary: true}, autostartResume},
-		{"enabled operator director resumes", autostartInput{Saved: true, Enabled: true, Limits: operator, Ordinary: true}, autostartResume},
-		{"autostart false skips a resume", autostartInput{Saved: true, Enabled: true, Limits: optOut, Ordinary: true}, autostartSkip},
-		{"autostart false skips a fresh start", autostartInput{Limits: optOut, Ordinary: true}, autostartSkip},
-		{"already running is not started twice", autostartInput{Saved: true, Enabled: true, Limits: operator, Running: true, Ordinary: true}, autostartSkip},
-		{"running fresh board is not started twice", autostartInput{Limits: operator, Running: true, Ordinary: true}, autostartSkip},
-		{"paused starts nothing", autostartInput{Saved: true, Enabled: true, Limits: operator, Paused: true, Ordinary: true}, autostartSkip},
-		{"stopped by hand stays stopped", autostartInput{Saved: true, Limits: operator, Ordinary: true}, autostartSkip},
-		{"new operator board starts fresh", autostartInput{Limits: operator, Ordinary: true}, autostartFresh},
-		{"new interactive board waits for a manual start", autostartInput{Limits: interactive, Ordinary: true}, autostartSkip},
-		{"server-kept board is not started fresh", autostartInput{Limits: operator}, autostartSkip},
-		{"project of a running root director is not started fresh", autostartInput{Limits: operator, Ordinary: true, RootRunning: true}, autostartSkip},
+		{"enabled director resumes", autostartInput{Enabled: true, Limits: interactive}, autostartResume},
+		{"enabled operator director resumes", autostartInput{Enabled: true, Limits: operator}, autostartResume},
+		{"autostart false skips a resume", autostartInput{Enabled: true, Limits: optOut}, autostartSkip},
+		{"already running is not started twice", autostartInput{Enabled: true, Limits: operator, Running: true}, autostartSkip},
+		{"paused starts nothing", autostartInput{Enabled: true, Limits: operator, Paused: true}, autostartSkip},
+		{"stopped or never started operator director is not spawned", autostartInput{Limits: operator}, autostartSkip},
+		{"stopped or never started interactive director is not spawned", autostartInput{Limits: interactive}, autostartSkip},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := autostartDecision(tc.in); got != tc.want {

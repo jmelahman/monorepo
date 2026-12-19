@@ -8,9 +8,9 @@
 // internal/skills/director-operator.
 //
 // It runs in a sandbox that may write only .board/. When the server launches,
-// Autostart resumes the directors that were on before a restart or redeploy
-// and starts operator-mode ones, unless board.json sets director.autostart to
-// false.
+// Autostart resumes the directors that were on before a restart or redeploy,
+// unless board.json sets director.autostart to false; it never starts one
+// that wasn't running.
 package director
 
 import (

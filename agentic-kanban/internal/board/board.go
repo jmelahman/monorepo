@@ -87,10 +87,10 @@ type Director struct {
 	// (the default, waits for instructions) or "operator" (runs the board
 	// continuously within its limits).
 	Mode string `json:"mode,omitempty"`
-	// Autostart lets the server start the director by itself when it
-	// launches: it resumes a director that was running before a restart or
-	// redeploy and, in operator mode, starts one that was never stopped.
-	// Unset (nil) defaults to true; false leaves it to a manual start.
+	// Autostart lets the server resume the director by itself when it
+	// launches, if it was running before a restart or redeploy. It never
+	// starts a director that wasn't running. Unset (nil) defaults to true;
+	// false leaves it to a manual start.
 	Autostart *bool `json:"autostart,omitempty"`
 	// MaxSessions caps the worker sessions it runs at once.
 	MaxSessions int `json:"max_sessions,omitempty"`
@@ -325,7 +325,7 @@ func (d Director) HarnessLimit(id string) (int, bool) {
 	return max(n, 0), ok
 }
 
-// AutostartEnabled reports whether the server may start the director on
+// AutostartEnabled reports whether the server may resume the director on
 // launch. Unset defaults to true.
 func (d Director) AutostartEnabled() bool {
 	return d.Autostart == nil || *d.Autostart

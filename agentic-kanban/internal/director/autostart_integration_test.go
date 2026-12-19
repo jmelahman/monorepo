@@ -16,11 +16,11 @@ import (
 )
 
 // After a restart, Autostart resumes the director that was on with its
-// conversation and the resume prompt passed to the director itself, starts a
-// fresh operator director that never ran, and leaves alone a board that opts
-// out, one stopped by hand and an interactive one that never ran. A second
-// Autostart starts nothing: no director runs twice.
-func TestAutostartResumesAndStartsDirectors(t *testing.T) {
+// conversation and the resume prompt passed to the director itself. It leaves
+// alone a board that opts out, one stopped by hand, and operator and
+// interactive boards whose director never ran: nothing new is spawned. A
+// second Autostart starts nothing, so no director runs twice.
+func TestAutostartResumesOnlyRunningDirectors(t *testing.T) {
 	e := kanbantest.New(t)
 	ctx := context.Background()
 	home, bin := t.TempDir(), t.TempDir()
@@ -114,9 +114,7 @@ func TestAutostartResumesAndStartsDirectors(t *testing.T) {
 		}
 	})
 	started := d2.Autostart(ctx)
-	want := []int64{ids["resumed"], ids["fresh"]}
-	slices.Sort(started)
-	slices.Sort(want)
+	want := []int64{ids["resumed"]}
 	if !slices.Equal(started, want) {
 		t.Fatalf("Autostart started boards %v, want %v (ids %v)", started, want, ids)
 	}
@@ -137,9 +135,6 @@ func TestAutostartResumesAndStartsDirectors(t *testing.T) {
 	if !slices.Contains(argv, "The kanban server restarted; carry on.") {
 		t.Fatalf("resumed director wasn't given the resume prompt: %q", argv)
 	}
-	if argv := waitBoardArgv(t, argvDir, "fresh"); len(argv) == 0 || !strings.Contains(strings.Join(argv, " "), "operator mode") {
-		t.Fatalf("fresh director didn't get the operator start prompt: %q", argv)
-	}
 
 	// Idempotent: everything that should run already does.
 	if again := d2.Autostart(ctx); len(again) != 0 {
@@ -147,8 +142,8 @@ func TestAutostartResumesAndStartsDirectors(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	matches, _ := filepath.Glob(filepath.Join(argvDir, "*-*[0-9]"))
-	if len(matches) != 2 {
-		t.Fatalf("launches after two Autostarts = %v, want one each for resumed and fresh", matches)
+	if len(matches) != 1 {
+		t.Fatalf("launches after two Autostarts = %v, want only the resumed director's", matches)
 	}
 }
 
