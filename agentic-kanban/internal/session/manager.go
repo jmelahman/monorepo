@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/harness"
@@ -433,7 +434,14 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 				log.Printf("write agy hooks for ticket %d: %v", ticket.ID, err)
 			}
 		}
-		return m.Reconcile(ctx, sess)
+		sess, err = m.Reconcile(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.snapshotTaskCategory(ctx, sess, ticket); err != nil {
+			return nil, err
+		}
+		return sess, nil
 	}
 
 	containerName := fmt.Sprintf("kanban-%s-%s", board.Slug, ticket.Slug)
@@ -494,6 +502,9 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 	if err := m.store.UpsertSession(ctx, sess); err != nil {
 		return nil, err
 	}
+	if err := m.snapshotTaskCategory(ctx, sess, ticket); err != nil {
+		return nil, err
+	}
 	if err := writeClaudeSettings(worktreePath, paths.ProjectDir); err != nil {
 		log.Printf("write claude settings for ticket %d: %v", ticket.ID, err)
 	}
@@ -501,6 +512,21 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 		log.Printf("write agy hooks for ticket %d: %v", ticket.ID, err)
 	}
 	return sess, nil
+}
+
+// snapshotTaskCategory records the ticket's current category label on the
+// session when it changes at dispatch time, so turn evidence keeps the label
+// that was current when the worker was dispatched.
+func (m *Manager) snapshotTaskCategory(ctx context.Context, sess *db.Session, ticket *db.Ticket) error {
+	category := board.TicketCategory(ticket.Labels)
+	if sess.TaskCategory == category {
+		return nil
+	}
+	if err := m.store.UpdateSessionTaskCategory(ctx, sess.ID, category); err != nil {
+		return err
+	}
+	sess.TaskCategory = category
+	return nil
 }
 
 // Start brings up the sandbox for a session. Nothing runs in it until an
@@ -518,6 +544,13 @@ func (m *Manager) Start(ctx context.Context, sessionID int64) (*db.Session, erro
 	// instead of returning the stale row as a no-op.
 	if sess, err = m.Reconcile(ctx, sess); err != nil {
 		return nil, err
+	}
+	// Snapshot the ticket's category on every start path (run, restarts, web
+	// UI attach, CLI attach), not just the director's run endpoint.
+	if ticket, err := m.store.GetTicket(ctx, sess.TicketID); err == nil {
+		if err := m.snapshotTaskCategory(ctx, sess, ticket); err != nil {
+			return nil, err
+		}
 	}
 	switch sess.Status {
 	case db.SessionStatusStopped, db.SessionStatusError:
@@ -1256,8 +1289,23 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 	}
 	rows := make([]db.WorkerTurn, 0, len(turns))
 	for _, t := range turns {
-		if strings.TrimSpace(t.TurnID) == "" {
+		turnID := strings.TrimSpace(t.TurnID)
+		if turnID == "" {
 			continue
+		}
+		if t.TurnIDIsFallback {
+			// Fallback IDs are rollout-local ("turn-1", "turn-2", ...).
+			// Namespace them by rollout identity so a later rollout for the
+			// same kanban session cannot overwrite earlier evidence; explicit
+			// turn IDs stay unnamespaced so cross-file replays still dedupe.
+			rolloutID := strings.TrimSpace(t.RolloutID)
+			if rolloutID == "" {
+				rolloutID = strings.TrimSpace(t.SessionID)
+			}
+			if rolloutID == "" {
+				rolloutID = "rollout"
+			}
+			turnID = rolloutID + ":" + turnID
 		}
 		row := db.WorkerTurn{
 			SessionID:         sessionID,
@@ -1265,7 +1313,7 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 			TicketID:          &ticket.ID,
 			TicketSlug:        ticket.Slug,
 			RolloutSessionID:  t.SessionID,
-			TurnID:            t.TurnID,
+			TurnID:            turnID,
 			RequestedModel:    requested,
 			ObservedModel:     t.Model,
 			ObservedModels:    append([]string(nil), t.Models...),

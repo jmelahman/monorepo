@@ -302,3 +302,64 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 		t.Errorf("beta report leaked model-a: %+v", recent.ModelEfficiency.Models)
 	}
 }
+
+func TestInsightsModelEfficiencyWindowBoundaryOverlap(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	ctx := t.Context()
+	b := e.seedBoard("Boundary")
+	ptr := func(v int64) *int64 { return &v }
+	started := func(d time.Duration) *int64 { v := time.Now().UTC().Add(d).Unix(); return &v }
+
+	turns := []db.WorkerTurn{
+		// Started before the 1h window's since boundary, completed inside it.
+		{
+			SessionID: 301, BoardID: b.ID, TicketSlug: "boundary-wip", TurnID: "cross-completed",
+			ObservedModel: "model-a", ObservedModels: []string{"model-a", "model-b"},
+			Status: "completed", StartedAt: started(-2 * time.Hour), EndedAt: started(-30 * time.Minute),
+			TotalTokens: ptr(10),
+		},
+		// Started before since and still running at now: active across the boundary.
+		{
+			SessionID: 302, BoardID: b.ID, TicketSlug: "boundary-running", TurnID: "cross-running",
+			ObservedModel: "model-a", ObservedModels: []string{"model-a", "model-b"},
+			Status: "running", StartedAt: started(-90 * time.Minute),
+			TotalTokens: ptr(20),
+		},
+		// Completed before the window starts: must not count.
+		{
+			SessionID: 303, BoardID: b.ID, TicketSlug: "boundary-old", TurnID: "before-old",
+			ObservedModel: "model-a", ObservedModels: []string{"model-a", "model-b"},
+			Status: "completed", StartedAt: started(-3 * time.Hour), EndedAt: started(-2 * time.Hour),
+			TotalTokens: ptr(30),
+		},
+	}
+	if err := e.store.UpsertWorkerTurns(ctx, turns); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(e.srv.URL + fmt.Sprintf("/api/insights?hours=1&board_id=%d", b.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	me := got.ModelEfficiency
+	if me.UnfinishedTickets != 2 || me.UnfinishedTurns != 2 {
+		t.Errorf("unfinished = %d tickets / %d turns, want 2/2 from turns crossing the since boundary", me.UnfinishedTickets, me.UnfinishedTurns)
+	}
+	if me.MixedModelTurns != 2 {
+		t.Errorf("mixed_model_turns = %d, want 2 (cross-completed and cross-running; old turn excluded)", me.MixedModelTurns)
+	}
+	if me.MixedModelTickets != 2 {
+		t.Errorf("mixed_model_tickets = %d, want 2 unfinished mixed tickets", me.MixedModelTickets)
+	}
+}

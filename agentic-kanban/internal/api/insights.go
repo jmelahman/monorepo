@@ -1489,14 +1489,38 @@ func ticketHasMixedModel(turns []db.WorkerTurn) (bool, map[string]bool) {
 	return mixedTurn || len(models) > 1, models
 }
 
-func turnTime(t db.WorkerTurn) time.Time {
+// turnInterval returns the turn's observed active interval. A running turn
+// with no end yet extends to now so a window catches work that began before
+// its start boundary; a turn with no start has no usable interval.
+func turnInterval(t db.WorkerTurn, now time.Time) (start, end time.Time, ok bool) {
 	if t.StartedAt != nil && *t.StartedAt > 0 {
-		return time.Unix(*t.StartedAt, 0).UTC()
+		start = time.Unix(*t.StartedAt, 0).UTC()
+	} else if t.FirstSeenAt > 0 {
+		start = time.Unix(t.FirstSeenAt, 0).UTC()
+	} else {
+		return time.Time{}, time.Time{}, false
 	}
-	if t.FirstSeenAt > 0 {
-		return time.Unix(t.FirstSeenAt, 0).UTC()
+	end = start
+	if t.EndedAt != nil && *t.EndedAt > 0 {
+		end = time.Unix(*t.EndedAt, 0).UTC()
+	} else if t.Status == "running" && now.After(start) {
+		end = now
 	}
-	return time.Time{}
+	if end.Before(start) {
+		end = start
+	}
+	return start, end, true
+}
+
+// turnInWindow reports whether the turn's interval overlaps [since, now], so
+// turns that started before since but were active or completed inside the
+// window are not dropped.
+func turnInWindow(t db.WorkerTurn, since, now time.Time) bool {
+	start, end, ok := turnInterval(t, now)
+	if !ok {
+		return false
+	}
+	return !end.Before(since) && !start.After(now)
 }
 
 func modelEfficiencyOverview(me *InsightsModelEfficiency, cohort []efficiencyTicket) map[ticketTurnKey]efficiencyTicket {
@@ -1535,7 +1559,7 @@ func groupModelTurns(me *InsightsModelEfficiency, turns []db.WorkerTurn, since, 
 			continue
 		}
 		turnsByTicket[key] = append(turnsByTicket[key], t)
-		if len(turnObservedModels(t)) > 1 && inWindow(turnTime(t), since, now) {
+		if len(turnObservedModels(t)) > 1 && turnInWindow(t, since, now) {
 			me.MixedModelTurns++
 		}
 	}
@@ -1616,7 +1640,7 @@ func countUnfinishedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ti
 		}
 		var inWindowTurns []db.WorkerTurn
 		for _, t := range turnsByTicket[key] {
-			if inWindow(turnTime(t), since, now) {
+			if turnInWindow(t, since, now) {
 				inWindowTurns = append(inWindowTurns, t)
 			}
 		}

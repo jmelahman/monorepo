@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,10 @@ func (u CodexTokenUsage) Known() bool {
 // SessionID comes from the rollout's first session_meta record. TurnID is the
 // rollout's explicit turn_id when present; older rollouts without turn IDs get
 // a deterministic rollout-local fallback ("turn-1", "turn-2", ...).
+// TurnIDIsFallback marks those synthetic IDs, and RolloutID identifies the
+// rollout file (base name without .jsonl) so consumers persisting turns across
+// multiple rollout files for one session can namespace fallback IDs while
+// keeping explicit IDs deduplicated across files.
 //
 // Model is the last observed model for the turn (from turn_context,
 // token_usage_record, thread settings, or inherited from the preceding
@@ -67,14 +72,16 @@ func (u CodexTokenUsage) Known() bool {
 // switched models mid-way can be spotted. Model is empty when no model was
 // observed. This is observed evidence, not the requested model.
 type CodexTurn struct {
-	SessionID string          `json:"session_id,omitempty"`
-	TurnID    string          `json:"turn_id"`
-	Model     string          `json:"model,omitempty"`
-	Models    []string        `json:"models,omitempty"`
-	Status    CodexTurnStatus `json:"status"`
-	StartedAt *time.Time      `json:"started_at,omitempty"`
-	EndedAt   *time.Time      `json:"ended_at,omitempty"`
-	Usage     CodexTokenUsage `json:"usage"`
+	SessionID        string          `json:"session_id,omitempty"`
+	TurnID           string          `json:"turn_id"`
+	Model            string          `json:"model,omitempty"`
+	Models           []string        `json:"models,omitempty"`
+	Status           CodexTurnStatus `json:"status"`
+	StartedAt        *time.Time      `json:"started_at,omitempty"`
+	EndedAt          *time.Time      `json:"ended_at,omitempty"`
+	Usage            CodexTokenUsage `json:"usage"`
+	TurnIDIsFallback bool            `json:"-"`
+	RolloutID        string          `json:"-"`
 }
 
 // CodexRolloutReader incrementally reads one Codex rollout JSONL file. Call
@@ -110,6 +117,7 @@ type CodexRolloutReader struct {
 
 type codexTurnAccumulator struct {
 	turnID    string
+	fallback  bool
 	model     string
 	models    []string
 	status    CodexTurnStatus
@@ -613,7 +621,9 @@ func (r *CodexRolloutReader) newSyntheticTurn() *codexTurnAccumulator {
 			break
 		}
 	}
-	return r.getOrCreateTurn(id)
+	acc := r.getOrCreateTurn(id)
+	acc.fallback = true
+	return acc
 }
 
 func (r *CodexRolloutReader) observeModel(acc *codexTurnAccumulator, model string) {
@@ -637,6 +647,10 @@ func (r *CodexRolloutReader) finishCurrent(id string) {
 }
 
 func (r *CodexRolloutReader) snapshot() []CodexTurn {
+	rolloutID := ""
+	if r.path != "" {
+		rolloutID = strings.TrimSuffix(filepath.Base(r.path), filepath.Ext(r.path))
+	}
 	out := make([]CodexTurn, 0, len(r.order))
 	for _, id := range r.order {
 		acc := r.turns[id]
@@ -652,14 +666,16 @@ func (r *CodexRolloutReader) snapshot() []CodexTurn {
 			status = CodexTurnUnknown
 		}
 		out = append(out, CodexTurn{
-			SessionID: r.sessionID,
-			TurnID:    acc.turnID,
-			Model:     acc.model,
-			Models:    models,
-			Status:    status,
-			StartedAt: cloneTimePtr(acc.startedAt),
-			EndedAt:   cloneTimePtr(acc.endedAt),
-			Usage:     acc.finalUsage(),
+			SessionID:        r.sessionID,
+			TurnID:           acc.turnID,
+			Model:            acc.model,
+			Models:           models,
+			Status:           status,
+			StartedAt:        cloneTimePtr(acc.startedAt),
+			EndedAt:          cloneTimePtr(acc.endedAt),
+			Usage:            acc.finalUsage(),
+			TurnIDIsFallback: acc.fallback,
+			RolloutID:        rolloutID,
 		})
 	}
 	return out

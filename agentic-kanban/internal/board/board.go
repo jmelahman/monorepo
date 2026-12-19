@@ -398,6 +398,26 @@ type Ticket struct {
 // DefaultLabels is the small taxonomy suggested for ticket labels.
 var DefaultLabels = []string{"feature", "bug", "productivity", "performance", "chore"}
 
+// TicketCategory picks the ticket's category label for dispatch-time evidence:
+// the first label in the default taxonomy, otherwise the first label. Labels
+// are normalized to lower case so grouping is stable.
+func TicketCategory(labels []string) string {
+	first := ""
+	for _, label := range labels {
+		label = strings.ToLower(strings.TrimSpace(label))
+		if label == "" {
+			continue
+		}
+		if first == "" {
+			first = label
+		}
+		if slices.Contains(DefaultLabels, label) {
+			return label
+		}
+	}
+	return first
+}
+
 // ColumnUntriaged is the review column agents file tickets into by default.
 const ColumnUntriaged = "Untriaged"
 
