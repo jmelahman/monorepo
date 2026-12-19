@@ -1,0 +1,289 @@
+use super::input::{
+    copy_selection_to_clipboard, is_replay_sentinel_reply, is_zero_pixel_size_report,
+};
+use super::render::{apply_style, set_container_background};
+use super::resize::{ResizeGate, ResizeStep, REPAINT_NUDGE_DELAY, RESIZE_POLL};
+use super::PtyTerminalWidget;
+use super::DEFAULT_SCROLLBACK_LINES;
+use super::{classify_terminal_key, TerminalKeyAction};
+use crate::pty_ws::PtyCommand;
+use crate::term_theme::{resolve_theme, ResolvedTerminal, TerminalSettings, TerminalSource};
+use gtk4::gdk;
+use gtk4::gio;
+use gtk4::glib;
+use gtk4::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use tokio::runtime::Handle as TokioHandle;
+use vte4::prelude::*;
+
+impl PtyTerminalWidget {
+    pub fn new(tokio_handle: TokioHandle) -> Rc<Self> {
+        let terminal = vte4::Terminal::new();
+        terminal.set_hexpand(true);
+        terminal.set_vexpand(true);
+        terminal.set_scrollback_lines(DEFAULT_SCROLLBACK_LINES);
+        terminal.set_scroll_on_output(false);
+        terminal.set_scroll_on_keystroke(true);
+        terminal.set_bold_is_bright(true);
+        terminal.set_cursor_blink_mode(vte4::CursorBlinkMode::System);
+
+        apply_style(
+            &terminal,
+            &resolve_theme(
+                &TerminalSettings::default(),
+                TerminalSource::BuiltIn,
+                Default::default(),
+            ),
+        );
+
+        // Keyboard controller (Capture phase): intercept Ctrl+Shift+C/V and
+        // Ctrl+C when text is selected for clipboard copy/paste, while letting
+        // plain Ctrl+C without a selection (SIGINT) and Shift (for Shift+drag
+        // selection over mouse-reporting TUIs) pass through to VTE.
+        let key_ctrl = gtk4::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        {
+            let term = terminal.clone();
+            key_ctrl.connect_key_pressed(move |_ctrl, key, _keycode, state| {
+                match classify_terminal_key(key, state, term.has_selection()) {
+                    TerminalKeyAction::Copy => {
+                        copy_selection_to_clipboard(&term);
+                        glib::Propagation::Stop
+                    }
+                    TerminalKeyAction::Paste => {
+                        term.paste_clipboard();
+                        glib::Propagation::Stop
+                    }
+                    TerminalKeyAction::PassThrough => glib::Propagation::Proceed,
+                }
+            });
+        }
+        terminal.add_controller(key_ctrl);
+
+        // Right-click Copy / Paste context menu.
+        let action_group = gio::SimpleActionGroup::new();
+        let copy_action = gio::SimpleAction::new("copy", None);
+        copy_action.set_enabled(false);
+        {
+            let term = terminal.clone();
+            copy_action.connect_activate(move |_, _| {
+                copy_selection_to_clipboard(&term);
+                term.grab_focus();
+            });
+        }
+        action_group.add_action(&copy_action);
+
+        // Keep the Copy action's enabled state synced with VTE's selection.
+        // VTE automatically copies mouse-drag (and Shift+drag) selections to
+        // PRIMARY for middle-click paste.
+        {
+            let copy_act = copy_action.clone();
+            terminal.connect_selection_changed(move |term| {
+                copy_act.set_enabled(term.has_selection());
+            });
+        }
+
+        let paste_action = gio::SimpleAction::new("paste", None);
+        {
+            let term = terminal.clone();
+            paste_action.connect_activate(move |_, _| {
+                term.paste_clipboard();
+                term.grab_focus();
+            });
+        }
+        action_group.add_action(&paste_action);
+        terminal.insert_action_group("term", Some(&action_group));
+
+        let menu = gio::Menu::new();
+        menu.append(Some("Copy"), Some("term.copy"));
+        menu.append(Some("Paste"), Some("term.paste"));
+
+        let context_menu = gtk4::PopoverMenu::from_model(Some(&menu));
+        context_menu.set_parent(&terminal);
+        context_menu.set_has_arrow(false);
+        context_menu.set_halign(gtk4::Align::Start);
+        {
+            let term = terminal.clone();
+            context_menu.connect_closed(move |_| {
+                let t = term.clone();
+                glib::idle_add_local_once(move || {
+                    t.grab_focus();
+                });
+            });
+        }
+
+        // Capture phase ensures right-click opens the context menu before VTE's
+        // internal click gesture can extend/clear the selection or forward
+        // button-3 to a mouse-reporting TUI.
+        let right_click = gtk4::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .propagation_phase(gtk4::PropagationPhase::Capture)
+            .build();
+        {
+            let term = terminal.clone();
+            let popover = context_menu.clone();
+            let copy_act = copy_action.clone();
+            right_click.connect_pressed(move |gesture, _n_press, x, y| {
+                copy_act.set_enabled(term.has_selection());
+                popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
+                popover.popup();
+            });
+        }
+        terminal.add_controller(right_click);
+
+        let container = gtk4::ScrolledWindow::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .hscrollbar_policy(gtk4::PolicyType::External)
+            .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .child(&terminal)
+            .build();
+        container.add_css_class("pty-terminal");
+
+        let widget = Rc::new(Self {
+            container,
+            terminal,
+            context_menu,
+            cmd_tx: RefCell::new(None),
+            connected_path: RefCell::new(None),
+            on_closed: RefCell::new(None),
+            generation: Rc::new(Cell::new(0)),
+            awaiting_replay: Rc::new(RefCell::new(None)),
+            resize_gate: Rc::new(RefCell::new(ResizeGate::new((80, 24)))),
+            tokio_handle,
+        });
+
+        // Forward VTE keyboard input (`commit`) directly to the WebSocket.
+        let weak_for_commit = Rc::downgrade(&widget);
+        widget.terminal.connect_commit(move |_term, text, _size| {
+            if let Some(w) = weak_for_commit.upgrade() {
+                // VTE emits terminal query responses through `commit` just
+                // like keyboard input, and processes `feed` asynchronously on
+                // the frame clock. Drop everything until the sentinel reply at
+                // the end of the replayed snapshot arrives, then drop the
+                // sentinel itself. Otherwise stale replies to historical
+                // queries get injected into the PTY input and the line
+                // discipline can echo them as visible garbage. See
+                // REGRESSIONS.md: "Native terminal replay must not answer
+                // replayed queries".
+                let replay = {
+                    let awaiting = w.awaiting_replay.borrow();
+                    awaiting.as_deref().map(|expected| text == expected)
+                };
+                if let Some(is_sentinel) = replay {
+                    if is_sentinel {
+                        w.awaiting_replay.borrow_mut().take();
+                    }
+                    return;
+                }
+                // A superseded connection's sentinel can finish after the new
+                // replay has already completed; never forward it as input.
+                if is_replay_sentinel_reply(text) {
+                    return;
+                }
+                // VTE answers XTWINOPS pixel-size probes (CSI 14 t) from its
+                // cell metrics, which stay 0 until the widget is mapped. A
+                // folded dock hides the pane but keeps this socket attached,
+                // so a TUI probing the window while hidden is told the
+                // window is 0x0 pixels — Claude Code in Code Mode reports
+                // that as invalid window dimensions. No answer at all is the
+                // failure apps already handle with guarded defaults, so drop
+                // the degenerate report. See REGRESSIONS.md: "An unmapped
+                // VTE answers window-size probes with 0x0".
+                if is_zero_pixel_size_report(text) {
+                    return;
+                }
+                if let Some(tx) = w.cmd_tx.borrow().as_ref() {
+                    let _ = tx.send(PtyCommand::Input(text.to_string()));
+                }
+            }
+        });
+
+        // Track VTE grid changes (from window resize, sway tiling, GtkPaned
+        // drag, or folding the director dock) and send resize control frames
+        // once a new (cols, rows) has settled. See REGRESSIONS.md: "A hidden
+        // native terminal must repaint its TUI when shown again".
+        let weak_for_resize = Rc::downgrade(&widget);
+        glib::timeout_add_local(RESIZE_POLL, move || {
+            let Some(w) = weak_for_resize.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let cols = w.terminal.column_count().clamp(1, u16::MAX as i64) as u16;
+            let rows = w.terminal.row_count().clamp(1, u16::MAX as i64) as u16;
+            let mapped =
+                w.terminal.is_mapped() && w.terminal.width() > 0 && w.terminal.height() > 0;
+            let step = w.resize_gate.borrow_mut().sample(mapped, (cols, rows));
+            match step {
+                ResizeStep::Hold => {}
+                ResizeStep::Send((cols, rows)) => {
+                    if let Some(tx) = w.cmd_tx.borrow().as_ref() {
+                        let _ = tx.send(PtyCommand::Resize { cols, rows });
+                    }
+                }
+                ResizeStep::Repaint { nudge } => {
+                    let Some(tx) = w.cmd_tx.borrow().clone() else {
+                        return glib::ControlFlow::Continue;
+                    };
+                    let _ = tx.send(PtyCommand::Resize {
+                        cols: nudge.0,
+                        rows: nudge.1,
+                    });
+                    // The kernel only raises SIGWINCH when the size changes,
+                    // and Node only emits 'resize' when the size it reads
+                    // differs from the last one, so the real size goes out a
+                    // beat later rather than coalescing with the nudge. It
+                    // sends whatever size has settled by then.
+                    let weak = weak_for_resize.clone();
+                    let generation = w.generation.get();
+                    glib::timeout_add_local_once(REPAINT_NUDGE_DELAY, move || {
+                        let Some(w) = weak.upgrade() else {
+                            return;
+                        };
+                        if w.generation.get() != generation {
+                            return;
+                        }
+                        let (cols, rows) = w.resize_gate.borrow().sent();
+                        if let Some(tx) = w.cmd_tx.borrow().as_ref() {
+                            let _ = tx.send(PtyCommand::Resize { cols, rows });
+                        };
+                    });
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+
+        widget
+    }
+
+    pub fn widget(&self) -> &gtk4::ScrolledWindow {
+        &self.container
+    }
+
+    pub fn focus_deferred(&self) {
+        let term = self.terminal.clone();
+        glib::idle_add_local_once(move || {
+            if term.is_visible() {
+                term.grab_focus();
+            }
+        });
+    }
+
+    pub fn current_path(&self) -> Option<String> {
+        self.connected_path.borrow().clone()
+    }
+
+    /// Sets a callback invoked on the GTK main loop when the PTY socket closes
+    /// or fails to connect (for example when the server answers 409 because
+    /// the agent stopped).
+    pub fn set_on_closed(&self, handler: Option<Rc<dyn Fn()>>) {
+        *self.on_closed.borrow_mut() = handler;
+    }
+
+    /// Re-styles the terminal live (colors, cursor, selection and font).
+    pub fn apply_style(&self, style: &ResolvedTerminal) {
+        apply_style(&self.terminal, style);
+        set_container_background(style.background);
+    }
+}
