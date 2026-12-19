@@ -71,6 +71,18 @@ def ms(biome, slug):
 
 
 WINTER_ROCKS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Rocks"
+# Nominal unscaled half-spans. The cliff planner's smaller scree spacing for Rock_12
+# is not its mesh size; Rock_18 uses the existing roadside clearance estimate.
+WINTER_BOULDER_RADIUS = {
+    f"{WINTER_ROCKS}/{name}": radius
+    for name, radius in {
+        "SM_Rock_01": 5.45,
+        "SM_Rock_11": 2.75,
+        "SM_Rock_12": 2.6,
+        "SM_Rock_18": 2.6,
+        "SM_Rock_Group_01": 2.2,
+    }.items()
+}
 WINTER_PROPS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Props"
 WINTER_TREES = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees"
 WINTER_GRASS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Grasses"
@@ -750,6 +762,27 @@ def road_view(
     return [best[1], [tx, ty, tz]]
 
 
+def seated_boulder_z(g, x, y, z, radius, yaw, pitch, roll):
+    """Lower a winter rock's nominal base until its posed footprint meets the landscape.
+
+    Radius is half the known mesh span (not measured per-vertex contact). Check the centre,
+    corners and edge midpoints. Don't turn a rock over a large drop into a buried sliver.
+    """
+    yaw, pitch, roll = map(math.radians, (yaw, pitch, roll))
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cr, sr = math.cos(roll), math.sin(roll)
+    # Unreal rotator's local X and Y axes in world space.
+    forward = (cp * cy, cp * sy, sp)
+    right = (sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp)
+    limit = z
+    for u in (-radius, 0.0, radius):
+        for v in (-radius, 0.0, radius):
+            dx, dy, dz = (u * a + v * b for a, b in zip(forward, right, strict=True))
+            limit = min(limit, g.surface(x + dx, y + dy) - dz - 0.06)
+    return limit if z - limit <= 0.5 * radius else None
+
+
 def rocks(out, g, bio, road, rng):
     """Scatter each biome's rocks near the road: tried in proportion to its share of the road,
     kept where the ground suits them and nothing else stands."""
@@ -766,7 +799,7 @@ def rocks(out, g, bio, road, rng):
         sets = ROCKS.get(biome, []) + (ROCKS["coast"] if key.startswith("coast_") else [])
         for mesh, size, (s0, s1), near, per_km, steep, high in sets:
             want = int(per_km * km)
-            tries, got = want * 40, 0
+            tries, got, emitted = want * 40, 0, 0
             at = line[kinds == key]
             for _ in range(tries):
                 if got >= want:
@@ -801,20 +834,30 @@ def rocks(out, g, bio, road, rng):
                 rim = [(-r, -r), (-r, 0), (-r, r), (0, -r), (0, r), (r, -r), (r, 0), (r, r)]
                 z = float(min(g.z(x + dx, y + dy) for dx, dy in rim))
                 sink_frac = 0.24 if slope > 0.35 else 0.14
+                yaw = rng.uniform(0, 360)
+                pitch, roll = rng.uniform(-4, 4), rng.uniform(-4, 4)
+                base = z - size * scale * sink_frac
+                got += 1  # Consume the original placement slot even if the footprint fails.
+                if biome == "snow" and mesh in WINTER_BOULDER_RADIUS:
+                    radius = WINTER_BOULDER_RADIUS[mesh] * scale
+                    base = seated_boulder_z(g, x, y, base, radius, yaw, pitch, roll)
+                    if base is None:
+                        continue
                 out.add(
                     "Rocks",
                     mesh,
                     x,
                     y,
-                    z - size * scale * sink_frac,
-                    rng.uniform(0, 360),
+                    base,
+                    yaw,
                     scale,
-                    rng.uniform(-4, 4),
-                    rng.uniform(-4, 4),
+                    pitch,
+                    roll,
                     mark=(150, 140, 130) if size > 10 else (90, 85, 80),
                 )
-                got += 1
-            placed[mesh.rsplit("/", 1)[1]] = placed.get(mesh.rsplit("/", 1)[1], 0) + got
+                emitted += 1
+            name = mesh.rsplit("/", 1)[1]
+            placed[name] = placed.get(name, 0) + emitted
     print(f"rocks: {sum(placed.values())} {placed}", flush=True)
     return taken
 
@@ -970,18 +1013,14 @@ def cliffs(out, g, bio, road, rng, taken):
         cz = float(g.z(x[k], y[k]))
         low = float(min(g.z(x[k] + dx, y[k] + dy) for dx in (-r, r) for dy in (-r, r)))
         base = max(low, cz - size * scale * 0.25)
-        out.add(
-            "Cliffs",
-            mesh,
-            x[k],
-            y[k],
-            base - size * scale * 0.3,
-            down + rng.uniform(-30, 30),
-            scale,
-            rng.uniform(-6, 6),
-            rng.uniform(-6, 6),
-            mark=(170, 160, 150),
-        )
+        yaw = down + rng.uniform(-30, 30)
+        pitch, roll = rng.uniform(-6, 6), rng.uniform(-6, 6)
+        z = base - size * scale * 0.3
+        if biome == "snow" and mesh in WINTER_BOULDER_RADIUS:
+            radius = WINTER_BOULDER_RADIUS[mesh] * scale
+            z = seated_boulder_z(g, x[k], y[k], z, radius, yaw, pitch, roll)
+        if z is not None:
+            out.add("Cliffs", mesh, x[k], y[k], z, yaw, scale, pitch, roll, mark=(170, 160, 150))
         # Scree: two to four heaps down the fall line from the face's foot, laid on the slope:
         # facing downhill (within 20 degrees) and pitched down it. Laid level and sunk by 15%,
         # a 4 m slab on a 45 degree slope stood out of it as a shelf (Vael, v91-v95, G8).
@@ -998,15 +1037,22 @@ def cliffs(out, g, bio, road, rng, taken):
             ss = rng.uniform(t0, t1)
             # One draw, as the old random yaw was, so the rest of the dressing is unchanged.
             turn = rng.uniform(-20, 20)
+            yaw, pitch = down + turn, -lie * math.cos(math.radians(turn))
+            base = g.z(sx, sy) - ssize * ss * 0.25
+            if biome == "snow" and smesh in WINTER_BOULDER_RADIUS:
+                radius = WINTER_BOULDER_RADIUS[smesh] * ss
+                base = seated_boulder_z(g, sx, sy, base, radius, yaw, pitch, 0.0)
+                if base is None:
+                    continue
             out.add(
                 "Cliffs",
                 smesh,
                 sx,
                 sy,
-                g.z(sx, sy) - ssize * ss * 0.25,
-                down + turn,
+                base,
+                yaw,
                 ss,
-                -lie * math.cos(math.radians(turn)),
+                pitch,
                 0.0,
                 mark=(120, 115, 110),
             )
@@ -3372,6 +3418,56 @@ def harbour(out, g, bio, road, rng, taken):
     )
 
 
+STAY_RADIUS = 5  # cm
+# Conservative corridors on both lanes, including the cockpit's lean and the chase
+# camera 5.3-7.1 m behind the bike (RidePawn.cpp). Heights are relative to the grade.
+STAY_ENVELOPES = {"rider/eyes": (210, -10, 190), "chase": (210, 100, 300)}
+
+
+def stay_clearance(road, start, end, envelope):
+    """Minimum lateral clearance (cm) where the stay overlaps the envelope's height.
+
+    Clip the entire cable against each road segment's longitudinal and grade-relative
+    height slabs, then measure its lateral sweep over that interval. A 2 m still strip
+    can miss a crossing between frames. Expand the slabs by the cable radius.
+    """
+    half, bottom, top = envelope
+    leg = np.diff(road, axis=0)
+    length = np.linalg.norm(leg[:, :2], axis=1)
+    keep = length > 1e-6
+    leg, length, road = leg[keep], length[keep], road[:-1][keep]
+    fwd = leg[:, :2] / length[:, None]
+    right = fwd[:, ::-1] * (-1, 1)
+    delta = np.asarray(end) - start
+    a = np.asarray(start) - road
+    along = np.sum(a[:, :2] * fwd, axis=1)
+    along_step = fwd @ delta[:2]
+    slope = leg[:, 2] / length
+    vertical_pad = STAY_RADIUS * np.hypot(1, slope)
+    lo, hi = np.zeros(len(road)), np.ones(len(road))
+    for value, step, low, high in (
+        (along, along_step, -STAY_RADIUS, length + STAY_RADIUS),
+        (
+            a[:, 2] - slope * along,
+            delta[2] - slope * along_step,
+            bottom - vertical_pad,
+            top + vertical_pad,
+        ),
+    ):
+        flat = np.abs(step) < 1e-9
+        hi[flat & ((value < low) | (value > high))] = -1.0
+        safe = np.where(flat, 1.0, step)
+        p, q = (low - value) / safe, (high - value) / safe
+        lo = np.where(flat, lo, np.maximum(lo, np.minimum(p, q)))
+        hi = np.where(flat, hi, np.minimum(hi, np.maximum(p, q)))
+    hit = lo <= hi
+    side = np.sum(a[hit, :2] * right[hit], axis=1)
+    side_step = right[hit] @ delta[:2]
+    p, q = side + lo[hit] * side_step, side + hi[hit] * side_step
+    gap = np.where(p * q <= 0.0, 0.0, np.minimum(np.abs(p), np.abs(q)))
+    return float(np.min(gap, initial=np.inf) - half - STAY_RADIUS)
+
+
 def bridges(out, g, road):
     """Each bridge built where it stands: a box girder under the road deck, parapets, piers down
     to the sea floor; the longest is cable-stayed, from two towers."""
@@ -3439,6 +3535,8 @@ def bridges(out, g, road):
         if stayed and len(water):
             w0, w1 = seg[water[0]], seg[water[-1]]
             towers = [w0 + (w1 - w0) * f for f in (0.28, 0.72)]
+        clearance = dict.fromkeys(STAY_ENVELOPES, math.inf)
+        corridor = (road.line[max(0, a - 8) : b + 9] - o) * 100 if towers else None
         spacing = 160 if stayed else 45
         for s in np.arange(spacing / 2, seg[-1], spacing):
             j = np.searchsorted(seg, s)
@@ -3472,7 +3570,7 @@ def bridges(out, g, road):
                 head = (x + math.cos(r) * side * 120, y + math.sin(r) * side * 120)
                 tube(concrete, [(*foot, bottom), (*foot, z - 100)], [140, 120], 10)
                 tube(concrete, [(*foot, z - 100), (*head, top)], [120, 70], 10)
-                legs.append(head)
+                legs.append((foot, head))
             box(concrete, (x, y, top - 600), (160, 300, 160), yaw)
             box(concrete, (x, y, z - 220), (260, half * 2 + 700, 140), yaw)
             # Stays fan from the tower head to the deck edges, out to 200 m each way.
@@ -3482,15 +3580,37 @@ def bridges(out, g, road):
                     if s2 < 0 or s2 > seg[-1]:
                         continue
                     k = np.searchsorted(seg, s2)
-                    kx, ky, kz = local[min(k, len(local) - 1)]
-                    for side, head in zip((-1, 1), legs, strict=True):
+                    kx, ky, kz = local[k]
+                    dx, dy, _ = np.subtract(local[min(k + 1, len(local) - 1)], local[max(k - 1, 0)])
+                    length = math.hypot(dx, dy) or 1.0
+                    # The deck anchor belongs to this station's parapet, not the tower's
+                    # cross-section 200 m away. Match the parapet sweep's frame.
+                    rx, ry = -dy / length, dx / length
+                    for side, (foot, head) in zip((-1, 1), legs, strict=True):
                         hz = top - 400 - dist * 4
+                        u = (hz - (z - 100)) / (top - (z - 100))
+                        hx, hy = (f + (h - f) * u for f, h in zip(foot, head, strict=True))
+                        anchor = (hx, hy, hz)
                         deck = (
-                            kx + math.cos(r) * side * (half + 30),
-                            ky + math.sin(r) * side * (half + 30),
+                            kx + rx * side * (half + 30),
+                            ky + ry * side * (half + 30),
                             kz + 60,
                         )
-                        tube(cable, [(*head, hz), deck], 5, 4, cap=False)
+                        for name, envelope in STAY_ENVELOPES.items():
+                            gap = stay_clearance(corridor, anchor, deck, envelope)
+                            if gap <= 0:
+                                raise ValueError(
+                                    f"bridge {i} stay at {s2:.0f} m intersects {name} "
+                                    f"envelope by {-gap:.1f} cm (side {side:+d})"
+                                )
+                            clearance[name] = min(clearance[name], gap)
+                        tube(cable, [anchor, deck], STAY_RADIUS, 4, cap=False)
+        if towers:
+            print(
+                "bridge stay clearance: "
+                + ", ".join(f"{name} {gap:.1f} cm" for name, gap in clearance.items()),
+                flush=True,
+            )
         out.gltf(f"bridge_{i}", mesh)
         out.add("Bridges", f"bridge_{i}", o[0], o[1], o[2], mark=(200, 200, 210))
         length = seg[-1]
@@ -4293,7 +4413,13 @@ def roadside_dressing(out, g, bio, road, rng, taken):
             yaw = rng.uniform(0, 360)
             pitch = rng.uniform(-6, 6)
             roll = rng.uniform(-6, 6)
-        out.add("Roadside", mesh, x, y, z - sink * sc, yaw, sc, pitch, roll)
+        base = z - sink * sc
+        if b == "snow" and mesh in WINTER_BOULDER_RADIUS:
+            radius = WINTER_BOULDER_RADIUS[mesh] * sc
+            base = seated_boulder_z(g, x, y, base, radius, yaw, pitch, roll)
+            if base is None:
+                continue
+        out.add("Roadside", mesh, x, y, base, yaw, sc, pitch, roll)
         placed += 1
     print(f"roadside: {walls} wall pieces, {placed} verge boulders/logs", flush=True)
 

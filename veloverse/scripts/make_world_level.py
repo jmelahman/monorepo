@@ -354,7 +354,7 @@ DIST_NEAR = 16.0
 DIST_SIZE = 4096  # the texture, RES padded to a power of two; the padding is far
 
 
-def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
+def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None, forest=None):
     """Writes OUT/road_dist.png from every route's centre line. `narrow`, a mask per route key,
     marks the gravel path's points: their offsets are stretched by ROAD_HALF / PATH_HALF, so the
     fold's one "Road clear" (the road's half width plus a reach) stops at the path's own edge.
@@ -363,8 +363,9 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
     says whether a line runs back to its start, is open (an edge), or is loose points (a
     junction pad's core); a missing key is closed. `scales` {key: s} stretches a key's offsets
     by s after the wide-road rule: Harbour Town's concrete strips, dense loose points each
-    folding the blades within (ROAD_HALF + 0.40) / s of itself."""
-    pts, scale, sand = [], [], []
+    folding the blades within (ROAD_HALF + 0.40) / s of itself. `forest` marks asphalt points
+    eligible for the fine map's Greenwood verge correction."""
+    pts, scale, sand, verge = [], [], [], []
     for key, (line, _bridge) in lines.items():
         p = line[:, :2]
         shape = True if closed is None else closed.get(key, True)
@@ -383,7 +384,10 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
         scale += [s] * 4
         on = np.zeros(len(p), bool) if sandy is None or key not in sandy else sandy[key]
         sand += [on] * 4
+        on = np.zeros(len(p), bool) if forest is None or key not in forest else forest[key]
+        verge += [on] * 4
     pts, scale, sand = np.vstack(pts), np.concatenate(scale), np.concatenate(sand)
+    verge = np.concatenate(verge)
     # Where a path meets or runs on a wider road, the road's width wins: never a blade on tarmac.
     wide = cKDTree(pts[scale == 1.0])
     if wide.n:
@@ -427,7 +431,12 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None):
     print(f"road distance: {near} samples within {DIST_NEAR:.0f} m", flush=True)
     grow = ndimage.binary_dilation(out[:RES, :RES, 2] > 0, iterations=1)
     del out
-    fine_distance(pts, scale, groups, grow)
+    # Keep the existing junction protection: use the verge correction only on Greenwood
+    # asphalt, outside the interpolation footprint of pads, other surfaces and transitions.
+    if verge.any():
+        gap, _ = cKDTree(pts[~verge]).query(pts[verge], distance_upper_bound=2 * DIST_NEAR)
+        verge[verge] = ~np.isfinite(gap)
+    fine_distance(pts, scale, groups, grow, verge)
     town_distance(pts, scale, groups, town)
 
 
@@ -503,7 +512,20 @@ def scaled_nearest(groups, here):
     return idx, np.isfinite(best)
 
 
-def fine_distance(pts, scale, groups, grow):
+def fine_distance_alpha(raw_d, verge, spacing):
+    """Keep the scalar fallback from unfolding plants too early on isolated forest asphalt.
+
+    Bilinear interpolation of unsigned distances across a straight centreline fills in
+    its V-shaped minimum. The RG offsets stay linear there. For A, subtract the maximum
+    weighted texel-centre distance (half a texel diagonal), plus lookup/UNORM slack,
+    so A cannot report windrows of roots on the pavement as off-road. Leave the cancellation guard
+    elsewhere, especially at pads where RG can point to different roads.
+    """
+    bias = np.where(verge, spacing / math.sqrt(2) + 0.20, 0.25)
+    return np.maximum(raw_d - bias, 0.0)
+
+
+def fine_distance(pts, scale, groups, grow, verge):
     """Writes OUT/road_fine.png, encoded as road_dist.png (no sand flag): texel j's centre is
     at (j - (RES - 1)) * SPACING / 2. `grow` (RES x RES) marks the coarse samples near a road,
     grown by one, the only places it queries."""
@@ -521,7 +543,7 @@ def fine_distance(pts, scale, groups, grow):
     # 45-degree asphalt edge reads (1.90 m at 0.25 offset) strictly below ROAD_REACH (2.05 m) and
     # letting grass hug asphalt dirt/grass shoulders ~30 cm closer than the old 0.55 offset.
     raw_d = np.hypot(v[:, 0], v[:, 1])
-    clamped_d = np.maximum(raw_d - 0.25, 0.0)
+    clamped_d = fine_distance_alpha(raw_d, verge[idx], SPACING / 2)
     dist = np.where(hit, clamped_d / DIST_NEAR, 1.0)
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
     out[..., :2] = 128
@@ -2477,7 +2499,7 @@ def main():
     Image.fromarray(small).save(f"{OUT}/layers.png")
     # The road distance map from the edges (open), the pads' cores (loose points) and their
     # curbs (closed), each path's narrower.
-    dl, narrow, sandy, closed = {}, {}, {}, {}
+    dl, narrow, sandy, closed, forest = {}, {}, {}, {}, {}
     esand = {}
     for eid, e in net.edges.items():
         key = f"edge{eid}"
@@ -2487,6 +2509,12 @@ def main():
         cut = slice(k0, k1 + 1)
         dl[key] = (e.xyz[cut], None if e.bridge is None else e.bridge[cut])
         narrow[key] = (ekind[eid] == "path")[cut]
+        x, y = e.xyz[cut, :2].T
+        forest[key] = (
+            (plan.at(plan.w["forest"], x, y) > 0.6)
+            & (ekind[eid][cut] == "asphalt")
+            & ~e.bridge[cut]
+        )
         esand[eid] = sandy_points(e.xyz, closed=False) & (ekind[eid] == "path")
         sandy[key] = esand[eid][cut]
         closed[key] = False
@@ -2504,7 +2532,7 @@ def main():
             closed[f"town_{k}"] = False
             scales[f"town_{k}"] = (mi.ROAD_HALF + 0.40) / (half + 0.3)
     print(f"paths on sand: {sum(int(v.sum()) for v in esand.values())} m", flush=True)
-    road_distance(dl, narrow, sandy, closed, scales)
+    road_distance(dl, narrow, sandy, closed, scales, forest)
     first = keys[0]
     line, bridge = lines[first]
     info = {
