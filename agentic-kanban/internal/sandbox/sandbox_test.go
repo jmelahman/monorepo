@@ -188,3 +188,41 @@ func TestArgsFailsClosedWhenStateHomeMissing(t *testing.T) {
 	}
 	t.Fatalf("args %v skipped missing state home instead of failing closed", args)
 }
+
+func TestArgsFailsClosedWhenHomeUnavailable(t *testing.T) {
+	t.Setenv("HOME", "")
+	state, err := RestrictedStateHome(t.TempDir(), "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &Sandbox{Spec: Spec{Dir: state, StateHome: state}}
+	args := sb.Args([]string{"true"}, state)
+	dest := filepath.Join(string(filepath.Separator), "nonexistent-home")
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] != "--bind" || args[i+2] != dest {
+			continue
+		}
+		if args[i+1] == filepath.Clean(state) {
+			t.Fatalf("args %v bound state home to unrelated destination %q", args, dest)
+		}
+		if _, err := os.Lstat(args[i+1]); !os.IsNotExist(err) {
+			t.Fatalf("bind source %q exists (stat err = %v); bwrap would not fail closed", args[i+1], err)
+		}
+		return
+	}
+	t.Fatalf("args %v missing fail-closed bind to %q", args, dest)
+}
+
+func TestStateHostPathOutsideHomeUnavailable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state := filepath.Join(t.TempDir(), "state")
+	sb := &Spec{StateHome: state}
+	out := filepath.Join(t.TempDir(), "outside")
+	if got := sb.StateHostPath(out); got != "" {
+		t.Fatalf("StateHostPath(outside) = %q; want unavailable", got)
+	}
+	if got, want := sb.StateHostPath(filepath.Join(home, "x")), filepath.Join(state, "x"); got != want {
+		t.Fatalf("StateHostPath(under home) = %q; want %q", got, want)
+	}
+}

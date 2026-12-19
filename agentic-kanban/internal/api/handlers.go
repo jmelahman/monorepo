@@ -1869,8 +1869,8 @@ func (h *handlers) agentCommand(ctx context.Context, sess *db.Session) (string, 
 	// transcript exists on disk before resuming; clear the dead UUID so the
 	// UI stops advertising it and the next launch starts cleanly.
 	if resolved.ID == "claude" && sess.ClaudeSessionID != "" {
-		stateHome := h.sessions.SessionStateHome(ctx, sess)
-		if claudeTranscriptExists(stateHome, sess.ClaudeSessionID) {
+		state := h.sessions.SessionSandboxState(ctx, sess)
+		if claudeTranscriptExists(state.Home, state.Env, sess.ClaudeSessionID) {
 			cmd = append(append([]string(nil), cmd...), "--resume", sess.ClaudeSessionID)
 		} else {
 			if err := h.store.UpdateClaudeSessionID(ctx, sess.ID, ""); err != nil {
@@ -1906,8 +1906,8 @@ func (h *handlers) reconcileAfterAttach(ctx context.Context, sess *db.Session) {
 // than couple to that encoding, glob across all project directories
 // since the UUID is unique. Returns false on any I/O error so callers
 // fall back to launching `claude` fresh.
-func claudeTranscriptExists(stateHome, uuid string) bool {
-	return harness.ClaudeTranscriptFor(stateHome, uuid) != ""
+func claudeTranscriptExists(stateHome string, env map[string]string, uuid string) bool {
+	return harness.ClaudeTranscriptFor(stateHome, env, uuid) != ""
 }
 
 func (h *handlers) wsShell(w http.ResponseWriter, r *http.Request) {

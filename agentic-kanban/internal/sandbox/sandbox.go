@@ -101,7 +101,21 @@ var DefaultHomeBinds = []string{
 // sessions may write. The first call seeds it from ~/.claude.json, so
 // onboarding and settings carry over; after that the two copies diverge.
 func ClaudeConfigDir(home string) (string, error) {
-	dir := filepath.Join(home, ".claude")
+	return prepareClaudeConfigDir(filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json"))
+}
+
+// PrepareClaudeConfigDir readies dir as Claude Code's config directory,
+// creating it when missing and seeding .claude.json from seedPath when it does
+// not exist yet. A restricted sandbox can point CLAUDE_CONFIG_DIR at a
+// directory other than $HOME/.claude, so the caller passes that mapped path.
+func PrepareClaudeConfigDir(dir, seedPath string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", errors.New("claude config directory is empty")
+	}
+	return prepareClaudeConfigDir(dir, seedPath)
+}
+
+func prepareClaudeConfigDir(dir, seedPath string) (string, error) {
 	dst := filepath.Join(dir, ".claude.json")
 	if exists(dst) {
 		return dir, nil
@@ -109,7 +123,10 @@ func ClaudeConfigDir(home string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if seedPath == "" {
+		return dir, nil
+	}
+	data, err := os.ReadFile(seedPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return dir, nil
 	} else if err != nil {
@@ -230,14 +247,18 @@ func sanitizeStateKey(key string) string {
 
 // StateHostPath maps a path as seen inside the sandbox to the host path that
 // backs it when the restricted profile mounts a dedicated StateHome. A path
-// outside $HOME is returned unchanged.
+// outside $HOME, a relative path, or a missing host home returns "", making
+// the state unavailable instead of falling back to host state.
 func (s *Spec) StateHostPath(path string) string {
-	if s == nil || s.StateHome == "" || path == "" {
+	if s == nil || s.StateHome == "" {
 		return path
+	}
+	if path == "" || !filepath.IsAbs(path) {
+		return ""
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return path
+		return ""
 	}
 	home = filepath.Clean(home)
 	clean := filepath.Clean(path)
@@ -247,7 +268,7 @@ func (s *Spec) StateHostPath(path string) string {
 	if rel, ok := strings.CutPrefix(clean, home+string(filepath.Separator)); ok {
 		return filepath.Join(s.StateHome, rel)
 	}
-	return path
+	return ""
 }
 
 // Args returns the argv that runs argv in the sandbox with dir as its working
@@ -279,9 +300,10 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 	if s.Spec.StateHome != "" {
 		home, err := os.UserHomeDir()
 		if err != nil || home == "" {
-			// Without a home to shadow, fail closed by binding a missing
-			// source rather than running with the host home visible.
-			args = append(args, "--bind", filepath.Clean(s.Spec.StateHome), filepath.Join(string(filepath.Separator), "nonexistent-home"))
+			// Without a home to shadow, fail closed by binding a verified
+			// missing source, so bwrap aborts rather than running with the
+			// host home visible.
+			args = append(args, "--bind", missingBindSource(s.Spec.StateHome), filepath.Join(string(filepath.Separator), "nonexistent-home"))
 		} else {
 			home = filepath.Clean(home)
 			// Do not skip a missing source: bwrap itself must fail instead of
@@ -484,6 +506,17 @@ func Available() error {
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// missingBindSource returns a path under stateHome that does not exist, so a
+// bwrap --bind from it fails closed when the host home cannot be resolved.
+func missingBindSource(stateHome string) string {
+	base := filepath.Join(filepath.Clean(stateHome), ".kanban-missing-home")
+	p := base
+	for i := 1; exists(p); i++ {
+		p = fmt.Sprintf("%s-%d", base, i)
+	}
+	return p
 }
 
 // TrustDir marks dir as trusted in the Claude Code config in configDir, so

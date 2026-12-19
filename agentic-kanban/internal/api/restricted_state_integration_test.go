@@ -74,7 +74,7 @@ func TestRestrictedProfileSessionLogReadsStateHomeAfterRestart(t *testing.T) {
 	restarted.SetDirect(false)
 	if got := restarted.SessionStateHome(ctx, sess); got != stateHome {
 		t.Fatalf("state home after restart = %q; want %q", got, stateHome)
-	} else if p := harness.ClaudeTranscriptFor(got, uuid); p != transcript {
+	} else if p := harness.ClaudeTranscriptFor(got, nil, uuid); p != transcript {
 		t.Fatalf("transcript lookup after restart = %q; want %q", p, transcript)
 	}
 

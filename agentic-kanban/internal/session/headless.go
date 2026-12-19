@@ -346,14 +346,27 @@ func shortHash(s string) string {
 // before it reads its first message, since nobody is at the terminal: the
 // folder-trust prompt, and the Code Mode opt-in when the sandbox asks for it.
 func prepareClaude(sb *sandbox.Sandbox, workDir string) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
+	var (
+		dir string
+		err error
+	)
 	if sb != nil && sb.Spec.StateHome != "" {
-		home = sb.Spec.StateHome
+		// A restricted sandbox can point CLAUDE_CONFIG_DIR at a directory
+		// under $HOME other than ~/.claude; map it into the dedicated state
+		// home and never fall back to host state when it is unavailable.
+		dir = harness.ClaudeStateDir(sb.Spec.StateHome, sb.Spec.Env)
+		if dir == "" {
+			log.Printf("claude config: CLAUDE_CONFIG_DIR is unavailable in the restricted sandbox")
+			return
+		}
+		dir, err = sandbox.PrepareClaudeConfigDir(dir, filepath.Join(sb.Spec.StateHome, ".claude.json"))
+	} else {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil || home == "" {
+			return
+		}
+		dir, err = sandbox.ClaudeConfigDir(home)
 	}
-	dir, err := sandbox.ClaudeConfigDir(home)
 	if err != nil {
 		log.Printf("claude config: %v", err)
 		return
@@ -363,7 +376,7 @@ func prepareClaude(sb *sandbox.Sandbox, workDir string) {
 			log.Printf("trust %s for claude: %v", workDir, err)
 		}
 	}
-	if sb.Spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] == "1" {
+	if sb != nil && sb.Spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] == "1" {
 		if err := sandbox.AcceptCodeMode(dir); err != nil {
 			log.Printf("accept code mode for claude: %v", err)
 		}

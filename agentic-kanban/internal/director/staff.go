@@ -212,7 +212,7 @@ func (d *Director) LogStaff(ctx context.Context, boardID int64, name string, n i
 	var turns []harness.Turn
 	switch staff.Harness {
 	case "claude":
-		path := harness.ClaudeTranscriptFor(state.Home, ss.ClaudeSessionID)
+		path := harness.ClaudeTranscriptFor(state.Home, state.Env, ss.ClaudeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -319,7 +319,7 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 		cmd = append(cmd, "--session", ss.OpencodeSessionID)
 		return append(cmd, "--prompt", brief+"\n\n"+start), nil
 	case "claude":
-		if ss.ClaudeSessionID != "" && harness.ClaudeTranscriptFor(stateHome, ss.ClaudeSessionID) != "" {
+		if ss.ClaudeSessionID != "" && harness.ClaudeTranscriptFor(stateHome, stateEnv, ss.ClaudeSessionID) != "" {
 			cmd = append(cmd, "--resume", ss.ClaudeSessionID)
 		} else {
 			ss.ClaudeSessionID = newUUID()

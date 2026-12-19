@@ -206,7 +206,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		codexSince  time.Time
 	)
 	if kind == "agent" && harnessID == "codex" && onActivity != nil {
-		codexHome = sb.Spec.StateHostPath(harness.CodexHome(sb.Spec.Env))
+		codexHome = harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env)
 		codexBefore = harness.CodexRollouts(codexHome)
 		codexSince = time.Now().Add(-2 * time.Second)
 	}
@@ -308,7 +308,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
 	if key.kind == "agent" && harnessID == "codex" && onActivity != nil {
-		codexHome := spec.StateHostPath(harness.CodexHome(spec.Env))
+		codexHome := harness.CodexStateHome(spec.StateHome, spec.Env)
 		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
 			go b.watchCodexRolloutFrom(onActivity, path, offset, codexHome, nil, time.Time{}, workDir)
 		} else {

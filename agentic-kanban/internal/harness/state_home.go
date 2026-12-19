@@ -51,3 +51,36 @@ func restrictedStatePath(stateHome, insidePath string) string {
 	}
 	return filepath.Join(stateHome, rel)
 }
+
+// claudeSandboxConfigDir resolves Claude Code's config directory inside a
+// sandbox from its env only: CLAUDE_CONFIG_DIR when set, else $HOME/.claude.
+// It never reads the server's CLAUDE_CONFIG_DIR, so a restricted sandbox
+// cannot be pointed at host state by the server environment.
+func claudeSandboxConfigDir(env map[string]string) string {
+	if env != nil {
+		if v := strings.TrimSpace(env["CLAUDE_CONFIG_DIR"]); v != "" {
+			return expandHomeDir(v)
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+// ClaudeStateDir resolves the host path of Claude Code's config directory for
+// a sandbox. With a restricted state home, the sandbox's CLAUDE_CONFIG_DIR
+// (default $HOME/.claude) maps into that dedicated home; an override outside
+// $HOME or an unresolvable home returns "" so host-side helpers treat it as
+// unavailable instead of falling back to host state.
+func ClaudeStateDir(stateHome string, env map[string]string) string {
+	if stateHome == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return ""
+		}
+		return filepath.Join(home, ".claude")
+	}
+	return restrictedStatePath(stateHome, claudeSandboxConfigDir(env))
+}

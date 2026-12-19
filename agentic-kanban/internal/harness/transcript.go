@@ -11,16 +11,18 @@ import (
 
 // ClaudeTranscript returns the path of Claude Code's saved conversation with
 // this id under ~/.claude/projects, or "" if there is none.
-func ClaudeTranscript(id string) string { return ClaudeTranscriptFor("", id) }
+func ClaudeTranscript(id string) string { return ClaudeTranscriptFor("", nil, id) }
 
-// ClaudeTranscriptFor is ClaudeTranscript against stateHome when the sandbox
-// uses the restricted profile's dedicated home.
-func ClaudeTranscriptFor(stateHome, id string) string {
-	home := stateHomeDir(stateHome)
-	if home == "" || id == "" || strings.ContainsAny(id, `/\*?[`) {
+// ClaudeTranscriptFor is ClaudeTranscript against a sandbox's effective
+// Claude config directory: stateHome and env select the restricted profile's
+// dedicated state (honoring sandbox CLAUDE_CONFIG_DIR overrides), while an
+// empty stateHome reads the host's ~/.claude.
+func ClaudeTranscriptFor(stateHome string, env map[string]string, id string) string {
+	dir := ClaudeStateDir(stateHome, env)
+	if dir == "" || id == "" || strings.ContainsAny(id, `/\*?[`) {
 		return ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", id+".jsonl"))
+	matches, _ := filepath.Glob(filepath.Join(dir, "projects", "*", id+".jsonl"))
 	if len(matches) == 0 {
 		return ""
 	}

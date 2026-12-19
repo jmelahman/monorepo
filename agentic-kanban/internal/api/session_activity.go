@@ -375,8 +375,8 @@ func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, exp
 		return line
 	}
 	if sess.ClaudeSessionID != "" {
-		stateHome := h.sessions.SessionStateHome(ctx, sess)
-		if path := harness.ClaudeTranscriptFor(stateHome, sess.ClaudeSessionID); path != "" {
+		state := h.sessions.SessionSandboxState(ctx, sess)
+		if path := harness.ClaudeTranscriptFor(state.Home, state.Env, sess.ClaudeSessionID); path != "" {
 			if turns, err := harness.ClaudeTail(path, 2); err == nil {
 				for _, turn := range slices.Backward(turns) {
 					if turn.Role == "assistant" {

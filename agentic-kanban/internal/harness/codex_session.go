@@ -27,22 +27,41 @@ func CodexHome(specEnv map[string]string) string {
 	return filepath.Join(home, ".codex")
 }
 
-// CodexStateHome resolves Codex's state directory as a host path for a
-// sandbox. With a restricted state home, it maps $HOME-relative CODEX_HOME
-// into that dedicated home and returns "" when CODEX_HOME resolves outside
-// $HOME, so host-side callers never read the host's Codex state by mistake.
-func CodexStateHome(stateHome string, env map[string]string) string {
-	home := CodexHome(env)
-	if stateHome == "" {
-		return home
+// codexSandboxHome resolves Codex's state directory as seen inside a sandbox
+// from its env only: CODEX_HOME when set, else $HOME/.codex. It never inherits
+// the server's CODEX_HOME, which the sandbox does not receive.
+func codexSandboxHome(env map[string]string) string {
+	if env != nil {
+		if v := strings.TrimSpace(env["CODEX_HOME"]); v != "" {
+			return expandHomeDir(v)
+		}
 	}
-	return restrictedStatePath(stateHome, home)
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
+}
+
+// CodexStateHome resolves Codex's state directory as a host path for a
+// sandbox. With a restricted state home, it maps the sandbox's CODEX_HOME
+// (default $HOME/.codex) into that dedicated home and returns "" when it
+// resolves outside $HOME, so host-side callers never read the host's Codex
+// state by mistake.
+func CodexStateHome(stateHome string, env map[string]string) string {
+	if stateHome == "" {
+		return CodexHome(env)
+	}
+	return restrictedStatePath(stateHome, codexSandboxHome(env))
 }
 
 // codexRecentDayDirs returns the sessions/YYYY/MM/DD directories for today
 // and yesterday in both UTC and local time, deduplicated. Codex writes each
 // rollout under the date it started, so scanning older dates is wasted work.
 func codexRecentDayDirs(codexHome string, now time.Time) []string {
+	if strings.TrimSpace(codexHome) == "" {
+		return nil
+	}
 	sessions := filepath.Join(codexHome, "sessions")
 	var dirs []string
 	add := func(t time.Time) {
@@ -62,6 +81,9 @@ func codexRecentDayDirs(codexHome string, now time.Time) []string {
 // codexEachRollout calls fn for each rollout JSONL directly under the recent
 // day directories. Missing or unreadable directories are skipped.
 func codexEachRollout(codexHome string, now time.Time, fn func(path string, info os.FileInfo)) {
+	if strings.TrimSpace(codexHome) == "" {
+		return
+	}
 	for _, dir := range codexRecentDayDirs(codexHome, now) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -86,6 +108,9 @@ func codexEachRollout(codexHome string, now time.Time, fn func(path string, info
 // it creates without mistaking an older session's file for its own.
 func CodexRollouts(codexHome string) map[string]bool {
 	out := map[string]bool{}
+	if strings.TrimSpace(codexHome) == "" {
+		return out
+	}
 	codexEachRollout(codexHome, time.Now(), func(path string, _ os.FileInfo) {
 		out[path] = true
 	})
@@ -96,6 +121,9 @@ func CodexRollouts(codexHome string) map[string]bool {
 // that wasn't in before and whose session_meta names cwd, or "" when none has
 // appeared yet. An empty cwd matches any new rollout.
 func CodexNewRollout(codexHome string, before map[string]bool, since time.Time, cwd string) string {
+	if strings.TrimSpace(codexHome) == "" {
+		return ""
+	}
 	var newest string
 	var newestTime time.Time
 	codexEachRollout(codexHome, time.Now(), func(path string, info os.FileInfo) {
@@ -118,6 +146,9 @@ func CodexNewRollout(codexHome string, before map[string]bool, since time.Time, 
 // restart without replaying turns from before the restart. It returns
 // ("", 0) when no matching rollout exists yet.
 func CodexLatestRollout(codexHome, cwd string) (string, int64) {
+	if strings.TrimSpace(codexHome) == "" {
+		return "", 0
+	}
 	var newest string
 	var newestTime time.Time
 	codexEachRollout(codexHome, time.Now(), func(path string, info os.FileInfo) {

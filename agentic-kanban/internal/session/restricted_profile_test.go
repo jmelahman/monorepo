@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -219,4 +220,55 @@ func TestRestrictedSandboxStateIncludesEnvOverrides(t *testing.T) {
 	if got := harness.OpencodeDBPathFor(state.Home, nil); got != "" {
 		t.Fatalf("OpencodeDBPathFor with host outside XDG_DATA_HOME = %q; want unavailable", got)
 	}
+}
+
+func TestPrepareClaudeRestrictedHonorsConfigDirOverride(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	work := t.TempDir()
+
+	t.Run("under home", func(t *testing.T) {
+		stateHome := t.TempDir()
+		configDir := filepath.Join(home, ".claude-custom")
+		sb := &sandbox.Sandbox{Spec: sandbox.Spec{
+			StateHome: stateHome,
+			Env:       map[string]string{"CLAUDE_CONFIG_DIR": configDir},
+		}}
+		prepareClaude(sb, work)
+		trusted := filepath.Join(stateHome, ".claude-custom", ".claude.json")
+		data, err := os.ReadFile(trusted)
+		if err != nil {
+			t.Fatalf("read overridden claude config %q: %v", trusted, err)
+		}
+		var cfg struct {
+			Projects map[string]struct {
+				Trusted bool `json:"hasTrustDialogAccepted"`
+			} `json:"projects"`
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Projects[work].Trusted {
+			t.Fatalf("work dir %q not trusted in %s: %s", work, trusted, data)
+		}
+		if _, err := os.Stat(filepath.Join(stateHome, ".claude")); !os.IsNotExist(err) {
+			t.Fatalf("prepareClaude wrote default .claude instead of override: stat err = %v", err)
+		}
+	})
+
+	t.Run("outside home unavailable", func(t *testing.T) {
+		stateHome := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "outside-claude")
+		sb := &sandbox.Sandbox{Spec: sandbox.Spec{
+			StateHome: stateHome,
+			Env:       map[string]string{"CLAUDE_CONFIG_DIR": outside},
+		}}
+		prepareClaude(sb, work)
+		if _, err := os.Stat(outside); !os.IsNotExist(err) {
+			t.Fatalf("prepareClaude wrote outside-home override %q: stat err = %v", outside, err)
+		}
+		if _, err := os.Stat(filepath.Join(stateHome, ".claude")); !os.IsNotExist(err) {
+			t.Fatalf("prepareClaude fell back to default .claude: stat err = %v", err)
+		}
+	})
 }

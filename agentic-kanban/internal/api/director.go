@@ -431,8 +431,8 @@ func (h *handlers) sessionLog(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 404)
 		return
 	}
-	stateHome := h.sessions.SessionStateHome(r.Context(), sess)
-	path := harness.ClaudeTranscriptFor(stateHome, sess.ClaudeSessionID)
+	state := h.sessions.SessionSandboxState(r.Context(), sess)
+	path := harness.ClaudeTranscriptFor(state.Home, state.Env, sess.ClaudeSessionID)
 	if path == "" {
 		writeJSON(w, 200, []harness.Turn{})
 		return

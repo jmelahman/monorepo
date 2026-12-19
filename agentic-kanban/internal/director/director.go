@@ -497,7 +497,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 	if h.ID != "claude" {
 		return commandPlan{}, fmt.Errorf("the director runs on Claude Code, Antigravity, Codex or OpenCode, not %q", h.ID)
 	}
-	if st.ClaudeSessionID != "" && harness.ClaudeTranscriptFor(stateHome, st.ClaudeSessionID) != "" {
+	if st.ClaudeSessionID != "" && harness.ClaudeTranscriptFor(stateHome, stateEnv, st.ClaudeSessionID) != "" {
 		if resume != "" {
 			cmd = append(cmd, resume)
 		}
@@ -849,7 +849,7 @@ func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	)
 	switch st.agent() {
 	case "claude":
-		path := harness.ClaudeTranscriptFor(state.Home, st.ClaudeSessionID)
+		path := harness.ClaudeTranscriptFor(state.Home, state.Env, st.ClaudeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -1129,7 +1129,7 @@ func (d *Director) transcript(boardID int64, st State) string {
 	case "opencode":
 		return harness.OpencodeSessionFor(state.Home, state.Env, st.OpencodeSessionID)
 	}
-	return harness.ClaudeTranscriptFor(state.Home, st.ClaudeSessionID)
+	return harness.ClaudeTranscriptFor(state.Home, state.Env, st.ClaudeSessionID)
 }
 
 // codexPathUnderHome reports whether path is under home's sessions directory.

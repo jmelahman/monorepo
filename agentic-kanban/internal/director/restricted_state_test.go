@@ -29,7 +29,8 @@ func writeCodexRollout(t *testing.T, path, id, cwd, msg string) {
 func TestRestrictedProfileIgnoresSavedHostCodexState(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("CODEX_HOME", "")
+	hostCodex := filepath.Join(t.TempDir(), "host-codex")
+	t.Setenv("CODEX_HOME", hostCodex)
 	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
 	ctx := context.Background()
 	repo := t.TempDir()
@@ -52,7 +53,7 @@ func TestRestrictedProfileIgnoresSavedHostCodexState(t *testing.T) {
 	d := New(Config{Store: store, Sessions: sessions, StateDir: t.TempDir()})
 
 	const codexID = "old-codex-session"
-	hostPath := filepath.Join(home, ".codex", "sessions", "2026", "12", "18", "rollout-host.jsonl")
+	hostPath := filepath.Join(hostCodex, "sessions", "2026", "12", "18", "rollout-host.jsonl")
 	writeCodexRollout(t, hostPath, codexID, repo, "host secret")
 	if err := d.save(b.ID, State{Agent: "codex", CodexSessionID: codexID, codexPath: hostPath}); err != nil {
 		t.Fatal(err)

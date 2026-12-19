@@ -1,7 +1,10 @@
 package session
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -36,5 +39,47 @@ func TestAgyContextSettingsAreUnchanged(t *testing.T) {
 		if err != nil || gotSB != sb || !slices.Equal(gotCmd, cmd) {
 			t.Fatalf("agy launch changed with cap %d: %v, %v, %v", limits.AutocompactTokens, gotSB, gotCmd, err)
 		}
+	}
+}
+
+func TestRestrictedConfigureAgentUsesDedicatedCodexHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	hostCodex := filepath.Join(t.TempDir(), "host-codex")
+	writeConfig := func(dir, server string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "[mcp_servers." + server + "]\ncommand = \"x\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfig(hostCodex, "hostleak")
+	t.Setenv("CODEX_HOME", hostCodex)
+	stateHome := filepath.Join(t.TempDir(), "state")
+	writeConfig(filepath.Join(stateHome, ".codex"), "restrictedonly")
+
+	base := []string{"codex", "--sandbox", "danger-full-access", "--ask-for-approval", "never", "fix it"}
+	_, cmd, err := ConfigureAgent(&sandbox.Sandbox{Spec: sandbox.Spec{StateHome: stateHome}}, "codex", base, t.TempDir(), board.Director{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(cmd, "\x00")
+	if strings.Contains(joined, "hostleak") {
+		t.Fatalf("restricted codex launch read host CODEX_HOME: %q", cmd)
+	}
+	if !strings.Contains(joined, "restrictedonly") {
+		t.Fatalf("restricted codex launch missing state-home config: %q", cmd)
+	}
+
+	_, cmd, err = ConfigureAgent(&sandbox.Sandbox{Spec: sandbox.Spec{StateHome: stateHome, Env: map[string]string{"CODEX_HOME": hostCodex}}}, "codex", base, t.TempDir(), board.Director{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(cmd, "\x00")
+	if strings.Contains(joined, "hostleak") || strings.Contains(joined, "restrictedonly") {
+		t.Fatalf("outside-home sandbox CODEX_HOME should be unavailable, got %q", cmd)
 	}
 }
