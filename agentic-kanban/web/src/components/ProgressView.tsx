@@ -129,6 +129,18 @@ export function indexAfterDelete(
   return Math.max(0, Math.min(idx, length - 1));
 }
 
+// isBackKey reports whether a key leaves one camera for every camera:
+// Escape or Backspace with no modifier.
+export function isBackKey(
+  e: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
+): boolean {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  return e.key === "Escape" || e.key === "Backspace";
+}
+
+// LastCamera is where a camera was left: its shown version and A.
+type LastCamera = { key: string; version: number | null; a: number | null };
+
 // PendingDelete is the still a delete was asked for, with its place in the
 // shot's versions at that moment.
 type PendingDelete = { item: BoardProgressStill; idx: number; name: string; count: number };
@@ -150,7 +162,16 @@ export function ProgressView({
   };
   const shown = useMemo(() => visibleStills(stills, broken), [stills, broken]);
   const groups = useMemo(() => groupByCaption(shown), [shown]);
-  const [chosenKey, setChosenKey] = useState<string | null>(null);
+  // The open camera; null shows every camera. A ticket's own Progress
+  // opens on the camera its stills belong to.
+  const [chosenKey, setChosenKey] = useState<string | null>(() =>
+    currentSlug
+      ? (groups.find((g) => g.items.some((i) => i.still.slug === currentSlug))?.key ?? null)
+      : null,
+  );
+  // The camera last left with "← All cameras", so reopening it shows the
+  // same image and the overview can point at it.
+  const [lastCamera, setLastCamera] = useState<LastCamera | null>(null);
   const [selectedVersionIdx, setSelectedVersionIdx] = useState<number | null>(null);
   const [compareAIdx, setCompareAIdx] = useState<number | null>(null);
   const [mode, setMode] = useState<CompareMode>("single");
@@ -184,16 +205,7 @@ export function ProgressView({
     }
   };
 
-  const defaultKey = useMemo(() => {
-    if (currentSlug) {
-      const match = groups.find((g) => g.items.some((i) => i.still.slug === currentSlug));
-      if (match) return match.key;
-    }
-    return groups[0]?.key ?? "";
-  }, [groups, currentSlug]);
-
-  const activeKey = chosenKey && groups.some((g) => g.key === chosenKey) ? chosenKey : defaultKey;
-  const activeGroup = groups.find((g) => g.key === activeKey) ?? null;
+  const activeGroup = (chosenKey != null && groups.find((g) => g.key === chosenKey)) || null;
   const items = activeGroup?.items ?? [];
   // The shown version, which is B in compare mode: the latest by default.
   const versionIdx =
@@ -208,12 +220,34 @@ export function ProgressView({
   const selectVersion = (idx: number) => setSelectedVersionIdx(clampIndex(idx, items.length));
   const selectA = (idx: number) => setCompareAIdx(clampIndex(idx, items.length));
 
+  const openCamera = (key: string | null) => {
+    const restore = key != null && lastCamera?.key === key ? lastCamera : null;
+    setChosenKey(key);
+    setSelectedVersionIdx(restore?.version ?? null);
+    setCompareAIdx(restore?.a ?? null);
+  };
+  const backToAll = () => {
+    if (!activeGroup) return;
+    setLastCamera({ key: activeGroup.key, version: versionIdx, a: compareAIdx });
+    setChosenKey(null);
+  };
+
   // Arrow keys step through versions from anywhere on the page except text
   // fields and the sliders, which handle arrows themselves.
+  // Escape and Backspace go back to every camera.
   const itemCount = items.length;
+  const activeKey = activeGroup?.key ?? null;
+  const modalOpen = pendingDelete != null;
   useEffect(() => {
+    if (activeKey == null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      if (e.defaultPrevented || modalOpen || isTypingTarget(e.target)) return;
+      if (isBackKey(e)) {
+        e.preventDefault();
+        setLastCamera({ key: activeKey, version: versionIdx, a: compareAIdx });
+        setChosenKey(null);
+        return;
+      }
       const step = progressKeyStep(e, comparing);
       if (!step) return;
       e.preventDefault();
@@ -222,9 +256,9 @@ export function ProgressView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [comparing, aIdx, versionIdx, itemCount]);
+  }, [activeKey, modalOpen, comparing, aIdx, compareAIdx, versionIdx, itemCount]);
 
-  if (!activeGroup || items.length === 0) {
+  if (groups.length === 0) {
     return (
       <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
         <div className="w-full max-w-xl space-y-3 font-mono text-[13px] leading-relaxed text-fg-dim">
@@ -245,91 +279,48 @@ export function ProgressView({
     );
   }
 
-  const chosen = items[versionIdx];
-  const chosenName = versionLabel(chosen.still, versionIdx);
-  const formattedDate = formatShortDate(chosen.still.added);
-  const aItem = items[aIdx];
-  const aName = versionLabel(aItem.still, aIdx);
+  // Only read in the detail view, where items is never empty.
+  const chosen = items[versionIdx] as BoardProgressStill;
+  const chosenName = chosen ? versionLabel(chosen.still, versionIdx) : "";
+  const formattedDate = chosen ? formatShortDate(chosen.still.added) : "";
+  const aItem = items[aIdx] as BoardProgressStill;
+  const aName = aItem ? versionLabel(aItem.still, aIdx) : "";
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto bg-bg px-7 py-6">
-      <div className="flex flex-wrap items-baseline gap-3.5">
-        <h1 className="m-0 text-[20px] font-medium text-fg">{activeGroup.label}</h1>
-        <span className="text-[13px] text-fg-muted">the same camera, every version</span>
-        {groups.length > 1 && (
-          <select
-            aria-label="Choose shot"
-            value={activeGroup.key}
-            onChange={(e) => {
-              setChosenKey(e.target.value);
-              setSelectedVersionIdx(null);
-              setCompareAIdx(null);
-            }}
-            className="ml-auto h-7 cursor-pointer border border-border-strong bg-surface px-2 font-mono text-[12px] text-fg"
-          >
-            {groups.map((g) => (
-              <option key={g.key} value={g.key}>
-                {g.label} ({g.items.length})
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+    <div className="flex h-full min-h-0 bg-bg">
+      <CameraSidebar
+        groups={groups}
+        activeKey={activeGroup?.key ?? null}
+        onOpen={openCamera}
+        onBroken={markBroken}
+      />
+      {activeGroup ? (
+        <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-7 py-6">
+          <div className="flex flex-wrap items-baseline gap-3.5">
+            <button
+              type="button"
+              onClick={backToAll}
+              title="Back to every camera (Esc or Backspace)"
+              className={`${BTN} self-center`}
+            >
+              ← All cameras
+            </button>
+            <h1 className="m-0 text-[20px] font-medium text-fg">{activeGroup.label}</h1>
+            <span className="text-[13px] text-fg-muted">the same camera, every version</span>
+          </div>
 
-      {items.length > 1 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <fieldset aria-label="Compare mode" className="m-0 flex border-0 p-0">
-            {COMPARE_MODES.map(({ mode: m, label }) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={mode === m}
-                onClick={() => setMode(m)}
-                className={`-ml-px h-8 border px-3 font-mono text-[12px] first:ml-0 ${
-                  mode === m
-                    ? "relative z-10 border-fg bg-fg text-bg"
-                    : "border-border-strong bg-surface text-fg-muted hover:text-fg"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </fieldset>
-          {comparing && (
-            <>
-              <VersionPicker label="A" items={items} value={aIdx} onChange={selectA} />
-              <button
-                type="button"
-                aria-label="Swap A and B"
-                title="Swap A and B"
-                onClick={() => {
-                  setCompareAIdx(versionIdx);
-                  setSelectedVersionIdx(aIdx);
-                }}
-                className={BTN}
-              >
-                ⇄
-              </button>
-              <VersionPicker label="B" items={items} value={versionIdx} onChange={selectVersion} />
-            </>
-          )}
-          {comparing && mode === "diff" && (
-            <>
-              <fieldset aria-label="Difference style" className="m-0 flex border-0 p-0">
-                {(
-                  [
-                    ["abs", "Delta"],
-                    ["tint", "Tint over B"],
-                  ] as const
-                ).map(([s, label]) => (
+          {items.length > 1 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <fieldset aria-label="Compare mode" className="m-0 flex border-0 p-0">
+                {COMPARE_MODES.map(({ mode: m, label }) => (
                   <button
-                    key={s}
+                    key={m}
                     type="button"
-                    aria-pressed={diffStyle === s}
-                    onClick={() => setDiffStyle(s)}
+                    aria-pressed={mode === m}
+                    onClick={() => setMode(m)}
                     className={`-ml-px h-8 border px-3 font-mono text-[12px] first:ml-0 ${
-                      diffStyle === s
-                        ? "relative z-10 border-fg text-fg"
+                      mode === m
+                        ? "relative z-10 border-fg bg-fg text-bg"
                         : "border-border-strong bg-surface text-fg-muted hover:text-fg"
                     }`}
                   >
@@ -337,161 +328,217 @@ export function ProgressView({
                   </button>
                 ))}
               </fieldset>
-              <label className="flex items-center gap-2 font-mono text-[12px] text-fg-muted">
-                Amplify
-                <input
-                  type="range"
-                  aria-label="Amplify difference"
-                  min={1}
-                  max={16}
-                  step={1}
-                  value={gain}
-                  onChange={(e) => setGain(Number(e.target.value))}
-                  className="h-1 w-28 cursor-pointer [accent-color:var(--color-fg)]"
-                />
-                <span className="w-7 text-fg-dim">×{gain}</span>
-              </label>
-            </>
+              {comparing && (
+                <>
+                  <VersionPicker label="A" items={items} value={aIdx} onChange={selectA} />
+                  <button
+                    type="button"
+                    aria-label="Swap A and B"
+                    title="Swap A and B"
+                    onClick={() => {
+                      setCompareAIdx(versionIdx);
+                      setSelectedVersionIdx(aIdx);
+                    }}
+                    className={BTN}
+                  >
+                    ⇄
+                  </button>
+                  <VersionPicker
+                    label="B"
+                    items={items}
+                    value={versionIdx}
+                    onChange={selectVersion}
+                  />
+                </>
+              )}
+              {comparing && mode === "diff" && (
+                <>
+                  <fieldset aria-label="Difference style" className="m-0 flex border-0 p-0">
+                    {(
+                      [
+                        ["abs", "Delta"],
+                        ["tint", "Tint over B"],
+                      ] as const
+                    ).map(([s, label]) => (
+                      <button
+                        key={s}
+                        type="button"
+                        aria-pressed={diffStyle === s}
+                        onClick={() => setDiffStyle(s)}
+                        className={`-ml-px h-8 border px-3 font-mono text-[12px] first:ml-0 ${
+                          diffStyle === s
+                            ? "relative z-10 border-fg text-fg"
+                            : "border-border-strong bg-surface text-fg-muted hover:text-fg"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </fieldset>
+                  <label className="flex items-center gap-2 font-mono text-[12px] text-fg-muted">
+                    Amplify
+                    <input
+                      type="range"
+                      aria-label="Amplify difference"
+                      min={1}
+                      max={16}
+                      step={1}
+                      value={gain}
+                      onChange={(e) => setGain(Number(e.target.value))}
+                      className="h-1 w-28 cursor-pointer [accent-color:var(--color-fg)]"
+                    />
+                    <span className="w-7 text-fg-dim">×{gain}</span>
+                  </label>
+                </>
+              )}
+              {comparing && mode === "wipe" && (
+                <label className="flex items-center gap-2 font-mono text-[12px] text-fg-muted">
+                  Wipe
+                  <input
+                    type="range"
+                    aria-label="Wipe position"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={wipe}
+                    onChange={(e) => setWipe(Number(e.target.value))}
+                    className="h-1 w-32 cursor-pointer [accent-color:var(--color-fg)]"
+                  />
+                </label>
+              )}
+            </div>
           )}
-          {comparing && mode === "wipe" && (
-            <label className="flex items-center gap-2 font-mono text-[12px] text-fg-muted">
-              Wipe
+
+          <div className="flex flex-wrap items-start gap-5">
+            {comparing ? (
+              <CompareStage
+                mode={mode}
+                a={aItem}
+                aName={aName}
+                b={chosen}
+                bName={chosenName}
+                wipe={wipe}
+                onWipe={setWipe}
+                diffStyle={diffStyle}
+                gain={gain}
+                onBroken={markBroken}
+              />
+            ) : (
+              <div className="group relative aspect-video min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-bg">
+                <img
+                  src={stillUrl(chosen)}
+                  alt={`${chosen.still.caption} (${chosenName})`}
+                  onError={() => markBroken(chosen)}
+                  className="h-full w-full object-contain"
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
+                  {chosenName}
+                </div>
+                {items.length > 1 && (
+                  <>
+                    <StageNav
+                      side="prev"
+                      disabled={versionIdx <= 0}
+                      onClick={() => selectVersion(versionIdx - 1)}
+                    />
+                    <StageNav
+                      side="next"
+                      disabled={versionIdx + 1 >= items.length}
+                      onClick={() => selectVersion(versionIdx + 1)}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="ml-auto w-[280px] shrink-0 pt-1">
+              <div className="font-mono text-[13px] text-fg-muted">
+                {comparing ? `${aName} → ${chosenName}` : chosenName}
+              </div>
+              <div className="mt-1 text-[18px] leading-snug text-fg">{chosen.still.title}</div>
+              {formattedDate && (
+                <div className="mt-2 font-mono text-[12px] text-fg-dim">{formattedDate}</div>
+              )}
+              {chosen.still.slug && (
+                <div className="mt-1 break-all font-mono text-[12px] text-fg-dim">
+                  {chosen.still.slug}
+                </div>
+              )}
+              {items.length > 1 && (
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectVersion(versionIdx - 1)}
+                    disabled={versionIdx <= 0}
+                    className={BTN}
+                  >
+                    ← {comparing ? "B" : "Prev"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectVersion(versionIdx + 1)}
+                    disabled={versionIdx + 1 >= items.length}
+                    className={BTN}
+                  >
+                    {comparing ? "B" : "Next"} →
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => askDelete(versionIdx)}
+                className={`${BTN} mt-3 inline-flex items-center gap-1.5 text-fg-muted hover:border-danger hover:text-danger`}
+              >
+                <TrashIcon size={12} /> Delete {comparing ? `B (${chosenName})` : "still"}
+              </button>
+              {items.length > 1 && (
+                <p className="mt-3 font-mono text-[11px] leading-relaxed text-fg-dim">
+                  {comparing
+                    ? "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
+                    : "← → step through versions"}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {items.length > 1 && (
+            <div className="flex items-center gap-3">
+              <span className="shrink-0 pt-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-fg-muted">
+                Timeline
+              </span>
               <input
                 type="range"
-                aria-label="Wipe position"
+                aria-label="Timeline"
                 min={0}
-                max={100}
+                max={items.length - 1}
                 step={1}
-                value={wipe}
-                onChange={(e) => setWipe(Number(e.target.value))}
-                className="h-1 w-32 cursor-pointer [accent-color:var(--color-fg)]"
+                value={versionIdx}
+                onChange={(e) => selectVersion(Number(e.target.value))}
+                className="h-1 min-w-0 flex-1 cursor-pointer [accent-color:var(--color-fg)]"
               />
-            </label>
+              <span className="shrink-0 font-mono text-[12px] text-fg-dim">
+                {versionIdx + 1} / {items.length}
+              </span>
+            </div>
           )}
-        </div>
-      )}
 
-      <div className="flex flex-wrap items-start gap-5">
-        {comparing ? (
-          <CompareStage
-            mode={mode}
-            a={aItem}
-            aName={aName}
-            b={chosen}
-            bName={chosenName}
-            wipe={wipe}
-            onWipe={setWipe}
-            diffStyle={diffStyle}
-            gain={gain}
+          <Filmstrip
+            items={items}
+            current={versionIdx}
+            compareA={comparing ? aIdx : null}
+            onSelect={(idx, shift) => (comparing && shift ? selectA(idx) : selectVersion(idx))}
+            onDelete={askDelete}
             onBroken={markBroken}
           />
-        ) : (
-          <div className="group relative aspect-video min-w-0 max-w-[900px] flex-1 shrink-0 overflow-hidden border border-border bg-bg">
-            <img
-              src={stillUrl(chosen)}
-              alt={`${chosen.still.caption} (${chosenName})`}
-              onError={() => markBroken(chosen)}
-              className="h-full w-full object-contain"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
-              {chosenName}
-            </div>
-            {items.length > 1 && (
-              <>
-                <StageNav
-                  side="prev"
-                  disabled={versionIdx <= 0}
-                  onClick={() => selectVersion(versionIdx - 1)}
-                />
-                <StageNav
-                  side="next"
-                  disabled={versionIdx + 1 >= items.length}
-                  onClick={() => selectVersion(versionIdx + 1)}
-                />
-              </>
-            )}
-          </div>
-        )}
-
-        <div className="ml-auto w-[280px] shrink-0 pt-1">
-          <div className="font-mono text-[13px] text-fg-muted">
-            {comparing ? `${aName} → ${chosenName}` : chosenName}
-          </div>
-          <div className="mt-1 text-[18px] leading-snug text-fg">{chosen.still.title}</div>
-          {formattedDate && (
-            <div className="mt-2 font-mono text-[12px] text-fg-dim">{formattedDate}</div>
-          )}
-          {chosen.still.slug && (
-            <div className="mt-1 break-all font-mono text-[12px] text-fg-dim">
-              {chosen.still.slug}
-            </div>
-          )}
-          {items.length > 1 && (
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={() => selectVersion(versionIdx - 1)}
-                disabled={versionIdx <= 0}
-                className={BTN}
-              >
-                ← {comparing ? "B" : "Prev"}
-              </button>
-              <button
-                type="button"
-                onClick={() => selectVersion(versionIdx + 1)}
-                disabled={versionIdx + 1 >= items.length}
-                className={BTN}
-              >
-                {comparing ? "B" : "Next"} →
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => askDelete(versionIdx)}
-            className={`${BTN} mt-3 inline-flex items-center gap-1.5 text-fg-muted hover:border-danger hover:text-danger`}
-          >
-            <TrashIcon size={12} /> Delete {comparing ? `B (${chosenName})` : "still"}
-          </button>
-          {items.length > 1 && (
-            <p className="mt-3 font-mono text-[11px] leading-relaxed text-fg-dim">
-              {comparing
-                ? "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
-                : "← → step through versions"}
-            </p>
-          )}
         </div>
-      </div>
-
-      {items.length > 1 && (
-        <div className="flex items-center gap-3">
-          <span className="shrink-0 pt-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-fg-muted">
-            Timeline
-          </span>
-          <input
-            type="range"
-            aria-label="Timeline"
-            min={0}
-            max={items.length - 1}
-            step={1}
-            value={versionIdx}
-            onChange={(e) => selectVersion(Number(e.target.value))}
-            className="h-1 min-w-0 flex-1 cursor-pointer [accent-color:var(--color-fg)]"
-          />
-          <span className="shrink-0 font-mono text-[12px] text-fg-dim">
-            {versionIdx + 1} / {items.length}
-          </span>
-        </div>
+      ) : (
+        <CameraGrid
+          groups={groups}
+          lastKey={lastCamera?.key ?? null}
+          onOpen={openCamera}
+          onBroken={markBroken}
+        />
       )}
-
-      <Filmstrip
-        items={items}
-        current={versionIdx}
-        compareA={comparing ? aIdx : null}
-        onSelect={(idx, shift) => (comparing && shift ? selectA(idx) : selectVersion(idx))}
-        onDelete={askDelete}
-        onBroken={markBroken}
-      />
 
       <ConfirmModal
         open={pendingDelete != null}
@@ -537,6 +584,192 @@ export function ProgressView({
 function stillUrl(item: BoardProgressStill): string {
   const url = attachmentUrl(item.boardId, item.still.slug, item.still.index);
   return `${url}?v=${encodeURIComponent(item.still.added)}`;
+}
+
+// CameraSidebar lists "All cameras" then every camera with its latest still.
+// It stays mounted across the overview and a camera's timeline, and its
+// rows are keyed by camera, so choosing one keeps the list's scroll.
+function CameraSidebar({
+  groups,
+  activeKey,
+  onOpen,
+  onBroken,
+}: {
+  groups: CaptionGroup[];
+  activeKey: string | null;
+  onOpen: (key: string | null) => void;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  return (
+    <nav
+      aria-label="Cameras"
+      className="hidden w-60 shrink-0 flex-col border-r border-border bg-bg md:flex"
+    >
+      <div className="flex h-11 shrink-0 items-center border-b border-border px-4 font-mono text-[11px] uppercase tracking-[0.08em] text-fg-muted">
+        Cameras
+      </div>
+      <ul
+        aria-label="Camera list"
+        className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 py-2 [scrollbar-width:thin]"
+      >
+        <li>
+          <SidebarRow
+            selected={activeKey == null}
+            onClick={() => onOpen(null)}
+            title="All cameras"
+            count={plural(groups.length, "camera", "cameras")}
+            tile={<span className="text-[18px] text-fg-muted">▦</span>}
+          />
+        </li>
+        {groups.map((g) => {
+          const latest = g.items[g.items.length - 1];
+          return (
+            <li key={g.key}>
+              <SidebarRow
+                selected={activeKey === g.key}
+                onClick={() => onOpen(g.key)}
+                title={g.label}
+                count={plural(g.items.length, "version", "versions")}
+                tile={
+                  latest && (
+                    <img
+                      src={stillUrl(latest)}
+                      alt=""
+                      loading="lazy"
+                      onError={() => onBroken(latest)}
+                      className="h-full w-full object-contain"
+                    />
+                  )
+                }
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function SidebarRow({
+  selected,
+  onClick,
+  title,
+  count,
+  tile,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  title: string;
+  count: string;
+  tile: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={selected ? "true" : undefined}
+      className={`flex w-full items-center gap-2.5 border-l-2 px-3 py-2 text-left ${
+        selected
+          ? "border-fg bg-surface text-fg"
+          : "border-transparent text-fg-muted hover:bg-surface hover:text-fg"
+      }`}
+    >
+      <span className="flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden border border-border bg-[#0a0a0a]">
+        {tile}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px]">{title}</span>
+        <span className="block font-mono text-[11px] text-fg-dim">{count}</span>
+      </span>
+    </button>
+  );
+}
+
+// CameraGrid shows every camera's first version beside its latest. The
+// camera last left is outlined and scrolled into view.
+function CameraGrid({
+  groups,
+  lastKey,
+  onOpen,
+  onBroken,
+}: {
+  groups: CaptionGroup[];
+  lastKey: string | null;
+  onOpen: (key: string) => void;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  const lastRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    lastRef.current?.scrollIntoView?.({ block: "nearest" });
+    lastRef.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-7 py-6">
+      <div className="flex flex-wrap items-baseline gap-3.5">
+        <h1 className="m-0 text-[20px] font-medium text-fg">Progress</h1>
+        <span className="text-[13px] text-fg-muted">first version | latest, every camera</span>
+        <span className="ml-auto font-mono text-[12px] text-fg-dim">
+          {plural(groups.length, "camera", "cameras")}
+        </span>
+      </div>
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(420px,1fr))] gap-4 p-0">
+        {groups.map((g) => {
+          const first = g.items[0];
+          const latest = g.items[g.items.length - 1];
+          const isLast = g.key === lastKey;
+          return (
+            <li key={g.key}>
+              <button
+                ref={isLast ? lastRef : undefined}
+                type="button"
+                onClick={() => onOpen(g.key)}
+                className={`flex w-full flex-col gap-2.5 border bg-transparent p-3 text-left ${
+                  isLast
+                    ? "border-fg-muted text-fg"
+                    : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
+                }`}
+              >
+                <span className="flex items-baseline gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[15px] text-fg">{g.label}</span>
+                  <span className="font-mono text-[11px] text-fg-dim">
+                    {plural(g.items.length, "version", "versions")}
+                  </span>
+                </span>
+                <span className="grid grid-cols-2 gap-2">
+                  {[g.items.length > 1 ? first : null, latest].map((item, i) => (
+                    <span
+                      // oxlint-disable-next-line no-array-index-key -- fixed before|after slots
+                      key={i}
+                      className="relative flex aspect-video items-center justify-center overflow-hidden border border-border bg-[#0a0a0a]"
+                    >
+                      {item ? (
+                        <img
+                          src={stillUrl(item)}
+                          alt={`${g.label} (${versionLabel(item.still, i === 0 ? 0 : g.items.length - 1)})`}
+                          loading="lazy"
+                          onError={() => onBroken(item)}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <span className="font-mono text-[11px] text-fg-dim">one version</span>
+                      )}
+                      <span className="absolute bottom-1 left-1 bg-black/70 px-1.5 font-mono text-[11px] text-fg-soft">
+                        {i === 0 ? "first" : "latest"}
+                      </span>
+                    </span>
+                  ))}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 function VersionPicker({

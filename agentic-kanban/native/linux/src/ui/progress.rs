@@ -227,6 +227,11 @@ pub struct ProgressWidgets {
     pub grid_count_label: gtk4::Label,
     pub pairs_box: gtk4::FlowBox,
     pub title_label: gtk4::Label,
+    /// "← All cameras": leaves one camera's timeline for the overview.
+    pub back_btn: gtk4::Button,
+    /// The camera last left with the back button, with its shown version and
+    /// A, so reopening it shows the same image.
+    pub(super) last_camera: RefCell<Option<(String, usize, Option<usize>)>>,
     pub stage_picture: gtk4::Picture,
     pub stage_badge: gtk4::Label,
     pub stage_empty_label: gtk4::Label,

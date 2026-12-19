@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { indexAfterDelete, progressKeyStep } from "@/components/ProgressView";
+import { indexAfterDelete, isBackKey, progressKeyStep } from "@/components/ProgressView";
 import { absDiff, clampIndex, DIFF_MAX_PIXELS, diffSize } from "@/components/progressCompare";
 
 function key(
@@ -44,6 +44,14 @@ describe("Progress compare", () => {
     expect(progressKeyStep(key("ArrowRight", { shiftKey: true }), false)).toBeNull();
     expect(progressKeyStep(key("ArrowLeft", { ctrlKey: true }), true)).toBeNull();
     expect(progressKeyStep(key("a"), true)).toBeNull();
+  });
+
+  test("Escape and Backspace go back to every camera, without modifiers", () => {
+    expect(isBackKey(key("Escape"))).toBe(true);
+    expect(isBackKey(key("Backspace"))).toBe(true);
+    expect(isBackKey(key("Backspace", { metaKey: true }))).toBe(false);
+    expect(isBackKey(key("Escape", { shiftKey: true }))).toBe(false);
+    expect(isBackKey(key("ArrowLeft"))).toBe(false);
   });
 
   test("indexAfterDelete keeps a choice on the same still after a delete", () => {

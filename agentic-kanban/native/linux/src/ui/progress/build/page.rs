@@ -71,6 +71,13 @@ pub fn build_progress_page() -> ProgressWidgets {
         .halign(gtk4::Align::Start)
         .build();
     let header_row = screen_header(&title_label, "the same camera, every version");
+    let back_btn = gtk4::Button::builder()
+        .label("← All cameras")
+        .css_classes(["studio-btn", "progress-back-btn"])
+        .tooltip_text("Back to every camera (Esc or Backspace)")
+        .valign(gtk4::Align::Center)
+        .build();
+    header_row.prepend(&back_btn);
 
     // Stage row: 16:9 main still on left, metadata + prev/next on right
     let stage_row = gtk4::Box::builder()
@@ -417,6 +424,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         grid_count_label,
         pairs_box,
         title_label,
+        back_btn,
+        last_camera: RefCell::new(None),
         stage_picture,
         stage_badge,
         stage_empty_label,

@@ -123,13 +123,39 @@ impl StudioWindow {
 
     /// Opens one camera large, at its latest version.
     pub(super) fn open_progress_camera(self: &Rc<Self>, key: Option<String>) {
+        // Reopening the camera last left with the back button shows the
+        // image it was on.
+        let restored = match (&key, self.progress.last_camera.borrow().as_ref()) {
+            (Some(k), Some((last, version, a))) if k == last => Some((*version, *a)),
+            _ => None,
+        };
         {
             let mut st = self.state.borrow_mut();
             st.progress_selected_camera = key;
-            st.progress_selected_version = None;
+            st.progress_selected_version = restored.map(|(v, _)| v);
         }
-        self.progress.compare_a.set(None);
+        self.progress.compare_a.set(restored.and_then(|(_, a)| a));
         self.render_progress_page();
+    }
+
+    /// Leaves the open camera for the all-cameras overview, remembering
+    /// where it was. The sidebar only moves its selection, so it keeps its
+    /// scroll position.
+    pub(super) fn progress_back_to_all(self: &Rc<Self>) {
+        let (camera, version) = {
+            let st = self.state.borrow();
+            (
+                st.progress_selected_camera.clone(),
+                st.progress_selected_version,
+            )
+        };
+        let Some(camera) = camera else { return };
+        *self.progress.last_camera.borrow_mut() = Some((
+            camera,
+            version.unwrap_or(usize::MAX),
+            self.progress.compare_a.get(),
+        ));
+        self.open_progress_camera(None);
     }
 
     /// Shows the computed pair for the current A and B in the overlay box,
@@ -240,6 +266,14 @@ impl StudioWindow {
     /// targets and Left/Right keys.
     pub(super) fn wire_progress_compare(self: &Rc<Self>) {
         let p = &self.progress;
+        {
+            let weak = Rc::downgrade(self);
+            p.back_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.progress_back_to_all();
+                }
+            });
+        }
         {
             let weak = Rc::downgrade(self);
             p.delete_btn.connect_clicked(move |_| {
@@ -398,8 +432,9 @@ impl StudioWindow {
             });
         }
 
-        // Left/Right step versions anywhere on the detail view, before
-        // GTK's focus navigation takes them.
+        // Anywhere on the detail view, before GTK's focus navigation takes
+        // them: Left/Right step versions, Escape/Backspace go back to every
+        // camera.
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
@@ -408,8 +443,9 @@ impl StudioWindow {
                 return glib::Propagation::Proceed;
             };
             let right = match key {
-                gdk::Key::Left => false,
-                gdk::Key::Right => true,
+                gdk::Key::Left => Some(false),
+                gdk::Key::Right => Some(true),
+                gdk::Key::Escape | gdk::Key::BackSpace => None,
                 _ => return glib::Propagation::Proceed,
             };
             let in_detail = {
@@ -431,6 +467,11 @@ impl StudioWindow {
             {
                 return glib::Propagation::Proceed;
             }
+            // Escape and Backspace go back to every camera.
+            let Some(right) = right else {
+                s.progress_back_to_all();
+                return glib::Propagation::Stop;
+            };
             let comparing = s.progress.compare_mode.get() != CompareMode::Single;
             let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
             match arrow_step(right, shift, comparing) {
