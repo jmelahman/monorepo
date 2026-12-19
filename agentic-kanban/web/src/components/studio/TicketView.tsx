@@ -45,9 +45,6 @@ export function TicketPane({
     <SessionView
       ticketId={ticketId}
       boardId={boardId}
-      baseBranch={s.board.base_branch}
-      mergeConfig={s.merge_config}
-      syncConfig={s.sync_config}
       sessionIdByTicket={s.sessionIdByTicket}
       onClose={onClose}
       headerExtras={

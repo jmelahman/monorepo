@@ -1,7 +1,7 @@
 import { workerModelText } from "@/components/modelInsightsPresentation";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, formatApiError, type MergeConfig, type SyncConfig } from "@/api/client";
+import { api, formatApiError } from "@/api/client";
 import {
   clearAgentSpawn,
   setTerminalSlot,
@@ -9,21 +9,16 @@ import {
   useSession,
   useTicket,
 } from "@/store";
-import { useClickOutside } from "@/hooks/useClickOutside";
 import { agentAttachable, agentLine, headerTag, sessionIsLive } from "./studio/ticketPane";
 import { SessionHeader } from "./session/SessionHeader";
 import { SessionTabBar } from "./session/SessionTabBar";
 import { SessionTabPanels } from "./session/SessionTabPanels";
-import { enabledMergeStrategies, enabledSyncStrategies } from "./session/sessionTabs";
 import { useSessionMutations } from "./session/useSessionMutations";
 import { useSessionTabs } from "./session/useSessionTabs";
 
 export type SessionViewProps = {
   ticketId: number;
   boardId: number;
-  baseBranch: string;
-  mergeConfig: MergeConfig;
-  syncConfig: SyncConfig;
   sessionIdByTicket: Record<number, number>;
   onClose: () => void;
   // When false, this view's keyboard shortcuts are disabled. Multiple
@@ -48,9 +43,6 @@ export type SessionViewProps = {
 export function SessionView({
   ticketId,
   boardId,
-  baseBranch,
-  mergeConfig,
-  syncConfig,
   sessionIdByTicket,
   onClose,
   shortcutsEnabled = true,
@@ -76,11 +68,6 @@ export function SessionView({
     requestedTab,
     shortcutsEnabled,
   });
-  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
-  const syncMenuRef = useRef<HTMLDivElement | null>(null);
-  const [mergeMenuOpen, setMergeMenuOpen] = useState(false);
-  const mergeMenuRef = useRef<HTMLDivElement | null>(null);
-
   const [compact, setCompact] = useState(false);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const headerGhostRef = useRef<HTMLDivElement | null>(null);
@@ -93,35 +80,16 @@ export function SessionView({
     };
   }, [sessionId]);
 
-  useClickOutside(syncMenuRef, () => setSyncMenuOpen(false), {
-    enabled: syncMenuOpen,
-  });
-  useClickOutside(mergeMenuRef, () => setMergeMenuOpen(false), {
-    enabled: mergeMenuOpen,
-  });
-
-  const {
-    startMut,
-    ensureMut,
-    stopMut,
-    restartMut,
-    archiveMut,
-    syncMut,
-    mergeMut,
-    doneMut,
-    handleStartSession,
-  } = useSessionMutations({
-    ticketId,
-    boardId,
-    studioMode,
-    session,
-    sessionId,
-    baseBranch,
-    shortcutsEnabled,
-    onClose,
-    setSyncMenuOpen,
-    setMergeMenuOpen,
-  });
+  const { startMut, ensureMut, stopMut, restartMut, archiveMut, doneMut, handleStartSession } =
+    useSessionMutations({
+      ticketId,
+      boardId,
+      studioMode,
+      session,
+      sessionId,
+      shortcutsEnabled,
+      onClose,
+    });
 
   // ticketId isn't referenced directly, but switching tickets remounts the
   // header DOM, so we re-measure to recompute the compact threshold.
@@ -171,8 +139,6 @@ export function SessionView({
     };
   }, [ticketId]);
 
-  const mergeStrategies = enabledMergeStrategies(mergeConfig);
-  const syncStrategies = enabledSyncStrategies(syncConfig);
   const status = session?.status;
   const isRunning = status && !["stopped", "error", "stopping"].includes(status);
   const cleanedUp = session?.worktree_cleaned_at != null;
@@ -232,10 +198,6 @@ export function SessionView({
         headerRef={headerRef}
         headerGhostRef={headerGhostRef}
         compact={compact}
-        baseBranch={baseBranch}
-        mergeConfig={mergeConfig}
-        syncStrategies={syncStrategies}
-        mergeStrategies={mergeStrategies}
         canStart={Boolean(canStart)}
         isRunning={Boolean(isRunning)}
         ensurePending={ensureMut.isPending}
@@ -246,16 +208,6 @@ export function SessionView({
         onStop={() => stopMut.mutate()}
         restartPending={restartMut.isPending}
         onRestart={() => restartMut.mutate()}
-        syncPending={syncMut.isPending}
-        onSync={(strategy) => syncMut.mutate(strategy)}
-        syncMenuOpen={syncMenuOpen}
-        syncMenuRef={syncMenuRef}
-        onToggleSyncMenu={() => setSyncMenuOpen((v) => !v)}
-        mergePending={mergeMut.isPending}
-        onMerge={(strategy) => mergeMut.mutate(strategy)}
-        mergeMenuOpen={mergeMenuOpen}
-        mergeMenuRef={mergeMenuRef}
-        onToggleMergeMenu={() => setMergeMenuOpen((v) => !v)}
         archivePending={archiveMut.isPending}
         onArchive={() => archiveMut.mutate(ticketId)}
         donePending={doneMut.isPending}

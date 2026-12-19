@@ -1,12 +1,10 @@
 import type { RefObject, ReactNode } from "react";
-import { type MergeConfig, PR_STATE_COLOR, type PRState, type Session } from "@/api/client";
+import { PR_STATE_COLOR, type PRState, type Session } from "@/api/client";
 import {
   ArchiveIcon,
   CheckIcon,
-  MergeIcon,
   PlayIcon,
   PlusIcon,
-  PullIcon,
   RestartIcon,
   StopIcon,
   WINDOW_ICON_BUTTON_CLASS,
@@ -14,12 +12,6 @@ import {
 } from "@/icons";
 import { ActionButton } from "../ActionButton";
 import { Button } from "../Button";
-import {
-  MERGE_STRATEGY_LABELS,
-  type MergeStrategy,
-  SYNC_STRATEGY_LABELS,
-  type SyncStrategy,
-} from "./sessionTabs";
 
 type SessionHeaderProps = {
   studioMode: boolean;
@@ -32,10 +24,6 @@ type SessionHeaderProps = {
   headerRef: RefObject<HTMLDivElement | null>;
   headerGhostRef: RefObject<HTMLDivElement | null>;
   compact: boolean;
-  baseBranch: string;
-  mergeConfig: MergeConfig;
-  syncStrategies: SyncStrategy[];
-  mergeStrategies: MergeStrategy[];
   canStart: boolean;
   isRunning: boolean;
   ensurePending: boolean;
@@ -46,16 +34,6 @@ type SessionHeaderProps = {
   onStop: () => void;
   restartPending: boolean;
   onRestart: () => void;
-  syncPending: boolean;
-  onSync: (strategy: SyncStrategy) => void;
-  syncMenuOpen: boolean;
-  syncMenuRef: RefObject<HTMLDivElement | null>;
-  onToggleSyncMenu: () => void;
-  mergePending: boolean;
-  onMerge: (strategy: MergeStrategy) => void;
-  mergeMenuOpen: boolean;
-  mergeMenuRef: RefObject<HTMLDivElement | null>;
-  onToggleMergeMenu: () => void;
   archivePending: boolean;
   onArchive: () => void;
   donePending: boolean;
@@ -73,10 +51,6 @@ export function SessionHeader({
   headerRef,
   headerGhostRef,
   compact,
-  baseBranch,
-  mergeConfig,
-  syncStrategies,
-  mergeStrategies,
   canStart,
   isRunning,
   ensurePending,
@@ -87,16 +61,6 @@ export function SessionHeader({
   onStop,
   restartPending,
   onRestart,
-  syncPending,
-  onSync,
-  syncMenuOpen,
-  syncMenuRef,
-  onToggleSyncMenu,
-  mergePending,
-  onMerge,
-  mergeMenuOpen,
-  mergeMenuRef,
-  onToggleMergeMenu,
   archivePending,
   onArchive,
   donePending,
@@ -104,13 +68,7 @@ export function SessionHeader({
 }: SessionHeaderProps) {
   const status = session?.status;
 
-  const renderHeaderContent = ({
-    compact,
-    interactive,
-  }: {
-    compact: boolean;
-    interactive: boolean;
-  }): ReactNode => (
+  const renderHeaderContent = ({ compact }: { compact: boolean }): ReactNode => (
     <>
       <span className="min-w-0 truncate font-medium">{ticketTitle}</span>
       <span className="whitespace-nowrap text-fg-muted">#{ticketId}</span>
@@ -179,95 +137,6 @@ export function SessionHeader({
             title="restart container"
           />
         )}
-        {session && syncStrategies.length === 1 && (
-          <ActionButton
-            compact={compact}
-            variant="neutral"
-            pending={syncPending}
-            onClick={() => onSync(syncStrategies[0])}
-            icon={<PullIcon />}
-            idleLabel={`${SYNC_STRATEGY_LABELS[syncStrategies[0]]} ${baseBranch}`}
-            pendingLabel="syncing…"
-            ariaLabel={`${SYNC_STRATEGY_LABELS[syncStrategies[0]]} ${baseBranch}`}
-            title={`update from ${baseBranch}`}
-          />
-        )}
-        {session && syncStrategies.length > 1 && (
-          <div className="relative" ref={interactive ? syncMenuRef : undefined}>
-            <ActionButton
-              compact={compact}
-              variant="neutral"
-              pending={syncPending}
-              onClick={onToggleSyncMenu}
-              icon={<PullIcon />}
-              idleLabel="sync ▾"
-              pendingLabel="syncing…"
-              ariaLabel="sync"
-              title={`update from ${baseBranch}`}
-              compactTitle={`update from ${baseBranch}`}
-            />
-            {interactive && syncMenuOpen && (
-              <div className="absolute right-0 top-full z-(--z-raised) mt-1 w-56 rounded border border-border bg-surface p-1 text-xs shadow-lg">
-                {syncStrategies.map((s) => (
-                  <Button
-                    key={s}
-                    variant="ghost"
-                    className="block w-full text-left"
-                    onClick={() => onSync(s)}
-                  >
-                    {SYNC_STRATEGY_LABELS[s]} <span className="font-mono">{baseBranch}</span>
-                  </Button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        {session && mergeStrategies.length === 1 && (
-          <ActionButton
-            compact={compact}
-            variant="neutral"
-            pending={mergePending}
-            onClick={() => onMerge(mergeStrategies[0])}
-            icon={<MergeIcon />}
-            idleLabel={MERGE_STRATEGY_LABELS[mergeStrategies[0]]}
-            pendingLabel="merging…"
-            ariaLabel={MERGE_STRATEGY_LABELS[mergeStrategies[0]]}
-            title={`integrate into ${baseBranch}`}
-          />
-        )}
-        {session && mergeStrategies.length > 1 && (
-          <div className="relative" ref={interactive ? mergeMenuRef : undefined}>
-            <ActionButton
-              compact={compact}
-              variant="neutral"
-              pending={mergePending}
-              onClick={onToggleMergeMenu}
-              icon={<MergeIcon />}
-              idleLabel="merge ▾"
-              pendingLabel="merging…"
-              ariaLabel="merge"
-              title={`integrate into ${baseBranch}`}
-              compactTitle={`integrate into ${baseBranch}`}
-            />
-            {interactive && mergeMenuOpen && (
-              <div className="absolute right-0 top-full z-(--z-raised) mt-1 w-64 rounded border border-border bg-surface p-1 text-xs shadow-lg">
-                {mergeStrategies.map((s) => (
-                  <Button
-                    key={s}
-                    variant="ghost"
-                    className="block w-full text-left"
-                    onClick={() => onMerge(s)}
-                  >
-                    {MERGE_STRATEGY_LABELS[s]}
-                    {s === mergeConfig.default_strategy && (
-                      <span className="ml-1 text-fg-muted">(default)</span>
-                    )}
-                  </Button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
         <ActionButton
           compact={compact}
           variant="neutral"
@@ -335,14 +204,14 @@ export function SessionHeader({
         ref={headerRef}
         className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm"
       >
-        {renderHeaderContent({ compact, interactive: true })}
+        {renderHeaderContent({ compact })}
       </div>
       <div
         ref={headerGhostRef}
         aria-hidden
         className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-2 whitespace-nowrap px-3 py-2 text-sm"
       >
-        {renderHeaderContent({ compact: false, interactive: false })}
+        {renderHeaderContent({ compact: false })}
       </div>
     </>
   );

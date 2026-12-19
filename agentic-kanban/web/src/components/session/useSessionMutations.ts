@@ -1,4 +1,3 @@
-import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type Session } from "@/api/client";
@@ -7,7 +6,6 @@ import { useShortcut } from "@/keys/useShortcut";
 import { requestAgentSpawn, sessionStore } from "@/store";
 import { useToast } from "@/toast";
 import { sessionIsLive } from "../studio/ticketPane";
-import type { MergeStrategy, SyncStrategy } from "./sessionTabs";
 
 type UseSessionMutationsArgs = {
   ticketId: number;
@@ -15,11 +13,8 @@ type UseSessionMutationsArgs = {
   studioMode: boolean;
   session: Session | null;
   sessionId: number | null;
-  baseBranch: string;
   shortcutsEnabled: boolean;
   onClose: () => void;
-  setSyncMenuOpen: Dispatch<SetStateAction<boolean>>;
-  setMergeMenuOpen: Dispatch<SetStateAction<boolean>>;
 };
 
 export function useSessionMutations({
@@ -28,11 +23,8 @@ export function useSessionMutations({
   studioMode,
   session,
   sessionId,
-  baseBranch,
   shortcutsEnabled,
   onClose,
-  setSyncMenuOpen,
-  setMergeMenuOpen,
 }: UseSessionMutationsArgs) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -174,28 +166,6 @@ export function useSessionMutations({
     },
   });
   useShortcut("ticket.archive", () => archiveMut.mutate(ticketId), { enabled: shortcutsEnabled });
-  const syncMut = useMutation({
-    mutationFn: (strategy: SyncStrategy) => api.syncTicket(ticketId, strategy),
-    onSuccess: (_data, strategy) => {
-      setSyncMenuOpen(false);
-      toast.push("success", `${strategy} from ${baseBranch} succeeded`);
-      qc.invalidateQueries({ queryKey: boardKey });
-    },
-    onError: () => {
-      setSyncMenuOpen(false);
-    },
-  });
-  const mergeMut = useMutation({
-    mutationFn: (strategy: MergeStrategy) => api.mergeTicket(ticketId, strategy),
-    onSuccess: (_data, strategy) => {
-      setMergeMenuOpen(false);
-      toast.push("success", `${strategy} into ${baseBranch} succeeded`);
-      qc.invalidateQueries({ queryKey: boardKey });
-    },
-    onError: () => {
-      setMergeMenuOpen(false);
-    },
-  });
   const doneMut = useMutation({
     mutationFn: (id: number) => api.doneTicket(id),
     onSuccess: (_data, doneId) => {
@@ -212,15 +182,11 @@ export function useSessionMutations({
   // for the lifetime of this component; listing them as deps would re-fire
   // on every render.
   useEffect(() => {
-    setSyncMenuOpen(false);
-    setMergeMenuOpen(false);
     startMut.reset();
     ensureMut.reset();
     stopMut.reset();
     restartMut.reset();
     archiveMut.reset();
-    syncMut.reset();
-    mergeMut.reset();
     doneMut.reset();
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [ticketId]);
@@ -231,8 +197,6 @@ export function useSessionMutations({
     stopMut,
     restartMut,
     archiveMut,
-    syncMut,
-    mergeMut,
     doneMut,
     handleStartSession,
   };

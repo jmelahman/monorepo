@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { api } from "@/api/client";
-import type { Board, Column, MergeConfig, Session, SyncConfig, Ticket } from "@/api/client";
+import type { Board, Column, Session, Ticket } from "@/api/client";
 import { clearSessionTab } from "@/storage";
 
 // Per-id subscriptions: a render that reads `useEntity(store, id)` only
@@ -192,8 +192,6 @@ export type BoardStructure = {
   columns: Column[];
   ticketIdsByColumn: Record<number, number[]>;
   sessionIdByTicket: Record<number, number>;
-  merge_config: MergeConfig;
-  sync_config: SyncConfig;
   defaultHarness?: string;
 };
 
@@ -297,8 +295,6 @@ export async function fetchBoardStructure(boardId: number): Promise<BoardStructu
     columns: data.columns,
     ticketIdsByColumn,
     sessionIdByTicket,
-    merge_config: data.merge_config,
-    sync_config: data.sync_config,
     defaultHarness: data.default_harness,
   };
 }

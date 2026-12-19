@@ -8,7 +8,7 @@ import { settingsApi } from "./settings";
 import { ticketsApi } from "./tickets";
 import { usageApi } from "./usage";
 
-export type { Board, BoardEnv, BoardState, Column, MergeConfig, SyncConfig } from "./boards";
+export type { Board, BoardEnv, BoardState, Column } from "./boards";
 export type {
   DirectorAct,
   DirectorAgent,

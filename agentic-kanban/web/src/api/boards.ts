@@ -25,26 +25,11 @@ export type BoardEnv = { keys: string[] };
 
 export type Column = { id: number; board_id: number; name: string; position: number };
 
-export type MergeConfig = {
-  allow_merge_commit: boolean;
-  allow_squash: boolean;
-  allow_rebase: boolean;
-  /** Strategy used when a merge omits one; "" when unset. */
-  default_strategy: string;
-};
-
-export type SyncConfig = {
-  allow_rebase: boolean;
-  allow_merge: boolean;
-};
-
 export type BoardState = {
   board: Board;
   columns: Column[];
   tickets: Ticket[];
   sessions: Session[];
-  merge_config: MergeConfig;
-  sync_config: SyncConfig;
   default_harness?: string;
 };
 
