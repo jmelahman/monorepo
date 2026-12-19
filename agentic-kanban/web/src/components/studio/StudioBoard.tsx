@@ -13,7 +13,7 @@ import {
 import { projectLabel } from "../studioHelpers";
 import { TicketCardBadge, TicketCardTitle, ticketCardBadge } from "../Ticket";
 import { BOARD_COLUMN_MIN_WIDTH, mergeColumns, type MergeableBoardState } from "./boardColumns";
-import { type BoardTicketFilters, ticketMatchesFilters, ticketMatchesSearch } from "./boardFilter";
+import { type BoardTicketFilters, ticketMatchesFilters } from "./boardFilter";
 
 type StudioBoardProps = {
   boards: Board[];
@@ -29,7 +29,6 @@ type StudioBoardProps = {
   onNewTicket?: () => void;
   // Label and reporter filters, set from the top bar's Filters popover.
   filters: BoardTicketFilters;
-  search: string;
 };
 
 // StudioBoard merges columns by name across visible project boards in native's
@@ -44,7 +43,6 @@ export function StudioBoard({
   onSelectTicket,
   onNewTicket,
   filters,
-  search,
 }: StudioBoardProps) {
   const filterLabel = filters.label;
   const filterReporter = filters.reporter;
@@ -107,8 +105,7 @@ export function StudioBoard({
             const t = ticketStore.get(tid);
             if (
               t &&
-              ticketMatchesFilters(t, { label: filterLabel, reporter: filterReporter }, staff) &&
-              ticketMatchesSearch(t, search)
+              ticketMatchesFilters(t, { label: filterLabel, reporter: filterReporter }, staff)
             ) {
               tickets.push(t);
             }
@@ -130,7 +127,7 @@ export function StudioBoard({
         sessionIdByTicket: sessionIds,
         defaultHarnessByBoardId: harnesses,
       };
-    }, [visibleProjects, filterLabel, filterReporter, search, staff, ticketRevision]);
+    }, [visibleProjects, filterLabel, filterReporter, staff, ticketRevision]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">

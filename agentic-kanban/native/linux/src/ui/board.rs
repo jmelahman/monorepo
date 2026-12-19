@@ -1,6 +1,6 @@
 use crate::api::{BoardState, Session, Ticket};
 use crate::harness;
-use crate::protocol::{project_boards_for, project_label};
+use crate::protocol::project_label;
 use crate::ui::{clear_box, BoardCardKey, BoardColumnKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -87,7 +87,7 @@ pub fn ticket_matches_filters(
 }
 
 /// Search matches a case-insensitive text substring or a full ticket ID.
-fn ticket_matches_search(ticket: &Ticket, query: &str) -> bool {
+pub(super) fn ticket_matches_search(ticket: &Ticket, query: &str) -> bool {
     let term = query.trim().to_lowercase();
     term.is_empty()
         || term.strip_prefix('#').unwrap_or(&term) == ticket.id.to_string()
@@ -202,10 +202,9 @@ pub fn build_board_view() -> BoardViewWidgets {
 impl StudioWindow {
     pub(super) fn render_board_view(self: &Rc<Self>) {
         self.sync_dropdowns();
-        let query = self.board_search_entry.text();
         let column_keys: Vec<BoardColumnKey> = {
             let st = self.state.borrow();
-            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let projects = st.project_boards();
             let visible: Vec<_> = projects
                 .iter()
                 .filter(|b| {
@@ -242,7 +241,6 @@ impl StudioWindow {
 
             merge_columns_where(&states, |t| {
                 ticket_matches_filters(t, &label_filter, &reporter_filter, &staff)
-                    && ticket_matches_search(t, &query)
             })
             .into_iter()
             .map(|col| {
@@ -311,14 +309,6 @@ impl StudioWindow {
             })
             .collect()
         };
-
-        let searching = !query.trim().is_empty();
-        if searching {
-            let count: usize = column_keys.iter().map(|col| col.cards.len()).sum();
-            let noun = if count == 1 { "match" } else { "matches" };
-            self.board_search_count.set_text(&format!("{count} {noun}"));
-        }
-        self.board_search_count.set_visible(searching);
 
         if self.last_rendered_board.borrow().as_ref() == Some(&column_keys) {
             return;

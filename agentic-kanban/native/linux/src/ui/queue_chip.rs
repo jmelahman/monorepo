@@ -3,7 +3,6 @@ use crate::api::{
     activity_label, format_duration, worker_duration_seconds, BoardState, HarnessUsage,
     QueueSummary, UsageResponse, UsageWorker,
 };
-use crate::protocol::project_boards_for;
 use gtk4::prelude::*;
 
 impl StudioWindow {
@@ -21,10 +20,7 @@ impl StudioWindow {
         if let Some(bid) = st.selected_project_filter {
             return vec![bid];
         }
-        let mut ids: Vec<i64> = project_boards_for(&st.boards, st.director_board.as_ref())
-            .into_iter()
-            .map(|b| b.id)
-            .collect();
+        let mut ids: Vec<i64> = st.project_boards().into_iter().map(|b| b.id).collect();
         if let Some(dir) = st.director_board.as_ref() {
             if !ids.contains(&dir.id) {
                 ids.insert(0, dir.id);
@@ -38,7 +34,7 @@ impl StudioWindow {
         if let Some(dir) = st.director_board.as_ref() {
             ids.push(dir.id);
         }
-        for b in project_boards_for(&st.boards, st.director_board.as_ref()) {
+        for b in st.project_boards() {
             if !ids.contains(&b.id) {
                 ids.push(b.id);
             }

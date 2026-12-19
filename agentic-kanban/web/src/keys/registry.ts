@@ -46,10 +46,16 @@ export const ACTIONS: Action[] = [
     defaultBinding: { ctrl: true, alt: false, shift: true, meta: false, key: "R" },
   },
   {
-    id: "board.search",
-    label: "Search board tickets",
+    id: "app.settings",
+    label: "Open Settings",
     group: "Navigation",
-    defaultBinding: { ctrl: true, alt: false, shift: false, meta: false, key: "F" },
+    defaultBinding: { ctrl: true, alt: false, shift: true, meta: false, key: "P" },
+  },
+  {
+    id: "board.search",
+    label: "Command palette",
+    group: "Navigation",
+    defaultBinding: { ctrl: true, alt: false, shift: false, meta: false, key: "K" },
   },
   {
     id: "board.create",

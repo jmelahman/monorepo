@@ -5,7 +5,7 @@ use super::{
 };
 use crate::api::{api_version_banner, run_sse_stream, ApiClient, QueueSummary, SseNotification};
 use crate::config::{normalize_server_url, SUGGESTED_LOCAL_URL};
-use crate::protocol::{director_boards, pick_director_board, project_boards_for};
+use crate::protocol::{director_boards, pick_director_board};
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -373,7 +373,7 @@ impl StudioWindow {
         let (api, board_ids) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
-            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let projects = st.project_boards();
             let ids: Vec<i64> = projects.iter().map(|b| b.id).collect();
             (api, ids)
         };
@@ -432,10 +432,7 @@ impl StudioWindow {
             let scope = st.selected_project_filter;
             let board_ids: Vec<i64> = match scope {
                 Some(id) => vec![id],
-                None => project_boards_for(&st.boards, st.director_board.as_ref())
-                    .into_iter()
-                    .map(|b| b.id)
-                    .collect(),
+                None => st.project_boards().into_iter().map(|b| b.id).collect(),
             };
             let hours = st.insights_hours;
             let key = (scope.unwrap_or(0), hours);
@@ -471,10 +468,7 @@ impl StudioWindow {
         let (api, board_ids, batch) = {
             let mut st = self.state.borrow_mut();
             let Some(api) = st.api.clone() else { return };
-            let ids: Vec<_> = project_boards_for(&st.boards, st.director_board.as_ref())
-                .iter()
-                .map(|b| b.id)
-                .collect();
+            let ids: Vec<_> = st.project_boards().iter().map(|b| b.id).collect();
             let batch = st.research_batch.advance();
             for &id in &ids {
                 st.research_by_board.entry(id).or_default().request = batch.clone();

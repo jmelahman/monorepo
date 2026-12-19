@@ -41,6 +41,9 @@ type Active = { boardId: number; ticketId: number };
 // click a new request.
 export type RevealRequest = { seq: number; target: Active | null };
 
+export type StudioRequest =
+  MainView | "new-ticket" | "director" | "terminal" | "toggle-director" | "fullscreen-director";
+
 type StudioProps = {
   chosenDirector?: number | null;
   onChooseDirector?: (id: number | null) => void;
@@ -51,7 +54,8 @@ type StudioProps = {
   reveal?: RevealRequest | null;
   // The Board view's label and reporter filters, set from the top bar.
   boardFilters?: BoardTicketFilters;
-  boardSearch?: string;
+  request?: StudioRequest | null;
+  onRequestHandled?: () => void;
 };
 
 const NO_BOARD_FILTERS: BoardTicketFilters = { label: "all", reporter: "all" };
@@ -71,7 +75,8 @@ function DesktopStudio({
   onMainViewChange,
   reveal,
   boardFilters = NO_BOARD_FILTERS,
-  boardSearch = "",
+  request,
+  onRequestHandled,
 }: StudioProps) {
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [fullscreen, setFullscreen] = useState(() => readJSON(DIRECTOR_FULLSCREEN_KEY, false));
@@ -98,6 +103,35 @@ function DesktopStudio({
     const raw = readJSON<number>(TICKET_SIDEBAR_WIDTH_KEY, TICKET_SIDEBAR_DEFAULT_WIDTH);
     return Number.isFinite(raw) ? clampTicketSidebarWidth(raw, 2000) : TICKET_SIDEBAR_DEFAULT_WIDTH;
   });
+  const [directorTab, setDirectorTab] = useState<"director" | "terminal">("director");
+  useEffect(() => {
+    if (!request) return;
+    switch (request) {
+      case "board":
+      case "ticket":
+        setMainView(request);
+        setFullscreen(false);
+        break;
+      case "director":
+      case "terminal":
+        setHidden(false);
+        setDirectorTab(request);
+        break;
+      case "toggle-director":
+        setFullscreen(false);
+        setHidden(!hidden);
+        break;
+      case "fullscreen-director":
+        setHidden(false);
+        setFullscreen(!fullscreen);
+        break;
+      case "new-ticket":
+        setNewTicketOpen(true);
+        break;
+    }
+    onRequestHandled?.();
+  }, [request, fullscreen, hidden, setMainView, onRequestHandled]);
+
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [requestedTab, setRequestedTab] = useState<{
     ticketId: number;
@@ -115,7 +149,10 @@ function DesktopStudio({
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
   const withDirector = useMemo(() => directors(boards), [boards]);
   const director = useMemo(() => directorBoard(withDirector, chosen), [withDirector, chosen]);
-  const projectBoards = useMemo(() => projectBoardsFor(boards, director), [boards, director]);
+  const projectBoards = useMemo(
+    () => projectBoardsFor(boards, director, selectedProject),
+    [boards, director, selectedProject],
+  );
 
   const inboxQ = useInbox(director?.id ?? 0, true);
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
@@ -226,12 +263,13 @@ function DesktopStudio({
     { enabled: hasDirector },
   );
   useShortcut("studio.mainView", () => setMainView(mainView === "board" ? "ticket" : "board"));
-  useShortcut("studio.closeTicket", () => setActive(null));
   useShortcut("ticket.create", () => setNewTicketOpen(true), { enabled: mainView === "board" });
 
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
   const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
+
+  useShortcut("studio.closeTicket", () => setActive(null), { enabled: shown !== null });
 
   const isFullscreen = hasDirector && fullscreen && !hidden;
 
@@ -241,7 +279,7 @@ function DesktopStudio({
     if (!isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (document.querySelector('[role="dialog"], dialog[open]')) return;
       if (e.target instanceof Element && e.target.closest('[data-terminal="true"]')) return;
       setFullscreen(false);
     };
@@ -255,7 +293,7 @@ function DesktopStudio({
     if (mainView !== "board" || !shown || isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (document.querySelector('[role="dialog"], dialog[open]')) return;
       const target = e.target as Element | null;
       const focused = document.activeElement;
       if (target?.closest?.("[data-terminal]") || focused?.closest?.("[data-terminal]")) return;
@@ -287,7 +325,6 @@ function DesktopStudio({
                 onSelectTicket={selectTicket}
                 onNewTicket={() => setNewTicketOpen(true)}
                 filters={boardFilters}
-                search={boardSearch}
               />
               {shown && (
                 <div
@@ -381,6 +418,8 @@ function DesktopStudio({
           onFullscreenChange={setFullscreen}
           onFocusTicket={focusTicketBySlug}
           hasLabs={hasAnyLabs}
+          tab={directorTab}
+          onTabChange={setDirectorTab}
         />
       )}
       {newTicketOpen && (

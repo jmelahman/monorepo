@@ -1,5 +1,4 @@
 use crate::api::attachment_path;
-use crate::protocol::project_boards_for;
 use crate::ui::progress::group_stills_by_caption;
 use crate::ui::progress::BoardProgressStill;
 use crate::ui::progress::{
@@ -94,7 +93,7 @@ impl StudioWindow {
     /// leaving out any whose file the server reported missing.
     pub(super) fn visible_progress_stills(&self) -> Vec<BoardProgressStill> {
         let st = self.state.borrow();
-        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+        let projects = st.project_boards();
         let mut out = Vec::new();
         for b in projects {
             if let Some(fid) = st.selected_project_filter {

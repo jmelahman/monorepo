@@ -1,6 +1,6 @@
 use crate::api::{Board, Column, Session, Ticket};
 use crate::harness;
-use crate::protocol::{project_boards_for, project_label};
+use crate::protocol::project_label;
 use crate::ui::widgets::{active_filter_count, filter_summary_label};
 use crate::ui::{
     clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
@@ -239,7 +239,7 @@ pub fn build_overview_pane() -> OverviewWidgets {
 impl StudioWindow {
     pub(super) fn sync_dropdowns(&self) {
         let mut st = self.state.borrow_mut();
-        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+        let projects = st.project_boards();
 
         // Project filter dropdown (top bar; shared by Board and Ticket views)
         *self.updating_filter.borrow_mut() = true;
@@ -362,7 +362,7 @@ impl StudioWindow {
     pub(super) fn render_overview_filters(self: &Rc<Self>) {
         let (items, selected_filter) = {
             let st = self.state.borrow();
-            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let projects = st.project_boards();
             let mut items: Vec<(Option<i64>, String)> = Vec::with_capacity(projects.len() + 1);
             items.push((None, "All".to_string()));
             for b in &projects {
@@ -405,7 +405,7 @@ impl StudioWindow {
 
         let board_keys: Vec<OverviewBoardKey> = {
             let st = self.state.borrow();
-            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let projects = st.project_boards();
             let waiting_slugs: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
             let selected = st.selected_ticket.clone();
 

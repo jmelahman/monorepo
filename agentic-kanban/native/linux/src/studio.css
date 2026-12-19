@@ -1719,3 +1719,52 @@ scale.studio-scale value {
   min-height: 24px;
   padding: 0;
 }
+
+button.palette-backdrop, button.palette-backdrop:hover, button.palette-backdrop:active {
+  background: rgba(0, 0, 0, 0.7);
+  border: 0;
+}
+
+.palette-panel {
+  background: #0e0e0e;
+  color: #fff;
+  border: 1px solid #4a4a4a;
+  font-size: 13px;
+}
+
+.palette-panel .palette-entry, .palette-panel .palette-entry:focus-within {
+  outline: none;
+  min-height: 39px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid #262626;
+  background: #000;
+  color: #fff;
+}
+
+.palette-results {
+  background: transparent;
+  color: inherit;
+}
+
+.palette-results row {
+  padding: 0;
+}
+
+.palette-results row:hover {
+  background: #18181b;
+}
+
+.palette-results row:selected {
+  background: alpha(@studio_accent, 0.2);
+  color: inherit;
+}
+
+.palette-row {
+  padding: 0 12px;
+}
+
+.palette-hint {
+  font-size: 12px;
+  color: #a1a1aa;
+}

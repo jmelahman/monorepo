@@ -45,6 +45,8 @@ export function DirectorDock({
   onFullscreenChange,
   onFocusTicket,
   hasLabs,
+  tab,
+  onTabChange,
 }: {
   director: Board;
   withDirector: Board[];
@@ -55,6 +57,8 @@ export function DirectorDock({
   onFullscreenChange: (fullscreen: boolean) => void;
   onFocusTicket: FocusTicket;
   hasLabs: boolean;
+  tab: DirectorTab;
+  onTabChange: (tab: DirectorTab) => void;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -66,7 +70,6 @@ export function DirectorDock({
   });
 
   const [popoverError, setPopoverError] = useState<string | null>(null);
-  const [tab, setTab] = useState<DirectorTab>("director");
 
   const powerMut = useMutation({
     mutationFn: (action: "start" | "stop") =>
@@ -165,7 +168,7 @@ export function DirectorDock({
                 role="tab"
                 aria-selected={active}
                 title={title}
-                onClick={() => setTab(id)}
+                onClick={() => onTabChange(id)}
                 className={`flex h-full items-center border-b-2 text-[13px] uppercase tracking-[0.08em] ${
                   active
                     ? "border-accent-500 text-accent-500"

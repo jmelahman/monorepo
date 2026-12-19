@@ -1,5 +1,5 @@
 use crate::api::{attachment_path, job_output_path, Job, LabParam};
-use crate::protocol::{project_boards_for, project_label};
+use crate::protocol::project_label;
 use crate::ui::widgets::studio_dropdown;
 use crate::ui::{clear_box, LabListItemKey, StudioWindow, TopView};
 use gtk4::prelude::*;
@@ -15,7 +15,7 @@ impl StudioWindow {
     /// Returns all labs visible under the current project filter.
     pub(super) fn visible_labs(&self) -> Vec<BoardLab> {
         let st = self.state.borrow();
-        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+        let projects = st.project_boards();
         let mut out = Vec::new();
         for b in projects {
             if let Some(fid) = st.selected_project_filter {

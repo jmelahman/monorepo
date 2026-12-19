@@ -18,7 +18,17 @@ export function isEditableTarget(el: EventTarget | null): boolean {
   return false;
 }
 
+export function hasShortcut(id: string): boolean {
+  return (handlers.get(id)?.size ?? 0) > 0;
+}
+
+// Palette execution does not synthesize a key event or depend on its binding.
+export function runShortcut(id: string): void {
+  for (const { handler } of [...(handlers.get(id) ?? [])]) handler();
+}
+
 function onKeyDown(e: KeyboardEvent): void {
+  if (document.querySelector("dialog[data-command-palette][open]")) return;
   // Skip while a binding-capture button is recording so the user can press
   // any combination — including ones that match existing actions.
   if (e.target instanceof Element && e.target.getAttribute("data-keybind-capture") === "true") {

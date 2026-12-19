@@ -178,9 +178,9 @@ hand off to an already running one.
 
 ## Keyboard Shortcuts
 
-Settings → **Shortcuts** lists the same table read-only; the bindings match the
-web app's defaults. Bare-letter shortcuts (`N`, `B`, `A`) only fire when focus is
-not inside a terminal, text entry or text view.
+Settings → **Shortcuts** lists these bindings and lets you change **Command palette**.
+Enter an unused chord and press Enter to save; leave it blank to reset. Bare-letter
+shortcuts (`N`, `B`, `A`) only fire outside terminals and text fields.
 
 | Shortcut | Action |
 | --- | --- |
@@ -189,7 +189,7 @@ not inside a terminal, text entry or text view.
 | `Ctrl+Shift+F` | Toggle director fullscreen |
 | `Ctrl+Shift+D` | Hide or show the director |
 | `Ctrl+Shift+B` | Switch between Board and Ticket |
-| `Ctrl+F` | Search board tickets (outside terminals and text fields) |
+| `Ctrl+K` | Command palette (outside terminals, text fields, and dialogs) |
 | `Ctrl+Shift+W` | Close the open ticket |
 | `Ctrl+Shift+R` | Refresh everything from the server |
 | `Ctrl+Shift+P` | Open Settings on its last tab (server URL, director, terminal colors and font, appearance, shortcuts) |

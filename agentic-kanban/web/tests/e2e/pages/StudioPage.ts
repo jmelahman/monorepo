@@ -51,6 +51,12 @@ export class StudioPage {
     await expect(this.director.root).toBeVisible();
   }
 
+  async expectBoardTicket(title: string, visible: boolean) {
+    const ticket = this.boardView.getByText(title, { exact: true });
+    if (visible) await expect(ticket).toBeVisible();
+    else await expect(ticket).toBeHidden();
+  }
+
   // reload waits for the dock or, when it's hidden, its folded bar.
   async reload() {
     await this.page.reload();
@@ -119,6 +125,13 @@ export class TopBar {
 
   async toggleMainViewByKey() {
     await this.page.keyboard.press("Control+Shift+B");
+  }
+
+  async expectPage(label: string) {
+    await expect(this.root.getByRole("button", { name: label, exact: true })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
   }
 
   async expectMainView(view: "board" | "ticket") {

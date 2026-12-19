@@ -89,9 +89,11 @@ pub struct ShortcutAction {
     pub group: &'static str,
     pub binding: Binding,
     /// The `win.*` action to activate for accelerator-driven shortcuts, or `None`
-    /// for shortcuts with custom handling (board search, terminal clipboard, Escape).
+    /// for shortcuts with custom handling (command palette, terminal clipboard, Escape).
     pub action: Option<&'static str>,
 }
+
+pub const PALETTE_BINDING: Binding = Binding::new(true, false, false, false, "K");
 
 /// Every shortcut the native client advertises, in display order.
 pub const ACTIONS: [ShortcutAction; 15] = [
@@ -153,9 +155,9 @@ pub const ACTIONS: [ShortcutAction; 15] = [
     },
     ShortcutAction {
         id: "board.search",
-        label: "Search board tickets",
+        label: "Command palette",
         group: "Navigation",
-        binding: Binding::new(true, false, false, false, "F"),
+        binding: PALETTE_BINDING,
         action: None,
     },
     ShortcutAction {
@@ -309,7 +311,8 @@ mod tests {
             ("studio.mainView", "Ctrl+Shift+B"),
             ("studio.closeTicket", "Ctrl+Shift+W"),
             ("app.refresh", "Ctrl+Shift+R"),
-            ("board.search", "Ctrl+F"),
+            ("app.settings", "Ctrl+Shift+P"),
+            ("board.search", "Ctrl+K"),
             ("board.create", "B"),
             ("ticket.create", "N"),
             ("ticket.archive", "A"),

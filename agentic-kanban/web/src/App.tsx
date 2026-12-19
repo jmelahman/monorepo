@@ -1,5 +1,5 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ApiVersionBanner } from "@/components/ApiVersionBanner";
@@ -13,10 +13,15 @@ import { ModelInsightsView } from "@/components/ModelInsightsView";
 import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
 import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
-import { Studio, type RevealRequest } from "@/components/Studio";
+import { Studio, type RevealRequest, type StudioRequest } from "@/components/Studio";
 import type { BoardTicketFilters } from "@/components/studio/boardFilter";
 import { useBoardFilterOptions } from "@/components/studio/useBoardFilterOptions";
 import type { MainView } from "@/components/studio/shell";
+import { CommandPalette } from "@/components/studio/CommandPalette";
+import { PAGES, paletteCommands, type TopView } from "@/components/studio/paletteCommands";
+import { ResearchView } from "@/components/ResearchView";
+import { ACTIONS } from "@/keys/registry";
+import { hasShortcut, isEditableTarget, runShortcut } from "@/keys/dispatcher";
 import { TopBar } from "@/components/studio/TopBar";
 import {
   directorBoard,
@@ -41,13 +46,10 @@ const VIEW_KEY = "app.view";
 const DIRECTOR_BOARD_KEY = "studio.director.board";
 const MAIN_VIEW_KEY = "studio.main";
 const PROJECT_KEY = "studio.project";
-const VIEWS = ["studio", "progress", "labs", "insights"] as const;
-type AppView = (typeof VIEWS)[number];
-
-function loadInitialView(): AppView {
+function loadInitialView(): TopView {
   try {
     const raw = localStorage.getItem(VIEW_KEY);
-    if (raw && (VIEWS as readonly string[]).includes(raw)) return raw as AppView;
+    if (raw && PAGES.some(({ view }) => view === raw)) return raw as TopView;
     return "studio";
   } catch {
     return "studio";
@@ -75,7 +77,7 @@ export default function App() {
     queryKey: queryKeys.boards,
     queryFn: api.listBoards,
   });
-  const [view, setView] = useState<AppView>(loadInitialView);
+  const [view, setView] = useState<TopView>(loadInitialView);
   const [chosenDirector, setChosenDirector] = useState<number | null>(() =>
     readJSON(DIRECTOR_BOARD_KEY, null),
   );
@@ -89,7 +91,9 @@ export default function App() {
     label: "all",
     reporter: "all",
   });
-  const [boardSearch, setBoardSearch] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [studioRequest, setStudioRequest] = useState<StudioRequest | null>(null);
+  const clearStudioRequest = useCallback(() => setStudioRequest(null), []);
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [showAppSettings, setShowAppSettings] = useState(false);
   const [boardSettingsId, setBoardSettingsId] = useState<number | null>(null);
@@ -109,7 +113,10 @@ export default function App() {
     () => directorBoard(withDirector, chosenDirector),
     [withDirector, chosenDirector],
   );
-  const projectBoards = useMemo(() => projectBoardsFor(boards, director), [boards, director]);
+  const projectBoards = useMemo(
+    () => projectBoardsFor(boards, director, selectedProject),
+    [boards, director, selectedProject],
+  );
   const activeProjectFilter =
     selectedProject === "all" || projectBoards.some((b) => String(b.id) === selectedProject)
       ? selectedProject
@@ -119,9 +126,13 @@ export default function App() {
     projectBoards,
     activeProjectFilter,
     boardFiltersShown && !isMobile,
-    boardFilters,
-    boardSearch,
   );
+
+  const directorPower = useMutation({
+    mutationFn: ({ id, start }: { id: number; start: boolean }) =>
+      start ? api.startDirector(id) : api.stopDirector(id),
+    onSuccess: (status, { id }) => qc.setQueryData(queryKeys.director(id), status),
+  });
 
   const progressQueries = useQueries({
     queries: projectBoards.map((b) => ({
@@ -226,6 +237,17 @@ export default function App() {
   useShortcut("board.create", () => setCreateBoardOpen(true), { enabled: !isMobile });
   useShortcut("app.refresh", () => void qc.invalidateQueries());
 
+  useShortcut("app.settings", () => setShowAppSettings(true));
+  useShortcut("board.search", () => setPaletteOpen(true), {
+    enabled: !isMobile,
+    when: ({ target }) =>
+      !document.querySelector('[role="dialog"], dialog[open]') &&
+      ![target, document.activeElement].some(
+        (el) =>
+          isEditableTarget(el) || (el instanceof Element && el.closest("[data-terminal], .xterm")),
+      ),
+  });
+
   const handleOpenTicket = (boardId: number, ticketId: number) => {
     setView("studio");
     setReveal((prev) => ({ seq: (prev?.seq ?? 0) + 1, target: { boardId, ticketId } }));
@@ -233,6 +255,40 @@ export default function App() {
 
   const boardSettingsBoard = boards.find((b) => b.id === boardSettingsId) ?? null;
   const archivedBoard = boards.find((b) => b.id === archivedBoardId) ?? null;
+
+  const goToStudio = (request: StudioRequest) => {
+    setView("studio");
+    setStudioRequest(request);
+  };
+  const commands = () => {
+    const actions = Object.fromEntries(
+      ACTIONS.filter(({ id }) => hasShortcut(id)).map(({ id }) => [id, () => runShortcut(id)]),
+    );
+    return paletteCommands({
+      onPage: setView,
+      onBoard: (id) => setSelectedProject(id),
+      projects: boards.map((board) => ({ id: String(board.id), label: board.name })),
+      actions: {
+        ...actions,
+        "view.board": () => goToStudio("board"),
+        "view.ticket": () => goToStudio("ticket"),
+        "studio.mainView": () => goToStudio(mainView === "board" ? "ticket" : "board"),
+        "ticket.create": () => goToStudio("new-ticket"),
+        "director.open": director ? () => goToStudio("director") : undefined,
+        "terminal.open": director ? () => goToStudio("terminal") : undefined,
+        "director.start":
+          director && !directorPower.isPending
+            ? () => directorPower.mutate({ id: director.id, start: true })
+            : undefined,
+        "director.stop":
+          director && !directorPower.isPending
+            ? () => directorPower.mutate({ id: director.id, start: false })
+            : undefined,
+        "director.hide": director ? () => goToStudio("toggle-director") : undefined,
+        "director.fullscreen": director ? () => goToStudio("fullscreen-director") : undefined,
+      },
+    });
+  };
 
   const modals = (
     <>
@@ -304,8 +360,6 @@ export default function App() {
         boardFilters={boardFilters}
         onBoardFilters={setBoardFilters}
         boardFilterOptions={boardFiltersShown ? boardFilterOptions : null}
-        boardSearch={boardSearch}
-        onBoardSearch={setBoardSearch}
         queueBoardId={queueBoardId}
         queueBoardName={queueBoardName}
         onOpenTicket={handleOpenTicket}
@@ -325,7 +379,8 @@ export default function App() {
             onMainViewChange={setMainView}
             reveal={reveal}
             boardFilters={boardFilters}
-            boardSearch={boardSearch}
+            request={studioRequest}
+            onRequestHandled={clearStudioRequest}
           />
         ) : view === "progress" ? (
           <div className="h-full overflow-y-auto">
@@ -333,6 +388,8 @@ export default function App() {
           </div>
         ) : view === "insights" ? (
           <ModelInsightsView projects={projectOptions} selectedProject={activeProjectFilter} />
+        ) : view === "research" ? (
+          <ResearchView boards={projectOptions} project={activeProjectFilter} />
         ) : (
           <div className="h-full overflow-y-auto">
             <LabsView labs={allLabs} />
@@ -342,6 +399,14 @@ export default function App() {
 
       <TerminalsRoot />
       {modals}
+      {paletteOpen && (
+        <CommandPalette
+          boards={boards}
+          commands={commands()}
+          onClose={() => setPaletteOpen(false)}
+          onTicket={handleOpenTicket}
+        />
+      )}
       {devToolbarEnabled && devToolbarPrefs.open && <DevToolbar />}
     </div>
   );

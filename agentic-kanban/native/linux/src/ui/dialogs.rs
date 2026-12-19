@@ -260,6 +260,8 @@ pub struct SettingsOverlay {
     pub error_label: gtk4::Label,
     pub save_btn: gtk4::Button,
     pub close_btn: gtk4::Button,
+    pub palette_binding: gtk4::Entry,
+    pub palette_binding_error: gtk4::Label,
     /// Filled by `StudioWindow::build_terminal_section`.
     pub terminal_box: gtk4::Box,
     /// Filled by `StudioWindow::build_appearance_section`.
@@ -330,16 +332,27 @@ impl SettingsOverlay {
     }
 }
 
-/// Fills the read-only Shortcuts page from the shared action table.
-fn build_shortcuts_section(container: &gtk4::Box) {
+/// Fills the Shortcuts page from the shared action table.
+fn build_shortcuts_section(container: &gtk4::Box) -> (gtk4::Entry, gtk4::Label) {
     let intro = gtk4::Label::builder()
-        .label("Read-only for now; shortcuts use the web app's default bindings.")
+        .label("Change the Command palette binding and press Enter to save. Clear it to restore the default.")
         .css_classes(["text-dim", "settings-row-title"])
         .halign(gtk4::Align::Start)
         .wrap(true)
         .build();
     container.append(&intro);
 
+    let palette_binding = gtk4::Entry::builder()
+        .width_chars(14)
+        .css_classes(["shortcut-binding", "mono"])
+        .build();
+    palette_binding
+        .update_property(&[gtk4::accessible::Property::Label("Command palette binding")]);
+    let error = gtk4::Label::builder()
+        .css_classes(["text-error"])
+        .wrap(true)
+        .visible(false)
+        .build();
     for (group, actions) in crate::shortcuts::grouped_actions() {
         let section = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -372,11 +385,18 @@ fn build_shortcuts_section(container: &gtk4::Box) {
                 .valign(gtk4::Align::Center)
                 .build();
             row.append(&label);
+            if action.id == "board.search" {
+                row.append(&palette_binding);
+                section.append(&row);
+                section.append(&error);
+                continue;
+            }
             row.append(&binding);
             section.append(&row);
         }
         container.append(&section);
     }
+    (palette_binding, error)
 }
 
 pub fn build_settings_overlay() -> SettingsOverlay {
@@ -529,7 +549,7 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
         .build();
-    build_shortcuts_section(&shortcuts_box);
+    let (palette_binding, palette_binding_error) = build_shortcuts_section(&shortcuts_box);
 
     let make_page = |child: &gtk4::Box, visible: bool| {
         let page = gtk4::Box::builder()
@@ -589,6 +609,8 @@ pub fn build_settings_overlay() -> SettingsOverlay {
         error_label,
         save_btn,
         close_btn,
+        palette_binding,
+        palette_binding_error,
         terminal_box,
         appearance_box,
         director_box,

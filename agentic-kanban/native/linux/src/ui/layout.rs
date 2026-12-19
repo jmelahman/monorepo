@@ -25,7 +25,6 @@ impl StudioWindow {
                 MainView::Ticket => 1,
             }),
         );
-        self.sync_board_search_visibility();
         self.apply_main_view_layout();
         if was_fullscreen {
             self.set_director_fullscreen(false);
@@ -260,16 +259,7 @@ impl StudioWindow {
             st.selected_project_filter = chosen;
             st.queue_summary = None;
         }
-        *self.updating_filter.borrow_mut() = true;
-        let idx = self
-            .project_filter_ids
-            .borrow()
-            .iter()
-            .position(|id| *id == chosen)
-            .unwrap_or(0);
-        self.project_filter_dropdown.set_selected(idx as u32);
-        *self.updating_filter.borrow_mut() = false;
-        self.render_filter_summary();
+        self.sync_dropdowns();
 
         self.render_queue_chip();
         self.render_tickets_list();
@@ -278,11 +268,12 @@ impl StudioWindow {
         self.render_insights_page();
         self.render_research_page();
         self.render_director();
-        if self.state.borrow().top_view == TopView::Insights {
-            self.refresh_insights();
-        }
-        if self.state.borrow().top_view == TopView::Research {
-            self.refresh_research();
+        let view = self.state.borrow().top_view;
+        match view {
+            TopView::Insights => self.refresh_insights(),
+            TopView::Research => self.refresh_research(),
+            TopView::Progress | TopView::Labs => self.refresh_progress_and_labs(),
+            TopView::Board => {}
         }
         self.refresh_director_and_inbox();
     }
@@ -311,14 +302,6 @@ impl StudioWindow {
         }
         self.sync_dropdowns();
         self.render_tickets_list();
-    }
-
-    pub(super) fn sync_board_search_visibility(&self) {
-        let st = self.state.borrow();
-        let visible = st.top_view == TopView::Board && st.main_view == MainView::Board;
-        self.board_search_entry.set_visible(visible);
-        self.board_search_count
-            .set_visible(visible && !self.board_search_entry.text().trim().is_empty());
     }
 
     /// Re-renders the currently visible board/overview view. Hidden tabs and

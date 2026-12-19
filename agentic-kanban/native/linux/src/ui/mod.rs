@@ -10,6 +10,7 @@ mod labs;
 mod layout;
 mod modals;
 mod overview;
+mod palette;
 mod progress;
 mod progress_actions;
 mod progress_compare;
@@ -29,7 +30,7 @@ use crate::api::{
     TaskRun, UsageResponse,
 };
 use crate::config::AppConfig;
-use crate::protocol::staff_board;
+use crate::protocol::{project_boards_for, staff_board};
 use board::{build_board_view, BoardViewWidgets};
 use dialogs::{
     build_api_version_banner, build_offline_page, build_settings_overlay, build_setup_page,
@@ -382,6 +383,16 @@ pub enum TopView {
     Research,
 }
 
+impl TopView {
+    const PAGES: [(Self, &'static str); 5] = [
+        (Self::Board, "Studio"),
+        (Self::Progress, "Progress"),
+        (Self::Labs, "Labs"),
+        (Self::Insights, "Insights"),
+        (Self::Research, "Research"),
+    ];
+}
+
 fn report_time() -> String {
     glib::DateTime::now_local()
         .and_then(|t| t.format("%Y-%m-%d %H:%M:%S"))
@@ -451,6 +462,19 @@ pub(super) struct AppState {
 }
 
 impl AppState {
+    /// The palette can select a project outside the director's default group.
+    fn project_boards(&self) -> Vec<Board> {
+        let mut projects = project_boards_for(&self.boards, self.director_board.as_ref());
+        if let Some(id) = self.selected_project_filter {
+            if !projects.iter().any(|b| b.id == id) {
+                if let Some(board) = self.boards.iter().find(|b| b.id == id) {
+                    projects.push(board.clone());
+                }
+            }
+        }
+        projects
+    }
+
     /// The project board whose staff and research the user is working with.
     /// Director routing stays on `director_board` independently.
     pub(super) fn staff_board(&self) -> Option<Board> {
@@ -481,8 +505,8 @@ pub struct StudioWindow {
     project_filter_dropdown: gtk4::DropDown,
     label_filter_dropdown: gtk4::DropDown,
     reporter_filter_dropdown: gtk4::DropDown,
-    board_search_entry: gtk4::SearchEntry,
-    board_search_count: gtk4::Label,
+    palette: palette::PaletteWidgets,
+    main_vbox: gtk4::Box,
     filter_btn: gtk4::MenuButton,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
@@ -599,10 +623,11 @@ impl StudioWindow {
             .css_classes(["top-bar"])
             .build();
 
+        let page_labels = TopView::PAGES.map(|(_, label)| label.to_ascii_uppercase());
         let (
             nav_box,
             [tab_board_btn, tab_progress_btn, tab_labs_btn, tab_insights_btn, tab_research_btn],
-        ) = underline_tabs(["STUDIO", "PROGRESS", "LABS", "INSIGHTS", "RESEARCH"]);
+        ) = underline_tabs(page_labels.each_ref().map(String::as_str));
         set_active(
             &[
                 tab_board_btn.clone(),
@@ -675,19 +700,6 @@ impl StudioWindow {
         style_dropdown(&filter_btn);
         flush_dropdown(&filter_btn);
 
-        let board_search_entry = gtk4::SearchEntry::builder()
-            .placeholder_text("Search tickets")
-            .tooltip_text("Search tickets (Ctrl+F)")
-            .width_chars(15)
-            .build();
-        let board_search_count = gtk4::Label::builder().css_classes(["mono-tag"]).build();
-        let board_search = gtk4::Box::builder()
-            .spacing(6)
-            .valign(gtk4::Align::Center)
-            .build();
-        board_search.append(&board_search_entry);
-        board_search.append(&board_search_count);
-
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
         let right_box = gtk4::Box::builder()
@@ -751,7 +763,6 @@ impl StudioWindow {
         top_bar.append(&nav_box);
         top_bar.append(&view_toggle);
         top_bar.append(&filter_btn);
-        top_bar.append(&board_search);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
 
@@ -897,6 +908,8 @@ impl StudioWindow {
         let form_modal = build_form_modal();
         overlay.add_overlay(&form_modal.backdrop);
         overlay.add_overlay(&progress.delete_modal.backdrop);
+        let palette = palette::PaletteWidgets::new();
+        overlay.add_overlay(&palette.backdrop);
         overlay.add_css_class("studio-root");
 
         window.set_child(Some(&overlay));
@@ -966,8 +979,8 @@ impl StudioWindow {
             project_filter_dropdown,
             label_filter_dropdown,
             reporter_filter_dropdown,
-            board_search_entry,
-            board_search_count,
+            palette,
+            main_vbox,
             filter_btn,
             queue_chip_btn,
             queue_chip_label,
@@ -1168,7 +1181,6 @@ impl StudioWindow {
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
         self.filter_btn.set_visible(true);
-        self.sync_board_search_visibility();
         match view {
             TopView::Progress => {
                 self.render_progress_page();

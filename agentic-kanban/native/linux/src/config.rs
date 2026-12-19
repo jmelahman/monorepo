@@ -28,6 +28,8 @@ pub struct AppConfig {
     /// (compact) up; unset is the default size.
     #[serde(default)]
     pub progress_thumb_zoom: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_palette_binding: Option<String>,
 }
 
 impl AppConfig {
@@ -127,6 +129,7 @@ mod tests {
             director_height: Some(280),
             ticket_sidebar_width: Some(520),
             progress_thumb_zoom: Some(3),
+            command_palette_binding: Some("Ctrl+J".into()),
         };
         cfg.save_to(&path).expect("save config");
         let loaded = AppConfig::load_from(&path);

@@ -3,7 +3,7 @@ use super::markdown::{
     Align, InlineSpan, MarkdownBlock,
 };
 use super::sidebar::{BoardResearch, ResearchListItemKey};
-use crate::protocol::{project_boards_for, project_label};
+use crate::protocol::project_label;
 use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
@@ -186,7 +186,7 @@ impl StudioWindow {
     /// Returns all research reports visible under the current project filter.
     pub(crate) fn visible_research(&self) -> Vec<BoardResearch> {
         let st = self.state.borrow();
-        let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+        let projects = st.project_boards();
         let mut out = Vec::new();
         for b in projects {
             if let Some(fid) = st.selected_project_filter {
@@ -221,7 +221,7 @@ impl StudioWindow {
         let reports = self.visible_research();
         let mut warnings: Vec<_> = {
             let st = self.state.borrow();
-            project_boards_for(&st.boards, st.director_board.as_ref())
+            st.project_boards()
                 .iter()
                 .filter(|b| st.selected_project_filter.is_none_or(|id| id == b.id))
                 .filter_map(|b| {

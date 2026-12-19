@@ -1,6 +1,5 @@
 use super::form_modal::FieldSpec;
 use super::{FormModalKind, SelectedTicket, StudioWindow};
-use crate::protocol::project_boards_for;
 use gtk4::glib;
 use std::rc::Rc;
 
@@ -70,7 +69,7 @@ impl StudioWindow {
                 self.form_modal.show_error("Not connected to a server yet.");
                 return;
             };
-            let projects = project_boards_for(&st.boards, st.director_board.as_ref());
+            let projects = st.project_boards();
             let board = st
                 .selected_project_filter
                 .and_then(|id| projects.iter().find(|b| b.id == id).cloned())

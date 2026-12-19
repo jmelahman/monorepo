@@ -31,12 +31,20 @@ export function directorBoard(all: Board[], chosen: number | null): Board | null
 // projectBoardsFor returns the boards shown in the studio overview for the
 // active director: its child project boards when the director is a monorepo
 // root with project sub-boards, or all boards in its repo / all boards.
-export function projectBoardsFor(boards: Board[], director: Board | null): Board[] {
+export function projectBoardsFor(
+  boards: Board[],
+  director: Board | null,
+  selectedProject?: string,
+): Board[] {
   if (director && director.project_dir === "" && director.repo_path) {
     const inRepo = boards.filter((b) => b.repo_path === director.repo_path);
     const children = inRepo.filter((b) => b.project_dir !== "");
-    if (children.length > 0) return children;
-    if (inRepo.length > 0) return inRepo;
+    const projects = children.length > 0 ? children : inRepo;
+    if (projects.length > 0) {
+      // The palette can pick a board outside the director's project group.
+      const selected = boards.find((b) => String(b.id) === selectedProject);
+      return selected && !projects.includes(selected) ? [...projects, selected] : projects;
+    }
   }
   return boards;
 }
