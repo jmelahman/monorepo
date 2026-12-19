@@ -61,7 +61,7 @@ export function TopBar({
 }) {
   const inStudio = view === "studio";
   return (
-    <header className="flex h-12 shrink-0 items-center gap-6 border-b border-border bg-bg px-5 font-mono text-[13px]">
+    <header className="flex h-9 shrink-0 items-center gap-6 border-b border-border bg-bg pr-5 font-mono text-[13px]">
       <nav aria-label="Views" className="flex h-full gap-6">
         {TABS.map((t) => (
           <ViewTab
@@ -86,7 +86,7 @@ export function TopBar({
         />
       )}
 
-      <span className="ml-auto flex min-w-0 items-center gap-5">
+      <span className="ml-auto flex min-w-0 items-center gap-1">
         <QueueChip boardId={queueBoardId} boardName={queueBoardName} onOpenTicket={onOpenTicket} />
         <button
           type="button"

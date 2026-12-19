@@ -675,7 +675,7 @@ impl StudioWindow {
 
         let right_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
-            .spacing(16)
+            .spacing(4)
             .valign(gtk4::Align::Center)
             .build();
 
