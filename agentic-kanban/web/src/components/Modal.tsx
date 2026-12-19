@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeClose } from "../hooks/useEscapeClose";
+import { WINDOW_ICON_BUTTON_CLASS, XIcon } from "../icons";
 import { Button } from "./Button";
 
 type Common = {
@@ -26,13 +27,14 @@ export function Modal({
   children,
   busy = false,
   wide = false,
-}: Common & { wide?: boolean }) {
+  icon,
+}: Common & { wide?: boolean; icon?: ReactNode }) {
   return (
     <DialogShell open={open} onClose={onClose} busy={busy} flavor="modal">
       <div
         className={`relative ${wide ? "w-[820px]" : "w-[520px]"} max-h-full max-w-full overflow-y-auto animate-modal-in border border-border-strong bg-surface`}
       >
-        <DialogHeader title={title} onClose={onClose} busy={busy} />
+        <DialogHeader title={title} icon={icon} onClose={onClose} busy={busy} />
         {children}
       </div>
     </DialogShell>
@@ -175,28 +177,35 @@ function DialogShell({
   );
 }
 
+// The header's optional `icon` sits before the title, like the Settings gear;
+// the close control is the same window-style X as the ticket pane's.
 function DialogHeader({
   title,
+  icon,
   onClose,
   busy,
 }: {
   title: string;
+  icon?: ReactNode;
   onClose: () => void;
   busy: boolean;
 }) {
   const titleId = useContext(TitleIdContext);
   return (
-    <header className="flex items-baseline justify-between border-b border-border px-6 py-4">
-      <h2 id={titleId} className="text-[18px] font-medium">
+    <header className="flex items-center justify-between gap-3 border-b border-border px-6 py-4">
+      <h2 id={titleId} className="flex items-center gap-2 text-[18px] font-medium">
+        {icon != null && <span className="flex shrink-0 text-fg-muted">{icon}</span>}
         {title}
       </h2>
       <button
         type="button"
         onClick={onClose}
         disabled={busy}
-        className="text-sm text-fg-muted hover:text-fg disabled:opacity-50"
+        aria-label="Close"
+        title="Close (Esc)"
+        className={`${WINDOW_ICON_BUTTON_CLASS} -mr-1.5 disabled:opacity-50`}
       >
-        Close
+        <XIcon size={16} />
       </button>
     </header>
   );
