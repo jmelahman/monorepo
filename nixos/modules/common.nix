@@ -43,7 +43,7 @@
     enableNotifications = true;
     extraArgs = [
       "--avoid"
-      "^(sway|systemd|sshd|tailscaled)$"
+      "^(sway|systemd|sshd|tailscaled|kanban-server)$"
       "--prefer"
       "^(cc1plus|rustc|ld|clang|node|bun|UnrealEditor|java)$"
     ];
