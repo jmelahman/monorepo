@@ -103,6 +103,35 @@ pub(super) fn sidebar_entries(
     }
 }
 
+impl ProgressSidebarKey {
+    /// The same sidebar with nothing selected: two keys that match here
+    /// differ only in which row is selected.
+    fn rows(&self) -> ProgressSidebarKey {
+        ProgressSidebarKey {
+            all_selected: false,
+            cameras: self
+                .cameras
+                .iter()
+                .map(|c| ProgressCameraEntry {
+                    selected: false,
+                    ..c.clone()
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether going from `self` to `next` needs only the selection moved,
+    /// not the rows rebuilt (rebuilding scrolls the sidebar back to the top).
+    pub(super) fn same_rows(&self, next: &ProgressSidebarKey) -> bool {
+        self.rows() == next.rows()
+    }
+
+    /// Each row's selected state in list order: "All cameras", then cameras.
+    pub(super) fn selection(&self) -> impl Iterator<Item = bool> + '_ {
+        std::iter::once(self.all_selected).chain(self.cameras.iter().map(|c| c.selected))
+    }
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -382,11 +411,28 @@ impl StudioWindow {
     /// Rebuilds the camera sidebar when its rows or selection changed.
     fn render_progress_sidebar(self: &Rc<Self>, groups: &[CaptionGroup], selected: Option<&str>) {
         let entries = sidebar_entries(groups, selected);
-        if self.last_rendered_progress_sidebar.borrow().as_ref() == Some(&entries) {
+        let list = &self.progress.camera_list_box;
+        let same_rows = match self.last_rendered_progress_sidebar.borrow().as_ref() {
+            Some(last) if *last == entries => return,
+            Some(last) => last.same_rows(&entries),
+            None => false,
+        };
+        *self.last_rendered_progress_sidebar.borrow_mut() = Some(entries.clone());
+        if same_rows {
+            // Only the selection moved: restyle the rows in place so the
+            // list keeps its scroll position.
+            let mut child = list.first_child();
+            for on in entries.selection() {
+                let Some(row) = child else { break };
+                if on {
+                    row.add_css_class("research-item-selected");
+                } else {
+                    row.remove_css_class("research-item-selected");
+                }
+                child = row.next_sibling();
+            }
             return;
         }
-        *self.last_rendered_progress_sidebar.borrow_mut() = Some(entries.clone());
-        let list = &self.progress.camera_list_box;
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }

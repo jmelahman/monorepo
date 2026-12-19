@@ -10,6 +10,30 @@ mod tests {
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
 
     #[test]
+    fn sidebar_selection_change_keeps_the_rows() {
+        let stills = vec![
+            sample_still(1, "a", "Hero", ""),
+            sample_still(1, "b", "Map", ""),
+            sample_still(1, "c", "Map", ""),
+        ];
+        let groups = group_stills_by_caption(&stills);
+        let all = sidebar_entries(&groups, None);
+        let map = sidebar_entries(&groups, Some("map"));
+        assert_ne!(all, map);
+        assert!(
+            all.same_rows(&map),
+            "a new selection must not rebuild the list"
+        );
+        assert_eq!(map.selection().collect::<Vec<_>>(), [false, false, true]);
+
+        // A new version changes the rows, so the list is rebuilt.
+        let mut more = stills.clone();
+        more.push(sample_still(1, "d", "Hero", ""));
+        let more = sidebar_entries(&group_stills_by_caption(&more), Some("map"));
+        assert!(!map.same_rows(&more));
+    }
+
+    #[test]
     fn index_after_delete_keeps_a_choice_on_the_same_still() {
         // Five versions, delete index 2 (four left).
         assert_eq!(index_after_delete(None, 2, 4), None);
